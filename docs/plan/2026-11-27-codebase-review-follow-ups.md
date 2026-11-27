@@ -66,3 +66,10 @@ item lists where the problem is, what goes wrong, and the suggested fix.
 | T8 | Several tests wait a fixed delay, a flake risk: `FailedInsightsServiceTests.cs:354,443,462`, `SdkBackgroundServiceTests.cs:57`, `NimBusReceiverHostedServiceTests.cs:47,156`, `SimulationEmulatorTests.cs:78`, `SqlServerRetentionTests.cs:121`. | Wait on a `TaskCompletionSource` signal, or advance `FakeTimeProvider`. |
 | T9 | `tests/NimBus.CommandLine.Tests` uses xUnit, but AGENTS.md requires MSTest. | Migrate it to MSTest. |
 | T10 | The WebApp implementations have few tests relative to their size: `AlertRulesImplementation`, `FailedImplementation` and `SimulationImplementation`. The MCP helpers `OperatorCursor`, `OperatorMutationLimiter` and `OperatorPayloadAccess` have no direct tests, and `StrictMessageHandler` has only 9 direct tests. | Add tests for the validation and error branches. |
+
+T4 status: `AuthorizationSweepTests` sends an anonymous request to every routed endpoint of the real
+`Startup` (dual sign-in, MCP on) and checks the result against a commented allowlist. The second
+sweep (a signed-in user with no role gets 403 from each mutating endpoint) was not built. Role
+checks run inside the implementations (`IEndpointAuthorizationService`, admin checks), not in
+attributes. So that sweep needs a fake store or a resolvable implementation behind every POST,
+PUT, PATCH and DELETE action. It is a separate follow-up.
