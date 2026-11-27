@@ -36,6 +36,7 @@ public sealed partial class FailedInsightsServiceTests
     private static readonly DateTime Now = new(2026, 11, 7, 12, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime From = Now.AddHours(-6);
     private static readonly DateTime To = Now;
+    private static readonly TimeSpan SignalTimeout = TimeSpan.FromSeconds(5);
 
     [TestMethod]
     public async Task Three_failed_attempts_of_one_event_count_three_and_each_joins_its_own_result()
@@ -346,12 +347,15 @@ public sealed partial class FailedInsightsServiceTests
         enrichment.Save(Result("m1", "e1", "orders", "transient_dependency", FailureGuidance.RetryMayHelp));
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         enrichment.Gate = () => release.Task;
-        var service = Service(store, enrichment);
+        var cache = new JoinCountingCache(NewCache());
+        var service = Service(store, enrichment, cache: cache);
         using var leaving = new CancellationTokenSource();
 
         var first = service.GetOverviewAsync(new FailedInsightsRequest(Period._1d, From, To, null, true, false), leaving.Token);
         var second = service.GetOverviewAsync(new FailedInsightsRequest(Period._1d, From, To, null, true, false));
-        await Task.Delay(50);
+        // Cancel only once the shared read is parked at the gate and both callers wait on it.
+        await enrichment.GateReached.WaitAsync(SignalTimeout);
+        await cache.WaitForEnrichmentJoinsAsync(2).WaitAsync(SignalTimeout);
         await leaving.CancelAsync();
         await Assert.ThrowsAsync<OperationCanceledException>(() => first);
         release.SetResult();
@@ -437,10 +441,13 @@ public sealed partial class FailedInsightsServiceTests
         await Fail(store, "orders", "e1", "m1", "x");
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var enrichment = new FakeEnrichment { Gate = () => release.Task };
-        var service = Service(store, enrichment);
+        var cache = new JoinCountingCache(NewCache());
+        var service = Service(store, enrichment, cache: cache);
 
         var loads = Enumerable.Range(0, 8).Select(_ => service.GetOverviewAsync(new FailedInsightsRequest(Period._1d, From, To, null, true, false))).ToArray();
-        await Task.Delay(50);
+        // Release only once the read is parked at the gate and all eight loads wait on shared work.
+        await enrichment.GateReached.WaitAsync(SignalTimeout);
+        await cache.WaitForEnrichmentJoinsAsync(8).WaitAsync(SignalTimeout);
         release.SetResult();
         await Task.WhenAll(loads);
 
@@ -454,12 +461,16 @@ public sealed partial class FailedInsightsServiceTests
         await Fail(store, "orders", "e1", "m1", "x");
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var enrichment = new FakeEnrichment { Gate = () => release.Task };
-        var service = Service(store, enrichment);
+        var cache = new JoinCountingCache(NewCache());
+        var service = Service(store, enrichment, cache: cache);
 
         // The Insights page sends refresh=true on every first load, so this is several operators
         // opening the page at once.
         var loads = Enumerable.Range(0, 8).Select(_ => service.GetOverviewAsync(new FailedInsightsRequest(Period._1d, From, To, null, true, true))).ToArray();
-        await Task.Delay(50);
+        // Release only once the first read is parked at the gate and all eight refreshes have joined
+        // either it or the follow-up queued behind it.
+        await enrichment.GateReached.WaitAsync(SignalTimeout);
+        await cache.WaitForEnrichmentJoinsAsync(8).WaitAsync(SignalTimeout);
         release.SetResult();
         await Task.WhenAll(loads);
 
@@ -688,6 +699,10 @@ public sealed partial class FailedInsightsServiceTests
         public Dictionary<string, ClassificationSnapshot> Snapshots { get; } = new(StringComparer.Ordinal);
         public ClassificationBulkReadStatus Status { get; set; } = ClassificationBulkReadStatus.Available;
         public Func<Task>? Gate { get; set; }
+        private readonly TaskCompletionSource _gateReached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Completes when a read first reaches <see cref="Gate"/>.</summary>
+        public Task GateReached => _gateReached.Task;
         public List<int> RequestedCounts { get; } = [];
         public int Reads => _reads;
 
@@ -701,11 +716,59 @@ public sealed partial class FailedInsightsServiceTests
             Interlocked.Increment(ref _reads);
             lock (RequestedCounts) RequestedCounts.Add(failureMessageIds.Count);
             // Like FailureClassificationReader, a cancelled read throws.
-            if (Gate is not null) await Gate().WaitAsync(cancellationToken);
+            if (Gate is not null)
+            {
+                var gate = Gate();
+                _gateReached.TrySetResult();
+                await gate.WaitAsync(cancellationToken);
+            }
             var snapshots = Status == ClassificationBulkReadStatus.Available
                 ? failureMessageIds.Where(Snapshots.ContainsKey).ToDictionary(id => id, id => Snapshots[id])
                 : new Dictionary<string, ClassificationSnapshot>();
             return new ClassificationBulkReadResult(Status, snapshots);
+        }
+    }
+
+    /// <summary>
+    /// Counts the callers that have joined a shared classification read. The inner cache registers
+    /// the caller on the shared flight before its call returns, so a counted caller is waiting on it.
+    /// </summary>
+    private sealed class JoinCountingCache(IStoreResultCache inner) : IStoreResultCache
+    {
+        private readonly object _gate = new();
+        private readonly List<(int Count, TaskCompletionSource Signal)> _waiters = [];
+        private int _joins;
+
+        public Task WaitForEnrichmentJoinsAsync(int count)
+        {
+            lock (_gate)
+            {
+                if (_joins >= count) return Task.CompletedTask;
+                var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _waiters.Add((count, signal));
+                return signal.Task;
+            }
+        }
+
+        public Task<T> GetOrCreateAsync<T>(string key, TimeSpan ttl, Func<Task<T>> factory) => Joined(key, inner.GetOrCreateAsync(key, ttl, factory));
+
+        public Task<T> RefreshAsync<T>(string key, TimeSpan ttl, Func<Task<T>> factory) => Joined(key, inner.RefreshAsync(key, ttl, factory));
+
+        public void Remove(string key) => inner.Remove(key);
+
+        private Task<T> Joined<T>(string key, Task<T> flight)
+        {
+            if (!key.Contains(":enrichment:", StringComparison.Ordinal)) return flight;
+            lock (_gate)
+            {
+                _joins++;
+                foreach (var waiter in _waiters.Where(w => _joins >= w.Count).ToList())
+                {
+                    waiter.Signal.TrySetResult();
+                    _waiters.Remove(waiter);
+                }
+            }
+            return flight;
         }
     }
 
