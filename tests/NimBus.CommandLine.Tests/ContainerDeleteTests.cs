@@ -4,7 +4,7 @@ using NimBus.Core.Messages;
 using NimBus.MessageStore;
 using NimBus.MessageStore.Abstractions;
 using NimBus.MessageStore.States;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
@@ -13,12 +13,13 @@ namespace NimBus.CommandLine.Tests;
 /// event that blocks its session (a failure, or a pending hand-off). Deleting it left the session
 /// blocked by an event no one could see, and nothing left to skip.
 /// </summary>
-[Collection("Console output")]
+[DoNotParallelize]
+[TestClass]
 public sealed class ContainerDeleteTests
 {
     private const string Endpoint = "Crm";
 
-    [Fact]
+    [TestMethod]
     public async Task Delete_by_status_keeps_events_that_block_their_session()
     {
         var store = RecordingStore.Create();
@@ -29,11 +30,11 @@ public sealed class ContainerDeleteTests
         var kept = await Container.RemoveMessagesFromCosmosDB(
             store.Store, Endpoint, new List<string> { "Failed", "Pending", "DeadLettered" });
 
-        Assert.Equal(2, kept);
-        Assert.Equal(new[] { "dead-1" }, store.Removed);
+        Assert.AreEqual(2, kept);
+        Assert.AreSequenceEqual(new[] { "dead-1" }, store.Removed);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task Event_delete_keeps_an_event_that_blocks_its_session()
     {
         var store = RecordingStore.Create();
@@ -41,11 +42,11 @@ public sealed class ContainerDeleteTests
 
         var kept = await Container.RemoveMessageFromCosmosDB(store.Store, Endpoint, "failed-1");
 
-        Assert.Equal(1, kept);
-        Assert.Empty(store.Removed);
+        Assert.AreEqual(1, kept);
+        Assert.IsEmpty(store.Removed);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task Event_delete_removes_an_event_that_does_not_block_its_session()
     {
         var store = RecordingStore.Create();
@@ -53,8 +54,8 @@ public sealed class ContainerDeleteTests
 
         var kept = await Container.RemoveMessageFromCosmosDB(store.Store, Endpoint, "dead-1");
 
-        Assert.Equal(0, kept);
-        Assert.Equal(new[] { "dead-1" }, store.Removed);
+        Assert.AreEqual(0, kept);
+        Assert.AreSequenceEqual(new[] { "dead-1" }, store.Removed);
     }
 
     /// <summary>

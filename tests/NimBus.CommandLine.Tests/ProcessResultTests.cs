@@ -1,25 +1,26 @@
 #pragma warning disable CA1707, CA2007
 using NimBus.CommandLine;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
+[TestClass]
 public class ProcessResultTests
 {
-    [Fact]
+    [TestMethod]
     public void Succeeded_IsTrueWhenExitCodeIsZero()
     {
         var result = new ProcessResult(0, "output", "");
-        Assert.True(result.Succeeded);
+        Assert.IsTrue(result.Succeeded);
     }
 
-    [Theory]
-    [InlineData(1)]
-    [InlineData(-1)]
-    [InlineData(255)]
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(-1)]
+    [DataRow(255)]
     public void Succeeded_IsFalseWhenExitCodeIsNonZero(int exitCode)
     {
         var result = new ProcessResult(exitCode, "", "error");
-        Assert.False(result.Succeeded);
+        Assert.IsFalse(result.Succeeded);
     }
 }

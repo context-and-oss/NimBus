@@ -2,7 +2,7 @@
 using System.Net;
 using System.Text;
 using NimBus.CommandLine;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
@@ -12,25 +12,28 @@ namespace NimBus.CommandLine.Tests;
 /// that came from somewhere else, and the flat-container address must come from the
 /// feed's service index rather than nuget.org's path layout.
 /// </summary>
-public sealed class PlatformFeedSecurityTests : IDisposable
+[TestClass]
+public sealed class PlatformFeedSecurityTests
 {
     private const string Token = "pat-that-must-not-leak";
 
-    private readonly string _cache;
+    private string _cache = string.Empty;
 
-    public PlatformFeedSecurityTests()
+    [TestInitialize]
+    public void Initialize()
     {
         _cache = Path.Combine(Path.GetTempPath(), "NimBusTests", Guid.NewGuid().ToString("N"));
     }
 
-    public void Dispose()
+    [TestCleanup]
+    public void Cleanup()
     {
         if (Directory.Exists(_cache)) Directory.Delete(_cache, recursive: true);
     }
 
     // ---- credential scoping -------------------------------------------------
 
-    [Fact]
+    [TestMethod]
     public async Task NoFeedConfigured_NeverSendsTheTokenToThePublicDefault()
     {
         // With no feed set the default is nuget.org. A PAT for the customer's private
@@ -38,35 +41,41 @@ public sealed class PlatformFeedSecurityTests : IDisposable
         var handler = new StubHandler();
         var source = new NuGetPackageSource(new HttpClient(handler), feed: null, token: Token, "NIMBUS_ARTIFACT_FEED_TOKEN");
 
-        await Assert.ThrowsAsync<CommandException>(() => Download(source));
+        await Assert.ThrowsExactlyAsync<CommandException>(() => Download(source));
 
-        Assert.All(handler.AuthorizationHeaders, header => Assert.Null(header));
+        foreach (var header in handler.AuthorizationHeaders)
+        {
+            Assert.IsNull(header);
+        }
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ConfiguredFeed_SendsTheToken()
     {
         var handler = new StubHandler();
         var source = new NuGetPackageSource(new HttpClient(handler), "https://pkgs.example/feed", Token, "NIMBUS_PLATFORM_FEED_TOKEN");
 
-        await Assert.ThrowsAsync<CommandException>(() => Download(source));
+        await Assert.ThrowsExactlyAsync<CommandException>(() => Download(source));
 
         var expected = Convert.ToBase64String(Encoding.UTF8.GetBytes($"nb:{Token}"));
-        Assert.Contains(handler.AuthorizationHeaders, header => header == $"Basic {expected}");
+        Assert.Contains(header => header == $"Basic {expected}", handler.AuthorizationHeaders);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task PlainHttpFeed_NeverSendsTheToken()
     {
         var handler = new StubHandler();
         var source = new NuGetPackageSource(new HttpClient(handler), "http://pkgs.example/feed", Token, "NIMBUS_PLATFORM_FEED_TOKEN");
 
-        await Assert.ThrowsAsync<CommandException>(() => Download(source));
+        await Assert.ThrowsExactlyAsync<CommandException>(() => Download(source));
 
-        Assert.All(handler.AuthorizationHeaders, header => Assert.Null(header));
+        foreach (var header in handler.AuthorizationHeaders)
+        {
+            Assert.IsNull(header);
+        }
     }
 
-    [Fact]
+    [TestMethod]
     public void ExplicitPlatformFeed_DoesNotBorrowTheArtifactToken()
     {
         // The documented leak: NIMBUS_ARTIFACT_FEED_TOKEN is exported for a private NimBus
@@ -78,11 +87,11 @@ public sealed class PlatformFeedSecurityTests : IDisposable
             artifactFeed: "https://pkgs.dev.azure.com/acme/_packaging/mirror/nuget",
             artifactToken: Token);
 
-        Assert.Equal("https://api.nuget.org", resolved.Feed);
-        Assert.Null(resolved.Token);
+        Assert.AreEqual("https://api.nuget.org", resolved.Feed);
+        Assert.IsNull(resolved.Token);
     }
 
-    [Fact]
+    [TestMethod]
     public void PlatformFeedVariable_UsesThePlatformTokenOnly()
     {
         var resolved = PlatformPackage.ResolveFeedCredentials(
@@ -92,11 +101,11 @@ public sealed class PlatformFeedSecurityTests : IDisposable
             artifactFeed: "https://pkgs.example/artifacts",
             artifactToken: Token);
 
-        Assert.Equal("https://pkgs.example/platform", resolved.Feed);
-        Assert.Equal("platform-token", resolved.Token);
+        Assert.AreEqual("https://pkgs.example/platform", resolved.Feed);
+        Assert.AreEqual("platform-token", resolved.Token);
     }
 
-    [Fact]
+    [TestMethod]
     public void ArtifactFeedFallback_KeepsTheArtifactTokenPairedWithIt()
     {
         // Falling back to the artifact feed is intended; the pair simply has to travel together.
@@ -107,14 +116,14 @@ public sealed class PlatformFeedSecurityTests : IDisposable
             artifactFeed: "https://pkgs.example/artifacts",
             artifactToken: Token);
 
-        Assert.Equal("https://pkgs.example/artifacts", resolved.Feed);
-        Assert.Equal(Token, resolved.Token);
-        Assert.Equal(PackagedArtifactSource.FeedTokenEnvironmentVariable, resolved.TokenVariable);
+        Assert.AreEqual("https://pkgs.example/artifacts", resolved.Feed);
+        Assert.AreEqual(Token, resolved.Token);
+        Assert.AreEqual(PackagedArtifactSource.FeedTokenEnvironmentVariable, resolved.TokenVariable);
     }
 
     // ---- feed addressing ----------------------------------------------------
 
-    [Fact]
+    [TestMethod]
     public async Task DownloadUrl_ComesFromTheServiceIndex_NotNugetOrgsLayout()
     {
         // Azure Artifacts serves PackageBaseAddress at /nuget/v3/flat2, not /v3-flatcontainer.
@@ -128,37 +137,37 @@ public sealed class PlatformFeedSecurityTests : IDisposable
             """);
         var source = new NuGetPackageSource(new HttpClient(handler), feed, token: null, "NIMBUS_PLATFORM_FEED_TOKEN");
 
-        await Assert.ThrowsAsync<CommandException>(() => Download(source));
+        await Assert.ThrowsExactlyAsync<CommandException>(() => Download(source));
 
         Assert.Contains(
             $"{feed}/v3/flat2/acme.contracts/1.4.0/acme.contracts.1.4.0.nupkg",
             handler.Urls);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task FeedWithoutSuppliedIndex_FallsBackToTheFlatContainerPath()
     {
         // A mirror that does not serve an index still works when it uses nuget.org's layout.
         var handler = new StubHandler(indexStatus: HttpStatusCode.NotFound);
         var source = new NuGetPackageSource(new HttpClient(handler), "https://pkgs.example/feed", token: null, "NIMBUS_PLATFORM_FEED_TOKEN");
 
-        await Assert.ThrowsAsync<CommandException>(() => Download(source));
+        await Assert.ThrowsExactlyAsync<CommandException>(() => Download(source));
 
         Assert.Contains(
             "https://pkgs.example/feed/v3-flatcontainer/acme.contracts/1.4.0/acme.contracts.1.4.0.nupkg",
             handler.Urls);
     }
 
-    [Theory]
-    [InlineData("1.4.0", "1.4.0")]
-    [InlineData("1.4.0.0", "1.4.0")]
-    [InlineData("1.04.0", "1.4.0")]
-    [InlineData("1.4", "1.4.0")]
-    [InlineData("1.4.0-RC1", "1.4.0-rc1")]
-    [InlineData("1.4.0+build.7", "1.4.0")]
+    [TestMethod]
+    [DataRow("1.4.0", "1.4.0")]
+    [DataRow("1.4.0.0", "1.4.0")]
+    [DataRow("1.04.0", "1.4.0")]
+    [DataRow("1.4", "1.4.0")]
+    [DataRow("1.4.0-RC1", "1.4.0-rc1")]
+    [DataRow("1.4.0+build.7", "1.4.0")]
     public void Version_IsNuGetNormalizedForTheUrl(string supplied, string expected)
     {
-        Assert.Equal(expected, NuGetPackageSource.NormalizeVersion(supplied));
+        Assert.AreEqual(expected, NuGetPackageSource.NormalizeVersion(supplied));
     }
 
     private static Task Download(NuGetPackageSource source) =>

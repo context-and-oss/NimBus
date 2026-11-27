@@ -1,6 +1,6 @@
 #pragma warning disable CA1707, CA2007
 using McMaster.Extensions.CommandLineUtils;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
@@ -9,31 +9,32 @@ namespace NimBus.CommandLine.Tests;
 /// silently change command names, option names, required flags or shared-option wiring.
 /// Help text is deliberately not snapshotted.
 /// </summary>
+[TestClass]
 public class CliApplicationFactoryTests
 {
-    [Fact]
+    [TestMethod]
     public void Top_level_commands_are_stable()
     {
         using var app = CliApplicationFactory.Create();
 
         var names = app.Commands.Select(c => c.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
 
-        Assert.Equal(
+        Assert.AreSequenceEqual(
             new[] { "asyncapi", "catalog", "container", "deploy", "endpoint", "infra", "setup", "topology" },
             names);
     }
 
-    [Fact]
+    [TestMethod]
     public void Command_tree_with_options_and_required_flags_is_stable()
     {
         using var app = CliApplicationFactory.Create();
 
         var actual = Describe(app).ToArray();
 
-        Assert.Equal(ExpectedTree, actual);
+        Assert.AreSequenceEqual(ExpectedTree, actual);
     }
 
-    [Fact]
+    [TestMethod]
     public void Shared_connection_options_are_the_same_instance_across_commands()
     {
         using var app = CliApplicationFactory.Create();
@@ -41,27 +42,27 @@ public class CliApplicationFactoryTests
         var sbOptions = FindOptions(app, "sb-connection-string").Distinct().ToArray();
         var dbOptions = FindOptions(app, "db-connection-string").Distinct().ToArray();
 
-        Assert.Single(sbOptions);
-        Assert.Single(dbOptions);
+        Assert.ContainsSingle(sbOptions);
+        Assert.ContainsSingle(dbOptions);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task No_subcommand_shows_help_and_returns_1()
     {
         using var app = CliApplicationFactory.Create();
         app.Out = TextWriter.Null;
 
-        Assert.Equal(1, await app.ExecuteAsync(Array.Empty<string>()));
+        Assert.AreEqual(1, await app.ExecuteAsync(Array.Empty<string>()));
     }
 
-    [Fact]
+    [TestMethod]
     public async Task Missing_required_option_fails_validation_without_executing()
     {
         using var app = CliApplicationFactory.Create();
         app.Out = TextWriter.Null;
         app.Error = TextWriter.Null;
 
-        Assert.NotEqual(0, await app.ExecuteAsync(new[] { "infra", "apply" }));
+        Assert.AreNotEqual(0, await app.ExecuteAsync(new[] { "infra", "apply" }));
     }
 
     private static IEnumerable<string> Describe(CommandLineApplication command, string path = "nb")

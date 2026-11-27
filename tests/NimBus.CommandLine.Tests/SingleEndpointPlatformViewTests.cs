@@ -2,12 +2,13 @@
 using NimBus.Core;
 using NimBus.Core.Endpoints;
 using NimBus.Core.Events;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
 // The per-service AsyncAPI document narrows consumers to one endpoint, but the unmatched
 // consumer's filter excludes every key claimed on the platform (Spec 045 §3).
+[TestClass]
 public sealed class SingleEndpointPlatformViewTests
 {
     [RoutingKey(nameof(Instance))]
@@ -41,7 +42,7 @@ public sealed class SingleEndpointPlatformViewTests
         }
     }
 
-    [Fact]
+    [TestMethod]
     public void GetClaimedRoutingKeys_ForwardsToTheWholePlatform()
     {
         var platform = new ViewPlatform();
@@ -50,7 +51,7 @@ public sealed class SingleEndpointPlatformViewTests
 
         var claimed = view.GetClaimedRoutingKeys(new EventType<ViewKeyedEvent>());
 
-        Assert.Equal(new[] { "01", "02" }, claimed);
-        Assert.Single(view.GetConsumers(new EventType<ViewKeyedEvent>()));
+        Assert.AreSequenceEqual(new[] { "01", "02" }, claimed);
+        Assert.ContainsSingle(view.GetConsumers(new EventType<ViewKeyedEvent>()));
     }
 }

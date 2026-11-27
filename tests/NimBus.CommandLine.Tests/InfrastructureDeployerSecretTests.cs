@@ -1,13 +1,15 @@
-#pragma warning disable CA1707, CA1861, CA2007
+#pragma warning disable CA1707, CA2007
+#pragma warning disable CA1861
 
 using System.Text.Json;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
+[TestClass]
 public sealed class InfrastructureDeployerSecretTests
 {
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_KeepsEveryDeploymentSecretOutOfAzureCliArguments()
     {
         const string sqlPassword = "sql-password-marker";
@@ -33,27 +35,26 @@ public sealed class InfrastructureDeployerSecretTests
 
         await deployer.ApplyAsync(options, CancellationToken.None);
 
-        Assert.Equal(2, azureCli.Deployments.Count);
-        Assert.All(
-            azureCli.Deployments,
-            deployment =>
-            {
-                Assert.DoesNotContain(deployment.Arguments, argument => argument.Contains(sqlPassword, StringComparison.Ordinal));
-                Assert.DoesNotContain(deployment.Arguments, argument => argument.Contains(identityPassword, StringComparison.Ordinal));
-                Assert.DoesNotContain(deployment.Arguments, argument => argument.Contains(RecordingAzureCliRunner.InstrumentationKey, StringComparison.Ordinal));
-            });
+        Assert.AreEqual(2, azureCli.Deployments.Count);
+        foreach (var deployment in azureCli.Deployments)
+        {
+            Assert.DoesNotContain(argument => argument.Contains(sqlPassword, StringComparison.Ordinal), deployment.Arguments);
+            Assert.DoesNotContain(argument => argument.Contains(identityPassword, StringComparison.Ordinal), deployment.Arguments);
+            Assert.DoesNotContain(argument => argument.Contains(RecordingAzureCliRunner.InstrumentationKey, StringComparison.Ordinal), deployment.Arguments);
 
-        Assert.Equal(sqlPassword, azureCli.Deployments[0].SecureParameters["sqlAdminPassword"]);
-        Assert.Equal(RecordingAzureCliRunner.InstrumentationKey, azureCli.Deployments[1].SecureParameters["instrumentationKey"]);
+        }
+
+        Assert.AreEqual(sqlPassword, azureCli.Deployments[0].SecureParameters["sqlAdminPassword"]);
+        Assert.AreEqual(RecordingAzureCliRunner.InstrumentationKey, azureCli.Deployments[1].SecureParameters["instrumentationKey"]);
         Assert.Contains(sqlPassword, azureCli.Deployments[1].SecureParameters["sqlConnectionString"], StringComparison.Ordinal);
-        Assert.Equal(identityPassword, azureCli.Deployments[1].SecureParameters["identityAdminPassword"]);
+        Assert.AreEqual(identityPassword, azureCli.Deployments[1].SecureParameters["identityAdminPassword"]);
     }
 
     /// <summary>
     /// Issue #391: an external connection string reached only the WebApp, so the Resolver
     /// started with no storage setting. Both deployments now get it, as a secure parameter.
     /// </summary>
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_PassesTheExternalSqlConnectionStringToBothDeploymentsAsASecureParameter()
     {
         const string connectionString = "Server=tcp:external.example.net,1433;Initial Catalog=MessageDatabase;Password=external-sql-marker;";
@@ -72,25 +73,24 @@ public sealed class InfrastructureDeployerSecretTests
 
         await deployer.ApplyAsync(options, CancellationToken.None);
 
-        Assert.Equal(2, azureCli.Deployments.Count);
-        Assert.All(
-            azureCli.Deployments,
-            deployment =>
-            {
-                Assert.DoesNotContain(deployment.Arguments, argument => argument.Contains("external-sql-marker", StringComparison.Ordinal));
-                Assert.Equal(connectionString, deployment.SecureParameters["sqlConnectionString"]);
-            });
+        Assert.AreEqual(2, azureCli.Deployments.Count);
+        foreach (var deployment in azureCli.Deployments)
+        {
+            Assert.DoesNotContain(argument => argument.Contains("external-sql-marker", StringComparison.Ordinal), deployment.Arguments);
+            Assert.AreEqual(connectionString, deployment.SecureParameters["sqlConnectionString"]);
+
+        }
         Assert.Contains("sqlMode=external", azureCli.Deployments[0].Arguments);
-        Assert.False(azureCli.Deployments[0].SecureParameters.ContainsKey("sqlAdminPassword"));
+        Assert.IsFalse(azureCli.Deployments[0].SecureParameters.ContainsKey("sqlAdminPassword"));
     }
 
     /// <summary>
     /// The core template builds a provisioned server's connection string itself, and a Cosmos
     /// deployment has none, so neither passes one to the core deployment.
     /// </summary>
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
     public async Task ApplyAsync_PassesNoSqlConnectionStringToTheCoreDeploymentOutsideExternalMode(bool provisionedSql)
     {
         var azureCli = new RecordingAzureCliRunner();
@@ -110,11 +110,11 @@ public sealed class InfrastructureDeployerSecretTests
 
         await deployer.ApplyAsync(options, CancellationToken.None);
 
-        Assert.False(azureCli.Deployments[0].SecureParameters.ContainsKey("sqlConnectionString"));
-        Assert.DoesNotContain(azureCli.Deployments[0].Arguments, argument => argument.StartsWith("sqlConnectionString=", StringComparison.Ordinal));
+        Assert.IsFalse(azureCli.Deployments[0].SecureParameters.ContainsKey("sqlConnectionString"));
+        Assert.DoesNotContain(argument => argument.StartsWith("sqlConnectionString=", StringComparison.Ordinal), azureCli.Deployments[0].Arguments);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_LeavesApplicationInsightsApiKeysAlone()
     {
         // The Application Insights query API stopped accepting API keys on 2026-03-31. The
@@ -132,9 +132,9 @@ public sealed class InfrastructureDeployerSecretTests
 
         await deployer.ApplyAsync(options, CancellationToken.None);
 
-        Assert.DoesNotContain(azureCli.Commands, command => command.Contains("api-key", StringComparer.Ordinal));
+        Assert.DoesNotContain(command => command.Contains("api-key", StringComparer.Ordinal), azureCli.Commands);
         var webAppDeployment = azureCli.Deployments[1];
-        Assert.False(webAppDeployment.SecureParameters.ContainsKey("apiKey"));
-        Assert.DoesNotContain(webAppDeployment.Arguments, argument => argument.StartsWith("apiKey=", StringComparison.Ordinal));
+        Assert.IsFalse(webAppDeployment.SecureParameters.ContainsKey("apiKey"));
+        Assert.DoesNotContain(argument => argument.StartsWith("apiKey=", StringComparison.Ordinal), webAppDeployment.Arguments);
     }
 }

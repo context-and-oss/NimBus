@@ -1,14 +1,16 @@
-#pragma warning disable CA1707, CA1861, CA2007
+#pragma warning disable CA1707, CA2007
+#pragma warning disable CA1861
 
 using System.ComponentModel;
 using System.Diagnostics;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
+[TestClass]
 public sealed class ProcessRunnerTests
 {
-    [Fact]
+    [TestMethod]
     public async Task RunAsync_CancellationTerminatesProcessTree()
     {
         var parentPidFile = Path.Combine(Path.GetTempPath(), $"nimbus-parent-{Guid.NewGuid():N}.pid");
@@ -37,12 +39,12 @@ public sealed class ProcessRunnerTests
                 System.Globalization.CultureInfo.InvariantCulture);
             cancellation.Cancel();
 
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+            await Assert.ThrowsAsync<OperationCanceledException>(() => run);
 
-            Assert.True(
+            Assert.IsTrue(
                 WaitForProcessExit(parentProcessId.Value),
                 $"Parent process {parentProcessId} remained alive after cancellation.");
-            Assert.True(
+            Assert.IsTrue(
                 WaitForProcessExit(descendantProcessId.Value),
                 $"Descendant process {descendantProcessId} remained alive after cancellation.");
         }
@@ -55,7 +57,7 @@ public sealed class ProcessRunnerTests
         }
     }
 
-    [Fact]
+    [TestMethod]
     public async Task RunAsync_CancellationPreservesOperationCanceledWhenTerminationFails()
     {
         var pidFile = Path.Combine(Path.GetTempPath(), $"nimbus-race-{Guid.NewGuid():N}.pid");
@@ -85,10 +87,10 @@ public sealed class ProcessRunnerTests
             // The wide margin absorbs scheduling delays on loaded CI runners.
             var completed = await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(20)));
 
-            Assert.Same(run, completed);
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
-            Assert.Equal(1, termination.KillCalls);
-            Assert.Equal(1, termination.WaitCalls);
+            Assert.AreSame(run, completed);
+            await Assert.ThrowsAsync<OperationCanceledException>(() => run);
+            Assert.AreEqual(1, termination.KillCalls);
+            Assert.AreEqual(1, termination.WaitCalls);
         }
         finally
         {

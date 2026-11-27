@@ -1,6 +1,6 @@
 #pragma warning disable CA1707, CA2007
 
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
@@ -9,6 +9,7 @@ namespace NimBus.CommandLine.Tests;
 /// override wins, otherwise the override recorded on the resource group, otherwise the
 /// derived name. The resource-name postfix follows the same rule.
 /// </summary>
+[TestClass]
 public sealed class TopologyNamespaceResolutionTests
 {
     private static RecordingAzureCliRunner WithTags(string tagsJson) => new()
@@ -22,26 +23,26 @@ public sealed class TopologyNamespaceResolutionTests
     /// Regression: a failed tag read counted as "no tags", so a postfixed deployment's apps were
     /// addressed by their un-postfixed names.
     /// </summary>
-    [Fact]
+    [TestMethod]
     public async Task ResolveNamesAsync_AFailedTagReadStopsTheCommand()
     {
         var azureCli = new RecordingAzureCliRunner { FailWhen = arguments => arguments.Contains("group") };
 
-        await Assert.ThrowsAsync<CommandException>(() => ServiceBusTopologyProvisioner.ResolveNamesAsync(
+        await Assert.ThrowsExactlyAsync<CommandException>(() => ServiceBusTopologyProvisioner.ResolveNamesAsync(
             azureCli, new TopologyOptions("nimbus", "dev", "rg-nimbus-dev"), CancellationToken.None));
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ResolveNamesAsync_FollowsTheRecordedOverride()
     {
         var azureCli = WithTags("""{"nimbus-service-bus-namespace":"sb-nimbus-dev-premium"}""");
 
         var names = await ServiceBusTopologyProvisioner.ResolveNamesAsync(azureCli, new TopologyOptions("nimbus", "dev", "rg-nimbus-dev"), CancellationToken.None);
 
-        Assert.Equal("sb-nimbus-dev-premium", names.ServiceBusNamespace);
+        Assert.AreEqual("sb-nimbus-dev-premium", names.ServiceBusNamespace);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ResolveNamesAsync_ExplicitOverrideWinsOverTheRecordedOne()
     {
         var azureCli = WithTags("""{"nimbus-service-bus-namespace":"sb-recorded"}""");
@@ -51,10 +52,10 @@ public sealed class TopologyNamespaceResolutionTests
             new TopologyOptions("nimbus", "dev", "rg-nimbus-dev", "sb-explicit-name"),
             CancellationToken.None);
 
-        Assert.Equal("sb-explicit-name", names.ServiceBusNamespace);
+        Assert.AreEqual("sb-explicit-name", names.ServiceBusNamespace);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ResolveNamesAsync_ExplicitNamespaceAndPostfixWinOverTheRecordedNamespace()
     {
         var azureCli = WithTags("""{"nimbus-service-bus-namespace":"sb-recorded","nimbus-resource-name-postfix":"avk"}""");
@@ -64,17 +65,17 @@ public sealed class TopologyNamespaceResolutionTests
             new TopologyOptions("nimbus", "dev", "rg-nimbus-dev", "sb-explicit-name", ResourceNamePostfix: "avk"),
             CancellationToken.None);
 
-        Assert.Equal("sb-explicit-name", names.ServiceBusNamespace);
-        Assert.Equal("cosmos-nimbus-dev-avk", names.CosmosAccountName);
+        Assert.AreEqual("sb-explicit-name", names.ServiceBusNamespace);
+        Assert.AreEqual("cosmos-nimbus-dev-avk", names.CosmosAccountName);
     }
 
     /// <summary>Regression: with both options explicit the tags were never read, so a mistyped postfix went unnoticed.</summary>
-    [Fact]
+    [TestMethod]
     public async Task ResolveNamesAsync_ExplicitNamespaceDoesNotSkipThePostfixCheck()
     {
         var azureCli = WithTags("""{"nimbus-resource-name-postfix":"avk"}""");
 
-        var error = await Assert.ThrowsAsync<CommandException>(() => ServiceBusTopologyProvisioner.ResolveNamesAsync(
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() => ServiceBusTopologyProvisioner.ResolveNamesAsync(
             azureCli,
             new TopologyOptions("nimbus", "dev", "rg-nimbus-dev", "sb-explicit-name", ResourceNamePostfix: "avx"),
             CancellationToken.None));
@@ -82,34 +83,34 @@ public sealed class TopologyNamespaceResolutionTests
         Assert.Contains("'avk'", error.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ResolveNamesAsync_WithoutARecordKeepsTheDerivedName()
     {
         var azureCli = WithTags("null");
 
         var names = await ServiceBusTopologyProvisioner.ResolveNamesAsync(azureCli, new TopologyOptions("nimbus", "dev", "rg-nimbus-dev"), CancellationToken.None);
 
-        Assert.Equal("sb-nimbus-dev", names.ServiceBusNamespace);
-        Assert.Null(names.ResourceNamePostfix);
+        Assert.AreEqual("sb-nimbus-dev", names.ServiceBusNamespace);
+        Assert.IsNull(names.ResourceNamePostfix);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ResolveNamesAsync_FollowsTheRecordedPostfix()
     {
         var azureCli = WithTags("""{"nimbus-resource-name-postfix":"avk"}""");
 
         var names = await ServiceBusTopologyProvisioner.ResolveNamesAsync(azureCli, new TopologyOptions("nimbus", "dev", "rg-nimbus-dev"), CancellationToken.None);
 
-        Assert.Equal("sb-nimbus-dev-avk", names.ServiceBusNamespace);
-        Assert.Equal("avk", names.ResourceNamePostfix);
+        Assert.AreEqual("sb-nimbus-dev-avk", names.ServiceBusNamespace);
+        Assert.AreEqual("avk", names.ResourceNamePostfix);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ResolveNamesAsync_PostfixDifferentFromTheRecordedOneFails()
     {
         var azureCli = WithTags("""{"nimbus-resource-name-postfix":"avk"}""");
 
-        var error = await Assert.ThrowsAsync<CommandException>(() => ServiceBusTopologyProvisioner.ResolveNamesAsync(
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() => ServiceBusTopologyProvisioner.ResolveNamesAsync(
             azureCli,
             new TopologyOptions("nimbus", "dev", "rg-nimbus-dev", ResourceNamePostfix: "other"),
             CancellationToken.None));

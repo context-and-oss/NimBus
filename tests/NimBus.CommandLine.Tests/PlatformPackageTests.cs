@@ -2,7 +2,7 @@
 using System.IO.Compression;
 using System.Net;
 using NimBus.CommandLine;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
@@ -11,11 +11,13 @@ namespace NimBus.CommandLine.Tests;
 /// lets a deployment provision their endpoints and show their platform in the management UI
 /// without a NimBus clone or a build of their solution.
 /// </summary>
-public sealed class PlatformPackageTests : IDisposable
+[TestClass]
+public sealed class PlatformPackageTests
 {
     private readonly List<string> _tempDirectories = new();
 
-    public void Dispose()
+    [TestCleanup]
+    public void Cleanup()
     {
         foreach (var directory in _tempDirectories.Where(Directory.Exists))
         {
@@ -23,32 +25,32 @@ public sealed class PlatformPackageTests : IDisposable
         }
     }
 
-    [Theory]
-    [InlineData("Acme.Contracts@1.4.0", "Acme.Contracts", "1.4.0")]
-    [InlineData(" Acme.Contracts @ 1.4.0-rc.1 ", "Acme.Contracts", "1.4.0-rc.1")]
+    [TestMethod]
+    [DataRow("Acme.Contracts@1.4.0", "Acme.Contracts", "1.4.0")]
+    [DataRow(" Acme.Contracts @ 1.4.0-rc.1 ", "Acme.Contracts", "1.4.0-rc.1")]
     public void ParseReference_SplitsIdAndVersion(string reference, string expectedId, string expectedVersion)
     {
         var (id, version) = PlatformPackage.ParseReference(reference);
 
-        Assert.Equal(expectedId, id);
-        Assert.Equal(expectedVersion, version);
+        Assert.AreEqual(expectedId, id);
+        Assert.AreEqual(expectedVersion, version);
     }
 
     // The catalog decides the Service Bus topology, so a floating version would let a
     // contracts release change routing without a reviewed change.
-    [Theory]
-    [InlineData("Acme.Contracts")]
-    [InlineData("Acme.Contracts@")]
-    [InlineData("@1.0.0")]
-    [InlineData("Acme@1.0.0@extra")]
+    [TestMethod]
+    [DataRow("Acme.Contracts")]
+    [DataRow("Acme.Contracts@")]
+    [DataRow("@1.0.0")]
+    [DataRow("Acme@1.0.0@extra")]
     public void ParseReference_RequiresAnExplicitVersion(string reference)
     {
-        var exception = Assert.Throws<CommandException>(() => PlatformPackage.ParseReference(reference));
+        var exception = Assert.ThrowsExactly<CommandException>(() => PlatformPackage.ParseReference(reference));
 
         Assert.Contains("<PackageId>@<Version>", exception.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ResolveAsync_LoadsThePlatformFromThePackage()
     {
         // The test assembly exposes two platforms, so the type name disambiguates —
@@ -63,13 +65,13 @@ public sealed class PlatformPackageTests : IDisposable
             CancellationToken.None,
             NewCacheRoot());
 
-        Assert.Equal("Acme.Contracts", resolved.PackageId);
-        Assert.Equal("1.4.0", resolved.Version);
+        Assert.AreEqual("Acme.Contracts", resolved.PackageId);
+        Assert.AreEqual("1.4.0", resolved.Version);
         Assert.Contains(nameof(PublicLoaderTestPlatform), resolved.PlatformTypeName, StringComparison.Ordinal);
-        Assert.IsType<PublicLoaderTestPlatform>(resolved.CreateFactory()());
+        Assert.IsExactInstanceOfType<PublicLoaderTestPlatform>(resolved.CreateFactory()());
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ResolveAsync_PrefersNet10OverOlderTargetFrameworks()
     {
         var package = BuildPackage(
@@ -88,14 +90,14 @@ public sealed class PlatformPackageTests : IDisposable
         Assert.Contains($"net10.0{Path.DirectorySeparatorChar}", resolved.PrimaryAssemblyPath, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ResolveAsync_PackageWithoutAPlatform_ExplainsWhatIsRequired()
     {
         // A package that carries no IPlatform at all — the common mistake of pointing at
         // the wrong package in a solution.
         var package = BuildPackageWithoutAssemblies();
 
-        var exception = await Assert.ThrowsAsync<CommandException>(() => PlatformPackage.ResolveAsync(
+        var exception = await Assert.ThrowsExactlyAsync<CommandException>(() => PlatformPackage.ResolveAsync(
             new HttpClient(new StubHandler(package)),
             "Acme.Contracts@1.4.0",
             "https://feed.example",
@@ -106,10 +108,10 @@ public sealed class PlatformPackageTests : IDisposable
         Assert.Contains("lib/", exception.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ResolveAsync_MissingPackage_NamesTheFeedVariable()
     {
-        var exception = await Assert.ThrowsAsync<CommandException>(() => PlatformPackage.ResolveAsync(
+        var exception = await Assert.ThrowsExactlyAsync<CommandException>(() => PlatformPackage.ResolveAsync(
             new HttpClient(new StubHandler(HttpStatusCode.NotFound)),
             "Acme.Contracts@9.9.9",
             "https://feed.example",

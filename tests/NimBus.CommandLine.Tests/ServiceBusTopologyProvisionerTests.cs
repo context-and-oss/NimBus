@@ -8,13 +8,14 @@ using NimBus.Core.Endpoints;
 using NimBus.Core.Events;
 using NimBus.Core.Messages;
 using NimBus.ServiceBus.Provisioning;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
+[TestClass]
 public sealed class ServiceBusTopologyProvisionerTests
 {
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_CreatesSessionEnabledDeferredSubscriptionsAndExpectedRules()
     {
         var client = new RecordingAdministrationClient();
@@ -22,21 +23,21 @@ public sealed class ServiceBusTopologyProvisionerTests
 
         await sut.ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None);
 
-        Assert.Contains(client.CreatedSubscriptions, x => x.TopicName == "orders" && x.SubscriptionName == "Deferred" && x.RequiresSession);
-        Assert.Contains(client.CreatedSubscriptions, x => x.TopicName == "orders" && x.SubscriptionName == "DeferredProcessor" && !x.RequiresSession);
+        Assert.Contains(x => x.TopicName == "orders" && x.SubscriptionName == "Deferred" && x.RequiresSession, client.CreatedSubscriptions);
+        Assert.Contains(x => x.TopicName == "orders" && x.SubscriptionName == "DeferredProcessor" && !x.RequiresSession, client.CreatedSubscriptions);
 
-        Assert.Contains(client.DeletedRules, x => x.TopicName == "orders" && x.SubscriptionName == "orders" && x.RuleName == "$Default");
-        Assert.Contains(client.DeletedRules, x => x.TopicName == "orders" && x.SubscriptionName == Constants.ResolverId && x.RuleName == "$Default");
-        Assert.Contains(client.DeletedRules, x => x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredSubscriptionName && x.RuleName == "$Default");
-        Assert.Contains(client.DeletedRules, x => x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredProcessorId && x.RuleName == "$Default");
+        Assert.Contains(x => x.TopicName == "orders" && x.SubscriptionName == "orders" && x.RuleName == "$Default", client.DeletedRules);
+        Assert.Contains(x => x.TopicName == "orders" && x.SubscriptionName == Constants.ResolverId && x.RuleName == "$Default", client.DeletedRules);
+        Assert.Contains(x => x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredSubscriptionName && x.RuleName == "$Default", client.DeletedRules);
+        Assert.Contains(x => x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredProcessorId && x.RuleName == "$Default", client.DeletedRules);
 
-        Assert.Contains(client.CreatedRules, x => x.TopicName == "orders" && x.SubscriptionName == "orders" && x.Rule.Name == "to-orders");
-        Assert.Contains(client.CreatedRules, x => x.TopicName == "orders" && x.SubscriptionName == Constants.ResolverId && x.Rule.Name == "from-orders");
-        Assert.Contains(client.CreatedRules, x => x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredSubscriptionName && x.Rule.Name == "DeferredFilter");
-        Assert.Contains(client.CreatedRules, x => x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredProcessorId && x.Rule.Name == "DeferredProcessorFilter");
+        Assert.Contains(x => x.TopicName == "orders" && x.SubscriptionName == "orders" && x.Rule.Name == "to-orders", client.CreatedRules);
+        Assert.Contains(x => x.TopicName == "orders" && x.SubscriptionName == Constants.ResolverId && x.Rule.Name == "from-orders", client.CreatedRules);
+        Assert.Contains(x => x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredSubscriptionName && x.Rule.Name == "DeferredFilter", client.CreatedRules);
+        Assert.Contains(x => x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredProcessorId && x.Rule.Name == "DeferredProcessorFilter", client.CreatedRules);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_RecreatesDeferredSubscriptionsWhenSessionSupportMismatch()
     {
         var client = new RecordingAdministrationClient();
@@ -51,19 +52,19 @@ public sealed class ServiceBusTopologyProvisionerTests
 
         await sut.ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None);
 
-        Assert.Contains(client.DeletedSubscriptions, x => x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredSubscriptionName);
-        Assert.Contains(client.DeletedSubscriptions, x => x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredProcessorId);
+        Assert.Contains(x => x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredSubscriptionName, client.DeletedSubscriptions);
+        Assert.Contains(x => x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredProcessorId, client.DeletedSubscriptions);
 
-        var recreatedDeferred = Assert.Single(client.CreatedSubscriptions, x =>
-            x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredSubscriptionName);
-        var recreatedProcessor = Assert.Single(client.CreatedSubscriptions, x =>
-            x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredProcessorId);
+        var recreatedDeferred = Assert.ContainsSingle(x =>
+            x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredSubscriptionName, client.CreatedSubscriptions);
+        var recreatedProcessor = Assert.ContainsSingle(x =>
+            x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredProcessorId, client.CreatedSubscriptions);
 
-        Assert.True(recreatedDeferred.RequiresSession);
-        Assert.False(recreatedProcessor.RequiresSession);
+        Assert.IsTrue(recreatedDeferred.RequiresSession);
+        Assert.IsFalse(recreatedProcessor.RequiresSession);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_CrossTopicForwardRule_OnlyMatchesOriginalPublishes()
     {
         // Regression for the forwarding-loop bug: when an event type is produced AND
@@ -93,16 +94,16 @@ public sealed class ServiceBusTopologyProvisionerTests
         var sut = CreateProvisioner(client, new TestPlatform(crm, erp));
         await sut.ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None);
 
-        var crmToErpRule = Assert.Single(client.CreatedRules, r =>
-            r.TopicName == "CrmEndpoint" && r.SubscriptionName == "ErpEndpoint" && r.Rule.Name == "ContactCreated");
-        var erpToCrmRule = Assert.Single(client.CreatedRules, r =>
-            r.TopicName == "ErpEndpoint" && r.SubscriptionName == "CrmEndpoint" && r.Rule.Name == "ContactCreated");
+        var crmToErpRule = Assert.ContainsSingle(r =>
+            r.TopicName == "CrmEndpoint" && r.SubscriptionName == "ErpEndpoint" && r.Rule.Name == "ContactCreated", client.CreatedRules);
+        var erpToCrmRule = Assert.ContainsSingle(r =>
+            r.TopicName == "ErpEndpoint" && r.SubscriptionName == "CrmEndpoint" && r.Rule.Name == "ContactCreated", client.CreatedRules);
 
         var crmFilter = ((SqlRuleFilter)crmToErpRule.Rule.Filter).SqlExpression;
         var erpFilter = ((SqlRuleFilter)erpToCrmRule.Rule.Filter).SqlExpression;
 
-        Assert.Equal(NewContactCreatedFilter, crmFilter, StringComparer.Ordinal);
-        Assert.Equal(NewContactCreatedFilter, erpFilter, StringComparer.Ordinal);
+        Assert.AreEqual(NewContactCreatedFilter, crmFilter, StringComparer.Ordinal);
+        Assert.AreEqual(NewContactCreatedFilter, erpFilter, StringComparer.Ordinal);
     }
 
     private const string NewContactCreatedFilter =
@@ -134,7 +135,7 @@ public sealed class ServiceBusTopologyProvisionerTests
         return (client, sut, action);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_RealNamespace_UpdatesMismatchedForwarderRuleInPlace()
     {
         // Deleting and recreating the rule would leave a window in which publishes of the
@@ -143,15 +144,15 @@ public sealed class ServiceBusTopologyProvisionerTests
 
         await sut.ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None);
 
-        var updated = Assert.Single(client.UpdatedRules);
-        Assert.Equal(("CrmEndpoint", "ErpEndpoint", "ContactCreated"), (updated.TopicName, updated.SubscriptionName, updated.RuleName));
-        Assert.Equal(NewContactCreatedFilter, updated.Filter, StringComparer.Ordinal);
-        Assert.Equal(action, updated.Action, StringComparer.Ordinal);
-        Assert.DoesNotContain(client.DeletedRules, rule => rule.RuleName == "ContactCreated");
-        Assert.DoesNotContain(client.CreatedRules, rule => rule.Rule.Name == "ContactCreated");
+        var updated = Assert.ContainsSingle(client.UpdatedRules);
+        Assert.AreEqual(("CrmEndpoint", "ErpEndpoint", "ContactCreated"), (updated.TopicName, updated.SubscriptionName, updated.RuleName));
+        Assert.AreEqual(NewContactCreatedFilter, updated.Filter, StringComparer.Ordinal);
+        Assert.AreEqual(action, updated.Action, StringComparer.Ordinal);
+        Assert.DoesNotContain(rule => rule.RuleName == "ContactCreated", client.DeletedRules);
+        Assert.DoesNotContain(rule => rule.Rule.Name == "ContactCreated", client.CreatedRules);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_Emulator_RecreatesMismatchedRule()
     {
         // The emulator's admin endpoint rejects a PUT for a rule that exists, so it keeps
@@ -160,35 +161,38 @@ public sealed class ServiceBusTopologyProvisionerTests
 
         await sut.ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None);
 
-        Assert.Empty(client.UpdatedRules);
-        Assert.Equal(
+        Assert.IsEmpty(client.UpdatedRules);
+        Assert.AreSequenceEqual(
             new[] { "delete CrmEndpoint/ErpEndpoint/ContactCreated", "create CrmEndpoint/ErpEndpoint/ContactCreated" },
             client.Operations);
-        var created = Assert.Single(client.CreatedRules).Rule;
-        Assert.Equal(NewContactCreatedFilter, ((SqlRuleFilter)created.Filter).SqlExpression, StringComparer.Ordinal);
-        Assert.Equal(action, ((SqlRuleAction)created.Action).SqlExpression, StringComparer.Ordinal);
+        var created = Assert.ContainsSingle(client.CreatedRules).Rule;
+        Assert.AreEqual(NewContactCreatedFilter, ((SqlRuleFilter)created.Filter).SqlExpression, StringComparer.Ordinal);
+        Assert.AreEqual(action, ((SqlRuleAction)created.Action).SqlExpression, StringComparer.Ordinal);
     }
 
-    [Theory]
-    [InlineData(RealNamespaceConnectionString)]
-    [InlineData(EmulatorConnectionString)]
+    [TestMethod]
+    [DataRow(RealNamespaceConnectionString)]
+    [DataRow(EmulatorConnectionString)]
     public async Task ApplyAsync_WhenEveryRuleMatches_WritesNoRule(string connectionString)
     {
         var client = new RecordingAdministrationClient();
         var sut = CreateProvisioner(client, CrmErpPlatform(), connectionString);
         await sut.ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None);
         // The first apply removes every $Default it should; nothing is left to clean up.
-        Assert.All(client.DeletedRules, rule => Assert.Equal(TopologyDescriptor.DefaultRuleName, rule.RuleName));
+        foreach (var rule in client.DeletedRules)
+        {
+            Assert.AreEqual(TopologyDescriptor.DefaultRuleName, rule.RuleName);
+        }
         client.ResetRecords();
 
         await sut.ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None);
 
-        Assert.Empty(client.UpdatedRules);
-        Assert.Empty(client.CreatedRules);
-        Assert.Empty(client.DeletedRules);
+        Assert.IsEmpty(client.UpdatedRules);
+        Assert.IsEmpty(client.CreatedRules);
+        Assert.IsEmpty(client.DeletedRules);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task Rebuilder_LegacyConstructor_UpdatesMismatchedForwarderRuleInPlace()
     {
         var (client, expected) = SeedSubscriptionWithPreviousForwarderRule();
@@ -196,16 +200,16 @@ public sealed class ServiceBusTopologyProvisionerTests
 
         await sut.EnsureSubscriptionAsync("CrmEndpoint", expected);
 
-        Assert.False(sut.IsEmulator);
-        var updated = Assert.Single(client.UpdatedRules);
-        Assert.Equal("ContactCreated", updated.RuleName);
-        Assert.Equal(NewContactCreatedFilter, updated.Filter, StringComparer.Ordinal);
-        Assert.Equal(expected.Rules.Single().Action, updated.Action, StringComparer.Ordinal);
-        Assert.Empty(client.CreatedRules);
-        Assert.DoesNotContain(client.DeletedRules, rule => rule.RuleName == "ContactCreated");
+        Assert.IsFalse(sut.IsEmulator);
+        var updated = Assert.ContainsSingle(client.UpdatedRules);
+        Assert.AreEqual("ContactCreated", updated.RuleName);
+        Assert.AreEqual(NewContactCreatedFilter, updated.Filter, StringComparer.Ordinal);
+        Assert.AreEqual(expected.Rules.Single().Action, updated.Action, StringComparer.Ordinal);
+        Assert.IsEmpty(client.CreatedRules);
+        Assert.DoesNotContain(rule => rule.RuleName == "ContactCreated", client.DeletedRules);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task Rebuilder_OnEmulator_RecreatesMismatchedForwarderRule()
     {
         var (client, expected) = SeedSubscriptionWithPreviousForwarderRule();
@@ -213,13 +217,13 @@ public sealed class ServiceBusTopologyProvisionerTests
 
         await sut.EnsureSubscriptionAsync("CrmEndpoint", expected);
 
-        Assert.True(sut.IsEmulator);
-        Assert.Empty(client.UpdatedRules);
-        Assert.Equal(
+        Assert.IsTrue(sut.IsEmulator);
+        Assert.IsEmpty(client.UpdatedRules);
+        Assert.AreSequenceEqual(
             new[] { "delete CrmEndpoint/ErpEndpoint/ContactCreated", "create CrmEndpoint/ErpEndpoint/ContactCreated" },
             client.Operations);
-        var created = Assert.Single(client.CreatedRules).Rule;
-        Assert.Equal(NewContactCreatedFilter, ((SqlRuleFilter)created.Filter).SqlExpression, StringComparer.Ordinal);
+        var created = Assert.ContainsSingle(client.CreatedRules).Rule;
+        Assert.AreEqual(NewContactCreatedFilter, ((SqlRuleFilter)created.Filter).SqlExpression, StringComparer.Ordinal);
     }
 
     /// <summary>
@@ -240,7 +244,7 @@ public sealed class ServiceBusTopologyProvisionerTests
         return (client, expected);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_WithMultipleEventsToSameConsumer_KeepsAllForwardingRules()
     {
         // Regression for the ForwardTo-comparison bug: when a producer endpoint emits
@@ -265,22 +269,22 @@ public sealed class ServiceBusTopologyProvisionerTests
         await sut.ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None);
 
         // The cross-topic forward subscription should be created exactly once and never deleted.
-        Assert.Single(client.CreatedSubscriptions, s =>
-            s.TopicName == "CrmEndpoint" && s.SubscriptionName == "ErpEndpoint");
-        Assert.DoesNotContain(client.DeletedSubscriptions, x =>
-            x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint");
+        Assert.ContainsSingle(s =>
+            s.TopicName == "CrmEndpoint" && s.SubscriptionName == "ErpEndpoint", client.CreatedSubscriptions);
+        Assert.DoesNotContain(x =>
+            x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint", client.DeletedSubscriptions);
 
         // All four forwarding rules must coexist — not just the alphabetically-last one.
         foreach (var eventName in new[] { "AccountCreated", "AccountUpdated", "ContactCreated", "ContactUpdated" })
         {
-            Assert.Contains(client.CreatedRules, r =>
+            Assert.Contains(r =>
                 r.TopicName == "CrmEndpoint" &&
                 r.SubscriptionName == "ErpEndpoint" &&
-                r.Rule.Name == eventName);
+                r.Rule.Name == eventName, client.CreatedRules);
         }
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_WithMatchingTopology_DoesNotRecreateSubscriptionsOrRules()
     {
         var client = new RecordingAdministrationClient();
@@ -316,14 +320,14 @@ public sealed class ServiceBusTopologyProvisionerTests
 
         await sut.ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None);
 
-        Assert.Empty(client.CreatedTopics);
-        Assert.Empty(client.CreatedSubscriptions);
-        Assert.Empty(client.DeletedSubscriptions);
-        Assert.Empty(client.CreatedRules);
-        Assert.Empty(client.DeletedRules);
+        Assert.IsEmpty(client.CreatedTopics);
+        Assert.IsEmpty(client.CreatedSubscriptions);
+        Assert.IsEmpty(client.DeletedSubscriptions);
+        Assert.IsEmpty(client.CreatedRules);
+        Assert.IsEmpty(client.DeletedRules);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_CreatesExactlyWhatTheDescriptorDescribes()
     {
         // The WebApp's subscription admin rebuilds a deleted subscription from
@@ -344,7 +348,7 @@ public sealed class ServiceBusTopologyProvisionerTests
         {
             var described = TopologyDescriptor.ForTopic(topicName, platform);
 
-            Assert.Equal(
+            Assert.AreSequenceEqual(
                 described.Select(subscription => subscription.Name).OrderBy(name => name, StringComparer.Ordinal),
                 client.CreatedSubscriptions
                     .Where(subscription => subscription.TopicName == topicName)
@@ -353,22 +357,22 @@ public sealed class ServiceBusTopologyProvisionerTests
 
             foreach (var expected in described)
             {
-                var created = Assert.Single(client.CreatedSubscriptions, subscription =>
-                    subscription.TopicName == topicName && subscription.SubscriptionName == expected.Name);
+                var created = Assert.ContainsSingle(subscription =>
+                    subscription.TopicName == topicName && subscription.SubscriptionName == expected.Name, client.CreatedSubscriptions);
 
-                Assert.Equal(expected.RequiresSession, created.RequiresSession);
-                Assert.Equal(expected.ForwardTo ?? string.Empty, created.ForwardTo ?? string.Empty);
+                Assert.AreEqual(expected.RequiresSession, created.RequiresSession);
+                Assert.AreEqual(expected.ForwardTo ?? string.Empty, created.ForwardTo ?? string.Empty);
 
                 // $Default is dropped everywhere the descriptor doesn't ask to keep it —
                 // a true-filter left in place hands the subscription the whole topic.
-                Assert.Equal(
+                Assert.AreEqual(
                     !expected.KeepDefaultRule,
                     client.DeletedRules.Any(rule =>
                         rule.TopicName == topicName &&
                         rule.SubscriptionName == expected.Name &&
                         rule.RuleName == TopologyDescriptor.DefaultRuleName));
 
-                Assert.Equal(
+                Assert.AreSequenceEqual(
                     expected.Rules.Select(rule => rule.Name).OrderBy(name => name, StringComparer.Ordinal),
                     client.CreatedRules
                         .Where(rule => rule.TopicName == topicName && rule.SubscriptionName == expected.Name)
@@ -377,15 +381,15 @@ public sealed class ServiceBusTopologyProvisionerTests
 
                 foreach (var expectedRule in expected.Rules)
                 {
-                    var createdRule = Assert.Single(client.CreatedRules, rule =>
+                    var createdRule = Assert.ContainsSingle(rule =>
                         rule.TopicName == topicName &&
                         rule.SubscriptionName == expected.Name &&
-                        rule.Rule.Name == expectedRule.Name).Rule;
+                        rule.Rule.Name == expectedRule.Name, client.CreatedRules).Rule;
 
                     // Ordinal: RuleMatches compares ordinally, so anything short of
                     // byte-identical churns the rule on the next apply.
-                    Assert.Equal(expectedRule.Filter, ((SqlRuleFilter)createdRule.Filter).SqlExpression, StringComparer.Ordinal);
-                    Assert.Equal(
+                    Assert.AreEqual(expectedRule.Filter, ((SqlRuleFilter)createdRule.Filter).SqlExpression, StringComparer.Ordinal);
+                    Assert.AreEqual(
                         expectedRule.Action ?? string.Empty,
                         (createdRule.Action as SqlRuleAction)?.SqlExpression ?? string.Empty,
                         StringComparer.Ordinal);
@@ -394,7 +398,7 @@ public sealed class ServiceBusTopologyProvisionerTests
         }
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_CreatesEverySubscriptionWithAClosedInitialRuleUnlessItKeepsDefault()
     {
         // Service Bus seeds a rule-less subscription with a true-filter $Default, so between
@@ -421,55 +425,55 @@ public sealed class ServiceBusTopologyProvisionerTests
 
                 if (expected.KeepDefaultRule)
                 {
-                    Assert.Empty(initialRules);
+                    Assert.IsEmpty(initialRules);
                     continue;
                 }
 
-                var initial = Assert.Single(initialRules).Rule;
-                Assert.Equal(TopologyDescriptor.DefaultRuleName, initial.Name);
-                Assert.IsNotType<TrueRuleFilter>(initial.Filter);
-                var filter = Assert.IsType<FalseRuleFilter>(initial.Filter);
-                Assert.Equal("1=0", filter.SqlExpression);
+                var initial = Assert.ContainsSingle(initialRules).Rule;
+                Assert.AreEqual(TopologyDescriptor.DefaultRuleName, initial.Name);
+                Assert.IsNotExactInstanceOfType<TrueRuleFilter>(initial.Filter);
+                var filter = Assert.IsExactInstanceOfType<FalseRuleFilter>(initial.Filter);
+                Assert.AreEqual("1=0", filter.SqlExpression);
                 checkedClosed++;
             }
         }
 
-        Assert.True(checkedClosed > 0);
-        Assert.Contains(client.CreatedSubscriptions, created => created.TopicName == Constants.ResolverId && created.SubscriptionName == Constants.ResolverId);
+        Assert.IsTrue(checkedClosed > 0);
+        Assert.Contains(created => created.TopicName == Constants.ResolverId && created.SubscriptionName == Constants.ResolverId, client.CreatedSubscriptions);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task Rebuilder_RecreatesASubscriptionWithAClosedInitialRule()
     {
         // The WebApp's "Delete & recreate" deletes the subscription and rebuilds it through
         // the rebuilder on a live topic.
         var platform = new TestPlatform(new TestEndpoint("orders"));
         var expected = TopologyDescriptor.FindSubscription("orders", "orders", platform)!;
-        Assert.NotNull(expected);
+        Assert.IsNotNull(expected);
         var client = new RecordingAdministrationClient();
         client.SeedTopic("orders");
 
         await new ServiceBusTopologyRebuilder(client).EnsureSubscriptionAsync("orders", expected);
 
-        var initial = Assert.Single(client.CreatedSubscriptionInitialRules, created =>
-            created.TopicName == "orders" && created.SubscriptionName == "orders").Rule;
-        Assert.Equal(TopologyDescriptor.DefaultRuleName, initial.Name);
-        Assert.Equal("1=0", Assert.IsType<FalseRuleFilter>(initial.Filter).SqlExpression);
+        var initial = Assert.ContainsSingle(created =>
+            created.TopicName == "orders" && created.SubscriptionName == "orders", client.CreatedSubscriptionInitialRules).Rule;
+        Assert.AreEqual(TopologyDescriptor.DefaultRuleName, initial.Name);
+        Assert.AreEqual("1=0", Assert.IsExactInstanceOfType<FalseRuleFilter>(initial.Filter).SqlExpression);
 
-        Assert.Contains(client.DeletedRules, rule =>
-            rule.TopicName == "orders" && rule.SubscriptionName == "orders" && rule.RuleName == TopologyDescriptor.DefaultRuleName);
-        Assert.Equal(
+        Assert.Contains(rule =>
+            rule.TopicName == "orders" && rule.SubscriptionName == "orders" && rule.RuleName == TopologyDescriptor.DefaultRuleName, client.DeletedRules);
+        Assert.AreSequenceEqual(
             expected.Rules.Select(rule => rule.Name).OrderBy(name => name, StringComparer.Ordinal),
             client.CreatedRules
                 .Where(rule => rule.TopicName == "orders" && rule.SubscriptionName == "orders")
                 .Select(rule => rule.Rule.Name)
                 .OrderBy(name => name, StringComparer.Ordinal));
-        Assert.Equal(
+        Assert.AreSequenceEqual(
             new[] { $"delete orders/orders/{TopologyDescriptor.DefaultRuleName}" },
             client.Operations.Where(operation => operation.StartsWith("delete", StringComparison.Ordinal)));
     }
 
-    [Fact]
+    [TestMethod]
     public void Descriptor_DescribesTheEndpointsOwnReplySubscription()
     {
         // The reply subscription is the one an endpoint's request/reply traffic lands on.
@@ -477,13 +481,13 @@ public sealed class ServiceBusTopologyProvisionerTests
         // the admin topology audit included — read it as deprecated.
         var described = TopologyDescriptor.ForTopic("orders", new TestPlatform(new TestEndpoint("orders")));
 
-        var reply = Assert.Single(described, subscription => subscription.Name == "orders-reply");
-        Assert.True(reply.RequiresSession);
-        Assert.Null(reply.ForwardTo);
-        Assert.Equal("user.To = 'orders-reply'", Assert.Single(reply.Rules).Filter, StringComparer.Ordinal);
+        var reply = Assert.ContainsSingle(subscription => subscription.Name == "orders-reply", described);
+        Assert.IsTrue(reply.RequiresSession);
+        Assert.IsNull(reply.ForwardTo);
+        Assert.AreEqual("user.To = 'orders-reply'", Assert.ContainsSingle(reply.Rules).Filter, StringComparer.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public void Descriptor_OmitsAForwarderForAnEndpointConsumingItsOwnEvent()
     {
         // Such a forwarder would collide with the endpoint's own terminal subscription of
@@ -491,49 +495,49 @@ public sealed class ServiceBusTopologyProvisionerTests
         var endpoint = new EventEndpoint("CrmEndpoint", produces: new[] { "ContactCreated" }, consumes: new[] { "ContactCreated" });
         var described = TopologyDescriptor.ForTopic("CrmEndpoint", new TestPlatform(endpoint));
 
-        var own = Assert.Single(described, subscription => subscription.Name == "CrmEndpoint");
-        Assert.Null(own.ForwardTo);
-        Assert.True(own.RequiresSession);
+        var own = Assert.ContainsSingle(subscription => subscription.Name == "CrmEndpoint", described);
+        Assert.IsNull(own.ForwardTo);
+        Assert.IsTrue(own.RequiresSession);
     }
 
-    [Fact]
+    [TestMethod]
     public void FindSubscription_ReturnsNullForSomethingThePlatformCannotRebuild()
     {
         var platform = new TestPlatform(new TestEndpoint("orders"));
 
-        Assert.Null(TopologyDescriptor.FindSubscription("orders", "hand-made-by-an-operator", platform));
-        Assert.Null(TopologyDescriptor.FindSubscription("a-topic-nobody-declared", "orders", platform));
-        Assert.NotNull(TopologyDescriptor.FindSubscription("orders", Constants.DeferredSubscriptionName, platform));
+        Assert.IsNull(TopologyDescriptor.FindSubscription("orders", "hand-made-by-an-operator", platform));
+        Assert.IsNull(TopologyDescriptor.FindSubscription("a-topic-nobody-declared", "orders", platform));
+        Assert.IsNotNull(TopologyDescriptor.FindSubscription("orders", Constants.DeferredSubscriptionName, platform));
         // Case-insensitively, because Service Bus reports entity names as stored.
-        Assert.NotNull(TopologyDescriptor.FindSubscription("ORDERS", "deferredprocessor", platform));
+        Assert.IsNotNull(TopologyDescriptor.FindSubscription("ORDERS", "deferredprocessor", platform));
     }
 
-    [Fact]
+    [TestMethod]
     public void ResolverSubscription_KeepsItsDefaultRule()
     {
         // The Resolver consumes everything forwarded to its topic, so $Default is its
         // routing — dropping it would silence the resolver entirely.
-        var resolver = Assert.Single(TopologyDescriptor.ForSystemTopic(Constants.ResolverId));
+        var resolver = Assert.ContainsSingle(TopologyDescriptor.ForSystemTopic(Constants.ResolverId));
 
-        Assert.True(resolver.KeepDefaultRule);
-        Assert.True(resolver.RequiresSession);
-        Assert.Empty(resolver.Rules);
+        Assert.IsTrue(resolver.KeepDefaultRule);
+        Assert.IsTrue(resolver.RequiresSession);
+        Assert.IsEmpty(resolver.Rules);
     }
 
-    [Fact]
+    [TestMethod]
     public void DeferredSubscription_KeepsParkedMessagesUntilReplayedAndDeadLettersAnyThatExpire()
     {
         // A parked message waits for its blocking event to be resolved, which can take an
         // operator weeks. A capped TTL silently dropped it, leaving the row Deferred forever
         // with nothing to replay.
         var deferred = TopologyDescriptor.DeferredSubscription();
-        Assert.Equal(TimeSpan.MaxValue, deferred.DefaultMessageTimeToLive);
-        Assert.True(deferred.DeadLetterOnMessageExpiration);
+        Assert.AreEqual(TimeSpan.MaxValue, deferred.DefaultMessageTimeToLive);
+        Assert.IsTrue(deferred.DeadLetterOnMessageExpiration);
 
-        Assert.Equal(TimeSpan.FromHours(1), TopologyDescriptor.DeferredSubscription(isEmulator: true).DefaultMessageTimeToLive);
+        Assert.AreEqual(TimeSpan.FromHours(1), TopologyDescriptor.DeferredSubscription(isEmulator: true).DefaultMessageTimeToLive);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_CreatesDeferredSubscriptionWithUnboundedTtlAndDeadLetteringOnExpiration()
     {
         var client = new RecordingAdministrationClient();
@@ -541,13 +545,13 @@ public sealed class ServiceBusTopologyProvisionerTests
 
         await sut.ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None);
 
-        var deferred = Assert.Single(client.CreatedSubscriptions, x =>
-            x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredSubscriptionName);
-        Assert.Equal(TimeSpan.MaxValue, deferred.DefaultMessageTimeToLive);
-        Assert.True(deferred.DeadLetteringOnMessageExpiration);
+        var deferred = Assert.ContainsSingle(x =>
+            x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredSubscriptionName, client.CreatedSubscriptions);
+        Assert.AreEqual(TimeSpan.MaxValue, deferred.DefaultMessageTimeToLive);
+        Assert.IsTrue(deferred.DeadLetteringOnMessageExpiration);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_UpdatesAnExistingDeferredSubscriptionInPlaceWithoutRecreatingIt()
     {
         // Existing namespaces were provisioned with a 14-day TTL. Recreating the subscription
@@ -561,15 +565,15 @@ public sealed class ServiceBusTopologyProvisionerTests
 
         await sut.ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None);
 
-        Assert.DoesNotContain(client.DeletedSubscriptions, x => x.SubscriptionName == Constants.DeferredSubscriptionName);
-        Assert.DoesNotContain(client.CreatedSubscriptions, x => x.SubscriptionName == Constants.DeferredSubscriptionName);
-        var updated = Assert.Single(client.UpdatedSubscriptions);
-        Assert.Equal(("orders", Constants.DeferredSubscriptionName), (updated.TopicName, updated.SubscriptionName));
-        Assert.Equal(TimeSpan.MaxValue, updated.DefaultMessageTimeToLive);
-        Assert.True(updated.DeadLetteringOnMessageExpiration);
+        Assert.DoesNotContain(x => x.SubscriptionName == Constants.DeferredSubscriptionName, client.DeletedSubscriptions);
+        Assert.DoesNotContain(x => x.SubscriptionName == Constants.DeferredSubscriptionName, client.CreatedSubscriptions);
+        var updated = Assert.ContainsSingle(client.UpdatedSubscriptions);
+        Assert.AreEqual(("orders", Constants.DeferredSubscriptionName), (updated.TopicName, updated.SubscriptionName));
+        Assert.AreEqual(TimeSpan.MaxValue, updated.DefaultMessageTimeToLive);
+        Assert.IsTrue(updated.DeadLetteringOnMessageExpiration);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_LeavesSubscriptionsThatAlreadyMatchUntouched()
     {
         var client = new RecordingAdministrationClient();
@@ -578,10 +582,10 @@ public sealed class ServiceBusTopologyProvisionerTests
         await sut.ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None);
         await sut.ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None);
 
-        Assert.Empty(client.UpdatedSubscriptions);
+        Assert.IsEmpty(client.UpdatedSubscriptions);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_LeavesAPausedForwardingSubscriptionAndItsBacklogInPlace()
     {
         // The WebApp's Pause on a forwarding subscription sets ReceiveDisabled and detaches
@@ -599,19 +603,19 @@ public sealed class ServiceBusTopologyProvisionerTests
 
         await sut.ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None);
 
-        Assert.DoesNotContain(client.DeletedSubscriptions, x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint");
-        Assert.DoesNotContain(client.CreatedSubscriptions, x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint");
-        Assert.DoesNotContain(client.UpdatedSubscriptions, x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint");
+        Assert.DoesNotContain(x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint", client.DeletedSubscriptions);
+        Assert.DoesNotContain(x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint", client.CreatedSubscriptions);
+        Assert.DoesNotContain(x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint", client.UpdatedSubscriptions);
 
         var stillPaused = client.GetSeeded("CrmEndpoint", "ErpEndpoint");
-        Assert.Equal(EntityStatus.ReceiveDisabled, stillPaused.Status);
-        Assert.True(string.IsNullOrEmpty(stillPaused.ForwardTo));
+        Assert.AreEqual(EntityStatus.ReceiveDisabled, stillPaused.Status);
+        Assert.IsTrue(string.IsNullOrEmpty(stillPaused.ForwardTo));
 
         // Rules are still ensured, so resuming forwards exactly what the topology describes.
-        Assert.Contains(client.CreatedRules, r => r.TopicName == "CrmEndpoint" && r.SubscriptionName == "ErpEndpoint" && r.Rule.Name == "ContactCreated");
+        Assert.Contains(r => r.TopicName == "CrmEndpoint" && r.SubscriptionName == "ErpEndpoint" && r.Rule.Name == "ContactCreated", client.CreatedRules);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_CorrectsTheForwardTargetOfAnActiveSubscriptionInPlace()
     {
         // A forward target that is missing or wrong on an Active subscription can change in
@@ -628,14 +632,14 @@ public sealed class ServiceBusTopologyProvisionerTests
 
         await sut.ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None);
 
-        Assert.DoesNotContain(client.DeletedSubscriptions, x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint");
-        Assert.DoesNotContain(client.CreatedSubscriptions, x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint");
-        var updated = Assert.Single(client.UpdatedSubscriptions, x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint");
-        Assert.Equal("ErpEndpoint", updated.ForwardTo);
-        Assert.Equal(EntityStatus.Active, updated.Status);
+        Assert.DoesNotContain(x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint", client.DeletedSubscriptions);
+        Assert.DoesNotContain(x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint", client.CreatedSubscriptions);
+        var updated = Assert.ContainsSingle(x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint", client.UpdatedSubscriptions);
+        Assert.AreEqual("ErpEndpoint", updated.ForwardTo);
+        Assert.AreEqual(EntityStatus.Active, updated.Status);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_LeavesAForwarderTheWebAppIsPurgingUntouched()
     {
         // A WebApp Purge of a paused forwarder makes it Active for the drain, with ForwardTo
@@ -646,18 +650,18 @@ public sealed class ServiceBusTopologyProvisionerTests
 
         await CreateProvisioner(client, ContactForwardPlatform()).ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None);
 
-        Assert.DoesNotContain(client.UpdatedSubscriptions, x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint");
-        Assert.DoesNotContain(client.DeletedSubscriptions, x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint");
-        Assert.DoesNotContain(client.CreatedSubscriptions, x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint");
+        Assert.DoesNotContain(x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint", client.UpdatedSubscriptions);
+        Assert.DoesNotContain(x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint", client.DeletedSubscriptions);
+        Assert.DoesNotContain(x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint", client.CreatedSubscriptions);
 
         var stillDraining = client.GetSeeded("CrmEndpoint", "ErpEndpoint");
-        Assert.Equal(EntityStatus.Active, stillDraining.Status);
-        Assert.True(string.IsNullOrEmpty(stillDraining.ForwardTo));
+        Assert.AreEqual(EntityStatus.Active, stillDraining.Status);
+        Assert.IsTrue(string.IsNullOrEmpty(stillDraining.ForwardTo));
 
-        Assert.Contains(client.CreatedRules, r => r.TopicName == "CrmEndpoint" && r.SubscriptionName == "ErpEndpoint" && r.Rule.Name == "ContactCreated");
+        Assert.Contains(r => r.TopicName == "CrmEndpoint" && r.SubscriptionName == "ErpEndpoint" && r.Rule.Name == "ContactCreated", client.CreatedRules);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_SaysWhyItSkippedAMarkedForwarderAndHowToClearTheMarker()
     {
         var client = new RecordingAdministrationClient();
@@ -668,15 +672,15 @@ public sealed class ServiceBusTopologyProvisionerTests
 
         await sut.ApplyAsync(CancellationToken.None);
 
-        var line = Assert.Single(log, l => l.Contains("'ErpEndpoint' on topic 'CrmEndpoint'", StringComparison.Ordinal));
+        var line = Assert.ContainsSingle(l => l.Contains("'ErpEndpoint' on topic 'CrmEndpoint'", StringComparison.Ordinal), log);
         Assert.Contains("purge marker", line, StringComparison.Ordinal);
         Assert.Contains("Pause", line, StringComparison.Ordinal);
         Assert.DoesNotContain("until the purge", line, StringComparison.Ordinal);
     }
 
-    [Theory]
-    [InlineData("")]
-    [InlineData("owner: team-a")]
+    [TestMethod]
+    [DataRow("")]
+    [DataRow("owner: team-a")]
     public async Task ApplyAsync_StillReattachesAnUnmarkedDetachedActiveForwarder(string userMetadata)
     {
         // The marker, not "Active and detached", is what makes apply hold back: an unmarked
@@ -686,12 +690,12 @@ public sealed class ServiceBusTopologyProvisionerTests
 
         await CreateProvisioner(client, ContactForwardPlatform()).ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None);
 
-        Assert.DoesNotContain(client.DeletedSubscriptions, x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint");
-        var updated = Assert.Single(client.UpdatedSubscriptions, x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint");
-        Assert.Equal("ErpEndpoint", updated.ForwardTo);
+        Assert.DoesNotContain(x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint", client.DeletedSubscriptions);
+        var updated = Assert.ContainsSingle(x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint", client.UpdatedSubscriptions);
+        Assert.AreEqual("ErpEndpoint", updated.ForwardTo);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_StillRecreatesAMarkedForwarderWhoseSessionFlagIsWrong()
     {
         var client = new RecordingAdministrationClient();
@@ -702,8 +706,8 @@ public sealed class ServiceBusTopologyProvisionerTests
 
         await CreateProvisioner(client, ContactForwardPlatform()).ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None);
 
-        Assert.Contains(client.DeletedSubscriptions, x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint");
-        Assert.Contains(client.CreatedSubscriptions, x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint");
+        Assert.Contains(x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint", client.DeletedSubscriptions);
+        Assert.Contains(x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint", client.CreatedSubscriptions);
     }
 
     private static void SeedDetachedActiveForwarder(RecordingAdministrationClient client, string userMetadata)
@@ -772,7 +776,7 @@ public sealed class ServiceBusTopologyProvisionerTests
     private static async Task ApplyAsync(RecordingAdministrationClient client, IPlatform platform, string connectionString = RealNamespaceConnectionString) =>
         await CreateProvisioner(client, platform, connectionString).ApplyAsync(Options, CancellationToken.None);
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_RoutingKeys_WritesTheSpecFilters()
     {
         var client = new RecordingAdministrationClient();
@@ -781,16 +785,16 @@ public sealed class ServiceBusTopologyProvisionerTests
             new Dictionary<string, string[]> { ["Erp01"] = ["01"], ["Erp02"] = ["03", "02"] },
             reporting: true));
 
-        Assert.Equal($"{Plain} AND user.RoutingKey = '01'", RuleFilter(client, "Erp01"), StringComparer.Ordinal);
-        Assert.Equal($"{Plain} AND user.RoutingKey IN ('02', '03')", RuleFilter(client, "Erp02"), StringComparer.Ordinal);
-        Assert.Equal(
+        Assert.AreEqual($"{Plain} AND user.RoutingKey = '01'", RuleFilter(client, "Erp01"), StringComparer.Ordinal);
+        Assert.AreEqual($"{Plain} AND user.RoutingKey IN ('02', '03')", RuleFilter(client, "Erp02"), StringComparer.Ordinal);
+        Assert.AreEqual(
             $"{Plain} AND (user.RoutingKey IS NULL OR user.RoutingKey NOT IN ('01', '02', '03'))",
             RuleFilter(client, "ErpUnrouted"),
             StringComparer.Ordinal);
-        Assert.Equal(Plain, RuleFilter(client, "Reporting"), StringComparer.Ordinal);
+        Assert.AreEqual(Plain, RuleFilter(client, "Reporting"), StringComparer.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_UnmatchedConsumerWithoutKeyedConsumers_KeepsThePlainFilter()
     {
         // Keyed events must keep flowing between "publishers stamp keys" and "the first
@@ -799,12 +803,12 @@ public sealed class ServiceBusTopologyProvisionerTests
 
         await ApplyAsync(client, RoutedPlatform(new Dictionary<string, string[]>()));
 
-        Assert.Equal(Plain, RuleFilter(client, "ErpUnrouted"), StringComparer.Ordinal);
+        Assert.AreEqual(Plain, RuleFilter(client, "ErpUnrouted"), StringComparer.Ordinal);
     }
 
-    [Theory]
-    [InlineData("AUnrouted")]
-    [InlineData("ZUnrouted")]
+    [TestMethod]
+    [DataRow("AUnrouted")]
+    [DataRow("ZUnrouted")]
     public async Task ApplyAsync_AddingAKey_WidensTheInstanceBeforeNarrowingTheUnmatchedRule(string unmatched)
     {
         var client = new RecordingAdministrationClient();
@@ -815,13 +819,13 @@ public sealed class ServiceBusTopologyProvisionerTests
 
         var widen = client.Operations.IndexOf($"update CrmEndpoint/Erp02/{nameof(RoutedCustomerCreated)}");
         var narrow = client.Operations.IndexOf($"update CrmEndpoint/{unmatched}/{nameof(RoutedCustomerCreated)}");
-        Assert.True(widen >= 0 && narrow >= 0, string.Join(", ", client.Operations));
-        Assert.True(widen < narrow, string.Join(", ", client.Operations));
-        Assert.Equal(2, client.UpdatedRules.Count);
-        Assert.Equal($"{Plain} AND user.RoutingKey IN ('02', '03')", RuleFilter(client, "Erp02"), StringComparer.Ordinal);
+        Assert.IsTrue(widen >= 0 && narrow >= 0, string.Join(", ", client.Operations));
+        Assert.IsTrue(widen < narrow, string.Join(", ", client.Operations));
+        Assert.AreEqual(2, client.UpdatedRules.Count);
+        Assert.AreEqual($"{Plain} AND user.RoutingKey IN ('02', '03')", RuleFilter(client, "Erp02"), StringComparer.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_MovingAKey_WidensTheNewOwnerBeforeNarrowingTheOldOne()
     {
         // Erp01 sorts before Erp02, so an ordinary single pass would narrow Erp01 first and
@@ -832,17 +836,17 @@ public sealed class ServiceBusTopologyProvisionerTests
 
         await ApplyAsync(client, RoutedPlatform(new Dictionary<string, string[]> { ["Erp01"] = ["01"], ["Erp02"] = ["02", "05"] }));
 
-        Assert.Equal(
+        Assert.AreSequenceEqual(
             new[]
             {
                 $"update CrmEndpoint/Erp02/{nameof(RoutedCustomerCreated)}",
                 $"update CrmEndpoint/Erp01/{nameof(RoutedCustomerCreated)}",
             },
             client.Operations);
-        Assert.Equal($"{Plain} AND user.RoutingKey = '01'", RuleFilter(client, "Erp01"), StringComparer.Ordinal);
+        Assert.AreEqual($"{Plain} AND user.RoutingKey = '01'", RuleFilter(client, "Erp01"), StringComparer.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_RemovingAKey_WidensTheUnmatchedRuleBeforeNarrowingTheInstance()
     {
         var client = new RecordingAdministrationClient();
@@ -851,7 +855,7 @@ public sealed class ServiceBusTopologyProvisionerTests
 
         await ApplyAsync(client, RoutedPlatform(new Dictionary<string, string[]> { ["Erp01"] = ["01"], ["Erp02"] = ["02"] }, "AUnrouted"));
 
-        Assert.Equal(
+        Assert.AreSequenceEqual(
             new[]
             {
                 $"update CrmEndpoint/AUnrouted/{nameof(RoutedCustomerCreated)}",
@@ -860,7 +864,7 @@ public sealed class ServiceBusTopologyProvisionerTests
             client.Operations);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_NewInstanceEndpoint_IsCreatedBeforeTheUnmatchedRuleNarrows()
     {
         var client = new RecordingAdministrationClient();
@@ -871,12 +875,12 @@ public sealed class ServiceBusTopologyProvisionerTests
 
         var created = client.Operations.FindIndex(operation => operation.StartsWith("create CrmEndpoint/Erp02/", StringComparison.Ordinal));
         var narrow = client.Operations.IndexOf($"update CrmEndpoint/AUnrouted/{nameof(RoutedCustomerCreated)}");
-        Assert.True(created >= 0 && narrow > created, string.Join(", ", client.Operations));
+        Assert.IsTrue(created >= 0 && narrow > created, string.Join(", ", client.Operations));
     }
 
-    [Theory]
-    [InlineData(RealNamespaceConnectionString)]
-    [InlineData(EmulatorConnectionString)]
+    [TestMethod]
+    [DataRow(RealNamespaceConnectionString)]
+    [DataRow(EmulatorConnectionString)]
     public async Task ApplyAsync_RoutingKeys_SecondApplyWritesNoRule(string connectionString)
     {
         var client = new RecordingAdministrationClient();
@@ -886,10 +890,10 @@ public sealed class ServiceBusTopologyProvisionerTests
 
         await ApplyAsync(client, platform, connectionString);
 
-        Assert.Empty(client.Operations);
+        Assert.IsEmpty(client.Operations);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_Emulator_MovesAKeyByRecreatingRules()
     {
         var client = new RecordingAdministrationClient();
@@ -898,16 +902,16 @@ public sealed class ServiceBusTopologyProvisionerTests
 
         await ApplyAsync(client, RoutedPlatform(new Dictionary<string, string[]> { ["Erp01"] = ["01"], ["Erp02"] = ["02", "05"] }), EmulatorConnectionString);
 
-        Assert.Empty(client.UpdatedRules);
-        Assert.Equal($"{Plain} AND user.RoutingKey IN ('02', '05')", RuleFilter(client, "Erp02"), StringComparer.Ordinal);
-        Assert.Equal($"{Plain} AND user.RoutingKey = '01'", RuleFilter(client, "Erp01"), StringComparer.Ordinal);
-        Assert.True(
+        Assert.IsEmpty(client.UpdatedRules);
+        Assert.AreEqual($"{Plain} AND user.RoutingKey IN ('02', '05')", RuleFilter(client, "Erp02"), StringComparer.Ordinal);
+        Assert.AreEqual($"{Plain} AND user.RoutingKey = '01'", RuleFilter(client, "Erp01"), StringComparer.Ordinal);
+        Assert.IsTrue(
             client.Operations.IndexOf($"create CrmEndpoint/Erp02/{nameof(RoutedCustomerCreated)}")
                 < client.Operations.IndexOf($"delete CrmEndpoint/Erp01/{nameof(RoutedCustomerCreated)}"),
             string.Join(", ", client.Operations));
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_PausedForwarder_StillGetsItsRoutingRules()
     {
         var client = new RecordingAdministrationClient();
@@ -917,20 +921,20 @@ public sealed class ServiceBusTopologyProvisionerTests
 
         await ApplyAsync(client, RoutedPlatform(new Dictionary<string, string[]> { ["Erp01"] = ["01", "04"] }));
 
-        Assert.Equal($"{Plain} AND user.RoutingKey IN ('01', '04')", RuleFilter(client, "Erp01"), StringComparer.Ordinal);
-        Assert.Empty(client.UpdatedSubscriptions);
+        Assert.AreEqual($"{Plain} AND user.RoutingKey IN ('01', '04')", RuleFilter(client, "Erp01"), StringComparer.Ordinal);
+        Assert.IsEmpty(client.UpdatedSubscriptions);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_KeyedConsumersWithoutUnmatchedConsumer_IsRejected()
     {
         var client = new RecordingAdministrationClient();
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
             ApplyAsync(client, RoutedPlatform(new Dictionary<string, string[]> { ["Erp01"] = ["01"] }, unmatched: null)));
 
         Assert.Contains("no unmatched consumer", error.Message, StringComparison.Ordinal);
-        Assert.Empty(client.CreatedTopics);
+        Assert.IsEmpty(client.CreatedTopics);
     }
 
     private sealed class KeyedEndpoint : IEndpoint

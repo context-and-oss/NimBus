@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 using NimBus.Core;
 using NimBus.Core.Endpoints;
 using NimBus.Core.Events;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 using CoreAsyncApiFormat = NimBus.Core.Events.AsyncApiFormat;
 using ServiceBusAsyncApiExporter = NimBus.ServiceBus.AsyncApi.AsyncApiExporter;
 
@@ -15,6 +15,7 @@ namespace NimBus.CommandLine.Tests;
 // Service Bus topology (topic-per-endpoint, auto-forwarding, subscription rules,
 // sessions) rather than a naive channel-per-event model, and generate correct
 // JSON Schema from the .NET event contracts.
+[TestClass]
 public sealed class AsyncApiExporterTests
 {
     private static JsonNode Json(IPlatform platform) =>
@@ -22,54 +23,54 @@ public sealed class AsyncApiExporterTests
 
     // ---- Built-in platform (Storefront produces OrderPlaced; Billing + Warehouse consume) ----
 
-    [Fact]
+    [TestMethod]
     public void Document_HasAsyncApi30HeaderAndAmqpServerWithTopologyExtension()
     {
         var root = Json(new NimBus.PlatformConfiguration());
 
-        Assert.Equal("3.0.0", root["asyncapi"]!.GetValue<string>());
+        Assert.AreEqual("3.0.0", root["asyncapi"]!.GetValue<string>());
         var server = root["servers"]!["production"]!;
-        Assert.Equal("amqp", server["protocol"]!.GetValue<string>());
-        Assert.NotNull(server["bindings"]!["amqp1"]);
+        Assert.AreEqual("amqp", server["protocol"]!.GetValue<string>());
+        Assert.IsNotNull(server["bindings"]!["amqp1"]);
         // Topology facts that the issue's simplified example omits.
-        Assert.NotNull(server["x-nimbus-topology"]);
-        Assert.Equal("topic-per-endpoint", server["x-nimbus-topology"]!["pattern"]!.GetValue<string>());
+        Assert.IsNotNull(server["x-nimbus-topology"]);
+        Assert.AreEqual("topic-per-endpoint", server["x-nimbus-topology"]!["pattern"]!.GetValue<string>());
     }
 
-    [Fact]
+    [TestMethod]
     public void Channel_IsCreatedPerEndpointTopic_ForProducersAndConsumers()
     {
         var root = Json(new NimBus.PlatformConfiguration());
         var channels = root["channels"]!;
 
         // Every participating endpoint has its own topic (channel), not one channel per event.
-        Assert.NotNull(channels["StorefrontEndpoint"]);
-        Assert.NotNull(channels["BillingEndpoint"]);
-        Assert.NotNull(channels["WarehouseEndpoint"]);
+        Assert.IsNotNull(channels["StorefrontEndpoint"]);
+        Assert.IsNotNull(channels["BillingEndpoint"]);
+        Assert.IsNotNull(channels["WarehouseEndpoint"]);
 
-        Assert.Equal("StorefrontEndpoint", channels["StorefrontEndpoint"]!["address"]!.GetValue<string>());
-        Assert.Equal("topic", channels["StorefrontEndpoint"]!["x-servicebus"]!["resourceType"]!.GetValue<string>());
+        Assert.AreEqual("StorefrontEndpoint", channels["StorefrontEndpoint"]!["address"]!.GetValue<string>());
+        Assert.AreEqual("topic", channels["StorefrontEndpoint"]!["x-servicebus"]!["resourceType"]!.GetValue<string>());
         // The produced message appears on the producer's topic.
-        Assert.Equal(
+        Assert.AreEqual(
             "#/components/messages/OrderPlaced",
             channels["StorefrontEndpoint"]!["messages"]!["OrderPlaced"]!["$ref"]!.GetValue<string>());
         // The consumed message also appears on the consumer's own topic (post auto-forward).
-        Assert.Equal(
+        Assert.AreEqual(
             "#/components/messages/OrderPlaced",
             channels["BillingEndpoint"]!["messages"]!["OrderPlaced"]!["$ref"]!.GetValue<string>());
     }
 
-    [Fact]
+    [TestMethod]
     public void Operations_HaveSendPerProducerAndReceivePerConsumer()
     {
         var ops = Json(new NimBus.PlatformConfiguration())["operations"]!;
 
-        Assert.Equal("send", ops["StorefrontEndpoint_send_OrderPlaced"]!["action"]!.GetValue<string>());
-        Assert.Equal("receive", ops["BillingEndpoint_receive_OrderPlaced"]!["action"]!.GetValue<string>());
-        Assert.Equal("receive", ops["WarehouseEndpoint_receive_OrderPlaced"]!["action"]!.GetValue<string>());
+        Assert.AreEqual("send", ops["StorefrontEndpoint_send_OrderPlaced"]!["action"]!.GetValue<string>());
+        Assert.AreEqual("receive", ops["BillingEndpoint_receive_OrderPlaced"]!["action"]!.GetValue<string>());
+        Assert.AreEqual("receive", ops["WarehouseEndpoint_receive_OrderPlaced"]!["action"]!.GetValue<string>());
     }
 
-    [Fact]
+    [TestMethod]
     public void ReceiveOperation_DocumentsAutoForwardPathAndSessionDelivery()
     {
         var op = Json(new NimBus.PlatformConfiguration())["operations"]!["BillingEndpoint_receive_OrderPlaced"]!;
@@ -77,54 +78,54 @@ public sealed class AsyncApiExporterTests
 
         // The message is delivered from the consumer's OWN session subscription.
         var deliverySub = delivery["deliverySubscription"]!;
-        Assert.Equal("BillingEndpoint", deliverySub["topic"]!.GetValue<string>());
-        Assert.Equal("BillingEndpoint", deliverySub["subscription"]!.GetValue<string>());
-        Assert.True(deliverySub["requiresSession"]!.GetValue<bool>());
-        Assert.Equal("user.To = 'BillingEndpoint'", deliverySub["filter"]!.GetValue<string>());
+        Assert.AreEqual("BillingEndpoint", deliverySub["topic"]!.GetValue<string>());
+        Assert.AreEqual("BillingEndpoint", deliverySub["subscription"]!.GetValue<string>());
+        Assert.IsTrue(deliverySub["requiresSession"]!.GetValue<bool>());
+        Assert.AreEqual("user.To = 'BillingEndpoint'", deliverySub["filter"]!.GetValue<string>());
 
         // It got there via an auto-forward subscription on the producer's topic.
         var fwd = delivery["forwardSubscriptions"]!.AsArray();
-        Assert.Single(fwd);
-        Assert.Equal("StorefrontEndpoint", fwd[0]!["topic"]!.GetValue<string>());
-        Assert.Equal("BillingEndpoint", fwd[0]!["subscription"]!.GetValue<string>());
+        Assert.ContainsSingle(fwd);
+        Assert.AreEqual("StorefrontEndpoint", fwd[0]!["topic"]!.GetValue<string>());
+        Assert.AreEqual("BillingEndpoint", fwd[0]!["subscription"]!.GetValue<string>());
         // The forward subscription lives on the producer topic but forwards INTO the consumer's topic.
-        Assert.Equal("BillingEndpoint", fwd[0]!["forwardTo"]!.GetValue<string>());
-        Assert.Equal("user.EventTypeId = 'OrderPlaced' AND user.MessageType = 'EventRequest' AND user.From IS NULL", fwd[0]!["filter"]!.GetValue<string>());
-        Assert.Equal(
+        Assert.AreEqual("BillingEndpoint", fwd[0]!["forwardTo"]!.GetValue<string>());
+        Assert.AreEqual("user.EventTypeId = 'OrderPlaced' AND user.MessageType = 'EventRequest' AND user.From IS NULL", fwd[0]!["filter"]!.GetValue<string>());
+        Assert.AreEqual(
             "SET user.From = 'StorefrontEndpoint'; SET user.EventId = newid(); SET user.To = 'BillingEndpoint';",
             fwd[0]!["action"]!.GetValue<string>());
     }
 
-    [Fact]
+    [TestMethod]
     public void Message_ReferencesHeadersSchemaAndCarriesServiceBusBindings()
     {
         var root = Json(new NimBus.PlatformConfiguration());
         var msg = root["components"]!["messages"]!["OrderPlaced"]!;
 
-        Assert.Equal("application/json", msg["contentType"]!.GetValue<string>());
-        Assert.Equal("#/components/schemas/OrderPlaced", msg["payload"]!["$ref"]!.GetValue<string>());
-        Assert.Equal("#/components/schemas/NimBusMessageHeaders", msg["headers"]!["$ref"]!.GetValue<string>());
-        Assert.True(msg["x-servicebus"]!["requiresSession"]!.GetValue<bool>());
-        Assert.Equal("OrderId", msg["x-servicebus"]!["sessionKeyProperty"]!.GetValue<string>());
+        Assert.AreEqual("application/json", msg["contentType"]!.GetValue<string>());
+        Assert.AreEqual("#/components/schemas/OrderPlaced", msg["payload"]!["$ref"]!.GetValue<string>());
+        Assert.AreEqual("#/components/schemas/NimBusMessageHeaders", msg["headers"]!["$ref"]!.GetValue<string>());
+        Assert.IsTrue(msg["x-servicebus"]!["requiresSession"]!.GetValue<bool>());
+        Assert.AreEqual("OrderId", msg["x-servicebus"]!["sessionKeyProperty"]!.GetValue<string>());
 
         // Headers schema documents the user.* application-property routing conventions.
         var headers = root["components"]!["schemas"]!["NimBusMessageHeaders"]!["properties"]!;
-        Assert.NotNull(headers["To"]);
-        Assert.NotNull(headers["From"]);
-        Assert.NotNull(headers["EventTypeId"]);
+        Assert.IsNotNull(headers["To"]);
+        Assert.IsNotNull(headers["From"]);
+        Assert.IsNotNull(headers["EventTypeId"]);
     }
 
-    [Fact]
+    [TestMethod]
     public void Schema_MapsClrTypesFormatsRequiredAndRange()
     {
         var schema = Json(new NimBus.PlatformConfiguration())["components"]!["schemas"]!["OrderPlaced"]!;
         var props = schema["properties"]!;
 
-        Assert.Equal("object", schema["type"]!.GetValue<string>());
-        Assert.Equal("string", props["orderId"]!["type"]!.GetValue<string>());
-        Assert.Equal("uuid", props["orderId"]!["format"]!.GetValue<string>());
-        Assert.Equal("number", props["totalAmount"]!["type"]!.GetValue<string>());
-        Assert.Equal("boolean", props["simulateFailure"]!["type"]!.GetValue<string>());
+        Assert.AreEqual("object", schema["type"]!.GetValue<string>());
+        Assert.AreEqual("string", props["orderId"]!["type"]!.GetValue<string>());
+        Assert.AreEqual("uuid", props["orderId"]!["format"]!.GetValue<string>());
+        Assert.AreEqual("number", props["totalAmount"]!["type"]!.GetValue<string>());
+        Assert.AreEqual("boolean", props["simulateFailure"]!["type"]!.GetValue<string>());
 
         var required = schema["required"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
         Assert.Contains("orderId", required);
@@ -136,7 +137,7 @@ public sealed class AsyncApiExporterTests
 
     // ---- Multi-producer: same EventTypeId produced by two endpoints (G2, collision hazard) ----
 
-    [Fact]
+    [TestMethod]
     public void MultipleProducers_OfSameEvent_AllGetSendOperations()
     {
         var platform = new FakePlatform(
@@ -147,18 +148,18 @@ public sealed class AsyncApiExporterTests
         var root = Json(platform);
         var ops = root["operations"]!;
 
-        Assert.Equal("send", ops["Alpha_send_SharedEvent"]!["action"]!.GetValue<string>());
-        Assert.Equal("send", ops["Beta_send_SharedEvent"]!["action"]!.GetValue<string>());
+        Assert.AreEqual("send", ops["Alpha_send_SharedEvent"]!["action"]!.GetValue<string>());
+        Assert.AreEqual("send", ops["Beta_send_SharedEvent"]!["action"]!.GetValue<string>());
 
         // One receive op for the consumer, listing BOTH producer topics as forward sources.
         var fwd = ops["Gamma_receive_SharedEvent"]!["x-servicebus-delivery"]!["forwardSubscriptions"]!.AsArray();
         var topics = fwd.Select(f => f!["topic"]!.GetValue<string>()).OrderBy(x => x).ToList();
-        Assert.Equal(new[] { "Alpha", "Beta" }, topics);
+        Assert.AreSequenceEqual(new[] { "Alpha", "Beta" }, topics);
     }
 
     // ---- Consumed event with no in-config producer must not be dropped (G3) ----
 
-    [Fact]
+    [TestMethod]
     public void ConsumedEventWithoutProducer_StillEmitsReceiveOperationAndMessage()
     {
         var platform = new FakePlatform(
@@ -166,16 +167,16 @@ public sealed class AsyncApiExporterTests
 
         var root = Json(platform);
 
-        Assert.NotNull(root["components"]!["messages"]!["OrphanEvent"]);
+        Assert.IsNotNull(root["components"]!["messages"]!["OrphanEvent"]);
         var op = root["operations"]!["Lonely_receive_OrphanEvent"]!;
-        Assert.Equal("receive", op["action"]!.GetValue<string>());
+        Assert.AreEqual("receive", op["action"]!.GetValue<string>());
         // No producer -> no forward sources, but the operation is documented, not silently dropped.
-        Assert.Empty(op["x-servicebus-delivery"]!["forwardSubscriptions"]!.AsArray());
+        Assert.IsEmpty(op["x-servicebus-delivery"]!["forwardSubscriptions"]!.AsArray());
     }
 
     // ---- Dynamic forwards (spec 022) must appear (G3) ----
 
-    [Fact]
+    [TestMethod]
     public void DynamicForward_ProducesChannelsMessageAndForwardSubscription()
     {
         const string dynId = "crm.contact.enriched.v1";
@@ -186,24 +187,24 @@ public sealed class AsyncApiExporterTests
 
         var root = Json(platform);
 
-        Assert.NotNull(root["channels"]!["AgentZone"]);
-        Assert.NotNull(root["channels"]!["DataPlatform"]);
+        Assert.IsNotNull(root["channels"]!["AgentZone"]);
+        Assert.IsNotNull(root["channels"]!["DataPlatform"]);
 
         var msg = root["components"]!["messages"]![dynId]!;
-        Assert.True(msg["x-nimbus-dynamic"]!.GetValue<bool>());
+        Assert.IsTrue(msg["x-nimbus-dynamic"]!.GetValue<bool>());
 
-        Assert.Equal("send", root["operations"]!["AgentZone_send_crm_contact_enriched_v1"]!["action"]!.GetValue<string>());
+        Assert.AreEqual("send", root["operations"]!["AgentZone_send_crm_contact_enriched_v1"]!["action"]!.GetValue<string>());
         var recv = root["operations"]!["DataPlatform_receive_crm_contact_enriched_v1"]!;
         var fwd = recv["x-servicebus-delivery"]!["forwardSubscriptions"]!.AsArray();
-        Assert.Single(fwd);
-        Assert.Equal("AgentDyn-DataPlatform", fwd[0]!["subscription"]!.GetValue<string>());
-        Assert.Equal("AgentZone", fwd[0]!["topic"]!.GetValue<string>());
-        Assert.Equal($"user.EventTypeId = '{dynId}' AND user.MessageType = 'EventRequest' AND user.From IS NULL", fwd[0]!["filter"]!.GetValue<string>());
+        Assert.ContainsSingle(fwd);
+        Assert.AreEqual("AgentDyn-DataPlatform", fwd[0]!["subscription"]!.GetValue<string>());
+        Assert.AreEqual("AgentZone", fwd[0]!["topic"]!.GetValue<string>());
+        Assert.AreEqual($"user.EventTypeId = '{dynId}' AND user.MessageType = 'EventRequest' AND user.From IS NULL", fwd[0]!["filter"]!.GetValue<string>());
     }
 
     // ---- Rich schema generation: enum / collection / nested / nullable (G4) ----
 
-    [Fact]
+    [TestMethod]
     public void Schema_HandlesEnumCollectionNestedAndNullable()
     {
         var platform = new FakePlatform(new FakeEndpoint("Rich", produces: new[] { typeof(RichEvent) }));
@@ -211,18 +212,18 @@ public sealed class AsyncApiExporterTests
         var props = schemas["RichEvent"]!["properties"]!;
 
         // Enum -> string with enum values.
-        Assert.Equal("string", props["status"]!["type"]!.GetValue<string>());
+        Assert.AreEqual("string", props["status"]!["type"]!.GetValue<string>());
         var enumVals = props["status"]!["enum"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
         Assert.Contains("Active", enumVals);
 
         // Collection -> array with item type.
-        Assert.Equal("array", props["tags"]!["type"]!.GetValue<string>());
-        Assert.Equal("string", props["tags"]!["items"]!["type"]!.GetValue<string>());
+        Assert.AreEqual("array", props["tags"]!["type"]!.GetValue<string>());
+        Assert.AreEqual("string", props["tags"]!["items"]!["type"]!.GetValue<string>());
 
         // Nested complex type -> $ref, and the nested schema is registered.
-        Assert.Equal("#/components/schemas/RichAddress", props["address"]!["$ref"]!.GetValue<string>());
-        Assert.NotNull(schemas["RichAddress"]);
-        Assert.Equal("string", schemas["RichAddress"]!["properties"]!["city"]!["type"]!.GetValue<string>());
+        Assert.AreEqual("#/components/schemas/RichAddress", props["address"]!["$ref"]!.GetValue<string>());
+        Assert.IsNotNull(schemas["RichAddress"]);
+        Assert.AreEqual("string", schemas["RichAddress"]!["properties"]!["city"]!["type"]!.GetValue<string>());
 
         // Nullable reference type is optional.
         var required = schemas["RichEvent"]!["required"]?.AsArray().Select(n => n!.GetValue<string>()).ToList()
@@ -232,17 +233,17 @@ public sealed class AsyncApiExporterTests
 
     // ---- YAML with special characters must stay valid (G5: scalar escaping) ----
 
-    [Fact]
+    [TestMethod]
     public void SpecialCharactersInDescription_ProduceValidYamlAndJson()
     {
         var platform = new FakePlatform(new FakeEndpoint("Weird", produces: new[] { typeof(WeirdEvent) }));
 
         var yaml = ServiceBusAsyncApiExporter.Serialize(platform, CoreAsyncApiFormat.Yaml);
         var parsedYaml = new YamlDotNet.Serialization.DeserializerBuilder().Build().Deserialize<object>(yaml);
-        Assert.NotNull(parsedYaml);
+        Assert.IsNotNull(parsedYaml);
 
         var json = ServiceBusAsyncApiExporter.Serialize(platform, CoreAsyncApiFormat.Json);
-        Assert.NotNull(JsonNode.Parse(json));
+        Assert.IsNotNull(JsonNode.Parse(json));
     }
 
     // ---------------- Test doubles ----------------
@@ -328,7 +329,7 @@ public sealed class AsyncApiExporterTests
 
     private sealed class WeirdEvent : Event
     {
-        [Description("Weird: value # hash, with: colons - and dashes")]
+        [System.ComponentModel.Description("Weird: value # hash, with: colons - and dashes")]
         public string Field { get; set; } = null!;
     }
 }

@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 using NimBus.Core;
 using NimBus.Core.Events;
 using NimBus.ServiceBus.Provisioning;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 using CoreAsyncApiFormat = NimBus.Core.Events.AsyncApiFormat;
 using ServiceBusAsyncApiExporter = NimBus.ServiceBus.AsyncApi.AsyncApiExporter;
 
@@ -11,6 +11,7 @@ namespace NimBus.CommandLine.Tests;
 
 // Spec 045 §10: the AsyncAPI export documents the routing-key filter each consumer actually
 // gets, the routing shape of each receive operation, and the routing-key property of the message.
+[TestClass]
 public sealed class AsyncApiRoutingKeyTests
 {
     [RoutingKey(nameof(Instance))]
@@ -47,36 +48,36 @@ public sealed class AsyncApiRoutingKeyTests
     private static JsonNode Operations() =>
         JsonNode.Parse(ServiceBusAsyncApiExporter.Serialize(new ApiPlatform(), CoreAsyncApiFormat.Json))!["operations"]!;
 
-    [Fact]
+    [TestMethod]
     public void KeyedConsumer_DocumentsItsFilterAndKeys()
     {
         var operation = Operations()[$"{nameof(ApiErp01)}_receive_{nameof(ApiRoutedEvent)}"]!;
         var forward = operation["x-servicebus-delivery"]!["forwardSubscriptions"]!.AsArray().Single()!;
 
-        Assert.Equal(
+        Assert.AreEqual(
             TopologyDescriptor.KeyedForwardFilter(nameof(ApiRoutedEvent), ["01"]),
             forward["filter"]!.GetValue<string>());
-        Assert.Equal("01", operation["x-nimbus-routing"]!["routingKeys"]!.AsArray().Single()!.GetValue<string>());
+        Assert.AreEqual("01", operation["x-nimbus-routing"]!["routingKeys"]!.AsArray().Single()!.GetValue<string>());
     }
 
-    [Fact]
+    [TestMethod]
     public void UnmatchedConsumer_DocumentsTheExclusions()
     {
         var operation = Operations()[$"{nameof(ApiUnrouted)}_receive_{nameof(ApiRoutedEvent)}"]!;
         var forward = operation["x-servicebus-delivery"]!["forwardSubscriptions"]!.AsArray().Single()!;
 
-        Assert.Equal(
+        Assert.AreEqual(
             TopologyDescriptor.UnmatchedForwardFilter(nameof(ApiRoutedEvent), ["01"]),
             forward["filter"]!.GetValue<string>());
-        Assert.True(operation["x-nimbus-routing"]!["unmatched"]!.GetValue<bool>());
+        Assert.IsTrue(operation["x-nimbus-routing"]!["unmatched"]!.GetValue<bool>());
     }
 
-    [Fact]
+    [TestMethod]
     public void Message_NamesTheRoutingKeyProperty()
     {
         var root = JsonNode.Parse(ServiceBusAsyncApiExporter.Serialize(new ApiPlatform(), CoreAsyncApiFormat.Json))!;
 
-        Assert.Equal(
+        Assert.AreEqual(
             nameof(ApiRoutedEvent.Instance),
             root["components"]!["messages"]![nameof(ApiRoutedEvent)]!["x-nimbus-routing-key"]!.GetValue<string>());
     }

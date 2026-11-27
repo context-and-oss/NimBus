@@ -1,6 +1,6 @@
 #pragma warning disable CA1707, CA2007
 
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
@@ -8,9 +8,10 @@ namespace NimBus.CommandLine.Tests;
 /// The Resolver capacity options travel to Bicep as plain template parameters on the core
 /// deployment; the resolved plan decides which instance-ceiling parameter carries the value.
 /// </summary>
+[TestClass]
 public sealed class InfrastructureDeployerCapacityTests
 {
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_PassesElasticPremiumCapacityParametersToCoreDeployment()
     {
         var azureCli = new RecordingAzureCliRunner();
@@ -22,10 +23,10 @@ public sealed class InfrastructureDeployerCapacityTests
         var coreArguments = azureCli.Deployments[0].Arguments;
         Assert.Contains("resolverMaxConcurrentSessions=32", coreArguments);
         Assert.Contains("resolverMaxInstances=3", coreArguments);
-        Assert.DoesNotContain(coreArguments, argument => argument.StartsWith("resolverFlexMaximumInstanceCount=", StringComparison.Ordinal));
+        Assert.DoesNotContain(argument => argument.StartsWith("resolverFlexMaximumInstanceCount=", StringComparison.Ordinal), coreArguments);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_PassesFlexConsumptionInstanceCeilingToCoreDeployment()
     {
         var azureCli = new RecordingAzureCliRunner();
@@ -36,13 +37,13 @@ public sealed class InfrastructureDeployerCapacityTests
 
         var coreArguments = azureCli.Deployments[0].Arguments;
         Assert.Contains("resolverFlexMaximumInstanceCount=40", coreArguments);
-        Assert.DoesNotContain(coreArguments, argument => argument.StartsWith("resolverMaxInstances=", StringComparison.Ordinal));
-        Assert.DoesNotContain(coreArguments, argument => argument.StartsWith("resolverMaxConcurrentSessions=", StringComparison.Ordinal));
+        Assert.DoesNotContain(argument => argument.StartsWith("resolverMaxInstances=", StringComparison.Ordinal), coreArguments);
+        Assert.DoesNotContain(argument => argument.StartsWith("resolverMaxConcurrentSessions=", StringComparison.Ordinal), coreArguments);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
     public async Task ApplyAsync_OmitsCapacityParametersWhenNotRequested(bool flex)
     {
         var plan = flex ? ResolverPlanChoice.FlexConsumption : ResolverPlanChoice.ElasticPremium;
@@ -53,9 +54,9 @@ public sealed class InfrastructureDeployerCapacityTests
         await deployer.ApplyAsync(options, CancellationToken.None);
 
         var coreArguments = azureCli.Deployments[0].Arguments;
-        Assert.DoesNotContain(coreArguments, argument => argument.StartsWith("resolverMaxConcurrentSessions=", StringComparison.Ordinal));
-        Assert.DoesNotContain(coreArguments, argument => argument.StartsWith("resolverMaxInstances=", StringComparison.Ordinal));
-        Assert.DoesNotContain(coreArguments, argument => argument.StartsWith("resolverFlexMaximumInstanceCount=", StringComparison.Ordinal));
+        Assert.DoesNotContain(argument => argument.StartsWith("resolverMaxConcurrentSessions=", StringComparison.Ordinal), coreArguments);
+        Assert.DoesNotContain(argument => argument.StartsWith("resolverMaxInstances=", StringComparison.Ordinal), coreArguments);
+        Assert.DoesNotContain(argument => argument.StartsWith("resolverFlexMaximumInstanceCount=", StringComparison.Ordinal), coreArguments);
     }
 
     private static InfrastructureOptions CreateOptions(ResolverPlanChoice plan, int? resolverMaxConcurrentSessions, int? resolverMaxInstances) =>

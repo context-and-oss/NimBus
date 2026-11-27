@@ -1,6 +1,6 @@
 #pragma warning disable CA1707, CA2007
 
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
@@ -8,6 +8,7 @@ namespace NimBus.CommandLine.Tests;
 /// --resource-name-postfix and --func-storage-account-name: passed to the templates, recorded
 /// on the resource group, read back on the next run, and checked before anything deploys.
 /// </summary>
+[TestClass]
 public sealed class InfrastructureDeployerNamingTests
 {
     private static InfrastructureOptions Options(string? postfix = null, string? funcStorage = null) =>
@@ -41,33 +42,38 @@ public sealed class InfrastructureDeployerNamingTests
     private static IReadOnlyList<string>? TagMerge(RecordingAzureCliRunner azureCli) =>
         azureCli.Commands.SingleOrDefault(command => command.Count > 1 && command[0] == "tag" && command.Contains("Merge"));
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_PassesThePostfixToBothTemplates()
     {
         var azureCli = new RecordingAzureCliRunner();
 
         await Deployer(azureCli).ApplyAsync(Options(postfix: "AVK"), CancellationToken.None);
 
-        Assert.Equal(2, azureCli.Deployments.Count);
-        Assert.All(azureCli.Deployments, deployment => Assert.Contains("resourceNamePostfix=avk", deployment.Arguments));
+        Assert.AreEqual(2, azureCli.Deployments.Count);
+        foreach (var deployment in azureCli.Deployments)
+        {
+            Assert.Contains("resourceNamePostfix=avk", deployment.Arguments);
+        }
     }
 
     /// <summary>Regression: without the option, the template parameters are exactly as before.</summary>
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_WithoutNamingOptionsPassesNoNamingParametersAndWritesNoTags()
     {
         var azureCli = new RecordingAzureCliRunner();
 
         await Deployer(azureCli).ApplyAsync(Options(), CancellationToken.None);
 
-        Assert.All(azureCli.Deployments, deployment => Assert.DoesNotContain(
-            deployment.Arguments,
-            argument => argument.StartsWith("resourceNamePostfix=", StringComparison.Ordinal)
-                || argument.StartsWith("funcStorage", StringComparison.Ordinal)));
-        Assert.Null(TagMerge(azureCli));
+        foreach (var deployment in azureCli.Deployments)
+        {
+            Assert.DoesNotContain(
+                argument => argument.StartsWith("resourceNamePostfix=", StringComparison.Ordinal)
+                    || argument.StartsWith("funcStorage", StringComparison.Ordinal), deployment.Arguments);
+        }
+        Assert.IsNull(TagMerge(azureCli));
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_NoLongerIgnoresThePostfix()
     {
         var azureCli = new RecordingAzureCliRunner();
@@ -75,11 +81,11 @@ public sealed class InfrastructureDeployerNamingTests
         await Deployer(azureCli).ApplyAsync(Options(postfix: "avk"), CancellationToken.None);
 
         // Discovery and lookups use the postfixed names.
-        Assert.Contains(azureCli.Commands, command => command.Contains("sb-dis-dev-avk"));
-        Assert.Contains(azureCli.Commands, command => command.Contains("cosmos-dis-dev-avk"));
+        Assert.Contains(command => command.Contains("sb-dis-dev-avk"), azureCli.Commands);
+        Assert.Contains(command => command.Contains("cosmos-dis-dev-avk"), azureCli.Commands);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_RecordsThePostfixAndStorageAccountOnTheResourceGroup()
     {
         var azureCli = NewStorageAccount();
@@ -87,12 +93,12 @@ public sealed class InfrastructureDeployerNamingTests
         await Deployer(azureCli).ApplyAsync(Options(postfix: "avk", funcStorage: "stdisdevmsgstoreavk"), CancellationToken.None);
 
         var merge = TagMerge(azureCli);
-        Assert.NotNull(merge);
+        Assert.IsNotNull(merge);
         Assert.Contains($"{ResourceNaming.PostfixTag}=avk", merge);
         Assert.Contains($"{ResourceNaming.FuncStorageAccountTag}=stdisdevmsgstoreavk", merge);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_UsesTheRecordedPostfixWhenTheOptionIsAbsent()
     {
         var azureCli = NewStorageAccount(RecordedTags("""{"nimbus-resource-name-postfix":"avk","nimbus-func-storage-account":"stdisdevmsgstoreavk"}"""));
@@ -102,33 +108,33 @@ public sealed class InfrastructureDeployerNamingTests
         Assert.Contains("resourceNamePostfix=avk", azureCli.Deployments[0].Arguments);
         Assert.Contains("funcStorageAccountName=stdisdevmsgstoreavk", azureCli.Deployments[0].Arguments);
         // Already recorded: nothing to write.
-        Assert.Null(TagMerge(azureCli));
+        Assert.IsNull(TagMerge(azureCli));
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_APostfixDifferentFromTheRecordedOneFailsBeforeDeploying()
     {
         var azureCli = new RecordingAzureCliRunner { Responder = RecordedTags("""{"nimbus-resource-name-postfix":"avk"}""") };
 
-        await Assert.ThrowsAsync<CommandException>(() => Deployer(azureCli).ApplyAsync(Options(postfix: "xyz"), CancellationToken.None));
+        await Assert.ThrowsExactlyAsync<CommandException>(() => Deployer(azureCli).ApplyAsync(Options(postfix: "xyz"), CancellationToken.None));
 
-        Assert.Empty(azureCli.Deployments);
-        Assert.Null(TagMerge(azureCli));
+        Assert.IsEmpty(azureCli.Deployments);
+        Assert.IsNull(TagMerge(azureCli));
     }
 
-    [Theory]
-    [InlineData("a-b", null)]
-    [InlineData(null, "Not-A-Storage-Name")]
+    [TestMethod]
+    [DataRow("a-b", null)]
+    [DataRow(null, "Not-A-Storage-Name")]
     public async Task ApplyAsync_MalformedNamingOptionsFailBeforeAnyAzureCall(string? postfix, string? funcStorage)
     {
         var azureCli = new RecordingAzureCliRunner();
 
-        await Assert.ThrowsAsync<CommandException>(() => Deployer(azureCli).ApplyAsync(Options(postfix, funcStorage), CancellationToken.None));
+        await Assert.ThrowsExactlyAsync<CommandException>(() => Deployer(azureCli).ApplyAsync(Options(postfix, funcStorage), CancellationToken.None));
 
-        Assert.Empty(azureCli.Commands);
+        Assert.IsEmpty(azureCli.Commands);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_KeepsTheSkuAndKindOfAReusedStorageAccount()
     {
         var azureCli = ExistingStorageAccount("""{"sku":"Standard_GRS","kind":"Storage","networkAcls":null}""");
@@ -139,11 +145,11 @@ public sealed class InfrastructureDeployerNamingTests
         Assert.Contains("funcStorageAccountName=stdisdevmsgstoreavk", core);
         Assert.Contains("funcStorageSkuName=Standard_GRS", core);
         Assert.Contains("funcStorageKind=Storage", core);
-        Assert.DoesNotContain(core, argument => argument.StartsWith("funcStorageNetworkAcls=", StringComparison.Ordinal));
+        Assert.DoesNotContain(argument => argument.StartsWith("funcStorageNetworkAcls=", StringComparison.Ordinal), core);
     }
 
     /// <summary>Regression: the template defaults replaced a reused account's firewall rules.</summary>
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_KeepsTheNetworkRulesOfAReusedStorageAccount()
     {
         const string acls = """{"defaultAction":"Deny","bypass":"AzureServices","ipRules":[{"value":"203.0.113.10","action":"Allow"}]}""";
@@ -159,7 +165,7 @@ public sealed class InfrastructureDeployerNamingTests
     /// way back to public, while the cleanup removes the private endpoints and VNet integration,
     /// cut the Resolver off from its storage.
     /// </summary>
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_LeavingPrivateModeReopensAReusedStorageAccountFirewall()
     {
         const string locked = """{"defaultAction":"Deny","bypass":"None","ipRules":[{"value":"203.0.113.10","action":"Allow"}]}""";
@@ -180,16 +186,16 @@ public sealed class InfrastructureDeployerNamingTests
             azureCli.Deployments[0].Arguments);
     }
 
-    [Fact]
+    [TestMethod]
     public void ReopenNetworkAcls_KeepsTheRulesAndOpensTheDefaults()
     {
         var reopened = InfrastructureDeployer.ReopenNetworkAcls(
             """{"defaultAction":"Deny","bypass":"None","virtualNetworkRules":[{"id":"/subnets/a","action":"Allow"}]}""");
 
-        Assert.Equal("""{"defaultAction":"Allow","bypass":"AzureServices","virtualNetworkRules":[{"id":"/subnets/a","action":"Allow"}]}""", reopened);
+        Assert.AreEqual("""{"defaultAction":"Allow","bypass":"AzureServices","virtualNetworkRules":[{"id":"/subnets/a","action":"Allow"}]}""", reopened);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_ANewOverrideAccountGetsTheTemplateDefaults()
     {
         var azureCli = NewStorageAccount();
@@ -198,17 +204,17 @@ public sealed class InfrastructureDeployerNamingTests
 
         var core = azureCli.Deployments[0].Arguments;
         Assert.Contains("funcStorageAccountName=stdisdevnew", core);
-        Assert.DoesNotContain(core, argument => argument.StartsWith("funcStorageSkuName=", StringComparison.Ordinal));
-        Assert.DoesNotContain(core, argument => argument.StartsWith("funcStorageNetworkAcls=", StringComparison.Ordinal));
+        Assert.DoesNotContain(argument => argument.StartsWith("funcStorageSkuName=", StringComparison.Ordinal), core);
+        Assert.DoesNotContain(argument => argument.StartsWith("funcStorageNetworkAcls=", StringComparison.Ordinal), core);
     }
 
     /// <summary>
     /// Regression: any failed read was taken as "the account does not exist", so a throttled call or
     /// an account in another resource group got the template defaults (or a late name conflict).
     /// </summary>
-    [Theory]
-    [InlineData("""{"available":false,"reason":"AlreadyExists"}""", "AlreadyExists")]
-    [InlineData(null, "Could not tell")]
+    [TestMethod]
+    [DataRow("""{"available":false,"reason":"AlreadyExists"}""", "AlreadyExists")]
+    [DataRow(null, "Could not tell")]
     public async Task ApplyAsync_AnUnreadableStorageAccountFailsBeforeRecordingOrDeploying(string? checkNameOutput, string expected)
     {
         var azureCli = new RecordingAzureCliRunner
@@ -217,34 +223,34 @@ public sealed class InfrastructureDeployerNamingTests
             Responder = arguments => IsCheckName(arguments) ? checkNameOutput : null,
         };
 
-        var error = await Assert.ThrowsAsync<CommandException>(() =>
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() =>
             Deployer(azureCli).ApplyAsync(Options(funcStorage: "stdisdevmsgstoreavk"), CancellationToken.None));
 
         Assert.Contains(expected, error.Message, StringComparison.Ordinal);
-        Assert.Empty(azureCli.Deployments);
-        Assert.Null(TagMerge(azureCli));
+        Assert.IsEmpty(azureCli.Deployments);
+        Assert.IsNull(TagMerge(azureCli));
     }
 
-    [Theory]
-    [InlineData("Premium_LRS")]
-    [InlineData("Premium_ZRS")]
+    [TestMethod]
+    [DataRow("Premium_LRS")]
+    [DataRow("Premium_ZRS")]
     public async Task ApplyAsync_APremiumStorageAccountFailsBeforeRecordingOrDeploying(string sku)
     {
         var azureCli = ExistingStorageAccount($$"""{"sku":"{{sku}}","kind":"StorageV2"}""");
 
-        var error = await Assert.ThrowsAsync<CommandException>(() =>
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() =>
             Deployer(azureCli).ApplyAsync(Options(funcStorage: "stdisdevpremium"), CancellationToken.None));
 
         Assert.Contains(sku, error.Message, StringComparison.Ordinal);
-        Assert.Empty(azureCli.Deployments);
-        Assert.Null(TagMerge(azureCli));
+        Assert.IsEmpty(azureCli.Deployments);
+        Assert.IsNull(TagMerge(azureCli));
     }
 
     /// <summary>
     /// Regression: before this option took effect, a postfix was ignored and the un-postfixed names
     /// deployed. The first run that honours it must not build a second set next to them.
     /// </summary>
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_AFirstPostfixNextToAnUnpostfixedDeploymentFailsBeforeDeploying()
     {
         var azureCli = new RecordingAzureCliRunner
@@ -254,13 +260,13 @@ public sealed class InfrastructureDeployerNamingTests
                 : null,
         };
 
-        await Assert.ThrowsAsync<CommandException>(() => Deployer(azureCli).ApplyAsync(Options(postfix: "avk"), CancellationToken.None));
+        await Assert.ThrowsExactlyAsync<CommandException>(() => Deployer(azureCli).ApplyAsync(Options(postfix: "avk"), CancellationToken.None));
 
-        Assert.Empty(azureCli.Deployments);
-        Assert.Null(TagMerge(azureCli));
+        Assert.IsEmpty(azureCli.Deployments);
+        Assert.IsNull(TagMerge(azureCli));
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_ARecordedPostfixSkipsTheParallelDeploymentGuard()
     {
         var tags = RecordedTags("""{"nimbus-resource-name-postfix":"avk"}""");
@@ -273,22 +279,22 @@ public sealed class InfrastructureDeployerNamingTests
 
         await Deployer(azureCli).ApplyAsync(Options(postfix: "avk"), CancellationToken.None);
 
-        Assert.Equal(2, azureCli.Deployments.Count);
+        Assert.AreEqual(2, azureCli.Deployments.Count);
     }
 
-    [Theory]
-    [InlineData("BlobStorage")]
-    [InlineData("FileStorage")]
-    [InlineData("BlockBlobStorage")]
+    [TestMethod]
+    [DataRow("BlobStorage")]
+    [DataRow("FileStorage")]
+    [DataRow("BlockBlobStorage")]
     public async Task ApplyAsync_AStorageAccountThatCannotHostFunctionsFailsBeforeRecordingOrDeploying(string kind)
     {
         var azureCli = ExistingStorageAccount($$"""{"sku":"Standard_LRS","kind":"{{kind}}"}""");
 
-        var error = await Assert.ThrowsAsync<CommandException>(() =>
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() =>
             Deployer(azureCli).ApplyAsync(Options(funcStorage: "stdisdevblob"), CancellationToken.None));
 
         Assert.Contains(kind, error.Message, StringComparison.Ordinal);
-        Assert.Empty(azureCli.Deployments);
-        Assert.Null(TagMerge(azureCli));
+        Assert.IsEmpty(azureCli.Deployments);
+        Assert.IsNull(TagMerge(azureCli));
     }
 }

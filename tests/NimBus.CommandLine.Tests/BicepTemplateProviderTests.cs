@@ -1,24 +1,31 @@
 #pragma warning disable CA1707, CA2007
 using System.Text.RegularExpressions;
 using NimBus.CommandLine;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
-[Collection(ExtractedTemplatesCollection.Name)]
+/// <remarks>
+/// Reads the Bicep templates extracted from the CLI assembly, so it never runs in parallel
+/// with the other template readers:
+/// <see cref="BicepTemplateProviderTests.Extraction_IsIdempotentAndRepairsTruncatedFiles"/>
+/// empties an extracted template on purpose and a parallel reader would see it empty.
+/// </remarks>
+[DoNotParallelize]
+[TestClass]
 public class BicepTemplateProviderTests
 {
     private static readonly Regex ModuleReference = new(
         @"^\s*module\s+\w+\s+'(?<path>[^']+)'",
         RegexOptions.Multiline | RegexOptions.Compiled);
 
-    [Fact]
+    [TestMethod]
     public void AssetsRoot_ExtractsBothEntryTemplates()
     {
         var context = new CommandContext(null);
 
-        Assert.True(File.Exists(context.CoreBicepPath), $"missing {context.CoreBicepPath}");
-        Assert.True(File.Exists(context.WebAppBicepPath), $"missing {context.WebAppBicepPath}");
+        Assert.IsTrue(File.Exists(context.CoreBicepPath), $"missing {context.CoreBicepPath}");
+        Assert.IsTrue(File.Exists(context.WebAppBicepPath), $"missing {context.WebAppBicepPath}");
     }
 
     /// <summary>
@@ -26,9 +33,9 @@ public class BicepTemplateProviderTests
     /// reference their modules as 'templates/*.bicep' relative to themselves, so a
     /// flattened extraction would deploy nothing.
     /// </summary>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
     public void EveryModuleReference_ResolvesRelativeToItsTemplate(bool webApp)
     {
         var context = new CommandContext(null);
@@ -39,18 +46,18 @@ public class BicepTemplateProviderTests
             .Where(path => !path.StartsWith("br/", StringComparison.Ordinal))
             .ToList();
 
-        Assert.NotEmpty(references);
+        Assert.IsNotEmpty(references);
 
         var templateDirectory = Path.GetDirectoryName(entryTemplate)!;
         foreach (var reference in references)
         {
             var resolved = Path.GetFullPath(
                 Path.Combine(templateDirectory, reference.Replace('/', Path.DirectorySeparatorChar)));
-            Assert.True(File.Exists(resolved), $"'{reference}' referenced by {Path.GetFileName(entryTemplate)} did not resolve to {resolved}");
+            Assert.IsTrue(File.Exists(resolved), $"'{reference}' referenced by {Path.GetFileName(entryTemplate)} did not resolve to {resolved}");
         }
     }
 
-    [Fact]
+    [TestMethod]
     public void Extraction_IsIdempotentAndRepairsTruncatedFiles()
     {
         var context = new CommandContext(null);
@@ -63,7 +70,7 @@ public class BicepTemplateProviderTests
 
         var restored = File.ReadAllText(ReExtract().CoreBicepPath);
 
-        Assert.Equal(expected, restored);
+        Assert.AreEqual(expected, restored);
     }
 
     /// <summary>
@@ -78,16 +85,16 @@ public class BicepTemplateProviderTests
         return new CommandContext(null);
     }
 
-    [Fact]
+    [TestMethod]
     public void ResolveVersion_StripsSourceRevisionSuffix()
     {
         var version = BicepTemplateProvider.ResolveVersion();
 
         Assert.DoesNotContain('+', version);
-        Assert.False(string.IsNullOrWhiteSpace(version));
+        Assert.IsFalse(string.IsNullOrWhiteSpace(version));
     }
 
-    [Fact]
+    [TestMethod]
     public void WebApp_identity_retains_Service_Bus_Data_Owner()
     {
         var context = new CommandContext(null);
@@ -107,7 +114,7 @@ public class BicepTemplateProviderTests
     /// Microsoft documents for Entra-authenticated queries). The Resolver never queries. The
     /// deprecated apiKey parameter must stay optional, because the CLI no longer passes it.
     /// </summary>
-    [Fact]
+    [TestMethod]
     public void WebApp_identity_queries_Application_Insights_with_Reader_instead_of_an_api_key()
     {
         var context = new CommandContext(null);
@@ -132,7 +139,7 @@ public class BicepTemplateProviderTests
     /// template. The fixed bounds (prefetch, session idle timeout, dynamic concurrency) ship in
     /// host.json with the binary and are pinned there; each value has exactly one owner.
     /// </summary>
-    [Fact]
+    [TestMethod]
     public void Core_template_owns_only_the_session_concurrency_override()
     {
         var context = new CommandContext(null);
@@ -145,7 +152,7 @@ public class BicepTemplateProviderTests
         Assert.DoesNotContain("AzureFunctionsJobHost__concurrency__dynamicConcurrencyEnabled", template, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public void Function_app_templates_expose_their_instance_ceiling_parameters()
     {
         var context = new CommandContext(null);

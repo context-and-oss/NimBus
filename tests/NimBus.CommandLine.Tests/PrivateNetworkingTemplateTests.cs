@@ -1,7 +1,7 @@
 #pragma warning disable CA1707, CA2007
 using System.Text.RegularExpressions;
 using NimBus.CommandLine;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
@@ -10,7 +10,14 @@ namespace NimBus.CommandLine.Tests;
 /// no Bicep compiler, so these are text checks on the templates the CLI ships; compile
 /// them with `az bicep build` when changing them.
 /// </summary>
-[Collection(ExtractedTemplatesCollection.Name)]
+/// <remarks>
+/// Reads the Bicep templates extracted from the CLI assembly, so it never runs in parallel
+/// with the other template readers:
+/// <see cref="BicepTemplateProviderTests.Extraction_IsIdempotentAndRepairsTruncatedFiles"/>
+/// empties an extracted template on purpose and a parallel reader would see it empty.
+/// </remarks>
+[DoNotParallelize]
+[TestClass]
 public class PrivateNetworkingTemplateTests
 {
     private static readonly CommandContext Context = new(null);
@@ -24,7 +31,7 @@ public class PrivateNetworkingTemplateTests
         "templates",
         fileName));
 
-    [Fact]
+    [TestMethod]
     public void Public_mode_is_the_default_in_both_entry_templates()
     {
         Assert.Contains("param networkMode string = 'public'", Core, StringComparison.Ordinal);
@@ -35,7 +42,7 @@ public class PrivateNetworkingTemplateTests
     /// Only the private state closes public access; public and private-transition keep it
     /// open (spec 034 §5.13), so an existing deployment can add private paths first.
     /// </summary>
-    [Fact]
+    [TestMethod]
     public void Public_access_is_disabled_only_in_the_private_state()
     {
         const string state = "var publicAccess = isPrivate && !allowPublicAccess ? 'Disabled' : 'Enabled'";
@@ -43,32 +50,32 @@ public class PrivateNetworkingTemplateTests
         Assert.Contains(state, WebAppEntry, StringComparison.Ordinal);
     }
 
-    [Theory]
-    [InlineData("servicebusNamespace.bicep")]
-    [InlineData("cosmosDB.bicep")]
-    [InlineData("azureSql.bicep")]
-    [InlineData("storageaccount.bicep")]
-    [InlineData("functionApp.bicep")]
-    [InlineData("flexConsumptionFunctionApp.bicep")]
-    [InlineData("webApp.bicep")]
+    [TestMethod]
+    [DataRow("servicebusNamespace.bicep")]
+    [DataRow("cosmosDB.bicep")]
+    [DataRow("azureSql.bicep")]
+    [DataRow("storageaccount.bicep")]
+    [DataRow("functionApp.bicep")]
+    [DataRow("flexConsumptionFunctionApp.bicep")]
+    [DataRow("webApp.bicep")]
     public void Every_reachable_resource_takes_its_public_access_from_the_network_state(string template)
     {
         Assert.Contains("param publicNetworkAccess string = 'Enabled'", Module(template), StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public void Core_template_passes_the_network_state_to_every_data_service_and_the_resolver()
     {
         // Service Bus, Cosmos, SQL, storage and both Resolver plan branches.
         var passes = Core.Split("publicNetworkAccess: publicAccess").Length - 1;
-        Assert.Equal(6, passes);
+        Assert.AreEqual(6, passes);
     }
 
     /// <summary>
     /// Storage's firewall default decides access even while publicNetworkAccess is Enabled,
     /// so Deny must follow the locked state and never the transition (review finding 3).
     /// </summary>
-    [Fact]
+    [TestMethod]
     public void Storage_firewall_denies_only_when_public_access_is_disabled()
     {
         var storage = Module("storageaccount.bicep");
@@ -79,7 +86,7 @@ public class PrivateNetworkingTemplateTests
         Assert.Contains("defaultAction: 'Allow'", storage, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public void Sql_allow_all_azure_rule_exists_only_while_public_access_does()
     {
         Assert.Contains(
@@ -92,19 +99,19 @@ public class PrivateNetworkingTemplateTests
     /// The legacy vnetRouteAllEnabled flag routes application traffic only; allTraffic also
     /// routes configuration traffic such as managed-identity token requests (review finding 2).
     /// </summary>
-    [Theory]
-    [InlineData("functionApp.bicep")]
-    [InlineData("webApp.bicep")]
+    [TestMethod]
+    [DataRow("functionApp.bicep")]
+    [DataRow("webApp.bicep")]
     public void App_Service_apps_route_all_traffic_not_just_application_traffic(string template)
     {
         var text = Module(template);
 
         Assert.Contains("'Microsoft.Web/sites@2024-11-01'", text, StringComparison.Ordinal);
         Assert.Contains("allTraffic: true", text, StringComparison.Ordinal);
-        Assert.DoesNotMatch(new Regex(@"^\s*vnetRouteAllEnabled\s*:", RegexOptions.Multiline), text);
+        Assert.DoesNotMatchRegex(new Regex(@"^\s*vnetRouteAllEnabled\s*:", RegexOptions.Multiline), text);
     }
 
-    [Fact]
+    [TestMethod]
     public void Elastic_Premium_resolver_monitors_its_own_scale_and_routes_its_content_share()
     {
         var elastic = Module("functionApp.bicep");
@@ -113,7 +120,7 @@ public class PrivateNetworkingTemplateTests
         Assert.Contains("contentShareTraffic: true", elastic, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public void Private_Service_Bus_is_Premium_and_non_partitioned()
     {
         var serviceBus = Module("servicebusNamespace.bicep");
@@ -131,7 +138,7 @@ public class PrivateNetworkingTemplateTests
     /// Invalid private-mode input must fail at template validation, before anything deploys.
     /// An unused variable is never evaluated, so each check is referenced from a module name.
     /// </summary>
-    [Fact]
+    [TestMethod]
     public void Network_validation_is_evaluated_through_a_module_name()
     {
         Assert.Contains("name : 'ServicebusNamespaceDeploy${networkValidation}'", Core, StringComparison.Ordinal);
@@ -143,7 +150,7 @@ public class PrivateNetworkingTemplateTests
     /// The Resolver joins the VNet only after every data-service endpoint exists, so it never
     /// starts in a network where its dependencies don't resolve (spec 034 §5.13).
     /// </summary>
-    [Fact]
+    [TestMethod]
     public void Resolver_depends_on_every_data_service_private_endpoint()
     {
         const string dependsOn = """
@@ -157,10 +164,10 @@ public class PrivateNetworkingTemplateTests
         var normalizedCore = Core.Replace("\r\n", "\n", StringComparison.Ordinal);
         var occurrences = normalizedCore.Split(dependsOn.Replace("\r\n", "\n", StringComparison.Ordinal)).Length - 1;
 
-        Assert.Equal(2, occurrences);
+        Assert.AreEqual(2, occurrences);
     }
 
-    [Fact]
+    [TestMethod]
     public void Nimbus_created_dns_links_fall_back_to_public_resolution()
     {
         var zones = Module("privateDnsZones.bicep");
@@ -170,7 +177,7 @@ public class PrivateNetworkingTemplateTests
     }
 
     /// <summary>The rollback cleanup deletes only resources carrying this tag (spec 034 §5.13).</summary>
-    [Fact]
+    [TestMethod]
     public void Network_resources_carry_the_ownership_tag()
     {
         // The postfix suffix keeps the tag equal to PrivateNetworkCleanup.OwnerValue.
@@ -184,7 +191,7 @@ public class PrivateNetworkingTemplateTests
     /// NamingConventions.Build: App Insights, the plans and the function storage account keep
     /// their names.
     /// </summary>
-    [Fact]
+    [TestMethod]
     public void Resource_name_postfix_follows_the_legacy_layout()
     {
         Assert.Contains("var nameSuffix = empty(resourceNamePostfix) ? '' : '-${toLower(resourceNamePostfix)}'", Core, StringComparison.Ordinal);
@@ -203,7 +210,7 @@ public class PrivateNetworkingTemplateTests
         Assert.Contains("empty(funcStorageAccountName) ? 'st${toLower(solutionId)}${toLower(environment)}func' : funcStorageAccountName", Core, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public void A_reused_storage_account_keeps_its_sku_and_kind()
     {
         var storage = Module("storageaccount.bicep");
@@ -215,7 +222,7 @@ public class PrivateNetworkingTemplateTests
     }
 
     /// <summary>Regression: a reused account's firewall rules were replaced by the defaults on every deploy.</summary>
-    [Fact]
+    [TestMethod]
     public void A_reused_storage_account_keeps_its_network_rules()
     {
         var storage = Module("storageaccount.bicep");
@@ -227,14 +234,14 @@ public class PrivateNetworkingTemplateTests
         Assert.Contains("existingNetworkAcls: funcStorageNetworkAcls", Core, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public void External_dns_mode_creates_endpoints_without_zone_groups()
     {
         Assert.Contains("var registersDns = isPrivate && privateDnsMode != 'external'", Core, StringComparison.Ordinal);
         Assert.Contains("= if (!empty(privateDnsZoneIds))", Module("privateEndpoint.bicep"), StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public void Cosmos_template_no_longer_reads_account_keys()
     {
         Assert.DoesNotContain("listConnectionStrings", Module("cosmosDB.bicep"), StringComparison.Ordinal);

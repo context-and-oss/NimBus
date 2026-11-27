@@ -1,12 +1,13 @@
 #pragma warning disable CA1707, CA2007
 using NimBus.CommandLine;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
+[TestClass]
 public class DeploymentNamesTests
 {
-    [Fact]
+    [TestMethod]
     public void RecordEquality_WorksForIdenticalValues()
     {
         var a = new DeploymentNames(
@@ -22,10 +23,10 @@ public class DeploymentNamesTests
             "asp-sol-env-management", "asp-sol-env-core",
             "func-sol-env-resolver", "webapp-sol-env-management");
 
-        Assert.Equal(a, b);
+        Assert.AreEqual(a, b);
     }
 
-    [Fact]
+    [TestMethod]
     public void RecordEquality_DiffersForDifferentValues()
     {
         var a = new DeploymentNames(
@@ -41,6 +42,6 @@ public class DeploymentNamesTests
             "asp-sol-prod-management", "asp-sol-prod-core",
             "func-sol-prod-resolver", "webapp-sol-prod-management");
 
-        Assert.NotEqual(a, b);
+        Assert.AreNotEqual(a, b);
     }
 }
