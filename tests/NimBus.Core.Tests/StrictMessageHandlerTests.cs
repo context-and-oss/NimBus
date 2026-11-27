@@ -12,7 +12,7 @@ using NimBus.Testing;
 namespace NimBus.Core.Tests;
 
 [TestClass]
-public class StrictMessageHandlerTests
+public partial class StrictMessageHandlerTests
 {
     [TestMethod]
     [DataRow(false)]
@@ -2648,6 +2648,9 @@ public class StrictMessageHandlerTests
         public bool IsSessionBlockedByThisResult { get; set; }
         public int DeferredCountResult { get; set; }
         public bool HasUnreplayedResult { get; set; }
+        public int NextDeferralSequenceResult { get; set; }
+        public string? InboxMessageId { get; set; }
+        public DeferredDrainRequest? DrainRequest { get; set; }
 
         // Call counters
         public int CompletedCalls { get; private set; }
@@ -2657,6 +2660,8 @@ public class StrictMessageHandlerTests
         public int UnblockSessionCalls { get; private set; }
         public int IncrementDeferredCountCalls { get; private set; }
         public int ResetDeferredCountCalls { get; private set; }
+        public List<int> ReplayedSequences { get; } = [];
+        public List<DeferredDrainRequest?> DrainRequestWrites { get; } = [];
 
         public Task Complete(CancellationToken ct = default) { Trace?.Record($"{TraceName}.complete", ct); CompletedCalls++; return Task.CompletedTask; }
         public Task Abandon(TransientException ex) { Trace?.Record($"{TraceName}.abandon"); AbandonCalls++; return Task.CompletedTask; }
@@ -2667,7 +2672,7 @@ public class StrictMessageHandlerTests
         public Task<bool> IsSessionBlockedByThis(CancellationToken ct = default) { Trace?.Record($"{TraceName}.verify-owner", ct); return Task.FromResult(IsSessionBlockedByThisResult); }
         public Task<bool> IsSessionBlockedByEventId(CancellationToken ct = default) => Task.FromResult(!string.IsNullOrEmpty(BlockedByEventId));
         public Task<string?> GetBlockedByEventId(CancellationToken ct = default) { Trace?.Record($"{TraceName}.session-guard", ct); return Task.FromResult(BlockedByEventId); }
-        public Task<int> GetNextDeferralSequenceAndIncrement(CancellationToken ct = default) { Trace?.Record($"{TraceName}.deferral-sequence", ct); return Task.FromResult(0); }
+        public Task<int> GetNextDeferralSequenceAndIncrement(CancellationToken ct = default) { Trace?.Record($"{TraceName}.deferral-sequence", ct); return Task.FromResult(NextDeferralSequenceResult); }
         public Task IncrementDeferredCount(CancellationToken ct = default) { Trace?.Record($"{TraceName}.deferred-count-increment", ct); IncrementDeferredCountCalls++; return Task.CompletedTask; }
         public Task DecrementDeferredCount(CancellationToken ct = default) => Task.CompletedTask;
         public Task<int> GetDeferredCount(CancellationToken ct = default) { Trace?.Record($"{TraceName}.deferred-count-read", ct); return Task.FromResult(DeferredCountResult); }
@@ -2675,5 +2680,8 @@ public class StrictMessageHandlerTests
         public Task<bool> HasUnreplayedDeferredMessages(CancellationToken ct = default) => Task.FromResult(HasUnreplayedResult);
         public Task ResetDeferredCount(CancellationToken ct = default) { ResetDeferredCountCalls++; return Task.CompletedTask; }
         public Task ScheduleRedelivery(TimeSpan delay, int throttleRetryCount, CancellationToken ct = default) => Task.CompletedTask;
+        public Task MarkDeferredMessageReplayed(int deferralSequence, CancellationToken ct = default) { Trace?.Record($"{TraceName}.mark-replayed", ct); ReplayedSequences.Add(deferralSequence); return Task.CompletedTask; }
+        public Task<DeferredDrainRequest?> GetDeferredDrainRequest(CancellationToken ct = default) => Task.FromResult(DrainRequest);
+        public Task SetDeferredDrainRequest(DeferredDrainRequest? request, CancellationToken ct = default) { Trace?.Record($"{TraceName}.drain-request-{(request is null ? "clear" : "set")}", ct); DrainRequestWrites.Add(request); DrainRequest = request; return Task.CompletedTask; }
     }
 }
