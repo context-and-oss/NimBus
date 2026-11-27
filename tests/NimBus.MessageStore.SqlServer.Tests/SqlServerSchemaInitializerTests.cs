@@ -76,6 +76,24 @@ public sealed class SqlServerSchemaInitializerTests
     }
 
     [TestMethod]
+    public async Task AutoApply_includes_UpdatedAtUtc_in_the_endpoint_status_index_the_endpoint_counts_seek()
+    {
+        var schema = NewSchemaName();
+        var initializer = CreateInitializer(schema, SchemaProvisioningMode.AutoApply);
+
+        await initializer.StartAsync(CancellationToken.None);
+
+        // DownloadEndpointStateCount reads MIN(UpdatedAtUtc) per status; the included column spares
+        // a key lookup per open row. 0033 must keep the keys and the open-rows filter from 0003.
+        Assert.AreEqual(
+            "EndpointId,Status|UpdatedAtUtc",
+            await IndexShape(schema, "UnresolvedEvents", "IX_UnresolvedEvents_EndpointId_Status"));
+        Assert.AreEqual(
+            "([Deleted]=(0))",
+            await IndexFilter(schema, "UnresolvedEvents", "IX_UnresolvedEvents_EndpointId_Status"));
+    }
+
+    [TestMethod]
     public async Task AutoApply_adds_nullable_CloudEvent_columns_to_tracking_and_audit_tables()
     {
         var schema = NewSchemaName();
@@ -202,6 +220,25 @@ INNER JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = 
 INNER JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
 WHERE s.name = @Schema AND t.name = @Table AND i.name = @Index
 HAVING COUNT(*) > 0";
+        cmd.Parameters.AddWithValue("@Schema", schema);
+        cmd.Parameters.AddWithValue("@Table", table);
+        cmd.Parameters.AddWithValue("@Index", indexName);
+        var result = await cmd.ExecuteScalarAsync();
+        return result as string ?? string.Empty;
+    }
+
+    // The filter_definition of a filtered index, or "" when the index doesn't exist or isn't filtered.
+    private static async Task<string> IndexFilter(string schema, string table, string indexName)
+    {
+        await using var conn = new SqlConnection(SqlServerStoreTestHarness.GetConnectionString());
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"
+SELECT i.filter_definition
+FROM sys.indexes i
+INNER JOIN sys.tables t ON i.object_id = t.object_id
+INNER JOIN sys.schemas s ON t.schema_id = s.schema_id
+WHERE s.name = @Schema AND t.name = @Table AND i.name = @Index AND i.has_filter = 1";
         cmd.Parameters.AddWithValue("@Schema", schema);
         cmd.Parameters.AddWithValue("@Table", table);
         cmd.Parameters.AddWithValue("@Index", indexName);

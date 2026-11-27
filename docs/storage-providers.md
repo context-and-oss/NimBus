@@ -438,6 +438,11 @@ Single table per concern with `EndpointId` as a discriminator (no per-endpoint
 table). Composite indexes target the dominant queries: per-endpoint status
 counts, recent-events lists, per-event lookups. See
 `src/NimBus.MessageStore.SqlServer/Schema/` for the canonical scripts.
+Script `0033_UnresolvedEventsEndpointStatusInclude.sql` rebuilds
+`IX_UnresolvedEvents_EndpointId_Status` with `INCLUDE (UpdatedAtUtc)` so the
+per-endpoint status counts seek without a key lookup per row. The rebuild is online
+on Enterprise, Azure SQL Database and Managed Instance. On editions without online
+index builds (Standard, Express) it blocks writes to `UnresolvedEvents` while it runs.
 
 ## SQL-only deployment
 
