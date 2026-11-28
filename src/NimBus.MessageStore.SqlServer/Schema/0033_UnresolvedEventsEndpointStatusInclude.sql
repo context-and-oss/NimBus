@@ -5,8 +5,13 @@
 -- the plan did a clustered-index Key Lookup for every open row to compute the MIN, or scanned the
 -- clustered index once the backlog was large. Including UpdatedAtUtc makes the query covered by an
 -- Index Seek on this index. The keys and the Deleted = 0 filter stay as 0003 created them.
--- Plan evidence (before/after operators and logical reads on a ~10,000-row Failed backlog): PENDING,
--- to be measured against a live SQL Server before this merges (AF-219, review follow-up P4).
+-- Plan evidence, SQL Server 2022 Developer (16.0.4325.4), the exact query with @EndpointId as
+-- nvarchar(4000) (as Dapper sends it). 53,800 rows: one endpoint with 10,000 Failed, 2,000
+-- DeadLettered, 500 Pending, 300 Deferred and 1,000 deleted rows, plus 20 other endpoints of 2,000:
+--   before (0003 shape): Clustered Index Scan of UnresolvedEvents (parallel) -> Hash Match -> Sort
+--     -> Stream Aggregate; logical reads 7,105.
+--   after (this script): Index Seek on IX_UnresolvedEvents_EndpointId_Status -> Stream Aggregate;
+--     no Key Lookup, no clustered-index access; logical reads 120. Counts and MIN unchanged.
 --
 -- DROP_EXISTING rebuilds the index in one statement, so the table is never without it. The build is
 -- ONLINE only on editions that support online index operations (EngineEdition 3 = Enterprise,
