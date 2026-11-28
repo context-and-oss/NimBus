@@ -17,36 +17,20 @@ public partial class AdminService
 {
     public async Task<BulkResubmitPreview> PreviewFailedMessagesAsync(string endpointId)
     {
+        // One server-side count: the preview needs only the two numbers, not the rows.
         var cutoff = DateTime.UtcNow.AddMinutes(-AgeThresholdMinutes);
-        int totalFailed = 0;
-        int eligible = 0;
-        string? continuationToken = string.Empty;
-
-        do
-        {
-            var response = await _messageStore.GetEventsByFilter(
-                new MessageStore.EventFilter
-                {
-                    EndPointId = endpointId,
-                    ResolutionStatus = new List<string> { MessageStore.ResolutionStatus.Failed.ToString() }
-                },
-                continuationToken, PageSize);
-
-            foreach (var ev in response.Events)
+        var count = await _messageStore.CountEventsByFilter(
+            new MessageStore.EventFilter
             {
-                totalFailed++;
-                if (ev.UpdatedAt < cutoff)
-                    eligible++;
-            }
-
-            continuationToken = response.ContinuationToken;
-        }
-        while (continuationToken != null);
+                EndPointId = endpointId,
+                ResolutionStatus = new List<string> { MessageStore.ResolutionStatus.Failed.ToString() }
+            },
+            cutoff);
 
         return new BulkResubmitPreview
         {
-            TotalFailedCount = totalFailed,
-            EligibleCount = eligible,
+            TotalFailedCount = count.Total,
+            EligibleCount = count.UpdatedBefore,
             AgeThresholdMinutes = AgeThresholdMinutes
         };
     }

@@ -179,6 +179,9 @@ internal sealed class InstrumentingMessageTrackingStoreDecorator : IMessageTrack
     public Task<SearchResponse> GetEventsByFilter(EventFilter filter, string continuationToken, int maxSearchItemsCount) =>
         InstrumentAsync(nameof(GetEventsByFilter), () => _inner.GetEventsByFilter(filter, continuationToken, maxSearchItemsCount));
 
+    public Task<EventFilterCount> CountEventsByFilter(EventFilter filter, DateTime updatedBeforeUtc) =>
+        InstrumentAsync(nameof(CountEventsByFilter), () => _inner.CountEventsByFilter(filter, updatedBeforeUtc));
+
     public Task<SearchResponse> GetFailedEventsAcrossEndpoints(EventFilter filter, IReadOnlyCollection<string> endpointIds, string? continuationToken, int maxItemCount) =>
         InstrumentAsync(nameof(GetFailedEventsAcrossEndpoints), () => _inner.GetFailedEventsAcrossEndpoints(filter, endpointIds, continuationToken, maxItemCount));
 

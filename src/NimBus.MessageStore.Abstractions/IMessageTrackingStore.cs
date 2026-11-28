@@ -200,6 +200,41 @@ public interface IMessageTrackingStore
     Task<SearchResponse> GetEventsByFilter(EventFilter filter, string continuationToken, int maxSearchItemsCount);
 
     /// <summary>
+    /// Counts the events <see cref="GetEventsByFilter"/> returns for <paramref name="filter"/>,
+    /// with the same filter semantics (exact endpoint id, prefix ID-like filters, date bounds,
+    /// <c>ResolutionStatus</c> and the provider's soft-delete handling), without reading the rows.
+    /// <see cref="EventFilterCount.Total"/> equals the number of rows a full drain of
+    /// <see cref="GetEventsByFilter"/> returns; <see cref="EventFilterCount.UpdatedBefore"/> counts
+    /// those whose <c>UpdatedAt</c> is strictly earlier than <paramref name="updatedBeforeUtc"/>,
+    /// whose ticks are read as UTC like the other date bounds.
+    /// <para>Default implementation drains <see cref="GetEventsByFilter"/> page by page and counts,
+    /// so pre-existing external providers keep compiling and stay correct. Providers should
+    /// override it with a server-side count.</para>
+    /// </summary>
+    /// <param name="filter">The search filter, as passed to <see cref="GetEventsByFilter"/>.</param>
+    /// <param name="updatedBeforeUtc">The exclusive upper bound for <see cref="EventFilterCount.UpdatedBefore"/>.</param>
+    async Task<EventFilterCount> CountEventsByFilter(EventFilter filter, DateTime updatedBeforeUtc)
+    {
+        var result = new EventFilterCount();
+        string? continuationToken = string.Empty;
+        do
+        {
+            var page = await GetEventsByFilter(filter, continuationToken, PaginationLimits.DefaultPageSize).ConfigureAwait(false);
+            foreach (var ev in page.Events)
+            {
+                result.Total++;
+                if (ev.UpdatedAt < updatedBeforeUtc)
+                    result.UpdatedBefore++;
+            }
+
+            continuationToken = page.ContinuationToken;
+        }
+        while (!string.IsNullOrEmpty(continuationToken));
+
+        return result;
+    }
+
+    /// <summary>
     /// Searches the unresolved failures (<c>Failed</c>, <c>DeadLettered</c>, <c>Unsupported</c>)
     /// of every endpoint in <paramref name="endpointIds"/> (exact ids, already authorized by the
     /// caller). <paramref name="filter"/> narrows the result with the same semantics as

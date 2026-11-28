@@ -254,21 +254,55 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
 
     public virtual Task<SearchResponse> GetEventsByFilter(EventFilter filter, string continuationToken, int maxSearchItemsCount)
     {
+        // Offset paging in a deterministic order: ties on UpdatedAt are broken by endpoint and
+        // stored id, so no row lands on two pages or none. A page-size+1 lookahead hands out a
+        // token only when another non-empty page follows.
+        var pageSize = PaginationLimits.Resolve(maxSearchItemsCount);
+        var offset = int.TryParse(continuationToken, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsed) && parsed > 0 ? parsed : 0;
+        var page = EventsByFilterQuery(filter)
+            .OrderByDescending(e => e.UpdatedAt)
+            .ThenByDescending(e => e.EndpointId, StringComparer.Ordinal)
+            .ThenByDescending(CompositeEventId, StringComparer.Ordinal)
+            .Skip(offset)
+            .Take(pageSize + 1)
+            .ToList();
+        var hasMore = page.Count > pageSize;
+        // Search results never surface the full request payload (cross-provider
+        // contract). This store hands out its STORED instances elsewhere, so the
+        // results must be clones — nulling EventJson in place would corrupt the
+        // stored event.
+        return Task.FromResult(new SearchResponse
+        {
+            Events = page.Take(pageSize).Select(CloneWithoutEventJson).ToList(),
+            ContinuationToken = hasMore ? (offset + pageSize).ToString(System.Globalization.CultureInfo.InvariantCulture) : null!,
+        });
+    }
+
+    /// <inheritdoc cref="IMessageTrackingStore.CountEventsByFilter"/>
+    public virtual Task<EventFilterCount> CountEventsByFilter(EventFilter filter, DateTime updatedBeforeUtc)
+    {
+        var total = 0;
+        var updatedBefore = 0;
+        foreach (var e in EventsByFilterQuery(filter))
+        {
+            total++;
+            if (e.UpdatedAt < updatedBeforeUtc)
+                updatedBefore++;
+        }
+
+        return Task.FromResult(new EventFilterCount { Total = total, UpdatedBefore = updatedBefore });
+    }
+
+    private IEnumerable<UnresolvedEvent> EventsByFilterQuery(EventFilter filter)
+    {
         var q = ApplyEventFilter(_events.Values, filter);
         if (filter.ResolutionStatus is { Count: > 0 })
         {
             var statuses = new HashSet<string>(filter.ResolutionStatus);
             q = q.Where(e => statuses.Contains(e.ResolutionStatus.ToString()));
         }
-        // Search results never surface the full request payload (cross-provider
-        // contract). This store hands out its STORED instances elsewhere, so the
-        // results must be clones — nulling EventJson in place would corrupt the
-        // stored event.
-        var results = q.OrderByDescending(e => e.UpdatedAt)
-            .Take(PaginationLimits.Resolve(maxSearchItemsCount))
-            .Select(CloneWithoutEventJson)
-            .ToList();
-        return Task.FromResult(new SearchResponse { Events = results });
+
+        return q;
     }
 
     public virtual Task<SearchResponse> GetFailedEventsAcrossEndpoints(
