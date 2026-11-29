@@ -335,8 +335,7 @@ public partial class AdminService
                 CorrelationId = Guid.NewGuid().ToString(),
             });
 
-            await using var sender = _sbClient.CreateSender(endpointId);
-            await sender.SendMessageAsync(message);
+            await SendAsync(endpointId, message);
             result.ProcessRequestSent = true;
         }
         catch (Exception ex)
