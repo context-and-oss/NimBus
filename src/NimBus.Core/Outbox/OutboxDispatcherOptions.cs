@@ -45,6 +45,13 @@ public sealed class OutboxDispatcherOptions
     public string? DispatcherId { get; set; }
 
     /// <summary>
+    /// Clock used to measure how much of a claim's lease has elapsed, for the half-lease send
+    /// budget and the lease window of each send. Default: <c>null</c>, which uses
+    /// <see cref="TimeProvider.System"/>. Tests can supply a controllable clock.
+    /// </summary>
+    public TimeProvider? TimeProvider { get; set; }
+
+    /// <summary>
     /// Returns the retry delay after the given failed attempt (1-based).
     /// </summary>
     /// <param name="attempt">The number of failed attempts so far, including this one.</param>

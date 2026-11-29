@@ -880,6 +880,52 @@ public sealed class OutboxDispatcherClaimingTests
     }
 
     [TestMethod]
+    public async Task Batching_an_add_that_overruns_the_lease_window_is_detected_even_when_the_timeout_timer_has_not_fired()
+    {
+        var log = new List<string>();
+        var (outbox, rows) = await StoreAsync(log, ("A", 0), ("A", 1), ("A", 2));
+        // Timer callbacks never fire (as under thread-pool starvation); only the clock moves.
+        var clock = new StalledTimerTimeProvider();
+        var options = new OutboxDispatcherOptions { LeaseDuration = TimeSpan.FromSeconds(1), TimeProvider = clock };
+        var sender = new BatchingSender(log)
+        {
+            // The synchronous add of A:001 runs past the 900 ms lease window.
+            OnAdd = message =>
+            {
+                if (message.MessageId == "A:001")
+                    clock.Advance(TimeSpan.FromSeconds(1));
+            },
+        };
+
+        var dispatched = await new OutboxDispatcher(outbox, sender, options, logger: null).DispatchPendingAsync(batchSize: 10);
+
+        CollectionAssert.AreEqual(new[] { "A:000", "A:001" }, sender.Adds.Select(add => add.MessageId).ToArray(), "No row is added after the overrun.");
+        AssertTimedOutBatch(outbox, sender, rows, dispatched);
+    }
+
+    [TestMethod]
+    public async Task Batching_an_add_that_overruns_the_lease_window_before_the_last_row_is_blamed_on_the_first_row_not_released_for_budget()
+    {
+        var log = new List<string>();
+        var (outbox, rows) = await StoreAsync(log, ("A", 0), ("A", 1));
+        var clock = new StalledTimerTimeProvider();
+        var options = new OutboxDispatcherOptions { LeaseDuration = TimeSpan.FromSeconds(1), TimeProvider = clock };
+        var sender = new BatchingSender(log)
+        {
+            // The last add overruns the window; the check before the send must see it.
+            OnAdd = message =>
+            {
+                if (message.MessageId == "A:001")
+                    clock.Advance(TimeSpan.FromSeconds(1));
+            },
+        };
+
+        var dispatched = await new OutboxDispatcher(outbox, sender, options, logger: null).DispatchPendingAsync(batchSize: 10);
+
+        AssertTimedOutBatch(outbox, sender, rows, dispatched);
+    }
+
+    [TestMethod]
     public async Task Batching_cancellation_after_the_batch_send_checkpoints_the_whole_batch_and_releases_the_rest()
     {
         var log = new List<string>();
@@ -1061,6 +1107,34 @@ public sealed class OutboxDispatcherClaimingTests
         message.To = to;
         row.Payload = JsonConvert.SerializeObject(message);
         return row;
+    }
+
+    /// <summary>
+    /// A clock that the test moves forward by hand and whose timers never fire, as when a
+    /// starved thread pool delays timer callbacks.
+    /// </summary>
+    private sealed class StalledTimerTimeProvider : TimeProvider
+    {
+        private long _offsetTicks;
+
+        public void Advance(TimeSpan by) => Interlocked.Add(ref _offsetTicks, by.Ticks);
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => global::System.Diagnostics.Stopwatch.GetElapsedTime(0).Ticks + Interlocked.Read(ref _offsetTicks);
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) => new StalledTimer();
+
+        private sealed class StalledTimer : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+
+            public void Dispose()
+            {
+            }
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
     }
 
     /// <summary>

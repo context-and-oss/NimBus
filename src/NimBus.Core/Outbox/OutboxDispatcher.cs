@@ -25,6 +25,7 @@ public partial class OutboxDispatcher
     private readonly TimeSpan _compensatingCheckpointTimeout;
     private readonly OutboxDispatcherOptions _options;
     private readonly string _dispatcherId;
+    private readonly TimeProvider _timeProvider;
     private int _reportedUnclaimedStore;
 
     /// <summary>
@@ -100,6 +101,7 @@ public partial class OutboxDispatcher
 
         _options = options;
         _dispatcherId = options.ResolveDispatcherId();
+        _timeProvider = options.TimeProvider ?? TimeProvider.System;
         _compensatingCheckpointTimeout = compensatingCheckpointTimeout;
         _logger = logger ?? NullLogger<OutboxDispatcher>.Instance;
     }
@@ -191,7 +193,7 @@ public partial class OutboxDispatcher
     private async Task<int> DispatchClaimedAsync(IOutboxClaiming claiming, int batchSize, CancellationToken cancellationToken)
     {
         // Started before the claim, so local elapsed time never trails the store's lease clock.
-        var claimStarted = Stopwatch.GetTimestamp();
+        var claimStarted = _timeProvider.GetTimestamp();
         var claimed = await claiming.ClaimPendingAsync(batchSize, _dispatcherId, _options.LeaseDuration, cancellationToken);
         if (claimed.Count == 0)
             return 0;
@@ -203,7 +205,7 @@ public partial class OutboxDispatcher
         // lease can expire and another replica claim it. Each checkpoint is also fenced on the
         // claim, the last line of defence against a paused process or a sender that ignores
         // cancellation.
-        var poll = new ClaimedPoll(claiming, claimed, claimStarted, _options.LeaseDuration);
+        var poll = new ClaimedPoll(claiming, claimed, claimStarted, _options.LeaseDuration, _timeProvider);
         try
         {
             if (_sender is IBatchingSender batching)
@@ -272,9 +274,9 @@ public partial class OutboxDispatcher
 
         var sendWindow = poll.SendWindow(elapsed);
         DispatchFailure? failure;
-        using (var leaseTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+        using (var windowTimer = new CancellationTokenSource(sendWindow, _timeProvider))
+        using (var leaseTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, windowTimer.Token))
         {
-            leaseTimeout.CancelAfter(sendWindow);
             failure = await DispatchOneAsync(outboxMessage, cancellationToken, leaseTimeout.Token);
             if (failure is not null && leaseTimeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
@@ -375,15 +377,14 @@ public partial class OutboxDispatcher
         TimeSpan elapsed,
         CancellationToken cancellationToken)
     {
-        var window = poll.SendWindow(elapsed);
-        using var leaseTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        leaseTimeout.CancelAfter(window);
+        using var leaseWindow = new BatchWindow(poll.SendWindow(elapsed), _timeProvider, cancellationToken);
+        var window = leaseWindow.Window;
         var started = new BatchStart(Stopwatch.GetTimestamp(), DateTime.UtcNow);
 
         ISenderBatch batch;
         try
         {
-            batch = await batching.CreateBatchAsync(leaseTimeout.Token);
+            batch = await batching.CreateBatchAsync(leaseWindow.Token);
         }
         catch (Exception ex) when (cancellationToken.IsCancellationRequested && ex is not OperationCanceledException)
         {
@@ -391,7 +392,7 @@ public partial class OutboxDispatcher
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            if (leaseTimeout.IsCancellationRequested)
+            if (leaseWindow.IsExpired)
             {
                 await FailBatchOnLeaseWindowAsync(poll, [segment.Rows[start]], window, started, ex, cancellationToken);
                 return (start + 1, null);
@@ -420,9 +421,11 @@ public partial class OutboxDispatcher
                 }
 
                 // The add is synchronous and cannot be interrupted: check for cancellation and an
-                // expired lease window right before and right after it instead.
+                // expired lease window right before and right after it instead. The window is
+                // checked against the clock, not only its timer, whose callback can run late
+                // (thread-pool starvation) while the add blocks.
                 cancellationToken.ThrowIfCancellationRequested();
-                if (leaseTimeout.IsCancellationRequested)
+                if (leaseWindow.IsExpired)
                 {
                     if (added.Count == 0)
                     {
@@ -450,7 +453,7 @@ public partial class OutboxDispatcher
                     added.Add(outboxMessage);
 
                 cancellationToken.ThrowIfCancellationRequested();
-                if (leaseTimeout.IsCancellationRequested)
+                if (leaseWindow.IsExpired)
                 {
                     var assigned = new List<OutboxMessage>(added);
                     if (!fits)
@@ -463,7 +466,7 @@ public partial class OutboxDispatcher
                 {
                     LogOutboxBatchAddFailed(_logger, addError, outboxMessage.Id, outboxMessage.SessionId);
                     if (added.Count > 0)
-                        await SendBatchAsync(poll, batch, added, leaseTimeout, window, started, cancellationToken);
+                        await SendBatchAsync(poll, batch, added, leaseWindow, started, cancellationToken);
                     return (next + 1, outboxMessage);
                 }
 
@@ -481,12 +484,12 @@ public partial class OutboxDispatcher
                 }
 
                 // The batch is full: send it, and this row starts the next batch.
-                await SendBatchAsync(poll, batch, added, leaseTimeout, window, started, cancellationToken);
+                await SendBatchAsync(poll, batch, added, leaseWindow, started, cancellationToken);
                 return (next, null);
             }
 
             if (added.Count > 0)
-                await SendBatchAsync(poll, batch, added, leaseTimeout, window, started, cancellationToken);
+                await SendBatchAsync(poll, batch, added, leaseWindow, started, cancellationToken);
             return (next, null);
         }
     }
@@ -495,11 +498,20 @@ public partial class OutboxDispatcher
         ClaimedPoll poll,
         ISenderBatch batch,
         List<OutboxMessage> added,
-        CancellationTokenSource leaseTimeout,
-        TimeSpan window,
+        BatchWindow leaseWindow,
         BatchStart started,
         CancellationToken cancellationToken)
     {
+        var window = leaseWindow.Window;
+        // An expired window is a timeout of this batch (its first row is blamed), so it is
+        // checked before the budget, which would otherwise release the batch with no attempt.
+        cancellationToken.ThrowIfCancellationRequested();
+        if (leaseWindow.IsExpired)
+        {
+            await FailBatchOnLeaseWindowAsync(poll, added, window, started, null, cancellationToken);
+            return;
+        }
+
         if (poll.Elapsed >= poll.SendBudget)
         {
             foreach (var outboxMessage in added)
@@ -507,16 +519,9 @@ public partial class OutboxDispatcher
             return;
         }
 
-        cancellationToken.ThrowIfCancellationRequested();
-        if (leaseTimeout.IsCancellationRequested)
-        {
-            await FailBatchOnLeaseWindowAsync(poll, added, window, started, null, cancellationToken);
-            return;
-        }
-
         try
         {
-            await batch.SendAsync(leaseTimeout.Token);
+            await batch.SendAsync(leaseWindow.Token);
         }
         catch (Exception ex) when (cancellationToken.IsCancellationRequested && ex is not OperationCanceledException)
         {
@@ -524,7 +529,7 @@ public partial class OutboxDispatcher
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            if (leaseTimeout.IsCancellationRequested)
+            if (leaseWindow.IsExpired)
             {
                 await FailBatchOnLeaseWindowAsync(poll, added, window, started, ex, cancellationToken);
                 return;
@@ -650,6 +655,41 @@ public partial class OutboxDispatcher
 
     private readonly record struct BatchStart(long Timestamp, DateTime UtcTime);
 
+    /// <summary>
+    /// The lease window of one batch: a monotonic deadline, plus a token that cancels the
+    /// asynchronous batch creation and send when the deadline passes.
+    /// </summary>
+    private sealed class BatchWindow : IDisposable
+    {
+        private readonly TimeProvider _timeProvider;
+        private readonly long _started;
+        private readonly CancellationTokenSource _timer;
+        private readonly CancellationTokenSource _linked;
+
+        public BatchWindow(TimeSpan window, TimeProvider timeProvider, CancellationToken cancellationToken)
+        {
+            Window = window;
+            _timeProvider = timeProvider;
+            _started = timeProvider.GetTimestamp();
+            _timer = new CancellationTokenSource(window, timeProvider);
+            _linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _timer.Token);
+        }
+
+        public TimeSpan Window { get; }
+
+        public CancellationToken Token => _linked.Token;
+
+        // The timer, or the clock when the timer callback has not run yet. Poll cancellation is
+        // checked separately, before this, so it is never mistaken for an expired window.
+        public bool IsExpired => _timer.IsCancellationRequested || _timeProvider.GetElapsedTime(_started) >= Window;
+
+        public void Dispose()
+        {
+            _linked.Dispose();
+            _timer.Dispose();
+        }
+    }
+
     /// <summary>A run of rows sent as batches, or (when <see cref="Messages"/> is null) one row sent alone.</summary>
     private sealed class Segment(List<OutboxMessage> rows, List<Message>? messages)
     {
@@ -659,7 +699,7 @@ public partial class OutboxDispatcher
     }
 
     /// <summary>The state of one claiming poll, shared by the per-row and batch paths.</summary>
-    private sealed class ClaimedPoll(IOutboxClaiming claiming, IReadOnlyList<OutboxMessage> claimed, long claimStarted, TimeSpan leaseDuration)
+    private sealed class ClaimedPoll(IOutboxClaiming claiming, IReadOnlyList<OutboxMessage> claimed, long claimStarted, TimeSpan leaseDuration, TimeProvider timeProvider)
     {
         private readonly TimeSpan _leaseMargin = leaseDuration / 10;
         // FIFO per session (ADR-001): once a session's row fails, its later rows in this batch
@@ -675,7 +715,7 @@ public partial class OutboxDispatcher
         public List<string> AwaitingCheckpoint { get; } = new();
         public int BudgetExhausted { get; private set; }
         public bool ClaimLost { get; set; }
-        public TimeSpan Elapsed => Stopwatch.GetElapsedTime(claimStarted);
+        public TimeSpan Elapsed => timeProvider.GetElapsedTime(claimStarted);
 
         public TimeSpan SendWindow(TimeSpan elapsed) => leaseDuration - _leaseMargin - elapsed;
 

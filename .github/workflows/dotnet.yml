@@ -28,7 +28,7 @@ jobs:
         ports:
           - 10002:10002
 
-      # SQL Server service container for the SQL Server message store conformance suite.
+      # SQL Server service container for the SQL Server message store and outbox suites.
       # Tests skip themselves when NIMBUS_SQL_TEST_CONNECTION is unset, so this only
       # adds runtime cost when the SQL provider needs real coverage in CI.
       sqlserver:
@@ -154,20 +154,28 @@ jobs:
           exit 1
         fi
     - name: SQL Server conformance must not skip
-      # Same evidence gate for the SQL provider. The Spec 030 stale-write guard lives in the
-      # UnresolvedEvents MERGE predicate, so a suite that skipped itself would let a wrong
-      # predicate pass CI by being inconclusive rather than by conforming.
+      # Same evidence gate for the SQL providers. The Spec 030 stale-write guard lives in the
+      # UnresolvedEvents MERGE predicate, and the outbox's claim fencing and 100-id checkpoint
+      # chunking live in its SQL, so a suite that skipped itself would let a wrong predicate
+      # pass CI by being inconclusive rather than by conforming. Both the message store and the
+      # outbox SQL Server suites are gated.
       if: always()
       run: |
-        trx=$(grep -ril --include='*.trx' 'nimbus.messagestore.sqlserver.tests.dll' TestResults | head -1)
-        if [ -z "$trx" ]; then
-          echo "::error::No trx found for NimBus.MessageStore.SqlServer.Tests; the suite did not run at all."
-          exit 1
-        fi
-        skipped=$(grep -o 'outcome="\(NotExecuted\|Inconclusive\|Skipped\)"' "$trx" | wc -l)
-        echo "SQL Server results file: $trx"
-        echo "SQL Server tests not executed: $skipped"
-        if [ "$skipped" != "0" ]; then
-          echo "::error::$skipped SQL Server test(s) did not execute; the live conformance suite must run in CI."
-          exit 1
-        fi
+        failed=0
+        for assembly in NimBus.MessageStore.SqlServer.Tests NimBus.Outbox.SqlServer.Tests; do
+          dll=$(echo "$assembly.dll" | tr '[:upper:]' '[:lower:]')
+          trx=$(grep -ril --include='*.trx' "$dll" TestResults | head -1)
+          if [ -z "$trx" ]; then
+            echo "::error::No trx found for $assembly; the suite did not run at all."
+            failed=1
+            continue
+          fi
+          skipped=$(grep -o 'outcome="\(NotExecuted\|Inconclusive\|Skipped\)"' "$trx" | wc -l)
+          echo "$assembly results file: $trx"
+          echo "$assembly tests not executed: $skipped"
+          if [ "$skipped" != "0" ]; then
+            echo "::error::$skipped $assembly test(s) did not execute; the live conformance suite must run in CI."
+            failed=1
+          fi
+        done
+        exit $failed
