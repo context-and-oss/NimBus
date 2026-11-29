@@ -46,9 +46,16 @@ internal sealed class RecordingServiceBusClient : ServiceBusClient
     public string? LastSubscriptionName { get; private set; }
     public string? LastSessionId { get; private set; }
 
+    /// <summary>How many times <see cref="CreateSender(string)"/> was called.</summary>
+    public int CreateSenderCount { get; private set; }
+
+    /// <summary>How many times the client itself was disposed.</summary>
+    public int DisposeCount { get; private set; }
+
     public override ServiceBusSender CreateSender(string queueOrTopicName)
     {
         LastSenderEntityPath = queueOrTopicName;
+        CreateSenderCount++;
         if (CreateSenderException != null)
         {
             throw CreateSenderException;
@@ -89,6 +96,64 @@ internal sealed class RecordingServiceBusClient : ServiceBusClient
             throw AcceptSessionException;
         return Task.FromResult<ServiceBusSessionReceiver>(SessionReceiver);
     }
+
+    [SuppressMessage("Usage", "CA2215:Dispose methods should call base class dispose", Justification = "Test double avoids disposing uninitialized SDK internals.")]
+    public override ValueTask DisposeAsync()
+    {
+        DisposeCount++;
+        return ValueTask.CompletedTask;
+    }
+}
+
+/// <summary>
+/// A client that hands out a new <see cref="RecordingServiceBusSender"/> per
+/// <see cref="CreateSender(string)"/> call and counts the calls per entity, for sender-cache tests.
+/// </summary>
+internal sealed class CountingServiceBusClient : ServiceBusClient
+{
+    private int _createSenderCount;
+
+    public System.Collections.Concurrent.ConcurrentQueue<(string Entity, RecordingServiceBusSender Sender)> Created { get; } = new();
+
+    private Exception? _failNextCreate;
+
+    /// <summary>Thrown by the next <see cref="CreateSender(string)"/> call only.</summary>
+    public Exception? FailNextCreate
+    {
+        get => Volatile.Read(ref _failNextCreate);
+        set => Volatile.Write(ref _failNextCreate, value);
+    }
+
+    /// <summary>Delay inside <see cref="CreateSender(string)"/>, to widen races in concurrency tests.</summary>
+    public TimeSpan CreateDelay { get; set; }
+
+    public int CreateSenderCount => Volatile.Read(ref _createSenderCount);
+
+    public int DisposeCount { get; private set; }
+
+    public int CreateSenderCountFor(string entity) => Created.Count(c => c.Entity == entity);
+
+    public override ServiceBusSender CreateSender(string queueOrTopicName)
+    {
+        Interlocked.Increment(ref _createSenderCount);
+        if (CreateDelay > TimeSpan.Zero)
+            Thread.Sleep(CreateDelay);
+
+        var failure = Interlocked.Exchange(ref _failNextCreate, null);
+        if (failure is not null)
+            throw failure;
+
+        var sender = new RecordingServiceBusSender();
+        Created.Enqueue((queueOrTopicName, sender));
+        return sender;
+    }
+
+    [SuppressMessage("Usage", "CA2215:Dispose methods should call base class dispose", Justification = "Test double avoids disposing uninitialized SDK internals.")]
+    public override ValueTask DisposeAsync()
+    {
+        DisposeCount++;
+        return ValueTask.CompletedTask;
+    }
 }
 
 internal sealed class CreateSenderProbeException : Exception
@@ -121,6 +186,29 @@ internal sealed class RecordingServiceBusSender : ServiceBusSender
         return Task.CompletedTask;
     }
 
+    /// <summary>The most messages a batch from <see cref="CreateMessageBatchAsync(CancellationToken)"/> accepts.</summary>
+    public int BatchCapacity { get; set; } = int.MaxValue;
+
+    /// <summary>The batches sent with <see cref="SendMessagesAsync(ServiceBusMessageBatch, CancellationToken)"/>, in order.</summary>
+    public List<List<Azure.Messaging.ServiceBus.ServiceBusMessage>> SentBatches { get; } = new();
+
+    private readonly Dictionary<ServiceBusMessageBatch, List<Azure.Messaging.ServiceBus.ServiceBusMessage>> _batchStores = new();
+
+    public override ValueTask<ServiceBusMessageBatch> CreateMessageBatchAsync(CancellationToken cancellationToken = default)
+    {
+        var store = new List<Azure.Messaging.ServiceBus.ServiceBusMessage>();
+        var capacity = BatchCapacity;
+        var batch = ServiceBusModelFactory.ServiceBusMessageBatch(0, store, tryAddCallback: _ => store.Count < capacity);
+        _batchStores[batch] = store;
+        return ValueTask.FromResult(batch);
+    }
+
+    public override Task SendMessagesAsync(ServiceBusMessageBatch messageBatch, CancellationToken cancellationToken = default)
+    {
+        SentBatches.Add(_batchStores[messageBatch].ToList());
+        return Task.CompletedTask;
+    }
+
     public override Task<long> ScheduleMessageAsync(Azure.Messaging.ServiceBus.ServiceBusMessage message, DateTimeOffset scheduledEnqueueTime, CancellationToken cancellationToken = default)
     {
         ScheduledMessages.Add((message, scheduledEnqueueTime));
@@ -129,7 +217,19 @@ internal sealed class RecordingServiceBusSender : ServiceBusSender
 
     public override Task CloseAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 
-    public override ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    private int _disposeCount;
+
+    /// <summary>How many times the sender was disposed.</summary>
+    public int DisposeCount => Volatile.Read(ref _disposeCount);
+
+    /// <summary>When set, <see cref="DisposeAsync"/> counts the call and then throws this.</summary>
+    public Exception? DisposeFailure { get; set; }
+
+    public override ValueTask DisposeAsync()
+    {
+        Interlocked.Increment(ref _disposeCount);
+        return DisposeFailure is null ? ValueTask.CompletedTask : ValueTask.FromException(DisposeFailure);
+    }
 }
 
 [SuppressMessage("Usage", "CA2215:Dispose methods should call base class dispose", Justification = "Test double avoids disposing uninitialized SDK internals.")]
