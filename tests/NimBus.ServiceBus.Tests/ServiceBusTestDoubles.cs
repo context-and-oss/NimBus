@@ -199,10 +199,13 @@ internal sealed class RecordingServiceBusSender : ServiceBusSender
     /// <summary>How many times the sender was disposed.</summary>
     public int DisposeCount => Volatile.Read(ref _disposeCount);
 
+    /// <summary>When set, <see cref="DisposeAsync"/> counts the call and then throws this.</summary>
+    public Exception? DisposeFailure { get; set; }
+
     public override ValueTask DisposeAsync()
     {
         Interlocked.Increment(ref _disposeCount);
-        return ValueTask.CompletedTask;
+        return DisposeFailure is null ? ValueTask.CompletedTask : ValueTask.FromException(DisposeFailure);
     }
 }
 

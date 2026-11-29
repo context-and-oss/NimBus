@@ -2,6 +2,7 @@ using Azure.Messaging.ServiceBus;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using System.Threading.Tasks;
 
 namespace NimBus.ServiceBus;
@@ -68,7 +69,11 @@ public sealed class ServiceBusSenderCache : IAsyncDisposable, IDisposable
         }
     }
 
-    /// <summary>Disposes every cached sender once. Calling it again does nothing.</summary>
+    /// <summary>
+    /// Disposes every cached sender once. Calling it again does nothing. Every sender is disposed
+    /// even when one of them fails; a single failure is then rethrown as is, and several are
+    /// reported together in an <see cref="AggregateException"/>.
+    /// </summary>
     /// <returns>A task that completes once the senders are disposed.</returns>
     public async ValueTask DisposeAsync()
     {
@@ -83,10 +88,27 @@ public sealed class ServiceBusSenderCache : IAsyncDisposable, IDisposable
             _senders.Clear();
         }
 
+        // Dispose every sender even when one fails: the cache is already cleared, so a sender
+        // skipped here could never be released.
+        List<Exception>? failures = null;
         foreach (var sender in senders)
         {
-            await sender.DisposeAsync().ConfigureAwait(false);
+            try
+            {
+                await sender.DisposeAsync().ConfigureAwait(false);
+            }
+#pragma warning disable CA1031 // Collected and rethrown once every sender has been disposed.
+            catch (Exception ex)
+#pragma warning restore CA1031
+            {
+                (failures ??= new List<Exception>()).Add(ex);
+            }
         }
+
+        if (failures is { Count: 1 })
+            ExceptionDispatchInfo.Throw(failures[0]);
+        if (failures is not null)
+            throw new AggregateException("Disposing one or more cached Service Bus senders failed.", failures);
     }
 
     /// <summary>

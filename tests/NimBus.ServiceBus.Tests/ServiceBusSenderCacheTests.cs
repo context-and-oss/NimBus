@@ -95,6 +95,45 @@ public sealed class ServiceBusSenderCacheTests
     }
 
     [TestMethod]
+    public async Task A_sender_that_fails_to_dispose_does_not_stop_the_others_being_disposed()
+    {
+        var client = new CountingServiceBusClient();
+        var cache = new ServiceBusSenderCache(client);
+        cache.GetSender("orders");
+        cache.GetSender("billing");
+        cache.GetSender("shipping");
+        var failure = new InvalidOperationException("dispose failed");
+        client.Created.Single(c => c.Entity == "billing").Sender.DisposeFailure = failure;
+
+        var thrown = await Assert.ThrowsExactlyAsync<InvalidOperationException>(async () => await cache.DisposeAsync());
+
+        Assert.AreSame(failure, thrown);
+        Assert.IsTrue(client.Created.All(c => c.Sender.DisposeCount == 1));
+
+        await cache.DisposeAsync();
+        Assert.IsTrue(client.Created.All(c => c.Sender.DisposeCount == 1));
+    }
+
+    [TestMethod]
+    public async Task Several_senders_failing_to_dispose_are_all_reported_and_all_disposed()
+    {
+        var client = new CountingServiceBusClient();
+        var cache = new ServiceBusSenderCache(client);
+        cache.GetSender("orders");
+        cache.GetSender("billing");
+        cache.GetSender("shipping");
+        var first = new InvalidOperationException("orders failed");
+        var second = new InvalidOperationException("shipping failed");
+        client.Created.Single(c => c.Entity == "orders").Sender.DisposeFailure = first;
+        client.Created.Single(c => c.Entity == "shipping").Sender.DisposeFailure = second;
+
+        var thrown = await Assert.ThrowsExactlyAsync<AggregateException>(async () => await cache.DisposeAsync());
+
+        CollectionAssert.AreEquivalent(new Exception[] { first, second }, thrown.InnerExceptions.ToList());
+        Assert.IsTrue(client.Created.All(c => c.Sender.DisposeCount == 1));
+    }
+
+    [TestMethod]
     public async Task A_synchronous_dispose_releases_the_senders_once_too()
     {
         var client = new CountingServiceBusClient();
