@@ -16,13 +16,29 @@ public partial class EventImplementation
 {
     public async Task<IActionResult> PostMessageAuditAsync(MessageAudit body, string eventId)
     {
-        // Writing an operator comment/audit row is an action, not a read.
-        if (!await authorizationService.HasRoleAsync(AccessRole.Contributor))
-            return new ForbidResult();
-
         try
         {
-            var audit = Mapper.MessageAuditEntityFromMessageAudit(body);
+            // Writing an operator comment is an action on the event, so it needs Contributor on
+            // the endpoint operator commands for it go to: TargetEndpoint of its latest request.
+            // The route names only the event, so that endpoint comes from its stored history,
+            // never from the client. An event with no resolvable target is not found; falling
+            // back to a site-wide check would let any Contributor write rows for any event id.
+            var endpointId = await CommentTargetEndpointAsync(eventId);
+            if (string.IsNullOrEmpty(endpointId))
+                return new NotFoundResult();
+
+            if (!await authorizationService.HasRoleAsync(AccessRole.Contributor, endpointId))
+                return new ForbidResult();
+
+            // Only the comment comes from the body: the auditor, time and type are the server's,
+            // so a row cannot be attributed to someone else, backdated or posed as another action.
+            var audit = new MessageAuditEntity
+            {
+                AuditorName = AuditLogService.ResolveAuditorName(httpContextAccessor.HttpContext),
+                AuditTimestamp = timeProvider.GetUtcNow().UtcDateTime,
+                AuditType = MessageAuditType.Comment,
+                Comment = body?.Comment,
+            };
             await messageStore.StoreMessageAudit(eventId, audit);
             return new OkResult();
         }
@@ -31,6 +47,15 @@ public partial class EventImplementation
             LogFailedToPostMessageAudit(logger, e.Message);
             return new BadRequestResult();
         }
+    }
+
+    // The endpoint a comment on the event is authorized against: the target of its latest
+    // request message, by the same rule the operator commands use. Endpoints that appear only
+    // earlier in the history do not count.
+    private async Task<string?> CommentTargetEndpointAsync(string eventId)
+    {
+        var request = await messageStore.GetLatestEventRequestMessage(eventId);
+        return request == null ? null : OperatorCommandCoordinator.TargetEndpoint(request);
     }
 
     public async Task<IActionResult> PostResubmitEventIdsAsync(string eventId, string messageId)
