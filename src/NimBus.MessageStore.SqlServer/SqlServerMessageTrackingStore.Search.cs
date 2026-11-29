@@ -48,6 +48,24 @@ OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY";
         };
     }
 
+    public async Task<EventFilterCount> CountEventsByFilter(EventFilter filter, DateTime updatedBeforeUtc)
+    {
+        // The same WHERE clause as GetEventsByFilter, counted server-side: no rows are read.
+        var (where, p) = BuildEventFilter(filter);
+        if (filter.ResolutionStatus is { Count: > 0 }) { where.Add("Status IN @Statuses"); p.Add("Statuses", filter.ResolutionStatus); }
+        p.Add("UpdatedBefore", updatedBeforeUtc, DbType.DateTime2);
+
+        var sql = $@"
+SELECT COUNT(*) AS Total,
+       ISNULL(SUM(CASE WHEN UpdatedAtUtc < @UpdatedBefore THEN 1 ELSE 0 END), 0) AS UpdatedBefore
+FROM {T("UnresolvedEvents")}
+WHERE {string.Join(" AND ", where)}";
+
+        await using var conn = await OpenAsync();
+        var row = await conn.QuerySingleAsync<(int Total, int UpdatedBefore)>(sql, p, commandTimeout: _context.CommandTimeout);
+        return new EventFilterCount { Total = row.Total, UpdatedBefore = row.UpdatedBefore };
+    }
+
     public async Task<SearchResponse> GetFailedEventsAcrossEndpoints(
         EventFilter filter,
         IReadOnlyCollection<string> endpointIds,

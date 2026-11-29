@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using NimBus.Core.Messages;
 using NimBus.MessageStore.Abstractions;
 using NimBus.MessageStore.States;
+using System.Linq.Expressions;
 using System.Net;
 
 namespace NimBus.MessageStore;
@@ -58,6 +59,107 @@ internal sealed partial class CosmosDbMessageTrackingStore
 
         return new SearchResponse { Events = events, ContinuationToken = token };
     }
+
+    public async Task<EventFilterCount> CountEventsByFilter(EventFilter filter, DateTime updatedBeforeUtc)
+    {
+        var container = await _getEndpointContainer(filter.EndPointId!);
+
+        // The same predicates as GetEventsByFilter. Cosmos compares the dates as strings, which
+        // are chronological across seconds but not within one (see CosmosDateBounds), so each
+        // exact bound is narrowed to whole seconds: rows in a bound's own second are read
+        // (projected to their two dates) and compared exactly; every other row is counted on
+        // the server.
+        IQueryable<EventDbo> Matching()
+        {
+            var query = ApplyEventFilter(container.GetItemLinqQueryable<EventDbo>(), filter);
+            if (filter.ResolutionStatus != null && filter.ResolutionStatus.Count != 0)
+                query = query.Where(x => filter.ResolutionStatus.Contains(x.Status));
+            if (filter.UpdatedAtFrom != null)
+                query = SecondsFrom(query, x => x.Event.UpdatedAt, filter.UpdatedAtFrom.Value);
+            if (filter.UpdatedAtTo != null)
+                query = SecondsUpTo(query, x => x.Event.UpdatedAt, filter.UpdatedAtTo.Value);
+            if (filter.EnqueuedAtFrom != null)
+                query = SecondsFrom(query, x => x.Event.EnqueuedTimeUtc, filter.EnqueuedAtFrom.Value);
+            if (filter.EnqueuedAtTo != null)
+                query = SecondsUpTo(query, x => x.Event.EnqueuedTimeUtc, filter.EnqueuedAtTo.Value);
+            return query;
+        }
+
+        var edgeSeconds = new List<(Expression<Func<EventDbo, DateTime>> Field, DateTime Bound)> { (x => x.Event.UpdatedAt, updatedBeforeUtc) };
+        if (filter.UpdatedAtFrom != null) edgeSeconds.Add((x => x.Event.UpdatedAt, filter.UpdatedAtFrom.Value));
+        if (filter.UpdatedAtTo != null) edgeSeconds.Add((x => x.Event.UpdatedAt, filter.UpdatedAtTo.Value));
+        if (filter.EnqueuedAtFrom != null) edgeSeconds.Add((x => x.Event.EnqueuedTimeUtc, filter.EnqueuedAtFrom.Value));
+        if (filter.EnqueuedAtTo != null) edgeSeconds.Add((x => x.Event.EnqueuedTimeUtc, filter.EnqueuedAtTo.Value));
+
+        var total = await CountAsync(Matching());
+        var beforeCutoffSecond = await CountAsync(SecondsBefore(Matching(), x => x.Event.UpdatedAt, updatedBeforeUtc));
+
+        // A row can sit in several edge seconds, so the rows read are deduplicated by id.
+        var edgeRows = new Dictionary<string, EventDbo>(StringComparer.Ordinal);
+        foreach (var (field, bound) in edgeSeconds)
+        {
+            var iterator = CosmosExceptionTranslation.Wrap(
+                InSecond(Matching(), field, bound)
+                    .Select(x => new EventDbo
+                    {
+                        Id = x.Id,
+                        SessionId = x.SessionId,
+                        Event = new UnresolvedEvent { UpdatedAt = x.Event.UpdatedAt, EnqueuedTimeUtc = x.Event.EnqueuedTimeUtc },
+                    })
+                    .ToFeedIterator(),
+                _logger);
+            while (iterator.HasMoreResults)
+            {
+                foreach (var row in await iterator.ReadNextAsync())
+                    edgeRows[row.Id + "\u0000" + row.SessionId] = row;
+            }
+        }
+
+        // The server counts every edge row as inside the bounds, and as before the cutoff when its
+        // second is; the exact comparison replaces both guesses.
+        var cutoffSecond = WholeSecondUtc(updatedBeforeUtc);
+        foreach (var row in edgeRows.Values)
+        {
+            var within = WithinDateBounds(filter, row.Event);
+            if (!within)
+                total--;
+            if (row.Event.UpdatedAt.Ticks < cutoffSecond.Ticks)
+                beforeCutoffSecond--;
+            if (within && row.Event.UpdatedAt < updatedBeforeUtc)
+                beforeCutoffSecond++;
+        }
+
+        return new EventFilterCount { Total = total, UpdatedBefore = beforeCutoffSecond };
+    }
+
+    private async Task<int> CountAsync(IQueryable<EventDbo> query) =>
+        (await CosmosExceptionTranslation.TranslateTransientAsync(() => query.CountAsync(), _logger)).Resource;
+
+    // Whole-second string predicates, exact on Cosmos: a value's seconds field differs from the
+    // whole-second bound's except in the bound's own second, and only there does string order
+    // stop being chronological. With S the whole second holding `bound` ("…:00Z"):
+    //   value <= S - 1s       ⇔ the value lies in a second before S
+    //   S - 1s < value <= S   ⇔ the value lies in second S
+    //   value > S - 1s        ⇔ the value lies in second S or later
+    private static IQueryable<EventDbo> SecondsBefore(IQueryable<EventDbo> query, Expression<Func<EventDbo, DateTime>> field, DateTime bound) =>
+        query.Where(Compare(field, ExpressionType.LessThanOrEqual, WholeSecondUtc(bound).AddSeconds(-1)));
+
+    private static IQueryable<EventDbo> SecondsFrom(IQueryable<EventDbo> query, Expression<Func<EventDbo, DateTime>> field, DateTime bound) =>
+        query.Where(Compare(field, ExpressionType.GreaterThan, WholeSecondUtc(bound).AddSeconds(-1)));
+
+    private static IQueryable<EventDbo> SecondsUpTo(IQueryable<EventDbo> query, Expression<Func<EventDbo, DateTime>> field, DateTime bound) =>
+        query.Where(Compare(field, ExpressionType.LessThanOrEqual, WholeSecondUtc(bound)));
+
+    private static IQueryable<EventDbo> InSecond(IQueryable<EventDbo> query, Expression<Func<EventDbo, DateTime>> field, DateTime bound) =>
+        SecondsUpTo(SecondsFrom(query, field, bound), field, bound);
+
+    private static Expression<Func<EventDbo, bool>> Compare(Expression<Func<EventDbo, DateTime>> field, ExpressionType comparison, DateTime value) =>
+        Expression.Lambda<Func<EventDbo, bool>>(
+            Expression.MakeBinary(comparison, field.Body, Expression.Constant(value)),
+            field.Parameters);
+
+    private static DateTime WholeSecondUtc(DateTime value) =>
+        new(value.Ticks - value.Ticks % TimeSpan.TicksPerSecond, DateTimeKind.Utc);
 
     // Endpoint containers queried concurrently by the cross-endpoint failure queries.
     private const int FailedSearchParallelism = 8;
