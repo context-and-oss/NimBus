@@ -213,6 +213,58 @@ public sealed class StoreDecoratorTests
         Assert.AreEqual(0, inner.GetEventHistoryCalls);
     }
 
+    [TestMethod]
+    public async Task Decorator_forwards_CountEventsByFilter_to_inner_store_and_instruments_it()
+    {
+        var metrics = new List<Metric>();
+        using var meterProvider = Sdk.CreateMeterProviderBuilder()
+            .AddNimBusInstrumentation()
+            .AddInMemoryExporter(metrics)
+            .Build()!;
+        var inner = new FixedCountStore(new EventFilterCount { Total = 42, UpdatedBefore = 17 });
+        var sut = NimBusOpenTelemetryDecorators.InstrumentMessageTrackingStore(inner, "test");
+        var filter = new NimBus.MessageStore.EventFilter { EndPointId = "ep-1" };
+        var cutoff = new DateTime(2026, 11, 28, 12, 0, 0, DateTimeKind.Utc);
+
+        var count = await sut.CountEventsByFilter(filter, cutoff);
+        meterProvider.ForceFlush();
+
+        // The inner override answered, not the interface default (which would drain the
+        // inner store's empty search and return zeros).
+        Assert.AreEqual(42, count.Total);
+        Assert.AreEqual(17, count.UpdatedBefore);
+        Assert.AreEqual(1, inner.Calls.Count);
+        Assert.AreSame(filter, inner.Calls[0].Filter);
+        Assert.AreEqual(cutoff, inner.Calls[0].UpdatedBeforeUtc);
+        Assert.AreEqual(0, inner.GetEventsByFilterCalls);
+
+        var duration = metrics.Single(m => m.Name == "nimbus.store.operation.duration");
+        Assert.AreEqual("CountEventsByFilter", TagsOf(First(duration))[MessagingAttributes.NimBusStoreOperation]);
+    }
+
+    private sealed class FixedCountStore : InMemoryMessageStore, IMessageTrackingStore
+    {
+        private readonly EventFilterCount _result;
+
+        public FixedCountStore(EventFilterCount result) => _result = result;
+
+        public List<(NimBus.MessageStore.EventFilter Filter, DateTime UpdatedBeforeUtc)> Calls { get; } = new();
+
+        public int GetEventsByFilterCalls { get; private set; }
+
+        Task<EventFilterCount> IMessageTrackingStore.CountEventsByFilter(NimBus.MessageStore.EventFilter filter, DateTime updatedBeforeUtc)
+        {
+            Calls.Add((filter, updatedBeforeUtc));
+            return Task.FromResult(_result);
+        }
+
+        Task<SearchResponse> IMessageTrackingStore.GetEventsByFilter(NimBus.MessageStore.EventFilter filter, string continuationToken, int maxSearchItemsCount)
+        {
+            GetEventsByFilterCalls++;
+            return GetEventsByFilter(filter, continuationToken, maxSearchItemsCount);
+        }
+    }
+
     private sealed class HistoryCountingStore : InMemoryMessageStore, IMessageTrackingStore
     {
         public int GetEventHistoryCalls { get; private set; }
@@ -285,6 +337,7 @@ internal sealed class ThrowingStore : IMessageTrackingStore
     public Task<List<UnresolvedEvent>> GetEventsByIds(string endpointId, IEnumerable<string> eventIds) => _passthrough.GetEventsByIds(endpointId, eventIds);
     public Task<IEnumerable<UnresolvedEvent>> GetCompletedEventsOnEndpoint(string endpointId) => _passthrough.GetCompletedEventsOnEndpoint(endpointId);
     public Task<SearchResponse> GetEventsByFilter(NimBus.MessageStore.EventFilter filter, string continuationToken, int maxSearchItemsCount) => _passthrough.GetEventsByFilter(filter, continuationToken, maxSearchItemsCount);
+    public Task<EventFilterCount> CountEventsByFilter(NimBus.MessageStore.EventFilter filter, DateTime updatedBeforeUtc) => _passthrough.CountEventsByFilter(filter, updatedBeforeUtc);
     public Task<SearchResponse> GetFailedEventsAcrossEndpoints(NimBus.MessageStore.EventFilter filter, IReadOnlyCollection<string> endpointIds, string? continuationToken, int maxItemCount) => _passthrough.GetFailedEventsAcrossEndpoints(filter, endpointIds, continuationToken, maxItemCount);
     public Task<FailedEventHistogram> GetFailedEventHistogram(NimBus.MessageStore.EventFilter filter, IReadOnlyCollection<string> endpointIds, DateTime fromUtc, DateTime toUtc, TimeSpan bucketSize) => _passthrough.GetFailedEventHistogram(filter, endpointIds, fromUtc, toUtc, bucketSize);
     public Task<EndpointStateCount> DownloadEndpointStateCount(string endpointId) => _passthrough.DownloadEndpointStateCount(endpointId);

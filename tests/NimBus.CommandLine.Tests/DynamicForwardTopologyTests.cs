@@ -3,7 +3,7 @@ using NimBus.CommandLine.Models;
 using NimBus.Core;
 using NimBus.Core.Endpoints;
 using NimBus.Core.Events;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
@@ -13,13 +13,14 @@ namespace NimBus.CommandLine.Tests;
 // forward subscription (rule "dyn-{eventTypeId}") on the SOURCE topic for each
 // declared DynamicForward, so the audit flagged those subs as deprecated and
 // would have deleted them — silently dropping every dynamically-typed event.
+[TestClass]
 public sealed class DynamicForwardTopologyTests
 {
     private const string SourceEndpoint = "AgentZoneEndpoint";
     private const string TargetEndpoint = "DataPlatformEndpoint";
     private const string DynamicEventTypeId = "crm.contact.enriched.v1";
 
-    [Fact]
+    [TestMethod]
     public void GetExpectedTopic_WithDynamicForward_IncludesAgentDynSubscriptionAndRule()
     {
         var platform = new DynamicForwardPlatform(
@@ -31,11 +32,11 @@ public sealed class DynamicForwardTopologyTests
 
         var dynSub = expected.Subscriptions
             .FirstOrDefault(s => s.Name == $"agentdyn-{TargetEndpoint.ToLowerInvariant()}");
-        Assert.NotNull(dynSub);
-        Assert.Contains(dynSub!.Rules, r => r.Name == $"dyn-{DynamicEventTypeId}");
+        Assert.IsNotNull(dynSub);
+        Assert.Contains(r => r.Name == $"dyn-{DynamicEventTypeId}", dynSub!.Rules);
     }
 
-    [Fact]
+    [TestMethod]
     public void GetIsDeprecatedTopic_DoesNotFlagAgentDynSubscription_WhenPlatformDeclaresForward()
     {
         var platform = new DynamicForwardPlatform(
@@ -67,8 +68,11 @@ public sealed class DynamicForwardTopologyTests
         var marked = Endpoint.GetIsDeprecatedTopic(expected, actual);
 
         var dynSub = marked.Subscriptions.Single(s => s.Name == subName);
-        Assert.False(dynSub.IsDeprecated, "AgentDyn subscription must not be marked deprecated when a DynamicForward declares it");
-        Assert.All(dynSub.Rules, r => Assert.False(r.IsDeprecated, "AgentDyn rule must not be marked deprecated"));
+        Assert.IsFalse(dynSub.IsDeprecated, "AgentDyn subscription must not be marked deprecated when a DynamicForward declares it");
+        foreach (var r in dynSub.Rules)
+        {
+            Assert.IsFalse(r.IsDeprecated, "AgentDyn rule must not be marked deprecated");
+        }
     }
 
     private sealed class DynamicForwardPlatform : Platform

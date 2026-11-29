@@ -1,8 +1,9 @@
 #pragma warning disable CA1707, CA2007
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
+[TestClass]
 public class CommandRunnerClientFactoryTests
 {
     private const string SbNamespace = "nimbus-test.servicebus.windows.net";
@@ -13,73 +14,73 @@ public class CommandRunnerClientFactoryTests
     private const string CosmosConnectionString =
         "AccountEndpoint=https://nimbus-test.documents.azure.com/;AccountKey=Zm9vYmFyZm9vYmFyZm9vYmFyZm9vYmFyZm9vYmFyZm9vYmFyZm9vYmFyZm9vYmFy;";
 
-    [Fact]
+    [TestMethod]
     public async Task CreateServiceBusClient_WithConnectionString_UsesConnectionString()
     {
         await using var client = CommandRunner.CreateServiceBusClient(SbConnectionString);
-        Assert.Equal(SbNamespace, client.FullyQualifiedNamespace);
+        Assert.AreEqual(SbNamespace, client.FullyQualifiedNamespace);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task CreateServiceBusClient_WithFullyQualifiedNamespace_UsesEntraIdCredential()
     {
         await using var client = CommandRunner.CreateServiceBusClient(SbNamespace);
-        Assert.Equal(SbNamespace, client.FullyQualifiedNamespace);
+        Assert.AreEqual(SbNamespace, client.FullyQualifiedNamespace);
     }
 
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("   ")]
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("")]
+    [DataRow("   ")]
     public void CreateServiceBusClient_WithoutValue_ThrowsWithGuidance(string? value)
     {
-        var ex = Assert.Throws<InvalidOperationException>(() => CommandRunner.CreateServiceBusClient(value));
+        var ex = Assert.ThrowsExactly<InvalidOperationException>(() => CommandRunner.CreateServiceBusClient(value));
         Assert.Contains(CommandRunner.SbConnectionStringEnvName, ex.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public void CreateServiceBusAdministrationClient_WithConnectionString_Succeeds()
     {
         var client = CommandRunner.CreateServiceBusAdministrationClient(SbConnectionString);
-        Assert.NotNull(client);
+        Assert.IsNotNull(client);
     }
 
-    [Fact]
+    [TestMethod]
     public void CreateServiceBusAdministrationClient_WithFullyQualifiedNamespace_Succeeds()
     {
         var client = CommandRunner.CreateServiceBusAdministrationClient(SbNamespace);
-        Assert.NotNull(client);
+        Assert.IsNotNull(client);
     }
 
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("")]
     public void CreateServiceBusAdministrationClient_WithoutValue_ThrowsWithGuidance(string? value)
     {
-        var ex = Assert.Throws<InvalidOperationException>(() => CommandRunner.CreateServiceBusAdministrationClient(value));
+        var ex = Assert.ThrowsExactly<InvalidOperationException>(() => CommandRunner.CreateServiceBusAdministrationClient(value));
         Assert.Contains(CommandRunner.SbConnectionStringEnvName, ex.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public void CreateCosmosClient_WithConnectionString_UsesConnectionString()
     {
         using var client = CommandRunner.CreateCosmosClient(CosmosConnectionString);
-        Assert.Equal(new Uri(CosmosEndpoint), client.Endpoint);
+        Assert.AreEqual(new Uri(CosmosEndpoint), client.Endpoint);
     }
 
-    [Fact]
+    [TestMethod]
     public void CreateCosmosClient_WithAccountEndpoint_UsesEntraIdCredential()
     {
         using var client = CommandRunner.CreateCosmosClient(CosmosEndpoint);
-        Assert.Equal(new Uri(CosmosEndpoint), client.Endpoint);
+        Assert.AreEqual(new Uri(CosmosEndpoint), client.Endpoint);
     }
 
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("")]
     public void CreateCosmosClient_WithoutValue_ThrowsWithGuidance(string? value)
     {
-        var ex = Assert.Throws<InvalidOperationException>(() => CommandRunner.CreateCosmosClient(value));
+        var ex = Assert.ThrowsExactly<InvalidOperationException>(() => CommandRunner.CreateCosmosClient(value));
         Assert.Contains(CommandRunner.DbConnectionStringEnvName, ex.Message, StringComparison.Ordinal);
     }
 }

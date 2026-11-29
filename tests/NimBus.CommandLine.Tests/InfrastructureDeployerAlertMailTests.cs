@@ -1,10 +1,12 @@
-#pragma warning disable CA1707, CA1861, CA2007
+#pragma warning disable CA1707, CA2007
+#pragma warning disable CA1861
 
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
 /// <summary>How the alert mail options reach <c>deploy.core.bicep</c>.</summary>
+[TestClass]
 public sealed class InfrastructureDeployerAlertMailTests
 {
     private static async Task<RecordedDeployment> DeployCoreAsync(AlertMailDeployment? alertMail)
@@ -25,27 +27,27 @@ public sealed class InfrastructureDeployerAlertMailTests
         return azureCli.Deployments[0];
     }
 
-    [Fact]
+    [TestMethod]
     public async Task Without_alert_mail_no_alert_mail_parameter_is_passed()
     {
         var core = await DeployCoreAsync(alertMail: null);
 
-        Assert.DoesNotContain(core.Arguments, argument => argument.StartsWith("alertMail", StringComparison.Ordinal));
-        Assert.False(core.SecureParameters.ContainsKey("alertMailSmtpPassword"));
+        Assert.DoesNotContain(argument => argument.StartsWith("alertMail", StringComparison.Ordinal), core.Arguments);
+        Assert.IsFalse(core.SecureParameters.ContainsKey("alertMailSmtpPassword"));
     }
 
-    [Fact]
+    [TestMethod]
     public async Task Host_and_sender_alone_leave_the_rest_to_the_template_defaults()
     {
         var core = await DeployCoreAsync(new AlertMailDeployment("smtp.azurecomm.net", "alerts@contoso.example"));
 
         Assert.Contains("alertMailSmtpHost=smtp.azurecomm.net", core.Arguments);
         Assert.Contains("alertMailFrom=alerts@contoso.example", core.Arguments);
-        Assert.Equal(2, core.Arguments.Count(argument => argument.StartsWith("alertMail", StringComparison.Ordinal)));
-        Assert.False(core.SecureParameters.ContainsKey("alertMailSmtpPassword"));
+        Assert.AreEqual(2, core.Arguments.Count(argument => argument.StartsWith("alertMail", StringComparison.Ordinal)));
+        Assert.IsFalse(core.SecureParameters.ContainsKey("alertMailSmtpPassword"));
     }
 
-    [Fact]
+    [TestMethod]
     public async Task Every_alert_mail_option_is_passed_and_the_password_only_securely()
     {
         const string password = "smtp-password-marker";
@@ -58,11 +60,11 @@ public sealed class InfrastructureDeployerAlertMailTests
         Assert.Contains("alertMailSmtpUseSsl=false", core.Arguments);
         Assert.Contains("alertMailSmtpUsername=nimbus", core.Arguments);
         Assert.Contains("alertMailWebAppUrl=https://ops.contoso.example", core.Arguments);
-        Assert.DoesNotContain(core.Arguments, argument => argument.Contains(password, StringComparison.Ordinal));
-        Assert.Equal(password, core.SecureParameters["alertMailSmtpPassword"]);
+        Assert.DoesNotContain(argument => argument.Contains(password, StringComparison.Ordinal), core.Arguments);
+        Assert.AreEqual(password, core.SecureParameters["alertMailSmtpPassword"]);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task Every_alert_mail_parameter_the_CLI_passes_is_declared_by_the_core_template()
     {
         var core = await DeployCoreAsync(new AlertMailDeployment(
@@ -75,11 +77,14 @@ public sealed class InfrastructureDeployerAlertMailTests
             .Concat(core.SecureParameters.Keys.Where(name => name.StartsWith("alertMail", StringComparison.Ordinal)))
             .ToList();
 
-        Assert.Equal(7, names.Count);
-        Assert.All(names, name => Assert.Contains($"param {name} ", template, StringComparison.Ordinal));
+        Assert.AreEqual(7, names.Count);
+        foreach (var name in names)
+        {
+            Assert.Contains($"param {name} ", template, StringComparison.Ordinal);
+        }
     }
 
-    [Fact]
+    [TestMethod]
     public async Task The_WebApp_gets_the_same_alert_mail_settings_for_alert_rules()
     {
         const string password = "smtp-password-marker";
@@ -89,11 +94,11 @@ public sealed class InfrastructureDeployerAlertMailTests
         Assert.Contains("alertMailSmtpHost=smtp.example.com", webApp.Arguments);
         Assert.Contains("alertMailFrom=alerts@contoso.example", webApp.Arguments);
         Assert.Contains("alertMailWebAppUrl=https://ops.contoso.example", webApp.Arguments);
-        Assert.DoesNotContain(webApp.Arguments, argument => argument.Contains(password, StringComparison.Ordinal));
-        Assert.Equal(password, webApp.SecureParameters["alertMailSmtpPassword"]);
+        Assert.DoesNotContain(argument => argument.Contains(password, StringComparison.Ordinal), webApp.Arguments);
+        Assert.AreEqual(password, webApp.SecureParameters["alertMailSmtpPassword"]);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task Every_alert_mail_parameter_the_CLI_passes_is_declared_by_the_webapp_template()
     {
         var webApp = await DeployWebAppAsync(new AlertMailDeployment(
@@ -106,18 +111,21 @@ public sealed class InfrastructureDeployerAlertMailTests
             .Concat(webApp.SecureParameters.Keys.Where(name => name.StartsWith("alertMail", StringComparison.Ordinal)))
             .ToList();
 
-        Assert.Equal(7, names.Count);
-        Assert.All(names, name => Assert.Contains($"param {name} ", template, StringComparison.Ordinal));
+        Assert.AreEqual(7, names.Count);
+        foreach (var name in names)
+        {
+            Assert.Contains($"param {name} ", template, StringComparison.Ordinal);
+        }
         Assert.Contains("@secure()\r\nparam alertMailSmtpPassword string", template.ReplaceLineEndings("\r\n"), StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task Without_alert_mail_the_WebApp_gets_no_alert_mail_parameter()
     {
         var webApp = await DeployWebAppAsync(alertMail: null);
 
-        Assert.DoesNotContain(webApp.Arguments, argument => argument.StartsWith("alertMail", StringComparison.Ordinal));
-        Assert.False(webApp.SecureParameters.ContainsKey("alertMailSmtpPassword"));
+        Assert.DoesNotContain(argument => argument.StartsWith("alertMail", StringComparison.Ordinal), webApp.Arguments);
+        Assert.IsFalse(webApp.SecureParameters.ContainsKey("alertMailSmtpPassword"));
     }
 
     private static async Task<RecordedDeployment> DeployWebAppAsync(AlertMailDeployment? alertMail)

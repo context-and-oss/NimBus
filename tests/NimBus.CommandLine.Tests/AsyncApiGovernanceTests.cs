@@ -9,7 +9,7 @@ using NimBus.Core;
 using NimBus.Core.Endpoints;
 using NimBus.Core.Events;
 using Newtonsoft.Json.Linq;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 using CoreAsyncApiFormat = NimBus.Core.Events.AsyncApiFormat;
 using ServiceBusAsyncApiExporter = NimBus.ServiceBus.AsyncApi.AsyncApiExporter;
 
@@ -17,6 +17,7 @@ namespace NimBus.CommandLine.Tests;
 
 // Covers issue #69 governance follow-ups (AF-98): `nb asyncapi validate|diff`, the exit-code
 // runner, and the expanded attribute/fluent enrichment surface.
+[TestClass]
 public sealed class AsyncApiGovernanceTests
 {
     private static JObject Doc(IPlatform platform, AsyncApiEnrichmentRegistry? enrichment = null) =>
@@ -24,33 +25,33 @@ public sealed class AsyncApiGovernanceTests
 
     // ---------------- validate ----------------
 
-    [Fact]
+    [TestMethod]
     public void Validate_WellFormedDocument_IsValid()
     {
         var result = AsyncApiValidator.Validate(Doc(new NimBus.PlatformConfiguration()));
-        Assert.True(result.IsValid, string.Join("; ", result.Errors));
+        Assert.IsTrue(result.IsValid, string.Join("; ", result.Errors));
     }
 
-    [Fact]
+    [TestMethod]
     public void Validate_YamlRoundTrip_IsValid()
     {
         var yaml = ServiceBusAsyncApiExporter.Serialize(new NimBus.PlatformConfiguration(), CoreAsyncApiFormat.Yaml);
         var result = AsyncApiValidator.Validate(AsyncApiDocumentLoader.Parse(yaml, asJson: false));
-        Assert.True(result.IsValid, string.Join("; ", result.Errors));
+        Assert.IsTrue(result.IsValid, string.Join("; ", result.Errors));
     }
 
-    [Fact]
+    [TestMethod]
     public void Validate_WrongVersion_IsInvalid()
     {
         var doc = Doc(new NimBus.PlatformConfiguration());
         doc["asyncapi"] = "2.0.0";
 
         var result = AsyncApiValidator.Validate(doc);
-        Assert.False(result.IsValid);
-        Assert.Contains(result.Errors, e => e.Contains("3.0.0", StringComparison.Ordinal));
+        Assert.IsFalse(result.IsValid);
+        Assert.Contains(e => e.Contains("3.0.0", StringComparison.Ordinal), result.Errors);
     }
 
-    [Fact]
+    [TestMethod]
     public void Validate_DanglingSchemaRef_IsInvalid()
     {
         var doc = Doc(new NimBus.PlatformConfiguration());
@@ -58,11 +59,11 @@ public sealed class AsyncApiGovernanceTests
         message["payload"] = new JObject { ["$ref"] = "#/components/schemas/DoesNotExist" };
 
         var result = AsyncApiValidator.Validate(doc);
-        Assert.False(result.IsValid);
-        Assert.Contains(result.Errors, e => e.Contains("DoesNotExist", StringComparison.Ordinal));
+        Assert.IsFalse(result.IsValid);
+        Assert.Contains(e => e.Contains("DoesNotExist", StringComparison.Ordinal), result.Errors);
     }
 
-    [Fact]
+    [TestMethod]
     public void Validate_PayloadRefIntoMessagesSection_IsRejected()
     {
         // A payload $ref must resolve under #/components/schemas, not #/components/messages.
@@ -72,12 +73,12 @@ public sealed class AsyncApiGovernanceTests
         messages[firstMessageName]!["payload"] = new JObject { ["$ref"] = $"#/components/messages/{firstMessageName}" };
 
         var result = AsyncApiValidator.Validate(doc);
-        Assert.False(result.IsValid);
-        Assert.Contains(result.Errors, e => e.Contains("payload", StringComparison.Ordinal)
-            && e.Contains("#/components/schemas/", StringComparison.Ordinal));
+        Assert.IsFalse(result.IsValid);
+        Assert.Contains(e => e.Contains("payload", StringComparison.Ordinal)
+            && e.Contains("#/components/schemas/", StringComparison.Ordinal), result.Errors);
     }
 
-    [Fact]
+    [TestMethod]
     public void Validate_OperationDirectComponentMessageRef_IsValid()
     {
         var doc = Doc(new NimBus.PlatformConfiguration());
@@ -85,12 +86,12 @@ public sealed class AsyncApiGovernanceTests
             new JArray(new JObject { ["$ref"] = "#/components/messages/OrderPlaced" });
 
         var result = AsyncApiValidator.Validate(doc);
-        Assert.True(result.IsValid, string.Join("; ", result.Errors));
+        Assert.IsTrue(result.IsValid, string.Join("; ", result.Errors));
     }
 
     // ---------------- diff: additive vs breaking ----------------
 
-    [Fact]
+    [TestMethod]
     public void Diff_AdditiveOnly_IsNotBreaking()
     {
         var baseline = Doc(new NimBus.PlatformConfiguration());
@@ -100,11 +101,11 @@ public sealed class AsyncApiGovernanceTests
             new JObject { ["type"] = "string" };
 
         var result = AsyncApiDiff.Diff(baseline, updated);
-        Assert.False(result.HasBreaking);
-        Assert.Contains(result.Changes, c => c.Kind == ChangeKind.Added);
+        Assert.IsFalse(result.HasBreaking);
+        Assert.Contains(c => c.Kind == ChangeKind.Added, result.Changes);
     }
 
-    [Fact]
+    [TestMethod]
     public void Diff_RemovedSchema_IsBreaking()
     {
         var baseline = Doc(new NimBus.PlatformConfiguration());
@@ -112,21 +113,21 @@ public sealed class AsyncApiGovernanceTests
         ((JObject)updated["components"]!["schemas"]!).Remove("OrderPlaced");
 
         var result = AsyncApiDiff.Diff(baseline, updated);
-        Assert.True(result.HasBreaking);
-        Assert.Contains(result.Changes, c => c.Category == "schemas" && c.Kind == ChangeKind.Removed && c.Breaking);
+        Assert.IsTrue(result.HasBreaking);
+        Assert.Contains(c => c.Category == "schemas" && c.Kind == ChangeKind.Removed && c.Breaking, result.Changes);
     }
 
-    [Fact]
+    [TestMethod]
     public void Diff_RemovedProperty_IsBreaking()
     {
         var baseline = Doc(new NimBus.PlatformConfiguration());
         var updated = (JObject)baseline.DeepClone();
         ((JObject)updated["components"]!["schemas"]!["OrderPlaced"]!["properties"]!).Remove("customerId");
 
-        Assert.True(AsyncApiDiff.Diff(baseline, updated).HasBreaking);
+        Assert.IsTrue(AsyncApiDiff.Diff(baseline, updated).HasBreaking);
     }
 
-    [Fact]
+    [TestMethod]
     public void Diff_NewlyRequiredProperty_IsBreaking()
     {
         var oldSchema = new JObject
@@ -137,10 +138,10 @@ public sealed class AsyncApiGovernanceTests
         var newSchema = (JObject)oldSchema.DeepClone();
         newSchema["required"] = new JArray("x");
 
-        Assert.True(AsyncApiDiff.Diff(WrapSchema("E", oldSchema), WrapSchema("E", newSchema)).HasBreaking);
+        Assert.IsTrue(AsyncApiDiff.Diff(WrapSchema("E", oldSchema), WrapSchema("E", newSchema)).HasBreaking);
     }
 
-    [Fact]
+    [TestMethod]
     public void Diff_ScalarFormatChange_IsBreaking()
     {
         var baseline = Doc(new NimBus.PlatformConfiguration());
@@ -149,10 +150,10 @@ public sealed class AsyncApiGovernanceTests
         updated["components"]!["schemas"]!["OrderPlaced"]!["properties"]!["totalAmount"] =
             new JObject { ["type"] = "integer", ["format"] = "int64" };
 
-        Assert.True(AsyncApiDiff.Diff(baseline, updated).HasBreaking);
+        Assert.IsTrue(AsyncApiDiff.Diff(baseline, updated).HasBreaking);
     }
 
-    [Fact]
+    [TestMethod]
     public void Diff_ScalarToRefChange_IsBreaking()
     {
         var baseline = Doc(new NimBus.PlatformConfiguration());
@@ -160,10 +161,10 @@ public sealed class AsyncApiGovernanceTests
         updated["components"]!["schemas"]!["OrderPlaced"]!["properties"]!["currencyCode"] =
             new JObject { ["$ref"] = "#/components/schemas/NimBusMessageHeaders" };
 
-        Assert.True(AsyncApiDiff.Diff(baseline, updated).HasBreaking);
+        Assert.IsTrue(AsyncApiDiff.Diff(baseline, updated).HasBreaking);
     }
 
-    [Fact]
+    [TestMethod]
     public void Diff_ArrayItemsTypeChange_IsBreaking()
     {
         var oldSchema = new JObject
@@ -177,10 +178,10 @@ public sealed class AsyncApiGovernanceTests
             ["properties"] = new JObject { ["tags"] = new JObject { ["type"] = "array", ["items"] = new JObject { ["type"] = "integer" } } },
         };
 
-        Assert.True(AsyncApiDiff.Diff(WrapSchema("E", oldSchema), WrapSchema("E", newSchema)).HasBreaking);
+        Assert.IsTrue(AsyncApiDiff.Diff(WrapSchema("E", oldSchema), WrapSchema("E", newSchema)).HasBreaking);
     }
 
-    [Fact]
+    [TestMethod]
     public void Diff_ArrayItemsRemovedEnumValue_IsBreaking()
     {
         var oldSchema = new JObject
@@ -199,64 +200,64 @@ public sealed class AsyncApiGovernanceTests
         newSchema["properties"]!["statuses"]!["items"]!["enum"] = new JArray { "A" };
 
         var result = AsyncApiDiff.Diff(WrapSchema("E", oldSchema), WrapSchema("E", newSchema));
-        Assert.True(result.HasBreaking);
-        Assert.Contains(result.Changes, c => c.Path.EndsWith("statuses.items.enum.B", StringComparison.Ordinal)
-            && c.Breaking);
+        Assert.IsTrue(result.HasBreaking);
+        Assert.Contains(c => c.Path.EndsWith("statuses.items.enum.B", StringComparison.Ordinal)
+            && c.Breaking, result.Changes);
     }
 
-    [Fact]
+    [TestMethod]
     public void Diff_RemovedEnumValue_IsBreaking()
     {
         var oldSchema = SchemaWithEnum("A", "B");
         var newSchema = SchemaWithEnum("A");
-        Assert.True(AsyncApiDiff.Diff(WrapSchema("E", oldSchema), WrapSchema("E", newSchema)).HasBreaking);
+        Assert.IsTrue(AsyncApiDiff.Diff(WrapSchema("E", oldSchema), WrapSchema("E", newSchema)).HasBreaking);
     }
 
-    [Fact]
+    [TestMethod]
     public void Diff_AddedEnumValue_IsNotBreaking()
     {
         var oldSchema = SchemaWithEnum("A");
         var newSchema = SchemaWithEnum("A", "B");
-        Assert.False(AsyncApiDiff.Diff(WrapSchema("E", oldSchema), WrapSchema("E", newSchema)).HasBreaking);
+        Assert.IsFalse(AsyncApiDiff.Diff(WrapSchema("E", oldSchema), WrapSchema("E", newSchema)).HasBreaking);
     }
 
-    [Fact]
+    [TestMethod]
     public void Diff_RootSchemaRemovedEnumValue_IsBreaking()
     {
         // A component schema that is itself an enum (e.g. components.schemas.Status).
         var oldSchema = new JObject { ["type"] = "string", ["enum"] = new JArray("A", "B") };
         var newSchema = new JObject { ["type"] = "string", ["enum"] = new JArray("A") };
-        Assert.True(AsyncApiDiff.Diff(WrapSchema("Status", oldSchema), WrapSchema("Status", newSchema)).HasBreaking);
+        Assert.IsTrue(AsyncApiDiff.Diff(WrapSchema("Status", oldSchema), WrapSchema("Status", newSchema)).HasBreaking);
     }
 
-    [Fact]
+    [TestMethod]
     public void Diff_RootSchemaAddedEnumValue_IsNotBreaking()
     {
         var oldSchema = new JObject { ["type"] = "string", ["enum"] = new JArray("A") };
         var newSchema = new JObject { ["type"] = "string", ["enum"] = new JArray("A", "B") };
-        Assert.False(AsyncApiDiff.Diff(WrapSchema("Status", oldSchema), WrapSchema("Status", newSchema)).HasBreaking);
+        Assert.IsFalse(AsyncApiDiff.Diff(WrapSchema("Status", oldSchema), WrapSchema("Status", newSchema)).HasBreaking);
     }
 
-    [Fact]
+    [TestMethod]
     public void Diff_RootSchemaTypeChange_IsBreaking()
     {
         // A component schema whose own effective shape changes (scalar type/format).
         var oldSchema = new JObject { ["type"] = "string" };
         var newSchema = new JObject { ["type"] = "integer", ["format"] = "int32" };
-        Assert.True(AsyncApiDiff.Diff(WrapSchema("Amount", oldSchema), WrapSchema("Amount", newSchema)).HasBreaking);
+        Assert.IsTrue(AsyncApiDiff.Diff(WrapSchema("Amount", oldSchema), WrapSchema("Amount", newSchema)).HasBreaking);
     }
 
-    [Fact]
+    [TestMethod]
     public void Diff_DescriptionOnlyChange_IsNotBreaking()
     {
         var baseline = Doc(new NimBus.PlatformConfiguration());
         var updated = (JObject)baseline.DeepClone();
         updated["components"]!["schemas"]!["OrderPlaced"]!["description"] = "New docs.";
 
-        Assert.False(AsyncApiDiff.Diff(baseline, updated).HasBreaking);
+        Assert.IsFalse(AsyncApiDiff.Diff(baseline, updated).HasBreaking);
     }
 
-    [Fact]
+    [TestMethod]
     public void Diff_RootSchemaMetadataOnlyChange_IsReportedNonBreaking()
     {
         // A component schema whose ONLY change is root metadata (title/description/deprecated) must be
@@ -271,15 +272,15 @@ public sealed class AsyncApiGovernanceTests
         };
 
         var result = AsyncApiDiff.Diff(WrapSchema("Order", oldSchema), WrapSchema("Order", newSchema));
-        Assert.NotEmpty(result.Changes);
-        Assert.Contains(result.Changes, c => c.Category == "schemas"
-            && c.Path.EndsWith("Order.description", StringComparison.Ordinal) && !c.Breaking);
-        Assert.Contains(result.Changes, c => c.Path.EndsWith("Order.title", StringComparison.Ordinal) && !c.Breaking);
-        Assert.Contains(result.Changes, c => c.Path.EndsWith("Order.deprecated", StringComparison.Ordinal) && !c.Breaking);
-        Assert.False(result.HasBreaking);
+        Assert.IsNotEmpty(result.Changes);
+        Assert.Contains(c => c.Category == "schemas"
+            && c.Path.EndsWith("Order.description", StringComparison.Ordinal) && !c.Breaking, result.Changes);
+        Assert.Contains(c => c.Path.EndsWith("Order.title", StringComparison.Ordinal) && !c.Breaking, result.Changes);
+        Assert.Contains(c => c.Path.EndsWith("Order.deprecated", StringComparison.Ordinal) && !c.Breaking, result.Changes);
+        Assert.IsFalse(result.HasBreaking);
     }
 
-    [Fact]
+    [TestMethod]
     public void Diff_PropertyMinimumTightened_IsBreaking()
     {
         // [Range] lower bound raised: values valid before are now rejected → breaking.
@@ -292,11 +293,11 @@ public sealed class AsyncApiGovernanceTests
         newSchema["properties"]!["qty"]!["minimum"] = 5;
 
         var result = AsyncApiDiff.Diff(WrapSchema("E", oldSchema), WrapSchema("E", newSchema));
-        Assert.True(result.HasBreaking);
-        Assert.Contains(result.Changes, c => c.Path.EndsWith("qty.minimum", StringComparison.Ordinal) && c.Breaking);
+        Assert.IsTrue(result.HasBreaking);
+        Assert.Contains(c => c.Path.EndsWith("qty.minimum", StringComparison.Ordinal) && c.Breaking, result.Changes);
     }
 
-    [Fact]
+    [TestMethod]
     public void Diff_PropertyMaximumRelaxed_IsReportedNonBreaking()
     {
         // [Range] upper bound raised: previously-valid values still valid, more now allowed → additive.
@@ -309,11 +310,11 @@ public sealed class AsyncApiGovernanceTests
         newSchema["properties"]!["qty"]!["maximum"] = 100;
 
         var result = AsyncApiDiff.Diff(WrapSchema("E", oldSchema), WrapSchema("E", newSchema));
-        Assert.Contains(result.Changes, c => c.Path.EndsWith("qty.maximum", StringComparison.Ordinal) && !c.Breaking);
-        Assert.False(result.HasBreaking);
+        Assert.Contains(c => c.Path.EndsWith("qty.maximum", StringComparison.Ordinal) && !c.Breaking, result.Changes);
+        Assert.IsFalse(result.HasBreaking);
     }
 
-    [Fact]
+    [TestMethod]
     public void Diff_PropertyDescriptionChanged_IsReportedNonBreaking()
     {
         // Reviewer's core concern: a property metadata change must be classified, not swallowed as "No differences".
@@ -326,12 +327,12 @@ public sealed class AsyncApiGovernanceTests
         newSchema["properties"]!["qty"]!["description"] = "new docs";
 
         var result = AsyncApiDiff.Diff(WrapSchema("E", oldSchema), WrapSchema("E", newSchema));
-        Assert.NotEmpty(result.Changes);
-        Assert.Contains(result.Changes, c => c.Path.EndsWith("qty.description", StringComparison.Ordinal) && !c.Breaking);
-        Assert.False(result.HasBreaking);
+        Assert.IsNotEmpty(result.Changes);
+        Assert.Contains(c => c.Path.EndsWith("qty.description", StringComparison.Ordinal) && !c.Breaking, result.Changes);
+        Assert.IsFalse(result.HasBreaking);
     }
 
-    [Fact]
+    [TestMethod]
     public void Diff_ChangedChannel_MessageRefRemoved_IsBreaking()
     {
         var baseline = Doc(new NimBus.PlatformConfiguration());
@@ -339,11 +340,11 @@ public sealed class AsyncApiGovernanceTests
         ((JObject)updated["channels"]!["StorefrontEndpoint"]!["messages"]!).Remove("OrderPlaced");
 
         var result = AsyncApiDiff.Diff(baseline, updated);
-        Assert.True(result.HasBreaking);
-        Assert.Contains(result.Changes, c => c.Category == "channels" && c.Kind == ChangeKind.Removed && c.Breaking);
+        Assert.IsTrue(result.HasBreaking);
+        Assert.Contains(c => c.Category == "channels" && c.Kind == ChangeKind.Removed && c.Breaking, result.Changes);
     }
 
-    [Fact]
+    [TestMethod]
     public void Diff_ChangedChannel_MessageRefRetargeted_IsBreaking()
     {
         // A same-key channel message whose $ref is retargeted to a different component message changes
@@ -355,12 +356,12 @@ public sealed class AsyncApiGovernanceTests
             new JObject { ["$ref"] = "#/components/messages/OrderCancelled" };
 
         var result = AsyncApiDiff.Diff(baseline, updated);
-        Assert.True(result.HasBreaking);
-        Assert.Contains(result.Changes, c => c.Category == "channels" && c.Kind == ChangeKind.Changed && c.Breaking
-            && c.Path.EndsWith("messages.OrderPlaced", StringComparison.Ordinal));
+        Assert.IsTrue(result.HasBreaking);
+        Assert.Contains(c => c.Category == "channels" && c.Kind == ChangeKind.Changed && c.Breaking
+            && c.Path.EndsWith("messages.OrderPlaced", StringComparison.Ordinal), result.Changes);
     }
 
-    [Fact]
+    [TestMethod]
     public void Diff_ChangedChannel_BindingsChange_IsNotBreaking()
     {
         var baseline = Doc(new NimBus.PlatformConfiguration());
@@ -368,31 +369,31 @@ public sealed class AsyncApiGovernanceTests
         updated["channels"]!["StorefrontEndpoint"]!["x-servicebus"]!["duplicateDetectionHistoryTimeWindow"] = "PT20M";
 
         var result = AsyncApiDiff.Diff(baseline, updated);
-        Assert.False(result.HasBreaking);
-        Assert.Contains(result.Changes, c => c.Category == "channels" && c.Kind == ChangeKind.Changed && !c.Breaking);
+        Assert.IsFalse(result.HasBreaking);
+        Assert.Contains(c => c.Category == "channels" && c.Kind == ChangeKind.Changed && !c.Breaking, result.Changes);
     }
 
-    [Fact]
+    [TestMethod]
     public void Diff_ChangedOperation_MessageAssociationRemoved_IsBreaking()
     {
         var baseline = Doc(new NimBus.PlatformConfiguration());
         var updated = (JObject)baseline.DeepClone();
         ((JArray)updated["operations"]!["StorefrontEndpoint_send_OrderPlaced"]!["messages"]!).Clear();
 
-        Assert.True(AsyncApiDiff.Diff(baseline, updated).HasBreaking);
+        Assert.IsTrue(AsyncApiDiff.Diff(baseline, updated).HasBreaking);
     }
 
-    [Fact]
+    [TestMethod]
     public void Diff_ChangedOperation_ActionFlip_IsBreaking()
     {
         var baseline = Doc(new NimBus.PlatformConfiguration());
         var updated = (JObject)baseline.DeepClone();
         updated["operations"]!["StorefrontEndpoint_send_OrderPlaced"]!["action"] = "receive";
 
-        Assert.True(AsyncApiDiff.Diff(baseline, updated).HasBreaking);
+        Assert.IsTrue(AsyncApiDiff.Diff(baseline, updated).HasBreaking);
     }
 
-    [Fact]
+    [TestMethod]
     public void Diff_ChangedOperation_ChannelRetarget_IsBreaking()
     {
         var baseline = Doc(new NimBus.PlatformConfiguration());
@@ -400,10 +401,10 @@ public sealed class AsyncApiGovernanceTests
         updated["operations"]!["StorefrontEndpoint_send_OrderPlaced"]!["channel"] =
             new JObject { ["$ref"] = "#/channels/BillingEndpoint" };
 
-        Assert.True(AsyncApiDiff.Diff(baseline, updated).HasBreaking);
+        Assert.IsTrue(AsyncApiDiff.Diff(baseline, updated).HasBreaking);
     }
 
-    [Fact]
+    [TestMethod]
     public void Diff_ChangedMessage_PayloadRetarget_IsBreaking()
     {
         var baseline = Doc(new NimBus.PlatformConfiguration());
@@ -411,32 +412,32 @@ public sealed class AsyncApiGovernanceTests
         updated["components"]!["messages"]!["OrderPlaced"]!["payload"] =
             new JObject { ["$ref"] = "#/components/schemas/NimBusMessageHeaders" };
 
-        Assert.True(AsyncApiDiff.Diff(baseline, updated).HasBreaking);
+        Assert.IsTrue(AsyncApiDiff.Diff(baseline, updated).HasBreaking);
     }
 
-    [Fact]
+    [TestMethod]
     public void Diff_ChangedMessage_RequiresSessionChange_IsBreaking()
     {
         var baseline = Doc(new NimBus.PlatformConfiguration());
         var updated = (JObject)baseline.DeepClone();
         updated["components"]!["messages"]!["OrderPlaced"]!["x-servicebus"]!["requiresSession"] = false;
 
-        Assert.True(AsyncApiDiff.Diff(baseline, updated).HasBreaking);
+        Assert.IsTrue(AsyncApiDiff.Diff(baseline, updated).HasBreaking);
     }
 
-    [Fact]
+    [TestMethod]
     public void Diff_ChangedMessage_TitleOnly_IsNotBreaking()
     {
         var baseline = Doc(new NimBus.PlatformConfiguration());
         var updated = (JObject)baseline.DeepClone();
         updated["components"]!["messages"]!["OrderPlaced"]!["title"] = "Renamed";
 
-        Assert.False(AsyncApiDiff.Diff(baseline, updated).HasBreaking);
+        Assert.IsFalse(AsyncApiDiff.Diff(baseline, updated).HasBreaking);
     }
 
     // ---------------- enrichment mapping ----------------
 
-    [Fact]
+    [TestMethod]
     public void Enrichment_FluentValues_SurfaceInDocument()
     {
         var platform = new FakePlatform(new FakeEndpoint("Ep", produces: new[] { typeof(EnrichEvent) }));
@@ -471,29 +472,29 @@ public sealed class AsyncApiGovernanceTests
         var doc = Doc(platform, registry);
         var message = doc["components"]!["messages"]!["EnrichEvent"]!;
 
-        Assert.Equal("Enriched", message["title"]!.Value<string>());
-        Assert.Equal("A summary", message["summary"]!.Value<string>());
-        Assert.Equal("alice", message["x-nimbus-governance"]!["owner"]!.Value<string>());
-        Assert.Equal("payments", message["x-nimbus-governance"]!["team"]!.Value<string>());
-        Assert.Equal("billing", message["x-nimbus-governance"]!["businessCapability"]!.Value<string>());
-        Assert.Equal("2", message["x-nimbus-governance"]!["version"]!.Value<string>());
-        Assert.True(message["x-nimbus-governance"]!["deprecated"]!.Value<bool>());
-        Assert.Equal("https://docs.example.com/enrich", message["externalDocs"]!["url"]!.Value<string>());
-        Assert.Contains(message["tags"]!.Select(t => t["name"]!.Value<string>()), n => n == "gov");
-        Assert.Contains(message["examples"]!, e => e["name"]!.Value<string>() == "ex1");
+        Assert.AreEqual("Enriched", message["title"]!.Value<string>());
+        Assert.AreEqual("A summary", message["summary"]!.Value<string>());
+        Assert.AreEqual("alice", message["x-nimbus-governance"]!["owner"]!.Value<string>());
+        Assert.AreEqual("payments", message["x-nimbus-governance"]!["team"]!.Value<string>());
+        Assert.AreEqual("billing", message["x-nimbus-governance"]!["businessCapability"]!.Value<string>());
+        Assert.AreEqual("2", message["x-nimbus-governance"]!["version"]!.Value<string>());
+        Assert.IsTrue(message["x-nimbus-governance"]!["deprecated"]!.Value<bool>());
+        Assert.AreEqual("https://docs.example.com/enrich", message["externalDocs"]!["url"]!.Value<string>());
+        Assert.Contains(n => n == "gov", message["tags"]!.Select(t => t["name"]!.Value<string>()));
+        Assert.Contains(e => e["name"]!.Value<string>() == "ex1", message["examples"]!);
         var examples = message["examples"]!.Cast<JObject>().ToList();
-        Assert.Equal("x", ExamplePayload(examples, "ex1")["id"]!.Value<string>());
-        Assert.Equal("ro", ExamplePayload(examples, "readonly")["id"]!.Value<string>());
-        Assert.Equal(2, ExamplePayload(examples, "readonly")["count"]!.Value<int>());
-        Assert.Equal("j", ExamplePayload(examples, "jobject")["id"]!.Value<string>());
-        Assert.True(ExamplePayload(examples, "jobject")["nested"]!["ok"]!.Value<bool>());
+        Assert.AreEqual("x", ExamplePayload(examples, "ex1")["id"]!.Value<string>());
+        Assert.AreEqual("ro", ExamplePayload(examples, "readonly")["id"]!.Value<string>());
+        Assert.AreEqual(2, ExamplePayload(examples, "readonly")["count"]!.Value<int>());
+        Assert.AreEqual("j", ExamplePayload(examples, "jobject")["id"]!.Value<string>());
+        Assert.IsTrue(ExamplePayload(examples, "jobject")["nested"]!["ok"]!.Value<bool>());
 
         // deprecated marker lives on the schema object, not the message object.
-        Assert.True(doc["components"]!["schemas"]!["EnrichEvent"]!["deprecated"]!.Value<bool>());
-        Assert.Null(message["deprecated"]);
+        Assert.IsTrue(doc["components"]!["schemas"]!["EnrichEvent"]!["deprecated"]!.Value<bool>());
+        Assert.IsNull(message["deprecated"]);
     }
 
-    [Fact]
+    [TestMethod]
     public void Enrichment_CustomName_SurfacesOnMessageAndSchemaTitle()
     {
         var platform = new FakePlatform(new FakeEndpoint("Ep", produces: new[] { typeof(EnrichEvent) }));
@@ -502,14 +503,14 @@ public sealed class AsyncApiGovernanceTests
 
         var doc = Doc(platform, registry);
 
-        Assert.Equal("CustomerOnboarded", doc["components"]!["messages"]!["EnrichEvent"]!["name"]!.Value<string>());
-        Assert.Equal("CustomerOnboarded", doc["components"]!["schemas"]!["EnrichEvent"]!["title"]!.Value<string>());
+        Assert.AreEqual("CustomerOnboarded", doc["components"]!["messages"]!["EnrichEvent"]!["name"]!.Value<string>());
+        Assert.AreEqual("CustomerOnboarded", doc["components"]!["schemas"]!["EnrichEvent"]!["title"]!.Value<string>());
         // Component keys are unchanged so the payload $ref still resolves.
-        Assert.Equal("#/components/schemas/EnrichEvent", doc["components"]!["messages"]!["EnrichEvent"]!["payload"]!["$ref"]!.Value<string>());
-        Assert.True(AsyncApiValidator.Validate(doc).IsValid);
+        Assert.AreEqual("#/components/schemas/EnrichEvent", doc["components"]!["messages"]!["EnrichEvent"]!["payload"]!["$ref"]!.Value<string>());
+        Assert.IsTrue(AsyncApiValidator.Validate(doc).IsValid);
     }
 
-    [Fact]
+    [TestMethod]
     public void Enrichment_MergePrecedence_FluentWinsScalars_TagsUnion()
     {
         var platform = new FakePlatform(new FakeEndpoint("Ep", produces: new[] { typeof(AttributedEvent) }));
@@ -520,31 +521,31 @@ public sealed class AsyncApiGovernanceTests
 
         var message = Doc(platform, registry)["components"]!["messages"]!["AttributedEvent"]!;
 
-        Assert.Equal("Fluent", message["title"]!.Value<string>());
+        Assert.AreEqual("Fluent", message["title"]!.Value<string>());
         var tags = message["tags"]!.Select(t => t["name"]!.Value<string>()).ToList();
-        Assert.Equal(new[] { "a", "b" }, tags);
+        Assert.AreSequenceEqual(new[] { "a", "b" }, tags);
     }
 
-    [Fact]
+    [TestMethod]
     public void Enrichment_ExtendedAttribute_SurfacesWithoutFluent()
     {
         var platform = new FakePlatform(new FakeEndpoint("Ep", produces: new[] { typeof(AttributedEvent) }));
         var message = Doc(platform)["components"]!["messages"]!["AttributedEvent"]!;
 
-        Assert.Equal("acme", message["x-nimbus-governance"]!["owner"]!.Value<string>());
-        Assert.Equal("1.0", message["x-nimbus-governance"]!["version"]!.Value<string>());
-        Assert.Equal("CustomAttrName", message["name"]!.Value<string>());
+        Assert.AreEqual("acme", message["x-nimbus-governance"]!["owner"]!.Value<string>());
+        Assert.AreEqual("1.0", message["x-nimbus-governance"]!["version"]!.Value<string>());
+        Assert.AreEqual("CustomAttrName", message["name"]!.Value<string>());
     }
 
     // ---------------- exit-code runner (F2) ----------------
 
-    [Fact]
+    [TestMethod]
     public void RunValidate_ValidDocument_ReturnsZero()
     {
         var path = WriteTempDoc(ServiceBusAsyncApiExporter.Serialize(new NimBus.PlatformConfiguration(), CoreAsyncApiFormat.Yaml), ".yaml");
         try
         {
-            Assert.Equal(0, AsyncApiCli.RunValidate(path, new StringWriter()));
+            Assert.AreEqual(0, AsyncApiCli.RunValidate(path, new StringWriter()));
         }
         finally
         {
@@ -552,7 +553,7 @@ public sealed class AsyncApiGovernanceTests
         }
     }
 
-    [Fact]
+    [TestMethod]
     public void RunValidate_DanglingRef_ReturnsNonZeroAndNamesRef()
     {
         var doc = Doc(new NimBus.PlatformConfiguration());
@@ -561,7 +562,7 @@ public sealed class AsyncApiGovernanceTests
         try
         {
             var writer = new StringWriter();
-            Assert.NotEqual(0, AsyncApiCli.RunValidate(path, writer));
+            Assert.AreNotEqual(0, AsyncApiCli.RunValidate(path, writer));
             Assert.Contains("Nope", writer.ToString(), StringComparison.Ordinal);
         }
         finally
@@ -570,7 +571,7 @@ public sealed class AsyncApiGovernanceTests
         }
     }
 
-    [Fact]
+    [TestMethod]
     public void RunDiff_AdditiveOnly_ReturnsZero()
     {
         var baseline = Doc(new NimBus.PlatformConfiguration());
@@ -581,7 +582,7 @@ public sealed class AsyncApiGovernanceTests
         var newPath = WriteTempDoc(updated.ToString(), ".json");
         try
         {
-            Assert.Equal(0, AsyncApiCli.RunDiff(oldPath, newPath, new StringWriter()));
+            Assert.AreEqual(0, AsyncApiCli.RunDiff(oldPath, newPath, new StringWriter()));
         }
         finally
         {
@@ -590,7 +591,7 @@ public sealed class AsyncApiGovernanceTests
         }
     }
 
-    [Fact]
+    [TestMethod]
     public void RunDiff_BreakingChange_ReturnsNonZeroAndListsIt()
     {
         var baseline = Doc(new NimBus.PlatformConfiguration());
@@ -602,7 +603,7 @@ public sealed class AsyncApiGovernanceTests
         try
         {
             var writer = new StringWriter();
-            Assert.NotEqual(0, AsyncApiCli.RunDiff(oldPath, newPath, writer));
+            Assert.AreNotEqual(0, AsyncApiCli.RunDiff(oldPath, newPath, writer));
             Assert.Contains("BREAKING", writer.ToString(), StringComparison.Ordinal);
         }
         finally
@@ -614,7 +615,7 @@ public sealed class AsyncApiGovernanceTests
 
     // ---------------- export: fluent-enrichment provider bridge (AC#8 via CLI) ----------------
 
-    [Fact]
+    [TestMethod]
     public void ProviderLoader_ResolvesNamedPublicProvider_ProducesFluentDocument()
     {
         var provider = AsyncApiProviderLoader.Resolve(
@@ -628,7 +629,7 @@ public sealed class AsyncApiGovernanceTests
         Assert.Contains(FluentProviderDouble.OwnerMarker, doc, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public void ProviderLoader_ResolvesPublicParameterlessFactory_ProducesFluentDocument()
     {
         // A host that registers its provider through the SDK (a private, DI-backed IAsyncApiDocumentProvider)
@@ -642,7 +643,7 @@ public sealed class AsyncApiGovernanceTests
         Assert.Contains(FluentProviderDouble.OwnerMarker, doc, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public void RunExport_WithProviderAssembly_IncludesFluentMetadata()
     {
         var output = Path.Combine(Path.GetTempPath(), $"nimbus-asyncapi-{Guid.NewGuid():N}.json");
@@ -655,10 +656,10 @@ public sealed class AsyncApiGovernanceTests
                 assemblyPath: typeof(AsyncApiGovernanceTests).Assembly.Location,
                 providerType: typeof(FluentProviderDouble).FullName);
 
-            Assert.Equal(0, exit);
+            Assert.AreEqual(0, exit);
             var content = File.ReadAllText(output);
             Assert.Contains(FluentProviderDouble.OwnerMarker, content, StringComparison.Ordinal);
-            Assert.True(AsyncApiValidator.Validate(JObject.Parse(content)).IsValid);
+            Assert.IsTrue(AsyncApiValidator.Validate(JObject.Parse(content)).IsValid);
         }
         finally
         {
@@ -666,7 +667,7 @@ public sealed class AsyncApiGovernanceTests
         }
     }
 
-    [Fact]
+    [TestMethod]
     public void RunExport_WithMissingAssembly_ReturnsNonZeroAndReports()
     {
         var writer = new StringWriter();
@@ -676,18 +677,18 @@ public sealed class AsyncApiGovernanceTests
             writer,
             assemblyPath: Path.Combine(Path.GetTempPath(), $"missing-{Guid.NewGuid():N}.dll"));
 
-        Assert.NotEqual(0, exit);
-        Assert.NotEqual(string.Empty, writer.ToString());
+        Assert.AreNotEqual(0, exit);
+        Assert.AreNotEqual(string.Empty, writer.ToString());
     }
 
-    [Fact]
+    [TestMethod]
     public void RunExport_BuiltInPlatform_StillWritesValidDocument()
     {
         var output = Path.Combine(Path.GetTempPath(), $"nimbus-asyncapi-{Guid.NewGuid():N}.yaml");
         try
         {
-            Assert.Equal(0, AsyncApiCli.RunExport(output, CoreAsyncApiFormat.Yaml, new StringWriter()));
-            Assert.True(AsyncApiValidator.Validate(AsyncApiDocumentLoader.LoadFile(output)).IsValid);
+            Assert.AreEqual(0, AsyncApiCli.RunExport(output, CoreAsyncApiFormat.Yaml, new StringWriter()));
+            Assert.IsTrue(AsyncApiValidator.Validate(AsyncApiDocumentLoader.LoadFile(output)).IsValid);
         }
         finally
         {
@@ -713,7 +714,7 @@ public sealed class AsyncApiGovernanceTests
     private static JObject ExamplePayload(IEnumerable<JObject> examples, string name)
     {
         var example = examples.Single(e => e["name"]!.Value<string>() == name);
-        return Assert.IsType<JObject>(example["payload"]);
+        return Assert.IsExactInstanceOfType<JObject>(example["payload"]);
     }
 
     private static JObject SchemaWithEnum(params string[] values) => new()

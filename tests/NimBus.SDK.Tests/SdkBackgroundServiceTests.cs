@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Newtonsoft.Json;
 using NimBus.Core.CircuitBreaker;
@@ -50,14 +51,21 @@ public sealed class SdkBackgroundServiceTests
     {
         var outbox = new ScriptedOutbox();
         outbox.Enqueue(Rows(1));
-        using var service = new OutboxDispatcherHostedService(new OutboxDispatcher(outbox, new CountingSender()), Forever, batchSize: 10);
+        var time = new SignallingTimeProvider();
+        using var service = new OutboxDispatcherHostedService(
+            new OutboxDispatcher(outbox, new CountingSender()), Forever, batchSize: 10, logger: null, time);
 
         await service.StartAsync(CancellationToken.None);
-        await WaitUntilAsync(() => outbox.Polls >= 1, () => $"Polls={outbox.Polls}");
-        await Task.Delay(200);
-        await service.StopAsync(CancellationToken.None);
-
+        // The loop has armed its polling-interval wait: the poll that would follow without it is
+        // already past, so the count below is final until the fake clock moves.
+        await time.WaitForTimerAsync(Forever).WaitAsync(TimeSpan.FromSeconds(5));
         Assert.AreEqual(1, outbox.Polls, "A partial batch drained the outbox; the next poll waits for the interval.");
+
+        time.Advance(Forever - TimeSpan.FromTicks(1));
+        Assert.AreEqual(1, outbox.Polls, "The next poll waits out the whole interval.");
+        time.Advance(TimeSpan.FromTicks(1));
+        await WaitUntilAsync(() => outbox.Polls >= 2, () => $"Polls={outbox.Polls}");
+        await service.StopAsync(CancellationToken.None);
     }
 
     [TestMethod]
@@ -177,6 +185,24 @@ public sealed class SdkBackgroundServiceTests
                 Assert.Fail($"Timed out waiting for condition. {describe()}");
             await Task.Delay(10);
         }
+    }
+
+    /// <summary>A fake clock that signals when a timer is armed for a given due time.</summary>
+    private sealed class SignallingTimeProvider : FakeTimeProvider
+    {
+        private readonly ConcurrentDictionary<TimeSpan, TaskCompletionSource> _armed = new();
+
+        public Task WaitForTimerAsync(TimeSpan dueTime) => Armed(dueTime).Task;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = base.CreateTimer(callback, state, dueTime, period);
+            Armed(dueTime).TrySetResult();
+            return timer;
+        }
+
+        private TaskCompletionSource Armed(TimeSpan dueTime) =>
+            _armed.GetOrAdd(dueTime, _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
     }
 
     private sealed class ScriptedOutbox : IOutbox

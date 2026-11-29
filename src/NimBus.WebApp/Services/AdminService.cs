@@ -8,6 +8,7 @@ using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Logging;
 using NimBus.Core;
 using NimBus.Manager;
+using NimBus.ServiceBus;
 using NimBus.MessageStore.Abstractions;
 using NimBus.WebApp.ManagementApi;
 using NimBus.WebApp.Services.Operations;
@@ -44,6 +45,9 @@ public partial class AdminService : IAdminService
     // endpoint (and so unblocks the session). Null only for callers that never bulk-skip.
     private readonly IOperatorCommands? _operatorCommands;
     private readonly ILogger<AdminService> _logger;
+    // The WebApp's singleton sender cache, so a scoped AdminService reuses one link per endpoint.
+    // Null when built without it; each send then creates and disposes its own sender, as before.
+    private readonly ServiceBusSenderCache? _sharedSenders;
 
     private const int PageSize = 20;
     private const int AgeThresholdMinutes = 10;
@@ -72,6 +76,59 @@ public partial class AdminService : IAdminService
         _subscriptionAdmin = subscriptionAdmin;
         _operatorCommands = operatorCommands;
         _logger = logger;
+    }
+
+    /// <summary>
+    /// Creates the service with the WebApp's singleton <see cref="ServiceBusSenderCache"/>, which
+    /// owns the senders this service sends through. The container prefers this constructor.
+    /// </summary>
+    /// <param name="senderCache">The shared sender cache; not disposed by this service.</param>
+    /// <param name="platform">The platform definition.</param>
+    /// <param name="messageStore">The message tracking store.</param>
+    /// <param name="capabilities">The active storage provider's capabilities.</param>
+    /// <param name="sbAdmin">The Service Bus administration client.</param>
+    /// <param name="sbClient">The Service Bus client.</param>
+    /// <param name="managerClient">The Manager command client.</param>
+    /// <param name="subscriptionAdmin">The subscription administration service.</param>
+    /// <param name="logger">The logger.</param>
+    /// <param name="rawCosmosClient">The raw Cosmos client, when the Cosmos provider is active.</param>
+    /// <param name="operatorCommands">The operator-command path used by bulk skip.</param>
+    public AdminService(
+        ServiceBusSenderCache senderCache,
+        IPlatform platform,
+        IMessageTrackingStore messageStore,
+        IStorageProviderCapabilities capabilities,
+        ServiceBusAdministrationClient sbAdmin,
+        ServiceBusClient sbClient,
+        IManagerClient managerClient,
+        ISubscriptionAdminService subscriptionAdmin,
+        ILogger<AdminService> logger,
+        CosmosClient? rawCosmosClient = null,
+        IOperatorCommands? operatorCommands = null)
+        : this(platform, messageStore, capabilities, sbAdmin, sbClient, managerClient, subscriptionAdmin, logger, rawCosmosClient, operatorCommands)
+    {
+        _sharedSenders = senderCache ?? throw new ArgumentNullException(nameof(senderCache));
+    }
+
+    // Sends through the shared cache. Without it the scoped service has no owner that outlives
+    // the call, so it keeps the original create-per-call behavior.
+    private async Task SendAsync(string entityName, Azure.Messaging.ServiceBus.ServiceBusMessage message)
+    {
+        if (_sharedSenders is not null)
+        {
+            await _sharedSenders.GetSender(entityName).SendMessageAsync(message);
+            return;
+        }
+
+        var sender = _sbClient.CreateSender(entityName);
+        try
+        {
+            await sender.SendMessageAsync(message);
+        }
+        finally
+        {
+            await sender.DisposeAsync();
+        }
     }
 
     private void EnsureCosmosOnlyOperation(string operationName)

@@ -2,12 +2,13 @@
 using System.Text.Json.Nodes;
 using NimBus.Core;
 using NimBus.Core.Events;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
 // Spec 045 §10: `nb topology export` and `nb catalog export` show the routing-key property of
 // an event type and the keys (or the unmatched role) each consumer declares.
+[TestClass]
 public sealed class RoutingKeyExportTests
 {
     [RoutingKey(nameof(Instance))]
@@ -44,25 +45,25 @@ public sealed class RoutingKeyExportTests
     private static JsonNode Endpoint(JsonNode root, string id) =>
         root["endpoints"]!.AsArray().Single(endpoint => endpoint!["id"]!.GetValue<string>() == id)!;
 
-    [Fact]
+    [TestMethod]
     public void PlatformConfig_ListsRoutingKeysAndTheUnmatchedRole()
     {
         var root = JsonNode.Parse(PlatformConfigExporter.Serialize(PlatformConfigExporter.Build(new ExportPlatform())))!;
 
         var keyed = Endpoint(root, nameof(ExportErp01))["eventTypesConsumed"]!.AsArray().Single()!;
-        Assert.Equal(new[] { "01", "02" }, keyed["routingKeys"]!.AsArray().Select(key => key!.GetValue<string>()));
-        Assert.Equal(nameof(ExportRoutedEvent.Instance), keyed["routingKeyProperty"]!.GetValue<string>());
-        Assert.Null(keyed["unmatched"]);
+        Assert.AreSequenceEqual(new[] { "01", "02" }, keyed["routingKeys"]!.AsArray().Select(key => key!.GetValue<string>()));
+        Assert.AreEqual(nameof(ExportRoutedEvent.Instance), keyed["routingKeyProperty"]!.GetValue<string>());
+        Assert.IsNull(keyed["unmatched"]);
 
         var unmatched = Endpoint(root, nameof(ExportUnrouted))["eventTypesConsumed"]!.AsArray().Single()!;
-        Assert.True(unmatched["unmatched"]!.GetValue<bool>());
-        Assert.Null(unmatched["routingKeys"]);
+        Assert.IsTrue(unmatched["unmatched"]!.GetValue<bool>());
+        Assert.IsNull(unmatched["routingKeys"]);
 
         var produced = Endpoint(root, nameof(ExportCrm))["eventTypesProduced"]!.AsArray().Single()!;
-        Assert.Equal(nameof(ExportRoutedEvent.Instance), produced["routingKeyProperty"]!.GetValue<string>());
+        Assert.AreEqual(nameof(ExportRoutedEvent.Instance), produced["routingKeyProperty"]!.GetValue<string>());
     }
 
-    [Fact]
+    [TestMethod]
     public void EventCatalog_DescribesTheKeyAndEachConsumersKeys()
     {
         var files = EventCatalogExporter.Build(new ExportPlatform(), null);

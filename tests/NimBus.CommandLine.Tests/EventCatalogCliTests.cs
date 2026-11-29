@@ -1,11 +1,12 @@
 #pragma warning disable CA1707, CA2007
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
 // Disk semantics of `nb catalog export`: scaffolds a runnable EventCatalog project when the
 // target is empty, never overwrites scaffold files, and fully owns (deletes + regenerates)
 // the five generated resource directories on every run.
+[TestClass]
 public sealed class EventCatalogCliTests
 {
     private static string NewTempDir()
@@ -15,7 +16,7 @@ public sealed class EventCatalogCliTests
         return dir;
     }
 
-    [Fact]
+    [TestMethod]
     public void RunExport_ScaffoldsFullCatalog_WhenTargetEmpty()
     {
         var dir = NewTempDir();
@@ -24,26 +25,26 @@ public sealed class EventCatalogCliTests
             var writer = new StringWriter();
             var exit = EventCatalogCli.RunExport(dir, writer);
 
-            Assert.Equal(0, exit);
+            Assert.AreEqual(0, exit);
 
             var config = File.ReadAllText(Path.Combine(dir, "eventcatalog.config.js"));
             Assert.Contains("cId", config, StringComparison.Ordinal);
             Assert.Contains("organizationName", config, StringComparison.Ordinal);
             // The cId is a real GUID.
             var cId = ExtractCId(config);
-            Assert.True(Guid.TryParse(cId, out _), $"cId '{cId}' is not a GUID");
+            Assert.IsTrue(Guid.TryParse(cId, out _), $"cId '{cId}' is not a GUID");
 
             var package = File.ReadAllText(Path.Combine(dir, "package.json"));
             Assert.Contains("@eventcatalog/core", package, StringComparison.Ordinal);
             Assert.Contains("\"dev\"", package, StringComparison.Ordinal);
             Assert.Contains("\"build\"", package, StringComparison.Ordinal);
 
-            Assert.True(File.Exists(Path.Combine(dir, ".gitignore")));
-            Assert.True(Directory.Exists(Path.Combine(dir, "public")));
+            Assert.IsTrue(File.Exists(Path.Combine(dir, ".gitignore")));
+            Assert.IsTrue(Directory.Exists(Path.Combine(dir, "public")));
 
             // Generated resources from the built-in platform.
-            Assert.True(File.Exists(Path.Combine(dir, "services", "StorefrontEndpoint", "index.mdx")));
-            Assert.True(File.Exists(Path.Combine(dir, "events", "OrderPlaced", "index.mdx")));
+            Assert.IsTrue(File.Exists(Path.Combine(dir, "services", "StorefrontEndpoint", "index.mdx")));
+            Assert.IsTrue(File.Exists(Path.Combine(dir, "events", "OrderPlaced", "index.mdx")));
 
             Assert.Contains("services", writer.ToString(), StringComparison.Ordinal);
         }
@@ -53,14 +54,14 @@ public sealed class EventCatalogCliTests
         }
     }
 
-    [Fact]
+    [TestMethod]
     public void RunExport_NeverOverwritesExistingScaffold()
     {
         var dir = NewTempDir();
         try
         {
             var writer = new StringWriter();
-            Assert.Equal(0, EventCatalogCli.RunExport(dir, writer));
+            Assert.AreEqual(0, EventCatalogCli.RunExport(dir, writer));
             var originalConfig = File.ReadAllText(Path.Combine(dir, "eventcatalog.config.js"));
 
             // User customizes the scaffold files.
@@ -68,10 +69,10 @@ public sealed class EventCatalogCliTests
             File.WriteAllText(Path.Combine(dir, "eventcatalog.config.js"), customConfig);
             File.WriteAllText(Path.Combine(dir, "package.json"), "{ \"custom\": true }");
 
-            Assert.Equal(0, EventCatalogCli.RunExport(dir, new StringWriter()));
+            Assert.AreEqual(0, EventCatalogCli.RunExport(dir, new StringWriter()));
 
-            Assert.Equal(customConfig, File.ReadAllText(Path.Combine(dir, "eventcatalog.config.js")));
-            Assert.Equal("{ \"custom\": true }", File.ReadAllText(Path.Combine(dir, "package.json")));
+            Assert.AreEqual(customConfig, File.ReadAllText(Path.Combine(dir, "eventcatalog.config.js")));
+            Assert.AreEqual("{ \"custom\": true }", File.ReadAllText(Path.Combine(dir, "package.json")));
         }
         finally
         {
@@ -79,7 +80,7 @@ public sealed class EventCatalogCliTests
         }
     }
 
-    [Fact]
+    [TestMethod]
     public void RunExport_RefreshRemovesStaleGeneratedResources()
     {
         var dir = NewTempDir();
@@ -90,10 +91,10 @@ public sealed class EventCatalogCliTests
             File.WriteAllText(Path.Combine(dir, "services", "OldEndpoint", "index.mdx"), "stale");
             File.WriteAllText(Path.Combine(dir, "hand-written.md"), "keep me");
 
-            Assert.Equal(0, EventCatalogCli.RunExport(dir, new StringWriter()));
+            Assert.AreEqual(0, EventCatalogCli.RunExport(dir, new StringWriter()));
 
-            Assert.False(Directory.Exists(Path.Combine(dir, "services", "OldEndpoint")));
-            Assert.Equal("keep me", File.ReadAllText(Path.Combine(dir, "hand-written.md")));
+            Assert.IsFalse(Directory.Exists(Path.Combine(dir, "services", "OldEndpoint")));
+            Assert.AreEqual("keep me", File.ReadAllText(Path.Combine(dir, "hand-written.md")));
         }
         finally
         {
@@ -101,7 +102,7 @@ public sealed class EventCatalogCliTests
         }
     }
 
-    [Fact]
+    [TestMethod]
     public void RunExport_MissingAssembly_ReturnsOneWithMessage()
     {
         var dir = NewTempDir();
@@ -114,9 +115,9 @@ public sealed class EventCatalogCliTests
             var writer = new StringWriter();
             var exit = EventCatalogCli.RunExport(dir, writer, assemblyPath: Path.Combine(dir, "missing.dll"));
 
-            Assert.Equal(1, exit);
+            Assert.AreEqual(1, exit);
             Assert.Contains("missing.dll", writer.ToString(), StringComparison.OrdinalIgnoreCase);
-            Assert.Equal("still here", File.ReadAllText(Path.Combine(dir, "services", "Existing", "index.mdx")));
+            Assert.AreEqual("still here", File.ReadAllText(Path.Combine(dir, "services", "Existing", "index.mdx")));
         }
         finally
         {
@@ -124,7 +125,7 @@ public sealed class EventCatalogCliTests
         }
     }
 
-    [Fact]
+    [TestMethod]
     public void RunExport_DefaultOutput_UsesEventcatalogDir()
     {
         // CurrentDirectory is process-global and other test classes run in parallel, so assert
@@ -133,10 +134,10 @@ public sealed class EventCatalogCliTests
         var exit = EventCatalogCli.RunExport(null, writer);
         try
         {
-            Assert.Equal(0, exit);
+            Assert.AreEqual(0, exit);
             var reported = ReportedPath(writer.ToString());
-            Assert.Equal("eventcatalog", Path.GetFileName(reported));
-            Assert.True(File.Exists(Path.Combine(reported, "eventcatalog.config.js")));
+            Assert.AreEqual("eventcatalog", Path.GetFileName(reported));
+            Assert.IsTrue(File.Exists(Path.Combine(reported, "eventcatalog.config.js")));
         }
         finally
         {

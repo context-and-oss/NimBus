@@ -120,6 +120,7 @@
   <Project Path="../tests/NimBus.Inbox.SqlServer.Tests/NimBus.Inbox.SqlServer.Tests.csproj" />
   <Project Path="../tests/NimBus.Outbox.SqlServer.Tests/NimBus.Outbox.SqlServer.Tests.csproj" />
   <Project Path="../tests/NimBus.ServiceBusEmulator.Tests/NimBus.ServiceBusEmulator.Tests.csproj" />
+  <Project Path="../tests/NimBus.ServiceDefaults.Tests/NimBus.ServiceDefaults.Tests.csproj" />
   <Project Path="../tests/NimBus.WebApp.Tests/NimBus.WebApp.Tests.csproj" />
   <Project Path="NimBus.Adapter.Mcp/NimBus.Adapter.Mcp.csproj" />
   <Project Path="NimBus.Agents/NimBus.Agents.csproj" />

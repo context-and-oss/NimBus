@@ -2,7 +2,7 @@
 
 using System.Net;
 using System.Net.Sockets;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
@@ -10,44 +10,51 @@ namespace NimBus.CommandLine.Tests;
 /// The pre-flight DNS check (spec 034 §5.7): before a data-plane step, the machine running
 /// nb must resolve each private endpoint's host names to the endpoint's own address.
 /// </summary>
-[Collection(ExtractedTemplatesCollection.Name)]
+/// <remarks>
+/// Reads the Bicep templates extracted from the CLI assembly, so it never runs in parallel
+/// with the other template readers:
+/// <see cref="BicepTemplateProviderTests.Extraction_IsIdempotentAndRepairsTruncatedFiles"/>
+/// empties an extracted template on purpose and a parallel reader would see it empty.
+/// </remarks>
+[DoNotParallelize]
+[TestClass]
 public sealed class PrivateEndpointDnsCheckTests
 {
     private const string Namespace = "sb-nimbus-dev.servicebus.windows.net";
     private static readonly IPAddress EndpointIp = IPAddress.Parse("10.20.0.4");
 
-    [Fact]
+    [TestMethod]
     public void Classify_MatchesTheEndpointAddress()
     {
-        Assert.Equal(DnsCheckOutcome.Match, PrivateEndpointDnsCheck.Classify(EndpointIp, new[] { EndpointIp }));
+        Assert.AreEqual(DnsCheckOutcome.Match, PrivateEndpointDnsCheck.Classify(EndpointIp, new[] { EndpointIp }));
     }
 
-    [Fact]
+    [TestMethod]
     public void Classify_NoAnswerMeansTheRecordIsMissing()
     {
-        Assert.Equal(DnsCheckOutcome.NoRecord, PrivateEndpointDnsCheck.Classify(EndpointIp, null));
-        Assert.Equal(DnsCheckOutcome.NoRecord, PrivateEndpointDnsCheck.Classify(EndpointIp, Array.Empty<IPAddress>()));
+        Assert.AreEqual(DnsCheckOutcome.NoRecord, PrivateEndpointDnsCheck.Classify(EndpointIp, null));
+        Assert.AreEqual(DnsCheckOutcome.NoRecord, PrivateEndpointDnsCheck.Classify(EndpointIp, Array.Empty<IPAddress>()));
     }
 
-    [Theory]
-    [InlineData("20.38.116.190")]
-    [InlineData("40.113.176.33")]
+    [TestMethod]
+    [DataRow("20.38.116.190")]
+    [DataRow("40.113.176.33")]
     public void Classify_PublicAnswerMeansThisMachineIsOutsideThePrivateZone(string address)
     {
-        Assert.Equal(DnsCheckOutcome.PublicAddress, PrivateEndpointDnsCheck.Classify(EndpointIp, new[] { IPAddress.Parse(address) }));
+        Assert.AreEqual(DnsCheckOutcome.PublicAddress, PrivateEndpointDnsCheck.Classify(EndpointIp, new[] { IPAddress.Parse(address) }));
     }
 
-    [Theory]
-    [InlineData("10.20.0.9")]
-    [InlineData("172.16.4.4")]
-    [InlineData("192.168.1.10")]
-    [InlineData("100.64.0.7")]
+    [TestMethod]
+    [DataRow("10.20.0.9")]
+    [DataRow("172.16.4.4")]
+    [DataRow("192.168.1.10")]
+    [DataRow("100.64.0.7")]
     public void Classify_AnotherPrivateAnswerIsAStaleRecord(string address)
     {
-        Assert.Equal(DnsCheckOutcome.OtherPrivateAddress, PrivateEndpointDnsCheck.Classify(EndpointIp, new[] { IPAddress.Parse(address) }));
+        Assert.AreEqual(DnsCheckOutcome.OtherPrivateAddress, PrivateEndpointDnsCheck.Classify(EndpointIp, new[] { IPAddress.Parse(address) }));
     }
 
-    [Fact]
+    [TestMethod]
     public async Task VerifyAsync_PassesAtOnceWhenEveryNameResolvesToItsEndpoint()
     {
         var clock = new FakeClock();
@@ -55,12 +62,12 @@ public sealed class PrivateEndpointDnsCheckTests
 
         var result = await check.VerifyAsync(new[] { Expected() }, TimeSpan.FromMinutes(10), CancellationToken.None);
 
-        Assert.True(result.Succeeded);
-        Assert.Equal(TimeSpan.Zero, clock.Waited);
+        Assert.IsTrue(result.Succeeded);
+        Assert.AreEqual(TimeSpan.Zero, clock.Waited);
     }
 
     /// <summary>External DNS: the customer's policy writes the record a few minutes later.</summary>
-    [Fact]
+    [TestMethod]
     public async Task VerifyAsync_WaitsForARecordThatArrivesLate()
     {
         var clock = new FakeClock();
@@ -68,11 +75,11 @@ public sealed class PrivateEndpointDnsCheckTests
 
         var result = await check.VerifyAsync(new[] { Expected() }, TimeSpan.FromMinutes(10), CancellationToken.None);
 
-        Assert.True(result.Succeeded);
-        Assert.InRange(clock.Waited, TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(4));
+        Assert.IsTrue(result.Succeeded);
+        Assert.IsInRange(TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(4), clock.Waited);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task VerifyAsync_GivesUpAtTheDeadlineAndNamesTheHostAndCause()
     {
         var clock = new FakeClock();
@@ -80,16 +87,16 @@ public sealed class PrivateEndpointDnsCheckTests
 
         var result = await check.VerifyAsync(new[] { Expected() }, TimeSpan.FromMinutes(10), CancellationToken.None);
 
-        Assert.False(result.Succeeded);
-        Assert.InRange(clock.Waited, TimeSpan.FromMinutes(9), TimeSpan.FromMinutes(11));
-        var failure = Assert.Single(result.Failures);
-        Assert.Equal(Namespace, failure.Fqdn);
-        Assert.Equal(DnsCheckOutcome.PublicAddress, failure.Outcome);
+        Assert.IsFalse(result.Succeeded);
+        Assert.IsInRange(TimeSpan.FromMinutes(9), TimeSpan.FromMinutes(11), clock.Waited);
+        var failure = Assert.ContainsSingle(result.Failures);
+        Assert.AreEqual(Namespace, failure.Fqdn);
+        Assert.AreEqual(DnsCheckOutcome.PublicAddress, failure.Outcome);
         Assert.Contains(Namespace, result.Describe(), StringComparison.Ordinal);
         Assert.Contains("does not use the private DNS zone", result.Describe(), StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task VerifyAsync_ZeroWaitChecksOnce()
     {
         var clock = new FakeClock();
@@ -98,12 +105,12 @@ public sealed class PrivateEndpointDnsCheckTests
 
         var result = await check.VerifyAsync(new[] { Expected() }, TimeSpan.Zero, CancellationToken.None);
 
-        Assert.False(result.Succeeded);
-        Assert.Equal(1, lookups);
-        Assert.Equal(TimeSpan.Zero, clock.Waited);
+        Assert.IsFalse(result.Succeeded);
+        Assert.AreEqual(1, lookups);
+        Assert.AreEqual(TimeSpan.Zero, clock.Waited);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ReadExpectedAsync_TakesNamesAndAddressFromTheEndpointNic()
     {
         var azureCli = new RecordingAzureCliRunner
@@ -117,17 +124,20 @@ public sealed class PrivateEndpointDnsCheckTests
 
         var expected = await check.ReadExpectedAsync("rg", new[] { "pe-webapp-x-dev-management-sites" }, CancellationToken.None);
 
-        Assert.Equal(2, expected.Count);
-        Assert.All(expected, e => Assert.Equal(IPAddress.Parse("10.20.0.5"), e.Address));
-        Assert.Contains(expected, e => e.Fqdn == "webapp-x-dev-management.scm.azurewebsites.net");
+        Assert.AreEqual(2, expected.Count);
+        foreach (var e in expected)
+        {
+            Assert.AreEqual(IPAddress.Parse("10.20.0.5"), e.Address);
+        }
+        Assert.Contains(e => e.Fqdn == "webapp-x-dev-management.scm.azurewebsites.net", expected);
     }
 
     /// <summary>An endpoint without host names or an address must not shrink the check to nothing.</summary>
-    [Theory]
-    [InlineData("[]")]
-    [InlineData("""[{"ip":null,"fqdns":["sb-nimbus-dev.servicebus.windows.net"]}]""")]
-    [InlineData("""[{"ip":"10.20.0.4","fqdns":[]}]""")]
-    [InlineData("""[{"ip":"not-an-ip","fqdns":["sb-nimbus-dev.servicebus.windows.net"]}]""")]
+    [TestMethod]
+    [DataRow("[]")]
+    [DataRow("""[{"ip":null,"fqdns":["sb-nimbus-dev.servicebus.windows.net"]}]""")]
+    [DataRow("""[{"ip":"10.20.0.4","fqdns":[]}]""")]
+    [DataRow("""[{"ip":"not-an-ip","fqdns":["sb-nimbus-dev.servicebus.windows.net"]}]""")]
     public async Task ReadExpectedAsync_RequiresUsableMetadataForEveryEndpoint(string nicAnswer)
     {
         var azureCli = new RecordingAzureCliRunner
@@ -138,22 +148,22 @@ public sealed class PrivateEndpointDnsCheckTests
                 : null,
         };
 
-        var error = await Assert.ThrowsAsync<CommandException>(() =>
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() =>
             new PrivateEndpointDnsCheck(azureCli).ReadExpectedAsync("rg", new[] { "pe-sb-nimbus-dev-namespace" }, CancellationToken.None));
 
         Assert.Contains("pe-sb-nimbus-dev-namespace", error.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task RunIfPrivateAsync_StopsAPrivateDeploymentWhoseEndpointHasNoMetadata()
     {
         var azureCli = NetworkWithRecordedState("private", nicAnswer: "[]");
 
-        await Assert.ThrowsAsync<CommandException>(() => PrivateNetworkPreflight.RunIfPrivateAsync(
+        await Assert.ThrowsExactlyAsync<CommandException>(() => PrivateNetworkPreflight.RunIfPrivateAsync(
             azureCli, UnreachableCheck(azureCli), "rg", new[] { "pe-sb-nimbus-dev-namespace" }, TimeSpan.Zero, "testing", CancellationToken.None));
     }
 
-    [Fact]
+    [TestMethod]
     public async Task RunIfPrivateAsync_OnlyWarnsAboutMissingMetadataDuringTheTransition()
     {
         var azureCli = NetworkWithRecordedState("private-transition", nicAnswer: "[]");
@@ -162,21 +172,21 @@ public sealed class PrivateEndpointDnsCheckTests
             azureCli, UnreachableCheck(azureCli), "rg", new[] { "pe-sb-nimbus-dev-namespace" }, TimeSpan.Zero, "testing", CancellationToken.None);
     }
 
-    [Fact]
+    [TestMethod]
     public void EndpointNames_MatchTheBicepTemplates()
     {
         var context = new CommandContext(null);
         var core = File.ReadAllText(context.CoreBicepPath);
         var webApp = File.ReadAllText(context.WebAppBicepPath);
 
-        Assert.Equal("pe-sb-x-dev-namespace", PrivateEndpointNames.ServiceBus("sb-x-dev"));
-        Assert.Equal("pe-func-x-dev-resolver-sites", PrivateEndpointNames.Site("func-x-dev-resolver"));
+        Assert.AreEqual("pe-sb-x-dev-namespace", PrivateEndpointNames.ServiceBus("sb-x-dev"));
+        Assert.AreEqual("pe-func-x-dev-resolver-sites", PrivateEndpointNames.Site("func-x-dev-resolver"));
         Assert.Contains("name: 'pe-${sbNamespace}-namespace'", core, StringComparison.Ordinal);
         Assert.Contains("name: 'pe-${resolverFunctionAppName}-sites'", core, StringComparison.Ordinal);
         Assert.Contains("name: 'pe-${managementWebAppName}-sites'", webApp, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task RunIfPrivateAsync_SkipsDeploymentsWithoutARecordedPrivateState()
     {
         var azureCli = NetworkWithRecordedState(recordedMode: null);
@@ -184,11 +194,11 @@ public sealed class PrivateEndpointDnsCheckTests
         await PrivateNetworkPreflight.RunIfPrivateAsync(
             azureCli, UnreachableCheck(azureCli), "rg", new[] { "pe-sb-nimbus-dev-namespace" }, TimeSpan.Zero, "testing", CancellationToken.None);
 
-        Assert.DoesNotContain(azureCli.Commands, c => c.Contains("private-endpoint", StringComparer.Ordinal));
+        Assert.DoesNotContain(c => c.Contains("private-endpoint", StringComparer.Ordinal), azureCli.Commands);
     }
 
     /// <summary>In the transition public access still works, so a mismatch only warns.</summary>
-    [Fact]
+    [TestMethod]
     public async Task RunIfPrivateAsync_OnlyWarnsDuringTheTransition()
     {
         var azureCli = NetworkWithRecordedState("private-transition");
@@ -196,15 +206,15 @@ public sealed class PrivateEndpointDnsCheckTests
         await PrivateNetworkPreflight.RunIfPrivateAsync(
             azureCli, UnreachableCheck(azureCli), "rg", new[] { "pe-sb-nimbus-dev-namespace" }, TimeSpan.Zero, "testing", CancellationToken.None);
 
-        Assert.Contains(azureCli.Commands, c => c.Contains("private-endpoint", StringComparer.Ordinal));
+        Assert.Contains(c => c.Contains("private-endpoint", StringComparer.Ordinal), azureCli.Commands);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task RunIfPrivateAsync_StopsAPrivateDeploymentThatThisMachineCannotReach()
     {
         var azureCli = NetworkWithRecordedState("private");
 
-        var error = await Assert.ThrowsAsync<CommandException>(() => PrivateNetworkPreflight.RunIfPrivateAsync(
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() => PrivateNetworkPreflight.RunIfPrivateAsync(
             azureCli, UnreachableCheck(azureCli), "rg", new[] { "pe-sb-nimbus-dev-namespace" }, TimeSpan.Zero, "provisioning the Service Bus topology", CancellationToken.None));
 
         Assert.Contains("provisioning the Service Bus topology", error.Message, StringComparison.Ordinal);

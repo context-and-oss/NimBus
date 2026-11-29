@@ -7,7 +7,7 @@ using System.Text.Json.Nodes;
 using NimBus.Core;
 using NimBus.Core.Endpoints;
 using NimBus.Core.Events;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 using CoreAsyncApiFormat = NimBus.Core.Events.AsyncApiFormat;
 using ServiceBusAsyncApiExporter = NimBus.ServiceBus.AsyncApi.AsyncApiExporter;
 
@@ -17,12 +17,13 @@ namespace NimBus.CommandLine.Tests;
 /// AC16: the AsyncAPI export reflects CloudEvents-enabled endpoints (content mode +
 /// CloudEvents attribute headers) while leaving native-endpoint output unchanged.
 /// </summary>
+[TestClass]
 public sealed class CloudEventsAsyncApiTests
 {
     private static JsonNode Json(IPlatform platform) =>
         JsonNode.Parse(ServiceBusAsyncApiExporter.Serialize(platform, CoreAsyncApiFormat.Json))!;
 
-    [Fact]
+    [TestMethod]
     public void CloudEventsEnabledEndpoint_EmitsChannelExtensionAndHeadersSchema()
     {
         var platform = new CeFakePlatform(
@@ -31,30 +32,30 @@ public sealed class CloudEventsAsyncApiTests
         var root = Json(platform);
 
         var ce = root["channels"]!["BillingEndpoint"]!["x-cloudevents"]!;
-        Assert.Equal("1.0", ce["specversion"]!.GetValue<string>());
-        Assert.Equal("binary", ce["contentMode"]!.GetValue<string>());
-        Assert.Equal("urn:customer:billing", ce["source"]!.GetValue<string>());
-        Assert.Equal(
+        Assert.AreEqual("1.0", ce["specversion"]!.GetValue<string>());
+        Assert.AreEqual("binary", ce["contentMode"]!.GetValue<string>());
+        Assert.AreEqual("urn:customer:billing", ce["source"]!.GetValue<string>());
+        Assert.AreEqual(
             "#/components/schemas/CloudEventsMessageHeaders",
             ce["headers"]!["$ref"]!.GetValue<string>());
 
         // The shared CloudEvents headers schema is present with the core attributes.
         var schema = root["components"]!["schemas"]!["CloudEventsMessageHeaders"]!;
-        Assert.NotNull(schema["properties"]!["id"]);
-        Assert.NotNull(schema["properties"]!["source"]);
-        Assert.NotNull(schema["properties"]!["type"]);
-        Assert.NotNull(schema["properties"]!["specversion"]);
+        Assert.IsNotNull(schema["properties"]!["id"]);
+        Assert.IsNotNull(schema["properties"]!["source"]);
+        Assert.IsNotNull(schema["properties"]!["type"]);
+        Assert.IsNotNull(schema["properties"]!["specversion"]);
     }
 
-    [Fact]
+    [TestMethod]
     public void NativePlatform_HasNoCloudEventsExtensionsOrSchema()
     {
         var root = Json(new NimBus.PlatformConfiguration());
 
-        Assert.Null(root["components"]!["schemas"]!["CloudEventsMessageHeaders"]);
+        Assert.IsNull(root["components"]!["schemas"]!["CloudEventsMessageHeaders"]);
         foreach (var channel in root["channels"]!.AsObject())
         {
-            Assert.Null(channel.Value!["x-cloudevents"]);
+            Assert.IsNull(channel.Value!["x-cloudevents"]);
         }
     }
 

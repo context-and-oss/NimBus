@@ -1,7 +1,7 @@
 #pragma warning disable CA1707, CA2007
 
 using System.Text.Json;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
@@ -107,7 +107,7 @@ internal sealed class RecordingAzureCliRunner : IAzureCliRunner
 
         // A deployment with no secure parameters carries no @file reference at all.
         var parameterFileReferences = arguments.Where(argument => argument.StartsWith('@')).ToList();
-        Assert.True(parameterFileReferences.Count <= 1, "expected at most one secure parameter file");
+        Assert.IsTrue(parameterFileReferences.Count <= 1, "expected at most one secure parameter file");
 
         var secureParameters = new Dictionary<string, string>(StringComparer.Ordinal);
         if (parameterFileReferences.Count == 1)

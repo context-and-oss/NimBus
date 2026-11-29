@@ -1,6 +1,6 @@
 #pragma warning disable CA1707, CA2007
 
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
@@ -10,11 +10,12 @@ namespace NimBus.CommandLine.Tests;
 /// run, so each redeployment repointed the Resolver at a new, empty share. An existing
 /// Resolver now keeps its share, and a new one gets a stable name.
 /// </summary>
+[TestClass]
 public sealed class InfrastructureDeployerContentShareTests
 {
     private const string ExistingShare = "func-nimbus-dev-resolver8f3k2m9x1q7wz";
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_KeepsTheExistingResolversContentShare()
     {
         var azureCli = ExistingResolver(shareSetting: ExistingShare);
@@ -24,51 +25,51 @@ public sealed class InfrastructureDeployerContentShareTests
         Assert.Contains($"existingResolverContentShare={ExistingShare}", azureCli.Deployments[0].Arguments);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_NoLongerSendsAPerRunSeed()
     {
         var azureCli = ExistingResolver(shareSetting: ExistingShare);
 
         await Deployer(azureCli).ApplyAsync(Options(), CancellationToken.None);
 
-        Assert.DoesNotContain(azureCli.Deployments[0].Arguments, a => a.StartsWith("uniqueDeploy=", StringComparison.Ordinal));
+        Assert.DoesNotContain(a => a.StartsWith("uniqueDeploy=", StringComparison.Ordinal), azureCli.Deployments[0].Arguments);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_NewResolverUsesTheTemplatesStableName()
     {
         var azureCli = new RecordingAzureCliRunner();
 
         await Deployer(azureCli).ApplyAsync(Options(), CancellationToken.None);
 
-        Assert.DoesNotContain(azureCli.Deployments[0].Arguments, a => a.StartsWith("existingResolverContentShare=", StringComparison.Ordinal));
-        Assert.DoesNotContain(azureCli.Commands, c => c.Contains("appsettings", StringComparer.Ordinal));
+        Assert.DoesNotContain(a => a.StartsWith("existingResolverContentShare=", StringComparison.Ordinal), azureCli.Deployments[0].Arguments);
+        Assert.DoesNotContain(c => c.Contains("appsettings", StringComparer.Ordinal), azureCli.Commands);
     }
 
     /// <summary>Guessing would move the Resolver to another share, so an unreadable setting stops the run.</summary>
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_StopsWhenTheExistingShareCannotBeRead()
     {
         var azureCli = ExistingResolver(shareSetting: ExistingShare);
         azureCli.FailWhen = arguments => arguments.Contains("appsettings");
 
-        var error = await Assert.ThrowsAsync<CommandException>(() => Deployer(azureCli).ApplyAsync(Options(), CancellationToken.None));
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() => Deployer(azureCli).ApplyAsync(Options(), CancellationToken.None));
 
         Assert.Contains("WEBSITE_CONTENTSHARE", error.Message, StringComparison.Ordinal);
-        Assert.Empty(azureCli.Deployments);
+        Assert.IsEmpty(azureCli.Deployments);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_FlexConsumptionHasNoContentShareToKeep()
     {
         var azureCli = ExistingResolver(shareSetting: ExistingShare);
 
         await Deployer(azureCli).ApplyAsync(Options() with { ResolverPlan = ResolverPlanChoice.FlexConsumption }, CancellationToken.None);
 
-        Assert.DoesNotContain(azureCli.Commands, c => c.Contains("appsettings", StringComparer.Ordinal));
+        Assert.DoesNotContain(c => c.Contains("appsettings", StringComparer.Ordinal), azureCli.Commands);
     }
 
-    [Fact]
+    [TestMethod]
     public void Template_derives_the_share_name_from_stable_inputs_only()
     {
         var core = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "deploy", "bicep", "deploy.core.bicep"));

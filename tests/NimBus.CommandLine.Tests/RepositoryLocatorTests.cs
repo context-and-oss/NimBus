@@ -1,20 +1,23 @@
 #pragma warning disable CA1707, CA2007
 using NimBus.CommandLine;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
-public sealed class RepositoryLocatorTests : IDisposable
+[TestClass]
+public sealed class RepositoryLocatorTests
 {
-    private readonly string _tempRoot;
+    private string _tempRoot = string.Empty;
 
-    public RepositoryLocatorTests()
+    [TestInitialize]
+    public void Initialize()
     {
         _tempRoot = Path.Combine(Path.GetTempPath(), "NimBusTests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_tempRoot);
     }
 
-    public void Dispose()
+    [TestCleanup]
+    public void Cleanup()
     {
         if (Directory.Exists(_tempRoot))
         {
@@ -22,32 +25,32 @@ public sealed class RepositoryLocatorTests : IDisposable
         }
     }
 
-    [Fact]
+    [TestMethod]
     public void Resolve_AcceptsExplicitPathWhenValid()
     {
         SetupRepoStructure(_tempRoot);
 
         var result = RepositoryLocator.Resolve(_tempRoot);
 
-        Assert.Equal(Path.GetFullPath(_tempRoot), result);
+        Assert.AreEqual(Path.GetFullPath(_tempRoot), result);
     }
 
-    [Fact]
+    [TestMethod]
     public void Resolve_ThrowsWhenExplicitPathIsNotRepoRoot()
     {
         // No deploy/ or src/ directories
-        var exception = Assert.Throws<CommandException>(() => RepositoryLocator.Resolve(_tempRoot));
+        var exception = Assert.ThrowsExactly<CommandException>(() => RepositoryLocator.Resolve(_tempRoot));
         Assert.Contains("does not look like", exception.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public void Resolve_ThrowsWhenNullAndCurrentDirectoryIsNotRepoRoot()
     {
         var saved = Environment.CurrentDirectory;
         try
         {
             Environment.CurrentDirectory = _tempRoot;
-            Assert.Throws<CommandException>(() => RepositoryLocator.Resolve(null));
+            Assert.ThrowsExactly<CommandException>(() => RepositoryLocator.Resolve(null));
         }
         finally
         {
@@ -55,7 +58,7 @@ public sealed class RepositoryLocatorTests : IDisposable
         }
     }
 
-    [Fact]
+    [TestMethod]
     public void Resolve_FindsRepoRootFromChildDirectory()
     {
         SetupRepoStructure(_tempRoot);
@@ -67,7 +70,7 @@ public sealed class RepositoryLocatorTests : IDisposable
         {
             Environment.CurrentDirectory = childDir;
             var result = RepositoryLocator.Resolve(null);
-            Assert.Equal(Path.GetFullPath(_tempRoot), result);
+            Assert.AreEqual(Path.GetFullPath(_tempRoot), result);
         }
         finally
         {

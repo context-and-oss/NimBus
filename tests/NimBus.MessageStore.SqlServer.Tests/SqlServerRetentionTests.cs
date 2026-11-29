@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Configuration;
@@ -9,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NimBus.Core.Extensions;
 using NimBus.MessageStore.Abstractions;
@@ -114,20 +116,48 @@ public sealed class SqlServerRetentionTests
     {
         var store = new ScriptedStore();
         var readiness = new SqlServerSchemaReadiness();
-        var options = Options.Create(new SqlServerMessageStoreOptions { ConnectionString = ConnectionString, RetentionInterval = TimeSpan.FromMilliseconds(20) });
-        using var service = new SqlServerRetentionService(options, readiness, store, Policy(("OpenEventsDays", "30")), NullLogger<SqlServerRetentionService>.Instance);
+        var interval = TimeSpan.FromMinutes(10);
+        var time = new SignallingTimeProvider();
+        var options = Options.Create(new SqlServerMessageStoreOptions { ConnectionString = ConnectionString, RetentionInterval = interval });
+        using var service = new SqlServerRetentionService(options, readiness, store, Policy(("OpenEventsDays", "30")), NullLogger<SqlServerRetentionService>.Instance, time);
+        using var stopping = new CancellationTokenSource();
 
-        await service.StartAsync(CancellationToken.None);
-        await Task.Delay(200);
+        // BackgroundService.StartAsync runs ExecuteAsync on the thread pool, which leaves no point at
+        // which the test knows the loop has reached the schema wait. Calling ExecuteAsync directly
+        // runs it synchronously up to its first pending await, so when the call returns the loop
+        // is parked: on the schema wait, or (if it ignored readiness) past its first run.
+        var execute = (Task)typeof(SqlServerRetentionService)
+            .GetMethod("ExecuteAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(service, [stopping.Token])!;
+        for (var i = 0; i < 5; i++)
+            time.Advance(interval);
+        Assert.IsFalse(time.TimerArmed.IsCompleted, "The schedule may not start before the schema is ready.");
         Assert.IsEmpty(store.Calls);
 
         readiness.MarkReady();
+        await time.TimerArmed.WaitAsync(TimeSpan.FromSeconds(10));
         var deadline = DateTime.UtcNow.AddSeconds(10);
         while (store.Calls.Count == 0 && DateTime.UtcNow < deadline)
             await Task.Delay(20);
-        await service.StopAsync(CancellationToken.None);
+        await stopping.CancelAsync();
+        await execute.WaitAsync(TimeSpan.FromSeconds(10));
 
         Assert.IsNotEmpty(store.Calls);
+    }
+
+    /// <summary>A fake clock that signals when the retention schedule creates its timer.</summary>
+    private sealed class SignallingTimeProvider : FakeTimeProvider
+    {
+        private readonly TaskCompletionSource _armed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task TimerArmed => _armed.Task;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = base.CreateTimer(callback, state, dueTime, period);
+            _armed.TrySetResult();
+            return timer;
+        }
     }
 
     [TestMethod]

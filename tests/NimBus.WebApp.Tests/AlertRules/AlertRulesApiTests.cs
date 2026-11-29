@@ -26,7 +26,7 @@ namespace NimBus.WebApp.Tests.AlertRules;
 
 /// <summary>Spec 053 §5.8: the alert rules API.</summary>
 [TestClass]
-public sealed class AlertRulesApiTests
+public sealed partial class AlertRulesApiTests
 {
     private const string Endpoint = "ErpEndpoint";
     private const string OtherEndpoint = "CrmEndpoint";
