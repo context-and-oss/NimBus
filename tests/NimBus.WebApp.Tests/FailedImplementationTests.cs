@@ -35,7 +35,7 @@ namespace NimBus.WebApp.Tests;
 /// grouping failures by error category and pattern.
 /// </summary>
 [TestClass]
-public sealed class FailedImplementationTests
+public sealed partial class FailedImplementationTests
 {
     private static readonly DateTime Now = new(2026, 9, 25, 10, 17, 30, DateTimeKind.Utc);
 
