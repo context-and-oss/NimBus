@@ -17,17 +17,40 @@ public partial class OutboxDispatcherHostedService : BackgroundService
     private readonly TimeSpan _pollingInterval;
     private readonly int _batchSize;
     private readonly ILogger<OutboxDispatcherHostedService> _logger;
+    private readonly TimeProvider _timeProvider;
 
+    /// <summary>Creates a dispatcher loop that waits <paramref name="pollingInterval"/> after a partial batch.</summary>
+    /// <param name="dispatcher">Dispatches one batch of pending outbox rows.</param>
+    /// <param name="pollingInterval">The wait between polls once the outbox is drained.</param>
+    /// <param name="batchSize">The rows dispatched per poll; a full batch is followed by an immediate poll.</param>
+    /// <param name="logger">The logger, or none.</param>
     public OutboxDispatcherHostedService(
         OutboxDispatcher dispatcher,
         TimeSpan pollingInterval,
         int batchSize,
         ILogger<OutboxDispatcherHostedService>? logger = null)
+        : this(dispatcher, pollingInterval, batchSize, logger, TimeProvider.System)
+    {
+    }
+
+    /// <summary>Creates the loop with the clock its polling-interval wait runs on (tests use a fake clock).</summary>
+    /// <param name="dispatcher">Dispatches one batch of pending outbox rows.</param>
+    /// <param name="pollingInterval">The wait between polls once the outbox is drained.</param>
+    /// <param name="batchSize">The rows dispatched per poll; a full batch is followed by an immediate poll.</param>
+    /// <param name="logger">The logger, or none.</param>
+    /// <param name="timeProvider">The clock the polling-interval wait runs on.</param>
+    internal OutboxDispatcherHostedService(
+        OutboxDispatcher dispatcher,
+        TimeSpan pollingInterval,
+        int batchSize,
+        ILogger<OutboxDispatcherHostedService>? logger,
+        TimeProvider timeProvider)
     {
         _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
         _pollingInterval = pollingInterval;
         _batchSize = batchSize;
         _logger = logger ?? NullLogger<OutboxDispatcherHostedService>.Instance;
+        _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -54,7 +77,7 @@ public partial class OutboxDispatcherHostedService : BackgroundService
                 LogOutboxDispatcherPollFailed(_logger, ex, _pollingInterval);
             }
 
-            await Task.Delay(_pollingInterval, stoppingToken);
+            await Task.Delay(_pollingInterval, _timeProvider, stoppingToken);
         }
     }
 

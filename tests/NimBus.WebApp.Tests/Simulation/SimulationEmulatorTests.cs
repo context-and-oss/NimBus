@@ -75,6 +75,12 @@ public sealed class SimulationEmulatorTests
 
         var published = (await fixture.Service.GetStatusAsync()).Counters.Published;
         var rows = await fixture.WaitForStableRowCountAsync();
+        // Real time is unavoidable here: the claim is that, against a real broker, nothing is
+        // published or tracked over a period. Nothing signals "a publish did not happen", and the
+        // fixture runs on TimeProvider.System because the emulator and the Service Bus processors
+        // (delivery, lock renewal, the slow handler's latency) live on real time; a fake clock would
+        // freeze the end-to-end flow this test exercises. The window spans about ten publish
+        // ticks at 200/min (one every 300 ms).
         await Task.Delay(TimeSpan.FromSeconds(3));
         Assert.AreEqual(published, (await fixture.Service.GetStatusAsync()).Counters.Published, "Publishing must stop while paused.");
         Assert.AreEqual(rows, await fixture.RowCountAsync(), "No new tracking rows may appear while paused.");

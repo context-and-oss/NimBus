@@ -20,8 +20,8 @@ public partial class NimBusReceiverHostedServiceTests
     [TestMethod]
     public async Task Open_pauses_then_half_open_and_closed_recreate_at_expected_concurrency()
     {
-        var client = new RecordingServiceBusClient();
         var breaker = new ManualCircuitBreaker("orders");
+        var client = new RecordingServiceBusClient { CircuitStateReader = () => breaker.State };
         var service = new TestableNimBusReceiverHostedService(
             client,
             new NoopServiceBusAdapter(),
@@ -43,8 +43,9 @@ public partial class NimBusReceiverHostedServiceTests
             Assert.AreEqual(8, client.ProcessorOptions[0].MaxConcurrentSessions);
 
             breaker.TransitionTo(CircuitState.Open);
-            await WaitUntilAsync(() => client.Processors[0].StopCalls == 1, () => $"StopCalls={client.Processors[0].StopCalls}");
-            await Task.Delay(50);
+            // The loop re-arms its state-change wait while Open, then parks on it.
+            await breaker.ArmedWhileOpen.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.AreEqual(1, client.Processors[0].StopCalls);
             Assert.AreEqual(1, client.Processors.Count, "No processor may be recreated while the circuit is open.");
 
             breaker.TransitionTo(CircuitState.HalfOpen);
@@ -54,6 +55,8 @@ public partial class NimBusReceiverHostedServiceTests
             breaker.TransitionTo(CircuitState.Closed);
             await WaitUntilAsync(() => client.Processors.Count == 3, () => $"ProcessorCount={client.Processors.Count}");
             Assert.AreEqual(8, client.ProcessorOptions[2].MaxConcurrentSessions);
+            // Recorded as each processor was created, so this holds however late the loop ran.
+            CollectionAssert.DoesNotContain(client.CreatedInCircuitStates, CircuitState.Open, "No processor may be created while the circuit is open.");
         }
         finally
         {
@@ -129,6 +132,7 @@ public partial class NimBusReceiverHostedServiceTests
     public async Task ProcessMessageCallbackErrors_DoNotRestartSessionProcessor()
     {
         var client = new RecordingServiceBusClient();
+        var logger = new RecordingLogger();
         var service = new TestableNimBusReceiverHostedService(
             client,
             new NoopServiceBusAdapter(),
@@ -140,7 +144,7 @@ public partial class NimBusReceiverHostedServiceTests
                 RecoverableErrorDelay = TimeSpan.Zero,
                 ProcessorRestartDelay = TimeSpan.Zero,
             },
-            NullLogger<NimBusReceiverHostedService>.Instance);
+            logger);
 
         using var cts = new CancellationTokenSource();
         var runTask = service.RunProcessorLoopAsync(cts.Token);
@@ -149,13 +153,21 @@ public partial class NimBusReceiverHostedServiceTests
         {
             await WaitUntilAsync(() => client.Processors.Count == 1, () => $"ProcessorCount={client.Processors.Count}");
 
-            await service.HandleProcessorErrorAsync(CreateErrorArgs(
-                new InvalidOperationException("handler failed"),
-                ServiceBusErrorSource.ProcessMessageCallback));
-
-            await Task.Delay(100);
-
+            var handlerFailure = new InvalidOperationException("handler failed");
+            await service.HandleProcessorErrorAsync(CreateErrorArgs(handlerFailure, ServiceBusErrorSource.ProcessMessageCallback));
             Assert.AreEqual(1, client.Processors.Count);
+
+            // Barrier: a recoverable error at threshold 1 restarts the processor once. The first
+            // restart request wins, so had the handler error requested one, this restart would
+            // carry the handler error instead.
+            var infrastructureFailure = new ObjectDisposedException("connection");
+            await service.HandleProcessorErrorAsync(CreateErrorArgs(infrastructureFailure, ServiceBusErrorSource.AcceptSession));
+            await WaitUntilAsync(() => client.Processors.Count == 2, () => $"ProcessorCount={client.Processors.Count}");
+
+            Assert.AreEqual(1, client.Processors[0].StopCalls);
+            Assert.AreEqual(2, client.Processors.Count, "Only the infrastructure error restarted the processor.");
+            CollectionAssert.DoesNotContain(logger.WarningExceptions.ToArray(), handlerFailure, "A handler error must not request a restart.");
+            CollectionAssert.Contains(logger.WarningExceptions.ToArray(), infrastructureFailure);
         }
         finally
         {
@@ -601,6 +613,12 @@ public partial class NimBusReceiverHostedServiceTests
         public ServiceBusSessionProcessorOptions Options { get; private set; } = new ServiceBusSessionProcessorOptions();
         public Exception? StartException { get; set; }
 
+        /// <summary>Reads the circuit state as each processor is created, when set.</summary>
+        public Func<CircuitState>? CircuitStateReader { get; set; }
+
+        /// <summary>The circuit state at each processor's creation.</summary>
+        public List<CircuitState> CreatedInCircuitStates { get; } = new List<CircuitState>();
+
         public override ServiceBusSessionProcessor CreateSessionProcessor(
             string topicName,
             string subscriptionName,
@@ -610,6 +628,10 @@ public partial class NimBusReceiverHostedServiceTests
             SubscriptionName = subscriptionName;
             Options = options;
             ProcessorOptions.Add(options);
+            if (CircuitStateReader is not null)
+            {
+                CreatedInCircuitStates.Add(CircuitStateReader());
+            }
 
             var processor = new RecordingServiceBusSessionProcessor(this, topicName, subscriptionName, options)
             {
@@ -701,8 +723,21 @@ public partial class NimBusReceiverHostedServiceTests
         public void RecordSuccess() { }
         public void RecordFailure(Exception exception) { }
 
-        public Task<CircuitStateChange> WaitForStateChangeAsync(CancellationToken cancellationToken) =>
-            _signal.Task.WaitAsync(cancellationToken);
+        private readonly TaskCompletionSource _armedWhileOpen = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Completes when a state-change wait is armed while the circuit is Open.</summary>
+        public Task ArmedWhileOpen => _armedWhileOpen.Task;
+
+        public Task<CircuitStateChange> WaitForStateChangeAsync(CancellationToken cancellationToken)
+        {
+            var wait = _signal.Task.WaitAsync(cancellationToken);
+            if (State == CircuitState.Open)
+            {
+                _armedWhileOpen.TrySetResult();
+            }
+
+            return wait;
+        }
 
         public void TransitionTo(CircuitState state)
         {
