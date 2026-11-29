@@ -19,14 +19,15 @@ public partial class EventImplementation
         try
         {
             // Writing an operator comment is an action on the event, so it needs Contributor on
-            // an endpoint the event belongs to. The route names only the event, so those
-            // endpoints come from its stored history, never from the client. An event with no
-            // history has nothing to authorize against and is not found.
-            var endpointIds = await EventEndpointIdsAsync(eventId);
-            if (endpointIds.Count == 0)
+            // the endpoint operator commands for it go to: TargetEndpoint of its latest request.
+            // The route names only the event, so that endpoint comes from its stored history,
+            // never from the client. An event with no resolvable target is not found; falling
+            // back to a site-wide check would let any Contributor write rows for any event id.
+            var endpointId = await CommentTargetEndpointAsync(eventId);
+            if (string.IsNullOrEmpty(endpointId))
                 return new NotFoundResult();
 
-            if (!await HasContributorOnAnyAsync(endpointIds))
+            if (!await authorizationService.HasRoleAsync(AccessRole.Contributor, endpointId))
                 return new ForbidResult();
 
             // Only the comment comes from the body: the auditor, time and type are the server's,
@@ -48,28 +49,13 @@ public partial class EventImplementation
         }
     }
 
-    // The endpoints the event's stored messages are attributed to: the receiving endpoint of a
-    // request, the answering endpoint of a response — the endpoint whose row operators act on.
-    private async Task<IReadOnlyList<string>> EventEndpointIdsAsync(string eventId)
+    // The endpoint a comment on the event is authorized against: the target of its latest
+    // request message, by the same rule the operator commands use. Endpoints that appear only
+    // earlier in the history do not count.
+    private async Task<string?> CommentTargetEndpointAsync(string eventId)
     {
-        var history = await messageStore.GetEventHistory(eventId);
-        return (history ?? Enumerable.Empty<MessageEntity>())
-            .OrderByDescending(m => m.EnqueuedTimeUtc)
-            .Select(m => m.EndpointId)
-            .Where(id => !string.IsNullOrEmpty(id))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-    }
-
-    private async Task<bool> HasContributorOnAnyAsync(IEnumerable<string> endpointIds)
-    {
-        foreach (var endpointId in endpointIds)
-        {
-            if (await authorizationService.HasRoleAsync(AccessRole.Contributor, endpointId))
-                return true;
-        }
-
-        return false;
+        var request = await messageStore.GetLatestEventRequestMessage(eventId);
+        return request == null ? null : OperatorCommandCoordinator.TargetEndpoint(request);
     }
 
     public async Task<IActionResult> PostResubmitEventIdsAsync(string eventId, string messageId)

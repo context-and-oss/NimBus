@@ -31,7 +31,11 @@ public sealed class EventImplementationMessageAuditTests
 {
     private const string EventId = "evt-1";
 
+    // Operator commands go to OperatorCommandCoordinator.TargetEndpoint of the event's latest
+    // request; the stored rows are filed under the receiving endpoint, which differs.
     private const string EndpointId = "CrmEndpoint";
+    private const string HistoryEndpointId = "ErpEndpoint";
+    private const string EarlierTargetEndpointId = "LegacyEndpoint";
     private static readonly DateTimeOffset Now = new(2026, 11, 27, 9, 15, 0, TimeSpan.Zero);
 
     [TestMethod]
@@ -86,7 +90,21 @@ public sealed class EventImplementationMessageAuditTests
     public async Task Contributor_on_another_endpoint_is_forbidden_and_nothing_is_stored()
     {
         var store = await StoreWithHistoryAsync();
-        var sut = CreateSut(store, RoleAuthorizationService.OnEndpoint("ErpEndpoint", AccessRole.Contributor));
+        var sut = CreateSut(store, RoleAuthorizationService.OnEndpoint("UnrelatedEndpoint", AccessRole.Contributor));
+
+        var post = await sut.PostMessageAuditAsync(new MessageAudit { Comment = "x" }, EventId);
+
+        Assert.IsInstanceOfType<ForbidResult>(post);
+        Assert.IsFalse((await store.GetMessageAudits(EventId)).Any());
+    }
+
+    [TestMethod]
+    [DataRow(HistoryEndpointId, DisplayName = "endpoint a stored row is filed under")]
+    [DataRow(EarlierTargetEndpointId, DisplayName = "target of an earlier request")]
+    public async Task Contributor_on_a_historical_endpoint_but_not_the_current_target_is_forbidden(string historicalEndpointId)
+    {
+        var store = await StoreWithHistoryAsync();
+        var sut = CreateSut(store, RoleAuthorizationService.OnEndpoint(historicalEndpointId, AccessRole.Contributor));
 
         var post = await sut.PostMessageAuditAsync(new MessageAudit { Comment = "x" }, EventId);
 
@@ -166,29 +184,21 @@ public sealed class EventImplementationMessageAuditTests
         Assert.AreEqual("Duplicate order, already handled manually.", audit.Comment);
     }
 
-    // The event failed on EndpointId: the request was delivered to it and it answered with an error.
+    // The latest request targets EndpointId (TargetEndpoint of a non-self-originating message is
+    // its From). Every stored row is filed under HistoryEndpointId, and an earlier request
+    // targeted EarlierTargetEndpointId, so neither may authorize a comment.
     private static async Task<InMemoryMessageStore> StoreWithHistoryAsync()
     {
         var store = new InMemoryMessageStore();
-        await store.StoreMessage(new MessageEntity
-        {
-            EventId = EventId,
-            MessageId = "msg-request",
-            From = "PublisherEndpoint",
-            To = EndpointId,
-            EndpointId = EndpointId,
-            EndpointRole = EndpointRole.Subscriber,
-            MessageType = NimBus.Core.Messages.MessageType.EventRequest,
-            SessionId = "session-1",
-            EnqueuedTimeUtc = Now.UtcDateTime.AddMinutes(-2),
-        });
+        await store.StoreMessage(RequestMessage("msg-request-old", EarlierTargetEndpointId, Now.UtcDateTime.AddMinutes(-5)));
+        await store.StoreMessage(RequestMessage("msg-request", EndpointId, Now.UtcDateTime.AddMinutes(-2)));
         await store.StoreMessage(new MessageEntity
         {
             EventId = EventId,
             MessageId = "msg-error",
-            From = EndpointId,
+            From = HistoryEndpointId,
             To = "Manager",
-            EndpointId = EndpointId,
+            EndpointId = HistoryEndpointId,
             EndpointRole = EndpointRole.Subscriber,
             MessageType = NimBus.Core.Messages.MessageType.ErrorResponse,
             SessionId = "session-1",
@@ -196,6 +206,23 @@ public sealed class EventImplementationMessageAuditTests
         });
         return store;
     }
+
+    private static MessageEntity RequestMessage(string messageId, string from, DateTime enqueuedTimeUtc) => new()
+    {
+        EventId = EventId,
+        MessageId = messageId,
+        From = from,
+        To = HistoryEndpointId,
+        EndpointId = HistoryEndpointId,
+        EndpointRole = EndpointRole.Subscriber,
+        MessageType = NimBus.Core.Messages.MessageType.EventRequest,
+        SessionId = "session-1",
+        EnqueuedTimeUtc = enqueuedTimeUtc,
+        MessageContent = new NimBus.Core.Messages.MessageContent
+        {
+            EventContent = new NimBus.Core.Messages.EventContent { EventJson = "{}", EventTypeId = "CustomerChanged" },
+        },
+    };
 
     private static DefaultHttpContext ContextFor(string user) => new()
     {

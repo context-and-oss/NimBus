@@ -610,7 +610,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Stores a comment row in the event's audit trail. Only `comment` is read from the body. The server sets `auditType` to `comment`, `auditorName` to the signed-in caller and `auditTimestamp` to the server's current time; values sent for those fields are accepted but ignored. The caller needs Contributor on an endpoint the event's stored history belongs to (a site-wide Contributor grant also passes).
+        /// Stores a comment row in the event's audit trail. Only `comment` is read from the body. The server sets `auditType` to `comment`, `auditorName` to the signed-in caller and `auditTimestamp` to the server's current time; values sent for those fields are accepted but ignored. The caller needs Contributor on the endpoint operator commands for the event go to, resolved from its latest stored request message (a site-wide Contributor grant also passes).
         /// </remarks>
 
         /// <param name="body">Only `comment` is honoured; `auditorName`, `auditTimestamp` and `auditType` are set by the server.</param>
@@ -882,7 +882,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Add an operator comment to the event's audit trail
         /// </summary>
         /// <remarks>
-        /// Stores a comment row in the event's audit trail. Only `comment` is read from the body. The server sets `auditType` to `comment`, `auditorName` to the signed-in caller and `auditTimestamp` to the server's current time; values sent for those fields are accepted but ignored. The caller needs Contributor on an endpoint the event's stored history belongs to (a site-wide Contributor grant also passes).
+        /// Stores a comment row in the event's audit trail. Only `comment` is read from the body. The server sets `auditType` to `comment`, `auditorName` to the signed-in caller and `auditTimestamp` to the server's current time; values sent for those fields are accepted but ignored. The caller needs Contributor on the endpoint operator commands for the event go to, resolved from its latest stored request message (a site-wide Contributor grant also passes).
         /// </remarks>
         /// <param name="body">Only `comment` is honoured; `auditorName`, `auditTimestamp` and `auditType` are set by the server.</param>
         /// <returns>OK</returns>

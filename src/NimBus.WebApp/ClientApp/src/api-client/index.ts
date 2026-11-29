@@ -1618,7 +1618,7 @@ export class Client extends ApiClientBase {
             });
         } else if (status === 404) {
             return response.text().then((_responseText) => {
-            return throwException("No stored history for the event, so no endpoint to authorize against", status, _responseText, _headers);
+            return throwException("No stored request message for the event, so no endpoint to authorize against", status, _responseText, _headers);
             });
         } else if (status !== 200 && status !== 204) {
             return response.text().then((_responseText) => {
