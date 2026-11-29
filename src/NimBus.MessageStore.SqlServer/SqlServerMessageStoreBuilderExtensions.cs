@@ -31,10 +31,36 @@ public static class SqlServerMessageStoreBuilderExtensions
     /// <summary>
     /// Registers the SQL Server message store with explicit options configuration.
     /// </summary>
+    /// <param name="builder">The NimBus builder.</param>
+    /// <param name="configure">
+    /// Configures the options. The delegate is invoked more than once, so it must be safe to call
+    /// repeatedly, give the same result each time, and not depend on state assigned after
+    /// registration. It is invoked once during registration, on a throwaway
+    /// <see cref="SqlServerMessageStoreOptions"/> instance, to validate
+    /// <see cref="SqlServerMessageStoreOptions.Schema"/>; an invalid or blank schema throws
+    /// <see cref="ArgumentException"/> there and registers nothing. It is invoked again each time
+    /// the options system builds the options: in a host that happens twice, once for the instance
+    /// the store uses and once more for the instance startup validation
+    /// (<c>ValidateOnStart</c>) builds.
+    /// </param>
+    /// <exception cref="ArgumentException">
+    /// The schema set by <paramref name="configure"/> is blank or not a valid SQL identifier.
+    /// </exception>
     public static INimBusBuilder AddSqlServerMessageStore(
         this INimBusBuilder builder,
         Action<SqlServerMessageStoreOptions> configure)
     {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(configure);
+
+        // Reject a schema supplied here before anything is registered. A schema bound from
+        // configuration or set by a later Configure is caught by the options validation below.
+        var probe = new SqlServerMessageStoreOptions();
+        configure(probe);
+        var schemaError = SqlIdentifier.GetSchemaError(probe.Schema);
+        if (schemaError is not null)
+            throw new ArgumentException(schemaError, nameof(configure));
+
         var services = builder.Services;
 
         services.AddOptions<SqlServerMessageStoreOptions>()
@@ -60,12 +86,14 @@ public static class SqlServerMessageStoreBuilderExtensions
             .Configure(configure)
             .Validate(o => !string.IsNullOrWhiteSpace(o.ConnectionString),
                 "SqlServerMessageStoreOptions.ConnectionString is required (set 'SqlConnection', the 'sqlserver' connection string, or 'SqlServerConnection').")
-            .Validate(o => !string.IsNullOrWhiteSpace(o.Schema),
-                "SqlServerMessageStoreOptions.Schema is required.")
+            .Validate(o => !string.IsNullOrWhiteSpace(o.Schema), SqlIdentifier.SchemaRequiredMessage)
+            .Validate(o => string.IsNullOrWhiteSpace(o.Schema) || SqlIdentifier.IsValid(o.Schema),
+                SqlIdentifier.SchemaInvalidMessage)
             .Validate(o => o.RetentionInterval > TimeSpan.Zero && o.RetentionInterval <= SqlServerMessageStoreOptions.MaxRetentionInterval,
                 $"SqlServerMessageStoreOptions.RetentionInterval ('{SqlServerMessageStoreOptions.RetentionIntervalKey}') must be greater than zero and at most 49 days.")
             .Validate(o => o.SchemaUpgradeTimeoutSeconds >= 0,
-                $"SqlServerMessageStoreOptions.SchemaUpgradeTimeoutSeconds ('{SqlServerMessageStoreOptions.SchemaUpgradeTimeoutKey}') must be zero (no limit) or a number of seconds.");
+                $"SqlServerMessageStoreOptions.SchemaUpgradeTimeoutSeconds ('{SqlServerMessageStoreOptions.SchemaUpgradeTimeoutKey}') must be zero (no limit) or a number of seconds.")
+            .ValidateOnStart();
 
         services.TryAddSingleton<SqlServerSchemaReadiness>();
 
