@@ -41,7 +41,9 @@ namespace NimBus.WebApp.Tests;
 /// dual sign-in (Entra ID and NimBus Identity) and the operator MCP endpoint enabled, so it routes
 /// the widest surface. Only infrastructure is substituted; see <see cref="SubstituteInfrastructure"/>.
 /// A new action, controller, mapped endpoint or <c>[AllowAnonymous]</c> that answers anonymously
-/// fails this test until it is added to <see cref="AnonymousAllowlist"/> with a reason.
+/// fails this test until it is added to <see cref="AnonymousAllowlist"/> with a reason. Every other
+/// endpoint must answer 401 or 403, except the few protected pages in <see cref="SignInChallengeList"/>
+/// whose challenge production sends as a sign-in redirect.
 /// </summary>
 [TestClass]
 public class AuthorizationSweepTests
@@ -117,6 +119,24 @@ public class AuthorizationSweepTests
         new("GET", "MicrosoftIdentity/Account/EditProfile/{scheme?}"),
     ];
 
+    /// <summary>
+    /// The protected (non-<c>[AllowAnonymous]</c>) endpoints whose challenge is a sign-in redirect
+    /// rather than a bare 401/403. Production answers a 401 only for <c>/api</c> and hub paths
+    /// (<c>NimBusCookieAuthenticationEvents.IsApiOrHubPath</c>, used by the cookie
+    /// <c>OnRedirectToLogin</c> and the OIDC <c>OnRedirectToIdentityProvider</c> override in
+    /// Startup.Security); a browser navigation to any other protected page is redirected to sign in.
+    /// Each entry must answer an anonymous request with a 302 to the NimBus Identity login or the
+    /// Entra authorize endpoint, and must declare no <c>[AllowAnonymous]</c>. The list is exact in
+    /// both directions, like <see cref="AnonymousAllowlist"/>: any other 302 is a violation, and an
+    /// entry that matches no endpoint or no longer redirects fails until it is removed.
+    /// </summary>
+    private static readonly IReadOnlyList<AllowlistEntry> SignInChallengeList =
+    [
+        // The browser sign-in entry point: LoginController.Index carries [Authorize], so an anonymous
+        // navigation is challenged, which starts the sign-in, then lands back on the SPA.
+        new("GET", "login"),
+    ];
+
     private static IHost _host = null!;
     private static readonly ConcurrentDictionary<string, Endpoint?> MatchedEndpoints = new();
     private static int _clientAddress;
@@ -169,13 +189,14 @@ public class AuthorizationSweepTests
     [TestMethod]
     public async Task Every_endpoint_requires_authentication_except_allowlist()
     {
-        var violations = await SweepAsync(AnonymousAllowlist);
+        var violations = await SweepAsync(AnonymousAllowlist, SignInChallengeList);
 
         if (violations.Count > 0)
         {
             Assert.Fail(
-                $"{violations.Count} authorization sweep violation(s). Protect the endpoint, or add it to " +
-                $"{nameof(AnonymousAllowlist)} with a comment saying why it may be anonymous:{Environment.NewLine}" +
+                $"{violations.Count} authorization sweep violation(s). Protect the endpoint so it answers 401 or 403, " +
+                $"or add it to {nameof(AnonymousAllowlist)} (or, for a protected page challenged with a sign-in " +
+                $"redirect, {nameof(SignInChallengeList)}) with a comment saying why:{Environment.NewLine}" +
                 string.Join(Environment.NewLine, violations));
         }
     }
@@ -190,7 +211,7 @@ public class AuthorizationSweepTests
             .Append(new AllowlistEntry("GET", "api/no-such-endpoint"))
             .ToList();
 
-        var violations = await SweepAsync(allowlist);
+        var violations = await SweepAsync(allowlist, SignInChallengeList);
 
         Assert.IsTrue(violations.Any(v => v.StartsWith("GET api/auth/me ", StringComparison.Ordinal) && v.Contains("→ 200", StringComparison.Ordinal)), string.Join(Environment.NewLine, violations));
         Assert.IsTrue(violations.Any(v => v.StartsWith("GET account/forgot-password ", StringComparison.Ordinal)), string.Join(Environment.NewLine, violations));
@@ -199,10 +220,36 @@ public class AuthorizationSweepTests
         Assert.HasCount(4, violations, string.Join(Environment.NewLine, violations));
     }
 
+    [TestMethod]
+    public async Task The_sweep_holds_the_sign_in_challenge_list_exact()
+    {
+        // A sign-in redirect is accepted only from an endpoint on the list. Dropping GET login must
+        // report its 302; an entry for an endpoint that answers 401, one for an [AllowAnonymous]
+        // action and one that routes nowhere must each be reported as an entry to remove.
+        var anonymous = AnonymousAllowlist.Where(e => e.Pattern != "api/auth/logout").ToList();
+        var challenge = new List<AllowlistEntry>
+        {
+            new("GET", "api/v1/event-types"),
+            new("POST", "api/auth/logout"),
+            new("GET", "no-such-page"),
+        };
+
+        var violations = await SweepAsync(anonymous, challenge);
+        var report = string.Join(Environment.NewLine, violations);
+
+        Assert.IsTrue(violations.Any(v => v.StartsWith("GET login ", StringComparison.Ordinal) && v.Contains("→ 302", StringComparison.Ordinal)), report);
+        Assert.IsTrue(violations.Any(v => v.StartsWith("Sign-in challenge entry GET api/v1/event-types ", StringComparison.Ordinal) && v.Contains("answered 401", StringComparison.Ordinal)), report);
+        Assert.IsTrue(violations.Any(v => v.StartsWith("Sign-in challenge entry POST api/auth/logout ", StringComparison.Ordinal) && v.Contains("[AllowAnonymous]", StringComparison.Ordinal)), report);
+        Assert.IsTrue(violations.Contains("Sign-in challenge entry GET no-such-page matches no routed endpoint; remove it"), report);
+    }
+
     // Sends one anonymous request per endpoint and HTTP method and returns every violation: a
     // non-allowlisted endpoint that does not refuse the caller, a request that routing did not match
     // to the endpoint it was built for, and an allowlist entry that matches no endpoint.
-    private static async Task<IReadOnlyList<string>> SweepAsync(IReadOnlyList<AllowlistEntry> allowlist)
+    // A sign-in challenge entry is accepted only when the endpoint is protected and answers with a
+    // sign-in redirect; any other answer from it is a violation.
+    private static async Task<IReadOnlyList<string>> SweepAsync(
+        IReadOnlyList<AllowlistEntry> allowlist, IReadOnlyList<AllowlistEntry> challengeList)
     {
         var endpoints = _host.Services.GetRequiredService<EndpointDataSource>().Endpoints
             .OfType<RouteEndpoint>()
@@ -217,6 +264,7 @@ public class AuthorizationSweepTests
 
         var violations = new List<string>();
         var usedEntries = new HashSet<AllowlistEntry>();
+        var usedChallengeEntries = new HashSet<AllowlistEntry>();
         using var client = _host.GetTestServer().CreateClient();
         client.BaseAddress = new Uri("https://localhost/");
 
@@ -235,10 +283,27 @@ public class AuthorizationSweepTests
                     }
                 }
 
+                var challengeEntry = entry is null ? challengeList.FirstOrDefault(e => e.Matches(method, endpoint)) : null;
+                if (challengeEntry is not null)
+                {
+                    usedChallengeEntries.Add(challengeEntry);
+                }
+
                 var outcome = await SendAnonymousAsync(client, method, path);
                 if (outcome.Matched is null || !SameEndpoint(outcome.Matched, endpoint))
                 {
                     violations.Add($"{method} {Describe(endpoint)} → request {path} matched {outcome.Matched?.DisplayName ?? "no endpoint"} (status {outcome.Status}); fix the sweep's path builder");
+                }
+                else if (challengeEntry is not null)
+                {
+                    if (IsControllerAction(endpoint) && DeclaresAnonymous(endpoint))
+                    {
+                        violations.Add($"Sign-in challenge entry {challengeEntry} names {Describe(endpoint)}, which declares [AllowAnonymous]; remove the entry");
+                    }
+                    else if (!outcome.SignInRedirect)
+                    {
+                        violations.Add($"Sign-in challenge entry {challengeEntry} names {Describe(endpoint)}, which answered {outcome.Status} rather than a sign-in redirect; remove the entry");
+                    }
                 }
                 else if (entry is null && !outcome.Refused)
                 {
@@ -250,6 +315,11 @@ public class AuthorizationSweepTests
         foreach (var stale in allowlist.Except(usedEntries))
         {
             violations.Add($"Allowlist entry {stale} matches no routed endpoint; remove it");
+        }
+
+        foreach (var stale in challengeList.Except(usedChallengeEntries))
+        {
+            violations.Add($"Sign-in challenge entry {stale} matches no routed endpoint; remove it");
         }
 
         return violations;
@@ -264,24 +334,24 @@ public class AuthorizationSweepTests
         {
             using var response = await client.SendAsync(request);
             MatchedEndpoints.TryRemove(sweepId, out var matched);
-            return new SweepOutcome(matched, ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture), IsRefusal(response));
+            return new SweepOutcome(
+                matched,
+                ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture),
+                Refused: response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden,
+                SignInRedirect: IsSignInRedirect(response));
         }
         catch (Exception ex)
         {
             // An endpoint that runs far enough to throw was not refused by authorization.
             MatchedEndpoints.TryRemove(sweepId, out var matched);
-            return new SweepOutcome(matched, "threw " + ex.GetBaseException().GetType().Name, Refused: false);
+            return new SweepOutcome(matched, "threw " + ex.GetBaseException().GetType().Name, Refused: false, SignInRedirect: false);
         }
     }
 
-    // 401 and 403 refuse the caller. So does the challenge a browser navigation to a non-API page
-    // receives: a redirect to a sign-in page, the NimBus Identity login or the Entra authorize
-    // endpoint (Startup.Security returns a bare 401 only for /api and hub paths).
-    private static bool IsRefusal(HttpResponseMessage response)
+    // The challenge a browser navigation to a protected non-API page receives: a 302 to the NimBus
+    // Identity login or the Entra authorize endpoint. Accepted only for SignInChallengeList entries.
+    private static bool IsSignInRedirect(HttpResponseMessage response)
     {
-        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-            return true;
-
         if (response.StatusCode != HttpStatusCode.Redirect || response.Headers.Location is not { } location)
             return false;
 
@@ -413,7 +483,7 @@ public class AuthorizationSweepTests
         public override string ToString() => $"{Method} {Pattern}";
     }
 
-    private sealed record SweepOutcome(Endpoint? Matched, string Status, bool Refused);
+    private sealed record SweepOutcome(Endpoint? Matched, string Status, bool Refused, bool SignInRedirect);
 
     // Ahead of the WebApp's pipeline: gives every sweep request its own client address, so the
     // rate limiter's anonymous per-IP partitions never answer 429 in place of the auth result, and
