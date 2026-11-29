@@ -1,11 +1,12 @@
 #pragma warning disable CA1707, CA2007
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
+[TestClass]
 public sealed class AzureCliRunnerTests
 {
-    [Fact]
+    [TestMethod]
     public void ResolveProcessCommand_UsesPlatformAppropriateAzExecutable()
     {
         var arguments = new[] { "--only-show-errors", "account", "show" };
@@ -14,16 +15,16 @@ public sealed class AzureCliRunnerTests
 
         if (OperatingSystem.IsWindows())
         {
-            Assert.Equal("cmd.exe", fileName);
-            Assert.Equal(new[] { "/d", "/c", "az.cmd --only-show-errors account show" }, resolvedArguments);
+            Assert.AreEqual("cmd.exe", fileName);
+            Assert.AreSequenceEqual(new[] { "/d", "/c", "az.cmd --only-show-errors account show" }, resolvedArguments);
             return;
         }
 
-        Assert.Equal("az", fileName);
-        Assert.Equal(arguments, resolvedArguments);
+        Assert.AreEqual("az", fileName);
+        Assert.AreSequenceEqual(arguments, resolvedArguments);
     }
 
-    [Fact]
+    [TestMethod]
     public void ResolveProcessCommand_QuotesWindowsArgumentsThatNeedIt()
     {
         if (!OperatingSystem.IsWindows())
@@ -35,6 +36,6 @@ public sealed class AzureCliRunnerTests
 
         var (_, resolvedArguments) = AzureCliRunner.ResolveProcessCommand(arguments);
 
-        Assert.Equal(new[] { "/d", "/c", "az.cmd --template-file \"C:\\git\\Nim Bus\\deploy\\main.bicep\"" }, resolvedArguments);
+        Assert.AreSequenceEqual(new[] { "/d", "/c", "az.cmd --template-file \"C:\\git\\Nim Bus\\deploy\\main.bicep\"" }, resolvedArguments);
     }
 }

@@ -2,7 +2,7 @@
 using System.IO.Compression;
 using System.Net;
 using NimBus.CommandLine;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
@@ -11,23 +11,26 @@ namespace NimBus.CommandLine.Tests;
 /// (ADR-015): the cache, the flat-container download, and — most importantly — that a
 /// missing package fails loudly instead of silently deploying something else.
 /// </summary>
-public sealed class PackagedArtifactSourceTests : IDisposable
+[TestClass]
+public sealed class PackagedArtifactSourceTests
 {
     private const string Version = "9.9.9";
 
-    private readonly string _cache;
+    private string _cache = string.Empty;
 
-    public PackagedArtifactSourceTests()
+    [TestInitialize]
+    public void Initialize()
     {
         _cache = Path.Combine(Path.GetTempPath(), "NimBusTests", Guid.NewGuid().ToString("N"));
     }
 
-    public void Dispose()
+    [TestCleanup]
+    public void Cleanup()
     {
         if (Directory.Exists(_cache)) Directory.Delete(_cache, recursive: true);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task DownloadsAndExtractsBothArtifacts()
     {
         var handler = new StubHandler(BuildPackage(("resolver.zip", "resolver-bits"), ("webapp.zip", "webapp-bits")));
@@ -36,16 +39,16 @@ public sealed class PackagedArtifactSourceTests : IDisposable
         var resolver = await source.GetResolverZipAsync(CancellationToken.None);
         var webApp = await source.GetWebAppZipAsync(CancellationToken.None);
 
-        Assert.Equal("resolver-bits", File.ReadAllText(resolver));
-        Assert.Equal("webapp-bits", File.ReadAllText(webApp));
+        Assert.AreEqual("resolver-bits", File.ReadAllText(resolver));
+        Assert.AreEqual("webapp-bits", File.ReadAllText(webApp));
         // One probe for the feed's service index, then one download. The stub answers the
         // index with the package bytes, so the source falls back to nuget.org's layout —
         // which is what a feed that serves no usable index should produce.
-        Assert.Equal(2, handler.Requests);
+        Assert.AreEqual(2, handler.Requests);
         Assert.Contains($"/v3-flatcontainer/akaule.nimbus.deploy/{Version}/akaule.nimbus.deploy.{Version}.nupkg", handler.LastUrl, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task SecondCall_UsesTheCacheInsteadOfDownloadingAgain()
     {
         var handler = new StubHandler(BuildPackage(("resolver.zip", "resolver-bits")));
@@ -56,15 +59,15 @@ public sealed class PackagedArtifactSourceTests : IDisposable
         await source.GetResolverZipAsync(CancellationToken.None);
 
         // The point is that the cache hit costs nothing more, whatever the first call spent.
-        Assert.Equal(afterFirst, handler.Requests);
+        Assert.AreEqual(afterFirst, handler.Requests);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task MissingPackage_FailsWithAnActionableMessage()
     {
         var source = CreateSource(new StubHandler(HttpStatusCode.NotFound));
 
-        var exception = await Assert.ThrowsAsync<CommandException>(
+        var exception = await Assert.ThrowsExactlyAsync<CommandException>(
             () => source.GetResolverZipAsync(CancellationToken.None));
 
         // Must name the version, and must never quietly fall back to a source tree that
@@ -73,44 +76,44 @@ public sealed class PackagedArtifactSourceTests : IDisposable
         Assert.Contains("--from-source", exception.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task DeniedFeed_PointsAtTheTokenVariable()
     {
         var source = CreateSource(new StubHandler(HttpStatusCode.Unauthorized));
 
-        var exception = await Assert.ThrowsAsync<CommandException>(
+        var exception = await Assert.ThrowsExactlyAsync<CommandException>(
             () => source.GetWebAppZipAsync(CancellationToken.None));
 
         Assert.Contains(PackagedArtifactSource.FeedTokenEnvironmentVariable, exception.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task PackageWithoutTheRequestedArtifact_SaysSo()
     {
         var source = CreateSource(new StubHandler(BuildPackage(("resolver.zip", "resolver-bits"))));
 
-        var exception = await Assert.ThrowsAsync<CommandException>(
+        var exception = await Assert.ThrowsExactlyAsync<CommandException>(
             () => source.GetWebAppZipAsync(CancellationToken.None));
 
         Assert.Contains("webapp.zip", exception.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task FailedDownload_LeavesNoPartialPackageBehind()
     {
         var source = CreateSource(new StubHandler(HttpStatusCode.NotFound));
 
-        await Assert.ThrowsAsync<CommandException>(() => source.GetResolverZipAsync(CancellationToken.None));
+        await Assert.ThrowsExactlyAsync<CommandException>(() => source.GetResolverZipAsync(CancellationToken.None));
 
-        Assert.False(Directory.Exists(_cache) && Directory.EnumerateFiles(_cache, "*.tmp").Any());
+        Assert.IsFalse(Directory.Exists(_cache) && Directory.EnumerateFiles(_cache, "*.tmp").Any());
     }
 
-    [Fact]
+    [TestMethod]
     public async Task Version_IsTheCliVersion_NotAGitTag()
     {
         var source = CreateSource(new StubHandler(BuildPackage(("resolver.zip", "x"))));
 
-        Assert.Equal(Version, await source.GetVersionAsync(CancellationToken.None));
+        Assert.AreEqual(Version, await source.GetVersionAsync(CancellationToken.None));
     }
 
     private PackagedArtifactSource CreateSource(StubHandler handler) =>

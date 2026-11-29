@@ -1,14 +1,16 @@
-#pragma warning disable CA1707, CA1861, CA2007
+#pragma warning disable CA1707, CA2007
+#pragma warning disable CA1861
 
 using System.Text.Json;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
-[Collection("Console output")]
+[DoNotParallelize]
+[TestClass]
 public sealed class DeploymentSecretTests
 {
-    [Fact]
+    [TestMethod]
     public void Load_ReadsSecretsFromEnvironmentSource()
     {
         var values = new Dictionary<string, string?>
@@ -21,24 +23,24 @@ public sealed class DeploymentSecretTests
 
         var secrets = DeploymentSecrets.Load(name => values.GetValueOrDefault(name));
 
-        Assert.Equal(values[DeploymentSecrets.SqlConnectionStringEnvironmentVariable], secrets.SqlConnectionString);
-        Assert.Equal(values[DeploymentSecrets.SqlAdminPasswordEnvironmentVariable], secrets.SqlAdminPassword);
-        Assert.Equal(values[DeploymentSecrets.IdentityAdminPasswordEnvironmentVariable], secrets.IdentityAdminPassword);
-        Assert.Equal(values[DeploymentSecrets.AlertMailSmtpPasswordEnvironmentVariable], secrets.AlertMailSmtpPassword);
+        Assert.AreEqual(values[DeploymentSecrets.SqlConnectionStringEnvironmentVariable], secrets.SqlConnectionString);
+        Assert.AreEqual(values[DeploymentSecrets.SqlAdminPasswordEnvironmentVariable], secrets.SqlAdminPassword);
+        Assert.AreEqual(values[DeploymentSecrets.IdentityAdminPasswordEnvironmentVariable], secrets.IdentityAdminPassword);
+        Assert.AreEqual(values[DeploymentSecrets.AlertMailSmtpPasswordEnvironmentVariable], secrets.AlertMailSmtpPassword);
     }
 
-    [Fact]
+    [TestMethod]
     public void Load_TreatsWhitespaceValuesAsMissing()
     {
         var secrets = DeploymentSecrets.Load(_ => "   ");
 
-        Assert.Null(secrets.SqlConnectionString);
-        Assert.Null(secrets.SqlAdminPassword);
-        Assert.Null(secrets.IdentityAdminPassword);
-        Assert.Null(secrets.AlertMailSmtpPassword);
+        Assert.IsNull(secrets.SqlConnectionString);
+        Assert.IsNull(secrets.SqlAdminPassword);
+        Assert.IsNull(secrets.IdentityAdminPassword);
+        Assert.IsNull(secrets.AlertMailSmtpPassword);
     }
 
-    [Fact]
+    [TestMethod]
     public void RemoveFrom_RemovesDeploymentSecretsButPreservesOtherVariables()
     {
         var environment = new Dictionary<string, string?>
@@ -56,10 +58,10 @@ public sealed class DeploymentSecretTests
         Assert.DoesNotContain(DeploymentSecrets.SqlAdminPasswordEnvironmentVariable, environment.Keys);
         Assert.DoesNotContain(DeploymentSecrets.IdentityAdminPasswordEnvironmentVariable, environment.Keys);
         Assert.DoesNotContain(DeploymentSecrets.AlertMailSmtpPasswordEnvironmentVariable, environment.Keys);
-        Assert.Equal("expected-path", environment["PATH"]);
+        Assert.AreEqual("expected-path", environment["PATH"]);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task CaptureCommands_RequestSilentStandardOutput()
     {
         var processRunner = new RecordingProcessRunner("captured-secret");
@@ -73,9 +75,9 @@ public sealed class DeploymentSecretTests
             new[] { "example", "try" },
             CancellationToken.None);
 
-        Assert.Equal("captured-secret", captured);
-        Assert.True(attempted.Succeeded);
-        Assert.Equal(new[] { false, false }, processRunner.EchoStandardOutputValues);
+        Assert.AreEqual("captured-secret", captured);
+        Assert.IsTrue(attempted.Succeeded);
+        Assert.AreSequenceEqual(new[] { false, false }, processRunner.EchoStandardOutputValues);
     }
 
     /// <summary>
@@ -83,7 +85,7 @@ public sealed class DeploymentSecretTests
     /// deployment, whose expected failure used to print "ERROR: (ResourceNotFound)". Its
     /// callers handle the failure; the stderr stays on the result.
     /// </summary>
-    [Fact]
+    [TestMethod]
     public async Task TryRun_DoesNotEchoStandardError_WhileOtherCommandsDo()
     {
         var processRunner = new RecordingProcessRunner("output");
@@ -92,10 +94,10 @@ public sealed class DeploymentSecretTests
         await azureCli.CaptureValueAsync(new[] { "example", "capture" }, CancellationToken.None, "capture failed");
         await azureCli.TryRunAsync(new[] { "example", "try" }, CancellationToken.None);
 
-        Assert.Equal(new[] { true, false }, processRunner.EchoStandardErrorValues);
+        Assert.AreSequenceEqual(new[] { true, false }, processRunner.EchoStandardErrorValues);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ProcessRunner_CapturesWithoutEchoingStandardOutput()
     {
         var originalOut = Console.Out;
@@ -110,8 +112,8 @@ public sealed class DeploymentSecretTests
                 echoStandardOutput: false,
                 CancellationToken.None);
 
-            Assert.True(result.Succeeded);
-            Assert.False(string.IsNullOrWhiteSpace(result.StandardOutput));
+            Assert.IsTrue(result.Succeeded);
+            Assert.IsFalse(string.IsNullOrWhiteSpace(result.StandardOutput));
             Assert.DoesNotContain(result.StandardOutput, consoleOutput.ToString(), StringComparison.Ordinal);
         }
         finally
@@ -120,9 +122,9 @@ public sealed class DeploymentSecretTests
         }
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
     public async Task ProcessRunner_EchoesStandardErrorOnlyWhenAsked(bool echoStandardError)
     {
         var originalError = Console.Error;
@@ -138,9 +140,9 @@ public sealed class DeploymentSecretTests
                 echoStandardError,
                 CancellationToken.None);
 
-            Assert.False(result.Succeeded);
-            Assert.False(string.IsNullOrWhiteSpace(result.StandardError));
-            Assert.Equal(echoStandardError, consoleError.ToString().Contains(result.StandardError.Trim(), StringComparison.Ordinal));
+            Assert.IsFalse(result.Succeeded);
+            Assert.IsFalse(string.IsNullOrWhiteSpace(result.StandardError));
+            Assert.AreEqual(echoStandardError, consoleError.ToString().Contains(result.StandardError.Trim(), StringComparison.Ordinal));
         }
         finally
         {
@@ -148,7 +150,7 @@ public sealed class DeploymentSecretTests
         }
     }
 
-    [Fact]
+    [TestMethod]
     public void BuildArguments_KeepsSecureParametersOutOfProcessArguments()
     {
         const string secret = "not-visible-in-process-arguments";
@@ -162,12 +164,12 @@ public sealed class DeploymentSecretTests
 
             var arguments = command.BuildArguments();
 
-            Assert.DoesNotContain(arguments, argument => argument.Contains(secret, StringComparison.Ordinal));
-            var parameterFileReference = Assert.Single(arguments, argument => argument.StartsWith('@'));
+            Assert.DoesNotContain(argument => argument.Contains(secret, StringComparison.Ordinal), arguments);
+            var parameterFileReference = Assert.ContainsSingle(argument => argument.StartsWith('@'), arguments);
             parameterFilePath = parameterFileReference[1..];
             parameterDirectory = Path.GetDirectoryName(parameterFilePath)!;
 
-            Assert.True(File.Exists(parameterFilePath));
+            Assert.IsTrue(File.Exists(parameterFilePath));
             if (!OperatingSystem.IsWindows())
             {
                 const UnixFileMode groupOrOtherPermissions =
@@ -177,11 +179,11 @@ public sealed class DeploymentSecretTests
                     UnixFileMode.OtherRead |
                     UnixFileMode.OtherWrite |
                     UnixFileMode.OtherExecute;
-                Assert.Equal((UnixFileMode)0, File.GetUnixFileMode(parameterFilePath) & groupOrOtherPermissions);
+                Assert.AreEqual((UnixFileMode)0, File.GetUnixFileMode(parameterFilePath) & groupOrOtherPermissions);
             }
 
             using var document = JsonDocument.Parse(File.ReadAllText(parameterFilePath));
-            Assert.Equal(
+            Assert.AreEqual(
                 secret,
                 document.RootElement
                     .GetProperty("parameters")
@@ -190,21 +192,21 @@ public sealed class DeploymentSecretTests
                     .GetString());
         }
 
-        Assert.False(File.Exists(parameterFilePath));
-        Assert.False(Directory.Exists(parameterDirectory));
+        Assert.IsFalse(File.Exists(parameterFilePath));
+        Assert.IsFalse(Directory.Exists(parameterDirectory));
     }
 
-    [Fact]
+    [TestMethod]
     public void BuildArguments_DoesNotCreateParameterFileWithoutSecrets()
     {
         using var command = new AzureDeploymentCommand(new[] { "deployment", "group", "create" });
 
         var arguments = command.BuildArguments();
 
-        Assert.DoesNotContain(arguments, argument => argument.StartsWith('@'));
+        Assert.DoesNotContain(argument => argument.StartsWith('@'), arguments);
     }
 
-    [Fact]
+    [TestMethod]
     public void WebAppBicep_MarksDeploymentSecretsAsSecure()
     {
         var repositoryRoot = FindRepositoryRoot();
@@ -213,13 +215,13 @@ public sealed class DeploymentSecretTests
 
         // The deprecated apiKey keeps its deprecation note and lint suppression between the
         // decorator and the declaration. It stays secure for callers that still pass a key.
-        Assert.Matches(@"@secure\(\)\n(?:[@#].*\n)*param apiKey string", bicep);
+        Assert.MatchesRegex(@"@secure\(\)\n(?:[@#].*\n)*param apiKey string", bicep);
         Assert.Contains("@secure()\nparam instrumentationKey string", bicep, StringComparison.Ordinal);
         Assert.Contains("@secure()\nparam sqlConnectionString string", bicep, StringComparison.Ordinal);
         Assert.Contains("@secure()\nparam identityAdminPassword string", bicep, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public void BicepModules_KeepSecretsSecureAcrossNestedDeploymentBoundaries()
     {
         var repositoryRoot = FindRepositoryRoot();
@@ -249,7 +251,7 @@ public sealed class DeploymentSecretTests
         Assert.DoesNotContain("output connectionString", cosmos, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public void CoreBicep_KeepsTheAlertMailPasswordSecure()
     {
         var coreDeployment = ReadNormalized(Path.Combine(FindRepositoryRoot(), "deploy", "bicep", "deploy.core.bicep"));
@@ -266,7 +268,7 @@ public sealed class DeploymentSecretTests
     /// Issue #391: the Resolver got <c>SqlConnection</c> only for a provisioned server, so an
     /// external-SQL Resolver started with no storage setting and fell back to Cosmos.
     /// </summary>
-    [Fact]
+    [TestMethod]
     public void CoreBicep_GivesTheResolverSqlConnectionInBothSqlModes()
     {
         var coreDeployment = ReadNormalized(Path.Combine(FindRepositoryRoot(), "deploy", "bicep", "deploy.core.bicep"));
@@ -277,7 +279,7 @@ public sealed class DeploymentSecretTests
             coreDeployment,
             @"^var sqlResolverSecretSettings = (?<body>.*?)\n\n",
             System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.Singleline);
-        Assert.True(match.Success, "deploy.core.bicep declares no sqlResolverSecretSettings.");
+        Assert.IsTrue(match.Success, "deploy.core.bicep declares no sqlResolverSecretSettings.");
         var settings = match.Groups["body"].Value;
 
         Assert.Contains("storageProvider != 'sqlserver'", settings, StringComparison.Ordinal);

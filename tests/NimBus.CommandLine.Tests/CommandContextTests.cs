@@ -1,14 +1,16 @@
 #pragma warning disable CA1707, CA2007
 using NimBus.CommandLine;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
-public sealed class CommandContextTests : IDisposable
+[TestClass]
+public sealed class CommandContextTests
 {
-    private readonly string _tempRoot;
+    private string _tempRoot = string.Empty;
 
-    public CommandContextTests()
+    [TestInitialize]
+    public void Initialize()
     {
         _tempRoot = Path.Combine(Path.GetTempPath(), "NimBusTests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(_tempRoot, "deploy", "bicep"));
@@ -17,7 +19,8 @@ public sealed class CommandContextTests : IDisposable
         File.WriteAllText(Path.Combine(_tempRoot, "README.md"), "# Test");
     }
 
-    public void Dispose()
+    [TestCleanup]
+    public void Cleanup()
     {
         if (Directory.Exists(_tempRoot))
         {
@@ -25,28 +28,28 @@ public sealed class CommandContextTests : IDisposable
         }
     }
 
-    [Fact]
+    [TestMethod]
     public void Create_SetsRepositoryRoot()
     {
         var context = CommandContext.Create(_tempRoot);
-        Assert.Equal(Path.GetFullPath(_tempRoot), context.RepositoryRoot);
+        Assert.AreEqual(Path.GetFullPath(_tempRoot), context.RepositoryRoot);
     }
 
-    [Fact]
+    [TestMethod]
     public void DeployDirectory_IsUnderRepoRoot()
     {
         var context = CommandContext.Create(_tempRoot);
-        Assert.Equal(Path.Combine(Path.GetFullPath(_tempRoot), "deploy"), context.DeployDirectory);
+        Assert.AreEqual(Path.Combine(Path.GetFullPath(_tempRoot), "deploy"), context.DeployDirectory);
     }
 
-    [Fact]
+    [TestMethod]
     public void SourceDirectory_IsUnderRepoRoot()
     {
         var context = CommandContext.Create(_tempRoot);
-        Assert.Equal(Path.Combine(Path.GetFullPath(_tempRoot), "src"), context.SourceDirectory);
+        Assert.AreEqual(Path.Combine(Path.GetFullPath(_tempRoot), "src"), context.SourceDirectory);
     }
 
-    [Fact]
+    [TestMethod]
     public void CoreBicepPath_PointsToDeployBicep()
     {
         var context = CommandContext.Create(_tempRoot);
@@ -54,7 +57,7 @@ public sealed class CommandContextTests : IDisposable
         Assert.StartsWith(context.DeployDirectory, context.CoreBicepPath, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public void ProjectPaths_PointToSourceDirectory()
     {
         var context = CommandContext.Create(_tempRoot);

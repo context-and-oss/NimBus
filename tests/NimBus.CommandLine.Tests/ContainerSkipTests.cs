@@ -5,7 +5,7 @@ using NimBus.Manager;
 using NimBus.MessageStore;
 using NimBus.MessageStore.Abstractions;
 using NimBus.MessageStore.States;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
@@ -14,13 +14,14 @@ namespace NimBus.CommandLine.Tests;
 /// skips, as the WebApp's Skip does. Only the endpoint can clear a session's block, so writing
 /// Skipped to the store alone left the session blocked and its later messages deferred.
 /// </summary>
-[Collection("Console output")]
+[DoNotParallelize]
+[TestClass]
 public sealed class ContainerSkipTests
 {
     private const string Endpoint = "Crm";
     private static readonly List<string> Failed = new() { nameof(ResolutionStatus.Failed) };
 
-    [Fact]
+    [TestMethod]
     public async Task Skip_sends_a_skip_request_for_each_matching_event_on_its_session()
     {
         var store = TrackingStoreReads.Create();
@@ -31,8 +32,8 @@ public sealed class ContainerSkipTests
         // The store fails on any write: the Resolver records Skipped from the endpoint's SkipResponse.
         var sent = await Container.SendSkipRequests(manager, store.Store, Endpoint, Failed, before: null);
 
-        Assert.Equal(2, sent);
-        Assert.Equal(
+        Assert.AreEqual(2, sent);
+        Assert.AreSequenceEqual(
             new[]
             {
                 new SkipCall("evt-1", "sess-evt-1", "term-evt-1", Endpoint, "Demo.Type"),
@@ -41,7 +42,7 @@ public sealed class ContainerSkipTests
             manager.Calls.OrderBy(c => c.EventId, StringComparer.Ordinal));
     }
 
-    [Fact]
+    [TestMethod]
     public async Task Skip_leaves_events_updated_after_the_cutoff()
     {
         var store = TrackingStoreReads.Create();
@@ -50,11 +51,11 @@ public sealed class ContainerSkipTests
 
         var sent = await Container.SendSkipRequests(manager, store.Store, Endpoint, Failed, before: DateTime.UtcNow.AddHours(-1));
 
-        Assert.Equal(0, sent);
-        Assert.Empty(manager.Calls);
+        Assert.AreEqual(0, sent);
+        Assert.IsEmpty(manager.Calls);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task Skip_reports_a_failed_send_and_continues()
     {
         var store = TrackingStoreReads.Create();
@@ -64,19 +65,19 @@ public sealed class ContainerSkipTests
 
         var sent = await Container.SendSkipRequests(manager, store.Store, Endpoint, Failed, before: null);
 
-        Assert.Equal(1, sent);
-        Assert.Equal("evt-2", Assert.Single(manager.Calls).EventId);
+        Assert.AreEqual(1, sent);
+        Assert.AreEqual("evt-2", Assert.ContainsSingle(manager.Calls).EventId);
     }
 
     // A skip settles none of these: a Deferred event's parked copy replays and runs once its
     // session's block clears, a Pending, TooManyRequests or Published message is still on its way,
     // and Completed is terminal. The command refuses them before connecting to anything.
-    [Theory]
-    [InlineData("deferred")]
-    [InlineData("pending")]
-    [InlineData("toomanyrequests")]
-    [InlineData("published")]
-    [InlineData("completed")]
+    [TestMethod]
+    [DataRow("deferred")]
+    [DataRow("pending")]
+    [DataRow("toomanyrequests")]
+    [DataRow("published")]
+    [DataRow("completed")]
     public async Task Skip_command_refuses_statuses_a_skip_cannot_settle(string status)
     {
         using var app = CliApplicationFactory.Create();
@@ -88,7 +89,7 @@ public sealed class ContainerSkipTests
             "--sb-connection-string", "Endpoint=sb://localhost/;SharedAccessKeyName=k;SharedAccessKey=a2V5",
         });
 
-        Assert.Equal(1, exitCode);
+        Assert.AreEqual(1, exitCode);
     }
 
     private sealed record SkipCall(string EventId, string SessionId, string MessageId, string Endpoint, string EventTypeId);

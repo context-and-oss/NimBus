@@ -1,6 +1,6 @@
 #pragma warning disable CA1707, CA2007
 
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
@@ -8,6 +8,7 @@ namespace NimBus.CommandLine.Tests;
 /// How the private networking options (spec 034) reach the two Bicep deployments, and what
 /// the deployer refuses before it deploys anything.
 /// </summary>
+[TestClass]
 public sealed class InfrastructureDeployerNetworkTests
 {
     private const string Vnet = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-net/providers/Microsoft.Network/virtualNetworks/vnet-nimbus";
@@ -26,7 +27,7 @@ public sealed class InfrastructureDeployerNetworkTests
         DnsZoneScope: DnsScope,
         MonitorPrivateLink: MonitorPrivateLinkChoice.None);
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_PublicModePassesNoNetworkParameters()
     {
         var azureCli = CustomerNetwork(existingServiceBus: null);
@@ -35,16 +36,16 @@ public sealed class InfrastructureDeployerNetworkTests
 
         foreach (var deployment in azureCli.Deployments)
         {
-            Assert.DoesNotContain(deployment.Arguments, a => a.StartsWith("networkMode=", StringComparison.Ordinal));
-            Assert.DoesNotContain(deployment.Arguments, a => a.StartsWith("privateEndpointSubnetId=", StringComparison.Ordinal));
-            Assert.DoesNotContain(deployment.Arguments, a => a.StartsWith("serviceBusSku=", StringComparison.Ordinal));
-            Assert.DoesNotContain(deployment.Arguments, a => a.StartsWith("serviceBusNamespaceName=", StringComparison.Ordinal));
+            Assert.DoesNotContain(a => a.StartsWith("networkMode=", StringComparison.Ordinal), deployment.Arguments);
+            Assert.DoesNotContain(a => a.StartsWith("privateEndpointSubnetId=", StringComparison.Ordinal), deployment.Arguments);
+            Assert.DoesNotContain(a => a.StartsWith("serviceBusSku=", StringComparison.Ordinal), deployment.Arguments);
+            Assert.DoesNotContain(a => a.StartsWith("serviceBusNamespaceName=", StringComparison.Ordinal), deployment.Arguments);
         }
 
-        Assert.DoesNotContain(azureCli.Commands, c => c.Contains("subnet", StringComparer.Ordinal));
+        Assert.DoesNotContain(c => c.Contains("subnet", StringComparer.Ordinal), azureCli.Commands);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_PrivateModePassesTheNetworkToBothDeployments()
     {
         var azureCli = CustomerNetwork(existingServiceBus: null);
@@ -67,10 +68,10 @@ public sealed class InfrastructureDeployerNetworkTests
         Assert.Contains($"managementSubnetId={WebAppSubnet}", webApp);
         Assert.Contains($"privateEndpointSubnetId={PeSubnet}", webApp);
         Assert.Contains("privateDnsMode=existing", webApp);
-        Assert.DoesNotContain(webApp, a => a.StartsWith("resolverSubnetId=", StringComparison.Ordinal));
+        Assert.DoesNotContain(a => a.StartsWith("resolverSubnetId=", StringComparison.Ordinal), webApp);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_TransitionKeepsPublicAccessOn()
     {
         var azureCli = CustomerNetwork(existingServiceBus: null);
@@ -81,7 +82,7 @@ public sealed class InfrastructureDeployerNetworkTests
         Assert.Contains("allowPublicAccess=true", azureCli.Deployments[1].Arguments);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_CreateModePassesLinkedVnetsAsAJsonArray()
     {
         var azureCli = CustomerNetwork(existingServiceBus: null);
@@ -96,22 +97,22 @@ public sealed class InfrastructureDeployerNetworkTests
 
         var core = azureCli.Deployments[0].Arguments;
         Assert.Contains($"privateDnsLinkVnetIds=[\"{Vnet}\"]", core);
-        Assert.DoesNotContain(core, a => a.StartsWith("privateDnsZoneScope=", StringComparison.Ordinal));
+        Assert.DoesNotContain(a => a.StartsWith("privateDnsZoneScope=", StringComparison.Ordinal), core);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_RefusesPrivateModeOnAStandardNamespaceBeforeDeploying()
     {
         var azureCli = CustomerNetwork(existingServiceBus: """{"tier":"Standard","capacity":1,"publicNetworkAccess":"Enabled"}""");
 
-        var error = await Assert.ThrowsAsync<CommandException>(() =>
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() =>
             Deployer(azureCli).ApplyAsync(Options(PrivateNetwork), CancellationToken.None));
 
         Assert.Contains("--service-bus-namespace-name", error.Message, StringComparison.Ordinal);
-        Assert.Empty(azureCli.Deployments);
+        Assert.IsEmpty(azureCli.Deployments);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_KeepsAnExistingPremiumNamespaceInPublicMode()
     {
         var azureCli = CustomerNetwork(existingServiceBus: """{"tier":"Premium","capacity":2,"publicNetworkAccess":"Enabled"}""");
@@ -122,19 +123,19 @@ public sealed class InfrastructureDeployerNetworkTests
         Assert.Contains("serviceBusCapacity=2", azureCli.Deployments[0].Arguments);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_WillNotReopenALockedNamespaceWithoutAnExplicitMode()
     {
         var azureCli = CustomerNetwork(existingServiceBus: """{"tier":"Premium","capacity":1,"publicNetworkAccess":"Disabled"}""");
 
-        var error = await Assert.ThrowsAsync<CommandException>(() =>
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() =>
             Deployer(azureCli).ApplyAsync(Options(NetworkOptions.None), CancellationToken.None));
 
         Assert.Contains("--network-mode", error.Message, StringComparison.Ordinal);
-        Assert.Empty(azureCli.Deployments);
+        Assert.IsEmpty(azureCli.Deployments);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_NamespaceOverrideReachesBothDeploymentsAndTheFqdn()
     {
         var azureCli = CustomerNetwork(existingServiceBus: null);
@@ -146,26 +147,26 @@ public sealed class InfrastructureDeployerNetworkTests
         Assert.Contains("serviceBusNamespaceName=sb-nimbus-dev-premium", azureCli.Deployments[0].Arguments);
         Assert.Contains("serviceBusNamespaceName=sb-nimbus-dev-premium", azureCli.Deployments[1].Arguments);
         Assert.Contains("serviceBusFullyQualifiedNamespace=sb-nimbus-dev-premium.servicebus.windows.net", azureCli.Deployments[1].Arguments);
-        Assert.Contains(azureCli.Commands, c => c.Contains("servicebus", StringComparer.Ordinal) && c.Contains("sb-nimbus-dev-premium", StringComparer.Ordinal));
+        Assert.Contains(c => c.Contains("servicebus", StringComparer.Ordinal) && c.Contains("sb-nimbus-dev-premium", StringComparer.Ordinal), azureCli.Commands);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_RejectsAWronglyDelegatedResolverSubnetBeforeDeploying()
     {
         var azureCli = CustomerNetwork(existingServiceBus: null, resolverDelegation: "Microsoft.Web/serverFarms");
 
-        var error = await Assert.ThrowsAsync<CommandException>(() =>
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() =>
             Deployer(azureCli).ApplyAsync(Options(PrivateNetwork), CancellationToken.None));
 
         Assert.Contains("Microsoft.App/environments", error.Message, StringComparison.Ordinal);
-        Assert.Empty(azureCli.Deployments);
+        Assert.IsEmpty(azureCli.Deployments);
     }
 
     /// <summary>
     /// Without --location, new apps go to the resource group's region (the templates'
     /// default), so the subnets are checked against that region, not a fixed West Europe.
     /// </summary>
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_WithoutLocationChecksSubnetsAgainstTheResourceGroupRegion()
     {
         var azureCli = CustomerNetwork(existingServiceBus: null);
@@ -175,50 +176,50 @@ public sealed class InfrastructureDeployerNetworkTests
                 ? $$"""{"id":"{{RecordingAzureCliRunner.ResourceGroupIdPrefix}}rg-nimbus-dev","location":"swedencentral","tags":null}"""
                 : network(arguments);
 
-        var error = await Assert.ThrowsAsync<CommandException>(() =>
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() =>
             Deployer(azureCli).ApplyAsync(Options(PrivateNetwork) with { Location = null }, CancellationToken.None));
 
         Assert.Contains("the app it serves is in swedencentral", error.Message, StringComparison.Ordinal);
-        Assert.Empty(azureCli.Deployments);
+        Assert.IsEmpty(azureCli.Deployments);
     }
 
     /// <summary>Malformed or contradictory values fail before login or any Azure call.</summary>
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_MalformedNetworkOptionsFailBeforeAnyAzureCall()
     {
         var azureCli = CustomerNetwork(existingServiceBus: null);
 
-        await Assert.ThrowsAsync<CommandException>(() =>
+        await Assert.ThrowsExactlyAsync<CommandException>(() =>
             Deployer(azureCli).ApplyAsync(Options(PrivateNetwork with { ResolverSubnetId = "snet-resolver" }), CancellationToken.None));
 
-        Assert.Empty(azureCli.Commands);
+        Assert.IsEmpty(azureCli.Commands);
     }
 
     /// <summary>Completeness is judged after the recorded setup is merged in, still before deploying.</summary>
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_IncompletePrivateOptionsFailBeforeDeploying()
     {
         var azureCli = CustomerNetwork(existingServiceBus: null);
 
-        var error = await Assert.ThrowsAsync<CommandException>(() =>
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() =>
             Deployer(azureCli).ApplyAsync(Options(PrivateNetwork with { DnsMode = null, DnsZoneScope = null }), CancellationToken.None));
 
         Assert.Contains("--private-dns", error.Message, StringComparison.Ordinal);
-        Assert.Empty(azureCli.Deployments);
-        Assert.DoesNotContain(azureCli.Commands, c => c.Contains("tag", StringComparer.Ordinal));
+        Assert.IsEmpty(azureCli.Deployments);
+        Assert.DoesNotContain(c => c.Contains("tag", StringComparer.Ordinal), azureCli.Commands);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_PublicDeploymentWithoutHistoryWritesNoTags()
     {
         var azureCli = CustomerNetwork(existingServiceBus: null);
 
         await Deployer(azureCli).ApplyAsync(Options(NetworkOptions.None), CancellationToken.None);
 
-        Assert.DoesNotContain(azureCli.Commands, c => c.Contains("tag", StringComparer.Ordinal));
+        Assert.DoesNotContain(c => c.Contains("tag", StringComparer.Ordinal), azureCli.Commands);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_RecordsTheSetupBeforeDeploying()
     {
         var azureCli = CustomerNetwork(existingServiceBus: null);
@@ -227,7 +228,7 @@ public sealed class InfrastructureDeployerNetworkTests
 
         var tagIndex = azureCli.Commands.FindIndex(c => c.Contains("tag", StringComparer.Ordinal) && c.Contains("Merge", StringComparer.Ordinal));
         var deployIndex = azureCli.Commands.FindIndex(c => c.Contains("deployment", StringComparer.Ordinal));
-        Assert.InRange(tagIndex, 0, deployIndex - 1);
+        Assert.IsInRange(0, deployIndex - 1, tagIndex);
 
         var tags = azureCli.Commands[tagIndex];
         Assert.Contains($"--resource-id", tags);
@@ -240,7 +241,7 @@ public sealed class InfrastructureDeployerNetworkTests
     }
 
     /// <summary>A rerun without flags after pass 1 stays in the transition.</summary>
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_RerunWithoutFlagsReproducesTheRecordedTransition()
     {
         var recorded = NetworkIntent.ToTags(PrivateNetwork with { AllowPublicAccess = true }, serviceBusNamespaceName: null);
@@ -254,11 +255,11 @@ public sealed class InfrastructureDeployerNetworkTests
         Assert.Contains("networkMode=private", core);
         Assert.Contains("allowPublicAccess=true", core);
         Assert.Contains($"resolverSubnetId={ResolverSubnet}", core);
-        Assert.DoesNotContain(azureCli.Commands, c => c.Contains("tag", StringComparer.Ordinal));
+        Assert.DoesNotContain(c => c.Contains("tag", StringComparer.Ordinal), azureCli.Commands);
     }
 
     /// <summary>Pass 2: the mode alone locks the deployment with the recorded subnets.</summary>
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_ExplicitPrivateModeEndsTheRecordedTransition()
     {
         var recorded = NetworkIntent.ToTags(PrivateNetwork with { AllowPublicAccess = true }, serviceBusNamespaceName: null);
@@ -269,15 +270,15 @@ public sealed class InfrastructureDeployerNetworkTests
         await Deployer(azureCli, resolvesPrivately: true).ApplyAsync(Options(new NetworkOptions(Mode: NetworkModeChoice.Private)), CancellationToken.None);
 
         Assert.Contains("allowPublicAccess=false", azureCli.Deployments[0].Arguments);
-        Assert.Contains(azureCli.Commands, c => c.Contains("Merge", StringComparer.Ordinal) && c.Contains("nimbus-network-mode=private", StringComparer.Ordinal));
-        Assert.Contains(azureCli.Commands, c => c.Contains("private-endpoint", StringComparer.Ordinal) && c.Contains("pe-sb-nimbus-dev-namespace", StringComparer.Ordinal));
+        Assert.Contains(c => c.Contains("Merge", StringComparer.Ordinal) && c.Contains("nimbus-network-mode=private", StringComparer.Ordinal), azureCli.Commands);
+        Assert.Contains(c => c.Contains("private-endpoint", StringComparer.Ordinal) && c.Contains("pe-sb-nimbus-dev-namespace", StringComparer.Ordinal), azureCli.Commands);
     }
 
     /// <summary>
     /// A runner that cannot resolve the private endpoints must not lock the deployment: it
     /// would lock itself out of the topology and app deployment steps that follow.
     /// </summary>
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_DoesNotLockWhenThisMachineCannotResolveTheEndpoints()
     {
         var recorded = NetworkIntent.ToTags(PrivateNetwork with { AllowPublicAccess = true }, serviceBusNamespaceName: null);
@@ -285,31 +286,31 @@ public sealed class InfrastructureDeployerNetworkTests
             existingServiceBus: """{"tier":"Premium","capacity":1,"publicNetworkAccess":"Enabled"}""",
             recordedTags: recorded);
 
-        var error = await Assert.ThrowsAsync<CommandException>(() =>
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() =>
             Deployer(azureCli, resolvesPrivately: false).ApplyAsync(
                 Options(new NetworkOptions(Mode: NetworkModeChoice.Private)) with { DnsWait = TimeSpan.Zero },
                 CancellationToken.None));
 
         Assert.Contains("turning public access off", error.Message, StringComparison.Ordinal);
         Assert.Contains("sb-nimbus-dev.servicebus.windows.net", error.Message, StringComparison.Ordinal);
-        Assert.Empty(azureCli.Deployments);
-        Assert.DoesNotContain(azureCli.Commands, c => c.Contains("tag", StringComparer.Ordinal));
+        Assert.IsEmpty(azureCli.Deployments);
+        Assert.DoesNotContain(c => c.Contains("tag", StringComparer.Ordinal), azureCli.Commands);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_RefusesADirectSwitchOfAnExistingPublicDeployment()
     {
         var azureCli = CustomerNetwork(existingServiceBus: """{"tier":"Premium","capacity":1,"publicNetworkAccess":"Enabled"}""");
 
-        var error = await Assert.ThrowsAsync<CommandException>(() =>
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() =>
             Deployer(azureCli).ApplyAsync(Options(PrivateNetwork), CancellationToken.None));
 
         Assert.Contains("--skip-transition", error.Message, StringComparison.Ordinal);
-        Assert.Empty(azureCli.Deployments);
-        Assert.DoesNotContain(azureCli.Commands, c => c.Contains("tag", StringComparer.Ordinal));
+        Assert.IsEmpty(azureCli.Deployments);
+        Assert.DoesNotContain(c => c.Contains("tag", StringComparer.Ordinal), azureCli.Commands);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_SkipTransitionAllowsTheDirectSwitch()
     {
         var azureCli = CustomerNetwork(existingServiceBus: """{"tier":"Premium","capacity":1,"publicNetworkAccess":"Enabled"}""");
@@ -320,7 +321,7 @@ public sealed class InfrastructureDeployerNetworkTests
     }
 
     /// <summary>The namespace is locked but the record says transition: never silently reopen.</summary>
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_StopsWhenTheNamespaceIsMoreLockedThanRecorded()
     {
         var recorded = NetworkIntent.ToTags(PrivateNetwork with { AllowPublicAccess = true }, serviceBusNamespaceName: null);
@@ -328,13 +329,13 @@ public sealed class InfrastructureDeployerNetworkTests
             existingServiceBus: """{"tier":"Premium","capacity":1,"publicNetworkAccess":"Disabled"}""",
             recordedTags: recorded);
 
-        await Assert.ThrowsAsync<CommandException>(() =>
+        await Assert.ThrowsExactlyAsync<CommandException>(() =>
             Deployer(azureCli).ApplyAsync(Options(NetworkOptions.None), CancellationToken.None));
 
-        Assert.Empty(azureCli.Deployments);
+        Assert.IsEmpty(azureCli.Deployments);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_LeavingPrivateModeRecordsPublicAndDropsTheNetworkTags()
     {
         var recorded = NetworkIntent.ToTags(PrivateNetwork, serviceBusNamespaceName: null);
@@ -344,15 +345,15 @@ public sealed class InfrastructureDeployerNetworkTests
 
         await Deployer(azureCli).ApplyAsync(Options(new NetworkOptions(Mode: NetworkModeChoice.Public)), CancellationToken.None);
 
-        var merge = Assert.Single(azureCli.Commands, c => c.Contains("tag", StringComparer.Ordinal) && c.Contains("Merge", StringComparer.Ordinal));
+        var merge = Assert.ContainsSingle(c => c.Contains("tag", StringComparer.Ordinal) && c.Contains("Merge", StringComparer.Ordinal), azureCli.Commands);
         Assert.Contains("nimbus-network-mode=public", merge);
         Assert.Contains("nimbus-network-cleanup=pending", merge);
-        Assert.Contains(azureCli.Commands, c => c.Contains("Delete", StringComparer.Ordinal) && c.Contains($"nimbus-network-resolver-subnet={ResolverSubnet}", StringComparer.Ordinal));
+        Assert.Contains(c => c.Contains("Delete", StringComparer.Ordinal) && c.Contains($"nimbus-network-resolver-subnet={ResolverSubnet}", StringComparer.Ordinal), azureCli.Commands);
         Assert.DoesNotContain("networkMode=private", azureCli.Deployments[0].Arguments);
     }
 
     /// <summary>The pending marker is cleared only after the cleanup has run.</summary>
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_ClearsThePendingMarkerAfterTheCleanup()
     {
         var recorded = NetworkIntent.ToTags(PrivateNetwork, serviceBusNamespaceName: null);
@@ -364,14 +365,14 @@ public sealed class InfrastructureDeployerNetworkTests
 
         var endpointList = azureCli.Commands.FindIndex(c => c.Contains("private-endpoint", StringComparer.Ordinal) && c.Contains("list", StringComparer.Ordinal));
         var markerDelete = azureCli.Commands.FindIndex(c => c.Contains("Delete", StringComparer.Ordinal) && c.Contains("nimbus-network-cleanup=pending", StringComparer.Ordinal));
-        Assert.InRange(markerDelete, endpointList + 1, int.MaxValue);
+        Assert.IsInRange(endpointList + 1, int.MaxValue, markerDelete);
     }
 
     /// <summary>
     /// A public deployment that only uses a namespace override has a record but never had a
     /// private network: its apps' VNet integration, if any, is the customer's, not NimBus's.
     /// </summary>
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_PublicDeploymentWithOnlyANamespaceOverrideRunsNoCleanup()
     {
         var recorded = NetworkIntent.ToTags(new NetworkOptions(Mode: NetworkModeChoice.Public), serviceBusNamespaceName: "sb-nimbus-dev-premium");
@@ -381,12 +382,12 @@ public sealed class InfrastructureDeployerNetworkTests
 
         await Deployer(azureCli).ApplyAsync(Options(NetworkOptions.None), CancellationToken.None);
 
-        Assert.DoesNotContain(azureCli.Commands, c => c.Contains("vnet-integration", StringComparer.Ordinal));
-        Assert.DoesNotContain(azureCli.Commands, c => c.Contains("private-endpoint", StringComparer.Ordinal));
+        Assert.DoesNotContain(c => c.Contains("vnet-integration", StringComparer.Ordinal), azureCli.Commands);
+        Assert.DoesNotContain(c => c.Contains("private-endpoint", StringComparer.Ordinal), azureCli.Commands);
     }
 
     /// <summary>A cleanup interrupted on an earlier run continues, although the mode already reads public.</summary>
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_ContinuesAnInterruptedCleanup()
     {
         var recorded = new Dictionary<string, string>
@@ -400,12 +401,12 @@ public sealed class InfrastructureDeployerNetworkTests
 
         await Deployer(azureCli).ApplyAsync(Options(NetworkOptions.None), CancellationToken.None);
 
-        Assert.Contains(azureCli.Commands, c => c.Contains("private-endpoint", StringComparer.Ordinal) && c.Contains("list", StringComparer.Ordinal));
-        Assert.Contains(azureCli.Commands, c => c.Contains("Delete", StringComparer.Ordinal) && c.Contains("nimbus-network-cleanup=pending", StringComparer.Ordinal));
+        Assert.Contains(c => c.Contains("private-endpoint", StringComparer.Ordinal) && c.Contains("list", StringComparer.Ordinal), azureCli.Commands);
+        Assert.Contains(c => c.Contains("Delete", StringComparer.Ordinal) && c.Contains("nimbus-network-cleanup=pending", StringComparer.Ordinal), azureCli.Commands);
     }
 
     /// <summary>Public access is back on both deployments before any private resource is taken down.</summary>
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_LeavingPrivateModeCleansUpOnlyAfterBothDeployments()
     {
         var recorded = NetworkIntent.ToTags(PrivateNetwork, serviceBusNamespaceName: null);
@@ -417,46 +418,46 @@ public sealed class InfrastructureDeployerNetworkTests
 
         var lastDeployment = azureCli.Commands.FindLastIndex(c => c.Contains("deployment", StringComparer.Ordinal) && c.Contains("create", StringComparer.Ordinal));
         var endpointList = azureCli.Commands.FindIndex(c => c.Contains("private-endpoint", StringComparer.Ordinal) && c.Contains("list", StringComparer.Ordinal));
-        Assert.Equal(2, azureCli.Deployments.Count);
-        Assert.True(endpointList > lastDeployment, "cleanup must follow both deployments");
+        Assert.AreEqual(2, azureCli.Deployments.Count);
+        Assert.IsTrue(endpointList > lastDeployment, "cleanup must follow both deployments");
         Assert.Contains("[?tags.\"nimbus-deployment\"=='nimbus-dev'].id", azureCli.Commands[endpointList]);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_PublicDeploymentWithoutHistoryRunsNoCleanup()
     {
         var azureCli = CustomerNetwork(existingServiceBus: null);
 
         await Deployer(azureCli).ApplyAsync(Options(NetworkOptions.None), CancellationToken.None);
 
-        Assert.DoesNotContain(azureCli.Commands, c => c.Contains("private-endpoint", StringComparer.Ordinal));
-        Assert.DoesNotContain(azureCli.Commands, c => c.Contains("vnet-integration", StringComparer.Ordinal));
+        Assert.DoesNotContain(c => c.Contains("private-endpoint", StringComparer.Ordinal), azureCli.Commands);
+        Assert.DoesNotContain(c => c.Contains("vnet-integration", StringComparer.Ordinal), azureCli.Commands);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_DeletesTheSqlAllowAzureRuleWhenTheServerGoesPrivate()
     {
         var azureCli = CustomerNetwork(existingServiceBus: null, sqlRuleExists: true);
 
         await Deployer(azureCli).ApplyAsync(SqlOptions(PrivateNetwork), CancellationToken.None);
 
-        var delete = Assert.Single(azureCli.Commands, c => c.Contains("firewall-rule", StringComparer.Ordinal) && c.Contains("delete", StringComparer.Ordinal));
+        var delete = Assert.ContainsSingle(c => c.Contains("firewall-rule", StringComparer.Ordinal) && c.Contains("delete", StringComparer.Ordinal), azureCli.Commands);
         Assert.Contains("AllowAllWindowsAzureIps", delete);
         Assert.Contains("sql-nimbus-dev", delete);
     }
 
     /// <summary>During the transition public access, and so the rule, stay.</summary>
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_KeepsTheSqlAllowAzureRuleDuringTheTransition()
     {
         var azureCli = CustomerNetwork(existingServiceBus: null, sqlRuleExists: true);
 
         await Deployer(azureCli).ApplyAsync(SqlOptions(PrivateNetwork with { AllowPublicAccess = true }), CancellationToken.None);
 
-        Assert.DoesNotContain(azureCli.Commands, c => c.Contains("firewall-rule", StringComparer.Ordinal));
+        Assert.DoesNotContain(c => c.Contains("firewall-rule", StringComparer.Ordinal), azureCli.Commands);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_RecordedNamespaceOverrideIsReused()
     {
         var recorded = NetworkIntent.ToTags(PrivateNetwork, serviceBusNamespaceName: "sb-nimbus-dev-premium");

@@ -1,59 +1,60 @@
 #pragma warning disable CA1707, CA2007
 using NimBus.CommandLine;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
+[TestClass]
 public class NamingConventionsTests
 {
-    [Theory]
-    [InlineData("MyApp", "myapp")]
-    [InlineData("  MyApp  ", "myapp")]
-    [InlineData("My-App_123", "myapp123")]
-    [InlineData("ABC", "abc")]
-    [InlineData("123", "123")]
+    [TestMethod]
+    [DataRow("MyApp", "myapp")]
+    [DataRow("  MyApp  ", "myapp")]
+    [DataRow("My-App_123", "myapp123")]
+    [DataRow("ABC", "abc")]
+    [DataRow("123", "123")]
     public void NormalizePart_ReturnsLowercaseAlphanumeric(string input, string expected)
     {
         var result = NamingConventions.NormalizePart(input);
-        Assert.Equal(expected, result);
+        Assert.AreEqual(expected, result);
     }
 
-    [Theory]
-    [InlineData("")]
-    [InlineData("   ")]
-    [InlineData(null)]
+    [TestMethod]
+    [DataRow("")]
+    [DataRow("   ")]
+    [DataRow(null)]
     public void NormalizePart_ThrowsOnEmptyOrWhitespace(string? input)
     {
-        Assert.Throws<CommandException>(() => NamingConventions.NormalizePart(input!));
+        Assert.ThrowsExactly<CommandException>(() => NamingConventions.NormalizePart(input!));
     }
 
-    [Fact]
+    [TestMethod]
     public void NormalizePart_ThrowsWhenNoAlphanumericCharactersRemain()
     {
-        Assert.Throws<CommandException>(() => NamingConventions.NormalizePart("---"));
+        Assert.ThrowsExactly<CommandException>(() => NamingConventions.NormalizePart("---"));
     }
 
-    [Fact]
+    [TestMethod]
     public void Build_ProducesCorrectDeploymentNames()
     {
         var names = NamingConventions.Build("NimBus", "Dev");
 
-        Assert.Equal("nimbus", names.SolutionId);
-        Assert.Equal("dev", names.Environment);
-        Assert.Equal("sb-nimbus-dev", names.ServiceBusNamespace);
-        Assert.Equal("ai-nimbus-dev-global-tracelog", names.AppInsightsName);
-        Assert.Equal("cosmos-nimbus-dev", names.CosmosAccountName);
-        Assert.Equal("func-nimbus-dev-resolver", names.ResolverFunctionAppName);
-        Assert.Equal("webapp-nimbus-dev-management", names.WebAppName);
+        Assert.AreEqual("nimbus", names.SolutionId);
+        Assert.AreEqual("dev", names.Environment);
+        Assert.AreEqual("sb-nimbus-dev", names.ServiceBusNamespace);
+        Assert.AreEqual("ai-nimbus-dev-global-tracelog", names.AppInsightsName);
+        Assert.AreEqual("cosmos-nimbus-dev", names.CosmosAccountName);
+        Assert.AreEqual("func-nimbus-dev-resolver", names.ResolverFunctionAppName);
+        Assert.AreEqual("webapp-nimbus-dev-management", names.WebAppName);
     }
 
-    [Fact]
+    [TestMethod]
     public void Build_NormalizesInputsBeforeBuildingNames()
     {
         var names = NamingConventions.Build("My-Solution", "Prod-01");
 
-        Assert.Equal("mysolution", names.SolutionId);
-        Assert.Equal("prod01", names.Environment);
-        Assert.Equal("sb-mysolution-prod01", names.ServiceBusNamespace);
+        Assert.AreEqual("mysolution", names.SolutionId);
+        Assert.AreEqual("prod01", names.Environment);
+        Assert.AreEqual("sb-mysolution-prod01", names.ServiceBusNamespace);
     }
 }

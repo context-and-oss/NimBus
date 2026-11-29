@@ -1,7 +1,7 @@
 #pragma warning disable CA1707, CA2007
 using McMaster.Extensions.CommandLineUtils;
 using NimBus.MessageStore;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
@@ -11,97 +11,98 @@ namespace NimBus.CommandLine.Tests;
 /// disables expiry on every row it touches.
 /// </summary>
 /// <remarks>
-/// These cases mutate a process-wide environment variable, so the class opts out of
-/// xUnit's cross-class parallelism.
+/// These cases mutate a process-wide environment variable, so the class never runs in
+/// parallel with other tests.
 /// </remarks>
-[Collection("Retention environment")]
+[DoNotParallelize]
+[TestClass]
 public sealed class CommandRunnerRetentionTests
 {
-    [Fact]
+    [TestMethod]
     public void No_flag_and_no_environment_means_unlimited()
     {
         using var env = RetentionEnvironment.Set(null);
 
-        Assert.Equal(-1, CommandRunner.ResolveStoreOptions(null).UnresolvedRetentionDays);
+        Assert.AreEqual(-1, CommandRunner.ResolveStoreOptions(null).UnresolvedRetentionDays);
     }
 
-    [Fact]
+    [TestMethod]
     public void The_environment_variable_is_the_fallback()
     {
         using var env = RetentionEnvironment.Set("180");
 
-        Assert.Equal(180, CommandRunner.ResolveStoreOptions(null).UnresolvedRetentionDays);
+        Assert.AreEqual(180, CommandRunner.ResolveStoreOptions(null).UnresolvedRetentionDays);
     }
 
-    [Fact]
+    [TestMethod]
     public void The_flag_wins_over_the_environment_variable()
     {
         using var env = RetentionEnvironment.Set("180");
 
-        Assert.Equal(365, CommandRunner.ResolveStoreOptions(OptionWithValue("365")).UnresolvedRetentionDays);
+        Assert.AreEqual(365, CommandRunner.ResolveStoreOptions(OptionWithValue("365")).UnresolvedRetentionDays);
     }
 
-    [Fact]
+    [TestMethod]
     public void The_flag_can_ask_for_unlimited()
     {
         using var env = RetentionEnvironment.Set("180");
 
-        Assert.Equal(-1, CommandRunner.ResolveStoreOptions(OptionWithValue("-1")).UnresolvedRetentionDays);
+        Assert.AreEqual(-1, CommandRunner.ResolveStoreOptions(OptionWithValue("-1")).UnresolvedRetentionDays);
     }
 
-    [Theory]
-    [InlineData("")]
-    [InlineData("   ")]
+    [TestMethod]
+    [DataRow("")]
+    [DataRow("   ")]
     public void Whitespace_in_the_environment_variable_is_treated_as_unset(string raw)
     {
         using var env = RetentionEnvironment.Set(raw);
 
-        Assert.Equal(-1, CommandRunner.ResolveStoreOptions(null).UnresolvedRetentionDays);
+        Assert.AreEqual(-1, CommandRunner.ResolveStoreOptions(null).UnresolvedRetentionDays);
     }
 
-    [Fact]
+    [TestMethod]
     public void A_non_numeric_environment_value_is_rejected()
     {
         using var env = RetentionEnvironment.Set("abc");
 
-        var ex = Assert.Throws<InvalidOperationException>(() => CommandRunner.ResolveStoreOptions(null));
+        var ex = Assert.ThrowsExactly<InvalidOperationException>(() => CommandRunner.ResolveStoreOptions(null));
 
         Assert.Contains("--unresolved-retention-days", ex.Message, StringComparison.Ordinal);
         Assert.Contains(CommandRunner.UnresolvedRetentionEnvName, ex.Message, StringComparison.Ordinal);
         Assert.Contains("abc", ex.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public void A_non_numeric_flag_value_is_rejected()
     {
         using var env = RetentionEnvironment.Set(null);
 
-        var ex = Assert.Throws<InvalidOperationException>(
+        var ex = Assert.ThrowsExactly<InvalidOperationException>(
             () => CommandRunner.ResolveStoreOptions(OptionWithValue("abc")));
 
         Assert.Contains("abc", ex.Message, StringComparison.Ordinal);
     }
 
-    [Theory]
-    [InlineData("0")]
-    [InlineData("366")]
+    [TestMethod]
+    [DataRow("0")]
+    [DataRow("366")]
     public void An_out_of_range_flag_value_is_rejected(string raw)
     {
         using var env = RetentionEnvironment.Set(null);
 
-        var ex = Assert.Throws<ArgumentOutOfRangeException>(
+        var ex = Assert.ThrowsExactly<ArgumentOutOfRangeException>(
             () => CommandRunner.ResolveStoreOptions(OptionWithValue(raw)));
 
         Assert.Contains(nameof(CosmosDbMessageStoreOptions.UnresolvedRetentionDays), ex.Message, StringComparison.Ordinal);
         Assert.Contains(raw, ex.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public void An_out_of_range_environment_value_is_rejected()
     {
         using var env = RetentionEnvironment.Set("400");
 
-        Assert.Throws<ArgumentOutOfRangeException>(() => CommandRunner.ResolveStoreOptions(null));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => CommandRunner.ResolveStoreOptions(null));
     }
 
     /// <summary>
@@ -113,9 +114,9 @@ public sealed class CommandRunnerRetentionTests
     private static CommandOption OptionWithValue(string value)
     {
         var option = new CommandOption("--unresolved-retention-days", CommandOptionType.SingleValue);
-        Assert.True(option.TryParse(value));
-        Assert.True(option.HasValue());
-        Assert.Equal(value, option.Value());
+        Assert.IsTrue(option.TryParse(value));
+        Assert.IsTrue(option.HasValue());
+        Assert.AreEqual(value, option.Value());
         return option;
     }
 
@@ -135,9 +136,4 @@ public sealed class CommandRunnerRetentionTests
         public void Dispose() =>
             Environment.SetEnvironmentVariable(CommandRunner.UnresolvedRetentionEnvName, _original);
     }
-}
-
-[CollectionDefinition("Retention environment", DisableParallelization = true)]
-public sealed class RetentionEnvironmentTestGroup
-{
 }

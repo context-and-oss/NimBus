@@ -1,7 +1,7 @@
 #pragma warning disable CA1707, CA2007
 using System.Text.Json;
 using NimBus.CommandLine;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
@@ -11,6 +11,7 @@ namespace NimBus.CommandLine.Tests;
 /// is absent. Since the assembly travels inside the deployment zip, the settings and the
 /// zip have to be written as one decision on every WebApp deployment.
 /// </summary>
+[TestClass]
 public sealed class PlatformAppSettingsTests
 {
     private static readonly AppDeploymentOptions Options = new(
@@ -20,7 +21,7 @@ public sealed class PlatformAppSettingsTests
         Configuration: "Release",
         Target: AppDeploymentTarget.WebApp);
 
-    [Fact]
+    [TestMethod]
     public async Task DeployingWithoutAPlatformPackage_ClearsStalePlatformSettings()
     {
         // `nb deploy apps --only webapp` after an earlier --platform-package run ships the
@@ -31,13 +32,13 @@ public sealed class PlatformAppSettingsTests
 
         await service.DeployAsync(Options, CancellationToken.None);
 
-        var settingsCall = Assert.Single(az.Calls, call => call.Contains("appsettings", StringComparison.Ordinal));
+        var settingsCall = Assert.ContainsSingle(call => call.Contains("appsettings", StringComparison.Ordinal), az.Calls);
         Assert.Contains("delete", settingsCall, StringComparison.Ordinal);
         Assert.Contains("NimBus__PlatformType", settingsCall, StringComparison.Ordinal);
         Assert.Contains("NimBus__PlatformAssembly", settingsCall, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task DeployingResolverOnly_LeavesWebAppSettingsAlone()
     {
         var az = new RecordingAzureCli();
@@ -45,10 +46,10 @@ public sealed class PlatformAppSettingsTests
 
         await service.DeployAsync(Options with { Target = AppDeploymentTarget.Resolver }, CancellationToken.None);
 
-        Assert.DoesNotContain(az.Calls, call => call.Contains("appsettings", StringComparison.Ordinal));
+        Assert.DoesNotContain(call => call.Contains("appsettings", StringComparison.Ordinal), az.Calls);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task DeployingWithAPostfix_TargetsThePostfixedApps()
     {
         var az = new RecordingAzureCli();
@@ -56,10 +57,10 @@ public sealed class PlatformAppSettingsTests
 
         await service.DeployAsync(Options with { Target = AppDeploymentTarget.All, ResourceNamePostfix = "avk" }, CancellationToken.None);
 
-        Assert.Contains(az.Calls, call => call.StartsWith("webapp deploy", StringComparison.Ordinal) && call.Contains("--name webapp-acme-test-management-avk", StringComparison.Ordinal));
-        Assert.Contains(az.Calls, call => call.Contains("func-acme-test-resolver-avk", StringComparison.Ordinal));
+        Assert.Contains(call => call.StartsWith("webapp deploy", StringComparison.Ordinal) && call.Contains("--name webapp-acme-test-management-avk", StringComparison.Ordinal), az.Calls);
+        Assert.Contains(call => call.Contains("func-acme-test-resolver-avk", StringComparison.Ordinal), az.Calls);
         // The App Service plan was never postfixed.
-        Assert.DoesNotContain(az.Calls, call => call.Contains("asp-acme-test-core-avk", StringComparison.Ordinal));
+        Assert.DoesNotContain(call => call.Contains("asp-acme-test-core-avk", StringComparison.Ordinal), az.Calls);
     }
 
     private sealed class StubArtifacts : IDeploymentArtifactSource

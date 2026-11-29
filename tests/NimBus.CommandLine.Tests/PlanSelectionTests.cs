@@ -1,224 +1,225 @@
 #pragma warning disable CA1707, CA2007
 using NimBus.CommandLine;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
+[TestClass]
 public class PlanSelectionTests
 {
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("   ")]
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("")]
+    [DataRow("   ")]
     public void ParseResolverPlanOption_ReturnsNullForAbsentValue(string? value)
     {
-        Assert.Null(PlanSelection.ParseResolverPlanOption(value));
+        Assert.IsNull(PlanSelection.ParseResolverPlanOption(value));
     }
 
-    [Theory]
-    [InlineData("ElasticPremium", false)]
-    [InlineData("elastic-premium", false)]
-    [InlineData("EP1", false)]
-    [InlineData("premium", false)]
-    [InlineData("FlexConsumption", true)]
-    [InlineData("flex-consumption", true)]
-    [InlineData("flex", true)]
-    [InlineData("FC1", true)]
+    [TestMethod]
+    [DataRow("ElasticPremium", false)]
+    [DataRow("elastic-premium", false)]
+    [DataRow("EP1", false)]
+    [DataRow("premium", false)]
+    [DataRow("FlexConsumption", true)]
+    [DataRow("flex-consumption", true)]
+    [DataRow("flex", true)]
+    [DataRow("FC1", true)]
     public void ParseResolverPlanOption_ParsesKnownValues(string value, bool expectFlex)
     {
         var expected = expectFlex ? ResolverPlanChoice.FlexConsumption : ResolverPlanChoice.ElasticPremium;
-        Assert.Equal(expected, PlanSelection.ParseResolverPlanOption(value));
+        Assert.AreEqual(expected, PlanSelection.ParseResolverPlanOption(value));
     }
 
-    [Fact]
+    [TestMethod]
     public void ParseResolverPlanOption_ThrowsOnUnknownValue()
     {
-        Assert.Throws<CommandException>(() => PlanSelection.ParseResolverPlanOption("consumption"));
+        Assert.ThrowsExactly<CommandException>(() => PlanSelection.ParseResolverPlanOption("consumption"));
     }
 
-    [Fact]
+    [TestMethod]
     public void ResolveResolverPlan_DefaultsToFlexConsumptionWhenNothingExists()
     {
-        Assert.Equal(ResolverPlanChoice.FlexConsumption, PlanSelection.ResolveResolverPlan(null, null));
-        Assert.Equal(ResolverPlanChoice.FlexConsumption, PlanSelection.ResolveResolverPlan(null, string.Empty));
+        Assert.AreEqual(ResolverPlanChoice.FlexConsumption, PlanSelection.ResolveResolverPlan(null, null));
+        Assert.AreEqual(ResolverPlanChoice.FlexConsumption, PlanSelection.ResolveResolverPlan(null, string.Empty));
     }
 
-    [Theory]
-    [InlineData("ElasticPremium", false)]
-    [InlineData("elasticpremium", false)]
-    [InlineData("FlexConsumption", true)]
+    [TestMethod]
+    [DataRow("ElasticPremium", false)]
+    [DataRow("elasticpremium", false)]
+    [DataRow("FlexConsumption", true)]
     public void ResolveResolverPlan_PinsExistingPlanWhenNoExplicitChoice(string existingTier, bool expectFlex)
     {
         var expected = expectFlex ? ResolverPlanChoice.FlexConsumption : ResolverPlanChoice.ElasticPremium;
-        Assert.Equal(expected, PlanSelection.ResolveResolverPlan(null, existingTier));
+        Assert.AreEqual(expected, PlanSelection.ResolveResolverPlan(null, existingTier));
     }
 
-    [Fact]
+    [TestMethod]
     public void ResolveResolverPlan_ExplicitChoiceWinsWhenNothingExists()
     {
-        Assert.Equal(ResolverPlanChoice.ElasticPremium, PlanSelection.ResolveResolverPlan(ResolverPlanChoice.ElasticPremium, null));
-        Assert.Equal(ResolverPlanChoice.FlexConsumption, PlanSelection.ResolveResolverPlan(ResolverPlanChoice.FlexConsumption, null));
+        Assert.AreEqual(ResolverPlanChoice.ElasticPremium, PlanSelection.ResolveResolverPlan(ResolverPlanChoice.ElasticPremium, null));
+        Assert.AreEqual(ResolverPlanChoice.FlexConsumption, PlanSelection.ResolveResolverPlan(ResolverPlanChoice.FlexConsumption, null));
     }
 
-    [Fact]
+    [TestMethod]
     public void ResolveResolverPlan_ExplicitChoiceMatchingExistingPlanSucceeds()
     {
-        Assert.Equal(
+        Assert.AreEqual(
             ResolverPlanChoice.ElasticPremium,
             PlanSelection.ResolveResolverPlan(ResolverPlanChoice.ElasticPremium, "ElasticPremium"));
     }
 
-    [Fact]
+    [TestMethod]
     public void ResolveResolverPlan_ThrowsOnConflictWithExistingPlan()
     {
-        var flexOnEp = Assert.Throws<CommandException>(
+        var flexOnEp = Assert.ThrowsExactly<CommandException>(
             () => PlanSelection.ResolveResolverPlan(ResolverPlanChoice.FlexConsumption, "ElasticPremium"));
         Assert.Contains("Delete both the resolver Function App and the core App Service Plan", flexOnEp.Message, StringComparison.Ordinal);
 
-        var epOnFlex = Assert.Throws<CommandException>(
+        var epOnFlex = Assert.ThrowsExactly<CommandException>(
             () => PlanSelection.ResolveResolverPlan(ResolverPlanChoice.ElasticPremium, "FlexConsumption"));
         Assert.Contains("Delete both the resolver Function App and the core App Service Plan", epOnFlex.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public void ResolveResolverPlan_UnknownExistingTierFallsBackToDefault()
     {
-        Assert.Equal(ResolverPlanChoice.FlexConsumption, PlanSelection.ResolveResolverPlan(null, "PremiumV3"));
+        Assert.AreEqual(ResolverPlanChoice.FlexConsumption, PlanSelection.ResolveResolverPlan(null, "PremiumV3"));
     }
 
-    [Theory]
-    [InlineData("dev", "B1")]
-    [InlineData("Dev", "B1")]
-    [InlineData("development", "B1")]
-    [InlineData("prod", "S1")]
-    [InlineData("test", "S1")]
-    [InlineData("staging", "S1")]
+    [TestMethod]
+    [DataRow("dev", "B1")]
+    [DataRow("Dev", "B1")]
+    [DataRow("development", "B1")]
+    [DataRow("prod", "S1")]
+    [DataRow("test", "S1")]
+    [DataRow("staging", "S1")]
     public void ResolveManagementPlanSku_UsesEnvironmentDefaultWhenNothingExists(string environment, string expected)
     {
-        Assert.Equal(expected, PlanSelection.ResolveManagementPlanSku(null, null, environment));
+        Assert.AreEqual(expected, PlanSelection.ResolveManagementPlanSku(null, null, environment));
     }
 
-    [Theory]
-    [InlineData("dev")]
-    [InlineData("prod")]
+    [TestMethod]
+    [DataRow("dev")]
+    [DataRow("prod")]
     public void ResolveManagementPlanSku_PinsExistingSkuWhenNoExplicitSku(string environment)
     {
-        Assert.Equal("S1", PlanSelection.ResolveManagementPlanSku(null, "S1", environment));
+        Assert.AreEqual("S1", PlanSelection.ResolveManagementPlanSku(null, "S1", environment));
     }
 
-    [Fact]
+    [TestMethod]
     public void ResolveManagementPlanSku_ExplicitSkuWinsOverExistingAndDefault()
     {
-        Assert.Equal("P1v3", PlanSelection.ResolveManagementPlanSku("P1v3", "S1", "dev"));
+        Assert.AreEqual("P1v3", PlanSelection.ResolveManagementPlanSku("P1v3", "S1", "dev"));
     }
 
-    [Theory]
-    [InlineData("B1", true)]
-    [InlineData("S1", true)]
-    [InlineData("P1v3", true)]
-    [InlineData("F1", false)]
-    [InlineData("f1", false)]
-    [InlineData("D1", false)]
+    [TestMethod]
+    [DataRow("B1", true)]
+    [DataRow("S1", true)]
+    [DataRow("P1v3", true)]
+    [DataRow("F1", false)]
+    [DataRow("f1", false)]
+    [DataRow("D1", false)]
     public void SupportsAlwaysOn_RejectsFreeAndSharedTiers(string skuName, bool expected)
     {
-        Assert.Equal(expected, PlanSelection.SupportsAlwaysOn(skuName));
+        Assert.AreEqual(expected, PlanSelection.SupportsAlwaysOn(skuName));
     }
 
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("   ")]
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("")]
+    [DataRow("   ")]
     public void ParseResolverMaxSessionsOption_ReturnsNullForAbsentValue(string? value)
     {
-        Assert.Null(PlanSelection.ParseResolverMaxSessionsOption(value));
+        Assert.IsNull(PlanSelection.ParseResolverMaxSessionsOption(value));
     }
 
-    [Fact]
+    [TestMethod]
     public void ParseResolverMaxSessionsOption_ParsesValueInRange()
     {
-        Assert.Equal(16, PlanSelection.ParseResolverMaxSessionsOption("16"));
+        Assert.AreEqual(16, PlanSelection.ParseResolverMaxSessionsOption("16"));
     }
 
-    [Theory]
-    [InlineData("0")]
-    [InlineData("201")]
-    [InlineData("abc")]
+    [TestMethod]
+    [DataRow("0")]
+    [DataRow("201")]
+    [DataRow("abc")]
     public void ParseResolverMaxSessionsOption_ThrowsOutsideRange(string value)
     {
-        var exception = Assert.Throws<CommandException>(() => PlanSelection.ParseResolverMaxSessionsOption(value));
+        var exception = Assert.ThrowsExactly<CommandException>(() => PlanSelection.ParseResolverMaxSessionsOption(value));
         Assert.Contains("--resolver-max-sessions", exception.Message, StringComparison.Ordinal);
         Assert.Contains("1 to 200", exception.Message, StringComparison.Ordinal);
     }
 
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("   ")]
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("")]
+    [DataRow("   ")]
     public void ParseResolverMaxInstancesOption_ReturnsNullForAbsentValue(string? value)
     {
-        Assert.Null(PlanSelection.ParseResolverMaxInstancesOption(value));
+        Assert.IsNull(PlanSelection.ParseResolverMaxInstancesOption(value));
     }
 
-    [Theory]
-    [InlineData("0", 0)]
-    [InlineData("3", 3)]
+    [TestMethod]
+    [DataRow("0", 0)]
+    [DataRow("3", 3)]
     public void ParseResolverMaxInstancesOption_ParsesNonNegativeIntegers(string value, int expected)
     {
-        Assert.Equal(expected, PlanSelection.ParseResolverMaxInstancesOption(value));
+        Assert.AreEqual(expected, PlanSelection.ParseResolverMaxInstancesOption(value));
     }
 
-    [Theory]
-    [InlineData("-1")]
-    [InlineData("x")]
+    [TestMethod]
+    [DataRow("-1")]
+    [DataRow("x")]
     public void ParseResolverMaxInstancesOption_ThrowsOnInvalidValue(string value)
     {
-        var exception = Assert.Throws<CommandException>(() => PlanSelection.ParseResolverMaxInstancesOption(value));
+        var exception = Assert.ThrowsExactly<CommandException>(() => PlanSelection.ParseResolverMaxInstancesOption(value));
         Assert.Contains("--resolver-max-instances", exception.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [TestMethod]
     public void ResolveResolverMaxInstances_ReturnsNullWhenNothingRequested()
     {
-        Assert.Null(PlanSelection.ResolveResolverMaxInstances(null, ResolverPlanChoice.ElasticPremium));
-        Assert.Null(PlanSelection.ResolveResolverMaxInstances(null, ResolverPlanChoice.FlexConsumption));
+        Assert.IsNull(PlanSelection.ResolveResolverMaxInstances(null, ResolverPlanChoice.ElasticPremium));
+        Assert.IsNull(PlanSelection.ResolveResolverMaxInstances(null, ResolverPlanChoice.FlexConsumption));
     }
 
-    [Theory]
-    [InlineData(0)]
-    [InlineData(10)]
+    [TestMethod]
+    [DataRow(0)]
+    [DataRow(10)]
     public void ResolveResolverMaxInstances_MapsElasticPremiumToFunctionAppScaleLimit(int requested)
     {
-        Assert.Equal<(string ParameterName, int Value)?>(
+        Assert.AreEqual<(string ParameterName, int Value)?>(
             ("resolverMaxInstances", requested),
             PlanSelection.ResolveResolverMaxInstances(requested, ResolverPlanChoice.ElasticPremium));
     }
 
-    [Fact]
+    [TestMethod]
     public void ResolveResolverMaxInstances_RejectsElasticPremiumAbovePlanMaximum()
     {
-        var exception = Assert.Throws<CommandException>(
+        var exception = Assert.ThrowsExactly<CommandException>(
             () => PlanSelection.ResolveResolverMaxInstances(11, ResolverPlanChoice.ElasticPremium));
         Assert.Contains("Elastic Premium allows 0 (no cap) to 10", exception.Message, StringComparison.Ordinal);
     }
 
-    [Theory]
-    [InlineData(1)]
-    [InlineData(40)]
-    [InlineData(1000)]
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(40)]
+    [DataRow(1000)]
     public void ResolveResolverMaxInstances_MapsFlexConsumptionToMaximumInstanceCount(int requested)
     {
-        Assert.Equal<(string ParameterName, int Value)?>(
+        Assert.AreEqual<(string ParameterName, int Value)?>(
             ("resolverFlexMaximumInstanceCount", requested),
             PlanSelection.ResolveResolverMaxInstances(requested, ResolverPlanChoice.FlexConsumption));
     }
 
-    [Theory]
-    [InlineData(0)]
-    [InlineData(1001)]
+    [TestMethod]
+    [DataRow(0)]
+    [DataRow(1001)]
     public void ResolveResolverMaxInstances_RejectsFlexConsumptionOutsidePlatformRange(int requested)
     {
         // Flex Consumption has no "0 = no cap" value; the platform accepts 1 to 1000.
-        var exception = Assert.Throws<CommandException>(
+        var exception = Assert.ThrowsExactly<CommandException>(
             () => PlanSelection.ResolveResolverMaxInstances(requested, ResolverPlanChoice.FlexConsumption));
         Assert.Contains("Flex Consumption requires 1 to 1000", exception.Message, StringComparison.Ordinal);
     }

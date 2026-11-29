@@ -3,13 +3,14 @@ using NimBus.Core;
 using NimBus.Core.Endpoints;
 using NimBus.Core.Events;
 using NimBus.Core.Messages;
-using Xunit;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
+[TestClass]
 public sealed class EndpointContainerProvisionerTests
 {
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_CreatesMissingEndpointContainersWithEndpointDefaults()
     {
         var az = new FakeAzureCliRunner { ListResponse = "[\"messages\", \"BillingEndpoint\"]" };
@@ -19,8 +20,8 @@ public sealed class EndpointContainerProvisionerTests
 
         await sut.ApplyAsync(new TopologyOptions("nbdemo", "dev", "rg-test"), CancellationToken.None);
 
-        var create = Assert.Single(az.Commands, command => command.Contains("create"));
-        Assert.Equal(
+        var create = Assert.ContainsSingle(command => command.Contains("create"), az.Commands);
+        Assert.AreSequenceEqual(
             new[]
             {
                 "cosmosdb", "sql", "container", "create",
@@ -35,7 +36,7 @@ public sealed class EndpointContainerProvisionerTests
             create);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_UsesThePostfixedCosmosAccount()
     {
         var az = new FakeAzureCliRunner();
@@ -43,12 +44,13 @@ public sealed class EndpointContainerProvisionerTests
 
         await sut.ApplyAsync(new TopologyOptions("nbdemo", "dev", "rg-test", ResourceNamePostfix: "avk"), CancellationToken.None);
 
-        Assert.All(
-            az.Commands.Where(command => command.Contains("cosmosdb")),
-            command => Assert.Contains("cosmos-nbdemo-dev-avk", command));
+        foreach (var command in az.Commands.Where(command => command.Contains("cosmosdb")))
+        {
+            Assert.Contains("cosmos-nbdemo-dev-avk", command);
+        }
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_LeavesExistingContainersUntouched()
     {
         var az = new FakeAzureCliRunner { ListResponse = "[\"BillingEndpoint\", \"StorefrontEndpoint\"]" };
@@ -58,10 +60,10 @@ public sealed class EndpointContainerProvisionerTests
 
         await sut.ApplyAsync(new TopologyOptions("nbdemo", "dev", "rg-test"), CancellationToken.None);
 
-        Assert.DoesNotContain(az.Commands, command => command.Contains("create"));
+        Assert.DoesNotContain(command => command.Contains("create"), az.Commands);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_ContainerIdComparisonIsCaseSensitive()
     {
         // Cosmos container ids are case-sensitive: an existing 'billingendpoint'
@@ -72,20 +74,20 @@ public sealed class EndpointContainerProvisionerTests
 
         await sut.ApplyAsync(new TopologyOptions("nbdemo", "dev", "rg-test"), CancellationToken.None);
 
-        Assert.Single(az.Commands, command => command.Contains("create") && command.Contains("BillingEndpoint"));
+        Assert.ContainsSingle(command => command.Contains("create") && command.Contains("BillingEndpoint"), az.Commands);
     }
 
-    [Fact]
+    [TestMethod]
     public async Task ApplyAsync_ThrowsForReservedEndpointIdBeforeTouchingAzure()
     {
         var az = new FakeAzureCliRunner();
         var sut = new EndpointContainerProvisioner(az, () => new TestPlatform(
             new TestEndpoint("messages")));
 
-        await Assert.ThrowsAsync<ArgumentException>(() =>
+        await Assert.ThrowsExactlyAsync<ArgumentException>(() =>
             sut.ApplyAsync(new TopologyOptions("nbdemo", "dev", "rg-test"), CancellationToken.None));
 
-        Assert.Empty(az.Commands);
+        Assert.IsEmpty(az.Commands);
     }
 
     private sealed class FakeAzureCliRunner : IAzureCliRunner
