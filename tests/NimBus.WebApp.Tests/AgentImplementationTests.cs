@@ -1142,6 +1142,7 @@ public class AgentImplementationTests
     [DataRow("file:///etc/passwd#")]
     [DataRow("/etc/passwd")]
     [DataRow("other.json#/definitions/A")]
+    [DataRow("2026-11-30T00:00:00Z")]
     public async Task PostAgentEventTypes_file_or_relative_ref_is_rejected(string reference)
     {
         await AssertDefineRejectsExternalRef(RootRef(reference));

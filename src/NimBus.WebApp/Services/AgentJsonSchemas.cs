@@ -43,7 +43,13 @@ internal static class AgentJsonSchemas
         JToken root;
         try
         {
-            root = JToken.Parse(json);
+            // DateParseHandling.None keeps a date-shaped $ref value a String token, so the scan sees it.
+            using var reader = new JsonTextReader(new StringReader(json)) { DateParseHandling = DateParseHandling.None };
+            root = JToken.ReadFrom(reader);
+            while (reader.Read())
+            {
+                // Match JToken.Parse: content after the root token is a syntax error.
+            }
         }
         catch (JsonException)
         {
