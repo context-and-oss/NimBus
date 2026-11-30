@@ -73,11 +73,13 @@ public class ResolverSourceStampTests
     [TestMethod]
     [DataRow(MessageType.ErrorResponse, "billing", ResolutionStatus.Failed)]
     [DataRow(MessageType.ResolutionResponse, "Billing", ResolutionStatus.Completed)]
-    [DataRow(MessageType.PendingHandoffResponse, "Billing", ResolutionStatus.Pending)]
-    public async Task StampedResponse_FromTheStampedEndpoint_IsRecordedUnderIt(MessageType messageType, string stamp, ResolutionStatus expected)
+    [DataRow(MessageType.PendingHandoffResponse, "BILLING", ResolutionStatus.Pending)]
+    public async Task StampedResponse_FromTheStampedEndpoint_IsRecordedUnderTheStamp(MessageType messageType, string claimedFrom, ResolutionStatus expected)
     {
-        var message = CreateMessageContext(messageType, to: Constants.ResolverId, from: Victim);
-        message.NimBusSource = stamp;
+        // The claim matches the stamp case-insensitively; the record uses the stamp's
+        // spelling, never the sender's, so history is not split across storage keys.
+        var message = CreateMessageContext(messageType, to: Constants.ResolverId, from: claimedFrom);
+        message.NimBusSource = Victim;
 
         var outcome = await Handle(message);
 
@@ -90,15 +92,30 @@ public class ResolverSourceStampTests
     }
 
     [TestMethod]
-    public async Task StampedRequest_ToTheStampedEndpoint_IsRecordedPending()
+    [DataRow("Billing")]
+    [DataRow("billing")]
+    public async Task StampedRequest_ToTheStampedEndpoint_IsRecordedPendingUnderTheStamp(string claimedTo)
     {
-        var message = CreateMessageContext(MessageType.EventRequest, to: Victim, from: "Storefront");
+        var message = CreateMessageContext(MessageType.EventRequest, to: claimedTo, from: "Storefront");
         message.NimBusSource = Victim;
 
         var outcome = await Handle(message);
 
         Assert.AreEqual(0, message.DeadLetterCalls);
+        Assert.AreEqual(Victim, Assert.ContainsSingle(outcome.Store.StoredMessages).EndpointId);
         Assert.AreEqual(Victim, Assert.ContainsSingle(outcome.Store.PendingUploads).EndpointId);
+    }
+
+    [TestMethod]
+    public void DetermineEndpoint_PrefersTheStampOverTheClaimedSpelling()
+    {
+        var response = CreateMessageContext(MessageType.ErrorResponse, to: Constants.ResolverId, from: "billing");
+        response.NimBusSource = Victim;
+        var request = CreateMessageContext(MessageType.EventRequest, to: "BILLING", from: "Storefront");
+        request.NimBusSource = Victim;
+
+        Assert.AreEqual(Victim, ResolverService.DetermineEndpoint(response).endpointId);
+        Assert.AreEqual(Victim, ResolverService.DetermineEndpoint(request).endpointId);
     }
 
     [TestMethod]

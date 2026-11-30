@@ -719,10 +719,22 @@ public partial class ResolverService : IMessageHandler
     /// <remarks>
     /// A request (see <see cref="IsRequest"/>) is addressed to the subscriber, so its endpoint
     /// is <c>To</c>; anything else is a response from the subscriber, so its endpoint is
-    /// <c>From</c>. The role is always <see cref="EndpointRole.Subscriber"/>.
+    /// <c>From</c>. A stamped message (non-empty <see cref="UserPropertyName.NimBusSource"/>)
+    /// is attributed to the stamp instead: the Resolver has already checked that the claimed
+    /// endpoint matches it case-insensitively, and the stamp's spelling comes from the topology,
+    /// not the sender, so one endpoint's history is never split across spellings. The role is
+    /// always <see cref="EndpointRole.Subscriber"/>.
     /// </remarks>
-    internal static (string? endpointId, EndpointRole role) DetermineEndpoint(IReceivedMessage message) =>
-        (IsRequest(message.MessageType) ? message.To : message.From, EndpointRole.Subscriber);
+    internal static (string? endpointId, EndpointRole role) DetermineEndpoint(IReceivedMessage message)
+    {
+        var stamp = message.NimBusSource;
+        if (!string.IsNullOrEmpty(stamp))
+        {
+            return (stamp, EndpointRole.Subscriber);
+        }
+
+        return (IsRequest(message.MessageType) ? message.To : message.From, EndpointRole.Subscriber);
+    }
 
     // Failure-path variant of DetermineEndpoint: To, From or the message type may be absent on
     // the wire, and a missing endpoint only drops the metric tag.
@@ -862,10 +874,10 @@ public partial class ResolverService : IMessageHandler
         string? eventTypeId = null)
     {
         var auditType = audit.AuditType.ToString().ToLowerInvariant();
-        // RetryRequest is a request type, so DetermineEndpoint resolves to message.To.
-        // We use that directly to avoid recomputing; a caller that already knows the
-        // endpoint (the stale-copy audit) passes it explicitly.
-        var endpoint = endpointId ?? message.To;
+        // RetryRequest is a request type, so DetermineEndpoint resolves to the stamp or
+        // message.To; a caller that already knows the endpoint (the stale-copy audit)
+        // passes it explicitly.
+        var endpoint = endpointId ?? DetermineEndpointOrDefault(message);
         var startTimestamp = Stopwatch.GetTimestamp();
         using var activity = NimBusActivitySources.Resolver.StartActivity(
             "NimBus.Resolver.RecordAudit", ActivityKind.Internal);

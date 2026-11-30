@@ -46,6 +46,9 @@ In `ResolverService.Handle`, after the heartbeat diversion and before `CreateMes
   (`stamped source`, `claimed endpoint`, `message type`, `EventId`) and dead-letter with the
   stable reason `SourceMismatch` (constant `ResolverService.SourceMismatchDeadLetterReason`).
   Nothing is written, no notifier is called.
+- Stamped and matching: the message is recorded and notified under the stamp
+  (`DetermineEndpoint` prefers a non-empty `NimBusSource`), so a claim that differs only in
+  case cannot split an endpoint's history across storage keys.
 - Unstamped: unchanged.
 
 ### 3. Heartbeats (`NimBus.Resolver`)
