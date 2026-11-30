@@ -53,6 +53,7 @@
   <Folder Name="/Samples/CrmErpDemo/">
     <Project Path="../samples/CrmErpDemo/CrmErpDemo.AppHost/CrmErpDemo.AppHost.csproj" />
     <Project Path="../samples/CrmErpDemo/CrmErpDemo.Contracts/CrmErpDemo.Contracts.csproj" />
+    <Project Path="../samples/CrmErpDemo/CrmErpDemo.LoadTest/CrmErpDemo.LoadTest.csproj" />
     <Project Path="../samples/CrmErpDemo/CrmErpDemo.Provisioner/CrmErpDemo.Provisioner.csproj" />
     <Project Path="../samples/CrmErpDemo/PartnerPortal/PartnerPortal.csproj" />
   </Folder>
@@ -81,6 +82,7 @@
   </Folder>
   <Folder Name="/Tests/CrmErpDemo/">
     <Project Path="../tests/CrmErpDemo.AppHost.Tests/CrmErpDemo.AppHost.Tests.csproj" />
+    <Project Path="../tests/CrmErpDemo.LoadTest.Tests/CrmErpDemo.LoadTest.Tests.csproj" />
   </Folder>
   <Folder Name="/Tests/FailureAgent/">
     <Project Path="../tests/FailureAgent.Runner.Tests/FailureAgent.Runner.Tests.csproj" />
