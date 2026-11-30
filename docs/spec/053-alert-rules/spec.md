@@ -7,7 +7,8 @@ per tick and a threshold of 1–100 after a live measurement (§7). Revision 6 (
 the conditions `failure_occurrences`, `blocked_session` and `silence` (§5.1), measured on a live
 account (§7). Revision 7 (2026-11-23): Phase 3, the rule preview (§5.8), a classification category
 filter (§5.1), and firing rules on the Monitor wall and in the MCP worklist (§9), measured on a live
-account (§7). Target: a 5.x minor.
+account (§7). Revision 8 (2026-11-30): `fireAfterMinutes`, the time a condition must hold before the
+rule fires (§5.1, §5.4). Target: a 5.x minor.
 Baseline: master `108dd6c2` plus the endpoint alert webhooks delivered in the same pull request as
 this spec ([plan](../../plan/2026-11-16-alert-webhook.md)).
 Related: [Spec 051](../051-operations-agent-support/spec.md) §2 (the webhook this spec reuses),
@@ -104,6 +105,7 @@ Store queries a rule evaluator can reuse:
     "errorTextContains": "timeout",             // optional; ≤ 200 chars, case-insensitive
     "threshold": 5                              // 1–100 (§7)
   },
+  "fireAfterMinutes": 0,         // condition true this long before Firing; 0–60, 0 = at once (revision 8)
   "resolveAfterMinutes": 5,      // condition false this long before Resolved; 1–60
   "targets": [
     { "id": "t1", "type": "mail", "address": "erp-team@example.com" },
@@ -134,8 +136,10 @@ resolved the rule, and the docs could not promise that *resolved* meant *recover
 - "N failures in a period", counted even if they are resolved later, is a different question. It is
   the Phase 2 condition `failure_occurrences`, read from the message history (§9).
 
-**The Phase 2 conditions** (revision 6). Every kind resolves after `resolveAfterMinutes` of its
-condition being false; the API keeps only the fields the kind uses.
+**The Phase 2 conditions** (revision 6). Every kind fires after `fireAfterMinutes` of its condition
+being true and resolves after `resolveAfterMinutes` of it being false; the API keeps only the fields
+the kind uses. For `blocked_session` and `silence`, `fireAfterMinutes` adds to the kind's own
+`minutes`.
 
 | `kind` | Fields | Holds when | `value` in notices |
 |---|---|---|---|
@@ -236,6 +240,7 @@ docs recommend one for the critical endpoints (§11).
   "status": "Ok" | "Firing",
   "since": "2026-11-20T09:14:00Z",          // when the current status began
   "lastValue": 5,                           // last count, capped at the threshold ("≥ 5")
+  "conditionTrueSinceUtc": null,            // while Ok: first evaluation that found it true (revision 8)
   "conditionFalseSinceUtc": null,           // while Firing: first evaluation that found it false
   "updatedAtUtc": "2026-11-20T09:20:00Z",   // the last state write (not the last evaluation)
   "transitionSeq": 7,                       // numbers the transitions; part of each notice id
@@ -247,13 +252,24 @@ docs recommend one for the critical endpoints (§11).
 The rule's `version`, outside the state, is bumped by every definition and state write. The
 evaluator lease (§5.7) holds when the last tick was claimed and completed.
 
-- **Ok → Firing** when `lastValue >= threshold`. Notice: *opened*.
+- **Ok → Firing** when the condition has been true for `fireAfterMinutes` of continuous
+  observation (revision 8); with 0, at the first true evaluation. Notice: *opened*, with `sinceUtc`
+  the time of the transition, not the start of the run. The first true evaluation sets
+  `conditionTrueSinceUtc`. A false evaluation clears it, and a gap of more than two intervals
+  restarts it, as for the resolve time below. While the run lasts the rule is Ok; the page shows it
+  as Pending. A rule waiting out its run is not written each tick.
 - **Firing → Ok** when the condition has been false for `resolveAfterMinutes` of continuous
   observation. Notice: *resolved*, reason `cleared`. A true evaluation clears
   `conditionFalseSinceUtc`, and so does a gap of more than two intervals since the evaluator's
   previous completed tick: two false samples an hour apart don't prove the backlog stayed low.
+- Both times count evaluations a minute apart, and a timer is never exactly on the minute (measured
+  on a running WebApp: 59.9986 s between two ticks). A run that is short of its time by no more
+  than the claim slack (5 s) therefore counts as complete (revision 8); without that, a two-minute
+  time passed on the second tick or the third by chance.
 - No repeated notices while Firing: one *opened* notice, and the receiving tool tracks the incident
   (§13, answer 3). Retrying an undelivered notice is not a reminder: it is the same notice id.
+- Editing a rule's condition or disabling it clears `conditionTrueSinceUtc`. Editing only
+  `fireAfterMinutes` or `resolveAfterMinutes` keeps both runs.
 - Editing a Firing rule's condition, disabling it or deleting it closes the incident: a *resolved*
   notice with reason `rule_changed`, `rule_disabled` or `rule_deleted` goes to the targets the rule
   had, then the state resets to Ok (a deleted rule's notice is best-effort). The edit and the reset
@@ -369,7 +385,7 @@ every other endpoint-scoped path; tag `AlertRules`; NSwag generates the controll
 | PUT | `/{ruleId}` | Same. Existing targets keep their id and secret; new ones get a secret |
 | DELETE | `/{ruleId}` | Same |
 | GET | `/api/v1/alert-rules/firing` | Anyone; the endpoints the caller can read that have a Firing rule, for the endpoint list |
-| POST | `/preview` | Anyone who can read the endpoint (revision 7). Evaluates a draft condition and resolve time without saving: the value now, and for `failure_occurrences` and `silence` without categories, when it would have fired in the last 24 h, replayed minute by minute through the evaluator's state machine from message history. Backlog and blocked-session rules get no replay: deletes leave no trace and there is no past deferred count. Its own rate limit, 10 a minute per user (§7) |
+| POST | `/preview` | Anyone who can read the endpoint (revision 7). Evaluates a draft condition with its fire-after and resolve times without saving: the value now, and for `failure_occurrences` and `silence` without categories, when it would have fired in the last 24 h, replayed minute by minute through the evaluator's state machine from message history. Backlog and blocked-session rules get no replay: deletes leave no trace and there is no past deferred count. Its own rate limit, 10 a minute per user (§7) |
 
 Every `{ruleId}` call loads the rule by the endpoint in the URL and the rule id together, and
 answers 404 when the rule belongs to another endpoint, as subscription deletion binds its id to the
@@ -385,9 +401,11 @@ subscriptions, unchanged).
 - The rules table: name, condition in words ("≥ 5 failed events, error contains 'timeout'"), a
   status badge (Ok, Firing since 09:14), last value, last evaluated, targets (Owners only), and a ⋯
   menu (Edit, Disable, Delete), following the Manage pages' table and inspector drawer.
-- **New rule** opens the form in the drawer: name, filters, threshold, resolve-after, targets. The
-  form says in words what the backlog counts and that *resolved* means the failures were cleared. A
-  webhook target's secret is shown once with Copy, as for subscriptions.
+- **New rule** opens the form in the drawer: name, filters, threshold, fire-after, resolve-after,
+  targets. The form says in words what the backlog counts and that *resolved* means the failures
+  were cleared. A webhook target's secret is shown once with Copy, as for subscriptions.
+- A rule with a fire-after time says so under its condition, and shows **Pending since** a time
+  while its condition holds and that time has not passed (revision 8).
 - The endpoint list shows a small Firing marker beside an endpoint with a firing rule.
 
 ## 6. Existing deployments
@@ -472,7 +490,9 @@ minimum 60 s) is added only if a deployment needs it.
 ## 8. Tests
 
 - Conformance: §5.7.
-- Evaluator (in-memory store, fake clock): fires at the threshold and not below; resolves only
+- Evaluator (in-memory store, fake clock): fires at the threshold and not below; with
+  `fireAfterMinutes`, fires only after that long of continuous true, and a false evaluation or a
+  gap restarts it; resolves only
   after `resolveAfterMinutes` of continuous false; a true evaluation, or a gap of more than two
   intervals, restarts that time; one evaluation per minute when two evaluator instances share a
   store (one lease per tick); a quiet rule is not written; the read asks for at most `threshold`
@@ -629,3 +649,9 @@ Details and the measurement: [Phase 0 plan](../../plan/2026-11-21-spec-053-phase
   flag and count on the Monitor wall without rule names. The preview previews a draft
   (`/alert-rules/preview`) instead of a saved rule, and has its own rate limit after the
   measurement (§5.8, §7).
+- 2026-11-30, revision 8: the repo owner asked for a threshold that must hold for a time before the
+  rule fires, as Azure Monitor alert rules do. `fireAfterMinutes` (0–60, default 0) and
+  `state.conditionTrueSinceUtc` mirror the resolve time (§5.1, §5.4); every kind takes it; the
+  preview replays it; the mail names it and the webhook body is unchanged
+  ([plan](../../plan/2026-11-30-alert-rule-fire-after.md)). No storage migration: both fields live
+  in the stored JSON, and a rule without them fires at once as before.
