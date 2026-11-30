@@ -50,9 +50,31 @@ param integrationIntelligenceEnabled bool = false
 ])
 param sqlMode string = 'provision'
 
+// The SQL admin login and password: used only while the server accepts SQL logins. A server
+// created by nb has an Entra administrator and SQL authentication off, and needs neither.
 param sqlAdminLogin string = ''
 @secure()
 param sqlAdminPassword string = ''
+
+// How the apps sign in to a provisioned server (security finding M6, Spec 048 §5.3).
+// 'managed-identity' needs a contained database user per app, which only the nb CLI creates
+// (docs/deployment.md has the T-SQL for other tooling), so raw Bicep defaults to 'password'.
+@allowed([
+  'password'
+  'managed-identity'
+])
+param sqlAppAuth string = 'password'
+
+// The server's Entra administrator: object id, display login, principal type (User, Group or
+// Application) and tenant. Empty declares no administrators block.
+param sqlEntraAdminObjectId string = ''
+param sqlEntraAdminLogin string = ''
+param sqlEntraAdminPrincipalType string = ''
+param sqlEntraAdminTenantId string = ''
+
+// Entra authentication only (no SQL logins). Applies at server creation; an existing server is
+// switched with 'az sql server ad-only-auth enable'. Ignored without an Entra administrator.
+param sqlEntraOnly bool = false
 
 // External SQL connection string (sqlMode == 'external'), set as the Resolver's SqlConnection.
 // Ignored otherwise: a provisioned server's connection string is built below.
@@ -124,6 +146,11 @@ param allowPublicAccess bool = false
 // Microsoft.App/environments; Elastic Premium: Microsoft.Web/serverFarms).
 param privateEndpointSubnetId string = ''
 param resolverSubnetId string = ''
+
+// The WebApp's integration subnet (delegated to Microsoft.Web/serverFarms). Read here only by a
+// provisioned SQL server in public mode, which admits this subnet and resolverSubnetId through
+// virtual network rules; both need the Microsoft.Sql service endpoint.
+param managementSubnetId string = ''
 
 // Region of the private-endpoint subnet's virtual network. Empty means locationParam.
 param privateEndpointLocation string = ''
@@ -321,6 +348,17 @@ var networkValidation = !isPrivate
                       ? fail('Private networking needs a Premium Service Bus namespace; Standard has no private endpoints.')
                       : ''
 
+// A provisioned SQL server in public mode admits only the apps' subnets (security finding
+// M6): no allow-all-Azure rule, so both apps must join their subnets.
+var publicSqlNetwork = !isPrivate && storageProvider == 'sqlserver' && sqlMode == 'provision'
+var sqlNetworkValidation = !publicSqlNetwork
+  ? ''
+  : empty(resolverSubnetId)
+      ? fail('resolverSubnetId is required for a provisioned SQL server in public network mode: the server admits only the apps\' subnets. Use networkMode private otherwise.')
+      : empty(managementSubnetId)
+          ? fail('managementSubnetId is required for a provisioned SQL server in public network mode: the server admits only the apps\' subnets. Use networkMode private otherwise.')
+          : ''
+
 //##############################################
 //# Create Service Bus namespace
 //##############################################
@@ -383,14 +421,29 @@ module cosmosAccount 'templates/cosmosDB.bicep' = if (storageProvider == 'cosmos
 //##############################################
 
 module azureSql 'templates/azureSql.bicep' = if (storageProvider == 'sqlserver' && sqlMode == 'provision') {
-  name: 'azureSqlDeploy'
+  name: 'azureSqlDeploy${sqlNetworkValidation}'
   params: {
     serverName: effectiveSqlServerName
     databaseName: sqlDbName
     location: effectiveSqlLocation
     administratorLogin: sqlAdminLogin
     administratorPassword: sqlAdminPassword
+    entraAdminObjectId: sqlEntraAdminObjectId
+    entraAdminLogin: sqlEntraAdminLogin
+    entraAdminPrincipalType: sqlEntraAdminPrincipalType
+    entraAdminTenantId: sqlEntraAdminTenantId
+    entraOnly: sqlEntraOnly
     publicNetworkAccess: publicAccess
+    virtualNetworkRules: publicSqlNetwork ? [
+      {
+        name: 'nimbus-resolver'
+        subnetId: resolverSubnetId
+      }
+      {
+        name: 'nimbus-management'
+        subnetId: managementSubnetId
+      }
+    ] : []
   }
 }
 
@@ -552,7 +605,9 @@ var sqlResolverSecretSettings = storageProvider != 'sqlserver'
   ? {}
   : sqlMode == 'provision'
       ? {
-          SqlConnection: 'Server=tcp:${azureSql.outputs.serverFqdn},1433;Initial Catalog=${sqlDbName};User ID=${sqlAdminLogin};Password=${sqlAdminPassword};Encrypt=true;'
+          SqlConnection: sqlAppAuth == 'managed-identity'
+            ? 'Server=tcp:${azureSql.outputs.serverFqdn},1433;Initial Catalog=${sqlDbName};Authentication=Active Directory Managed Identity;Encrypt=true;'
+            : 'Server=tcp:${azureSql.outputs.serverFqdn},1433;Initial Catalog=${sqlDbName};User ID=${sqlAdminLogin};Password=${sqlAdminPassword};Encrypt=true;'
         }
       : {
           SqlConnection: sqlConnectionString
@@ -674,7 +729,7 @@ module resolverFunctionElastic 'templates/functionApp.bicep' = if (resolverPlan 
     settings: resolverappsettings
     secretSettings: resolverSecretSettings
     functionAppScaleLimit: resolverMaxInstances
-    virtualNetworkSubnetId: isPrivate ? resolverSubnetId : ''
+    virtualNetworkSubnetId: isPrivate || publicSqlNetwork ? resolverSubnetId : ''
     publicNetworkAccess: publicAccess
   }
   dependsOn: [
@@ -682,6 +737,7 @@ module resolverFunctionElastic 'templates/functionApp.bicep' = if (resolverPlan 
     peCosmos
     peSql
     peStorage
+    azureSql
   ]
 }
 
@@ -708,7 +764,7 @@ module resolverFunctionFlex 'templates/flexConsumptionFunctionApp.bicep' = if (r
     settings: resolverappsettings
     secretSettings: resolverSecretSettings
     maximumInstanceCount: resolverFlexMaximumInstanceCount
-    virtualNetworkSubnetId: isPrivate ? resolverSubnetId : ''
+    virtualNetworkSubnetId: isPrivate || publicSqlNetwork ? resolverSubnetId : ''
     publicNetworkAccess: publicAccess
   }
   dependsOn: [
@@ -716,6 +772,7 @@ module resolverFunctionFlex 'templates/flexConsumptionFunctionApp.bicep' = if (r
     peCosmos
     peSql
     peStorage
+    azureSql
   ]
 }
 

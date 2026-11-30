@@ -5,9 +5,30 @@
 param serverName string
 param databaseName string
 param location string
-param administratorLogin string
+
+// The SQL admin login and password. Used only while SQL authentication is on: a server
+// created with an Entra administrator and entraOnly accepts no SQL login.
+param administratorLogin string = ''
 @secure()
-param administratorPassword string
+param administratorPassword string = ''
+
+// The server's Entra administrator (security finding M6, Spec 048 §5.3). Empty declares no
+// administrators block, as raw Bicep deployments did before; the nb CLI always passes one.
+param entraAdminObjectId string = ''
+param entraAdminLogin string = ''
+@allowed([
+  ''
+  'User'
+  'Group'
+  'Application'
+])
+param entraAdminPrincipalType string = ''
+param entraAdminTenantId string = ''
+
+// Entra authentication only. A new server takes it at creation; an existing server is
+// switched by 'az sql server ad-only-auth enable' (nb --sql-entra-only), and nb then passes
+// the state it read so the template never changes it.
+param entraOnly bool = false
 
 @allowed([
   'Basic'
@@ -24,29 +45,43 @@ param skuName string = 'S0'
 ])
 param publicNetworkAccess string = 'Enabled'
 
+// Subnets the server admits through virtual network rules ({ name, subnetId }): the apps'
+// integration subnets in the public network state. Each needs the Microsoft.Sql service
+// endpoint. No allow-all-Azure firewall rule is declared in any state.
+param virtualNetworkRules array = []
+
+var hasEntraAdministrator = !empty(entraAdminObjectId)
+var sqlAuthenticationEnabled = !hasEntraAdministrator || !entraOnly
+
 resource sqlServer 'Microsoft.Sql/servers@2023-08-01-preview' = {
   name: serverName
   location: location
   properties: {
-    administratorLogin: administratorLogin
-    administratorLoginPassword: administratorPassword
+    administratorLogin: sqlAuthenticationEnabled ? administratorLogin : null
+    administratorLoginPassword: sqlAuthenticationEnabled ? administratorPassword : null
+    administrators: hasEntraAdministrator ? union({
+      administratorType: 'ActiveDirectory'
+      login: empty(entraAdminLogin) ? entraAdminObjectId : entraAdminLogin
+      sid: entraAdminObjectId
+      azureADOnlyAuthentication: entraOnly
+    }, empty(entraAdminPrincipalType) ? {} : {
+      principalType: entraAdminPrincipalType
+    }, empty(entraAdminTenantId) ? {} : {
+      tenantId: entraAdminTenantId
+    }) : null
     minimalTlsVersion: '1.2'
     publicNetworkAccess: publicNetworkAccess
   }
 }
 
-// Allow Azure services (App Service, Functions) to reach the server. The rule admits
-// every Azure tenant, so it exists only while public access does. An incremental
-// deployment does not delete it when it drops out of the template; the nb CLI deletes
-// it explicitly when a server switches to private.
-resource allowAzureRule 'Microsoft.Sql/servers/firewallRules@2023-08-01-preview' = if (publicNetworkAccess == 'Enabled') {
+resource vnetRules 'Microsoft.Sql/servers/virtualNetworkRules@2023-08-01-preview' = [for rule in virtualNetworkRules: {
   parent: sqlServer
-  name: 'AllowAllWindowsAzureIps'
+  name: rule.name
   properties: {
-    startIpAddress: '0.0.0.0'
-    endIpAddress: '0.0.0.0'
+    virtualNetworkSubnetId: rule.subnetId
+    ignoreMissingVnetServiceEndpoint: false
   }
-}
+}]
 
 resource sqlDatabase 'Microsoft.Sql/servers/databases@2023-08-01-preview' = {
   parent: sqlServer

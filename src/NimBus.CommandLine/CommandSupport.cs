@@ -214,7 +214,9 @@ internal sealed record InfrastructureOptions(
     TimeSpan? DnsWait = null,
     AlertMailDeployment? AlertMail = null,
     string? FuncStorageAccountName = null,
-    AlertWebhookDeployment? AlertWebhook = null);
+    AlertWebhookDeployment? AlertWebhook = null,
+    string? SqlEntraAdmin = null,
+    bool SqlEntraOnly = false);
 
 internal enum StorageProviderChoice
 {

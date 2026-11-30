@@ -34,7 +34,9 @@ internal static class SetupCommand
             var setupManagementPlanSku = setupCommand.Option("--management-plan-sku <SKU>", "SKU for the management App Service Plan hosting the WebApp. Defaults to the existing plan's SKU when one is deployed, otherwise 'B1' for dev/development and 'S1' for other environments.", CommandOptionType.SingleValue);
             var setupStorageProvider = setupCommand.Option("--storage-provider <PROVIDER>", "Storage provider for NimBus message persistence: cosmos | sqlserver. Defaults to 'cosmos' for backwards compatibility.", CommandOptionType.SingleValue);
             var setupSqlMode = setupCommand.Option("--sql-mode <MODE>", $"When --storage-provider is sqlserver: 'provision' deploys a new Azure SQL resource; 'external' reads the connection string from {DeploymentSecrets.SqlConnectionStringEnvironmentVariable}.", CommandOptionType.SingleValue);
-            var setupSqlAdminLogin = setupCommand.Option("--sql-admin-login <VALUE>", "SQL admin login when --sql-mode is 'provision'.", CommandOptionType.SingleValue);
+            var setupSqlAdminLogin = setupCommand.Option("--sql-admin-login <VALUE>", SqlEntraAdministrator.AdminLoginOptionDescription, CommandOptionType.SingleValue);
+            var setupSqlEntraAdmin = setupCommand.Option(SqlEntraAdministrator.EntraAdminOptionTemplate, SqlEntraAdministrator.EntraAdminOptionDescription, CommandOptionType.SingleValue);
+            var setupSqlEntraOnly = setupCommand.Option(SqlEntraAdministrator.EntraOnlyOptionTemplate, SqlEntraAdministrator.EntraOnlyOptionDescription, CommandOptionType.NoValue);
             var setupSqlServerName = setupCommand.Option("--sql-server-name <NAME>", "Override the SQL server name (default: 'sql-{solution-id}-{environment}'). Use this when the default DNS name is held in Azure's global namespace from a recent delete (24-72h cooldown).", CommandOptionType.SingleValue);
             var setupIdentityAdminEmail = setupCommand.Option("--identity-admin-email <EMAIL>", "When using --storage-provider sqlserver, enables username/password sign-in and seeds this email as the first admin on first boot.", CommandOptionType.SingleValue);
             var setupAssembly = setupCommand.Option("-a|--assembly <PATH>",
@@ -64,7 +66,9 @@ internal static class SetupCommand
                 var setupNetwork = setupNetworkOptions.Build();
                 var setupServiceBusCapacity = setupNetworkOptions.ServiceBusCapacity;
                 var setupDnsWait = setupNetworkOptions.DnsWait;
-                NetworkSelection.ValidateSyntax(setupNetwork);
+                var setupProvisionsSql = ParseStorageProvider(setupStorageProvider.Value()) == StorageProviderChoice.SqlServer
+                    && ParseSqlMode(setupSqlMode.Value()) == SqlProvisioningMode.Provision;
+                NetworkSelection.ValidateSyntax(setupNetwork, appSubnetsInPublicMode: setupProvisionsSql);
                 var setupDeploymentSecrets = DeploymentSecrets.Load();
                 var setupAlertMail = setupAlertMailOptions.Build(setupDeploymentSecrets);
                 var setupAlertWebhook = setupAlertWebhookOptions.Build(setupDeploymentSecrets);
@@ -89,11 +93,10 @@ internal static class SetupCommand
 
                 if (providerChoice == StorageProviderChoice.SqlServer)
                 {
+                    // The admin credentials are checked by the deployer once it has read the
+                    // server: only an existing server with SQL authentication on needs them.
                     if (sqlProvisioningMode == SqlProvisioningMode.External && string.IsNullOrWhiteSpace(secrets.SqlConnectionString))
                         throw new InvalidOperationException($"Environment variable '{DeploymentSecrets.SqlConnectionStringEnvironmentVariable}' is required when --sql-mode is 'external'.");
-                    if (sqlProvisioningMode == SqlProvisioningMode.Provision &&
-                        (string.IsNullOrWhiteSpace(setupSqlAdminLogin.Value()) || string.IsNullOrWhiteSpace(secrets.SqlAdminPassword)))
-                        throw new InvalidOperationException($"--sql-admin-login and environment variable '{DeploymentSecrets.SqlAdminPasswordEnvironmentVariable}' are required when --sql-mode is 'provision'.");
                 }
 
                 if (!string.IsNullOrWhiteSpace(setupIdentityAdminEmail.Value()) && string.IsNullOrWhiteSpace(secrets.IdentityAdminPassword))
@@ -126,7 +129,9 @@ internal static class SetupCommand
                     DnsWait: setupDnsWait,
                     AlertMail: setupAlertMail,
                     FuncStorageAccountName: setupFuncStorageAccountName.Value(),
-                    AlertWebhook: setupAlertWebhook);
+                    AlertWebhook: setupAlertWebhook,
+                    SqlEntraAdmin: setupSqlEntraAdmin.Value(),
+                    SqlEntraOnly: setupSqlEntraOnly.HasValue());
 
                 var topologyOptions = new TopologyOptions(solutionId.Value()!, environment.Value()!, resourceGroup.Value()!, setupNetworkOptions.ServiceBusNamespaceName, setupDnsWait, resourceNamePostfix.Value());
                 var appOptions = new AppDeploymentOptions(

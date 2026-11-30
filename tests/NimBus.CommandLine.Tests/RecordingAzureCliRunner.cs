@@ -33,6 +33,13 @@ internal sealed class RecordingAzureCliRunner : IAzureCliRunner
     /// </summary>
     public Func<IReadOnlyList<string>, bool>? FailWhen { get; set; }
 
+    /// <summary>
+    /// Optional: runs for every command that must succeed (EnsureSuccessAsync, deployments
+    /// included) before it is applied. Lets a stateful test fake react to changes, or throw to
+    /// interrupt a run at that command.
+    /// </summary>
+    public Action<IReadOnlyList<string>>? OnCommand { get; set; }
+
     public Task<JsonDocument> CaptureJsonAsync(IReadOnlyList<string> arguments, CancellationToken cancellationToken, string failureMessage)
     {
         Commands.Add(arguments.ToArray());
@@ -57,6 +64,7 @@ internal sealed class RecordingAzureCliRunner : IAzureCliRunner
         string failureMessage)
     {
         Commands.Add(arguments.ToArray());
+        OnCommand?.Invoke(arguments);
         return Task.CompletedTask;
     }
 
@@ -93,6 +101,9 @@ internal sealed class RecordingAzureCliRunner : IAzureCliRunner
             "appId" => "app-insights-app-id",
             "instrumentationKey" => InstrumentationKey,
             "documentEndpoint" => CosmosEndpoint,
+            // The SQL user step: each app identity's client id, and the caller's token.
+            "properties.clientId" => Guid.NewGuid().ToString(),
+            "accessToken" => SqlDeploymentFake.UserToken(SqlDeploymentFake.CallerObjectId, "operator@contoso.example"),
             _ => throw new InvalidOperationException($"Unexpected capture command: {string.Join(' ', arguments)}"),
         });
     }
@@ -104,6 +115,7 @@ internal sealed class RecordingAzureCliRunner : IAzureCliRunner
         string failureMessage)
     {
         Commands.Add(arguments.ToArray());
+        OnCommand?.Invoke(arguments);
 
         // A deployment with no secure parameters carries no @file reference at all.
         var parameterFileReferences = arguments.Where(argument => argument.StartsWith('@')).ToList();

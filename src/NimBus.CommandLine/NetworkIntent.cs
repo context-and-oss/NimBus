@@ -50,7 +50,8 @@ internal static class NetworkIntent
     private const string MonitorTag = "nimbus-network-monitor";
 
     /// <summary>
-    /// The tags that describe a network setup. Public mode stores only the mode; the
+    /// The tags that describe a network setup. Public mode stores the mode and, for a
+    /// provisioned SQL server, the two app subnets its virtual network rules admit; the
     /// namespace override is stored whenever one is in use.
     /// </summary>
     public static IReadOnlyDictionary<string, string> ToTags(NetworkOptions network, string? serviceBusNamespaceName)
@@ -61,11 +62,13 @@ internal static class NetworkIntent
         var state = TargetState(network.Mode ?? NetworkModeChoice.Public, network.AllowPublicAccess);
         Add(tags, ModeTag, ToTagValue(state));
 
+        // Public mode carries app subnets only for a provisioned SQL server (security finding M6).
+        Add(tags, ResolverSubnetTag, network.ResolverSubnetId);
+        Add(tags, WebAppSubnetTag, network.WebAppSubnetId);
+
         if (state != NetworkState.Public)
         {
             Add(tags, PrivateEndpointSubnetTag, network.PrivateEndpointSubnetId);
-            Add(tags, ResolverSubnetTag, network.ResolverSubnetId);
-            Add(tags, WebAppSubnetTag, network.WebAppSubnetId);
             if (network.DnsMode is { } dnsMode)
             {
                 Add(tags, DnsModeTag, NetworkSelection.ToParameterValue(dnsMode));
@@ -113,7 +116,11 @@ internal static class NetworkIntent
             && string.Equals(cleanup, CleanupPendingValue, StringComparison.OrdinalIgnoreCase);
         if (state == NetworkState.Public)
         {
-            return new StoredNetwork(state, new NetworkOptions(Mode: NetworkModeChoice.Public), namespaceName, cleanupPending);
+            return new StoredNetwork(
+                state,
+                new NetworkOptions(Mode: NetworkModeChoice.Public, ResolverSubnetId: Get(lookup, ResolverSubnetTag), WebAppSubnetId: Get(lookup, WebAppSubnetTag)),
+                namespaceName,
+                cleanupPending);
         }
 
         var linkedVnets = lookup

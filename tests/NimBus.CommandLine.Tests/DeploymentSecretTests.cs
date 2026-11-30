@@ -284,7 +284,8 @@ public sealed class DeploymentSecretTests
 
         Assert.Contains("storageProvider != 'sqlserver'", settings, StringComparison.Ordinal);
         Assert.Contains("sqlMode == 'provision'", settings, StringComparison.Ordinal);
-        Assert.Contains("SqlConnection: 'Server=tcp:${azureSql.outputs.serverFqdn},1433;", settings, StringComparison.Ordinal);
+        Assert.Contains("SqlConnection: sqlAppAuth == 'managed-identity'", settings, StringComparison.Ordinal);
+        Assert.Contains("? 'Server=tcp:${azureSql.outputs.serverFqdn},1433;", settings, StringComparison.Ordinal);
         Assert.Contains("SqlConnection: sqlConnectionString", settings, StringComparison.Ordinal);
 
         // Only the secure settings object may carry the connection string: the plain settings

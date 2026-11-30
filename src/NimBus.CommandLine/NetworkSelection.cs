@@ -65,8 +65,11 @@ internal sealed record ExistingServiceBus(string Tier, int Capacity, string? Pub
     public bool IsPublicAccessDisabled => string.Equals(PublicNetworkAccess, "Disabled", StringComparison.OrdinalIgnoreCase);
 }
 
-/// <summary>A customer subnet as read from Azure: its name, its VNet's region and its delegations.</summary>
-internal sealed record SubnetInfo(string Id, string Name, string VnetLocation, IReadOnlyList<string> Delegations);
+/// <summary>
+/// A customer subnet as read from Azure: its name, its VNet's region, its delegations and its
+/// service endpoints (null when not read).
+/// </summary>
+internal sealed record SubnetInfo(string Id, string Name, string VnetLocation, IReadOnlyList<string> Delegations, IReadOnlyList<string>? ServiceEndpoints = null);
 
 /// <summary>
 /// Pure rules for the private networking options (spec 034): what private mode requires,
@@ -77,6 +80,7 @@ internal static class NetworkSelection
 {
     public const string FlexDelegation = "Microsoft.App/environments";
     public const string AppServiceDelegation = "Microsoft.Web/serverFarms";
+    public const string SqlServiceEndpoint = "Microsoft.Sql";
 
     private static readonly int[] ServiceBusCapacities = { 1, 2, 4, 8, 16 };
 
@@ -168,13 +172,18 @@ internal static class NetworkSelection
     /// this version cannot deliver. Completeness is checked by <see cref="ValidateOptions"/>
     /// once the command line is merged with the recorded setup.
     /// </summary>
-    public static void ValidateSyntax(NetworkOptions network)
+    /// <param name="network">The options given on the command line.</param>
+    /// <param name="appSubnetsInPublicMode">
+    /// True for a provisioned SQL server: its public mode takes the two app subnets
+    /// (security finding M6), so they are not private-only there.
+    /// </param>
+    public static void ValidateSyntax(NetworkOptions network, bool appSubnetsInPublicMode = false)
     {
         ArgumentNullException.ThrowIfNull(network);
 
         if (network.Mode == NetworkModeChoice.Public)
         {
-            RejectPrivateOnlyOptions(network);
+            RejectPrivateOnlyOptions(network, appSubnetsInPublicMode);
         }
 
         CheckSubnetIdFormat(network.PrivateEndpointSubnetId, "--private-endpoint-subnet-id");
@@ -187,13 +196,18 @@ internal static class NetworkSelection
     /// Checks the effective network options (command line merged with the recorded setup)
     /// before any deployment side effect.
     /// </summary>
-    public static void ValidateOptions(NetworkOptions network)
+    public static void ValidateOptions(NetworkOptions network, bool appSubnetsInPublicMode = false)
     {
         ArgumentNullException.ThrowIfNull(network);
 
         if (network.Mode != NetworkModeChoice.Private)
         {
-            RejectPrivateOnlyOptions(network);
+            RejectPrivateOnlyOptions(network, appSubnetsInPublicMode);
+            if (appSubnetsInPublicMode)
+            {
+                RequirePublicSqlSubnets(network);
+            }
+
             return;
         }
 
@@ -252,9 +266,62 @@ internal static class NetworkSelection
         CheckMonitorPrivateLinkSupported(network.MonitorPrivateLink);
     }
 
-    private static void RejectPrivateOnlyOptions(NetworkOptions network)
+    /// <summary>
+    /// A provisioned SQL server in public mode admits exactly the apps' two subnets through
+    /// virtual network rules (security finding M6), so both are required.
+    /// </summary>
+    public static void RequirePublicSqlSubnets(NetworkOptions network)
     {
-        var privateOnly = PrivateOnlyOptionsGiven(network).ToList();
+        ArgumentNullException.ThrowIfNull(network);
+
+        if (string.IsNullOrWhiteSpace(network.ResolverSubnetId) || string.IsNullOrWhiteSpace(network.WebAppSubnetId))
+        {
+            throw new CommandException(
+                "A provisioned SQL server in public network mode admits only the apps' own subnets, so both --resolver-subnet-id and --webapp-subnet-id are required " +
+                "(each with the Microsoft.Sql service endpoint; recorded on the resource group for later runs). " +
+                "Pass the two subnet options, or use --network-mode private.");
+        }
+
+        CheckSubnetIdFormat(network.ResolverSubnetId, "--resolver-subnet-id");
+        CheckSubnetIdFormat(network.WebAppSubnetId, "--webapp-subnet-id");
+        if (string.Equals(network.ResolverSubnetId!.Trim(), network.WebAppSubnetId!.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            throw new CommandException(
+                "--resolver-subnet-id and --webapp-subnet-id must be two different subnets: each app's integration subnet carries its own delegation.");
+        }
+    }
+
+    /// <summary>
+    /// Checks an app subnet of a public provisioned SQL deployment: the delegation and region
+    /// rules of <see cref="ValidateSubnet"/>, the Microsoft.Sql service endpoint the server's
+    /// virtual network rule needs, and its VNet in the SQL server's region.
+    /// </summary>
+    public static void ValidatePublicSqlSubnet(SubnetInfo subnet, SubnetRole role, ResolverPlanChoice resolverPlan, string? appLocation, string? sqlLocation)
+    {
+        ArgumentNullException.ThrowIfNull(subnet);
+
+        ValidateSubnet(subnet, role, resolverPlan, appLocation);
+        var option = role == SubnetRole.Resolver ? "--resolver-subnet-id" : "--webapp-subnet-id";
+        if (!(subnet.ServiceEndpoints ?? Array.Empty<string>()).Contains(SqlServiceEndpoint, StringComparer.OrdinalIgnoreCase))
+        {
+            throw new CommandException(
+                $"The subnet '{subnet.Id}' ({option}) has no {SqlServiceEndpoint} service endpoint, which the SQL server's virtual network rule needs. " +
+                $"Add it with 'az network vnet subnet update --ids {subnet.Id} --service-endpoints {SqlServiceEndpoint}' (keep any endpoints it already has).");
+        }
+
+        if (sqlLocation is not null && !SameRegion(subnet.VnetLocation, sqlLocation))
+        {
+            throw new CommandException(
+                $"The subnet '{subnet.Id}' ({option}) is in a VNet in {subnet.VnetLocation}, but the SQL server is in {sqlLocation}. " +
+                $"A {SqlServiceEndpoint} service endpoint reaches servers in its own region only.");
+        }
+    }
+
+    private static void RejectPrivateOnlyOptions(NetworkOptions network, bool appSubnetsInPublicMode = false)
+    {
+        var privateOnly = PrivateOnlyOptionsGiven(network)
+            .Where(option => !appSubnetsInPublicMode || option is not ("--resolver-subnet-id" or "--webapp-subnet-id"))
+            .ToList();
         if (privateOnly.Count > 0)
         {
             throw new CommandException(

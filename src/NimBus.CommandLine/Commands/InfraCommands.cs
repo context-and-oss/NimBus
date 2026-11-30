@@ -33,7 +33,9 @@ internal static class InfraCommands
                 var webAppVersion = applyCommand.Option("--webapp-version <VALUE>", "Version string stored in the web app settings.", CommandOptionType.SingleValue);
                 var storageProvider = applyCommand.Option("--storage-provider <PROVIDER>", "Storage provider for NimBus message persistence: cosmos | sqlserver. Defaults to 'cosmos' for backwards compatibility.", CommandOptionType.SingleValue);
                 var sqlMode = applyCommand.Option("--sql-mode <MODE>", $"When --storage-provider is sqlserver: 'provision' deploys a new Azure SQL resource; 'external' reads the connection string from {DeploymentSecrets.SqlConnectionStringEnvironmentVariable}.", CommandOptionType.SingleValue);
-                var sqlAdminLogin = applyCommand.Option("--sql-admin-login <VALUE>", "SQL admin login when --sql-mode is 'provision'.", CommandOptionType.SingleValue);
+                var sqlAdminLogin = applyCommand.Option("--sql-admin-login <VALUE>", SqlEntraAdministrator.AdminLoginOptionDescription, CommandOptionType.SingleValue);
+                var sqlEntraAdmin = applyCommand.Option(SqlEntraAdministrator.EntraAdminOptionTemplate, SqlEntraAdministrator.EntraAdminOptionDescription, CommandOptionType.SingleValue);
+                var sqlEntraOnly = applyCommand.Option(SqlEntraAdministrator.EntraOnlyOptionTemplate, SqlEntraAdministrator.EntraOnlyOptionDescription, CommandOptionType.NoValue);
                 var sqlServerName = applyCommand.Option("--sql-server-name <NAME>", "Override the SQL server name (default: 'sql-{solution-id}-{environment}'). Use this when the default DNS name is held in Azure's global namespace from a recent delete (24-72h cooldown).", CommandOptionType.SingleValue);
                 var resolverPlan = applyCommand.Option("--resolver-plan <PLAN>", "Hosting plan for the resolver Function App: ElasticPremium | FlexConsumption. Defaults to the existing plan when one is deployed, otherwise 'FlexConsumption' (FC1, scale-to-zero Linux). 'ElasticPremium' (EP1, Windows) remains available.", CommandOptionType.SingleValue);
                 var resolverMaxSessions = applyCommand.Option("--resolver-max-sessions <N>", "Resolver Service Bus session concurrency per instance (1-200). Defaults to the template value (16). Applied as a template-owned host override.", CommandOptionType.SingleValue);
@@ -62,11 +64,11 @@ internal static class InfraCommands
 
                     if (providerChoice == StorageProviderChoice.SqlServer)
                     {
+                        // A provisioned server needs the admin login and password only while it
+                        // exists with SQL authentication on; the deployer checks that once it
+                        // has read the server.
                         if (sqlProvisioningMode == SqlProvisioningMode.External && string.IsNullOrWhiteSpace(secrets.SqlConnectionString))
                             throw new InvalidOperationException($"Environment variable '{DeploymentSecrets.SqlConnectionStringEnvironmentVariable}' is required when --sql-mode is 'external'.");
-                        if (sqlProvisioningMode == SqlProvisioningMode.Provision &&
-                            (string.IsNullOrWhiteSpace(sqlAdminLogin.Value()) || string.IsNullOrWhiteSpace(secrets.SqlAdminPassword)))
-                            throw new InvalidOperationException($"--sql-admin-login and environment variable '{DeploymentSecrets.SqlAdminPasswordEnvironmentVariable}' are required when --sql-mode is 'provision'.");
                     }
 
                     var options = new InfrastructureOptions(
@@ -92,7 +94,9 @@ internal static class InfraCommands
                         DnsWait: networkOptions.DnsWait,
                         AlertMail: alertMail,
                         FuncStorageAccountName: funcStorageAccountName.Value(),
-                        AlertWebhook: alertWebhook);
+                        AlertWebhook: alertWebhook,
+                        SqlEntraAdmin: sqlEntraAdmin.Value(),
+                        SqlEntraOnly: sqlEntraOnly.HasValue());
 
                     await deployer.ApplyAsync(options, cancellationToken).ConfigureAwait(false);
                     return 0;

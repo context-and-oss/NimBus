@@ -22,6 +22,15 @@ param cosmosAccountEndpoint string = ''
 @secure()
 param sqlConnectionString string = ''
 param serviceBusFullyQualifiedNamespace string
+
+// How sqlConnectionString signs in to a provisioned server (security finding M6, Spec 048
+// §5.3). With 'managed-identity' the string carries no password and the WebApp's managed
+// identity needs a contained database user, which only the nb CLI creates.
+@allowed([
+  'password'
+  'managed-identity'
+])
+param sqlAppAuth string = 'password'
 // Region for new resources. Defaults to the resource group's region; existing resources
 // keep theirs through the per-resource overrides below.
 param locationParam string = resourceGroup().location
@@ -93,6 +102,8 @@ param privateEndpointSubnetId string = ''
 param privateEndpointLocation string = ''
 
 // The WebApp's outbound (VNet integration) subnet, delegated to Microsoft.Web/serverFarms.
+// Required in private mode, and in public mode for a provisioned SQL server, which admits
+// only the apps' subnets. The WebApp joins it whenever it is given.
 param managementSubnetId string = ''
 
 @allowed([
@@ -169,6 +180,11 @@ var validStorageInput = (hasCosmos && !hasSql) || (!hasCosmos && hasSql)
 
 #disable-next-line BCP088
 var storageValidation = validStorageInput ? '' : '[ERROR] Exactly one of cosmosAccountEndpoint or sqlConnectionString must be provided.'
+
+// A managed-identity string must not smuggle the admin password back into an app setting.
+var sqlAuthValidation = sqlAppAuth == 'managed-identity' && contains(toLower(sqlConnectionString), 'password=')
+  ? fail('sqlConnectionString must not contain a password when sqlAppAuth is managed-identity.')
+  : ''
 
 var coreWebAppSettings = [
   {
@@ -368,7 +384,7 @@ var preservedOperatorAppSettings = map(
 var webappsettingsFinal = concat(webappsettings, preservedOperatorAppSettings)
 
 module webAppModule 'templates/webApp.bicep' = {
-  name: 'webAppDeploy${networkValidation}'
+  name: 'webAppDeploy${networkValidation}${sqlAuthValidation}'
   params: {
     appName:managementWebAppName
     appServicePlanId:'/subscriptions/${subscription().subscriptionId}/resourceGroups/${resourceGroup().name}/providers/Microsoft.Web/serverfarms/${appServicePlanName}'
@@ -376,7 +392,7 @@ module webAppModule 'templates/webApp.bicep' = {
     alwaysOn: alwaysOnEnabled
     settings:webappsettingsFinal
     secretSettings: webAppSecretSettings
-    virtualNetworkSubnetId: isPrivate ? managementSubnetId : ''
+    virtualNetworkSubnetId: managementSubnetId
     publicNetworkAccess: publicAccess
   }
 }
