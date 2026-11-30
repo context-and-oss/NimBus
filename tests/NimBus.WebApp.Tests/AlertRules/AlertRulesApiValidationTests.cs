@@ -124,6 +124,32 @@ public sealed partial class AlertRulesApiTests
             "condition is required.");
 
     [TestMethod]
+    [DataRow(-1)]
+    [DataRow(61)]
+    public async Task FireAfterMinutes_must_be_0_to_60(int minutes)
+    {
+        var request = Request();
+        request.FireAfterMinutes = minutes;
+
+        CollectionAssert.Contains(Invalid(await Sut().PostEndpointAlertRuleAsync(request, Endpoint)), "fireAfterMinutes must be 0 to 60.");
+        CollectionAssert.Contains(
+            Invalid(await Sut().PostEndpointAlertRulePreviewAsync(
+                new Api.AlertRulePreviewRequest { Condition = new Api.AlertRuleCondition { Threshold = 1 }, FireAfterMinutes = minutes, ResolveAfterMinutes = 5 }, Endpoint)),
+            "fireAfterMinutes must be 0 to 60.");
+    }
+
+    [TestMethod]
+    [DataRow(0)]
+    [DataRow(60)]
+    public async Task FireAfterMinutes_of_0_to_60_is_accepted(int minutes)
+    {
+        var request = Request();
+        request.FireAfterMinutes = minutes;
+
+        Assert.AreEqual(minutes, Ok(await Sut().PostEndpointAlertRuleAsync(request, Endpoint)).Rule.FireAfterMinutes);
+    }
+
+    [TestMethod]
     [DataRow(0)]
     [DataRow(61)]
     public async Task ResolveAfterMinutes_must_be_1_to_60(int minutes)

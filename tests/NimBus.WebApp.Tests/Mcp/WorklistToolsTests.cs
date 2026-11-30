@@ -250,7 +250,7 @@ public class WorklistToolsTests
         });
     }
 
-    private static async Task FireRuleAsync(InMemoryMessageStore store, string endpointId, string ruleId, string name, int minutesAgo)
+    private static async Task FireRuleAsync(InMemoryMessageStore store, string endpointId, string ruleId, string name, int minutesAgo, int fireAfterMinutes = 0)
     {
         var at = DateTime.UtcNow.AddMinutes(-minutesAgo);
         var rule = (await store.TrySaveAlertRuleDefinition(new AlertRule
@@ -260,6 +260,7 @@ public class WorklistToolsTests
             Name = name,
             Enabled = true,
             Condition = new AlertRuleCondition { Kind = AlertRuleConditionKinds.FailureOccurrences, Threshold = 5, WindowMinutes = 15 },
+            FireAfterMinutes = fireAfterMinutes,
             ResolveAfterMinutes = 5,
             Targets = [new AlertRuleTarget { TargetId = "t1", Type = AlertRuleTargetType.Mail, Address = "team@example.com" }],
             CreatedBy = "owner",
@@ -279,7 +280,7 @@ public class WorklistToolsTests
             p.Endpoints.Hidden = [Erp];
         });
         var store = host.Get<InMemoryMessageStore>();
-        await FireRuleAsync(store, Crm, "r-new", "CRM spike", minutesAgo: 5);
+        await FireRuleAsync(store, Crm, "r-new", "CRM spike", minutesAgo: 5, fireAfterMinutes: 10);
         await FireRuleAsync(store, Crm, "r-old", "CRM backlog", minutesAgo: 40);
         await FireRuleAsync(store, Erp, "r-hidden", "ERP hidden rule", minutesAgo: 10);
         await FireRuleAsync(store, Billing, "r-secret", "Billing secret rule", minutesAgo: 10);
@@ -290,6 +291,7 @@ public class WorklistToolsTests
         var rules = json.GetProperty("firingRules").EnumerateArray().ToArray();
         CollectionAssert.AreEqual(new[] { "r-old", "r-new" }, rules.Select(r => r.GetProperty("ruleId").GetString()).ToArray());
         Assert.AreEqual("5 or more failures in 15 min", rules[0].GetProperty("condition").GetString());
+        Assert.AreEqual("5 or more failures in 15 min, held for 10 min", rules[1].GetProperty("condition").GetString());
         Assert.AreEqual("failure_occurrences", rules[0].GetProperty("kind").GetString());
         Assert.AreEqual(5, rules[0].GetProperty("value").GetInt32());
         var action = rules[0].GetProperty("nextActions").EnumerateArray().Single();

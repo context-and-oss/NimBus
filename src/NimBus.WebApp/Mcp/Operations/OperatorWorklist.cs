@@ -171,7 +171,7 @@ public sealed class OperatorWorklist
                         rule.RuleId,
                         rule.Name,
                         rule.Condition.Kind,
-                        AlertRuleText.DescribeCondition(rule.Condition),
+                        AlertRuleText.DescribeCondition(rule.Condition, rule.FireAfterMinutes),
                         rule.State.SinceUtc is { } since ? OperatorProjection.Utc(since) : null,
                         rule.State.LastValue,
                         OperatorNextActions.ForFiringRule(OperatorProjection.EndpointAlertsUrl(_http?.HttpContext?.Request, endpointId))));

@@ -156,6 +156,19 @@ public class AlertRuleNoticeTests
     }
 
     [TestMethod]
+    public void The_mail_names_the_time_the_condition_had_to_hold()
+    {
+        var composer = new AlertMailComposer(new AlertMailOptions());
+
+        var held = composer.ComposeRuleNotice(Notice() with { FireAfterMinutes = 10 }, "team@example.com");
+        var atOnce = composer.ComposeRuleNotice(Notice(), "team@example.com");
+
+        StringAssert.Contains(held.TextBody, "with an error containing \"timeout\", held for 10 min");
+        StringAssert.Contains(held.HtmlBody, "held for 10 min");
+        Assert.IsFalse(atOnce.TextBody.Contains("held for", StringComparison.Ordinal), "A rule that fires at once has no hold to name.");
+    }
+
+    [TestMethod]
     public void The_resolved_mail_says_why()
     {
         var mail = new AlertMailComposer(new AlertMailOptions())

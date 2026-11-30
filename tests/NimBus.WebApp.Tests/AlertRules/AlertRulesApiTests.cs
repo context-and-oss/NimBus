@@ -99,6 +99,18 @@ public sealed partial class AlertRulesApiTests
         return (await _store.GetAlertRule(Endpoint, ruleId))!;
     }
 
+    /// <summary>The rule as the evaluator leaves it after a first true evaluation of a rule with a fire-after time.</summary>
+    private async Task<DateTime> MakePending(string ruleId)
+    {
+        var rule = (await _store.GetAlertRule(Endpoint, ruleId))!;
+        var state = rule.State.Clone();
+        var now = _time.GetUtcNow().UtcDateTime;
+        Assert.IsTrue(AlertRuleEvaluator.Apply(rule, state, new ConditionReading(true, rule.Condition.Threshold, VolatileValue: false), now, gap: false));
+        Assert.AreEqual(AlertRuleStatus.Ok, state.Status);
+        await _store.TrySaveAlertRuleState(Endpoint, ruleId, rule.Version, state);
+        return now;
+    }
+
     [TestMethod]
     public async Task Creating_a_rule_stores_it_and_returns_each_webhook_secret_once()
     {
@@ -218,6 +230,56 @@ public sealed partial class AlertRulesApiTests
 
         var stored = (await _store.GetAlertRule(Endpoint, created.Rule.Id))!;
         Assert.AreEqual(AlertRuleResolveReasons.RuleDisabled, stored.State.PendingNotices.Single().Reason);
+    }
+
+    [TestMethod]
+    public async Task The_fire_after_time_is_stored_and_a_rule_waiting_it_out_says_since_when()
+    {
+        var request = Request();
+        request.FireAfterMinutes = 10;
+        var created = Ok(await Sut().PostEndpointAlertRuleAsync(request, Endpoint));
+        Assert.AreEqual(10, created.Rule.FireAfterMinutes);
+        Assert.AreEqual(10, (await _store.GetAlertRule(Endpoint, created.Rule.Id))!.FireAfterMinutes);
+        StringAssert.Contains(_audit.Logged.Single().Data, "\"fireAfterMinutes\":10");
+
+        var trueSince = await MakePending(created.Rule.Id);
+
+        var listed = Ok(await Sut().GetEndpointAlertRulesAsync(Endpoint)).Rules.Single();
+        Assert.AreEqual("Ok", listed.State.Status);
+        Assert.AreEqual(trueSince, listed.State.ConditionTrueSinceUtc);
+    }
+
+    [TestMethod]
+    public async Task Changing_the_condition_of_a_rule_waiting_out_its_fire_after_time_starts_it_again()
+    {
+        var request = Request();
+        request.FireAfterMinutes = 10;
+        var created = Ok(await Sut().PostEndpointAlertRuleAsync(request, Endpoint));
+        await MakePending(created.Rule.Id);
+        var changed = Request(threshold: 10);
+        changed.FireAfterMinutes = 10;
+
+        Ok(await Sut().PutEndpointAlertRuleAsync(changed, Endpoint, created.Rule.Id));
+
+        var stored = (await _store.GetAlertRule(Endpoint, created.Rule.Id))!;
+        Assert.IsNull(stored.State.ConditionTrueSinceUtc, "The time the old condition held says nothing about the new one.");
+        Assert.AreEqual(0, stored.State.PendingNotices.Count, "A rule that never fired has no incident to close.");
+    }
+
+    [TestMethod]
+    public async Task Changing_only_the_fire_after_time_keeps_the_time_the_condition_has_held()
+    {
+        var request = Request();
+        request.FireAfterMinutes = 10;
+        var created = Ok(await Sut().PostEndpointAlertRuleAsync(request, Endpoint));
+        var trueSince = await MakePending(created.Rule.Id);
+        request.FireAfterMinutes = 20;
+
+        Ok(await Sut().PutEndpointAlertRuleAsync(request, Endpoint, created.Rule.Id));
+
+        var stored = (await _store.GetAlertRule(Endpoint, created.Rule.Id))!;
+        Assert.AreEqual(20, stored.FireAfterMinutes);
+        Assert.AreEqual(trueSince, stored.State.ConditionTrueSinceUtc);
     }
 
     [TestMethod]

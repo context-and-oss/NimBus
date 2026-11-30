@@ -34,7 +34,7 @@ public sealed class AlertRuleEvaluatorTests
         NullLogger<AlertRuleEvaluator>.Instance,
         instance);
 
-    private async Task<AlertRule> CreateRule(int threshold = 3, int resolveAfterMinutes = 5, bool enabled = true, string? errorText = null)
+    private async Task<AlertRule> CreateRule(int threshold = 3, int resolveAfterMinutes = 5, bool enabled = true, string? errorText = null, int fireAfterMinutes = 0)
     {
         var rule = new AlertRule
         {
@@ -43,6 +43,7 @@ public sealed class AlertRuleEvaluatorTests
             Name = "ERP backlog",
             Enabled = enabled,
             Condition = new AlertRuleCondition { Threshold = threshold, ErrorTextContains = errorText },
+            FireAfterMinutes = fireAfterMinutes,
             ResolveAfterMinutes = resolveAfterMinutes,
             Targets = [new AlertRuleTarget { TargetId = "t1", Type = AlertRuleTargetType.Webhook, Url = "https://hooks.example.com/a" }],
             CreatedBy = "owner",
@@ -144,6 +145,122 @@ public sealed class AlertRuleEvaluatorTests
         await Tick();
 
         Assert.AreEqual(afterFirst, (await Reload(rule)).Version, "Nothing changed, so nothing was written.");
+    }
+
+    [TestMethod]
+    public async Task A_rule_with_a_fire_after_time_fires_only_once_the_condition_has_held_that_long()
+    {
+        var rule = await CreateRule(threshold: 1, fireAfterMinutes: 3);
+        await Fail("e1");
+
+        await Tick();
+        var pending = await Reload(rule);
+        Assert.AreEqual(AlertRuleStatus.Ok, pending.State.Status);
+        Assert.AreEqual(_time.GetUtcNow().UtcDateTime, pending.State.ConditionTrueSinceUtc);
+        Assert.AreEqual(1, pending.State.LastValue);
+
+        await Tick();
+        await Tick();
+        var waiting = await Reload(rule);
+        Assert.AreEqual(AlertRuleStatus.Ok, waiting.State.Status, "Two minutes of true are not three.");
+        Assert.AreEqual(pending.Version, waiting.Version, "A rule waiting out its fire-after time is not written each tick.");
+        Assert.AreEqual(0, _webhooks.Sent.Count);
+
+        await Tick();
+
+        var firing = await Reload(rule);
+        Assert.AreEqual(AlertRuleStatus.Firing, firing.State.Status);
+        Assert.IsNull(firing.State.ConditionTrueSinceUtc);
+        Assert.AreEqual(_time.GetUtcNow().UtcDateTime, firing.State.SinceUtc, "Firing begins when the rule fires, not when the condition first held.");
+        var notice = _webhooks.Sent.Single().Notice;
+        Assert.AreEqual(AlertRuleStatus.Firing, notice.Status);
+        Assert.AreEqual(3, notice.FireAfterMinutes);
+        Assert.AreEqual(1, firing.State.Transitions.Count);
+    }
+
+    [TestMethod]
+    public async Task A_spike_shorter_than_the_fire_after_time_sends_nothing()
+    {
+        var rule = await CreateRule(threshold: 1, fireAfterMinutes: 3);
+        await Fail("e1");
+        await Tick();
+        await Tick();
+        await Clear("e1");
+
+        await Tick();
+
+        var state = (await Reload(rule)).State;
+        Assert.AreEqual(AlertRuleStatus.Ok, state.Status);
+        Assert.IsNull(state.ConditionTrueSinceUtc);
+        Assert.AreEqual(0, state.Transitions.Count);
+        Assert.AreEqual(0, _webhooks.Sent.Count);
+    }
+
+    [TestMethod]
+    public async Task A_false_evaluation_during_the_fire_after_time_restarts_it()
+    {
+        var rule = await CreateRule(threshold: 1, fireAfterMinutes: 2);
+        await Fail("e1");
+        await Tick();
+        await Clear("e1");
+        await Tick();
+        Assert.IsNull((await Reload(rule)).State.ConditionTrueSinceUtc);
+        await Fail("e2");
+
+        await Tick();
+        await Tick();
+        Assert.AreEqual(AlertRuleStatus.Ok, (await Reload(rule)).State.Status, "The second run has held for one minute.");
+        await Tick();
+        Assert.AreEqual(AlertRuleStatus.Firing, (await Reload(rule)).State.Status);
+    }
+
+    [TestMethod]
+    public async Task A_gap_in_evaluation_restarts_the_fire_after_time()
+    {
+        var rule = await CreateRule(threshold: 1, fireAfterMinutes: 3);
+        await Fail("e1");
+        await Tick();
+        var trueSince = (await Reload(rule)).State.ConditionTrueSinceUtc;
+
+        // The evaluator does not run for an hour.
+        _time.Advance(TimeSpan.FromHours(1));
+        await Tick();
+
+        var state = (await Reload(rule)).State;
+        Assert.AreEqual(AlertRuleStatus.Ok, state.Status, "An hour without evaluations does not prove the condition held.");
+        Assert.IsTrue(state.ConditionTrueSinceUtc > trueSince);
+
+        await Tick();
+        await Tick();
+        await Tick();
+        Assert.AreEqual(AlertRuleStatus.Firing, (await Reload(rule)).State.Status);
+    }
+
+    [TestMethod]
+    public async Task Timer_jitter_does_not_add_a_minute_to_the_fire_after_or_resolve_time()
+    {
+        // A real timer ticks a millisecond or two early or late (measured: 59.9986 s between two
+        // ticks). Two ticks after the first one, a two-minute time is up.
+        var jittered = TimeSpan.FromMinutes(1) - TimeSpan.FromMilliseconds(2);
+        var rule = await CreateRule(threshold: 1, fireAfterMinutes: 2, resolveAfterMinutes: 2);
+        await Fail("e1");
+        await Tick();
+
+        _time.Advance(jittered);
+        await Evaluator().RunTickAsync(CancellationToken.None);
+        Assert.AreEqual(AlertRuleStatus.Ok, (await Reload(rule)).State.Status, "One minute is not two.");
+        _time.Advance(jittered);
+        await Evaluator().RunTickAsync(CancellationToken.None);
+        Assert.AreEqual(AlertRuleStatus.Firing, (await Reload(rule)).State.Status);
+
+        await Clear("e1");
+        await Tick();
+        _time.Advance(jittered);
+        await Evaluator().RunTickAsync(CancellationToken.None);
+        Assert.AreEqual(AlertRuleStatus.Firing, (await Reload(rule)).State.Status, "One minute is not two.");
+        _time.Advance(jittered);
+        await Evaluator().RunTickAsync(CancellationToken.None);
+        Assert.AreEqual(AlertRuleStatus.Ok, (await Reload(rule)).State.Status);
     }
 
     [TestMethod]

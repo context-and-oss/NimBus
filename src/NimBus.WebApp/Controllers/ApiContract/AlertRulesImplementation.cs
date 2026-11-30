@@ -28,6 +28,8 @@ public class AlertRulesImplementation : Api.IAlertRulesApiController
     /// <summary>The most targets one rule can have.</summary>
     public const int MaxTargetsPerRule = 10;
 
+    private const string FireAfterError = "fireAfterMinutes must be 0 to 60.";
+
     /// <summary>The highest threshold (provisional, from the Phase 1 Cosmos DB measurement).</summary>
     public const int MaxThreshold = 100;
 
@@ -156,6 +158,8 @@ public class AlertRulesImplementation : Api.IAlertRulesApiController
             errors.Add("condition is required.");
         else
             ValidateCondition(body.Condition, errors);
+        if (body?.FireAfterMinutes is < 0 or > 60)
+            errors.Add(FireAfterError);
         if (body?.ResolveAfterMinutes is < 1 or > 60)
             errors.Add("resolveAfterMinutes must be 1 to 60.");
         if (errors.Count > 0)
@@ -163,7 +167,7 @@ public class AlertRulesImplementation : Api.IAlertRulesApiController
 
         var previewer = new AlertRulePreviewer(new AlertRuleConditionReader(_events, _signals, _classifications));
         var result = await previewer.PreviewAsync(
-            endpointId, ToCondition(body!.Condition!), body.ResolveAfterMinutes, _time.GetUtcNow().UtcDateTime, _context.RequestAborted);
+            endpointId, ToCondition(body!.Condition!), body.FireAfterMinutes, body.ResolveAfterMinutes, _time.GetUtcNow().UtcDateTime, _context.RequestAborted);
         return new OkObjectResult(new Api.AlertRulePreview
         {
             ValueNow = result.ValueNow,
@@ -212,6 +216,7 @@ public class AlertRulesImplementation : Api.IAlertRulesApiController
             Name = body.Name!.Trim(),
             Enabled = body.Enabled,
             Condition = ToCondition(body.Condition!),
+            FireAfterMinutes = body.FireAfterMinutes,
             ResolveAfterMinutes = body.ResolveAfterMinutes,
             Targets = AssignTargets(body.Targets!, []),
             CreatedBy = author,
@@ -266,6 +271,7 @@ public class AlertRulesImplementation : Api.IAlertRulesApiController
             updated.Name = body.Name!.Trim();
             updated.Enabled = body.Enabled;
             updated.Condition = ToCondition(body.Condition!);
+            updated.FireAfterMinutes = body.FireAfterMinutes;
             updated.ResolveAfterMinutes = body.ResolveAfterMinutes;
             updated.Targets = AssignTargets(body.Targets!, current.Targets);
             updated.UpdatedBy = CurrentUser();
@@ -286,6 +292,7 @@ public class AlertRulesImplementation : Api.IAlertRulesApiController
 
                 updated.State.Status = AlertRuleStatus.Ok;
                 updated.State.LastValue = null;
+                updated.State.ConditionTrueSinceUtc = null;
                 updated.State.ConditionFalseSinceUtc = null;
                 updated.State.SinceUtc = updated.Enabled ? null : now;
             }
@@ -367,7 +374,7 @@ public class AlertRulesImplementation : Api.IAlertRulesApiController
         {
             var notice = new AlertRuleNotice(pending.NoticeId, rule.RuleId, rule.Name, rule.EndpointId, AlertRuleStatus.Ok,
                 AlertRuleResolveReasons.RuleDeleted, null, rule.Condition, now,
-                AlertRuleText.LinkFor(_delivery.WebAppUrl, rule.EndpointId, rule.Condition));
+                AlertRuleText.LinkFor(_delivery.WebAppUrl, rule.EndpointId, rule.Condition), rule.FireAfterMinutes);
             try
             {
                 await _delivery.DeliverAsync(notice, pending.Target, _context.RequestAborted);
@@ -392,6 +399,9 @@ public class AlertRulesImplementation : Api.IAlertRulesApiController
             errors.Add("condition is required.");
         else
             ValidateCondition(body.Condition, errors);
+
+        if (body.FireAfterMinutes is < 0 or > 60)
+            errors.Add(FireAfterError);
 
         if (body.ResolveAfterMinutes is < 1 or > 60)
             errors.Add("resolveAfterMinutes must be 1 to 60.");
@@ -573,6 +583,7 @@ public class AlertRulesImplementation : Api.IAlertRulesApiController
             Minutes = rule.Condition.Minutes,
             DeferredThreshold = rule.Condition.DeferredThreshold,
         },
+        FireAfterMinutes = rule.FireAfterMinutes,
         ResolveAfterMinutes = rule.ResolveAfterMinutes,
         // Readers see how many targets there are and of which kind; where notices go is for
         // Owners, as with subscriptions.
@@ -588,6 +599,7 @@ public class AlertRulesImplementation : Api.IAlertRulesApiController
             Status = rule.State.Status.ToString(),
             SinceUtc = rule.State.SinceUtc,
             LastValue = rule.State.LastValue,
+            ConditionTrueSinceUtc = rule.State.ConditionTrueSinceUtc,
             ConditionFalseSinceUtc = rule.State.ConditionFalseSinceUtc,
             PendingNotices = rule.State.PendingNotices.Count,
             Transitions = rule.State.Transitions.Select(t => new Api.AlertRuleTransitionModel
@@ -611,6 +623,7 @@ public class AlertRulesImplementation : Api.IAlertRulesApiController
         name = rule.Name,
         enabled = rule.Enabled,
         condition = rule.Condition,
+        fireAfterMinutes = rule.FireAfterMinutes,
         resolveAfterMinutes = rule.ResolveAfterMinutes,
         targets = rule.Targets.Select(t => new { id = t.TargetId, type = t.Type.ToString(), t.Address, t.Url }),
     };
