@@ -110,7 +110,9 @@ public sealed class RegionalHubRoutingTests
 
     private static RoutingRule? RoutingOf(IReadOnlyList<ExpectedSubscription> subscriptions, string consumerId, string eventTypeId)
     {
-        var forwarder = subscriptions.Single(s => s.ForwardTo == consumerId);
+        // The event forwarder is named after its consumer; a reply forwarder ({consumer}-reply)
+        // may forward to the same endpoint.
+        var forwarder = subscriptions.Single(s => s.ForwardTo == consumerId && s.Name == consumerId);
         var rule = forwarder.Rules.Single(r => r.Filter.Contains($"user.EventTypeId = '{eventTypeId}'", StringComparison.Ordinal));
         Assert.IsTrue(TopologyDescriptor.TryReadRoutingKeys(rule.Filter, eventTypeId, out var routing), rule.Filter);
         return routing;
