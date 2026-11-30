@@ -30,6 +30,12 @@ public sealed class AlertRule
     /// <summary>What the rule watches.</summary>
     public AlertRuleCondition Condition { get; set; } = new();
 
+    /// <summary>
+    /// How long the condition must be true, continuously, before the rule fires (0–60). 0 fires on
+    /// the first evaluation that finds it true.
+    /// </summary>
+    public int FireAfterMinutes { get; set; }
+
     /// <summary>How long the condition must be false, continuously, before the rule resolves (1–60).</summary>
     public int ResolveAfterMinutes { get; set; } = 5;
 
@@ -184,10 +190,10 @@ public sealed class AlertRuleTarget
 /// <summary>Whether a rule's condition holds.</summary>
 public enum AlertRuleStatus
 {
-    /// <summary>The condition does not hold (or the rule is new, edited or disabled).</summary>
+    /// <summary>The condition does not hold, or not yet for long enough (or the rule is new, edited or disabled).</summary>
     Ok,
 
-    /// <summary>The condition holds; an <c>opened</c> notice was sent.</summary>
+    /// <summary>The condition has held for <see cref="AlertRule.FireAfterMinutes"/>; an <c>opened</c> notice was sent.</summary>
     Firing,
 }
 
@@ -225,6 +231,12 @@ public sealed class AlertRuleState
     /// not the last evaluation; that is <see cref="AlertRuleEvaluatorStatus.LastCompletedAtUtc"/>.
     /// </summary>
     public DateTime? UpdatedAtUtc { get; set; }
+
+    /// <summary>
+    /// While Ok, for a rule with <see cref="AlertRule.FireAfterMinutes"/>: the first evaluation of an
+    /// unbroken run that found the condition true. The rule fires once the run is that long.
+    /// </summary>
+    public DateTime? ConditionTrueSinceUtc { get; set; }
 
     /// <summary>While Firing: the first evaluation of an unbroken run that found the condition false.</summary>
     public DateTime? ConditionFalseSinceUtc { get; set; }
