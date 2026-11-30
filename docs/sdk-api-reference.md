@@ -518,8 +518,22 @@ order they were stored, using a `SequenceNumber` that SQL Server assigns on
 insert, so the order never depends on publisher clocks. `EnsureTableExistsAsync`
 adds the column, its sequence and the dispatch-order index to tables created by
 earlier versions; rows already pending at the upgrade dispatch first, in their
-original order. If you manage the schema yourself, apply the DDL that
-`EnsureTableExistsAsync` runs. Register via:
+original order.
+
+With `AutoCreateTable` on (the default), the outbox runs `EnsureTableExistsAsync`
+before its first read or write, so a host that upgrades the package gets the new
+columns and indexes without code changes. That first publish or dispatch waits for
+the migration; call `EnsureTableExistsAsync` at startup to migrate before traffic
+arrives. If you manage the schema yourself, set `AutoCreateTable` to false and
+apply the DDL that `EnsureTableExistsAsync` runs before you deploy a new version:
+the dispatcher's claim queries fail against a table without the claiming columns.
+
+Each migration statement may run for `SchemaUpgradeTimeout` (default 30 minutes;
+`TimeSpan.Zero` for no limit), and a replica that finds another one migrating
+waits as long, never less than five minutes. Building the
+`IX_OutboxMessages_PendingSession` index scans the whole table, dispatched rows
+included, and the build is offline, so it blocks writes to the outbox table while
+it runs. Purge dispatched rows before upgrading a large table. Register via:
 
 ```csharp
 services.AddNimBusSqlServerOutbox(options =>
