@@ -18,6 +18,16 @@ public interface IReceivedMessage : IMessage
     new string? HandoffReason { get; }
     new string? ExternalJobId { get; }
     new DateTime? ExpectedBy { get; }
+
+    /// <summary>
+    /// Gets the endpoint whose topic the message was sent to, as stamped by the Resolver
+    /// fan-out rules (<see cref="UserPropertyName.NimBusSource"/>), or <see langword="null"/>
+    /// when the message carries no stamp (sent directly to the Resolver topic, in flight
+    /// before the topology was migrated, or a transport that does not stamp). The broker
+    /// overwrites any value the sender set, so a non-empty stamp is authoritative.
+    /// The default implementation returns <see langword="null"/>.
+    /// </summary>
+    string? NimBusSource => null;
 }
 
 public interface IMessageContext : IReceivedMessage

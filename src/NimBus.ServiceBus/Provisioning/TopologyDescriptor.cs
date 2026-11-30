@@ -418,9 +418,20 @@ public static class TopologyDescriptor
     }
 
     /// <summary>
+    /// The action that stamps <see cref="UserPropertyName.NimBusSource"/> with the endpoint
+    /// whose topic a message was sent to. A rule action overwrites whatever the sender put in
+    /// the property, so the Resolver can trust it (security finding M1).
+    /// </summary>
+    /// <param name="endpointId">The endpoint that owns the topic.</param>
+    public static string SourceStampAction(string endpointId) =>
+        $"SET user.{nameof(UserPropertyName.NimBusSource)} = '{endpointId}'";
+
+    /// <summary>
     /// The resolver fan-out subscription on an endpoint topic. Auto-forwards every
     /// audited message on to the Resolver topic — a second copy of <em>everything</em>,
-    /// so a flood shows up here as well as on the consumer.
+    /// so a flood shows up here as well as on the consumer. Both rules stamp
+    /// <see cref="UserPropertyName.NimBusSource"/> with the topic's endpoint, so the Resolver
+    /// can refuse a message that claims another endpoint.
     /// </summary>
     public static ExpectedSubscription ResolverFanoutSubscription(string endpointId) =>
         new(
@@ -432,9 +443,35 @@ public static class TopologyDescriptor
                 new ExpectedRule(
                     $"from-{endpointId}",
                     ToFilter(Constants.ResolverId),
-                    $"SET user.From = '{endpointId}'"),
-                new ExpectedRule($"to-{endpointId}", ToFilter(endpointId)),
+                    $"SET user.From = '{endpointId}'; {SourceStampAction(endpointId)}"),
+                new ExpectedRule($"to-{endpointId}", ToFilter(endpointId), SourceStampAction(endpointId)),
             });
+
+    /// <summary>
+    /// The reply forwarder on a responder's topic: a responder sends its reply to its own
+    /// topic, and this subscription forwards it to the requester's topic, where it lands in the
+    /// requester's <c>{requester}-reply</c> subscription. The filter pins <c>To</c> to that
+    /// reply subscription and the action stamps <c>From</c> with the responder, so the
+    /// forwarded copy matches no endpoint, fan-out, deferral or event-forward rule on the
+    /// requester's topic. A worker therefore needs Send on its own topic only.
+    /// </summary>
+    /// <param name="requesterEndpointId">The endpoint the reply is for; also the subscription's name prefix and forward target.</param>
+    /// <param name="responderEndpointId">The endpoint whose topic carries the subscription.</param>
+    public static ExpectedSubscription ReplyForwarderSubscription(string requesterEndpointId, string responderEndpointId)
+    {
+        var name = requesterEndpointId + ReplySubscriptionSuffix;
+        return new ExpectedSubscription(
+            name,
+            RequiresSession: false,
+            ForwardTo: requesterEndpointId,
+            Rules: new[]
+            {
+                new ExpectedRule(
+                    $"reply-{requesterEndpointId}",
+                    ToFilter(name),
+                    $"SET user.From = '{responderEndpointId}'"),
+            });
+    }
 
     /// <summary>
     /// The Deferred subscription — sessions on, holds messages parked behind a
@@ -546,7 +583,8 @@ public static class TopologyDescriptor
     /// Every subscription expected on an endpoint's own topic: the endpoint's own
     /// consumer subscription, its reply subscription, the resolver fan-out, Deferred,
     /// DeferredProcessor, one forwarder per endpoint consuming something this
-    /// endpoint produces, and one per dynamic forward out of it.
+    /// endpoint produces, one per dynamic forward out of it, and one reply forwarder per
+    /// endpoint whose topic forwards to this one.
     /// </summary>
     public static IReadOnlyList<ExpectedSubscription> ForEndpointTopic(
         IEndpoint endpoint,
@@ -622,7 +660,31 @@ public static class TopologyDescriptor
             .OrderBy(pair => pair.Key, StringComparer.Ordinal)
             .Select(pair => DynamicForwardSubscription(pair.Value.Source, pair.Key, pair.Value.EventTypeIds)));
 
+        // Replies travel back the way requests came: every endpoint whose topic forwards to
+        // this one may send it a request, so this topic carries a reply forwarder to it. The
+        // platform model can't tell request types from event types, so every such pair gets one.
+        subscriptions.AddRange(RequestersOf(endpoint, platform)
+            .Select(requester => ReplyForwarderSubscription(requester, endpoint.Id)));
+
         return subscriptions;
+    }
+
+    // Declared endpoints, other than the responder itself, whose topic carries a forwarder to
+    // it: a consumer forwarder (they produce what it consumes) or a dynamic forward.
+    private static IEnumerable<string> RequestersOf(IEndpoint responder, IPlatform platform)
+    {
+        return platform.Endpoints
+            .Where(candidate => !string.Equals(candidate.Id, responder.Id, StringComparison.OrdinalIgnoreCase))
+            .Where(candidate =>
+                // The same consumer lookup ForEndpointTopic lays the event forwarders down from.
+                candidate.EventTypesProduced.Any(eventType =>
+                    platform.GetConsumers(eventType).Any(consumer => string.Equals(consumer.Id, responder.Id, StringComparison.Ordinal)))
+                || platform.DynamicForwards.Any(forward =>
+                    string.Equals(forward.SourceEndpoint, candidate.Id, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(forward.TargetEndpoint, responder.Id, StringComparison.OrdinalIgnoreCase)))
+            .Select(candidate => candidate.Id)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(id => id, StringComparer.Ordinal);
     }
 
     // ───────────────────────── System topic ─────────────────────────

@@ -307,8 +307,9 @@ public sealed class ServiceBusTopologyProvisionerTests
         client.SeedRule("orders", "orders", ServiceBusModelFactory.RuleProperties("to-orders", new SqlRuleFilter("user.To = 'orders'")));
         client.SeedRule("orders", "orders-reply", ServiceBusModelFactory.RuleProperties("ReplyFilter", new SqlRuleFilter("user.To = 'orders-reply'")));
         client.SeedRule("orders", Constants.ResolverId, ServiceBusModelFactory.RuleProperties("from-orders", new SqlRuleFilter($"user.To = '{Constants.ResolverId}'"),
-            new SqlRuleAction("SET user.From = 'orders'")));
-        client.SeedRule("orders", Constants.ResolverId, ServiceBusModelFactory.RuleProperties("to-orders", new SqlRuleFilter("user.To = 'orders'")));
+            new SqlRuleAction("SET user.From = 'orders'; SET user.NimBusSource = 'orders'")));
+        client.SeedRule("orders", Constants.ResolverId, ServiceBusModelFactory.RuleProperties("to-orders", new SqlRuleFilter("user.To = 'orders'"),
+            new SqlRuleAction("SET user.NimBusSource = 'orders'")));
         client.SeedRule("orders", "orders", ServiceBusModelFactory.RuleProperties("continuation", new SqlRuleFilter($"user.To = '{Constants.ContinuationId}'"),
             new SqlRuleAction($"SET user.To = 'orders'; SET user.From = '{Constants.ContinuationId}'")));
         client.SeedRule("orders", "orders", ServiceBusModelFactory.RuleProperties("retry", new SqlRuleFilter($"user.To = '{Constants.RetryId}'"),
@@ -716,6 +717,87 @@ public sealed class ServiceBusTopologyProvisionerTests
         client.SeedTopic("ErpEndpoint");
         client.SeedSubscription("CrmEndpoint", MakeSubscriptionProperties("CrmEndpoint", "ErpEndpoint",
             requiresSession: false, forwardTo: string.Empty, status: EntityStatus.Active, userMetadata: userMetadata));
+    }
+
+    [TestMethod]
+    public async Task ApplyAsync_MigratesThePreviousResolverFanoutRulesInPlace()
+    {
+        // Security finding M1: both fan-out rules now stamp NimBusSource. A namespace laid down
+        // by an earlier release has from-X setting only From and to-X with no action.
+        var client = new RecordingAdministrationClient();
+        await ApplyAsync(client, ContactForwardPlatform());
+        foreach (var endpoint in new[] { "CrmEndpoint", "ErpEndpoint" })
+        {
+            client.SeedRule(endpoint, Constants.ResolverId, ServiceBusModelFactory.RuleProperties(
+                $"from-{endpoint}", new SqlRuleFilter($"user.To = '{Constants.ResolverId}'"), new SqlRuleAction($"SET user.From = '{endpoint}'")));
+            client.SeedRule(endpoint, Constants.ResolverId, ServiceBusModelFactory.RuleProperties(
+                $"to-{endpoint}", new SqlRuleFilter($"user.To = '{endpoint}'")));
+        }
+        client.ResetRecords();
+
+        await ApplyAsync(client, ContactForwardPlatform());
+
+        Assert.IsEmpty(client.DeletedSubscriptions, "The fan-out subscription must not be recreated.");
+        Assert.IsEmpty(client.CreatedSubscriptions);
+        Assert.IsEmpty(client.DeletedRules);
+        Assert.IsEmpty(client.CreatedRules);
+        Assert.HasCount(4, client.UpdatedRules);
+        foreach (var endpoint in new[] { "CrmEndpoint", "ErpEndpoint" })
+        {
+            var from = Assert.ContainsSingle(rule => rule.TopicName == endpoint && rule.RuleName == $"from-{endpoint}", client.UpdatedRules);
+            Assert.AreEqual(Constants.ResolverId, from.SubscriptionName);
+            Assert.AreEqual($"user.To = '{Constants.ResolverId}'", from.Filter, StringComparer.Ordinal);
+            Assert.AreEqual($"SET user.From = '{endpoint}'; SET user.NimBusSource = '{endpoint}'", from.Action, StringComparer.Ordinal);
+
+            var to = Assert.ContainsSingle(rule => rule.TopicName == endpoint && rule.RuleName == $"to-{endpoint}", client.UpdatedRules);
+            Assert.AreEqual(Constants.ResolverId, to.SubscriptionName);
+            Assert.AreEqual($"user.To = '{endpoint}'", to.Filter, StringComparer.Ordinal);
+            Assert.AreEqual($"SET user.NimBusSource = '{endpoint}'", to.Action, StringComparer.Ordinal);
+        }
+
+        client.ResetRecords();
+        await ApplyAsync(client, ContactForwardPlatform());
+
+        Assert.IsEmpty(client.UpdatedRules, "A second apply changes no rule.");
+        Assert.IsEmpty(client.CreatedRules);
+        Assert.IsEmpty(client.DeletedRules);
+        Assert.IsEmpty(client.CreatedSubscriptions);
+        Assert.IsEmpty(client.DeletedSubscriptions);
+    }
+
+    [TestMethod]
+    public async Task ApplyAsync_CreatesTheReplyForwarderOnAnExistingNamespace()
+    {
+        // ErpEndpoint consumes what CrmEndpoint produces, so ErpEndpoint replies to CrmEndpoint
+        // through its own topic: ErpEndpoint's topic carries CrmEndpoint-reply → CrmEndpoint.
+        var client = new RecordingAdministrationClient();
+        await ApplyAsync(client, ContactForwardPlatform());
+        // An earlier release never laid the forwarder down.
+        await client.DeleteRuleAsync("ErpEndpoint", "CrmEndpoint-reply", "reply-CrmEndpoint");
+        await client.DeleteSubscriptionAsync("ErpEndpoint", "CrmEndpoint-reply");
+        client.ResetRecords();
+
+        await ApplyAsync(client, ContactForwardPlatform());
+
+        var created = Assert.ContainsSingle(client.CreatedSubscriptions);
+        Assert.AreEqual(("ErpEndpoint", "CrmEndpoint-reply"), (created.TopicName, created.SubscriptionName));
+        Assert.IsFalse(created.RequiresSession);
+        Assert.AreEqual("CrmEndpoint", created.ForwardTo);
+        var rule = Assert.ContainsSingle(client.CreatedRules);
+        Assert.AreEqual(("ErpEndpoint", "CrmEndpoint-reply", "reply-CrmEndpoint"), (rule.TopicName, rule.SubscriptionName, rule.Rule.Name));
+        Assert.AreEqual("user.To = 'CrmEndpoint-reply'", ((SqlRuleFilter)rule.Rule.Filter).SqlExpression, StringComparer.Ordinal);
+        Assert.AreEqual("SET user.From = 'ErpEndpoint'", ((SqlRuleAction)rule.Rule.Action).SqlExpression, StringComparer.Ordinal);
+        Assert.DoesNotContain(subscription => subscription.SubscriptionName == "ErpEndpoint-reply" && subscription.ForwardTo is not null, client.CreatedSubscriptions);
+
+        client.ResetRecords();
+        await ApplyAsync(client, ContactForwardPlatform());
+
+        Assert.IsEmpty(client.CreatedSubscriptions, "A second apply changes nothing.");
+        Assert.IsEmpty(client.UpdatedSubscriptions);
+        Assert.IsEmpty(client.DeletedSubscriptions);
+        Assert.IsEmpty(client.CreatedRules);
+        Assert.IsEmpty(client.UpdatedRules);
+        Assert.IsEmpty(client.DeletedRules);
     }
 
     /// <summary>CrmEndpoint publishes ContactCreated, ErpEndpoint consumes it: one forwarder.</summary>
