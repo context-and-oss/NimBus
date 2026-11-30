@@ -67,7 +67,10 @@ if (hasServiceBus)
         var client = sp.GetRequiredService<ServiceBusClient>();
         return new OutboxDispatcherSender(client.CreateSender("ErpEndpoint"));
     });
-    builder.Services.AddNimBusOutboxDispatcher(TimeSpan.FromSeconds(1));
+    // Outbox__PollingInterval / Outbox__BatchSize override the 1 s poll and batch of 100;
+    // only the load-test switch sets them.
+    var outboxDispatch = OutboxDispatchSettings.Read(builder.Configuration);
+    builder.Services.AddNimBusOutboxDispatcher(outboxDispatch.PollingInterval, outboxDispatch.BatchSize);
 
     // IHandoffClient drives Pending → Completed/Failed transitions for handoff
     // jobs once the ERP "DMF import" completes. Only registered when Service Bus
@@ -199,6 +202,8 @@ api.MapAdminEndpoints();
 api.MapAlertsEndpoints();
 api.MapHandoffEndpoints();
 api.MapAuditEndpoints();
+// Load-test probes: mapped only with LoadTest:Enabled (the AppHost's NIMBUS_LOADTEST switch).
+api.MapErpLoadTestEndpoints(app.Configuration);
 
 api.MapFallbackToFile("index.html");
 

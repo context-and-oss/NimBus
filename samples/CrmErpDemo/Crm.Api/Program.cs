@@ -163,6 +163,8 @@ api.MapAuditEndpoints();
 api.MapErpIntegrationEndpoints();
 api.MapAdminEndpoints();
 api.MapRegionalHubEndpoints();
+// Load-test probe: mapped only with LoadTest:Enabled (the AppHost's NIMBUS_LOADTEST switch).
+api.MapCrmLoadTestEndpoints(app.Configuration);
 
 api.MapFallbackToFile("index.html");
 
