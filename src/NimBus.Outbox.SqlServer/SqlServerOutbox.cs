@@ -44,8 +44,18 @@ public class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQuery, IOu
 
     private string SequenceName => $"[{_options.Schema}].[{_options.TableName}_SequenceNumber]";
 
-    // How long EnsureTableExistsAsync waits for another instance's migration of the same table.
-    private static readonly TimeSpan MigrationLockTimeout = TimeSpan.FromMinutes(5);
+    // The shortest time EnsureTableExistsAsync waits for another instance's migration of the
+    // same table, whatever SchemaUpgradeTimeout is.
+    private static readonly TimeSpan MinimumMigrationLockWait = TimeSpan.FromMinutes(5);
+
+    private readonly object _initializationGate = new();
+
+    // The migration a first read or write started (AutoCreateTable), shared by the calls that
+    // arrive while it runs. A faulted or cancelled one is replaced by the next call.
+    private Task? _initialization;
+
+    // Set once EnsureTableExistsAsync has completed on this instance.
+    private bool _tableEnsured;
 
     private string ClaimLockResource => LockResource("NimBus.Outbox.Claim");
 
@@ -59,18 +69,77 @@ public class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQuery, IOu
     }
 
     /// <summary>
-    /// Ensures the outbox table exists. Call on startup if AutoCreateTable is enabled.
-    /// Also runs idempotent migrations so deployments that pre-date the W3C trace-context
-    /// columns, the <c>SequenceNumber</c> dispatch order, or the claiming and retry columns gain
-    /// them on next startup. Every added column is nullable, so adding it is a metadata-only
-    /// change that does not rewrite existing rows.
+    /// Ensures the outbox table exists, and runs the idempotent migrations that give a table
+    /// created by an earlier version the W3C trace-context columns, the <c>SequenceNumber</c>
+    /// dispatch order, and the claiming and retry columns. Every added column is nullable, so
+    /// adding it is a metadata-only change that does not rewrite existing rows.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// With <see cref="SqlServerOutboxOptions.AutoCreateTable"/> on (the default) the first read
+    /// or write runs this for you; calling it at startup moves the wait out of the first publish
+    /// or dispatch. With it off, run this (or the equivalent DDL) before a new version of the
+    /// outbox reads or writes the table.
+    /// </para>
+    /// <para>
     /// The migration runs in one transaction under an exclusive, transaction-owned
     /// <c>sp_getapplock</c> per table, so replicas that start together migrate one at a time: the
-    /// later ones wait (up to five minutes), then find every column and index in place.
+    /// later ones wait, then find every column and index in place. Each statement may run for
+    /// <see cref="SqlServerOutboxOptions.SchemaUpgradeTimeout"/>.
+    /// </para>
     /// </remarks>
     public async Task EnsureTableExistsAsync(CancellationToken cancellationToken = default)
+    {
+        await MigrateAsync(cancellationToken);
+        Volatile.Write(ref _tableEnsured, true);
+    }
+
+    // Runs the migration before the first read or write when AutoCreateTable is on. Concurrent
+    // first calls share one migration, which runs without their cancellation tokens so one
+    // caller giving up does not fail the others; each caller still stops waiting on its own token.
+    private Task EnsureInitializedAsync(CancellationToken cancellationToken)
+    {
+        if (!_options.AutoCreateTable || Volatile.Read(ref _tableEnsured))
+            return Task.CompletedTask;
+
+        Task initialization;
+        lock (_initializationGate)
+        {
+            if (_initialization is null || _initialization.IsFaulted || _initialization.IsCanceled)
+                _initialization = EnsureTableExistsAsync(CancellationToken.None);
+            initialization = _initialization;
+        }
+
+        return initialization.WaitAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// The <c>CommandTimeout</c> of each migration statement, in seconds; 0 is SqlClient's
+    /// "no limit".
+    /// </summary>
+    internal static int MigrationCommandTimeoutSeconds(SqlServerOutboxOptions options)
+    {
+        var seconds = Math.Ceiling(options.SchemaUpgradeTimeout.TotalSeconds);
+        return seconds >= int.MaxValue ? 0 : (int)seconds;
+    }
+
+    /// <summary>
+    /// How long a replica waits for another replica's migration lock, in milliseconds; -1 waits
+    /// without a limit. The holder may keep the lock for as long as its statements may run, so the
+    /// wait matches <see cref="SqlServerOutboxOptions.SchemaUpgradeTimeout"/> and is never shorter
+    /// than the five minutes it always was.
+    /// </summary>
+    internal static int MigrationLockWaitMilliseconds(SqlServerOutboxOptions options)
+    {
+        if (options.SchemaUpgradeTimeout == TimeSpan.Zero)
+            return -1;
+
+        var wait = options.SchemaUpgradeTimeout > MinimumMigrationLockWait ? options.SchemaUpgradeTimeout : MinimumMigrationLockWait;
+        var milliseconds = Math.Ceiling(wait.TotalMilliseconds);
+        return milliseconds > int.MaxValue ? -1 : (int)milliseconds;
+    }
+
+    private async Task MigrateAsync(CancellationToken cancellationToken)
     {
         // SequenceNumber is nullable so adding it to an existing table is a metadata-only change
         // (IDENTITY would rewrite every row, and the table keeps dispatched rows until purged).
@@ -174,16 +243,17 @@ public class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQuery, IOu
 
         await using (var lockCommand = new SqlCommand(lockSql, connection, transaction))
         {
-            var lockTimeoutMs = ToMilliseconds(MigrationLockTimeout, nameof(MigrationLockTimeout));
+            var lockTimeoutMs = MigrationLockWaitMilliseconds(_options);
             lockCommand.Parameters.Add("@LockResource", SqlDbType.NVarChar, 255).Value = MigrationLockResource;
             lockCommand.Parameters.Add("@LockTimeoutMs", SqlDbType.Int).Value = lockTimeoutMs;
-            // The command must outlive the lock wait.
-            lockCommand.CommandTimeout = (lockTimeoutMs / 1000) + 30;
+            // The command must outlive the lock wait; 0 is no limit, for a wait without one.
+            lockCommand.CommandTimeout = lockTimeoutMs < 0 ? 0 : (lockTimeoutMs / 1000) + 30;
             await lockCommand.ExecuteNonQueryAsync(cancellationToken);
         }
 
         await using (var command = new SqlCommand(sql, connection, transaction))
         {
+            command.CommandTimeout = MigrationCommandTimeoutSeconds(_options);
             command.Parameters.AddWithValue("@Schema", _options.Schema);
             command.Parameters.AddWithValue("@TableName", _options.TableName);
             await command.ExecuteNonQueryAsync(cancellationToken);
@@ -191,6 +261,9 @@ public class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQuery, IOu
 
         await using (var indexCommand = new SqlCommand(indexSql, connection, transaction))
         {
+            // Building the index scans the whole table, dispatched rows included; SqlClient's
+            // 30-second default is too short for a large table or a small database tier.
+            indexCommand.CommandTimeout = MigrationCommandTimeoutSeconds(_options);
             await indexCommand.ExecuteNonQueryAsync(cancellationToken);
         }
 
@@ -205,6 +278,7 @@ public class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQuery, IOu
                 VALUES
                     (@Id, @MessageId, @To, @EventTypeId, @SessionId, @CorrelationId, @Payload, @EnqueueDelayMinutes, @ScheduledEnqueueTimeUtc, @CreatedAtUtc, @TraceParent, @TraceState)";
 
+        await EnsureInitializedAsync(cancellationToken);
         var ambient = SqlServerOutboxAmbientTransaction.Current;
         if (ambient.HasValue)
         {
@@ -234,6 +308,7 @@ public class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQuery, IOu
             return;
         }
 
+        await EnsureInitializedAsync(cancellationToken);
         var ambient = SqlServerOutboxAmbientTransaction.Current;
         if (ambient.HasValue)
         {
@@ -324,6 +399,7 @@ public class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQuery, IOu
 
         var result = new List<OutboxMessage>();
 
+        await EnsureInitializedAsync(cancellationToken);
         await using var connection = new SqlConnection(_options.ConnectionString);
         await connection.OpenAsync(cancellationToken);
         await using var command = new SqlCommand(sql, connection);
@@ -342,6 +418,7 @@ public class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQuery, IOu
     {
         var sql = $@"UPDATE {_options.FullTableName} SET [DispatchedAtUtc] = SYSUTCDATETIME() WHERE [Id] = @Id AND [DispatchedAtUtc] IS NULL";
 
+        await EnsureInitializedAsync(cancellationToken);
         await using var connection = new SqlConnection(_options.ConnectionString);
         await connection.OpenAsync(cancellationToken);
         await using var command = new SqlCommand(sql, connection);
@@ -351,6 +428,7 @@ public class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQuery, IOu
 
     public async Task MarkAsDispatchedAsync(IEnumerable<string> ids, CancellationToken cancellationToken = default)
     {
+        await EnsureInitializedAsync(cancellationToken);
         await using var connection = new SqlConnection(_options.ConnectionString);
         await connection.OpenAsync(cancellationToken);
 
@@ -390,6 +468,7 @@ public class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQuery, IOu
         var batchSize = _options.PurgeBatchSize;
         var total = 0;
 
+        await EnsureInitializedAsync(cancellationToken);
         await using var connection = new SqlConnection(_options.ConnectionString);
         await connection.OpenAsync(cancellationToken);
         while (true)
@@ -478,6 +557,7 @@ public class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQuery, IOu
 
         var claimed = new List<(OutboxMessage Message, long? SequenceNumber)>();
 
+        await EnsureInitializedAsync(cancellationToken);
         await using var connection = new SqlConnection(_options.ConnectionString);
         await connection.OpenAsync(cancellationToken);
         await using var command = new SqlCommand(sql, connection);
@@ -526,6 +606,7 @@ public class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQuery, IOu
         if (idList.Count == 0)
             return checkpointed;
 
+        await EnsureInitializedAsync(cancellationToken);
         await using var connection = new SqlConnection(_options.ConnectionString);
         await connection.OpenAsync(cancellationToken);
         for (var offset = 0; offset < idList.Count; offset += 100)
@@ -585,6 +666,7 @@ public class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQuery, IOu
                   AND [ClaimedBy] = @ClaimedBy
                   AND [LeaseUntilUtc] IS NOT NULL;";
 
+        await EnsureInitializedAsync(cancellationToken);
         await using var connection = new SqlConnection(_options.ConnectionString);
         await connection.OpenAsync(cancellationToken);
         await using var command = new SqlCommand(sql, connection);
@@ -608,6 +690,7 @@ public class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQuery, IOu
         if (idList.Count == 0)
             return;
 
+        await EnsureInitializedAsync(cancellationToken);
         await using var connection = new SqlConnection(_options.ConnectionString);
         await connection.OpenAsync(cancellationToken);
         for (var offset = 0; offset < idList.Count; offset += 100)
@@ -652,6 +735,7 @@ public class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQuery, IOu
                   AND [DispatchedAtUtc] IS NULL
                   AND (@Id IS NULL OR [Id] = @Id);";
 
+        await EnsureInitializedAsync(cancellationToken);
         await using var connection = new SqlConnection(_options.ConnectionString);
         await connection.OpenAsync(cancellationToken);
         await using var command = new SqlCommand(sql, connection);
@@ -669,6 +753,7 @@ public class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQuery, IOu
     {
         var sql = $@"SELECT COUNT_BIG(*) FROM {_options.FullTableName} WHERE [DispatchedAtUtc] IS NULL AND [ParkedAtUtc] IS NOT NULL";
 
+        await EnsureInitializedAsync(cancellationToken);
         await using var connection = new SqlConnection(_options.ConnectionString);
         await connection.OpenAsync(cancellationToken);
         await using var command = new SqlCommand(sql, connection);
@@ -733,6 +818,7 @@ public class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQuery, IOu
     {
         var sql = $@"SELECT COUNT_BIG(*) FROM {_options.FullTableName} WHERE [DispatchedAtUtc] IS NULL";
 
+        await EnsureInitializedAsync(cancellationToken);
         await using var connection = new SqlConnection(_options.ConnectionString);
         await connection.OpenAsync(cancellationToken);
         await using var command = new SqlCommand(sql, connection);
@@ -745,6 +831,7 @@ public class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQuery, IOu
         // The next row to dispatch, in the same order as GetPendingAsync.
         var sql = $@"SELECT TOP 1 [CreatedAtUtc] FROM {_options.FullTableName} WHERE [DispatchedAtUtc] IS NULL ORDER BY [SequenceNumber] ASC, [CreatedAtUtc] ASC";
 
+        await EnsureInitializedAsync(cancellationToken);
         await using var connection = new SqlConnection(_options.ConnectionString);
         await connection.OpenAsync(cancellationToken);
         await using var command = new SqlCommand(sql, connection);

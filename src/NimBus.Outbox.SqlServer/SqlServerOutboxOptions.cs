@@ -23,9 +23,31 @@ public class SqlServerOutboxOptions
     public string TableName { get; set; } = "OutboxMessages";
 
     /// <summary>
-    /// Whether to automatically create the outbox table on startup. Default: true.
+    /// Whether the outbox creates its table, and upgrades a table created by an earlier version,
+    /// before its first read or write. Default: true. The first call waits for the migration
+    /// (see <see cref="SchemaUpgradeTimeout"/>); call <see cref="SqlServerOutbox.EnsureTableExistsAsync"/>
+    /// at startup to migrate before traffic arrives. Set it to false when the table is provisioned
+    /// during deployment; <see cref="SqlServerOutbox.EnsureTableExistsAsync"/> must then have run
+    /// against the table before a new version of the outbox reads or writes it.
     /// </summary>
     public bool AutoCreateTable { get; set; } = true;
+
+    /// <summary>
+    /// The longest each statement of the table migration may run, so adding an index to a large
+    /// outbox table (dispatched rows stay until purged), or on a small database tier, completes
+    /// instead of failing at SqlClient's 30-second default. It is also how long a second replica
+    /// waits for another replica's migration of the same table, never less than five minutes.
+    /// <see cref="TimeSpan.Zero"/> sets no limit on either. Default: 30 minutes.
+    /// </summary>
+    public TimeSpan SchemaUpgradeTimeout
+    {
+        get => _schemaUpgradeTimeout;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(value, TimeSpan.Zero);
+            _schemaUpgradeTimeout = value;
+        }
+    }
 
     /// <summary>
     /// Maximum number of rows one <c>DELETE</c> statement removes in
@@ -61,6 +83,7 @@ public class SqlServerOutboxOptions
 
     private int _purgeBatchSize = 1000;
     private TimeSpan _claimLockTimeout = TimeSpan.FromSeconds(10);
+    private TimeSpan _schemaUpgradeTimeout = TimeSpan.FromMinutes(30);
 
     internal string FullTableName => $"[{Schema}].[{TableName}]";
 }

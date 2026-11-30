@@ -448,8 +448,10 @@ When `IOutbox` is registered, `AddNimBusPublisher` writes outgoing messages to
 the outbox instead of sending directly. The dispatcher reads committed outbox
 rows and sends them to Service Bus.
 
-Create the outbox table on startup. The call is idempotent and also upgrades
-tables created by earlier NimBus versions:
+With `AutoCreateTable` on (the default) the outbox creates its table, or upgrades
+one created by an earlier NimBus version, before its first read or write. Call
+`EnsureTableExistsAsync` on startup to do that before traffic arrives; the call is
+idempotent:
 
 ```csharp
 var outbox = (SqlServerOutbox)host.Services.GetRequiredService<IOutbox>();
@@ -1115,8 +1117,9 @@ Functions-hosted Resolver and the WebApp from `Akaule.NimBus.Deploy`. See
   `IsSessionsEnabled = true` is missing on the main subscription trigger.
 - **Outbox rows are written but never published**: `OutboxDispatcherSender` or
   `AddNimBusOutboxDispatcher(...)` is missing.
-- **Outbox dispatcher fails on first startup**: the outbox table has not been
-  created with `EnsureTableExistsAsync()`.
+- **Outbox dispatcher fails on first startup**: `AutoCreateTable` is false and the
+  outbox table has not been created or upgraded with `EnsureTableExistsAsync()`
+  (`Invalid object name` or `Invalid column name 'ParkedAtUtc'`).
 - **Every message is dead-lettered by validation**: required event metadata such
   as `EventId` or `EventTypeId` is missing. Fix the publisher side.
 
