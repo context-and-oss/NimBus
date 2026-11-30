@@ -123,12 +123,17 @@ public partial class AgentImplementation : IAgentApiController
         if (string.IsNullOrWhiteSpace(body.JsonSchema))
             return new BadRequestObjectResult("jsonSchema is required.");
 
+        // Never let a schema point the WebApp at another document: an external $ref would
+        // make it fetch an arbitrary (possibly internal) URL now and on every publish.
+        if (AgentJsonSchemas.ContainsExternalReference(body.JsonSchema))
+            return new BadRequestObjectResult("jsonSchema must not contain external $ref values; only local references starting with '#' are allowed.");
+
         // Reject an unparseable JSON Schema at define time. Schemas are immutable (409 on
         // redefine), so a bad one stored here would break every subsequent publish and
         // mapping that references it, with no way to fix it — fail fast instead.
         try
         {
-            await NJsonSchema.JsonSchema.FromJsonAsync(body.JsonSchema);
+            await AgentJsonSchemas.ParseAsync(body.JsonSchema);
         }
         // NJsonSchema throws assorted undocumented exception types on bad schema JSON
         // (JsonReaderException, InvalidOperationException, etc.) — catch-all is intentional.
@@ -308,7 +313,7 @@ public partial class AgentImplementation : IAgentApiController
         NJsonSchema.JsonSchema jsonSchema;
         try
         {
-            jsonSchema = await NJsonSchema.JsonSchema.FromJsonAsync(schema.JsonSchema);
+            jsonSchema = await AgentJsonSchemas.ParseAsync(schema.JsonSchema);
         }
         // NJsonSchema throws assorted undocumented exception types on bad schema JSON
         // (JsonReaderException, InvalidOperationException, etc.) — catch-all is intentional.

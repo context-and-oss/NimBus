@@ -1056,6 +1056,190 @@ public class AgentImplementationTests
             "The exception must be logged at Error level.");
     }
 
+    // ── External $ref is never fetched (security finding M3) ─────────────
+
+    private const string ExternalRefRejected =
+        "jsonSchema must not contain external $ref values; only local references starting with '#' are allowed.";
+
+    // A loopback TCP listener that counts accepted connections and closes each one at once,
+    // so an unguarded fetch fails fast instead of hanging the test.
+    private sealed class LoopbackListener : IDisposable
+    {
+        private readonly System.Net.Sockets.TcpListener _listener = new(System.Net.IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _cts = new();
+        private int _connections;
+
+        public LoopbackListener()
+        {
+            _listener.Start();
+            _ = AcceptLoopAsync();
+        }
+
+        public int Port => ((System.Net.IPEndPoint)_listener.LocalEndpoint).Port;
+
+        public int Connections => Volatile.Read(ref _connections) + (_listener.Pending() ? 1 : 0);
+
+        private async Task AcceptLoopAsync()
+        {
+            try
+            {
+                while (!_cts.IsCancellationRequested)
+                {
+                    using var client = await _listener.AcceptTcpClientAsync(_cts.Token);
+                    Interlocked.Increment(ref _connections);
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (ObjectDisposedException) { }
+            catch (System.Net.Sockets.SocketException) { }
+        }
+
+        public void Dispose()
+        {
+            _cts.Cancel();
+            _listener.Stop();
+            _cts.Dispose();
+        }
+    }
+
+    private static string RootRef(string url) => "{\"$ref\":\"" + url + "\"}";
+
+    private static async Task AssertDefineRejectsExternalRef(string jsonSchema, LoopbackListener? listener = null)
+    {
+        var (impl, store) = Build();
+
+        var result = await impl.PostAgentEventTypesAsync(ValidRequest(eventTypeId: "ssrf.probe.v1", jsonSchema: jsonSchema));
+
+        Assert.AreEqual(ExternalRefRejected, BodyOf(result.Result));
+        if (listener != null)
+            Assert.AreEqual(0, listener.Connections, "The WebApp must not fetch an external $ref.");
+        Assert.IsNull(await store.GetSchema("ssrf.probe.v1"), "A rejected schema must not be stored.");
+    }
+
+    [TestMethod]
+    public async Task PostAgentEventTypes_http_ref_is_rejected_without_fetching()
+    {
+        using var listener = new LoopbackListener();
+        await AssertDefineRejectsExternalRef(RootRef($"http://127.0.0.1:{listener.Port}/internal#"), listener);
+    }
+
+    [TestMethod]
+    public async Task PostAgentEventTypes_nested_http_ref_is_rejected_without_fetching()
+    {
+        using var listener = new LoopbackListener();
+        await AssertDefineRejectsExternalRef(
+            "{\"type\":\"object\",\"properties\":{\"a\":" + RootRef($"http://127.0.0.1:{listener.Port}/x") + "}}", listener);
+    }
+
+    [TestMethod]
+    public async Task PostAgentEventTypes_https_ref_is_rejected_without_fetching()
+    {
+        using var listener = new LoopbackListener();
+        await AssertDefineRejectsExternalRef(RootRef($"https://127.0.0.1:{listener.Port}/internal#"), listener);
+    }
+
+    [TestMethod]
+    [DataRow("file:///etc/passwd#")]
+    [DataRow("/etc/passwd")]
+    [DataRow("other.json#/definitions/A")]
+    public async Task PostAgentEventTypes_file_or_relative_ref_is_rejected(string reference)
+    {
+        await AssertDefineRejectsExternalRef(RootRef(reference));
+    }
+
+    private const string LocalRefSchema =
+        "{\"type\":\"object\",\"required\":[\"lead\"],\"properties\":{\"lead\":{\"$ref\":\"#/definitions/A\"}}," +
+        "\"definitions\":{\"A\":{\"type\":\"object\",\"required\":[\"industry\"],\"properties\":{\"industry\":{\"type\":\"string\"}}}}}";
+
+    [TestMethod]
+    public async Task PostAgentEventTypes_local_ref_is_accepted_and_validates_on_publish()
+    {
+        var (impl, store, publisher) = BuildWithPublisher();
+
+        var define = await impl.PostAgentEventTypesAsync(ValidRequest(eventTypeId: "crm.local.v1", jsonSchema: LocalRefSchema));
+
+        Assert.IsInstanceOfType<OkObjectResult>(define.Result);
+        Assert.AreEqual(LocalRefSchema, (await store.GetSchema("crm.local.v1"))!.JsonSchema);
+
+        var invalid = await impl.PostAgentPublishAsync(new AgentPublishRequest
+        {
+            EventTypeId = "crm.local.v1",
+            Payload = "{\"lead\":{}}",
+        });
+        var bad = invalid as BadRequestObjectResult;
+        Assert.IsNotNull(bad, "A payload violating the referenced definition must yield 400");
+        var errors = bad.Value as IEnumerable<string>;
+        Assert.IsNotNull(errors);
+        Assert.IsTrue(errors.Any(e => e.Contains("industry", StringComparison.Ordinal)), string.Join("; ", errors));
+        Assert.AreEqual(0, publisher.CallCount);
+
+        var valid = await impl.PostAgentPublishAsync(new AgentPublishRequest
+        {
+            EventTypeId = "crm.local.v1",
+            Payload = "{\"lead\":{\"industry\":\"retail\"}}",
+        });
+        Assert.IsInstanceOfType<OkResult>(valid);
+        Assert.AreEqual(1, publisher.CallCount);
+    }
+
+    [TestMethod]
+    public async Task PostAgentEventTypes_root_ref_is_accepted()
+    {
+        var (impl, _) = Build();
+
+        var result = await impl.PostAgentEventTypesAsync(ValidRequest(
+            jsonSchema: "{\"type\":\"object\",\"properties\":{\"child\":{\"$ref\":\"#\"}}}"));
+
+        Assert.IsInstanceOfType<OkObjectResult>(result.Result);
+    }
+
+    [TestMethod]
+    public async Task PostAgentEventTypes_property_named_ref_is_not_a_reference()
+    {
+        var (impl, _) = Build();
+
+        var result = await impl.PostAgentEventTypesAsync(ValidRequest(
+            jsonSchema: "{\"type\":\"object\",\"properties\":{\"$ref\":{\"type\":\"string\"}}}"));
+
+        Assert.IsInstanceOfType<OkObjectResult>(result.Result);
+    }
+
+    [TestMethod]
+    public async Task PostAgentPublish_stored_http_ref_is_refused_without_fetching()
+    {
+        using var listener = new LoopbackListener();
+        var logger = new CapturingLogger<AgentImplementation>();
+        var (impl, store, publisher, _, _) = BuildAgent(null, FixedRoleAuthorization.None, logger);
+        await SeedSchema(store, "crm.ssrf.v1", RootRef($"http://127.0.0.1:{listener.Port}/internal#"));
+
+        var result = await impl.PostAgentPublishAsync(new AgentPublishRequest
+        {
+            EventTypeId = "crm.ssrf.v1",
+            Payload = "{\"industry\":\"retail\"}",
+        });
+
+        Assert.AreEqual("Registered schema for 'crm.ssrf.v1' is not valid JSON Schema.", BodyOf(result));
+        Assert.AreEqual(0, listener.Connections, "The WebApp must not fetch an external $ref on publish.");
+        Assert.AreEqual(0, publisher.CallCount);
+        Assert.IsTrue(logger.Entries.Exists(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Error && e.Exception != null));
+    }
+
+    [TestMethod]
+    public async Task PostAgentPublish_stored_file_ref_is_refused()
+    {
+        var (impl, store, publisher) = BuildWithPublisher();
+        await SeedSchema(store, "crm.file.v1", RootRef("file:///etc/passwd#"));
+
+        var result = await impl.PostAgentPublishAsync(new AgentPublishRequest
+        {
+            EventTypeId = "crm.file.v1",
+            Payload = "{\"industry\":\"retail\"}",
+        });
+
+        Assert.AreEqual("Registered schema for 'crm.file.v1' is not valid JSON Schema.", BodyOf(result));
+        Assert.AreEqual(0, publisher.CallCount);
+    }
+
     [TestMethod]
     public async Task PostAgentPublish_unparseable_payload_returns_400_with_its_location_only()
     {
