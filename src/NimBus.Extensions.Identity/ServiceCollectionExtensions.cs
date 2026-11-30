@@ -31,6 +31,10 @@ public static class ServiceCollectionExtensions
         if (string.IsNullOrEmpty(options.ConnectionString))
             throw new ArgumentException("ConnectionString must be specified.", nameof(configure));
 
+        if (IdentityEmailLinks.IsConfigured(options.PublicBaseUrl)
+            && IdentityEmailLinks.Validate(options.PublicBaseUrl!) is { } publicBaseUrlError)
+            throw new ArgumentException(publicBaseUrlError, nameof(configure));
+
         services.AddSingleton(options);
         services.TryAddSingleton<INimBusIdentityMarker, NimBusIdentityMarker>();
 
@@ -45,7 +49,7 @@ public static class ServiceCollectionExtensions
                 identity.Password.RequireLowercase = true;
                 identity.Password.RequireUppercase = true;
                 identity.Password.RequireNonAlphanumeric = false;
-                identity.Password.RequiredLength = 8;
+                identity.Password.RequiredLength = 12;
                 identity.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
                 identity.Lockout.MaxFailedAccessAttempts = 5;
                 identity.User.RequireUniqueEmail = true;

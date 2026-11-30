@@ -51,6 +51,7 @@ public partial class Startup
                 if (!string.IsNullOrWhiteSpace(schema)) opts.Schema = schema;
                 opts.RequireEmailConfirmation = Configuration.GetValue("NimBusIdentity:RequireEmailConfirmation", true);
                 opts.EnableEntraIdLogin = Configuration.GetValue("NimBusIdentity:EnableEntraIdLogin", false);
+                opts.PublicBaseUrl = Configuration["NimBusIdentity:PublicBaseUrl"];
 
                 opts.Bootstrap.Email = Configuration["NimBusIdentity:Bootstrap:Email"] ?? string.Empty;
                 opts.Bootstrap.Password = Configuration["NimBusIdentity:Bootstrap:Password"] ?? string.Empty;

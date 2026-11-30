@@ -67,12 +67,13 @@ public class RateLimitEndpointMetadataTests
     }
 
     [TestMethod]
-    public void Login_policy_binds_to_the_post_only()
+    public void Login_policy_binds_to_the_credential_posts_only()
     {
+        // Security review M5: forgot-password and reset-password share the login budget.
         CollectionAssert.AreEquivalent(
-            new[] { "POST account/login" },
+            new[] { "POST account/login", "POST account/forgot-password", "POST account/reset-password" },
             Routes(RateLimitPolicyNames.Login),
-            "GET account/login renders the sign-in page; throttling it would break sign-in for anyone who reloads.");
+            "The GET pages render forms; throttling them would break sign-in for anyone who reloads.");
     }
 
     [TestMethod]
@@ -142,8 +143,8 @@ public class RateLimitEndpointMetadataTests
             "GET api/agent/catalog",
             "GET account/login",
             "GET account/register", "POST account/register",
-            "GET account/forgot-password", "POST account/forgot-password",
-            "GET account/reset-password", "POST account/reset-password",
+            "GET account/forgot-password",
+            "GET account/reset-password",
             "GET api/auth/me",
             "POST api/auth/logout",
             "GET api/me",

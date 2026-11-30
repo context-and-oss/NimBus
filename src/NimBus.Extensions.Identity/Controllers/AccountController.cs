@@ -2,6 +2,9 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.UI.Services;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NimBus.Extensions.Identity.Data;
 using System.Text.Encodings.Web;
 
@@ -15,17 +18,38 @@ public class AccountController : Controller
     private readonly SignInManager<NimBusUser> _signInManager;
     private readonly IEmailSender _emailSender;
     private readonly NimBusIdentityOptions _options;
+    private readonly ILogger<AccountController> _logger;
 
+    // A hash of a random password in the default hasher's format. An unknown email is verified
+    // against it so that a login for a missing account costs about as much as a wrong password.
+    private static readonly Lazy<string> DummyPasswordHash = new(
+        () => new PasswordHasher<NimBusUser>().HashPassword(new NimBusUser(), Guid.NewGuid().ToString("N")));
+
+    /// <summary>Creates the controller without a logger.</summary>
+    [Obsolete("Use the constructor that takes an ILogger<AccountController>. This overload logs nothing and will be removed in the next major version.")]
     public AccountController(
         UserManager<NimBusUser> userManager,
         SignInManager<NimBusUser> signInManager,
         IEmailSender emailSender,
         NimBusIdentityOptions options)
+        : this(userManager, signInManager, emailSender, options, NullLogger<AccountController>.Instance)
+    {
+    }
+
+    /// <summary>Creates the controller.</summary>
+    [ActivatorUtilitiesConstructor]
+    public AccountController(
+        UserManager<NimBusUser> userManager,
+        SignInManager<NimBusUser> signInManager,
+        IEmailSender emailSender,
+        NimBusIdentityOptions options,
+        ILogger<AccountController> logger)
     {
         _userManager = userManager;
         _signInManager = signInManager;
         _emailSender = emailSender;
         _options = options;
+        _logger = logger;
     }
 
     [HttpGet("login")]
@@ -52,15 +76,37 @@ public class AccountController : Controller
             return View();
         }
 
+        // Every failure below answers "Invalid email or password." so the response does not
+        // reveal whether the account exists or is confirmed (security review M5).
         var user = await _userManager.FindByEmailAsync(email);
         if (user == null)
         {
+            _userManager.PasswordHasher.VerifyHashedPassword(new NimBusUser(), DummyPasswordHash.Value, password);
             ViewData["Error"] = "Invalid email or password.";
             return View();
         }
 
         if (_options.RequireEmailConfirmation && !await _userManager.IsEmailConfirmedAsync(user))
         {
+            // SignInManager refuses an unconfirmed user before it checks the password, so the
+            // password is checked here, counting failures towards lockout as sign-in does.
+            if (await _userManager.IsLockedOutAsync(user))
+            {
+                ViewData["Error"] = "Account locked. Try again in 15 minutes.";
+                return View();
+            }
+
+            if (!await _userManager.CheckPasswordAsync(user, password))
+            {
+                if (_userManager.SupportsUserLockout && await _userManager.GetLockoutEnabledAsync(user))
+                    await _userManager.AccessFailedAsync(user);
+
+                ViewData["Error"] = await _userManager.IsLockedOutAsync(user)
+                    ? "Account locked. Try again in 15 minutes."
+                    : "Invalid email or password.";
+                return View();
+            }
+
             ViewData["Error"] = "Please confirm your email before signing in.";
             return View();
         }
@@ -111,12 +157,15 @@ public class AccountController : Controller
 
         if (_options.RequireEmailConfirmation)
         {
-            var token = await _userManager.GenerateEmailConfirmationTokenAsync(user);
-            var callbackUrl = Url.Action("ConfirmEmail", "Account",
-                new { userId = user.Id, token }, protocol: Request.Scheme)!;
+            if (TryGetPublicBaseUrl("confirm-email", out var baseUrl))
+            {
+                var token = await _userManager.GenerateEmailConfirmationTokenAsync(user);
+                var callbackUrl = IdentityEmailLinks.Build(baseUrl, "/account/confirm-email",
+                    [new("userId", user.Id), new("token", token)]);
 
-            await _emailSender.SendEmailAsync(email, "Confirm your NimBus account",
-                $"Please confirm your account by <a href='{HtmlEncoder.Default.Encode(callbackUrl)}'>clicking here</a>.");
+                await _emailSender.SendEmailAsync(email, "Confirm your NimBus account",
+                    $"Please confirm your account by <a href='{HtmlEncoder.Default.Encode(callbackUrl)}'>clicking here</a>.");
+            }
 
             ViewData["Message"] = "Registration successful. Please check your email to confirm your account.";
             return View("ConfirmEmail");
@@ -158,11 +207,11 @@ public class AccountController : Controller
     public async Task<IActionResult> ForgotPassword(string email)
     {
         var user = await _userManager.FindByEmailAsync(email);
-        if (user != null && await _userManager.IsEmailConfirmedAsync(user))
+        if (user != null && await _userManager.IsEmailConfirmedAsync(user)
+            && TryGetPublicBaseUrl("password-reset", out var baseUrl))
         {
             var token = await _userManager.GeneratePasswordResetTokenAsync(user);
-            var callbackUrl = Url.Action("ResetPassword", "Account",
-                new { token }, protocol: Request.Scheme)!;
+            var callbackUrl = IdentityEmailLinks.Build(baseUrl, "/account/reset-password", [new("token", token)]);
 
             await _emailSender.SendEmailAsync(email, "Reset your NimBus password",
                 $"Reset your password by <a href='{HtmlEncoder.Default.Encode(callbackUrl)}'>clicking here</a>.");
@@ -194,15 +243,12 @@ public class AccountController : Controller
             return View();
         }
 
+        // An unknown email gets the same answer as a known email with an invalid token, so the
+        // form cannot be used to test whether an account exists (security review M5).
         var user = await _userManager.FindByEmailAsync(email);
-        if (user == null)
-        {
-            // Don't reveal that the user does not exist
-            ViewData["Message"] = "Password has been reset. You can now sign in.";
-            return View("ConfirmEmail");
-        }
-
-        var result = await _userManager.ResetPasswordAsync(user, token, password);
+        var result = user == null
+            ? IdentityResult.Failed(_userManager.ErrorDescriber.InvalidToken())
+            : await _userManager.ResetPasswordAsync(user, token, password);
         if (result.Succeeded)
         {
             ViewData["Message"] = "Password has been reset. You can now sign in.";
@@ -212,6 +258,18 @@ public class AccountController : Controller
         ViewData["Error"] = string.Join(" ", result.Errors.Select(e => e.Description));
         ViewData["Token"] = token;
         return View();
+    }
+
+    private bool TryGetPublicBaseUrl(string linkKind, out string baseUrl)
+    {
+        baseUrl = _options.PublicBaseUrl ?? string.Empty;
+        if (IdentityEmailLinks.IsConfigured(baseUrl))
+            return true;
+
+        _logger.LogError(
+            "Not sending the {LinkKind} email: {ConfigurationKey} is not configured. Set it to the public URL of this site; links are never built from the request's Host header.",
+            linkKind, IdentityEmailLinks.ConfigurationKey);
+        return false;
     }
 
     [HttpPost("logout")]

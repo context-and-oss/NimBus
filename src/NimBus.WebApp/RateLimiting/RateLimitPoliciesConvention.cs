@@ -48,8 +48,8 @@ internal sealed class RateLimitPoliciesConvention : IApplicationModelConvention
                 {
                     if (policy == RateLimitPolicyNames.Login && !MatchesHttpMethod(selector, "POST"))
                     {
-                        // AccountController.Login is overloaded: GET renders the
-                        // sign-in page, POST verifies the password. Throttling the
+                        // The AccountController actions are overloaded: GET renders the
+                        // page, POST verifies the credential or token. Throttling the
                         // page would break sign-in for anyone who reloads it.
                         continue;
                     }
@@ -103,8 +103,12 @@ internal sealed class RateLimitPoliciesConvention : IApplicationModelConvention
             return RateLimitPolicyNames.AlertRulePreview;
         }
 
+        // Forgot-password and reset-password share the login budget (security review M5):
+        // each POST either sends a mail or tries a reset token.
         if (type == typeof(AccountController)
-            && action.ActionMethod.Name == nameof(AccountController.Login))
+            && action.ActionMethod.Name is nameof(AccountController.Login)
+                or nameof(AccountController.ForgotPassword)
+                or nameof(AccountController.ResetPassword))
         {
             return RateLimitPolicyNames.Login;
         }

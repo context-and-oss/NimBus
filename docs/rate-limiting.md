@@ -17,7 +17,7 @@ Exceeding a limit returns **HTTP 429**.
 | `nimbus-admin` | every `/api/v1/admin/*` route | Fixed window | 60 per 60 s | user id |
 | `nimbus-search` | `POST /api/v1/messages/search`, `POST /api/v1/audits/search` | Fixed window | 120 per 60 s | user id |
 | `nimbus-alert-rule-preview` | `POST /api/v1/endpoint/{endpointId}/alert-rules/preview` | Fixed window | 10 per 60 s | user id |
-| `nimbus-login` | `POST /account/login` | Fixed window | 50 per 300 s | client IP |
+| `nimbus-login` | `POST /account/login`, `POST /account/forgot-password`, `POST /account/reset-password` (one shared budget) | Fixed window | 50 per 300 s | client IP |
 | `nimbus-intelligence` | `POST /api/v1/integration-intelligence/failures/{eventId}/{messageId}/classification` | Fixed window | 10 per 60 s | user id |
 | `nimbus-mcp` | `/mcp` (operator MCP endpoint, when enabled) | Fixed window | 60 per 60 s | tenant + client application + user |
 
@@ -36,7 +36,8 @@ abused cannot use up its replacement's window during a rotation. A key may also 
 of its own; the lowest of the deployment's, the Owner's and the key's applies.
 
 `GET /account/login` — the sign-in *page* — is deliberately not throttled;
-only the credential POST is.
+only the credential POST is. The same holds for the forgot-password and
+reset-password pages: only their POSTs share the login budget.
 
 ## What a fixed window does and does not bound
 
