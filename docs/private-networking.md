@@ -14,7 +14,7 @@ has.
 | Component | Public mode (default) | Private mode |
 |---|---|---|
 | Service Bus | Standard, public | **Premium**, private endpoint, public access off |
-| Cosmos DB or Azure SQL | Public (SQL allows every Azure tenant) | Private endpoint, public access off, SQL allow-all rule deleted |
+| Cosmos DB or Azure SQL | Public. A provisioned SQL server admits only the apps' two subnets through virtual network rules ([details](deployment.md#provisioned-azure-sql-identity-and-network)) | Private endpoint, public access off, any leftover SQL allow-all rule deleted |
 | Functions storage | Public | Private endpoints for blob, queue and table (plus file on Elastic Premium) |
 | Resolver | Not in a VNet | VNet-integrated, private endpoint for its Kudu/scm site |
 | WebApp | Public site and Kudu | VNet-integrated with all traffic routed, reached through its private endpoint |
@@ -154,7 +154,9 @@ nb setup ... --network-mode private --allow-public-access \
 ```
 
 This creates the private endpoints, the DNS records and the VNet integration. Every public
-path stays open, including storage's firewall default and the SQL allow-all rule.
+path stays open, including storage's firewall default and the SQL server's public access. The
+templates no longer declare the SQL allow-all rule; one a deployment made by an earlier `nb`
+still carries stays until pass 2, and the run ends with a notice that it is present.
 
 **Check.** From both apps (Kudu console, Resolver logs) and from your adapter networks,
 confirm the NimBus names resolve to private addresses.
@@ -166,8 +168,14 @@ nb setup ... --network-mode private
 ```
 
 `nb` reuses the recorded subnets and DNS settings, checks once more that the runner resolves
-every private endpoint, and only then turns public access off everywhere and deletes the SQL
-allow-all rule.
+every private endpoint, and only then turns public access off everywhere and deletes any
+leftover SQL allow-all rule.
+
+With a provisioned SQL server, each run also creates or verifies the apps' database users
+(the [user step](deployment.md#provisioned-azure-sql-identity-and-network)). In private mode it
+runs from the in-network runner: `nb` first checks that the SQL server's private endpoint
+(`pe-<server>-sqlserver`) resolves to its private address and accepts a connection, stops
+with a message otherwise, and adds no firewall rule.
 
 ## What `nb` records
 
@@ -218,7 +226,10 @@ nb setup ... --network-mode public
 
 1. Both deployments reopen public access while the private endpoints still exist, so clients
    keep working on either path.
-2. VNet integration is removed from both apps.
+2. VNet integration is removed from both apps, except with a provisioned SQL server: its
+   public mode admits the apps only through their subnets, so they stay integrated (the
+   subnets need the `Microsoft.Sql` service endpoint, which `nb` checks before it changes
+   anything).
 3. The private endpoints tagged `nimbus-deployment=<solution>-<environment>` are deleted,
    with the DNS records Azure wrote for them.
 4. In `create` mode, the NimBus-tagged VNet links are deleted, then each NimBus zone left
@@ -271,7 +282,8 @@ servers hold (remove those yourself).
 - Private monitoring (`--monitor-private-link existing` or `create`) and workspace-based
   Application Insights.
 - A NimBus-created VNet for evaluation.
-- SQL with managed identity, local authentication off, and Key Vault references.
+- Local authentication off (Service Bus, Cosmos DB, storage, Application Insights) and Key
+  Vault references.
 - Support behind a reverse proxy: the login rate limiter's `TrustedProxyHops` setting.
 
 ## Troubleshooting

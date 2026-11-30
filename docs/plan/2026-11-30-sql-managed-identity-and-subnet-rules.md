@@ -220,3 +220,11 @@ WEB_SUBNET=$(az network vnet subnet show -g $RG --vnet-name vnet-af248 -n snet-m
 
 Results are recorded in the last column: date, who ran it, the branch commit, and `passed` or the
 finding. A failed item is fixed and run again.
+
+## 10. Release notes entry
+
+The repository keeps no unreleased changelog: notes are written when a release is cut
+(`docs/versioning.md#cutting-a-release`). The entry for this change, to copy into those notes:
+
+- Highlights: `Improved provisioned Azure SQL deployments: the Resolver and the WebApp sign in with their managed identities, new servers accept no SQL login, and the allow-all-Azure firewall rule is gone.`
+- Compatibility, marked **breaking for provisioned SQL deployments in public mode**: `nb infra apply` and `nb setup` with `--storage-provider sqlserver --sql-mode provision` now require `--resolver-subnet-id` and `--webapp-subnet-id` in public mode (subnets with the `Microsoft.Sql` service endpoint and outbound access), and the identity running `nb` must be the SQL server's Entra administrator. The next run on an existing deployment makes one extra deployment pass, restarts each app once and deletes `AllowAllWindowsAzureIps`. Raw `deploy.core.bicep` callers in public mode must pass `resolverSubnetId` and `managementSubnetId`. New options `--sql-entra-admin` and `--sql-entra-only`; new resource-group tag `nimbus-sql-auth`. No schema migration, topology change or wire change.
