@@ -150,7 +150,9 @@ var app = builder.Build();
 app.MapAdapterMcp(); // /mcp
 ```
 
-The endpoint signs callers in itself and needs no authentication middleware.
+The endpoint signs callers in itself and needs no authentication middleware. CrmErpDemo's
+`crm-adapter` is hosted this way: a worker turned web host, whose Service Bus subscribers keep
+running beside the endpoint (`samples/CrmErpDemo/Crm.Adapter/AdapterMcp/CrmAdapterMcp.cs`).
 
 ## Host it in an Azure Functions HttpTrigger
 
@@ -175,6 +177,7 @@ public sealed class AdapterMcpFunction(AdapterMcpHandler mcp)
 
 The function is anonymous at the Functions level because the handler validates the Entra token.
 With the default route prefix the address is `https://<app>.azurewebsites.net/api/mcp`.
+CrmErpDemo's `erp-adapter` is hosted this way (`samples/CrmErpDemo/Erp.Adapter.Functions`).
 
 ## Transport
 

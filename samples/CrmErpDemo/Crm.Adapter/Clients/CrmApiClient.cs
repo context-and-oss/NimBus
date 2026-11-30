@@ -69,4 +69,28 @@ public sealed class CrmApiClient(HttpClient http) : ICrmApiClient
             ApiName,
             ct);
     }
+
+    public async Task<CrmAccountRecord?> GetAccountByErpCustomerIdAsync(Guid erpCustomerId, CancellationToken ct)
+    {
+        var response = await http.GetAsync($"/api/accounts/external/{erpCustomerId}", ct);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+            return null;
+        await response.EnsureSuccessOrThrowAsync(
+            $"Get CRM account by ERP customer {erpCustomerId}",
+            ApiName,
+            ct);
+        return await response.Content.ReadFromJsonAsync<CrmAccountRecord>(cancellationToken: ct);
+    }
+
+    public async Task<CrmContactRecord?> GetContactAsync(Guid contactId, CancellationToken ct)
+    {
+        var response = await http.GetAsync($"/api/contacts/{contactId}", ct);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+            return null;
+        await response.EnsureSuccessOrThrowAsync(
+            $"Get CRM contact {contactId}",
+            ApiName,
+            ct);
+        return await response.Content.ReadFromJsonAsync<CrmContactRecord>(cancellationToken: ct);
+    }
 }
