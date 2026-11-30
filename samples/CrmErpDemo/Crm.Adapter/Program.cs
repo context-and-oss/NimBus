@@ -1,3 +1,4 @@
+using Crm.Adapter.AdapterMcp;
 using Crm.Adapter.Clients;
 using CrmErpDemo.Contracts.E2E;
 using CrmErpDemo.Contracts.Security;
@@ -11,7 +12,9 @@ using NimBus.Core.Pipeline;
 using NimBus.Inbox.SqlServer;
 using NimBus.SDK.Extensions;
 
-var builder = Host.CreateApplicationBuilder(args);
+// A web host since it serves the adapter MCP server at /mcp (below); the subscribers and the
+// deferred processor run as hosted services, as before.
+var builder = WebApplication.CreateBuilder(args);
 
 // This demo adapter stays deliberately minimal: its CRM client retries inside the standard HTTP
 // resilience handler, failures surface as plain HttpRequestException, and it has a circuit breaker
@@ -40,12 +43,12 @@ builder.Services.AddHttpClient<IErrorModeClient, ErrorModeClient>(c =>
     c.BaseAddress = new Uri(crmApiBaseUrl);
     c.Timeout = TimeSpan.FromSeconds(2);
 });
-builder.Services.AddTransient<CrmOutageSimulationHandler>();
-builder.Services.AddHttpClient<ICrmApiClient, CrmApiClient>(c => c.BaseAddress = new Uri(crmApiBaseUrl))
-    .AddHttpMessageHandler<CrmOutageSimulationHandler>();
+// The crm-api client records its calls per account and contact for the adapter MCP server's
+// adapter_get_last_call, outside the outage simulation so the log sees its 503s.
+CrmAdapterMcp.AddCrmApiClient(builder.Services, crmApiBaseUrl);
 
 // Pushes circuit transitions to crm-api so the SPA can show a live indicator
-// (the adapter is a worker with no HTTP listener — state flows adapter → api → web).
+// (state flows adapter → api → web; the adapter's own HTTP listener serves only /mcp).
 builder.Services.AddHttpClient<CircuitStateReporterClient>(c =>
 {
     c.BaseAddress = new Uri(crmApiBaseUrl);
@@ -151,4 +154,12 @@ builder.Services.AddNimBusReceiver(opts =>
 builder.Services.AddNimBusDeferredProcessorHostedService("CrmEndpoint");
 
 builder.Services.AddE2eExecution(builder.Configuration, builder.Environment, crmApiBaseUrl);
-builder.Build().Run();
+
+// The adapter's read-only MCP server (Spec 051 §7) at /mcp, for operations agents that look into
+// CRM while they work on a failed message. Only with an Entra adapter registration
+// (AdapterMcp__TenantId, AdapterMcp__Audience); without one /mcp answers 404.
+CrmAdapterMcp.AddServer(builder.Services, builder.Configuration);
+
+var app = builder.Build();
+CrmAdapterMcp.MapServer(app);
+app.Run();
