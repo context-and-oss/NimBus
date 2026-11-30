@@ -12,6 +12,9 @@ export const FAILURE_STATUSES = ["Failed", "DeadLettered", "Unsupported"] as con
 export const NAME_MAX = 100;
 export const THRESHOLD_MIN = 1;
 export const THRESHOLD_MAX = 100;
+export const FIRE_MIN = 0;
+export const FIRE_MAX = 60;
+export const FIRE_DEFAULT = 0;
 export const RESOLVE_MIN = 1;
 export const RESOLVE_MAX = 60;
 export const RESOLVE_DEFAULT = 5;
@@ -101,6 +104,8 @@ export interface RuleDraft {
   deferredThreshold: string;
   /** Silence: how long nothing completed. */
   silenceMinutes: string;
+  /** How long the condition must hold before the rule fires. 0 fires on the first evaluation that finds it. */
+  fireAfterMinutes: string;
   resolveAfterMinutes: string;
   targets: TargetDraft[];
 }
@@ -184,6 +189,16 @@ export function valueLabel(condition: api.AlertRuleCondition | undefined): strin
   }
 }
 
+/** How long the condition must hold before the rule fires, in words; undefined for a rule that fires at once. */
+export function fireText(rule: api.AlertRuleModel): string | undefined {
+  const minutes = rule.fireAfterMinutes ?? 0;
+  if (minutes <= 0) return undefined;
+  const kind = kindOf(rule.condition);
+  return kind === "failure_backlog" || kind === "failure_occurrences"
+    ? `Fires after ${minutes} min at or above the threshold`
+    : `Fires after ${minutes} min of the condition`;
+}
+
 /** How long the condition must stay clear before the rule resolves, in words. */
 export function resolveText(rule: api.AlertRuleModel): string {
   const kind = kindOf(rule.condition);
@@ -239,6 +254,16 @@ export function ruleStatus(
       label: since ? `Firing since ${formatSince(since, now)}` : "Firing",
       variant: "error",
       title: since ? since.clone().local().format("LLL") : undefined,
+    };
+  }
+  // An Ok rule whose condition holds, waiting out its fire-after time.
+  const trueSince = rule.state?.conditionTrueSinceUtc;
+  const fireAfter = rule.fireAfterMinutes ?? 0;
+  if (trueSince && fireAfter > 0) {
+    return {
+      label: `Pending since ${formatSince(trueSince, now)}`,
+      variant: "warning",
+      title: `The condition has held since ${trueSince.clone().local().format("LLL")}. The rule fires once it has held for ${fireAfter} min.`,
     };
   }
   return { label: "Ok", variant: "success" };
@@ -305,6 +330,7 @@ export function emptyDraft(): RuleDraft {
     blockedMinutes: String(BLOCKED_DEFAULT),
     deferredThreshold: "",
     silenceMinutes: String(SILENCE_DEFAULT),
+    fireAfterMinutes: String(FIRE_DEFAULT),
     resolveAfterMinutes: String(RESOLVE_DEFAULT),
     targets: [],
   };
@@ -334,6 +360,7 @@ export function draftFromRule(rule: api.AlertRuleModel): RuleDraft {
     blockedMinutes: kind === "blocked_session" ? text(condition?.minutes) : defaults.blockedMinutes,
     deferredThreshold: kind === "blocked_session" ? text(condition?.deferredThreshold) : defaults.deferredThreshold,
     silenceMinutes: kind === "silence" ? text(condition?.minutes) : defaults.silenceMinutes,
+    fireAfterMinutes: String(rule.fireAfterMinutes ?? FIRE_DEFAULT),
     resolveAfterMinutes: String(rule.resolveAfterMinutes ?? RESOLVE_DEFAULT),
     targets: (rule.targets ?? []).map((t) => ({
       key: t.id ?? newTargetKey(),
@@ -376,7 +403,7 @@ export function validateDraft(
   return errors;
 }
 
-/** The checks of the condition and its resolve time alone: what a preview needs. */
+/** The checks of the condition and its fire-after and resolve times alone: what a preview needs. */
 export function validateCondition(draft: RuleDraft): DraftErrors {
   const errors: DraftErrors = {};
   const minutesIn = (min: number, max: number) => `Enter a whole number of minutes from ${min} to ${max}.`;
@@ -396,6 +423,8 @@ export function validateCondition(draft: RuleDraft): DraftErrors {
   }
   if (draft.kind === "silence" && !wholeNumberIn(draft.silenceMinutes, SILENCE_MIN, SILENCE_MAX))
     errors.silenceMinutes = minutesIn(SILENCE_MIN, SILENCE_MAX);
+  if (!wholeNumberIn(draft.fireAfterMinutes, FIRE_MIN, FIRE_MAX))
+    errors.fireAfterMinutes = minutesIn(FIRE_MIN, FIRE_MAX);
   if (!wholeNumberIn(draft.resolveAfterMinutes, RESOLVE_MIN, RESOLVE_MAX))
     errors.resolveAfterMinutes = minutesIn(RESOLVE_MIN, RESOLVE_MAX);
   if (counted && draft.errorTextContains.length > ERROR_TEXT_MAX)
@@ -448,6 +477,7 @@ export function requestFromDraft(draft: RuleDraft): api.AlertRuleRequest {
     name: draft.name.trim(),
     enabled: draft.enabled,
     condition: conditionFromDraft(draft),
+    fireAfterMinutes: Number(draft.fireAfterMinutes.trim()),
     resolveAfterMinutes: Number(draft.resolveAfterMinutes.trim()),
     targets: draft.targets.map(
       (t) =>
@@ -466,10 +496,11 @@ export function requestFromRule(rule: api.AlertRuleModel, changes: { enabled: bo
   return requestFromDraft({ ...draftFromRule(rule), enabled: changes.enabled });
 }
 
-/** The preview request for a draft whose condition is valid: its condition and resolve time, nothing else. */
+/** The preview request for a draft whose condition is valid: its condition, fire-after and resolve times, nothing else. */
 export function previewRequestFromDraft(draft: RuleDraft): api.AlertRulePreviewRequest {
   return new api.AlertRulePreviewRequest({
     condition: conditionFromDraft(draft),
+    fireAfterMinutes: Number(draft.fireAfterMinutes.trim()),
     resolveAfterMinutes: Number(draft.resolveAfterMinutes.trim()),
   });
 }

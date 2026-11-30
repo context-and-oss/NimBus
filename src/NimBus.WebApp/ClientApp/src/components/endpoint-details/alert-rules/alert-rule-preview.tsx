@@ -27,6 +27,8 @@ interface Loaded {
   /** The request the preview answers, to tell when the draft has moved on. */
   key: string;
   condition: api.AlertRuleCondition;
+  /** The draft's fire-after time: a condition that holds now fires only once it has held this long. */
+  fireAfterMinutes: number;
   preview: api.AlertRulePreview;
 }
 
@@ -54,7 +56,7 @@ function failureText(error: unknown): string {
 /**
  * The Preview part of the rule form (Spec 053 Phase 3): reads the draft's condition now and, where
  * message history allows, replays the last 24 hours. It runs only when asked, because previews are
- * rate-limited, and marks its answer stale once the condition or resolve time changes.
+ * rate-limited, and marks its answer stale once the condition, the fire-after or the resolve time changes.
  */
 export default function AlertRulePreviewPanel({ endpointId, draft }: AlertRulePreviewPanelProps) {
   const [client] = useState(() => new api.Client(api.CookieAuth()));
@@ -86,7 +88,12 @@ export default function AlertRulePreviewPanel({ endpointId, draft }: AlertRulePr
     try {
       const preview = await client.postEndpointAlertRulePreview(endpointId, request);
       if (seq !== latest.current) return;
-      setLoaded({ key, condition: request.condition ?? new api.AlertRuleCondition(), preview });
+      setLoaded({
+        key,
+        condition: request.condition ?? new api.AlertRuleCondition(),
+        fireAfterMinutes: request.fireAfterMinutes ?? 0,
+        preview,
+      });
     } catch (e) {
       if (seq !== latest.current) return;
       setLoaded(undefined);
@@ -145,7 +152,7 @@ export default function AlertRulePreviewPanel({ endpointId, draft }: AlertRulePr
 }
 
 function PreviewResult({ loaded, stale }: { loaded: Loaded; stale: boolean }) {
-  const { condition, preview } = loaded;
+  const { condition, fireAfterMinutes, preview } = loaded;
   const kind = kindOf(condition);
   const value = conditionValueText(condition, preview.valueNow);
   const holds = preview.holdsNow;
@@ -167,7 +174,11 @@ function PreviewResult({ loaded, stale }: { loaded: Loaded; stale: boolean }) {
     <div className={cn("flex flex-col gap-3", stale && "opacity-60")}>
       {holds === true || holds === false ? (
         <p className="m-0 flex flex-wrap items-center gap-2 text-sm">
-          <Badge variant={holds ? "error" : "success"}>{holds ? "Would fire now" : "Would not fire now"}</Badge>
+          {holds && fireAfterMinutes > 0 ? (
+            <Badge variant="warning">Holds now; fires once it has held for {duration(fireAfterMinutes)}</Badge>
+          ) : (
+            <Badge variant={holds ? "error" : "success"}>{holds ? "Would fire now" : "Would not fire now"}</Badge>
+          )}
           {value !== "–" && (
             <span className="text-muted-foreground">
               {label}: <span className="tabular-nums text-foreground">{value}</span>

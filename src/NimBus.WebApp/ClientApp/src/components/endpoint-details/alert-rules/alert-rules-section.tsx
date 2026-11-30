@@ -17,6 +17,7 @@ import {
   availableKindsOf,
   describeCondition,
   evaluatorFreshness,
+  fireText,
   lastValueText,
   requestFromRule,
   resolveText,
@@ -215,6 +216,7 @@ export default function AlertRulesSection({ endpointId }: { endpointId: string }
             <tbody>
               {rules.map((rule) => {
                 const status = ruleStatus(rule, now);
+                const fire = fireText(rule);
                 return (
                   <tr key={rule.id} className="border-b border-border last:border-b-0">
                     <td className="max-w-[14rem] truncate px-4 py-2.5 text-[13.5px] font-semibold" title={rule.name}>
@@ -222,6 +224,7 @@ export default function AlertRulesSection({ endpointId }: { endpointId: string }
                     </td>
                     <td className="px-4 py-2">
                       {describeCondition(rule.condition)}
+                      {fire && <div className="text-xs text-muted-foreground">{fire}</div>}
                       <div className="text-xs text-muted-foreground">{resolveText(rule)}</div>
                     </td>
                     <td className="px-4 py-2">
