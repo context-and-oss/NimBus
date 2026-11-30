@@ -406,7 +406,7 @@ In Cosmos mode Aspire skips provisioning the `nimbus` SQL database; the Resolver
 | Provisioner runs before the subscribers | Provisioner is a manually started Container Apps job |
 | enrichment-agent signs in through the local-dev bypass | enrichment-agent signs in with an agent API key issued in nimbus-ops (Spec 039) |
 
-Only `crm-api`, `erp-api`, `nimbus-ops` and `erp-adapter` (for its [adapter MCP server](#showcase-adapter-mcp-server-an-agent-looks-into-erp) at `/api/mcp`, which accepts Entra tokens only) are public. Everything else is internal to the Container Apps environment. The Aspire dashboard URL is printed at the end of the deploy.
+Only `crm-api`, `erp-api`, `nimbus-ops`, `erp-adapter` and `crm-adapter` (for their [adapter MCP servers](#showcase-adapter-mcp-servers-an-agent-looks-into-erp-and-crm) at `/api/mcp` and `/mcp`, which accept Entra tokens only) are public. Everything else is internal to the Container Apps environment. The Aspire dashboard URL is printed at the end of the deploy.
 
 CRM and ERP use the nimbus-ops user store, so the same email and password work on all three apps. Users are managed in nimbus-ops, and any signed-in user gets in; there are no roles inside CRM and ERP. Each app is on its own `*.azurecontainerapps.io` host and that domain is a public suffix, so the apps can't share a cookie: you sign in to each once. The health probes (`/health`, `/alive`, `/ready`) and the static UI bundles stay public.
 
@@ -1077,12 +1077,14 @@ validation, each hub's keys, and the forward rules the provisioner writes on the
 topic) and `tests/NimBus.ServiceBusEmulator.Tests/RoutingKeyForwardingTests.cs` (core: the
 rules send each key to exactly one consumer on the in-process broker).
 
-## Showcase: Adapter MCP server (an agent looks into ERP)
+## Showcase: Adapter MCP servers (an agent looks into ERP and CRM)
 
-`erp-adapter` serves a read-only MCP server at `/api/mcp` with
-[NimBus.Adapter.Mcp](../../docs/adapter-mcp.md) (Spec 051 §7). An operations agent working on a
-failed message connects to it directly, with its own Entra token, and asks the adapter what ERP
-holds. NimBus forwards nothing.
+Both adapters serve a read-only MCP server with [NimBus.Adapter.Mcp](../../docs/adapter-mcp.md)
+(Spec 051 §7): `erp-adapter` at `/api/mcp`, `crm-adapter` at `/mcp`. An operations agent working on
+a failed message connects to the adapter of the message's endpoint directly, with its own Entra
+token, and asks what that system holds. NimBus forwards nothing.
+
+### ERP
 
 | Tool | What the ERP adapter answers |
 |---|---|
@@ -1094,6 +1096,18 @@ holds. NimBus forwards nothing.
 It is served by an HTTP trigger (`Functions/AdapterMcpFunction.cs`) that hands the request's
 `HttpContext` to `AdapterMcpHandler`; the wiring is in `AdapterMcp/ErpAdapterMcp.cs`.
 
+### CRM
+
+| Tool | What the CRM adapter answers |
+|---|---|
+| `adapter_get_record` | Entity `account`, keyed by the ERP customer id: the CRM account linked to that customer, deleted or not (`GET /api/accounts/external/{id}`), with `taxId` masked as on the ERP events (last four characters). Entity `contact`, keyed by the contact id: the CRM contact (`GET /api/contacts/{id}`), with `email` hashed and `phone` showing its last three characters |
+| `adapter_get_mapping` | For each event type the adapter handles (`ErpCustomer*`, `ErpContact*`, `PartnerLeadSubmitted`), which payload field goes to which CRM field, and the rules it runs with: the upserts, the inbox, the circuit breaker, the outage simulation |
+| `adapter_get_last_call` | What crm-api answered to this adapter instance's most recent call for that account or contact, the outage simulation's 503s included. A CRM-originated `ErpCustomerCreated` links the account by its CRM id (`link-erp`), so that call is not in the `account` log |
+| `adapter_get_health` | Unreachable while the CRM outage simulation is on or crm-api does not answer, with the reason; the commit the adapter was built from |
+
+`crm-adapter` is a web host for this, with its subscribers running as before; the wiring is in
+`AdapterMcp/CrmAdapterMcp.cs`.
+
 ### Turning it on
 
 The server accepts only tokens for the deployment's Entra adapter registration carrying the
@@ -1104,9 +1118,9 @@ the registration to `aspire deploy`:
 Parameters__adapter_tenant_id=<tenant id> Parameters__adapter_audience=<client id of the adapter registration> aspire deploy …
 ```
 
-Add `Parameters__adapter_app_id_uri` only when the registration's App ID URI is not
-`api://<client id>`. Pass them on every later deploy too. Without them, as in a local run,
-`erp-adapter` serves no MCP server and `/api/mcp` answers 404.
+Both adapters use the same registration. Add `Parameters__adapter_app_id_uri` only when the
+registration's App ID URI is not `api://<client id>`. Pass them on every later deploy too. Without
+them, as in a local run, neither adapter serves an MCP server: `/api/mcp` and `/mcp` answer 404.
 
 ### Telling NimBus where it is
 
@@ -1125,11 +1139,24 @@ An agent reading a failed `CrmAccountCreated` through `nimbus_get_failure_eviden
 binding, takes the account id from the payload, and calls `adapter_get_record` with entity
 `customer` and that key.
 
+On **CrmEndpoint → Ownership**:
+
+- **Adapter MCP address:** `https://<crm-adapter fqdn>/mcp`.
+- **Record bindings:**
+  - `ErpCustomerCreated`, `ErpCustomerUpdated` and `ErpCustomerDeleted`: payload path
+    `$.ErpCustomerId`, entity `account`.
+  - `ErpContactCreated`, `ErpContactUpdated` and `ErpContactDeleted`: payload path `$.ContactId`,
+    entity `contact`.
+  - `PartnerLeadSubmitted`: payload path `$.LeadId`, entity `contact`. The lead becomes the contact
+    with that id.
+
 ### Automated coverage
 
 `tests/CrmErpDemo.AppHost.Tests/ErpAdapterMcpTests.cs` (the ERP view, the call-log key, the
-trigger driven by the official MCP client) and `ErpAdapterMcpAppHostTests.cs` (the public
-endpoint and the optional parameters).
+trigger driven by the official MCP client), `CrmAdapterMcpTests.cs` (the same for CRM, and the call
+log outside the outage simulation), `AccountByErpCustomerTests.cs` (crm-api's read by ERP customer
+id, against SQL Server) and `AdapterMcpAppHostTests.cs` (each adapter's public endpoint and the
+optional parameters).
 
 ## Demo video
 

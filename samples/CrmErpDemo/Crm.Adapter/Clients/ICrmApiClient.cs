@@ -7,6 +7,10 @@ public interface ICrmApiClient
     Task UpsertContactAsync(Guid contactId, ContactPayload payload, CancellationToken ct);
     Task MarkAccountByErpIdDeletedAsync(Guid erpCustomerId, CancellationToken ct);
     Task MarkContactDeletedAsync(Guid contactId, CancellationToken ct);
+
+    // Reads for the adapter MCP server (Spec 051 §7): null when crm-api has no such record.
+    Task<CrmAccountRecord?> GetAccountByErpCustomerIdAsync(Guid erpCustomerId, CancellationToken ct);
+    Task<CrmContactRecord?> GetContactAsync(Guid contactId, CancellationToken ct);
 }
 
 // ErpCustomerId carries the ERP customer id from the inbound event. The CRM API

@@ -361,7 +361,10 @@ var crmAdapter = builder.AddDotnetProject("crm-adapter", "../Crm.Adapter/Crm.Ada
     .WithReference(crmDb)
     .WaitFor(crmDb)
     .WaitFor(crmApi)
-    .WaitForCompletion(provisioner);
+    .WaitForCompletion(provisioner)
+    // Operations agents connect to the adapter's read-only MCP server at /mcp directly.
+    .WithHttpEndpoint(name: "http")
+    .WithExternalHttpEndpoints();
 
 var crmWeb = builder.AddViteApp("crm-web", "../Crm.Web")
     .WithReference(crmApi)
@@ -386,17 +389,24 @@ var erpAdapter = builder.AddAzureFunctionsProject<Projects.Erp_Adapter_Functions
     .WithExternalHttpEndpoints();
 WithFunctionsServiceBus(erpAdapter);
 
-// The adapter MCP server (Spec 051 §7, docs/adapter-mcp.md) accepts tokens for the deployment's
-// Entra adapter registration. Given only when the deploy supplies its tenant and client id
-// (adapter-tenant-id, adapter-audience); without them the adapter serves no MCP server, so a local
-// run needs neither. adapter-app-id-uri is needed only when the App ID URI is not api://<client id>.
+// The adapter MCP servers (Spec 051 §7, docs/adapter-mcp.md), erp-adapter's at /api/mcp and
+// crm-adapter's at /mcp, accept tokens for the deployment's one Entra adapter registration. Given
+// only when the deploy supplies its tenant and client id (adapter-tenant-id, adapter-audience);
+// without them the adapters serve no MCP server, so a local run needs neither. adapter-app-id-uri is
+// needed only when the App ID URI is not api://<client id>.
 if (HasParameter("adapter-tenant-id") && HasParameter("adapter-audience"))
 {
-    erpAdapter
-        .WithEnvironment("AdapterMcp__TenantId", builder.AddParameter("adapter-tenant-id"))
-        .WithEnvironment("AdapterMcp__Audience", builder.AddParameter("adapter-audience"));
-    if (HasParameter("adapter-app-id-uri"))
-        erpAdapter.WithEnvironment("AdapterMcp__ApplicationIdUri", builder.AddParameter("adapter-app-id-uri"));
+    var adapterTenant = builder.AddParameter("adapter-tenant-id");
+    var adapterAudience = builder.AddParameter("adapter-audience");
+    var adapterAppIdUri = HasParameter("adapter-app-id-uri") ? builder.AddParameter("adapter-app-id-uri") : null;
+    foreach (var adapter in new IResourceBuilder<IResourceWithEnvironment>[] { erpAdapter, crmAdapter })
+    {
+        adapter
+            .WithEnvironment("AdapterMcp__TenantId", adapterTenant)
+            .WithEnvironment("AdapterMcp__Audience", adapterAudience);
+        if (adapterAppIdUri is not null)
+            adapter.WithEnvironment("AdapterMcp__ApplicationIdUri", adapterAppIdUri);
+    }
 }
 
 var erpWeb = builder.AddViteApp("erp-web", "../Erp.Web")
