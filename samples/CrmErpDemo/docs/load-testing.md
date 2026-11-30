@@ -78,10 +78,10 @@ Each host gets the values a different way:
 | Host | Settings it reads | Set as |
 |---|---|---|
 | erp-adapter, dataplatform-adapter, resolver (Functions) | sessions, idle timeout, prefetch | `AzureFunctionsJobHost__extensions__serviceBus__*`, which overrides `host.json` |
-| crm-adapter, hub-nordic, hub-dach, hub-unrouted (workers) | sessions, idle timeout, prefetch | `Receiver__MaxConcurrentSessions`, `Receiver__SessionIdleTimeout`, `Receiver__PrefetchCount` |
+| crm-adapter, hub-nordic, hub-dach, hub-unrouted (SDK receivers, `AddNimBusReceiver`) | sessions, idle timeout, prefetch | `Receiver__MaxConcurrentSessions`, `Receiver__SessionIdleTimeout`, `Receiver__PrefetchCount` |
 | erp-api | outbox batch size, poll interval | `Outbox__BatchSize`, `Outbox__PollingInterval` |
 
-The workers and erp-api fall back to their hard-coded values when a setting is absent. The
+crm-adapter, the hubs and erp-api fall back to their hard-coded values when a setting is absent. The
 report's **Settings** section shows the values that applied, as the target reported them.
 
 ### What the shipped settings predict
