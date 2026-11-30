@@ -185,10 +185,12 @@ internal sealed class TargetApiClient(HttpClient crm, HttpClient erp)
 
         using (response)
         {
-            if (response.StatusCode == HttpStatusCode.NotFound)
+            // Where the API serves its web UI (Azure), an unmapped route falls back to index.html.
+            var isJson = response.Content.Headers.ContentType?.MediaType?.EndsWith("json", StringComparison.OrdinalIgnoreCase) == true;
+            if (response.StatusCode == HttpStatusCode.NotFound || (response.IsSuccessStatusCode && !isJson))
             {
                 throw new LoadTestException(
-                    $"{service} has no load-test routes (404 at {client.BaseAddress}{InfoPath}). " +
+                    $"{service} has no load-test routes ({(int)response.StatusCode} {response.Content.Headers.ContentType?.MediaType} at {client.BaseAddress}{InfoPath}). " +
                     "Start the AppHost with NIMBUS_LOADTEST=true.");
             }
 

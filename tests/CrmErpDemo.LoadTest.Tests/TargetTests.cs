@@ -211,6 +211,20 @@ public sealed class TargetClientTests
     }
 
     [TestMethod]
+    public async Task A_web_UI_fallback_page_counts_as_no_load_test_routes()
+    {
+        // In Azure the API serves its UI, so an unmapped route answers 200 with index.html.
+        static HttpResponseMessage Html() =>
+            new(HttpStatusCode.OK) { Content = new StringContent("<html></html>", Encoding.UTF8, "text/html") };
+        using var crm = new HttpClient(new StubHandler(_ => Html())) { BaseAddress = new Uri("http://crm-api.test/") };
+        using var erp = new HttpClient(new StubHandler(_ => Html())) { BaseAddress = new Uri("http://erp-api.test/") };
+
+        var exception = await Assert.ThrowsAsync<LoadTestException>(() => new TargetApiClient(crm, erp).EnsureEnabledAsync(CancellationToken.None));
+
+        StringAssert.Contains(exception.Message, "NIMBUS_LOADTEST=true", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
     public async Task The_target_info_carries_the_preset_and_settings()
     {
         const string json = """{"enabled":true,"service":"crm-api","preset":"tuned","settings":"CrmAdapter: sessions 64","broker":"emulator","storeProvider":"sqlserver"}""";

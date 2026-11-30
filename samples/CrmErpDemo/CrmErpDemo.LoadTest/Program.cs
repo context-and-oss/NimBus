@@ -157,6 +157,18 @@ catch (CommandParsingException exception)
     AnsiConsole.MarkupLine($"[red]{Markup.Escape(exception.Message)}[/]");
     return 1;
 }
+catch (OperationCanceledException)
+{
+    AnsiConsole.MarkupLine("[yellow]Aborted.[/]");
+    return 1;
+}
+#pragma warning disable CA1031 // The tool's last resort: one line instead of a stack trace.
+catch (Exception exception)
+#pragma warning restore CA1031
+{
+    AnsiConsole.MarkupLine($"[red]Failed ({Markup.Escape(exception.GetType().Name)}): {Markup.Escape(exception.Message)}[/]");
+    return 1;
+}
 
 static double Number(string value, string option) =>
     double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && number > 0

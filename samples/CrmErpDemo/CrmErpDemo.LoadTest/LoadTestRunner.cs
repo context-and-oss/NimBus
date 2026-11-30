@@ -141,9 +141,9 @@ internal static class LoadTestRunner
         var endedAt = DateTimeOffset.UtcNow;
 
         // Read the run back once, now that it has drained.
-        var crmRun = await Optional("crm-api run report", () => api.GetCrmRunAsync(runId, abort), notes);
-        var erpRun = await Optional("erp-api run report", () => api.GetErpRunAsync(runId, abort), notes);
-        var statusAtEnd = await Optional("Monitor feed", () => monitor.GetStatusAsync(abort), notes);
+        var crmRun = await Optional("crm-api run report", () => api.GetCrmRunAsync(runId, abort), notes, abort);
+        var erpRun = await Optional("erp-api run report", () => api.GetErpRunAsync(runId, abort), notes, abort);
+        var statusAtEnd = await Optional("Monitor feed", () => monitor.GetStatusAsync(abort), notes, abort);
         var metrics = await ReadMetricsAsync(monitor, endedAt, notes, abort);
         var brokerAtEnd = sampler.Samples.LastOrDefault(s => s.Broker is not null)?.Broker;
         foreach (var (observer, error) in sampler.ObserverErrors)
@@ -255,7 +255,8 @@ internal static class LoadTestRunner
         return (end - start).TotalSeconds;
     }
 
-    // Drained: two samples in a row after sending stopped with every subscription and the outbox empty.
+    // Drained: two samples in a row after sending stopped with every subscription, every topic's
+    // scheduled messages (retries waiting to be enqueued) and the outbox empty.
     private static async Task<TimeSpan?> WaitForDrainAsync(Sampler sampler, StopwatchClock clock, TimeSpan sendEnd, TimeSpan timeout, CancellationToken abort)
     {
         var deadline = clock.Elapsed + timeout;
@@ -273,7 +274,8 @@ internal static class LoadTestRunner
 
         return null;
 
-        static bool IsEmpty(Sample sample) => sample.TotalActive == 0 && sample.OutboxPending == 0;
+        static bool IsEmpty(Sample sample) =>
+            sample.TotalActive == 0 && sample.Broker!.ScheduledByTopic.Values.Sum() == 0 && sample.OutboxPending == 0;
     }
 
     // The Monitor feed recomputes its metrics every 30 s or so; wait once for a read taken after the run.
@@ -314,14 +316,16 @@ internal static class LoadTestRunner
         }
     }
 
-    private static async Task<T?> Optional<T>(string what, Func<Task<T>> read, List<string> notes)
+    // A read that fails or times out (HttpClient reports a timeout as a cancellation) becomes a note,
+    // so the run still writes its report; only an abort ends it.
+    private static async Task<T?> Optional<T>(string what, Func<Task<T>> read, List<string> notes, CancellationToken abort)
         where T : class
     {
         try
         {
             return await read();
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (!abort.IsCancellationRequested)
         {
             notes.Add($"The {what} could not be read: {exception.Message}");
             return null;

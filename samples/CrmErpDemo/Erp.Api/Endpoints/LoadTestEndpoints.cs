@@ -55,7 +55,15 @@ public static class LoadTestEndpoints
         return new OutboxDepth(row.Pending, row.Parked, row.OldestPendingAgeMs);
     }
 
-    private sealed record OutboxDepthRow(long Pending, long Parked, long? OldestPendingAgeMs);
+    // A plain class with setters: the shape EF Core's SqlQueryRaw maps an unmapped result type to.
+    private sealed class OutboxDepthRow
+    {
+        public long Pending { get; set; }
+
+        public long Parked { get; set; }
+
+        public long? OldestPendingAgeMs { get; set; }
+    }
 }
 
 /// <summary>Rows in erp-api's outbox that have not reached the broker.</summary>

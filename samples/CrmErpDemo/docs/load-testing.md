@@ -29,7 +29,7 @@ Each run prints a line every 5 seconds and finishes with its summary. It writes
 `loadtest-results/{runId}/summary.json`, `summary.md` and `samples.csv` under the directory you
 ran it from. The directory is git-ignored.
 
-Use `-c Release` for the tool. A Debug build costs it CPU that shows up as send lag at high rates.
+Run the tool with `-c Release`, so the tool itself is as fast as it can be and does not cause send lag.
 
 ## The load-test switch
 
