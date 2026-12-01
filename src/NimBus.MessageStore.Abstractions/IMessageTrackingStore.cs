@@ -420,6 +420,23 @@ public interface IMessageTrackingStore
         => throw new NotSupportedException($"This {nameof(IMessageTrackingStore)} implementation does not support event reports.");
 
     /// <summary>
+    /// Marks the event reported under <paramref name="ticketId"/> only when it is unmarked: no
+    /// marker, or a cleared one (Spec 051 §9). A marker under the same ticket (compared
+    /// ordinally) is left exactly as it is, time and author included, so a repeat is harmless. A
+    /// marker under another ticket, or one reported without a ticket, is never overwritten. The
+    /// check and the write are one atomic step: of concurrent callers, exactly one marks.
+    /// <para>Default implementation throws <see cref="NotSupportedException"/>, so a conditional
+    /// write never silently becomes an overwrite.</para>
+    /// </summary>
+    /// <param name="endpointId">The endpoint.</param>
+    /// <param name="eventId">The event.</param>
+    /// <param name="reportedBy">Who marks it, recorded only when the event is marked.</param>
+    /// <param name="ticketId">The caller's ticket; null to mark it reported without a ticket.</param>
+    /// <returns>What the call did, and the ticket the marker carries after it.</returns>
+    Task<EventReportMarkResult> MarkEventReportedIfUnmarked(string endpointId, string eventId, string? reportedBy, string? ticketId)
+        => throw new NotSupportedException($"This {nameof(IMessageTrackingStore)} implementation does not support conditional event reports.");
+
+    /// <summary>
     /// Batched lookup of "reported" markers for the given events on
     /// <paramref name="endpointId"/>. Events that were never reported are absent
     /// from the result. Implementations answer with a single query so callers

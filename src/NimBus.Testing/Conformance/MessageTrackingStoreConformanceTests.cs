@@ -1952,6 +1952,79 @@ public abstract partial class MessageTrackingStoreConformanceTests
         await Assert.ThrowsAsync<ArgumentException>(() => store.FindEventReportsPage(Id("ep-rep6"), null, 10, "not-a-token"));
     }
 
+    [TestMethod]
+    public async Task MarkEventReportedIfUnmarked_marks_an_unmarked_or_cleared_event()
+    {
+        var store = CreateStore();
+        var endpointId = Id("ep-rep7");
+        await store.SetEventReport(endpointId, Id("evt-cleared"), isReported: true, reportedBy: "person", ticketId: Id("OLD"));
+        await store.SetEventReport(endpointId, Id("evt-cleared"), isReported: false, reportedBy: "person", ticketId: null);
+
+        var fresh = await store.MarkEventReportedIfUnmarked(endpointId, Id("evt-new"), "agent", Id("TCK"));
+        var cleared = await store.MarkEventReportedIfUnmarked(endpointId, Id("evt-cleared"), "agent", Id("TCK"));
+
+        Assert.AreEqual(EventReportMarkOutcome.Marked, fresh.Outcome);
+        Assert.AreEqual(EventReportMarkOutcome.Marked, cleared.Outcome);
+        var stored = await store.GetEventReports(endpointId, new[] { Id("evt-new"), Id("evt-cleared") });
+        Assert.IsTrue(stored.Values.All(r => r.IsReported && r.TicketId == Id("TCK") && r.ReportedBy == "agent"));
+        Assert.AreEqual(Id("TCK"), fresh.TicketId);
+    }
+
+    [TestMethod]
+    public async Task MarkEventReportedIfUnmarked_leaves_the_same_ticket_unchanged()
+    {
+        var store = CreateStore();
+        var endpointId = Id("ep-rep8");
+        var eventId = Id("evt-a");
+        await store.MarkEventReportedIfUnmarked(endpointId, eventId, "agent-1", Id("TCK"));
+        var before = (await store.GetEventReports(endpointId, new[] { eventId }))[eventId];
+
+        var repeat = await store.MarkEventReportedIfUnmarked(endpointId, eventId, "agent-2", Id("TCK"));
+
+        Assert.AreEqual(EventReportMarkOutcome.AlreadyMarked, repeat.Outcome);
+        var after = (await store.GetEventReports(endpointId, new[] { eventId }))[eventId];
+        Assert.AreEqual("agent-1", after.ReportedBy, "a repeat changes nothing");
+        Assert.AreEqual(before.ReportedAtUtc?.Ticks, after.ReportedAtUtc?.Ticks, "a repeat does not restamp the marker");
+    }
+
+    [TestMethod]
+    [DataRow(true, DisplayName = "another ticket")]
+    [DataRow(false, DisplayName = "marked without a ticket")]
+    public async Task MarkEventReportedIfUnmarked_keeps_a_marker_under_another_ticket(bool otherHasTicket)
+    {
+        var store = CreateStore();
+        var endpointId = Id("ep-rep9");
+        var eventId = Id("evt-a");
+        var other = otherHasTicket ? Id("OTHER") : null;
+        await store.SetEventReport(endpointId, eventId, isReported: true, reportedBy: "person", ticketId: other);
+
+        var result = await store.MarkEventReportedIfUnmarked(endpointId, eventId, "agent", Id("TCK"));
+
+        Assert.AreEqual(EventReportMarkOutcome.MarkedUnderOtherTicket, result.Outcome);
+        Assert.AreEqual(other, result.TicketId);
+        var stored = (await store.GetEventReports(endpointId, new[] { eventId }))[eventId];
+        Assert.AreEqual(other, stored.TicketId);
+        Assert.AreEqual("person", stored.ReportedBy);
+    }
+
+    [TestMethod]
+    public async Task MarkEventReportedIfUnmarked_lets_exactly_one_of_racing_writers_mark()
+    {
+        var store = CreateStore();
+        var endpointId = Id("ep-rep10");
+        var eventId = Id("evt-a");
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 8)
+            .Select(i => Task.Run(() => store.MarkEventReportedIfUnmarked(endpointId, eventId, $"agent-{i}", Id($"TCK-{i}")))));
+
+        var winners = results.Where(r => r.Outcome == EventReportMarkOutcome.Marked).ToList();
+        Assert.HasCount(1, winners, "exactly one writer marks the event");
+        Assert.IsTrue(results.Where(r => r.Outcome != EventReportMarkOutcome.Marked)
+            .All(r => r.Outcome == EventReportMarkOutcome.MarkedUnderOtherTicket && r.TicketId == winners[0].TicketId));
+        var stored = (await store.GetEventReports(endpointId, new[] { eventId }))[eventId];
+        Assert.AreEqual(winners[0].TicketId, stored.TicketId);
+    }
+
     // ───── Prefix-search semantics (cross-provider contract) ─────
     // ID-like filter fields match by case-insensitive PREFIX on every provider:
     // Cosmos STARTSWITH(x, y, true), SQL Server LIKE 'y%' (CI collation),
