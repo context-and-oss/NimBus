@@ -38,6 +38,55 @@ WHEN NOT MATCHED THEN
         }, commandTimeout: _context.CommandTimeout);
     }
 
+    public async Task<EventReportMarkResult> MarkEventReportedIfUnmarked(string endpointId, string eventId, string? reportedBy, string? ticketId)
+    {
+        if (string.IsNullOrEmpty(endpointId)) throw new ArgumentNullException(nameof(endpointId));
+        if (string.IsNullOrEmpty(eventId)) throw new ArgumentNullException(nameof(eventId));
+
+        // One MERGE under HOLDLOCK writes only an absent or cleared marker, so of concurrent
+        // callers exactly one marks. The row read after it says what the marker carries now.
+        var sql = $@"
+DECLARE @Written INT;
+MERGE {T("EventReports")} WITH (HOLDLOCK) AS target
+USING (SELECT @EndpointId AS EndpointId, @EventId AS EventId) AS src
+ON target.EndpointId = src.EndpointId AND target.EventId = src.EventId
+WHEN MATCHED AND target.IsReported = 0 THEN
+    UPDATE SET IsReported = 1, ReportedBy = @ReportedBy, ReportedAtUtc = @ReportedAtUtc, TicketId = @TicketId
+WHEN NOT MATCHED THEN
+    INSERT (EndpointId, EventId, IsReported, ReportedBy, ReportedAtUtc, TicketId)
+    VALUES (@EndpointId, @EventId, 1, @ReportedBy, @ReportedAtUtc, @TicketId);
+SET @Written = @@ROWCOUNT;
+SELECT @Written AS Written, TicketId
+FROM {T("EventReports")}
+WHERE EndpointId = @EndpointId AND EventId = @EventId;";
+
+        await using var conn = await OpenAsync();
+        var rows = await conn.QueryAsync<MarkRow>(sql, new
+        {
+            EndpointId = endpointId,
+            EventId = eventId,
+            ReportedBy = reportedBy,
+            ReportedAtUtc = DateTime.UtcNow,
+            TicketId = ticketId,
+        }, commandTimeout: _context.CommandTimeout);
+        var row = rows.Single();
+
+        if (row.Written == 1)
+            return new EventReportMarkResult(EventReportMarkOutcome.Marked, ticketId);
+        return new EventReportMarkResult(
+            string.Equals(row.TicketId, ticketId, StringComparison.Ordinal)
+                ? EventReportMarkOutcome.AlreadyMarked
+                : EventReportMarkOutcome.MarkedUnderOtherTicket,
+            row.TicketId);
+    }
+
+    private sealed class MarkRow
+    {
+        public int Written { get; set; }
+
+        public string? TicketId { get; set; }
+    }
+
     public async Task<IReadOnlyList<EventReport>> FindEventReports(string endpointId, string? ticketId, int limit)
     {
         if (string.IsNullOrEmpty(endpointId) || limit <= 0)

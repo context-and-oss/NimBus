@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.Azure.Cosmos;
 using NimBus.MessageStore.Abstractions;
 using NimBus.MessageStore.States;
@@ -26,6 +27,68 @@ internal sealed partial class CosmosDbMessageTrackingStore
 
         var container = await _getEventReportsContainer();
         await container.UpsertItemAsync(report, new PartitionKey(report.EndpointId));
+    }
+
+    /// <summary>Attempts before a conditional mark that keeps losing races gives up.</summary>
+    private const int MarkAttempts = 5;
+
+    public async Task<EventReportMarkResult> MarkEventReportedIfUnmarked(string endpointId, string eventId, string? reportedBy, string? ticketId)
+    {
+        if (string.IsNullOrEmpty(endpointId)) throw new ArgumentNullException(nameof(endpointId));
+        if (string.IsNullOrEmpty(eventId)) throw new ArgumentNullException(nameof(eventId));
+
+        var id = $"{endpointId}_{eventId}";
+        var partitionKey = new PartitionKey(endpointId);
+        var container = await _getEventReportsContainer();
+        for (var attempt = 0; attempt < MarkAttempts; attempt++)
+        {
+            ItemResponse<EventReport>? current;
+            try
+            {
+                current = await container.ReadItemAsync<EventReport>(id, partitionKey);
+            }
+            catch (CosmosException e) when (e.StatusCode == HttpStatusCode.NotFound)
+            {
+                current = null;
+            }
+
+            if (current?.Resource is { IsReported: true } stored)
+            {
+                var outcome = string.Equals(stored.TicketId, ticketId, StringComparison.Ordinal)
+                    ? EventReportMarkOutcome.AlreadyMarked
+                    : EventReportMarkOutcome.MarkedUnderOtherTicket;
+                return new EventReportMarkResult(outcome, stored.TicketId);
+            }
+
+            var marked = new EventReport
+            {
+                Id = id,
+                EndpointId = endpointId,
+                EventId = eventId,
+                IsReported = true,
+                ReportedBy = reportedBy,
+                ReportedAtUtc = DateTime.UtcNow,
+                TicketId = ticketId,
+            };
+
+            try
+            {
+                // Create fails with 409 when another writer created the marker first; replace
+                // fails with 412 when the cleared marker changed since it was read.
+                if (current is null)
+                    await container.CreateItemAsync(marked, partitionKey);
+                else
+                    await container.ReplaceItemAsync(marked, id, partitionKey, new ItemRequestOptions { IfMatchEtag = current.ETag });
+                return new EventReportMarkResult(EventReportMarkOutcome.Marked, ticketId);
+            }
+            catch (CosmosException e) when (e.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.PreconditionFailed)
+            {
+                // Lost a race: read the marker again and decide on what is there now.
+            }
+        }
+
+        throw new InvalidOperationException(
+            $"The reported marker of event '{eventId}' on endpoint '{endpointId}' kept changing; it was not marked after {MarkAttempts} attempts.");
     }
 
     public async Task<IReadOnlyList<EventReport>> FindEventReports(string endpointId, string? ticketId, int limit)

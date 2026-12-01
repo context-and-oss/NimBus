@@ -282,6 +282,9 @@ internal sealed class InstrumentingMessageTrackingStoreDecorator : IMessageTrack
     public Task SetEventReport(string endpointId, string eventId, bool isReported, string? reportedBy, string? ticketId) =>
         InstrumentAsync(nameof(SetEventReport), () => _inner.SetEventReport(endpointId, eventId, isReported, reportedBy, ticketId));
 
+    public Task<EventReportMarkResult> MarkEventReportedIfUnmarked(string endpointId, string eventId, string? reportedBy, string? ticketId) =>
+        InstrumentAsync(nameof(MarkEventReportedIfUnmarked), () => _inner.MarkEventReportedIfUnmarked(endpointId, eventId, reportedBy, ticketId));
+
     public Task<IReadOnlyDictionary<string, EventReport>> GetEventReports(string endpointId, IReadOnlyCollection<string> eventIds) =>
         InstrumentAsync(nameof(GetEventReports), () => _inner.GetEventReports(endpointId, eventIds));
 
