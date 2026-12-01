@@ -1,5 +1,7 @@
 using Aspire.Hosting.Azure;
 using Aspire.Hosting.Dotnet;
+using Azure.Provisioning;
+using Azure.Provisioning.ApplicationInsights;
 using Azure.Provisioning.Sql;
 using Microsoft.Extensions.Configuration;
 
@@ -51,11 +53,24 @@ var identityEnabled = isPublish || string.Equals(
     "true",
     StringComparison.OrdinalIgnoreCase);
 
+// Application Insights for the Azure deployment: every .NET service exports its logs, traces
+// and metrics to it (APPLICATIONINSIGHTS_CONNECTION_STRING, wired at the end of this file), and
+// nimbus-ops queries it for an event's log entries and the latency percentiles. A local run
+// keeps the Aspire dashboard.
+IResourceBuilder<AzureApplicationInsightsResource>? appInsights = null;
 if (isPublish)
 {
     // Provisions the Container Apps environment, a container registry, the managed
     // identities and the Aspire dashboard.
     builder.AddAzureContainerAppEnvironment("aca");
+
+    appInsights = builder.AddAzureApplicationInsights("appinsights")
+        // The WebApp's query API takes the component's application ID (AppInsights:ApplicationId).
+        .ConfigureInfrastructure(infra =>
+        {
+            var component = infra.GetProvisionableResources().OfType<ApplicationInsightsComponent>().Single();
+            infra.Add(new ProvisioningOutput("appId", typeof(string)) { Value = component.AppId });
+        });
 }
 
 // Service Bus source. The in-process NimBus Service Bus emulator (spec 027) is
@@ -211,7 +226,13 @@ if (isPublish)
         // in memory, so it must not scale out.
         .PublishAsAzureContainerApp((_, app) => PinToOneReplica(app))
         // Container Apps ingress forwards the client IP; the login rate limiter needs it.
-        .WithEnvironment("RateLimiting__TrustForwardedForHeader", "true");
+        .WithEnvironment("RateLimiting__TrustForwardedForHeader", "true")
+        // The event log view and latency metrics: the WebApp queries the component by its
+        // application ID with its managed identity, which needs Reader on the component.
+        .WithEnvironment("AppInsights__ApplicationId", new BicepOutputReference("appId", appInsights!.Resource))
+        .WithAnnotation(new RoleAssignmentAnnotation(
+            appInsights.Resource,
+            new HashSet<RoleDefinition> { new("acdd72a7-3385-48ef-bd42-f606fba81ae7", "Reader") }));
     WithFunctionsServiceBus(nimbusOps);
 }
 else
@@ -220,6 +241,14 @@ else
         .WithEndpoint("http", e => e.Port = 18080)
         .WithEndpoint("https", e => e.Port = 18443);
 }
+
+// The WebApp's appsettings.json logs at Debug, so each agent poll logs its sign-in. The sample
+// runs it at Information, with the same filters as the sample's own services.
+nimbusOps
+    .WithEnvironment("Logging__LogLevel__Default", "Information")
+    .WithEnvironment("Logging__LogLevel__ModelContextProtocol", "Warning");
+WithQuietLogging(nimbusOps);
+WithQuietLogging(resolver);
 
 if (identityEnabled)
 {
@@ -571,7 +600,38 @@ if (builder.Configuration.GetValue<bool>("E2E:Enabled"))
         .WithEnvironment("AzureFunctionsJobHost__extensions__serviceBus__sessionIdleTimeout", "00:00:01");
     enrichmentAgent.WithEnvironment("ANTHROPIC_API_KEY", "");
 }
+
+// The Functions hosts log two or three lines for every invocation (Executing, trigger details,
+// Executed). Failed invocations are logged at Error, so they still show.
+foreach (var functionsApp in new[] { resolver, erpAdapter, dataPlatformAdapter })
+{
+    functionsApp.WithEnvironment("AzureFunctionsJobHost__logging__logLevel__Function", "Warning");
+}
+
+if (appInsights is not null)
+{
+    // Every service that logs through Microsoft.Extensions.Logging. partner-portal (a simulated
+    // external system without NimBus) and the provisioner job write to the console only.
+    foreach (var service in new IResourceBuilder<IResourceWithEnvironment>[]
+    {
+        nimbusOps, resolver, crmApi, crmAdapter, erpApi, erpAdapter, dataPlatformAdapter, agentZone, enrichmentAgent,
+    }.Concat(regionalHubs))
+    {
+        service.WithReference(appInsights);
+    }
+}
+
 builder.Build().Run();
+
+// The same filters as the sample services' appsettings.json, for the NimBus projects the sample
+// runs unchanged: the Azure SDK, HttpClient and Polly log every poll and request at Information.
+static void WithQuietLogging<T>(IResourceBuilder<T> resource) where T : IResourceWithEnvironment
+{
+    foreach (var category in new[] { "Azure", "System.Net.Http.HttpClient", "Polly" })
+    {
+        resource.WithEnvironment($"Logging__LogLevel__{category}", "Warning");
+    }
+}
 
 // Functions triggers bind Connection = "AzureWebJobsServiceBus", and the Resolver and
 // WebApp switch to managed identity when AzureWebJobsServiceBus__fullyQualifiedNamespace
