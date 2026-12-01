@@ -691,6 +691,48 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
         return Task.CompletedTask;
     }
 
+    public Task<EventReportMarkResult> MarkEventReportedIfUnmarked(string endpointId, string eventId, string? reportedBy, string? ticketId)
+    {
+        if (string.IsNullOrEmpty(endpointId)) throw new ArgumentNullException(nameof(endpointId));
+        if (string.IsNullOrEmpty(eventId)) throw new ArgumentNullException(nameof(eventId));
+
+        var key = (endpointId, eventId);
+        var marked = new EventReport
+        {
+            Id = $"{endpointId}_{eventId}",
+            EndpointId = endpointId,
+            EventId = eventId,
+            IsReported = true,
+            ReportedBy = reportedBy,
+            ReportedAtUtc = DateTime.UtcNow,
+            TicketId = ticketId,
+        };
+
+        // Compare-and-swap against the stored instance, so a concurrent writer of any kind wins
+        // or loses as a whole.
+        while (true)
+        {
+            if (!_eventReports.TryGetValue(key, out var current))
+            {
+                if (_eventReports.TryAdd(key, marked))
+                    return Task.FromResult(new EventReportMarkResult(EventReportMarkOutcome.Marked, ticketId));
+                continue;
+            }
+
+            if (!current.IsReported)
+            {
+                if (_eventReports.TryUpdate(key, marked, current))
+                    return Task.FromResult(new EventReportMarkResult(EventReportMarkOutcome.Marked, ticketId));
+                continue;
+            }
+
+            var outcome = string.Equals(current.TicketId, ticketId, StringComparison.Ordinal)
+                ? EventReportMarkOutcome.AlreadyMarked
+                : EventReportMarkOutcome.MarkedUnderOtherTicket;
+            return Task.FromResult(new EventReportMarkResult(outcome, current.TicketId));
+        }
+    }
+
     public Task<IReadOnlyList<EventReport>> FindEventReports(string endpointId, string? ticketId, int limit)
     {
         IReadOnlyList<EventReport> found = string.IsNullOrEmpty(endpointId) || limit <= 0

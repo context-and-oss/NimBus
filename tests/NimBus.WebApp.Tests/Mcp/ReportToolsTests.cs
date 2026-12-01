@@ -42,6 +42,66 @@ public class ReportToolsTests
     }
 
     [TestMethod]
+    public async Task Only_if_unmarked_keeps_another_tickets_marker_and_reports_it_per_message()
+    {
+        await using var host = await StartAsync(new McpTestHost.StubAccess { Contributor = true });
+        var store = host.Get<InMemoryMessageStore>();
+        await store.SetEventReport(Endpoint, "evt-same", true, "agent", "DQ-30");
+        await store.SetEventReport(Endpoint, "evt-other", true, "person", "INC-7");
+        await using var client = await host.CreateClientAsync();
+
+        var arguments = Report(eventIds: ["evt-new", "evt-same", "evt-other"], ticketId: "DQ-30");
+        arguments["onlyIfUnmarked"] = true;
+        var result = await CallAsync(client, "nimbus_set_message_reported", arguments);
+
+        var items = result.GetProperty("items").EnumerateArray().ToDictionary(i => i.GetProperty("eventId").GetString()!);
+        Assert.AreEqual("Accepted", items["evt-new"].GetProperty("status").GetString());
+        Assert.AreEqual("Accepted", items["evt-same"].GetProperty("status").GetString());
+        Assert.AreEqual("Conflict", items["evt-other"].GetProperty("status").GetString());
+        Assert.AreEqual("INC-7", items["evt-other"].GetProperty("ticketId").GetString());
+        Assert.AreEqual("Partial", result.GetProperty("status").GetString());
+
+        var stored = await store.GetEventReports(Endpoint, ["evt-new", "evt-same", "evt-other"]);
+        Assert.AreEqual("DQ-30", stored["evt-new"].TicketId);
+        Assert.AreEqual("INC-7", stored["evt-other"].TicketId, "another ticket's marker is left as it is");
+        Assert.AreEqual("person", stored["evt-other"].ReportedBy);
+        var audits = host.Get<McpTestHost.RecordingAuditLog>().Rows.Where(r => r.Type == MessageAuditType.ReportEvent && r.Required).ToList();
+        Assert.HasCount(3, audits);
+        Assert.IsTrue(audits.All(a => a.Data!.Contains("\"onlyIfUnmarked\":true", StringComparison.Ordinal)), audits[0].Data);
+    }
+
+    [TestMethod]
+    public async Task Only_if_unmarked_on_one_message_under_another_ticket_is_refused()
+    {
+        await using var host = await StartAsync(new McpTestHost.StubAccess { Contributor = true });
+        var store = host.Get<InMemoryMessageStore>();
+        await store.SetEventReport(Endpoint, "evt-1", true, "person", "INC-8");
+        await using var client = await host.CreateClientAsync();
+
+        var arguments = Report(eventId: "evt-1", ticketId: "DQ-31");
+        arguments["onlyIfUnmarked"] = true;
+        var result = await client.CallToolAsync("nimbus_set_message_reported", arguments);
+
+        AssertError(result, "ActionNotAllowed");
+        StringAssert.Contains(ErrorText(result), "INC-8", StringComparison.Ordinal);
+        Assert.AreEqual("INC-8", (await store.GetEventReports(Endpoint, ["evt-1"]))["evt-1"].TicketId);
+    }
+
+    [TestMethod]
+    public async Task Only_if_unmarked_cannot_clear_a_marker()
+    {
+        await using var host = await StartAsync(new McpTestHost.StubAccess { Contributor = true });
+        await using var client = await host.CreateClientAsync();
+
+        var arguments = Report(eventId: "evt-1");
+        arguments["reported"] = false;
+        arguments["onlyIfUnmarked"] = true;
+        var result = await client.CallToolAsync("nimbus_set_message_reported", arguments);
+
+        AssertError(result, "InvalidArgument");
+    }
+
+    [TestMethod]
     public async Task One_event_id_keeps_the_single_message_result()
     {
         await using var host = await StartAsync(new McpTestHost.StubAccess { Contributor = true });

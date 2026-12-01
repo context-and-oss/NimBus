@@ -12,6 +12,7 @@ using NimBus.Core.Messages;
 using NimBus.Manager;
 using NimBus.MessageStore;
 using NimBus.MessageStore.Abstractions;
+using NimBus.MessageStore.States;
 
 namespace NimBus.WebApp.Services.Operations;
 
@@ -295,8 +296,17 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
     }
 
     /// <inheritdoc/>
-    public async Task<OperatorCommandResult> SetReportedAsync(string endpointId, string eventId, bool reported,
+    public Task<OperatorCommandResult> SetReportedAsync(string endpointId, string eventId, bool reported,
         string? ticketId, OperatorCommandContext context)
+        => SetReportedCoreAsync(endpointId, eventId, reported, ticketId, onlyIfUnmarked: false, context);
+
+    /// <inheritdoc/>
+    public Task<OperatorCommandResult> SetReportedIfUnmarkedAsync(string endpointId, string eventId, string? ticketId,
+        OperatorCommandContext context)
+        => SetReportedCoreAsync(endpointId, eventId, reported: true, ticketId, onlyIfUnmarked: true, context);
+
+    private async Task<OperatorCommandResult> SetReportedCoreAsync(string endpointId, string eventId, bool reported,
+        string? ticketId, bool onlyIfUnmarked, OperatorCommandContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
         if (string.IsNullOrEmpty(endpointId) || string.IsNullOrEmpty(eventId))
@@ -326,15 +336,28 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
                 return new(OperatorCommandStatus.Invalid, "Ticket id may use letters, digits, '.', '_' and '-' (max 64 chars).");
         }
 
-        var data = OperatorAuditData.Serialize(new
-        {
-            reported,
-            ticketId = normalizedTicket,
-            channel = context.Channel.ToString(),
-            reason = context.Reason,
-            idempotencyKey = context.IdempotencyKey,
-            clientId = context.ClientId,
-        }, context.AgentKeyId);
+        // A conditional mark records the condition, as its audit row is written before the store
+        // decides whether anything changes.
+        var data = onlyIfUnmarked
+            ? OperatorAuditData.Serialize(new
+            {
+                reported,
+                ticketId = normalizedTicket,
+                onlyIfUnmarked,
+                channel = context.Channel.ToString(),
+                reason = context.Reason,
+                idempotencyKey = context.IdempotencyKey,
+                clientId = context.ClientId,
+            }, context.AgentKeyId)
+            : OperatorAuditData.Serialize(new
+            {
+                reported,
+                ticketId = normalizedTicket,
+                channel = context.Channel.ToString(),
+                reason = context.Reason,
+                idempotencyKey = context.IdempotencyKey,
+                clientId = context.ClientId,
+            }, context.AgentKeyId);
         try
         {
             await _audit.LogRequiredAuditAsync(MessageAuditType.ReportEvent, _httpContextAccessor.HttpContext!,
@@ -346,8 +369,21 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
         }
 
         var reportedBy = _authorization.GetCurrentUserName() ?? "anonymous";
-        await _store.SetEventReport(canonical, eventId, reported, reportedBy, normalizedTicket);
-        return OperatorCommandResult.Accepted;
+        if (!onlyIfUnmarked)
+        {
+            await _store.SetEventReport(canonical, eventId, reported, reportedBy, normalizedTicket);
+            return OperatorCommandResult.Accepted;
+        }
+
+        var mark = await _store.MarkEventReportedIfUnmarked(canonical, eventId, reportedBy, normalizedTicket);
+        return mark.Outcome switch
+        {
+            EventReportMarkOutcome.Marked => OperatorCommandResult.Accepted with { TicketId = mark.TicketId },
+            EventReportMarkOutcome.AlreadyMarked => new(OperatorCommandStatus.Accepted, "Already reported under this ticket; nothing changed.") { TicketId = mark.TicketId },
+            _ => new(OperatorCommandStatus.Conflict, mark.TicketId is null
+                ? "The message is already reported without a ticket; its marker was left as it is."
+                : $"The message is already reported under ticket '{mark.TicketId}'; its marker was left as it is.") { TicketId = mark.TicketId },
+        };
     }
 
     private const string AuditUnavailableDetail = "The audit log is unavailable, so the command was not run. Try again later.";

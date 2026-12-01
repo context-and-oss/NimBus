@@ -121,7 +121,7 @@ and "No request under this key." Approved without an `operationId` means the res
 | MCP | `Mcp/Tools/OperatorApprovalTools.cs`, `OperatorAction.RequestApproval`, the role and its checks, `McpToolAccess`, `nimbus_get_capabilities`, audit types `ApprovalRequested` and `ApprovalDecided` |
 | REST | Tag `Approvals`: `GET /api/v1/approvals`, `GET /api/v1/approvals/{requestId}`, `POST …/approve`, `POST …/reject`; `ApprovalsImplementation`. Listing and reading need Contributor on the request's endpoint, as deciding does. `ApprovalDetail` repeats the members of `ApprovalSummary`: the generated client leaves an inherited date as text |
 | WebApp | `pages/approvals.tsx` with a side panel per request (value in the message, evidence labelled unverified, an empty input and a copy action per field, note, Approve and Reject), the sidebar item with the pending count, the switch and webhook address in MCP access, the expiry on the Ownership tab |
-| Docs | `docs/mcp-server.md`, Spec 051 revision 10 (§3 built) |
+| Docs | `docs/mcp-server.md`, Spec 051 revision 11 (§3 built) |
 
 ## Verification
 

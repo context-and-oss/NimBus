@@ -52,6 +52,20 @@ public interface IOperatorCommands
     /// </summary>
     Task<OperatorCommandResult> SetReportedAsync(string endpointId, string eventId, bool reported,
         string? ticketId, OperatorCommandContext context);
+
+    /// <summary>
+    /// Marks an event reported under <paramref name="ticketId"/> only when it is unmarked (Spec 051
+    /// §9). A marker under the same ticket is <see cref="OperatorCommandStatus.Accepted"/> and left
+    /// as it is; one under another ticket, or reported without a ticket, is
+    /// <see cref="OperatorCommandStatus.Conflict"/> with that ticket in
+    /// <see cref="OperatorCommandResult.TicketId"/>, and left as it is. The role check, ticket
+    /// validation and audit are those of <see cref="SetReportedAsync"/>.
+    /// <para>Default implementation returns <see cref="OperatorCommandStatus.Invalid"/>, so an
+    /// implementation without it never overwrites a marker.</para>
+    /// </summary>
+    Task<OperatorCommandResult> SetReportedIfUnmarkedAsync(string endpointId, string eventId, string? ticketId,
+        OperatorCommandContext context)
+        => Task.FromResult(new OperatorCommandResult(OperatorCommandStatus.Invalid, "Marking only unmarked messages is not supported here."));
 }
 
 /// <summary>Where an operator command came from.</summary>
@@ -93,6 +107,12 @@ public enum OperatorCommandStatus
 
     /// <summary>The audit row could not be written, so nothing was sent.</summary>
     AuditUnavailable,
+
+    /// <summary>
+    /// The target carries a value the caller asked to keep, such as a report marker under another
+    /// ticket; nothing changed.
+    /// </summary>
+    Conflict,
 }
 
 /// <summary>Who issued a command, and why.</summary>
@@ -181,4 +201,10 @@ public sealed record OperatorCommandResult(OperatorCommandStatus Status, string?
 {
     /// <summary>The command was audited and sent.</summary>
     public static readonly OperatorCommandResult Accepted = new(OperatorCommandStatus.Accepted);
+
+    /// <summary>
+    /// For a report marker: the ticket the event's marker carries after the command; null for a
+    /// marker without a ticket and for every other command.
+    /// </summary>
+    public string? TicketId { get; init; }
 }

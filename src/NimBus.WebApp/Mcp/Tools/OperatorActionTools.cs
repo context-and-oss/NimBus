@@ -310,7 +310,7 @@ public sealed partial class OperatorActionTools
 
     /// <summary>Sets or clears the "reported" marker on one message or a batch on one endpoint.</summary>
     [McpServerTool(Name = "nimbus_set_message_reported", Title = "Mark NimBus messages reported", ReadOnly = false, Idempotent = true, Destructive = false, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Marks one message (eventId) or up to 50 messages on one endpoint (eventIds) as reported, for example under the ticket you filed, or clears the marker. It changes nothing on the bus. Each message is audited and gets its own result in items. Before filing a new ticket, look for one to reuse with nimbus_find_reports. Requires the nimbus.annotate scope (workloads: the Nimbus.Workload.Annotate app role) and the Contributor role.")]
+    [Description("Marks one message (eventId) or up to 50 messages on one endpoint (eventIds) as reported, for example under the ticket you filed, or clears the marker. With onlyIfUnmarked, a message already reported under another ticket keeps its marker and comes back as Conflict with that ticketId, so an agent never replaces a ticket someone else set. It changes nothing on the bus. Each message is audited and gets its own result in items. Before filing a new ticket, look for one to reuse with nimbus_find_reports. Requires the nimbus.annotate scope (workloads: the Nimbus.Workload.Annotate app role) and the Contributor role.")]
     public async Task<OperatorActionResult> SetMessageReportedAsync(
         [Description("Endpoint id, as returned by nimbus_list_endpoints.")] string endpointId,
         [Description("true to mark reported, false to clear the marker.")] bool reported,
@@ -318,19 +318,28 @@ public sealed partial class OperatorActionTools
         [Description("A new GUID for this request, recorded in the audit log.")] string idempotencyKey,
         [Description("One message's event id. Pass this or eventIds.")] string? eventId = null,
         [Description("External ticket id: letters, digits, '.', '_' and '-', at most 64 characters. Ignored when clearing.")] string? ticketId = null,
-        [Description("Up to 50 event ids on this endpoint, marked under one reason and ticket. Pass this or eventId.")] string[]? eventIds = null)
+        [Description("Up to 50 event ids on this endpoint, marked under one reason and ticket. Pass this or eventId.")] string[]? eventIds = null,
+        [Description("true to mark only messages that are unmarked or already carry this ticket, leaving a marker under another ticket (or one without a ticket) as it is. Only with reported true. A repeat changes nothing.")] bool onlyIfUnmarked = false)
     {
         await _access.RequireScopeAsync(OperatorAction.Report).ConfigureAwait(false);
         var endpoint = await _catalog.RequireReadableAsync(endpointId).ConfigureAwait(false);
         await _access.RequireChangeAllowedOnAsync(OperatorAction.Report, endpoint).ConfigureAwait(false);
+        if (onlyIfUnmarked && !reported)
+            throw OperatorToolErrors.InvalidArgument("onlyIfUnmarked applies only when marking reported, not when clearing.");
         var ids = ReportTargets(eventId, eventIds);
         var context = Context(reason, idempotencyKey);
         // One permit per call: marking reported changes nothing on the bus.
         _limiter.Acquire(Http());
 
+        Task<OperatorCommandResult> Mark(string id) => onlyIfUnmarked
+            ? _commands.SetReportedIfUnmarkedAsync(endpoint, id, ticketId, context)
+            : _commands.SetReportedAsync(endpoint, id, reported, ticketId, context);
+
         if (ids.Count == 1 && eventIds is null)
         {
-            var result = await _commands.SetReportedAsync(endpoint, ids[0], reported, ticketId, context).ConfigureAwait(false);
+            var result = await Mark(ids[0]).ConfigureAwait(false);
+            if (result.Status == OperatorCommandStatus.Conflict)
+                throw OperatorToolErrors.ActionNotAllowed(result.Detail ?? $"Message '{ids[0]}' is reported under another ticket.");
             ThrowUnlessAccepted(result, OperatorAction.Report, endpoint, ids[0]);
             return Accepted(OperatorAction.Report, endpoint, ids[0], commandSent: false);
         }
@@ -338,11 +347,11 @@ public sealed partial class OperatorActionTools
         var items = new List<ReportItem>(ids.Count);
         foreach (var id in ids)
         {
-            var result = await _commands.SetReportedAsync(endpoint, id, reported, ticketId, context).ConfigureAwait(false);
+            var result = await Mark(id).ConfigureAwait(false);
             // A refusal that applies to every message stops the batch rather than repeating it.
             if (result.Status is OperatorCommandStatus.Forbidden or OperatorCommandStatus.AuditUnavailable or OperatorCommandStatus.Invalid && items.Count == 0)
                 ThrowUnlessAccepted(result, OperatorAction.Report, endpoint, id);
-            items.Add(new ReportItem(id, result.Status.ToString(), result.Detail));
+            items.Add(new ReportItem(id, result.Status.ToString(), result.Detail) { TicketId = onlyIfUnmarked ? result.TicketId : null });
         }
 
         var marked = items.Count(i => i.Status == nameof(OperatorCommandStatus.Accepted));
@@ -1035,10 +1044,17 @@ public sealed record OperatorActionResult(
 
 /// <summary>One message's result in a batch.</summary>
 /// <param name="EventId">The message's event id.</param>
-/// <param name="Status">For reports: Accepted, or why not (NotFound, Forbidden, Invalid, AuditUnavailable). For a resubmit by ticket: the operation's status (Dispatched, OutcomeUnknown, Refused) or StaleMessage.</param>
+/// <param name="Status">For reports: Accepted, or why not (NotFound, Forbidden, Invalid, AuditUnavailable, or Conflict when onlyIfUnmarked kept a marker under another ticket). For a resubmit by ticket: the operation's status (Dispatched, OutcomeUnknown, Refused) or StaleMessage.</param>
 /// <param name="Detail">A description, when there is one. Untrusted.</param>
 /// <param name="OperationId">For a resubmit, the operation to poll with nimbus_get_operation.</param>
-public sealed record ReportItem(string EventId, string Status, string? Detail, string? OperationId = null);
+public sealed record ReportItem(string EventId, string Status, string? Detail, string? OperationId = null)
+{
+    /// <summary>
+    /// For a report with onlyIfUnmarked: the ticket the message's marker carries after the call,
+    /// another ticket's for a Conflict; null for a marker without a ticket and otherwise.
+    /// </summary>
+    public string? TicketId { get; init; }
+}
 
 /// <summary>Result of <c>nimbus_find_reports</c>.</summary>
 /// <param name="Environment">The configured NimBus environment name.</param>

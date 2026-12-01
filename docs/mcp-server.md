@@ -43,7 +43,7 @@ The endpoint is off unless it is enabled. It replaces the earlier stdio server `
 | `nimbus_skip_deferred_tracking` | Runs a prepared tracking skip: marks a stale Deferred tracking record Skipped. Nothing is removed from Service Bus. Returns `auditRecorded` | Delegated `nimbus.recover` and endpoint Contributor; never a workload; off until an Owner switches it on |
 | `nimbus_resubmit_with_changes` | Runs a prepared resubmit with the edited payload you previewed, in place of the stored one. Returns an `operationId` | Delegated `nimbus.edit`, endpoint Contributor and PiiReader; never a workload; off until an Owner switches it on |
 | `nimbus_get_operation` | The status and observed outcome of a resubmit, skip or resubmit with changes: Dispatched, Succeeded, Failed, NotSent, OutcomeUnknown or Refused | Endpoint Reader on the operation's endpoint; the operation journal |
-| `nimbus_set_message_reported` | Sets or clears the "reported" marker on one message (`eventId`) or up to 50 on one endpoint (`eventIds`), optionally with an external ticket id | `nimbus.annotate` (workloads: the `Nimbus.Workload.Annotate` app role) and endpoint Contributor |
+| `nimbus_set_message_reported` | Sets or clears the "reported" marker on one message (`eventId`) or up to 50 on one endpoint (`eventIds`), optionally with an external ticket id. With `onlyIfUnmarked`, never over another ticket | `nimbus.annotate` (workloads: the `Nimbus.Workload.Annotate` app role) and endpoint Contributor |
 | `nimbus_find_reports` | An endpoint's reported messages, optionally under one ticket, with each one's status and normalized error pattern, to reuse a ticket. Pages of up to 50 with `nextCursor` | Endpoint Reader |
 | `nimbus_record_classification` | Records your answers to the question set for one failed attempt. NimBus composes the guidance. Advisory, changes no message | `nimbus.classify` (workloads: the `Nimbus.Workload.Classify` app role) and endpoint Contributor; classification recordable |
 | `nimbus_request_approval` | Files an [approval request](#approval-requests): the fields of a failed message you believe are wrong, for a person to correct and approve. Changes no message | `nimbus.edit` (workloads: the `Nimbus.Workload.RequestApproval` app role, while an Owner allows it) and endpoint Contributor |
@@ -287,6 +287,11 @@ filed and resubmit them after the fix:
   `ticketId` and `limit`, for the next page.
 - **Mark a batch.** `nimbus_set_message_reported` with `eventIds` marks up to 50 messages under one
   reason and ticket, auditing each and returning a result per message.
+- **Never replace another ticket.** With `onlyIfUnmarked: true` (marking only), a message is marked
+  only when it is unmarked or already carries the same ticket. One reported under another ticket, or
+  without a ticket, keeps its marker and comes back as `Conflict` with that `ticketId` (for a single
+  `eventId`, as `[ActionNotAllowed]`). The check and the write are one atomic step in the store, and
+  a repeat changes nothing, not even the report time.
 - **Resubmit by ticket.** `nimbus_prepare_action` with `ticketId` (resubmit only) previews up to 50
   of the messages reported under it that are still failed, and `nimbus_resubmit_message` runs each as
   its own journaled operation, keyed by the idempotency key and the event id. Stale members are
