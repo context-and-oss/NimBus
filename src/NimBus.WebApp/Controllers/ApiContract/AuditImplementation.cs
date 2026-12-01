@@ -30,23 +30,30 @@ public class AuditImplementation : IAuditApiController
         var filter = MapFilter(body.Filter);
 
         // Audit rows can carry sensitive Data payloads (search filters,
-        // resubmit-with-changes bodies, report toggles), so the search is
-        // never open-ended:
+        // resubmit-with-changes bodies, alert-rule targets, access-list
+        // entries), so the search is never open-ended:
         // - Unscoped (no endpoint filter, the cross-endpoint Audit Log page)
-        //   requires a platform administrator.
-        // - Endpoint-scoped requires managing that endpoint, and the query
+        //   requires a platform administrator (site Owner).
+        // - Endpoint-scoped requires Reader on that endpoint, and the query
         //   is switched to EXACT endpoint matching in storage — the default
         //   contract treats EndpointId as a case-insensitive PREFIX, so
         //   authorizing "Orders" must not leak "OrdersArchive". Exact
         //   matching in storage (not post-filtering a fetched page) keeps
         //   pages full even when prefix-siblings dominate the data.
+        // - Data is returned only to callers who are Owner on the scoped
+        //   endpoint (a site Owner qualifies). Every other caller, PiiReader
+        //   included, receives each row with Data null, whatever its type:
+        //   fail-closed, so a new audit writer cannot leak through here.
         var scopedEndpointId = filter.EndpointId;
+        bool includeData;
         if (string.IsNullOrEmpty(scopedEndpointId))
         {
             if (!await _authorizationService.HasRoleAsync(Services.AccessRole.Owner))
             {
                 return new ForbidResult();
             }
+
+            includeData = true;
         }
         else
         {
@@ -56,6 +63,7 @@ public class AuditImplementation : IAuditApiController
             }
 
             filter.EndpointIdExact = true;
+            includeData = await _authorizationService.HasRoleAsync(Services.AccessRole.Owner, scopedEndpointId);
         }
         // Clamp page size to [1, 200] with a default of 50. The upper bound prevents
         // unbounded scans against Cosmos / SQL when an external caller forgets a sensible value.
@@ -85,7 +93,7 @@ public class AuditImplementation : IAuditApiController
                 AuditType = Enum.Parse<AuditEntryAuditType>(a.Audit.AuditType.ToString()),
                 Comment = a.Audit.Comment,
                 AccessDenied = a.Audit.AccessDenied,
-                Data = a.Audit.Data,
+                Data = includeData ? a.Audit.Data : null,
                 CreatedAt = a.CreatedAt
             }).ToList(),
             ContinuationToken = result.ContinuationToken

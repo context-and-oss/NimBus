@@ -25663,7 +25663,7 @@ export class AuditEntry implements IAuditEntry {
     comment?: string | undefined;
     /** True when the audited action was rejected by the authorization layer (the user attempted the action without permission). */
     accessDenied?: boolean;
-    /** Optional structured context for the action (search filter JSON, resubmit-with-changes body, report toggle, ...). */
+    /** Optional structured context for the action (search filter JSON, resubmit-with-changes body, report toggle, ...). Null for callers who are not Owner on the endpoint: an endpoint-scoped search returns it only to Owners of that endpoint (site Owners included), and the unscoped search is open to site Owners only. */
     data?: string | undefined;
     createdAt?: moment.Moment;
 
@@ -25741,7 +25741,7 @@ export interface IAuditEntry {
     comment?: string | undefined;
     /** True when the audited action was rejected by the authorization layer (the user attempted the action without permission). */
     accessDenied?: boolean;
-    /** Optional structured context for the action (search filter JSON, resubmit-with-changes body, report toggle, ...). */
+    /** Optional structured context for the action (search filter JSON, resubmit-with-changes body, report toggle, ...). Null for callers who are not Owner on the endpoint: an endpoint-scoped search returns it only to Owners of that endpoint (site Owners included), and the unscoped search is open to site Owners only. */
     data?: string | undefined;
     createdAt?: moment.Moment;
 
