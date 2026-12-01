@@ -8885,6 +8885,7 @@ namespace NimBus.WebApp.ManagementApi
         private string _name;
         private bool _enabled;
         private AlertRuleCondition _condition;
+        private int _fireAfterMinutes;
         private int _resolveAfterMinutes;
         private System.Collections.Generic.List<AlertRuleTargetModel> _targets;
 
@@ -8923,6 +8924,23 @@ namespace NimBus.WebApp.ManagementApi
                 if (_condition != value)
                 {
                     _condition = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// How long the condition must be true, continuously, before the rule fires. 0, or omitted, fires on the first evaluation that finds it true.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("fireAfterMinutes", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [System.ComponentModel.DataAnnotations.Range(0, 60)]
+        public int FireAfterMinutes    {
+            get { return _fireAfterMinutes; }
+            set
+            {
+                if (_fireAfterMinutes != value)
+                {
+                    _fireAfterMinutes = value;
                     RaisePropertyChanged();
                 }
             }
@@ -9107,6 +9125,7 @@ namespace NimBus.WebApp.ManagementApi
         private string _status;
         private System.DateTime? _sinceUtc;
         private int? _lastValue;
+        private System.DateTime? _conditionTrueSinceUtc;
         private System.DateTime? _conditionFalseSinceUtc;
         private int _pendingNotices;
         private System.Collections.Generic.List<AlertRuleTransitionModel> _transitions;
@@ -9151,6 +9170,22 @@ namespace NimBus.WebApp.ManagementApi
                 if (_lastValue != value)
                 {
                     _lastValue = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// While Ok, since when the condition has been true; the rule fires once that is fireAfterMinutes ago.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("conditionTrueSinceUtc", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTime? ConditionTrueSinceUtc    {
+            get { return _conditionTrueSinceUtc; }
+            set
+            {
+                if (_conditionTrueSinceUtc != value)
+                {
+                    _conditionTrueSinceUtc = value;
                     RaisePropertyChanged();
                 }
             }
@@ -9237,6 +9272,7 @@ namespace NimBus.WebApp.ManagementApi
         private string _name;
         private bool _enabled;
         private AlertRuleCondition _condition;
+        private int _fireAfterMinutes;
         private int _resolveAfterMinutes;
         private System.Collections.Generic.List<AlertRuleTargetModel> _targets;
         private AlertRuleStateModel _state;
@@ -9305,6 +9341,19 @@ namespace NimBus.WebApp.ManagementApi
                 if (_condition != value)
                 {
                     _condition = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("fireAfterMinutes", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public int FireAfterMinutes    {
+            get { return _fireAfterMinutes; }
+            set
+            {
+                if (_fireAfterMinutes != value)
+                {
+                    _fireAfterMinutes = value;
                     RaisePropertyChanged();
                 }
             }
@@ -9604,6 +9653,7 @@ namespace NimBus.WebApp.ManagementApi
     public partial class AlertRulePreviewRequest : System.ComponentModel.INotifyPropertyChanged
     {
         private AlertRuleCondition _condition;
+        private int _fireAfterMinutes;
         private int _resolveAfterMinutes;
 
         [Newtonsoft.Json.JsonProperty("condition", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
@@ -9614,6 +9664,20 @@ namespace NimBus.WebApp.ManagementApi
                 if (_condition != value)
                 {
                     _condition = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("fireAfterMinutes", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [System.ComponentModel.DataAnnotations.Range(0, 60)]
+        public int FireAfterMinutes    {
+            get { return _fireAfterMinutes; }
+            set
+            {
+                if (_fireAfterMinutes != value)
+                {
+                    _fireAfterMinutes = value;
                     RaisePropertyChanged();
                 }
             }
@@ -9690,7 +9754,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// Whether the rule would fire now; null when it can't be read.
+        /// Whether the condition holds now; null when it can't be read. A rule with fireAfterMinutes fires once it has held that long.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("holdsNow", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public bool? HoldsNow    {

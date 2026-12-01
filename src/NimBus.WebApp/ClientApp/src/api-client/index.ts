@@ -12640,6 +12640,8 @@ export class AlertRuleRequest implements IAlertRuleRequest {
     name?: string;
     enabled?: boolean;
     condition?: AlertRuleCondition;
+    /** How long the condition must be true, continuously, before the rule fires. 0, or omitted, fires on the first evaluation that finds it true. */
+    fireAfterMinutes?: number;
     /** How long the condition must be false, continuously, before the rule resolves. */
     resolveAfterMinutes?: number;
     targets?: AlertRuleTargetModel[];
@@ -12664,6 +12666,7 @@ export class AlertRuleRequest implements IAlertRuleRequest {
             this.name = _data["name"];
             this.enabled = _data["enabled"];
             this.condition = _data["condition"] ? AlertRuleCondition.fromJS(_data["condition"]) : undefined as any;
+            this.fireAfterMinutes = _data["fireAfterMinutes"];
             this.resolveAfterMinutes = _data["resolveAfterMinutes"];
             if (Array.isArray(_data["targets"])) {
                 this.targets = [] as any;
@@ -12689,6 +12692,7 @@ export class AlertRuleRequest implements IAlertRuleRequest {
         data["name"] = this.name;
         data["enabled"] = this.enabled;
         data["condition"] = this.condition ? this.condition.toJSON() : undefined as any;
+        data["fireAfterMinutes"] = this.fireAfterMinutes;
         data["resolveAfterMinutes"] = this.resolveAfterMinutes;
         if (Array.isArray(this.targets)) {
             data["targets"] = [];
@@ -12710,6 +12714,8 @@ export interface IAlertRuleRequest {
     name?: string;
     enabled?: boolean;
     condition?: AlertRuleCondition;
+    /** How long the condition must be true, continuously, before the rule fires. 0, or omitted, fires on the first evaluation that finds it true. */
+    fireAfterMinutes?: number;
     /** How long the condition must be false, continuously, before the rule resolves. */
     resolveAfterMinutes?: number;
     targets?: AlertRuleTargetModel[];
@@ -12798,6 +12804,8 @@ export class AlertRuleStateModel implements IAlertRuleStateModel {
     sinceUtc?: moment.Moment | undefined;
     /** The last backlog read, capped at the threshold; equal to the threshold means at least that many. */
     lastValue?: number | undefined;
+    /** While Ok, since when the condition has been true; the rule fires once that is fireAfterMinutes ago. */
+    conditionTrueSinceUtc?: moment.Moment | undefined;
     conditionFalseSinceUtc?: moment.Moment | undefined;
     /** Notices saved with a transition and not delivered yet. */
     pendingNotices?: number;
@@ -12823,6 +12831,7 @@ export class AlertRuleStateModel implements IAlertRuleStateModel {
             this.status = _data["status"];
             this.sinceUtc = _data["sinceUtc"] ? moment(_data["sinceUtc"].toString()) : undefined as any;
             this.lastValue = _data["lastValue"];
+            this.conditionTrueSinceUtc = _data["conditionTrueSinceUtc"] ? moment(_data["conditionTrueSinceUtc"].toString()) : undefined as any;
             this.conditionFalseSinceUtc = _data["conditionFalseSinceUtc"] ? moment(_data["conditionFalseSinceUtc"].toString()) : undefined as any;
             this.pendingNotices = _data["pendingNotices"];
             if (Array.isArray(_data["transitions"])) {
@@ -12849,6 +12858,7 @@ export class AlertRuleStateModel implements IAlertRuleStateModel {
         data["status"] = this.status;
         data["sinceUtc"] = this.sinceUtc ? this.sinceUtc.toISOString() : undefined as any;
         data["lastValue"] = this.lastValue;
+        data["conditionTrueSinceUtc"] = this.conditionTrueSinceUtc ? this.conditionTrueSinceUtc.toISOString() : undefined as any;
         data["conditionFalseSinceUtc"] = this.conditionFalseSinceUtc ? this.conditionFalseSinceUtc.toISOString() : undefined as any;
         data["pendingNotices"] = this.pendingNotices;
         if (Array.isArray(this.transitions)) {
@@ -12873,6 +12883,8 @@ export interface IAlertRuleStateModel {
     sinceUtc?: moment.Moment | undefined;
     /** The last backlog read, capped at the threshold; equal to the threshold means at least that many. */
     lastValue?: number | undefined;
+    /** While Ok, since when the condition has been true; the rule fires once that is fireAfterMinutes ago. */
+    conditionTrueSinceUtc?: moment.Moment | undefined;
     conditionFalseSinceUtc?: moment.Moment | undefined;
     /** Notices saved with a transition and not delivered yet. */
     pendingNotices?: number;
@@ -12887,6 +12899,7 @@ export class AlertRuleModel implements IAlertRuleModel {
     name?: string;
     enabled?: boolean;
     condition?: AlertRuleCondition;
+    fireAfterMinutes?: number;
     resolveAfterMinutes?: number;
     targets?: AlertRuleTargetModel[];
     state?: AlertRuleStateModel;
@@ -12917,6 +12930,7 @@ export class AlertRuleModel implements IAlertRuleModel {
             this.name = _data["name"];
             this.enabled = _data["enabled"];
             this.condition = _data["condition"] ? AlertRuleCondition.fromJS(_data["condition"]) : undefined as any;
+            this.fireAfterMinutes = _data["fireAfterMinutes"];
             this.resolveAfterMinutes = _data["resolveAfterMinutes"];
             if (Array.isArray(_data["targets"])) {
                 this.targets = [] as any;
@@ -12949,6 +12963,7 @@ export class AlertRuleModel implements IAlertRuleModel {
         data["name"] = this.name;
         data["enabled"] = this.enabled;
         data["condition"] = this.condition ? this.condition.toJSON() : undefined as any;
+        data["fireAfterMinutes"] = this.fireAfterMinutes;
         data["resolveAfterMinutes"] = this.resolveAfterMinutes;
         if (Array.isArray(this.targets)) {
             data["targets"] = [];
@@ -12977,6 +12992,7 @@ export interface IAlertRuleModel {
     name?: string;
     enabled?: boolean;
     condition?: AlertRuleCondition;
+    fireAfterMinutes?: number;
     resolveAfterMinutes?: number;
     targets?: AlertRuleTargetModel[];
     state?: AlertRuleStateModel;
@@ -13111,6 +13127,7 @@ export interface IAlertRuleList {
 
 export class AlertRulePreviewRequest implements IAlertRulePreviewRequest {
     condition?: AlertRuleCondition;
+    fireAfterMinutes?: number;
     resolveAfterMinutes?: number;
 
     [key: string]: any;
@@ -13131,6 +13148,7 @@ export class AlertRulePreviewRequest implements IAlertRulePreviewRequest {
                     this[property] = _data[property];
             }
             this.condition = _data["condition"] ? AlertRuleCondition.fromJS(_data["condition"]) : undefined as any;
+            this.fireAfterMinutes = _data["fireAfterMinutes"];
             this.resolveAfterMinutes = _data["resolveAfterMinutes"];
         }
     }
@@ -13149,6 +13167,7 @@ export class AlertRulePreviewRequest implements IAlertRulePreviewRequest {
                 data[property] = this[property];
         }
         data["condition"] = this.condition ? this.condition.toJSON() : undefined as any;
+        data["fireAfterMinutes"] = this.fireAfterMinutes;
         data["resolveAfterMinutes"] = this.resolveAfterMinutes;
         return data;
     }
@@ -13163,6 +13182,7 @@ export class AlertRulePreviewRequest implements IAlertRulePreviewRequest {
 
 export interface IAlertRulePreviewRequest {
     condition?: AlertRuleCondition;
+    fireAfterMinutes?: number;
     resolveAfterMinutes?: number;
 
     [key: string]: any;
@@ -13171,7 +13191,7 @@ export interface IAlertRulePreviewRequest {
 export class AlertRulePreview implements IAlertRulePreview {
     /** The condition's value now (a count capped at the threshold, or minutes); null when it can't be read. */
     valueNow?: number | undefined;
-    /** Whether the rule would fire now; null when it can't be read. */
+    /** Whether the condition holds now; null when it can't be read. A rule with fireAfterMinutes fires once it has held that long. */
     holdsNow?: boolean | undefined;
     /** Why the value now can't be read (kind_unavailable, classification_unavailable, classification_scan_limit). */
     nowUnavailableReason?: string | undefined;
@@ -13236,7 +13256,7 @@ export class AlertRulePreview implements IAlertRulePreview {
 export interface IAlertRulePreview {
     /** The condition's value now (a count capped at the threshold, or minutes); null when it can't be read. */
     valueNow?: number | undefined;
-    /** Whether the rule would fire now; null when it can't be read. */
+    /** Whether the condition holds now; null when it can't be read. A rule with fireAfterMinutes fires once it has held that long. */
     holdsNow?: boolean | undefined;
     /** Why the value now can't be read (kind_unavailable, classification_unavailable, classification_scan_limit). */
     nowUnavailableReason?: string | undefined;

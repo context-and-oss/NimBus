@@ -195,7 +195,7 @@ public sealed class AlertRuleCategoryAndPreviewTests
         _signals.MinuteCounts = [new MinuteCount(end.Date.AddHours(3).AddMinutes(10), 2), new MinuteCount(end.Date.AddHours(3).AddMinutes(12), 1)];
         var condition = new AlertRuleCondition { Kind = AlertRuleConditionKinds.FailureOccurrences, Threshold = 2, WindowMinutes = 5 };
 
-        var preview = await Previewer().PreviewAsync(Endpoint, condition, resolveAfterMinutes: 3, Now, CancellationToken.None);
+        var preview = await Previewer().PreviewAsync(Endpoint, condition, fireAfterMinutes: 0, resolveAfterMinutes: 3, Now, CancellationToken.None);
 
         var replay = preview.Replay!;
         Assert.AreEqual(end.AddDays(-1), replay.FromUtc);
@@ -215,6 +215,23 @@ public sealed class AlertRuleCategoryAndPreviewTests
     }
 
     [TestMethod]
+    public async Task A_preview_with_a_fire_after_time_fires_only_once_the_condition_has_held_that_long()
+    {
+        // The same failures as above: the condition holds from 03:11 through 03:15, five minutes.
+        var end = Now;
+        _signals.MinuteCounts = [new MinuteCount(end.Date.AddHours(3).AddMinutes(10), 2), new MinuteCount(end.Date.AddHours(3).AddMinutes(12), 1)];
+        var condition = new AlertRuleCondition { Kind = AlertRuleConditionKinds.FailureOccurrences, Threshold = 2, WindowMinutes = 5 };
+
+        var held = await Previewer().PreviewAsync(Endpoint, condition, fireAfterMinutes: 3, resolveAfterMinutes: 3, Now, CancellationToken.None);
+        var tooShort = await Previewer().PreviewAsync(Endpoint, condition, fireAfterMinutes: 5, resolveAfterMinutes: 3, Now, CancellationToken.None);
+
+        var period = held.Replay!.Periods.Single();
+        Assert.AreEqual(end.Date.AddHours(3).AddMinutes(14), period.FromUtc, "True since 03:11, so three minutes are up at 03:14.");
+        Assert.AreEqual(end.Date.AddHours(3).AddMinutes(19), period.ToUtc);
+        Assert.AreEqual(0, tooShort.Replay!.Periods.Count, "The condition cleared at 03:16, before it had held for five minutes.");
+    }
+
+    [TestMethod]
     public async Task A_silence_preview_fires_after_the_minutes_without_a_completion()
     {
         var end = Now;
@@ -227,7 +244,7 @@ public sealed class AlertRuleCategoryAndPreviewTests
         _signals.MinuteCounts = counts;
         var condition = new AlertRuleCondition { Kind = AlertRuleConditionKinds.Silence, Minutes = 30 };
 
-        var preview = await Previewer().PreviewAsync(Endpoint, condition, resolveAfterMinutes: 1, Now, CancellationToken.None);
+        var preview = await Previewer().PreviewAsync(Endpoint, condition, fireAfterMinutes: 0, resolveAfterMinutes: 1, Now, CancellationToken.None);
 
         Assert.AreEqual(MessageType.ResolutionResponse, _signals.LastMinuteRead!.Value.Type);
         var period = preview.Replay!.Periods.Single();
@@ -245,7 +262,7 @@ public sealed class AlertRuleCategoryAndPreviewTests
             ? new AlertRuleCondition { Threshold = 1 }
             : new AlertRuleCondition { Kind = kind, DeferredThreshold = 5 };
 
-        var preview = await Previewer().PreviewAsync(Endpoint, condition, 5, Now, CancellationToken.None);
+        var preview = await Previewer().PreviewAsync(Endpoint, condition, 0, 5, Now, CancellationToken.None);
 
         Assert.IsNull(preview.Replay);
         Assert.AreEqual(reason, preview.ReplayUnsupportedReason);
@@ -259,7 +276,7 @@ public sealed class AlertRuleCategoryAndPreviewTests
     {
         var condition = new AlertRuleCondition { Kind = AlertRuleConditionKinds.FailureOccurrences, Threshold = 1, WindowMinutes = 15, Categories = ["business_rule"] };
 
-        var preview = await Previewer().PreviewAsync(Endpoint, condition, 5, Now, CancellationToken.None);
+        var preview = await Previewer().PreviewAsync(Endpoint, condition, 0, 5, Now, CancellationToken.None);
 
         Assert.AreEqual("categories", preview.ReplayUnsupportedReason);
         Assert.IsNull(_signals.LastMinuteRead);
@@ -280,7 +297,7 @@ public sealed class AlertRuleCategoryAndPreviewTests
         listener.SetMeasurementEventCallback<long>((_, value, _, _) => Interlocked.Add(ref transitions, value));
         listener.Start();
 
-        var preview = await Previewer().PreviewAsync(Endpoint, condition, 1, Now, CancellationToken.None);
+        var preview = await Previewer().PreviewAsync(Endpoint, condition, 0, 1, Now, CancellationToken.None);
 
         Assert.AreEqual(1, preview.Replay!.Periods.Count);
         Assert.AreEqual(0, Interlocked.Read(ref transitions));

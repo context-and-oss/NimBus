@@ -6276,6 +6276,13 @@ components:
           type: boolean
         condition:
           $ref: '#/components/schemas/AlertRuleCondition'
+        fireAfterMinutes:
+          type: integer
+          minimum: 0
+          maximum: 60
+          description: >-
+            How long the condition must be true, continuously, before the rule fires. 0, or omitted,
+            fires on the first evaluation that finds it true.
         resolveAfterMinutes:
           type: integer
           minimum: 1
@@ -6321,6 +6328,11 @@ components:
           type: integer
           nullable: true
           description: The last backlog read, capped at the threshold; equal to the threshold means at least that many.
+        conditionTrueSinceUtc:
+          type: string
+          format: date-time
+          nullable: true
+          description: While Ok, since when the condition has been true; the rule fires once that is fireAfterMinutes ago.
         conditionFalseSinceUtc:
           type: string
           format: date-time
@@ -6346,6 +6358,8 @@ components:
           type: boolean
         condition:
           $ref: '#/components/schemas/AlertRuleCondition'
+        fireAfterMinutes:
+          type: integer
         resolveAfterMinutes:
           type: integer
         targets:
@@ -6406,6 +6420,10 @@ components:
       properties:
         condition:
           $ref: '#/components/schemas/AlertRuleCondition'
+        fireAfterMinutes:
+          type: integer
+          minimum: 0
+          maximum: 60
         resolveAfterMinutes:
           type: integer
           minimum: 1
@@ -6421,7 +6439,7 @@ components:
         holdsNow:
           type: boolean
           nullable: true
-          description: Whether the rule would fire now; null when it can't be read.
+          description: Whether the condition holds now; null when it can't be read. A rule with fireAfterMinutes fires once it has held that long.
         nowUnavailableReason:
           type: string
           nullable: true

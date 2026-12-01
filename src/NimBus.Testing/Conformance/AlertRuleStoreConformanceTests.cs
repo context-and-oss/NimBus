@@ -52,6 +52,7 @@ public abstract class AlertRuleStoreConformanceTests
                 ErrorTextContains = "timeout",
                 Threshold = 3,
             },
+            FireAfterMinutes = 4,
             ResolveAfterMinutes = 7,
             Targets =
             [
@@ -134,6 +135,7 @@ public abstract class AlertRuleStoreConformanceTests
         CollectionAssert.AreEqual(expected.Condition.Statuses, actual.Condition.Statuses);
         Assert.AreEqual(expected.Condition.ErrorTextContains, actual.Condition.ErrorTextContains);
         Assert.AreEqual(expected.Condition.Threshold, actual.Condition.Threshold);
+        Assert.AreEqual(expected.FireAfterMinutes, actual.FireAfterMinutes);
         Assert.AreEqual(expected.ResolveAfterMinutes, actual.ResolveAfterMinutes);
         Assert.AreEqual(expected.Targets.Count, actual.Targets.Count);
         for (var i = 0; i < expected.Targets.Count; i++)
@@ -156,6 +158,7 @@ public abstract class AlertRuleStoreConformanceTests
         AssertInstant(expected.SinceUtc, actual.SinceUtc, nameof(AlertRuleState.SinceUtc));
         Assert.AreEqual(expected.LastValue, actual.LastValue);
         AssertInstant(expected.UpdatedAtUtc, actual.UpdatedAtUtc, "State.UpdatedAtUtc");
+        AssertInstant(expected.ConditionTrueSinceUtc, actual.ConditionTrueSinceUtc, nameof(AlertRuleState.ConditionTrueSinceUtc));
         AssertInstant(expected.ConditionFalseSinceUtc, actual.ConditionFalseSinceUtc, nameof(AlertRuleState.ConditionFalseSinceUtc));
         Assert.AreEqual(expected.TransitionSeq, actual.TransitionSeq);
 
@@ -500,6 +503,33 @@ public abstract class AlertRuleStoreConformanceTests
         Assert.IsFalse(listedDraining.Enabled);
         Assert.AreEqual(draining.EndpointId, listedDraining.EndpointId);
         AssertState(drainingState, listedDraining.State, withTransitions: false);
+    }
+
+    [TestMethod]
+    public async Task A_rule_waiting_out_its_fire_after_time_round_trips_in_every_read()
+    {
+        var store = CreateStore();
+        var created = await CreateAsync(store, NewRule("pending", configure: r => r.FireAfterMinutes = 15));
+        var pending = new AlertRuleState
+        {
+            Status = AlertRuleStatus.Ok,
+            SinceUtc = T0.AddMinutes(2),
+            LastValue = 3,
+            ConditionTrueSinceUtc = T0.AddMinutes(8).AddTicks(11),
+        };
+        Assert.AreEqual(2L, await store.TrySaveAlertRuleState(created.EndpointId, created.RuleId, 1, pending));
+
+        var read = await store.GetAlertRule(created.EndpointId, created.RuleId);
+        var byEndpoint = (await store.ListAlertRulesByEndpoint(created.EndpointId)).Single(r => r.RuleId == created.RuleId);
+        var toEvaluate = (await store.ListAlertRulesToEvaluate(10_000)).Single(r => r.RuleId == created.RuleId);
+
+        // The evaluator decides from the listed rule whether to fire, so the list must carry both.
+        foreach (var rule in new[] { read!, byEndpoint, toEvaluate })
+        {
+            Assert.AreEqual(15, rule.FireAfterMinutes);
+            AssertInstant(pending.ConditionTrueSinceUtc, rule.State.ConditionTrueSinceUtc, nameof(AlertRuleState.ConditionTrueSinceUtc));
+            Assert.AreEqual(AlertRuleStatus.Ok, rule.State.Status);
+        }
     }
 
     [TestMethod]

@@ -88,6 +88,8 @@ export interface AlertRuleRequest {
     threshold?: number; eventTypes?: string[]; statuses?: string[]; errorTextContains?: string | null;
     windowMinutes?: number; minutes?: number; deferredThreshold?: number;
   };
+  /** Minutes the condition must hold before the rule fires; omitted or 0 fires at once. */
+  fireAfterMinutes?: number;
   resolveAfterMinutes: number;
   targets: Array<{ id?: string; type: "mail" | "webhook"; address?: string; url?: string }>;
 }
@@ -184,7 +186,7 @@ export class NimBusApiClient {
   }
 
   /** Preview a draft alert rule: its value now and, for occurrences and silence, a 24 h replay. */
-  async previewAlertRule(endpointId: string, draft: { condition: AlertRuleRequest["condition"]; resolveAfterMinutes: number }): Promise<AlertRulePreview> {
+  async previewAlertRule(endpointId: string, draft: { condition: AlertRuleRequest["condition"]; fireAfterMinutes?: number; resolveAfterMinutes: number }): Promise<AlertRulePreview> {
     const res = await this.api.post(`/api/v1/endpoint/${endpointId}/alert-rules/preview`, { data: draft });
     if (!res.ok()) throw new Error(`NimBus preview alert rule → ${await describeFailure(res)}`);
     return (await res.json()) as AlertRulePreview;
