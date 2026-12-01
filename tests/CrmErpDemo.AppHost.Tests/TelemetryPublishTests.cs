@@ -5,6 +5,7 @@ using System.Text.Json;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Azure;
+using Aspire.Hosting.Azure.AppContainers;
 using Aspire.Hosting.Testing;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -66,6 +67,18 @@ public sealed class TelemetryPublishTests
         var nimbusOps = builder.Resources.Single(r => r.Name == "nimbus-ops");
         var roles = nimbusOps.Annotations.OfType<RoleAssignmentAnnotation>().Single(a => a.Target == appInsights);
         Assert.AreEqual("acdd72a7-3385-48ef-bd42-f606fba81ae7", roles.Roles.Single().Id);
+    }
+
+    [TestMethod]
+    public async Task Publish_leaves_the_Aspire_dashboard_out_of_the_environment()
+    {
+        await using var builder = await DistributedApplicationTestingBuilder.CreateAsync<AppHost::Projects.CrmErpDemo_AppHost>(
+            ["--operation", "publish"]);
+
+        var environment = builder.Resources.OfType<AzureContainerAppEnvironmentResource>().Single();
+
+        // Application Insights is the deployed telemetry backend; nothing exports OTLP to the dashboard.
+        Assert.DoesNotContain("AspireDashboard", environment.GetBicepTemplateString());
     }
 
     [TestMethod]

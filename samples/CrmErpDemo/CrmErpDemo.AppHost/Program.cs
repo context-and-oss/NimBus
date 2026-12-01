@@ -60,9 +60,10 @@ var identityEnabled = isPublish || string.Equals(
 IResourceBuilder<AzureApplicationInsightsResource>? appInsights = null;
 if (isPublish)
 {
-    // Provisions the Container Apps environment, a container registry, the managed
-    // identities and the Aspire dashboard.
-    builder.AddAzureContainerAppEnvironment("aca");
+    // Provisions the Container Apps environment, a container registry and the managed
+    // identities. No Aspire dashboard: it is a development tool, nothing exports OTLP to it
+    // in Azure, and Application Insights below holds the deployed telemetry.
+    builder.AddAzureContainerAppEnvironment("aca").WithDashboard(false);
 
     appInsights = builder.AddAzureApplicationInsights("appinsights")
         // The WebApp's query API takes the component's application ID (AppInsights:ApplicationId).
