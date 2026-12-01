@@ -1,10 +1,10 @@
 # Spec 051 — Platform support for operations agents
 
-Status: revision 7 (2026-12-01). Revised three times after reviews of an agent design that builds on
-this spec, once when §2 was built, once when §5–7 were approved and once when §3–4 were approved;
-the changes are listed in §13. §2 (the wake-up webhook), §4 (correction settings) and §5–7 (record
-bindings, the adapter's MCP address and the adapter MCP kit) are built. §3 (approval requests) is
-approved. §8–9 are not yet approved and not built.
+Status: revision 8 (2026-12-01). Revised three times after reviews of an agent design that builds on
+this spec, once when §2 was built, once when §5–7 were approved, once when §3–4 were approved and
+once when §8 was built; the changes are listed in §13. §2 (the wake-up webhook), §4 (correction
+settings), §5–7 (record bindings, the adapter's MCP address and the adapter MCP kit) and §8 (paging
+for reports) are built. §3 (approval requests) is approved. §9 is not yet approved and not built.
 Baseline: master `7122b1bd`; the latest release is v4.17.0.
 Builds on [Spec 035](../035-mcp-operator-access/spec.md),
 [Spec 037](../037-mcp-admin-access/spec.md),
@@ -270,7 +270,12 @@ belongs with the adapter kit, not in the platform's core.
   page size stays at most 50.
 - `nimbus_prepare_action` by `ticketId` selects from the messages under the ticket that are still
   failed, not from the newest reports, and says how many failed messages remain under the ticket
-  after this batch.
+  after this batch (`remainingFailed`). One preview inspects at most the newest 500 reports under the
+  ticket, each a read of the message; past that, `remainingComplete` is false and the count is a
+  lower bound.
+- The store pages reports by keyset: the last row's report time and event id, in the order newest
+  report first, ties by event id compared ordinally. A report re-marked while a caller pages moves to
+  the front and is not seen again in that pass; no other report is repeated or skipped.
 - A batch by ticket still has no identity of its own: each message in it is its own operation, and a
   second preparation can select other messages. A caller that needs every message handled exactly
   once pages through the reports and prepares the messages one by one.
@@ -391,6 +396,14 @@ belongs with the adapter kit, not in the platform's core.
 | A correctable path is resolved against the event's class through its JSON contract, so each segment is a name the payload carries, and stored in the payload's spelling; a path that cannot be resolved is refused, as is one under a sensitive property or class (§4) | A path NimBus cannot check could name a sensitive value |
 | An evidence source names a record binding of the same event type by its payload path, and a field of that record (§4) | A binding is identified by its event type and path |
 | §4 is built | Status |
+
+### 13.7 Revision 8
+
+| Change | Why |
+|---|---|
+| §8 approved and built, with `remainingFailed` and `remainingComplete` on a preview by ticket (§8) | The ops agent's phase 6 resubmits every failure linked to a ticket, past 50, by preparing again until none remain |
+| A preview by ticket inspects at most the newest 500 reports (§8) | Each inspected report costs a read of the message; the flag tells a caller when the count is a lower bound |
+| The store pages reports by keyset with a new member, `FindEventReportsPage`, beside `FindEventReports` (§8) | An offset would repeat or skip reports as markers change; the existing member stays for its callers and external providers |
 
 ## 14. Out of scope
 

@@ -1,4 +1,5 @@
 using Microsoft.Azure.Cosmos;
+using NimBus.MessageStore.Abstractions;
 using NimBus.MessageStore.States;
 
 namespace NimBus.MessageStore;
@@ -32,6 +33,28 @@ internal sealed partial class CosmosDbMessageTrackingStore
         if (string.IsNullOrEmpty(endpointId) || limit <= 0)
             return [];
 
+        var results = await ReadReportedAsync(endpointId, ticketId);
+        return results
+            .OrderByDescending(r => r.ReportedAtUtc)
+            .ThenBy(r => r.EventId, StringComparer.Ordinal)
+            .Take(limit)
+            .ToList();
+    }
+
+    public async Task<EventReportPage> FindEventReportsPage(string endpointId, string? ticketId, int limit, string? continuationToken)
+    {
+        // Refuse a malformed token before reading anything.
+        EventReportPaging.Decode(continuationToken);
+        if (string.IsNullOrEmpty(endpointId) || limit <= 0)
+            return new EventReportPage();
+
+        // The keyset is applied in memory, as the order is: Cosmos compares DateTime strings
+        // lexically, and the read covers one partition either way.
+        return EventReportPaging.Page(await ReadReportedAsync(endpointId, ticketId), limit, continuationToken);
+    }
+
+    private async Task<List<EventReport>> ReadReportedAsync(string endpointId, string? ticketId)
+    {
         // Single partition (EndpointId). Ordered in memory: a partition holds one endpoint's
         // markers, and ORDER BY would need a composite index the emulator ignores.
         var text = $"SELECT * FROM c WHERE c.{nameof(EventReport.EndpointId)} = @endpointId AND c.{nameof(EventReport.IsReported)} = true";
@@ -53,11 +76,7 @@ internal sealed partial class CosmosDbMessageTrackingStore
             }
         }
 
-        return results
-            .OrderByDescending(r => r.ReportedAtUtc)
-            .ThenBy(r => r.EventId, StringComparer.Ordinal)
-            .Take(limit)
-            .ToList();
+        return results;
     }
 
     public async Task<IReadOnlyDictionary<string, EventReport>> GetEventReports(string endpointId, IReadOnlyCollection<string> eventIds)

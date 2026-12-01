@@ -703,6 +703,16 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
         return Task.FromResult(found);
     }
 
+    public Task<EventReportPage> FindEventReportsPage(string endpointId, string? ticketId, int limit, string? continuationToken)
+    {
+        var matching = string.IsNullOrEmpty(endpointId)
+            ? []
+            : _eventReports.Values
+                .Where(r => r.EndpointId == endpointId && r.IsReported && (ticketId is null || r.TicketId == ticketId))
+                .ToList();
+        return Task.FromResult(EventReportPaging.Page(matching, limit, continuationToken));
+    }
+
     public Task<IReadOnlyDictionary<string, EventReport>> GetEventReports(string endpointId, IReadOnlyCollection<string> eventIds)
     {
         var result = new Dictionary<string, EventReport>();
