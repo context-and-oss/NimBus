@@ -249,6 +249,67 @@ public class McpAccessSettingsTests
     }
 
     [TestMethod]
+    public void Letting_workloads_request_approvals_widens_survives_the_api_mapping_and_an_omitted_value_is_off()
+    {
+        // Spec 051 §3.8: off by default, a confirmed widening, and an older page that omits it saves false.
+        var before = new McpAccessSettings();
+        Assert.IsFalse(before.AllowWorkloadApprovalRequests);
+        var after = before.Clone();
+        after.AllowWorkloadApprovalRequests = true;
+
+        var change = McpAccessRules.Changes(before, after).Single();
+        Assert.IsTrue(change.Widens);
+        Assert.AreEqual("Let workloads request approvals", change.Text);
+        Assert.AreEqual("Stop workloads requesting approvals", McpAccessRules.Changes(after, before).Single().Text);
+        Assert.IsTrue(McpAccessApiMapper.FromApi(McpAccessApiMapper.ToApi(after)).AllowWorkloadApprovalRequests);
+
+        var omitted = System.Text.Json.JsonSerializer.Deserialize<NimBus.WebApp.ManagementApi.McpAccessSettings>(
+            """{"enabled":true,"allowWorkloads":true}""",
+            new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        Assert.IsFalse(McpAccessApiMapper.FromApi(omitted).AllowWorkloadApprovalRequests);
+
+        // The switch needs workload tokens to be accepted at all.
+        after.AllowWorkloads = false;
+        Assert.IsFalse(McpAccessPolicy.From(after, new RateLimitOptions()).AllowsWorkloadApprovalRequests);
+    }
+
+    [TestMethod]
+    public void The_approval_webhook_is_trimmed_and_mapped_and_its_change_never_names_the_address()
+    {
+        var before = new McpAccessSettings();
+        var after = before.Clone();
+        after.ApprovalWebhookUrl = "  https://example.webhook.office.com/webhookb2/secret-token  ";
+
+        Assert.AreEqual(0, McpAccessRules.Normalize(after, Catalog, new RateLimitOptions()).Count);
+        Assert.AreEqual("https://example.webhook.office.com/webhookb2/secret-token", after.ApprovalWebhookUrl);
+        Assert.AreEqual(after.ApprovalWebhookUrl, McpAccessApiMapper.FromApi(McpAccessApiMapper.ToApi(after)).ApprovalWebhookUrl);
+
+        var set = McpAccessRules.Changes(before, after).Single();
+        Assert.AreEqual("Set the approval notification webhook", set.Text);
+        Assert.IsFalse(set.Widens);
+        var changed = after.Clone();
+        changed.ApprovalWebhookUrl = "https://example.webhook.office.com/webhookb2/another";
+        Assert.AreEqual("Change the approval notification webhook", McpAccessRules.Changes(after, changed).Single().Text);
+        Assert.AreEqual("Remove the approval notification webhook", McpAccessRules.Changes(after, before).Single().Text);
+
+        // Blank is "none".
+        var blank = new McpAccessSettings { ApprovalWebhookUrl = "   " };
+        Assert.AreEqual(0, McpAccessRules.Normalize(blank, Catalog, new RateLimitOptions()).Count);
+        Assert.IsNull(blank.ApprovalWebhookUrl);
+    }
+
+    [TestMethod]
+    [DataRow("http://example.webhook.office.com/hook", DisplayName = "plain http")]
+    [DataRow("example.webhook.office.com/hook", DisplayName = "not absolute")]
+    [DataRow("https://user:secret@example.com/hook", DisplayName = "user information")]
+    public void An_approval_webhook_that_is_no_https_address_is_refused(string url)
+    {
+        var errors = McpAccessRules.Normalize(new McpAccessSettings { ApprovalWebhookUrl = url }, Catalog, new RateLimitOptions());
+
+        StringAssert.Contains(errors.Single(), "approval notification webhook", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
     public void Allowing_agent_keys_widens_survives_the_api_mapping_and_an_omitted_value_is_off()
     {
         // Spec 052 §6.5: a confirmed widening; §16 fact 7: an older page that omits it saves false.

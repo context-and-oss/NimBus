@@ -180,5 +180,10 @@ public partial class Startup
         // Spec 053: alert rules. The evaluator runs only with a storage provider that offers a
         // rule store.
         Services.AlertRules.AlertRuleServiceCollectionExtensions.AddNimBusAlertRules(services);
+
+        // Spec 051 §3: approval requests. Registered whatever the deployment's MCP mode, so the
+        // inbox can show and decide what was filed before MCP was switched off.
+        Services.Approvals.ApprovalServiceCollectionExtensions.AddNimBusApprovals(services);
+        services.AddTransient<IApprovalsApiController, ApprovalsImplementation>();
     }
 }

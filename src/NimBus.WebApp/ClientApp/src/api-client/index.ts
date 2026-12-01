@@ -9308,6 +9308,260 @@ export class Client extends ApiClientBase {
         }
         return Promise.resolve<SimulationStatus>(null as any);
     }
+
+    /**
+     * List approval requests
+     * @param state (optional) 
+     * @return OK
+     */
+    getApprovals(state?: string | undefined): Promise<ApprovalList> {
+        let url_ = this.baseUrl + "/api/v1/approvals?";
+        if (state === null)
+            throw new globalThis.Error("The parameter 'state' cannot be null.");
+        else if (state !== undefined)
+            url_ += "state=" + encodeURIComponent("" + state) + "&";
+        url_ = url_.replace(/[?&]$/, "");
+
+        let options_: RequestInit = {
+            method: "GET",
+            headers: {
+                "Accept": "application/json"
+            }
+        };
+
+        return this.transformOptions(options_).then(transformedOptions_ => {
+            return this.http.fetch(url_, transformedOptions_);
+        }).then((_response: Response) => {
+            return this.processGetApprovals(_response);
+        });
+    }
+
+    protected processGetApprovals(response: Response): Promise<ApprovalList> {
+        const status = response.status;
+        let _headers: any = {}; if (response.headers && response.headers.forEach) { response.headers.forEach((v: any, k: any) => _headers[k] = v); };
+        if (status === 200) {
+            return response.text().then((_responseText) => {
+            let result200: any = null;
+            let resultData200 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result200 = ApprovalList.fromJS(resultData200);
+            return result200;
+            });
+        } else if (status === 501) {
+            return response.text().then((_responseText) => {
+            let result501: any = null;
+            let resultData501 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result501 = ProblemDetails.fromJS(resultData501);
+            return throwException("Not Implemented", status, _responseText, _headers, result501);
+            });
+        } else if (status !== 200 && status !== 204) {
+            return response.text().then((_responseText) => {
+            return throwException("An unexpected server error occurred.", status, _responseText, _headers);
+            });
+        }
+        return Promise.resolve<ApprovalList>(null as any);
+    }
+
+    /**
+     * Read an approval request
+     * @return OK
+     */
+    getApproval(requestId: string): Promise<ApprovalDetail> {
+        let url_ = this.baseUrl + "/api/v1/approvals/{requestId}";
+        if (requestId === undefined || requestId === null)
+            throw new globalThis.Error("The parameter 'requestId' must be defined.");
+        url_ = url_.replace("{requestId}", encodeURIComponent("" + requestId));
+        url_ = url_.replace(/[?&]$/, "");
+
+        let options_: RequestInit = {
+            method: "GET",
+            headers: {
+                "Accept": "application/json"
+            }
+        };
+
+        return this.transformOptions(options_).then(transformedOptions_ => {
+            return this.http.fetch(url_, transformedOptions_);
+        }).then((_response: Response) => {
+            return this.processGetApproval(_response);
+        });
+    }
+
+    protected processGetApproval(response: Response): Promise<ApprovalDetail> {
+        const status = response.status;
+        let _headers: any = {}; if (response.headers && response.headers.forEach) { response.headers.forEach((v: any, k: any) => _headers[k] = v); };
+        if (status === 200) {
+            return response.text().then((_responseText) => {
+            let result200: any = null;
+            let resultData200 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result200 = ApprovalDetail.fromJS(resultData200);
+            return result200;
+            });
+        } else if (status === 404) {
+            return response.text().then((_responseText) => {
+            let result404: any = null;
+            let resultData404 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result404 = ProblemDetails.fromJS(resultData404);
+            return throwException("Not Found", status, _responseText, _headers, result404);
+            });
+        } else if (status !== 200 && status !== 204) {
+            return response.text().then((_responseText) => {
+            return throwException("An unexpected server error occurred.", status, _responseText, _headers);
+            });
+        }
+        return Promise.resolve<ApprovalDetail>(null as any);
+    }
+
+    /**
+     * Approve an approval request
+     * @param body (optional) 
+     * @return OK
+     */
+    postApprovalApprove(requestId: string, body?: ApprovalDecision | undefined): Promise<ApprovalDetail> {
+        let url_ = this.baseUrl + "/api/v1/approvals/{requestId}/approve";
+        if (requestId === undefined || requestId === null)
+            throw new globalThis.Error("The parameter 'requestId' must be defined.");
+        url_ = url_.replace("{requestId}", encodeURIComponent("" + requestId));
+        url_ = url_.replace(/[?&]$/, "");
+
+        const content_ = JSON.stringify(body);
+
+        let options_: RequestInit = {
+            body: content_,
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "Accept": "application/json"
+            }
+        };
+
+        return this.transformOptions(options_).then(transformedOptions_ => {
+            return this.http.fetch(url_, transformedOptions_);
+        }).then((_response: Response) => {
+            return this.processPostApprovalApprove(_response);
+        });
+    }
+
+    protected processPostApprovalApprove(response: Response): Promise<ApprovalDetail> {
+        const status = response.status;
+        let _headers: any = {}; if (response.headers && response.headers.forEach) { response.headers.forEach((v: any, k: any) => _headers[k] = v); };
+        if (status === 200) {
+            return response.text().then((_responseText) => {
+            let result200: any = null;
+            let resultData200 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result200 = ApprovalDetail.fromJS(resultData200);
+            return result200;
+            });
+        } else if (status === 400) {
+            return response.text().then((_responseText) => {
+            let result400: any = null;
+            let resultData400 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result400 = ProblemDetails.fromJS(resultData400);
+            return throwException("Bad Request", status, _responseText, _headers, result400);
+            });
+        } else if (status === 403) {
+            return response.text().then((_responseText) => {
+            let result403: any = null;
+            let resultData403 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result403 = ProblemDetails.fromJS(resultData403);
+            return throwException("Forbidden", status, _responseText, _headers, result403);
+            });
+        } else if (status === 404) {
+            return response.text().then((_responseText) => {
+            let result404: any = null;
+            let resultData404 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result404 = ProblemDetails.fromJS(resultData404);
+            return throwException("Not Found", status, _responseText, _headers, result404);
+            });
+        } else if (status === 409) {
+            return response.text().then((_responseText) => {
+            let result409: any = null;
+            let resultData409 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result409 = ProblemDetails.fromJS(resultData409);
+            return throwException("Conflict", status, _responseText, _headers, result409);
+            });
+        } else if (status !== 200 && status !== 204) {
+            return response.text().then((_responseText) => {
+            return throwException("An unexpected server error occurred.", status, _responseText, _headers);
+            });
+        }
+        return Promise.resolve<ApprovalDetail>(null as any);
+    }
+
+    /**
+     * Reject an approval request
+     * @param body (optional) 
+     * @return OK
+     */
+    postApprovalReject(requestId: string, body?: ApprovalRejection | undefined): Promise<ApprovalDetail> {
+        let url_ = this.baseUrl + "/api/v1/approvals/{requestId}/reject";
+        if (requestId === undefined || requestId === null)
+            throw new globalThis.Error("The parameter 'requestId' must be defined.");
+        url_ = url_.replace("{requestId}", encodeURIComponent("" + requestId));
+        url_ = url_.replace(/[?&]$/, "");
+
+        const content_ = JSON.stringify(body);
+
+        let options_: RequestInit = {
+            body: content_,
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "Accept": "application/json"
+            }
+        };
+
+        return this.transformOptions(options_).then(transformedOptions_ => {
+            return this.http.fetch(url_, transformedOptions_);
+        }).then((_response: Response) => {
+            return this.processPostApprovalReject(_response);
+        });
+    }
+
+    protected processPostApprovalReject(response: Response): Promise<ApprovalDetail> {
+        const status = response.status;
+        let _headers: any = {}; if (response.headers && response.headers.forEach) { response.headers.forEach((v: any, k: any) => _headers[k] = v); };
+        if (status === 200) {
+            return response.text().then((_responseText) => {
+            let result200: any = null;
+            let resultData200 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result200 = ApprovalDetail.fromJS(resultData200);
+            return result200;
+            });
+        } else if (status === 400) {
+            return response.text().then((_responseText) => {
+            let result400: any = null;
+            let resultData400 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result400 = ProblemDetails.fromJS(resultData400);
+            return throwException("Bad Request", status, _responseText, _headers, result400);
+            });
+        } else if (status === 403) {
+            return response.text().then((_responseText) => {
+            let result403: any = null;
+            let resultData403 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result403 = ProblemDetails.fromJS(resultData403);
+            return throwException("Forbidden", status, _responseText, _headers, result403);
+            });
+        } else if (status === 404) {
+            return response.text().then((_responseText) => {
+            let result404: any = null;
+            let resultData404 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result404 = ProblemDetails.fromJS(resultData404);
+            return throwException("Not Found", status, _responseText, _headers, result404);
+            });
+        } else if (status === 409) {
+            return response.text().then((_responseText) => {
+            let result409: any = null;
+            let resultData409 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result409 = ProblemDetails.fromJS(resultData409);
+            return throwException("Conflict", status, _responseText, _headers, result409);
+            });
+        } else if (status !== 200 && status !== 204) {
+            return response.text().then((_responseText) => {
+            return throwException("An unexpected server error occurred.", status, _responseText, _headers);
+            });
+        }
+        return Promise.resolve<ApprovalDetail>(null as any);
+    }
 }
 
 /** RFC 7807 problem returned by every error response (media type application/problem+json). Branch on status and, where an operation documents one, on code. Further members may appear; ignore the ones you don't know. */
@@ -14538,6 +14792,8 @@ export class Metadata implements IMetadata {
     recordBindings?: RecordBinding[];
     /** Per event type, the payload paths an approval request may name as wrong, each with an optional evidence source (Spec 051 §4). A body without the list stores none. */
     correctionSettings?: CorrectionSetting[];
+    /** How long an approval request on this endpoint waits for a decision, in hours (Spec 051 §3.6). Null or omitted is three days. */
+    approvalExpiryHours?: number | undefined;
 
     [key: string]: any;
 
@@ -14580,6 +14836,7 @@ export class Metadata implements IMetadata {
                 for (let item of _data["correctionSettings"])
                     this.correctionSettings!.push(CorrectionSetting.fromJS(item));
             }
+            this.approvalExpiryHours = _data["approvalExpiryHours"];
         }
     }
 
@@ -14620,6 +14877,7 @@ export class Metadata implements IMetadata {
             for (let item of this.correctionSettings)
                 data["correctionSettings"].push(item ? item.toJSON() : undefined as any);
         }
+        data["approvalExpiryHours"] = this.approvalExpiryHours;
         return data;
     }
 
@@ -14650,6 +14908,8 @@ export interface IMetadata {
     recordBindings?: RecordBinding[];
     /** Per event type, the payload paths an approval request may name as wrong, each with an optional evidence source (Spec 051 §4). A body without the list stores none. */
     correctionSettings?: CorrectionSetting[];
+    /** How long an approval request on this endpoint waits for a decision, in hours (Spec 051 §3.6). Null or omitted is three days. */
+    approvalExpiryHours?: number | undefined;
 
     [key: string]: any;
 }
@@ -22280,6 +22540,10 @@ export class McpAccessSettings implements IMcpAccessSettings {
     allowWorkloadAnnotation?: boolean;
     /** Whether agent API keys issued for MCP may connect as unattended workloads (Spec 052). Effective only while allowWorkloads is on and the deployment allows keys. Default false; an omitted value saves false. */
     allowAgentKeys?: boolean;
+    /** Whether workloads with the Nimbus.Workload.RequestApproval app role may file approval requests (Spec 051). A request changes no message; a person supplies the corrected values and decides. Effective only while allowWorkloads is on. Default false; an omitted value saves false. */
+    allowWorkloadApprovalRequests?: boolean;
+    /** The https address of a Teams webhook that is told when an approval request is filed (Spec 051). The message carries the endpoint, the event type and a link to the inbox, never a payload or evidence. Null or omitted sets none; the endpoint's mail subscribers are told instead. */
+    approvalWebhookUrl?: string | undefined;
     /** Resubmits each workload client may make in a rolling 24 hours, 0-500. Null on a save keeps the default (20). */
     workloadResubmitsPerDay?: number | undefined;
     /** Unsuccessful workload resubmits of one message, across agents, after which NimBus refuses another; 1-5. Null on a save keeps the default (2). */
@@ -22316,6 +22580,8 @@ export class McpAccessSettings implements IMcpAccessSettings {
             this.allowWorkloadResubmit = _data["allowWorkloadResubmit"];
             this.allowWorkloadAnnotation = _data["allowWorkloadAnnotation"];
             this.allowAgentKeys = _data["allowAgentKeys"];
+            this.allowWorkloadApprovalRequests = _data["allowWorkloadApprovalRequests"];
+            this.approvalWebhookUrl = _data["approvalWebhookUrl"];
             this.workloadResubmitsPerDay = _data["workloadResubmitsPerDay"];
             this.workloadResubmitsPerMessage = _data["workloadResubmitsPerMessage"];
             this.people = _data["people"] ? McpPeople.fromJS(_data["people"]) : undefined as any;
@@ -22348,6 +22614,8 @@ export class McpAccessSettings implements IMcpAccessSettings {
         data["allowWorkloadResubmit"] = this.allowWorkloadResubmit;
         data["allowWorkloadAnnotation"] = this.allowWorkloadAnnotation;
         data["allowAgentKeys"] = this.allowAgentKeys;
+        data["allowWorkloadApprovalRequests"] = this.allowWorkloadApprovalRequests;
+        data["approvalWebhookUrl"] = this.approvalWebhookUrl;
         data["workloadResubmitsPerDay"] = this.workloadResubmitsPerDay;
         data["workloadResubmitsPerMessage"] = this.workloadResubmitsPerMessage;
         data["people"] = this.people ? this.people.toJSON() : undefined as any;
@@ -22384,6 +22652,10 @@ export interface IMcpAccessSettings {
     allowWorkloadAnnotation?: boolean;
     /** Whether agent API keys issued for MCP may connect as unattended workloads (Spec 052). Effective only while allowWorkloads is on and the deployment allows keys. Default false; an omitted value saves false. */
     allowAgentKeys?: boolean;
+    /** Whether workloads with the Nimbus.Workload.RequestApproval app role may file approval requests (Spec 051). A request changes no message; a person supplies the corrected values and decides. Effective only while allowWorkloads is on. Default false; an omitted value saves false. */
+    allowWorkloadApprovalRequests?: boolean;
+    /** The https address of a Teams webhook that is told when an approval request is filed (Spec 051). The message carries the endpoint, the event type and a link to the inbox, never a payload or evidence. Null or omitted sets none; the endpoint's mail subscribers are told instead. */
+    approvalWebhookUrl?: string | undefined;
     /** Resubmits each workload client may make in a rolling 24 hours, 0-500. Null on a save keeps the default (20). */
     workloadResubmitsPerDay?: number | undefined;
     /** Unsuccessful workload resubmits of one message, across agents, after which NimBus refuses another; 1-5. Null on a save keeps the default (2). */
@@ -23245,6 +23517,631 @@ export interface IMcpAccessUpdate {
     revision?: string | undefined;
     settings?: McpAccessSettings;
     confirmWidening?: boolean;
+
+    [key: string]: any;
+}
+
+export class ApprovalList implements IApprovalList {
+    items?: ApprovalSummary[];
+    /** The pending requests on the endpoints the caller may act on, whatever state was asked for. */
+    pending?: number;
+
+    [key: string]: any;
+
+    constructor(data?: IApprovalList) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            if (Array.isArray(_data["items"])) {
+                this.items = [] as any;
+                for (let item of _data["items"])
+                    this.items!.push(ApprovalSummary.fromJS(item));
+            }
+            this.pending = _data["pending"];
+        }
+    }
+
+    static fromJS(data: any): ApprovalList {
+        data = typeof data === 'object' ? data : {};
+        let result = new ApprovalList();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        if (Array.isArray(this.items)) {
+            data["items"] = [];
+            for (let item of this.items)
+                data["items"].push(item ? item.toJSON() : undefined as any);
+        }
+        data["pending"] = this.pending;
+        return data;
+    }
+
+    clone(): ApprovalList {
+        const json = this.toJSON();
+        let result = new ApprovalList();
+        result.init(json);
+        return result;
+    }
+}
+
+export interface IApprovalList {
+    items?: ApprovalSummary[];
+    /** The pending requests on the endpoints the caller may act on, whatever state was asked for. */
+    pending?: number;
+
+    [key: string]: any;
+}
+
+export class ApprovalSummary implements IApprovalSummary {
+    requestId?: string;
+    endpointId?: string;
+    eventId?: string;
+    eventTypeId?: string;
+    /** The failed attempt the request was filed against. */
+    messageId?: string;
+    /** Pending, Approved, Rejected, Expired, Stale or Failed. */
+    state?: string;
+    /** The caller's summary. Untrusted text. */
+    summary?: string;
+    /** The caller, as audited. */
+    requestedBy?: string | undefined;
+    /** The client application the caller filed the request through. */
+    clientId?: string | undefined;
+    /** Whether the caller was an unattended workload. */
+    isWorkload?: boolean;
+    fieldCount?: number;
+    createdAtUtc?: moment.Moment;
+    expiresAtUtc?: moment.Moment;
+    decidedBy?: string | undefined;
+    decidedAtUtc?: moment.Moment | undefined;
+
+    [key: string]: any;
+
+    constructor(data?: IApprovalSummary) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            this.requestId = _data["requestId"];
+            this.endpointId = _data["endpointId"];
+            this.eventId = _data["eventId"];
+            this.eventTypeId = _data["eventTypeId"];
+            this.messageId = _data["messageId"];
+            this.state = _data["state"];
+            this.summary = _data["summary"];
+            this.requestedBy = _data["requestedBy"];
+            this.clientId = _data["clientId"];
+            this.isWorkload = _data["isWorkload"];
+            this.fieldCount = _data["fieldCount"];
+            this.createdAtUtc = _data["createdAtUtc"] ? moment(_data["createdAtUtc"].toString()) : undefined as any;
+            this.expiresAtUtc = _data["expiresAtUtc"] ? moment(_data["expiresAtUtc"].toString()) : undefined as any;
+            this.decidedBy = _data["decidedBy"];
+            this.decidedAtUtc = _data["decidedAtUtc"] ? moment(_data["decidedAtUtc"].toString()) : undefined as any;
+        }
+    }
+
+    static fromJS(data: any): ApprovalSummary {
+        data = typeof data === 'object' ? data : {};
+        let result = new ApprovalSummary();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        data["requestId"] = this.requestId;
+        data["endpointId"] = this.endpointId;
+        data["eventId"] = this.eventId;
+        data["eventTypeId"] = this.eventTypeId;
+        data["messageId"] = this.messageId;
+        data["state"] = this.state;
+        data["summary"] = this.summary;
+        data["requestedBy"] = this.requestedBy;
+        data["clientId"] = this.clientId;
+        data["isWorkload"] = this.isWorkload;
+        data["fieldCount"] = this.fieldCount;
+        data["createdAtUtc"] = this.createdAtUtc ? this.createdAtUtc.toISOString() : undefined as any;
+        data["expiresAtUtc"] = this.expiresAtUtc ? this.expiresAtUtc.toISOString() : undefined as any;
+        data["decidedBy"] = this.decidedBy;
+        data["decidedAtUtc"] = this.decidedAtUtc ? this.decidedAtUtc.toISOString() : undefined as any;
+        return data;
+    }
+
+    clone(): ApprovalSummary {
+        const json = this.toJSON();
+        let result = new ApprovalSummary();
+        result.init(json);
+        return result;
+    }
+}
+
+export interface IApprovalSummary {
+    requestId?: string;
+    endpointId?: string;
+    eventId?: string;
+    eventTypeId?: string;
+    /** The failed attempt the request was filed against. */
+    messageId?: string;
+    /** Pending, Approved, Rejected, Expired, Stale or Failed. */
+    state?: string;
+    /** The caller's summary. Untrusted text. */
+    summary?: string;
+    /** The caller, as audited. */
+    requestedBy?: string | undefined;
+    /** The client application the caller filed the request through. */
+    clientId?: string | undefined;
+    /** Whether the caller was an unattended workload. */
+    isWorkload?: boolean;
+    fieldCount?: number;
+    createdAtUtc?: moment.Moment;
+    expiresAtUtc?: moment.Moment;
+    decidedBy?: string | undefined;
+    decidedAtUtc?: moment.Moment | undefined;
+
+    [key: string]: any;
+}
+
+/** An approval request with its suspect fields (Spec 051 §3.5). */
+export class ApprovalDetail extends ApprovalSummary implements IApprovalDetail {
+    /** The reviewer's note. */
+    note?: string | undefined;
+    /** The journaled resubmit, once it was started. */
+    operationId?: string | undefined;
+    /** Why the request is Stale or Failed, or what happened to its resubmit. */
+    detail?: string | undefined;
+    /** Whether the message is still the failed attempt the request names. When false a pending request can only be rejected. */
+    messageAvailable?: boolean;
+    fields?: ApprovalField[];
+
+    [key: string]: any;
+
+    constructor(data?: IApprovalDetail) {
+        super(data);
+    }
+
+    override init(_data?: any) {
+        super.init(_data);
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            this.note = _data["note"];
+            this.operationId = _data["operationId"];
+            this.detail = _data["detail"];
+            this.messageAvailable = _data["messageAvailable"];
+            if (Array.isArray(_data["fields"])) {
+                this.fields = [] as any;
+                for (let item of _data["fields"])
+                    this.fields!.push(ApprovalField.fromJS(item));
+            }
+        }
+    }
+
+    static override fromJS(data: any): ApprovalDetail {
+        data = typeof data === 'object' ? data : {};
+        let result = new ApprovalDetail();
+        result.init(data);
+        return result;
+    }
+
+    override toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        data["note"] = this.note;
+        data["operationId"] = this.operationId;
+        data["detail"] = this.detail;
+        data["messageAvailable"] = this.messageAvailable;
+        if (Array.isArray(this.fields)) {
+            data["fields"] = [];
+            for (let item of this.fields)
+                data["fields"].push(item ? item.toJSON() : undefined as any);
+        }
+        super.toJSON(data);
+        return data;
+    }
+
+    clone(): ApprovalDetail {
+        const json = this.toJSON();
+        let result = new ApprovalDetail();
+        result.init(json);
+        return result;
+    }
+}
+
+/** An approval request with its suspect fields (Spec 051 §3.5). */
+export interface IApprovalDetail extends IApprovalSummary {
+    /** The reviewer's note. */
+    note?: string | undefined;
+    /** The journaled resubmit, once it was started. */
+    operationId?: string | undefined;
+    /** Why the request is Stale or Failed, or what happened to its resubmit. */
+    detail?: string | undefined;
+    /** Whether the message is still the failed attempt the request names. When false a pending request can only be rejected. */
+    messageAvailable?: boolean;
+    fields?: ApprovalField[];
+
+    [key: string]: any;
+}
+
+export class ApprovalField implements IApprovalField {
+    /** The payload path of the suspect value, for example $.CountryCode. */
+    path?: string;
+    /** Why the caller believes it is wrong. Untrusted text. */
+    reason?: string;
+    /** The value in the message now, as text. Null when the payload holds none or the message is gone. */
+    currentValue?: string | undefined;
+    /** The kind of value the field takes - text, number or boolean. */
+    valueKind?: string;
+    evidence?: ApprovalEvidence | undefined;
+    /** The corrected value the approver entered, once the request was approved. */
+    enteredValue?: string | undefined;
+
+    [key: string]: any;
+
+    constructor(data?: IApprovalField) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            this.path = _data["path"];
+            this.reason = _data["reason"];
+            this.currentValue = _data["currentValue"];
+            this.valueKind = _data["valueKind"];
+            this.evidence = _data["evidence"] ? ApprovalEvidence.fromJS(_data["evidence"]) : undefined as any;
+            this.enteredValue = _data["enteredValue"];
+        }
+    }
+
+    static fromJS(data: any): ApprovalField {
+        data = typeof data === 'object' ? data : {};
+        let result = new ApprovalField();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        data["path"] = this.path;
+        data["reason"] = this.reason;
+        data["currentValue"] = this.currentValue;
+        data["valueKind"] = this.valueKind;
+        data["evidence"] = this.evidence ? this.evidence.toJSON() : undefined as any;
+        data["enteredValue"] = this.enteredValue;
+        return data;
+    }
+
+    clone(): ApprovalField {
+        const json = this.toJSON();
+        let result = new ApprovalField();
+        result.init(json);
+        return result;
+    }
+}
+
+export interface IApprovalField {
+    /** The payload path of the suspect value, for example $.CountryCode. */
+    path?: string;
+    /** Why the caller believes it is wrong. Untrusted text. */
+    reason?: string;
+    /** The value in the message now, as text. Null when the payload holds none or the message is gone. */
+    currentValue?: string | undefined;
+    /** The kind of value the field takes - text, number or boolean. */
+    valueKind?: string;
+    evidence?: ApprovalEvidence | undefined;
+    /** The corrected value the approver entered, once the request was approved. */
+    enteredValue?: string | undefined;
+
+    [key: string]: any;
+}
+
+/** What the caller says it read from the evidence source the endpoint's Owner bound to the field. Unverified - NimBus never applies it. */
+export class ApprovalEvidence implements IApprovalEvidence {
+    /** The adapter entity of the bound record. */
+    entity?: string;
+    /** The field of that record. */
+    field?: string;
+    /** The payload path that holds the record's key. */
+    recordPath?: string;
+    value?: string;
+    readAtUtc?: moment.Moment | undefined;
+
+    [key: string]: any;
+
+    constructor(data?: IApprovalEvidence) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            this.entity = _data["entity"];
+            this.field = _data["field"];
+            this.recordPath = _data["recordPath"];
+            this.value = _data["value"];
+            this.readAtUtc = _data["readAtUtc"] ? moment(_data["readAtUtc"].toString()) : undefined as any;
+        }
+    }
+
+    static fromJS(data: any): ApprovalEvidence {
+        data = typeof data === 'object' ? data : {};
+        let result = new ApprovalEvidence();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        data["entity"] = this.entity;
+        data["field"] = this.field;
+        data["recordPath"] = this.recordPath;
+        data["value"] = this.value;
+        data["readAtUtc"] = this.readAtUtc ? this.readAtUtc.toISOString() : undefined as any;
+        return data;
+    }
+
+    clone(): ApprovalEvidence {
+        const json = this.toJSON();
+        let result = new ApprovalEvidence();
+        result.init(json);
+        return result;
+    }
+}
+
+/** What the caller says it read from the evidence source the endpoint's Owner bound to the field. Unverified - NimBus never applies it. */
+export interface IApprovalEvidence {
+    /** The adapter entity of the bound record. */
+    entity?: string;
+    /** The field of that record. */
+    field?: string;
+    /** The payload path that holds the record's key. */
+    recordPath?: string;
+    value?: string;
+    readAtUtc?: moment.Moment | undefined;
+
+    [key: string]: any;
+}
+
+export class ApprovalValue implements IApprovalValue {
+    path?: string;
+    value?: string;
+
+    [key: string]: any;
+
+    constructor(data?: IApprovalValue) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            this.path = _data["path"];
+            this.value = _data["value"];
+        }
+    }
+
+    static fromJS(data: any): ApprovalValue {
+        data = typeof data === 'object' ? data : {};
+        let result = new ApprovalValue();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        data["path"] = this.path;
+        data["value"] = this.value;
+        return data;
+    }
+
+    clone(): ApprovalValue {
+        const json = this.toJSON();
+        let result = new ApprovalValue();
+        result.init(json);
+        return result;
+    }
+}
+
+export interface IApprovalValue {
+    path?: string;
+    value?: string;
+
+    [key: string]: any;
+}
+
+export class ApprovalDecision implements IApprovalDecision {
+    /** The corrected value of each field the person filled in. A field left out is not changed. */
+    values?: ApprovalValue[];
+    note?: string | undefined;
+
+    [key: string]: any;
+
+    constructor(data?: IApprovalDecision) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            if (Array.isArray(_data["values"])) {
+                this.values = [] as any;
+                for (let item of _data["values"])
+                    this.values!.push(ApprovalValue.fromJS(item));
+            }
+            this.note = _data["note"];
+        }
+    }
+
+    static fromJS(data: any): ApprovalDecision {
+        data = typeof data === 'object' ? data : {};
+        let result = new ApprovalDecision();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        if (Array.isArray(this.values)) {
+            data["values"] = [];
+            for (let item of this.values)
+                data["values"].push(item ? item.toJSON() : undefined as any);
+        }
+        data["note"] = this.note;
+        return data;
+    }
+
+    clone(): ApprovalDecision {
+        const json = this.toJSON();
+        let result = new ApprovalDecision();
+        result.init(json);
+        return result;
+    }
+}
+
+export interface IApprovalDecision {
+    /** The corrected value of each field the person filled in. A field left out is not changed. */
+    values?: ApprovalValue[];
+    note?: string | undefined;
+
+    [key: string]: any;
+}
+
+export class ApprovalRejection implements IApprovalRejection {
+    note?: string | undefined;
+
+    [key: string]: any;
+
+    constructor(data?: IApprovalRejection) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            this.note = _data["note"];
+        }
+    }
+
+    static fromJS(data: any): ApprovalRejection {
+        data = typeof data === 'object' ? data : {};
+        let result = new ApprovalRejection();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        data["note"] = this.note;
+        return data;
+    }
+
+    clone(): ApprovalRejection {
+        const json = this.toJSON();
+        let result = new ApprovalRejection();
+        result.init(json);
+        return result;
+    }
+}
+
+export interface IApprovalRejection {
+    note?: string | undefined;
 
     [key: string]: any;
 }
@@ -26637,6 +27534,8 @@ export enum MessageAuditAuditType {
     AlertRuleUpdated = "alertRuleUpdated",
     AlertRuleDeleted = "alertRuleDeleted",
     EraseEvent = "eraseEvent",
+    ApprovalRequested = "approvalRequested",
+    ApprovalDecided = "approvalDecided",
 }
 
 export class MessageContent implements IMessageContent {
@@ -26807,6 +27706,8 @@ export enum AuditSearchFilterAuditType {
     AlertRuleUpdated = "alertRuleUpdated",
     AlertRuleDeleted = "alertRuleDeleted",
     EraseEvent = "eraseEvent",
+    ApprovalRequested = "approvalRequested",
+    ApprovalDecided = "approvalDecided",
 }
 
 export enum StalePendingRowVerdict {
@@ -26900,6 +27801,8 @@ export enum AuditEntryAuditType {
     AlertRuleUpdated = "alertRuleUpdated",
     AlertRuleDeleted = "alertRuleDeleted",
     EraseEvent = "eraseEvent",
+    ApprovalRequested = "approvalRequested",
+    ApprovalDecided = "approvalDecided",
 }
 
 export enum AgentSettleRequestOutcome {

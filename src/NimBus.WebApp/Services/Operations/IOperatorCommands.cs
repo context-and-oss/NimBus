@@ -62,6 +62,12 @@ public enum OperatorChannel
 
     /// <summary>The operator MCP server.</summary>
     Mcp,
+
+    /// <summary>
+    /// An approved approval request (Spec 051 §3.6): a caller asked over MCP, a person decided in
+    /// the Web UI, and NimBus carries it out. It acts on what the MCP server acts on.
+    /// </summary>
+    Approval,
 }
 
 /// <summary>Outcome of an operator command or target lookup.</summary>
@@ -105,7 +111,16 @@ public sealed record OperatorCommandContext(
     string? IdempotencyKey = null,
     string? ClientId = null,
     IOperatorCommandJournal? Journal = null,
-    string? AgentKeyId = null);
+    string? AgentKeyId = null)
+{
+    /// <summary>
+    /// The person who decided this command earlier, as audited (Spec 051 §3.6). Their role was
+    /// checked when they decided, so the command does not check the current principal again, and
+    /// it is audited under this name. It lets the background task carry out an approved request
+    /// whose own request stopped, where there is no principal. Null for every other command.
+    /// </summary>
+    public string? DecidedBy { get; init; }
+}
 
 /// <summary>
 /// Progress reports from <see cref="IOperatorCommands"/> to a journaled operation. The

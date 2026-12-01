@@ -186,6 +186,45 @@ public sealed class EndpointMetadataWriteTests
     }
 
     [TestMethod]
+    public async Task The_approval_expiry_is_stored_audited_and_cleared_by_leaving_it_out()
+    {
+        var store = new InMemoryMessageStore();
+        var audit = new RecordingAudit();
+        var sut = CreateSut(store, audit);
+        var body = Body(Endpoint, "Owner");
+        body.ApprovalExpiryHours = 24;
+
+        var result = await sut.PostMetadataEndpointAsync(body, Endpoint);
+
+        Assert.IsInstanceOfType<OkObjectResult>(result);
+        Assert.AreEqual(24, (await store.GetEndpointMetadata(Endpoint))!.ApprovalExpiryHours);
+        StringAssert.Contains(audit.Required.Single().Data, "\"approvalExpiryHours\":24");
+
+        // The write replaces the record: a body without it stores the default again.
+        await sut.PostMetadataEndpointAsync(Body(Endpoint, "Owner"), Endpoint);
+        Assert.IsNull((await store.GetEndpointMetadata(Endpoint))!.ApprovalExpiryHours);
+    }
+
+    [TestMethod]
+    [DataRow(0)]
+    [DataRow(-5)]
+    [DataRow(721)]
+    public async Task An_approval_expiry_outside_one_hour_to_thirty_days_is_refused(int hours)
+    {
+        var store = new InMemoryMessageStore();
+        var audit = new RecordingAudit();
+        var sut = CreateSut(store, audit);
+        var body = Body(Endpoint, "Owner");
+        body.ApprovalExpiryHours = hours;
+
+        var result = await sut.PostMetadataEndpointAsync(body, Endpoint);
+
+        Assert.IsInstanceOfType<BadRequestObjectResult>(result);
+        Assert.IsNull(await store.GetEndpointMetadata(Endpoint));
+        Assert.AreEqual(0, audit.Required.Count);
+    }
+
+    [TestMethod]
     public async Task The_adapter_address_and_record_bindings_are_stored_trimmed()
     {
         var store = new InMemoryMessageStore();

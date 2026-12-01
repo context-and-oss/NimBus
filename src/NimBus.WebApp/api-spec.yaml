@@ -5228,6 +5228,173 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/SimulationProblem'
+  /api/v1/approvals:
+    get:
+      summary: List approval requests
+      description: >-
+        Spec 051 §3.5. The approval requests on the endpoints the caller holds Contributor on,
+        oldest first: an agent named the fields of a failed message it believes are wrong, and a
+        person supplies the corrected values and decides. state is pending (the default), decided
+        or all. Answers 501 when the deployment has no approval store.
+      operationId: get-approvals
+      tags:
+        - Approvals
+      parameters:
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+            default: pending
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalList'
+        '501':
+          description: Not Implemented
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+  /api/v1/approvals/{requestId}:
+    get:
+      summary: Read an approval request
+      description: >-
+        Spec 051 §3.5. One request with, for each suspect field, the value in the message now,
+        the caller's evidence (unverified) and the kind of value the field takes. Needs
+        Contributor on the request's endpoint; a request the caller may not act on answers 404.
+      operationId: get-approval
+      tags:
+        - Approvals
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalDetail'
+        '404':
+          description: Not Found
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+  /api/v1/approvals/{requestId}/approve:
+    post:
+      summary: Approve an approval request
+      description: >-
+        Spec 051 §3.6. Needs Contributor on the request's endpoint, as resubmit with changes does,
+        checked now; requires the X-NimBus-CSRF antiforgery header. values holds the corrected
+        value for each field the person filled in; a field without one is not changed, and at
+        least one is required. NimBus resubmits the message once with those values. Answers 409
+        with code AlreadyDecided when the request is no longer pending, Expired when its time ran
+        out and Stale when the message changed since the request; nothing is sent in any of them.
+      operationId: post-approval-approve
+      tags:
+        - Approvals
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalDecision'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalDetail'
+        '400':
+          description: Bad Request
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '404':
+          description: Not Found
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '409':
+          description: Conflict
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+  /api/v1/approvals/{requestId}/reject:
+    post:
+      summary: Reject an approval request
+      description: >-
+        Spec 051 §3.6. Needs Contributor on the request's endpoint; requires the X-NimBus-CSRF
+        antiforgery header. Nothing is sent. The note is returned to the caller that filed the
+        request. Answers 409 with code AlreadyDecided when the request is no longer pending.
+      operationId: post-approval-reject
+      tags:
+        - Approvals
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalRejection'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalDetail'
+        '400':
+          description: Bad Request
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '404':
+          description: Not Found
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '409':
+          description: Conflict
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
 components:
   schemas:
     ProblemDetails:
@@ -6107,6 +6274,8 @@ components:
             - alertRuleUpdated
             - alertRuleDeleted
             - eraseEvent
+            - approvalRequested
+            - approvalDecided
         comment:
           type: string
           nullable: true
@@ -6862,6 +7031,13 @@ components:
           description: Per event type, the payload paths an approval request may name as wrong, each with an optional evidence source (Spec 051 §4). A body without the list stores none.
           items:
             $ref: '#/components/schemas/CorrectionSetting'
+        approvalExpiryHours:
+          type: integer
+          format: int32
+          nullable: true
+          minimum: 1
+          maximum: 720
+          description: How long an approval request on this endpoint waits for a decision, in hours (Spec 051 §3.6). Null or omitted is three days.
     TechnicalContact:
       title: TechnicalContact
       x-stoplight:
@@ -8372,6 +8548,8 @@ components:
             - alertRuleUpdated
             - alertRuleDeleted
             - eraseEvent
+            - approvalRequested
+            - approvalDecided
         createdAtFrom:
           type: string
           format: date-time
@@ -8838,6 +9016,14 @@ components:
         allowAgentKeys:
           type: boolean
           description: Whether agent API keys issued for MCP may connect as unattended workloads (Spec 052). Effective only while allowWorkloads is on and the deployment allows keys. Default false; an omitted value saves false.
+        allowWorkloadApprovalRequests:
+          type: boolean
+          description: Whether workloads with the Nimbus.Workload.RequestApproval app role may file approval requests (Spec 051). A request changes no message; a person supplies the corrected values and decides. Effective only while allowWorkloads is on. Default false; an omitted value saves false.
+        approvalWebhookUrl:
+          type: string
+          nullable: true
+          maxLength: 2000
+          description: The https address of a Teams webhook that is told when an approval request is filed (Spec 051). The message carries the endpoint, the event type and a link to the inbox, never a payload or evidence. Null or omitted sets none; the endpoint's mail subscribers are told instead.
         workloadResubmitsPerDay:
           type: integer
           format: int32
@@ -9063,6 +9249,167 @@ components:
           $ref: '#/components/schemas/McpAccessSettings'
         confirmWidening:
           type: boolean
+    ApprovalList:
+      title: ApprovalList
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ApprovalSummary'
+        pending:
+          type: integer
+          format: int32
+          description: The pending requests on the endpoints the caller may act on, whatever state was asked for.
+    ApprovalSummary:
+      title: ApprovalSummary
+      type: object
+      properties:
+        requestId:
+          type: string
+        endpointId:
+          type: string
+        eventId:
+          type: string
+        eventTypeId:
+          type: string
+        messageId:
+          type: string
+          description: The failed attempt the request was filed against.
+        state:
+          type: string
+          description: Pending, Approved, Rejected, Expired, Stale or Failed.
+        summary:
+          type: string
+          description: The caller's summary. Untrusted text.
+        requestedBy:
+          type: string
+          nullable: true
+          description: The caller, as audited.
+        clientId:
+          type: string
+          nullable: true
+          description: The client application the caller filed the request through.
+        isWorkload:
+          type: boolean
+          description: Whether the caller was an unattended workload.
+        fieldCount:
+          type: integer
+          format: int32
+        createdAtUtc:
+          type: string
+          format: date-time
+        expiresAtUtc:
+          type: string
+          format: date-time
+        decidedBy:
+          type: string
+          nullable: true
+        decidedAtUtc:
+          type: string
+          format: date-time
+          nullable: true
+    ApprovalDetail:
+      title: ApprovalDetail
+      description: An approval request with its suspect fields (Spec 051 §3.5).
+      allOf:
+        - $ref: '#/components/schemas/ApprovalSummary'
+      type: object
+      properties:
+        note:
+          type: string
+          nullable: true
+          description: The reviewer's note.
+        operationId:
+          type: string
+          nullable: true
+          description: The journaled resubmit, once it was started.
+        detail:
+          type: string
+          nullable: true
+          description: Why the request is Stale or Failed, or what happened to its resubmit.
+        messageAvailable:
+          type: boolean
+          description: Whether the message is still the failed attempt the request names. When false a pending request can only be rejected.
+        fields:
+          type: array
+          items:
+            $ref: '#/components/schemas/ApprovalField'
+    ApprovalField:
+      title: ApprovalField
+      type: object
+      properties:
+        path:
+          type: string
+          description: The payload path of the suspect value, for example $.CountryCode.
+        reason:
+          type: string
+          description: Why the caller believes it is wrong. Untrusted text.
+        currentValue:
+          type: string
+          nullable: true
+          description: The value in the message now, as text. Null when the payload holds none or the message is gone.
+        valueKind:
+          type: string
+          description: The kind of value the field takes - text, number or boolean.
+        evidence:
+          $ref: '#/components/schemas/ApprovalEvidence'
+        enteredValue:
+          type: string
+          nullable: true
+          description: The corrected value the approver entered, once the request was approved.
+    ApprovalEvidence:
+      title: ApprovalEvidence
+      description: >-
+        What the caller says it read from the evidence source the endpoint's Owner bound to the
+        field. Unverified - NimBus never applies it.
+      type: object
+      nullable: true
+      properties:
+        entity:
+          type: string
+          description: The adapter entity of the bound record.
+        field:
+          type: string
+          description: The field of that record.
+        recordPath:
+          type: string
+          description: The payload path that holds the record's key.
+        value:
+          type: string
+        readAtUtc:
+          type: string
+          format: date-time
+          nullable: true
+    ApprovalValue:
+      title: ApprovalValue
+      type: object
+      properties:
+        path:
+          type: string
+        value:
+          type: string
+    ApprovalDecision:
+      title: ApprovalDecision
+      type: object
+      properties:
+        values:
+          type: array
+          description: The corrected value of each field the person filled in. A field left out is not changed.
+          items:
+            $ref: '#/components/schemas/ApprovalValue'
+        note:
+          type: string
+          nullable: true
+          maxLength: 1000
+    ApprovalRejection:
+      title: ApprovalRejection
+      type: object
+      properties:
+        note:
+          type: string
+          nullable: true
+          maxLength: 1000
     McpAccessChange:
       title: McpAccessChange
       type: object
@@ -9797,6 +10144,8 @@ components:
             - alertRuleUpdated
             - alertRuleDeleted
             - eraseEvent
+            - approvalRequested
+            - approvalDecided
         comment:
           type: string
           nullable: true
@@ -9943,3 +10292,4 @@ tags:
   - name: McpAccess
   - name: AgentKeys
   - name: AlertRules
+  - name: Approvals

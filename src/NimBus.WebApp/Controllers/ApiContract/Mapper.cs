@@ -447,6 +447,7 @@ public static class Mapper
                     EvidenceField = c.EvidenceField!,
                 })
                 .ToList(),
+            ApprovalExpiryHours = endpointMetadata.ApprovalExpiryHours,
         };
     }
 

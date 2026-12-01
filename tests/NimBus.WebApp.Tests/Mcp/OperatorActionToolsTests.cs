@@ -46,7 +46,7 @@ public class OperatorActionToolsTests
         await using var client = await host.CreateClientAsync();
 
         var message = await CallAsync(client, "nimbus_get_message", new() { ["endpointId"] = Endpoint, ["eventId"] = EventId });
-        CollectionAssert.AreEqual(new[] { "resubmit", "skip", "report" }, Strings(message.GetProperty("eligibleActions")));
+        CollectionAssert.AreEqual(new[] { "resubmit", "skip", "request_approval", "report" }, Strings(message.GetProperty("eligibleActions")));
         var version = message.GetProperty("messageVersion").GetString();
 
         var prepared = await CallAsync(client, "nimbus_prepare_action", new()

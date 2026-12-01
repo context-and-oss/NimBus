@@ -21,6 +21,8 @@ public static class McpToolAccess
         ["nimbus_reprocess_deferred"] = OperatorAction.ReprocessDeferred,
         ["nimbus_skip_deferred_tracking"] = OperatorAction.SkipDeferredTracking,
         ["nimbus_resubmit_with_changes"] = OperatorAction.ResubmitWithChanges,
+        // It changes no message, but like recording a classification it is not a read (Spec 051 §3).
+        ["nimbus_request_approval"] = OperatorAction.RequestApproval,
     };
 
     /// <summary>The actions <c>nimbus_prepare_action</c> previews.</summary>

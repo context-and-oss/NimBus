@@ -246,4 +246,18 @@ public enum MessageAuditType
     /// the outcome, never payload. An erasure never redacts or deletes these records. Always recorded.
     /// </summary>
     EraseEvent,
+
+    /// <summary>
+    /// A caller filed an approval request over MCP (Spec 051 §3), or was refused one for a missing
+    /// role (recorded with <see cref="MessageAuditEntity.AccessDenied"/>). Data carries the request
+    /// id, the client, the failed attempt and the suspect paths, never a value. Always recorded.
+    /// </summary>
+    ApprovalRequested,
+
+    /// <summary>
+    /// An approval request left Pending (Spec 051 §3.6): a person approved or rejected it, it
+    /// expired, or its message changed. Data carries the request id, the outcome, the caller and
+    /// client that asked, and for an approval the changed paths, never a value. Always recorded.
+    /// </summary>
+    ApprovalDecided,
 }

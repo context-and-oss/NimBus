@@ -90,6 +90,12 @@ public sealed class McpAccessPolicy
     public bool AllowsWorkloadAnnotation => Settings.AllowWorkloads && Settings.AllowWorkloadAnnotation;
 
     /// <summary>
+    /// Whether workloads with the <c>Nimbus.Workload.RequestApproval</c> app role may file approval
+    /// requests: the Owner allowed it and workload tokens are accepted (Spec 051 §3.8).
+    /// </summary>
+    public bool AllowsWorkloadApprovalRequests => Settings.AllowWorkloads && Settings.AllowWorkloadApprovalRequests;
+
+    /// <summary>
     /// Whether MCP agent keys are admitted: the Owner allowed them and workloads are accepted
     /// (Spec 052 §6.5). The deployment's ceiling is checked before a key even authenticates.
     /// </summary>
@@ -124,6 +130,8 @@ public sealed class McpAccessPolicy
         OperatorAction.SettleHandoff => Settings.Capabilities.SettleHandoffs,
         OperatorAction.ReprocessDeferred or OperatorAction.SkipDeferredTracking => Settings.Capabilities.RecoverDeferred,
         OperatorAction.ResubmitWithChanges => Settings.Capabilities.EditPayloads,
+        // No capability switch: for a workload the Owner's own switch decides (Spec 051 §3.8).
+        OperatorAction.RequestApproval => true,
         _ => false,
     };
 
