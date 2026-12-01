@@ -26,6 +26,10 @@ import {
   evidenceChoices,
   followBindingChange,
   validateCorrectionSettings,
+  DEFAULT_APPROVAL_EXPIRY_HOURS,
+  MAXIMUM_APPROVAL_EXPIRY_HOURS,
+  parseApprovalExpiryHours,
+  validateApprovalExpiryHours,
 } from "./correction-settings";
 
 // Icons
@@ -123,7 +127,12 @@ export default function MetadataButton(props: IInformationButtonProps) {
       evidenceField: s.evidenceField ?? "",
     })),
   );
-  const correctionError = validateCorrectionSettings(correctionSettings, recordBindings);
+  // Spec 051 §3.6: how long an approval request on this endpoint waits for a decision.
+  const [approvalExpiryHours, setApprovalExpiryHours] = useState(
+    props.metaData?.approvalExpiryHours != null ? String(props.metaData.approvalExpiryHours) : "",
+  );
+  const correctionError =
+    validateCorrectionSettings(correctionSettings, recordBindings) ?? validateApprovalExpiryHours(approvalExpiryHours);
   const updateCorrection = (index: number, change: Partial<CorrectionSettingInput>) =>
     setCorrectionSettings(correctionSettings.map((s, i) => (i === index ? { ...s, ...change } : s)));
 
@@ -286,6 +295,7 @@ export default function MetadataButton(props: IInformationButtonProps) {
             evidenceField: s.evidenceRecordPath?.trim() ? s.evidenceField?.trim() : undefined,
           }),
       ),
+      approvalExpiryHours: parseApprovalExpiryHours(approvalExpiryHours),
     });
     client
       .postMetadataEndpoint(params.id!, body)
@@ -579,6 +589,21 @@ export default function MetadataButton(props: IInformationButtonProps) {
           >
             Add correctable field
           </Button>
+          <p className="font-bold mt-2">Approval requests expire after</p>
+          <p className="text-xs text-muted-foreground">
+            How long a request to correct a message on this endpoint waits for a person. An undecided request expires and sends nothing.
+          </p>
+          <div className="mt-1 flex items-center gap-2">
+            <Input
+              aria-label="Approval requests expire after, in hours"
+              className="w-28"
+              inputMode="numeric"
+              placeholder={String(DEFAULT_APPROVAL_EXPIRY_HOURS)}
+              value={approvalExpiryHours}
+              onChange={(e) => setApprovalExpiryHours(e.currentTarget.value)}
+            />
+            <span className="text-sm text-muted-foreground">hours (1 to {MAXIMUM_APPROVAL_EXPIRY_HOURS}; empty for {DEFAULT_APPROVAL_EXPIRY_HOURS}, three days)</span>
+          </div>
           {correctionError && (
             <p role="alert" className="mt-1 text-sm text-status-danger">{correctionError}</p>
           )}

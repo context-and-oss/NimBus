@@ -23713,8 +23713,29 @@ export interface IApprovalSummary {
     [key: string]: any;
 }
 
-/** An approval request with its suspect fields (Spec 051 §3.5). */
-export class ApprovalDetail extends ApprovalSummary implements IApprovalDetail {
+/** An approval request with its suspect fields (Spec 051 §3.5). It repeats the members of ApprovalSummary and does not derive from it: the generated client leaves an inherited date as text. */
+export class ApprovalDetail implements IApprovalDetail {
+    requestId?: string;
+    endpointId?: string;
+    eventId?: string;
+    eventTypeId?: string;
+    /** The failed attempt the request was filed against. */
+    messageId?: string;
+    /** Pending, Approved, Rejected, Expired, Stale or Failed. */
+    state?: string;
+    /** The caller's summary. Untrusted text. */
+    summary?: string;
+    /** The caller, as audited. */
+    requestedBy?: string | undefined;
+    /** The client application the caller filed the request through. */
+    clientId?: string | undefined;
+    /** Whether the caller was an unattended workload. */
+    isWorkload?: boolean;
+    fieldCount?: number;
+    createdAtUtc?: moment.Moment;
+    expiresAtUtc?: moment.Moment;
+    decidedBy?: string | undefined;
+    decidedAtUtc?: moment.Moment | undefined;
     /** The reviewer's note. */
     note?: string | undefined;
     /** The journaled resubmit, once it was started. */
@@ -23728,16 +23749,35 @@ export class ApprovalDetail extends ApprovalSummary implements IApprovalDetail {
     [key: string]: any;
 
     constructor(data?: IApprovalDetail) {
-        super(data);
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
     }
 
-    override init(_data?: any) {
-        super.init(_data);
+    init(_data?: any) {
         if (_data) {
             for (var property in _data) {
                 if (_data.hasOwnProperty(property))
                     this[property] = _data[property];
             }
+            this.requestId = _data["requestId"];
+            this.endpointId = _data["endpointId"];
+            this.eventId = _data["eventId"];
+            this.eventTypeId = _data["eventTypeId"];
+            this.messageId = _data["messageId"];
+            this.state = _data["state"];
+            this.summary = _data["summary"];
+            this.requestedBy = _data["requestedBy"];
+            this.clientId = _data["clientId"];
+            this.isWorkload = _data["isWorkload"];
+            this.fieldCount = _data["fieldCount"];
+            this.createdAtUtc = _data["createdAtUtc"] ? moment(_data["createdAtUtc"].toString()) : undefined as any;
+            this.expiresAtUtc = _data["expiresAtUtc"] ? moment(_data["expiresAtUtc"].toString()) : undefined as any;
+            this.decidedBy = _data["decidedBy"];
+            this.decidedAtUtc = _data["decidedAtUtc"] ? moment(_data["decidedAtUtc"].toString()) : undefined as any;
             this.note = _data["note"];
             this.operationId = _data["operationId"];
             this.detail = _data["detail"];
@@ -23750,19 +23790,34 @@ export class ApprovalDetail extends ApprovalSummary implements IApprovalDetail {
         }
     }
 
-    static override fromJS(data: any): ApprovalDetail {
+    static fromJS(data: any): ApprovalDetail {
         data = typeof data === 'object' ? data : {};
         let result = new ApprovalDetail();
         result.init(data);
         return result;
     }
 
-    override toJSON(data?: any) {
+    toJSON(data?: any) {
         data = typeof data === 'object' ? data : {};
         for (var property in this) {
             if (this.hasOwnProperty(property))
                 data[property] = this[property];
         }
+        data["requestId"] = this.requestId;
+        data["endpointId"] = this.endpointId;
+        data["eventId"] = this.eventId;
+        data["eventTypeId"] = this.eventTypeId;
+        data["messageId"] = this.messageId;
+        data["state"] = this.state;
+        data["summary"] = this.summary;
+        data["requestedBy"] = this.requestedBy;
+        data["clientId"] = this.clientId;
+        data["isWorkload"] = this.isWorkload;
+        data["fieldCount"] = this.fieldCount;
+        data["createdAtUtc"] = this.createdAtUtc ? this.createdAtUtc.toISOString() : undefined as any;
+        data["expiresAtUtc"] = this.expiresAtUtc ? this.expiresAtUtc.toISOString() : undefined as any;
+        data["decidedBy"] = this.decidedBy;
+        data["decidedAtUtc"] = this.decidedAtUtc ? this.decidedAtUtc.toISOString() : undefined as any;
         data["note"] = this.note;
         data["operationId"] = this.operationId;
         data["detail"] = this.detail;
@@ -23772,7 +23827,6 @@ export class ApprovalDetail extends ApprovalSummary implements IApprovalDetail {
             for (let item of this.fields)
                 data["fields"].push(item ? item.toJSON() : undefined as any);
         }
-        super.toJSON(data);
         return data;
     }
 
@@ -23784,8 +23838,29 @@ export class ApprovalDetail extends ApprovalSummary implements IApprovalDetail {
     }
 }
 
-/** An approval request with its suspect fields (Spec 051 §3.5). */
-export interface IApprovalDetail extends IApprovalSummary {
+/** An approval request with its suspect fields (Spec 051 §3.5). It repeats the members of ApprovalSummary and does not derive from it: the generated client leaves an inherited date as text. */
+export interface IApprovalDetail {
+    requestId?: string;
+    endpointId?: string;
+    eventId?: string;
+    eventTypeId?: string;
+    /** The failed attempt the request was filed against. */
+    messageId?: string;
+    /** Pending, Approved, Rejected, Expired, Stale or Failed. */
+    state?: string;
+    /** The caller's summary. Untrusted text. */
+    summary?: string;
+    /** The caller, as audited. */
+    requestedBy?: string | undefined;
+    /** The client application the caller filed the request through. */
+    clientId?: string | undefined;
+    /** Whether the caller was an unattended workload. */
+    isWorkload?: boolean;
+    fieldCount?: number;
+    createdAtUtc?: moment.Moment;
+    expiresAtUtc?: moment.Moment;
+    decidedBy?: string | undefined;
+    decidedAtUtc?: moment.Moment | undefined;
     /** The reviewer's note. */
     note?: string | undefined;
     /** The journaled resubmit, once it was started. */

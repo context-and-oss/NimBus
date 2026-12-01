@@ -31,6 +31,7 @@ const InsightsRedirect = lazy(() => import("pages/insights-redirect"));
 const FailedMessages = lazy(() => import("pages/failed-messages"));
 const Monitor = lazy(() => import("pages/monitor"));
 const AuditsList = lazy(() => import("pages/audits-list"));
+const Approvals = lazy(() => import("pages/approvals"));
 const Simulate = lazy(() => import("pages/simulate"));
 
 const navigation: Navigation = [
@@ -118,6 +119,12 @@ const navigation: Navigation = [
     path: "/Audits",
     header: true,
     render: () => <AuditsList />,
+  },
+  {
+    name: "Approvals",
+    path: "/Approvals",
+    header: true,
+    render: () => <Approvals />,
   },
   {
     name: "Operations",

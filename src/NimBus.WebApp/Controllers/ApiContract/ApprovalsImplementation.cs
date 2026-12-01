@@ -64,7 +64,7 @@ public class ApprovalsImplementation : Api.IApprovalsApiController
             Items = (states is [ApprovalRequestState.Pending]
                     ? listed.AsEnumerable()
                     : listed.OrderByDescending(r => r.DecidedAtUtc ?? r.CreatedAtUtc))
-                .Select(r => Fill(new Api.ApprovalSummary(), r)).ToList(),
+                .Select(Summary).ToList(),
             Pending = pending.Count,
         };
     }
@@ -172,11 +172,30 @@ public class ApprovalsImplementation : Api.IApprovalsApiController
     private async Task<Api.ApprovalDetail> DetailAsync(ApprovalRequest request)
     {
         var view = await _approvals.DescribeAsync(request);
-        var detail = Fill(new Api.ApprovalDetail(), request);
-        detail.Note = request.Note;
-        detail.OperationId = request.OperationId;
-        detail.Detail = request.Detail;
-        detail.MessageAvailable = view.MessageAvailable;
+        // The detail repeats the summary's members (see ApprovalDetail in api-spec.yaml).
+        var summary = Summary(request);
+        var detail = new Api.ApprovalDetail
+        {
+            RequestId = summary.RequestId,
+            EndpointId = summary.EndpointId,
+            EventId = summary.EventId,
+            EventTypeId = summary.EventTypeId,
+            MessageId = summary.MessageId,
+            State = summary.State,
+            Summary = summary.Summary,
+            RequestedBy = summary.RequestedBy,
+            ClientId = summary.ClientId,
+            IsWorkload = summary.IsWorkload,
+            FieldCount = summary.FieldCount,
+            CreatedAtUtc = summary.CreatedAtUtc,
+            ExpiresAtUtc = summary.ExpiresAtUtc,
+            DecidedBy = summary.DecidedBy,
+            DecidedAtUtc = summary.DecidedAtUtc,
+            Note = request.Note,
+            OperationId = request.OperationId,
+            Detail = request.Detail,
+            MessageAvailable = view.MessageAvailable,
+        };
         detail.Fields = view.Fields.Select(field => new Api.ApprovalField
         {
             Path = field.Field.Path,
@@ -198,26 +217,24 @@ public class ApprovalsImplementation : Api.IApprovalsApiController
         return detail;
     }
 
-    private static T Fill<T>(T summary, ApprovalRequest request)
-        where T : Api.ApprovalSummary
+    private static Api.ApprovalSummary Summary(ApprovalRequest request) => new()
     {
-        summary.RequestId = request.RequestId;
-        summary.EndpointId = request.EndpointId;
-        summary.EventId = request.EventId;
-        summary.EventTypeId = request.EventTypeId;
-        summary.MessageId = request.MessageId;
-        summary.State = request.State.ToString();
-        summary.Summary = request.Summary;
-        summary.RequestedBy = request.RequestedBy;
-        summary.ClientId = request.ClientId;
-        summary.IsWorkload = request.IsWorkload;
-        summary.FieldCount = request.Fields.Count;
-        summary.CreatedAtUtc = Utc(request.CreatedAtUtc);
-        summary.ExpiresAtUtc = Utc(request.ExpiresAtUtc);
-        summary.DecidedBy = request.DecidedBy;
-        summary.DecidedAtUtc = request.DecidedAtUtc is { } decided ? Utc(decided) : null;
-        return summary;
-    }
+        RequestId = request.RequestId,
+        EndpointId = request.EndpointId,
+        EventId = request.EventId,
+        EventTypeId = request.EventTypeId,
+        MessageId = request.MessageId,
+        State = request.State.ToString(),
+        Summary = request.Summary,
+        RequestedBy = request.RequestedBy,
+        ClientId = request.ClientId,
+        IsWorkload = request.IsWorkload,
+        FieldCount = request.Fields.Count,
+        CreatedAtUtc = Utc(request.CreatedAtUtc),
+        ExpiresAtUtc = Utc(request.ExpiresAtUtc),
+        DecidedBy = request.DecidedBy,
+        DecidedAtUtc = request.DecidedAtUtc is { } decided ? Utc(decided) : null,
+    };
 
     private static DateTime Utc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
 

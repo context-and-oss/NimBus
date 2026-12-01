@@ -3,6 +3,7 @@ import React, { useState } from "react";
 import { Button } from "components/ui/button";
 import MetadataButton from "./information-modal";
 import "./metadata.css";
+import { describeApprovalExpiry } from "./correction-settings";
 
 // Icons
 const EditIcon = () => (
@@ -172,6 +173,9 @@ const MetadataColumn = (props: IMetadataColumnProps) => {
             "None: agents cannot ask for a correction on this endpoint"
           )}
         </div>
+
+        <span className="font-bold py-1">Approval requests expire after</span>
+        <div className="col-span-2 py-1">{describeApprovalExpiry(endpointMetadata?.approvalExpiryHours)}</div>
       </div>
       <br />
       <hr className="border-border" />

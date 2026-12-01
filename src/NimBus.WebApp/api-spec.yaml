@@ -9311,11 +9311,56 @@ components:
           nullable: true
     ApprovalDetail:
       title: ApprovalDetail
-      description: An approval request with its suspect fields (Spec 051 §3.5).
-      allOf:
-        - $ref: '#/components/schemas/ApprovalSummary'
+      description: >-
+        An approval request with its suspect fields (Spec 051 §3.5). It repeats the members of
+        ApprovalSummary and does not derive from it: the generated client leaves an inherited
+        date as text.
       type: object
       properties:
+        requestId:
+          type: string
+        endpointId:
+          type: string
+        eventId:
+          type: string
+        eventTypeId:
+          type: string
+        messageId:
+          type: string
+          description: The failed attempt the request was filed against.
+        state:
+          type: string
+          description: Pending, Approved, Rejected, Expired, Stale or Failed.
+        summary:
+          type: string
+          description: The caller's summary. Untrusted text.
+        requestedBy:
+          type: string
+          nullable: true
+          description: The caller, as audited.
+        clientId:
+          type: string
+          nullable: true
+          description: The client application the caller filed the request through.
+        isWorkload:
+          type: boolean
+          description: Whether the caller was an unattended workload.
+        fieldCount:
+          type: integer
+          format: int32
+        createdAtUtc:
+          type: string
+          format: date-time
+        expiresAtUtc:
+          type: string
+          format: date-time
+        decidedBy:
+          type: string
+          nullable: true
+        decidedAtUtc:
+          type: string
+          format: date-time
+          nullable: true
         note:
           type: string
           nullable: true

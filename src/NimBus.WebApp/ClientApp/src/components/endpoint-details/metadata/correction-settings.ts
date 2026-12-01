@@ -94,3 +94,30 @@ export function validateCorrectionSettings(settings: CorrectionSettingInput[], b
   }
   return undefined;
 }
+
+/** Spec 051 §3.6: the hours an approval request waits when the Owner sets none, and the most an Owner may set. */
+export const DEFAULT_APPROVAL_EXPIRY_HOURS = 72;
+export const MAXIMUM_APPROVAL_EXPIRY_HOURS = 720;
+
+/** The expiry as stored: undefined (the default) for an empty input, NaN for anything that is no whole number. */
+export function parseApprovalExpiryHours(input: string): number | undefined {
+  const text = input.trim();
+  if (text === "") return undefined;
+  return /^\d+$/.test(text) ? Number(text) : Number.NaN;
+}
+
+/** Why an approval expiry cannot be saved, or undefined when it can. Mirrors the server's check. */
+export function validateApprovalExpiryHours(input: string): string | undefined {
+  const hours = parseApprovalExpiryHours(input);
+  if (hours === undefined) return undefined;
+  return Number.isInteger(hours) && hours >= 1 && hours <= MAXIMUM_APPROVAL_EXPIRY_HOURS
+    ? undefined
+    : `Approval requests expire after 1 to ${MAXIMUM_APPROVAL_EXPIRY_HOURS} hours; leave it empty for ${DEFAULT_APPROVAL_EXPIRY_HOURS}.`;
+}
+
+/** The expiry in words, for the Ownership tab. */
+export function describeApprovalExpiry(hours: number | null | undefined): string {
+  const value = hours ?? DEFAULT_APPROVAL_EXPIRY_HOURS;
+  const text = value % 24 === 0 ? `${value / 24} ${value === 24 ? "day" : "days"}` : `${value} ${value === 1 ? "hour" : "hours"}`;
+  return hours == null ? `${text} (the default)` : text;
+}
