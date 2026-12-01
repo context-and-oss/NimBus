@@ -4,7 +4,8 @@ namespace NimBus.Core.Messages;
 
 /// <summary>
 /// The reply half of a request/reply exchange. Replies travel as raw session messages
-/// addressed to the requester's <c>{endpoint}-reply</c> subscription — they are not
+/// addressed to the requester's <c>{endpoint}-reply</c> subscription, sent through the
+/// responder's own topic and forwarded — they are not
 /// NimBus events: no <c>EventTypeId</c>, no <c>MessageType</c>, no Resolver audit row.
 /// </summary>
 public sealed class ReplyMessage
@@ -24,11 +25,18 @@ public sealed class ReplyMessage
         ReplySessionId = replySessionId;
     }
 
-    /// <summary>The requesting endpoint's topic the reply is sent to.</summary>
+    /// <summary>The requesting endpoint; the reply is addressed to its <c>{ReplyTo}-reply</c> subscription.</summary>
     public string ReplyTo { get; }
 
     /// <summary>The session id correlating this reply to the awaiting request.</summary>
     public string ReplySessionId { get; }
+
+    /// <summary>
+    /// The endpoint that handled the request. The reply is sent to this endpoint's own topic,
+    /// whose <c>{ReplyTo}-reply</c> forwarder delivers it to the requester, so a responder
+    /// needs Send on its own topic only. When null, the dispatcher's configured endpoint is used.
+    /// </summary>
+    public string? ResponderEndpoint { get; init; }
 
     /// <summary>The request's correlation id, preserved for tracing.</summary>
     public string? CorrelationId { get; init; }

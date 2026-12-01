@@ -54,6 +54,17 @@ public class MessageContext : IMessageContext, IMessageDeliveryContext
 
     public string To => GetUserProperty(UserPropertyName.To);
 
+    /// <inheritdoc />
+    public string? NimBusSource
+    {
+        get
+        {
+            // Raw read, no CloudEvents fallback: only a fan-out rule action sets it.
+            var stamp = _sbMessage.GetUserProperty(UserPropertyName.NimBusSource);
+            return string.IsNullOrEmpty(stamp) ? null : stamp;
+        }
+    }
+
     public string EventId => GetUserProperty(UserPropertyName.EventId);
 
     public string EventTypeId

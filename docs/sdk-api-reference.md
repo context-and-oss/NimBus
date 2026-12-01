@@ -691,8 +691,9 @@ Returns `TResponse`, or throws `TimeoutException` if no response is received wit
 
 1. Requester generates a unique `replySessionId` and stamps `ReplyTo = {its own endpoint}` and `ReplyToSessionId` on the outgoing request (which routes by event type like any event)
 2. Requester opens a `ServiceBusSessionReceiver` on its own `{endpoint}-reply` subscription for that session id
-3. Responder's `RequestJsonHandler` invokes the registered `IRequestHandler` and sends the JSON-serialized response as a raw session message to the `ReplyTo` topic (application property `To = '{endpoint}-reply'` matches the reply subscription's rule and nothing else — replies are not NimBus events and are not audited)
-4. Requester receives the reply, checks its `ReplyStatus`, deserializes the body as `TResponse`, and returns
+3. Responder's `RequestJsonHandler` invokes the registered `IRequestHandler` and sends the JSON-serialized response as a raw session message to the responder's **own** topic, with application property `To = '{requester}-reply'` and the requester's reply session id. Replies are not NimBus events and are not audited
+4. The `{requester}-reply` forwarder on the responder's topic stamps `From` with the responder and forwards the reply to the requester's topic, where `To = '{requester}-reply'` matches the requester's reply subscription and nothing else. Sending through its own topic means a responder needs Send on that topic only
+5. Requester receives the reply, checks its `ReplyStatus`, deserializes the body as `TResponse`, and returns
 
 ### IRequestHandler\<TRequest, TResponse\>
 
@@ -785,6 +786,7 @@ These are set automatically by `PublisherClient.Request()` and mapped to the cor
 
 ### Limitations
 
+- The `{endpoint}-reply` session subscription on the requester's topic and the `{requester}-reply` forwarder on the responder's topic must exist; `nb topology apply` creates both. Without the forwarder a reply is dropped and the requester times out, so apply the topology before upgrading responders
 - The `{endpoint}-reply` session subscription must exist (created by `nb topology apply` and the emulator topology; endpoint ids must stay ≤ 44 characters to fit Service Bus's 50-character subscription-name cap)
 - Not supported via the transactional outbox (request/response is inherently synchronous)
 - Each request creates and disposes a `ServiceBusSessionReceiver` — not suited for high-throughput scenarios (use pub/sub for that)

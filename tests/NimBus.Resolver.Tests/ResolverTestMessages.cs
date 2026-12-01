@@ -71,6 +71,7 @@ internal sealed class FakeMessageContext : IMessageContext, IMessageDeliveryCont
     }
 
     public string To { get; set; } = string.Empty;
+    public string? NimBusSource { get; set; }
     public string SessionId { get; set; } = string.Empty;
     public string CorrelationId { get; set; } = string.Empty;
     public string MessageId { get; set; } = string.Empty;

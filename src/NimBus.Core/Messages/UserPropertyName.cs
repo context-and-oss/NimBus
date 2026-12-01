@@ -38,4 +38,10 @@ public enum UserPropertyName
     // The routing key a publisher took from the payload (Spec 045). Forward rules filter on
     // it; absent when the message has no key.
     RoutingKey,
+
+    // The endpoint whose topic the message was sent to, stamped by both Resolver fan-out
+    // rules (security finding M1). A rule action overwrites whatever the sender set, so the
+    // Resolver treats it as the authoritative source of every message that reached it
+    // through an endpoint topic. Absent on messages sent directly to the Resolver topic.
+    NimBusSource,
 }

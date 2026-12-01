@@ -239,10 +239,11 @@ public static class ServiceCollectionExtensions
         // the same OTel ActivitySource/Meter registrations.
         services.AddNimBusInstrumentation();
 
-        // Request handlers reply through this dispatcher. TryAdd so tests and
-        // custom hosts can substitute an in-memory implementation.
+        // Request handlers reply through this dispatcher, via this endpoint's own topic
+        // (each reply names the endpoint that took the request; this is the fallback). TryAdd
+        // so tests and custom hosts can substitute an in-memory implementation.
         services.TryAddSingleton<IReplyDispatcher>(sp =>
-            new ReplyDispatcher(sp.GetRequiredService<ServiceBusClient>()));
+            new ReplyDispatcher(sp.GetRequiredService<ServiceBusClient>(), options.Endpoint));
 
         if (isFirstSubscriberRegistration)
         {
