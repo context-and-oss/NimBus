@@ -211,6 +211,25 @@ public sealed class ApprovalRequestQuery
     /// <summary>Only requests for this event.</summary>
     public string? EventId { get; init; }
 
+    /// <summary>
+    /// Only requests with (true) or without (false) an <see cref="ApprovalRequest.OperationId"/>:
+    /// false finds the approved requests whose resubmit is still owed.
+    /// </summary>
+    public bool? HasOperation { get; init; }
+
+    /// <summary>Only requests decided at or after this time.</summary>
+    public DateTime? DecidedFromUtc { get; init; }
+
+    /// <summary>
+    /// Only requests after this one in the listing's order: created later, or at the same time
+    /// with a request id that compares greater ordinally. Pass the last request of a page, with
+    /// <see cref="AfterRequestId"/>, to read the next page.
+    /// </summary>
+    public DateTime? AfterCreatedAtUtc { get; init; }
+
+    /// <summary>The request id that goes with <see cref="AfterCreatedAtUtc"/>.</summary>
+    public string? AfterRequestId { get; init; }
+
     /// <summary>The most requests to return.</summary>
     public int Limit { get; init; } = 100;
 
@@ -221,6 +240,12 @@ public sealed class ApprovalRequestQuery
         ArgumentNullException.ThrowIfNull(request);
         return (States.Count == 0 || States.Contains(request.State))
             && (EndpointIds is null || EndpointIds.Contains(request.EndpointId, StringComparer.OrdinalIgnoreCase))
-            && (EventId is null || string.Equals(request.EventId, EventId, StringComparison.Ordinal));
+            && (EventId is null || string.Equals(request.EventId, EventId, StringComparison.Ordinal))
+            && (HasOperation is null || (request.OperationId is not null) == HasOperation)
+            && (DecidedFromUtc is null || (request.DecidedAtUtc is { } decided && decided.Ticks >= DecidedFromUtc.Value.Ticks))
+            && (AfterCreatedAtUtc is null
+                || request.CreatedAtUtc.Ticks > AfterCreatedAtUtc.Value.Ticks
+                || (request.CreatedAtUtc.Ticks == AfterCreatedAtUtc.Value.Ticks
+                    && string.CompareOrdinal(request.RequestId, AfterRequestId ?? string.Empty) > 0));
     }
 }

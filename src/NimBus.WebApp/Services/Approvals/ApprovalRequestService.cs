@@ -401,6 +401,32 @@ public sealed partial class ApprovalRequestService
         IReadOnlyCollection<ApprovalRequestState> states, IReadOnlyCollection<string>? endpointIds, int limit = 200)
         => Store.ListApprovalRequests(new ApprovalRequestQuery { States = states, EndpointIds = endpointIds, Limit = limit });
 
+    // Every request matching the filter, read a page at a time from the last request of the page before.
+    private async IAsyncEnumerable<ApprovalRequest> EveryAsync(ApprovalRequestQuery filter)
+    {
+        const int pageSize = 200;
+        ApprovalRequest? last = null;
+        while (true)
+        {
+            var page = await Store.ListApprovalRequests(new ApprovalRequestQuery
+            {
+                States = filter.States,
+                EndpointIds = filter.EndpointIds,
+                EventId = filter.EventId,
+                HasOperation = filter.HasOperation,
+                DecidedFromUtc = filter.DecidedFromUtc,
+                AfterCreatedAtUtc = last?.CreatedAtUtc,
+                AfterRequestId = last?.RequestId,
+                Limit = pageSize,
+            }).ConfigureAwait(false);
+            foreach (var request in page)
+                yield return request;
+            if (page.Count < pageSize)
+                yield break;
+            last = page[^1];
+        }
+    }
+
     /// <summary>
     /// What a person deciding <paramref name="request"/> is shown for each suspect field: the
     /// value in the message now and the kind of value the field takes.

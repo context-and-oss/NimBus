@@ -382,6 +382,67 @@ public abstract class ApprovalRequestStoreConformanceTests
     }
 
     [TestMethod]
+    public async Task List_finds_the_requests_whose_resubmit_is_owed_and_those_decided_since_a_time()
+    {
+        var store = CreateStore();
+        var owed = await CreateAsync(store, New("q1", "event-1"));
+        await DecideAsync(store, owed, ApprovalRequestState.Approved);
+        var started = await CreateAsync(store, New("q2", "event-2"));
+        started.OperationId = "0123456789abcdef0123456789abcdef";
+        await DecideAsync(store, started, ApprovalRequestState.Approved);
+        var early = await CreateAsync(store, New("q3", "event-3"));
+        early.OperationId = "fedcba9876543210fedcba9876543210";
+        early.State = ApprovalRequestState.Approved;
+        early.DecidedAtUtc = T0.AddMinutes(-30);
+        Assert.IsTrue(await store.TryUpdateApprovalRequest(early, early.Version));
+        await CreateAsync(store, New("q4", "event-4"));
+
+        var approved = new[] { ApprovalRequestState.Approved };
+        var withoutOperation = await store.ListApprovalRequests(new ApprovalRequestQuery { States = approved, EndpointIds = [Endpoint], HasOperation = false });
+        var withOperation = await store.ListApprovalRequests(new ApprovalRequestQuery { States = approved, EndpointIds = [Endpoint], HasOperation = true });
+        var decidedLately = await store.ListApprovalRequests(new ApprovalRequestQuery
+        {
+            States = approved, EndpointIds = [Endpoint], HasOperation = true, DecidedFromUtc = T0.AddHours(1),
+        });
+        var decidedEver = await store.ListApprovalRequests(new ApprovalRequestQuery { EndpointIds = [Endpoint], DecidedFromUtc = T0.AddMinutes(-30) });
+
+        CollectionAssert.AreEqual(new[] { Id("q1") }, Ids(withoutOperation));
+        CollectionAssert.AreEquivalent(new[] { Id("q2"), Id("q3") }, Ids(withOperation));
+        // DecideAsync decides at T0 + 1 hour; the bound is inclusive, and a pending request has no decision.
+        CollectionAssert.AreEqual(new[] { Id("q2") }, Ids(decidedLately));
+        CollectionAssert.AreEquivalent(new[] { Id("q1"), Id("q2"), Id("q3") }, Ids(decidedEver));
+    }
+
+    [TestMethod]
+    public async Task List_pages_through_every_request_once_from_the_last_of_the_page_before()
+    {
+        var store = CreateStore();
+        // Two requests share a creation time, so a page boundary falls inside a tie.
+        var times = new[] { 0, 1, 1, 1, 2, 3, 3 };
+        for (var i = 0; i < times.Length; i++)
+            await CreateAsync(store, New("r" + i, "event-" + i, r => r.CreatedAtUtc = T0.AddMinutes(times[i])));
+
+        var seen = new List<string>();
+        ApprovalRequest? last = null;
+        for (var page = 0; page < 10; page++)
+        {
+            var listed = await store.ListApprovalRequests(new ApprovalRequestQuery
+            {
+                EndpointIds = [Endpoint],
+                Limit = 3,
+                AfterCreatedAtUtc = last?.CreatedAtUtc,
+                AfterRequestId = last?.RequestId,
+            });
+            if (listed.Count == 0)
+                break;
+            seen.AddRange(Ids(listed));
+            last = listed[^1];
+        }
+
+        CollectionAssert.AreEqual(Enumerable.Range(0, times.Length).Select(i => Id("r" + i)).ToList(), seen);
+    }
+
+    [TestMethod]
     public async Task Delete_removes_a_request_and_frees_its_message()
     {
         var store = CreateStore();

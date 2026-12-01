@@ -186,8 +186,9 @@ internal sealed class CosmosDbApprovalRequestStore : IApprovalRequestStore
         if (query.Limit <= 0 || query.EndpointIds is { Count: 0 })
             return [];
 
-        // The state and the event narrow the read; the shared predicate decides exactly, and
-        // matches endpoint ids without regard to case as the other providers do.
+        // The state and the event narrow the read; the shared predicate decides exactly: it
+        // matches endpoint ids without regard to case as the other providers do, and compares
+        // times by tick, which a lexical comparison of their text would not.
         var text = "SELECT * FROM c WHERE NOT IS_DEFINED(c.SlotFor)";
         var definition = new QueryDefinition(text);
         if (query.States.Count > 0 || query.EventId is not null)

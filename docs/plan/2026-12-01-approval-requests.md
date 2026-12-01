@@ -48,7 +48,8 @@ contract in "The tools" below is what it builds against.
    the request id, so two runners cannot both send. It runs in the approver's request; a
    background task (`ApprovalRequestWorker`) runs an approved request that has no operation and
    whose two-minute lease ran out, expires pending requests, marks a pending request Stale when its
-   message moved on, and deletes requests whose message is gone.
+   message moved on, and deletes requests whose message is gone. An attempt the journal records as
+   never sent is made again under its own operation, at most three times.
 9. **The command runs for the person who decided.** `OperatorCommandContext` gains `DecidedBy`:
    the role was checked when the person decided (§3.6), so the coordinator does not check the
    current principal again and audits under that name. This is what lets the background task run
@@ -71,7 +72,8 @@ contract in "The tools" below is what it builds against.
     inbox through the alert webhook client (HTTPS, public addresses, no redirects). Without an
     address, or when the post fails, it mails the endpoint's mail subscribers through the alert
     mail sender, when mail is configured. Neither carries the summary, a payload or evidence.
-14. **Two pull requests.** This plan with Spec 051 revision 9 (§9 approved), then the build.
+14. **One pull request for §3**, with this plan first; the approval of §9 (Spec 051 revision 9) is
+    a docs pull request of its own.
 
 ## The tools
 
@@ -95,7 +97,7 @@ Rejected, Expired, Stale, Failed), `createdAtUtc`, `expiresAtUtc`, `decidedAtUtc
 `operationId`, `detail`, `next`. A key under which the caller filed nothing gives `found: false`
 and "No request under this key." Approved without an `operationId` means the resubmit is under way.
 
-| Refusal | Text starts with |
+| Refusal | Text holds |
 |---|---|
 | Role, switch, scope or Contributor missing (audited) | `[PermissionDenied]` |
 | Malformed request; key reused with other content; unknown request id | `[InvalidArgument]` |
@@ -117,7 +119,7 @@ and "No request under this key." Approved without an `operationId` means the res
 | Path type | `EventPathInspector` returns the value's type |
 | Service | `Services/Approvals/`: `ApprovalRequestService` (file, read, decide, run), `ApprovalPayload` (read and patch values), `ApprovalText` (scrub), `ApprovalNotifier`, `ApprovalRequestWorker`; `OperatorCommandContext.DecidedBy` and a third channel in `OperatorCommandCoordinator` |
 | MCP | `Mcp/Tools/OperatorApprovalTools.cs`, `OperatorAction.RequestApproval`, the role and its checks, `McpToolAccess`, `nimbus_get_capabilities`, audit types `ApprovalRequested` and `ApprovalDecided` |
-| REST | Tag `Approvals`: `GET /api/v1/approvals`, `GET /api/v1/approvals/{requestId}`, `POST …/approve`, `POST …/reject`; `ApprovalsImplementation`. Listing and reading need Contributor on the request's endpoint, as deciding does |
+| REST | Tag `Approvals`: `GET /api/v1/approvals`, `GET /api/v1/approvals/{requestId}`, `POST …/approve`, `POST …/reject`; `ApprovalsImplementation`. Listing and reading need Contributor on the request's endpoint, as deciding does. `ApprovalDetail` repeats the members of `ApprovalSummary`: the generated client leaves an inherited date as text |
 | WebApp | `pages/approvals.tsx` with a side panel per request (value in the message, evidence labelled unverified, an empty input and a copy action per field, note, Approve and Reject), the sidebar item with the pending count, the switch and webhook address in MCP access, the expiry on the Ownership tab |
 | Docs | `docs/mcp-server.md`, Spec 051 revision 10 (§3 built) |
 

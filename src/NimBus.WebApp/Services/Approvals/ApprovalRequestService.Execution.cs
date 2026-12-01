@@ -34,7 +34,7 @@ public sealed partial class ApprovalRequestService
     {
         var now = UtcNow;
         var changed = 0;
-        foreach (var request in await ListAsync([ApprovalRequestState.Pending], null, 500).ConfigureAwait(false))
+        await foreach (var request in EveryAsync(new ApprovalRequestQuery { States = [ApprovalRequestState.Pending] }).ConfigureAwait(false))
         {
             try
             {
@@ -59,39 +59,43 @@ public sealed partial class ApprovalRequestService
         if (!_journal.IsAvailable)
             return changed;
 
-        foreach (var listed in await ListAsync([ApprovalRequestState.Approved], null, 500).ConfigureAwait(false))
+        // An operation is repaired to "never sent" only within the journal's lease and grace, so
+        // only requests decided lately are looked at. Its command provably never left and the
+        // message was restored: the resubmit is owed again, and the next attempt gets its own
+        // operation.
+        var started = new ApprovalRequestQuery { States = [ApprovalRequestState.Approved], HasOperation = true, DecidedFromUtc = now - RetryWindow };
+        await foreach (var request in EveryAsync(started).ConfigureAwait(false))
         {
-            var request = listed;
             try
             {
-                if (request.OperationId is { } operationId)
-                {
-                    // An operation is repaired to "never sent" only within the journal's grace, so
-                    // older requests need no look.
-                    if (request.DecidedAtUtc is not { } decided || now - decided > RetryWindow
-                        || await _journal.GetAsync(operationId).ConfigureAwait(false) is not { Status: OperatorOperationStatus.NotSent })
-                    {
-                        continue;
-                    }
-
-                    // Its command provably never left and the message was restored: the resubmit
-                    // is owed again, and the next attempt gets its own operation.
-                    request = await ChangeAsync(request, r =>
-                    {
-                        if (r.State != ApprovalRequestState.Approved || !string.Equals(r.OperationId, operationId, StringComparison.Ordinal))
-                            return false;
-                        r.OperationId = null;
-                        r.LeaseUntilUtc = null;
-                        r.Detail = null;
-                        return true;
-                    }).ConfigureAwait(false);
-                    if (request.OperationId is not null)
-                        continue;
-                }
-
-                if (request.LeaseUntilUtc is { } lease && lease > now)
+                var operationId = request.OperationId!;
+                if (await _journal.GetAsync(operationId).ConfigureAwait(false) is not { Status: OperatorOperationStatus.NotSent })
                     continue;
 
+                await ChangeAsync(request, r =>
+                {
+                    if (r.State != ApprovalRequestState.Approved || !string.Equals(r.OperationId, operationId, StringComparison.Ordinal))
+                        return false;
+                    r.OperationId = null;
+                    r.LeaseUntilUtc = null;
+                    r.Detail = null;
+                    return true;
+                }).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                LogRequestFailed(_logger, ex, request.RequestId);
+            }
+        }
+
+        // Approved, with the resubmit still owed.
+        var owed = new ApprovalRequestQuery { States = [ApprovalRequestState.Approved], HasOperation = false };
+        await foreach (var request in EveryAsync(owed).ConfigureAwait(false))
+        {
+            try
+            {
+                if (request.LeaseUntilUtc is { } lease && lease > now)
+                    continue;
 
                 // Taking the lease is conditional: of two instances, one runs it.
                 var mine = request.Clone();
@@ -105,7 +109,7 @@ public sealed partial class ApprovalRequestService
             }
             catch (Exception ex)
             {
-                LogExecutionFailed(_logger, ex, listed.RequestId);
+                LogExecutionFailed(_logger, ex, request.RequestId);
             }
         }
 
@@ -121,7 +125,7 @@ public sealed partial class ApprovalRequestService
     public async Task<int> RemoveOrphansAsync()
     {
         var deleted = await Store.PurgeExpiredApprovalRequests(UtcNow, 500).ConfigureAwait(false);
-        foreach (var request in await ListAsync([], null, 500).ConfigureAwait(false))
+        await foreach (var request in EveryAsync(new ApprovalRequestQuery()).ConfigureAwait(false))
         {
             try
             {

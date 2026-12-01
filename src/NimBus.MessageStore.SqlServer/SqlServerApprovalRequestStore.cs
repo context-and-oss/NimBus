@@ -135,6 +135,23 @@ internal sealed class SqlServerApprovalRequestStore : IApprovalRequestStore
             parameters.Add("EventId", query.EventId);
         }
 
+        if (query.HasOperation is { } hasOperation)
+            where.Append(hasOperation ? " AND OperationId IS NOT NULL" : " AND OperationId IS NULL");
+
+        if (query.DecidedFromUtc is { } decidedFrom)
+        {
+            where.Append(" AND DecidedAtUtc >= @DecidedFrom");
+            parameters.Add("DecidedFrom", decidedFrom, DbType.DateTime2);
+        }
+
+        if (query.AfterCreatedAtUtc is { } after)
+        {
+            // The keyset of the listing's order, with the tie-break in the collation it sorts by.
+            where.Append(" AND (CreatedAtUtc > @AfterAt OR (CreatedAtUtc = @AfterAt AND RequestId COLLATE Latin1_General_BIN2 > @AfterId))");
+            parameters.Add("AfterAt", after, DbType.DateTime2);
+            parameters.Add("AfterId", query.AfterRequestId ?? string.Empty);
+        }
+
         await using var conn = await _context.Open();
         // A binary collation orders ties by request id as the other providers do: ordinally.
         var rows = await conn.QueryAsync<Row>(
