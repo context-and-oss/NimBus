@@ -27010,7 +27010,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// Optional structured context for the action (search filter JSON, resubmit-with-changes body, report toggle, ...).
+        /// Optional structured context for the action (search filter JSON, resubmit-with-changes body, report toggle, ...). Null for callers who are not Owner on the endpoint: an endpoint-scoped search returns it only to Owners of that endpoint (site Owners included), and the unscoped search is open to site Owners only.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("data", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string Data    {

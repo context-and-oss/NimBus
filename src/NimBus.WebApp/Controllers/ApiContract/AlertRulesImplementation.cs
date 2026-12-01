@@ -612,7 +612,9 @@ public class AlertRulesImplementation : Api.IAlertRulesApiController
         enabled = rule.Enabled,
         condition = rule.Condition,
         resolveAfterMinutes = rule.ResolveAfterMinutes,
-        targets = rule.Targets.Select(t => new { id = t.TargetId, type = t.Type.ToString(), t.Address, t.Url }),
+        // Ids and types only: endpoint Readers can read this row through the scoped audit
+        // search, and a mail address or webhook URL (often a bearer secret) is for Owners.
+        targets = rule.Targets.Select(t => new { id = t.TargetId, type = t.Type.ToString() }),
     };
 
     private string CurrentUser()
