@@ -543,6 +543,49 @@ public class ApprovalDecisionTests
     }
 
     [TestMethod]
+    public async Task The_inbox_lists_the_newest_decided_requests_and_only_those_on_endpoints_the_person_may_act_on()
+    {
+        await using var host = await StartAsync();
+        var store = host.Get<InMemoryMessageStore>();
+        var t0 = DateTime.UtcNow.AddDays(-2);
+        ApprovalRequest Stored(int i, string endpoint, ApprovalRequestState state) => new()
+        {
+            RequestId = $"{i:D32}",
+            EndpointId = endpoint,
+            EventId = "evt-" + i,
+            EventTypeId = ApprovalTestHost.EventType,
+            MessageId = "err-" + i,
+            Summary = "Summary " + i,
+            State = state,
+            CreatedAtUtc = t0.AddMinutes(i),
+            UpdatedAtUtc = t0.AddMinutes(i),
+            ExpiresAtUtc = DateTime.UtcNow.AddDays(1),
+            DecidedAtUtc = state == ApprovalRequestState.Pending ? null : t0.AddMinutes(i).AddHours(1),
+            PurgeAtUtc = DateTime.UtcNow.AddDays(30),
+        };
+        // More decided requests than one listing holds, on the person's endpoint and on one they hold no role on.
+        for (var i = 0; i < 230; i++)
+            await store.TryCreateApprovalRequest(Stored(i, Crm, ApprovalRequestState.Rejected));
+        for (var i = 1000; i < 1250; i++)
+            await store.TryCreateApprovalRequest(Stored(i, "BillingEndpoint", i % 2 == 0 ? ApprovalRequestState.Pending : ApprovalRequestState.Rejected));
+        await store.TryCreateApprovalRequest(Stored(5000, Crm, ApprovalRequestState.Pending));
+
+        var decided = Value(await AsPersonAsync(host, (api, _) => api.GetApprovalsAsync("decided")));
+        var pending = Value(await AsPersonAsync(host, (api, _) => api.GetApprovalsAsync("pending")));
+        var all = Value(await AsPersonAsync(host, (api, _) => api.GetApprovalsAsync("all")));
+
+        Assert.AreEqual(200, decided.Items.Count);
+        Assert.IsTrue(decided.Items.All(item => item.EndpointId == Crm));
+        // Newest first, starting with the last one decided.
+        Assert.AreEqual($"{229:D32}", decided.Items[0].RequestId);
+        Assert.AreEqual($"{30:D32}", decided.Items[^1].RequestId);
+        Assert.AreEqual(1, decided.Pending);
+        Assert.AreEqual($"{5000:D32}", pending.Items.Single().RequestId);
+        Assert.AreEqual($"{5000:D32}", all.Items[0].RequestId);
+        Assert.AreEqual(201, all.Items.Count);
+    }
+
+    [TestMethod]
     public async Task An_unknown_state_filter_and_an_unknown_request_are_refused()
     {
         await using var host = await StartAsync();

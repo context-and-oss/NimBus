@@ -401,9 +401,32 @@ public sealed partial class ApprovalRequestService
         IReadOnlyCollection<ApprovalRequestState> states, IReadOnlyCollection<string>? endpointIds, int limit = 200)
         => Store.ListApprovalRequests(new ApprovalRequestQuery { States = states, EndpointIds = endpointIds, Limit = limit });
 
+    /// <summary>
+    /// The requests that left Pending on <paramref name="endpointIds"/>, most recently decided
+    /// first. Every decided request is read, a page at a time, so the newest are returned however
+    /// many there are; a request is kept for <see cref="Retention"/>, which bounds the read.
+    /// </summary>
+    /// <param name="endpointIds">The endpoints to list; null for all.</param>
+    /// <param name="limit">The most to return.</param>
+    public async Task<IReadOnlyList<ApprovalRequest>> ListDecidedAsync(IReadOnlyCollection<string>? endpointIds, int limit = 200)
+    {
+        var decided = new List<ApprovalRequest>();
+        var filter = new ApprovalRequestQuery
+        {
+            States = [ApprovalRequestState.Approved, ApprovalRequestState.Rejected, ApprovalRequestState.Expired, ApprovalRequestState.Stale, ApprovalRequestState.Failed],
+            EndpointIds = endpointIds,
+        };
+        await foreach (var request in EveryAsync(filter).ConfigureAwait(false))
+            decided.Add(request);
+        return decided.OrderByDescending(r => r.DecidedAtUtc ?? r.CreatedAtUtc).Take(limit).ToList();
+    }
+
     // Every request matching the filter, read a page at a time from the last request of the page before.
     private async IAsyncEnumerable<ApprovalRequest> EveryAsync(ApprovalRequestQuery filter)
     {
+        if (filter.EndpointIds is { Count: 0 })
+            yield break;
+
         const int pageSize = 200;
         ApprovalRequest? last = null;
         while (true)

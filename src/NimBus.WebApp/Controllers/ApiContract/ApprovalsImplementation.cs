@@ -42,29 +42,25 @@ public class ApprovalsImplementation : Api.IApprovalsApiController
         if (!_approvals.HasStore)
             return Unavailable();
 
-        ApprovalRequestState[] decided =
-            [ApprovalRequestState.Approved, ApprovalRequestState.Rejected, ApprovalRequestState.Expired, ApprovalRequestState.Stale, ApprovalRequestState.Failed];
-        ApprovalRequestState[]? states = (string.IsNullOrWhiteSpace(state) ? "pending" : state.Trim().ToLowerInvariant()) switch
-        {
-            "pending" => [ApprovalRequestState.Pending],
-            "decided" => decided,
-            "all" => [],
-            _ => null,
-        };
-        if (states is null)
+        var filter = string.IsNullOrWhiteSpace(state) ? "pending" : state.Trim().ToLowerInvariant();
+        if (filter is not ("pending" or "decided" or "all"))
             return new BadRequestObjectResult("state must be pending, decided or all.");
 
-        var pending = await MayActOnAsync(await _approvals.ListAsync([ApprovalRequestState.Pending], null, ListLimit));
-        var listed = states is [ApprovalRequestState.Pending]
-            ? pending
-            : await MayActOnAsync(await _approvals.ListAsync(states, null, ListLimit));
+        // Only the endpoints the person may act on are read, so another endpoint's requests
+        // never crowd theirs out of the listing.
+        var endpoints = await ActableEndpointsAsync();
+        // Pending requests oldest first, as they expire in that order; decided ones newest first.
+        var pending = await MayActOnAsync(await _approvals.ListAsync([ApprovalRequestState.Pending], endpoints, ListLimit));
+        var decided = filter == "pending" ? [] : await MayActOnAsync(await _approvals.ListDecidedAsync(endpoints, ListLimit));
+        var listed = filter switch
+        {
+            "pending" => pending,
+            "decided" => decided,
+            _ => [.. pending, .. decided],
+        };
         return new Api.ApprovalList
         {
-            // Pending requests oldest first, as they expire in that order; decided ones newest first.
-            Items = (states is [ApprovalRequestState.Pending]
-                    ? listed.AsEnumerable()
-                    : listed.OrderByDescending(r => r.DecidedAtUtc ?? r.CreatedAtUtc))
-                .Select(Summary).ToList(),
+            Items = listed.Select(Summary).ToList(),
             Pending = pending.Count,
         };
     }
@@ -153,6 +149,15 @@ public class ApprovalsImplementation : Api.IApprovalsApiController
     }
 
     private string Decider() => AuditLogService.ResolveAuditorName(_context);
+
+    // Contributor site-wide is every endpoint (null); otherwise the endpoints with that grant.
+    private async Task<IReadOnlyCollection<string>?> ActableEndpointsAsync()
+    {
+        var access = await _authorization.GetCurrentUserAccessAsync();
+        return access.SiteRole >= AccessRole.Contributor
+            ? null
+            : access.EndpointRoles.Where(grant => grant.Value >= AccessRole.Contributor).Select(grant => grant.Key).ToList();
+    }
 
     private async Task<List<ApprovalRequest>> MayActOnAsync(IReadOnlyList<ApprovalRequest> requests)
     {
