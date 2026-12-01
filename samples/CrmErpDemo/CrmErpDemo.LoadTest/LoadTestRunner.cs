@@ -28,7 +28,31 @@ internal sealed record RunOptions(
     TimeSpan SampleInterval,
     TimeSpan DrainTimeout,
     string OutputDirectory,
-    string? RunId);
+    string? RunId)
+{
+    /// <summary>Refuses options that would hang or misdirect a run, before anything is contacted.</summary>
+    public void Validate()
+    {
+        if (Path != "roundtrip")
+            throw new LoadTestException($"Path '{Path}': this version runs the roundtrip path; the pipeline path arrives with PR 2.");
+        if (RunId is not null && !LoadTestSettings.IsValidRunId(RunId))
+            throw new LoadTestException($"--run-id '{RunId}' is not usable. {LoadTestSettings.RunIdRule}");
+        if (SampleInterval <= TimeSpan.Zero)
+            throw new LoadTestException("--sample-interval must be longer than zero.");
+    }
+}
+
+/// <summary>What a run talks to. <see cref="LoadTestRunner.RunAsync(RunOptions, CancellationToken, CancellationToken)"/> builds it from a profile; tests pass stand-ins.</summary>
+/// <param name="Name">The profile's name, for the report.</param>
+/// <param name="CrmLoad">The client the requests go out on, limited to the run's connections.</param>
+/// <param name="Api">The load-test routes of crm-api and erp-api.</param>
+/// <param name="Monitor">The nimbus-ops Monitor feed.</param>
+/// <param name="Broker">The broker's runtime counts.</param>
+internal sealed record RunTarget(string Name, HttpClient CrmLoad, TargetApiClient Api, MonitorFeedClient Monitor, IBrokerObserver Broker)
+{
+    /// <summary>How long to wait before asking a stale or unreachable Monitor feed again at the end of a run.</summary>
+    public TimeSpan MonitorRetryDelay { get; init; } = TimeSpan.FromSeconds(5);
+}
 
 /// <summary>
 /// Runs one scenario end to end: checks the target, sends on schedule while sampling, drains, reads
@@ -52,28 +76,40 @@ internal static class LoadTestRunner
     /// <summary>Runs the scenario. <paramref name="stopSending"/> ends sending early (first Ctrl+C) and still drains and reports.</summary>
     public static async Task<int> RunAsync(RunOptions options, CancellationToken stopSending, CancellationToken abort)
     {
-        if (options.Path != "roundtrip")
-            throw new LoadTestException($"Path '{options.Path}': this version runs the roundtrip path; the pipeline path arrives with PR 2.");
-        var runId = options.RunId ?? NewRunId();
-        if (!LoadTestSettings.IsValidRunId(runId))
-            throw new LoadTestException("--run-id must be 1 to 32 letters or digits.");
-
-        var schedule = ScenarioCatalog.Build(options.Scenario, options.Shape);
+        ArgumentNullException.ThrowIfNull(options);
+        options.Validate();
         var profile = TargetProfile.Resolve(options.Profile, LoadConfiguration());
-        var notes = new List<string>();
 
         using var crmLoad = TargetHttp.ForApi(profile.CrmApi, profile, options.Connections, options.RequestTimeout);
         using var crmProbe = TargetHttp.ForApi(profile.CrmApi, profile, 2, TimeSpan.FromMinutes(5));
         using var erpProbe = TargetHttp.ForApi(profile.ErpApi, profile, 4, TimeSpan.FromSeconds(30));
         using var opsHttp = TargetHttp.ForNimbusOps(profile);
-        var api = new TargetApiClient(crmProbe, erpProbe);
-        var monitor = new MonitorFeedClient(opsHttp);
-        var broker = ServiceBusBrokerObserver.Create(profile);
+        var target = new RunTarget(
+            profile.Name, crmLoad, new TargetApiClient(crmProbe, erpProbe), new MonitorFeedClient(opsHttp), ServiceBusBrokerObserver.Create(profile));
+        return await RunAsync(options, target, stopSending, abort);
+    }
+
+    /// <summary>Runs the scenario against <paramref name="target"/>.</summary>
+    public static async Task<int> RunAsync(RunOptions options, RunTarget target, CancellationToken stopSending, CancellationToken abort)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(target);
+        options.Validate();
+        var runId = options.RunId ?? NewRunId();
+        var schedule = ScenarioCatalog.Build(options.Scenario, options.Shape);
+        var notes = new List<string>();
+        var (profile, crmLoad, api, monitor, broker) = target;
 
         // Preflight: never production, the switch must be on, and every observer must answer once.
-        AnsiConsole.MarkupLine($"[grey]Checking the [bold]{profile.Name}[/] target…[/]");
+        AnsiConsole.MarkupLine($"[grey]Checking the [bold]{profile}[/] target…[/]");
         var statusAtStart = await Preflight("nimbus-ops Monitor feed", () => monitor.GetStatusAsync(abort));
         ProductionGuard.EnsureNotProduction(statusAtStart.Environment);
+        if (statusAtStart.Stale)
+        {
+            throw new LoadTestException(
+                "The nimbus-ops Monitor feed is stale: its own read of the message store failed, and it is serving an earlier value. " +
+                "The run would have no baseline for its Failed and dead-letter checks. Check nimbus-ops and try again.");
+        }
         var info = await api.EnsureEnabledAsync(abort);
         var brokerName = await Preflight("Service Bus administration", () => broker.DescribeAsync(abort));
         var brokerAtStart = await Preflight("Service Bus administration", () => broker.ReadAsync(abort));
@@ -81,6 +117,7 @@ internal static class LoadTestRunner
         var waiting = brokerAtStart.Queues.Sum(q => q.Active);
         if (waiting > 0) notes.Add($"{waiting} messages were already waiting on the broker when the run started.");
         if (outboxAtStart.Pending > 0) notes.Add($"{outboxAtStart.Pending} outbox rows were already pending when the run started.");
+        if (outboxAtStart.Parked > 0) notes.Add($"{outboxAtStart.Parked} outbox rows were already parked when the run started; the check counts only new ones.");
         if (statusAtStart.Endpoints.Sum(e => e.Failed + e.DeadLettered) is var unresolved and > 0)
             notes.Add($"{unresolved} Failed or dead-lettered messages were unresolved before the run; the checks count only new ones.");
 
@@ -90,7 +127,8 @@ internal static class LoadTestRunner
 
         var clock = new StopwatchClock();
         var log = new RequestLog();
-        var injector = new RoundTripInjector(crmLoad, runId, options.Countries, clock, log);
+        // A request waits for a free connection at most as long as it may then wait for its response.
+        using var injector = new RoundTripInjector(crmLoad, runId, options.Countries, clock, log, options.Connections, options.RequestTimeout);
         var scheduler = new OpenLoopScheduler(clock, options.LagTolerance);
         var requests = new ConcurrentBag<Task>();
         var dispatches = new List<(RateStep Step, StepDispatch Dispatch, StepVerdict? Verdict)>();
@@ -104,16 +142,23 @@ internal static class LoadTestRunner
         {
             sampler.SetSending(step.Index, step.Rate);
             AnsiConsole.MarkupLine($"[bold]Step {step.Index + 1}/{schedule.Steps.Count}[/]: {Markup.Escape(step.ToString())}");
-            var dispatch = await scheduler.RunStepAsync(step, sequence, slot => requests.Add(injector.Fire(slot, abort)), stopSending);
+            var stepRequests = new List<Task>();
+            var dispatch = await scheduler.RunStepAsync(step, sequence, slot => stepRequests.Add(injector.Fire(slot, abort)), stopSending);
             sequence += dispatch.Issued;
+            foreach (var request in stepRequests) requests.Add(request);
 
             StepVerdict? verdict = null;
             if (!step.IsBurst && !dispatch.Stopped)
             {
-                verdict = StopRule.Evaluate(step, dispatch, log.StatsFor(step.Index), sampler.Samples, StopRuleOptions.Default);
+                // No step is judged on requests that have no outcome yet: one still in flight may fail
+                // after the verdict. Every request ends within the admission and request timeouts.
+                await Task.WhenAll(stepRequests);
+                verdict = StopRule.Evaluate(
+                    step, dispatch, log.StatsFor(step.Index, dispatch.StartedAt + step.Warmup, options.LagTolerance),
+                    sampler.Samples, StopRuleOptions.Default);
                 AnsiConsole.MarkupLine(verdict.Sustained
-                    ? $"  [green]sustained[/] (largest growth {ReportWriter.Num(verdict.Growth)} in {Markup.Escape(verdict.GrowingSeries ?? "none")}, limit {ReportWriter.Num(verdict.Threshold)})"
-                    : $"  [red]not sustained[/]: {Markup.Escape(string.Join("; ", verdict.Reasons))}");
+                    ? $"  [green]sustained[/] (largest growth {ReportWriter.Num(verdict.Growth)} in {Markup.Escape(verdict.GrowingSeries ?? "none")}, limit {ReportWriter.Num(verdict.Threshold)}{(verdict.MinimumLimitApplied ? ", the one-message minimum" : "")})"
+                    : $"  [{(verdict.Inconclusive ? "yellow]could not be judged" : "red]not sustained")}[/]: {Markup.Escape(string.Join("; ", verdict.Reasons))}");
             }
 
             dispatches.Add((step, dispatch, verdict));
@@ -143,17 +188,32 @@ internal static class LoadTestRunner
         // Read the run back once, now that it has drained.
         var crmRun = await Optional("crm-api run report", () => api.GetCrmRunAsync(runId, abort), notes, abort);
         var erpRun = await Optional("erp-api run report", () => api.GetErpRunAsync(runId, abort), notes, abort);
-        var statusAtEnd = await Optional("Monitor feed", () => monitor.GetStatusAsync(abort), notes, abort);
+        var statusAtEnd = await ReadFreshStatusAsync(monitor, target.MonitorRetryDelay, notes, abort);
         var metrics = await ReadMetricsAsync(monitor, endedAt, notes, abort);
-        var brokerAtEnd = sampler.Samples.LastOrDefault(s => s.Broker is not null)?.Broker;
+        var brokerAtEnd = await Optional("broker", () => broker.ReadAsync(abort), notes, abort);
+        // The outbox as it is now: erp-api's run report reads it, and failing that the final sample.
+        // An earlier sample would not do; rows may have been parked since.
+        var parkedAtEnd = erpRun?.Outbox.Parked ?? (sampler.Samples is [.., var finalSample] ? finalSample.OutboxParked : null);
+        if (dispatches.Where(d => d.Verdict is { MinimumLimitApplied: true }).Select(d => d.Step).ToList() is { Count: > 0 } coarse)
+        {
+            var window = StopRule.WindowForPlanPrecision(coarse[0].Rate, StopRuleOptions.Default);
+            notes.Add(
+                $"Steps at {string.Join(", ", coarse.Select(s => ReportWriter.Num(s.Rate)))}/s were judged against the one-message minimum, " +
+                "which is looser than 5 seconds' worth of the rate. A longer judged window tightens it: " +
+                $"at {ReportWriter.Num(coarse[0].Rate)}/s, {ReportWriter.Num(window.TotalMinutes)} minutes after the warm-up (--step-duration, --warmup).");
+        }
         foreach (var (observer, error) in sampler.ObserverErrors)
             notes.Add($"The {observer} observer failed at least once; last error: {error}");
 
         var totals = log.Totals();
         var records = log.Records;
         var issued = dispatches.Sum(d => d.Dispatch.Issued);
-        var lagged = dispatches.Sum(d => d.Dispatch.Lagged);
+
+        // Send lag is counted where a request was handed to a connection, so it includes the wait for
+        // a free one. The scheduler's own share is what it issued late.
+        var lagged = dispatches.Where(d => !d.Step.IsBurst).Sum(d => log.StatsFor(d.Step.Index, lagTolerance: options.LagTolerance).Lagged);
         var lagPercent = issued == 0 ? 0 : 100.0 * lagged / issued;
+        var schedulerLagPercent = issued == 0 ? 0 : 100.0 * dispatches.Sum(d => d.Dispatch.Lagged) / issued;
         var sendSeconds = SendSeconds(dispatches, records, schedule);
         var (published, handled) = metrics is null ? (null, null) : RunAnalysis.PerTransaction(metrics, startedAt, endedAt, totals.Accepted);
         var checks = CorrectnessChecks.Evaluate(new CorrectnessInput(
@@ -164,7 +224,13 @@ internal static class LoadTestRunner
             CorrectnessChecks.NewOutcomes(statusAtStart.Endpoints, statusAtEnd?.Endpoints, e => e.DeadLettered),
             CorrectnessChecks.NewOutcomes(statusAtStart.Endpoints, statusAtEnd?.Endpoints, e => e.Failed),
             ExpectedFailed: 0,
-            Drained: drainedAt is not null));
+            Drained: drainedAt is not null,
+            NewParkedOutbox: CorrectnessChecks.NewParked(outboxAtStart.Parked, parkedAtEnd),
+            FailedRequests: totals.Failed,
+            EveryRequestMustBeAccepted: options.Scenario == "smoke",
+            UnjudgedSteps: dispatches.Where(d => d.Verdict is { Inconclusive: true })
+                .Select(d => $"step {d.Step.Index + 1} ({ReportWriter.Num(d.Step.Rate)}/s): {string.Join("; ", d.Verdict!.Reasons)}")
+                .ToList()));
 
         var latencyBySequence = crmRun?.Latencies.ToDictionary(l => l.Sequence, l => l.LatencyMs) ?? [];
         var lastSustained = dispatches.Where(d => d.Verdict is { Sustained: true }).Select(d => (double?)d.Step.Rate).LastOrDefault();
@@ -173,7 +239,7 @@ internal static class LoadTestRunner
             RunId = runId,
             Scenario = options.Scenario,
             Path = options.Path,
-            Profile = profile.Name,
+            Profile = profile,
             Preset = info.Preset,
             Settings = info.Settings,
             Broker = brokerName,
@@ -189,14 +255,16 @@ internal static class LoadTestRunner
             FailedRequests = totals.Failed,
             RequestErrors = log.Errors,
             SendLagPercent = lagPercent,
+            SchedulerLagPercent = schedulerLagPercent,
             LagToleranceMs = options.LagTolerance.TotalMilliseconds,
             Valid = lagPercent < StopRuleOptions.Default.MaxSendLagPercent,
             AchievedRate = sendSeconds > 0 ? totals.Accepted / sendSeconds : 0,
             LastSustainedRate = options.Scenario == "ramp" ? lastSustained : null,
             StoppedAtRate = failedStep?.Rate,
             StoppedBy = failedStep?.GrowingSeries,
+            StoppedWithoutVerdict = failedStep is { Inconclusive: true },
             StopReasons = failedStep?.Reasons ?? [],
-            Steps = dispatches.Select(d => StepSummary(d.Step, d.Dispatch, d.Verdict, log, records, latencyBySequence)).ToList(),
+            Steps = dispatches.Select(d => StepSummary(d.Step, d.Dispatch, d.Verdict, log, records, latencyBySequence, options.LagTolerance)).ToList(),
             PublishedPerTransaction = published,
             HandledPerTransaction = handled,
             RoundTripLatency = Percentiles.Summarize(latencyBySequence.Values),
@@ -220,9 +288,9 @@ internal static class LoadTestRunner
 
     private static StepSummary StepSummary(
         RateStep step, StepDispatch dispatch, StepVerdict? verdict, RequestLog log, IReadOnlyList<RequestRecord> records,
-        Dictionary<long, double> latencyBySequence)
+        Dictionary<long, double> latencyBySequence, TimeSpan lagTolerance)
     {
-        var stats = log.StatsFor(step.Index);
+        var stats = log.StatsFor(step.Index, lagTolerance: step.IsBurst ? null : lagTolerance);
         double seconds;
         if (step.IsBurst)
         {
@@ -240,7 +308,7 @@ internal static class LoadTestRunner
             .Where(latencyBySequence.ContainsKey)
             .Select(s => latencyBySequence[s]);
         return new StepSummary(
-            step.Index, step.Rate, stats.Issued, stats.Accepted, stats.Failed, dispatch.LagPercent,
+            step.Index, step.Rate, stats.Issued, stats.Accepted, stats.Failed, stats.LagPercent,
             seconds > 0 ? stats.Accepted / seconds : 0, verdict, Percentiles.Summarize(latencies));
     }
 
@@ -256,7 +324,9 @@ internal static class LoadTestRunner
     }
 
     // Drained: two samples in a row after sending stopped with every subscription, every topic's
-    // scheduled messages (retries waiting to be enqueued) and the outbox empty.
+    // scheduled messages (retries waiting to be enqueued) and the outbox's pending rows empty.
+    // Parked outbox rows never drain by themselves, so they do not hold the drain; the "no parked
+    // outbox rows" check fails the run for them instead.
     private static async Task<TimeSpan?> WaitForDrainAsync(Sampler sampler, StopwatchClock clock, TimeSpan sendEnd, TimeSpan timeout, CancellationToken abort)
     {
         var deadline = clock.Elapsed + timeout;
@@ -275,7 +345,34 @@ internal static class LoadTestRunner
         return null;
 
         static bool IsEmpty(Sample sample) =>
-            sample.TotalActive == 0 && sample.Broker!.ScheduledByTopic.Values.Sum() == 0 && sample.OutboxPending == 0;
+            sample.TotalActive == 0 && sample.TotalScheduled == 0 && sample.OutboxPending == 0;
+    }
+
+    // The outcome checks compare the feed at the start with the feed at the end, so the end read
+    // must be current. A stale answer is the feed serving an earlier value because its latest read
+    // failed; it is retried, and after that counted as no read at all.
+    private static async Task<MonitorStatus?> ReadFreshStatusAsync(MonitorFeedClient monitor, TimeSpan retryDelay, List<string> notes, CancellationToken abort)
+    {
+        const int attempts = 4;
+        for (var attempt = 1; attempt <= attempts; attempt++)
+        {
+            try
+            {
+                var status = await monitor.GetStatusAsync(abort);
+                if (!status.Stale) return status;
+                if (attempt == attempts)
+                    notes.Add("The Monitor feed was stale at the end of the run (its own read of the message store failed), so the Failed and dead-letter checks have no count to go on.");
+            }
+            catch (Exception exception) when (!abort.IsCancellationRequested)
+            {
+                if (attempt == attempts)
+                    notes.Add($"The Monitor feed could not be read at the end of the run: {exception.Message}");
+            }
+
+            if (attempt < attempts) await Task.Delay(retryDelay, abort);
+        }
+
+        return null;
     }
 
     // The Monitor feed recomputes its metrics every 30 s or so; wait once for a read taken after the run.

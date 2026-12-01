@@ -30,12 +30,12 @@ app.Command("run", run =>
     var warmup = run.Option("--warmup <DURATION>", "ramp: part of each step the stop rule ignores (default 1m).", CommandOptionType.SingleValue);
     var count = run.Option("--count <N>", "burst: number of transactions (default 500).", CommandOptionType.SingleValue);
     var countries = run.Option("--countries <LIST>", "Countries to rotate over (default the seven the regional hubs claim).", CommandOptionType.SingleValue);
-    var connections = run.Option("--connections <N>", "Most connections to crm-api (default 64).", CommandOptionType.SingleValue);
+    var connections = run.Option("--connections <N>", "Most requests in flight to crm-api at once, one connection each (default 64).", CommandOptionType.SingleValue);
     var lagTolerance = run.Option("--lag-tolerance <DURATION>", "How late a request may be issued and still be on time (default 50ms).", CommandOptionType.SingleValue);
     var sampleInterval = run.Option("--sample-interval <DURATION>", "Time between samples (default 5s).", CommandOptionType.SingleValue);
     var drainTimeout = run.Option("--drain-timeout <DURATION>", "How long to wait for queues to empty after sending (default 15m).", CommandOptionType.SingleValue);
     var output = run.Option("--output <DIR>", "Results directory (default loadtest-results).", CommandOptionType.SingleValue);
-    var runId = run.Option("--run-id <ID>", "Run id, 1 to 32 letters or digits (default: time and random digits).", CommandOptionType.SingleValue);
+    var runId = run.Option("--run-id <ID>", "Run id, 1 to 32 lowercase letters or digits (default: time and random digits).", CommandOptionType.SingleValue);
 
     run.OnExecuteAsync(async cancellationToken =>
     {

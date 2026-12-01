@@ -55,7 +55,9 @@ internal sealed record StepDispatch(
 /// <summary>
 /// Issues requests at the scheduled rate whether or not earlier ones have finished (open-loop, plan
 /// Decision 3). Due times are absolute, so a slow moment does not shift later requests: the
-/// scheduler catches up, and every request issued later than the tolerance counts as send lag.
+/// scheduler catches up, and counts every request it issued later than the tolerance. That is the
+/// scheduler's share of send lag; the run's send lag is counted where each request was sent, after
+/// any wait for a free connection (<see cref="RequestRecord.Lag"/>).
 /// </summary>
 /// <param name="clock">The run clock.</param>
 /// <param name="lagTolerance">How late a request may be issued and still count as on time.</param>

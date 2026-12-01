@@ -98,14 +98,64 @@ public sealed class LoadTestRouteTests
     }
 
     [TestMethod]
+    public async Task An_upper_case_run_id_is_rejected_by_both_apis()
+    {
+        // The databases may match the name prefix without regard to case; "Run1" must not read run1's accounts.
+        await using var crm = CreateCrmApp(enabled: true);
+        CrmLoadTestEndpoints.MapCrmLoadTestEndpoints(crm, crm.Configuration);
+        await crm.StartAsync();
+        await using var erp = CreateErpApp(enabled: true);
+        ErpLoadTestEndpoints.MapErpLoadTestEndpoints(erp, erp.Configuration);
+        await erp.StartAsync();
+        using var crmClient = crm.GetTestClient();
+        using var erpClient = erp.GetTestClient();
+
+        using var crmResponse = await crmClient.GetAsync("/api/admin/load-test/Run1");
+        using var erpResponse = await erpClient.GetAsync("/api/admin/load-test/Run1");
+
+        Assert.AreEqual(HttpStatusCode.BadRequest, crmResponse.StatusCode);
+        Assert.AreEqual(HttpStatusCode.BadRequest, erpResponse.StatusCode);
+        StringAssert.Contains(await erpResponse.Content.ReadAsStringAsync(), "lowercase", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void The_run_queries_translate_to_SQL_Server()
+    {
+        // No database here: ToQueryString translates without connecting, so a query EF Core cannot
+        // translate fails this test instead of the first run against SQL Server.
+        using var crmScope = CreateCrmApp(enabled: true).Services.CreateScope();
+        using var erpScope = CreateErpApp(enabled: true).Services.CreateScope();
+
+        var crmSql = CrmLoadTestEndpoints.RunAccounts(crmScope.ServiceProvider.GetRequiredService<CrmDbContext>(), "run1").ToQueryString();
+        var erpSql = ErpLoadTestEndpoints.RunCustomers(erpScope.ServiceProvider.GetRequiredService<ErpDbContext>(), "run1").ToQueryString();
+
+        StringAssert.Contains(crmSql, "[ErpCustomerId]", StringComparison.Ordinal);
+        StringAssert.Contains(crmSql, "LIKE", StringComparison.Ordinal);
+        StringAssert.Contains(erpSql, "[CrmAccountId]", StringComparison.Ordinal);
+        Assert.IsTrue(
+            erpSql.Contains("EXISTS", StringComparison.Ordinal) || erpSql.Contains(" IN (", StringComparison.Ordinal),
+            "A customer under another name counts when it shares a CRM account with the run: " + erpSql);
+    }
+
+    [TestMethod]
+    public void The_outbox_depth_is_a_committed_read_of_undispatched_rows_only()
+    {
+        var sql = ErpLoadTestEndpoints.OutboxDepthSql;
+
+        Assert.IsFalse(sql.Contains("NOLOCK", StringComparison.OrdinalIgnoreCase), "A dirty read can show a row as dispatched before that commits.");
+        StringAssert.Contains(sql, "WHERE [DispatchedAtUtc] IS NULL", StringComparison.Ordinal);
+        StringAssert.Contains(sql, "[Parked]", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
     public void Crm_report_counts_created_and_linked_and_times_each_link()
     {
         var created = new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero);
         var rows = new[]
         {
-            new CrmLoadTestRow("lt-r1-2", created, created.AddMilliseconds(900), Guid.NewGuid()),
-            new CrmLoadTestRow("lt-r1-1", created, created.AddMilliseconds(250), Guid.NewGuid()),
-            new CrmLoadTestRow("lt-r1-3", created, null, null),
+            new CrmLoadTestRow(Guid.NewGuid(), "lt-r1-2", created, created.AddMilliseconds(900), Guid.NewGuid()),
+            new CrmLoadTestRow(Guid.NewGuid(), "lt-r1-1", created, created.AddMilliseconds(250), Guid.NewGuid()),
+            new CrmLoadTestRow(Guid.NewGuid(), "lt-r1-3", created, null, null),
         };
 
         var report = CrmLoadTestReport.From("r1", rows);
@@ -116,6 +166,10 @@ public sealed class LoadTestRouteTests
         Assert.AreEqual(1, report.Latencies[0].Sequence);
         Assert.AreEqual(250, report.Latencies[0].LatencyMs);
         Assert.AreEqual(900, report.Latencies[1].LatencyMs);
+        Assert.HasCount(3, report.Links);
+        Assert.AreEqual(rows[0].AccountId, report.Links[0].AccountId);
+        Assert.AreEqual(rows[0].ErpCustomerId, report.Links[0].ErpCustomerId);
+        Assert.IsNull(report.Links[2].ErpCustomerId, "An unlinked account is listed with no customer.");
     }
 
     [TestMethod]
@@ -139,6 +193,10 @@ public sealed class LoadTestRouteTests
         Assert.AreEqual(1, report.WithoutCrmAccount);
         CollectionAssert.AreEqual(new[] { doubled }, report.DuplicateAccountSample.ToArray());
         Assert.AreEqual(4, report.Outbox.Pending);
+        Assert.HasCount(4, report.Links);
+        Assert.AreEqual(rows[0].CustomerId, report.Links[0].CustomerId);
+        Assert.AreEqual(single, report.Links[0].CrmAccountId);
+        Assert.IsNull(report.Links[3].CrmAccountId);
         Assert.IsNotNull(report.Versions);
         Assert.AreEqual("lt-r1-1", report.Versions[single]);
         Assert.IsNull(ErpLoadTestReport.From("r1", rows, new OutboxDepth(0, 0, null), details: false).Versions);
@@ -146,11 +204,15 @@ public sealed class LoadTestRouteTests
 
     [TestMethod]
     [DataRow("abc123", true)]
+    [DataRow("20261201120000ab12", true)]
     [DataRow("", false)]
     [DataRow("abc-1", false)]
     [DataRow("abc%", false)]
+    [DataRow("Abc123", false)]
+    [DataRow("outbox", false)]
+    [DataRow("outbox1", true)]
     [DataRow("a234567890123456789012345678901234", false)]
-    public void Run_ids_are_short_letters_and_digits(string runId, bool valid)
+    public void Run_ids_are_short_lowercase_letters_and_digits_and_not_the_outbox_route(string runId, bool valid)
     {
         Assert.AreEqual(valid, LoadTestSettings.IsValidRunId(runId));
     }

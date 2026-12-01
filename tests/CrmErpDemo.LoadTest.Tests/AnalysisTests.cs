@@ -10,10 +10,12 @@ namespace CrmErpDemo.LoadTest.Tests;
 [TestClass]
 public sealed class StopRuleTests
 {
-    // The fixtures are one 3-minute ramp step at 4/s with a 1-minute warm-up: 4 × 5 s = 20 messages allowed.
+    // The series are hand-made, not captured from a run: one 3-minute ramp step at 4/s with a
+    // 1-minute warm-up, so 4 × 5 s = 20 messages are allowed. A series captured from the emulator
+    // belongs here once the first baseline has been run (docs/load-test-results.md).
     private static readonly RateStep Step = new(0, 4, TimeSpan.FromMinutes(3), TimeSpan.FromMinutes(1));
     private static readonly StepDispatch Dispatch = new(0, TimeSpan.Zero, TimeSpan.FromMinutes(3), 720, 0, TimeSpan.Zero, 0, false);
-    private static readonly RequestStats Clean = new(720, 718, 718, 0);
+    private static readonly RequestStats Clean = new(720, 720, 720, 0);
 
     [TestMethod]
     public void A_series_that_wobbles_without_growing_is_sustained()
@@ -69,12 +71,94 @@ public sealed class StopRuleTests
     [TestMethod]
     public void Send_lag_at_one_percent_fails_the_step()
     {
-        var lagging = Dispatch with { Lagged = 8 };
+        var lagging = Clean with { Lagged = 8 };
 
-        var verdict = StopRule.Evaluate(Step, lagging, Clean, RecordedSeries.Load("sustained.csv"), StopRuleOptions.Default);
+        var verdict = StopRule.Evaluate(Step, Dispatch, lagging, RecordedSeries.Load("sustained.csv"), StopRuleOptions.Default);
 
         Assert.IsFalse(verdict.Sustained);
-        StringAssert.Contains(verdict.Reasons.Single(), "issued late", StringComparison.Ordinal);
+        Assert.IsFalse(verdict.Inconclusive, "A rule failed; that is a verdict.");
+        StringAssert.Contains(verdict.Reasons.Single(), "sent late", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void A_scheduler_that_issued_late_does_not_decide_the_step_by_itself()
+    {
+        // Lag is judged where requests were sent, in the judged window; the dispatch counts the whole step.
+        var verdict = StopRule.Evaluate(Step, Dispatch with { Lagged = 100 }, Clean, RecordedSeries.Load("sustained.csv"), StopRuleOptions.Default);
+
+        Assert.IsTrue(verdict.Sustained, string.Join("; ", verdict.Reasons));
+    }
+
+    [TestMethod]
+    public void A_broker_that_went_unread_for_most_of_the_window_leaves_the_step_unjudged()
+    {
+        // 25 samples in the window, and the broker answered in 2 of them.
+        var samples = Enumerable.Range(0, 37).Select(i => i % 10 == 0
+            ? Samples.At(i * 5, [Samples.Queue("ErpEndpoint/ErpEndpoint", 0)])
+            : new Sample(TimeSpan.FromSeconds(i * 5), "send", 0, 4, 0, 0, 0, null, 0, 0, null)).ToList();
+
+        var verdict = StopRule.Evaluate(Step, Dispatch, Clean, samples, StopRuleOptions.Default);
+
+        Assert.IsFalse(verdict.Sustained, "No evidence is not a sustained step.");
+        Assert.IsTrue(verdict.Inconclusive);
+        StringAssert.Contains(verdict.Reasons.Single(), "the broker was read in only 2 of 25 samples", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void A_broker_that_never_answered_leaves_the_step_unjudged()
+    {
+        var samples = Enumerable.Range(0, 37)
+            .Select(i => new Sample(TimeSpan.FromSeconds(i * 5), "send", 0, 4, 0, 0, 0, null, 0, 0, null)).ToList();
+
+        var verdict = StopRule.Evaluate(Step, Dispatch, Clean, samples, StopRuleOptions.Default);
+
+        Assert.IsFalse(verdict.Sustained);
+        Assert.IsTrue(verdict.Inconclusive);
+    }
+
+    [TestMethod]
+    public void An_outbox_that_went_unread_leaves_the_step_unjudged()
+    {
+        var samples = Enumerable.Range(0, 37).Select(i => Samples.At(i * 5, [Samples.Queue("ErpEndpoint/ErpEndpoint", 0)], outbox: null)).ToList();
+
+        var verdict = StopRule.Evaluate(Step, Dispatch, Clean, samples, StopRuleOptions.Default);
+
+        Assert.IsTrue(verdict.Inconclusive);
+        StringAssert.Contains(verdict.Reasons.Single(), StopRule.OutboxSeries + " was read in only 0 of 25 samples", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void A_few_missed_reads_do_not_stop_a_step_from_being_judged()
+    {
+        // The outbox misses 4 of the window's 25 samples: 84% coverage.
+        var samples = Enumerable.Range(0, 37).Select(i => Samples.At(i * 5, [Samples.Queue("ErpEndpoint/ErpEndpoint", 0)], outbox: i is 14 or 20 or 26 or 32 ? null : 0)).ToList();
+
+        var verdict = StopRule.Evaluate(Step, Dispatch, Clean, samples, StopRuleOptions.Default);
+
+        Assert.IsTrue(verdict.Sustained, string.Join("; ", verdict.Reasons));
+    }
+
+    [TestMethod]
+    public void Growth_that_was_seen_fails_the_step_even_when_other_evidence_is_missing()
+    {
+        var samples = Enumerable.Range(0, 37).Select(i => Samples.At(i * 5, [Samples.Queue("ErpEndpoint/ErpEndpoint", i * 2)], outbox: null)).ToList();
+
+        var verdict = StopRule.Evaluate(Step, Dispatch, Clean, samples, StopRuleOptions.Default);
+
+        Assert.IsFalse(verdict.Sustained);
+        Assert.IsFalse(verdict.Inconclusive, "The backlog grew; the missing outbox does not soften that.");
+        Assert.AreEqual("ErpEndpoint/ErpEndpoint", verdict.GrowingSeries);
+    }
+
+    [TestMethod]
+    public void Requests_without_an_outcome_leave_the_step_unjudged()
+    {
+        // 720 issued, 700 answered and all accepted: the other 20 may still fail.
+        var verdict = StopRule.Evaluate(Step, Dispatch, new RequestStats(720, 700, 700, 0), RecordedSeries.Load("sustained.csv"), StopRuleOptions.Default);
+
+        Assert.IsFalse(verdict.Sustained);
+        Assert.IsTrue(verdict.Inconclusive);
+        StringAssert.Contains(verdict.Reasons.Single(), "20 of 720 requests had no outcome", StringComparison.Ordinal);
     }
 
     [TestMethod]
@@ -87,7 +171,36 @@ public sealed class StopRuleTests
         var verdict = StopRule.Evaluate(slow, Dispatch, Clean, samples, StopRuleOptions.Default);
 
         Assert.AreEqual(1, verdict.Threshold);
+        Assert.IsTrue(verdict.MinimumLimitApplied, "The verdict says the limit was the minimum, not 5 seconds' worth.");
         Assert.IsTrue(verdict.Sustained, string.Join("; ", verdict.Reasons));
+    }
+
+    [TestMethod]
+    public void At_low_rates_a_backlog_that_keeps_growing_still_fails_the_step()
+    {
+        // 0.05/s into a consumer that handles 0.03/s: the backlog gains a message every 50 s.
+        var slow = new RateStep(0, 0.05, TimeSpan.FromMinutes(3), TimeSpan.FromMinutes(1));
+        var samples = Enumerable.Range(0, 37).Select(i => Samples.At(i * 5, [Samples.Queue("DataPlatformEndpoint/DataPlatformEndpoint", i / 10)])).ToList();
+
+        var verdict = StopRule.Evaluate(slow, Dispatch, Clean, samples, StopRuleOptions.Default);
+
+        Assert.IsFalse(verdict.Sustained);
+        Assert.IsTrue(verdict.MinimumLimitApplied);
+    }
+
+    [TestMethod]
+    public void From_a_fifth_of_a_message_per_second_the_limit_is_five_seconds_worth()
+    {
+        var verdict = StopRule.Evaluate(Step, Dispatch, Clean, RecordedSeries.Load("sustained.csv"), StopRuleOptions.Default);
+
+        Assert.IsFalse(verdict.MinimumLimitApplied);
+    }
+
+    [TestMethod]
+    public void The_minimum_is_as_strict_as_the_plan_once_the_window_is_24_over_the_rate()
+    {
+        Assert.AreEqual(TimeSpan.FromMinutes(8), StopRule.WindowForPlanPrecision(0.05, StopRuleOptions.Default));
+        Assert.AreEqual(TimeSpan.FromMinutes(2), StopRule.WindowForPlanPrecision(0.2, StopRuleOptions.Default), "At 0.2/s the two limits meet.");
     }
 
     [TestMethod]
@@ -98,6 +211,7 @@ public sealed class StopRuleTests
         var verdict = StopRule.Evaluate(Step, Dispatch, Clean, samples, StopRuleOptions.Default);
 
         Assert.IsFalse(verdict.Sustained);
+        Assert.IsTrue(verdict.Inconclusive);
     }
 
     [TestMethod]
@@ -113,22 +227,29 @@ public sealed class StopRuleTests
 [TestClass]
 public sealed class CorrectnessCheckTests
 {
-    private static readonly CrmRunReport Crm = new("r1", 100, 100, []);
-    private static readonly ErpRunReport Erp = new("r1", 100, 100, 0, 0, [], new OutboxDepth(0, 0, null));
+    // 100 accounts, each linked to its own ERP customer.
+    private static readonly (Guid Account, Guid Customer)[] Pairs =
+        Enumerable.Range(0, 100).Select(_ => (Guid.NewGuid(), Guid.NewGuid())).ToArray();
+
+    private static readonly CrmRunReport Crm = new("r1", 100, 100, [], Pairs.Select(p => new CrmLink(p.Account, p.Customer)).ToList());
+    private static readonly ErpRunReport Erp = new(
+        "r1", 100, 100, 0, 0, [], new OutboxDepth(0, 0, null), Pairs.Select(p => new ErpLink(p.Customer, p.Account)).ToList());
+
+    private const string OnePerAccount = "exactly one ERP customer per CRM account, and the link names it";
 
     [TestMethod]
     public void A_clean_run_passes_every_check()
     {
-        var checks = CorrectnessChecks.Evaluate(new CorrectnessInput(100, Crm, Erp, 0, 0, 0, 0, true));
+        var checks = CorrectnessChecks.Evaluate(new CorrectnessInput(100, Crm, Erp, 0, 0, 0, 0, true, 0));
 
         Assert.IsTrue(checks.All(c => c.Passed), string.Join("; ", checks.Where(c => !c.Passed).Select(c => c.Detail)));
-        Assert.HasCount(6, checks);
+        Assert.HasCount(8, checks);
     }
 
     [TestMethod]
     public void Unlinked_accounts_fail_created_equals_linked()
     {
-        var checks = CorrectnessChecks.Evaluate(new CorrectnessInput(100, Crm with { Linked = 97 }, Erp, 0, 0, 0, 0, true));
+        var checks = CorrectnessChecks.Evaluate(new CorrectnessInput(100, Crm with { Linked = 97 }, Erp, 0, 0, 0, 0, true, 0));
 
         Assert.IsFalse(Check(checks, "created = linked").Passed);
     }
@@ -136,28 +257,107 @@ public sealed class CorrectnessCheckTests
     [TestMethod]
     public void A_lost_create_fails_the_accepted_check()
     {
-        var checks = CorrectnessChecks.Evaluate(new CorrectnessInput(101, Crm, Erp, 0, 0, 0, 0, true));
+        var checks = CorrectnessChecks.Evaluate(new CorrectnessInput(101, Crm, Erp, 0, 0, 0, 0, true, 0));
 
         Assert.IsFalse(Check(checks, "every accepted request created an account").Passed);
     }
 
     [TestMethod]
-    [DataRow(1, 0, 101)]
-    [DataRow(0, 1, 101)]
-    [DataRow(0, 0, 99)]
-    public void Duplicate_missing_or_orphaned_ERP_customers_fail(int duplicates, int withoutAccount, int customers)
+    public void A_second_ERP_customer_for_one_account_fails()
     {
-        var erp = Erp with { DuplicateAccounts = duplicates, WithoutCrmAccount = withoutAccount, Customers = customers, CrmAccounts = customers == 99 ? 99 : 100 };
+        var erp = Erp with { Links = [.. Erp.Links, new ErpLink(Guid.NewGuid(), Pairs[0].Account)] };
 
-        var checks = CorrectnessChecks.Evaluate(new CorrectnessInput(100, Crm, erp, 0, 0, 0, 0, true));
+        var links = CorrectnessChecks.CompareLinks(Crm.Links, erp.Links);
 
-        Assert.IsFalse(Check(checks, "exactly one ERP customer per CRM account").Passed);
+        Assert.AreEqual(1, links.WithoutExactlyOne);
+        Assert.IsFalse(Check(CorrectnessChecks.Evaluate(new CorrectnessInput(100, Crm, erp, 0, 0, 0, 0, true, 0)), OnePerAccount).Passed);
+    }
+
+    [TestMethod]
+    public void A_missing_ERP_customer_fails()
+    {
+        var erp = Erp with { Links = Erp.Links.Skip(1).ToList() };
+
+        var links = CorrectnessChecks.CompareLinks(Crm.Links, erp.Links);
+
+        Assert.AreEqual(1, links.WithoutExactlyOne);
+        Assert.IsFalse(links.Matches);
+    }
+
+    [TestMethod]
+    public void An_ERP_customer_without_a_CRM_account_fails()
+    {
+        var erp = Erp with { Links = [.. Erp.Links, new ErpLink(Guid.NewGuid(), null)] };
+
+        var links = CorrectnessChecks.CompareLinks(Crm.Links, erp.Links);
+
+        Assert.AreEqual(1, links.OutsideTheRun);
+        Assert.IsFalse(links.Matches);
+    }
+
+    [TestMethod]
+    public void Two_accounts_linked_to_each_others_customers_fail_although_every_count_matches()
+    {
+        // The counts are those of a clean run: 100 accounts, 100 linked, 100 customers, none duplicated.
+        var crossed = Crm.Links.ToList();
+        crossed[0] = new CrmLink(Pairs[0].Account, Pairs[1].Customer);
+        crossed[1] = new CrmLink(Pairs[1].Account, Pairs[0].Customer);
+
+        var links = CorrectnessChecks.CompareLinks(crossed, Erp.Links);
+        var check = Check(CorrectnessChecks.Evaluate(new CorrectnessInput(100, Crm with { Links = crossed }, Erp, 0, 0, 0, 0, true, 0)), OnePerAccount);
+
+        Assert.AreEqual(2, links.LinkedElsewhere);
+        Assert.IsFalse(check.Passed);
+        StringAssert.Contains(check.Detail, Pairs[0].Account.ToString(), StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void An_ERP_customer_naming_an_account_outside_the_run_fails_although_every_count_matches()
+    {
+        // One customer names an unrelated CRM account: still 100 customers with 100 distinct, non-null account ids.
+        var erpLinks = Erp.Links.ToList();
+        erpLinks[0] = new ErpLink(Pairs[0].Customer, Guid.NewGuid());
+
+        var links = CorrectnessChecks.CompareLinks(Crm.Links, erpLinks);
+
+        Assert.AreEqual(1, links.OutsideTheRun);
+        Assert.AreEqual(1, links.WithoutExactlyOne, "The account that customer should have named has none.");
+        Assert.IsFalse(links.Matches);
+    }
+
+    [TestMethod]
+    public void An_unlinked_account_whose_customer_exists_counts_as_linked_elsewhere()
+    {
+        var unlinked = Crm.Links.ToList();
+        unlinked[0] = new CrmLink(Pairs[0].Account, null);
+
+        Assert.AreEqual(1, CorrectnessChecks.CompareLinks(unlinked, Erp.Links).LinkedElsewhere);
+    }
+
+    [TestMethod]
+    public void Outbox_rows_parked_during_the_run_fail_and_older_ones_do_not()
+    {
+        Assert.AreEqual(2, CorrectnessChecks.NewParked(3, 5));
+        Assert.AreEqual(0, CorrectnessChecks.NewParked(3, 3), "Rows parked before the run are not the run's.");
+        Assert.IsNull(CorrectnessChecks.NewParked(3, null));
+
+        Assert.IsFalse(Check(CorrectnessChecks.Evaluate(new CorrectnessInput(100, Crm, Erp, 0, 0, 0, 0, true, 2)), "no parked outbox rows").Passed);
+        Assert.IsTrue(Check(CorrectnessChecks.Evaluate(new CorrectnessInput(100, Crm, Erp, 0, 0, 0, 0, true, 0)), "no parked outbox rows").Passed);
+    }
+
+    [TestMethod]
+    public void An_outbox_that_could_not_be_read_at_the_end_fails_the_parked_check()
+    {
+        var check = Check(CorrectnessChecks.Evaluate(new CorrectnessInput(100, Crm, Erp, 0, 0, 0, 0, true, null)), "no parked outbox rows");
+
+        Assert.IsFalse(check.Passed);
+        StringAssert.Contains(check.Detail, "could not be read", StringComparison.Ordinal);
     }
 
     [TestMethod]
     public void New_dead_letters_or_failures_fail_and_a_missing_drain_fails()
     {
-        var checks = CorrectnessChecks.Evaluate(new CorrectnessInput(100, Crm, Erp, 2, 0, 3, 0, false));
+        var checks = CorrectnessChecks.Evaluate(new CorrectnessInput(100, Crm, Erp, 2, 0, 3, 0, false, 0));
 
         Assert.IsFalse(Check(checks, "no dead-lettered messages").Passed);
         Assert.IsFalse(Check(checks, "no Failed messages").Passed);
@@ -165,9 +365,65 @@ public sealed class CorrectnessCheckTests
     }
 
     [TestMethod]
+    public void A_run_in_which_every_request_was_refused_fails_although_nothing_was_lost()
+    {
+        // Nothing accepted, so nothing created, linked or written to ERP: every count agrees at zero.
+        var crm = new CrmRunReport("r1", 0, 0, [], []);
+        var erp = new ErpRunReport("r1", 0, 0, 0, 0, [], new OutboxDepth(0, 0, null), []);
+
+        var checks = CorrectnessChecks.Evaluate(new CorrectnessInput(0, crm, erp, 0, 0, 0, 0, true, 0, FailedRequests: 60, EveryRequestMustBeAccepted: true));
+
+        var accepted = Check(checks, "crm-api accepted every request");
+        Assert.IsFalse(accepted.Passed);
+        Assert.AreEqual("accepted 0, failed 60", accepted.Detail);
+        Assert.IsTrue(checks.Where(c => c != accepted).All(c => c.Passed), "It is the only check that can tell.");
+    }
+
+    [TestMethod]
+    public void Smoke_fails_on_a_single_refused_request_and_other_scenarios_do_not()
+    {
+        var smoke = CorrectnessChecks.Evaluate(new CorrectnessInput(100, Crm, Erp, 0, 0, 0, 0, true, 0, FailedRequests: 1, EveryRequestMustBeAccepted: true));
+        var steady = CorrectnessChecks.Evaluate(new CorrectnessInput(100, Crm, Erp, 0, 0, 0, 0, true, 0, FailedRequests: 1));
+        var nothing = CorrectnessChecks.Evaluate(new CorrectnessInput(0, Crm, Erp, 0, 0, 0, 0, true, 0, FailedRequests: 100));
+
+        Assert.IsFalse(Check(smoke, "crm-api accepted every request").Passed);
+        Assert.IsTrue(Check(steady, "crm-api accepted requests").Passed, "Refusals under load are a result, reported with the rate.");
+        Assert.IsFalse(Check(nothing, "crm-api accepted requests").Passed);
+    }
+
+    [TestMethod]
+    public void Outcomes_that_could_not_be_read_at_the_end_fail_their_checks()
+    {
+        Assert.IsNull(CorrectnessChecks.NewOutcomes([new EndpointOutcome("ErpEndpoint", 3, 0, 0, 0, 0)], null, e => e.Failed), "No read is not zero new failures.");
+        Assert.IsNull(CorrectnessChecks.NewDeadLetters(new BrokerSnapshot([], new Dictionary<string, long>()), null));
+
+        var checks = CorrectnessChecks.Evaluate(new CorrectnessInput(100, Crm, Erp, null, null, null, 0, true, 0));
+
+        var deadLetters = Check(checks, "no dead-lettered messages");
+        var failed = Check(checks, "no Failed messages");
+        Assert.IsFalse(deadLetters.Passed);
+        Assert.IsFalse(failed.Passed);
+        StringAssert.Contains(deadLetters.Detail, "unknown", StringComparison.Ordinal);
+        StringAssert.Contains(failed.Detail, "no fresh read at the end", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void A_step_that_could_not_be_judged_fails_the_run()
+    {
+        var judged = CorrectnessChecks.Evaluate(new CorrectnessInput(100, Crm, Erp, 0, 0, 0, 0, true, 0, UnjudgedSteps: []));
+        var unjudged = CorrectnessChecks.Evaluate(new CorrectnessInput(
+            100, Crm, Erp, 0, 0, 0, 0, true, 0, UnjudgedSteps: ["step 2 (8/s): the broker was read in only 2 of 25 samples; at least 20 are needed"]));
+
+        Assert.IsTrue(Check(judged, "every step could be judged").Passed);
+        var check = Check(unjudged, "every step could be judged");
+        Assert.IsFalse(check.Passed);
+        StringAssert.Contains(check.Detail, "step 2 (8/s)", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
     public void Injected_failures_pass_when_the_count_matches()
     {
-        var checks = CorrectnessChecks.Evaluate(new CorrectnessInput(100, Crm, Erp, 0, 0, 5, 5, true));
+        var checks = CorrectnessChecks.Evaluate(new CorrectnessInput(100, Crm, Erp, 0, 0, 5, 5, true, 0));
 
         Assert.IsTrue(Check(checks, "Failed messages match the injected failures").Passed);
     }
@@ -175,10 +431,10 @@ public sealed class CorrectnessCheckTests
     [TestMethod]
     public void Unreadable_run_reports_fail_their_checks()
     {
-        var checks = CorrectnessChecks.Evaluate(new CorrectnessInput(100, null, null, 0, 0, 0, 0, true));
+        var checks = CorrectnessChecks.Evaluate(new CorrectnessInput(100, null, null, 0, 0, 0, 0, true, 0));
 
         Assert.IsFalse(Check(checks, "created = linked").Passed);
-        Assert.IsFalse(Check(checks, "exactly one ERP customer per CRM account").Passed);
+        Assert.IsFalse(Check(checks, OnePerAccount).Passed);
     }
 
     [TestMethod]

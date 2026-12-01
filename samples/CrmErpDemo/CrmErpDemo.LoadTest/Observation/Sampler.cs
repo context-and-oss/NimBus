@@ -28,6 +28,7 @@ internal sealed class Sampler : IAsyncDisposable
         ILoadClock clock, TimeSpan interval, IBrokerObserver broker, TargetApiClient api, MonitorFeedClient monitor,
         RequestLog log, Action<Sample>? onSample)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(interval, TimeSpan.Zero);
         _clock = clock;
         _interval = interval;
         _broker = broker;
@@ -82,7 +83,7 @@ internal sealed class Sampler : IAsyncDisposable
         return new Sample(
             at, state.Phase, state.StepIndex, state.Rate,
             _log.Issued, _log.Completed, _log.Failed,
-            broker.Result, outbox.Result?.Pending, monitor.Result?.Endpoints);
+            broker.Result, outbox.Result?.Pending, outbox.Result?.Parked, monitor.Result?.Endpoints);
     }
 
     /// <inheritdoc />

@@ -24,46 +24,74 @@ internal sealed class ManualClock : ILoadClock
     }
 }
 
-/// <summary>Reads a series in the tool's samples.csv format back into samples.</summary>
+/// <summary>
+/// Reads a series in the tool's samples.csv format back into samples, by column name, so a file
+/// copied from a real run's results directory loads as it is.
+/// </summary>
 internal static class RecordedSeries
 {
-    public static IReadOnlyList<Sample> Load(string fileName)
+    public static IReadOnlyList<Sample> Load(string fileName) =>
+        Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "RecordedSeries", fileName)));
+
+    public static IReadOnlyList<Sample> Parse(string csv)
     {
-        var lines = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "RecordedSeries", fileName));
+        var lines = csv.Split('\n');
         var header = lines[0].Split(',');
-        var queueKeys = header.Skip(9).Where(h => h.EndsWith(" active", StringComparison.Ordinal))
-            .Select(h => h[..^" active".Length]).ToList();
+        var column = header.Select((name, index) => (name, index)).ToDictionary(c => c.name, c => c.index, StringComparer.Ordinal);
+        var queueKeys = Suffixed(header, " active");
+        var topics = Suffixed(header, " scheduled");
+        var endpoints = Suffixed(header, " failed");
         var samples = new List<Sample>();
         foreach (var line in lines.Skip(1).Where(l => l.Length > 0))
         {
             var f = line.Split(',');
-            var queues = queueKeys.Select((key, i) =>
+            string Cell(string name) => f[column[name]];
+            long? Number(string name) => Cell(name).Length == 0 ? null : long.Parse(Cell(name), CultureInfo.InvariantCulture);
+
+            // An unread broker leaves total_active empty; an unread Monitor feed leaves every endpoint's cells empty.
+            BrokerSnapshot? broker = null;
+            if (Number("total_active") is not null)
             {
-                var slash = key.IndexOf('/', StringComparison.Ordinal);
-                return new QueueDepth(key[..slash], key[(slash + 1)..], Long(f[9 + (2 * i)]), Long(f[10 + (2 * i)]));
-            }).ToList();
+                var queues = queueKeys.Select(key =>
+                {
+                    var slash = key.IndexOf('/', StringComparison.Ordinal);
+                    return new QueueDepth(key[..slash], key[(slash + 1)..], Number($"{key} active") ?? 0, Number($"{key} dead-letter") ?? 0);
+                }).ToList();
+                var scheduled = topics.Where(t => Number($"{t} scheduled") is not null)
+                    .ToDictionary(t => t, t => Number($"{t} scheduled")!.Value, StringComparer.Ordinal);
+                broker = new BrokerSnapshot(queues, scheduled);
+            }
+
+            var outcomes = endpoints.Where(e => Number($"{e} failed") is not null)
+                .Select(e => new EndpointOutcome(
+                    e, Number($"{e} failed")!.Value, Number($"{e} deferred") ?? 0, Number($"{e} pending") ?? 0,
+                    Number($"{e} dead-lettered") ?? 0, Number($"{e} blocked-sessions")))
+                .ToList();
+
             samples.Add(new Sample(
-                TimeSpan.FromSeconds(double.Parse(f[0], CultureInfo.InvariantCulture)),
-                f[1],
-                f[2].Length == 0 ? null : int.Parse(f[2], CultureInfo.InvariantCulture) - 1,
-                double.Parse(f[3], CultureInfo.InvariantCulture),
-                Long(f[4]), Long(f[5]), Long(f[6]),
-                new BrokerSnapshot(queues, new Dictionary<string, long>()),
-                f[7].Length == 0 ? null : Long(f[7]),
-                null));
+                TimeSpan.FromSeconds(double.Parse(Cell("elapsed_s"), CultureInfo.InvariantCulture)),
+                Cell("phase"),
+                Number("step") is { } step ? (int)step - 1 : null,
+                double.Parse(Cell("target_rate"), CultureInfo.InvariantCulture),
+                Number("issued") ?? 0, Number("completed") ?? 0, Number("failed") ?? 0,
+                broker,
+                Number("outbox_pending"),
+                Number("outbox_parked"),
+                outcomes.Count > 0 ? outcomes : null));
         }
 
         return samples;
     }
 
-    private static long Long(string value) => long.Parse(value, CultureInfo.InvariantCulture);
+    private static List<string> Suffixed(string[] header, string suffix) =>
+        header.Where(h => h.EndsWith(suffix, StringComparison.Ordinal)).Select(h => h[..^suffix.Length]).ToList();
 }
 
 internal static class Samples
 {
-    public static Sample At(double seconds, IEnumerable<QueueDepth> queues, long? outbox = 0, string phase = "send") =>
+    public static Sample At(double seconds, IEnumerable<QueueDepth> queues, long? outbox = 0, string phase = "send", long? parked = 0) =>
         new(TimeSpan.FromSeconds(seconds), phase, phase == "send" ? 0 : null, 1, 0, 0, 0,
-            new BrokerSnapshot(queues.ToList(), new Dictionary<string, long>()), outbox, null);
+            new BrokerSnapshot(queues.ToList(), new Dictionary<string, long>()), outbox, parked, null);
 
     public static QueueDepth Queue(string key, long active, long deadLetter = 0)
     {

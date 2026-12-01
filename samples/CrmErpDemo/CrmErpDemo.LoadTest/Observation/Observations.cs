@@ -35,6 +35,7 @@ internal sealed record EndpointOutcome(string EndpointId, long Failed, long Defe
 /// <param name="Failed">Requests failed so far.</param>
 /// <param name="Broker">Every subscription's counts, or null when the broker could not be read.</param>
 /// <param name="OutboxPending">erp-api's pending outbox rows, or null when unread.</param>
+/// <param name="OutboxParked">erp-api's parked outbox rows (the dispatcher gave up on them), or null when unread.</param>
 /// <param name="Endpoints">The Monitor feed's outcomes, or null when unread.</param>
 internal sealed record Sample(
     TimeSpan Elapsed,
@@ -46,8 +47,12 @@ internal sealed record Sample(
     long Failed,
     BrokerSnapshot? Broker,
     long? OutboxPending,
+    long? OutboxParked,
     IReadOnlyList<EndpointOutcome>? Endpoints)
 {
     /// <summary>The sum of every subscription's active count, or null when the broker was unread.</summary>
     public long? TotalActive => Broker?.Queues.Sum(q => q.Active);
+
+    /// <summary>The sum of every topic's scheduled count, or null when the broker was unread.</summary>
+    public long? TotalScheduled => Broker?.ScheduledByTopic.Values.Sum();
 }

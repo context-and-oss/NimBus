@@ -25,9 +25,23 @@ public static class LoadTestSettings
     /// <summary>Whether the load-test routes are mapped.</summary>
     public static bool IsEnabled(IConfiguration configuration) => configuration.GetValue<bool>(EnabledKey);
 
-    /// <summary>A run id is 1 to 32 ASCII letters or digits, so it is safe inside a name prefix.</summary>
+    /// <summary>What the routes answer to a run id <see cref="IsValidRunId"/> refuses.</summary>
+    public const string RunIdRule = "A run id is 1 to 32 lowercase letters or digits, and not 'outbox'.";
+
+    /// <summary>
+    /// The run report shares its route segment with erp-api's <c>/outbox</c>, so that word is not a run id.
+    /// </summary>
+    public const string ReservedRunId = "outbox";
+
+    /// <summary>
+    /// A run id is 1 to 32 lowercase ASCII letters or digits, so it is safe inside a name prefix.
+    /// Lowercase only: the databases match the prefix by their collation, which may ignore case, and
+    /// two runs must never share accounts.
+    /// </summary>
     public static bool IsValidRunId(string? runId) =>
-        runId is { Length: > 0 and <= MaxRunIdLength } && runId.All(char.IsAsciiLetterOrDigit);
+        runId is { Length: > 0 and <= MaxRunIdLength }
+        && runId.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c))
+        && runId != ReservedRunId;
 
     /// <summary>The prefix of every account name the load-test tool creates in a run.</summary>
     public static string NamePrefix(string runId) => $"lt-{runId}-";

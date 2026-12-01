@@ -61,13 +61,19 @@ internal sealed class RunSummary
     /// <summary>Why requests failed, and how often.</summary>
     public IReadOnlyDictionary<string, int> RequestErrors { get; init; } = new Dictionary<string, int>();
 
-    /// <summary>Requests issued later than the tolerance, percent of issued.</summary>
+    /// <summary>
+    /// Requests sent later than the tolerance after their due time, percent of issued. A request is
+    /// sent when it is handed to a connection, so this includes the wait for a free one.
+    /// </summary>
     public double SendLagPercent { get; init; }
+
+    /// <summary>The part of <see cref="SendLagPercent"/> the scheduler caused: requests it issued late.</summary>
+    public double SchedulerLagPercent { get; init; }
 
     /// <summary>The lag tolerance in milliseconds.</summary>
     public double LagToleranceMs { get; init; }
 
-    /// <summary>False when the tool itself was the limit (send lag of 1% or more).</summary>
+    /// <summary>False when the scheduled rate was not offered (send lag of 1% or more).</summary>
     public bool Valid { get; init; }
 
     /// <summary>Accepted requests per second of sending.</summary>
@@ -82,16 +88,26 @@ internal sealed class RunSummary
     /// <summary>The series that grew most in the failing step.</summary>
     public string? StoppedBy { get; init; }
 
+    /// <summary>
+    /// True when the ramp stopped at a step it could not judge, for want of observations, and not at
+    /// one the target failed.
+    /// </summary>
+    public bool StoppedWithoutVerdict { get; init; }
+
     /// <summary>Why the failing step failed.</summary>
     public IReadOnlyList<string> StopReasons { get; init; } = [];
 
     /// <summary>Per step.</summary>
     public IReadOnlyList<StepSummary> Steps { get; init; } = [];
 
-    /// <summary>NimBus messages published per accepted transaction (Monitor feed); null when unmeasured.</summary>
+    /// <summary>
+    /// An estimate of NimBus messages published per accepted transaction: the Monitor feed's
+    /// per-minute totals over the run's minutes, so it includes any other traffic in those minutes.
+    /// Null when the feed did not cover the run.
+    /// </summary>
     public double? PublishedPerTransaction { get; init; }
 
-    /// <summary>NimBus messages handled per accepted transaction (Monitor feed); null when unmeasured.</summary>
+    /// <summary>The same estimate for messages handled per accepted transaction.</summary>
     public double? HandledPerTransaction { get; init; }
 
     /// <summary>crm-api's insert to ERP link, per account, both on crm-api's clock.</summary>

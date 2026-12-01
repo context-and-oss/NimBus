@@ -115,13 +115,20 @@ internal sealed record OutboxDepth(long Pending, long Parked, long? OldestPendin
 /// <summary>The round-trip latency of one linked account.</summary>
 internal sealed record CrmLatency(long Sequence, double LatencyMs);
 
+/// <summary>A CRM account of the run and the ERP customer crm-api has linked it to (null when unlinked).</summary>
+internal sealed record CrmLink(Guid AccountId, Guid? ErpCustomerId);
+
+/// <summary>An ERP customer of the run and the CRM account erp-api holds for it (null when it names none).</summary>
+internal sealed record ErpLink(Guid CustomerId, Guid? CrmAccountId);
+
 /// <summary>crm-api's view of a run.</summary>
-internal sealed record CrmRunReport(string RunId, int Created, int Linked, IReadOnlyList<CrmLatency> Latencies);
+internal sealed record CrmRunReport(
+    string RunId, int Created, int Linked, IReadOnlyList<CrmLatency> Latencies, IReadOnlyList<CrmLink> Links);
 
 /// <summary>erp-api's view of a run.</summary>
 internal sealed record ErpRunReport(
     string RunId, int Customers, int CrmAccounts, int DuplicateAccounts, int WithoutCrmAccount,
-    IReadOnlyList<Guid> DuplicateAccountSample, OutboxDepth Outbox);
+    IReadOnlyList<Guid> DuplicateAccountSample, OutboxDepth Outbox, IReadOnlyList<ErpLink> Links);
 
 /// <summary>The load-test routes on crm-api and erp-api, and their demo reset.</summary>
 internal sealed class TargetApiClient(HttpClient crm, HttpClient erp)

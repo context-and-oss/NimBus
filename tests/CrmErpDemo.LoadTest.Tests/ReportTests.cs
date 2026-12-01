@@ -72,16 +72,86 @@ public sealed class ReportTests
         StringAssert.Contains(markdown, "| created = linked | pass |", StringComparison.Ordinal);
         StringAssert.Contains(markdown, "| no Failed messages | **FAIL** |", StringComparison.Ordinal);
         StringAssert.Contains(markdown, "| `DataPlatformEndpoint/DataPlatformEndpoint` | 66 | 60 | 0.5 | 0 |", StringComparison.Ordinal);
-        StringAssert.Contains(markdown, "Messages per transaction (Monitor feed): 6 published, 6 handled.", StringComparison.Ordinal);
+        StringAssert.Contains(markdown, "| Subscription | Peak backlog | Backlog at send end | Observed drain rate msg/s |", StringComparison.Ordinal);
+        StringAssert.Contains(markdown, "It is the subscription's ceiling only when nothing upstream still fed it", StringComparison.Ordinal);
+        StringAssert.Contains(markdown, "Messages per transaction, estimated: 6 published, 6 handled.", StringComparison.Ordinal);
+        StringAssert.Contains(markdown, "includes any other traffic in those minutes", StringComparison.Ordinal);
         StringAssert.Contains(markdown, "CrmAdapter: sessions 64", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void A_step_judged_against_the_one_message_minimum_says_so()
+    {
+        var summary = new RunSummary
+        {
+            RunId = "s1", Scenario = "ramp", Path = "roundtrip", Profile = "local", Valid = true,
+            Steps =
+            [
+                new StepSummary(0, 0.05, 9, 9, 0, 0, 0.05, new StepVerdict(0, 0.05, true, "Resolver/Resolver", 0.2, 1, 0, 0, 25, [], MinimumLimitApplied: true), null),
+                new StepSummary(1, 4, 720, 720, 0, 0, 4, new StepVerdict(1, 4, true, "Resolver/Resolver", 3, 20, 0, 0, 25, []), null),
+            ],
+        };
+
+        var steps = ReportWriter.Markdown(summary).Split('\n').Where(l => l.StartsWith("| 1 |", StringComparison.Ordinal) || l.StartsWith("| 2 |", StringComparison.Ordinal)).ToList();
+
+        StringAssert.EndsWith(steps[0], "| sustained (one-message minimum limit) |", StringComparison.Ordinal);
+        StringAssert.EndsWith(steps[1], "| sustained |", StringComparison.Ordinal);
     }
 
     [TestMethod]
     public void An_invalid_run_says_the_tool_was_the_limit()
     {
-        var summary = new RunSummary { RunId = "x", Scenario = "steady", Path = "roundtrip", Profile = "local", Valid = false, SendLagPercent = 3.5, LagToleranceMs = 50 };
+        var summary = new RunSummary
+        {
+            RunId = "x", Scenario = "steady", Path = "roundtrip", Profile = "local", Valid = false,
+            SendLagPercent = 3.5, SchedulerLagPercent = 3.4, LagToleranceMs = 50,
+        };
 
-        StringAssert.Contains(ReportWriter.Markdown(summary), "the tool, not the target, was the limit", StringComparison.Ordinal);
+        var markdown = ReportWriter.Markdown(summary);
+
+        StringAssert.Contains(markdown, "**Invalid run**: 3.5% of requests were sent late", StringComparison.Ordinal);
+        StringAssert.Contains(markdown, "The tool, not the target, was the limit", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void An_invalid_run_that_waited_for_connections_says_so_and_does_not_blame_the_scheduler()
+    {
+        var summary = new RunSummary
+        {
+            RunId = "x", Scenario = "steady", Path = "roundtrip", Profile = "local", Valid = false,
+            SendLagPercent = 40, SchedulerLagPercent = 0.2, LagToleranceMs = 50,
+        };
+
+        var markdown = ReportWriter.Markdown(summary);
+
+        StringAssert.Contains(markdown, "waited for a free connection to crm-api", StringComparison.Ordinal);
+        StringAssert.Contains(markdown, "Raise --connections", StringComparison.Ordinal);
+        Assert.IsFalse(markdown.Contains("The tool, not the target, was the limit", StringComparison.Ordinal));
+        StringAssert.Contains(markdown, "Send lag 40%: 0.2% issued late by the scheduler, the rest waiting for a free connection.", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void A_ramp_that_stopped_at_a_step_it_could_not_judge_does_not_report_a_failure_of_the_target()
+    {
+        var unjudged = new StepVerdict(1, 8, false, null, 0, 40, 0, 0, 25,
+            ["the broker was read in only 2 of 25 samples; at least 20 are needed"], Inconclusive: true);
+        var summary = new RunSummary
+        {
+            RunId = "u1", Scenario = "ramp", Path = "roundtrip", Profile = "local", Valid = true,
+            LastSustainedRate = 4, StoppedAtRate = 8, StoppedWithoutVerdict = true, StopReasons = unjudged.Reasons,
+            Steps =
+            [
+                new StepSummary(0, 4, 720, 720, 0, 0, 4, new StepVerdict(0, 4, true, "Resolver/Resolver", 3, 20, 0, 0, 25, []), null),
+                new StepSummary(1, 8, 1440, 1440, 0, 0, 8, unjudged, null),
+            ],
+        };
+
+        var markdown = ReportWriter.Markdown(summary);
+
+        StringAssert.Contains(markdown, "**Stopped at 8/s without a verdict**", StringComparison.Ordinal);
+        StringAssert.Contains(markdown, "The target did not fail it", StringComparison.Ordinal);
+        StringAssert.Contains(markdown, "| **not judged**: the broker was read in only 2 of 25 samples", StringComparison.Ordinal);
+        Assert.IsFalse(markdown.Contains("**failed**", StringComparison.Ordinal));
     }
 
     [TestMethod]
@@ -90,10 +160,49 @@ public sealed class ReportTests
         var csv = ReportWriter.Csv(RecordedSeries.Load("sustained.csv"));
         var lines = csv.TrimEnd().Split('\n');
 
-        StringAssert.StartsWith(lines[0], "elapsed_s,phase,step,target_rate,issued,completed,failed,outbox_pending,total_active,", StringComparison.Ordinal);
+        StringAssert.StartsWith(lines[0], "elapsed_s,phase,step,target_rate,issued,completed,failed,outbox_pending,outbox_parked,total_active,total_scheduled,", StringComparison.Ordinal);
         StringAssert.Contains(lines[0], "Resolver/Resolver active,Resolver/Resolver dead-letter", StringComparison.Ordinal);
         Assert.HasCount(38, lines);
         Assert.AreEqual(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "RecordedSeries", "sustained.csv")), csv, "The writer reproduces the recorded format exactly.");
+    }
+
+    [TestMethod]
+    public void The_csv_keeps_scheduled_counts_per_topic_and_the_Monitor_outcomes_per_endpoint()
+    {
+        var read = new Sample(
+            TimeSpan.FromSeconds(5), "send", 0, 4, 20, 18, 1,
+            new BrokerSnapshot([Samples.Queue("ErpEndpoint/ErpEndpoint", 7, 1)], new Dictionary<string, long> { ["ErpEndpoint"] = 3, ["Resolver"] = 0 }),
+            2, 1,
+            [new EndpointOutcome("ErpEndpoint", 4, 6, 1, 2, 3), new EndpointOutcome("CrmEndpoint", 0, 0, 0, 0, null)]);
+        var unread = new Sample(TimeSpan.FromSeconds(10), "drain", null, 0, 20, 20, 1, null, null, null, null);
+
+        var lines = ReportWriter.Csv([read, unread]).TrimEnd().Split('\n');
+
+        Assert.AreEqual(
+            ReportWriter.CsvFixedColumns +
+            ",ErpEndpoint/ErpEndpoint active,ErpEndpoint/ErpEndpoint dead-letter,ErpEndpoint scheduled,Resolver scheduled" +
+            ",CrmEndpoint failed,CrmEndpoint deferred,CrmEndpoint pending,CrmEndpoint dead-lettered,CrmEndpoint blocked-sessions" +
+            ",ErpEndpoint failed,ErpEndpoint deferred,ErpEndpoint pending,ErpEndpoint dead-lettered,ErpEndpoint blocked-sessions",
+            lines[0]);
+        Assert.AreEqual("5.0,send,1,4,20,18,1,2,1,7,3,7,1,3,0,0,0,0,0,,4,6,1,2,3", lines[1]);
+        Assert.AreEqual("10.0,drain,,0,20,20,1,,,,,,,,,,,,,,,,,,", lines[2], "An observer that gave no answer leaves its cells empty, not zero.");
+    }
+
+    [TestMethod]
+    public void A_written_series_reads_back_with_its_scheduled_counts_and_outcomes()
+    {
+        var sample = new Sample(
+            TimeSpan.FromSeconds(5), "send", 0, 4, 20, 18, 1,
+            new BrokerSnapshot([Samples.Queue("ErpEndpoint/ErpEndpoint", 7, 1)], new Dictionary<string, long> { ["ErpEndpoint"] = 3 }),
+            2, 1,
+            [new EndpointOutcome("ErpEndpoint", 4, 6, 1, 2, 3)]);
+
+        var read = RecordedSeries.Parse(ReportWriter.Csv([sample])).Single();
+
+        Assert.AreEqual(3, read.TotalScheduled);
+        Assert.AreEqual(1, read.OutboxParked);
+        Assert.AreEqual(sample.Endpoints![0], read.Endpoints!.Single());
+        Assert.AreEqual(sample.Broker!.Queues[0], read.Broker!.Queues.Single());
     }
 
     [TestMethod]
@@ -154,7 +263,7 @@ public sealed class ReportTests
                 new CheckResult("created = linked", true, "created 2160, linked 2160"),
                 new CheckResult("drained", true, ""),
                 new CheckResult("every accepted request created an account", true, ""),
-                new CheckResult("exactly one ERP customer per CRM account", true, ""),
+                new CheckResult("exactly one ERP customer per CRM account, and the link names it", true, ""),
                 new CheckResult("no dead-lettered messages", true, ""),
                 new CheckResult("no Failed messages", false, "1 new Failed, 0 expected"),
             ],

@@ -118,12 +118,12 @@ Options every scenario takes:
 |---|---|---|
 | `--profile` | `local` | the target: `local` or `azure` |
 | `--countries` | the seven the hubs claim (DK, SE, NO, FI, DE, AT, CH) | the account countries, rotated. Add another to send accounts to the unrouted hub, which dead-letters them |
-| `--connections` | 64 | most connections to crm-api |
+| `--connections` | 64 | most requests in flight to crm-api at once, one connection each |
 | `--lag-tolerance` | `50ms` | how late a request may be issued and still count as on time |
 | `--sample-interval` | `5s` | time between samples |
 | `--drain-timeout` | `15m` | how long to wait for every queue to empty after sending |
 | `--output` | `loadtest-results` | where runs are written |
-| `--run-id` | the UTC time and four random hex digits | 1 to 32 letters or digits |
+| `--run-id` | the UTC time and four random hex digits | 1 to 32 lowercase letters or digits, and not `outbox` |
 
 The first Ctrl+C stops sending, and the run still drains and reports. A second Ctrl+C aborts.
 
@@ -132,20 +132,31 @@ The first Ctrl+C stops sending, and the run still drains and reports. A second C
 1. **Preflight.** The tool reads the nimbus-ops Monitor feed and refuses an environment named
    `prod`, `production`, `prd` or `live`. It refuses a target whose load-test routes answer 404.
    It reads the broker and the outbox once, and the report notes anything already waiting.
-2. **Send, open loop.** Requests go out at their scheduled times whether or not earlier ones have
-   finished, so an overloaded target shows up as growing backlog and latency, not as a lower send
-   rate. A request issued more than the lag tolerance after its due time counts as **send lag**.
-   A run with 1% send lag or more is marked **invalid**, because the tool was the limit.
+2. **Send, open loop.** Requests are issued at their scheduled times whether or not earlier ones
+   have finished, so an overloaded target shows up as growing backlog and latency, not as a lower
+   send rate. At most `--connections` requests are in flight at once. A request issued while all of
+   them are busy waits for a free connection, and it is **sent** only when it gets one. A request
+   sent more than the lag tolerance after its due time counts as **send lag**, whether the scheduler
+   or the wait for a connection made it late. A run with 1% send lag or more is marked **invalid**,
+   because the scheduled rate was not offered. The report says which of the two caused it: if it
+   was the wait for a connection, crm-api's response time set the rate, and a higher
+   `--connections` keeps the load coming. A request that gets no connection within 30 seconds is
+   given up and counts as failed.
 3. **Sample every 5 s.** Each sample holds the active and dead-letter count of every subscription
-   of every topic, including the `Resolver` topic, whose backlog is the Resolver's lag. It also holds
-   erp-api's pending outbox rows (the one queue the broker cannot show) and the Monitor feed's
-   Failed, Deferred and Pending counts per endpoint.
-4. **Drain.** The run waits for every subscription and the outbox to be empty in two samples in a
-   row, or for the drain timeout.
-5. **Read back.** crm-api reports how many of the run's accounts (named `lt-{runId}-{n}`) it
-   created and linked, with `UpdatedAt - CreatedAt` for each: the round trip on crm-api's own clock.
-   erp-api reports ERP customers per CRM account. The Monitor feed gives messages published and
-   handled per transaction.
+   of every topic, including the `Resolver` topic, whose backlog is the Resolver's lag, and the
+   scheduled count of every topic. Service Bus counts scheduled messages (retries waiting to be
+   enqueued) per topic, not per subscription. The sample also holds erp-api's pending and parked
+   outbox rows (the one queue the broker cannot show) and the Monitor feed's Failed, Deferred,
+   Pending, dead-lettered and blocked-session counts per endpoint.
+4. **Drain.** The run waits for every subscription, every topic's scheduled messages and the
+   outbox's pending rows to be empty in two samples in a row, or for the drain timeout. Parked
+   outbox rows never drain by themselves, so the run does not wait for them; a correctness check
+   fails the run for them instead.
+5. **Read back.** crm-api reports the run's accounts (named `lt-{runId}-{n}`): how many it created
+   and linked, `UpdatedAt - CreatedAt` for each, which is the round trip on crm-api's own clock, and
+   the ERP customer each account is linked to. erp-api reports the run's ERP customers and the CRM
+   account each one names. The tool matches the two lists account by account. The Monitor feed
+   gives an estimate of messages published and handled per transaction.
 
 ### The ramp's stop rule
 
@@ -154,18 +165,38 @@ last 2 minutes:
 
 - no subscription's backlog and not the outbox grew by more than 5 seconds' worth of the injected
   rate (at 8/s, 40 messages);
-- fewer than 0.1% of requests failed; and
-- send lag stayed under 1%.
+- fewer than 0.1% of the requests due in those 2 minutes failed; and
+- send lag of those requests stayed under 1%.
 
 The first step that is not sustained ends the ramp. The report names the last sustained rate, the
 series that grew most, and how long the backlog took to drain.
+
+A step is judged only on evidence:
+
+- **Every request has an outcome first.** When a step ends, the tool waits for the responses still
+  outstanding before it judges the step and starts the next one. A request answers, fails or times
+  out within a minute, so no step is called sustained while requests that may still fail are in
+  flight.
+- **The queues must have been observed.** The broker and the outbox must each have been read in at
+  least 80% of the window's samples. If not, and nothing that was seen failed a rule, the step is
+  **not judged**. A ramp stops there and reports that it stopped without a verdict; the target did
+  not fail the step. The run then fails the check "every step could be judged".
 
 Two details of the implementation:
 
 - **Growth is a trend.** It is the least-squares slope of the series over the judged window, times
   the window's length, so a burst caught in one sample decides nothing.
-- **The limit is at least one message.** Below 0.2/s, 5 seconds' worth is less than one message,
-  and a single message being handled at the end of the window would fail the step.
+- **The limit is at least one message.** Backlogs are whole messages. Below 0.2/s, 5 seconds'
+  worth is less than one message, and a single message being handled at the end of the window
+  would fail the step. A step judged against this minimum is marked `one-message minimum limit` in
+  the report.
+
+The minimum makes the rule looser at low rates. It lets a consumer fall behind by one message per
+judged window. Over the default 2 minutes that is 0.008 messages per second, which is 17% of a
+0.05/s step, where 5 seconds' worth would allow about 4%. A longer judged window tightens it
+again: `24 / rate` seconds after the warm-up give the same 4%, which is 8 minutes at 0.05/s. A ramp
+at these rates, such as the `shipped` baseline, should therefore use longer steps, for example
+`--step-duration 10m --warmup 2m`. The report's notes say when a run used the minimum.
 
 ## Reading a report
 
@@ -175,24 +206,49 @@ Two details of the implementation:
   store, git commit, host CPU count and the tool's CPU time. Locally the tool, the SQL container
   and a dozen services share one machine, so compare local numbers with each other, not with Azure.
 - **Result.** Valid or invalid, requests sent and accepted, the achieved rate, the last sustained
-  rate (ramp), drain time, and NimBus messages published and handled per transaction.
+  rate (ramp), drain time, and an estimate of NimBus messages published and handled per
+  transaction. The estimate divides the Monitor feed's per-minute totals, from the minute the run
+  started in to the minute it ended in, by the accepted requests. The feed does not attribute
+  messages to a run, so the figure includes any other traffic in those minutes; the switch turns
+  the recurring partner leads off for that reason. It is missing when the run is longer than the
+  feed's hour.
 - **Latency.** p50, p95, p99 and max, computed exactly from every sample, for the round trip and
   for crm-api's response to the POST.
 - **Steps.** Per step: rate, requests, send lag, achieved rate, round-trip p95 and the verdict.
 - **Queues.** Every subscription that held a message: peak backlog, backlog when sending stopped,
-  and the **drain rate**, which is how fast that backlog fell afterwards. For a subscription
-  nothing feeds any more, the drain rate is its measured ceiling. For one still fed from upstream,
-  it is a lower bound. Compare it with the predictions above.
+  and the **observed drain rate**, which is how fast that backlog fell afterwards. See
+  [what the runs can say about a ceiling](#what-the-runs-can-say-about-a-ceiling).
 - **Correctness.** The checks below.
 - **Unresolved at the end.** Endpoints with Failed, Deferred, Pending or dead-lettered messages,
   from the Monitor feed.
 - **Settings.** The receiver and outbox settings the target reported.
 
-`samples.csv` holds the 5-second series, one column pair (active, dead-letter) per subscription,
-ready for a spreadsheet. The latency meters NimBus already emits (`nimbus.message.queue_wait`,
+`samples.csv` holds the 5-second series, ready for a spreadsheet. Each row starts with the run's
+counters and totals (`outbox_pending`, `outbox_parked`, `total_active`, `total_scheduled`). Then
+come a column pair (active, dead-letter) per subscription, a scheduled column per topic, and the
+Monitor feed's five counts per endpoint. A cell is empty when that read gave no answer for the
+sample. The latency meters NimBus already emits (`nimbus.message.queue_wait`,
 `process.duration`, `e2e_latency`, `nimbus.resolver.write.duration`,
 `nimbus.store.operation.duration`, `nimbus.outbox.dispatch.duration`) are in the Aspire dashboard
 for the same period.
+
+### What the runs can say about a ceiling
+
+The observed drain rate is net: messages handled less messages that still arrived. It equals the
+subscription's ceiling only when nothing upstream fed it during the drain. Where upstream was still
+delivering, it is a lower bound. A dash means fewer than 10 messages were waiting when sending
+stopped, which is too few to measure.
+
+A ramp stops at the first step that is not sustained, so it tests one ceiling: that of the consumer
+named in **stopped by**. That ceiling lies between the last sustained rate and the failed rate,
+each times the messages that consumer receives per transaction. The faster consumers usually have
+too little backlog at that point for a drain rate.
+
+To observe the others:
+
+- run a `burst`, which puts a backlog on every subscription at once and gives each a drain rate; or
+- raise the slowest host with an override (for example `LoadTest__DataPlatformAdapter__*` on the
+  `shipped` preset) and ramp again, so the next consumer becomes the limit.
 
 ### Correctness checks
 
@@ -200,12 +256,20 @@ Load that loses or duplicates messages is not capacity, so every report carries 
 
 | Check | Passes when |
 |---|---|
+| crm-api accepted requests | at least one request was accepted. In `smoke` the check is "crm-api accepted every request" and one refusal fails it. Without it, a target that refused everything would pass, because nothing created means nothing lost |
 | drained | every subscription and the outbox emptied before the drain timeout |
 | every accepted request created an account | crm-api created as many accounts as it accepted requests |
 | created = linked | every account came back linked to an ERP customer |
-| exactly one ERP customer per CRM account | no CRM account has two ERP customers, and none is missing |
+| exactly one ERP customer per CRM account, and the link names it | matched by id: every CRM account has one ERP customer that names it, the account's link is that customer, and no ERP customer of the run names another account or none |
+| no parked outbox rows | the outbox dispatcher gave up on no row during the run |
 | no dead-lettered messages | no subscription's dead-letter count rose, and the Monitor feed recorded none |
 | no Failed messages | the Monitor feed recorded no new Failed message |
+| every step could be judged | the broker and the outbox were observed for long enough in every step |
+
+The dead-letter and Failed checks compare a read at the start with a read at the end. A count that
+could not be read is not treated as zero. If the broker cannot be read at the end, or the Monitor
+feed answers only with a stale value (its own read of the message store failed), the check fails
+and says why. The tool also refuses to start while the Monitor feed is stale.
 
 The tool exits with 0 when the run is valid and every check passes, with 2 when it is not, and
 with 1 on an error.

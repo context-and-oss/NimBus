@@ -8,9 +8,10 @@ namespace CrmErpDemo.LoadTest.Analysis;
 /// <param name="PeakDeadLetter">The largest dead-letter count sampled.</param>
 /// <param name="ActiveAtSendEnd">The backlog when sending stopped.</param>
 /// <param name="DrainRate">
-/// How fast the backlog fell after sending stopped, in messages per second: a measured ceiling for a
-/// subscription nothing feeds any more, and a lower bound for one still fed from upstream. Null when
-/// the backlog at the end of sending was too small to measure.
+/// The observed drain rate: how fast the backlog fell after sending stopped, in messages per second.
+/// It is net of whatever still arrived, so it is the subscription's ceiling only when nothing
+/// upstream fed it any more, and a lower bound otherwise. Null when the backlog at the end of sending
+/// was too small to measure.
 /// </param>
 internal sealed record QueueSummary(string Queue, long PeakActive, long PeakDeadLetter, long ActiveAtSendEnd, double? DrainRate);
 
@@ -80,10 +81,12 @@ internal static class RunAnalysis
             : null;
 
     /// <summary>
-    /// Messages NimBus published and handled per accepted transaction, from the Monitor feed's
-    /// per-minute series: the minutes from the run's start to its end. Null when the run began more
-    /// than the feed's hour ago, or nothing was accepted. Includes whatever else ran in those minutes,
-    /// which is why the switch turns partner leads off.
+    /// An estimate of the messages NimBus published and handled per accepted transaction, from the
+    /// Monitor feed's per-minute series: every minute from the one the run started in to the one it
+    /// ended in, counted whole. It is not an exact count: it includes whatever else ran in those
+    /// minutes (which is why the switch turns partner leads off), and the feed does not attribute
+    /// messages to a run. Null when the run began more than the feed's hour ago, or nothing was
+    /// accepted.
     /// </summary>
     public static (double? Published, double? Handled) PerTransaction(
         IReadOnlyList<MonitorMinute> lastHour, DateTimeOffset runStart, DateTimeOffset runEnd, long accepted)

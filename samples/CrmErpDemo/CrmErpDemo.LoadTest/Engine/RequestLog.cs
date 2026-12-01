@@ -5,29 +5,47 @@ namespace CrmErpDemo.LoadTest.Engine;
 /// <summary>The outcome of one injected request.</summary>
 /// <param name="Sequence">Run-wide request number.</param>
 /// <param name="StepIndex">The step that issued it.</param>
-/// <param name="Issued">When it was issued, on the run clock.</param>
+/// <param name="Due">When the schedule wanted it sent, on the run clock.</param>
+/// <param name="Sent">
+/// When it was handed to the HTTP client, after any wait for a free connection; for a request that
+/// never got one, when it gave up.
+/// </param>
 /// <param name="Completed">When its response (or failure) arrived, on the run clock.</param>
 /// <param name="Accepted">True when the target accepted it.</param>
 /// <param name="Status">The HTTP status, or 0 when no response arrived.</param>
 /// <param name="Error">Why it failed, when it did.</param>
-internal sealed record RequestRecord(long Sequence, int StepIndex, TimeSpan Issued, TimeSpan Completed, bool Accepted, int Status, string? Error)
+internal sealed record RequestRecord(long Sequence, int StepIndex, TimeSpan Due, TimeSpan Sent, TimeSpan Completed, bool Accepted, int Status, string? Error)
 {
-    /// <summary>Milliseconds from issue to response.</summary>
-    public double DurationMs => (Completed - Issued).TotalMilliseconds;
+    /// <summary>Milliseconds from sending to the response: the target's response time, without the tool's own queue.</summary>
+    public double DurationMs => (Completed - Sent).TotalMilliseconds;
+
+    /// <summary>How long after its due time the request was sent: the scheduler's delay plus the wait for a free connection.</summary>
+    public TimeSpan Lag => Sent - Due;
 }
 
-/// <summary>Request counts for one step, or for the run.</summary>
-internal sealed record RequestStats(long Issued, long Completed, long Accepted, long Failed)
+/// <summary>Request counts for one step, part of a step, or the run.</summary>
+/// <param name="Issued">Requests the scheduler issued.</param>
+/// <param name="Completed">Requests with an outcome.</param>
+/// <param name="Accepted">Requests the target accepted.</param>
+/// <param name="Failed">Requests that failed.</param>
+/// <param name="Lagged">Requests sent later than the lag tolerance after their due time.</param>
+internal sealed record RequestStats(long Issued, long Completed, long Accepted, long Failed, long Lagged = 0)
 {
     /// <summary>Failed requests as a percentage of completed ones.</summary>
     public double FailedPercent => Completed == 0 ? 0 : 100.0 * Failed / Completed;
+
+    /// <summary>Requests sent late as a percentage of issued ones.</summary>
+    public double LagPercent => Issued == 0 ? 0 : 100.0 * Lagged / Issued;
+
+    /// <summary>Requests issued that have no outcome yet.</summary>
+    public long Unresolved => Issued - Completed;
 }
 
 /// <summary>Thread-safe record of every request the run issued and how it ended.</summary>
 internal sealed class RequestLog
 {
     private readonly ConcurrentQueue<RequestRecord> _records = new();
-    private readonly ConcurrentDictionary<int, long> _issuedPerStep = new();
+    private readonly ConcurrentQueue<SendSlot> _slots = new();
     private readonly ConcurrentDictionary<string, int> _errors = new(StringComparer.Ordinal);
     private long _issued;
     private long _completed;
@@ -49,7 +67,7 @@ internal sealed class RequestLog
     public void OnIssued(SendSlot slot)
     {
         Interlocked.Increment(ref _issued);
-        _issuedPerStep.AddOrUpdate(slot.StepIndex, 1, (_, n) => n + 1);
+        _slots.Enqueue(slot);
     }
 
     /// <summary>Records a request's outcome.</summary>
@@ -73,16 +91,22 @@ internal sealed class RequestLog
     /// <summary>Failure reasons and how often each occurred.</summary>
     public IReadOnlyDictionary<string, int> Errors => new Dictionary<string, int>(_errors, StringComparer.Ordinal);
 
-    /// <summary>Counts for one step.</summary>
-    public RequestStats StatsFor(int stepIndex)
+    /// <summary>
+    /// Counts for one step: all of it, or only the requests due at or after <paramref name="dueFrom"/>
+    /// (the part the stop rule judges). <paramref name="lagTolerance"/> is how late a request may be
+    /// sent and still count as on time; null counts no lag, as for a burst, which has no schedule.
+    /// </summary>
+    public RequestStats StatsFor(int stepIndex, TimeSpan? dueFrom = null, TimeSpan? lagTolerance = null)
     {
-        var records = _records.Where(r => r.StepIndex == stepIndex).ToList();
+        var from = dueFrom ?? TimeSpan.MinValue;
+        var records = _records.Where(r => r.StepIndex == stepIndex && r.Due >= from).ToList();
         var accepted = records.Count(r => r.Accepted);
         return new RequestStats(
-            _issuedPerStep.GetValueOrDefault(stepIndex),
+            _slots.Count(s => s.StepIndex == stepIndex && s.Due >= from),
             records.Count,
             accepted,
-            records.Count - accepted);
+            records.Count - accepted,
+            lagTolerance is { } tolerance ? records.Count(r => r.Lag > tolerance) : 0);
     }
 
     /// <summary>Counts for the whole run.</summary>

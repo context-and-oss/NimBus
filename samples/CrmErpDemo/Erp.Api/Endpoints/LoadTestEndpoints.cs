@@ -10,16 +10,22 @@ namespace Erp.Api.Endpoints;
 /// </summary>
 public static class LoadTestEndpoints
 {
-    // Pending rows wait for the dispatcher; parked rows have given up and wait for an operator.
-    // NOLOCK: a gauge polled every 5 s must neither wait behind nor skip the dispatcher's claims.
-    private const string OutboxDepthSql = """
+    /// <summary>
+    /// The outbox depth query. Pending rows wait for the dispatcher; parked rows have given up and
+    /// wait for an operator. It is a committed read, like the outbox's own pending count: the
+    /// dispatcher claims and marks rows in short transactions, and a dirty read could show a row as
+    /// gone before that change commits. The WHERE clause matches the outbox's filtered indexes, so
+    /// dispatched history is not scanned.
+    /// </summary>
+    public const string OutboxDepthSql = """
         SELECT
-            CAST(COUNT_BIG(CASE WHEN [DispatchedAtUtc] IS NULL AND [ParkedAtUtc] IS NULL THEN 1 END) AS BIGINT) AS [Pending],
-            CAST(COUNT_BIG(CASE WHEN [DispatchedAtUtc] IS NULL AND [ParkedAtUtc] IS NOT NULL THEN 1 END) AS BIGINT) AS [Parked],
+            COUNT_BIG(CASE WHEN [ParkedAtUtc] IS NULL THEN 1 END) AS [Pending],
+            COUNT_BIG(CASE WHEN [ParkedAtUtc] IS NOT NULL THEN 1 END) AS [Parked],
             DATEDIFF_BIG(millisecond,
-                MIN(CASE WHEN [DispatchedAtUtc] IS NULL AND [ParkedAtUtc] IS NULL THEN [CreatedAtUtc] END),
+                MIN(CASE WHEN [ParkedAtUtc] IS NULL THEN [CreatedAtUtc] END),
                 SYSUTCDATETIME()) AS [OldestPendingAgeMs]
-        FROM [nimbus].[OutboxMessages] WITH (NOLOCK)
+        FROM [nimbus].[OutboxMessages]
+        WHERE [DispatchedAtUtc] IS NULL
         """;
 
     /// <summary>Maps the routes when the switch is on; returns null and maps nothing otherwise.</summary>
@@ -34,18 +40,31 @@ public static class LoadTestEndpoints
         group.MapGet("/{runId}", async (string runId, bool? details, ErpDbContext db, CancellationToken cancellationToken) =>
         {
             if (!LoadTestSettings.IsValidRunId(runId))
-                return Results.BadRequest(new { error = "runId must be 1 to 32 letters or digits." });
+                return Results.BadRequest(new { error = LoadTestSettings.RunIdRule });
 
-            var prefix = LoadTestSettings.NamePrefix(runId);
-            var rows = await db.Customers.AsNoTracking()
-                .Where(c => c.LegalName.StartsWith(prefix))
-                .Select(c => new ErpLoadTestRow(c.Id, c.CrmAccountId, c.LegalName))
-                .ToListAsync(cancellationToken);
+            var rows = await RunCustomers(db, runId).ToListAsync(cancellationToken);
             var outbox = await ReadOutboxDepthAsync(db, cancellationToken);
             return Results.Ok(ErpLoadTestReport.From(runId, rows, outbox, details == true));
         });
 
         return group;
+    }
+
+    /// <summary>
+    /// The ERP customers of a run: those whose name carries the run's prefix, and any other customer
+    /// of the same CRM accounts, so a second customer under a different name still counts as a
+    /// duplicate.
+    /// </summary>
+    public static IQueryable<ErpLoadTestRow> RunCustomers(ErpDbContext db, string runId)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        var prefix = LoadTestSettings.NamePrefix(runId);
+        var runAccounts = db.Customers
+            .Where(c => c.LegalName.StartsWith(prefix) && c.CrmAccountId != null)
+            .Select(c => c.CrmAccountId);
+        return db.Customers.AsNoTracking()
+            .Where(c => c.LegalName.StartsWith(prefix) || runAccounts.Contains(c.CrmAccountId))
+            .Select(c => new ErpLoadTestRow(c.Id, c.CrmAccountId, c.LegalName));
     }
 
     private static async Task<OutboxDepth> ReadOutboxDepthAsync(ErpDbContext db, CancellationToken cancellationToken)
@@ -75,14 +94,18 @@ public sealed record OutboxDepth(long Pending, long Parked, long? OldestPendingA
 /// <summary>One ERP customer a load-test run created.</summary>
 public sealed record ErpLoadTestRow(Guid CustomerId, Guid? CrmAccountId, string LegalName);
 
+/// <summary>An ERP customer and the CRM account it names, for the tool to match against crm-api's links.</summary>
+public sealed record ErpLoadTestLink(Guid CustomerId, Guid? CrmAccountId);
+
 /// <summary>A run's ERP customers: how many per CRM account, and the name each ended with.</summary>
 /// <param name="RunId">The run.</param>
-/// <param name="Customers">ERP customers whose name carries the run's prefix.</param>
+/// <param name="Customers">The run's ERP customers (see <see cref="LoadTestEndpoints.RunCustomers"/>).</param>
 /// <param name="CrmAccounts">Distinct CRM accounts those customers belong to.</param>
 /// <param name="DuplicateAccounts">CRM accounts with more than one ERP customer.</param>
 /// <param name="WithoutCrmAccount">Customers that name no CRM account.</param>
 /// <param name="DuplicateAccountSample">Up to 20 of the duplicated CRM account ids.</param>
 /// <param name="Outbox">The outbox depth when the report was read.</param>
+/// <param name="Links">Every customer with the CRM account it names.</param>
 /// <param name="Versions">With <c>details=true</c>: per CRM account, the name its customer ended with.</param>
 public sealed record ErpLoadTestReport(
     string RunId,
@@ -92,6 +115,7 @@ public sealed record ErpLoadTestReport(
     int WithoutCrmAccount,
     IReadOnlyList<Guid> DuplicateAccountSample,
     OutboxDepth Outbox,
+    IReadOnlyList<ErpLoadTestLink> Links,
     IReadOnlyDictionary<Guid, string>? Versions)
 {
     /// <summary>Builds the report from the run's customer rows.</summary>
@@ -108,6 +132,7 @@ public sealed record ErpLoadTestReport(
             rows.Count(r => r.CrmAccountId is null),
             duplicates.Take(20).ToList(),
             outbox,
+            rows.Select(r => new ErpLoadTestLink(r.CustomerId, r.CrmAccountId)).ToList(),
             details ? byAccount.ToDictionary(g => g.Key, g => g.First().LegalName) : null);
     }
 }

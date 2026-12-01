@@ -38,7 +38,7 @@ internal static class ReportComparer
             Number("Drain s", a.DrainSeconds, b.DrainSeconds),
             Number("Peak outbox", a.PeakOutbox, b.PeakOutbox),
             Number("Peak backlog (largest subscription)", a.Queues.Select(q => (double?)q.PeakActive).Max(), b.Queues.Select(q => (double?)q.PeakActive).Max()),
-            Number("Messages handled per transaction", a.HandledPerTransaction, b.HandledPerTransaction),
+            Number("Messages handled per transaction (estimate)", a.HandledPerTransaction, b.HandledPerTransaction),
             Number("Send lag %", a.SendLagPercent, b.SendLagPercent),
             Text("Checks passed", Checks(a), Checks(b)),
         ];

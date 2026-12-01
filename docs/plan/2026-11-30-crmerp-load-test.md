@@ -316,3 +316,60 @@ None of these block PR 1 or PR 2.
 2. **Azure.** Subscription, region and a budget for PR 3.
 3. **Cosmos DB.** Is a Cosmos account available for the store comparison, and at what
    RU/s?
+
+## Addendum, 2026-12-01: changes after the first review
+
+A review of PR 1 against this plan found places where the implementation and the plan disagreed.
+Where the implementation was right, the plan changes here; this addendum overrides the text above.
+
+1. **The stop rule has a one-message minimum (Decision 7).** Backlogs are whole messages. Below
+   0.2 transactions per second, 5 seconds' worth of the rate is less than one message, and a single
+   message being handled at the end of the window would fail a healthy step. The growth limit is
+   therefore the larger of 5 seconds' worth of the injected rate and one message. The minimum is
+   looser at low rates: it lets a consumer fall behind by one message per judged window. A judged
+   window of `24 / rate` seconds restores the precision of the 5-second rule, so a low-rate ramp
+   uses longer steps (`--step-duration`, `--warmup`). Every verdict records whether the minimum
+   applied, and the report says so.
+2. **Messages per transaction is an estimate, not an exact count ("The exact message count per
+   transaction…", under "What the research found").** The tool measures from the outside, and the
+   Monitor feed does not attribute messages to a run. The figure is the feed's per-minute totals
+   over the run's minutes divided by the accepted requests. It includes any other traffic in those
+   minutes and is missing when the run is longer than the feed's hour. Every report labels it as
+   an estimate.
+3. **Ceilings are observed as drain rates, and a ramp tests one of them ("First baseline", PR 1).**
+   A drain rate is net of what still arrived, so it is a ceiling only for a subscription nothing
+   upstream still fed, and a lower bound otherwise. A ramp stops at the first consumer that falls
+   behind and brackets that consumer's ceiling only. The other predictions are tested with a
+   burst, or with a ramp in which the slower hosts are raised by overrides.
+   `load-test-results.md` records which run each observed figure came from.
+4. **Scheduled counts are per topic (Decision 4).** Service Bus reports scheduled messages on the
+   topic, not on a subscription. `samples.csv` holds, per sample, the active and dead-letter count
+   of every subscription, the scheduled count of every topic, the outbox's pending and parked rows,
+   and the Monitor feed's counts per endpoint.
+5. **The customer check matches by id, and parked outbox rows fail a run (Decision 5).** "Exactly
+   one ERP customer per CRM account" compares crm-api's links with erp-api's customers account by
+   account, because equal counts also fit two accounts linked to each other's customers. A new
+   check fails the run when the outbox dispatcher parked a row during it; a parked row never
+   reaches the broker, so an empty pending count alone does not mean the outbox drained.
+6. **Run ids are lowercase (Decision 4).** A run id is 1 to 32 lowercase letters or digits, and
+   not `outbox`. The databases match the `lt-{runId}-` prefix by their collation, which may ignore
+   case, and erp-api serves its outbox depth at the path a run id of `outbox` would take.
+
+7. **Send lag counts from when a request is sent (Decision 3).** The tool admits at most
+   `--connections` requests at a time and a request waits in the tool, not in the HTTP client's
+   connection pool, for a free connection. It is sent when it is admitted, and send lag is the time
+   from its due time to then. Lag therefore includes the wait for a connection, and the report
+   separates that from requests the scheduler itself issued late. A request with no connection
+   after the request timeout is given up as failed.
+8. **A step is judged on evidence (Decision 7).** The rule applies to the requests due after the
+   warm-up, and only once every one of them has an outcome: the tool waits for a step's outstanding
+   responses before judging it. The broker and the outbox must each have been read in at least 80%
+   of the judged window's samples. A step that fails no rule but lacks that evidence is not judged;
+   it is not sustained, the ramp stops, and the report says the target did not fail it.
+9. **Missing evidence fails a check (Decision 5).** A dead-letter or Failed count that could not
+   be read at the end of a run is unknown, not zero, and its check fails; a stale Monitor feed
+   counts as no read. A run must have had requests accepted, and `smoke` must have had every
+   request accepted. A step that could not be judged fails the run.
+
+Still open from the same review: the stop rule's test series are hand-made. A series captured from
+the emulator is added with the first baseline, which needs Docker.

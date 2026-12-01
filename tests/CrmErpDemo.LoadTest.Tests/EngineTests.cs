@@ -223,9 +223,9 @@ public sealed class RequestLogTests
     {
         var log = new RequestLog();
         for (var i = 0; i < 4; i++) log.OnIssued(new SendSlot(i, i < 2 ? 0 : 1, TimeSpan.Zero, TimeSpan.Zero));
-        log.OnCompleted(new RequestRecord(0, 0, TimeSpan.Zero, TimeSpan.FromMilliseconds(30), true, 201, null));
-        log.OnCompleted(new RequestRecord(1, 0, TimeSpan.Zero, TimeSpan.FromMilliseconds(30), false, 500, "HTTP 500"));
-        log.OnCompleted(new RequestRecord(2, 1, TimeSpan.Zero, TimeSpan.FromMilliseconds(30), true, 201, null));
+        log.OnCompleted(new RequestRecord(0, 0, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.FromMilliseconds(30), true, 201, null));
+        log.OnCompleted(new RequestRecord(1, 0, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.FromMilliseconds(30), false, 500, "HTTP 500"));
+        log.OnCompleted(new RequestRecord(2, 1, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.FromMilliseconds(30), true, 201, null));
 
         Assert.AreEqual(new RequestStats(2, 2, 1, 1), log.StatsFor(0));
         Assert.AreEqual(new RequestStats(2, 1, 1, 0), log.StatsFor(1));
@@ -233,5 +233,40 @@ public sealed class RequestLogTests
         Assert.AreEqual(1, log.InFlight);
         Assert.AreEqual(1, log.Errors["HTTP 500"]);
         Assert.AreEqual(30, log.Records[0].DurationMs);
+        Assert.AreEqual(1, log.StatsFor(1).Unresolved, "Issued, and no outcome yet.");
+    }
+
+    [TestMethod]
+    public void The_judged_part_of_a_step_leaves_out_requests_due_in_the_warmup()
+    {
+        // One step, warm-up to 60 s: a failure and a late send before it, one of each after it.
+        var log = new RequestLog();
+        (double Due, double Sent, bool Accepted)[] requests =
+        [
+            (10, 10, false), (20, 25, true), (70, 70, true), (80, 80, false), (90, 90.2, true), (100, 100.01, true),
+        ];
+        for (var i = 0; i < requests.Length; i++)
+        {
+            var (due, sent, accepted) = requests[i];
+            log.OnIssued(new SendSlot(i, 0, TimeSpan.FromSeconds(due), TimeSpan.FromSeconds(due)));
+            log.OnCompleted(new RequestRecord(i, 0, TimeSpan.FromSeconds(due), TimeSpan.FromSeconds(sent), TimeSpan.FromSeconds(sent + 0.03), accepted, accepted ? 201 : 500, null));
+        }
+
+        var judged = log.StatsFor(0, TimeSpan.FromSeconds(60), TimeSpan.FromMilliseconds(50));
+        var whole = log.StatsFor(0, lagTolerance: TimeSpan.FromMilliseconds(50));
+
+        Assert.AreEqual(new RequestStats(4, 4, 3, 1, 1), judged, "Only the 200 ms wait counts; 10 ms is within the tolerance.");
+        Assert.AreEqual(new RequestStats(6, 6, 4, 2, 2), whole);
+        Assert.AreEqual(25.0, judged.LagPercent);
+        Assert.AreEqual(0, log.StatsFor(0, TimeSpan.FromSeconds(60)).Lagged, "Without a tolerance (a burst) nothing lags.");
+    }
+
+    [TestMethod]
+    public void A_request_is_timed_from_when_it_was_sent_and_lags_from_when_it_was_due()
+    {
+        var record = new RequestRecord(0, 0, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(3.25), true, 201, null);
+
+        Assert.AreEqual(250, record.DurationMs, "The wait for a connection is not the target's response time.");
+        Assert.AreEqual(TimeSpan.FromSeconds(2), record.Lag);
     }
 }

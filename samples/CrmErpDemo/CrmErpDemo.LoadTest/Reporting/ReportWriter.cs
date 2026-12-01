@@ -67,14 +67,16 @@ internal static class ReportWriter
         md.Append("## Result\n\n");
         md.Append(s.Valid
             ? "- **Valid run**: the tool kept to its schedule.\n"
-            : $"- **Invalid run**: {Num(s.SendLagPercent)}% of requests were issued late (more than {Num(s.LagToleranceMs)} ms); the tool, not the target, was the limit.\n");
-        md.Append(Invariant, $"- Sent {s.Issued} requests in {Num(s.SendSeconds)} s; crm-api accepted {s.Accepted} ({Num(s.AchievedRate)}/s), {s.FailedRequests} failed. Send lag {Num(s.SendLagPercent)}%.\n");
+            : $"- **Invalid run**: {Num(s.SendLagPercent)}% of requests were sent late (more than {Num(s.LagToleranceMs)} ms after they were due), so the scheduled rate was not offered. {LagCause(s)}\n");
+        md.Append(Invariant, $"- Sent {s.Issued} requests in {Num(s.SendSeconds)} s; crm-api accepted {s.Accepted} ({Num(s.AchievedRate)}/s), {s.FailedRequests} failed. Send lag {Num(s.SendLagPercent)}%: {Num(s.SchedulerLagPercent)}% issued late by the scheduler, the rest waiting for a free connection.\n");
         if (s.Scenario == "ramp")
         {
             md.Append(s.LastSustainedRate is { } sustained
                 ? $"- **Last sustained rate: {Num(sustained)} transactions/s.**\n"
                 : "- **No step was sustained.**\n");
-            if (s.StoppedAtRate is { } stoppedAt)
+            if (s.StoppedAtRate is { } unjudgedAt && s.StoppedWithoutVerdict)
+                md.Append(Invariant, $"- **Stopped at {Num(unjudgedAt)}/s without a verdict**: the step could not be judged ({string.Join("; ", s.StopReasons)}). The target did not fail it; the last sustained rate is only the highest rate this run could confirm.\n");
+            else if (s.StoppedAtRate is { } stoppedAt)
                 md.Append(Invariant, $"- Stopped at {Num(stoppedAt)}/s; the series that grew most was `{s.StoppedBy ?? "none"}`: {string.Join("; ", s.StopReasons)}.\n");
             else
                 md.Append("- Every step was sustained; the ramp ran out of steps before the target did.\n");
@@ -84,8 +86,9 @@ internal static class ReportWriter
             ? $"- Drained in {Num(drain)} s after the last request.\n"
             : "- **Did not drain** before the timeout.\n");
         md.Append(s.HandledPerTransaction is { } handled
-            ? $"- Messages per transaction (Monitor feed): {Num(s.PublishedPerTransaction ?? 0)} published, {Num(handled)} handled.\n"
-            : "- Messages per transaction: not measured (Monitor feed unavailable, or the run is longer than its hour).\n");
+            ? $"- Messages per transaction, estimated: {Num(s.PublishedPerTransaction ?? 0)} published, {Num(handled)} handled. " +
+              "From the Monitor feed's per-minute totals over the run's minutes, so it includes any other traffic in those minutes.\n"
+            : "- Messages per transaction: not estimated (Monitor feed unavailable, or the run is longer than its hour).\n");
         md.Append('\n');
 
         md.Append("## Latency (ms)\n\n| | Count | p50 | p95 | p99 | Max |\n|---|---:|---:|---:|---:|---:|\n");
@@ -99,7 +102,14 @@ internal static class ReportWriter
             md.Append("|---:|---:|---:|---:|---:|---:|---:|---:|---|\n");
             foreach (var step in s.Steps)
             {
-                var verdict = step.Verdict is null ? "n/a" : step.Verdict.Sustained ? "sustained" : "**failed**: " + string.Join("; ", step.Verdict.Reasons);
+                var verdict = step.Verdict switch
+                {
+                    null => "n/a",
+                    { Sustained: true } => "sustained",
+                    { Inconclusive: true } => "**not judged**: " + string.Join("; ", step.Verdict.Reasons),
+                    _ => "**failed**: " + string.Join("; ", step.Verdict.Reasons),
+                };
+                if (step.Verdict is { MinimumLimitApplied: true }) verdict += " (one-message minimum limit)";
                 md.Append(Invariant, $"| {step.Index + 1} | {Num(step.Rate)} | {step.Issued} | {step.Accepted} | {step.Failed} | {Num(step.SendLagPercent)} | {Num(step.AchievedRate)} | {(step.RoundTripLatency is { } l ? Num(l.P95) : "–")} | {verdict} |\n");
             }
 
@@ -113,9 +123,10 @@ internal static class ReportWriter
         }
         else
         {
-            md.Append("| Subscription | Peak backlog | Backlog at send end | Drain rate msg/s | Peak dead-letter |\n|---|---:|---:|---:|---:|\n");
+            md.Append("| Subscription | Peak backlog | Backlog at send end | Observed drain rate msg/s | Peak dead-letter |\n|---|---:|---:|---:|---:|\n");
             foreach (var queue in s.Queues)
                 md.Append(Invariant, $"| `{queue.Queue}` | {queue.PeakActive} | {queue.ActiveAtSendEnd} | {(queue.DrainRate is { } rate ? Num(rate) : "–")} | {queue.PeakDeadLetter} |\n");
+            md.Append(Invariant, $"\nThe observed drain rate is how fast the backlog fell after sending stopped. It is the subscription's ceiling only when nothing upstream still fed it; otherwise it is a lower bound. A dash means fewer than {Analysis.RunAnalysis.MinimumDrainBacklog} messages were waiting, too few to measure.\n");
         }
 
         md.Append(Invariant, $"\nPeak erp-api outbox depth: {(s.PeakOutbox is { } outbox ? outbox.ToString(Invariant) : "not read")}.\n\n");
@@ -153,27 +164,56 @@ internal static class ReportWriter
         return md.ToString();
     }
 
+    /// <summary>The columns every row of <c>samples.csv</c> starts with.</summary>
+    public const string CsvFixedColumns =
+        "elapsed_s,phase,step,target_rate,issued,completed,failed,outbox_pending,outbox_parked,total_active,total_scheduled";
+
     /// <summary>
-    /// The 5-second series: one row per sample, run counters first, then the active and dead-letter
-    /// count of every subscription seen in any sample.
+    /// The 5-second series: one row per sample. Run counters and totals first, then for every
+    /// subscription seen in any sample its active and dead-letter count, for every topic its
+    /// scheduled count (Service Bus counts scheduled messages per topic, not per subscription), and
+    /// for every endpoint the Monitor feed's Failed, Deferred, Pending, dead-lettered and
+    /// blocked-session counts. A cell is empty when that observer gave no answer for the sample.
     /// </summary>
     public static string Csv(IReadOnlyList<Sample> samples)
     {
         ArgumentNullException.ThrowIfNull(samples);
         var keys = samples.Where(s => s.Broker is not null).SelectMany(s => s.Broker!.Queues.Select(q => q.Key))
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        var topics = samples.Where(s => s.Broker is not null).SelectMany(s => s.Broker!.ScheduledByTopic.Keys)
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        var endpoints = samples.Where(s => s.Endpoints is not null).SelectMany(s => s.Endpoints!.Select(e => e.EndpointId))
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
         var csv = new StringBuilder();
-        csv.Append("elapsed_s,phase,step,target_rate,issued,completed,failed,outbox_pending,total_active");
+        csv.Append(CsvFixedColumns);
         foreach (var key in keys) csv.Append(',').Append(Field($"{key} active")).Append(',').Append(Field($"{key} dead-letter"));
+        foreach (var topic in topics) csv.Append(',').Append(Field($"{topic} scheduled"));
+        foreach (var endpoint in endpoints)
+        {
+            foreach (var column in MonitorColumns) csv.Append(',').Append(Field($"{endpoint} {column}"));
+        }
+
         csv.Append('\n');
         foreach (var sample in samples)
         {
             var queues = sample.Broker?.Queues.ToDictionary(q => q.Key, StringComparer.Ordinal);
-            csv.Append(Invariant, $"{sample.Elapsed.TotalSeconds:0.0},{sample.Phase},{(sample.StepIndex is { } step ? (step + 1).ToString(Invariant) : "")},{Num(sample.TargetRate)},{sample.Issued},{sample.Completed},{sample.Failed},{sample.OutboxPending?.ToString(Invariant)},{sample.TotalActive?.ToString(Invariant)}");
+            var outcomes = sample.Endpoints?.ToDictionary(e => e.EndpointId, StringComparer.Ordinal);
+            csv.Append(Invariant, $"{sample.Elapsed.TotalSeconds:0.0},{sample.Phase},{(sample.StepIndex is { } step ? (step + 1).ToString(Invariant) : "")},{Num(sample.TargetRate)},{sample.Issued},{sample.Completed},{sample.Failed},{sample.OutboxPending?.ToString(Invariant)},{sample.OutboxParked?.ToString(Invariant)},{sample.TotalActive?.ToString(Invariant)},{sample.TotalScheduled?.ToString(Invariant)}");
             foreach (var key in keys)
             {
                 var queue = queues?.GetValueOrDefault(key);
                 csv.Append(',').Append(queue?.Active.ToString(Invariant)).Append(',').Append(queue?.DeadLetter.ToString(Invariant));
+            }
+
+            foreach (var topic in topics)
+                csv.Append(',').Append(sample.Broker is { } broker && broker.ScheduledByTopic.TryGetValue(topic, out var scheduled) ? scheduled.ToString(Invariant) : "");
+
+            foreach (var endpoint in endpoints)
+            {
+                var o = outcomes?.GetValueOrDefault(endpoint);
+                csv.Append(',').Append(o?.Failed.ToString(Invariant)).Append(',').Append(o?.Deferred.ToString(Invariant))
+                    .Append(',').Append(o?.Pending.ToString(Invariant)).Append(',').Append(o?.DeadLettered.ToString(Invariant))
+                    .Append(',').Append(o?.BlockedSessions?.ToString(Invariant));
             }
 
             csv.Append('\n');
@@ -182,9 +222,17 @@ internal static class ReportWriter
         return csv.ToString();
     }
 
+    /// <summary>The per-endpoint Monitor feed columns of <c>samples.csv</c>, in order.</summary>
+    public static readonly IReadOnlyList<string> MonitorColumns = ["failed", "deferred", "pending", "dead-lettered", "blocked-sessions"];
+
     /// <summary>A number with at most two decimals; infinity as "burst".</summary>
     public static string Num(double value) =>
         double.IsPositiveInfinity(value) ? "burst" : value.ToString("0.##", Invariant);
+
+    // Which half of the lag was larger decides what to tell the reader to do about it.
+    private static string LagCause(RunSummary s) => s.SchedulerLagPercent * 2 >= s.SendLagPercent
+        ? "The tool, not the target, was the limit: the scheduler itself issued most of them late."
+        : "Most of them waited for a free connection to crm-api: every connection was busy with a slow response, so the responses, not the schedule, set the rate. Raise --connections to keep offering the load.";
 
     private static string LatencyRow(string label, LatencySummary? latency) => latency is null
         ? $"| {label} | 0 | – | – | – | – |\n"

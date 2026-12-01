@@ -168,7 +168,7 @@ public sealed class RoundTripInjectorTests
         var handler = new StubHandler(_ => new HttpResponseMessage(Interlocked.Increment(ref calls) == 3 ? HttpStatusCode.InternalServerError : HttpStatusCode.Created));
         using var http = new HttpClient(handler) { BaseAddress = new Uri("http://crm-api.test/") };
         var log = new RequestLog();
-        var injector = new RoundTripInjector(http, "r1", ["DK", "DE"], new ManualClock(), log);
+        using var injector = new RoundTripInjector(http, "r1", ["DK", "DE"], new ManualClock(), log, 8, TimeSpan.FromSeconds(30));
 
         await Task.WhenAll(Enumerable.Range(0, 3).Select(i => injector.Fire(new SendSlot(i, 0, TimeSpan.Zero, TimeSpan.Zero), CancellationToken.None)));
 
@@ -187,18 +187,157 @@ public sealed class RoundTripInjectorTests
         var handler = new StubHandler(_ => throw new HttpRequestException("connection refused"));
         using var http = new HttpClient(handler) { BaseAddress = new Uri("http://crm-api.test/") };
         var log = new RequestLog();
-        var injector = new RoundTripInjector(http, "r1", ["DK"], new ManualClock(), log);
+        using var injector = new RoundTripInjector(http, "r1", ["DK"], new ManualClock(), log, 8, TimeSpan.FromSeconds(30));
 
         await injector.Fire(new SendSlot(0, 0, TimeSpan.Zero, TimeSpan.Zero), CancellationToken.None);
 
         Assert.AreEqual(1, log.Failed);
         StringAssert.Contains(log.Errors.Keys.Single(), "connection refused", StringComparison.Ordinal);
     }
+
+    [TestMethod]
+    public async Task A_request_that_waits_for_a_free_connection_is_sent_late_and_counts_as_lag()
+    {
+        // One connection, and crm-api holds the first request for two seconds.
+        var handler = new GateHandler();
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://crm-api.test/") };
+        var clock = new ManualClock();
+        var log = new RequestLog();
+        using var injector = new RoundTripInjector(http, "r1", ["DK"], clock, log, maxInFlight: 1, TimeSpan.FromSeconds(30));
+
+        var first = injector.Fire(new SendSlot(0, 0, TimeSpan.Zero, TimeSpan.Zero), CancellationToken.None);
+        await handler.FirstRequestArrived;
+        var second = injector.Fire(new SendSlot(1, 0, TimeSpan.Zero, TimeSpan.Zero), CancellationToken.None);
+        clock.Advance(TimeSpan.FromSeconds(2));
+        handler.Open();
+        await Task.WhenAll(first, second);
+
+        var waited = log.Records.Single(r => r.Sequence == 1);
+        Assert.AreEqual(TimeSpan.FromSeconds(2), waited.Sent, "Sent when the connection came free, not when the scheduler issued it.");
+        Assert.AreEqual(TimeSpan.FromSeconds(2), waited.Lag);
+        Assert.AreEqual(0, waited.DurationMs, "Its own response was immediate.");
+        Assert.AreEqual(2000, log.Records.Single(r => r.Sequence == 0).DurationMs);
+        Assert.AreEqual(new RequestStats(2, 2, 2, 0, 1), log.StatsFor(0, lagTolerance: TimeSpan.FromMilliseconds(50)), "The scheduler issued both on time; one still went out late.");
+    }
+
+    [TestMethod]
+    public async Task A_request_that_gets_no_connection_in_time_is_given_up_without_being_sent()
+    {
+        var handler = new GateHandler();
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://crm-api.test/") };
+        var log = new RequestLog();
+        using var injector = new RoundTripInjector(http, "r1", ["DK"], new ManualClock(), log, maxInFlight: 1, TimeSpan.FromMilliseconds(50));
+
+        var first = injector.Fire(new SendSlot(0, 0, TimeSpan.Zero, TimeSpan.Zero), CancellationToken.None);
+        await handler.FirstRequestArrived;
+        await injector.Fire(new SendSlot(1, 0, TimeSpan.Zero, TimeSpan.Zero), CancellationToken.None);
+        handler.Open();
+        await first;
+
+        Assert.AreEqual(1, handler.Requests, "The second request never reached crm-api.");
+        Assert.AreEqual(new RequestStats(2, 2, 1, 1), log.Totals());
+        StringAssert.Contains(log.Errors.Keys.Single(), "no free connection to crm-api", StringComparison.Ordinal);
+    }
+
+    /// <summary>Holds every request until <see cref="Open"/>, then answers 201.</summary>
+    private sealed class GateHandler : HttpMessageHandler
+    {
+        private readonly TaskCompletionSource _arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _requests;
+
+        public Task FirstRequestArrived => _arrived.Task;
+
+        public int Requests => Volatile.Read(ref _requests);
+
+        public void Open() => _gate.TrySetResult();
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _requests);
+            _arrived.TrySetResult();
+            await _gate.Task.WaitAsync(cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.Created);
+        }
+    }
+}
+
+[TestClass]
+public sealed class RunOptionsTests
+{
+    private static readonly RunOptions Valid = new(
+        "local", "smoke", "roundtrip", new ScenarioOptions(null, null, null, TimeSpan.FromMinutes(3), TimeSpan.FromMinutes(1), 500),
+        ["DK"], 64, TimeSpan.FromSeconds(30), TimeSpan.FromMilliseconds(50), TimeSpan.FromSeconds(5), TimeSpan.FromMinutes(15),
+        "loadtest-results", null);
+
+    [TestMethod]
+    public void The_default_options_are_valid()
+    {
+        Valid.Validate();
+        (Valid with { RunId = "20261201120000ab12" }).Validate();
+    }
+
+    [TestMethod]
+    public async Task A_sample_interval_of_zero_is_refused_before_the_run_starts()
+    {
+        // The sampler steps along a grid of this interval; at zero it would never advance.
+        var exception = await Assert.ThrowsAsync<LoadTestException>(
+            () => LoadTestRunner.RunAsync(Valid with { SampleInterval = TimeSpan.Zero }, CancellationToken.None, CancellationToken.None));
+
+        StringAssert.Contains(exception.Message, "--sample-interval", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    [DataRow("outbox", DisplayName = "erp-api's /outbox route would answer instead of the run report")]
+    [DataRow("Run1", DisplayName = "upper case: a database that ignores case would mix it with run1")]
+    [DataRow("run-1")]
+    public async Task A_run_id_the_routes_cannot_serve_is_refused_before_the_run_starts(string runId)
+    {
+        var exception = await Assert.ThrowsAsync<LoadTestException>(
+            () => LoadTestRunner.RunAsync(Valid with { RunId = runId }, CancellationToken.None, CancellationToken.None));
+
+        StringAssert.Contains(exception.Message, "--run-id", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void The_generated_run_id_is_valid()
+    {
+        Assert.IsTrue(CrmErpDemo.Contracts.LoadTest.LoadTestSettings.IsValidRunId(LoadTestRunner.NewRunId()));
+    }
+
+    [TestMethod]
+    public void The_sampler_itself_refuses_an_interval_of_zero()
+    {
+        using var http = new HttpClient();
+        Assert.Throws<ArgumentOutOfRangeException>(() => new Sampler(
+            new ManualClock(), TimeSpan.Zero, null!, new TargetApiClient(http, http), new MonitorFeedClient(http), new RequestLog(), null));
+    }
 }
 
 [TestClass]
 public sealed class TargetClientTests
 {
+    [TestMethod]
+    public async Task The_run_reports_carry_each_account_and_customer_link()
+    {
+        var account = Guid.NewGuid();
+        var customer = Guid.NewGuid();
+        var crmJson = $$"""{"runId":"r1","created":1,"linked":1,"latencies":[{"sequence":0,"latencyMs":420}],"links":[{"accountId":"{{account}}","erpCustomerId":"{{customer}}"}]}""";
+        var erpJson = $$"""{"runId":"r1","customers":1,"crmAccounts":1,"duplicateAccounts":0,"withoutCrmAccount":0,"duplicateAccountSample":[],"outbox":{"pending":0,"parked":2,"oldestPendingAgeMs":null},"links":[{"customerId":"{{customer}}","crmAccountId":"{{account}}"}],"versions":null}""";
+        var crmHandler = new StubHandler(_ => Json(crmJson));
+        using var crm = new HttpClient(crmHandler) { BaseAddress = new Uri("http://crm-api.test/") };
+        using var erp = new HttpClient(new StubHandler(_ => Json(erpJson))) { BaseAddress = new Uri("http://erp-api.test/") };
+        var api = new TargetApiClient(crm, erp);
+
+        var crmRun = await api.GetCrmRunAsync("r1", CancellationToken.None);
+        var erpRun = await api.GetErpRunAsync("r1", CancellationToken.None);
+
+        Assert.AreEqual("/api/admin/load-test/r1", crmHandler.Requests.Single().Path);
+        Assert.AreEqual(new CrmLink(account, customer), crmRun.Links.Single());
+        Assert.AreEqual(new ErpLink(customer, account), erpRun.Links.Single());
+        Assert.AreEqual(2, erpRun.Outbox.Parked);
+    }
+
     [TestMethod]
     public async Task A_target_without_the_switch_is_refused()
     {
