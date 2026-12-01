@@ -559,8 +559,30 @@ internal sealed class InfrastructureDeployer
         var existing = await _az.TryRunAsync(
             new[] { "sql", "server", "firewall-rule", "show", "--resource-group", resourceGroupName, "--server", serverName, "--name", AllowAllAzureRuleName, "--output", "json" },
             cancellationToken).ConfigureAwait(false);
-        return existing.Succeeded && !string.IsNullOrWhiteSpace(existing.StandardOutput) && !existing.StandardOutput.TrimStart().StartsWith('[');
+        if (!existing.Succeeded)
+        {
+            // Only a confirmed "not found" means the rule is gone. Any other failure
+            // (authorization, a transient error) must not read as absent, or the run would
+            // report success while the rule still admits every Azure tenant.
+            if (IsResourceNotFound(existing.StandardError))
+            {
+                return false;
+            }
+
+            throw new CommandException(
+                $"Could not read the '{AllowAllAzureRuleName}' firewall rule of '{serverName}', so the run cannot tell whether it still admits every Azure tenant. " +
+                $"Rerun the same command once this is fixed.{Environment.NewLine}{existing.StandardError}".TrimEnd());
+        }
+
+        return !string.IsNullOrWhiteSpace(existing.StandardOutput) && !existing.StandardOutput.TrimStart().StartsWith('[');
     }
+
+    /// <summary>
+    /// True when az reports that the resource (or its parent) does not exist, as opposed to an
+    /// authorization or transient failure. Matches ParentResourceNotFound too.
+    /// </summary>
+    private static bool IsResourceNotFound(string standardError) =>
+        standardError.Contains("ResourceNotFound", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The inputs of the WebApp deployment read from the core deployment's resources.</summary>
     private async Task<WebAppInputs> ReadWebAppInputsAsync(InfrastructureOptions options, DeploymentNames names, CancellationToken cancellationToken)

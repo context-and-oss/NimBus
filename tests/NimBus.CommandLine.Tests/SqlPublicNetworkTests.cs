@@ -170,6 +170,41 @@ public sealed class SqlPublicNetworkTests
         Assert.IsTrue(fake.FirewallRules.ContainsKey("AllowAllWindowsAzureIps"));
     }
 
+    /// <summary>
+    /// A lookup that fails for any reason but "not found" (authorization, a transient error)
+    /// must not read as "the rule is gone": the run fails with az's error and a rerun retries.
+    /// </summary>
+    [TestMethod]
+    public async Task A_failed_allow_all_rule_lookup_fails_the_run_and_leaves_the_rule()
+    {
+        var fake = new SqlDeploymentFake().WithPasswordServer();
+        fake.FailWhen = arguments => IsAllowAllRuleLookup(arguments);
+        fake.Cli.ErrorFor = _ => "ERROR: (AuthorizationFailed) The client does not have authorization to perform action 'Microsoft.Sql/servers/firewallRules/read'.";
+
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() => fake.Deployer().ApplyAsync(SqlDeploymentFake.PasswordOptions(), CancellationToken.None));
+
+        Assert.Contains("AllowAllWindowsAzureIps", error.Message, StringComparison.Ordinal);
+        Assert.Contains("AuthorizationFailed", error.Message, StringComparison.Ordinal);
+        Assert.IsTrue(fake.FirewallRules.ContainsKey("AllowAllWindowsAzureIps"));
+        Assert.DoesNotContain(c => c.Contains("firewall-rule") && c.Contains("delete"), fake.Commands);
+    }
+
+    [TestMethod]
+    public async Task A_not_found_allow_all_rule_lookup_counts_as_no_rule()
+    {
+        var fake = new SqlDeploymentFake().WithPasswordServer();
+        fake.FirewallRules.Remove("AllowAllWindowsAzureIps");
+        fake.FailWhen = arguments => IsAllowAllRuleLookup(arguments);
+        fake.Cli.ErrorFor = _ => "ERROR: (ResourceNotFound) The Resource 'Microsoft.Sql/servers/sql-nimbus-dev/firewallRules/AllowAllWindowsAzureIps' under resource group 'rg-nimbus-dev' was not found.";
+
+        await fake.Deployer().ApplyAsync(SqlDeploymentFake.PasswordOptions(), CancellationToken.None);
+
+        Assert.DoesNotContain(c => c.Contains("firewall-rule") && c.Contains("delete") && c.Contains("AllowAllWindowsAzureIps"), fake.Commands);
+    }
+
+    private static bool IsAllowAllRuleLookup(IReadOnlyList<string> arguments) =>
+        arguments.Contains("firewall-rule") && arguments.Contains("show") && arguments.Contains("AllowAllWindowsAzureIps");
+
     [TestMethod]
     public async Task The_transition_keeps_an_existing_allow_all_rule_and_says_so()
     {
