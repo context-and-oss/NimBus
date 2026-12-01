@@ -94,6 +94,84 @@ public class ReportToolsTests
     }
 
     [TestMethod]
+    public async Task Reports_page_with_a_cursor_bound_to_the_ticket()
+    {
+        await using var host = await StartAsync(new McpTestHost.StubAccess { Contributor = true });
+        var store = host.Get<InMemoryMessageStore>();
+        for (var i = 0; i < 120; i++)
+            await store.SetEventReport(Endpoint, $"evt-{i:D3}", true, "agent", "DQ-8");
+        await using var client = await host.CreateClientAsync();
+
+        var seen = new List<string>();
+        var sizes = new List<int>();
+        string? cursor = null;
+        string? firstCursor = null;
+        do
+        {
+            var page = await CallAsync(client, "nimbus_find_reports", new() { ["endpointId"] = Endpoint, ["ticketId"] = "DQ-8", ["cursor"] = cursor });
+            var rows = page.GetProperty("reports").EnumerateArray().Select(r => r.GetProperty("eventId").GetString()!).ToList();
+            sizes.Add(rows.Count);
+            seen.AddRange(rows);
+            cursor = page.TryGetProperty("nextCursor", out var next) && next.ValueKind == JsonValueKind.String ? next.GetString() : null;
+            firstCursor ??= cursor;
+        }
+        while (cursor is not null && sizes.Count < 5);
+
+        CollectionAssert.AreEqual(new[] { 50, 50, 20 }, sizes);
+        Assert.HasCount(120, seen.Distinct().ToList(), "every report once");
+
+        var reused = await client.CallToolAsync("nimbus_find_reports", new Dictionary<string, object?> { ["endpointId"] = Endpoint, ["ticketId"] = "DQ-9", ["cursor"] = firstCursor });
+        AssertError(reused, "InvalidCursor");
+    }
+
+    [TestMethod]
+    public async Task Resubmit_by_ticket_selects_failed_messages_past_the_newest_reports_and_counts_the_rest()
+    {
+        await using var host = await StartAsync(new McpTestHost.StubAccess { Contributor = true });
+        var store = host.Get<InMemoryMessageStore>();
+        // 60 failures reported first, then 30 newer reports of messages no longer tracked.
+        for (var i = 0; i < 60; i++)
+        {
+            await SeedFailureAsync(store, $"evt-f{i:D2}", "Address was null");
+            await store.SetEventReport(Endpoint, $"evt-f{i:D2}", true, "agent", "BUG-20");
+        }
+        for (var i = 0; i < 30; i++)
+            await store.SetEventReport(Endpoint, $"evt-g{i:D2}", true, "agent", "BUG-20");
+        await using var client = await host.CreateClientAsync();
+
+        var prepared = await CallAsync(client, "nimbus_prepare_action", new() { ["action"] = "resubmit", ["endpointId"] = Endpoint, ["ticketId"] = "BUG-20" });
+
+        Assert.AreEqual(50, prepared.GetProperty("affectedMessages").GetInt32());
+        Assert.IsTrue(prepared.GetProperty("members").EnumerateArray().All(m => m.GetString()!.StartsWith("evt-f", StringComparison.Ordinal)));
+        Assert.AreEqual(10, prepared.GetProperty("remainingFailed").GetInt32());
+        Assert.IsTrue(prepared.GetProperty("remainingComplete").GetBoolean());
+    }
+
+    [TestMethod]
+    public async Task Resubmit_by_ticket_stops_counting_at_the_inspection_bound()
+    {
+        await using var host = await StartAsync(new McpTestHost.StubAccess { Contributor = true });
+        var store = host.Get<InMemoryMessageStore>();
+        for (var i = 0; i < 60; i++)
+        {
+            await SeedFailureAsync(store, $"evt-f{i:D2}", "Address was null");
+            await store.SetEventReport(Endpoint, $"evt-f{i:D2}", true, "agent", "BUG-21");
+        }
+        // Newer reports of untracked messages fill all but 40 of the reports one preview inspects.
+        var untracked = NimBus.WebApp.Mcp.Tools.OperatorActionTools.MaxTicketInspected - 40;
+        for (var i = 0; i < untracked; i++)
+            await store.SetEventReport(Endpoint, $"evt-g{i:D3}", true, "agent", "BUG-21");
+        await using var client = await host.CreateClientAsync();
+
+        var prepared = await CallAsync(client, "nimbus_prepare_action", new() { ["action"] = "resubmit", ["endpointId"] = Endpoint, ["ticketId"] = "BUG-21" });
+
+        Assert.AreEqual(40, prepared.GetProperty("affectedMessages").GetInt32());
+        Assert.AreEqual(0, prepared.GetProperty("remainingFailed").GetInt32());
+        Assert.IsFalse(prepared.GetProperty("remainingComplete").GetBoolean(), "20 failures lie past the bound, so the count is a lower bound");
+        Assert.IsTrue(prepared.GetProperty("notEligible").GetArrayLength() <= NimBus.WebApp.Mcp.Tools.OperatorActionTools.MaxReportBatch);
+    }
+
+    [TestMethod]
     [DataRow(true, true, DisplayName = "role and switch")]
     [DataRow(false, false, DisplayName = "switch off")]
     public async Task A_workload_marks_messages_only_with_the_annotate_role_and_the_switch(bool workloadSwitch, bool allowed)
