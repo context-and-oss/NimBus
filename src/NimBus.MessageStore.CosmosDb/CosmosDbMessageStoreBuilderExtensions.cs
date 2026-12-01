@@ -151,6 +151,8 @@ public static class CosmosDbMessageStoreBuilderExtensions
             (IAlertRuleStore)sp.GetRequiredService<INimBusMessageStore>());
         services.AddSingleton<IAlertSignalStore>(sp =>
             (IAlertSignalStore)sp.GetRequiredService<INimBusMessageStore>());
+        services.AddSingleton<IApprovalRequestStore>(sp =>
+            (IApprovalRequestStore)sp.GetRequiredService<INimBusMessageStore>());
         services.AddSingleton<IStorageProviderRegistration>(_ => new CosmosDbStorageProviderRegistration());
         services.AddSingleton<IStorageProviderCapabilities>(_ => new CosmosDbStorageProviderCapabilities());
         services.AddSingleton<ICosmosContainerAdmin>(sp =>

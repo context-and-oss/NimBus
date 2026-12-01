@@ -108,3 +108,10 @@ public sealed class CosmosDbAlertSignalStoreTests : AlertSignalStoreConformanceT
     protected override IAlertSignalStore CreateStore()
         => (IAlertSignalStore)CosmosDbStoreTestHarness.CreateStore();
 }
+
+[TestClass]
+public sealed class CosmosDbApprovalRequestStoreTests : ApprovalRequestStoreConformanceTests
+{
+    protected override IApprovalRequestStore CreateStore()
+        => (IApprovalRequestStore)CosmosDbStoreTestHarness.CreateStore();
+}

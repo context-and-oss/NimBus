@@ -61,4 +61,16 @@ public class EndpointMetadata
 
     /// <summary>The correctable fields per event type, with their evidence sources (Spec 051 §4). Owner-edited.</summary>
     public List<CorrectionSetting>? CorrectionSettings { get; set; }
+
+    /// <summary>
+    /// How long an approval request on this endpoint waits for a decision, in hours (Spec 051
+    /// §3.6). Null is <see cref="DefaultApprovalExpiryHours"/>. Owner-edited.
+    /// </summary>
+    public int? ApprovalExpiryHours { get; set; }
+
+    /// <summary>The expiry of an approval request when the Owner set none: three days.</summary>
+    public const int DefaultApprovalExpiryHours = 72;
+
+    /// <summary>The longest expiry an Owner may set: thirty days.</summary>
+    public const int MaximumApprovalExpiryHours = 720;
 }

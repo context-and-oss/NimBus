@@ -29,7 +29,7 @@ namespace NimBus.MessageStore.SqlServer;
 /// Concurrency: ROWVERSION on UnresolvedEvents enables optimistic conflict
 /// detection if needed by future writers.
 /// </summary>
-public sealed class SqlServerMessageStore : INimBusMessageStore, IHeartbeatHistoryStore, ISubscriptionNotificationStore, IMonitorMetricsStore, IDashboardTokenStore, IOperatorOperationStore, IAlertRuleStore, IAlertSignalStore
+public sealed class SqlServerMessageStore : INimBusMessageStore, IHeartbeatHistoryStore, ISubscriptionNotificationStore, IMonitorMetricsStore, IDashboardTokenStore, IOperatorOperationStore, IAlertRuleStore, IAlertSignalStore, IApprovalRequestStore
 {
     private readonly SqlServerMessageStoreOptions _options;
     private readonly string _schema;
@@ -46,6 +46,7 @@ public sealed class SqlServerMessageStore : INimBusMessageStore, IHeartbeatHisto
     private readonly SqlServerOperatorOperationStore _operations;
     private readonly SqlServerAlertRuleStore _alertRules;
     private readonly SqlServerAlertSignalStore _alertSignals;
+    private readonly SqlServerApprovalRequestStore _approvals;
 
     public SqlServerMessageStore(IOptions<SqlServerMessageStoreOptions> options)
     {
@@ -71,6 +72,7 @@ public sealed class SqlServerMessageStore : INimBusMessageStore, IHeartbeatHisto
         _operations = new SqlServerOperatorOperationStore(context);
         _alertRules = new SqlServerAlertRuleStore(context);
         _alertSignals = new SqlServerAlertSignalStore(context);
+        _approvals = new SqlServerApprovalRequestStore(context);
     }
 
     private async Task<SqlConnection> OpenAsync()
@@ -210,6 +212,14 @@ public sealed class SqlServerMessageStore : INimBusMessageStore, IHeartbeatHisto
         => _operations.ListDueOperatorOperations(statuses, updatedBeforeUtc, limit);
     public Task<int> CountOperatorOperations(OperatorOperationQuery query) => _operations.CountOperatorOperations(query);
     public Task<int> PurgeExpiredOperatorOperations(DateTime nowUtc, int limit) => _operations.PurgeExpiredOperatorOperations(nowUtc, limit);
+
+    // ───────── Approval requests (IApprovalRequestStore) — implementation in SqlServerApprovalRequestStore ─────────
+    public Task<ApprovalRequestCreateResult> TryCreateApprovalRequest(ApprovalRequest request) => _approvals.TryCreateApprovalRequest(request);
+    public Task<ApprovalRequest?> GetApprovalRequest(string requestId) => _approvals.GetApprovalRequest(requestId);
+    public Task<bool> TryUpdateApprovalRequest(ApprovalRequest request, string expectedVersion) => _approvals.TryUpdateApprovalRequest(request, expectedVersion);
+    public Task<IReadOnlyList<ApprovalRequest>> ListApprovalRequests(ApprovalRequestQuery query) => _approvals.ListApprovalRequests(query);
+    public Task<bool> DeleteApprovalRequest(string requestId) => _approvals.DeleteApprovalRequest(requestId);
+    public Task<int> PurgeExpiredApprovalRequests(DateTime nowUtc, int limit) => _approvals.PurgeExpiredApprovalRequests(nowUtc, limit);
 
     // ───────── Alert rules (IAlertRuleStore) — implementation in SqlServerAlertRuleStore ─────────
     /// <inheritdoc />

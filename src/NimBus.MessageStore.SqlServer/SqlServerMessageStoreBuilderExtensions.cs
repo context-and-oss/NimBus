@@ -135,6 +135,8 @@ public static class SqlServerMessageStoreBuilderExtensions
             (IAlertRuleStore)sp.GetRequiredService<INimBusMessageStore>());
         services.AddSingleton<IAlertSignalStore>(sp =>
             (IAlertSignalStore)sp.GetRequiredService<INimBusMessageStore>());
+        services.AddSingleton<IApprovalRequestStore>(sp =>
+            (IApprovalRequestStore)sp.GetRequiredService<INimBusMessageStore>());
 
         services.AddSingleton<IStorageProviderRegistration>(_ => new SqlServerStorageProviderRegistration());
         services.AddSingleton<IStorageProviderCapabilities>(_ => new SqlServerStorageProviderCapabilities());

@@ -101,6 +101,27 @@ public abstract class EndpointMetadataStoreConformanceTests
     }
 
     [TestMethod]
+    public async Task Approval_expiry_round_trips_and_is_unset_by_default()
+    {
+        var store = CreateStore();
+        var withExpiry = Id("ep-expiry");
+        var without = Id("ep-no-expiry");
+        var metadata = SampleMetadata(withExpiry);
+        metadata.ApprovalExpiryHours = 24;
+
+        await store.SetEndpointMetadata(metadata);
+        await store.SetEndpointMetadata(SampleMetadata(without));
+
+        Assert.AreEqual(24, (await store.GetEndpointMetadata(withExpiry))!.ApprovalExpiryHours);
+        Assert.IsNull((await store.GetEndpointMetadata(without))!.ApprovalExpiryHours);
+
+        // Clearing it stores the default again.
+        metadata.ApprovalExpiryHours = null;
+        await store.SetEndpointMetadata(metadata);
+        Assert.IsNull((await store.GetEndpointMetadata(withExpiry))!.ApprovalExpiryHours);
+    }
+
+    [TestMethod]
     public async Task Correction_settings_round_trip()
     {
         var store = CreateStore();
