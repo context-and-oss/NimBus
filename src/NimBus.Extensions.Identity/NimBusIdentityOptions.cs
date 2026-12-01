@@ -34,6 +34,16 @@ public class NimBusIdentityOptions
     public bool AllowRegistration { get; set; }
 
     /// <summary>
+    /// Public base URL of the site that serves <c>/account/*</c>, for example
+    /// <c>https://nimbus.example.com</c> or <c>https://example.com/nimbus</c>. Confirm-email and
+    /// password-reset links are built only from this value, never from the request's
+    /// <c>Host</c> header. It must be an absolute <c>http</c> or <c>https</c> URL without a query
+    /// or fragment; <c>AddNimBusIdentity</c> throws otherwise. When unset, no link mail is sent
+    /// and an error is logged.
+    /// </summary>
+    public string? PublicBaseUrl { get; set; }
+
+    /// <summary>
     /// SMTP configuration for sending confirmation and password reset emails.
     /// </summary>
     public SmtpOptions Smtp { get; set; } = new();

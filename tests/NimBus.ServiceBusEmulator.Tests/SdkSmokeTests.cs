@@ -510,10 +510,13 @@ public sealed class SdkSmokeTests
         var client = new ServiceBusClient(emulator.ConnectionString);
         ServiceBusSender sender = client.CreateSender(entityName);
         ServiceBusReceiver receiver = client.CreateReceiver(entityName, "consumer");
-        var due = DateTimeOffset.UtcNow.AddMilliseconds(500);
-        long cancelled = await sender.ScheduleMessageAsync(new ServiceBusMessage("cancelled"), due, timeout.Token);
+        // The first send also opens the AMQP connection, which can take longer than a short
+        // due time; the broker then enqueues the message at once and there is nothing to cancel.
+        long cancelled = await sender.ScheduleMessageAsync(
+            new ServiceBusMessage("cancelled"), DateTimeOffset.UtcNow.AddMinutes(1), timeout.Token);
         await sender.CancelScheduledMessageAsync(cancelled, timeout.Token);
-        await sender.ScheduleMessageAsync(new ServiceBusMessage("delivered"), due, timeout.Token);
+        await sender.ScheduleMessageAsync(
+            new ServiceBusMessage("delivered"), DateTimeOffset.UtcNow.AddMilliseconds(500), timeout.Token);
 
         ServiceBusReceivedMessage? received = await receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(5), timeout.Token);
         Assert.IsNotNull(received);
