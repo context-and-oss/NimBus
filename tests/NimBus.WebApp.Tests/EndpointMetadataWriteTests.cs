@@ -393,6 +393,42 @@ public sealed class EndpointMetadataWriteTests
     }
 
     [TestMethod]
+    public async Task A_correctable_path_is_stored_in_the_payload_spelling()
+    {
+        var store = new InMemoryMessageStore();
+        var sut = CreateSut(store, new RecordingAudit());
+        var body = Body(Endpoint, "Owner");
+        body.CorrectionSettings = [Correction("CustomerCreated", "$.countrycode"), Correction("CustomerCreated", "$.address.street")];
+
+        var result = await sut.PostMetadataEndpointAsync(body, Endpoint);
+
+        Assert.IsInstanceOfType<OkObjectResult>(result);
+        var paths = (await store.GetEndpointMetadata(Endpoint))!.CorrectionSettings!.Select(s => s.PayloadPath).ToList();
+        CollectionAssert.AreEquivalent(new[] { "$.CountryCode", "$.Address.Street" }, paths);
+    }
+
+    [TestMethod]
+    public async Task A_stored_setting_of_an_event_type_no_longer_known_does_not_block_another_change()
+    {
+        var store = new InMemoryMessageStore();
+        await store.SetEndpointMetadata(new EndpointMetadata
+        {
+            EndpointId = Endpoint,
+            CorrectionSettings = [new NimBus.MessageStore.States.CorrectionSetting { EventTypeId = "RetiredEvent", PayloadPath = "$.Code" }],
+        });
+        var sut = CreateSut(store, new RecordingAudit());
+        var body = Body(Endpoint, "New owner");
+        body.CorrectionSettings = [Correction("RetiredEvent", "$.Code")];
+
+        var result = await sut.PostMetadataEndpointAsync(body, Endpoint);
+
+        Assert.IsInstanceOfType<OkObjectResult>(result);
+        var stored = await store.GetEndpointMetadata(Endpoint);
+        Assert.AreEqual("New owner", stored!.EndpointOwner);
+        Assert.AreEqual("$.Code", stored.CorrectionSettings!.Single().PayloadPath);
+    }
+
+    [TestMethod]
     public async Task An_empty_correction_setting_is_refused()
     {
         var store = new InMemoryMessageStore();

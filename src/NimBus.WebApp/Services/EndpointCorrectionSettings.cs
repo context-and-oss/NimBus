@@ -30,10 +30,15 @@ public static partial class EndpointCorrectionSettings
     /// <param name="settings">The settings as sent, untrimmed.</param>
     /// <param name="bindings">The endpoint's record bindings, normalised, from the same write.</param>
     /// <param name="resolveEventType">The event class of an event type id, or null when it is not known here.</param>
+    /// <param name="stored">
+    /// The settings stored before this write. A row already stored whose event type this WebApp no
+    /// longer knows is kept as it is, so it does not block an unrelated change.
+    /// </param>
     public static string? Validate(
         IEnumerable<(string? EventTypeId, string? PayloadPath, string? EvidenceRecordPath, string? EvidenceField)>? settings,
         IReadOnlyCollection<RecordBinding> bindings,
-        Func<string, Type?> resolveEventType)
+        Func<string, Type?> resolveEventType,
+        IReadOnlyCollection<CorrectionSetting>? stored = null)
     {
         ArgumentNullException.ThrowIfNull(bindings);
         ArgumentNullException.ThrowIfNull(resolveEventType);
@@ -67,22 +72,31 @@ public static partial class EndpointCorrectionSettings
                 return $"{row}: the event type contains control characters.";
             if (!PathPattern().IsMatch(path))
                 return $"{row}: the payload path '{path}' must be a dotted path such as $.CountryCode, without wildcards, indexes or filters.";
-            if (seen.TryGetValue((type.ToUpperInvariant(), path.ToUpperInvariant()), out var first))
-                return $"{row}: the path {path} is already correctable for {type} in correctable field {first}.";
-            seen[(type.ToUpperInvariant(), path.ToUpperInvariant())] = index + 1;
-
             var eventClass = resolveEventType(type);
+            var spelled = path;
             if (eventClass is null)
-                return $"{row}: the event type {type} is not known to this NimBus, so its fields cannot be checked.";
-            var problem = EventPathInspector.Inspect(eventClass, path) switch
             {
-                EventPathKind.Value => null,
-                EventPathKind.Sensitive => $"{row}: {path} is sensitive in {type} and cannot be corrected through an approval request.",
-                EventPathKind.NotAValue => $"{row}: {path} is an object or a list in {type}; name one value inside it.",
-                _ => $"{row}: {path} is not a field of {type}.",
-            };
-            if (problem is not null)
-                return problem;
+                if (!IsStored(stored, type, path))
+                    return $"{row}: the event type {type} is not known to this NimBus, so its fields cannot be checked.";
+            }
+            else
+            {
+                var problem = EventPathInspector.Inspect(eventClass, path, out var canonical) switch
+                {
+                    EventPathKind.Value => null,
+                    EventPathKind.Sensitive => $"{row}: {path} is sensitive in {type} and cannot be corrected through an approval request.",
+                    EventPathKind.NotAValue => $"{row}: {path} is an object or a list in {type}; name one value inside it.",
+                    _ => $"{row}: {path} is not a field the payload of {type} carries.",
+                };
+                if (problem is not null)
+                    return problem;
+                spelled = canonical!;
+            }
+
+            // Two spellings of one value are one field.
+            if (seen.TryGetValue((type.ToUpperInvariant(), spelled.ToUpperInvariant()), out var first))
+                return $"{row}: the path {path} is already correctable for {type} in correctable field {first}.";
+            seen[(type.ToUpperInvariant(), spelled.ToUpperInvariant())] = index + 1;
 
             if ((recordPath.Length == 0) != (field.Length == 0))
                 return $"{row}: an evidence source needs both the bound record and its field, or neither.";
@@ -99,20 +113,29 @@ public static partial class EndpointCorrectionSettings
         return null;
     }
 
-    /// <summary>The settings trimmed, as stored; an evidence source absent on both sides is null.</summary>
+    /// <summary>
+    /// The settings trimmed, as stored: each path in the payload's own spelling when the event type
+    /// is known here, and an evidence source absent on both sides as null.
+    /// </summary>
     /// <param name="settings">Validated settings.</param>
     /// <param name="bindings">The endpoint's normalised record bindings, whose path spelling the evidence record takes.</param>
+    /// <param name="resolveEventType">The event class of an event type id, or null when it is not known here.</param>
     public static List<CorrectionSetting> Normalize(
         IEnumerable<(string? EventTypeId, string? PayloadPath, string? EvidenceRecordPath, string? EvidenceField)>? settings,
-        IReadOnlyCollection<RecordBinding> bindings)
+        IReadOnlyCollection<RecordBinding> bindings,
+        Func<string, Type?> resolveEventType)
         => settings?.Select(s =>
         {
             var type = s.EventTypeId!.Trim();
+            var path = s.PayloadPath!.Trim();
+            var eventClass = resolveEventType(type);
+            if (eventClass is not null && EventPathInspector.Inspect(eventClass, path, out var canonical) == EventPathKind.Value)
+                path = canonical!;
             var recordPath = string.IsNullOrWhiteSpace(s.EvidenceRecordPath) ? null : s.EvidenceRecordPath.Trim();
             return new CorrectionSetting
             {
                 EventTypeId = type,
-                PayloadPath = s.PayloadPath!.Trim(),
+                PayloadPath = path,
                 EvidenceRecordPath = recordPath is null
                     ? null
                     : bindings.First(b => string.Equals(b.EventTypeId, type, StringComparison.OrdinalIgnoreCase)
@@ -120,6 +143,10 @@ public static partial class EndpointCorrectionSettings
                 EvidenceField = recordPath is null ? null : s.EvidenceField!.Trim(),
             };
         }).ToList() ?? [];
+
+    private static bool IsStored(IReadOnlyCollection<CorrectionSetting>? stored, string type, string path)
+        => stored?.Any(s => string.Equals(s.EventTypeId, type, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(s.PayloadPath, path, StringComparison.OrdinalIgnoreCase)) == true;
 
     [GeneratedRegex(@"^\$(\.[A-Za-z_][A-Za-z0-9_]*)+$", RegexOptions.CultureInvariant)]
     private static partial Regex PathPattern();

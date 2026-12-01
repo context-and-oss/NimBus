@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CORRECTION_PLACEHOLDERS, evidenceChoices, validateCorrectionSettings } from "./correction-settings";
+import { CORRECTION_PLACEHOLDERS, evidenceChoices, followBindingChange, validateCorrectionSettings } from "./correction-settings";
 
 const bindings = [
   { eventTypeId: "CrmAccountCreated", payloadPath: "$.AccountId", entity: "customer" },
@@ -45,6 +45,26 @@ describe("correction settings", () => {
   it("offers the record bindings of the row's event type as evidence sources", () => {
     expect(evidenceChoices("crmaccountcreated", bindings)).toEqual([{ payloadPath: "$.AccountId", entity: "customer" }]);
     expect(evidenceChoices("", bindings)).toEqual([]);
+  });
+
+  it("moves an evidence source with its binding's path, and clears it when the binding goes or changes event type", () => {
+    const before = { eventTypeId: "CrmAccountCreated", payloadPath: "$.AccountId", entity: "customer" };
+    const settings = [
+      setting("CrmAccountCreated", "$.CountryCode", "$.AccountId", "country"),
+      setting("CrmAccountCreated", "$.Name"),
+      setting("CrmContactCreated", "$.Phone", "$.AccountId", "phone"),
+    ];
+
+    const moved = followBindingChange(settings, before, { ...before, payloadPath: "$.Account.Id" });
+    expect(moved[0]).toMatchObject({ evidenceRecordPath: "$.Account.Id", evidenceField: "country" });
+    expect(moved[1]).toEqual(settings[1]);
+    expect(moved[2]).toEqual(settings[2]);
+
+    const removed = followBindingChange(settings, before, undefined);
+    expect(removed[0]).toMatchObject({ evidenceRecordPath: "", evidenceField: "" });
+
+    const retyped = followBindingChange(settings, before, { ...before, eventTypeId: "CrmAccountUpdated" });
+    expect(retyped[0]).toMatchObject({ evidenceRecordPath: "", evidenceField: "" });
   });
 
   it("uses placeholders that read as examples", () => {

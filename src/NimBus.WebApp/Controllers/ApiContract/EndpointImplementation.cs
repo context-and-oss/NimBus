@@ -1005,9 +1005,13 @@ public partial class EndpointImplementation : IEndpointApiController
             return new BadRequestObjectResult("A metadata body is required.");
         }
 
+        // Read-modify-write: the request edits ownership only, so the heartbeat and subscription
+        // state the store keeps on the same record (and Cosmos keeps in the same document) stays.
+        var existing = await _metadataStore.GetEndpointMetadata(endpointId);
+
         var invalid = ValidateMetadata(body, endpointId);
         var bindings = invalid is null ? EndpointRecordBindings.Normalize(Bindings(body)) : [];
-        invalid ??= EndpointCorrectionSettings.Validate(Corrections(body), bindings, EventClass);
+        invalid ??= EndpointCorrectionSettings.Validate(Corrections(body), bindings, EventClass, existing?.CorrectionSettings);
         if (invalid is not null)
         {
             return new BadRequestObjectResult(invalid);
@@ -1017,9 +1021,6 @@ public partial class EndpointImplementation : IEndpointApiController
             .Select(technicalContact => new TechnicalContact()
             { Name = technicalContact.Name, Email = technicalContact.Email }).ToList();
 
-        // Read-modify-write: the request edits ownership only, so the heartbeat and subscription
-        // state the store keeps on the same record (and Cosmos keeps in the same document) stays.
-        var existing = await _metadataStore.GetEndpointMetadata(endpointId);
         var metadata = existing ?? new EndpointMetadata { EndpointId = endpointId };
         var before = Ownership(existing);
         metadata.EndpointOwner = body.EndpointOwner;
@@ -1031,7 +1032,7 @@ public partial class EndpointImplementation : IEndpointApiController
         metadata.TicketLinkTemplate = EndpointCodeLocation.Normalize(body.TicketLinkTemplate);
         metadata.AdapterMcpUrl = EndpointCodeLocation.Normalize(body.AdapterMcpUrl);
         metadata.RecordBindings = bindings;
-        metadata.CorrectionSettings = EndpointCorrectionSettings.Normalize(Corrections(body), bindings);
+        metadata.CorrectionSettings = EndpointCorrectionSettings.Normalize(Corrections(body), bindings, EventClass);
 
         try
         {

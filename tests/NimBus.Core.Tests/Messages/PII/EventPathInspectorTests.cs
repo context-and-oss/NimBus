@@ -109,6 +109,45 @@ public class EventPathInspectorTests
     public void A_path_to_a_sensitive_value_is_sensitive(string path)
         => Assert.AreEqual(EventPathKind.Sensitive, EventPathInspector.Inspect(typeof(AccountCreated), path));
 
+    public class StatusBase : Event
+    {
+        public string Status { get; set; } = null!;
+    }
+
+    public class StatusHidden : StatusBase
+    {
+        public new string Status { get; set; } = null!;
+
+        [JsonIgnore]
+        public string Internal { get; set; } = null!;
+    }
+
+    [TestMethod]
+    public void A_path_must_use_the_name_the_payload_carries()
+    {
+        Assert.AreEqual(EventPathKind.Unknown, EventPathInspector.Inspect(typeof(AccountCreated), "$.CountryCode"),
+            "CountryCode is serialized as country_code, so $.CountryCode names nothing in the payload.");
+        Assert.AreEqual(EventPathKind.Value, EventPathInspector.Inspect(typeof(AccountCreated), "$.Country_Code"));
+    }
+
+    [TestMethod]
+    public void An_ignored_property_is_unknown()
+        => Assert.AreEqual(EventPathKind.Unknown, EventPathInspector.Inspect(typeof(StatusHidden), "$.Internal"));
+
+    [TestMethod]
+    public void A_property_hidden_with_new_resolves_without_throwing()
+        => Assert.AreEqual(EventPathKind.Value, EventPathInspector.Inspect(typeof(StatusHidden), "$.Status"));
+
+    [TestMethod]
+    [DataRow("$.name", "$.Name", DisplayName = "case")]
+    [DataRow("$.COUNTRY_CODE", "$.country_code", DisplayName = "JSON name")]
+    [DataRow("$.address.street", "$.Address.Street", DisplayName = "nested")]
+    public void A_value_path_is_given_in_the_payload_spelling(string path, string canonical)
+    {
+        Assert.AreEqual(EventPathKind.Value, EventPathInspector.Inspect(typeof(AccountCreated), path, out var spelled));
+        Assert.AreEqual(canonical, spelled);
+    }
+
     [TestMethod]
     public void A_path_in_a_sensitive_event_class_is_sensitive()
         => Assert.AreEqual(EventPathKind.Sensitive, EventPathInspector.Inspect(typeof(AllSecret), "$.Name"));

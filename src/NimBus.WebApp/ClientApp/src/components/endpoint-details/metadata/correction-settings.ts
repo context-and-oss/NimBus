@@ -34,6 +34,26 @@ export function evidenceChoices(eventTypeId: string | undefined, bindings: Recor
 }
 
 /**
+ * The correctable fields after the record binding `before` became `after` (undefined when it was
+ * deleted). An evidence source that named the binding follows a new path; it is cleared when the
+ * binding is gone or now belongs to another event type, so a stale reference never blocks a save.
+ */
+export function followBindingChange(
+  settings: CorrectionSettingInput[],
+  before: RecordBindingInput,
+  after: RecordBindingInput | undefined,
+): CorrectionSettingInput[] {
+  if (!before.payloadPath?.trim()) return settings;
+  return settings.map((s) => {
+    if (!same(s.eventTypeId, before.eventTypeId) || !s.evidenceRecordPath?.trim() || !same(s.evidenceRecordPath, before.payloadPath))
+      return s;
+    return after && same(after.eventTypeId, before.eventTypeId) && after.payloadPath?.trim()
+      ? { ...s, evidenceRecordPath: after.payloadPath.trim() }
+      : { ...s, evidenceRecordPath: "", evidenceField: "" };
+  });
+}
+
+/**
  * Undefined when every correctable field is valid; otherwise why not, naming the row (1-based).
  * Mirrors EndpointCorrectionSettings.Validate for the checks that need no event class.
  */

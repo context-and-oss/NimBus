@@ -24,6 +24,7 @@ import {
   CORRECTION_PLACEHOLDERS,
   CorrectionSettingInput,
   evidenceChoices,
+  followBindingChange,
   validateCorrectionSettings,
 } from "./correction-settings";
 
@@ -102,8 +103,16 @@ export default function MetadataButton(props: IInformationButtonProps) {
     (props.metaData?.recordBindings ?? []).map((b) => ({ eventTypeId: b.eventTypeId, payloadPath: b.payloadPath, entity: b.entity })),
   );
   const adapterError = validateAdapterMcpUrl(adapterMcpUrl) ?? validateRecordBindings(recordBindings);
-  const updateBinding = (index: number, change: Partial<RecordBindingInput>) =>
-    setRecordBindings(recordBindings.map((b, i) => (i === index ? { ...b, ...change } : b)));
+  // A correctable field's evidence source follows its binding (Spec 051 §4).
+  const updateBinding = (index: number, change: Partial<RecordBindingInput>) => {
+    const after = { ...recordBindings[index], ...change };
+    setCorrectionSettings((current) => followBindingChange(current, recordBindings[index], after));
+    setRecordBindings(recordBindings.map((b, i) => (i === index ? after : b)));
+  };
+  const deleteBinding = (index: number) => {
+    setCorrectionSettings((current) => followBindingChange(current, recordBindings[index], undefined));
+    setRecordBindings(recordBindings.filter((_, i) => i !== index));
+  };
 
   // Spec 051 §4: which fields an approval request may name as wrong, and the evidence source of each.
   const [correctionSettings, setCorrectionSettings] = useState<CorrectionSettingInput[]>(
@@ -452,7 +461,7 @@ export default function MetadataButton(props: IInformationButtonProps) {
                       size="sm"
                       colorScheme="red"
                       aria-label={`Delete binding ${idx + 1}`}
-                      onClick={() => setRecordBindings(recordBindings.filter((_, i) => i !== idx))}
+                      onClick={() => deleteBinding(idx)}
                     >
                       <DeleteIcon />
                     </Button>

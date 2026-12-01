@@ -267,8 +267,8 @@ filed and resubmit them after the fix:
   vouch for the message: a sender that puts another record's key at the path names that record.
 - **Correctable fields** ([Spec 051](spec/051-operations-agent-support/spec.md) §4). On the same tab
   the Owner lists, per event type, the payload paths an approval request may name as wrong, such
-  as `CrmAccountCreated`, `$.CountryCode`. A path names one value: NimBus resolves it against the
-  event's class and refuses a path that is marked sensitive (or lies under a sensitive property or
+  as `CrmAccountCreated`, `$.CountryCode`. A path names one value by the names the payload carries,
+  and is stored in the payload's spelling: NimBus resolves it against the event's class and refuses a path that is marked sensitive (or lies under a sensitive property or
   class), names an object or a list, or is not a field of an event type this NimBus knows. A path
   may bind one **evidence source**: a field of the record that one of the event type's record
   bindings names, such as the `country` of `customer` at `$.AccountId`. The list is empty by

@@ -21,8 +21,9 @@ role is `Nimbus.Workload.RequestApproval`, and the request expiry is set per end
    the other ownership fields. The POST replaces the record, so a body without the list stores
    none; the WebApp always sends it.
 2. **A path names one value that is not sensitive.** `EventPathInspector` (NimBus.Core, next to
-   the masker) resolves a dotted path against the event class with the masker's name resolution
-   and its inheritance of `[Sensitive]` from a class or an ancestor property. It answers
+   the masker) resolves a dotted path against the event class through its JSON contract, so each
+   segment must be a name the payload carries (any case), and with the masker's inheritance of
+   `[Sensitive]` from a class or an ancestor property. A path is stored in the payload's spelling. It answers
    `Value`, `Sensitive`, `NotAValue` (an object, list or dictionary) or `Unknown` (no such
    property, a custom converter, a JSON token). Only `Value` is accepted; an event type this
    WebApp does not know is refused, as its fields cannot be checked.

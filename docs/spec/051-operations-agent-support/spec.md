@@ -388,7 +388,7 @@ belongs with the adapter kit, not in the platform's core.
 | The role is `Nimbus.Workload.RequestApproval` (§3.2, §3.8) | Workload roles are named `Nimbus.Workload.*` since #407, so that a role's value never equals a scope ignoring case |
 | A request names the failed attempt the caller read by its message id; it is stale when the message is no longer failed or has a later attempt (§3.2, §3.3) | The full message version changes with every write to the message, a classification among them, and an agent classifies before it files |
 | The expiry is set per endpoint by its Owner, three days by default (§3.6) | The spec said only "an Owner". Expiry belongs with the endpoint's other approval settings |
-| A correctable path is resolved against the event's class as the payload masker resolves it; a path that cannot be resolved is refused, as is one under a sensitive property or class (§4) | A path NimBus cannot check could name a sensitive value |
+| A correctable path is resolved against the event's class through its JSON contract, so each segment is a name the payload carries, and stored in the payload's spelling; a path that cannot be resolved is refused, as is one under a sensitive property or class (§4) | A path NimBus cannot check could name a sensitive value |
 | An evidence source names a record binding of the same event type by its payload path, and a field of that record (§4) | A binding is identified by its event type and path |
 | §4 is built | Status |
 
