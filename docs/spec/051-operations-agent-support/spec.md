@@ -1,11 +1,11 @@
 # Spec 051 — Platform support for operations agents
 
-Status: revision 9 (2026-12-01). Revised three times after reviews of an agent design that builds on
-this spec, once when §2 was built, once when §5–7 were approved, once when §3–4 were approved, once
-when §8 was built and once when §9 was approved; the changes are listed in §13. §2 (the wake-up
-webhook), §4 (correction settings), §5–7 (record bindings, the adapter's MCP address and the adapter
-MCP kit) and §8 (paging for reports) are built. §3 (approval requests) and §9 (a report marker that
-does not overwrite) are approved and not yet built.
+Status: revision 10 (2026-12-01). Revised three times after reviews of an agent design that builds
+on this spec, once when §2 was built, once when §5–7 were approved, once when §3–4 were approved,
+once when §8 was built, once when §9 was approved and once when §9 was built; the changes are listed
+in §13. §2 (the wake-up webhook), §4 (correction settings), §5–7 (record bindings, the adapter's MCP
+address and the adapter MCP kit), §8 (paging for reports) and §9 (a report marker that does not
+overwrite) are built. §3 (approval requests) is approved and not yet built.
 Baseline: master `7122b1bd`; the latest release is v4.17.0.
 Builds on [Spec 035](../035-mcp-operator-access/spec.md),
 [Spec 037](../037-mcp-admin-access/spec.md),
@@ -287,7 +287,16 @@ belongs with the adapter kit, not in the platform's core.
   carries the same ticket. With the option set, a message that carries another ticket is left as it
   is and reported back as such, per message.
 - Without the option the tool behaves as today.
-- A repeat of a call with the option set is harmless: it finds its own ticket and changes nothing.
+- A repeat of a call with the option set is harmless: it finds its own ticket and changes nothing,
+  not even the report time or author.
+- The option is `onlyIfUnmarked`, and only marks: with `reported: false` it is refused. Unmarked
+  means no marker or a cleared one. Tickets are compared ordinally, and a message reported without a
+  ticket counts as carrying another ticket, so a person's marker is kept.
+- The store checks and writes in one atomic step (`MarkEventReportedIfUnmarked`): of concurrent
+  callers exactly one marks. A kept marker comes back per message as `Conflict` with its ticket; for
+  a single message, as `[ActionNotAllowed]` naming it.
+- The audit row is written first, as for every marker write, and records `onlyIfUnmarked`, so it
+  records the request even when the store then changes nothing.
 
 ## 10. Delivery
 
@@ -411,6 +420,14 @@ belongs with the adapter kit, not in the platform's core.
 | Change | Why |
 |---|---|
 | §9 approved (2026-12-01) | An agent that marks a failure reported must not replace a ticket another person or agent set, and a repeated or late write must be harmless (§1) |
+
+### 13.9 Revision 10
+
+| Change | Why |
+|---|---|
+| §9 built as `onlyIfUnmarked` on `nimbus_set_message_reported`, backed by the store member `MarkEventReportedIfUnmarked` (§9) | A read of the marker followed by a write is a race; only the store can check and write atomically |
+| A marker without a ticket counts as another ticket (§9) | It was set by a person on purpose; an agent's ticket must not replace it |
+| A kept marker is `Conflict` per message with its ticket, and `[ActionNotAllowed]` for a single message (§9) | The caller can link the failure to the existing ticket instead of filing a new one; refusals of a single message are tool errors |
 
 ## 14. Out of scope
 
