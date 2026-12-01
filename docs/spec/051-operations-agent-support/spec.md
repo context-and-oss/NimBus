@@ -1,10 +1,11 @@
 # Spec 051 — Platform support for operations agents
 
-Status: revision 8 (2026-12-01). Revised three times after reviews of an agent design that builds on
-this spec, once when §2 was built, once when §5–7 were approved, once when §3–4 were approved and
-once when §8 was built; the changes are listed in §13. §2 (the wake-up webhook), §4 (correction
-settings), §5–7 (record bindings, the adapter's MCP address and the adapter MCP kit) and §8 (paging
-for reports) are built. §3 (approval requests) is approved. §9 is not yet approved and not built.
+Status: revision 9 (2026-12-01). Revised three times after reviews of an agent design that builds on
+this spec, once when §2 was built, once when §5–7 were approved, once when §3–4 were approved, once
+when §8 was built and once when §9 was approved; the changes are listed in §13. §2 (the wake-up
+webhook), §4 (correction settings), §5–7 (record bindings, the adapter's MCP address and the adapter
+MCP kit) and §8 (paging for reports) are built. §3 (approval requests) and §9 (a report marker that
+does not overwrite) are approved and not yet built.
 Baseline: master `7122b1bd`; the latest release is v4.17.0.
 Builds on [Spec 035](../035-mcp-operator-access/spec.md),
 [Spec 037](../037-mcp-admin-access/spec.md),
@@ -404,6 +405,12 @@ belongs with the adapter kit, not in the platform's core.
 | §8 approved and built, with `remainingFailed` and `remainingComplete` on a preview by ticket (§8) | The ops agent's phase 6 resubmits every failure linked to a ticket, past 50, by preparing again until none remain |
 | A preview by ticket inspects at most the newest 500 reports (§8) | Each inspected report costs a read of the message; the flag tells a caller when the count is a lower bound |
 | The store pages reports by keyset with a new member, `FindEventReportsPage`, beside `FindEventReports` (§8) | An offset would repeat or skip reports as markers change; the existing member stays for its callers and external providers |
+
+### 13.8 Revision 9
+
+| Change | Why |
+|---|---|
+| §9 approved (2026-12-01) | An agent that marks a failure reported must not replace a ticket another person or agent set, and a repeated or late write must be harmless (§1) |
 
 ## 14. Out of scope
 
