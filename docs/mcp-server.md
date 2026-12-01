@@ -35,7 +35,7 @@ The endpoint is off unless it is enabled. It replaces the earlier stdio server `
 | `nimbus_get_metrics` | Throughput, latency or failure groups for 1h to 30d | Site Reader |
 | `nimbus_get_classification` | The stored classification of a failed attempt, with who recorded it, advisory only. A rationale is untrusted | Endpoint Reader; classification enabled |
 | `nimbus_get_failure_evidence` | The scrubbed evidence of one failed attempt, its sending endpoint, a redacted payload when allowed, the question set to answer and the event type's record bindings | Endpoint Reader; classification recordable |
-| `nimbus_prepare_action` | A read-only preview of one recovery action on one message (`resubmit`, `skip`, `settle_handoff`, `reprocess_deferred`, `skip_deferred_tracking` or `resubmit_with_changes`), or of resubmitting the failed messages reported under one `ticketId` (at most 50), and an `actionToken` to run it | The action's scope and endpoint Contributor |
+| `nimbus_prepare_action` | A read-only preview of one recovery action on one message (`resubmit`, `skip`, `settle_handoff`, `reprocess_deferred`, `skip_deferred_tracking` or `resubmit_with_changes`), or of resubmitting up to 50 still-failed messages reported under one `ticketId`, with `remainingFailed` for those it leaves, and an `actionToken` to run it | The action's scope and endpoint Contributor |
 | `nimbus_resubmit_message` | Runs a prepared resubmit: replays the latest stored payload to the endpoint. Returns an `operationId` | `nimbus.resubmit` (workloads: the `Nimbus.Workload.Resubmit` app role, within a budget) and endpoint Contributor |
 | `nimbus_skip_message` | Runs a prepared skip: the message is never processed, and later messages in its session may be released. Returns an `operationId` | Delegated `nimbus.skip` and endpoint Contributor; never a workload |
 | `nimbus_settle_handoff` | Runs a prepared settlement: completes or fails a pending handoff with the outcome you pass. The endpoint records it without running its handler again | Delegated `nimbus.settle` and endpoint Contributor; never a workload; off until an Owner switches it on |
@@ -44,7 +44,7 @@ The endpoint is off unless it is enabled. It replaces the earlier stdio server `
 | `nimbus_resubmit_with_changes` | Runs a prepared resubmit with the edited payload you previewed, in place of the stored one. Returns an `operationId` | Delegated `nimbus.edit`, endpoint Contributor and PiiReader; never a workload; off until an Owner switches it on |
 | `nimbus_get_operation` | The status and observed outcome of a resubmit, skip or resubmit with changes: Dispatched, Succeeded, Failed, NotSent, OutcomeUnknown or Refused | Endpoint Reader on the operation's endpoint; the operation journal |
 | `nimbus_set_message_reported` | Sets or clears the "reported" marker on one message (`eventId`) or up to 50 on one endpoint (`eventIds`), optionally with an external ticket id | `nimbus.annotate` (workloads: the `Nimbus.Workload.Annotate` app role) and endpoint Contributor |
-| `nimbus_find_reports` | An endpoint's reported messages, optionally under one ticket, with each one's status and normalized error pattern, to reuse a ticket | Endpoint Reader |
+| `nimbus_find_reports` | An endpoint's reported messages, optionally under one ticket, with each one's status and normalized error pattern, to reuse a ticket. Pages of up to 50 with `nextCursor` | Endpoint Reader |
 | `nimbus_record_classification` | Records your answers to the question set for one failed attempt. NimBus composes the guidance. Advisory, changes no message | `nimbus.classify` (workloads: the `Nimbus.Workload.Classify` app role) and endpoint Contributor; classification recordable |
 
 Results never contain stack traces, except `nimbus_get_failure_evidence` with `includeStackTrace`
@@ -278,13 +278,18 @@ filed and resubmit them after the fix:
   attached. The settings limit approval requests only, not what a signed-in person may change with
   resubmit with changes.
 - **Reuse a ticket.** `nimbus_find_reports` lists an endpoint's reported messages with their ticket
-  and normalized error pattern, so a repeated pattern goes on the existing ticket.
+  and normalized error pattern, so a repeated pattern goes on the existing ticket. It returns up to
+  50 rows, newest report first; pass `nextCursor` back as `cursor`, with the same `endpointId`,
+  `ticketId` and `limit`, for the next page.
 - **Mark a batch.** `nimbus_set_message_reported` with `eventIds` marks up to 50 messages under one
   reason and ticket, auditing each and returning a result per message.
-- **Resubmit by ticket.** `nimbus_prepare_action` with `ticketId` (resubmit only) previews the failed
-  messages reported under it, and `nimbus_resubmit_message` runs each as its own journaled operation,
-  keyed by the idempotency key and the event id. Stale members are skipped; a workload's budget and
-  cap apply per member.
+- **Resubmit by ticket.** `nimbus_prepare_action` with `ticketId` (resubmit only) previews up to 50
+  of the messages reported under it that are still failed, and `nimbus_resubmit_message` runs each as
+  its own journaled operation, keyed by the idempotency key and the event id. Stale members are
+  skipped; a workload's budget and cap apply per member. The preview's `remainingFailed` counts the
+  failed messages it leaves: prepare and resubmit again until it is 0. One preview inspects at most
+  the newest 500 reports under the ticket; past that, `remainingComplete` is false and the count is a
+  lower bound.
 - **Stack traces.** With `includeStackTrace`, `nimbus_get_failure_evidence` returns the scrubbed
   trace when the adapter stores one and an Owner allows it (see
   [Integration Intelligence](integration-intelligence.md)).
