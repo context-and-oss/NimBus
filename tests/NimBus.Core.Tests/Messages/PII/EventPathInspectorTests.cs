@@ -171,4 +171,35 @@ public class EventPathInspectorTests
     [DataRow("", DisplayName = "empty")]
     public void A_path_that_cannot_be_resolved_is_unknown(string path)
         => Assert.AreEqual(EventPathKind.Unknown, EventPathInspector.Inspect(typeof(AccountCreated), path));
+
+    [TestMethod]
+    [DataRow("$.Name", typeof(string))]
+    [DataRow("$.Employees", typeof(int))]
+    [DataRow("$.Revenue", typeof(decimal), DisplayName = "a nullable value gives its underlying type")]
+    [DataRow("$.Active", typeof(bool))]
+    [DataRow("$.Since", typeof(DateTime))]
+    [DataRow("$.AccountId", typeof(Guid))]
+    [DataRow("$.Tier", typeof(Tier))]
+    [DataRow("$.Address.Street", typeof(string))]
+    public void A_value_gives_the_type_it_is_read_into(string path, Type expected)
+    {
+        var kind = EventPathInspector.Inspect(typeof(AccountCreated), path, out var canonical, out var valueType);
+
+        Assert.AreEqual(EventPathKind.Value, kind);
+        Assert.AreEqual(path, canonical);
+        Assert.AreEqual(expected, valueType);
+    }
+
+    [TestMethod]
+    [DataRow("$.Cpr", DisplayName = "sensitive")]
+    [DataRow("$.Address", DisplayName = "an object")]
+    [DataRow("$.NoSuchField", DisplayName = "unknown")]
+    public void Anything_but_a_value_gives_no_type(string path)
+    {
+        var kind = EventPathInspector.Inspect(typeof(AccountCreated), path, out var canonical, out var valueType);
+
+        Assert.AreNotEqual(EventPathKind.Value, kind);
+        Assert.IsNull(canonical);
+        Assert.IsNull(valueType);
+    }
 }

@@ -50,9 +50,23 @@ public static partial class EventPathInspector
     /// <param name="path">A dotted path such as <c>$.Address.Street</c>.</param>
     /// <param name="canonicalPath">For a value, the path with each segment as serialized; otherwise null.</param>
     public static EventPathKind Inspect(Type eventType, string? path, out string? canonicalPath)
+        => Inspect(eventType, path, out canonicalPath, out _);
+
+    /// <summary>
+    /// Tells what <paramref name="path"/> names in <paramref name="eventType"/>, and for a
+    /// <see cref="EventPathKind.Value"/> gives the path in the payload's own spelling and the type
+    /// the value is read into, so a corrected value can be written as the JSON that type takes
+    /// (Spec 051 §3.6).
+    /// </summary>
+    /// <param name="eventType">The event class.</param>
+    /// <param name="path">A dotted path such as <c>$.Address.Street</c>.</param>
+    /// <param name="canonicalPath">For a value, the path with each segment as serialized; otherwise null.</param>
+    /// <param name="valueType">For a value, its CLR type without <see cref="Nullable{T}"/>; otherwise null.</param>
+    public static EventPathKind Inspect(Type eventType, string? path, out string? canonicalPath, out Type? valueType)
     {
         ArgumentNullException.ThrowIfNull(eventType);
         canonicalPath = null;
+        valueType = null;
         if (string.IsNullOrEmpty(path) || !DottedPath().IsMatch(path))
             return EventPathKind.Unknown;
 
@@ -97,7 +111,11 @@ public static partial class EventPathInspector
             _ => EventPathKind.Unknown,
         };
         if (kind == EventPathKind.Value)
+        {
             canonicalPath = "$." + string.Join('.', spelled);
+            valueType = type;
+        }
+
         return kind;
     }
 
