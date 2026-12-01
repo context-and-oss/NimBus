@@ -1908,6 +1908,50 @@ public abstract partial class MessageTrackingStoreConformanceTests
         Assert.AreEqual(0, (await store.FindEventReports(endpointId, Id("NONE"), 100)).Count);
     }
 
+    [TestMethod]
+    public async Task FindEventReportsPage_pages_every_report_once_in_the_unpaged_order()
+    {
+        var store = CreateStore();
+        var endpointId = Id("ep-rep5");
+        var ticket = Id("TCK");
+        for (var i = 0; i < 7; i++)
+            await store.SetEventReport(endpointId, Id($"evt-{i}"), isReported: true, reportedBy: "agent", ticketId: ticket);
+        await store.SetEventReport(endpointId, Id("evt-other"), isReported: true, reportedBy: "agent", ticketId: Id("OTHER"));
+        await store.SetEventReport(endpointId, Id("evt-cleared"), isReported: true, reportedBy: "agent", ticketId: ticket);
+        await store.SetEventReport(endpointId, Id("evt-cleared"), isReported: false, reportedBy: "agent", ticketId: null);
+
+        var paged = new List<string>();
+        var pages = 0;
+        string? token = null;
+        do
+        {
+            var page = await store.FindEventReportsPage(endpointId, ticket, 3, token);
+            Assert.IsTrue(page.Reports.Count <= 3, "a page holds at most the limit");
+            paged.AddRange(page.Reports.Select(r => r.EventId));
+            token = page.ContinuationToken;
+            pages++;
+            Assert.IsTrue(pages <= 4, "paging ends");
+        }
+        while (token is not null);
+
+        var unpaged = (await store.FindEventReports(endpointId, ticket, 100)).Select(r => r.EventId).ToList();
+        Assert.AreEqual(3, pages, "7 reports at 3 a page: 3 + 3 + 1, and the last page has no token");
+        CollectionAssert.AreEqual(unpaged, paged, "every report once, in the order of the unpaged query");
+        Assert.HasCount(7, paged);
+
+        var all = await store.FindEventReportsPage(endpointId, null, 100, null);
+        Assert.HasCount(8, all.Reports, "without a ticket every reported event, but not a cleared one");
+        Assert.IsNull(all.ContinuationToken);
+    }
+
+    [TestMethod]
+    public async Task FindEventReportsPage_refuses_a_malformed_continuation_token()
+    {
+        var store = CreateStore();
+
+        await Assert.ThrowsAsync<ArgumentException>(() => store.FindEventReportsPage(Id("ep-rep6"), null, 10, "not-a-token"));
+    }
+
     // ───── Prefix-search semantics (cross-provider contract) ─────
     // ID-like filter fields match by case-insensitive PREFIX on every provider:
     // Cosmos STARTSWITH(x, y, true), SQL Server LIKE 'y%' (CI collation),

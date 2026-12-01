@@ -288,6 +288,9 @@ internal sealed class InstrumentingMessageTrackingStoreDecorator : IMessageTrack
     public Task<IReadOnlyList<EventReport>> FindEventReports(string endpointId, string? ticketId, int limit) =>
         InstrumentAsync(nameof(FindEventReports), () => _inner.FindEventReports(endpointId, ticketId, limit));
 
+    public Task<EventReportPage> FindEventReportsPage(string endpointId, string? ticketId, int limit, string? continuationToken) =>
+        InstrumentAsync(nameof(FindEventReportsPage), () => _inner.FindEventReportsPage(endpointId, ticketId, limit, continuationToken));
+
     // ── Endpoint diagnostics ────────────────────────────────────────────
 
     public Task<string> GetEndpointErrorList(string endpointId) =>

@@ -444,6 +444,28 @@ public interface IMessageTrackingStore
     Task<IReadOnlyList<EventReport>> FindEventReports(string endpointId, string? ticketId, int limit)
         => Task.FromResult<IReadOnlyList<EventReport>>([]);
 
+    /// <summary>
+    /// One page of the events on <paramref name="endpointId"/> currently marked reported, in the
+    /// order of <see cref="FindEventReports"/>: newest report first, ties broken by event id
+    /// (Spec 051 §8). Pass the page's <see cref="EventReportPage.ContinuationToken"/> back for the
+    /// next page; it is null on the last page. <see cref="EventReportPaging"/> defines the order
+    /// and the token.
+    /// <para>Default implementation, so pre-existing external providers keep compiling: the first
+    /// page from <see cref="FindEventReports"/> with no continuation, and an empty page for any
+    /// token.</para>
+    /// </summary>
+    /// <param name="endpointId">The endpoint.</param>
+    /// <param name="ticketId">Only reports under this ticket; null for every reported event.</param>
+    /// <param name="limit">The most reports on the page.</param>
+    /// <param name="continuationToken">The previous page's token; null for the first page.</param>
+    /// <exception cref="ArgumentException"><paramref name="continuationToken"/> is not a report page token.</exception>
+    async Task<EventReportPage> FindEventReportsPage(string endpointId, string? ticketId, int limit, string? continuationToken)
+    {
+        if (EventReportPaging.Decode(continuationToken) is not null)
+            return new EventReportPage();
+        return new EventReportPage { Reports = await FindEventReports(endpointId, ticketId, limit).ConfigureAwait(false) };
+    }
+
     // Endpoint diagnostics
     Task<string> GetEndpointErrorList(string endpointId);
 }
