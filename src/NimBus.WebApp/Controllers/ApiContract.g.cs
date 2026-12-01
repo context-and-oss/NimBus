@@ -11626,6 +11626,7 @@ namespace NimBus.WebApp.ManagementApi
         private string _ticketLinkTemplate;
         private string _adapterMcpUrl;
         private System.Collections.Generic.List<RecordBinding> _recordBindings;
+        private System.Collections.Generic.List<CorrectionSetting> _correctionSettings;
 
         [Newtonsoft.Json.JsonProperty("id", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string Id    {
@@ -11780,6 +11781,22 @@ namespace NimBus.WebApp.ManagementApi
                 if (_recordBindings != value)
                 {
                     _recordBindings = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Per event type, the payload paths an approval request may name as wrong, each with an optional evidence source (Spec 051 §4). A body without the list stores none.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("correctionSettings", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.Collections.Generic.List<CorrectionSetting> CorrectionSettings    {
+            get { return _correctionSettings; }
+            set
+            {
+                if (_correctionSettings != value)
+                {
+                    _correctionSettings = value;
                     RaisePropertyChanged();
                 }
             }
@@ -11953,6 +11970,109 @@ namespace NimBus.WebApp.ManagementApi
         {
 
             return Newtonsoft.Json.JsonConvert.DeserializeObject<RecordBinding>(data, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+
+        protected virtual void RaisePropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string propertyName = null)
+        {
+            var handler = PropertyChanged;
+            if (handler != null)
+                handler(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
+        }
+    }
+
+    /// <summary>
+    /// The value at payloadPath in messages of eventTypeId may be named as wrong in an approval request (Spec 051 §4). The path names one value that is not sensitive. The evidence source, when set, is a field of the record that this event type's record binding at evidenceRecordPath identifies.
+    /// </summary>
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class CorrectionSetting : System.ComponentModel.INotifyPropertyChanged
+    {
+        private string _eventTypeId;
+        private string _payloadPath;
+        private string _evidenceRecordPath;
+        private string _evidenceField;
+
+        [Newtonsoft.Json.JsonProperty("eventTypeId", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string EventTypeId    {
+            get { return _eventTypeId; }
+            set
+            {
+                if (_eventTypeId != value)
+                {
+                    _eventTypeId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// A dotted JSON path to one value, such as $.CountryCode. No wildcards, indexes or filters.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("payloadPath", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string PayloadPath    {
+            get { return _payloadPath; }
+            set
+            {
+                if (_payloadPath != value)
+                {
+                    _payloadPath = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The payloadPath of a record binding of the same event type. Set together with evidenceField, or not at all.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("evidenceRecordPath", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string EvidenceRecordPath    {
+            get { return _evidenceRecordPath; }
+            set
+            {
+                if (_evidenceRecordPath != value)
+                {
+                    _evidenceRecordPath = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The field of that record shown as evidence, such as country.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("evidenceField", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string EvidenceField    {
+            get { return _evidenceField; }
+            set
+            {
+                if (_evidenceField != value)
+                {
+                    _evidenceField = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        private System.Collections.Generic.IDictionary<string, object> _additionalProperties;
+
+        [Newtonsoft.Json.JsonExtensionData]
+        public System.Collections.Generic.IDictionary<string, object> AdditionalProperties
+        {
+            get { return _additionalProperties ?? (_additionalProperties = new System.Collections.Generic.Dictionary<string, object>()); }
+            set { _additionalProperties = value; }
+        }
+
+        public string ToJson()
+        {
+
+            return Newtonsoft.Json.JsonConvert.SerializeObject(this, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public static CorrectionSetting FromJson(string data)
+        {
+
+            return Newtonsoft.Json.JsonConvert.DeserializeObject<CorrectionSetting>(data, new Newtonsoft.Json.JsonSerializerSettings());
 
         }
         public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;

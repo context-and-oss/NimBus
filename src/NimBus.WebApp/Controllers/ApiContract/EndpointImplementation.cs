@@ -1006,6 +1006,8 @@ public partial class EndpointImplementation : IEndpointApiController
         }
 
         var invalid = ValidateMetadata(body, endpointId);
+        var bindings = invalid is null ? EndpointRecordBindings.Normalize(Bindings(body)) : [];
+        invalid ??= EndpointCorrectionSettings.Validate(Corrections(body), bindings, EventClass);
         if (invalid is not null)
         {
             return new BadRequestObjectResult(invalid);
@@ -1028,7 +1030,8 @@ public partial class EndpointImplementation : IEndpointApiController
         metadata.RepositoryUrl = EndpointCodeLocation.Normalize(body.RepositoryUrl);
         metadata.TicketLinkTemplate = EndpointCodeLocation.Normalize(body.TicketLinkTemplate);
         metadata.AdapterMcpUrl = EndpointCodeLocation.Normalize(body.AdapterMcpUrl);
-        metadata.RecordBindings = EndpointRecordBindings.Normalize(Bindings(body));
+        metadata.RecordBindings = bindings;
+        metadata.CorrectionSettings = EndpointCorrectionSettings.Normalize(Corrections(body), bindings);
 
         try
         {
@@ -1071,6 +1074,8 @@ public partial class EndpointImplementation : IEndpointApiController
             return $"Each technical contact needs a name of at most {MaximumMetadataNameLength} and an email of at most {MaximumMetadataEmailLength} characters.";
         if (body.RecordBindings?.Any(b => b is null) == true)
             return "A record binding may not be empty.";
+        if (body.CorrectionSettings?.Any(s => s is null) == true)
+            return "A correctable field may not be empty.";
         return EndpointCodeLocation.ValidateSourceSystem(body.SourceSystem)
             ?? EndpointCodeLocation.ValidateRepositoryUrl(body.RepositoryUrl)
             ?? EndpointCodeLocation.ValidateTicketLinkTemplate(body.TicketLinkTemplate)
@@ -1080,6 +1085,15 @@ public partial class EndpointImplementation : IEndpointApiController
 
     private static IEnumerable<(string? EventTypeId, string? PayloadPath, string? Entity)>? Bindings(Metadata body)
         => body.RecordBindings?.Select(b => ((string?)b.EventTypeId, (string?)b.PayloadPath, (string?)b.Entity));
+
+    private static IEnumerable<(string? EventTypeId, string? PayloadPath, string? EvidenceRecordPath, string? EvidenceField)>? Corrections(Metadata body)
+        => body.CorrectionSettings?.Select(s => ((string?)s.EventTypeId, (string?)s.PayloadPath, (string?)s.EvidenceRecordPath, (string?)s.EvidenceField));
+
+    /// <summary>The event class of <paramref name="eventTypeId"/> on this platform, or null when it is not known here.</summary>
+    private Type? EventClass(string eventTypeId)
+        => platform.EventTypes
+            .FirstOrDefault(t => string.Equals(t.Id, eventTypeId, StringComparison.OrdinalIgnoreCase))
+            ?.GetEventClassType();
 
     private static object? Ownership(EndpointMetadata? metadata) => metadata is null ? null : new
     {
@@ -1092,6 +1106,13 @@ public partial class EndpointImplementation : IEndpointApiController
         ticketLinkTemplate = metadata.TicketLinkTemplate,
         adapterMcpUrl = metadata.AdapterMcpUrl,
         recordBindings = metadata.RecordBindings?.Select(b => new { eventTypeId = b.EventTypeId, payloadPath = b.PayloadPath, entity = b.Entity }),
+        correctionSettings = metadata.CorrectionSettings?.Select(s => new
+        {
+            eventTypeId = s.EventTypeId,
+            payloadPath = s.PayloadPath,
+            evidenceRecordPath = s.EvidenceRecordPath,
+            evidenceField = s.EvidenceField,
+        }),
     };
 
     private async Task SetSubscriptionStatusMetadata(EndpointMetadata metadata)

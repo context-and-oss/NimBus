@@ -19,6 +19,7 @@ using NimBus.Testing.Conformance;
 using NimBus.WebApp.Controllers;
 using NimBus.WebApp.ManagementApi;
 using NimBus.WebApp.Services;
+using ApiCorrectionSetting = NimBus.WebApp.ManagementApi.CorrectionSetting;
 using ApiRecordBinding = NimBus.WebApp.ManagementApi.RecordBinding;
 using ApiTechnicalContact = NimBus.WebApp.ManagementApi.TechnicalContact;
 
@@ -294,6 +295,135 @@ public sealed class EndpointMetadataWriteTests
     }
 
     [TestMethod]
+    public async Task Correction_settings_are_stored_trimmed_with_their_evidence_source()
+    {
+        var store = new InMemoryMessageStore();
+        var sut = CreateSut(store, new RecordingAudit());
+        var body = Body(Endpoint, "Owner");
+        body.RecordBindings = [Binding("CustomerCreated", "$.AccountId", "customer")];
+        body.CorrectionSettings =
+        [
+            Correction(" CustomerCreated ", " $.CountryCode ", " $.AccountId ", " country "),
+            Correction("CustomerCreated", "$.Address.Street"),
+        ];
+
+        var result = await sut.PostMetadataEndpointAsync(body, Endpoint);
+
+        Assert.IsInstanceOfType<OkObjectResult>(result);
+        var stored = (await store.GetEndpointMetadata(Endpoint))!.CorrectionSettings!;
+        Assert.AreEqual(2, stored.Count);
+        var country = stored.Single(s => s.PayloadPath == "$.CountryCode");
+        Assert.AreEqual("CustomerCreated", country.EventTypeId);
+        Assert.AreEqual("$.AccountId", country.EvidenceRecordPath);
+        Assert.AreEqual("country", country.EvidenceField);
+        var street = stored.Single(s => s.PayloadPath == "$.Address.Street");
+        Assert.IsNull(street.EvidenceRecordPath);
+        Assert.IsNull(street.EvidenceField);
+    }
+
+    [TestMethod]
+    public async Task Missing_correction_settings_are_stored_as_none()
+    {
+        var store = new InMemoryMessageStore();
+        var sut = CreateSut(store, new RecordingAudit());
+        var body = Body(Endpoint, "Owner");
+        body.CorrectionSettings = null!;
+
+        var result = await sut.PostMetadataEndpointAsync(body, Endpoint);
+
+        Assert.IsInstanceOfType<OkObjectResult>(result);
+        Assert.AreEqual(0, (await store.GetEndpointMetadata(Endpoint))!.CorrectionSettings!.Count);
+    }
+
+    [TestMethod]
+    [DataRow("", "$.CountryCode", null, null, DisplayName = "no event type")]
+    [DataRow("CustomerCreated", "", null, null, DisplayName = "no path")]
+    [DataRow("CustomerCreated", "$.Lines[0].Street", null, null, DisplayName = "array index")]
+    [DataRow("CustomerCreated", "$.Cpr", null, null, DisplayName = "sensitive path")]
+    [DataRow("CustomerCreated", "$.Address", null, null, DisplayName = "an object")]
+    [DataRow("CustomerCreated", "$.Missing", null, null, DisplayName = "no such field")]
+    [DataRow("UnknownEvent", "$.CountryCode", null, null, DisplayName = "event type not known")]
+    [DataRow("CustomerCreated", "$.CountryCode", "$.AccountId", null, DisplayName = "evidence record without field")]
+    [DataRow("CustomerCreated", "$.CountryCode", null, "country", DisplayName = "evidence field without record")]
+    [DataRow("CustomerCreated", "$.CountryCode", "$.OtherId", "country", DisplayName = "evidence record not bound")]
+    [DataRow("CustomerCreated", "$.CountryCode", "$.AccountId", "country code", DisplayName = "evidence field with a space")]
+    public async Task An_invalid_correction_setting_is_refused(string eventTypeId, string payloadPath, string? evidenceRecordPath, string? evidenceField)
+    {
+        var store = new InMemoryMessageStore();
+        var sut = CreateSut(store, new RecordingAudit());
+        var body = Body(Endpoint, "Owner");
+        body.RecordBindings = [Binding("CustomerCreated", "$.AccountId", "customer")];
+        body.CorrectionSettings = [Correction(eventTypeId, payloadPath, evidenceRecordPath, evidenceField)];
+
+        var result = await sut.PostMetadataEndpointAsync(body, Endpoint);
+
+        Assert.IsInstanceOfType<BadRequestObjectResult>(result);
+        Assert.IsNull(await store.GetEndpointMetadata(Endpoint));
+    }
+
+    [TestMethod]
+    public async Task Evidence_bound_to_the_record_of_another_event_type_is_refused()
+    {
+        var store = new InMemoryMessageStore();
+        var sut = CreateSut(store, new RecordingAudit());
+        var body = Body(Endpoint, "Owner");
+        body.RecordBindings = [Binding("OtherCreated", "$.AccountId", "customer")];
+        body.CorrectionSettings = [Correction("CustomerCreated", "$.CountryCode", "$.AccountId", "country")];
+
+        var result = await sut.PostMetadataEndpointAsync(body, Endpoint);
+
+        Assert.IsInstanceOfType<BadRequestObjectResult>(result);
+    }
+
+    [TestMethod]
+    public async Task The_same_correctable_path_twice_for_one_event_type_is_refused()
+    {
+        var store = new InMemoryMessageStore();
+        var sut = CreateSut(store, new RecordingAudit());
+        var body = Body(Endpoint, "Owner");
+        body.CorrectionSettings =
+        [
+            Correction("CustomerCreated", "$.CountryCode"),
+            Correction("customercreated", "$.countrycode"),
+        ];
+
+        var result = await sut.PostMetadataEndpointAsync(body, Endpoint);
+
+        Assert.IsInstanceOfType<BadRequestObjectResult>(result);
+    }
+
+    [TestMethod]
+    public async Task An_empty_correction_setting_is_refused()
+    {
+        var store = new InMemoryMessageStore();
+        var sut = CreateSut(store, new RecordingAudit());
+        var body = Body(Endpoint, "Owner");
+        body.CorrectionSettings = [null!];
+
+        var result = await sut.PostMetadataEndpointAsync(body, Endpoint);
+
+        Assert.IsInstanceOfType<BadRequestObjectResult>(result);
+    }
+
+    [TestMethod]
+    public async Task Correction_settings_are_audited()
+    {
+        var store = new InMemoryMessageStore();
+        var audit = new RecordingAudit();
+        var sut = CreateSut(store, audit);
+        var body = Body(Endpoint, "Owner");
+        body.RecordBindings = [Binding("CustomerCreated", "$.AccountId", "customer")];
+        body.CorrectionSettings = [Correction("CustomerCreated", "$.CountryCode", "$.AccountId", "country")];
+
+        await sut.PostMetadataEndpointAsync(body, Endpoint);
+
+        var data = audit.Required.Single().Data;
+        StringAssert.Contains(data, "correctionSettings");
+        StringAssert.Contains(data, "$.CountryCode");
+        StringAssert.Contains(data, "country");
+    }
+
+    [TestMethod]
     public void Endpoint_metadata_changes_are_always_recorded()
         => Assert.IsTrue(AuditSettingsProvider.AlwaysRecorded.Contains(MessageAuditType.UpdateEndpointMetadata));
 
@@ -308,6 +438,30 @@ public sealed class EndpointMetadataWriteTests
 
     private static ApiRecordBinding Binding(string eventTypeId, string payloadPath, string entity)
         => new() { EventTypeId = eventTypeId, PayloadPath = payloadPath, Entity = entity };
+
+    private static ApiCorrectionSetting Correction(string eventTypeId, string payloadPath, string? evidenceRecordPath = null, string? evidenceField = null)
+        => new() { EventTypeId = eventTypeId, PayloadPath = payloadPath, EvidenceRecordPath = evidenceRecordPath!, EvidenceField = evidenceField! };
+
+    /// <summary>A nested object of <see cref="CustomerCreated"/>.</summary>
+    public class CustomerAddress
+    {
+        public string Street { get; set; } = string.Empty;
+    }
+
+    /// <summary>The event type the correction settings name, known to <see cref="FakePlatform"/>.</summary>
+    public class CustomerCreated : NimBus.Core.Events.Event
+    {
+        public string AccountId { get; set; } = string.Empty;
+
+        public string CountryCode { get; set; } = string.Empty;
+
+        [NimBus.Core.Messages.PII.Sensitive]
+        public string Cpr { get; set; } = string.Empty;
+
+        public CustomerAddress Address { get; set; } = new();
+
+        public List<CustomerAddress> Lines { get; set; } = [];
+    }
 
     private static EndpointImplementation CreateSut(InMemoryMessageStore store, RecordingAudit audit)
     {
@@ -379,7 +533,7 @@ public sealed class EndpointMetadataWriteTests
     private sealed class FakePlatform(params string[] endpointIds) : IPlatform
     {
         public IEnumerable<IEndpoint> Endpoints { get; } = endpointIds.Select(id => (IEndpoint)new FakeEndpoint(id)).ToList();
-        public IEnumerable<IEventType> EventTypes => [];
+        public IEnumerable<IEventType> EventTypes => [new EventType<CustomerCreated>()];
         public IEnumerable<IEndpoint> GetConsumers(IEventType eventType) => [];
         public IEnumerable<IEndpoint> GetProducers(IEventType eventType) => [];
     }

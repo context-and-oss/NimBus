@@ -6839,6 +6839,11 @@ components:
           description: Per event type, the payload path holding the key of an entity in this endpoint's adapter (Spec 051 §5).
           items:
             $ref: '#/components/schemas/RecordBinding'
+        correctionSettings:
+          type: array
+          description: Per event type, the payload paths an approval request may name as wrong, each with an optional evidence source (Spec 051 §4). A body without the list stores none.
+          items:
+            $ref: '#/components/schemas/CorrectionSetting'
     TechnicalContact:
       title: TechnicalContact
       x-stoplight:
@@ -6862,6 +6867,24 @@ components:
         entity:
           type: string
           description: The name the adapter serves the entity under, such as customer.
+    CorrectionSetting:
+      title: CorrectionSetting
+      type: object
+      description: The value at payloadPath in messages of eventTypeId may be named as wrong in an approval request (Spec 051 §4). The path names one value that is not sensitive. The evidence source, when set, is a field of the record that this event type's record binding at evidenceRecordPath identifies.
+      properties:
+        eventTypeId:
+          type: string
+        payloadPath:
+          type: string
+          description: A dotted JSON path to one value, such as $.CountryCode. No wildcards, indexes or filters.
+        evidenceRecordPath:
+          type: string
+          nullable: true
+          description: The payloadPath of a record binding of the same event type. Set together with evidenceField, or not at all.
+        evidenceField:
+          type: string
+          nullable: true
+          description: The field of that record shown as evidence, such as country.
     MetadataShort:
       title: MetadataShort
       x-stoplight:
