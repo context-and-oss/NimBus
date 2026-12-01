@@ -49,6 +49,13 @@ public sealed class RunnerOptions
     /// <summary>Extra instructions appended to the agent's system prompt, for example where to file reports.</summary>
     public string? AppendSystemPrompt { get; set; }
 
+    /// <summary>
+    /// Environment variable names the agent inherits on top of <see cref="AgentInvocation.DefaultEnvironment"/>,
+    /// for example a proxy, an extra CA bundle (<c>NODE_EXTRA_CA_CERTS</c>) or another tracker's token
+    /// (<c>AZURE_DEVOPS_EXT_PAT</c>). Empty by default.
+    /// </summary>
+    public IReadOnlyList<string> PassThroughEnvironment { get; set; } = [];
+
     /// <summary>The problems with these settings; empty when they are usable.</summary>
     public IReadOnlyList<string> Validate()
     {
@@ -67,6 +74,8 @@ public sealed class RunnerOptions
             errors.Add("FailureAgent:MaxBudgetUsd must be positive.");
         if (MaxRunMinutes is < 1 or > 120)
             errors.Add("FailureAgent:MaxRunMinutes must be between 1 and 120.");
+        if (PassThroughEnvironment.Any(name => string.IsNullOrWhiteSpace(name) || name.Contains('=', StringComparison.Ordinal)))
+            errors.Add("FailureAgent:PassThroughEnvironment must hold environment variable names.");
         return errors;
     }
 }
