@@ -265,6 +265,18 @@ filed and resubmit them after the fix:
   to the adapter and holds no credential for it: an agent connects directly, with a token for the
   adapters' own Entra resource, and reads only the records a binding names. A binding does not
   vouch for the message: a sender that puts another record's key at the path names that record.
+- **Correctable fields** ([Spec 051](spec/051-operations-agent-support/spec.md) §4). On the same tab
+  the Owner lists, per event type, the payload paths an approval request may name as wrong, such
+  as `CrmAccountCreated`, `$.CountryCode`. A path names one value by the names the payload carries,
+  and is stored in the payload's spelling: NimBus resolves it against the event's class and refuses a path that is marked sensitive (or lies under a sensitive property or
+  class), names an object or a list, or is not a field of an event type this NimBus knows. A path
+  may bind one **evidence source**: a field of the record that one of the event type's record
+  bindings names, such as the `country` of `customer` at `$.AccountId`. The list is empty by
+  default and audited with the endpoint's metadata. `nimbus_get_failure_evidence` returns the
+  evidence's event type's settings as `correctionSettings`: each `payloadPath` with its `evidence`
+  (`entity`, `field` and the binding's `recordPath`), or `evidence: null` when evidence may not be
+  attached. The settings limit approval requests only, not what a signed-in person may change with
+  resubmit with changes.
 - **Reuse a ticket.** `nimbus_find_reports` lists an endpoint's reported messages with their ticket
   and normalized error pattern, so a repeated pattern goes on the existing ticket.
 - **Mark a batch.** `nimbus_set_message_reported` with `eventIds` marks up to 50 messages under one

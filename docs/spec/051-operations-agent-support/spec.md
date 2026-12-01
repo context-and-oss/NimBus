@@ -1,9 +1,10 @@
 # Spec 051 — Platform support for operations agents
 
-Status: revision 6 (2026-11-25). Revised three times after reviews of an agent design that builds on
-this spec, once when §2 was built and once when §5–7 were approved; the changes are listed in §13.
-§2 (the wake-up webhook) and §5–6 (record bindings and the adapter's MCP address) are built. §7 is
-approved. The other parts are not yet approved and not built.
+Status: revision 7 (2026-12-01). Revised three times after reviews of an agent design that builds on
+this spec, once when §2 was built, once when §5–7 were approved and once when §3–4 were approved;
+the changes are listed in §13. §2 (the wake-up webhook), §4 (correction settings) and §5–7 (record
+bindings, the adapter's MCP address and the adapter MCP kit) are built. §3 (approval requests) is
+approved. §8–9 are not yet approved and not built.
 Baseline: master `7122b1bd`; the latest release is v4.17.0.
 Builds on [Spec 035](../035-mcp-operator-access/spec.md),
 [Spec 037](../037-mcp-admin-access/spec.md),
@@ -82,7 +83,7 @@ evidence for the person to judge. NimBus never applies it on its own, and shows 
 
 | Tool | Does | Needs |
 |---|---|---|
-| `nimbus_request_approval` | Files a request: endpoint id, event id, the message version the caller read, a list of suspect fields, a summary and an idempotency key. Each suspect field has its JSON path, a reason and optional evidence: the value the caller read from the field's bound evidence source (§4), and when | `Nimbus.RequestApproval` for a workload, or, for a person's agent, the delegated scope for payload edits that Spec 035 Phase 3 introduces (`nimbus.edit` in #400); endpoint Contributor |
+| `nimbus_request_approval` | Files a request: endpoint id, event id, the id of the failed attempt the caller read (its message id), a list of suspect fields, a summary and an idempotency key. Each suspect field has its JSON path, a reason and optional evidence: the value the caller read from the field's bound evidence source (§4), and when | `Nimbus.Workload.RequestApproval` for a workload, or, for a person's agent, the delegated scope for payload edits that Spec 035 Phase 3 introduces (`nimbus.edit` in #400); endpoint Contributor |
 | `nimbus_get_approval` | Takes the request's id, or the idempotency key the caller filed the request with. Returns the request's state, its expiry, the reviewer's note and, once the resubmit has been started, the operation id | Endpoint Reader |
 
 - A request changes no message. It counts against the MCP request limit, not the change limit.
@@ -105,7 +106,7 @@ evidence for the person to judge. NimBus never applies it on its own, and shows 
 | A path that is not on the event type's list of correctable fields (§4), is marked sensitive, or names an object or an array and not a single value | `[ActionNotAllowed]` |
 | Evidence for a field that has no evidence source bound to it | `[ActionNotAllowed]` |
 | A message that already has a pending request | `[ActionNotAllowed]` |
-| A message that is no longer failed, or whose latest attempt is not the one the caller read | `[StaleMessage]` |
+| A message that is no longer Failed, DeadLettered or Unsupported, or whose latest attempt is not the one the caller read | `[StaleMessage]` |
 | A caller without the role, the switch or Contributor on the endpoint | `[PermissionDenied]` |
 | A malformed request, or an idempotency key reused with other content | `[InvalidArgument]` |
 
@@ -159,8 +160,9 @@ resubmit could not be made.
   request without an operation and runs it. Until then `nimbus_get_approval` returns Approved with
   no operation id. A caller treats that as "under way" and does nothing to the message.
 - If the message changed since the request, nothing is sent and the request becomes Stale.
-- A request that nobody decides before its expiry becomes Expired. An Owner sets the default
-  expiry.
+- A request that nobody decides before its expiry becomes Expired. The endpoint's Owner sets the
+  expiry on the endpoint's Ownership tab, next to its correction settings; without one it is three
+  days.
 - The request, the decision and the resubmit are audited. The resubmit names the person who
   approved and supplied the values, and the caller that asked.
 
@@ -171,7 +173,8 @@ webhook set in Settings. Mail to the endpoint's alert subscribers is the fallbac
 
 ### 3.8 Access
 
-- A new app role `Nimbus.RequestApproval` on the MCP resource registration.
+- A new app role `Nimbus.Workload.RequestApproval` on the MCP resource registration, named like the
+  other workload roles so that it never equals a scope.
 - A new Owner switch in **Settings → MCP access**, "Workloads may request approvals", off by default.
 - `nimbus_get_capabilities` reports whether the caller may request approvals.
 
@@ -376,6 +379,18 @@ belongs with the adapter kit, not in the platform's core.
 | A binding's path is a plain dotted path (`$.a.b`), with no wildcards, indexes or filters (§5) | A caller takes exactly one key from the redacted payload; a query could name many records |
 | Bindings and the address are stored with the endpoint's metadata (SQL migration 0032) and edited on the Ownership tab with the other ownership fields (§5, §6) | One Owner-only, audited write, as for the code location of Spec 044 |
 | §5–6 are built | Status |
+
+### 13.6 Revision 7
+
+| Change | Why |
+|---|---|
+| §3–4 approved | The ops agent's phase 4 files approval requests |
+| The role is `Nimbus.Workload.RequestApproval` (§3.2, §3.8) | Workload roles are named `Nimbus.Workload.*` since #407, so that a role's value never equals a scope ignoring case |
+| A request names the failed attempt the caller read by its message id; it is stale when the message is no longer failed or has a later attempt (§3.2, §3.3) | The full message version changes with every write to the message, a classification among them, and an agent classifies before it files |
+| The expiry is set per endpoint by its Owner, three days by default (§3.6) | The spec said only "an Owner". Expiry belongs with the endpoint's other approval settings |
+| A correctable path is resolved against the event's class through its JSON contract, so each segment is a name the payload carries, and stored in the payload's spelling; a path that cannot be resolved is refused, as is one under a sensitive property or class (§4) | A path NimBus cannot check could name a sensitive value |
+| An evidence source names a record binding of the same event type by its payload path, and a field of that record (§4) | A binding is identified by its event type and path |
+| §4 is built | Status |
 
 ## 14. Out of scope
 

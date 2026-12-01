@@ -58,4 +58,7 @@ public class EndpointMetadata
 
     /// <summary>The record bindings per event type (Spec 051 §5). Owner-edited.</summary>
     public List<RecordBinding>? RecordBindings { get; set; }
+
+    /// <summary>The correctable fields per event type, with their evidence sources (Spec 051 §4). Owner-edited.</summary>
+    public List<CorrectionSetting>? CorrectionSettings { get; set; }
 }

@@ -14536,6 +14536,8 @@ export class Metadata implements IMetadata {
     adapterMcpUrl?: string | undefined;
     /** Per event type, the payload path holding the key of an entity in this endpoint's adapter (Spec 051 §5). */
     recordBindings?: RecordBinding[];
+    /** Per event type, the payload paths an approval request may name as wrong, each with an optional evidence source (Spec 051 §4). A body without the list stores none. */
+    correctionSettings?: CorrectionSetting[];
 
     [key: string]: any;
 
@@ -14573,6 +14575,11 @@ export class Metadata implements IMetadata {
                 for (let item of _data["recordBindings"])
                     this.recordBindings!.push(RecordBinding.fromJS(item));
             }
+            if (Array.isArray(_data["correctionSettings"])) {
+                this.correctionSettings = [] as any;
+                for (let item of _data["correctionSettings"])
+                    this.correctionSettings!.push(CorrectionSetting.fromJS(item));
+            }
         }
     }
 
@@ -14608,6 +14615,11 @@ export class Metadata implements IMetadata {
             for (let item of this.recordBindings)
                 data["recordBindings"].push(item ? item.toJSON() : undefined as any);
         }
+        if (Array.isArray(this.correctionSettings)) {
+            data["correctionSettings"] = [];
+            for (let item of this.correctionSettings)
+                data["correctionSettings"].push(item ? item.toJSON() : undefined as any);
+        }
         return data;
     }
 
@@ -14636,6 +14648,8 @@ export interface IMetadata {
     adapterMcpUrl?: string | undefined;
     /** Per event type, the payload path holding the key of an entity in this endpoint's adapter (Spec 051 §5). */
     recordBindings?: RecordBinding[];
+    /** Per event type, the payload paths an approval request may name as wrong, each with an optional evidence source (Spec 051 §4). A body without the list stores none. */
+    correctionSettings?: CorrectionSetting[];
 
     [key: string]: any;
 }
@@ -14764,6 +14778,81 @@ export interface IRecordBinding {
     payloadPath?: string;
     /** The name the adapter serves the entity under, such as customer. */
     entity?: string;
+
+    [key: string]: any;
+}
+
+/** The value at payloadPath in messages of eventTypeId may be named as wrong in an approval request (Spec 051 §4). The path names one value that is not sensitive. The evidence source, when set, is a field of the record that this event type's record binding at evidenceRecordPath identifies. */
+export class CorrectionSetting implements ICorrectionSetting {
+    eventTypeId?: string;
+    /** A dotted JSON path to one value, such as $.CountryCode. No wildcards, indexes or filters. */
+    payloadPath?: string;
+    /** The payloadPath of a record binding of the same event type. Set together with evidenceField, or not at all. */
+    evidenceRecordPath?: string | undefined;
+    /** The field of that record shown as evidence, such as country. */
+    evidenceField?: string | undefined;
+
+    [key: string]: any;
+
+    constructor(data?: ICorrectionSetting) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            this.eventTypeId = _data["eventTypeId"];
+            this.payloadPath = _data["payloadPath"];
+            this.evidenceRecordPath = _data["evidenceRecordPath"];
+            this.evidenceField = _data["evidenceField"];
+        }
+    }
+
+    static fromJS(data: any): CorrectionSetting {
+        data = typeof data === 'object' ? data : {};
+        let result = new CorrectionSetting();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        data["eventTypeId"] = this.eventTypeId;
+        data["payloadPath"] = this.payloadPath;
+        data["evidenceRecordPath"] = this.evidenceRecordPath;
+        data["evidenceField"] = this.evidenceField;
+        return data;
+    }
+
+    clone(): CorrectionSetting {
+        const json = this.toJSON();
+        let result = new CorrectionSetting();
+        result.init(json);
+        return result;
+    }
+}
+
+/** The value at payloadPath in messages of eventTypeId may be named as wrong in an approval request (Spec 051 §4). The path names one value that is not sensitive. The evidence source, when set, is a field of the record that this event type's record binding at evidenceRecordPath identifies. */
+export interface ICorrectionSetting {
+    eventTypeId?: string;
+    /** A dotted JSON path to one value, such as $.CountryCode. No wildcards, indexes or filters. */
+    payloadPath?: string;
+    /** The payloadPath of a record binding of the same event type. Set together with evidenceField, or not at all. */
+    evidenceRecordPath?: string | undefined;
+    /** The field of that record shown as evidence, such as country. */
+    evidenceField?: string | undefined;
 
     [key: string]: any;
 }

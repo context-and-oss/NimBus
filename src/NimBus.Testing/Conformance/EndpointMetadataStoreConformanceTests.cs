@@ -101,6 +101,53 @@ public abstract class EndpointMetadataStoreConformanceTests
     }
 
     [TestMethod]
+    public async Task Correction_settings_round_trip()
+    {
+        var store = CreateStore();
+        var endpointId = Id("ep-corrections");
+        var metadata = SampleMetadata(endpointId);
+        metadata.RecordBindings = new List<RecordBinding>
+        {
+            new() { EventTypeId = "CrmAccountCreated", PayloadPath = "$.AccountId", Entity = "customer" },
+        };
+        metadata.CorrectionSettings = new List<CorrectionSetting>
+        {
+            new()
+            {
+                EventTypeId = "CrmAccountCreated",
+                PayloadPath = "$.CountryCode",
+                EvidenceRecordPath = "$.AccountId",
+                EvidenceField = "country",
+            },
+            new() { EventTypeId = "CrmAccountCreated", PayloadPath = "$.Name" },
+        };
+
+        await store.SetEndpointMetadata(metadata);
+        var fetched = await store.GetEndpointMetadata(endpointId);
+
+        Assert.AreEqual(2, fetched!.CorrectionSettings!.Count);
+        var country = fetched.CorrectionSettings.Single(s => s.PayloadPath == "$.CountryCode");
+        Assert.AreEqual("CrmAccountCreated", country.EventTypeId);
+        Assert.AreEqual("$.AccountId", country.EvidenceRecordPath);
+        Assert.AreEqual("country", country.EvidenceField);
+        var name = fetched.CorrectionSettings.Single(s => s.PayloadPath == "$.Name");
+        Assert.IsNull(name.EvidenceRecordPath);
+        Assert.IsNull(name.EvidenceField);
+    }
+
+    [TestMethod]
+    public async Task Correction_settings_round_trip_as_empty()
+    {
+        var store = CreateStore();
+        var endpointId = Id("ep-no-corrections");
+
+        await store.SetEndpointMetadata(SampleMetadata(endpointId));
+        var fetched = await store.GetEndpointMetadata(endpointId);
+
+        Assert.AreEqual(0, fetched!.CorrectionSettings?.Count ?? 0);
+    }
+
+    [TestMethod]
     public async Task GetMetadatas_filters_by_endpoint_ids()
     {
         var store = CreateStore();
