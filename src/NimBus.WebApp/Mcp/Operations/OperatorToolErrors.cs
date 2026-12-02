@@ -44,6 +44,34 @@ public static class OperatorToolErrors
     public static McpException ActionNotAllowed(string detail)
         => new($"[ActionNotAllowed] {detail}");
 
+    /// <summary>
+    /// The message changed since the caller read it, so its approval request was not filed
+    /// (Spec 051 §3.3). Unlike <see cref="StaleMessage"/> there is no action token to renew.
+    /// </summary>
+    public static McpException StaleRequest(string detail)
+        => new($"[StaleMessage] {detail} Nothing was filed. Read the message and its failure evidence again.");
+
+    /// <summary>
+    /// An approval request NimBus refuses (Spec 051 §3.3). The text carries the reason and its
+    /// facts as <c>key=value;</c> pairs after the code, so a caller can branch on them:
+    /// <c>[ActionNotAllowed] reason=request_pending; requestId=…; clientId=…; yours=false; …</c>.
+    /// A value never holds a semicolon or white space.
+    /// </summary>
+    /// <param name="reason"><c>path_not_correctable</c>, <c>evidence_not_bound</c> or <c>request_pending</c>.</param>
+    /// <param name="detail">The refusal in words.</param>
+    /// <param name="facts">What the reason is about, in order.</param>
+    public static McpException ApprovalNotAllowed(string reason, string detail, params (string Key, string? Value)[] facts)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        var pairs = string.Concat(facts.Select(fact => $"{fact.Key}={Fact(fact.Value)}; "));
+        return new($"[ActionNotAllowed] reason={reason}; {pairs}{detail}");
+    }
+
+    private static string Fact(string? value)
+        => string.IsNullOrWhiteSpace(value)
+            ? "unknown"
+            : new string(value.Trim().Select(c => c == ';' || char.IsWhiteSpace(c) || char.IsControl(c) ? '_' : c).ToArray());
+
     /// <summary>The caller sent too many changes in the current window.</summary>
     public static McpException RateLimited(int permits, int windowSeconds)
         => new($"[RateLimited] At most {permits} changes per {windowSeconds} seconds. Wait and try again.");

@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { CORRECTION_PLACEHOLDERS, evidenceChoices, followBindingChange, validateCorrectionSettings } from "./correction-settings";
+import {
+  CORRECTION_PLACEHOLDERS,
+  describeApprovalExpiry,
+  evidenceChoices,
+  followBindingChange,
+  parseApprovalExpiryHours,
+  validateApprovalExpiryHours,
+  validateCorrectionSettings,
+} from "./correction-settings";
 
 const bindings = [
   { eventTypeId: "CrmAccountCreated", payloadPath: "$.AccountId", entity: "customer" },
@@ -69,5 +77,21 @@ describe("correction settings", () => {
 
   it("uses placeholders that read as examples", () => {
     for (const placeholder of Object.values(CORRECTION_PLACEHOLDERS)) expect(placeholder).toMatch(/^e\.g\. /);
+  });
+
+  it("takes an approval expiry of 1 to 720 whole hours, or none for the default", () => {
+    for (const ok of ["", "  ", "1", "72", " 720 "]) expect(validateApprovalExpiryHours(ok)).toBeUndefined();
+    for (const bad of ["0", "721", "-5", "1.5", "three", "1e2"]) expect(validateApprovalExpiryHours(bad)).toContain("1 to 720 hours");
+    expect(parseApprovalExpiryHours("")).toBeUndefined();
+    expect(parseApprovalExpiryHours(" 48 ")).toBe(48);
+  });
+
+  it("describes an approval expiry in days where it is whole days", () => {
+    expect(describeApprovalExpiry(undefined)).toBe("3 days (the default)");
+    expect(describeApprovalExpiry(null)).toBe("3 days (the default)");
+    expect(describeApprovalExpiry(24)).toBe("1 day");
+    expect(describeApprovalExpiry(48)).toBe("2 days");
+    expect(describeApprovalExpiry(6)).toBe("6 hours");
+    expect(describeApprovalExpiry(1)).toBe("1 hour");
   });
 });

@@ -96,7 +96,7 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
     public static bool IsActionable(UnresolvedEvent row, OperatorChannel channel)
     {
         ArgumentNullException.ThrowIfNull(row);
-        return channel == OperatorChannel.Mcp
+        return channel != OperatorChannel.WebApp
             ? McpActionable.Contains(row.ResolutionStatus)
             : WebAppActionable.Contains(row.ResolutionStatus)
               || (row.ResolutionStatus == ResolutionStatus.Pending
@@ -397,11 +397,14 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
         Func<Task> publish)
     {
         var journal = context.Journal;
-        var httpContext = _httpContextAccessor.HttpContext!;
+        // A command decided earlier (Spec 051 §3.6) may run without a request, from the
+        // background task; its audit rows then carry no principal, only the decider's name.
+        var decidedBy = string.IsNullOrWhiteSpace(context.DecidedBy) ? null : context.DecidedBy;
+        var httpContext = _httpContextAccessor.HttpContext ?? (decidedBy is not null ? new DefaultHttpContext() : null!);
         if (!IsActionable(target.Row, context.Channel))
             return await NotRunAsync(journal, new(OperatorCommandStatus.NotAllowed, $"A {target.Row.ResolutionStatus} message cannot be {Verb(auditType)}."));
 
-        if (!await _authorization.HasRoleFreshAsync(AccessRole.Contributor, target.EndpointId))
+        if (decidedBy is null && !await _authorization.HasRoleFreshAsync(AccessRole.Contributor, target.EndpointId))
         {
             await _audit.LogAuditAsync(auditType, httpContext, accessDenied: true, data: auditData,
                 eventId: target.EventId, endpointId: target.EndpointId, eventTypeId: eventTypeId);
@@ -419,8 +422,16 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
         {
             if (journal is not null)
                 await journal.ClaimedAsync();
-            await _audit.LogRequiredAuditAsync(auditType, httpContext, data: auditData,
-                eventId: target.EventId, endpointId: target.EndpointId, eventTypeId: eventTypeId);
+            if (decidedBy is null)
+            {
+                await _audit.LogRequiredAuditAsync(auditType, httpContext, data: auditData,
+                    eventId: target.EventId, endpointId: target.EndpointId, eventTypeId: eventTypeId);
+            }
+            else
+            {
+                await _audit.LogRequiredAuditForAsync(decidedBy, auditType, httpContext, data: auditData,
+                    eventId: target.EventId, endpointId: target.EndpointId, eventTypeId: eventTypeId);
+            }
         }
         catch (AuditUnavailableException)
         {
@@ -459,7 +470,8 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
             await ReleaseClaimAsync(target);
             await _audit.LogAuditAsync(MessageAuditType.CommandNotSent, httpContext,
                 data: JsonConvert.SerializeObject(new { command = auditType.ToString(), error = ex.GetType().Name, operationId = journal?.OperationId }),
-                eventId: target.EventId, endpointId: target.EndpointId, eventTypeId: eventTypeId);
+                eventId: target.EventId, endpointId: target.EndpointId, eventTypeId: eventTypeId,
+                auditorNameOverride: decidedBy);
             if (journal is not null)
             {
                 try

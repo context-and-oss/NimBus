@@ -292,7 +292,10 @@ public sealed class AdminCleanupAuditTests
         Assert.AreEqual(49, (int)MessageAuditType.AlertRuleDeleted);
         // Erasure records (Spec 049) were appended after that.
         Assert.AreEqual(50, (int)MessageAuditType.EraseEvent);
-        Assert.AreEqual(MessageAuditType.EraseEvent, Enum.GetValues<MessageAuditType>().Max());
+        // Approval requests (Spec 051 §3) were appended after that.
+        Assert.AreEqual(51, (int)MessageAuditType.ApprovalRequested);
+        Assert.AreEqual(52, (int)MessageAuditType.ApprovalDecided);
+        Assert.AreEqual(MessageAuditType.ApprovalDecided, Enum.GetValues<MessageAuditType>().Max());
     }
 
     [TestMethod]

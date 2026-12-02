@@ -22,10 +22,11 @@ namespace NimBus.Testing.Conformance;
 /// transitions, message persistence, and basic queries the conformance suite cares
 /// about. Search/pagination methods return empty results.
 /// </summary>
-public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHistoryStore, ISubscriptionNotificationStore, IMonitorMetricsStore, IDashboardTokenStore, IOperatorOperationStore, IAlertRuleStore, IAlertSignalStore
+public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHistoryStore, ISubscriptionNotificationStore, IMonitorMetricsStore, IDashboardTokenStore, IOperatorOperationStore, IAlertRuleStore, IAlertSignalStore, IApprovalRequestStore
 {
     // The operator operation journal (Spec 044 Phase 2), kept in its own class.
     private readonly InMemoryOperatorOperationStore _operations = new();
+    private readonly InMemoryApprovalRequestStore _approvals = new();
 
     // Alert rules and the evaluator lease (Spec 053), kept in their own class.
     private readonly InMemoryAlertRuleStore _alertRules = new();
@@ -1708,6 +1709,14 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
         => _operations.ListDueOperatorOperations(statuses, updatedBeforeUtc, limit);
     public virtual Task<int> CountOperatorOperations(OperatorOperationQuery query) => _operations.CountOperatorOperations(query);
     public virtual Task<int> PurgeExpiredOperatorOperations(DateTime nowUtc, int limit) => _operations.PurgeExpiredOperatorOperations(nowUtc, limit);
+
+    // ───────── Approval requests (IApprovalRequestStore) — implementation in InMemoryApprovalRequestStore ─────────
+    public virtual Task<ApprovalRequestCreateResult> TryCreateApprovalRequest(ApprovalRequest request) => _approvals.TryCreateApprovalRequest(request);
+    public virtual Task<ApprovalRequest?> GetApprovalRequest(string requestId) => _approvals.GetApprovalRequest(requestId);
+    public virtual Task<bool> TryUpdateApprovalRequest(ApprovalRequest request, string expectedVersion) => _approvals.TryUpdateApprovalRequest(request, expectedVersion);
+    public virtual Task<IReadOnlyList<ApprovalRequest>> ListApprovalRequests(ApprovalRequestQuery query) => _approvals.ListApprovalRequests(query);
+    public virtual Task<bool> DeleteApprovalRequest(string requestId) => _approvals.DeleteApprovalRequest(requestId);
+    public virtual Task<int> PurgeExpiredApprovalRequests(DateTime nowUtc, int limit) => _approvals.PurgeExpiredApprovalRequests(nowUtc, limit);
 
     // ───────── Alert rules (IAlertRuleStore) — implementation in InMemoryAlertRuleStore ─────────
     /// <inheritdoc />

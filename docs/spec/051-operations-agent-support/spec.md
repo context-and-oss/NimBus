@@ -1,11 +1,11 @@
 # Spec 051 — Platform support for operations agents
 
-Status: revision 10 (2026-12-01). Revised three times after reviews of an agent design that builds
+Status: revision 11 (2026-12-01). Revised three times after reviews of an agent design that builds
 on this spec, once when §2 was built, once when §5–7 were approved, once when §3–4 were approved,
-once when §8 was built, once when §9 was approved and once when §9 was built; the changes are listed
-in §13. §2 (the wake-up webhook), §4 (correction settings), §5–7 (record bindings, the adapter's MCP
-address and the adapter MCP kit), §8 (paging for reports) and §9 (a report marker that does not
-overwrite) are built. §3 (approval requests) is approved and not yet built.
+once when §8 was built, once when §9 was approved, once when §9 was built and once when §3 was built;
+the changes are listed in §13. §2 (the wake-up webhook), §3 (approval requests), §4 (correction
+settings), §5–7 (record bindings, the adapter's MCP address and the adapter MCP kit), §8 (paging for
+reports) and §9 (a report marker that does not overwrite) are built.
 Baseline: master `7122b1bd`; the latest release is v4.17.0.
 Builds on [Spec 035](../035-mcp-operator-access/spec.md),
 [Spec 037](../037-mcp-admin-access/spec.md),
@@ -129,7 +129,8 @@ client that used it, so that a lookup by key finds only that client's request.
 Free text and evidence values from the caller are untrusted. They are bounded, scrubbed and stored
 as plain text, like a classification rationale, and are shown only to people who may act on the
 endpoint. A request is deleted with its message, and under the retention rules that apply to the
-message.
+message: a background task deletes it once neither the tracked row nor the failed attempt's history
+exists, and every request is purged 30 days after its expiry or decision.
 
 ### 3.5 Web UI
 
@@ -159,7 +160,9 @@ resubmit could not be made.
   The operation is keyed by the request, so it is made once.
 - **If NimBus stops between the decision and the resubmit**, a background task finds the approved
   request without an operation and runs it. Until then `nimbus_get_approval` returns Approved with
-  no operation id. A caller treats that as "under way" and does nothing to the message.
+  no operation id. A caller treats that as "under way" and does nothing to the message. An attempt
+  the journal records as never sent is made again under its own operation, at most three times; one
+  that may have been sent is never repeated.
 - If the message changed since the request, nothing is sent and the request becomes Stale.
 - A request that nobody decides before its expiry becomes Expired. The endpoint's Owner sets the
   expiry on the endpoint's Ownership tab, next to its correction settings; without one it is three
@@ -178,6 +181,9 @@ webhook set in Settings. Mail to the endpoint's alert subscribers is the fallbac
   other workload roles so that it never equals a scope.
 - A new Owner switch in **Settings → MCP access**, "Workloads may request approvals", off by default.
 - `nimbus_get_capabilities` reports whether the caller may request approvals.
+- As for recording a classification, the endpoint must not be hidden from agents and must be one
+  where agents may change messages, and the caller's client must be allowed to change.
+- An MCP agent key (Spec 052) cannot request approvals: no key grant stands for the role.
 
 ### 3.9 Acceptance
 
@@ -428,6 +434,21 @@ belongs with the adapter kit, not in the platform's core.
 | §9 built as `onlyIfUnmarked` on `nimbus_set_message_reported`, backed by the store member `MarkEventReportedIfUnmarked` (§9) | A read of the marker followed by a write is a race; only the store can check and write atomically |
 | A marker without a ticket counts as another ticket (§9) | It was set by a person on purpose; an agent's ticket must not replace it |
 | A kept marker is `Conflict` per message with its ticket, and `[ActionNotAllowed]` for a single message (§9) | The caller can link the failure to the existing ticket instead of filing a new one; refusals of a single message are tool errors |
+
+### 13.10 Revision 11
+
+| Change | Why |
+|---|---|
+| §3 is built | Status |
+| Requests are stored in a separate optional store, `IApprovalRequestStore`, on every provider (SQL migration 0035, the `approvalrequests` container on Cosmos DB) (§3.4) | ADR-018: a new capability is its own interface, so external providers keep compiling. "One pending request per message" is the store's rule: a filtered unique index, and on Cosmos DB a slot document per message |
+| The request id is derived from the tenant, caller, client and idempotency key (§3.2, §3.4) | A lookup by key is then a read by id that can only find the caller's own request |
+| A refusal's text holds its code and, for `[ActionNotAllowed]`, `reason=…;` with `path`, or `requestId`, `clientId` and `yours`, as `key=value;` pairs (§3.3) | Tool errors are text. A caller needs the reason and the pending request without parsing a sentence |
+| A request is deleted when its message's row and history are both gone, and purged 30 days after its expiry or decision (§3.4) | No store deletes a side record with its message; a classification follows its message the same way |
+| The corrected value is written as the JSON the field's type takes, and a value the type cannot read is refused before the decision is stored (§3.6) | The person types text; a number or boolean field must not receive a string |
+| The command runs for the person who decided, without a second role check, and is audited under that name (§3.6) | The role is checked when the person decides; the background task has no principal |
+| A resubmit attempt the journal records as never sent is retried under its own operation, up to three times (§3.6) | Approved must end in a resubmit or a stated failure also when the WebApp stops after the operation was created |
+| The Teams webhook address is stored with the MCP access settings; mail goes to the endpoint's mail subscribers through the WebApp's alert mail (§3.7) | "Set in Settings", with no new store member. The address is posted to like an alert webhook: HTTPS, public addresses, no redirects |
+| The endpoint and client rules of the access policy apply to a request, and an MCP agent key cannot file one (§3.8) | The same rules as for recording a classification; a key grant would be its own change to Spec 052 |
 
 ## 14. Out of scope
 

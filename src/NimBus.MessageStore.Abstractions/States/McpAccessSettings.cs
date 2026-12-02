@@ -68,6 +68,24 @@ public class McpAccessSettings
     /// </summary>
     public bool AllowAgentKeys { get; set; }
 
+    /// <summary>
+    /// Let workloads holding the <c>Nimbus.Workload.RequestApproval</c> app role file approval
+    /// requests (Spec 051 §3.8): they name the fields of a failed message they believe are wrong,
+    /// and a person supplies the values and decides. A request changes no message. Effective only
+    /// while <see cref="AllowWorkloads"/> is on. Default false.
+    /// </summary>
+    public bool AllowWorkloadApprovalRequests { get; set; }
+
+    /// <summary>
+    /// The https address of a Teams webhook that is told when an approval request is filed (Spec
+    /// 051 §3.7). The message carries the endpoint, the event type and a link to the inbox, and no
+    /// payload or evidence. Null when none is set: the endpoint's mail subscribers are told instead.
+    /// </summary>
+    public string? ApprovalWebhookUrl { get; set; }
+
+    /// <summary>Longest <see cref="ApprovalWebhookUrl"/>.</summary>
+    public const int MaximumApprovalWebhookUrlLength = 2000;
+
     /// <summary>Resubmits each workload client may make in a rolling 24 hours, 0-500. Default 20.</summary>
     public int WorkloadResubmitsPerDay { get; set; } = DefaultWorkloadResubmitsPerDay;
 

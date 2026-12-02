@@ -91,3 +91,9 @@ public sealed class InMemoryAlertSignalStoreTests : AlertSignalStoreConformanceT
 {
     protected override IAlertSignalStore CreateStore() => new InMemoryMessageStore();
 }
+
+[TestClass]
+public sealed class InMemoryApprovalRequestStoreTests : ApprovalRequestStoreConformanceTests
+{
+    protected override IApprovalRequestStore CreateStore() => new InMemoryMessageStore();
+}

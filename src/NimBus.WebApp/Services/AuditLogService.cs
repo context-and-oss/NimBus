@@ -81,7 +81,7 @@ public sealed partial class AuditLogService : IAuditLogService
     }
 
     /// <inheritdoc/>
-    public async Task LogRequiredAuditAsync(
+    public Task LogRequiredAuditAsync(
         MessageAuditType type,
         HttpContext context,
         string? data = null,
@@ -89,9 +89,25 @@ public sealed partial class AuditLogService : IAuditLogService
         string? endpointId = null,
         string? eventTypeId = null,
         CancellationToken cancellationToken = default)
+        => LogRequiredAsync(auditorName: null, type, context, data, eventId, endpointId, eventTypeId);
+
+    /// <inheritdoc/>
+    public Task LogRequiredAuditForAsync(
+        string auditorName,
+        MessageAuditType type,
+        HttpContext context,
+        string? data = null,
+        string? eventId = null,
+        string? endpointId = null,
+        string? eventTypeId = null,
+        CancellationToken cancellationToken = default)
+        => LogRequiredAsync(auditorName, type, context, data, eventId, endpointId, eventTypeId);
+
+    private async Task LogRequiredAsync(string? auditorName, MessageAuditType type, HttpContext context, string? data,
+        string? eventId, string? endpointId, string? eventTypeId)
     {
         // No audit-logging selection check: a command recorded here may only run once its row exists.
-        var entity = CreateEntity(type, context, accessDenied: false, data, eventId, endpointId, auditorNameOverride: null);
+        var entity = CreateEntity(type, context, accessDenied: false, data, eventId, endpointId, auditorName);
         try
         {
             await _messageStore.StoreMessageAudit(eventId ?? string.Empty, entity, endpointId, eventTypeId)

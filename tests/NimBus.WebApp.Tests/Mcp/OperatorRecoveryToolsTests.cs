@@ -137,7 +137,7 @@ public class OperatorRecoveryToolsTests
         await using var failedClient = await failedHost.CreateClientAsync();
         await SeedRowAsync(failedHost, ResolutionStatus.Failed);
         var failed = await CallAsync(failedClient, "nimbus_get_message", read);
-        CollectionAssert.AreEqual(new[] { "resubmit", "skip", "resubmit_with_changes", "report" }, Strings(failed.GetProperty("eligibleActions")));
+        CollectionAssert.AreEqual(new[] { "resubmit", "skip", "resubmit_with_changes", "request_approval", "report" }, Strings(failed.GetProperty("eligibleActions")));
         var capabilities = await CallAsync(failedClient, "nimbus_get_capabilities", new());
         CollectionAssert.IsSubsetOf(
             new[] { "settle_handoff", "reprocess_deferred", "skip_deferred_tracking", "resubmit_with_changes" },

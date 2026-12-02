@@ -187,6 +187,25 @@ public class AuthorizationSweepTests
     }
 
     [TestMethod]
+    public void The_approval_requests_resolve_from_the_real_container()
+    {
+        // Spec 051 §3: the inbox's API, the service behind it and the MCP tools are wired by two
+        // registrations (the API and the MCP server); a missing dependency would only show on
+        // the first signed-in call.
+        using var scope = _host.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        services.GetRequiredService<Microsoft.AspNetCore.Http.IHttpContextAccessor>().HttpContext =
+            new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = services };
+
+        Assert.IsNotNull(services.GetRequiredService<NimBus.WebApp.ManagementApi.IApprovalsApiController>());
+        Assert.IsNotNull(services.GetRequiredService<NimBus.WebApp.Services.Approvals.ApprovalRequestService>());
+        Assert.IsNotNull(ActivatorUtilities.CreateInstance<NimBus.WebApp.Mcp.Tools.OperatorApprovalTools>(services));
+        Assert.IsNotNull(_host.Services.GetRequiredService<NimBus.WebApp.Services.Approvals.IApprovalNotifier>());
+        // Registered once, though both registrations ask for it.
+        Assert.IsNotNull(_host.Services.GetRequiredService<NimBus.WebApp.Services.Approvals.ApprovalRequestWorker>());
+    }
+
+    [TestMethod]
     public async Task Every_endpoint_requires_authentication_except_allowlist()
     {
         var violations = await SweepAsync(AnonymousAllowlist, SignInChallengeList);

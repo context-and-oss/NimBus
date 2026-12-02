@@ -4004,6 +4004,132 @@ namespace NimBus.WebApp.ManagementApi
 
     }
 
+    [System.CodeDom.Compiler.GeneratedCode("NSwag", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public interface IApprovalsApiController
+    {
+
+        /// <summary>
+        /// List approval requests
+        /// </summary>
+
+        /// <remarks>
+        /// Spec 051 §3.5. The approval requests on the endpoints the caller holds Contributor on, oldest first: an agent named the fields of a failed message it believes are wrong, and a person supplies the corrected values and decides. state is pending (the default), decided or all. Answers 501 when the deployment has no approval store.
+        /// </remarks>
+
+        /// <returns>OK</returns>
+
+        System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<ApprovalList>> GetApprovalsAsync(string state);
+
+        /// <summary>
+        /// Read an approval request
+        /// </summary>
+
+        /// <remarks>
+        /// Spec 051 §3.5. One request with, for each suspect field, the value in the message now, the caller's evidence (unverified) and the kind of value the field takes. Needs Contributor on the request's endpoint; a request the caller may not act on answers 404.
+        /// </remarks>
+
+        /// <returns>OK</returns>
+
+        System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<ApprovalDetail>> GetApprovalAsync(string requestId);
+
+        /// <summary>
+        /// Approve an approval request
+        /// </summary>
+
+        /// <remarks>
+        /// Spec 051 §3.6. Needs Contributor on the request's endpoint, as resubmit with changes does, checked now; requires the X-NimBus-CSRF antiforgery header. values holds the corrected value for each field the person filled in; a field without one is not changed, and at least one is required. NimBus resubmits the message once with those values. Answers 409 with code AlreadyDecided when the request is no longer pending, Expired when its time ran out and Stale when the message changed since the request; nothing is sent in any of them.
+        /// </remarks>
+
+
+
+        /// <returns>OK</returns>
+
+        System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<ApprovalDetail>> PostApprovalApproveAsync(string requestId, ApprovalDecision body);
+
+        /// <summary>
+        /// Reject an approval request
+        /// </summary>
+
+        /// <remarks>
+        /// Spec 051 §3.6. Needs Contributor on the request's endpoint; requires the X-NimBus-CSRF antiforgery header. Nothing is sent. The note is returned to the caller that filed the request. Answers 409 with code AlreadyDecided when the request is no longer pending.
+        /// </remarks>
+
+
+
+        /// <returns>OK</returns>
+
+        System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<ApprovalDetail>> PostApprovalRejectAsync(string requestId, ApprovalRejection body);
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NSwag", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class ApprovalsApiController : Microsoft.AspNetCore.Mvc.Controller
+    {
+        private IApprovalsApiController _implementation;
+
+        public ApprovalsApiController(IApprovalsApiController implementation)
+        {
+            _implementation = implementation;
+        }
+
+        /// <summary>
+        /// List approval requests
+        /// </summary>
+        /// <remarks>
+        /// Spec 051 §3.5. The approval requests on the endpoints the caller holds Contributor on, oldest first: an agent named the fields of a failed message it believes are wrong, and a person supplies the corrected values and decides. state is pending (the default), decided or all. Answers 501 when the deployment has no approval store.
+        /// </remarks>
+        /// <returns>OK</returns>
+        [Microsoft.AspNetCore.Mvc.HttpGet, Microsoft.AspNetCore.Mvc.Route("api/v1/approvals")]
+        public System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<ApprovalList>> GetApprovals([Microsoft.AspNetCore.Mvc.FromQuery] string state)
+        {
+
+            return _implementation.GetApprovalsAsync(state ?? "pending");
+        }
+
+        /// <summary>
+        /// Read an approval request
+        /// </summary>
+        /// <remarks>
+        /// Spec 051 §3.5. One request with, for each suspect field, the value in the message now, the caller's evidence (unverified) and the kind of value the field takes. Needs Contributor on the request's endpoint; a request the caller may not act on answers 404.
+        /// </remarks>
+        /// <returns>OK</returns>
+        [Microsoft.AspNetCore.Mvc.HttpGet, Microsoft.AspNetCore.Mvc.Route("api/v1/approvals/{requestId}")]
+        public System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<ApprovalDetail>> GetApproval(string requestId)
+        {
+
+            return _implementation.GetApprovalAsync(requestId);
+        }
+
+        /// <summary>
+        /// Approve an approval request
+        /// </summary>
+        /// <remarks>
+        /// Spec 051 §3.6. Needs Contributor on the request's endpoint, as resubmit with changes does, checked now; requires the X-NimBus-CSRF antiforgery header. values holds the corrected value for each field the person filled in; a field without one is not changed, and at least one is required. NimBus resubmits the message once with those values. Answers 409 with code AlreadyDecided when the request is no longer pending, Expired when its time ran out and Stale when the message changed since the request; nothing is sent in any of them.
+        /// </remarks>
+        /// <returns>OK</returns>
+        [Microsoft.AspNetCore.Mvc.HttpPost, Microsoft.AspNetCore.Mvc.Route("api/v1/approvals/{requestId}/approve")]
+        public System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<ApprovalDetail>> PostApprovalApprove(string requestId, [Microsoft.AspNetCore.Mvc.FromBody] ApprovalDecision body)
+        {
+
+            return _implementation.PostApprovalApproveAsync(requestId, body);
+        }
+
+        /// <summary>
+        /// Reject an approval request
+        /// </summary>
+        /// <remarks>
+        /// Spec 051 §3.6. Needs Contributor on the request's endpoint; requires the X-NimBus-CSRF antiforgery header. Nothing is sent. The note is returned to the caller that filed the request. Answers 409 with code AlreadyDecided when the request is no longer pending.
+        /// </remarks>
+        /// <returns>OK</returns>
+        [Microsoft.AspNetCore.Mvc.HttpPost, Microsoft.AspNetCore.Mvc.Route("api/v1/approvals/{requestId}/reject")]
+        public System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<ApprovalDetail>> PostApprovalReject(string requestId, [Microsoft.AspNetCore.Mvc.FromBody] ApprovalRejection body)
+        {
+
+            return _implementation.PostApprovalRejectAsync(requestId, body);
+        }
+
+    }
+
     /// <summary>
     /// RFC 7807 problem returned by every error response (media type application/problem+json). Branch on status and, where an operation documents one, on code. Further members may appear; ignore the ones you don't know.
     /// </summary>
@@ -11691,6 +11817,7 @@ namespace NimBus.WebApp.ManagementApi
         private string _adapterMcpUrl;
         private System.Collections.Generic.List<RecordBinding> _recordBindings;
         private System.Collections.Generic.List<CorrectionSetting> _correctionSettings;
+        private int? _approvalExpiryHours;
 
         [Newtonsoft.Json.JsonProperty("id", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string Id    {
@@ -11861,6 +11988,23 @@ namespace NimBus.WebApp.ManagementApi
                 if (_correctionSettings != value)
                 {
                     _correctionSettings = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// How long an approval request on this endpoint waits for a decision, in hours (Spec 051 §3.6). Null or omitted is three days.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("approvalExpiryHours", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [System.ComponentModel.DataAnnotations.Range(1, 720)]
+        public int? ApprovalExpiryHours    {
+            get { return _approvalExpiryHours; }
+            set
+            {
+                if (_approvalExpiryHours != value)
+                {
+                    _approvalExpiryHours = value;
                     RaisePropertyChanged();
                 }
             }
@@ -22139,6 +22283,8 @@ namespace NimBus.WebApp.ManagementApi
         private bool _allowWorkloadResubmit;
         private bool _allowWorkloadAnnotation;
         private bool _allowAgentKeys;
+        private bool _allowWorkloadApprovalRequests;
+        private string _approvalWebhookUrl;
         private int? _workloadResubmitsPerDay;
         private int? _workloadResubmitsPerMessage;
         private McpPeople _people;
@@ -22292,6 +22438,39 @@ namespace NimBus.WebApp.ManagementApi
                 if (_allowAgentKeys != value)
                 {
                     _allowAgentKeys = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Whether workloads with the Nimbus.Workload.RequestApproval app role may file approval requests (Spec 051). A request changes no message; a person supplies the corrected values and decides. Effective only while allowWorkloads is on. Default false; an omitted value saves false.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("allowWorkloadApprovalRequests", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool AllowWorkloadApprovalRequests    {
+            get { return _allowWorkloadApprovalRequests; }
+            set
+            {
+                if (_allowWorkloadApprovalRequests != value)
+                {
+                    _allowWorkloadApprovalRequests = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The https address of a Teams webhook that is told when an approval request is filed (Spec 051). The message carries the endpoint, the event type and a link to the inbox, never a payload or evidence. Null or omitted sets none; the endpoint's mail subscribers are told instead.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("approvalWebhookUrl", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [System.ComponentModel.DataAnnotations.StringLength(2000)]
+        public string ApprovalWebhookUrl    {
+            get { return _approvalWebhookUrl; }
+            set
+            {
+                if (_approvalWebhookUrl != value)
+                {
+                    _approvalWebhookUrl = value;
                     RaisePropertyChanged();
                 }
             }
@@ -23564,6 +23743,1114 @@ namespace NimBus.WebApp.ManagementApi
         {
 
             return Newtonsoft.Json.JsonConvert.DeserializeObject<McpAccessUpdate>(data, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+
+        protected virtual void RaisePropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string propertyName = null)
+        {
+            var handler = PropertyChanged;
+            if (handler != null)
+                handler(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
+        }
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class ApprovalList : System.ComponentModel.INotifyPropertyChanged
+    {
+        private System.Collections.Generic.List<ApprovalSummary> _items;
+        private int _pending;
+
+        [Newtonsoft.Json.JsonProperty("items", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.Collections.Generic.List<ApprovalSummary> Items    {
+            get { return _items; }
+            set
+            {
+                if (_items != value)
+                {
+                    _items = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The pending requests on the endpoints the caller may act on, whatever state was asked for.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("pending", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public int Pending    {
+            get { return _pending; }
+            set
+            {
+                if (_pending != value)
+                {
+                    _pending = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        private System.Collections.Generic.IDictionary<string, object> _additionalProperties;
+
+        [Newtonsoft.Json.JsonExtensionData]
+        public System.Collections.Generic.IDictionary<string, object> AdditionalProperties
+        {
+            get { return _additionalProperties ?? (_additionalProperties = new System.Collections.Generic.Dictionary<string, object>()); }
+            set { _additionalProperties = value; }
+        }
+
+        public string ToJson()
+        {
+
+            return Newtonsoft.Json.JsonConvert.SerializeObject(this, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public static ApprovalList FromJson(string data)
+        {
+
+            return Newtonsoft.Json.JsonConvert.DeserializeObject<ApprovalList>(data, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+
+        protected virtual void RaisePropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string propertyName = null)
+        {
+            var handler = PropertyChanged;
+            if (handler != null)
+                handler(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
+        }
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class ApprovalSummary : System.ComponentModel.INotifyPropertyChanged
+    {
+        private string _requestId;
+        private string _endpointId;
+        private string _eventId;
+        private string _eventTypeId;
+        private string _messageId;
+        private string _state;
+        private string _summary;
+        private string _requestedBy;
+        private string _clientId;
+        private bool _isWorkload;
+        private int _fieldCount;
+        private System.DateTime _createdAtUtc;
+        private System.DateTime _expiresAtUtc;
+        private string _decidedBy;
+        private System.DateTime? _decidedAtUtc;
+
+        [Newtonsoft.Json.JsonProperty("requestId", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string RequestId    {
+            get { return _requestId; }
+            set
+            {
+                if (_requestId != value)
+                {
+                    _requestId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("endpointId", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string EndpointId    {
+            get { return _endpointId; }
+            set
+            {
+                if (_endpointId != value)
+                {
+                    _endpointId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("eventId", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string EventId    {
+            get { return _eventId; }
+            set
+            {
+                if (_eventId != value)
+                {
+                    _eventId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("eventTypeId", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string EventTypeId    {
+            get { return _eventTypeId; }
+            set
+            {
+                if (_eventTypeId != value)
+                {
+                    _eventTypeId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The failed attempt the request was filed against.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("messageId", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string MessageId    {
+            get { return _messageId; }
+            set
+            {
+                if (_messageId != value)
+                {
+                    _messageId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Pending, Approved, Rejected, Expired, Stale or Failed.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("state", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string State    {
+            get { return _state; }
+            set
+            {
+                if (_state != value)
+                {
+                    _state = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The caller's summary. Untrusted text.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("summary", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string Summary    {
+            get { return _summary; }
+            set
+            {
+                if (_summary != value)
+                {
+                    _summary = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The caller, as audited.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("requestedBy", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string RequestedBy    {
+            get { return _requestedBy; }
+            set
+            {
+                if (_requestedBy != value)
+                {
+                    _requestedBy = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The client application the caller filed the request through.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("clientId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string ClientId    {
+            get { return _clientId; }
+            set
+            {
+                if (_clientId != value)
+                {
+                    _clientId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Whether the caller was an unattended workload.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("isWorkload", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool IsWorkload    {
+            get { return _isWorkload; }
+            set
+            {
+                if (_isWorkload != value)
+                {
+                    _isWorkload = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("fieldCount", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public int FieldCount    {
+            get { return _fieldCount; }
+            set
+            {
+                if (_fieldCount != value)
+                {
+                    _fieldCount = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("createdAtUtc", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTime CreatedAtUtc    {
+            get { return _createdAtUtc; }
+            set
+            {
+                if (_createdAtUtc != value)
+                {
+                    _createdAtUtc = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("expiresAtUtc", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTime ExpiresAtUtc    {
+            get { return _expiresAtUtc; }
+            set
+            {
+                if (_expiresAtUtc != value)
+                {
+                    _expiresAtUtc = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("decidedBy", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string DecidedBy    {
+            get { return _decidedBy; }
+            set
+            {
+                if (_decidedBy != value)
+                {
+                    _decidedBy = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("decidedAtUtc", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTime? DecidedAtUtc    {
+            get { return _decidedAtUtc; }
+            set
+            {
+                if (_decidedAtUtc != value)
+                {
+                    _decidedAtUtc = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        private System.Collections.Generic.IDictionary<string, object> _additionalProperties;
+
+        [Newtonsoft.Json.JsonExtensionData]
+        public System.Collections.Generic.IDictionary<string, object> AdditionalProperties
+        {
+            get { return _additionalProperties ?? (_additionalProperties = new System.Collections.Generic.Dictionary<string, object>()); }
+            set { _additionalProperties = value; }
+        }
+
+        public string ToJson()
+        {
+
+            return Newtonsoft.Json.JsonConvert.SerializeObject(this, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public static ApprovalSummary FromJson(string data)
+        {
+
+            return Newtonsoft.Json.JsonConvert.DeserializeObject<ApprovalSummary>(data, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+
+        protected virtual void RaisePropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string propertyName = null)
+        {
+            var handler = PropertyChanged;
+            if (handler != null)
+                handler(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
+        }
+    }
+
+    /// <summary>
+    /// An approval request with its suspect fields (Spec 051 §3.5). It repeats the members of ApprovalSummary and does not derive from it: the generated client leaves an inherited date as text.
+    /// </summary>
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class ApprovalDetail : System.ComponentModel.INotifyPropertyChanged
+    {
+        private string _requestId;
+        private string _endpointId;
+        private string _eventId;
+        private string _eventTypeId;
+        private string _messageId;
+        private string _state;
+        private string _summary;
+        private string _requestedBy;
+        private string _clientId;
+        private bool _isWorkload;
+        private int _fieldCount;
+        private System.DateTime _createdAtUtc;
+        private System.DateTime _expiresAtUtc;
+        private string _decidedBy;
+        private System.DateTime? _decidedAtUtc;
+        private string _note;
+        private string _operationId;
+        private string _detail;
+        private bool _messageAvailable;
+        private System.Collections.Generic.List<ApprovalField> _fields;
+
+        [Newtonsoft.Json.JsonProperty("requestId", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string RequestId    {
+            get { return _requestId; }
+            set
+            {
+                if (_requestId != value)
+                {
+                    _requestId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("endpointId", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string EndpointId    {
+            get { return _endpointId; }
+            set
+            {
+                if (_endpointId != value)
+                {
+                    _endpointId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("eventId", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string EventId    {
+            get { return _eventId; }
+            set
+            {
+                if (_eventId != value)
+                {
+                    _eventId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("eventTypeId", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string EventTypeId    {
+            get { return _eventTypeId; }
+            set
+            {
+                if (_eventTypeId != value)
+                {
+                    _eventTypeId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The failed attempt the request was filed against.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("messageId", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string MessageId    {
+            get { return _messageId; }
+            set
+            {
+                if (_messageId != value)
+                {
+                    _messageId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Pending, Approved, Rejected, Expired, Stale or Failed.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("state", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string State    {
+            get { return _state; }
+            set
+            {
+                if (_state != value)
+                {
+                    _state = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The caller's summary. Untrusted text.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("summary", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string Summary    {
+            get { return _summary; }
+            set
+            {
+                if (_summary != value)
+                {
+                    _summary = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The caller, as audited.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("requestedBy", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string RequestedBy    {
+            get { return _requestedBy; }
+            set
+            {
+                if (_requestedBy != value)
+                {
+                    _requestedBy = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The client application the caller filed the request through.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("clientId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string ClientId    {
+            get { return _clientId; }
+            set
+            {
+                if (_clientId != value)
+                {
+                    _clientId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Whether the caller was an unattended workload.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("isWorkload", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool IsWorkload    {
+            get { return _isWorkload; }
+            set
+            {
+                if (_isWorkload != value)
+                {
+                    _isWorkload = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("fieldCount", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public int FieldCount    {
+            get { return _fieldCount; }
+            set
+            {
+                if (_fieldCount != value)
+                {
+                    _fieldCount = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("createdAtUtc", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTime CreatedAtUtc    {
+            get { return _createdAtUtc; }
+            set
+            {
+                if (_createdAtUtc != value)
+                {
+                    _createdAtUtc = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("expiresAtUtc", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTime ExpiresAtUtc    {
+            get { return _expiresAtUtc; }
+            set
+            {
+                if (_expiresAtUtc != value)
+                {
+                    _expiresAtUtc = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("decidedBy", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string DecidedBy    {
+            get { return _decidedBy; }
+            set
+            {
+                if (_decidedBy != value)
+                {
+                    _decidedBy = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("decidedAtUtc", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTime? DecidedAtUtc    {
+            get { return _decidedAtUtc; }
+            set
+            {
+                if (_decidedAtUtc != value)
+                {
+                    _decidedAtUtc = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The reviewer's note.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("note", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string Note    {
+            get { return _note; }
+            set
+            {
+                if (_note != value)
+                {
+                    _note = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The journaled resubmit, once it was started.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("operationId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string OperationId    {
+            get { return _operationId; }
+            set
+            {
+                if (_operationId != value)
+                {
+                    _operationId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Why the request is Stale or Failed, or what happened to its resubmit.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("detail", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string Detail    {
+            get { return _detail; }
+            set
+            {
+                if (_detail != value)
+                {
+                    _detail = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Whether the message is still the failed attempt the request names. When false a pending request can only be rejected.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("messageAvailable", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool MessageAvailable    {
+            get { return _messageAvailable; }
+            set
+            {
+                if (_messageAvailable != value)
+                {
+                    _messageAvailable = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("fields", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.Collections.Generic.List<ApprovalField> Fields    {
+            get { return _fields; }
+            set
+            {
+                if (_fields != value)
+                {
+                    _fields = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        private System.Collections.Generic.IDictionary<string, object> _additionalProperties;
+
+        [Newtonsoft.Json.JsonExtensionData]
+        public System.Collections.Generic.IDictionary<string, object> AdditionalProperties
+        {
+            get { return _additionalProperties ?? (_additionalProperties = new System.Collections.Generic.Dictionary<string, object>()); }
+            set { _additionalProperties = value; }
+        }
+
+        public string ToJson()
+        {
+
+            return Newtonsoft.Json.JsonConvert.SerializeObject(this, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public static ApprovalDetail FromJson(string data)
+        {
+
+            return Newtonsoft.Json.JsonConvert.DeserializeObject<ApprovalDetail>(data, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+
+        protected virtual void RaisePropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string propertyName = null)
+        {
+            var handler = PropertyChanged;
+            if (handler != null)
+                handler(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
+        }
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class ApprovalField : System.ComponentModel.INotifyPropertyChanged
+    {
+        private string _path;
+        private string _reason;
+        private string _currentValue;
+        private string _valueKind;
+        private ApprovalEvidence _evidence;
+        private string _enteredValue;
+
+        /// <summary>
+        /// The payload path of the suspect value, for example $.CountryCode.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("path", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string Path    {
+            get { return _path; }
+            set
+            {
+                if (_path != value)
+                {
+                    _path = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Why the caller believes it is wrong. Untrusted text.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("reason", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string Reason    {
+            get { return _reason; }
+            set
+            {
+                if (_reason != value)
+                {
+                    _reason = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The value in the message now, as text. Null when the payload holds none or the message is gone.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("currentValue", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string CurrentValue    {
+            get { return _currentValue; }
+            set
+            {
+                if (_currentValue != value)
+                {
+                    _currentValue = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The kind of value the field takes - text, number or boolean.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("valueKind", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string ValueKind    {
+            get { return _valueKind; }
+            set
+            {
+                if (_valueKind != value)
+                {
+                    _valueKind = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("evidence", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public ApprovalEvidence Evidence    {
+            get { return _evidence; }
+            set
+            {
+                if (_evidence != value)
+                {
+                    _evidence = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The corrected value the approver entered, once the request was approved.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("enteredValue", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string EnteredValue    {
+            get { return _enteredValue; }
+            set
+            {
+                if (_enteredValue != value)
+                {
+                    _enteredValue = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        private System.Collections.Generic.IDictionary<string, object> _additionalProperties;
+
+        [Newtonsoft.Json.JsonExtensionData]
+        public System.Collections.Generic.IDictionary<string, object> AdditionalProperties
+        {
+            get { return _additionalProperties ?? (_additionalProperties = new System.Collections.Generic.Dictionary<string, object>()); }
+            set { _additionalProperties = value; }
+        }
+
+        public string ToJson()
+        {
+
+            return Newtonsoft.Json.JsonConvert.SerializeObject(this, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public static ApprovalField FromJson(string data)
+        {
+
+            return Newtonsoft.Json.JsonConvert.DeserializeObject<ApprovalField>(data, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+
+        protected virtual void RaisePropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string propertyName = null)
+        {
+            var handler = PropertyChanged;
+            if (handler != null)
+                handler(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
+        }
+    }
+
+    /// <summary>
+    /// What the caller says it read from the evidence source the endpoint's Owner bound to the field. Unverified - NimBus never applies it.
+    /// </summary>
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class ApprovalEvidence : System.ComponentModel.INotifyPropertyChanged
+    {
+        private string _entity;
+        private string _field;
+        private string _recordPath;
+        private string _value;
+        private System.DateTime? _readAtUtc;
+
+        /// <summary>
+        /// The adapter entity of the bound record.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("entity", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string Entity    {
+            get { return _entity; }
+            set
+            {
+                if (_entity != value)
+                {
+                    _entity = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The field of that record.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("field", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string Field    {
+            get { return _field; }
+            set
+            {
+                if (_field != value)
+                {
+                    _field = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The payload path that holds the record's key.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("recordPath", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string RecordPath    {
+            get { return _recordPath; }
+            set
+            {
+                if (_recordPath != value)
+                {
+                    _recordPath = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("value", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string Value    {
+            get { return _value; }
+            set
+            {
+                if (_value != value)
+                {
+                    _value = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("readAtUtc", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTime? ReadAtUtc    {
+            get { return _readAtUtc; }
+            set
+            {
+                if (_readAtUtc != value)
+                {
+                    _readAtUtc = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        private System.Collections.Generic.IDictionary<string, object> _additionalProperties;
+
+        [Newtonsoft.Json.JsonExtensionData]
+        public System.Collections.Generic.IDictionary<string, object> AdditionalProperties
+        {
+            get { return _additionalProperties ?? (_additionalProperties = new System.Collections.Generic.Dictionary<string, object>()); }
+            set { _additionalProperties = value; }
+        }
+
+        public string ToJson()
+        {
+
+            return Newtonsoft.Json.JsonConvert.SerializeObject(this, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public static ApprovalEvidence FromJson(string data)
+        {
+
+            return Newtonsoft.Json.JsonConvert.DeserializeObject<ApprovalEvidence>(data, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+
+        protected virtual void RaisePropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string propertyName = null)
+        {
+            var handler = PropertyChanged;
+            if (handler != null)
+                handler(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
+        }
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class ApprovalValue : System.ComponentModel.INotifyPropertyChanged
+    {
+        private string _path;
+        private string _value;
+
+        [Newtonsoft.Json.JsonProperty("path", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string Path    {
+            get { return _path; }
+            set
+            {
+                if (_path != value)
+                {
+                    _path = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("value", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string Value    {
+            get { return _value; }
+            set
+            {
+                if (_value != value)
+                {
+                    _value = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        private System.Collections.Generic.IDictionary<string, object> _additionalProperties;
+
+        [Newtonsoft.Json.JsonExtensionData]
+        public System.Collections.Generic.IDictionary<string, object> AdditionalProperties
+        {
+            get { return _additionalProperties ?? (_additionalProperties = new System.Collections.Generic.Dictionary<string, object>()); }
+            set { _additionalProperties = value; }
+        }
+
+        public string ToJson()
+        {
+
+            return Newtonsoft.Json.JsonConvert.SerializeObject(this, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public static ApprovalValue FromJson(string data)
+        {
+
+            return Newtonsoft.Json.JsonConvert.DeserializeObject<ApprovalValue>(data, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+
+        protected virtual void RaisePropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string propertyName = null)
+        {
+            var handler = PropertyChanged;
+            if (handler != null)
+                handler(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
+        }
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class ApprovalDecision : System.ComponentModel.INotifyPropertyChanged
+    {
+        private System.Collections.Generic.List<ApprovalValue> _values;
+        private string _note;
+
+        /// <summary>
+        /// The corrected value of each field the person filled in. A field left out is not changed.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("values", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.Collections.Generic.List<ApprovalValue> Values    {
+            get { return _values; }
+            set
+            {
+                if (_values != value)
+                {
+                    _values = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("note", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [System.ComponentModel.DataAnnotations.StringLength(1000)]
+        public string Note    {
+            get { return _note; }
+            set
+            {
+                if (_note != value)
+                {
+                    _note = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        private System.Collections.Generic.IDictionary<string, object> _additionalProperties;
+
+        [Newtonsoft.Json.JsonExtensionData]
+        public System.Collections.Generic.IDictionary<string, object> AdditionalProperties
+        {
+            get { return _additionalProperties ?? (_additionalProperties = new System.Collections.Generic.Dictionary<string, object>()); }
+            set { _additionalProperties = value; }
+        }
+
+        public string ToJson()
+        {
+
+            return Newtonsoft.Json.JsonConvert.SerializeObject(this, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public static ApprovalDecision FromJson(string data)
+        {
+
+            return Newtonsoft.Json.JsonConvert.DeserializeObject<ApprovalDecision>(data, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+
+        protected virtual void RaisePropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string propertyName = null)
+        {
+            var handler = PropertyChanged;
+            if (handler != null)
+                handler(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
+        }
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class ApprovalRejection : System.ComponentModel.INotifyPropertyChanged
+    {
+        private string _note;
+
+        [Newtonsoft.Json.JsonProperty("note", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [System.ComponentModel.DataAnnotations.StringLength(1000)]
+        public string Note    {
+            get { return _note; }
+            set
+            {
+                if (_note != value)
+                {
+                    _note = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        private System.Collections.Generic.IDictionary<string, object> _additionalProperties;
+
+        [Newtonsoft.Json.JsonExtensionData]
+        public System.Collections.Generic.IDictionary<string, object> AdditionalProperties
+        {
+            get { return _additionalProperties ?? (_additionalProperties = new System.Collections.Generic.Dictionary<string, object>()); }
+            set { _additionalProperties = value; }
+        }
+
+        public string ToJson()
+        {
+
+            return Newtonsoft.Json.JsonConvert.SerializeObject(this, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public static ApprovalRejection FromJson(string data)
+        {
+
+            return Newtonsoft.Json.JsonConvert.DeserializeObject<ApprovalRejection>(data, new Newtonsoft.Json.JsonSerializerSettings());
 
         }
         public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
@@ -28345,6 +29632,12 @@ namespace NimBus.WebApp.ManagementApi
         [System.Runtime.Serialization.EnumMember(Value = @"eraseEvent")]
         EraseEvent = 50,
 
+        [System.Runtime.Serialization.EnumMember(Value = @"approvalRequested")]
+        ApprovalRequested = 51,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"approvalDecided")]
+        ApprovalDecided = 52,
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -28717,6 +30010,12 @@ namespace NimBus.WebApp.ManagementApi
         [System.Runtime.Serialization.EnumMember(Value = @"eraseEvent")]
         EraseEvent = 50,
 
+        [System.Runtime.Serialization.EnumMember(Value = @"approvalRequested")]
+        ApprovalRequested = 51,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"approvalDecided")]
+        ApprovalDecided = 52,
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -28977,6 +30276,12 @@ namespace NimBus.WebApp.ManagementApi
 
         [System.Runtime.Serialization.EnumMember(Value = @"eraseEvent")]
         EraseEvent = 50,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"approvalRequested")]
+        ApprovalRequested = 51,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"approvalDecided")]
+        ApprovalDecided = 52,
 
     }
 

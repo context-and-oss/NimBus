@@ -89,6 +89,7 @@ public static class McpOperatorServiceCollectionExtensions
             .WithTools<OperatorInsightTools>(ToolSerializerOptions)
             .WithTools<OperatorActionTools>(ToolSerializerOptions)
             .WithTools<OperatorWorklistTools>(ToolSerializerOptions)
+            .WithTools<OperatorApprovalTools>(ToolSerializerOptions)
             .WithPrompts([typeof(OperatorPrompts)])
             .WithCompleteHandler(OperatorPromptCompletions.HandleAsync)
             .WithRequestFilters(filters => filters
@@ -111,11 +112,13 @@ public static class McpOperatorServiceCollectionExtensions
         // Spec 044 Phase 2: the operator operation journal and its reconciler. Both do nothing
         // without a registered IOperatorOperationStore (ADR-018). AddSingleton<IHostedService>
         // with a factory, because a second AddHostedService of a class is silently dropped.
-        services.AddScoped<NimBus.WebApp.Services.Operations.OperatorOperationJournal>();
+        services.TryAddScoped<NimBus.WebApp.Services.Operations.OperatorOperationJournal>();
         services.AddSingleton<NimBus.WebApp.Services.Operations.OperatorOperationReconciler>();
         services.AddSingleton<Microsoft.Extensions.Hosting.IHostedService>(sp => sp.GetRequiredService<NimBus.WebApp.Services.Operations.OperatorOperationReconciler>());
         services.TryAddSingleton(TimeProvider.System);
         services.AddDataProtection();
+        // Spec 051 §3: the approval tools file requests through the same service the inbox decides them with.
+        NimBus.WebApp.Services.Approvals.ApprovalServiceCollectionExtensions.AddNimBusApprovals(services);
 
         return services;
     }

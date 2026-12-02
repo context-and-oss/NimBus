@@ -20,6 +20,8 @@ interface NavItem {
   count?: number;
   /** Endpoints with receive paused — rendered as a status-warning pill when above zero. */
   paused?: number;
+  /** Approval requests waiting for this person — rendered as a status-warning pill when above zero. */
+  waiting?: number;
 }
 
 interface NavGroup {
@@ -94,6 +96,12 @@ const Icon = {
         strokeWidth="1.4"
         strokeLinecap="round"
       />
+    </svg>
+  ),
+  approvals: (
+    <svg className="w-4 h-4" viewBox="0 0 16 16" fill="none">
+      <rect x="2.5" y="2.5" width="11" height="11" rx="2" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M5.2 8.3l2 2 3.6-4.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   ),
   audit: (
@@ -266,6 +274,11 @@ const NAV: NavGroup[] = [
         path: "/Failed",
         icon: Icon.failed,
       },
+      {
+        name: "Approvals",
+        path: "/Approvals",
+        icon: Icon.approvals,
+      },
       { name: "Metrics", path: "/Metrics", icon: Icon.metrics },
       {
         name: "Flow",
@@ -397,6 +410,31 @@ const useFailedBacklog = (): { failed?: number; paused?: number } => {
   return count;
 };
 
+// Spec 051 §3.5: the approval requests waiting on the endpoints this person may act on.
+// Fail-soft like the failure backlog: no badge when the count can't be read, or the
+// deployment stores no approval requests.
+const useWaitingApprovals = (): number | undefined => {
+  const [waiting, setWaiting] = useState<number>();
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const list = await new api.Client(api.CookieAuth()).getApprovals("pending");
+        if (!cancelled) setWaiting(typeof list?.pending === "number" ? list.pending : undefined);
+      } catch {
+        if (!cancelled) setWaiting(undefined);
+      }
+    };
+    void load();
+    const timer = window.setInterval(load, FAILED_POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+  return waiting;
+};
+
 const simulationBadge = (state?: string): string => {
   switch ((state ?? "").toLowerCase()) {
     case "running":
@@ -473,6 +511,7 @@ const CollapseIcon = ({ collapsed }: { collapsed: boolean }) => (
 const Sidebar = () => {
   const env = useEnv();
   const backlog = useFailedBacklog();
+  const waiting = useWaitingApprovals();
   const [collapsed, toggleCollapsed] = useCollapsed();
   const nav = useVisibleNav().map((group) => ({
     ...group,
@@ -481,7 +520,9 @@ const Sidebar = () => {
         ? { ...item, count: backlog.failed }
         : item.path === "/Operations"
           ? { ...item, paused: backlog.paused }
-          : item,
+          : item.path === "/Approvals"
+            ? { ...item, waiting }
+            : item,
     ),
   }));
 
@@ -571,6 +612,17 @@ const Sidebar = () => {
                     aria-label={`${item.count} unresolved failures`}
                   >
                     {item.count!.toLocaleString()}
+                  </span>
+                )}
+                {(item.waiting ?? 0) > 0 && (
+                  <span
+                    className={cn(
+                      "font-mono text-[10px] px-1.5 py-px rounded-full font-bold bg-status-warning-50 text-status-warning-ink",
+                      collapsed ? "absolute -top-1 right-0 px-1 text-[9px]" : "ml-auto",
+                    )}
+                    aria-label={`${item.waiting} approval ${item.waiting === 1 ? "request" : "requests"} waiting`}
+                  >
+                    {item.waiting!.toLocaleString()}
                   </span>
                 )}
                 {(item.paused ?? 0) > 0 && (

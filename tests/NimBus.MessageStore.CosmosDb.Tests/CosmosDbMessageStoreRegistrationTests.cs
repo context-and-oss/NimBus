@@ -76,6 +76,7 @@ public sealed class CosmosDbMessageStoreRegistrationTests
         Assert.AreSame((object)aggregate, (object)provider.GetRequiredService<IMonitorMetricsStore>());
         Assert.AreSame((object)aggregate, (object)provider.GetRequiredService<IDashboardTokenStore>());
         Assert.AreSame((object)aggregate, (object)provider.GetRequiredService<IAlertSignalStore>());
+        Assert.AreSame((object)aggregate, (object)provider.GetRequiredService<IApprovalRequestStore>());
         Assert.IsNotNull(provider.GetRequiredService<ICosmosContainerAdmin>());
         Assert.AreSame((object)aggregate, (object)provider.GetRequiredService<INimBusMessageStore>());
         Assert.AreSame((object)aggregate, (object)provider.GetRequiredService<INimBusMessageStore>());

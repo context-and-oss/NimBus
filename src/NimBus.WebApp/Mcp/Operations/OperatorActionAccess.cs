@@ -31,6 +31,12 @@ public enum OperatorAction
 
     /// <summary>Replay the message with an edited payload (Spec 035 Phase 3).</summary>
     ResubmitWithChanges,
+
+    /// <summary>
+    /// File an approval request (Spec 051 §3): name the fields believed wrong and leave the values
+    /// and the decision to a person. It changes no message.
+    /// </summary>
+    RequestApproval,
 }
 
 /// <summary>
@@ -53,6 +59,7 @@ public sealed class OperatorActionAccess
     private readonly IMcpAccessPolicyProvider _policies;
     private readonly McpAccessRefusals _refusals;
     private readonly OperatorOperationJournal _journal;
+    private readonly bool _approvalStore;
 
     /// <summary>Creates the check for one request.</summary>
     public OperatorActionAccess(
@@ -61,9 +68,11 @@ public sealed class OperatorActionAccess
         McpOperatorRuntime runtime,
         IMcpAccessPolicyProvider policies,
         McpAccessRefusals refusals,
-        OperatorOperationJournal journal)
+        OperatorOperationJournal journal,
+        IEnumerable<NimBus.MessageStore.Abstractions.IApprovalRequestStore> approvals)
     {
         _journal = journal;
+        _approvalStore = approvals.Any();
         _authorization = authorization;
         _httpContextAccessor = httpContextAccessor;
         _runtime = runtime;
@@ -81,6 +90,8 @@ public sealed class OperatorActionAccess
         OperatorAction.SettleHandoff => McpOperatorPermissions.SettleScope,
         OperatorAction.ReprocessDeferred or OperatorAction.SkipDeferredTracking => McpOperatorPermissions.RecoverScope,
         OperatorAction.ResubmitWithChanges => McpOperatorPermissions.EditScope,
+        // A person's agent that may edit a payload may also ask another person to (Spec 051 §3.2).
+        OperatorAction.RequestApproval => McpOperatorPermissions.EditScope,
         _ => throw new ArgumentOutOfRangeException(nameof(action), action, null),
     };
 
@@ -103,6 +114,7 @@ public sealed class OperatorActionAccess
         OperatorAction.ReprocessDeferred => "reprocess_deferred",
         OperatorAction.SkipDeferredTracking => "skip_deferred_tracking",
         OperatorAction.ResubmitWithChanges => "resubmit_with_changes",
+        OperatorAction.RequestApproval => "request_approval",
         _ => action.ToString().ToLowerInvariant(),
     };
 
@@ -133,6 +145,7 @@ public sealed class OperatorActionAccess
                 OperatorAction.Resubmit => $"resubmit requires the delegated {ScopeOf(action)} scope, or for a workload the {McpOperatorPermissions.ResubmitRole} app role with unattended resubmits allowed by an administrator.",
                 OperatorAction.Report => $"report requires the delegated {ScopeOf(action)} scope, or for a workload the {McpOperatorPermissions.AnnotateRole} app role with workload reporting allowed by an administrator.",
                 OperatorAction.Skip => $"skip requires the delegated {ScopeOf(action)} scope. Workload (app-only) tokens cannot skip messages.",
+                OperatorAction.RequestApproval => $"request_approval requires the delegated {ScopeOf(action)} scope, or for a workload the {McpOperatorPermissions.RequestApprovalRole} app role with approval requests allowed by an administrator.",
                 _ => $"{NameOf(action)} requires the delegated {ScopeOf(action)} scope. Workload (app-only) tokens cannot use it.",
             });
         }
@@ -161,6 +174,12 @@ public sealed class OperatorActionAccess
         return (settings?.WorkloadResubmitsPerDay ?? NimBus.MessageStore.States.McpAccessSettings.DefaultWorkloadResubmitsPerDay,
             settings?.WorkloadResubmitsPerMessage ?? NimBus.MessageStore.States.McpAccessSettings.DefaultWorkloadResubmitsPerMessage);
     }
+
+    /// <summary>
+    /// Whether this deployment can take approval requests (Spec 051 §3): it has an approval store,
+    /// and the operation journal that carries an approved request out.
+    /// </summary>
+    public bool ApprovalsAvailable => _approvalStore && _journal.IsAvailable;
 
     /// <summary>True when the access policy allows changes on <paramref name="endpointId"/>.</summary>
     public bool MayChangeOn(string endpointId) => _policies.Current?.MayChangeOn(endpointId) == true;
@@ -207,6 +226,11 @@ public sealed class OperatorActionAccess
             actions.Add(NameOf(OperatorAction.ResubmitWithChanges));
         }
 
+        // Spec 051 §3: on a failed message the caller may name the fields it believes are wrong.
+        // Whether a field is correctable is the endpoint Owner's setting, checked on the request.
+        if (ApprovalsAvailable && OperatorCommandCoordinator.IsActionable(row, OperatorChannel.Mcp) && HasScope(OperatorAction.RequestApproval))
+            actions.Add(NameOf(OperatorAction.RequestApproval));
+
         if (HasScope(OperatorAction.Report)) actions.Add(NameOf(OperatorAction.Report));
         if (classificationAvailable && HasScope(OperatorAction.Classify)
             && row.ResolutionStatus is ResolutionStatus.Failed or ResolutionStatus.DeadLettered)
@@ -233,6 +257,7 @@ public sealed class OperatorActionAccess
             .Where(action => action != OperatorAction.Classify || classificationAvailable)
             // An edited payload also needs PiiReader.
             .Where(action => action != OperatorAction.ResubmitWithChanges || access.IsPiiReader)
+            .Where(action => action != OperatorAction.RequestApproval || ApprovalsAvailable)
             .Where(HasScope)
             .Select(NameOf)
             .ToList();
@@ -282,6 +307,9 @@ public sealed class OperatorActionAccess
             // Spec 044 Phase 3: marking reported changes nothing on the bus.
             OperatorAction.Report => _policies.Current?.AllowsWorkloadAnnotation == true
                 && McpOperatorPermissions.IsWorkloadWithRole(user, McpOperatorPermissions.AnnotateRole),
+            // Spec 051 §3.8: a request changes no message; a person decides.
+            OperatorAction.RequestApproval => _policies.Current?.AllowsWorkloadApprovalRequests == true
+                && McpOperatorPermissions.IsWorkloadWithRole(user, McpOperatorPermissions.RequestApprovalRole),
             _ => false,
         };
     }

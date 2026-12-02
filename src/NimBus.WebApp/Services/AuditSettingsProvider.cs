@@ -74,6 +74,8 @@ public sealed partial class AuditSettingsProvider : IAuditSettingsProvider
         MessageAuditType.AlertRuleUpdated,
         MessageAuditType.AlertRuleDeleted,
         MessageAuditType.EraseEvent,
+        MessageAuditType.ApprovalRequested,
+        MessageAuditType.ApprovalDecided,
     };
 
     /// <summary>

@@ -33,6 +33,10 @@ export interface McpSettings {
   allowWorkloadAnnotation?: boolean;
   /** Agent API keys issued for MCP may connect as workloads (Spec 052). Off by default. */
   allowAgentKeys?: boolean;
+  /** Spec 051: workloads with the Nimbus.Workload.RequestApproval app role may file approval requests. Effective only with allowWorkloads. Off by default. */
+  allowWorkloadApprovalRequests?: boolean;
+  /** Spec 051: the https address of a Teams webhook told about a new approval request. Empty for none. */
+  approvalWebhookUrl?: string | null;
   /** Resubmits per workload client in a rolling 24 hours (0-500, default 20). */
   workloadResubmitsPerDay?: number | null;
   /** Unsuccessful workload resubmits of one message before it stays with a person (1-5, default 2). */
@@ -188,6 +192,12 @@ export function describeChanges(a: McpSettings, b: McpSettings): McpChange[] {
     add(b.allowWorkloadResubmit ? "Let workloads resubmit failed messages unattended" : "Stop workloads resubmitting messages", Boolean(b.allowWorkloadResubmit));
   if (Boolean(a.allowWorkloadAnnotation) !== Boolean(b.allowWorkloadAnnotation))
     add(b.allowWorkloadAnnotation ? "Let workloads mark messages reported" : "Stop workloads marking messages reported", Boolean(b.allowWorkloadAnnotation));
+  // Same wording as the server (McpAccessRules). The address is a credential for its channel, so no change names it.
+  if (Boolean(a.allowWorkloadApprovalRequests) !== Boolean(b.allowWorkloadApprovalRequests))
+    add(b.allowWorkloadApprovalRequests ? "Let workloads request approvals" : "Stop workloads requesting approvals", Boolean(b.allowWorkloadApprovalRequests));
+  const webhook = (s: McpSettings) => s.approvalWebhookUrl?.trim() || null;
+  if (webhook(a) !== webhook(b))
+    add(!webhook(b) ? "Remove the approval notification webhook" : webhook(a) ? "Change the approval notification webhook" : "Set the approval notification webhook", false);
   // Same wording as the server (McpAccessRules): a credential path outside Entra widens access.
   if (Boolean(a.allowAgentKeys) !== Boolean(b.allowAgentKeys))
     add(b.allowAgentKeys ? "Let hosted agents connect with agent API keys" : "Stop accepting agent API keys", Boolean(b.allowAgentKeys));
@@ -241,6 +251,19 @@ export function describeChanges(a: McpSettings, b: McpSettings): McpChange[] {
   return out;
 }
 
+/** Whether `url` is empty or an absolute https address without user information, as the server requires of the approval webhook. */
+export function isApprovalWebhook(url: string | null | undefined): boolean {
+  const value = url?.trim();
+  if (!value) return true;
+  if (value.length > 2000) return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" && !parsed.username && !parsed.password && parsed.hostname.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 /** Client-side mirror of the server's validation, for messages before a round trip. */
 export function validate(s: McpSettings, d: McpDeployment): string | undefined {
   if (s.people.mode === "listed" && s.people.principals.length === 0) return "Add at least one user or group, or let everyone with a NimBus role connect.";
@@ -251,6 +274,7 @@ export function validate(s: McpSettings, d: McpDeployment): string | undefined {
   const perMessage = s.workloadResubmitsPerMessage;
   if (perMessage != null && (!Number.isInteger(perMessage) || perMessage < 1 || perMessage > 5)) return "Unsuccessful resubmits per message must be between 1 and 5.";
   if (s.endpoints.changes === "listed" && s.endpoints.changeOn.length === 0) return "Pick at least one endpoint where agents may change messages.";
+  if (!isApprovalWebhook(s.approvalWebhookUrl)) return "The approval notification webhook must be an absolute https address.";
   const inRange = (v: number | null | undefined, max: number) => v == null || (Number.isInteger(v) && v >= 1 && v <= max);
   if (!inRange(s.limits.requestsPerWindow, d.requestLimit.permit) || !inRange(s.limits.mutationsPerWindow, d.mutationLimit.permit))
     return "A limit is outside its allowed range.";

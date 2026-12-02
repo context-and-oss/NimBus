@@ -47,6 +47,14 @@ public static class McpAccessRules
             errors.Add($"Workload resubmits per day must be between 0 and {McpAccessSettings.MaximumWorkloadResubmitsPerDay}.");
         if (settings.WorkloadResubmitsPerMessage is < 1 or > McpAccessSettings.MaximumWorkloadResubmitsPerMessage)
             errors.Add($"Unsuccessful workload resubmits per message must be between 1 and {McpAccessSettings.MaximumWorkloadResubmitsPerMessage}.");
+
+        settings.ApprovalWebhookUrl = string.IsNullOrWhiteSpace(settings.ApprovalWebhookUrl) ? null : settings.ApprovalWebhookUrl.Trim();
+        if (settings.ApprovalWebhookUrl is { } webhook
+            && (webhook.Length > McpAccessSettings.MaximumApprovalWebhookUrlLength || !EndpointAlertWebhook.IsValidUrl(webhook, allowHttp: false)))
+        {
+            errors.Add("The approval notification webhook must be an absolute https address.");
+        }
+
         return errors;
     }
 
@@ -92,6 +100,20 @@ public static class McpAccessRules
         if (before.AllowWorkloadAnnotation != after.AllowWorkloadAnnotation)
             Add(after.AllowWorkloadAnnotation ? "Let workloads mark messages reported" : "Stop workloads marking messages reported",
                 after.AllowWorkloadAnnotation);
+
+        // Spec 051 §3.8: a request changes no message, but it opens a tool to unattended callers.
+        if (before.AllowWorkloadApprovalRequests != after.AllowWorkloadApprovalRequests)
+            Add(after.AllowWorkloadApprovalRequests ? "Let workloads request approvals" : "Stop workloads requesting approvals",
+                after.AllowWorkloadApprovalRequests);
+
+        // The address is a credential for the channel it posts to, so the change names no address.
+        if (!string.Equals(before.ApprovalWebhookUrl, after.ApprovalWebhookUrl, StringComparison.Ordinal))
+        {
+            Add(after.ApprovalWebhookUrl is null
+                    ? "Remove the approval notification webhook"
+                    : before.ApprovalWebhookUrl is null ? "Set the approval notification webhook" : "Change the approval notification webhook",
+                widens: false);
+        }
 
         // Spec 052 §6.5: accepting keys is a credential path outside Entra, so it widens access.
         if (before.AllowAgentKeys != after.AllowAgentKeys)

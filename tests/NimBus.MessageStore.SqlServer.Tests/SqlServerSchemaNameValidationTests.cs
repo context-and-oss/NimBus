@@ -340,6 +340,7 @@ public sealed class SqlServerSchemaNameValidationTests
         "IOperatorOperationStore|factory|Singleton",
         "IAlertRuleStore|factory|Singleton",
         "IAlertSignalStore|factory|Singleton",
+        "IApprovalRequestStore|factory|Singleton",
         "IStorageProviderRegistration|factory|Singleton",
         "IStorageProviderCapabilities|factory|Singleton",
         "SqlServerMessageStoreHealthCheck|SqlServerMessageStoreHealthCheck|Singleton",

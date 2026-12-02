@@ -98,6 +98,14 @@ public static class McpOperatorPermissions
     public const string AnnotateRole = "Nimbus.Workload.Annotate";
 
     /// <summary>
+    /// Application role for workloads that file approval requests (Spec 051 §3.8). It admits
+    /// <c>nimbus_request_approval</c> only, while the Owner allows it. A request changes no
+    /// message: a person supplies the corrected values and decides. A person's agent uses
+    /// <see cref="EditScope"/> instead.
+    /// </summary>
+    public const string RequestApprovalRole = "Nimbus.Workload.RequestApproval";
+
+    /// <summary>
     /// Every delegated scope the endpoint understands, in the order the protected-resource
     /// metadata advertises them. <see cref="ClassifyScope"/> and <see cref="ResubmitScope"/> have
     /// workload app roles (<see cref="ClassifyRole"/>, <see cref="ResubmitRole"/>); skip and the
@@ -111,7 +119,7 @@ public static class McpOperatorPermissions
     /// on one app registration to be unique ignoring case, so no role may equal a scope in
     /// <see cref="AllScopes"/> (#407).
     /// </summary>
-    public static readonly IReadOnlyList<string> AllRoles = [ObserveRole, ClassifyRole, ResubmitRole, AnnotateRole];
+    public static readonly IReadOnlyList<string> AllRoles = [ObserveRole, ClassifyRole, ResubmitRole, AnnotateRole, RequestApprovalRole];
 
     // The role names before #407. Entra refuses them next to the scopes they shadow, so no tenant
     // can issue them for the MCP resource; they stay accepted so existing tokens keep working.

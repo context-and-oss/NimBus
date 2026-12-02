@@ -146,6 +146,7 @@ public sealed class OperatorCommandCoordinatorTests
     [DataRow(ResolutionStatus.Completed, OperatorChannel.WebApp)]
     [DataRow(ResolutionStatus.Deferred, OperatorChannel.Mcp)]
     [DataRow(ResolutionStatus.Pending, OperatorChannel.Mcp)]
+    [DataRow(ResolutionStatus.Deferred, OperatorChannel.Approval)]
     public async Task A_state_the_channel_cannot_act_on_is_not_allowed(ResolutionStatus status, OperatorChannel channel)
     {
         var harness = await Harness.CreateAsync(rowStatus: status);
@@ -156,6 +157,39 @@ public sealed class OperatorCommandCoordinatorTests
         Assert.AreEqual(OperatorCommandStatus.NotAllowed, result.Status);
         Assert.AreEqual(0, harness.Manager.Sends);
         Assert.IsNotNull(await harness.Store.GetEvent(Endpoint, EventId));
+    }
+
+    [TestMethod]
+    public async Task A_command_decided_earlier_runs_for_that_person_without_a_role_check_or_a_request_principal()
+    {
+        // Spec 051 §3.6: the role was checked when the person approved, so the background task can
+        // carry the request out with no principal at all, audited under the approver's name.
+        var harness = await Harness.CreateAsync(authorization: new Authorization { Cached = false, Fresh = false }, withRequest: false);
+        var target = await harness.FindAsync();
+
+        var result = await harness.Sut.ResubmitWithChangesAsync(target, "Demo.Type", "{\"v\":2}", "{\"approvedBy\":\"Reviewer Rita\"}",
+            new OperatorCommandContext(OperatorChannel.Approval) { DecidedBy = "Reviewer Rita" });
+
+        Assert.AreEqual(OperatorCommandStatus.Accepted, result.Status);
+        Assert.AreEqual(1, harness.Manager.Sends);
+        CollectionAssert.AreEqual(new[] { "Reviewer Rita" }, harness.Audit.RequiredFor.ToList());
+        Assert.AreEqual(MessageAuditType.ResubmitWithChanges, harness.Audit.Required.Single().Type);
+        // The row must exist before the send, as for every command.
+        CollectionAssert.AreEqual(new[] { "audit:ResubmitWithChanges", "send:Resubmit" }, harness.Timeline.ToList());
+    }
+
+    [TestMethod]
+    public async Task A_command_nobody_decided_earlier_still_needs_the_role()
+    {
+        var harness = await Harness.CreateAsync(authorization: new Authorization { Fresh = false });
+        var target = await harness.FindAsync();
+
+        var result = await harness.Sut.ResubmitWithChangesAsync(target, "Demo.Type", "{\"v\":2}", "{}",
+            new OperatorCommandContext(OperatorChannel.Approval));
+
+        Assert.AreEqual(OperatorCommandStatus.Forbidden, result.Status);
+        Assert.AreEqual(0, harness.Manager.Sends);
+        Assert.AreEqual(0, harness.Audit.RequiredFor.Count);
     }
 
     [TestMethod]
@@ -243,7 +277,8 @@ public sealed class OperatorCommandCoordinatorTests
             string rowLastMessageId = TerminalMessageId,
             ResolutionStatus rowStatus = ResolutionStatus.Failed,
             Authorization? authorization = null,
-            IManagerClient? commandManager = null)
+            IManagerClient? commandManager = null,
+            bool withRequest = true)
         {
             var store = new InMemoryMessageStore();
             await store.StoreMessage(new MessageEntity
@@ -272,7 +307,7 @@ public sealed class OperatorCommandCoordinatorTests
                 commandManager ?? manager,
                 authorization ?? new Authorization(),
                 audit,
-                new HttpContextAccessor { HttpContext = new DefaultHttpContext() },
+                new HttpContextAccessor { HttpContext = withRequest ? new DefaultHttpContext() : null },
                 new Catalog(),
                 NullLogger<OperatorCommandCoordinator>.Instance);
             return new Harness { Store = store, Manager = manager, Audit = audit, Sut = sut, Timeline = timeline };
@@ -382,6 +417,16 @@ public sealed class OperatorCommandCoordinatorTests
         public IReadOnlyList<AuditCall> Required => RequiredCalls.ToList();
 
         public bool FailRequired { get; set; }
+
+        /// <summary>Who each required row of a command decided earlier was recorded under.</summary>
+        public ConcurrentQueue<string> RequiredFor { get; } = new();
+
+        public Task LogRequiredAuditForAsync(string auditorName, MessageAuditType type, HttpContext context, string? data = null,
+            string? eventId = null, string? endpointId = null, string? eventTypeId = null, CancellationToken cancellationToken = default)
+        {
+            RequiredFor.Enqueue(auditorName);
+            return LogRequiredAuditAsync(type, context, data, eventId, endpointId, eventTypeId, cancellationToken);
+        }
 
         public Task LogAuditAsync(MessageAuditType type, HttpContext context, bool accessDenied = false, string? data = null,
             string? eventId = null, string? endpointId = null, string? eventTypeId = null, string? auditorNameOverride = null,

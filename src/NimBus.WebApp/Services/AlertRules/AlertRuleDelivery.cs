@@ -37,8 +37,22 @@ public sealed class AlertRuleDelivery
     /// <summary>Whether mail targets can be told.</summary>
     public bool MailEnabled => _mailSender is not null && _mailComposer is not null;
 
+    /// <summary>Whether a mail that is no rule notice can be sent.</summary>
+    public bool CanSendMail => _mailSender is not null;
+
     /// <summary>Whether webhook targets can be told.</summary>
     public bool WebhookEnabled => _webhookSender is not null;
+
+    /// <summary>Sends a mail that is no rule notice, such as an approval notification; throws when it fails or mail is off.</summary>
+    /// <param name="mail">The composed mail.</param>
+    /// <param name="cancellationToken">Cancels the delivery.</param>
+    public Task SendMailAsync(AlertMail mail, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(mail);
+        return _mailSender is null
+            ? throw new InvalidOperationException("Alert mail is off in this WebApp.")
+            : _mailSender.SendAsync(mail, cancellationToken);
+    }
 
     /// <summary>Whether <paramref name="url"/> is a URL the webhook channel delivers to.</summary>
     /// <param name="url">A target's URL.</param>

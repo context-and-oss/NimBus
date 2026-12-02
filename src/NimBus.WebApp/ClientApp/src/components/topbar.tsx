@@ -67,6 +67,8 @@ function useBreadcrumbs(): Crumb[] {
       return [{ label: "Metrics" }];
     case "Audits":
       return [{ label: "Audit Log" }];
+    case "Approvals":
+      return [{ label: "Approvals" }];
     case "Operations": {
       const operation = OPERATIONS.find((o) => o.id === segs[1]?.toLowerCase());
       return operation

@@ -1033,6 +1033,7 @@ public partial class EndpointImplementation : IEndpointApiController
         metadata.AdapterMcpUrl = EndpointCodeLocation.Normalize(body.AdapterMcpUrl);
         metadata.RecordBindings = bindings;
         metadata.CorrectionSettings = EndpointCorrectionSettings.Normalize(Corrections(body), bindings, EventClass);
+        metadata.ApprovalExpiryHours = body.ApprovalExpiryHours;
 
         try
         {
@@ -1077,6 +1078,8 @@ public partial class EndpointImplementation : IEndpointApiController
             return "A record binding may not be empty.";
         if (body.CorrectionSettings?.Any(s => s is null) == true)
             return "A correctable field may not be empty.";
+        if (body.ApprovalExpiryHours is < 1 or > EndpointMetadata.MaximumApprovalExpiryHours)
+            return $"Approval requests expire after 1 to {EndpointMetadata.MaximumApprovalExpiryHours} hours; leave it empty for {EndpointMetadata.DefaultApprovalExpiryHours}.";
         return EndpointCodeLocation.ValidateSourceSystem(body.SourceSystem)
             ?? EndpointCodeLocation.ValidateRepositoryUrl(body.RepositoryUrl)
             ?? EndpointCodeLocation.ValidateTicketLinkTemplate(body.TicketLinkTemplate)
@@ -1114,6 +1117,7 @@ public partial class EndpointImplementation : IEndpointApiController
             evidenceRecordPath = s.EvidenceRecordPath,
             evidenceField = s.EvidenceField,
         }),
+        approvalExpiryHours = metadata.ApprovalExpiryHours,
     };
 
     private async Task SetSubscriptionStatusMetadata(EndpointMetadata metadata)

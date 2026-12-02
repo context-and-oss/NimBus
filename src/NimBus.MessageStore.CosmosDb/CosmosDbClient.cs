@@ -11,7 +11,7 @@ using System.Threading.Tasks;
 
 namespace NimBus.MessageStore;
 
-public class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMessageStore, IHeartbeatHistoryStore, ISubscriptionNotificationStore, IMonitorMetricsStore, IDashboardTokenStore, IOperatorOperationStore, IAlertRuleStore, IAlertSignalStore
+public class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMessageStore, IHeartbeatHistoryStore, ISubscriptionNotificationStore, IMonitorMetricsStore, IDashboardTokenStore, IOperatorOperationStore, IAlertRuleStore, IAlertSignalStore, IApprovalRequestStore
 {
     /// <inheritdoc />
     public bool PrunesHeartbeatHistoryAutomatically => _heartbeatHistory.PrunesHeartbeatHistoryAutomatically;
@@ -36,6 +36,7 @@ public class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMessageSto
     private readonly CosmosDbServiceHealthStore _serviceHealth;
     private readonly CosmosDbEndpointAcknowledgementStore _acknowledgements;
     private readonly CosmosDbOperatorOperationStore _operations;
+    private readonly CosmosDbApprovalRequestStore _approvals;
     private readonly CosmosDbAlertRuleStore _alertRules;
     private readonly CosmosDbAlertSignalStore _alertSignals;
     private readonly CosmosDbEndpointMetadataStore _endpointMetadata;
@@ -75,6 +76,8 @@ public class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMessageSto
     private const string OperatorOperationsContainer = "operatoroperations";
     // Alert rules and the evaluator lease (Spec 053), partitioned by endpoint. No TTL.
     private const string AlertRulesContainer = "alertrules";
+    // Approval requests and the pending slot of each message (Spec 051 §3). TTL on; items carry their own ttl.
+    private const string ApprovalRequestsContainer = "approvalrequests";
     private const int HeartbeatHistoryTtlSeconds = 90 * 24 * 60 * 60;
 
     // Seconds stamped as the document ttl on non-terminal tracking rows. -1 disables
@@ -105,6 +108,7 @@ public class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMessageSto
         _serviceHealth = new CosmosDbServiceHealthStore(GetServiceHealthContainer, _logger);
         _acknowledgements = new CosmosDbEndpointAcknowledgementStore(GetEndpointAcknowledgementsContainer);
         _operations = new CosmosDbOperatorOperationStore(GetOperatorOperationsContainer);
+        _approvals = new CosmosDbApprovalRequestStore(GetApprovalRequestsContainer);
         _alertRules = new CosmosDbAlertRuleStore(GetAlertRulesContainer);
         _alertSignals = new CosmosDbAlertSignalStore(GetMessagesContainer, GetEndpointContainer);
         _endpointMetadata = new CosmosDbEndpointMetadataStore(GetMetadataContainer, GetSettingsContainer, _logger);
@@ -135,6 +139,7 @@ public class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMessageSto
         _serviceHealth = new CosmosDbServiceHealthStore(GetServiceHealthContainer, _logger);
         _acknowledgements = new CosmosDbEndpointAcknowledgementStore(GetEndpointAcknowledgementsContainer);
         _operations = new CosmosDbOperatorOperationStore(GetOperatorOperationsContainer);
+        _approvals = new CosmosDbApprovalRequestStore(GetApprovalRequestsContainer);
         _alertRules = new CosmosDbAlertRuleStore(GetAlertRulesContainer);
         _alertSignals = new CosmosDbAlertSignalStore(GetMessagesContainer, GetEndpointContainer);
         _endpointMetadata = new CosmosDbEndpointMetadataStore(GetMetadataContainer, GetSettingsContainer, _logger);
@@ -269,6 +274,9 @@ public class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMessageSto
     private Task<ICosmosContainerAdapter> GetOperatorOperationsContainer() =>
         GetCachedContainerAsync(OperatorOperationsContainer, "/id", CosmosContainerDefaults.EndpointContainerDefaultTimeToLive);
 
+    private Task<ICosmosContainerAdapter> GetApprovalRequestsContainer() =>
+        GetCachedContainerAsync(ApprovalRequestsContainer, "/id", CosmosContainerDefaults.EndpointContainerDefaultTimeToLive);
+
     private Task<ICosmosContainerAdapter> GetAlertRulesContainer() =>
         GetCachedContainerAsync(AlertRulesContainer, "/endpointId");
 
@@ -393,6 +401,14 @@ public class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMessageSto
         => _operations.ListDueOperatorOperations(statuses, updatedBeforeUtc, limit);
     public Task<int> CountOperatorOperations(OperatorOperationQuery query) => _operations.CountOperatorOperations(query);
     public Task<int> PurgeExpiredOperatorOperations(DateTime nowUtc, int limit) => _operations.PurgeExpiredOperatorOperations(nowUtc, limit);
+
+    // ── IApprovalRequestStore — implementation in CosmosDbApprovalRequestStore ──
+    public Task<ApprovalRequestCreateResult> TryCreateApprovalRequest(ApprovalRequest request) => _approvals.TryCreateApprovalRequest(request);
+    public Task<ApprovalRequest?> GetApprovalRequest(string requestId) => _approvals.GetApprovalRequest(requestId);
+    public Task<bool> TryUpdateApprovalRequest(ApprovalRequest request, string expectedVersion) => _approvals.TryUpdateApprovalRequest(request, expectedVersion);
+    public Task<IReadOnlyList<ApprovalRequest>> ListApprovalRequests(ApprovalRequestQuery query) => _approvals.ListApprovalRequests(query);
+    public Task<bool> DeleteApprovalRequest(string requestId) => _approvals.DeleteApprovalRequest(requestId);
+    public Task<int> PurgeExpiredApprovalRequests(DateTime nowUtc, int limit) => _approvals.PurgeExpiredApprovalRequests(nowUtc, limit);
 
     // ── IAlertRuleStore — implementation in CosmosDbAlertRuleStore ──
     /// <inheritdoc />
