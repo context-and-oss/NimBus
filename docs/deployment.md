@@ -39,14 +39,14 @@ Every path ultimately performs the same three layers, in order:
 **RBAC for the deploying identity.** The Bicep creates role assignments (`Microsoft.Authorization/roleAssignments`: Azure Service Bus Data Owner, Reader on Application Insights for the WebApp and, on Flex Consumption, Storage Blob Data Owner), and plain **Contributor cannot write role assignments**. On the target resource group, grant the pipeline/service principal either:
 
 - **Owner**, or
-- least-privilege: **Contributor + Role Based Access Control Administrator** (role id `f58310d9-a9f6-439a-9e8d-f62e7b41a168`), ideally with an [ABAC condition](https://learn.microsoft.com/azure/role-based-access-control/delegate-role-assignments-overview) restricting assignable roles to Azure Service Bus Data Owner (`090c5cfd-751d-490a-894a-3ce6f1109419`), Storage Blob Data Owner (`b7e6dc6d-f1e8-4753-8033-0f276bb0955b`), Cosmos DB Operator (`230815da-be43-4aae-9cb4-875f7bd000aa`), Reader (`acdd72a7-3385-48ef-bd42-f606fba81ae7`) and Log Analytics Reader (`73c42c96-874c-492b-b04d-ab87d138a893`). A condition written before a grant was added lacks that role; add it, or the deployment fails when it assigns the role.
+- least-privilege: **Contributor + Role Based Access Control Administrator** (role id `f58310d9-a9f6-439a-9e8d-f62e7b41a168`), ideally with an [ABAC condition](https://learn.microsoft.com/azure/role-based-access-control/delegate-role-assignments-overview) restricting assignable roles to Azure Service Bus Data Owner (`090c5cfd-751d-490a-894a-3ce6f1109419`), Storage Blob Data Owner (`b7e6dc6d-f1e8-4753-8033-0f276bb0955b`), Cosmos DB Operator (`230815da-be43-4aae-9cb4-875f7bd000aa`), Reader (`acdd72a7-3385-48ef-bd42-f606fba81ae7`), Log Analytics Reader (`73c42c96-874c-492b-b04d-ab87d138a893`) and Key Vault Secrets User (`4633458b-17de-408a-b874-0445c86b69e6`). A condition written before a grant was added lacks that role; add it, or the deployment fails when it assigns the role.
 
 Cosmos data-plane role assignments (`Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments`) live under the DocumentDB provider and are covered by Contributor.
 
 **Resource provider registration.** On a fresh subscription, all providers the deployment uses must be registered — ARM auto-registers them only when the deploying identity has subscription-scope permission, which resource-group-scoped pipeline identities lack. Pre-register once per subscription with an admin account ([full provider list](azure-requirements.md#resource-provider-registrations)):
 
 ```bash
-for ns in Microsoft.ServiceBus Microsoft.Web Microsoft.Storage Microsoft.Insights Microsoft.OperationalInsights Microsoft.DocumentDB Microsoft.EventGrid; do
+for ns in Microsoft.ServiceBus Microsoft.Web Microsoft.Storage Microsoft.Insights Microsoft.OperationalInsights Microsoft.KeyVault Microsoft.DocumentDB Microsoft.EventGrid; do
   az provider register --namespace $ns
 done
 ```
@@ -186,6 +186,8 @@ lists what each one adds to the subscription.
 | `monitorActionGroupId` | core and WebApp | `--monitor-action-group` | empty |
 | `monitorAlertEmail` | core and WebApp | `--monitor-alert-email` | empty |
 | `monitorAlertThresholds` | core and WebApp | `--monitor-alert-threshold` | `{}` (defaults in [SLOs](slos.md#platform-alert-rules)) |
+| `keyVault` | core and WebApp | `--key-vault` | `create` |
+| `keyVaultId` | core and WebApp | `--key-vault-id` | empty |
 
 Raw-Bicep upgrades of an existing deployment must also pass what `nb` discovers by itself, as
 they already pass `webAppExists` and the `*Location` pins: `appInsightsExists=true` with
@@ -312,6 +314,62 @@ The WebApp's managed identity queries telemetry through the component, with Read
 When the component's workspace is in the deployment's resource group, it also gets Log
 Analytics Reader on the workspace ([details](authentication.md#application-insights-log-queries)).
 
+## Key Vault for deployment secrets
+
+By default every deployment path keeps NimBus's deployment secrets in a Key Vault,
+`kv-{solutionId}-{environment}` (`--key-vault create`), instead of in app settings:
+
+| Secret | Vault secret | App settings that reference it |
+|---|---|---|
+| SQL connection string (provisioned or external) | `resolver-sql-connection`, `webapp-sql-connection` | `SqlConnection`, and `NimBusIdentity__ConnectionString` with username and password sign-in |
+| Identity bootstrap password | `webapp-identity-admin-password` | `NimBusIdentity__Bootstrap__Password` |
+| SMTP password | `resolver-alert-mail-smtp-password`, `webapp-alert-mail-smtp-password` | `NimBus__Alerts__Mail__Smtp__Password` |
+| Webhook signing key | `resolver-alert-webhook-signing-key`, `webapp-alert-webhook-signing-key` | `NimBus__Alerts__Webhook__SigningKey` |
+
+The setting then holds `@Microsoft.KeyVault(VaultName=…;SecretName=…)`, and App Service
+resolves it with the app's managed identity, which gets **Key Vault Secrets User** on the
+vault. The apps themselves are unchanged: they read the same setting names.
+
+- **Moving an existing deployment.** `nb` reads every secret from its environment variable on
+  each run, so the next `nb infra apply` or `nb setup` writes them into the vault and switches
+  the settings over. `--key-vault none` switches back to plain settings; the vault stays.
+- **Your own vault.** `--key-vault-id <resource id>` uses a vault you own instead, in any
+  resource group. It must use RBAC authorization, and the deploying identity needs to write
+  its secrets and role assignments. NimBus then creates no vault, private endpoint or
+  diagnostic setting for it.
+- **Not moved.** The Functions host's storage connection strings (`AzureWebJobsStorage`, and
+  `WEBSITE_CONTENTAZUREFILECONNECTIONSTRING` on Elastic Premium) stay plain settings, as do
+  the Application Insights connection string and settings you add by hand, such as
+  `AzureAd__ClientSecret`. Microsoft documents extra steps for a Key Vault reference in
+  `WEBSITE_CONTENTAZUREFILECONNECTIONSTRING`, such as skipping the content share validation
+  ([Key Vault references](https://learn.microsoft.com/azure/app-service/app-service-key-vault-references)),
+  that have not been verified for NimBus.
+- **First start.** On a new deployment, or the run that moves secrets into the vault, the apps
+  restart with their references while the new role assignment may still be propagating. An
+  unresolved reference leaves the reference text in the setting, and App Service otherwise
+  fetches it again only on the next configuration change or after 24 hours. After deploying,
+  `nb` therefore reads each app's reference status and, while any reference is unresolved,
+  asks App Service to fetch them again, for up to three minutes. If one is still unresolved
+  it prints a warning with the command to retry; the deployment itself does not fail.
+- **Rotation.** Run `nb infra apply` or `nb setup` with the new value in the environment
+  variable. Each run stores the current value as the newest version; the apps follow it within
+  24 hours, or at once after the restart the deployment causes.
+- **Purge protection.** The vault has soft delete (90 days) and purge protection, and neither
+  can be turned off. Deleting the resource group keeps the vault's name reserved for 90 days,
+  so redeploying it under the same name fails until you recover the vault
+  (`az keyvault recover --name kv-<solution>-<environment>`) or pass `--key-vault-id`.
+- **Private mode.** The vault gets a private endpoint and the
+  `privatelink.vaultcore.azure.net` zone like the other services, and its firewall denies all
+  but trusted Azure services. ARM writes the secrets through the Key Vault control plane,
+  which the vault firewall does not filter.
+- **Name length.** A vault name is at most 24 characters. When
+  `kv-{solutionId}-{environment}[-{postfix}]` is longer, `nb` keeps the secrets as plain
+  settings and warns, unless `--key-vault create` was passed explicitly, which then fails.
+  Raw Bicep fails at validation; pass `keyVault=none` or `keyVaultId`.
+
+Raw Bicep: pass the same `keyVault` and `keyVaultId` to both templates; the core template
+creates the vault that the WebApp template writes to.
+
 ## Troubleshooting
 
 | Symptom | Cause / fix |
@@ -326,5 +384,7 @@ Analytics Reader on the workspace ([details](authentication.md#application-insig
 | Resolver zip deploy reports failure on Flex Consumption | Update the Azure CLI (≥ 2.70 recommended). Do not stop the app before deploying — the CLI health-checks the running host after publishing. |
 | Role assignment errors during Bicep deployment | The deploying identity lacks `Microsoft.Authorization/roleAssignments/write`, or an ABAC condition on its grant doesn't list the role being assigned (Reader is the most recent addition). See [Prerequisites](#prerequisites-all-paths). |
 | `RoleAssignmentExists` from the WebApp role assignments | The identity already holds that role from a grant made outside the template, for example a manual Reader grant on Application Insights. Delete the manual assignment and re-run; the template then owns it. |
+| `VaultAlreadyExists` or a soft-deleted vault name when creating `kv-…` | A deleted vault keeps its name for 90 days (purge protection). Recover it with `az keyvault recover --name <vault>`, or pass `--key-vault-id`. See [Key Vault for deployment secrets](#key-vault-for-deployment-secrets). |
+| `Key Vault references … are still unresolved` after a deployment | The app identity's Key Vault Secrets User assignment had not propagated, or the app cannot reach the vault. Check the app's environment variables in the portal, then retry with the `az rest … refresh` command `nb` printed. |
 | Private-mode errors: Standard namespace, subnet delegation, pre-flight DNS check, recorded network mode | See [Private networking › Troubleshooting](private-networking.md#troubleshooting). |
 | The event logs endpoint returns no entries | The WebApp queries Application Insights with its managed identity. Check that `AppInsights:ApplicationId` is set and that the identity has Reader on the component. See [Authentication](authentication.md#application-insights-log-queries). |

@@ -32,6 +32,7 @@ param managementAppServicePlanLocation string = ''
 param coreAppServicePlanLocation string = ''
 param resolverFunctionAppLocation string = ''
 param logAnalyticsLocation string = ''
+param keyVaultLocation string = ''
 
 // Storage provider selection. 'cosmos' (default, backwards-compatible) provisions a
 // Cosmos DB account. 'sqlserver' skips Cosmos and may optionally provision Azure SQL
@@ -275,6 +276,22 @@ param monitorAlertEmail string = ''
 param monitorAlertThresholds object = {}
 
 //##############################################
+// Key Vault for deployment secrets (production hardening part 3)
+//##############################################
+
+// 'create' (default): NimBus creates kv-{solutionId}-{environment}, writes the secrets it is
+// given (SQL connection string, SMTP password, webhook signing key) into it on every
+// deployment, and the Resolver's app settings become Key Vault references. 'none' keeps the
+// secrets as plain app settings. keyVaultId names a vault of your own instead and wins over
+// keyVault. Pass the same values to deploy.webapp.bicep, which uses the same vault.
+@allowed([
+  'create'
+  'none'
+])
+param keyVault string = 'create'
+param keyVaultId string = ''
+
+//##############################################
 // Define names Azure resource names
 //##############################################
 var location = locationParam
@@ -324,6 +341,27 @@ var effectiveWorkspaceId = createsWorkspace ? logAnalyticsWorkspace!.outputs.id 
 var componentWorkspaceId = appInsightsExists ? appInsightsWorkspaceId : effectiveWorkspaceId
 var diagnosticsWorkspaceId = monitorDiagnostics == 'off' ? '' : effectiveWorkspaceId
 var diagnosticsLevel = monitorDiagnostics == 'all' ? 'all' : 'audit'
+
+var usesCustomerVault = !empty(keyVaultId)
+var createsVault = !usesCustomerVault && keyVault == 'create'
+var usesKeyVault = usesCustomerVault || createsVault
+var keyVaultIdSegments = split(keyVaultId, '/')
+var keyVaultName = usesCustomerVault ? last(keyVaultIdSegments) : 'kv-${toLower(solutionId)}-${toLower(environment)}${nameSuffix}'
+// Ternaries, not &&: ARM evaluates only the taken branch, so a short id is never indexed.
+var keyVaultSubscriptionId = usesCustomerVault ? keyVaultIdSegments[2] : subscription().subscriptionId
+var keyVaultResourceGroup = usesCustomerVault ? keyVaultIdSegments[4] : resourceGroup().name
+var effectiveKeyVaultLocation = empty(keyVaultLocation) ? location : keyVaultLocation
+
+// Evaluated in the Key Vault module name, so invalid input fails at template validation.
+var keyVaultValidation = usesCustomerVault
+  ? (length(keyVaultIdSegments) != 9
+      ? fail('keyVaultId must be a Key Vault resource id: /subscriptions/<id>/resourceGroups/<name>/providers/Microsoft.KeyVault/vaults/<name>.')
+      : toLower('${keyVaultIdSegments[6]}/${keyVaultIdSegments[7]}') != 'microsoft.keyvault/vaults'
+          ? fail('keyVaultId must be a Key Vault resource id: /subscriptions/<id>/resourceGroups/<name>/providers/Microsoft.KeyVault/vaults/<name>.')
+          : '')
+  : createsVault && length(keyVaultName) > 24
+      ? fail('The Key Vault name ${keyVaultName} is longer than 24 characters. Shorten solutionId or environment, or pass keyVaultId.')
+      : ''
 
 var alertsEnabled = monitorAlerts == 'on' || (empty(monitorAlerts) && !isDevelopmentEnvironment)
 var alertNamePrefix = 'nimbus-${toLower(solutionId)}-${toLower(environment)}${nameSuffix}'
@@ -375,6 +413,8 @@ var dnsZoneNames = {
   table: 'privatelink.table.${az.environment().suffixes.storage}'
   file: 'privatelink.file.${az.environment().suffixes.storage}'
   sites: 'privatelink.azurewebsites.net'
+  #disable-next-line no-hardcoded-env-urls
+  keyVault: 'privatelink.vaultcore.azure.net'
 }
 
 // Zones this deployment's endpoints need; the WebApp template reuses the sites zone.
@@ -388,7 +428,8 @@ var requiredDnsZoneNames = concat(
   ],
   storageProvider == 'cosmos' ? [dnsZoneNames.cosmos] : [],
   storageProvider == 'sqlserver' && sqlMode == 'provision' ? [dnsZoneNames.sql] : [],
-  resolverPlan == 'ElasticPremium' ? [dnsZoneNames.file] : [])
+  resolverPlan == 'ElasticPremium' ? [dnsZoneNames.file] : [],
+  createsVault ? [dnsZoneNames.keyVault] : [])
 
 // Evaluated in a module name below, so invalid input fails at template validation
 // instead of halfway through the deployment.
@@ -643,30 +684,54 @@ var elasticPremiumSecretSettings = resolverPlan == 'ElasticPremium' ? {
   WEBSITE_CONTENTAZUREFILECONNECTIONSTRING: funcstorageaccount.outputs.connectionString
 } : {}
 
-var sqlResolverSecretSettings = storageProvider != 'sqlserver'
-  ? {}
+// The Resolver's secrets go through templates/appSecrets.bicep: with a vault they are written
+// there and the settings become Key Vault references. The two settings above stay plain: the
+// connection string is not a secret Microsoft asks to protect, and Microsoft documents extra
+// steps for a Key Vault reference in WEBSITE_CONTENTAZUREFILECONNECTIONSTRING that are not
+// verified for NimBus yet.
+var sqlResolverConnectionString = storageProvider != 'sqlserver'
+  ? ''
   : sqlMode == 'provision'
-      ? {
-          SqlConnection: 'Server=tcp:${azureSql!.outputs.serverFqdn},1433;Initial Catalog=${sqlDbName};User ID=${sqlAdminLogin};Password=${sqlAdminPassword};Encrypt=true;'
-        }
-      : {
-          SqlConnection: sqlConnectionString
-        }
+      ? 'Server=tcp:${azureSql!.outputs.serverFqdn},1433;Initial Catalog=${sqlDbName};User ID=${sqlAdminLogin};Password=${sqlAdminPassword};Encrypt=true;'
+      : sqlConnectionString
 
-var alertMailResolverSecretSettings = alertMailEnabled && !empty(alertMailSmtpPassword) ? {
-  NimBus__Alerts__Mail__Smtp__Password: alertMailSmtpPassword
-} : {}
+var resolverSecretValues = union(
+  storageProvider == 'sqlserver' ? { 'resolver-sql-connection': sqlResolverConnectionString } : {},
+  alertMailEnabled && !empty(alertMailSmtpPassword) ? { 'resolver-alert-mail-smtp-password': alertMailSmtpPassword } : {},
+  alertWebhookEnabled ? { 'resolver-alert-webhook-signing-key': alertWebhookSigningKey } : {})
 
-var alertWebhookResolverSecretSettings = alertWebhookEnabled ? {
-  NimBus__Alerts__Webhook__SigningKey: alertWebhookSigningKey
-} : {}
+var resolverSecretSettingNames = union(
+  storageProvider == 'sqlserver' ? { SqlConnection: 'resolver-sql-connection' } : {},
+  alertMailEnabled && !empty(alertMailSmtpPassword) ? { NimBus__Alerts__Mail__Smtp__Password: 'resolver-alert-mail-smtp-password' } : {},
+  alertWebhookEnabled ? { NimBus__Alerts__Webhook__SigningKey: 'resolver-alert-webhook-signing-key' } : {})
+
+module keyVaultModule 'templates/keyVault.bicep' = if (createsVault) {
+  name: 'KeyVaultDeploy${keyVaultValidation}'
+  params: {
+    name: keyVaultName
+    location: effectiveKeyVaultLocation
+    publicNetworkAccess: publicAccess
+    tags: networkTags
+  }
+}
+
+module resolverSecrets 'templates/appSecrets.bicep' = {
+  name: 'ResolverSecretsDeploy${keyVaultValidation}'
+  scope: resourceGroup(keyVaultSubscriptionId, keyVaultResourceGroup)
+  params: {
+    vaultName: usesKeyVault ? keyVaultName : ''
+    secretValues: resolverSecretValues
+    settingSecretNames: resolverSecretSettingNames
+  }
+  dependsOn: [
+    keyVaultModule
+  ]
+}
 
 var resolverSecretSettings = union(
   sharedResolverSecretSettings,
   elasticPremiumSecretSettings,
-  sqlResolverSecretSettings,
-  alertWebhookResolverSecretSettings,
-  alertMailResolverSecretSettings)
+  resolverSecrets.outputs.settings)
 
 //##############################################
 //# Private endpoints for the data services (private mode only)
@@ -717,6 +782,24 @@ module peSql 'templates/privateEndpoint.bicep' = if (isPrivate && storageProvide
     privateLinkServiceId: azureSql!.outputs.id
     groupId: 'sqlServer'
     privateDnsZoneIds: registersDns ? ['${dnsZonePrefix}${dnsZoneNames.sql}'] : []
+    tags: networkTags
+  }
+  dependsOn: [
+    privateDnsZones
+  ]
+}
+
+// The vault's endpoint exists before the Resolver joins the VNet, so its Key Vault references
+// resolve from the start. A vault named by keyVaultId is the customer's; its endpoint is theirs.
+module peKeyVault 'templates/privateEndpoint.bicep' = if (isPrivate && createsVault) {
+  name: 'peKeyVaultDeploy'
+  params: {
+    name: 'pe-${keyVaultName}-vault'
+    location: effectivePrivateEndpointLocation
+    subnetId: privateEndpointSubnetId
+    privateLinkServiceId: keyVaultModule!.outputs.id
+    groupId: 'vault'
+    privateDnsZoneIds: registersDns ? ['${dnsZonePrefix}${dnsZoneNames.keyVault}'] : []
     tags: networkTags
   }
   dependsOn: [
@@ -777,6 +860,7 @@ module resolverFunctionElastic 'templates/functionApp.bicep' = if (resolverPlan 
     peCosmos
     peSql
     peStorage
+    peKeyVault
   ]
 }
 
@@ -812,6 +896,7 @@ module resolverFunctionFlex 'templates/flexConsumptionFunctionApp.bicep' = if (r
     peCosmos
     peSql
     peStorage
+    peKeyVault
   ]
 }
 
@@ -989,3 +1074,34 @@ module overviewWorkbook 'templates/workbook.bicep' = {
     azureSql
   ]
 }
+
+//##############################################
+//# Key Vault access and diagnostics (production hardening part 3)
+//##############################################
+
+module resolverKeyVaultAccess 'templates/keyVaultAccess.bicep' = if (usesKeyVault) {
+  name: 'ResolverKeyVaultAccessDeploy'
+  scope: resourceGroup(keyVaultSubscriptionId, keyVaultResourceGroup)
+  params: {
+    vaultName: keyVaultName
+    principalId: resolverPrincipalId
+  }
+  dependsOn: [
+    keyVaultModule
+  ]
+}
+
+// Only on the vault NimBus creates; a vault of your own keeps its own diagnostic settings.
+module keyVaultDiagnostics 'templates/diagnostics/keyVaultDiagnostics.bicep' = if (createsVault) {
+  name: 'KeyVaultDiagnosticsDeploy'
+  params: {
+    vaultName: keyVaultName
+    workspaceId: diagnosticsWorkspaceId
+    level: diagnosticsLevel
+  }
+  dependsOn: [
+    keyVaultModule
+  ]
+}
+
+output keyVaultName string = usesKeyVault ? keyVaultName : ''

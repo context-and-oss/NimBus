@@ -95,6 +95,16 @@ on:
         required: false
         type: string
         default: ""
+      key-vault:
+        description: "Deployment secrets in Key Vault: create | none (empty = create)"
+        required: false
+        type: string
+        default: ""
+      key-vault-id:
+        description: "Existing Key Vault resource id for the deployment secrets (empty = kv-{solution}-{environment})"
+        required: false
+        type: string
+        default: ""
 
 # Private networking (docs/private-networking.md) is configured per GitHub environment
 # with these variables, all optional: NB_NETWORK_MODE, NB_PRIVATE_ENDPOINT_SUBNET_ID,
@@ -165,6 +175,8 @@ jobs:
           NB_MONITOR_ACTION_GROUP: ${{ inputs.monitor-action-group }}
           NB_MONITOR_ALERT_EMAIL: ${{ inputs.monitor-alert-email }}
           NB_MONITOR_ALERT_THRESHOLDS: ${{ inputs.monitor-alert-thresholds }}
+          NB_KEY_VAULT: ${{ inputs.key-vault }}
+          NB_KEY_VAULT_ID: ${{ inputs.key-vault-id }}
           NB_DNS_WAIT: ${{ vars.NB_DNS_WAIT }}
         run: |
           EXTRA_ARGS=()
@@ -194,6 +206,8 @@ jobs:
           if [ -n "$NB_MONITOR_ACTION_GROUP" ]; then EXTRA_ARGS+=(--monitor-action-group "$NB_MONITOR_ACTION_GROUP"); fi
           if [ -n "$NB_MONITOR_ALERT_EMAIL" ]; then EXTRA_ARGS+=(--monitor-alert-email "$NB_MONITOR_ALERT_EMAIL"); fi
           for VALUE in $NB_MONITOR_ALERT_THRESHOLDS; do EXTRA_ARGS+=(--monitor-alert-threshold "$VALUE"); done
+          if [ -n "$NB_KEY_VAULT" ]; then EXTRA_ARGS+=(--key-vault "$NB_KEY_VAULT"); fi
+          if [ -n "$NB_KEY_VAULT_ID" ]; then EXTRA_ARGS+=(--key-vault-id "$NB_KEY_VAULT_ID"); fi
           dotnet run --project src/NimBus.CommandLine --no-build -c Release -- \
             infra apply \
             --solution-id "$NB_SOLUTION_ID" \

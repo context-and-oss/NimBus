@@ -36,3 +36,13 @@ param storageProvider = 'cosmos' // or 'sqlserver' (+ sqlMode, then sqlAdmin* fo
 param resolverMaxConcurrentSessions = 16 // 1-200 Service Bus sessions per instance
 param resolverFlexMaximumInstanceCount = 100 // FlexConsumption: 1-1000
 // param resolverMaxInstances = 4            // ElasticPremium: 0 = no per-app cap, max 10
+
+// Azure Monitor and secrets (docs/deployment.md, docs/slos.md). The defaults create a Log
+// Analytics workspace with 'audit' diagnostic settings, turn the platform alerts on outside dev,
+// and keep the deployment secrets in kv-{solutionId}-{environment}. Pass the same values to
+// deploy.webapp.bicep.
+// param monitorDiagnostics = 'audit'                  // off | audit | all
+// param monitorRetentionDays = 30
+// param monitorAlertEmail = 'platform-ops@example.com'
+// param monitorAlertThresholds = { resolverBacklog: 5000 }
+// param keyVault = 'create'                           // or 'none'; keyVaultId for your own vault

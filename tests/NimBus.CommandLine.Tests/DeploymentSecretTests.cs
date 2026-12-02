@@ -258,11 +258,11 @@ public sealed class DeploymentSecretTests
         var coreDeployment = ReadNormalized(Path.Combine(FindRepositoryRoot(), "deploy", "bicep", "deploy.core.bicep"));
 
         Assert.Contains("@secure()\nparam alertMailSmtpPassword string", coreDeployment, StringComparison.Ordinal);
-        // Only the secure settings object may carry it: the plain settings array is kept in
-        // the nested deployment's history.
-        Assert.Contains("NimBus__Alerts__Mail__Smtp__Password: alertMailSmtpPassword", coreDeployment, StringComparison.Ordinal);
+        // It reaches the Resolver only through the secrets module: the plain settings array is
+        // kept in the nested deployment's history.
+        Assert.Contains("{ 'resolver-alert-mail-smtp-password': alertMailSmtpPassword }", coreDeployment, StringComparison.Ordinal);
+        Assert.Contains("{ NimBus__Alerts__Mail__Smtp__Password: 'resolver-alert-mail-smtp-password' }", coreDeployment, StringComparison.Ordinal);
         Assert.DoesNotContain("value: alertMailSmtpPassword", coreDeployment, StringComparison.Ordinal);
-        Assert.Contains("alertMailResolverSecretSettings)", coreDeployment, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -278,19 +278,20 @@ public sealed class DeploymentSecretTests
 
         var match = System.Text.RegularExpressions.Regex.Match(
             coreDeployment,
-            @"^var sqlResolverSecretSettings = (?<body>.*?)\n\n",
+            @"^var sqlResolverConnectionString = (?<body>.*?)\n\n",
             System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.Singleline);
-        Assert.IsTrue(match.Success, "deploy.core.bicep declares no sqlResolverSecretSettings.");
-        var settings = match.Groups["body"].Value;
+        Assert.IsTrue(match.Success, "deploy.core.bicep declares no sqlResolverConnectionString.");
+        var connection = match.Groups["body"].Value;
 
-        Assert.Contains("storageProvider != 'sqlserver'", settings, StringComparison.Ordinal);
-        Assert.Contains("sqlMode == 'provision'", settings, StringComparison.Ordinal);
-        Assert.Contains("SqlConnection: 'Server=tcp:${azureSql!.outputs.serverFqdn},1433;", settings, StringComparison.Ordinal);
-        Assert.Contains("SqlConnection: sqlConnectionString", settings, StringComparison.Ordinal);
+        Assert.Contains("storageProvider != 'sqlserver'", connection, StringComparison.Ordinal);
+        Assert.Contains("sqlMode == 'provision'", connection, StringComparison.Ordinal);
+        Assert.Contains("'Server=tcp:${azureSql!.outputs.serverFqdn},1433;", connection, StringComparison.Ordinal);
+        Assert.Contains(": sqlConnectionString", connection, StringComparison.Ordinal);
 
-        // Only the secure settings object may carry the connection string: the plain settings
+        // Both modes set SqlConnection, through the secrets module only: the plain settings
         // array is kept in the nested deployment's history.
-        Assert.Contains("  sqlResolverSecretSettings,\n", coreDeployment, StringComparison.Ordinal);
+        Assert.Contains("storageProvider == 'sqlserver' ? { 'resolver-sql-connection': sqlResolverConnectionString } : {}", coreDeployment, StringComparison.Ordinal);
+        Assert.Contains("storageProvider == 'sqlserver' ? { SqlConnection: 'resolver-sql-connection' } : {}", coreDeployment, StringComparison.Ordinal);
         Assert.DoesNotContain("value: sqlConnectionString", coreDeployment, StringComparison.Ordinal);
     }
 

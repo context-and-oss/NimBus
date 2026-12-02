@@ -193,6 +193,9 @@ internal sealed record DeploymentNames(
 
     /// <summary>The Log Analytics workspace NimBus creates when no --monitor-workspace-id is given.</summary>
     public string LogAnalyticsWorkspaceName => $"log-{SolutionId}-{Environment}{Suffix}";
+
+    /// <summary>The Key Vault NimBus creates for deployment secrets, unless --key-vault-id or --key-vault none.</summary>
+    public string KeyVaultName => $"kv-{SolutionId}-{Environment}{Suffix}";
 }
 
 internal sealed record InfrastructureOptions(
@@ -222,7 +225,8 @@ internal sealed record InfrastructureOptions(
     string? FuncStorageAccountName = null,
     AlertWebhookDeployment? AlertWebhook = null,
     int? ResolverAlwaysReady = null,
-    MonitorDeployment? Monitor = null);
+    MonitorDeployment? Monitor = null,
+    KeyVaultDeployment? KeyVault = null);
 
 internal enum StorageProviderChoice
 {

@@ -155,6 +155,8 @@ before they are released.
 | `--monitor-action-group` | No | Resource id of an action group the platform alert rules notify. Without it or `--monitor-alert-email` the rules fire in the portal only. |
 | `--monitor-alert-email` | No | Creates `ag-{solution-id}-{environment}`, an action group that mails this address, for the platform alert rules. Ignored with `--monitor-action-group`. |
 | `--monitor-alert-threshold` | No | `<name>=<value>`: overrides one platform alert threshold, e.g. `resolverBacklog=5000`. Repeatable. Names and defaults: [Service level objectives](slos.md#platform-alert-rules). The rules are template-owned, so pass overrides on every run. |
+| `--key-vault` | No | `create` (default) or `none`. With `create`, NimBus keeps the deployment secrets below in `kv-{solution-id}-{environment}` and both apps read them through Key Vault references; an existing deployment moves on its next run. `none` keeps them as plain app settings. See [Key Vault for deployment secrets](deployment.md#key-vault-for-deployment-secrets). |
+| `--key-vault-id` | No | Resource id of an existing vault (RBAC authorization) to keep the secrets in instead. The deploying identity must be able to write secrets and role assignments there. Not together with `--key-vault`. |
 | `--alert-mail-smtp-host` | No | SMTP server the Resolver mails [endpoint alert](notifications.md#endpoint-alerts-alerts-tab) subscribers through, and the WebApp mails [alert rule](notifications.md#alert-rules-alerts-tab) targets through, e.g. `smtp.azurecomm.net`. Alert mail is on only with both this and `--alert-mail-from`. |
 | `--alert-mail-from` | With `--alert-mail-smtp-host` | Sender address of endpoint alert mail. |
 | `--alert-mail-smtp-port` | No | SMTP port (1–65535). Default 587. |
@@ -226,7 +228,7 @@ integration and deletes the private endpoints and DNS resources tagged
 `nimbus-deployment={solution-id}-{environment}`. Details and the migration runbook:
 [Private networking](private-networking.md).
 
-Deployment secrets are intentionally not accepted as command-line options because process arguments can be inspected by other tools. Set the required environment variable before invoking `nb`:
+Deployment secrets are intentionally not accepted as command-line options because process arguments can be inspected by other tools. Set the required environment variable before invoking `nb`. `nb` reads them on every run and, with a Key Vault (the default), writes them into the vault, so rotating one means running `nb infra apply` or `nb setup` with the new value:
 
 | Environment variable | Required when |
 |---|---|
@@ -390,7 +392,7 @@ Run infrastructure, topology, and app deployment in sequence.
 nb setup --solution-id nimbus --environment dev --resource-group rg-nimbus-dev
 ```
 
-Combines `infra apply` → `topology apply` → `deploy apps` in a single command. Accepts all options from the individual commands, including `--storage-provider`, `--sql-mode`, `--sql-admin-login`, `--sql-server-name`, `--resource-name-postfix`, `--func-storage-account-name`, `--resolver-plan`, `--resolver-max-sessions`, `--resolver-max-instances`, `--resolver-always-ready`, `--management-plan-sku`, the private networking options, the `--monitor-*` options, the `--alert-mail-*` options, `--alert-webhook-token`, `--assembly`, and `--from-source`. On a private deployment the topology and app steps each check first that this machine resolves the private endpoints, so the check runs after the infrastructure step has created them. SQL, bootstrap-admin, SMTP and alert webhook secrets use the environment variables documented under `nb infra apply`.
+Combines `infra apply` → `topology apply` → `deploy apps` in a single command. Accepts all options from the individual commands, including `--storage-provider`, `--sql-mode`, `--sql-admin-login`, `--sql-server-name`, `--resource-name-postfix`, `--func-storage-account-name`, `--resolver-plan`, `--resolver-max-sessions`, `--resolver-max-instances`, `--resolver-always-ready`, `--management-plan-sku`, the private networking options, the `--monitor-*` options, `--key-vault`, `--key-vault-id`, the `--alert-mail-*` options, `--alert-webhook-token`, `--assembly`, and `--from-source`. On a private deployment the topology and app steps each check first that this machine resolves the private endpoints, so the check runs after the infrastructure step has created them. SQL, bootstrap-admin, SMTP and alert webhook secrets use the environment variables documented under `nb infra apply`.
 
 Like the individual commands, this needs no repository clone. Deploying your own event
 catalog means passing `--platform-package`: the topology step provisions your endpoints and

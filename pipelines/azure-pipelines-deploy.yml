@@ -119,6 +119,14 @@ parameters:
     displayName: "Platform alert threshold overrides, space-separated name=value pairs (docs/slos.md)"
     type: string
     default: ""
+  - name: keyVault
+    displayName: "Deployment secrets in Key Vault: create | none (empty = create)"
+    type: string
+    default: ""
+  - name: keyVaultId
+    displayName: "Existing Key Vault resource id for the deployment secrets (empty = kv-{solution}-{environment})"
+    type: string
+    default: ""
 
 pool:
   ${{ if eq(parameters.agentPool, '') }}:
@@ -174,6 +182,8 @@ steps:
       NB_MONITOR_ACTION_GROUP: ${{ parameters.monitorActionGroup }}
       NB_MONITOR_ALERT_EMAIL: ${{ parameters.monitorAlertEmail }}
       NB_MONITOR_ALERT_THRESHOLDS: ${{ parameters.monitorAlertThresholds }}
+      NB_KEY_VAULT: ${{ parameters.keyVault }}
+      NB_KEY_VAULT_ID: ${{ parameters.keyVaultId }}
     inputs:
       azureSubscription: ${{ parameters.azureServiceConnection }}
       scriptType: bash
@@ -205,6 +215,8 @@ steps:
         if [ -n "$NB_MONITOR_ACTION_GROUP" ]; then EXTRA_ARGS+=(--monitor-action-group "$NB_MONITOR_ACTION_GROUP"); fi
         if [ -n "$NB_MONITOR_ALERT_EMAIL" ]; then EXTRA_ARGS+=(--monitor-alert-email "$NB_MONITOR_ALERT_EMAIL"); fi
         for VALUE in $NB_MONITOR_ALERT_THRESHOLDS; do EXTRA_ARGS+=(--monitor-alert-threshold "$VALUE"); done
+        if [ -n "$NB_KEY_VAULT" ]; then EXTRA_ARGS+=(--key-vault "$NB_KEY_VAULT"); fi
+        if [ -n "$NB_KEY_VAULT_ID" ]; then EXTRA_ARGS+=(--key-vault-id "$NB_KEY_VAULT_ID"); fi
         dotnet run --project src/NimBus.CommandLine --no-build -c Release -- \
           setup \
           --solution-id "$NB_SOLUTION_ID" \

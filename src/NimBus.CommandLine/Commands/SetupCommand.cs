@@ -54,6 +54,7 @@ internal static class SetupCommand
             var setupAlertMailOptions = AlertMailCommandOptions.Register(setupCommand);
             var setupAlertWebhookOptions = AlertWebhookCommandOptions.Register(setupCommand);
             var setupMonitorOptions = MonitorCommandOptions.Register(setupCommand);
+            var setupKeyVaultOptions = KeyVaultCommandOptions.Register(setupCommand);
 
             setupCommand.OnExecuteAsync(async cancellationToken =>
             {
@@ -72,6 +73,7 @@ internal static class SetupCommand
                 var setupAlertMail = setupAlertMailOptions.Build(setupDeploymentSecrets);
                 var setupAlertWebhook = setupAlertWebhookOptions.Build(setupDeploymentSecrets);
                 var setupMonitor = setupMonitorOptions.Build();
+                var setupKeyVault = setupKeyVaultOptions.Build();
                 var setupPlatformPackage = setupPackage.HasValue()
                     ? await PlatformPackage.ResolveAsync(PlatformHttpClient, setupPackage.Value()!, setupFeed.Value(), setupPlatform.Value(), cancellationToken).ConfigureAwait(false)
                     : null;
@@ -132,7 +134,8 @@ internal static class SetupCommand
                     FuncStorageAccountName: setupFuncStorageAccountName.Value(),
                     AlertWebhook: setupAlertWebhook,
                     ResolverAlwaysReady: setupResolverAlwaysReadyValue,
-                    Monitor: setupMonitor);
+                    Monitor: setupMonitor,
+                    KeyVault: setupKeyVault);
 
                 var topologyOptions = new TopologyOptions(solutionId.Value()!, environment.Value()!, resourceGroup.Value()!, setupNetworkOptions.ServiceBusNamespaceName, setupDnsWait, resourceNamePostfix.Value());
                 var appOptions = new AppDeploymentOptions(

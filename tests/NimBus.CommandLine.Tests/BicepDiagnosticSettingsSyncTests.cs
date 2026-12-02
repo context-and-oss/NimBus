@@ -22,6 +22,7 @@ public sealed partial class BicepDiagnosticSettingsSyncTests
         ["Microsoft.Sql/servers/databases"] = "sqlDatabaseDiagnostics.bicep",
         ["Microsoft.Storage/storageAccounts/blobServices"] = "storageDiagnostics.bicep",
         ["Microsoft.Web/sites"] = "siteDiagnostics.bicep",
+        ["Microsoft.KeyVault/vaults"] = "keyVaultDiagnostics.bicep",
     };
 
     /// <summary>Resource types that get no diagnostic setting, and why.</summary>
@@ -38,6 +39,7 @@ public sealed partial class BicepDiagnosticSettingsSyncTests
         ["Microsoft.Storage/storageAccounts/fileServices"] = "The Elastic Premium content share; its traffic is the Functions host's own.",
         ["Microsoft.Storage/storageAccounts/fileServices/shares"] = "Logged through the file service, which is exempt.",
         ["Microsoft.Web/serverfarms"] = "App Service plans emit metrics only, available in Azure Monitor without a setting.",
+        ["Microsoft.KeyVault/vaults/secrets"] = "Logged through the vault's setting (AuditEvent).",
         ["Microsoft.Insights/components"] = "Its telemetry already lands in its Log Analytics workspace.",
         ["Microsoft.OperationalInsights/workspaces"] = "The destination itself.",
         ["Microsoft.Insights/diagnosticSettings"] = "Monitoring configuration.",

@@ -151,6 +151,18 @@ param monitorActionGroupId string = ''
 param monitorAlertEmail string = ''
 param monitorAlertThresholds object = {}
 
+// Key Vault for deployment secrets (production hardening part 3). Same meaning as in
+// deploy.core.bicep, which runs first and creates the vault with 'create': pass the same
+// values to both templates. With a vault, the WebApp's secrets (SQL connection string,
+// bootstrap admin password, SMTP password, webhook signing key) are written to it and its app
+// settings become Key Vault references.
+@allowed([
+  'create'
+  'none'
+])
+param keyVault string = 'create'
+param keyVaultId string = ''
+
 //##############################################
 // Define names Azure resource names
 //##############################################
@@ -195,6 +207,14 @@ var effectiveWorkspaceId = empty(monitorWorkspaceId)
   ? resourceId('Microsoft.OperationalInsights/workspaces', logAnalyticsWorkspaceName)
   : monitorWorkspaceId
 var diagnosticsWorkspaceId = monitorDiagnostics == 'off' ? '' : effectiveWorkspaceId
+
+var usesCustomerVault = !empty(keyVaultId)
+var usesKeyVault = usesCustomerVault || keyVault == 'create'
+var keyVaultIdSegments = split(keyVaultId, '/')
+var keyVaultName = usesCustomerVault ? last(keyVaultIdSegments) : 'kv-${toLower(solutionId)}-${toLower(environment)}${nameSuffix}'
+// Ternaries: ARM evaluates only the taken branch, so an empty id is never indexed.
+var keyVaultSubscriptionId = usesCustomerVault ? keyVaultIdSegments[2] : subscription().subscriptionId
+var keyVaultResourceGroup = usesCustomerVault ? keyVaultIdSegments[4] : resourceGroup().name
 
 var alertsEnabled = monitorAlerts == 'on' || (empty(monitorAlerts) && !isDevelopmentEnvironment)
 var alertNamePrefix = 'nimbus-${toLower(solutionId)}-${toLower(environment)}${nameSuffix}'
@@ -348,14 +368,36 @@ var baseWebAppSettings = concat(coreWebAppSettings, cosmosSetting, identitySetti
 // Secret settings cross the nested-deployment boundary as a secure object. If
 // they were folded into the ordinary settings array, Azure deployment history
 // could retain their literal values even though the top-level params are secure.
-var sqlSecretSettings = hasSql ? {
-  SqlConnection: sqlConnectionString
-} : {}
+// Every secret goes through templates/appSecrets.bicep: with a vault it is written there and
+// its settings become Key Vault references, otherwise they carry the value.
+var webAppSecretValues = union(
+  hasSql ? { 'webapp-sql-connection': sqlConnectionString } : {},
+  identityEnabled ? { 'webapp-identity-admin-password': identityAdminPassword } : {},
+  // The key the Resolver signs alert webhooks with (deploy.core.bicep takes the same value).
+  // With it the WebApp accepts webhook subscriptions and shows each its signing secret once.
+  empty(alertWebhookSigningKey) ? {} : { 'webapp-alert-webhook-signing-key': alertWebhookSigningKey },
+  alertMailEnabled && !empty(alertMailSmtpPassword) ? { 'webapp-alert-mail-smtp-password': alertMailSmtpPassword } : {})
 
-var identitySecretSettings = identityEnabled ? {
-  NimBusIdentity__ConnectionString: sqlConnectionString
-  NimBusIdentity__Bootstrap__Password: identityAdminPassword
-} : {}
+var webAppSecretSettingNames = union(
+  hasSql ? { SqlConnection: 'webapp-sql-connection' } : {},
+  identityEnabled
+    ? {
+        NimBusIdentity__ConnectionString: 'webapp-sql-connection'
+        NimBusIdentity__Bootstrap__Password: 'webapp-identity-admin-password'
+      }
+    : {},
+  empty(alertWebhookSigningKey) ? {} : { NimBus__Alerts__Webhook__SigningKey: 'webapp-alert-webhook-signing-key' },
+  alertMailEnabled && !empty(alertMailSmtpPassword) ? { NimBus__Alerts__Mail__Smtp__Password: 'webapp-alert-mail-smtp-password' } : {})
+
+module webAppSecrets 'templates/appSecrets.bicep' = {
+  name: 'WebAppSecretsDeploy'
+  scope: resourceGroup(keyVaultSubscriptionId, keyVaultResourceGroup)
+  params: {
+    vaultName: usesKeyVault ? keyVaultName : ''
+    secretValues: webAppSecretValues
+    settingSecretNames: webAppSecretSettingNames
+  }
+}
 
 // The WebApp's Entra ID sign-in config (AzureAd__*), the platform-admin grants
 // (Authorization__*) and the optional portal
@@ -371,17 +413,8 @@ var preservedExistingSettings = toObject(
   s => s.key,
   s => s.value)
 
-// The key the Resolver signs alert webhooks with (deploy.core.bicep takes the same value).
-// With it the WebApp accepts webhook subscriptions and shows each its signing secret once.
-var alertWebhookSecretSettings = empty(alertWebhookSigningKey) ? {} : {
-  NimBus__Alerts__Webhook__SigningKey: alertWebhookSigningKey
-}
-
-var alertMailSecretSettings = alertMailEnabled && !empty(alertMailSmtpPassword) ? {
-  NimBus__Alerts__Mail__Smtp__Password: alertMailSmtpPassword
-} : {}
-
-var webAppSecretSettings = union(preservedExistingSettings, sqlSecretSettings, identitySecretSettings, alertWebhookSecretSettings, alertMailSecretSettings)
+// Template-managed secrets win over a preserved setting of the same name.
+var webAppSecretSettings = union(preservedExistingSettings, webAppSecrets.outputs.settings)
 
 var developmentDiagnosticSettings = isDevelopmentEnvironment ? [
   {
@@ -507,5 +540,18 @@ module webAppAlerts 'templates/webAppAlerts.bicep' = if (alertsEnabled) {
     webAppName: webAppModule.outputs.name
     thresholds: alertThresholds
     actionGroupIds: alertActionGroupIds
+  }
+}
+
+//##############################################
+// WebApp: Key Vault access (production hardening part 3)
+//##############################################
+
+module webAppKeyVaultAccess 'templates/keyVaultAccess.bicep' = if (usesKeyVault) {
+  name: 'WebAppKeyVaultAccessDeploy'
+  scope: resourceGroup(keyVaultSubscriptionId, keyVaultResourceGroup)
+  params: {
+    vaultName: keyVaultName
+    principalId: webAppModule.outputs.identity
   }
 }

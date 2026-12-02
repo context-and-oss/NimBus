@@ -11,12 +11,22 @@ internal sealed class InfrastructureDeployer
     private readonly CommandContext _context;
     private readonly IAzureCliRunner _az;
     private readonly PrivateEndpointDnsCheck _dnsCheck;
+    private readonly Func<TimeSpan, CancellationToken, Task> _delay;
 
-    public InfrastructureDeployer(CommandContext context, IAzureCliRunner az, PrivateEndpointDnsCheck? dnsCheck = null)
+    /// <summary>How often, and how far apart, nb checks that the apps' Key Vault references resolve.</summary>
+    internal const int KeyVaultReferenceChecks = 6;
+    internal static readonly TimeSpan KeyVaultReferenceCheckInterval = TimeSpan.FromSeconds(30);
+
+    public InfrastructureDeployer(
+        CommandContext context,
+        IAzureCliRunner az,
+        PrivateEndpointDnsCheck? dnsCheck = null,
+        Func<TimeSpan, CancellationToken, Task>? delay = null)
     {
         _context = context;
         _az = az;
         _dnsCheck = dnsCheck ?? new PrivateEndpointDnsCheck(az);
+        _delay = delay ?? Task.Delay;
     }
 
     public async Task ApplyAsync(InfrastructureOptions options, CancellationToken cancellationToken)
@@ -114,6 +124,8 @@ internal sealed class InfrastructureDeployer
                 UsesCosmos: options.StorageProvider == StorageProviderChoice.Cosmos,
                 ProvisionsSqlServer: options.StorageProvider == StorageProviderChoice.SqlServer && options.SqlMode == SqlProvisioningMode.Provision,
                 CreatesResolverContentShare: resolverPlan == ResolverPlanChoice.ElasticPremium && !existingLocations.ContainsKey(names.ResolverFunctionAppName)));
+        var keyVault = KeyVaultSelection.ResolveVaultName(options.KeyVault ?? KeyVaultDeployment.None, names);
+        options = options with { KeyVault = keyVault };
         if (resourceNamePostfix is not null)
         {
             CliOutput.WriteLine(ResourceNaming.DescribePostfix(names, PostfixedNames(options, names, serviceBusNamespaceName)));
@@ -170,6 +182,7 @@ internal sealed class InfrastructureDeployer
         {
             NetworkSelection.ValidateManagementPlanSku(managementPlanSku);
             privateNetwork = await ResolvePrivateNetworkAsync(options, network, names, resolverPlan, existingLocations, resourceGroup.Location, cancellationToken).ConfigureAwait(false);
+            options = options with { KeyVault = await EnsureKeyVaultZoneAsync(options.KeyVault!, privateNetwork, cancellationToken).ConfigureAwait(false) };
             CliOutput.WriteLine(network.AllowPublicAccess
                 ? "Network mode: private-transition (private endpoints and VNet integration; public access stays on)."
                 : "Network mode: private (public network access off).");
@@ -270,6 +283,18 @@ internal sealed class InfrastructureDeployer
             privateNetwork,
             monitor,
             cancellationToken).ConfigureAwait(false);
+
+        // On a first deployment, or the run that moves secrets into the vault, the apps restart
+        // with their new Key Vault references while the role assignment that lets them read the
+        // vault may still be propagating; an unresolved reference leaves the literal reference
+        // string in the setting until App Service fetches it again.
+        if (options.KeyVault!.UsesVault)
+        {
+            await EnsureKeyVaultReferencesResolveAsync(
+                resourceGroup.Id,
+                new[] { names.ResolverFunctionAppName, names.WebAppName },
+                cancellationToken).ConfigureAwait(false);
+        }
 
         // Leaving private mode: both deployments above reopened public access while the
         // private endpoints and VNet integration still existed, so clients kept working on
@@ -520,6 +545,7 @@ internal sealed class InfrastructureDeployer
         AddServiceBusParameters(arguments, serviceBus);
         AddResourceNamePostfixParameter(arguments, names);
         AddMonitorParameters(arguments, monitor);
+        AddKeyVaultParameters(arguments, options.KeyVault);
         if (monitor.ExistingWorkspace is { } existingWorkspace)
         {
             // Explicit --monitor-retention-days wins (AddMonitorParameters); otherwise the
@@ -573,6 +599,11 @@ internal sealed class InfrastructureDeployer
         if (monitor.Options.WorkspaceId is null)
         {
             AddPinnedLocation(arguments, existingLocations, names.LogAnalyticsWorkspaceName, "logAnalyticsLocation", pinned);
+        }
+
+        if ((options.KeyVault ?? KeyVaultDeployment.None).CreatesVault)
+        {
+            AddPinnedLocation(arguments, existingLocations, names.KeyVaultName, "keyVaultLocation", pinned);
         }
         AddPinnedLocation(arguments, existingLocations, names.CosmosAccountName, "cosmosLocation", pinned);
         AddPinnedLocation(arguments, existingLocations, EffectiveSqlServerName(options, names), "sqlLocation", pinned);
@@ -706,6 +737,7 @@ internal sealed class InfrastructureDeployer
 
         AddResourceNamePostfixParameter(arguments, names);
         AddWebAppMonitorParameters(arguments, monitor);
+        AddKeyVaultParameters(arguments, options.KeyVault);
 
         if (privateNetwork is not null)
         {
@@ -1404,6 +1436,132 @@ internal sealed class InfrastructureDeployer
             arguments.Add($"appInsightsWorkspaceId={monitor.ComponentWorkspaceId}");
         }
     }
+
+    /// <summary>
+    /// With <c>--private-dns existing</c>, the vault's private endpoint registers in the hub's
+    /// privatelink.vaultcore.azure.net zone, which deployments made before the vault existed may
+    /// lack. An explicit <c>--key-vault create</c> then stops before deploying; the default keeps
+    /// the secrets as plain settings with a warning, so an existing private deployment still deploys.
+    /// </summary>
+    private async Task<KeyVaultDeployment> EnsureKeyVaultZoneAsync(KeyVaultDeployment keyVault, ResolvedNetwork network, CancellationToken cancellationToken)
+    {
+        if (!keyVault.CreatesVault || network.DnsMode != PrivateDnsModeChoice.Existing)
+        {
+            return keyVault;
+        }
+
+        var zoneId = $"{network.DnsZoneScope}/providers/Microsoft.Network/privateDnsZones/{KeyVaultPrivateDnsZone}";
+        var zone = await _az.TryRunAsync(
+            new[] { "network", "private-dns", "zone", "show", "--ids", zoneId, "--query", "id", "--output", "tsv" },
+            cancellationToken).ConfigureAwait(false);
+        if (zone.Succeeded && zone.StandardOutput.Trim().StartsWith('/'))
+        {
+            return keyVault;
+        }
+
+        var advice = $"Create the {KeyVaultPrivateDnsZone} zone in '{network.DnsZoneScope}' (linked to your VNets) to keep the deployment secrets in Key Vault, or pass {KeyVaultSelection.IdOption}.";
+        if (keyVault.Mode == KeyVaultModeChoice.Create)
+        {
+            throw new CommandException($"The private DNS zone {KeyVaultPrivateDnsZone} was not found in '{network.DnsZoneScope}'. {advice}");
+        }
+
+        CliOutput.WriteLine($"Warning: the private DNS zone {KeyVaultPrivateDnsZone} was not found in '{network.DnsZoneScope}', so the deployment secrets stay plain app settings. {advice}");
+        return keyVault with { Mode = KeyVaultModeChoice.None };
+    }
+
+    private const string KeyVaultPrivateDnsZone = "privatelink.vaultcore.azure.net";
+
+    // Both templates take the same Key Vault parameters; nothing is passed for the default (create).
+    private static void AddKeyVaultParameters(List<string> arguments, KeyVaultDeployment? keyVault)
+    {
+        if (keyVault?.Mode is { } mode)
+        {
+            arguments.Add($"keyVault={KeyVaultSelection.ToParameterValue(mode)}");
+        }
+
+        if (keyVault?.VaultId is { } vaultId)
+        {
+            arguments.Add($"keyVaultId={vaultId}");
+        }
+    }
+
+    /// <summary>
+    /// Waits until App Service has resolved every Key Vault reference of each app, forcing a refetch while it
+    /// has not. Role assignments can take minutes to propagate, and App Service otherwise refetches only on the
+    /// next configuration change or after 24 hours. Never fails the deployment: it warns and says what to do.
+    /// </summary>
+    private async Task EnsureKeyVaultReferencesResolveAsync(string resourceGroupId, IReadOnlyList<string> siteNames, CancellationToken cancellationToken)
+    {
+        foreach (var siteName in siteNames)
+        {
+            var siteId = $"{resourceGroupId}/providers/Microsoft.Web/sites/{siteName}";
+            var pending = await ReadUnresolvedKeyVaultReferencesAsync(siteId, cancellationToken).ConfigureAwait(false);
+            for (var check = 1; pending is { Count: > 0 } && check <= KeyVaultReferenceChecks; check++)
+            {
+                CliOutput.WriteLine($"Waiting for the Key Vault references of '{siteName}' to resolve ({DescribeReferences(pending)}); the role assignment can take a few minutes to propagate.");
+                await _az.TryRunAsync(
+                    new[] { "rest", "--method", "post", "--url", $"{siteId}/config/configreferences/appsettings/refresh?api-version=2022-03-01" },
+                    cancellationToken).ConfigureAwait(false);
+                await _delay(KeyVaultReferenceCheckInterval, cancellationToken).ConfigureAwait(false);
+                pending = await ReadUnresolvedKeyVaultReferencesAsync(siteId, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (pending is null)
+            {
+                CliOutput.WriteLine(
+                    $"Warning: could not read the Key Vault reference status of '{siteName}'. If the app fails to start, check its Key Vault references in the portal (Environment variables) and restart it.");
+            }
+            else if (pending.Count > 0)
+            {
+                CliOutput.WriteLine(
+                    $"Warning: Key Vault references of '{siteName}' are still unresolved ({DescribeReferences(pending)}). The app reads the reference text instead of the secret until they resolve. " +
+                    $"Check that its identity has Key Vault Secrets User on the vault and can reach it, then run: az rest --method post --url \"{siteId}/config/configreferences/appsettings/refresh?api-version=2022-03-01\"");
+            }
+        }
+    }
+
+    /// <summary>Settings whose reference is not 'Resolved', with their status; null when the status could not be read.</summary>
+    private async Task<IReadOnlyList<(string Setting, string Status)>?> ReadUnresolvedKeyVaultReferencesAsync(string siteId, CancellationToken cancellationToken)
+    {
+        var result = await _az.TryRunAsync(
+            new[] { "rest", "--method", "get", "--url", $"{siteId}/config/configreferences/appsettings?api-version=2022-03-01", "--output", "json" },
+            cancellationToken).ConfigureAwait(false);
+        if (!result.Succeeded || string.IsNullOrWhiteSpace(result.StandardOutput))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(result.StandardOutput);
+            if (!document.RootElement.TryGetProperty("value", out var references) || references.ValueKind != JsonValueKind.Array)
+            {
+                return null;
+            }
+
+            var pending = new List<(string, string)>();
+            foreach (var reference in references.EnumerateArray())
+            {
+                var name = reference.TryGetProperty("name", out var nameElement) ? nameElement.GetString() ?? string.Empty : string.Empty;
+                var status = reference.TryGetProperty("properties", out var properties) && properties.TryGetProperty("status", out var statusElement)
+                    ? statusElement.GetString() ?? string.Empty
+                    : string.Empty;
+                if (!string.Equals(status, "Resolved", StringComparison.OrdinalIgnoreCase))
+                {
+                    pending.Add((name[(name.LastIndexOf('/') + 1)..], status.Length == 0 ? "unknown" : status));
+                }
+            }
+
+            return pending;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static string DescribeReferences(IEnumerable<(string Setting, string Status)> references) =>
+        string.Join(", ", references.Select(reference => $"{reference.Setting}: {reference.Status}"));
 
     private sealed record ServiceBusDeployment(string? Sku, int? Capacity, string? NamespaceName);
 
