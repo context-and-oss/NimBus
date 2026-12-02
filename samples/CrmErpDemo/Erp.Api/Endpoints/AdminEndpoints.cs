@@ -1,3 +1,4 @@
+using CrmErpDemo.Contracts.Demo.Traffic;
 using CrmErpDemo.Contracts.Demo;
 using Microsoft.EntityFrameworkCore;
 
@@ -8,6 +9,9 @@ public static class AdminEndpoints
     public static void MapAdminEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/admin");
+
+        // Simulated users: the Traffic panel reads and changes the usage pattern here.
+        group.MapTrafficEndpoints();
 
         group.MapGet("/service-mode", (ServiceModeState state) =>
         {
