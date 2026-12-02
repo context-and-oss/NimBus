@@ -103,6 +103,22 @@ parameters:
     displayName: "Existing Log Analytics workspace resource id (empty = log-{solution}-{environment})"
     type: string
     default: ""
+  - name: monitorAlerts
+    displayName: "Azure Monitor platform alerts: on | off (empty = on unless dev)"
+    type: string
+    default: ""
+  - name: monitorActionGroup
+    displayName: "Action group resource id the platform alerts notify (empty = none)"
+    type: string
+    default: ""
+  - name: monitorAlertEmail
+    displayName: "Email for a simple platform-alert action group (empty = none; ignored with an action group)"
+    type: string
+    default: ""
+  - name: monitorAlertThresholds
+    displayName: "Platform alert threshold overrides, space-separated name=value pairs (docs/slos.md)"
+    type: string
+    default: ""
 
 pool:
   ${{ if eq(parameters.agentPool, '') }}:
@@ -154,6 +170,10 @@ steps:
       NB_MONITOR_DIAGNOSTICS: ${{ parameters.monitorDiagnostics }}
       NB_MONITOR_RETENTION_DAYS: ${{ parameters.monitorRetentionDays }}
       NB_MONITOR_WORKSPACE_ID: ${{ parameters.monitorWorkspaceId }}
+      NB_MONITOR_ALERTS: ${{ parameters.monitorAlerts }}
+      NB_MONITOR_ACTION_GROUP: ${{ parameters.monitorActionGroup }}
+      NB_MONITOR_ALERT_EMAIL: ${{ parameters.monitorAlertEmail }}
+      NB_MONITOR_ALERT_THRESHOLDS: ${{ parameters.monitorAlertThresholds }}
     inputs:
       azureSubscription: ${{ parameters.azureServiceConnection }}
       scriptType: bash
@@ -181,6 +201,10 @@ steps:
         if [ -n "$NB_MONITOR_DIAGNOSTICS" ]; then EXTRA_ARGS+=(--monitor-diagnostics "$NB_MONITOR_DIAGNOSTICS"); fi
         if [ -n "$NB_MONITOR_RETENTION_DAYS" ]; then EXTRA_ARGS+=(--monitor-retention-days "$NB_MONITOR_RETENTION_DAYS"); fi
         if [ -n "$NB_MONITOR_WORKSPACE_ID" ]; then EXTRA_ARGS+=(--monitor-workspace-id "$NB_MONITOR_WORKSPACE_ID"); fi
+        if [ -n "$NB_MONITOR_ALERTS" ]; then EXTRA_ARGS+=(--monitor-alerts "$NB_MONITOR_ALERTS"); fi
+        if [ -n "$NB_MONITOR_ACTION_GROUP" ]; then EXTRA_ARGS+=(--monitor-action-group "$NB_MONITOR_ACTION_GROUP"); fi
+        if [ -n "$NB_MONITOR_ALERT_EMAIL" ]; then EXTRA_ARGS+=(--monitor-alert-email "$NB_MONITOR_ALERT_EMAIL"); fi
+        for VALUE in $NB_MONITOR_ALERT_THRESHOLDS; do EXTRA_ARGS+=(--monitor-alert-threshold "$VALUE"); done
         dotnet run --project src/NimBus.CommandLine --no-build -c Release -- \
           setup \
           --solution-id "$NB_SOLUTION_ID" \

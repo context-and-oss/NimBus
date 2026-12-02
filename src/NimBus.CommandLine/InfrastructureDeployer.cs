@@ -1342,9 +1342,10 @@ internal sealed class InfrastructureDeployer
     }
 
     // Template defaults apply to whatever is not passed: 'audit' diagnostics, 30 days retention,
-    // the NimBus workspace.
+    // the NimBus workspace, alerts on outside dev with the default thresholds.
     private static void AddMonitorParameters(List<string> arguments, MonitorPlan monitor)
     {
+        AddAlertParameters(arguments, monitor.Options);
         if (monitor.Options.Diagnostics is { } diagnostics)
         {
             arguments.Add($"monitorDiagnostics={MonitorSelection.ToParameterValue(diagnostics)}");
@@ -1361,8 +1362,33 @@ internal sealed class InfrastructureDeployer
         }
     }
 
+    /// <summary>The platform alert options, which both templates take with the same meaning.</summary>
+    private static void AddAlertParameters(List<string> arguments, MonitorDeployment monitor)
+    {
+        if (monitor.Alerts is { } alerts)
+        {
+            arguments.Add($"monitorAlerts={(alerts ? "on" : "off")}");
+        }
+
+        if (monitor.ActionGroupId is { } actionGroupId)
+        {
+            arguments.Add($"monitorActionGroupId={actionGroupId}");
+        }
+
+        if (monitor.AlertEmail is { } alertEmail)
+        {
+            arguments.Add($"monitorAlertEmail={alertEmail}");
+        }
+
+        if (monitor.AlertThresholds is { Count: > 0 } thresholds)
+        {
+            arguments.Add($"monitorAlertThresholds={JsonSerializer.Serialize(thresholds)}");
+        }
+    }
+
     private static void AddWebAppMonitorParameters(List<string> arguments, MonitorPlan monitor)
     {
+        AddAlertParameters(arguments, monitor.Options);
         if (monitor.Options.Diagnostics is { } diagnostics)
         {
             arguments.Add($"monitorDiagnostics={MonitorSelection.ToParameterValue(diagnostics)}");

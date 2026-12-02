@@ -1,3 +1,4 @@
+import { defaultMonitorAlertThresholds } from 'templates/monitorThresholds.bicep'
 
 param solutionId string
 param environment string = 'dev'
@@ -134,6 +135,22 @@ param monitorWorkspaceId string = ''
 // Log Analytics Reader on it. Empty grants nothing beyond Reader on the component.
 param appInsightsWorkspaceId string = ''
 
+// Platform alerts (production hardening part 2). 'on' creates the Azure Monitor alert rules;
+// empty means on unless the environment is dev or development. Rules notify
+// monitorActionGroupId, or a simple action group that mails monitorAlertEmail; with neither
+// they fire without notifying anyone. Thresholds default to defaultMonitorAlertThresholds
+// (templates/monitorThresholds.bicep, documented in docs/slos.md); monitorAlertThresholds
+// overrides any of them by name. Pass the same values to both templates.
+@allowed([
+  ''
+  'on'
+  'off'
+])
+param monitorAlerts string = ''
+param monitorActionGroupId string = ''
+param monitorAlertEmail string = ''
+param monitorAlertThresholds object = {}
+
 //##############################################
 // Define names Azure resource names
 //##############################################
@@ -178,6 +195,17 @@ var effectiveWorkspaceId = empty(monitorWorkspaceId)
   ? resourceId('Microsoft.OperationalInsights/workspaces', logAnalyticsWorkspaceName)
   : monitorWorkspaceId
 var diagnosticsWorkspaceId = monitorDiagnostics == 'off' ? '' : effectiveWorkspaceId
+
+var alertsEnabled = monitorAlerts == 'on' || (empty(monitorAlerts) && !isDevelopmentEnvironment)
+var alertNamePrefix = 'nimbus-${toLower(solutionId)}-${toLower(environment)}${nameSuffix}'
+var actionGroupName = 'ag-${toLower(solutionId)}-${toLower(environment)}${nameSuffix}'
+var unknownThresholds = filter(objectKeys(monitorAlertThresholds), key => !contains(defaultMonitorAlertThresholds, key))
+var alertThresholds = empty(unknownThresholds)
+  ? union(defaultMonitorAlertThresholds, monitorAlertThresholds)
+  : fail('Unknown monitorAlertThresholds key(s): ${join(unknownThresholds, ', ')}. See templates/monitorThresholds.bicep.')
+var alertActionGroupIds = !empty(monitorActionGroupId)
+  ? [monitorActionGroupId]
+  : empty(monitorAlertEmail) ? [] : [resourceId('Microsoft.Insights/actionGroups', actionGroupName)]
 
 // A role can be granted here only on a workspace in this subscription and resource group; a
 // managed or shared workspace elsewhere keeps relying on resource-context access.
@@ -464,5 +492,20 @@ module webAppDiagnostics 'templates/diagnostics/siteDiagnostics.bicep' = {
     kind: 'webapp'
     workspaceId: diagnosticsWorkspaceId
     level: monitorDiagnostics == 'all' ? 'all' : 'audit'
+  }
+}
+
+//##############################################
+// WebApp: platform alerts (production hardening part 2)
+//##############################################
+
+// An action group from monitorAlertEmail is created by deploy.core.bicep, which runs first.
+module webAppAlerts 'templates/webAppAlerts.bicep' = if (alertsEnabled) {
+  name: 'WebAppAlertsDeploy'
+  params: {
+    namePrefix: alertNamePrefix
+    webAppName: webAppModule.outputs.name
+    thresholds: alertThresholds
+    actionGroupIds: alertActionGroupIds
   }
 }

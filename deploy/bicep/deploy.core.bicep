@@ -1,3 +1,5 @@
+import { defaultMonitorAlertThresholds } from 'templates/monitorThresholds.bicep'
+
 param solutionId string
 param environment string = 'dev'
 // Region for new resources. Defaults to the resource group's region; existing resources
@@ -256,6 +258,22 @@ param logAnalyticsSku object = {
 param appInsightsExists bool = false
 param appInsightsWorkspaceId string = ''
 
+// Platform alerts (production hardening part 2). 'on' creates the Azure Monitor alert rules;
+// empty means on unless the environment is dev or development. Rules notify
+// monitorActionGroupId, or a simple action group that mails monitorAlertEmail; with neither
+// they fire without notifying anyone. Thresholds default to defaultMonitorAlertThresholds
+// (templates/monitorThresholds.bicep, documented in docs/slos.md); monitorAlertThresholds
+// overrides any of them by name. Pass the same values to both templates.
+@allowed([
+  ''
+  'on'
+  'off'
+])
+param monitorAlerts string = ''
+param monitorActionGroupId string = ''
+param monitorAlertEmail string = ''
+param monitorAlertThresholds object = {}
+
 //##############################################
 // Define names Azure resource names
 //##############################################
@@ -306,6 +324,17 @@ var effectiveWorkspaceId = createsWorkspace ? logAnalyticsWorkspace!.outputs.id 
 var componentWorkspaceId = appInsightsExists ? appInsightsWorkspaceId : effectiveWorkspaceId
 var diagnosticsWorkspaceId = monitorDiagnostics == 'off' ? '' : effectiveWorkspaceId
 var diagnosticsLevel = monitorDiagnostics == 'all' ? 'all' : 'audit'
+
+var alertsEnabled = monitorAlerts == 'on' || (empty(monitorAlerts) && !isDevelopmentEnvironment)
+var alertNamePrefix = 'nimbus-${toLower(solutionId)}-${toLower(environment)}${nameSuffix}'
+var actionGroupName = 'ag-${toLower(solutionId)}-${toLower(environment)}${nameSuffix}'
+var unknownThresholds = filter(objectKeys(monitorAlertThresholds), key => !contains(defaultMonitorAlertThresholds, key))
+var alertThresholds = empty(unknownThresholds)
+  ? union(defaultMonitorAlertThresholds, monitorAlertThresholds)
+  : fail('Unknown monitorAlertThresholds key(s): ${join(unknownThresholds, ', ')}. See templates/monitorThresholds.bicep.')
+var alertActionGroupIds = !empty(monitorActionGroupId)
+  ? [monitorActionGroupId]
+  : empty(monitorAlertEmail) ? [] : [resourceId('Microsoft.Insights/actionGroups', actionGroupName)]
 
 var isDevelopmentEnvironment = contains([
   'dev'
@@ -905,3 +934,58 @@ module resolverDiagnostics 'templates/diagnostics/siteDiagnostics.bicep' = {
 
 output logAnalyticsWorkspaceId string = effectiveWorkspaceId
 output appInsightsWorkspaceId string = componentWorkspaceId
+
+//##############################################
+//# Platform alerts (production hardening part 2)
+//##############################################
+
+// The WebApp template references this group by name, so it is created here only.
+module alertActionGroup 'templates/actionGroup.bicep' = if (alertsEnabled && empty(monitorActionGroupId) && !empty(monitorAlertEmail)) {
+  name: 'AlertActionGroupDeploy'
+  params: {
+    name: actionGroupName
+    email: monitorAlertEmail
+  }
+}
+
+module platformAlerts 'templates/monitorAlerts.bicep' = if (alertsEnabled) {
+  name: 'PlatformAlertsDeploy'
+  params: {
+    namePrefix: alertNamePrefix
+    serviceBusNamespaceName: sbNamespace
+    resolverEntityName: resolverId
+    cosmosAccountName: storageProvider == 'cosmos' ? cosmosAccountName : ''
+    sqlServerName: storageProvider == 'sqlserver' && sqlMode == 'provision' ? effectiveSqlServerName : ''
+    sqlDatabaseName: sqlDbName
+    storageAccountName: effectiveFuncStorageAccountName
+    appInsightsName: appInsightsName
+    thresholds: alertThresholds
+    actionGroupIds: alertActionGroupIds
+  }
+  dependsOn: [
+    alertActionGroup
+    serviceBusNamespace
+    cosmosAccount
+    azureSql
+    funcstorageaccount
+    applicationinsights
+  ]
+}
+
+// Shared workbook on the Application Insights component. Free, so it is deployed whether or
+// not the alerts are on.
+module overviewWorkbook 'templates/workbook.bicep' = {
+  name: 'OverviewWorkbookDeploy'
+  params: {
+    name: guid(resourceGroup().id, 'nimbus-overview-workbook', alertNamePrefix)
+    displayName: 'NimBus overview (${toLower(solutionId)}-${toLower(environment)}${nameSuffix})'
+    location: effectiveAppInsightsLocation
+    appInsightsId: applicationinsights.outputs.id
+    serviceBusId: serviceBusNamespace.outputs.id
+    cosmosAccountId: storageProvider == 'cosmos' ? cosmosAccount!.outputs.id : ''
+    sqlDatabaseId: storageProvider == 'sqlserver' && sqlMode == 'provision' ? resourceId('Microsoft.Sql/servers/databases', effectiveSqlServerName, sqlDbName) : ''
+  }
+  dependsOn: [
+    azureSql
+  ]
+}

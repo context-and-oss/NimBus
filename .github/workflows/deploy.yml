@@ -75,6 +75,26 @@ on:
         required: false
         type: string
         default: ""
+      monitor-alerts:
+        description: "Azure Monitor platform alerts: on | off (empty = on unless dev)"
+        required: false
+        type: string
+        default: ""
+      monitor-action-group:
+        description: "Action group resource id the platform alerts notify (empty = none)"
+        required: false
+        type: string
+        default: ""
+      monitor-alert-email:
+        description: "Email for a simple platform-alert action group (empty = none; ignored with an action group)"
+        required: false
+        type: string
+        default: ""
+      monitor-alert-thresholds:
+        description: "Platform alert threshold overrides, space-separated name=value pairs (docs/slos.md)"
+        required: false
+        type: string
+        default: ""
 
 # Private networking (docs/private-networking.md) is configured per GitHub environment
 # with these variables, all optional: NB_NETWORK_MODE, NB_PRIVATE_ENDPOINT_SUBNET_ID,
@@ -141,6 +161,10 @@ jobs:
           NB_MONITOR_DIAGNOSTICS: ${{ inputs.monitor-diagnostics }}
           NB_MONITOR_RETENTION_DAYS: ${{ inputs.monitor-retention-days }}
           NB_MONITOR_WORKSPACE_ID: ${{ inputs.monitor-workspace-id }}
+          NB_MONITOR_ALERTS: ${{ inputs.monitor-alerts }}
+          NB_MONITOR_ACTION_GROUP: ${{ inputs.monitor-action-group }}
+          NB_MONITOR_ALERT_EMAIL: ${{ inputs.monitor-alert-email }}
+          NB_MONITOR_ALERT_THRESHOLDS: ${{ inputs.monitor-alert-thresholds }}
           NB_DNS_WAIT: ${{ vars.NB_DNS_WAIT }}
         run: |
           EXTRA_ARGS=()
@@ -166,6 +190,10 @@ jobs:
           if [ -n "$NB_MONITOR_DIAGNOSTICS" ]; then EXTRA_ARGS+=(--monitor-diagnostics "$NB_MONITOR_DIAGNOSTICS"); fi
           if [ -n "$NB_MONITOR_RETENTION_DAYS" ]; then EXTRA_ARGS+=(--monitor-retention-days "$NB_MONITOR_RETENTION_DAYS"); fi
           if [ -n "$NB_MONITOR_WORKSPACE_ID" ]; then EXTRA_ARGS+=(--monitor-workspace-id "$NB_MONITOR_WORKSPACE_ID"); fi
+          if [ -n "$NB_MONITOR_ALERTS" ]; then EXTRA_ARGS+=(--monitor-alerts "$NB_MONITOR_ALERTS"); fi
+          if [ -n "$NB_MONITOR_ACTION_GROUP" ]; then EXTRA_ARGS+=(--monitor-action-group "$NB_MONITOR_ACTION_GROUP"); fi
+          if [ -n "$NB_MONITOR_ALERT_EMAIL" ]; then EXTRA_ARGS+=(--monitor-alert-email "$NB_MONITOR_ALERT_EMAIL"); fi
+          for VALUE in $NB_MONITOR_ALERT_THRESHOLDS; do EXTRA_ARGS+=(--monitor-alert-threshold "$VALUE"); done
           dotnet run --project src/NimBus.CommandLine --no-build -c Release -- \
             infra apply \
             --solution-id "$NB_SOLUTION_ID" \

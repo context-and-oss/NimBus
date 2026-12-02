@@ -8,11 +8,13 @@ namespace NimBus.CommandLine;
 /// version-keyed directory that mirrors the repository layout — <c>deploy/bicep/</c>
 /// with its <c>templates/</c> subdirectory — because <c>deploy.core.bicep</c> resolves
 /// its modules relative to itself. A flattened extraction would break every
-/// <c>module … 'templates/*.bicep'</c> reference.
+/// <c>module … 'templates/*.bicep'</c> reference. <c>deploy/workbooks/</c> is extracted beside
+/// it, because <c>templates/workbook.bicep</c> loads the workbook body from there.
 /// </summary>
 internal static class BicepTemplateProvider
 {
     private const string ResourcePrefix = "deploy/bicep/";
+    private const string DeployPrefix = "deploy/";
 
     private static readonly Lazy<string> ExtractedRoot = new(Extract, LazyThreadSafetyMode.ExecutionAndPublication);
 
@@ -26,10 +28,10 @@ internal static class BicepTemplateProvider
     {
         var assembly = typeof(BicepTemplateProvider).Assembly;
         var resources = assembly.GetManifestResourceNames()
-            .Where(name => Normalize(name).StartsWith(ResourcePrefix, StringComparison.OrdinalIgnoreCase))
+            .Where(name => Normalize(name).StartsWith(DeployPrefix, StringComparison.OrdinalIgnoreCase))
             .ToList();
 
-        if (resources.Count == 0)
+        if (!resources.Any(name => Normalize(name).StartsWith(ResourcePrefix, StringComparison.OrdinalIgnoreCase)))
         {
             throw new CommandException(
                 "This build of the nb CLI ships no bicep templates. Run the command from a NimBus repository clone or pass --repo-root.");
@@ -41,8 +43,8 @@ internal static class BicepTemplateProvider
 
         foreach (var resource in resources)
         {
-            var relativePath = Normalize(resource)[ResourcePrefix.Length..];
-            var destination = Path.Combine(root, "deploy", "bicep", relativePath.Replace('/', Path.DirectorySeparatorChar));
+            var relativePath = Normalize(resource)[DeployPrefix.Length..];
+            var destination = Path.Combine(root, "deploy", relativePath.Replace('/', Path.DirectorySeparatorChar));
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
 
             using var source = assembly.GetManifestResourceStream(resource)

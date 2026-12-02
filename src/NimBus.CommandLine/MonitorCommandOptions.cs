@@ -11,6 +11,10 @@ internal sealed class MonitorCommandOptions
     private readonly CommandOption _diagnostics;
     private readonly CommandOption _retentionDays;
     private readonly CommandOption _workspaceId;
+    private readonly CommandOption _alerts;
+    private readonly CommandOption _actionGroup;
+    private readonly CommandOption _alertEmail;
+    private readonly CommandOption _alertThresholds;
 
     private MonitorCommandOptions(CommandLineApplication command)
     {
@@ -25,9 +29,29 @@ internal sealed class MonitorCommandOptions
             "Use this existing Log Analytics workspace for the diagnostic settings and a new Application Insights component instead of creating log-{solution-id}-{environment}. " +
             "An existing component keeps the workspace it already has.",
             CommandOptionType.SingleValue);
+        _alerts = command.Option($"{MonitorSelection.AlertsOption} <MODE>",
+            "on | off. Azure Monitor platform alert rules (Service Bus, store, storage, WebApp and NimBus metrics; docs/slos.md). Defaults to on unless the environment is dev or development. " +
+            "These are not the --alert-* options, which configure NimBus's own endpoint alerts.",
+            CommandOptionType.SingleValue);
+        _actionGroup = command.Option($"{MonitorSelection.ActionGroupOption} <RESOURCE-ID>",
+            "Action group the platform alert rules notify. Without it or --monitor-alert-email the rules fire without notifying anyone.",
+            CommandOptionType.SingleValue);
+        _alertEmail = command.Option($"{MonitorSelection.AlertEmailOption} <ADDRESS>",
+            "Create a simple action group (ag-{solution-id}-{environment}) that mails this address, for the platform alert rules. Ignored with --monitor-action-group.",
+            CommandOptionType.SingleValue);
+        _alertThresholds = command.Option($"{MonitorSelection.AlertThresholdOption} <THRESHOLD>",
+            "<name>=<value>: override one platform alert threshold, e.g. resolverBacklog=5000. Repeatable. The names and defaults are listed in docs/slos.md. Pass them on every run: the rules are template-owned.",
+            CommandOptionType.MultipleValue);
     }
 
     public static MonitorCommandOptions Register(CommandLineApplication command) => new(command);
 
-    public MonitorDeployment Build() => MonitorSelection.Parse(_diagnostics.Value(), _retentionDays.Value(), _workspaceId.Value());
+    public MonitorDeployment Build() => MonitorSelection.Parse(
+        _diagnostics.Value(),
+        _retentionDays.Value(),
+        _workspaceId.Value(),
+        _alerts.Value(),
+        _actionGroup.Value(),
+        _alertEmail.Value(),
+        _alertThresholds.Values);
 }

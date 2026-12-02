@@ -1,0 +1,382 @@
+{
+  "version": "Notebook/1.0",
+  "items": [
+    {
+      "type": 1,
+      "name": "header",
+      "content": {
+        "json": "## NimBus overview\nPlatform health from the NimBus OpenTelemetry metrics (Application Insights `customMetrics`) and Azure platform metrics. The Azure Monitor exporter sends histograms as per-interval sum, count, minimum and maximum, without buckets, so the latency charts show the average, the maximum and the 95th percentile of one-minute means, not a true p95. Targets and the alerts that guard them: docs/slos.md."
+      }
+    },
+    {
+      "type": 9,
+      "name": "parameters",
+      "content": {
+        "version": "KqlParameterItem/1.0",
+        "style": "pills",
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "parameters": [
+          {
+            "id": "5c3a1c51-6f1e-4a0e-9a57-6c1a3f0d2b10",
+            "version": "KqlParameterItem/1.0",
+            "name": "TimeRange",
+            "label": "Time range",
+            "type": 4,
+            "isRequired": true,
+            "value": {
+              "durationMs": 86400000
+            },
+            "typeSettings": {
+              "selectableValues": [
+                {
+                  "durationMs": 3600000
+                },
+                {
+                  "durationMs": 14400000
+                },
+                {
+                  "durationMs": 86400000
+                },
+                {
+                  "durationMs": 604800000
+                }
+              ],
+              "allowCustom": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": 1,
+      "name": "throughput-header",
+      "content": {
+        "json": "### Throughput and failures"
+      }
+    },
+    {
+      "type": 3,
+      "name": "throughput",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Messages processed by outcome (per 5 minutes)",
+        "query": "customMetrics\n| where name == 'nimbus.message.processed'\n| summarize Messages = sum(valueSum) by bin(timestamp, 5m), Outcome = tostring(customDimensions['nimbus.outcome'])\n| render timechart",
+        "size": 0,
+        "timeContextFromParameter": "TimeRange",
+        "timeContext": {
+          "durationMs": 86400000
+        },
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "crossComponentResources": [
+          "__APP_INSIGHTS_ID__"
+        ],
+        "visualization": "timechart"
+      }
+    },
+    {
+      "type": 3,
+      "name": "failure-rate",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Failure rate (%)",
+        "query": "customMetrics\n| where name == 'nimbus.message.processed'\n| summarize Failed = sumif(valueSum, tostring(customDimensions['nimbus.outcome']) == 'failed'), Total = sum(valueSum) by bin(timestamp, 5m)\n| extend FailureRate = iff(Total == 0, 0.0, 100.0 * Failed / Total)\n| project timestamp, FailureRate\n| render timechart",
+        "size": 0,
+        "timeContextFromParameter": "TimeRange",
+        "timeContext": {
+          "durationMs": 86400000
+        },
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "crossComponentResources": [
+          "__APP_INSIGHTS_ID__"
+        ],
+        "visualization": "timechart"
+      }
+    },
+    {
+      "type": 3,
+      "name": "resolver-outcomes",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Resolver outcome writes (per 5 minutes)",
+        "query": "customMetrics\n| where name in ('nimbus.resolver.outcome_written', 'nimbus.resolver.outcome_ignored', 'nimbus.resolver.store_retry')\n| summarize Count = sum(valueSum) by bin(timestamp, 5m), name\n| render timechart",
+        "size": 0,
+        "timeContextFromParameter": "TimeRange",
+        "timeContext": {
+          "durationMs": 86400000
+        },
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "crossComponentResources": [
+          "__APP_INSIGHTS_ID__"
+        ],
+        "visualization": "timechart"
+      }
+    },
+    {
+      "type": 1,
+      "name": "latency-header",
+      "content": {
+        "json": "### Latency (ms)"
+      }
+    },
+    {
+      "type": 3,
+      "name": "process-duration",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Processing duration",
+        "query": "customMetrics\n| where name == 'nimbus.message.process.duration'\n| where valueCount > 0\n| summarize Average = sum(valueSum) / sum(valueCount), Maximum = max(valueMax), P95OfMinuteMeans = percentile(valueSum / valueCount, 95) by bin(timestamp, 5m)\n| render timechart",
+        "size": 0,
+        "timeContextFromParameter": "TimeRange",
+        "timeContext": {
+          "durationMs": 86400000
+        },
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "crossComponentResources": [
+          "__APP_INSIGHTS_ID__"
+        ],
+        "visualization": "timechart"
+      }
+    },
+    {
+      "type": 3,
+      "name": "e2e-latency",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "End-to-end latency (broker enqueue to handler completion)",
+        "query": "customMetrics\n| where name == 'nimbus.message.e2e_latency'\n| where valueCount > 0\n| summarize Average = sum(valueSum) / sum(valueCount), Maximum = max(valueMax), P95OfMinuteMeans = percentile(valueSum / valueCount, 95) by bin(timestamp, 5m)\n| render timechart",
+        "size": 0,
+        "timeContextFromParameter": "TimeRange",
+        "timeContext": {
+          "durationMs": 86400000
+        },
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "crossComponentResources": [
+          "__APP_INSIGHTS_ID__"
+        ],
+        "visualization": "timechart"
+      }
+    },
+    {
+      "type": 3,
+      "name": "resolver-write-duration",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Resolver write duration",
+        "query": "customMetrics\n| where name == 'nimbus.resolver.write.duration'\n| where valueCount > 0\n| summarize Average = sum(valueSum) / sum(valueCount), Maximum = max(valueMax), P95OfMinuteMeans = percentile(valueSum / valueCount, 95) by bin(timestamp, 5m)\n| render timechart",
+        "size": 0,
+        "timeContextFromParameter": "TimeRange",
+        "timeContext": {
+          "durationMs": 86400000
+        },
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "crossComponentResources": [
+          "__APP_INSIGHTS_ID__"
+        ],
+        "visualization": "timechart"
+      }
+    },
+    {
+      "type": 3,
+      "name": "queue-wait",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Queue wait per destination (average)",
+        "query": "customMetrics\n| where name == 'nimbus.message.queue_wait'\n| where valueCount > 0\n| summarize QueueWait = sum(valueSum) / sum(valueCount) by bin(timestamp, 5m), Destination = tostring(customDimensions['messaging.destination.name'])\n| render timechart",
+        "size": 0,
+        "timeContextFromParameter": "TimeRange",
+        "timeContext": {
+          "durationMs": 86400000
+        },
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "crossComponentResources": [
+          "__APP_INSIGHTS_ID__"
+        ],
+        "visualization": "timechart"
+      }
+    },
+    {
+      "type": 1,
+      "name": "backlog-header",
+      "content": {
+        "json": "### Backlog, outbox and deferred messages"
+      }
+    },
+    {
+      "type": 10,
+      "name": "backlog",
+      "content": {
+        "version": "MetricsItem/2.0",
+        "title": "Active messages per entity",
+        "size": 0,
+        "chartType": 2,
+        "resourceType": "microsoft.servicebus/namespaces",
+        "metricScope": 0,
+        "resourceIds": [
+          "__SERVICE_BUS_ID__"
+        ],
+        "timeContextFromParameter": "TimeRange",
+        "timeContext": {
+          "durationMs": 86400000
+        },
+        "metrics": [
+          {
+            "namespace": "microsoft.servicebus/namespaces",
+            "metric": "microsoft.servicebus/namespaces--ActiveMessages",
+            "aggregation": 4,
+            "splitBy": "EntityName"
+          }
+        ],
+        "gridSettings": {
+          "rowLimit": 10000
+        }
+      }
+    },
+    {
+      "type": 10,
+      "name": "deadlettered",
+      "content": {
+        "version": "MetricsItem/2.0",
+        "title": "Dead-lettered messages per entity",
+        "size": 0,
+        "chartType": 2,
+        "resourceType": "microsoft.servicebus/namespaces",
+        "metricScope": 0,
+        "resourceIds": [
+          "__SERVICE_BUS_ID__"
+        ],
+        "timeContextFromParameter": "TimeRange",
+        "timeContext": {
+          "durationMs": 86400000
+        },
+        "metrics": [
+          {
+            "namespace": "microsoft.servicebus/namespaces",
+            "metric": "microsoft.servicebus/namespaces--DeadletteredMessages",
+            "aggregation": 3,
+            "splitBy": "EntityName"
+          }
+        ],
+        "gridSettings": {
+          "rowLimit": 10000
+        }
+      }
+    },
+    {
+      "type": 3,
+      "name": "outbox-deferred",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Outbox and deferred counters (per 5 minutes)",
+        "query": "customMetrics\n| where name in ('nimbus.outbox.enqueued', 'nimbus.outbox.dispatched', 'nimbus.outbox.parked', 'nimbus.deferred.parked', 'nimbus.deferred.replayed')\n| summarize Count = sum(valueSum) by bin(timestamp, 5m), name\n| render timechart",
+        "size": 0,
+        "timeContextFromParameter": "TimeRange",
+        "timeContext": {
+          "durationMs": 86400000
+        },
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "crossComponentResources": [
+          "__APP_INSIGHTS_ID__"
+        ],
+        "visualization": "timechart"
+      }
+    },
+    {
+      "type": 1,
+      "name": "store-header",
+      "content": {
+        "json": "### Store"
+      }
+    },
+    {
+      "type": 3,
+      "name": "store-failures",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Store operation failures (per 5 minutes)",
+        "query": "customMetrics\n| where name == 'nimbus.store.operation.failed'\n| summarize Failures = sum(valueSum) by bin(timestamp, 5m), Operation = tostring(customDimensions['nimbus.store.operation'])\n| render timechart",
+        "size": 0,
+        "timeContextFromParameter": "TimeRange",
+        "timeContext": {
+          "durationMs": 86400000
+        },
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "crossComponentResources": [
+          "__APP_INSIGHTS_ID__"
+        ],
+        "visualization": "timechart"
+      }
+    },
+    {
+      "type": 10,
+      "name": "cosmos-ru",
+      "content": {
+        "version": "MetricsItem/2.0",
+        "title": "Cosmos DB normalized RU consumption (%)",
+        "size": 0,
+        "chartType": 2,
+        "resourceType": "microsoft.documentdb/databaseaccounts",
+        "metricScope": 0,
+        "resourceIds": [
+          "__COSMOS_ACCOUNT_ID__"
+        ],
+        "timeContextFromParameter": "TimeRange",
+        "timeContext": {
+          "durationMs": 86400000
+        },
+        "metrics": [
+          {
+            "namespace": "microsoft.documentdb/databaseaccounts",
+            "metric": "microsoft.documentdb/databaseaccounts--NormalizedRUConsumption",
+            "aggregation": 3
+          }
+        ],
+        "gridSettings": {
+          "rowLimit": 10000
+        }
+      }
+    },
+    {
+      "type": 10,
+      "name": "sql-dtu",
+      "content": {
+        "version": "MetricsItem/2.0",
+        "title": "SQL database DTU consumption (%)",
+        "size": 0,
+        "chartType": 2,
+        "resourceType": "microsoft.sql/servers/databases",
+        "metricScope": 0,
+        "resourceIds": [
+          "__SQL_DATABASE_ID__"
+        ],
+        "timeContextFromParameter": "TimeRange",
+        "timeContext": {
+          "durationMs": 86400000
+        },
+        "metrics": [
+          {
+            "namespace": "microsoft.sql/servers/databases",
+            "metric": "microsoft.sql/servers/databases--dtu_consumption_percent",
+            "aggregation": 4
+          }
+        ],
+        "gridSettings": {
+          "rowLimit": 10000
+        }
+      }
+    }
+  ],
+  "isLocked": false,
+  "fallbackResourceIds": [
+    "__APP_INSIGHTS_ID__"
+  ]
+}

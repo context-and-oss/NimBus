@@ -182,6 +182,10 @@ lists what each one adds to the subscription.
 | `monitorDiagnostics` | core and WebApp | `--monitor-diagnostics` | `audit` |
 | `monitorRetentionDays` | core | `--monitor-retention-days` | existing workspace's, else `30` |
 | `monitorWorkspaceId` | core and WebApp | `--monitor-workspace-id` | empty: create `log-{solutionId}-{environment}` |
+| `monitorAlerts` | core and WebApp | `--monitor-alerts` | empty: on unless `dev`/`development` |
+| `monitorActionGroupId` | core and WebApp | `--monitor-action-group` | empty |
+| `monitorAlertEmail` | core and WebApp | `--monitor-alert-email` | empty |
+| `monitorAlertThresholds` | core and WebApp | `--monitor-alert-threshold` | `{}` (defaults in [SLOs](slos.md#platform-alert-rules)) |
 
 Raw-Bicep upgrades of an existing deployment must also pass what `nb` discovers by itself, as
 they already pass `webAppExists` and the `*Location` pins: `appInsightsExists=true` with
@@ -280,6 +284,12 @@ Insights on that workspace.
   on a busy account their ingestion can exceed the account's own bill. `off` stops creating
   settings but leaves existing ones in place; delete them with
   `az monitor diagnostic-settings delete --name nimbus-diagnostics --resource <id>`.
+
+- **Platform alerts and workbook.** Outside `dev` environments, Azure Monitor alert rules
+  watch Service Bus, the store, the Resolver storage account, the WebApp and the NimBus
+  metrics, and a shared workbook shows the same signals. The rules, their thresholds and the
+  objectives they guard are on [Service level objectives](slos.md). Pass
+  `--monitor-action-group` or `--monitor-alert-email` so they notify someone.
 
 ### Workspace-based Application Insights
 
