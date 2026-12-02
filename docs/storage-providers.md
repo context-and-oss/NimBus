@@ -398,6 +398,16 @@ Startup holds until the upgrade (or the wait for it) completes. A platform start
 gives up sooner restarts the instance mid-upgrade; give it at least this long, or run the
 upgrade from the deployment pipeline and use `VerifyOnly`.
 
+### Health check
+
+`AddSqlServerMessageStore()` registers `SqlServerMessageStoreHealthCheck`, which the WebApp
+adds to `/health` and `/ready` as `sqlserver-messagestore`. It opens a connection and checks
+that the schema's DbUp journal exists. The result, healthy or not, is reused for
+`NimBus:SqlServer:HealthCheckCacheDuration` (default `00:00:30`; `00:00:00` checks on every
+probe), and a check that takes longer than `NimBus:SqlServer:HealthCheckTimeout` (default
+`00:00:05`) reports Unhealthy. The environment forms are
+`NimBus__SqlServer__HealthCheckCacheDuration` and `NimBus__SqlServer__HealthCheckTimeout`.
+
 ### Retention
 
 SQL Server has no TTL, so the WebApp runs a cleanup job that deletes rows whose
