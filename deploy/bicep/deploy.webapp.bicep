@@ -167,8 +167,9 @@ var hasCosmos = !empty(cosmosAccountEndpoint)
 var hasSql = !empty(sqlConnectionString)
 var validStorageInput = (hasCosmos && !hasSql) || (!hasCosmos && hasSql)
 
-#disable-next-line BCP088
-var storageValidation = validStorageInput ? '' : '[ERROR] Exactly one of cosmosAccountEndpoint or sqlConnectionString must be provided.'
+// Evaluated in the WebApp module name with the network checks, so the deployment fails at
+// template validation instead of starting a WebApp without a store.
+var storageValidation = validStorageInput ? '' : fail('Exactly one of cosmosAccountEndpoint or sqlConnectionString must be provided.')
 
 var coreWebAppSettings = [
   {
@@ -368,7 +369,7 @@ var preservedOperatorAppSettings = map(
 var webappsettingsFinal = concat(webappsettings, preservedOperatorAppSettings)
 
 module webAppModule 'templates/webApp.bicep' = {
-  name: 'webAppDeploy${networkValidation}'
+  name: 'webAppDeploy${networkValidation}${storageValidation}'
   params: {
     appName:managementWebAppName
     appServicePlanId:'/subscriptions/${subscription().subscriptionId}/resourceGroups/${resourceGroup().name}/providers/Microsoft.Web/serverfarms/${appServicePlanName}'

@@ -478,7 +478,7 @@ var elasticPremiumExtraSettings = resolverPlan == 'ElasticPremium' ? [
 var cosmosResolverSetting = storageProvider == 'cosmos' ? [
   {
     name: 'CosmosAccountEndpoint'
-    value: cosmosAccount.outputs.accountEndpoint
+    value: cosmosAccount!.outputs.accountEndpoint
   }
 ] : []
 
@@ -552,7 +552,7 @@ var sqlResolverSecretSettings = storageProvider != 'sqlserver'
   ? {}
   : sqlMode == 'provision'
       ? {
-          SqlConnection: 'Server=tcp:${azureSql.outputs.serverFqdn},1433;Initial Catalog=${sqlDbName};User ID=${sqlAdminLogin};Password=${sqlAdminPassword};Encrypt=true;'
+          SqlConnection: 'Server=tcp:${azureSql!.outputs.serverFqdn},1433;Initial Catalog=${sqlDbName};User ID=${sqlAdminLogin};Password=${sqlAdminPassword};Encrypt=true;'
         }
       : {
           SqlConnection: sqlConnectionString
@@ -667,7 +667,7 @@ module resolverFunctionElastic 'templates/functionApp.bicep' = if (resolverPlan 
   params: {
     appName: resolverFunctionAppName
     appInsightsInstrumentationKey: applicationinsights.outputs.instrumentationKey
-    appServicePlanId: functionappplanElastic.outputs.id
+    appServicePlanId: functionappplanElastic!.outputs.id
     functionAppVersion: '4'
     storageConnectionString: funcstorageaccount.outputs.connectionString
     location: effectiveResolverFunctionAppLocation
@@ -701,7 +701,7 @@ module resolverFunctionFlex 'templates/flexConsumptionFunctionApp.bicep' = if (r
   name: 'resolverFlexDeploy'
   params: {
     appName: resolverFunctionAppName
-    appServicePlanId: functionappplanFlex.outputs.id
+    appServicePlanId: functionappplanFlex!.outputs.id
     storageAccountName: funcstorageaccount.outputs.storageName
     deploymentStorageBlobUri: '${funcstorageaccount.outputs.blobEndpoint}app-package-resolver'
     location: effectiveResolverFunctionAppLocation
@@ -721,8 +721,8 @@ module resolverFunctionFlex 'templates/flexConsumptionFunctionApp.bicep' = if (r
 
 // Branch-aware principal id; one of the two modules deploys, the other is skipped.
 var resolverPrincipalId = resolverPlan == 'FlexConsumption'
-  ? resolverFunctionFlex.outputs.principalId
-  : resolverFunctionElastic.outputs.principalId
+  ? resolverFunctionFlex!.outputs.principalId
+  : resolverFunctionElastic!.outputs.principalId
 
 var resolverSiteId = resolverPlan == 'FlexConsumption'
   ? resolverFunctionFlex!.outputs.id

@@ -142,7 +142,7 @@ public class PrivateNetworkingTemplateTests
     public void Network_validation_is_evaluated_through_a_module_name()
     {
         Assert.Contains("name : 'ServicebusNamespaceDeploy${networkValidation}'", Core, StringComparison.Ordinal);
-        Assert.Contains("name: 'webAppDeploy${networkValidation}'", WebAppEntry, StringComparison.Ordinal);
+        Assert.Contains("name: 'webAppDeploy${networkValidation}${storageValidation}'", WebAppEntry, StringComparison.Ordinal);
         Assert.Contains("fail('Private networking needs a Premium Service Bus namespace", Core, StringComparison.Ordinal);
     }
 
