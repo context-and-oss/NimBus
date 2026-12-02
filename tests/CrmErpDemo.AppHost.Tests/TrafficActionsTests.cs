@@ -140,7 +140,7 @@ public sealed class TrafficActionsTests
         var error = await Assert.ThrowsExactlyAsync<HttpRequestException>(
             () => actions.RunAsync(TrafficActionKind.AccountCreate, Settings, CancellationToken.None));
 
-        StringAssert.Contains(error.Message, "503");
+        StringAssert.Contains(error.Message, "503", StringComparison.Ordinal);
     }
 
     [TestMethod]

@@ -22,8 +22,8 @@ public sealed class TrafficCurveTests
         var rate = TrafficCurve.RateAt(Day, Hour(3));
 
         Assert.AreEqual(5, rate.PerMinute, 0.01);
-        StringAssert.Contains(rate.Phase, "Night");
-        StringAssert.StartsWith(rate.Phase, "03:00");
+        StringAssert.Contains(rate.Phase, "Night", StringComparison.Ordinal);
+        StringAssert.StartsWith(rate.Phase, "03:00", StringComparison.Ordinal);
     }
 
     [TestMethod]
@@ -32,7 +32,7 @@ public sealed class TrafficCurveTests
         Assert.AreEqual(100, TrafficCurve.RateAt(Day, Hour(10.5)).PerMinute, 0.01);
         Assert.AreEqual(50, TrafficCurve.RateAt(Day, Hour(12.5)).PerMinute, 0.01);
         Assert.AreEqual(90, TrafficCurve.RateAt(Day, Hour(15)).PerMinute, 0.01);
-        StringAssert.Contains(TrafficCurve.RateAt(Day, Hour(12.5)).Phase, "Lunch");
+        StringAssert.Contains(TrafficCurve.RateAt(Day, Hour(12.5)).Phase, "Lunch", StringComparison.Ordinal);
     }
 
     [TestMethod]

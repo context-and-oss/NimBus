@@ -104,7 +104,7 @@ public sealed class TrafficGeneratorTests
         var status = state.Snapshot();
         Assert.AreEqual(1, status.Failures);
         Assert.AreEqual(1, status.Actions);
-        StringAssert.Contains(status.LastError!, "404");
+        StringAssert.Contains(status.LastError!, "404", StringComparison.Ordinal);
     }
 
     [TestMethod]
