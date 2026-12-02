@@ -1,4 +1,5 @@
 import { apiFetch } from './auth';
+import type { TrafficSettings, TrafficStatus } from './traffic';
 import type { Page } from './usePagedList';
 
 export interface Customer {
@@ -204,6 +205,15 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(m),
     }).then(json<ProcessingDelay>),
+
+  // Simulated traffic: erp-api generates it from a usage pattern (see traffic.ts).
+  getTraffic: () => apiFetch('/api/admin/traffic').then(json<TrafficStatus>),
+  setTraffic: (update: { running: boolean; settings: TrafficSettings }) =>
+    apiFetch('/api/admin/traffic', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(update),
+    }).then(json<TrafficStatus>),
 
   getAlerts: () => apiFetch('/api/admin/alerts').then(json<Alert[]>),
   clearAlerts: () => apiFetch('/api/admin/alerts', { method: 'DELETE' }).then((res) => {

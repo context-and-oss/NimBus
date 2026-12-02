@@ -4,11 +4,13 @@ import DataResetPanel from './components/admin/data-reset-panel';
 import { ErrorModeSection, ServiceModeSection } from './components/admin/failure-modes-panel';
 import HandoffModePanel from './components/admin/handoff-mode-panel';
 import ProcessingDelayPanel from './components/admin/processing-delay-panel';
+import TrafficPanel from './components/admin/traffic-panel';
 import SignedInBadge from './components/SignedInBadge';
 import { useDemoPane } from './components/shell/demo-pane';
 import { CloseIcon, GearIcon, Waffle } from './components/shell/icons';
 import { BarPill } from './components/shell/ui';
 import { failurePercent, formatDelay, useErpDemoState } from './demo-state';
+import { patternLabel, useTraffic } from './traffic';
 
 // Role-center shell: dark app bar, a navigation row under it, the page, and the Demo controls
 // pane on the right (open by default).
@@ -32,6 +34,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
 function AppBar() {
   const pane = useDemoPane();
   const { serviceMode, errorMode, reasons, handoff, delay } = useErpDemoState();
+  const traffic = useTraffic();
   const reason = reasons.find((r) => r.id === errorMode?.reason);
   const errorPercent = failurePercent(errorMode?.failureRate);
   return (
@@ -47,6 +50,11 @@ function AppBar() {
         )}
         {handoff?.enabled && <BarPill tone="busy">Pending handoff · {handoff.durationSeconds}s</BarPill>}
         {delay?.enabled && <BarPill tone="busy">Delay · {formatDelay(delay.delayMs)}</BarPill>}
+        {traffic?.running && (
+          <BarPill tone="busy" title={traffic.phase}>
+            Traffic · {patternLabel(traffic.settings.pattern)} · {Math.round(traffic.currentPerMinute)}/min
+          </BarPill>
+        )}
         <span className="hidden whitespace-nowrap px-2 text-xs text-white/50 xl:inline">NimBus · CRM + ERP demo</span>
         <button
           type="button"
@@ -143,6 +151,7 @@ function DemoPane({ onClose }: { onClose: () => void }) {
         </button>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
+        <TrafficPanel />
         <ServiceModeSection />
         <ErrorModeSection />
         <HandoffModePanel />
