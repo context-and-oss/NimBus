@@ -125,8 +125,8 @@ internal static class ReportWriter
         {
             md.Append("| Subscription | Peak backlog | Backlog at send end | Observed drain rate msg/s | Peak dead-letter |\n|---|---:|---:|---:|---:|\n");
             foreach (var queue in s.Queues)
-                md.Append(Invariant, $"| `{queue.Queue}` | {queue.PeakActive} | {queue.ActiveAtSendEnd} | {(queue.DrainRate is { } rate ? Num(rate) : "–")} | {queue.PeakDeadLetter} |\n");
-            md.Append(Invariant, $"\nThe observed drain rate is how fast the backlog fell after sending stopped. It is the subscription's ceiling only when nothing upstream still fed it; otherwise it is a lower bound. A dash means fewer than {Analysis.RunAnalysis.MinimumDrainBacklog} messages were waiting, too few to measure.\n");
+                md.Append(Invariant, $"| `{queue.Queue}` | {queue.PeakActive} | {queue.ActiveAtSendEnd} | {(queue.DrainRate is { } rate ? Rate(rate) : "–")} | {queue.PeakDeadLetter} |\n");
+            md.Append(Invariant, $"\nThe observed drain rate is how fast the backlog fell from its largest value after sending stopped. It is the subscription's ceiling only when nothing upstream still fed it; otherwise it is a lower bound. A dash means fewer than {Analysis.RunAnalysis.MinimumDrainBacklog} messages were waiting, too few to measure.\n");
         }
 
         md.Append(Invariant, $"\nPeak erp-api outbox depth: {(s.PeakOutbox is { } outbox ? outbox.ToString(Invariant) : "not read")}.\n\n");
@@ -228,6 +228,13 @@ internal static class ReportWriter
     /// <summary>A number with at most two decimals; infinity as "burst".</summary>
     public static string Num(double value) =>
         double.IsPositiveInfinity(value) ? "burst" : value.ToString("0.##", Invariant);
+
+    /// <summary>
+    /// A rate for a table. Below one per second it keeps two significant digits, so a slow
+    /// consumer's 0.025 msg/s is not rounded to 0.03.
+    /// </summary>
+    public static string Rate(double value) =>
+        value is > 0 and < 1 ? value.ToString("G2", Invariant) : Num(value);
 
     // Which half of the lag was larger decides what to tell the reader to do about it.
     private static string LagCause(RunSummary s) => s.SchedulerLagPercent * 2 >= s.SendLagPercent

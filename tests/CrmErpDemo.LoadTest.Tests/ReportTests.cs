@@ -61,6 +61,15 @@ public sealed class ReportTests
     }
 
     [TestMethod]
+    [DataRow(0.025000005, "0.025")]
+    [DataRow(0.2666674, "0.27")]
+    [DataRow(0.0, "0")]
+    [DataRow(1.0, "1")]
+    [DataRow(12.5, "12.5")]
+    public void A_rate_below_one_keeps_two_significant_digits(double rate, string expected) =>
+        Assert.AreEqual(expected, ReportWriter.Rate(rate));
+
+    [TestMethod]
     public void The_markdown_states_the_result_the_steps_and_the_checks()
     {
         var markdown = ReportWriter.Markdown(Ramp());
@@ -224,6 +233,42 @@ public sealed class ReportTests
         Assert.AreEqual("+566.7%", rows["Round trip p95 ms"].Change);
         Assert.AreEqual("5/6", rows["Checks passed"].A);
         StringAssert.Contains(ReportComparer.Markdown(a, b), "| Preset | tuned | shipped |", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task The_report_command_prints_a_comparison_without_wrapping_its_rows()
+    {
+        // Found by the first real comparison: printed through the console library, a row longer
+        // than 80 characters was broken in two whenever the output was not a terminal.
+        var directory = Path.Combine(Path.GetTempPath(), "crmerp-loadtest-tests", Guid.NewGuid().ToString("N"));
+        var a = Ramp();
+        var b = new RunSummary
+        {
+            RunId = "r2", Scenario = "ramp", Path = "roundtrip", Profile = "local", Preset = "shipped", Valid = true,
+            AchievedRate = 2, LastSustainedRate = 1, StoppedBy = a.StoppedBy,
+        };
+        var original = Console.Out;
+        using var captured = new StringWriter();
+        try
+        {
+            await ReportWriter.WriteAsync(Path.Combine(directory, "r1"), a, [], CancellationToken.None);
+            await ReportWriter.WriteAsync(Path.Combine(directory, "r2"), b, [], CancellationToken.None);
+            Console.SetOut(captured);
+
+            var exit = (int)typeof(ReportWriter).Assembly.EntryPoint!
+                .Invoke(null, [new[] { "report", "--compare", "r1", "r2", "--output", directory }])!;
+
+            Assert.AreEqual(0, exit);
+        }
+        finally
+        {
+            Console.SetOut(original);
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+
+        var expected = ReportComparer.Markdown(a, b);
+        StringAssert.Contains(expected, "| Stopped by | DataPlatformEndpoint/DataPlatformEndpoint | DataPlatformEndpoint/DataPlatformEndpoint |", StringComparison.Ordinal);
+        Assert.AreEqual(expected, captured.ToString());
     }
 
     private static RunSummary Ramp()

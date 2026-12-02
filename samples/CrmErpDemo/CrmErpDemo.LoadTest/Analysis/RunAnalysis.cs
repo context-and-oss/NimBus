@@ -8,17 +8,17 @@ namespace CrmErpDemo.LoadTest.Analysis;
 /// <param name="PeakDeadLetter">The largest dead-letter count sampled.</param>
 /// <param name="ActiveAtSendEnd">The backlog when sending stopped.</param>
 /// <param name="DrainRate">
-/// The observed drain rate: how fast the backlog fell after sending stopped, in messages per second.
-/// It is net of whatever still arrived, so it is the subscription's ceiling only when nothing
-/// upstream fed it any more, and a lower bound otherwise. Null when the backlog at the end of sending
-/// was too small to measure.
+/// The observed drain rate: how fast the backlog fell from its largest value after sending stopped,
+/// in messages per second. It is net of whatever still arrived, so it is the subscription's ceiling
+/// only when nothing upstream fed it any more, and a lower bound otherwise. Null when that largest
+/// backlog was too small to measure.
 /// </param>
 internal sealed record QueueSummary(string Queue, long PeakActive, long PeakDeadLetter, long ActiveAtSendEnd, double? DrainRate);
 
 /// <summary>Figures computed from a run's samples after it has finished.</summary>
 internal static class RunAnalysis
 {
-    /// <summary>A drain rate needs at least this many messages in the backlog when sending stops.</summary>
+    /// <summary>A drain rate needs a backlog of at least this many messages after sending stops.</summary>
     public const long MinimumDrainBacklog = 10;
 
     /// <summary>
@@ -60,15 +60,28 @@ internal static class RunAnalysis
     }
 
     /// <summary>
-    /// Messages per second a backlog fell from the first drain sample to the first empty one (or the
-    /// last sample, if it never emptied). Null below <see cref="MinimumDrainBacklog"/>.
+    /// Messages per second a backlog fell from its largest drain sample to the first empty one after
+    /// it (or the last sample, if it never emptied). Null below <see cref="MinimumDrainBacklog"/>,
+    /// and zero for a backlog that was still at its largest when sampling ended.
     /// </summary>
+    /// <remarks>
+    /// The largest sample, not the first: a subscription fed by another consumer is still empty when a
+    /// burst's sending stops, and fills afterwards.
+    /// </remarks>
     public static double? DrainRate(IReadOnlyList<(TimeSpan At, long Active)> drain)
     {
         ArgumentNullException.ThrowIfNull(drain);
-        if (drain.Count < 2 || drain[0].Active < MinimumDrainBacklog) return null;
-        var start = drain[0];
-        var end = drain.Skip(1).FirstOrDefault(p => p.Active == 0);
+        if (drain.Count < 2) return null;
+        var peak = 0;
+        for (var i = 1; i < drain.Count; i++)
+        {
+            if (drain[i].Active > drain[peak].Active) peak = i;
+        }
+
+        var start = drain[peak];
+        if (start.Active < MinimumDrainBacklog) return null;
+        if (peak == drain.Count - 1) return 0; // Still at its largest when sampling ended: it never fell.
+        var end = drain.Skip(peak + 1).FirstOrDefault(p => p.Active == 0);
         if (end == default) end = drain[^1];
         var seconds = (end.At - start.At).TotalSeconds;
         return seconds <= 0 ? null : Math.Max(0, start.Active - end.Active) / seconds;

@@ -114,26 +114,25 @@ public sealed class LoadTestProfile
     /// The environment variables a Functions host gets (erp-adapter, dataplatform-adapter, Resolver).
     /// They override host.json, as the E2E profile already does.
     /// </summary>
-    public IReadOnlyDictionary<string, string> FunctionsEnvironment(string host)
-    {
-        var settings = ReceiverFor(host);
-        var environment = new Dictionary<string, string>(StringComparer.Ordinal);
-        const string prefix = "AzureFunctionsJobHost__extensions__serviceBus__";
-        if (settings.MaxConcurrentSessions is { } sessions) environment[prefix + "maxConcurrentSessions"] = Format(sessions);
-        if (settings.SessionIdleTimeout is { } idle) environment[prefix + "sessionIdleTimeout"] = Format(idle);
-        if (settings.PrefetchCount is { } prefetch) environment[prefix + "prefetchCount"] = Format(prefetch);
-        return environment;
-    }
+    public IReadOnlyDictionary<string, string> FunctionsEnvironment(string host) =>
+        ReceiverEnvironment(host, "AzureFunctionsJobHost__extensions__serviceBus__", camelCase: true);
 
     /// <summary>The environment variables a worker host gets (crm-adapter, the hubs): <c>Receiver__*</c>.</summary>
-    public IReadOnlyDictionary<string, string> WorkerEnvironment(string host)
+    public IReadOnlyDictionary<string, string> WorkerEnvironment(string host) =>
+        ReceiverEnvironment(host, "Receiver__", camelCase: false);
+
+    // One mapping for both kinds of host. Only the prefix and the case of the first letter differ:
+    // host.json names are camelCase, the receiver options' are PascalCase.
+    private Dictionary<string, string> ReceiverEnvironment(string host, string prefix, bool camelCase)
     {
         var settings = ReceiverFor(host);
         var environment = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (settings.MaxConcurrentSessions is { } sessions) environment["Receiver__MaxConcurrentSessions"] = Format(sessions);
-        if (settings.SessionIdleTimeout is { } idle) environment["Receiver__SessionIdleTimeout"] = Format(idle);
-        if (settings.PrefetchCount is { } prefetch) environment["Receiver__PrefetchCount"] = Format(prefetch);
+        if (settings.MaxConcurrentSessions is { } sessions) environment[Key("MaxConcurrentSessions")] = Format(sessions);
+        if (settings.SessionIdleTimeout is { } idle) environment[Key("SessionIdleTimeout")] = Format(idle);
+        if (settings.PrefetchCount is { } prefetch) environment[Key("PrefetchCount")] = Format(prefetch);
         return environment;
+
+        string Key(string name) => prefix + (camelCase ? char.ToLowerInvariant(name[0]) + name[1..] : name);
     }
 
     /// <summary>The environment variables erp-api gets for its outbox dispatcher: <c>Outbox__*</c>.</summary>

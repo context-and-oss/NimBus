@@ -93,7 +93,7 @@ session, so at the shipped settings:
 
 | Host | Sessions | Idle timeout | Predicted ceiling |
 |---|---|---|---|
-| dataplatform-adapter (`host.json`) | 1 | 30 s | about 0.03 msg/s |
+| dataplatform-adapter (`host.json`) | 1 | 30 s | about 0.025 msg/s: its handler waits 10 s on every message, on purpose |
 | hub-nordic, hub-dach (SDK defaults) | 8 | 30 s | about 0.3 msg/s each |
 | crm-adapter (`Program.cs`) | 32 | 5 s | about 6 msg/s |
 | erp-adapter (`host.json`) | 32 | 5 s | about 6 msg/s |
@@ -216,7 +216,8 @@ at these rates, such as the `shipped` baseline, should therefore use longer step
   for crm-api's response to the POST.
 - **Steps.** Per step: rate, requests, send lag, achieved rate, round-trip p95 and the verdict.
 - **Queues.** Every subscription that held a message: peak backlog, backlog when sending stopped,
-  and the **observed drain rate**, which is how fast that backlog fell afterwards. See
+  and the **observed drain rate**, which is how fast the backlog fell from its largest value after
+  that. See
   [what the runs can say about a ceiling](#what-the-runs-can-say-about-a-ceiling).
 - **Correctness.** The checks below.
 - **Unresolved at the end.** Endpoints with Failed, Deferred, Pending or dead-lettered messages,
@@ -236,8 +237,10 @@ for the same period.
 
 The observed drain rate is net: messages handled less messages that still arrived. It equals the
 subscription's ceiling only when nothing upstream fed it during the drain. Where upstream was still
-delivering, it is a lower bound. A dash means fewer than 10 messages were waiting when sending
-stopped, which is too few to measure.
+delivering, it is a lower bound. The rate is measured from the largest backlog sampled after
+sending stopped, because a subscription that another consumer feeds is still empty when a burst
+ends and fills afterwards. A dash means that backlog was under 10 messages, which is too few to
+measure.
 
 A ramp stops at the first step that is not sustained, so it tests one ceiling: that of the consumer
 named in **stopped by**. That ceiling lies between the last sustained rate and the failed rate,
@@ -246,7 +249,8 @@ too little backlog at that point for a drain rate.
 
 To observe the others:
 
-- run a `burst`, which puts a backlog on every subscription at once and gives each a drain rate; or
+- run a `burst`, which gives a drain rate for every subscription it leaves 10 or more messages
+  on (a consumer behind a slower one may never see that many); or
 - raise the slowest host with an override (for example `LoadTest__DataPlatformAdapter__*` on the
   `shipped` preset) and ramp again, so the next consumer becomes the limit.
 

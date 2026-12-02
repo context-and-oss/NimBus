@@ -98,12 +98,14 @@ app.Command("report", report =>
             if (compared.Count != 2) throw new LoadTestException("--compare takes two runs: report --compare <A> <B>.");
             var a = await ReportWriter.ReadAsync(RunDirectory(root, compared[0]), cancellationToken);
             var b = await ReportWriter.ReadAsync(RunDirectory(root, compared[1]), cancellationToken);
-            AnsiConsole.Write(new Text(ReportComparer.Markdown(a, b)));
+            // Plain output: the console library wraps at the terminal's width, which breaks a
+            // Markdown table row when the report is piped or redirected.
+            await Console.Out.WriteAsync(ReportComparer.Markdown(a, b));
             return 0;
         }
 
         if (run.Value is null) throw new LoadTestException("Name a run: report <run>, or report --compare <A> <B>.");
-        AnsiConsole.Write(new Text(ReportWriter.Markdown(await ReportWriter.ReadAsync(RunDirectory(root, run.Value), cancellationToken))));
+        await Console.Out.WriteAsync(ReportWriter.Markdown(await ReportWriter.ReadAsync(RunDirectory(root, run.Value), cancellationToken)));
         return 0;
     });
 });

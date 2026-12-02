@@ -371,5 +371,37 @@ Where the implementation was right, the plan changes here; this addendum overrid
    counts as no read. A run must have had requests accepted, and `smoke` must have had every
    request accepted. A step that could not be judged fails the run.
 
-Still open from the same review: the stop rule's test series are hand-made. A series captured from
-the emulator is added with the first baseline, which needs Docker.
+## Addendum, 2026-12-01: what the first runs changed
+
+The first runs against the demo added these:
+
+1. **The emulator's list responses carry message counts.** The Service Bus admin client's list
+   calls send no `enrich` flag, and the emulator answered them without counts, so the tool read
+   zero for every subscription. `GET $Resources/topics` and `GET {topic}/subscriptions` now always
+   include the counts, as Service Bus does. This is a change in `src/NimBus.ServiceBusEmulator`,
+   outside the sample, with its own test.
+2. **dataplatform-adapter's predicted ceiling is 0.025 msg/s at `shipped` and about 6 msg/s at
+   `tuned`**, not the 0.03 and 64 the context table and the first results page gave: its handler
+   waits 10 seconds on every message. The measured ceilings are 0.025 and 5.7 msg/s.
+3. **The stop rule is tested against a captured series.** The `shipped` ramp's `samples.csv` is
+   `tests/CrmErpDemo.LoadTest.Tests/RecordedSeries/emulator-shipped-ramp.csv`. The three hand-made
+   series stay, for the cases that run did not produce (a growing outbox, a wobbling backlog).
+4. **Rates below one per second are reported with two significant digits**, so 0.025 is not
+   printed as 0.03.
+5. **The drain rate is measured from the largest backlog after sending stopped**, not from the
+   backlog at that moment. In a burst, a subscription that another consumer feeds is still empty
+   when sending stops, so the first `shipped` burst gave dataplatform-adapter no rate.
+6. **`report` prints plain text.** Printed through the console library, a table row longer than 80
+   columns was broken in two whenever the output was piped or redirected.
+
+The required local runs for PR 1 are made: smoke, ramp and burst at `shipped` and at `tuned`, all
+passing all nine checks, and a start with the switch off, where both APIs answer 404 on the
+load-test routes and the tool refuses to run. The numbers are in
+`samples/CrmErpDemo/docs/load-test-results.md`. Two things they leave open:
+
+- crm-adapter's ceiling was not observed at either preset, and erp-adapter's and the Resolver's
+  only as lower bounds. That needs the run the results page describes, with the slower hosts
+  raised by overrides.
+- At `tuned` the round trip slowed from 2.3 s to 4.6 s at the median between 1 and 4 transactions
+  per second, with no queue growing. The stop rule does not judge latency, and the runs do not
+  show where the time went.

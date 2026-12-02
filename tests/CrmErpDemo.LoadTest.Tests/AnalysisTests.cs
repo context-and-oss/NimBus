@@ -7,12 +7,68 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace CrmErpDemo.LoadTest.Tests;
 
+/// <summary>
+/// The stop rule against <c>emulator-shipped-ramp.csv</c>: the samples.csv of the first baseline
+/// ramp, unedited. The demo ran the <c>shipped</c> preset on the Service Bus emulator, with
+/// 10-minute steps at 0.01, 0.02 and 0.05 accounts per second and a 2-minute warm-up.
+/// dataplatform-adapter handles one message every 40 s (0.025/s), so it keeps up with the first
+/// two steps, its backlog moving between 0 and 1, and falls behind in the third.
+/// </summary>
+[TestClass]
+public sealed class RecordedRampTests
+{
+    private static readonly IReadOnlyList<Sample> Samples = RecordedSeries.Load("emulator-shipped-ramp.csv");
+
+    [TestMethod]
+    [DataRow(0, 0.01, 6)]
+    [DataRow(1, 0.02, 12)]
+    public void A_step_the_slowest_consumer_keeps_up_with_is_sustained(int stepIndex, double rate, int issued)
+    {
+        var verdict = Judge(stepIndex, rate, issued);
+
+        Assert.IsTrue(verdict.Sustained, string.Join("; ", verdict.Reasons));
+        Assert.IsTrue(verdict.MinimumLimitApplied, "5 s of the rate is under one message.");
+        Assert.AreEqual(1, verdict.Threshold);
+        Assert.IsLessThan(0.5, verdict.Growth, "A backlog that moves between 0 and 1 has no trend.");
+    }
+
+    [TestMethod]
+    public void The_step_above_the_slowest_consumers_ceiling_fails_and_names_it()
+    {
+        var verdict = Judge(2, 0.05, 30);
+
+        Assert.IsFalse(verdict.Sustained);
+        Assert.IsFalse(verdict.Inconclusive);
+        Assert.AreEqual("DataPlatformEndpoint/DataPlatformEndpoint", verdict.GrowingSeries);
+        // 0.05/s in, 0.025/s out, over the 480 s judged: 12 messages.
+        Assert.AreEqual(12, verdict.Growth, 0.5);
+    }
+
+    [TestMethod]
+    public void Every_judged_window_holds_the_broker_and_the_outbox_in_every_sample()
+    {
+        foreach (var stepIndex in new[] { 0, 1, 2 })
+        {
+            var window = Samples.Where(s => s.StepIndex == stepIndex).ToList();
+            Assert.IsGreaterThanOrEqualTo(120, window.Count, "10 minutes at one sample per 5 s.");
+            Assert.IsTrue(window.All(s => s.Broker is not null && s.OutboxPending is not null));
+        }
+    }
+
+    private static StepVerdict Judge(int stepIndex, double rate, int issued)
+    {
+        var own = Samples.Where(s => s.StepIndex == stepIndex).ToList();
+        var step = new RateStep(stepIndex, rate, TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(2));
+        var dispatch = new StepDispatch(stepIndex, own[0].Elapsed, own[^1].Elapsed, issued, 0, TimeSpan.Zero, 0, false);
+        return StopRule.Evaluate(step, dispatch, new RequestStats(issued, issued, issued, 0), Samples, StopRuleOptions.Default);
+    }
+}
+
 [TestClass]
 public sealed class StopRuleTests
 {
-    // The series are hand-made, not captured from a run: one 3-minute ramp step at 4/s with a
-    // 1-minute warm-up, so 4 × 5 s = 20 messages are allowed. A series captured from the emulator
-    // belongs here once the first baseline has been run (docs/load-test-results.md).
+    // These three series are hand-made: one 3-minute ramp step at 4/s with a 1-minute warm-up, so
+    // 4 × 5 s = 20 messages are allowed. RecordedRampTests below judges a series captured from a run.
     private static readonly RateStep Step = new(0, 4, TimeSpan.FromMinutes(3), TimeSpan.FromMinutes(1));
     private static readonly StepDispatch Dispatch = new(0, TimeSpan.Zero, TimeSpan.FromMinutes(3), 720, 0, TimeSpan.Zero, 0, false);
     private static readonly RequestStats Clean = new(720, 720, 720, 0);
@@ -477,6 +533,21 @@ public sealed class RunAnalysisTests
     {
         Assert.IsNull(RunAnalysis.DrainRate([(TimeSpan.Zero, 5), (TimeSpan.FromSeconds(5), 0)]));
         Assert.AreEqual(0, RunAnalysis.DrainRate([(TimeSpan.Zero, 50), (TimeSpan.FromSeconds(5), 60)]));
+    }
+
+    [TestMethod]
+    public void The_drain_rate_of_a_backlog_that_fills_after_sending_stops_starts_at_its_peak()
+    {
+        // The shape a downstream subscription has in a burst: empty when sending stops, filled by
+        // the consumer before it, then emptied.
+        IReadOnlyList<(TimeSpan, long)> drain =
+        [
+            (TimeSpan.FromSeconds(5), 0), (TimeSpan.FromSeconds(10), 32), (TimeSpan.FromSeconds(15), 40),
+            (TimeSpan.FromSeconds(20), 39), (TimeSpan.FromSeconds(1615), 0), (TimeSpan.FromSeconds(1620), 0),
+        ];
+
+        Assert.AreEqual(0.025, RunAnalysis.DrainRate(drain));
+        Assert.IsNull(RunAnalysis.DrainRate([(TimeSpan.Zero, 0), (TimeSpan.FromSeconds(5), 9), (TimeSpan.FromSeconds(10), 0)]));
     }
 
     [TestMethod]

@@ -125,7 +125,8 @@ internal static class StopRule
                 }
 
                 var growth = Growth(points, windowSeconds);
-                if (growth > maxGrowth || growingSeries is null)
+                // Named only when something grew: a step whose every series is flat has no growing series.
+                if (growth > maxGrowth)
                 {
                     maxGrowth = growth;
                     growingSeries = name;
