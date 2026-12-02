@@ -33,6 +33,7 @@ public partial class NimBusReceiverHostedService : BackgroundService
         new TaskCompletionSource<ProcessorRecoveryRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _recoverableErrorCount;
     private DateTimeOffset _firstRecoverableErrorAt;
+    private volatile bool _hostStopRequested;
 
     public NimBusReceiverHostedService(
         ServiceBusClient client,
@@ -189,7 +190,13 @@ public partial class NimBusReceiverHostedService : BackgroundService
     {
         LogStoppingNimBusReceiver(_logger, _options.TopicName, _options.SubscriptionName);
 
+        // Set before base.StopAsync cancels the stopping token, so the loop sees it when it
+        // unwinds and leaves the processor for the stop below.
+        _hostStopRequested = true;
         await base.StopAsync(cancellationToken).ConfigureAwait(false);
+
+        // The host's shutdown token bounds the drain: the processor stops receiving and
+        // in-flight handlers get until the host's shutdown timeout to finish and settle.
         await StopAndDisposeProcessorAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -284,6 +291,15 @@ public partial class NimBusReceiverHostedService : BackgroundService
     {
         if (stoppingToken.IsCancellationRequested)
         {
+            if (_hostStopRequested)
+            {
+                // Host shutdown: StopAsync stops the processor under the host's shutdown
+                // token once this loop has returned. Stopping it here could only use the
+                // already-cancelled stopping token, which abandons the stop at once and
+                // lets the host exit while handlers are still running and settling.
+                return;
+            }
+
             try
             {
                 await StopAndDisposeProcessorAsync(stoppingToken).ConfigureAwait(false);
