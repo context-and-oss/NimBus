@@ -406,8 +406,9 @@ In Cosmos mode Aspire skips provisioning the `nimbus` SQL database; the Resolver
 | crm-web and erp-web are anonymous | crm-web and erp-web require sign-in with the nimbus-ops accounts; the adapters present a generated service key |
 | Provisioner runs before the subscribers | Provisioner is a manually started Container Apps job |
 | enrichment-agent signs in through the local-dev bypass | enrichment-agent signs in with an agent API key issued in nimbus-ops (Spec 039) |
+| Logs, traces and metrics in the Aspire dashboard | Every .NET service except partner-portal and the provisioner exports to one Application Insights resource; nimbus-ops reads an event's log entries from it with its managed identity (Reader on the component) |
 
-Only `crm-api`, `erp-api`, `nimbus-ops`, `erp-adapter` and `crm-adapter` (for their [adapter MCP servers](#showcase-adapter-mcp-servers-an-agent-looks-into-erp-and-crm) at `/api/mcp` and `/mcp`, which accept Entra tokens only) are public. Everything else is internal to the Container Apps environment. The Aspire dashboard URL is printed at the end of the deploy.
+Only `crm-api`, `erp-api`, `nimbus-ops`, `erp-adapter` and `crm-adapter` (for their [adapter MCP servers](#showcase-adapter-mcp-servers-an-agent-looks-into-erp-and-crm) at `/api/mcp` and `/mcp`, which accept Entra tokens only) are public. Everything else is internal to the Container Apps environment. The Azure deployment has no Aspire dashboard; logs, traces and metrics are in the Application Insights resource in the same resource group.
 
 CRM and ERP use the nimbus-ops user store, so the same email and password work on all three apps. Users are managed in nimbus-ops, and any signed-in user gets in; there are no roles inside CRM and ERP. Each app is on its own `*.azurecontainerapps.io` host and that domain is a public suffix, so the apps can't share a cookie: you sign in to each once. The health probes (`/health`, `/alive`, `/ready`) and the static UI bundles stay public.
 

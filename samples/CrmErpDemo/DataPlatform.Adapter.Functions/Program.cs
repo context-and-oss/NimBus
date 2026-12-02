@@ -8,6 +8,7 @@ using Microsoft.Azure.Functions.Worker.OpenTelemetry;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using NimBus.Core.CloudEvents;
 using NimBus.Core.Inbox;
 using NimBus.Inbox.AzureTables;
@@ -21,6 +22,12 @@ builder.AddServiceDefaults(options => options.UseStandardResilienceHandler = tru
 builder.Services
     .AddOpenTelemetry()
     .UseFunctionsWorkerDefaults();
+
+// The same filters as erp-adapter and crm-adapter: keep the per-request Azure SDK, HttpClient
+// and Polly chatter out of the logs.
+builder.Logging.AddFilter("Azure", LogLevel.Warning);
+builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.Warning);
+builder.Logging.AddFilter("Polly", LogLevel.Warning);
 
 // ServiceBusClient uses the same AzureWebJobsServiceBus connection as the triggers: a
 // namespace plus managed identity in Azure, a connection string locally.
