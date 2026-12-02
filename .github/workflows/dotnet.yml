@@ -78,11 +78,26 @@ jobs:
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
-        dotnet-version: 10.0.x
+        # Install from global.json (10.0.4xx, latestPatch), not 10.0.x: 10.0.x would pick up a
+        # newer feature band once one ships, which global.json then rejects, and the release
+        # workflow (nuget-publish.yml) builds with this same pin.
+        global-json-file: global.json
     - name: Setup Node.js
       uses: actions/setup-node@v4
       with:
         node-version: 22
+        cache: npm
+        cache-dependency-path: src/NimBus.WebApp/ClientApp/package-lock.json
+    - name: WebApp client tests
+      # The ClientApp's Vitest suite. It runs in this job, not its own, so the required "ci"
+      # check covers it, and before the .NET build so a frontend failure shows up in minutes.
+      # The generated API client (src/api-client/index.ts) is committed, so the tests do not
+      # need the NSwag step of the build. The .NET build's own npm install then finds the
+      # clean npm ci tree already in place. test:ci writes only a junit file, so the default
+      # reporter is added to print the results, and any failure, in the job log.
+      run: |
+        npm --prefix src/NimBus.WebApp/ClientApp ci
+        npm --prefix src/NimBus.WebApp/ClientApp run test:ci -- --reporter=default
     - name: Restore dependencies
       # Restore in Release: NuGet audit findings (NU1901-NU1904) are raised during
       # restore and are only promoted to errors under Release's TreatWarningsAsErrors.
@@ -179,20 +194,22 @@ jobs:
           fi
         done
         exit $failed
-    - name: Live Inbox and IntegrationIntelligence suites must not skip
+    - name: Live Inbox (SQL Server, Azure Tables) and IntegrationIntelligence suites must not skip
       # The same evidence gate for the other live suites (the SQL Server outbox is gated in
-      # the step above). Each one skips itself with Assert.Inconclusive when
-      # NIMBUS_SQL_TEST_CONNECTION (or, for the IntegrationIntelligence cosmos DataRow,
-      # NIMBUS_COSMOS_TEST_CONNECTION) is missing, which would report green without touching
-      # SQL Server or Cosmos. The job supplies both, so every test in these assemblies must
-      # execute; the gate is assembly-wide. No suite is excluded. Like the gates above it reads
-      # the trx files of the Test step and checks each assembly on its own, reporting every
-      # failing assembly before it fails the step.
+      # the step above). Each one skips itself with Assert.Inconclusive when its store is not
+      # configured: NIMBUS_SQL_TEST_CONNECTION for the SQL Server inbox and IntegrationIntelligence
+      # (NIMBUS_COSMOS_TEST_CONNECTION for its cosmos DataRow), and NIMBUS_TABLE_TEST_CONNECTION
+      # (the Azurite service) for the Azure Tables inbox. A skipped suite would report green
+      # without touching SQL Server, Cosmos or Table storage. The job supplies all three, so
+      # every test in these assemblies must execute; the gate is assembly-wide. Like the gates
+      # above it reads the trx files of the Test step and checks each assembly on its own,
+      # reporting every failing assembly before it fails the step.
       if: always()
       run: |
         failed=0
         for suite in \
           NimBus.Inbox.SqlServer.Tests \
+          NimBus.Inbox.AzureTables.Tests \
           NimBus.Extensions.IntegrationIntelligence.Tests; do
           dll=$(echo "$suite" | tr '[:upper:]' '[:lower:]').dll
           trx=$(grep -ril --include='*.trx' "$dll" TestResults | head -1)

@@ -111,7 +111,12 @@ steps:
 
   - task: AzureCLI@2
     displayName: "Deploy: infra → topology → apps"
+    # Every parameter reaches the script through env and is quoted there, never as a
+    # template expression in the script body, so a parameter value cannot inject shell code.
     env:
+      NB_SOLUTION_ID: ${{ parameters.solutionId }}
+      NB_ENVIRONMENT: ${{ parameters.environment }}
+      NB_RESOURCE_GROUP: ${{ parameters.resourceGroup }}
       NB_RESOLVER_PLAN: ${{ parameters.resolverPlan }}
       NB_RESOLVER_MAX_SESSIONS: ${{ parameters.resolverMaxSessions }}
       NB_RESOLVER_MAX_INSTANCES: ${{ parameters.resolverMaxInstances }}
@@ -154,7 +159,7 @@ steps:
         if [ -n "$NB_LOCATION" ]; then EXTRA_ARGS+=(--location "$NB_LOCATION"); fi
         dotnet run --project src/NimBus.CommandLine --no-build -c Release -- \
           setup \
-          --solution-id "${{ parameters.solutionId }}" \
-          --environment "${{ parameters.environment }}" \
-          --resource-group "${{ parameters.resourceGroup }}" \
+          --solution-id "$NB_SOLUTION_ID" \
+          --environment "$NB_ENVIRONMENT" \
+          --resource-group "$NB_RESOURCE_GROUP" \
           "${EXTRA_ARGS[@]}"

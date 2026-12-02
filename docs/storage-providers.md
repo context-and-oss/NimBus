@@ -89,9 +89,10 @@ Choose **SQL Server** when:
 - your organization already runs Azure SQL or SQL Server, or doesn't allow Cosmos DB;
 - you want to bring your own database (`--sql-mode external`). Cosmos DB has no equivalent.
 
-**Plan for SQL storage growth.** The SQL provider never deletes old data. Watch the database's
-used space, and delete old rows yourself before it reaches the tier's limit: Completed and Skipped
-rows in `UnresolvedEvents`, old `Messages` and old `MessageAudits`. Automatic cleanup is planned.
+**Plan for SQL storage growth.** The SQL provider deletes nothing by default. The WebApp's
+cleanup job deletes old `UnresolvedEvents`, `Messages` and `MessageAudits` rows only once you set
+retention periods for it ([Retention](#retention)). Until then, watch the database's used space
+before it reaches the tier's limit.
 
 Choose **Cosmos DB** when:
 

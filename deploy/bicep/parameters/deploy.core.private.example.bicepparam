@@ -13,7 +13,6 @@ using '../deploy.core.bicep'
 param solutionId = 'nimbus'
 param environment = 'prod'
 param resolverId = 'Resolver'
-param uniqueDeploy = 'manual-prod'
 param locationParam = 'westeurope'
 
 param resolverPlan = 'FlexConsumption' // preferred for private mode: identity-based storage, no content share
