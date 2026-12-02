@@ -27,10 +27,11 @@ public sealed class ContainerDeleteTests
         store.Seed("handoff-1", ResolutionStatus.Pending, pendingSubStatus: "Handoff");
         store.Seed("dead-1", ResolutionStatus.DeadLettered);
 
-        var kept = await Container.RemoveMessagesFromCosmosDB(
+        var outcome = await Container.RemoveMessagesFromCosmosDB(
             store.Store, Endpoint, new List<string> { "Failed", "Pending", "DeadLettered" });
 
-        Assert.AreEqual(2, kept);
+        Assert.AreEqual(2, outcome.Kept);
+        Assert.AreEqual(ExitCodes.Success, outcome.ExitCode);
         Assert.AreSequenceEqual(new[] { "dead-1" }, store.Removed);
     }
 
@@ -40,9 +41,9 @@ public sealed class ContainerDeleteTests
         var store = RecordingStore.Create();
         store.Seed("failed-1", ResolutionStatus.Failed);
 
-        var kept = await Container.RemoveMessageFromCosmosDB(store.Store, Endpoint, "failed-1");
+        var outcome = await Container.RemoveMessageFromCosmosDB(store.Store, Endpoint, "failed-1");
 
-        Assert.AreEqual(1, kept);
+        Assert.AreEqual(1, outcome.Kept);
         Assert.IsEmpty(store.Removed);
     }
 
@@ -52,10 +53,29 @@ public sealed class ContainerDeleteTests
         var store = RecordingStore.Create();
         store.Seed("dead-1", ResolutionStatus.DeadLettered);
 
-        var kept = await Container.RemoveMessageFromCosmosDB(store.Store, Endpoint, "dead-1");
+        var outcome = await Container.RemoveMessageFromCosmosDB(store.Store, Endpoint, "dead-1");
 
-        Assert.AreEqual(0, kept);
+        Assert.AreEqual(0, outcome.Kept);
         Assert.AreSequenceEqual(new[] { "dead-1" }, store.Removed);
+    }
+
+    [TestMethod]
+    public async Task Delete_by_status_counts_a_failed_removal_carries_on_and_exits_non_zero()
+    {
+        var store = RecordingStore.Create();
+        store.Seed("dead-1", ResolutionStatus.DeadLettered);
+        store.Seed("dead-2", ResolutionStatus.DeadLettered);
+        store.Seed("dead-3", ResolutionStatus.DeadLettered);
+        store.ThrowFor = "dead-1";
+        store.NotFoundFor = "dead-2";
+
+        var outcome = await Container.RemoveMessagesFromCosmosDB(
+            store.Store, Endpoint, new List<string> { "DeadLettered" });
+
+        Assert.AreSequenceEqual(new[] { "dead-3" }, store.Removed);
+        Assert.AreEqual(1, outcome.Succeeded);
+        Assert.AreEqual(2, outcome.Failed, "A throw and a 'nothing removed' result both count as failed.");
+        Assert.AreEqual(ExitCodes.PartialFailure, outcome.ExitCode);
     }
 
     /// <summary>
@@ -69,6 +89,12 @@ public sealed class ContainerDeleteTests
         public IMessageTrackingStore Store { get; private set; } = null!;
 
         public List<string> Removed { get; } = new();
+
+        /// <summary>An event id whose removal throws.</summary>
+        public string? ThrowFor { get; set; }
+
+        /// <summary>An event id whose removal reports that nothing was removed.</summary>
+        public string? NotFoundFor { get; set; }
 
         public static RecordingStore Create()
         {
@@ -103,7 +129,12 @@ public sealed class ContainerDeleteTests
                         .ToList();
                     return Task.FromResult(new SearchResponse { Events = page, ContinuationToken = null });
                 case nameof(IMessageTrackingStore.RemoveMessage):
-                    Removed.Add((string)args![0]!);
+                    var eventId = (string)args![0]!;
+                    if (eventId == ThrowFor)
+                        return Task.FromException<bool>(new InvalidOperationException("Cosmos DB unavailable"));
+                    if (eventId == NotFoundFor)
+                        return Task.FromResult(false);
+                    Removed.Add(eventId);
                     return Task.FromResult(true);
                 default:
                     throw new InvalidOperationException($"Delete must not call {targetMethod?.Name} on the store.");
