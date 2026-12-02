@@ -8,7 +8,7 @@ One resource group holds everything for a `{solutionId}` + `{environment}` pair.
 
 | Resource | Name convention | Default SKU / configuration | Purpose |
 |---|---|---|---|
-| Service Bus namespace | `sb-{solutionId}-{environment}` (override: `--service-bus-namespace-name`) | **Standard** (topics are required; the Basic tier has no topics). **Premium** (1 messaging unit by default) with `--network-mode private` | Messaging backbone — one topic per endpoint plus the Resolver topic |
+| Service Bus namespace | `sb-{solutionId}-{environment}` (override: `--service-bus-namespace-name`) | **Standard** (topics are required; the Basic tier has no topics), minimum TLS 1.2. **Premium** (1 messaging unit by default) with `--network-mode private` | Messaging backbone — one topic per endpoint plus the Resolver topic |
 | Application Insights | `ai-{solutionId}-{environment}-global-tracelog` | `kind: web` component | Telemetry; the WebApp queries traces with its managed identity (Reader on the component) |
 | Cosmos DB account *(default storage provider)* | `cosmos-{solutionId}-{environment}` | Standard offer (provisioned throughput), Session consistency, single region; database `MessageDatabase` with containers `messages` (partition `/eventId`, TTL 90 days) and `audits` (TTL 1 year). The shared platform containers are declared in [`cosmosDB.bicep`](../deploy/bicep/templates/cosmosDB.bicep). The per-endpoint containers ([ADR-008](adr/008-per-endpoint-cosmos-containers.md)) are created by `nb topology apply` and `nb setup` through the control plane, one per catalog endpoint that does not have one yet; the apps cannot create them, because Entra data-plane RBAC does not allow container management | Message store + audit trail |
 | Azure SQL server + database *(only `--storage-provider sqlserver --sql-mode provision`)* | `sql-{solutionId}-{environment}` / `MessageDatabase` | **S0** (allowed: Basic/S0/S1/S2), TLS ≥ 1.2, public network access **enabled** with the `AllowAllWindowsAzureIps` (0.0.0.0) firewall rule | Message store alternative. The open Azure-services rule admits every Azure tenant; `--network-mode private` replaces it with a private endpoint ([Private networking](private-networking.md)) |
@@ -16,7 +16,7 @@ One resource group holds everything for a `{solutionId}` + `{environment}` pair.
 | App Service Plan (core) | `asp-{solutionId}-{environment}-core` | **FC1 Flex Consumption (Linux)** by default, or EP1 Elastic Premium (Windows) via `--resolver-plan` | Hosts the resolver Function App |
 | App Service Plan (management) | `asp-{solutionId}-{environment}-management` | **B1** for `dev`/`development`, **S1** otherwise (override via `--management-plan-sku`) | Hosts the management WebApp |
 | Function App | `func-{solutionId}-{environment}-resolver` | .NET 10 isolated worker, FTPS-only, system-assigned managed identity | The NimBus Resolver |
-| Web App | `webapp-{solutionId}-{environment}-management` | HTTPS-only, FTPS-only, run-from-package, Always On (Basic+), system-assigned managed identity | Management UI |
+| Web App | `webapp-{solutionId}-{environment}-management` | HTTPS-only, TLS ≥ 1.2, HTTP/2, FTPS-only, run-from-package, Always On (Basic+), App Service health check on `/alive`, system-assigned managed identity | Management UI |
 | Role assignments | (deterministic GUIDs) | See [Role assignments created by the deployment](#role-assignments-created-by-the-deployment) | Managed-identity data-plane access |
 | Private endpoints *(only `--network-mode private`)* | `pe-{resource}-{groupId}` | 5–8 endpoints in your subnet: Service Bus, store (none for an external SQL server), storage (blob, queue, table, plus file on Elastic Premium), Resolver and WebApp sites. Tagged `nimbus-deployment={solutionId}-{environment}` | Private access to every NimBus endpoint |
 | Private DNS zones *(only `--private-dns create`)* | `privatelink.*` | One per service type, linked to your VNet with fallback to internet | Resolve the private endpoints |
@@ -30,6 +30,16 @@ server, Function App and Web App names only, and `--func-storage-account-name` p
 Resolver at an existing storage account ([details](cli.md#legacy-resource-names)).
 
 Naming constraint: the storage account name `st{solutionId}{environment}func` must be ≤ 24 lowercase alphanumeric characters — keep `solutionId` + `environment` within 17 characters combined.
+
+## Deployment parameters
+
+Each parameter below is a `deploy.core.bicep` parameter with an `nb infra apply` / `nb setup`
+option and an input in both shipped pipelines. All are optional; the defaults are what an
+unmodified `nb setup` deploys.
+
+| Bicep parameter | `nb` option | Pipeline input (GitHub / Azure DevOps) | Default | What it changes |
+|---|---|---|---|---|
+| `resolverAlwaysReady` | `--resolver-always-ready` | `resolver-always-ready` / `resolverAlwaysReady` | `0` | Flex Consumption only: Resolver instances kept warm. Billed while idle; counts against the regional core quota |
 
 ## Resource provider registrations
 

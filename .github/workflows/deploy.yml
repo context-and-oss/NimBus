@@ -55,6 +55,11 @@ on:
         required: false
         type: boolean
         default: false
+      resolver-always-ready:
+        description: "Flex Consumption Resolver instances kept warm, 0-1000 (empty = 0, scale to zero; billed while idle)"
+        required: false
+        type: string
+        default: ""
 
 # Private networking (docs/private-networking.md) is configured per GitHub environment
 # with these variables, all optional: NB_NETWORK_MODE, NB_PRIVATE_ENDPOINT_SUBNET_ID,
@@ -117,6 +122,7 @@ jobs:
           NB_MONITOR_PRIVATE_LINK: ${{ vars.NB_MONITOR_PRIVATE_LINK }}
           NB_SERVICE_BUS_CAPACITY: ${{ vars.NB_SERVICE_BUS_CAPACITY }}
           NB_SERVICE_BUS_NAMESPACE_NAME: ${{ vars.NB_SERVICE_BUS_NAMESPACE_NAME }}
+          NB_RESOLVER_ALWAYS_READY: ${{ inputs.resolver-always-ready }}
           NB_DNS_WAIT: ${{ vars.NB_DNS_WAIT }}
         run: |
           EXTRA_ARGS=()
@@ -138,6 +144,7 @@ jobs:
           if [ -n "$NB_RESOLVER_MAX_INSTANCES" ]; then EXTRA_ARGS+=(--resolver-max-instances "$NB_RESOLVER_MAX_INSTANCES"); fi
           if [ -n "$NB_MANAGEMENT_PLAN_SKU" ]; then EXTRA_ARGS+=(--management-plan-sku "$NB_MANAGEMENT_PLAN_SKU"); fi
           if [ -n "$NB_LOCATION" ]; then EXTRA_ARGS+=(--location "$NB_LOCATION"); fi
+          if [ -n "$NB_RESOLVER_ALWAYS_READY" ]; then EXTRA_ARGS+=(--resolver-always-ready "$NB_RESOLVER_ALWAYS_READY"); fi
           dotnet run --project src/NimBus.CommandLine --no-build -c Release -- \
             infra apply \
             --solution-id "$NB_SOLUTION_ID" \

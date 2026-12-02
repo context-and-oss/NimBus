@@ -103,6 +103,15 @@ param resolverMaxInstances int = 0
 @maxValue(1000)
 param resolverFlexMaximumInstanceCount int = 100
 
+// Flex Consumption always-ready instances for the Resolver's Service Bus trigger. 0 (default)
+// keeps scale-to-zero, so the first message after an idle period waits for a cold start; each
+// always-ready instance is billed while idle. Ignored on Elastic Premium, whose plan keeps at
+// least one instance warm. resolverFlexMaximumInstanceCount caps on-demand instances only, so
+// always-ready instances come on top of it and count against the regional core quota.
+@minValue(0)
+@maxValue(1000)
+param resolverAlwaysReady int = 0
+
 //##############################################
 // Private networking (spec 034). 'public' deploys what NimBus always deployed.
 //##############################################
@@ -708,6 +717,7 @@ module resolverFunctionFlex 'templates/flexConsumptionFunctionApp.bicep' = if (r
     settings: resolverappsettings
     secretSettings: resolverSecretSettings
     maximumInstanceCount: resolverFlexMaximumInstanceCount
+    alwaysReadyInstanceCount: resolverAlwaysReady
     virtualNetworkSubnetId: isPrivate ? resolverSubnetId : ''
     publicNetworkAccess: publicAccess
   }

@@ -28,6 +28,7 @@ internal sealed class InfrastructureDeployer
         if (options.ResolverPlan is { } explicitPlan)
         {
             _ = PlanSelection.ResolveResolverMaxInstances(options.ResolverMaxInstances, explicitPlan);
+            _ = PlanSelection.ResolveResolverAlwaysReady(options.ResolverAlwaysReady, explicitPlan);
         }
 
         // Private networking options (spec 034) are checked the same way as far as they can
@@ -508,6 +509,12 @@ internal sealed class InfrastructureDeployer
         if (PlanSelection.ResolveResolverMaxInstances(options.ResolverMaxInstances, resolverPlan) is { } resolverMaxInstances)
         {
             arguments.Add(FormattableString.Invariant($"{resolverMaxInstances.ParameterName}={resolverMaxInstances.Value}"));
+        }
+
+        // Template-owned like the instance ceiling: a run without the option applies the default (0).
+        if (PlanSelection.ResolveResolverAlwaysReady(options.ResolverAlwaysReady, resolverPlan) is { } alwaysReady)
+        {
+            arguments.Add(FormattableString.Invariant($"resolverAlwaysReady={alwaysReady}"));
         }
 
         AddAlertMailParameters(arguments, options.AlertMail);

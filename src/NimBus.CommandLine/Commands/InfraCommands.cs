@@ -38,6 +38,7 @@ internal static class InfraCommands
                 var resolverPlan = applyCommand.Option("--resolver-plan <PLAN>", "Hosting plan for the resolver Function App: ElasticPremium | FlexConsumption. Defaults to the existing plan when one is deployed, otherwise 'FlexConsumption' (FC1, scale-to-zero Linux). 'ElasticPremium' (EP1, Windows) remains available.", CommandOptionType.SingleValue);
                 var resolverMaxSessions = applyCommand.Option("--resolver-max-sessions <N>", "Resolver Service Bus session concurrency per instance (1-200). Defaults to the template value (16). Applied as a template-owned host override.", CommandOptionType.SingleValue);
                 var resolverMaxInstances = applyCommand.Option("--resolver-max-instances <N>", "Resolver Function App instance ceiling. Elastic Premium: 0 (no cap, default) to 10, applied as functionAppScaleLimit. Flex Consumption: 1-1000, applied as maximumInstanceCount (default 100).", CommandOptionType.SingleValue);
+                var resolverAlwaysReady = applyCommand.Option("--resolver-always-ready <N>", "Flex Consumption only: Resolver instances kept warm (0-1000). Defaults to 0 (scale to zero; the first message after an idle period waits for a cold start). Always-ready instances are billed while idle. Template-owned: pass it on every run to keep it.", CommandOptionType.SingleValue);
                 var managementPlanSku = applyCommand.Option("--management-plan-sku <SKU>", "SKU for the management App Service Plan hosting the WebApp. Defaults to the existing plan's SKU when one is deployed, otherwise 'B1' for dev/development and 'S1' for other environments.", CommandOptionType.SingleValue);
                 var networkOptions = NetworkCommandOptions.Register(applyCommand);
                 var alertMailOptions = AlertMailCommandOptions.Register(applyCommand);
@@ -54,6 +55,7 @@ internal static class InfraCommands
                     var resolverPlanChoice = PlanSelection.ParseResolverPlanOption(resolverPlan.Value());
                     var resolverMaxSessionsValue = PlanSelection.ParseResolverMaxSessionsOption(resolverMaxSessions.Value());
                     var resolverMaxInstancesValue = PlanSelection.ParseResolverMaxInstancesOption(resolverMaxInstances.Value());
+                    var resolverAlwaysReadyValue = PlanSelection.ParseResolverAlwaysReadyOption(resolverAlwaysReady.Value());
                     var network = networkOptions.Build();
                     var serviceBusCapacity = networkOptions.ServiceBusCapacity;
                     var secrets = DeploymentSecrets.Load();
@@ -92,7 +94,8 @@ internal static class InfraCommands
                         DnsWait: networkOptions.DnsWait,
                         AlertMail: alertMail,
                         FuncStorageAccountName: funcStorageAccountName.Value(),
-                        AlertWebhook: alertWebhook);
+                        AlertWebhook: alertWebhook,
+                        ResolverAlwaysReady: resolverAlwaysReadyValue);
 
                     await deployer.ApplyAsync(options, cancellationToken).ConfigureAwait(false);
                     return 0;

@@ -87,6 +87,10 @@ parameters:
     displayName: "Minutes to wait for the private endpoints to resolve (empty = 10)"
     type: string
     default: ""
+  - name: resolverAlwaysReady
+    displayName: "Flex Consumption Resolver instances kept warm, 0-1000 (empty = 0, scale to zero; billed while idle)"
+    type: string
+    default: ""
 
 pool:
   ${{ if eq(parameters.agentPool, '') }}:
@@ -134,6 +138,7 @@ steps:
       NB_SERVICE_BUS_CAPACITY: ${{ parameters.serviceBusCapacity }}
       NB_SERVICE_BUS_NAMESPACE_NAME: ${{ parameters.serviceBusNamespaceName }}
       NB_DNS_WAIT: ${{ parameters.dnsWait }}
+      NB_RESOLVER_ALWAYS_READY: ${{ parameters.resolverAlwaysReady }}
     inputs:
       azureSubscription: ${{ parameters.azureServiceConnection }}
       scriptType: bash
@@ -157,6 +162,7 @@ steps:
         if [ -n "$NB_RESOLVER_MAX_INSTANCES" ]; then EXTRA_ARGS+=(--resolver-max-instances "$NB_RESOLVER_MAX_INSTANCES"); fi
         if [ -n "$NB_MANAGEMENT_PLAN_SKU" ]; then EXTRA_ARGS+=(--management-plan-sku "$NB_MANAGEMENT_PLAN_SKU"); fi
         if [ -n "$NB_LOCATION" ]; then EXTRA_ARGS+=(--location "$NB_LOCATION"); fi
+        if [ -n "$NB_RESOLVER_ALWAYS_READY" ]; then EXTRA_ARGS+=(--resolver-always-ready "$NB_RESOLVER_ALWAYS_READY"); fi
         dotnet run --project src/NimBus.CommandLine --no-build -c Release -- \
           setup \
           --solution-id "$NB_SOLUTION_ID" \
