@@ -80,6 +80,28 @@ DB data-plane role (e.g. `Cosmos DB Built-in Data Contributor`) on the account.
 
 ---
 
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | The command did what it was asked, found nothing to do, or the operator answered "no" at a confirmation prompt. |
+| `1` | The command did not run: invalid arguments, a missing connection string, a confirmation that can't be asked (see below), or an error before or outside the per-item work. |
+| `2` | A bulk command ran to the end, but one or more items failed. |
+
+The bulk commands (`nb container skip`, `resubmit`, `delete`, `event delete`, `message delete`
+and `copy`; `nb endpoint session delete`, `purge` and `topics removeDeprecated`) carry on past an
+item that fails, print why it failed, and end with a summary such as `2 of 40 skips failed.`
+A store that reports it changed nothing (for example, the event was already gone) counts as a
+failed item. Items a command leaves on purpose, such as an event that blocks its session in
+`nb container delete`, are listed as left unchanged and don't count as failures.
+
+### Confirmation prompts
+
+`nb endpoint purge` and `nb endpoint topics removeDeprecated` ask before they delete anything.
+Pass `-y` or `--yes` to answer yes without a prompt, for scripts and pipelines. Without it, when
+input is redirected or there is no terminal, the command stops with exit code `1` before it
+connects, and asks you to pass `--yes`.
+
 ## Commands
 
 ### `nb infra apply`
@@ -384,7 +406,7 @@ nb endpoint session delete <endpoint-name> <session-id> -sbc "..."
 | `endpoint-name` | Yes | Name of the endpoint |
 | `session` | Yes | Session ID to delete |
 
-Accepts the session, removes all active and deferred messages from Service Bus, removes corresponding events from Cosmos DB, and clears the session state.
+Accepts the session, removes all active and deferred messages from Service Bus, removes corresponding events from Cosmos DB, and clears the session state. A message or row that can't be removed is reported, the rest still run, and the command exits `2` (see [Exit codes](#exit-codes)).
 
 ---
 
@@ -393,10 +415,14 @@ Accepts the session, removes all active and deferred messages from Service Bus, 
 Remove deprecated subscriptions and rules from a Service Bus topic.
 
 ```bash
-nb endpoint topics removeDeprecated <endpoint-name> -sbc "..."
+nb endpoint topics removeDeprecated <endpoint-name> -sbc "..." [--yes]
 ```
 
-Compares the expected topology (from `PlatformConfiguration`) against the actual Service Bus state. Displays a visual tree with deprecated items highlighted in red, prompts for confirmation, then deletes them with progress tracking.
+| Option | Required | Description |
+|---|---|---|
+| `-y`, `--yes` | No | Delete without the confirmation prompt. Required when input is not interactive |
+
+Compares the expected topology (from `PlatformConfiguration`) against the actual Service Bus state. Displays a visual tree with deprecated items highlighted in red, prompts for confirmation, then deletes each rule and subscription. A rule or subscription that can't be deleted is reported, the rest are still deleted, and the command exits `2`.
 
 ---
 
@@ -413,8 +439,9 @@ nb endpoint purge <endpoint-name> --state Active,Deferred --before 2026-03-01T00
 | `--subscription` | No | Subscription name (defaults to endpoint name) |
 | `--state` | No | Comma-separated states: `Active`, `Deferred` (default: all) |
 | `--before` | No | Only purge messages enqueued before this UTC datetime |
+| `-y`, `--yes` | No | Purge without the confirmation prompt. Required when input is not interactive |
 
-Scans all messages, filters by state and time, organizes by session, prompts for confirmation, then completes matching messages.
+Scans all messages, filters by state and time, organizes by session, prompts for confirmation, then completes matching messages. A message that can't be completed, or a session that can't be accepted, is reported, the other messages are still purged, and the command exits `2`.
 
 ---
 
@@ -718,6 +745,9 @@ nb endpoint session delete my-endpoint session-123 -sbc "..." -dbc "..."
 
 # Remove stale Service Bus subscriptions
 nb endpoint topics removeDeprecated my-endpoint -sbc "..."
+
+# The same from a pipeline: no prompt, and a non-zero exit code if any deletion failed
+nb endpoint topics removeDeprecated my-endpoint -sbc "..." --yes || echo "exit code $?"
 ```
 
 ### Generate architecture documentation

@@ -108,7 +108,7 @@ static class CommandRunner
     private static CosmosDbClient CreateCosmosDbClient(string? dbConnStr, CommandOption? unresolvedRetentionDays) =>
         new(CreateCosmosClient(dbConnStr), logger: null, ResolveStoreOptions(unresolvedRetentionDays));
 
-    public static async Task Run(CommandOption sbConnectionString, CommandOption dbConnectionString, Func<ServiceBusClient, CosmosDbClient, ServiceBusAdministrationClient, Task> func, CommandOption? unresolvedRetentionDays = null)
+    public static async Task<int> Run(CommandOption sbConnectionString, CommandOption dbConnectionString, Func<ServiceBusClient, CosmosDbClient, ServiceBusAdministrationClient, Task<int>> func, CommandOption? unresolvedRetentionDays = null)
     {
         var sbConnStr = Resolve(sbConnectionString, SbConnectionStringEnvName);
         var dbConnStr = Resolve(dbConnectionString, DbConnectionStringEnvName);
@@ -117,10 +117,10 @@ static class CommandRunner
         var serviceBusAdmin = CreateServiceBusAdministrationClient(sbConnStr);
         var cosmosDbClient = CreateCosmosDbClient(dbConnStr, unresolvedRetentionDays);
 
-        await func(serviceBusClient, cosmosDbClient, serviceBusAdmin);
+        return await func(serviceBusClient, cosmosDbClient, serviceBusAdmin);
     }
 
-    public static async Task Run(CommandOption sbConnectionString, CommandOption dbConnectionString, Func<ServiceBusClient, CosmosDbClient, Task> func, CommandOption? unresolvedRetentionDays = null)
+    public static async Task<int> Run(CommandOption sbConnectionString, CommandOption dbConnectionString, Func<ServiceBusClient, CosmosDbClient, Task<int>> func, CommandOption? unresolvedRetentionDays = null)
     {
         var sbConnStr = Resolve(sbConnectionString, SbConnectionStringEnvName);
         var dbConnStr = Resolve(dbConnectionString, DbConnectionStringEnvName);
@@ -128,16 +128,16 @@ static class CommandRunner
         var serviceBusClient = CreateServiceBusClient(sbConnStr);
         var cosmosDbClient = CreateCosmosDbClient(dbConnStr, unresolvedRetentionDays);
 
-        await func(serviceBusClient, cosmosDbClient);
+        return await func(serviceBusClient, cosmosDbClient);
     }
 
-    public static async Task Run(CommandOption dbConnectionString, Func<CosmosDbClient, Task> func, CommandOption? unresolvedRetentionDays = null)
+    public static async Task<int> Run(CommandOption dbConnectionString, Func<CosmosDbClient, Task<int>> func, CommandOption? unresolvedRetentionDays = null)
     {
         var dbConnStr = Resolve(dbConnectionString, DbConnectionStringEnvName);
 
         var cosmosDbClient = CreateCosmosDbClient(dbConnStr, unresolvedRetentionDays);
 
-        await func(cosmosDbClient);
+        return await func(cosmosDbClient);
     }
 
     public static async Task Run(CommandOption sbConnectionString, Func<ServiceBusAdministrationClient, Task> func)
@@ -149,16 +149,16 @@ static class CommandRunner
         await func(serviceBusAdmin);
     }
 
-    public static async Task Run(CommandOption sbConnectionString, Func<ServiceBusClient, Task> func)
+    public static async Task<int> Run(CommandOption sbConnectionString, Func<ServiceBusClient, Task<int>> func)
     {
         var sbConnStr = Resolve(sbConnectionString, SbConnectionStringEnvName);
 
         var serviceBusClient = CreateServiceBusClient(sbConnStr);
 
-        await func(serviceBusClient);
+        return await func(serviceBusClient);
     }
 
-    public static async Task Run(CommandOption sourceDbConnectionString, CommandOption targetDbConnectionString, Func<CosmosClient, CosmosClient, Task> func)
+    public static async Task<int> Run(CommandOption sourceDbConnectionString, CommandOption targetDbConnectionString, Func<CosmosClient, CosmosClient, Task<int>> func)
     {
         var sourceConnStr = Resolve(sourceDbConnectionString, DbConnectionStringEnvName);
         var targetConnStr = targetDbConnectionString.HasValue() ? targetDbConnectionString.Value() : null;
@@ -171,6 +171,6 @@ static class CommandRunner
         using var sourceClient = CreateCosmosClient(sourceConnStr);
         using var targetClient = CreateCosmosClient(targetConnStr);
 
-        await func(sourceClient, targetClient);
+        return await func(sourceClient, targetClient);
     }
 }

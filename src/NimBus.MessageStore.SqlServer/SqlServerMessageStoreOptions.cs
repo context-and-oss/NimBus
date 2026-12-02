@@ -64,6 +64,34 @@ public sealed class SqlServerMessageStoreOptions
     /// </summary>
     public TimeSpan RetentionInterval { get; set; } = TimeSpan.FromHours(1);
 
+    /// <summary>
+    /// Configuration key the health check cache duration binds from (environment form:
+    /// <c>NimBus__SqlServer__HealthCheckCacheDuration</c>). A delegate passed to
+    /// <c>AddSqlServerMessageStore(configure)</c> runs after binding and overrides it.
+    /// </summary>
+    public const string HealthCheckCacheDurationKey = "NimBus:SqlServer:HealthCheckCacheDuration";
+
+    /// <summary>
+    /// Configuration key the health check timeout binds from (environment form:
+    /// <c>NimBus__SqlServer__HealthCheckTimeout</c>). A delegate passed to
+    /// <c>AddSqlServerMessageStore(configure)</c> runs after binding and overrides it.
+    /// </summary>
+    public const string HealthCheckTimeoutKey = "NimBus:SqlServer:HealthCheckTimeout";
+
+    /// <summary>
+    /// How long <see cref="SqlServerMessageStoreHealthCheck"/> reuses a result, healthy or not,
+    /// before it opens a connection again. Defaults to 30 seconds; <see cref="TimeSpan.Zero"/>
+    /// checks on every probe. Must not be negative.
+    /// </summary>
+    public TimeSpan HealthCheckCacheDuration { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// How long one health check may take, connection included, before it reports Unhealthy.
+    /// Defaults to 5 seconds; keep it below the orchestrator's probe interval. Must be greater
+    /// than zero.
+    /// </summary>
+    public TimeSpan HealthCheckTimeout { get; set; } = TimeSpan.FromSeconds(5);
+
     // PeriodicTimer's upper bound (uint.MaxValue - 1 ms, about 49.7 days), rounded down to 49 days.
     internal static readonly TimeSpan MaxRetentionInterval = TimeSpan.FromDays(49);
 }

@@ -47,8 +47,10 @@ internal static class EndpointCommands
 
                     deleteSessionCommand.OnExecuteAsync(async ct =>
                     {
-                        await CommandRunner.Run(sbConnectionString, dbConnectionString, (sbClient, dbClient, sbAdmin) => Endpoint.DeleteSession(sbClient, dbClient, endpointName, sessionId));
-                        Console.WriteLine($"Endpoint '{endpointName.Value}' is ready.");
+                        var exitCode = await CommandRunner.Run(sbConnectionString, dbConnectionString, (sbClient, dbClient, sbAdmin) => Endpoint.DeleteSession(sbClient, dbClient, endpointName, sessionId));
+                        if (exitCode == ExitCodes.Success)
+                            Console.WriteLine($"Endpoint '{endpointName.Value}' is ready.");
+                        return exitCode;
                     });
                 });
             });
@@ -69,10 +71,19 @@ internal static class EndpointCommands
                     var endpointName = removeDeprecatedCommand.Argument("endpoint-name", "Name of endpoint (required)").IsRequired();
 
                     removeDeprecatedCommand.AddOption(sbConnectionString);
+                    var yesOption = Confirmation.AddYesOption(removeDeprecatedCommand);
 
                     removeDeprecatedCommand.OnExecuteAsync(async ct =>
                     {
-                        await CommandRunner.Run(sbConnectionString, dbConnectionString, (sbClient, dbClient, sbAdmin) => Endpoint.RemoveDeprecated(sbAdmin, endpointName));
+                        // Refuse before connecting when the prompt could not be answered.
+                        var refusal = Confirmation.Refusal(Endpoint.RemoveDeprecatedCommandName, yesOption.HasValue());
+                        if (refusal is not null)
+                        {
+                            Console.Error.WriteLine(refusal);
+                            return ExitCodes.Error;
+                        }
+
+                        return await CommandRunner.Run(sbConnectionString, dbConnectionString, (sbClient, dbClient, sbAdmin) => Endpoint.RemoveDeprecated(sbAdmin, endpointName, yesOption.HasValue()));
                     });
                 });
             });
@@ -86,9 +97,18 @@ internal static class EndpointCommands
                 var stateOption = purgeCommand.Option("--state <STATE>", "Comma-separated message states to purge: Active, Deferred (default: all)", CommandOptionType.SingleValue);
                 var beforeOption = purgeCommand.Option("--before <UTC_DATETIME>", "Only purge messages enqueued before this UTC datetime (e.g. 2026-03-01T00:00:00)", CommandOptionType.SingleValue);
                 purgeCommand.AddOption(sbConnectionString);
+                var yesOption = Confirmation.AddYesOption(purgeCommand);
 
                 purgeCommand.OnExecuteAsync(async ct =>
                 {
+                    // Refuse before scanning when the prompt could not be answered.
+                    var refusal = Confirmation.Refusal(Endpoint.PurgeCommandName, yesOption.HasValue());
+                    if (refusal is not null)
+                    {
+                        Console.Error.WriteLine(refusal);
+                        return ExitCodes.Error;
+                    }
+
                     var validStates = ValidPurgeStates;
                     var stateFilters = new List<string>();
 
@@ -118,9 +138,8 @@ internal static class EndpointCommands
 
                     string subscription = subscriptionOption.HasValue() ? subscriptionOption.Value()! : endpointName.Value!;
 
-                    await CommandRunner.Run(sbConnectionString, (sbClient) =>
-                        Endpoint.PurgeSubscription(sbClient, endpointName.Value!, subscription, stateFilters, before));
-                    return 0;
+                    return await CommandRunner.Run(sbConnectionString, (sbClient) =>
+                        Endpoint.PurgeSubscription(sbClient, endpointName.Value!, subscription, stateFilters, before, yesOption.HasValue()));
                 });
             });
         });

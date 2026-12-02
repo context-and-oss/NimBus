@@ -82,6 +82,14 @@ public static class SqlServerMessageStoreBuilderExtensions
                 var upgradeTimeout = configuration.GetValue<int?>(SqlServerMessageStoreOptions.SchemaUpgradeTimeoutKey);
                 if (upgradeTimeout is not null)
                     options.SchemaUpgradeTimeoutSeconds = upgradeTimeout.Value;
+
+                var healthCacheDuration = configuration.GetValue<TimeSpan?>(SqlServerMessageStoreOptions.HealthCheckCacheDurationKey);
+                if (healthCacheDuration is not null)
+                    options.HealthCheckCacheDuration = healthCacheDuration.Value;
+
+                var healthTimeout = configuration.GetValue<TimeSpan?>(SqlServerMessageStoreOptions.HealthCheckTimeoutKey);
+                if (healthTimeout is not null)
+                    options.HealthCheckTimeout = healthTimeout.Value;
             })
             .Configure(configure)
             .Validate(o => !string.IsNullOrWhiteSpace(o.ConnectionString),
@@ -93,6 +101,10 @@ public static class SqlServerMessageStoreBuilderExtensions
                 $"SqlServerMessageStoreOptions.RetentionInterval ('{SqlServerMessageStoreOptions.RetentionIntervalKey}') must be greater than zero and at most 49 days.")
             .Validate(o => o.SchemaUpgradeTimeoutSeconds >= 0,
                 $"SqlServerMessageStoreOptions.SchemaUpgradeTimeoutSeconds ('{SqlServerMessageStoreOptions.SchemaUpgradeTimeoutKey}') must be zero (no limit) or a number of seconds.")
+            .Validate(o => o.HealthCheckCacheDuration >= TimeSpan.Zero,
+                $"SqlServerMessageStoreOptions.HealthCheckCacheDuration ('{SqlServerMessageStoreOptions.HealthCheckCacheDurationKey}') can't be negative.")
+            .Validate(o => o.HealthCheckTimeout > TimeSpan.Zero,
+                $"SqlServerMessageStoreOptions.HealthCheckTimeout ('{SqlServerMessageStoreOptions.HealthCheckTimeoutKey}') must be greater than zero.")
             .ValidateOnStart();
 
         services.TryAddSingleton<SqlServerSchemaReadiness>();

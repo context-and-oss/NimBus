@@ -17,28 +17,37 @@ static class Container
     private const string DatabaseId = "MessageDatabase";
     private const string MessagesContainer = "messages";
 
-    public static async Task DeleteDocuments(CosmosDbClient dbClient, CommandArgument nameArg, List<string> statuses)
+    public static async Task<int> DeleteDocuments(CosmosDbClient dbClient, CommandArgument nameArg, List<string> statuses)
     {
-        await RemoveMessagesFromCosmosDB(dbClient, nameArg.Value!, statuses);
+        var outcome = await RemoveMessagesFromCosmosDB(dbClient, nameArg.Value!, statuses);
+        return outcome.ExitCode;
     }
 
-    public static async Task DeleteDocument(CosmosDbClient dbClient, CommandArgument nameArg, CommandArgument eventIdArg)
+    public static async Task<int> DeleteDocument(CosmosDbClient dbClient, CommandArgument nameArg, CommandArgument eventIdArg)
     {
-        await RemoveMessageFromCosmosDB(dbClient, nameArg.Value!, eventIdArg.Value!);
+        var outcome = await RemoveMessageFromCosmosDB(dbClient, nameArg.Value!, eventIdArg.Value!);
+        return outcome.ExitCode;
     }
 
-    public static async Task ResubmitMessages(ServiceBusClient serviceBusClient, CosmosDbClient dbClient, CommandArgument nameArg)
+    public static async Task<int> ResubmitMessages(ServiceBusClient serviceBusClient, CosmosDbClient dbClient, CommandArgument nameArg)
     {
-        await UpdateMessagesAndResubmit(serviceBusClient, dbClient, nameArg.Value!, ResolutionStatus.Failed);
+        var sender = new Sender(serviceBusClient.CreateSender(Constants.ManagerId));
+        var outcome = await UpdateMessagesAndResubmit(
+            dbClient,
+            @event => Resubmit(sender, @event, @event.EndpointId, @event.EventTypeId!, @event.MessageContent.EventContent!.EventJson),
+            nameArg.Value!,
+            ResolutionStatus.Failed);
+        return outcome.ExitCode;
     }
 
-    public static async Task SkipMessages(ServiceBusClient serviceBusClient, CosmosDbClient dbClient, CommandArgument nameArg, List<string> statuses, DateTime? before)
+    public static async Task<int> SkipMessages(ServiceBusClient serviceBusClient, CosmosDbClient dbClient, CommandArgument nameArg, List<string> statuses, DateTime? before)
     {
         await using var manager = new ManagerClient(serviceBusClient);
-        await SendSkipRequests(manager, dbClient, nameArg.Value!, statuses, before);
+        var outcome = await SendSkipRequests(manager, dbClient, nameArg.Value!, statuses, before);
+        return outcome.ExitCode;
     }
 
-    public static async Task DeleteMessages(CosmosClient cosmosClient, string to)
+    public static async Task<int> DeleteMessages(CosmosClient cosmosClient, string to)
     {
         var container = cosmosClient.GetDatabase(DatabaseId).GetContainer(MessagesContainer);
 
@@ -46,7 +55,7 @@ static class Container
         var query = new QueryDefinition("SELECT * FROM c WHERE " + string.Join(" AND ", conditions))
             .WithParameter("@to", to);
 
-        int count = 0;
+        var outcome = new BulkOutcome("deletions");
 
         await AnsiConsole.Status()
             .Spinner(Spinner.Known.Dots)
@@ -65,19 +74,21 @@ static class Container
                         if (id == null || eventId == null)
                             continue;
 
-                        await container.DeleteItemAsync<JObject>(id, new PartitionKey(eventId));
-                        count++;
-
-                        ctx.Status($"Deleting messages... ({count} deleted)");
-                        AnsiConsole.MarkupLine($"[dim]Deleted message {id.EscapeMarkup()}[/]");
+                        if (await outcome.RunAsync($"delete message {id}", () => container.DeleteItemAsync<JObject>(id, new PartitionKey(eventId))))
+                        {
+                            ctx.Status($"Deleting messages... ({outcome.Succeeded} deleted)");
+                            AnsiConsole.MarkupLine($"[dim]Deleted message {id.EscapeMarkup()}[/]");
+                        }
                     }
                 }
             });
 
-        AnsiConsole.MarkupLine($"[green]Deleted {count} message(s) with To={to.EscapeMarkup()}[/]");
+        AnsiConsole.MarkupLine($"[green]Deleted {outcome.Succeeded} message(s) with To={to.EscapeMarkup()}[/]");
+        outcome.WriteSummary();
+        return outcome.ExitCode;
     }
 
-    public static async Task CopyEndpointData(CosmosClient sourceClient, CosmosClient targetClient, CommandArgument endpointNameArg, DateTime? from, DateTime? to, List<string> statuses, int? batchSize = null)
+    public static async Task<int> CopyEndpointData(CosmosClient sourceClient, CosmosClient targetClient, CommandArgument endpointNameArg, DateTime? from, DateTime? to, List<string> statuses, int? batchSize = null)
     {
         var endpointName = endpointNameArg.Value!;
         CosmosContainerDefaults.EnsureNotReservedEndpointId(endpointName);
@@ -92,20 +103,23 @@ static class Container
         var targetEndpointContainer =
             (await targetDb.CreateContainerIfNotExistsAsync(CosmosContainerDefaults.EndpointContainer(endpointName))).Container;
 
+        var outcome = new BulkOutcome("document copies");
         var copiedEventIds = new HashSet<string>();
         var eventCount = await CopyDocuments(
             sourceEndpointContainer,
             targetEndpointContainer,
             BuildEventQuery(from, to, statuses),
             "event",
-            doc =>
+            doc => doc["id"]?.ToString() ?? "unknown",
+            outcome,
+            batchSize,
+            onCopied: doc =>
             {
+                // Only an event that copied brings its messages along.
                 var eventId = doc["event"]?["EventId"]?.ToString();
                 if (eventId != null)
                     copiedEventIds.Add(eventId);
-                return doc["id"]?.ToString() ?? "unknown";
-            },
-            batchSize);
+            });
 
         var sourceMessagesContainer = sourceDb.GetContainer(MessagesContainer);
         var targetMessagesContainer = (await targetDb.CreateContainerIfNotExistsAsync(MessagesContainer, "/eventId")).Container;
@@ -116,10 +130,13 @@ static class Container
             BuildMessageQuery(endpointName, from, to),
             "message",
             doc => doc["id"]?.ToString() ?? "unknown",
+            outcome,
             batchSize,
-            copiedEventIds);
+            eventIdFilter: copiedEventIds);
 
         AnsiConsole.MarkupLine($"[green]Copy complete: {eventCount} events + {messageCount} messages[/]");
+        outcome.WriteSummary();
+        return outcome.ExitCode;
     }
 
     // Deleting the event a session is blocked on (a failure, or a pending hand-off) would leave the
@@ -133,9 +150,9 @@ static class Container
         return true;
     }
 
-    internal static async Task<int> RemoveMessagesFromCosmosDB(IMessageTrackingStore dbClient, string endpoint, List<string> statuses)
+    internal static async Task<BulkOutcome> RemoveMessagesFromCosmosDB(IMessageTrackingStore dbClient, string endpoint, List<string> statuses)
     {
-        int kept = 0;
+        var outcome = new BulkOutcome("deletions");
         AnsiConsole.MarkupLine("[blue]Removing messages in CosmosDB...[/]");
 
         string? continuationToken = string.Empty;
@@ -153,13 +170,12 @@ static class Container
             {
                 if (KeepsBlockingEvent(@event))
                 {
-                    kept++;
+                    outcome.Keep();
                     continue;
                 }
 
                 AnsiConsole.MarkupLine($"[dim]Removing message with EventId {@event.EventId.EscapeMarkup()} from DB[/]");
-                bool messageRemovedFromDb = await dbClient.RemoveMessage(@event.EventId, @event.SessionId!, endpoint);
-                if (messageRemovedFromDb)
+                if (await outcome.RunAsync($"remove event {@event.EventId}", () => dbClient.RemoveMessage(@event.EventId, @event.SessionId!, endpoint)))
                 {
                     AnsiConsole.MarkupLine("[green]Removed message from DB[/]");
                 }
@@ -167,12 +183,13 @@ static class Container
         }
         while (continuationToken != null);
 
-        return kept;
+        outcome.WriteSummary();
+        return outcome;
     }
 
-    static async Task UpdateMessagesAndResubmit(ServiceBusClient serviceBusClient, CosmosDbClient dbClient, string endpoint, ResolutionStatus resolutionStatus)
+    internal static async Task<BulkOutcome> UpdateMessagesAndResubmit(IMessageTrackingStore dbClient, Func<UnresolvedEvent, Task> resubmit, string endpoint, ResolutionStatus resolutionStatus)
     {
-        var sender = new Sender(serviceBusClient.CreateSender(Constants.ManagerId));
+        var outcome = new BulkOutcome("resubmissions");
 
         AnsiConsole.MarkupLine("[blue]Updating status for messages in CosmosDB...[/]");
 
@@ -194,20 +211,27 @@ static class Container
                     @event.ResolutionStatus = resolutionStatus;
                     @event.MessageType = MessageType.EventRequest;
                     AnsiConsole.MarkupLine($"[dim]Updating message with EventId {@event.EventId.EscapeMarkup()} from DB[/]");
-                    bool messageUpdated = await dbClient.UploadFailedMessage(@event.EventId, @event.SessionId!, endpoint, @event);
-                    if (messageUpdated)
+                    await outcome.RunAsync($"resubmit event {@event.EventId}", async () =>
                     {
+                        if (!await dbClient.UploadFailedMessage(@event.EventId, @event.SessionId!, endpoint, @event))
+                            return false;
+
                         AnsiConsole.MarkupLine($"[green]Updated message as Failed[/]");
-                        await Resubmit(sender, @event, @event.EndpointId, @event.EventTypeId!, @event.MessageContent.EventContent!.EventJson);
-                    }
+                        await resubmit(@event);
+                        return true;
+                    });
                 }
                 else
                 {
+                    outcome.Keep();
                     AnsiConsole.MarkupLine($"[yellow]Message {@event.EventId.EscapeMarkup()} is not old enough[/]");
                 }
             }
         }
         while (continuationToken != null);
+
+        outcome.WriteSummary();
+        return outcome;
     }
 
     static Task Resubmit(Sender sender, UnresolvedEvent errorResponse, string endpoint, string eventTypeId, string? eventJson)
@@ -237,7 +261,7 @@ static class Container
     // Sends the endpoint a SkipRequest per matching event, as the WebApp's Skip does: only the
     // endpoint can clear a session's block, so writing Skipped to the store would leave the
     // session blocked (#287). The Resolver records Skipped from the endpoint's SkipResponse.
-    internal static async Task<int> SendSkipRequests(IManagerClient manager, IMessageTrackingStore dbClient, string endpoint, List<string> resolutionStatus, DateTime? before)
+    internal static async Task<BulkOutcome> SendSkipRequests(IManagerClient manager, IMessageTrackingStore dbClient, string endpoint, List<string> resolutionStatus, DateTime? before)
     {
         if (before.HasValue)
             AnsiConsole.MarkupLine($"[blue]Finding messages updated before {before.Value:u} to skip...[/]");
@@ -270,10 +294,10 @@ static class Container
 
         AnsiConsole.MarkupLine($"[blue]Sending skips for {events.Count} messages[/]");
 
-        int sent = 0;
+        var outcome = new BulkOutcome("skips");
         foreach (var @event in events)
         {
-            try
+            var sent = await outcome.RunAsync($"skip message {@event.EventId}", async () =>
             {
                 // Parent the skip to the row's latest message, as the WebApp does.
                 var message = (string.IsNullOrEmpty(@event.LastMessageId) ? null : await dbClient.GetMessage(@event.EventId, @event.LastMessageId))
@@ -288,22 +312,20 @@ static class Container
                 var eventTypeId = string.IsNullOrEmpty(message.EventTypeId) ? @event.EventTypeId! : message.EventTypeId;
 
                 await manager.Skip(message, endpoint, eventTypeId);
-                sent++;
+            });
+
+            if (sent)
                 AnsiConsole.MarkupLine($"[green]Sent skip for message {@event.EventId.EscapeMarkup()}[/]");
-            }
-            catch (Exception ex)
-            {
-                AnsiConsole.MarkupLine($"[red]Could not skip message {@event.EventId.EscapeMarkup()}: {ex.Message.EscapeMarkup()}[/]");
-            }
         }
 
-        AnsiConsole.MarkupLine($"[blue]Sent {sent} of {events.Count} skips. Each shows as Skipped once the endpoint has handled it.[/]");
-        return sent;
+        AnsiConsole.MarkupLine($"[blue]Sent {outcome.Succeeded} of {events.Count} skips. Each shows as Skipped once the endpoint has handled it.[/]");
+        outcome.WriteSummary();
+        return outcome;
     }
 
-    internal static async Task<int> RemoveMessageFromCosmosDB(IMessageTrackingStore dbClient, string endpoint, string eventId)
+    internal static async Task<BulkOutcome> RemoveMessageFromCosmosDB(IMessageTrackingStore dbClient, string endpoint, string eventId)
     {
-        int kept = 0;
+        var outcome = new BulkOutcome("deletions");
         AnsiConsole.MarkupLine("[blue]Removing messages in CosmosDB...[/]");
 
         string? continuationToken = string.Empty;
@@ -321,13 +343,12 @@ static class Container
             {
                 if (KeepsBlockingEvent(@event))
                 {
-                    kept++;
+                    outcome.Keep();
                     continue;
                 }
 
                 AnsiConsole.MarkupLine($"[dim]Removing message with EventId {@event.EventId.EscapeMarkup()} from DB[/]");
-                bool messageRemovedFromDb = await dbClient.RemoveMessage(@event.EventId, @event.SessionId!, endpoint);
-                if (messageRemovedFromDb)
+                if (await outcome.RunAsync($"remove event {@event.EventId}", () => dbClient.RemoveMessage(@event.EventId, @event.SessionId!, endpoint)))
                 {
                     AnsiConsole.MarkupLine("[green]Removed message from DB[/]");
                 }
@@ -335,7 +356,8 @@ static class Container
         }
         while (continuationToken != null);
 
-        return kept;
+        outcome.WriteSummary();
+        return outcome;
     }
 
     static QueryDefinition BuildEventQuery(DateTime? from, DateTime? to, List<string> statuses)
@@ -387,8 +409,10 @@ static class Container
         QueryDefinition query,
         string label,
         Func<JObject, string> getDocId,
+        BulkOutcome outcome,
         int? batchSize = null,
-        HashSet<string>? eventIdFilter = null)
+        HashSet<string>? eventIdFilter = null,
+        Action<JObject>? onCopied = null)
     {
         int count = 0;
 
@@ -414,8 +438,11 @@ static class Container
                         doc.Remove("ttl");
 
                         var id = getDocId(doc);
-                        await target.UpsertItemAsync(doc);
+                        if (!await outcome.RunAsync($"copy {label} {id}", () => target.UpsertItemAsync(doc)))
+                            continue;
+
                         count++;
+                        onCopied?.Invoke(doc);
 
                         ctx.Status($"Copying {label}s... ({count} copied)");
                         AnsiConsole.MarkupLine($"[dim]Copied {label} {id.EscapeMarkup()}[/]");

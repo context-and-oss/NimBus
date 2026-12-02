@@ -843,9 +843,26 @@ Both extensions hang off `IHealthChecksBuilder` and resolve their client from DI
 
 ```csharp
 var healthChecks = services.AddHealthChecks()
-    .AddServiceBusHealthCheck();   // checks ServiceBusClient.IsClosed
+    .AddServiceBusHealthCheck();   // peeks one message on the Resolver's subscription
 healthChecks.AddCosmosDbHealthCheck();  // calls ReadAccountAsync
 ```
+
+The SQL Server provider registers `SqlServerMessageStoreHealthCheck` with
+`AddSqlServerMessageStore()`; add it with `AddCheck<SqlServerMessageStoreHealthCheck>(...)`.
+
+Each check reaches its dependency, caches the result (healthy or not) for 30 seconds so
+frequent `/health` and `/ready` hits don't each make a round trip, and reports Unhealthy when
+the round trip takes longer than 5 seconds. Keep the timeout below your orchestrator's probe
+interval.
+
+| Check | Probe | Configure |
+|---|---|---|
+| `servicebus` | Peeks one message (`PeekMessageAsync`) on an entity the app can read. It needs only the `Listen` claim (`Azure Service Bus Data Receiver` or `Data Owner`), and locks or changes nothing. A broker outage, DNS or network failure, revoked access or a missing entity reports Unhealthy. | `AddServiceBusHealthCheck(o => { o.EntityPath = "Resolver"; o.SubscriptionName = "Resolver"; o.CacheDuration = ...; o.Timeout = ...; })`. Set `SubscriptionName = null` to peek a queue. |
+| `cosmosdb` | `CosmosClient.ReadAccountAsync` | `AddCosmosDbHealthCheck(o => { o.CacheDuration = ...; o.Timeout = ...; })` |
+| `sqlserver-messagestore` | Opens a connection and checks the schema's DbUp journal | `NimBus:SqlServer:HealthCheckCacheDuration` and `NimBus:SqlServer:HealthCheckTimeout`, or `options.HealthCheckCacheDuration` and `options.HealthCheckTimeout` |
+
+The checks keep their cache in the instance, so register them as singletons; the extensions
+above do.
 
 ### Checking whether the platform is alive
 
