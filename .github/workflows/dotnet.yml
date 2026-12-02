@@ -179,20 +179,22 @@ jobs:
           fi
         done
         exit $failed
-    - name: Live Inbox and IntegrationIntelligence suites must not skip
+    - name: Live Inbox (SQL Server, Azure Tables) and IntegrationIntelligence suites must not skip
       # The same evidence gate for the other live suites (the SQL Server outbox is gated in
-      # the step above). Each one skips itself with Assert.Inconclusive when
-      # NIMBUS_SQL_TEST_CONNECTION (or, for the IntegrationIntelligence cosmos DataRow,
-      # NIMBUS_COSMOS_TEST_CONNECTION) is missing, which would report green without touching
-      # SQL Server or Cosmos. The job supplies both, so every test in these assemblies must
-      # execute; the gate is assembly-wide. No suite is excluded. Like the gates above it reads
-      # the trx files of the Test step and checks each assembly on its own, reporting every
-      # failing assembly before it fails the step.
+      # the step above). Each one skips itself with Assert.Inconclusive when its store is not
+      # configured: NIMBUS_SQL_TEST_CONNECTION for the SQL Server inbox and IntegrationIntelligence
+      # (NIMBUS_COSMOS_TEST_CONNECTION for its cosmos DataRow), and NIMBUS_TABLE_TEST_CONNECTION
+      # (the Azurite service) for the Azure Tables inbox. A skipped suite would report green
+      # without touching SQL Server, Cosmos or Table storage. The job supplies all three, so
+      # every test in these assemblies must execute; the gate is assembly-wide. Like the gates
+      # above it reads the trx files of the Test step and checks each assembly on its own,
+      # reporting every failing assembly before it fails the step.
       if: always()
       run: |
         failed=0
         for suite in \
           NimBus.Inbox.SqlServer.Tests \
+          NimBus.Inbox.AzureTables.Tests \
           NimBus.Extensions.IntegrationIntelligence.Tests; do
           dll=$(echo "$suite" | tr '[:upper:]' '[:lower:]').dll
           trx=$(grep -ril --include='*.trx' "$dll" TestResults | head -1)
