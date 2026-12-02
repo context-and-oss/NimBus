@@ -1,9 +1,11 @@
 using Azure.Messaging.ServiceBus;
+using CrmErpDemo.Contracts.Demo.Traffic;
 using CrmErpDemo.Contracts.E2E;
 using CrmErpDemo.Contracts.Security;
 using Erp.Api;
 using Erp.Api.Endpoints;
 using Erp.Api.HandoffMode;
+using Erp.Api.Traffic;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -38,6 +40,10 @@ builder.Services.AddSingleton<HandoffModeState>();
 builder.Services.AddSingleton<HandoffJobTracker>();
 builder.Services.AddSingleton<AlertsState>();
 builder.Services.AddSingleton<EndpointAlertWebhookState>();
+
+// Simulated ERP users (the Traffic panel in erp-web): a usage pattern drives customer and contact
+// activity through this API's own routes.
+builder.Services.AddDemoTraffic<ErpTrafficActions>();
 
 // ERP hosts the outbox dispatcher (the Functions adapter doesn't host long-running polling).
 builder.Services.AddNimBusSqlServerOutbox(erpConnectionString);

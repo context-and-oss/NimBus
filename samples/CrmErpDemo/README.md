@@ -67,6 +67,7 @@ graph TB
 - **Session-based ordering** — `[SessionKey(nameof(AccountId))]` keeps the round-trip `CrmAccountCreated → ErpCustomerCreated → link-erp` ordered for each account.
 - **[A retry rule on ERP](#a-failure-nimbus-retries-by-itself-retry-rule-showcase)** — `Erp.Adapter.Functions` retries one kind of failure, a rate-limited call, three times before the message is recorded as Failed; every other failure waits for an operator on its first attempt.
 - **Operator surface** — reuses the existing `NimBus.WebApp` + Resolver from the main repo for full audit trail and resubmit/skip.
+- **[Simulated traffic](#showcase-simulated-traffic-usage-patterns)** — crm-api and erp-api each play simulated users following a usage pattern (business day, bursts or batch import), set independently from each web app, with no browser needed.
 - **Inbox deduplication on CRM** — `Crm.Adapter` opts into platform-level dedup (`UseInbox`, SQL store in the crm DB); redelivery of the same broker `MessageId` is skipped as `DuplicateDetected`, contrasting with ERP's application-level idempotent upserts. Operator resubmit uses a new message identity.
 - **[Azure Table Storage inbox on DataPlatform](#showcase-azure-table-storage-inbox-dataplatformendpoint)** — the Functions adapter keeps receipts in its host storage account. The duplicate-delivery scenario checks handler logs, Resolver history and both table rows.
 - **Request/reply (synchronous credit check)** — CRM asks ERP for a customer's credit standing via `PublisherClient.Request` and gets a typed answer back over the `CrmEndpoint-reply` session subscription.
@@ -513,6 +514,43 @@ The databases don't use the serverless free offer, which is Aspire's default for
 
 For the full classification of error types in an adapter (transient redelivery, retry, immediate dead-letter, validation rejection) and how each path is recorded by the Resolver, see [`docs/error-handling.md`](../../docs/error-handling.md).
 
+## Showcase: Simulated traffic (usage patterns)
+
+crm-api and erp-api can each play simulated users, so the demo has traffic without anyone
+clicking: create, edit and delete accounts and contacts on CRM, customers and contacts on ERP.
+The users call the API's own routes over loopback (`CrmErpDemo.Contracts/Demo/Traffic/`), so every
+action publishes its event exactly as one made in the web app does: CRM directly, ERP through the
+outbox. Each simulated call is also a request in the Aspire dashboard or, in Azure, in Application
+Insights. The traffic runs in the API, not the browser, so it keeps going when the browser closes;
+it is held in memory, so an API restart stops it.
+
+The **Simulated traffic** section of each app's **Demo controls** pane starts and stops it and
+picks the pattern. The two apps are set independently, so CRM can run a business day while ERP
+runs nightly imports.
+
+| Pattern | Shape | Settings |
+|---|---|---|
+| **Business day** | A working day compressed into a short cycle: quiet night (5% of the peak), morning ramp, peak by 10:00, lunch dip to 50%, afternoon at 90%, evening ramp down | Peak rate, how long one day lasts (2–60 min) |
+| **Bursts** | A background rate, then the peak rate for a while at the start of every cycle | Peak rate, burst every 1–15 min, burst length, rate between bursts (0–50% of the peak) |
+| **Batch import** | A batch of creates at the peak rate at the start of every cycle, then nothing | Peak rate, records per import, import every 1–30 min |
+
+The panel draws the pattern over one cycle with a marker at now, and shows the current phase
+(such as `10:24 Morning peak` or `Importing 23/50`), the rate, and how many actions the
+simulated users did or had rejected. The peak rate goes from 10 to 300 actions a minute; every
+action is a real round-trip and SQL write, so the Azure demo's Basic databases set the ceiling.
+crm-web keeps **Sloppy data entry** (see [Failures that come from the data](#failures-that-come-from-the-data)).
+`GET` and `PUT /api/admin/traffic` on each API do the same as the panel.
+
+### Manual smoke flow
+
+1. In **crm-web**, set *Business day*, peak 120/min, one day lasts 2 min, and **Start traffic**.
+2. In **erp-web**, set *Batch import*, 20 records, every 2 min, and **Start traffic**.
+3. Watch the phases change in both panels: CRM runs through its day every two minutes, and ERP
+   imports 20 customers and contacts, then waits.
+4. Open **nimbus-ops** → Monitor or Flow: `CrmAccount*`/`CrmContact*` traffic rises and falls with
+   the day, and `ErpCustomerCreated`/`ErpContactCreated` arrive in batches.
+5. Close both browsers and open them again: the traffic is still running.
+
 ## Showcase: PendingHandoff (async ERP imports)
 
 NimBus's PendingHandoff feature ([ADR-012](../../docs/adr/012-pending-handoff.md)) lets a subscriber handler signal "work is in flight on an external system" via `ctx.MarkPendingHandoff(reason, externalJobId, expectedBy)` and return normally — the inbound message is settled, the session blocks for siblings, the audit row reads `Pending` + `PendingSubStatus = "Handoff"`, and settlement happens later via `IHandoffClient.CompleteAsync` / `FailAsync` without re-invoking the user handler. This demo wires the feature onto the ERP adapter's `CrmAccountCreated` handler so the lifecycle (Pending badge, deferred siblings, completion replay, failure + operator Skip) is visible end-to-end in the AppHost.
@@ -697,7 +735,7 @@ evidence and the payload agree.
 
 **A country ERP does not accept.** ERP takes a customer from CRM only with an ISO 3166-1 alpha-2
 country (`Erp.Api/Validation/CountryCodes.cs`); CRM does not check. Type `UK` as an account's
-country in crm-web, or switch **Sloppy data entry** on under *Simulated activity* so about one in
+country in crm-web, or switch **Sloppy data entry** on under *Simulated traffic* so about one in
 five simulated accounts gets it. CRM saves and publishes the account as typed, ERP answers 422, and
 the message fails on ErpEndpoint with `CountryCode 'UK' is not an ISO 3166-1 alpha-2 country code`.
 Error mode stays off for this. The way out is the one a real integration has: correct the country
@@ -777,7 +815,7 @@ crm-web ("CRM API outage" toggle)
 ### Manual smoke flow
 
 1. AppHost up → open **crm-web** → the Circuit breaker section of Demo controls reads **Circuit closed**.
-2. Switch on **Simulate** (or create accounts by hand) to drive steady CRM → ERP → CRM traffic.
+2. Start **Simulated traffic** (or create accounts by hand) to drive CRM → ERP → CRM traffic.
 3. Flip **CRM API outage: ON**. Handlers fail; within ~15–30 s the panel flips to **Open** —
    crm-adapter's log shows "Pausing NimBus receiver …", and **nimbus-ops** shows the few failed
    sessions from before the pause (no flood: the receiver stopped consuming).
@@ -1052,7 +1090,7 @@ the Nordic hub never receives a German account.
 
 **crm-web** shows the routing under the **Country code** field while you type, from
 `GET /api/regional-hubs`, which reads the hub list from the same endpoint declarations.
-**Generate fake data** and the simulator only produce hub countries, so the unrouted
+**Generate fake data** and simulated CRM traffic only produce hub countries, so the unrouted
 dead-letter happens when you ask for it.
 
 ### Manual smoke flow

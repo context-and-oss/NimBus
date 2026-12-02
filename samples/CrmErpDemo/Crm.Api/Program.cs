@@ -2,6 +2,8 @@ using Crm.Api;
 using CrmErpDemo.Contracts.E2E;
 using CrmErpDemo.Contracts.Security;
 using Crm.Api.Endpoints;
+using Crm.Api.Traffic;
+using CrmErpDemo.Contracts.Demo.Traffic;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -47,6 +49,10 @@ builder.Services.AddSingleton<CircuitStateStore>();
 
 // CloudEvents partner showcase: the switch that turns partner-portal's recurring leads on and off.
 builder.Services.AddSingleton(new PartnerLeadsState(PartnerLeadsState.EnabledAtStart(builder.Configuration)));
+
+// Simulated CRM users (the Traffic panel in crm-web): a usage pattern drives account and contact
+// activity through this API's own routes.
+builder.Services.AddDemoTraffic<CrmTrafficActions>();
 
 // CORS for the Vite SPA.
 builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
