@@ -91,6 +91,18 @@ parameters:
     displayName: "Flex Consumption Resolver instances kept warm, 0-1000 (empty = 0, scale to zero; billed while idle)"
     type: string
     default: ""
+  - name: monitorDiagnostics
+    displayName: "Diagnostic settings: off | audit | all (empty = audit; all can cost more than the resources)"
+    type: string
+    default: ""
+  - name: monitorRetentionDays
+    displayName: "Retention of the NimBus Log Analytics workspace, 30-730 days (empty = existing, else 30)"
+    type: string
+    default: ""
+  - name: monitorWorkspaceId
+    displayName: "Existing Log Analytics workspace resource id (empty = log-{solution}-{environment})"
+    type: string
+    default: ""
 
 pool:
   ${{ if eq(parameters.agentPool, '') }}:
@@ -139,6 +151,9 @@ steps:
       NB_SERVICE_BUS_NAMESPACE_NAME: ${{ parameters.serviceBusNamespaceName }}
       NB_DNS_WAIT: ${{ parameters.dnsWait }}
       NB_RESOLVER_ALWAYS_READY: ${{ parameters.resolverAlwaysReady }}
+      NB_MONITOR_DIAGNOSTICS: ${{ parameters.monitorDiagnostics }}
+      NB_MONITOR_RETENTION_DAYS: ${{ parameters.monitorRetentionDays }}
+      NB_MONITOR_WORKSPACE_ID: ${{ parameters.monitorWorkspaceId }}
     inputs:
       azureSubscription: ${{ parameters.azureServiceConnection }}
       scriptType: bash
@@ -163,6 +178,9 @@ steps:
         if [ -n "$NB_MANAGEMENT_PLAN_SKU" ]; then EXTRA_ARGS+=(--management-plan-sku "$NB_MANAGEMENT_PLAN_SKU"); fi
         if [ -n "$NB_LOCATION" ]; then EXTRA_ARGS+=(--location "$NB_LOCATION"); fi
         if [ -n "$NB_RESOLVER_ALWAYS_READY" ]; then EXTRA_ARGS+=(--resolver-always-ready "$NB_RESOLVER_ALWAYS_READY"); fi
+        if [ -n "$NB_MONITOR_DIAGNOSTICS" ]; then EXTRA_ARGS+=(--monitor-diagnostics "$NB_MONITOR_DIAGNOSTICS"); fi
+        if [ -n "$NB_MONITOR_RETENTION_DAYS" ]; then EXTRA_ARGS+=(--monitor-retention-days "$NB_MONITOR_RETENTION_DAYS"); fi
+        if [ -n "$NB_MONITOR_WORKSPACE_ID" ]; then EXTRA_ARGS+=(--monitor-workspace-id "$NB_MONITOR_WORKSPACE_ID"); fi
         dotnet run --project src/NimBus.CommandLine --no-build -c Release -- \
           setup \
           --solution-id "$NB_SOLUTION_ID" \

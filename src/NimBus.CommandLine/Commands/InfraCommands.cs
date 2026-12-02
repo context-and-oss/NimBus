@@ -43,6 +43,7 @@ internal static class InfraCommands
                 var networkOptions = NetworkCommandOptions.Register(applyCommand);
                 var alertMailOptions = AlertMailCommandOptions.Register(applyCommand);
                 var alertWebhookOptions = AlertWebhookCommandOptions.Register(applyCommand);
+                var monitorOptions = MonitorCommandOptions.Register(applyCommand);
 
                 applyCommand.OnExecuteAsync(async cancellationToken =>
                 {
@@ -61,6 +62,7 @@ internal static class InfraCommands
                     var secrets = DeploymentSecrets.Load();
                     var alertMail = alertMailOptions.Build(secrets);
                     var alertWebhook = alertWebhookOptions.Build(secrets);
+                    var monitor = monitorOptions.Build();
 
                     if (providerChoice == StorageProviderChoice.SqlServer)
                     {
@@ -95,7 +97,8 @@ internal static class InfraCommands
                         AlertMail: alertMail,
                         FuncStorageAccountName: funcStorageAccountName.Value(),
                         AlertWebhook: alertWebhook,
-                        ResolverAlwaysReady: resolverAlwaysReadyValue);
+                        ResolverAlwaysReady: resolverAlwaysReadyValue,
+                        Monitor: monitor);
 
                     await deployer.ApplyAsync(options, cancellationToken).ConfigureAwait(false);
                     return 0;

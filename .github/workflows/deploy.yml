@@ -60,6 +60,21 @@ on:
         required: false
         type: string
         default: ""
+      monitor-diagnostics:
+        description: "Diagnostic settings: off | audit | all (empty = audit; all can cost more than the resources)"
+        required: false
+        type: string
+        default: ""
+      monitor-retention-days:
+        description: "Retention of the NimBus Log Analytics workspace, 30-730 days (empty = existing, else 30)"
+        required: false
+        type: string
+        default: ""
+      monitor-workspace-id:
+        description: "Existing Log Analytics workspace resource id (empty = log-{solution}-{environment})"
+        required: false
+        type: string
+        default: ""
 
 # Private networking (docs/private-networking.md) is configured per GitHub environment
 # with these variables, all optional: NB_NETWORK_MODE, NB_PRIVATE_ENDPOINT_SUBNET_ID,
@@ -123,6 +138,9 @@ jobs:
           NB_SERVICE_BUS_CAPACITY: ${{ vars.NB_SERVICE_BUS_CAPACITY }}
           NB_SERVICE_BUS_NAMESPACE_NAME: ${{ vars.NB_SERVICE_BUS_NAMESPACE_NAME }}
           NB_RESOLVER_ALWAYS_READY: ${{ inputs.resolver-always-ready }}
+          NB_MONITOR_DIAGNOSTICS: ${{ inputs.monitor-diagnostics }}
+          NB_MONITOR_RETENTION_DAYS: ${{ inputs.monitor-retention-days }}
+          NB_MONITOR_WORKSPACE_ID: ${{ inputs.monitor-workspace-id }}
           NB_DNS_WAIT: ${{ vars.NB_DNS_WAIT }}
         run: |
           EXTRA_ARGS=()
@@ -145,6 +163,9 @@ jobs:
           if [ -n "$NB_MANAGEMENT_PLAN_SKU" ]; then EXTRA_ARGS+=(--management-plan-sku "$NB_MANAGEMENT_PLAN_SKU"); fi
           if [ -n "$NB_LOCATION" ]; then EXTRA_ARGS+=(--location "$NB_LOCATION"); fi
           if [ -n "$NB_RESOLVER_ALWAYS_READY" ]; then EXTRA_ARGS+=(--resolver-always-ready "$NB_RESOLVER_ALWAYS_READY"); fi
+          if [ -n "$NB_MONITOR_DIAGNOSTICS" ]; then EXTRA_ARGS+=(--monitor-diagnostics "$NB_MONITOR_DIAGNOSTICS"); fi
+          if [ -n "$NB_MONITOR_RETENTION_DAYS" ]; then EXTRA_ARGS+=(--monitor-retention-days "$NB_MONITOR_RETENTION_DAYS"); fi
+          if [ -n "$NB_MONITOR_WORKSPACE_ID" ]; then EXTRA_ARGS+=(--monitor-workspace-id "$NB_MONITOR_WORKSPACE_ID"); fi
           dotnet run --project src/NimBus.CommandLine --no-build -c Release -- \
             infra apply \
             --solution-id "$NB_SOLUTION_ID" \

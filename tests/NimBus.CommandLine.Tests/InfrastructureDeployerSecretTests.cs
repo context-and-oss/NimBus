@@ -45,7 +45,9 @@ public sealed class InfrastructureDeployerSecretTests
         }
 
         Assert.AreEqual(sqlPassword, azureCli.Deployments[0].SecureParameters["sqlAdminPassword"]);
-        Assert.AreEqual(RecordingAzureCliRunner.InstrumentationKey, azureCli.Deployments[1].SecureParameters["instrumentationKey"]);
+        // The deprecated, ignored instrumentationKey is no longer read or passed.
+        Assert.IsFalse(azureCli.Deployments[1].SecureParameters.ContainsKey("instrumentationKey"));
+        Assert.DoesNotContain(c => c.Contains("instrumentationKey", StringComparer.Ordinal), azureCli.Commands);
         Assert.Contains(sqlPassword, azureCli.Deployments[1].SecureParameters["sqlConnectionString"], StringComparison.Ordinal);
         Assert.AreEqual(identityPassword, azureCli.Deployments[1].SecureParameters["identityAdminPassword"]);
     }

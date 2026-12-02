@@ -213,10 +213,11 @@ public sealed class DeploymentSecretTests
         var bicep = File.ReadAllText(Path.Combine(repositoryRoot, "deploy", "bicep", "deploy.webapp.bicep"))
             .ReplaceLineEndings("\n");
 
-        // The deprecated apiKey keeps its deprecation note and lint suppression between the
-        // decorator and the declaration. It stays secure for callers that still pass a key.
+        // The deprecated apiKey and instrumentationKey keep their deprecation note and lint
+        // suppression between the decorator and the declaration. They stay secure for callers
+        // that still pass a key.
         Assert.MatchesRegex(@"@secure\(\)\n(?:[@#].*\n)*param apiKey string", bicep);
-        Assert.Contains("@secure()\nparam instrumentationKey string", bicep, StringComparison.Ordinal);
+        Assert.MatchesRegex(@"@secure\(\)\n(?:[@#].*\n)*param instrumentationKey string = ''", bicep);
         Assert.Contains("@secure()\nparam sqlConnectionString string", bicep, StringComparison.Ordinal);
         Assert.Contains("@secure()\nparam identityAdminPassword string", bicep, StringComparison.Ordinal);
     }

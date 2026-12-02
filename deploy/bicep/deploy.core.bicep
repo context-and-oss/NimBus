@@ -29,6 +29,7 @@ param funcStorageLocation string = ''
 param managementAppServicePlanLocation string = ''
 param coreAppServicePlanLocation string = ''
 param resolverFunctionAppLocation string = ''
+param logAnalyticsLocation string = ''
 
 // Storage provider selection. 'cosmos' (default, backwards-compatible) provisions a
 // Cosmos DB account. 'sqlserver' skips Cosmos and may optionally provision Azure SQL
@@ -218,6 +219,44 @@ param alertWebhookSigningKey string = ''
 param alertWebhookBearerTokens array = []
 
 //##############################################
+// Azure Monitor (production hardening part 1)
+//##############################################
+
+// How much each resource sends to the Log Analytics workspace through its diagnostic setting.
+// 'audit' (default): audit and operational logs plus metrics. 'all': every log category,
+// including Cosmos DB data-plane requests, which on a busy account can cost more than the
+// database itself. 'off': no diagnostic settings are created (existing ones are not deleted).
+@allowed([
+  'off'
+  'audit'
+  'all'
+])
+param monitorDiagnostics string = 'audit'
+
+// Retention of the workspace NimBus creates. The CLI passes an existing workspace's retention
+// when the option is not given, so a redeployment never shortens it.
+@minValue(4)
+@maxValue(730)
+param monitorRetentionDays int = 30
+
+// An existing Log Analytics workspace (resource id) to use instead of creating
+// log-{solutionId}-{environment}. NimBus then creates no workspace.
+param monitorWorkspaceId string = ''
+
+// The sku object of the existing NimBus workspace, passed by the CLI so a redeployment keeps a
+// commitment tier.
+param logAnalyticsSku object = {
+  name: 'PerGB2018'
+}
+
+// True when the Application Insights component already exists (the CLI passes this from its
+// resource discovery), with the workspace it already uses. An existing component keeps its
+// workspace, empty for a classic component, so telemetry never moves: attaching a workspace
+// cannot be undone. A new component uses the NimBus workspace.
+param appInsightsExists bool = false
+param appInsightsWorkspaceId string = ''
+
+//##############################################
 // Define names Azure resource names
 //##############################################
 var location = locationParam
@@ -259,6 +298,14 @@ var resolverFunctionAppName = 'func-${toLower(solutionId)}-${toLower(environment
 var effectiveFuncStorageAccountName = empty(funcStorageAccountName) ? 'st${toLower(solutionId)}${toLower(environment)}func' : funcStorageAccountName
 
 var appInsightsName = 'ai-${toLower(solutionId)}-${toLower(environment)}-global-tracelog'
+
+var logAnalyticsWorkspaceName = 'log-${toLower(solutionId)}-${toLower(environment)}${nameSuffix}'
+var createsWorkspace = empty(monitorWorkspaceId)
+var effectiveLogAnalyticsLocation = empty(logAnalyticsLocation) ? location : logAnalyticsLocation
+var effectiveWorkspaceId = createsWorkspace ? logAnalyticsWorkspace!.outputs.id : monitorWorkspaceId
+var componentWorkspaceId = appInsightsExists ? appInsightsWorkspaceId : effectiveWorkspaceId
+var diagnosticsWorkspaceId = monitorDiagnostics == 'off' ? '' : effectiveWorkspaceId
+var diagnosticsLevel = monitorDiagnostics == 'all' ? 'all' : 'audit'
 
 var isDevelopmentEnvironment = contains([
   'dev'
@@ -361,14 +408,25 @@ module privateDnsZones 'templates/privateDnsZones.bicep' = if (isPrivate && priv
 }
 
 //##############################################
-//# Create Application Insights (for global trace log)
+//# Log Analytics workspace and Application Insights
 //##############################################
+
+module logAnalyticsWorkspace 'templates/logAnalyticsWorkspace.bicep' = if (createsWorkspace) {
+  name: 'LogAnalyticsWorkspaceDeploy'
+  params: {
+    name: logAnalyticsWorkspaceName
+    location: effectiveLogAnalyticsLocation
+    retentionInDays: monitorRetentionDays
+    sku: logAnalyticsSku
+  }
+}
 
 module applicationinsights 'templates/applicationInsights.bicep' = {
   name: 'AppinsightsDeploy'
   params: {
     name: appInsightsName
     location: effectiveAppInsightsLocation
+    workspaceResourceId: componentWorkspaceId
   }
 }
 
@@ -544,7 +602,6 @@ var resolverappsettings = concat(sharedResolverSettings, elasticPremiumExtraSett
 // the ordinary settings array would retain their values in nested deployment
 // history even though sqlAdminPassword is a secure top-level parameter.
 var sharedResolverSecretSettings = {
-  GlobalTraceLogInstrKey: applicationinsights.outputs.instrumentationKey
   // NimBus.ServiceDefaults registers the Azure Monitor exporter only when
   // APPLICATIONINSIGHTS_CONNECTION_STRING is present, so both plan branches need
   // it. The Elastic Premium branch previously received only
@@ -777,3 +834,74 @@ module resolverRoleAssignments 'templates/roleAssignments.bicep' = {
     grantFuncStorageBlobAccess: resolverPlan == 'FlexConsumption'
   }
 }
+
+//##############################################
+//# Diagnostic settings (production hardening part 1)
+//##############################################
+
+module serviceBusDiagnostics 'templates/diagnostics/serviceBusDiagnostics.bicep' = {
+  name: 'ServiceBusDiagnosticsDeploy'
+  params: {
+    namespaceName: sbNamespace
+    workspaceId: diagnosticsWorkspaceId
+    level: diagnosticsLevel
+    isPremium: effectiveServiceBusSku == 'Premium'
+  }
+  dependsOn: [
+    serviceBusNamespace
+  ]
+}
+
+module cosmosDiagnostics 'templates/diagnostics/cosmosDbDiagnostics.bicep' = if (storageProvider == 'cosmos') {
+  name: 'CosmosDiagnosticsDeploy'
+  params: {
+    accountName: cosmosAccountName
+    workspaceId: diagnosticsWorkspaceId
+    level: diagnosticsLevel
+  }
+  dependsOn: [
+    cosmosAccount
+  ]
+}
+
+module sqlDiagnostics 'templates/diagnostics/sqlDatabaseDiagnostics.bicep' = if (storageProvider == 'sqlserver' && sqlMode == 'provision') {
+  name: 'SqlDiagnosticsDeploy'
+  params: {
+    serverName: effectiveSqlServerName
+    databaseName: sqlDbName
+    workspaceId: diagnosticsWorkspaceId
+    level: diagnosticsLevel
+  }
+  dependsOn: [
+    azureSql
+  ]
+}
+
+module funcStorageDiagnostics 'templates/diagnostics/storageDiagnostics.bicep' = {
+  name: 'FuncStorageDiagnosticsDeploy'
+  params: {
+    accountName: effectiveFuncStorageAccountName
+    workspaceId: diagnosticsWorkspaceId
+    level: diagnosticsLevel
+  }
+  dependsOn: [
+    funcstorageaccount
+  ]
+}
+
+module resolverDiagnostics 'templates/diagnostics/siteDiagnostics.bicep' = {
+  name: 'ResolverDiagnosticsDeploy'
+  params: {
+    siteName: resolverFunctionAppName
+    kind: 'functionapp'
+    workspaceId: diagnosticsWorkspaceId
+    level: diagnosticsLevel
+  }
+  dependsOn: [
+    resolverFunctionElastic
+    resolverFunctionFlex
+  ]
+}
+
+output logAnalyticsWorkspaceId string = effectiveWorkspaceId
+output appInsightsWorkspaceId string = componentWorkspaceId

@@ -9,7 +9,9 @@ One resource group holds everything for a `{solutionId}` + `{environment}` pair.
 | Resource | Name convention | Default SKU / configuration | Purpose |
 |---|---|---|---|
 | Service Bus namespace | `sb-{solutionId}-{environment}` (override: `--service-bus-namespace-name`) | **Standard** (topics are required; the Basic tier has no topics), minimum TLS 1.2. **Premium** (1 messaging unit by default) with `--network-mode private` | Messaging backbone — one topic per endpoint plus the Resolver topic |
-| Application Insights | `ai-{solutionId}-{environment}-global-tracelog` | `kind: web` component | Telemetry; the WebApp queries traces with its managed identity (Reader on the component) |
+| Application Insights | `ai-{solutionId}-{environment}-global-tracelog` | `kind: web`, workspace-based (ingestion into the Log Analytics workspace). An existing component keeps the workspace it already has, or stays classic | Telemetry; the WebApp queries traces with its managed identity (Reader on the component) |
+| Log Analytics workspace | `log-{solutionId}-{environment}` (not created with `--monitor-workspace-id`) | `PerGB2018`, 30 days retention (`--monitor-retention-days`), resource-context access. An existing workspace keeps its retention and pricing tier | Diagnostic settings and new Application Insights telemetry |
+| Diagnostic settings | `nimbus-diagnostics` on each resource | `--monitor-diagnostics audit` (default) on Service Bus, Cosmos DB or the SQL database, the Resolver's blob service, the Resolver and the WebApp. See [Azure Monitor](deployment.md#azure-monitor) for the categories | Resource logs and metrics in Log Analytics |
 | Cosmos DB account *(default storage provider)* | `cosmos-{solutionId}-{environment}` | Standard offer (provisioned throughput), Session consistency, single region; database `MessageDatabase` with containers `messages` (partition `/eventId`, TTL 90 days) and `audits` (TTL 1 year). The shared platform containers are declared in [`cosmosDB.bicep`](../deploy/bicep/templates/cosmosDB.bicep). The per-endpoint containers ([ADR-008](adr/008-per-endpoint-cosmos-containers.md)) are created by `nb topology apply` and `nb setup` through the control plane, one per catalog endpoint that does not have one yet; the apps cannot create them, because Entra data-plane RBAC does not allow container management | Message store + audit trail |
 | Azure SQL server + database *(only `--storage-provider sqlserver --sql-mode provision`)* | `sql-{solutionId}-{environment}` / `MessageDatabase` | **S0** (allowed: Basic/S0/S1/S2), TLS ≥ 1.2, public network access **enabled** with the `AllowAllWindowsAzureIps` (0.0.0.0) firewall rule | Message store alternative. The open Azure-services rule admits every Azure tenant; `--network-mode private` replaces it with a private endpoint ([Private networking](private-networking.md)) |
 | Storage account | `st{solutionId}{environment}func` | StorageV2, `Standard_LRS`, HTTPS-only; blob container `app-package-resolver` added on Flex Consumption | Functions host storage + Flex deployment package |
@@ -40,6 +42,9 @@ unmodified `nb setup` deploys.
 | Bicep parameter | `nb` option | Pipeline input (GitHub / Azure DevOps) | Default | What it changes |
 |---|---|---|---|---|
 | `resolverAlwaysReady` | `--resolver-always-ready` | `resolver-always-ready` / `resolverAlwaysReady` | `0` | Flex Consumption only: Resolver instances kept warm. Billed while idle; counts against the regional core quota |
+| `monitorDiagnostics` (also `deploy.webapp.bicep`) | `--monitor-diagnostics` | `monitor-diagnostics` / `monitorDiagnostics` | `audit` | Diagnostic settings on every NimBus resource; Log Analytics ingestion cost. `all` can cost more than the resources themselves |
+| `monitorRetentionDays` | `--monitor-retention-days` | `monitor-retention-days` / `monitorRetentionDays` | existing, else `30` | Retention of the NimBus workspace; longer retention costs more |
+| `monitorWorkspaceId` (also `deploy.webapp.bicep`) | `--monitor-workspace-id` | `monitor-workspace-id` / `monitorWorkspaceId` | empty (create `log-{solutionId}-{environment}`) | Sends to your workspace instead. The deploying identity needs write access to it, for example Log Analytics Contributor, to point diagnostic settings and a new component at it |
 
 ## Resource provider registrations
 
@@ -50,7 +55,8 @@ The deployment uses these resource providers:
 | `Microsoft.ServiceBus` | Namespace | Always |
 | `Microsoft.Web` | Plans, Function App, Web App | Always |
 | `Microsoft.Storage` | Functions storage | Always |
-| `Microsoft.Insights` | Application Insights | Always |
+| `Microsoft.Insights` | Application Insights, diagnostic settings | Always |
+| `Microsoft.OperationalInsights` | Log Analytics workspace | Always (unless `--monitor-workspace-id` names a workspace elsewhere) |
 | `Microsoft.DocumentDB` | Cosmos DB | `--storage-provider cosmos` (default) |
 | `Microsoft.Sql` | Azure SQL | `--storage-provider sqlserver --sql-mode provision` |
 | `Microsoft.EventGrid` | Optional storage-hook webhooks | Only if you use Event Grid storage hooks — nothing in the Bicep deploys Event Grid resources |
@@ -60,7 +66,7 @@ The deployment uses these resource providers:
 ARM registers a provider automatically on first use **only when the deploying identity holds the subscription-scoped `.../register/action` permission** (included in Contributor/Owner *at subscription scope*). A resource-group-scoped pipeline identity cannot register providers, so on a fresh subscription have an administrator pre-register once:
 
 ```bash
-for ns in Microsoft.ServiceBus Microsoft.Web Microsoft.Storage Microsoft.Insights Microsoft.DocumentDB Microsoft.EventGrid; do
+for ns in Microsoft.ServiceBus Microsoft.Web Microsoft.Storage Microsoft.Insights Microsoft.OperationalInsights Microsoft.DocumentDB Microsoft.EventGrid; do
   az provider register --namespace $ns
 done
 ```
@@ -78,6 +84,7 @@ For governance review — the Bicep grants the two system-assigned managed ident
 | Cosmos DB Operator *(Azure control plane; account keys remain inaccessible)* | `230815da-be43-4aae-9cb4-875f7bd000aa` | `MessageDatabase` | WebApp identity | Cosmos provider; required by Topology → Storage container cleanup |
 | Storage Blob Data Owner | `b7e6dc6d-f1e8-4753-8033-0f276bb0955b` | Functions storage account | Resolver identity | Flex Consumption plan (identity-based host storage + deployment package) |
 | Reader | `acdd72a7-3385-48ef-bd42-f606fba81ae7` | Application Insights component | WebApp identity | When `appInsightsAppId` is set (always through `nb`); the event logs endpoint queries Application Insights with Microsoft Entra ([details](authentication.md#application-insights-log-queries)) |
+| Log Analytics Reader | `73c42c96-874c-492b-b04d-ab87d138a893` | The component's Log Analytics workspace | WebApp identity | When the component is workspace-based and its workspace is in the deployment's resource group (a new deployment's `log-{solutionId}-{environment}`). A safeguard for the query path above |
 
 No secrets are distributed to the apps on the Cosmos path — everything is managed identity. The provisioned-SQL path passes a SQL connection string as app settings instead.
 
@@ -90,7 +97,7 @@ The identity running `nb infra apply` / the pipelines needs, **on the target res
 
 Why Contributor alone is not enough: the table above is written as `Microsoft.Authorization/roleAssignments`, and Contributor's `NotActions` explicitly exclude `Microsoft.Authorization/*/Write`. The Cosmos entries are the exception — they are `Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments` resources and **are** covered by Contributor.
 
-Hardening the RBAC Administrator grant with an [ABAC condition](https://learn.microsoft.com/azure/role-based-access-control/delegate-role-assignments-overview) restricting assignable roles to the four IDs the deployment needs. A condition written before the WebApp's Reader grant lists only the first three; add Reader, or the WebApp deployment fails when it assigns Reader:
+Hardening the RBAC Administrator grant with an [ABAC condition](https://learn.microsoft.com/azure/role-based-access-control/delegate-role-assignments-overview) restricting assignable roles to the IDs the deployment needs. A condition written before a grant was added lacks that role; add it, or the deployment fails when it assigns the role. Reader and Log Analytics Reader are the most recent:
 
 ```bash
 az role assignment create \
@@ -98,7 +105,7 @@ az role assignment create \
   --assignee-object-id <SP_OBJECT_ID> --assignee-principal-type ServicePrincipal \
   --scope /subscriptions/<SUB_ID>/resourceGroups/<RG> \
   --condition-version 2.0 \
-  --condition "((!(ActionMatches{'Microsoft.Authorization/roleAssignments/write'})) OR (@Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {090c5cfd-751d-490a-894a-3ce6f1109419, b7e6dc6d-f1e8-4753-8033-0f276bb0955b, 230815da-be43-4aae-9cb4-875f7bd000aa, acdd72a7-3385-48ef-bd42-f606fba81ae7}))"
+  --condition "((!(ActionMatches{'Microsoft.Authorization/roleAssignments/write'})) OR (@Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {090c5cfd-751d-490a-894a-3ce6f1109419, b7e6dc6d-f1e8-4753-8033-0f276bb0955b, 230815da-be43-4aae-9cb4-875f7bd000aa, acdd72a7-3385-48ef-bd42-f606fba81ae7, 73c42c96-874c-492b-b04d-ab87d138a893}))"
 ```
 
 Everything else the CLI does is covered by resource-group Contributor:

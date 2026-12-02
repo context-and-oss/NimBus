@@ -132,3 +132,30 @@ resource appInsightsReaderRoleAssignment 'Microsoft.Authorization/roleAssignment
     principalType: 'ServicePrincipal'
   }
 }
+
+// ----------------------------------------------------------------------------
+// Log Analytics Reader on the workspace behind a workspace-based Application
+// Insights component — only for the management WebApp, and only when that
+// workspace is in this resource group. Belt and braces next to Reader on the
+// component: Microsoft documents the component grant as enough in resource-context
+// mode, which NimBus's own workspace uses, but that is not yet verified for the
+// WebApp's query path.
+// ----------------------------------------------------------------------------
+
+param logAnalyticsWorkspaceName string = ''
+
+var logAnalyticsReaderRoleId = '73c42c96-874c-492b-b04d-ab87d138a893'
+
+resource logAnalyticsWorkspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' existing = if (!empty(logAnalyticsWorkspaceName)) {
+  name: logAnalyticsWorkspaceName
+}
+
+resource logAnalyticsReaderRoleAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(logAnalyticsWorkspaceName)) {
+  name: guid(logAnalyticsWorkspace.id, principalId, logAnalyticsReaderRoleId)
+  scope: logAnalyticsWorkspace
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', logAnalyticsReaderRoleId)
+    principalId: principalId
+    principalType: 'ServicePrincipal'
+  }
+}

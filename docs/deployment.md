@@ -39,14 +39,14 @@ Every path ultimately performs the same three layers, in order:
 **RBAC for the deploying identity.** The Bicep creates role assignments (`Microsoft.Authorization/roleAssignments`: Azure Service Bus Data Owner, Reader on Application Insights for the WebApp and, on Flex Consumption, Storage Blob Data Owner), and plain **Contributor cannot write role assignments**. On the target resource group, grant the pipeline/service principal either:
 
 - **Owner**, or
-- least-privilege: **Contributor + Role Based Access Control Administrator** (role id `f58310d9-a9f6-439a-9e8d-f62e7b41a168`), ideally with an [ABAC condition](https://learn.microsoft.com/azure/role-based-access-control/delegate-role-assignments-overview) restricting assignable roles to Azure Service Bus Data Owner (`090c5cfd-751d-490a-894a-3ce6f1109419`), Storage Blob Data Owner (`b7e6dc6d-f1e8-4753-8033-0f276bb0955b`), Cosmos DB Operator (`230815da-be43-4aae-9cb4-875f7bd000aa`), and Reader (`acdd72a7-3385-48ef-bd42-f606fba81ae7`). A condition written before the WebApp's Reader grant lacks Reader; add it, or the WebApp deployment fails when it assigns Reader.
+- least-privilege: **Contributor + Role Based Access Control Administrator** (role id `f58310d9-a9f6-439a-9e8d-f62e7b41a168`), ideally with an [ABAC condition](https://learn.microsoft.com/azure/role-based-access-control/delegate-role-assignments-overview) restricting assignable roles to Azure Service Bus Data Owner (`090c5cfd-751d-490a-894a-3ce6f1109419`), Storage Blob Data Owner (`b7e6dc6d-f1e8-4753-8033-0f276bb0955b`), Cosmos DB Operator (`230815da-be43-4aae-9cb4-875f7bd000aa`), Reader (`acdd72a7-3385-48ef-bd42-f606fba81ae7`) and Log Analytics Reader (`73c42c96-874c-492b-b04d-ab87d138a893`). A condition written before a grant was added lacks that role; add it, or the deployment fails when it assigns the role.
 
 Cosmos data-plane role assignments (`Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments`) live under the DocumentDB provider and are covered by Contributor.
 
 **Resource provider registration.** On a fresh subscription, all providers the deployment uses must be registered — ARM auto-registers them only when the deploying identity has subscription-scope permission, which resource-group-scoped pipeline identities lack. Pre-register once per subscription with an admin account ([full provider list](azure-requirements.md#resource-provider-registrations)):
 
 ```bash
-for ns in Microsoft.ServiceBus Microsoft.Web Microsoft.Storage Microsoft.Insights Microsoft.DocumentDB Microsoft.EventGrid; do
+for ns in Microsoft.ServiceBus Microsoft.Web Microsoft.Storage Microsoft.Insights Microsoft.OperationalInsights Microsoft.DocumentDB Microsoft.EventGrid; do
   az provider register --namespace $ns
 done
 ```
@@ -179,6 +179,19 @@ lists what each one adds to the subscription.
 | Parameter | Template | `nb` option | Default |
 |---|---|---|---|
 | `resolverAlwaysReady` | core | `--resolver-always-ready` | `0` (scale to zero) |
+| `monitorDiagnostics` | core and WebApp | `--monitor-diagnostics` | `audit` |
+| `monitorRetentionDays` | core | `--monitor-retention-days` | existing workspace's, else `30` |
+| `monitorWorkspaceId` | core and WebApp | `--monitor-workspace-id` | empty: create `log-{solutionId}-{environment}` |
+
+Raw-Bicep upgrades of an existing deployment must also pass what `nb` discovers by itself, as
+they already pass `webAppExists` and the `*Location` pins: `appInsightsExists=true` with
+`appInsightsWorkspaceId` set to the component's current workspace (empty for a classic
+component) on the core template, and that same `appInsightsWorkspaceId` on the WebApp template.
+Without them the template treats the component as new and attaches it to the NimBus workspace,
+which [cannot be undone](#workspace-based-application-insights). An existing
+`log-{solutionId}-{environment}` workspace also needs its current retention in
+`monitorRetentionDays`, or it is set back to 30 days.
+
 
 ### 4.2 WebApp infrastructure
 
@@ -189,37 +202,25 @@ az extension add --name application-insights --upgrade
 
 APP_ID=$(az monitor app-insights component show \
   --app ai-nimbus-dev-global-tracelog --resource-group rg-nimbus-dev --query appId -o tsv)
-IKEY=$(az monitor app-insights component show \
-  --app ai-nimbus-dev-global-tracelog --resource-group rg-nimbus-dev --query instrumentationKey -o tsv)
+AI_WORKSPACE=$(az monitor app-insights component show \
+  --app ai-nimbus-dev-global-tracelog --resource-group rg-nimbus-dev --query workspaceResourceId -o tsv)
 COSMOS_ENDPOINT=$(az cosmosdb show \
   --resource-group rg-nimbus-dev --name cosmos-nimbus-dev --query documentEndpoint -o tsv)
-
-# Keep secret values out of the az process arguments and deployment history.
-# Store this file with owner-only permissions, never commit it, and delete it
-# immediately after the deployment.
-umask 077
-SECURE_PARAMETERS=$(mktemp)
-trap 'rm -f "$SECURE_PARAMETERS"' EXIT
-cat > "$SECURE_PARAMETERS" <<EOF
-{
-  "\$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
-  "contentVersion": "1.0.0.0",
-  "parameters": {
-    "instrumentationKey": { "value": "$IKEY" }
-  }
-}
-EOF
 
 az deployment group create \
   --resource-group rg-nimbus-dev \
   --template-file deploy/bicep/deploy.webapp.bicep \
   --parameters deploy/bicep/parameters/deploy.webapp.example.bicepparam \
-  --parameters "@$SECURE_PARAMETERS" \
   --parameters appInsightsAppId="$APP_ID" \
+    appInsightsWorkspaceId="$AI_WORKSPACE" \
     cosmosAccountEndpoint="$COSMOS_ENDPOINT"
-rm -f "$SECURE_PARAMETERS"
-trap - EXIT
 ```
+
+A SQL Server deployment also passes the secure `sqlConnectionString` (and, with username and
+password sign-in, `identityAdminPassword`). Keep secret values out of the `az` process
+arguments and deployment history: write them to a parameters file with owner-only
+permissions (`umask 077`), pass it as `--parameters "@<file>"`, and delete it right after the
+deployment. The `instrumentationKey` parameter is deprecated and ignored; leave it out.
 
 The Service Bus namespace follows the convention `sb-{solutionId}-{environment}.servicebus.windows.net`.
 
@@ -252,6 +253,54 @@ nb deploy apps   --solution-id nimbus --environment dev --resource-group rg-nimb
 ```
 
 Neither needs a repository clone: `nb deploy apps` deploys the Resolver and WebApp released for the CLI's own version. To build them from a clone instead, add `--from-source`; that source build needs Node.js 22 for the WebApp SPA.
+
+## Azure Monitor
+
+Every deployment path sends platform logs and metrics to Log Analytics and runs Application
+Insights on that workspace.
+
+- **Workspace.** NimBus creates `log-{solutionId}-{environment}` (`PerGB2018`, 30 days, set
+  with `--monitor-retention-days`), or uses the workspace you name with
+  `--monitor-workspace-id`. An existing NimBus workspace keeps its retention and pricing tier.
+- **Diagnostic settings.** Each resource gets a `nimbus-diagnostics` setting.
+  `--monitor-diagnostics` chooses how much it sends:
+
+  | Resource | `audit` (default) | `all` |
+  |---|---|---|
+  | Service Bus namespace | `OperationalLogs`; on Premium also `RuntimeAuditLogs` and `VNetAndIPFilteringLogs`; all metrics | every category |
+  | Cosmos DB account | `ControlPlaneRequests`, `PartitionKeyRUConsumption`; request metrics | every category, including `DataPlaneRequests` |
+  | SQL database (provisioned) | `Errors`, `Timeouts`, `Deadlocks`, `SQLInsights`; basic metrics | every category |
+  | Resolver storage, blob service | `StorageWrite`, `StorageDelete`; transaction metrics | adds `StorageRead` |
+  | Resolver | `FunctionAppLogs` | the same |
+  | WebApp | `AppServiceHTTPLogs`, `AppServiceAppLogs`, `AppServiceAuditLogs`; all metrics | adds `AppServiceIPSecAuditLogs` |
+
+  Service Bus, Cosmos DB and the apps write resource-specific tables (`AZMS*`, `CDB*`,
+  `AppService*`, `FunctionAppLogs`); Azure SQL writes `AzureDiagnostics`. **`all` can cost
+  more than the resources it watches**: Cosmos DB data-plane logs write a row per request, and
+  on a busy account their ingestion can exceed the account's own bill. `off` stops creating
+  settings but leaves existing ones in place; delete them with
+  `az monitor diagnostic-settings delete --name nimbus-diagnostics --resource <id>`.
+
+### Workspace-based Application Insights
+
+A new component is workspace-based on the NimBus workspace. **An existing component keeps the
+workspace it has**: `nb` reads it and passes it back, so telemetry never moves between
+workspaces. Since Microsoft retired classic Application Insights, most existing components
+already sit on a workspace Microsoft created for them (`managed-<name>-ws` in a resource group
+`ai_<name>_<id>_managed`, see [managed workspaces](https://learn.microsoft.com/azure/azure-monitor/app/managed-workspaces));
+they stay there. Microsoft documents attaching a workspace to a classic component as
+permanent, so `nb` leaves a component that still has none as it is and warns: classic
+components no longer ingest telemetry. To move one, attach it yourself once you have decided
+on the workspace:
+
+```bash
+az monitor app-insights component update --app ai-nimbus-dev-global-tracelog \
+  --resource-group rg-nimbus-dev --workspace <workspace-resource-id>
+```
+
+The WebApp's managed identity queries telemetry through the component, with Reader on it.
+When the component's workspace is in the deployment's resource group, it also gets Log
+Analytics Reader on the workspace ([details](authentication.md#application-insights-log-queries)).
 
 ## Troubleshooting
 

@@ -187,7 +187,13 @@ internal sealed record DeploymentNames(
     string CoreAppServicePlanName,
     string ResolverFunctionAppName,
     string WebAppName,
-    string? ResourceNamePostfix = null);
+    string? ResourceNamePostfix = null)
+{
+    private string Suffix => ResourceNamePostfix is null ? string.Empty : $"-{ResourceNamePostfix}";
+
+    /// <summary>The Log Analytics workspace NimBus creates when no --monitor-workspace-id is given.</summary>
+    public string LogAnalyticsWorkspaceName => $"log-{SolutionId}-{Environment}{Suffix}";
+}
 
 internal sealed record InfrastructureOptions(
     string SolutionId,
@@ -215,7 +221,8 @@ internal sealed record InfrastructureOptions(
     AlertMailDeployment? AlertMail = null,
     string? FuncStorageAccountName = null,
     AlertWebhookDeployment? AlertWebhook = null,
-    int? ResolverAlwaysReady = null);
+    int? ResolverAlwaysReady = null,
+    MonitorDeployment? Monitor = null);
 
 internal enum StorageProviderChoice
 {

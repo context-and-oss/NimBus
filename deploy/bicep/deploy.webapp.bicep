@@ -11,8 +11,14 @@ param webAppVersion string
 #disable-next-line no-unused-params
 param apiKey string = ''
 param appInsightsAppId string
+// Deprecated and ignored; removed in the next major version (docs/versioning.md). The WebApp
+// exports no telemetry with it: Application Insights is registered only from a connection
+// string, which this template never set. Still accepted, and still secure, so callers that
+// pass a key keep deploying.
 @secure()
-param instrumentationKey string
+@description('Deprecated and ignored. The WebApp does not use the Application Insights instrumentation key.')
+#disable-next-line no-unused-params
+param instrumentationKey string = ''
 // Cosmos endpoint is optional now: empty when the active provider is SQL Server.
 param cosmosAccountEndpoint string = ''
 // SQL connection string. Empty when the active provider is Cosmos. Exactly one of
@@ -113,6 +119,21 @@ param serviceBusNamespaceName string = ''
 @description('Legacy resource-name postfix. Lowercase letters and digits; empty means none.')
 param resourceNamePostfix string = ''
 
+// Azure Monitor (production hardening part 1). Same meaning as in deploy.core.bicep: pass the
+// same values to both templates.
+@allowed([
+  'off'
+  'audit'
+  'all'
+])
+param monitorDiagnostics string = 'audit'
+param monitorWorkspaceId string = ''
+
+// The workspace the Application Insights component uses (the CLI reads it after the core
+// deployment). When it is a workspace in this resource group, the WebApp identity also gets
+// Log Analytics Reader on it. Empty grants nothing beyond Reader on the component.
+param appInsightsWorkspaceId string = ''
+
 //##############################################
 // Define names Azure resource names
 //##############################################
@@ -151,6 +172,20 @@ var managementWebAppName = 'webapp-${toLower(solutionId)}-${toLower(environment)
 var cosmosAccountName = 'cosmos-${toLower(solutionId)}-${toLower(environment)}${nameSuffix}'
 
 var appInsightsName = 'ai-${toLower(solutionId)}-${toLower(environment)}-global-tracelog'
+
+var logAnalyticsWorkspaceName = 'log-${toLower(solutionId)}-${toLower(environment)}${nameSuffix}'
+var effectiveWorkspaceId = empty(monitorWorkspaceId)
+  ? resourceId('Microsoft.OperationalInsights/workspaces', logAnalyticsWorkspaceName)
+  : monitorWorkspaceId
+var diagnosticsWorkspaceId = monitorDiagnostics == 'off' ? '' : effectiveWorkspaceId
+
+// A role can be granted here only on a workspace in this subscription and resource group; a
+// managed or shared workspace elsewhere keeps relying on resource-context access.
+var componentWorkspaceSegments = split(appInsightsWorkspaceId, '/')
+// A ternary, not &&: ARM evaluates only the taken branch, so an empty id is never indexed.
+var grantsWorkspaceReader = length(componentWorkspaceSegments) == 9
+  ? toLower(componentWorkspaceSegments[2]) == toLower(subscription().subscriptionId) && toLower(componentWorkspaceSegments[4]) == toLower(resourceGroup().name)
+  : false
 
 var isDevelopmentEnvironment = contains([
   'dev'
@@ -285,10 +320,6 @@ var baseWebAppSettings = concat(coreWebAppSettings, cosmosSetting, identitySetti
 // Secret settings cross the nested-deployment boundary as a secure object. If
 // they were folded into the ordinary settings array, Azure deployment history
 // could retain their literal values even though the top-level params are secure.
-var coreWebAppSecretSettings = {
-  APPINSIGHTS_INSTRUMENTATIONKEY: instrumentationKey
-}
-
 var sqlSecretSettings = hasSql ? {
   SqlConnection: sqlConnectionString
 } : {}
@@ -322,7 +353,7 @@ var alertMailSecretSettings = alertMailEnabled && !empty(alertMailSmtpPassword) 
   NimBus__Alerts__Mail__Smtp__Password: alertMailSmtpPassword
 } : {}
 
-var webAppSecretSettings = union(preservedExistingSettings, coreWebAppSecretSettings, sqlSecretSettings, identitySecretSettings, alertWebhookSecretSettings, alertMailSecretSettings)
+var webAppSecretSettings = union(preservedExistingSettings, sqlSecretSettings, identitySecretSettings, alertWebhookSecretSettings, alertMailSecretSettings)
 
 var developmentDiagnosticSettings = isDevelopmentEnvironment ? [
   {
@@ -415,5 +446,23 @@ module webAppRoleAssignments 'templates/roleAssignments.bicep' = {
     // The event logs endpoint queries Application Insights as the site's managed identity.
     appInsightsName: appInsightsName
     grantAppInsightsQueryAccess: !empty(appInsightsAppId)
+    // Microsoft documents Reader on a workspace-based component as enough in resource-context
+    // mode. Log Analytics Reader on the workspace is added as well until that is confirmed
+    // for the WebApp's query path (docs/azure-requirements.md).
+    logAnalyticsWorkspaceName: grantsWorkspaceReader && !empty(appInsightsAppId) ? last(componentWorkspaceSegments) : ''
+  }
+}
+
+//##############################################
+// WebApp: diagnostic setting (production hardening part 1)
+//##############################################
+
+module webAppDiagnostics 'templates/diagnostics/siteDiagnostics.bicep' = {
+  name: 'WebAppDiagnosticsDeploy'
+  params: {
+    siteName: webAppModule.outputs.name
+    kind: 'webapp'
+    workspaceId: diagnosticsWorkspaceId
+    level: monitorDiagnostics == 'all' ? 'all' : 'audit'
   }
 }
