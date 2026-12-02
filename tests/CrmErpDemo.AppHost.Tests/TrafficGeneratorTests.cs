@@ -140,6 +140,17 @@ public sealed class TrafficGeneratorTests
     }
 
     [TestMethod]
+    public void Starting_answers_with_the_pattern_s_first_phase_not_stopped()
+    {
+        var state = new TrafficState(_time);
+
+        var status = state.Apply(new TrafficUpdate(true, new TrafficSettings { Pattern = TrafficPattern.BatchImport, BatchSize = 20 }));
+
+        Assert.AreEqual("Importing 0/20", status.Phase);
+        Assert.AreEqual(status.Settings.PeakPerMinute, status.CurrentPerMinute, 0.01);
+    }
+
+    [TestMethod]
     public void The_status_places_now_in_the_cycle_for_the_preview()
     {
         var state = new TrafficState(_time);

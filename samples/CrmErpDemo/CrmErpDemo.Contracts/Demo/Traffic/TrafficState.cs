@@ -85,7 +85,9 @@ public sealed class TrafficState(TimeProvider time)
             var settings = update.Settings?.Clamped() ?? _settings;
             if (update.Running && (!_running || settings != _settings))
             {
+                // The cycle starts now; answer with its first phase until the generator's next step.
                 _startedAt = time.GetUtcNow();
+                _rate = TrafficCurve.RateAt(settings, TimeSpan.Zero);
             }
 
             if (update.Running && !_running)
