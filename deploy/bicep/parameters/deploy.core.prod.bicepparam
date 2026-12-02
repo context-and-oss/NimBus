@@ -14,9 +14,11 @@ param environment = 'prod'
 // (src/NimBus.Core/Constants.cs: ResolverId = 'Resolver').
 param resolverId = 'Resolver'
 
-// Salts the Elastic Premium content-share name; pass a fresh value (e.g. a
-// build id) per deployment when using the ElasticPremium plan.
-param uniqueDeploy = 'manual-prod'
+// Elastic Premium only: the Resolver's content share name is derived from the resource
+// group and app, and is stable across deployments (uniqueDeploy is deprecated and ignored,
+// so it is not set here). A Resolver first deployed with an older template keeps its code
+// only if you pass its current WEBSITE_CONTENTSHARE app setting:
+//   --parameters existingResolverContentShare=<current share name>
 
 param locationParam = 'westeurope'
 
