@@ -83,6 +83,18 @@ jobs:
       uses: actions/setup-node@v4
       with:
         node-version: 22
+        cache: npm
+        cache-dependency-path: src/NimBus.WebApp/ClientApp/package-lock.json
+    - name: WebApp client tests
+      # The ClientApp's Vitest suite. It runs in this job, not its own, so the required "ci"
+      # check covers it, and before the .NET build so a frontend failure shows up in minutes.
+      # The generated API client (src/api-client/index.ts) is committed, so the tests do not
+      # need the NSwag step of the build. The .NET build's own npm install then finds the
+      # clean npm ci tree already in place. test:ci writes only a junit file, so the default
+      # reporter is added to print the results, and any failure, in the job log.
+      run: |
+        npm --prefix src/NimBus.WebApp/ClientApp ci
+        npm --prefix src/NimBus.WebApp/ClientApp run test:ci -- --reporter=default
     - name: Restore dependencies
       # Restore in Release: NuGet audit findings (NU1901-NU1904) are raised during
       # restore and are only promoted to errors under Release's TreatWarningsAsErrors.
