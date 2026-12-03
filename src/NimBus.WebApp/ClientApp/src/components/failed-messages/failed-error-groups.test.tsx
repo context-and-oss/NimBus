@@ -1,10 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import moment from "moment";
 import * as api from "api-client";
 import { ToastProvider } from "components/ui";
-import FailedErrorGroupsView from "./failed-error-groups";
+import FailedErrorGroupsView, {
+  type FailedErrorGroupsProps,
+} from "./failed-error-groups";
 
 const ref = (eventId: string, endpointId = "Crm") =>
   new api.FailedEventRef({
@@ -64,7 +72,8 @@ const groups = new api.FailedErrorGroups({
   ],
 });
 
-const renderView = (onAct = vi.fn()) => {
+const renderView = (overrides: Partial<FailedErrorGroupsProps> = {}) => {
+  const onAct = overrides.onAct ?? vi.fn();
   render(
     <ToastProvider>
       <MemoryRouter>
@@ -72,6 +81,7 @@ const renderView = (onAct = vi.fn()) => {
           groups={groups}
           isLoading={false}
           onAct={onAct}
+          {...overrides}
         />
       </MemoryRouter>
     </ToastProvider>,
@@ -85,8 +95,9 @@ afterEach(() => {
 });
 
 describe("FailedErrorGroupsView", () => {
-  it("expands a category into its patterns, and a pattern into its failures", () => {
-    renderView();
+  it("expands a category into its patterns, and a pattern into its failures with ?from=failed links", () => {
+    const onOpen = vi.fn();
+    renderView({ onOpen });
     expect(screen.queryByText("HttpRequestException: timeout")).toBeNull();
 
     fireEvent.click(screen.getByText("HttpRequestException"));
@@ -97,7 +108,14 @@ describe("FailedErrorGroupsView", () => {
 
     fireEvent.click(pattern);
     const link = screen.getByText("cccc3333…").closest("a");
-    expect(link?.getAttribute("href")).toBe("/Message/Index/Crm/cccc3333/0");
+    expect(link?.getAttribute("href")).toBe(
+      "/Message/Index/Crm/cccc3333/0?from=failed",
+    );
+
+    fireEvent.click(link!);
+    expect(onOpen).toHaveBeenCalledWith(
+      expect.objectContaining({ eventId: "cccc3333", endpointId: "Crm" }),
+    );
   });
 
   it("expands a single-pattern category straight to its failures", () => {
@@ -108,11 +126,13 @@ describe("FailedErrorGroupsView", () => {
     expect(screen.getByText("dddd4444…")).toBeTruthy();
   });
 
-  it("resubmits every failure of a category after confirming", () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
+  it("resubmits every failure of a category after confirming via modal", () => {
     const onAct = renderView();
 
     fireEvent.click(screen.getByRole("button", { name: "Resubmit 3" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Confirm resubmit" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Resubmit 3" }));
 
     expect(onAct).toHaveBeenCalledTimes(1);
     const [action, events] = onAct.mock.calls[0];
@@ -124,13 +144,49 @@ describe("FailedErrorGroupsView", () => {
     ]);
   });
 
-  it("does nothing when the bulk action is not confirmed", () => {
-    vi.spyOn(window, "confirm").mockReturnValue(false);
+  it("does nothing when the bulk action modal is cancelled", () => {
     const onAct = renderView();
 
     fireEvent.click(screen.getByRole("button", { name: "Resubmit 3" }));
+    const dialog = screen.getByRole("dialog", { name: "Confirm resubmit" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 
     expect(onAct).not.toHaveBeenCalled();
+  });
+
+  it("confirms even a single Skip action and disables read-only endpoint actions", () => {
+    const onAct = renderView({ canAct: (ep) => ep === "Erp" });
+
+    // Crm group has no writable endpoints -> actions disabled
+    const firstRow = screen
+      .getByText("HttpRequestException")
+      .closest("tr")!;
+    expect(
+      (
+        within(firstRow).getByRole("button", {
+          name: "Resubmit",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+
+    // Erp group has 1 writable failure -> Skip still asks for confirmation
+    const erpRow = screen.getByText("Unsupported").closest("tr")!;
+    fireEvent.click(within(erpRow).getByRole("button", { name: "Skip" }));
+    const dialog = screen.getByRole("dialog", { name: "Confirm skip" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Skip" }));
+    expect(onAct).toHaveBeenCalledWith("Skip", [
+      expect.objectContaining({ eventId: "dddd4444" }),
+    ]);
+  });
+
+  it("auto-expands the group and pattern containing expandEventId and marks paused endpoints", () => {
+    renderView({
+      expandEventId: "cccc3333",
+      pausedEndpoints: new Set(["crm"]),
+    });
+
+    expect(screen.getByText("cccc3333…")).toBeTruthy();
+    expect(screen.getAllByText("Crm · paused").length).toBeGreaterThan(0);
   });
 
   it("pages a large pattern twenty failures at a time", () => {

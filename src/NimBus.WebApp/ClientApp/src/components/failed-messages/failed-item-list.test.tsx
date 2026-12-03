@@ -142,4 +142,56 @@ describe("FailedItemList", () => {
     renderList({ hasMore: false });
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   });
+
+  it("opens the drawer on item body click and exposes group class, errorType, paused badge, ticket links and RBAC", () => {
+    const onReport = vi.fn();
+    const props = renderList({
+      events: [
+        event("e1", {
+          endpointId: "Crm",
+          enqueuedTimeUtc: moment().subtract(90, "minutes"),
+          isReported: true,
+          ticketId: "OPS-42",
+          messageContent: new api.MessageContent({
+            errorContent: new api.ErrorContent({
+              errorType: "System.TimeoutException",
+              errorText: "Backend timed out",
+            }),
+          }),
+        }),
+        event("e2", { endpointId: "Erp" }),
+      ],
+      pausedEndpoints: new Set(["crm"]),
+      ticketLinkTemplate: "https://tickets.example.com/{ticket}",
+      canAct: (ep) => ep === "Crm",
+      onReport,
+    });
+
+    const items = within(
+      screen.getByRole("list", { name: "Failures" }),
+    ).getAllByRole("listitem");
+    expect(items[0].className).toContain("group");
+    expect(within(items[0]).getByText("TimeoutException:")).toBeTruthy();
+    expect(within(items[0]).getByText("Paused")).toBeTruthy();
+    expect(within(items[0]).getByText(/Stuck/)).toBeTruthy();
+    const ticketLink = within(items[0]).getByText("OPS-42").closest("a");
+    expect(ticketLink?.getAttribute("href")).toBe(
+      "https://tickets.example.com/OPS-42",
+    );
+
+    // Clicking the error text opens the detail panel
+    fireEvent.click(within(items[0]).getByText("Backend timed out"));
+    expect(props.onOpen).toHaveBeenCalledWith(props.events[0]);
+
+    // Report triggers callback on writable item; read-only item disables buttons
+    fireEvent.click(within(items[0]).getByRole("button", { name: "Reported…" }));
+    expect(onReport).toHaveBeenCalledWith([props.events[0]]);
+    expect(
+      (
+        within(items[1]).getByRole("button", {
+          name: "Resubmit",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+  });
 });

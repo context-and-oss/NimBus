@@ -8,15 +8,19 @@ import { Button } from "components/ui/button";
 import { Checkbox } from "components/ui/checkbox";
 import {
   STATUS_COLORS,
+  distinctErrorTypeOf,
   errorTextOf,
+  formatAge,
+  isEndpointPaused,
 } from "functions/failed-messages.functions";
+import { reportedCellState } from "functions/reported.functions";
 import { cn } from "lib/utils";
 
 /** The id a failure is selected and opened by: one event per endpoint. */
 export const failureIdOf = (e: api.Event) => `${e.endpointId}/${e.eventId}`;
 
 /** The Event Details route of a failure. */
-export const failureRouteOf = (e: api.Event) =>
+export const failureRouteOf = (e: Pick<api.Event, "endpointId" | "eventId">) =>
   `/Message/Index/${e.endpointId}/${e.eventId}/0?from=failed`;
 
 export type FailureAction = "Resubmit" | "Skip";
@@ -25,10 +29,20 @@ export interface FailedItemListProps {
   events: api.Event[];
   /** Deferred-message counts keyed by `${endpointId}/${sessionId}`. */
   blocked: Record<string, number>;
+  /** Lower-cased endpoint IDs whose receive subscription is disabled. */
+  pausedEndpoints?: ReadonlySet<string>;
+  /** Site-level ticket deep-link template (optional). */
+  ticketLinkTemplate?: string;
+  /** Whether the current user can run mutating actions on the given endpoint. */
+  canAct?: (endpointId: string | undefined) => boolean;
+  /** Disables action triggers while a batch command is in flight. */
+  busy?: boolean;
   selected: Set<string>;
   onSelectedChange: (next: Set<string>) => void;
   onAct: (action: FailureAction, targets: api.Event[]) => void;
-  /** Opens a failure; a plain click on its title calls this instead of navigating. */
+  /** Opens the ticket-report modal for one or more failures. */
+  onReport?: (targets: api.Event[]) => void;
+  /** Opens a failure; a plain click on its title or body calls this instead of navigating. */
   onOpen: (e: api.Event) => void;
   /** The failure shown in the details panel, highlighted in the list. */
   openId?: string;
@@ -39,6 +53,10 @@ export interface FailedItemListProps {
   onLoadMore: () => void;
 }
 
+const isInteractiveTarget = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  !!target.closest('a, button, input, label, [role="button"], [role="checkbox"]');
+
 /**
  * The failures as Application Insights-style individual items: a status bar, "time - STATUS",
  * the error in monospace and the identifiers underneath, with per-item and bulk actions.
@@ -46,9 +64,14 @@ export interface FailedItemListProps {
 export default function FailedItemList({
   events,
   blocked,
+  pausedEndpoints,
+  ticketLinkTemplate,
+  canAct = () => true,
+  busy = false,
   selected,
   onSelectedChange,
   onAct,
+  onReport,
   onOpen,
   openId,
   onNarrow,
@@ -58,6 +81,7 @@ export default function FailedItemList({
 }: FailedItemListProps) {
   const ids = events.map(failureIdOf);
   const chosen = events.filter((e) => selected.has(failureIdOf(e)));
+  const writableChosen = chosen.filter((e) => canAct(e.endpointId));
   const allChosen = events.length > 0 && chosen.length === events.length;
 
   const toggle = (id: string) => {
@@ -90,26 +114,55 @@ export default function FailedItemList({
         {chosen.length > 0 && (
           <span className="text-muted-foreground">
             {chosen.length} selected
+            {writableChosen.length < chosen.length && (
+              <> ({writableChosen.length} writable)</>
+            )}
           </span>
         )}
         <span className="flex-1" />
         <Button
           size="sm"
           colorScheme="primary"
-          disabled={chosen.length === 0}
-          onClick={() => onAct("Resubmit", chosen)}
+          disabled={busy || writableChosen.length === 0}
+          title={
+            chosen.length > 0 && writableChosen.length === 0
+              ? "Requires Contributor access on the selected endpoints"
+              : undefined
+          }
+          onClick={() => onAct("Resubmit", writableChosen)}
         >
-          Resubmit{chosen.length ? ` ${chosen.length}` : ""}
+          Resubmit{writableChosen.length ? ` ${writableChosen.length}` : ""}
         </Button>
         <Button
           size="sm"
           variant="outline"
           colorScheme="gray"
-          disabled={chosen.length === 0}
-          onClick={() => onAct("Skip", chosen)}
+          disabled={busy || writableChosen.length === 0}
+          title={
+            chosen.length > 0 && writableChosen.length === 0
+              ? "Requires Contributor access on the selected endpoints"
+              : undefined
+          }
+          onClick={() => onAct("Skip", writableChosen)}
         >
-          Skip{chosen.length ? ` ${chosen.length}` : ""}
+          Skip{writableChosen.length ? ` ${writableChosen.length}` : ""}
         </Button>
+        {onReport && (
+          <Button
+            size="sm"
+            variant="outline"
+            colorScheme="gray"
+            disabled={busy || writableChosen.length === 0}
+            title={
+              chosen.length > 0 && writableChosen.length === 0
+                ? "Requires Contributor access on the selected endpoints"
+                : "Mark selected failures as reported"
+            }
+            onClick={() => onReport(writableChosen)}
+          >
+            Report{writableChosen.length ? ` ${writableChosen.length}` : ""}
+          </Button>
+        )}
       </div>
 
       <ul aria-label="Failures" className="m-0 flex list-none flex-col p-0">
@@ -117,13 +170,34 @@ export default function FailedItemList({
           const id = failureIdOf(e);
           const status = e.resolutionStatus ?? "Failed";
           const error = errorTextOf(e);
+          const errorType = distinctErrorTypeOf(e, error);
           const blockedCount = blocked[`${e.endpointId}/${e.sessionId}`] ?? 0;
+          const paused = pausedEndpoints
+            ? isEndpointPaused(pausedEndpoints, e.endpointId)
+            : false;
+          const writable = canAct(e.endpointId);
+          const readOnlyHint = `Requires Contributor access on ${e.endpointId}`;
+          const age = formatAge(e.enqueuedTimeUtc);
+          const reportState = reportedCellState({
+            isReported: e.isReported,
+            ticketId: e.ticketId,
+            reportedBy: e.reportedBy,
+            reportedAtFormatted: e.reportedAtUtc
+              ? formatMoment(e.reportedAtUtc)
+              : undefined,
+            ticketLinkTemplate,
+          });
           const isOpen = id === openId;
           return (
             <li
               key={id}
+              onClick={(ev) => {
+                if (isInteractiveTarget(ev.target)) return;
+                if (window.getSelection()?.toString()) return;
+                onOpen(e);
+              }}
               className={cn(
-                "flex gap-3 border-b border-border px-3 py-3",
+                "group flex cursor-pointer gap-3 border-b border-border px-3 py-3 transition-colors hover:bg-muted/40",
                 selected.has(id) && "bg-primary-tint/60 dark:bg-primary-900/20",
                 isOpen &&
                   "bg-primary-50 ring-2 ring-inset ring-primary dark:bg-primary-900/30",
@@ -181,23 +255,54 @@ export default function FailedItemList({
                       resubmitted {e.resubmitCount}×
                     </Badge>
                   )}
-                  {e.isReported && (
+                  {reportState.kind === "ticket" &&
+                    (reportState.href ? (
+                      <a
+                        href={reportState.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={`${reportState.tooltip} — open ${reportState.ticketId}`}
+                        onClick={(ev) => ev.stopPropagation()}
+                      >
+                        <Badge
+                          variant="info"
+                          size="sm"
+                          withDot={false}
+                          className="font-mono hover:underline"
+                        >
+                          {reportState.ticketId}
+                        </Badge>
+                      </a>
+                    ) : (
+                      <Badge
+                        variant="info"
+                        size="sm"
+                        withDot={false}
+                        title={reportState.tooltip}
+                      >
+                        {reportState.ticketId}
+                      </Badge>
+                    ))}
+                  {reportState.kind === "done" && (
                     <Badge
                       variant="info"
                       size="sm"
                       withDot={false}
-                      title={
-                        e.reportedBy ? `Reported by ${e.reportedBy}` : undefined
-                      }
+                      title={reportState.tooltip}
                     >
-                      {e.ticketId || "Reported"}
+                      Reported
                     </Badge>
                   )}
                 </div>
                 <div
                   className="truncate font-mono text-[13px] text-foreground"
-                  title={error}
+                  title={errorType ? `${errorType}: ${error ?? ""}` : error}
                 >
+                  {errorType && (
+                    <span className="mr-1.5 font-semibold text-status-danger-ink">
+                      {errorType}:
+                    </span>
+                  )}
                   {error ?? "—"}
                 </div>
                 <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[12.5px] text-muted-foreground">
@@ -207,7 +312,7 @@ export default function FailedItemList({
                       {e.eventTypeId ?? "—"}
                     </b>
                   </span>
-                  <span>
+                  <span className="inline-flex items-center gap-1.5">
                     Endpoint:{" "}
                     <Link
                       to={`/Endpoints/Details/${e.endpointId}`}
@@ -215,6 +320,16 @@ export default function FailedItemList({
                     >
                       {e.endpointId}
                     </Link>
+                    {paused && (
+                      <Badge
+                        variant="warning"
+                        size="sm"
+                        withDot={false}
+                        title="Receive is paused on this endpoint"
+                      >
+                        Paused
+                      </Badge>
+                    )}
                   </span>
                   <span className="inline-flex items-center gap-1">
                     Session:
@@ -232,6 +347,17 @@ export default function FailedItemList({
                       onClick={() => onOpen(e)}
                     />
                   </span>
+                  {age && (
+                    <span
+                      title={
+                        e.enqueuedTimeUtc
+                          ? `First enqueued ${formatMoment(e.enqueuedTimeUtc)}`
+                          : undefined
+                      }
+                    >
+                      Stuck <b className="font-semibold text-foreground">{age}</b>
+                    </span>
+                  )}
                 </div>
               </div>
               <div className="flex shrink-0 items-start gap-1.5">
@@ -239,8 +365,13 @@ export default function FailedItemList({
                   size="xs"
                   variant="outline"
                   colorScheme="gray"
+                  disabled={busy || !writable}
                   onClick={() => onAct("Resubmit", [e])}
-                  title="Send the message to the endpoint again"
+                  title={
+                    writable
+                      ? "Send the message to the endpoint again"
+                      : readOnlyHint
+                  }
                 >
                   Resubmit
                 </Button>
@@ -248,11 +379,34 @@ export default function FailedItemList({
                   size="xs"
                   variant="outline"
                   colorScheme="gray"
+                  disabled={busy || !writable}
                   onClick={() => onAct("Skip", [e])}
-                  title="Mark the message as skipped and unblock its session"
+                  title={
+                    writable
+                      ? "Mark the message as skipped and unblock its session"
+                      : readOnlyHint
+                  }
                 >
                   Skip
                 </Button>
+                {onReport && (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    colorScheme="gray"
+                    disabled={busy || !writable}
+                    onClick={() => onReport([e])}
+                    title={
+                      writable
+                        ? e.isReported
+                          ? "Edit or clear reported ticket"
+                          : "Mark this failure as reported"
+                        : readOnlyHint
+                    }
+                  >
+                    {e.isReported ? "Reported…" : "Report"}
+                  </Button>
+                )}
               </div>
             </li>
           );
