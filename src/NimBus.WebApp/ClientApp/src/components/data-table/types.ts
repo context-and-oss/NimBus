@@ -10,6 +10,7 @@ export interface ITableBodyAction {
   // Optional one-liner shown under the name when actions are presented in
   // the row actions modal (DataTable rowActions="menu").
   description?: string;
+  disabled?: boolean;
   onClick: () => boolean;
 }
 
@@ -21,6 +22,8 @@ export interface ITableHeadAction {
 export interface ITableRow {
   id: string;
   route?: string;
+  /** Optional click handler for plain row clicks (Ctrl/Cmd/middle click still opens `route`). */
+  onClick?: (row: ITableRow) => void;
   data: Map<string, ITableData>;
   bodyActions?: ITableBodyAction[];
   hoverText?: string;

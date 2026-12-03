@@ -1,5 +1,6 @@
 import moment from "moment";
 import * as api from "api-client";
+import { canContributeTo } from "hooks/use-access";
 import { customRangeError } from "functions/time-range.functions";
 
 /** The resolution statuses the Failed page covers. */
@@ -434,4 +435,198 @@ export function barEnd(
  */
 export function failureBacklog(counts: api.EndpointStatusCount[]): number {
   return counts.reduce((sum, c) => sum + (c.failedCount ?? 0), 0);
+}
+
+/** Lower-cased endpoint IDs whose Service Bus subscription is paused/disabled. */
+export function pausedEndpointSet(
+  counts: api.EndpointStatusCount[],
+): Set<string> {
+  return new Set(
+    counts
+      .filter((c) => c.subscriptionStatus === "disabled" && c.endpointId)
+      .map((c) => c.endpointId!.toLowerCase()),
+  );
+}
+
+/** True when the endpoint's receive subscription is paused. */
+export function isEndpointPaused(
+  paused: ReadonlySet<string>,
+  endpointId: string | undefined,
+): boolean {
+  return !!endpointId && paused.has(endpointId.toLowerCase());
+}
+
+/**
+ * True when the operator should be allowed to invoke mutating actions on an endpoint in the UI.
+ * Fail-soft while access info is still loading/unavailable (`access === null`): the server still
+ * enforces every role check and returns 403 when unauthorized.
+ */
+export function canContributeEndpoint(
+  access: api.CurrentUserAccessInfo | null,
+  endpointId: string | undefined,
+): boolean {
+  if (access === null) return true;
+  if (!endpointId) return false;
+  return canContributeTo(access, endpointId);
+}
+
+/** Exception/error type recorded on the event, when present. */
+export function errorTypeOf(event: api.Event): string | undefined {
+  const raw = event.messageContent?.errorContent?.errorType?.trim();
+  return raw || undefined;
+}
+
+/**
+ * Error type shown as a leading prefix only when the error text does not already start with it,
+ * avoiding duplicate prefixes like `HttpRequestException: HttpRequestException: 503`.
+ */
+export function distinctErrorTypeOf(
+  event: api.Event,
+  errorText: string | undefined,
+): string | undefined {
+  const type = errorTypeOf(event);
+  if (!type) return undefined;
+  if (!errorText) return type;
+  const trimmed = errorText.trim();
+  const shortName = type.includes(".") ? type.slice(type.lastIndexOf(".") + 1) : type;
+  if (
+    trimmed.toLowerCase().startsWith(type.toLowerCase()) ||
+    trimmed.toLowerCase().startsWith(shortName.toLowerCase())
+  ) {
+    return undefined;
+  }
+  return shortName;
+}
+
+/** Compact human age since `from`, e.g. "<1m", "14m", "3h 20m", "2d 5h". */
+export function formatAge(
+  from: moment.Moment | Date | undefined,
+  now: Date = new Date(),
+): string | undefined {
+  if (!from) return undefined;
+  const ms = now.getTime() - (from instanceof Date ? from.getTime() : from.valueOf());
+  if (!Number.isFinite(ms) || ms < 0) return undefined;
+  const totalMinutes = Math.floor(ms / 60_000);
+  if (totalMinutes < 1) return "<1m";
+  if (totalMinutes < 60) return `${totalMinutes}m`;
+  const totalHours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (totalHours < 24) {
+    return minutes > 0 ? `${totalHours}h ${minutes}m` : `${totalHours}h`;
+  }
+  const days = Math.floor(totalHours / 24);
+  const hours = totalHours % 24;
+  return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+}
+
+export interface WindowTotals {
+  failed: number;
+  deadLettered: number;
+  unsupported: number;
+  total: number;
+  byEndpoint: { endpointId: string; total: number }[];
+}
+
+/**
+ * Totals folded from histogram buckets inside a brushed/selected window, so hero counts and
+ * Group by endpoint stay consistent with the narrowed window.
+ */
+export function windowTotalsOf(
+  histogram: api.FailedHistogram | undefined,
+  window: { from: Date; to: Date } | undefined,
+): WindowTotals | undefined {
+  if (!histogram?.buckets || !window) return undefined;
+  const from = window.from.getTime();
+  const to = window.to.getTime();
+  let failed = 0;
+  let deadLettered = 0;
+  let unsupported = 0;
+  const epMap = new Map<string, number>();
+  for (const b of histogram.buckets) {
+    const start = b.start?.valueOf();
+    if (start === undefined || start < from || start >= to) continue;
+    failed += b.failed ?? 0;
+    deadLettered += b.deadLettered ?? 0;
+    unsupported += b.unsupported ?? 0;
+    for (const [ep, n] of Object.entries(b.byEndpoint ?? {})) {
+      if (n > 0) epMap.set(ep, (epMap.get(ep) ?? 0) + n);
+    }
+  }
+  const byEndpoint = [...epMap.entries()]
+    .map(([endpointId, total]) => ({ endpointId, total }))
+    .sort((a, b) => b.total - a.total || a.endpointId.localeCompare(b.endpointId));
+  return {
+    failed,
+    deadLettered,
+    unsupported,
+    total: failed + deadLettered + unsupported,
+    byEndpoint,
+  };
+}
+
+/** Default concurrency for client-side batch operator actions (resubmit, skip, report). */
+export const BATCH_ACTION_CONCURRENCY = 6;
+
+/**
+ * Runs `worker` across `items` with at most `concurrency` in flight at a time, preserving input
+ * order in the returned settled results and reporting progress after each item finishes.
+ */
+export async function runWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T) => Promise<R>,
+  onProgress?: (completed: number, total: number) => void,
+): Promise<PromiseSettledResult<R>[]> {
+  const total = items.length;
+  if (total === 0) return [];
+  const limit = Math.max(1, Math.min(concurrency, total));
+  const results = new Array<PromiseSettledResult<R>>(total);
+  let nextIndex = 0;
+  let completed = 0;
+
+  const runWorker = async () => {
+    while (true) {
+      const idx = nextIndex++;
+      if (idx >= total) return;
+      try {
+        const value = await worker(items[idx]);
+        results[idx] = { status: "fulfilled", value };
+      } catch (reason) {
+        results[idx] = { status: "rejected", reason };
+      } finally {
+        completed++;
+        onProgress?.(completed, total);
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: limit }, () => runWorker()));
+  return results;
+}
+
+export interface CommandErrorSummary {
+  stale: number;
+  forbidden: number;
+  auditUnavailable: number;
+  other: number;
+}
+
+/** Buckets rejected operator-command promises by HTTP status so batch toasts give actionable reasons. */
+export function summarizeCommandErrors(
+  rejected: readonly PromiseRejectedResult[],
+): CommandErrorSummary {
+  const summary: CommandErrorSummary = {
+    stale: 0,
+    forbidden: 0,
+    auditUnavailable: 0,
+    other: 0,
+  };
+  for (const r of rejected) {
+    const status = (r.reason as { status?: number } | null)?.status;
+    if (status === 409) summary.stale++;
+    else if (status === 403) summary.forbidden++;
+    else if (status === 503) summary.auditUnavailable++;
+    else summary.other++;
+  }
+  return summary;
 }
