@@ -7,7 +7,6 @@ using NimBus.Manager;
 using NimBus.MessageStore;
 using NimBus.MessageStore.Abstractions;
 using NimBus.MessageStore.States;
-using NimBus.ServiceBus;
 using Spectre.Console;
 
 namespace NimBus.CommandLine;
@@ -16,6 +15,15 @@ static class Container
 {
     private const string DatabaseId = "MessageDatabase";
     private const string MessagesContainer = "messages";
+
+    private static readonly MessageType[] PayloadCarryingRequestTypes =
+    {
+        MessageType.EventRequest,
+        MessageType.ResubmissionRequest,
+        MessageType.RetryRequest,
+        MessageType.ContinuationRequest,
+        MessageType.ProcessDeferredRequest,
+    };
 
     public static async Task<int> DeleteDocuments(CosmosDbClient dbClient, CommandArgument nameArg, List<string> statuses)
     {
@@ -31,12 +39,8 @@ static class Container
 
     public static async Task<int> ResubmitMessages(ServiceBusClient serviceBusClient, CosmosDbClient dbClient, CommandArgument nameArg)
     {
-        var sender = new Sender(serviceBusClient.CreateSender(Constants.ManagerId));
-        var outcome = await UpdateMessagesAndResubmit(
-            dbClient,
-            @event => Resubmit(sender, @event, @event.EndpointId, @event.EventTypeId!, @event.MessageContent.EventContent!.EventJson),
-            nameArg.Value!,
-            ResolutionStatus.Failed);
+        await using var manager = new ManagerClient(serviceBusClient);
+        var outcome = await UpdateMessagesAndResubmit(manager, dbClient, nameArg.Value!, ResolutionStatus.Failed);
         return outcome.ExitCode;
     }
 
@@ -187,75 +191,83 @@ static class Container
         return outcome;
     }
 
-    internal static async Task<BulkOutcome> UpdateMessagesAndResubmit(IMessageTrackingStore dbClient, Func<UnresolvedEvent, Task> resubmit, string endpoint, ResolutionStatus resolutionStatus)
+    internal static async Task<BulkOutcome> UpdateMessagesAndResubmit(IManagerClient manager, IMessageTrackingStore dbClient, string endpoint, ResolutionStatus resolutionStatus)
     {
         var outcome = new BulkOutcome("resubmissions");
 
-        AnsiConsole.MarkupLine("[blue]Updating status for messages in CosmosDB...[/]");
+        AnsiConsole.MarkupLine("[blue]Finding messages to resubmit...[/]");
 
+        // Collect every matching row before mutating any: archiving shifts offset-paged stores.
+        var events = new List<UnresolvedEvent>();
         string? continuationToken = string.Empty;
         int maxSearchItemsCount = 20;
-        SearchResponse searchResponse;
 
         do
         {
             AnsiConsole.MarkupLine("[blue]Retrieving messages[/]");
-            searchResponse = await dbClient.GetEventsByFilter(new EventFilter() { EndPointId = endpoint, ResolutionStatus = new List<string> { resolutionStatus.ToString() } }, continuationToken, maxSearchItemsCount);
+            var searchResponse = await dbClient.GetEventsByFilter(
+                new EventFilter { EndPointId = endpoint, ResolutionStatus = new List<string> { resolutionStatus.ToString() } },
+                continuationToken, maxSearchItemsCount);
             continuationToken = searchResponse.ContinuationToken;
-            AnsiConsole.MarkupLine($"[blue]Retrieved {searchResponse.Events.Count()} messages[/]");
-
-            foreach (var @event in searchResponse.Events)
-            {
-                if (@event.UpdatedAt < DateTime.UtcNow.AddMinutes(-10))
-                {
-                    @event.ResolutionStatus = resolutionStatus;
-                    @event.MessageType = MessageType.EventRequest;
-                    AnsiConsole.MarkupLine($"[dim]Updating message with EventId {@event.EventId.EscapeMarkup()} from DB[/]");
-                    await outcome.RunAsync($"resubmit event {@event.EventId}", async () =>
-                    {
-                        if (!await dbClient.UploadFailedMessage(@event.EventId, @event.SessionId!, endpoint, @event))
-                            return false;
-
-                        AnsiConsole.MarkupLine($"[green]Updated message as Failed[/]");
-                        await resubmit(@event);
-                        return true;
-                    });
-                }
-                else
-                {
-                    outcome.Keep();
-                    AnsiConsole.MarkupLine($"[yellow]Message {@event.EventId.EscapeMarkup()} is not old enough[/]");
-                }
-            }
+            var page = searchResponse.Events.ToList();
+            AnsiConsole.MarkupLine($"[blue]Retrieved {page.Count} messages[/]");
+            events.AddRange(page);
         }
-        while (continuationToken != null);
+        while (!string.IsNullOrEmpty(continuationToken));
+
+        var cutoff = DateTime.UtcNow.AddMinutes(-10);
+
+        foreach (var @event in events)
+        {
+            if (@event.UpdatedAt >= cutoff)
+            {
+                outcome.Keep();
+                AnsiConsole.MarkupLine($"[yellow]Message {@event.EventId.EscapeMarkup()} is not old enough[/]");
+                continue;
+            }
+
+            var sent = await outcome.RunAsync($"resubmit event {@event.EventId}", async () =>
+            {
+                var failedMessage = await dbClient.GetFailedMessage(@event.EventId, endpoint)
+                    ?? throw new InvalidOperationException("failed message not found");
+
+                var history = (await dbClient.GetEventHistory(@event.EventId)).ToList();
+                var latestRequest = history
+                    .Where(m => PayloadCarryingRequestTypes.Contains(m.MessageType)
+                        && !string.IsNullOrEmpty(m.MessageContent?.EventContent?.EventJson))
+                    .OrderByDescending(m => m.EnqueuedTimeUtc)
+                    .FirstOrDefault();
+                var parkedPayload = history
+                    .Where(m => m.MessageType == MessageType.PendingHandoffResponse
+                        && !string.IsNullOrEmpty(m.MessageContent?.EventContent?.EventJson))
+                    .OrderByDescending(m => m.EnqueuedTimeUtc)
+                    .FirstOrDefault();
+                var payloadSource = latestRequest ?? parkedPayload ?? failedMessage;
+                var eventJson = payloadSource.MessageContent?.EventContent?.EventJson;
+                if (string.IsNullOrEmpty(eventJson))
+                    throw new InvalidOperationException("no event content");
+
+                var eventTypeId = failedMessage.EventTypeId;
+                if (string.IsNullOrEmpty(eventTypeId))
+                {
+                    var typeSource = latestRequest ?? parkedPayload ?? failedMessage;
+                    eventTypeId = !string.IsNullOrWhiteSpace(typeSource.EventTypeId)
+                        ? typeSource.EventTypeId
+                        : typeSource.MessageContent?.EventContent?.EventTypeId
+                          ?? @event.EventTypeId
+                          ?? string.Empty;
+                }
+
+                await manager.Resubmit(failedMessage, endpoint, eventTypeId, eventJson);
+                await dbClient.ArchiveFailedEvent(@event.EventId, @event.SessionId!, endpoint);
+            });
+
+            if (sent)
+                AnsiConsole.MarkupLine($"[green]Resubmitted event {@event.EventId.EscapeMarkup()}[/]");
+        }
 
         outcome.WriteSummary();
         return outcome;
-    }
-
-    static Task Resubmit(Sender sender, UnresolvedEvent errorResponse, string endpoint, string eventTypeId, string? eventJson)
-    {
-        AnsiConsole.MarkupLine($"[dim]MANAGER RESUBMIT EVENT: EventId: {errorResponse.EventId.EscapeMarkup()} EventtypeId: {eventTypeId.EscapeMarkup()}[/]");
-        return sender.Send(new Message
-        {
-            CorrelationId = errorResponse.CorrelationId,
-            EventId = errorResponse.EventId,
-            SessionId = errorResponse.SessionId!,
-            To = endpoint,
-            OriginatingMessageId = errorResponse.OriginatingMessageId,
-            ParentMessageId = errorResponse.LastMessageId,
-            MessageType = MessageType.ResubmissionRequest,
-            EventTypeId = eventTypeId,
-            MessageContent = new MessageContent
-            {
-                EventContent = new EventContent
-                {
-                    EventTypeId = eventTypeId,
-                    EventJson = eventJson
-                }
-            },
-        });
     }
 
     // Sends the endpoint a SkipRequest per matching event, as the WebApp's Skip does: only the

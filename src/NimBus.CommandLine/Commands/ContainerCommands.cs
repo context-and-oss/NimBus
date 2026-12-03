@@ -113,13 +113,12 @@ internal static class ContainerCommands
 
             containerCommand.Command("resubmit", resubmitCommand =>
             {
-                resubmitCommand.Description = "Updates messages in Cosmos DB and resubmit messages";
+                resubmitCommand.Description = "Resubmits failed messages older than 10 minutes and archives their tracking rows";
 
                 var endpointName = resubmitCommand.Argument("endpoint-name", "Name of endpoint (required)").IsRequired();
                 resubmitCommand.AddOption(sbConnectionString);
                 resubmitCommand.AddOption(dbConnectionString);
-                // Resubmission rewrites the tracking document, so it is the one command that
-                // would otherwise reset a bounded retention back to unlimited.
+                // Kept on resubmit for backward compatibility with scripts that pass it.
                 resubmitCommand.AddOption(unresolvedRetentionDays);
 
                 resubmitCommand.OnExecuteAsync(ct =>
