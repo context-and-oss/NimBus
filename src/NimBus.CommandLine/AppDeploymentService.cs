@@ -222,6 +222,10 @@ internal sealed class AppDeploymentService
         }
         else
         {
+            // The Elastic Premium Resolver does not run from a package (the template sets no
+            // WEBSITE_RUN_FROM_PACKAGE), so zip deploy copies files over the running host and can
+            // hit locked files (6646c8f0). Stopping it first avoids that; the Resolver processes
+            // nothing until the start below, and its messages wait in the subscription.
             CliOutput.WriteLine($"Stopping '{names.ResolverFunctionAppName}' for deployment...");
             await _az.EnsureSuccessAsync(
                 new[] { "functionapp", "stop", "--resource-group", options.ResourceGroupName, "--name", names.ResolverFunctionAppName },

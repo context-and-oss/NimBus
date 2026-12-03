@@ -66,9 +66,9 @@ public class PrivateNetworkingTemplateTests
     [TestMethod]
     public void Core_template_passes_the_network_state_to_every_data_service_and_the_resolver()
     {
-        // Service Bus, Cosmos, SQL, storage and both Resolver plan branches.
+        // Service Bus, Cosmos, SQL, storage, the Key Vault and both Resolver plan branches.
         var passes = Core.Split("publicNetworkAccess: publicAccess").Length - 1;
-        Assert.AreEqual(6, passes);
+        Assert.AreEqual(7, passes);
     }
 
     /// <summary>
@@ -142,7 +142,7 @@ public class PrivateNetworkingTemplateTests
     public void Network_validation_is_evaluated_through_a_module_name()
     {
         Assert.Contains("name : 'ServicebusNamespaceDeploy${networkValidation}'", Core, StringComparison.Ordinal);
-        Assert.Contains("name: 'webAppDeploy${networkValidation}'", WebAppEntry, StringComparison.Ordinal);
+        Assert.Contains("name: 'webAppDeploy${networkValidation}${storageValidation}'", WebAppEntry, StringComparison.Ordinal);
         Assert.Contains("fail('Private networking needs a Premium Service Bus namespace", Core, StringComparison.Ordinal);
     }
 
@@ -159,6 +159,7 @@ public class PrivateNetworkingTemplateTests
                 peCosmos
                 peSql
                 peStorage
+                peKeyVault
               ]
             """;
         var normalizedCore = Core.Replace("\r\n", "\n", StringComparison.Ordinal);

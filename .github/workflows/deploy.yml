@@ -55,6 +55,56 @@ on:
         required: false
         type: boolean
         default: false
+      resolver-always-ready:
+        description: "Flex Consumption Resolver instances kept warm, 0-1000 (empty = 0, scale to zero; billed while idle)"
+        required: false
+        type: string
+        default: ""
+      monitor-diagnostics:
+        description: "Diagnostic settings: off | audit | all (empty = audit; all can cost more than the resources)"
+        required: false
+        type: string
+        default: ""
+      monitor-retention-days:
+        description: "Retention of the NimBus Log Analytics workspace, 30-730 days (empty = existing, else 30)"
+        required: false
+        type: string
+        default: ""
+      monitor-workspace-id:
+        description: "Existing Log Analytics workspace resource id (empty = log-{solution}-{environment})"
+        required: false
+        type: string
+        default: ""
+      monitor-alerts:
+        description: "Azure Monitor platform alerts: on | off (empty = on unless dev)"
+        required: false
+        type: string
+        default: ""
+      monitor-action-group:
+        description: "Action group resource id the platform alerts notify (empty = none)"
+        required: false
+        type: string
+        default: ""
+      monitor-alert-email:
+        description: "Email for a simple platform-alert action group (empty = none; ignored with an action group)"
+        required: false
+        type: string
+        default: ""
+      monitor-alert-thresholds:
+        description: "Platform alert threshold overrides, space-separated name=value pairs (docs/slos.md)"
+        required: false
+        type: string
+        default: ""
+      key-vault:
+        description: "Deployment secrets in Key Vault: create | none (empty = create)"
+        required: false
+        type: string
+        default: ""
+      key-vault-id:
+        description: "Existing Key Vault resource id for the deployment secrets (empty = kv-{solution}-{environment})"
+        required: false
+        type: string
+        default: ""
 
 # Private networking (docs/private-networking.md) is configured per GitHub environment
 # with these variables, all optional: NB_NETWORK_MODE, NB_PRIVATE_ENDPOINT_SUBNET_ID,
@@ -117,6 +167,16 @@ jobs:
           NB_MONITOR_PRIVATE_LINK: ${{ vars.NB_MONITOR_PRIVATE_LINK }}
           NB_SERVICE_BUS_CAPACITY: ${{ vars.NB_SERVICE_BUS_CAPACITY }}
           NB_SERVICE_BUS_NAMESPACE_NAME: ${{ vars.NB_SERVICE_BUS_NAMESPACE_NAME }}
+          NB_RESOLVER_ALWAYS_READY: ${{ inputs.resolver-always-ready }}
+          NB_MONITOR_DIAGNOSTICS: ${{ inputs.monitor-diagnostics }}
+          NB_MONITOR_RETENTION_DAYS: ${{ inputs.monitor-retention-days }}
+          NB_MONITOR_WORKSPACE_ID: ${{ inputs.monitor-workspace-id }}
+          NB_MONITOR_ALERTS: ${{ inputs.monitor-alerts }}
+          NB_MONITOR_ACTION_GROUP: ${{ inputs.monitor-action-group }}
+          NB_MONITOR_ALERT_EMAIL: ${{ inputs.monitor-alert-email }}
+          NB_MONITOR_ALERT_THRESHOLDS: ${{ inputs.monitor-alert-thresholds }}
+          NB_KEY_VAULT: ${{ inputs.key-vault }}
+          NB_KEY_VAULT_ID: ${{ inputs.key-vault-id }}
           NB_DNS_WAIT: ${{ vars.NB_DNS_WAIT }}
         run: |
           EXTRA_ARGS=()
@@ -138,6 +198,16 @@ jobs:
           if [ -n "$NB_RESOLVER_MAX_INSTANCES" ]; then EXTRA_ARGS+=(--resolver-max-instances "$NB_RESOLVER_MAX_INSTANCES"); fi
           if [ -n "$NB_MANAGEMENT_PLAN_SKU" ]; then EXTRA_ARGS+=(--management-plan-sku "$NB_MANAGEMENT_PLAN_SKU"); fi
           if [ -n "$NB_LOCATION" ]; then EXTRA_ARGS+=(--location "$NB_LOCATION"); fi
+          if [ -n "$NB_RESOLVER_ALWAYS_READY" ]; then EXTRA_ARGS+=(--resolver-always-ready "$NB_RESOLVER_ALWAYS_READY"); fi
+          if [ -n "$NB_MONITOR_DIAGNOSTICS" ]; then EXTRA_ARGS+=(--monitor-diagnostics "$NB_MONITOR_DIAGNOSTICS"); fi
+          if [ -n "$NB_MONITOR_RETENTION_DAYS" ]; then EXTRA_ARGS+=(--monitor-retention-days "$NB_MONITOR_RETENTION_DAYS"); fi
+          if [ -n "$NB_MONITOR_WORKSPACE_ID" ]; then EXTRA_ARGS+=(--monitor-workspace-id "$NB_MONITOR_WORKSPACE_ID"); fi
+          if [ -n "$NB_MONITOR_ALERTS" ]; then EXTRA_ARGS+=(--monitor-alerts "$NB_MONITOR_ALERTS"); fi
+          if [ -n "$NB_MONITOR_ACTION_GROUP" ]; then EXTRA_ARGS+=(--monitor-action-group "$NB_MONITOR_ACTION_GROUP"); fi
+          if [ -n "$NB_MONITOR_ALERT_EMAIL" ]; then EXTRA_ARGS+=(--monitor-alert-email "$NB_MONITOR_ALERT_EMAIL"); fi
+          for VALUE in $NB_MONITOR_ALERT_THRESHOLDS; do EXTRA_ARGS+=(--monitor-alert-threshold "$VALUE"); done
+          if [ -n "$NB_KEY_VAULT" ]; then EXTRA_ARGS+=(--key-vault "$NB_KEY_VAULT"); fi
+          if [ -n "$NB_KEY_VAULT_ID" ]; then EXTRA_ARGS+=(--key-vault-id "$NB_KEY_VAULT_ID"); fi
           dotnet run --project src/NimBus.CommandLine --no-build -c Release -- \
             infra apply \
             --solution-id "$NB_SOLUTION_ID" \

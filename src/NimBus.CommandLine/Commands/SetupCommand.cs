@@ -31,6 +31,7 @@ internal static class SetupCommand
             var setupResolverPlan = setupCommand.Option("--resolver-plan <PLAN>", "Hosting plan for the resolver Function App: ElasticPremium | FlexConsumption. Defaults to the existing plan when one is deployed, otherwise 'FlexConsumption' (FC1, scale-to-zero Linux).", CommandOptionType.SingleValue);
             var setupResolverMaxSessions = setupCommand.Option("--resolver-max-sessions <N>", "Resolver Service Bus session concurrency per instance (1-200). Defaults to the template value (16). Applied as a template-owned host override.", CommandOptionType.SingleValue);
             var setupResolverMaxInstances = setupCommand.Option("--resolver-max-instances <N>", "Resolver Function App instance ceiling. Elastic Premium: 0 (no cap, default) to 10, applied as functionAppScaleLimit. Flex Consumption: 1-1000, applied as maximumInstanceCount (default 100).", CommandOptionType.SingleValue);
+            var setupResolverAlwaysReady = setupCommand.Option("--resolver-always-ready <N>", "Flex Consumption only: Resolver instances kept warm (0-1000). Defaults to 0 (scale to zero; the first message after an idle period waits for a cold start). Always-ready instances are billed while idle. Template-owned: pass it on every run to keep it.", CommandOptionType.SingleValue);
             var setupManagementPlanSku = setupCommand.Option("--management-plan-sku <SKU>", "SKU for the management App Service Plan hosting the WebApp. Defaults to the existing plan's SKU when one is deployed, otherwise 'B1' for dev/development and 'S1' for other environments.", CommandOptionType.SingleValue);
             var setupStorageProvider = setupCommand.Option("--storage-provider <PROVIDER>", "Storage provider for NimBus message persistence: cosmos | sqlserver. Defaults to 'cosmos' for backwards compatibility.", CommandOptionType.SingleValue);
             var setupSqlMode = setupCommand.Option("--sql-mode <MODE>", $"When --storage-provider is sqlserver: 'provision' deploys a new Azure SQL resource; 'external' reads the connection string from {DeploymentSecrets.SqlConnectionStringEnvironmentVariable}.", CommandOptionType.SingleValue);
@@ -52,6 +53,8 @@ internal static class SetupCommand
             var setupNetworkOptions = NetworkCommandOptions.Register(setupCommand);
             var setupAlertMailOptions = AlertMailCommandOptions.Register(setupCommand);
             var setupAlertWebhookOptions = AlertWebhookCommandOptions.Register(setupCommand);
+            var setupMonitorOptions = MonitorCommandOptions.Register(setupCommand);
+            var setupKeyVaultOptions = KeyVaultCommandOptions.Register(setupCommand);
 
             setupCommand.OnExecuteAsync(async cancellationToken =>
             {
@@ -61,6 +64,7 @@ internal static class SetupCommand
                 // download so a malformed value fails before any network work.
                 var setupResolverMaxSessionsValue = PlanSelection.ParseResolverMaxSessionsOption(setupResolverMaxSessions.Value());
                 var setupResolverMaxInstancesValue = PlanSelection.ParseResolverMaxInstancesOption(setupResolverMaxInstances.Value());
+                var setupResolverAlwaysReadyValue = PlanSelection.ParseResolverAlwaysReadyOption(setupResolverAlwaysReady.Value());
                 var setupNetwork = setupNetworkOptions.Build();
                 var setupServiceBusCapacity = setupNetworkOptions.ServiceBusCapacity;
                 var setupDnsWait = setupNetworkOptions.DnsWait;
@@ -68,6 +72,8 @@ internal static class SetupCommand
                 var setupDeploymentSecrets = DeploymentSecrets.Load();
                 var setupAlertMail = setupAlertMailOptions.Build(setupDeploymentSecrets);
                 var setupAlertWebhook = setupAlertWebhookOptions.Build(setupDeploymentSecrets);
+                var setupMonitor = setupMonitorOptions.Build();
+                var setupKeyVault = setupKeyVaultOptions.Build();
                 var setupPlatformPackage = setupPackage.HasValue()
                     ? await PlatformPackage.ResolveAsync(PlatformHttpClient, setupPackage.Value()!, setupFeed.Value(), setupPlatform.Value(), cancellationToken).ConfigureAwait(false)
                     : null;
@@ -126,7 +132,10 @@ internal static class SetupCommand
                     DnsWait: setupDnsWait,
                     AlertMail: setupAlertMail,
                     FuncStorageAccountName: setupFuncStorageAccountName.Value(),
-                    AlertWebhook: setupAlertWebhook);
+                    AlertWebhook: setupAlertWebhook,
+                    ResolverAlwaysReady: setupResolverAlwaysReadyValue,
+                    Monitor: setupMonitor,
+                    KeyVault: setupKeyVault);
 
                 var topologyOptions = new TopologyOptions(solutionId.Value()!, environment.Value()!, resourceGroup.Value()!, setupNetworkOptions.ServiceBusNamespaceName, setupDnsWait, resourceNamePostfix.Value());
                 var appOptions = new AppDeploymentOptions(

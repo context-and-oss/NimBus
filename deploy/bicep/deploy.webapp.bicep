@@ -1,3 +1,4 @@
+import { defaultMonitorAlertThresholds } from 'templates/monitorThresholds.bicep'
 
 param solutionId string
 param environment string = 'dev'
@@ -11,8 +12,14 @@ param webAppVersion string
 #disable-next-line no-unused-params
 param apiKey string = ''
 param appInsightsAppId string
+// Deprecated and ignored; removed in the next major version (docs/versioning.md). The WebApp
+// exports no telemetry with it: Application Insights is registered only from a connection
+// string (read below from the component deploy.core.bicep creates). Still accepted, and still
+// secure, so callers that pass a key keep deploying.
 @secure()
-param instrumentationKey string
+@description('Deprecated and ignored. The WebApp does not use the Application Insights instrumentation key.')
+#disable-next-line no-unused-params
+param instrumentationKey string = ''
 // Cosmos endpoint is optional now: empty when the active provider is SQL Server.
 param cosmosAccountEndpoint string = ''
 // SQL connection string. Empty when the active provider is Cosmos. Exactly one of
@@ -113,6 +120,49 @@ param serviceBusNamespaceName string = ''
 @description('Legacy resource-name postfix. Lowercase letters and digits; empty means none.')
 param resourceNamePostfix string = ''
 
+// Azure Monitor (production hardening part 1). Same meaning as in deploy.core.bicep: pass the
+// same values to both templates.
+@allowed([
+  'off'
+  'audit'
+  'all'
+])
+param monitorDiagnostics string = 'audit'
+param monitorWorkspaceId string = ''
+
+// The workspace the Application Insights component uses (the CLI reads it after the core
+// deployment). When it is a workspace in this resource group, the WebApp identity also gets
+// Log Analytics Reader on it. Empty grants nothing beyond Reader on the component.
+param appInsightsWorkspaceId string = ''
+
+// Platform alerts (production hardening part 2). 'on' creates the Azure Monitor alert rules;
+// empty means on unless the environment is dev or development. Rules notify
+// monitorActionGroupId, or a simple action group that mails monitorAlertEmail; with neither
+// they fire without notifying anyone. Thresholds default to defaultMonitorAlertThresholds
+// (templates/monitorThresholds.bicep, documented in docs/slos.md); monitorAlertThresholds
+// overrides any of them by name. Pass the same values to both templates.
+@allowed([
+  ''
+  'on'
+  'off'
+])
+param monitorAlerts string = ''
+param monitorActionGroupId string = ''
+param monitorAlertEmail string = ''
+param monitorAlertThresholds object = {}
+
+// Key Vault for deployment secrets (production hardening part 3). Same meaning as in
+// deploy.core.bicep, which runs first and creates the vault with 'create': pass the same
+// values to both templates. With a vault, the WebApp's secrets (SQL connection string,
+// bootstrap admin password, SMTP password, webhook signing key) are written to it and its app
+// settings become Key Vault references.
+@allowed([
+  'create'
+  'none'
+])
+param keyVault string = 'create'
+param keyVaultId string = ''
+
 //##############################################
 // Define names Azure resource names
 //##############################################
@@ -152,6 +202,39 @@ var cosmosAccountName = 'cosmos-${toLower(solutionId)}-${toLower(environment)}${
 
 var appInsightsName = 'ai-${toLower(solutionId)}-${toLower(environment)}-global-tracelog'
 
+var logAnalyticsWorkspaceName = 'log-${toLower(solutionId)}-${toLower(environment)}${nameSuffix}'
+var effectiveWorkspaceId = empty(monitorWorkspaceId)
+  ? resourceId('Microsoft.OperationalInsights/workspaces', logAnalyticsWorkspaceName)
+  : monitorWorkspaceId
+var diagnosticsWorkspaceId = monitorDiagnostics == 'off' ? '' : effectiveWorkspaceId
+
+var usesCustomerVault = !empty(keyVaultId)
+var usesKeyVault = usesCustomerVault || keyVault == 'create'
+var keyVaultIdSegments = split(keyVaultId, '/')
+var keyVaultName = usesCustomerVault ? last(keyVaultIdSegments) : 'kv-${toLower(solutionId)}-${toLower(environment)}${nameSuffix}'
+// Ternaries: ARM evaluates only the taken branch, so an empty id is never indexed.
+var keyVaultSubscriptionId = usesCustomerVault ? keyVaultIdSegments[2] : subscription().subscriptionId
+var keyVaultResourceGroup = usesCustomerVault ? keyVaultIdSegments[4] : resourceGroup().name
+
+var alertsEnabled = monitorAlerts == 'on' || (empty(monitorAlerts) && !isDevelopmentEnvironment)
+var alertNamePrefix = 'nimbus-${toLower(solutionId)}-${toLower(environment)}${nameSuffix}'
+var actionGroupName = 'ag-${toLower(solutionId)}-${toLower(environment)}${nameSuffix}'
+var unknownThresholds = filter(objectKeys(monitorAlertThresholds), key => !contains(defaultMonitorAlertThresholds, key))
+var alertThresholds = empty(unknownThresholds)
+  ? union(defaultMonitorAlertThresholds, monitorAlertThresholds)
+  : fail('Unknown monitorAlertThresholds key(s): ${join(unknownThresholds, ', ')}. See templates/monitorThresholds.bicep.')
+var alertActionGroupIds = !empty(monitorActionGroupId)
+  ? [monitorActionGroupId]
+  : empty(monitorAlertEmail) ? [] : [resourceId('Microsoft.Insights/actionGroups', actionGroupName)]
+
+// A role can be granted here only on a workspace in this subscription and resource group; a
+// managed or shared workspace elsewhere keeps relying on resource-context access.
+var componentWorkspaceSegments = split(appInsightsWorkspaceId, '/')
+// A ternary, not &&: ARM evaluates only the taken branch, so an empty id is never indexed.
+var grantsWorkspaceReader = length(componentWorkspaceSegments) == 9
+  ? toLower(componentWorkspaceSegments[2]) == toLower(subscription().subscriptionId) && toLower(componentWorkspaceSegments[4]) == toLower(resourceGroup().name)
+  : false
+
 var isDevelopmentEnvironment = contains([
   'dev'
   'development'
@@ -167,8 +250,9 @@ var hasCosmos = !empty(cosmosAccountEndpoint)
 var hasSql = !empty(sqlConnectionString)
 var validStorageInput = (hasCosmos && !hasSql) || (!hasCosmos && hasSql)
 
-#disable-next-line BCP088
-var storageValidation = validStorageInput ? '' : '[ERROR] Exactly one of cosmosAccountEndpoint or sqlConnectionString must be provided.'
+// Evaluated in the WebApp module name with the network checks, so the deployment fails at
+// template validation instead of starting a WebApp without a store.
+var storageValidation = validStorageInput ? '' : fail('Exactly one of cosmosAccountEndpoint or sqlConnectionString must be provided.')
 
 var coreWebAppSettings = [
   {
@@ -287,26 +371,47 @@ var baseWebAppSettings = concat(coreWebAppSettings, cosmosSetting, identitySetti
 // The component deploy.core.bicep creates. The WebApp's Application Insights SDK turns on
 // only with a connection string (Startup.Observability.cs), and ingestion by instrumentation
 // key alone is retired, so the key on its own left the deployed WebApp with no telemetry.
-// Read under the same condition the query-access grant below uses.
+// Read under the same condition the query-access grant below uses. Kept plain here, like the
+// Resolver's in deploy.core.bicep: Microsoft does not treat the connection string as a vault
+// secret.
 resource appInsights 'Microsoft.Insights/components@2020-02-02' existing = {
   name: appInsightsName
 }
 
-var coreWebAppSecretSettings = union({
-  APPINSIGHTS_INSTRUMENTATIONKEY: instrumentationKey
-}, empty(appInsightsAppId) ? {} : {
+var coreWebAppSecretSettings = empty(appInsightsAppId) ? {} : {
   APPLICATIONINSIGHTS_CONNECTION_STRING: appInsights.properties.ConnectionString
-})
+}
 
-var sqlSecretSettings = hasSql ? {
-  SqlConnection: sqlConnectionString
-} : {}
+// Every secret goes through templates/appSecrets.bicep: with a vault it is written there and
+// its settings become Key Vault references, otherwise they carry the value.
+var webAppSecretValues = union(
+  hasSql ? { 'webapp-sql-connection': sqlConnectionString } : {},
+  identityEnabled ? { 'webapp-identity-admin-password': identityAdminPassword } : {},
+  // The key the Resolver signs alert webhooks with (deploy.core.bicep takes the same value).
+  // With it the WebApp accepts webhook subscriptions and shows each its signing secret once.
+  empty(alertWebhookSigningKey) ? {} : { 'webapp-alert-webhook-signing-key': alertWebhookSigningKey },
+  alertMailEnabled && !empty(alertMailSmtpPassword) ? { 'webapp-alert-mail-smtp-password': alertMailSmtpPassword } : {})
 
-var identitySecretSettings = identityEnabled ? {
-  NimBusIdentity__ConnectionString: sqlConnectionString
-  NimBusIdentity__Bootstrap__Password: identityAdminPassword
-} : {}
+var webAppSecretSettingNames = union(
+  hasSql ? { SqlConnection: 'webapp-sql-connection' } : {},
+  identityEnabled
+    ? {
+        NimBusIdentity__ConnectionString: 'webapp-sql-connection'
+        NimBusIdentity__Bootstrap__Password: 'webapp-identity-admin-password'
+      }
+    : {},
+  empty(alertWebhookSigningKey) ? {} : { NimBus__Alerts__Webhook__SigningKey: 'webapp-alert-webhook-signing-key' },
+  alertMailEnabled && !empty(alertMailSmtpPassword) ? { NimBus__Alerts__Mail__Smtp__Password: 'webapp-alert-mail-smtp-password' } : {})
 
+module webAppSecrets 'templates/appSecrets.bicep' = {
+  name: 'WebAppSecretsDeploy'
+  scope: resourceGroup(keyVaultSubscriptionId, keyVaultResourceGroup)
+  params: {
+    vaultName: usesKeyVault ? keyVaultName : ''
+    secretValues: webAppSecretValues
+    settingSecretNames: webAppSecretSettingNames
+  }
+}
 // The WebApp's Entra ID sign-in config (AzureAd__*), the platform-admin grants
 // (Authorization__*) and the optional portal
 // deep-link config (ServiceBusManagement__*) are set out of band — this template
@@ -321,17 +426,8 @@ var preservedExistingSettings = toObject(
   s => s.key,
   s => s.value)
 
-// The key the Resolver signs alert webhooks with (deploy.core.bicep takes the same value).
-// With it the WebApp accepts webhook subscriptions and shows each its signing secret once.
-var alertWebhookSecretSettings = empty(alertWebhookSigningKey) ? {} : {
-  NimBus__Alerts__Webhook__SigningKey: alertWebhookSigningKey
-}
-
-var alertMailSecretSettings = alertMailEnabled && !empty(alertMailSmtpPassword) ? {
-  NimBus__Alerts__Mail__Smtp__Password: alertMailSmtpPassword
-} : {}
-
-var webAppSecretSettings = union(preservedExistingSettings, coreWebAppSecretSettings, sqlSecretSettings, identitySecretSettings, alertWebhookSecretSettings, alertMailSecretSettings)
+// Template-managed secrets win over a preserved setting of the same name.
+var webAppSecretSettings = union(preservedExistingSettings, coreWebAppSecretSettings, webAppSecrets.outputs.settings)
 
 var developmentDiagnosticSettings = isDevelopmentEnvironment ? [
   {
@@ -378,7 +474,7 @@ var preservedOperatorAppSettings = map(
 var webappsettingsFinal = concat(webappsettings, preservedOperatorAppSettings)
 
 module webAppModule 'templates/webApp.bicep' = {
-  name: 'webAppDeploy${networkValidation}'
+  name: 'webAppDeploy${networkValidation}${storageValidation}'
   params: {
     appName:managementWebAppName
     appServicePlanId:'/subscriptions/${subscription().subscriptionId}/resourceGroups/${resourceGroup().name}/providers/Microsoft.Web/serverfarms/${appServicePlanName}'
@@ -424,5 +520,51 @@ module webAppRoleAssignments 'templates/roleAssignments.bicep' = {
     // The event logs endpoint queries Application Insights as the site's managed identity.
     appInsightsName: appInsightsName
     grantAppInsightsQueryAccess: !empty(appInsightsAppId)
+    // Microsoft documents Reader on a workspace-based component as enough in resource-context
+    // mode. Log Analytics Reader on the workspace is added as well until that is confirmed
+    // for the WebApp's query path (docs/azure-requirements.md).
+    logAnalyticsWorkspaceName: grantsWorkspaceReader && !empty(appInsightsAppId) ? last(componentWorkspaceSegments) : ''
+  }
+}
+
+//##############################################
+// WebApp: diagnostic setting (production hardening part 1)
+//##############################################
+
+module webAppDiagnostics 'templates/diagnostics/siteDiagnostics.bicep' = {
+  name: 'WebAppDiagnosticsDeploy'
+  params: {
+    siteName: webAppModule.outputs.name
+    kind: 'webapp'
+    workspaceId: diagnosticsWorkspaceId
+    level: monitorDiagnostics == 'all' ? 'all' : 'audit'
+  }
+}
+
+//##############################################
+// WebApp: platform alerts (production hardening part 2)
+//##############################################
+
+// An action group from monitorAlertEmail is created by deploy.core.bicep, which runs first.
+module webAppAlerts 'templates/webAppAlerts.bicep' = if (alertsEnabled) {
+  name: 'WebAppAlertsDeploy'
+  params: {
+    namePrefix: alertNamePrefix
+    webAppName: webAppModule.outputs.name
+    thresholds: alertThresholds
+    actionGroupIds: alertActionGroupIds
+  }
+}
+
+//##############################################
+// WebApp: Key Vault access (production hardening part 3)
+//##############################################
+
+module webAppKeyVaultAccess 'templates/keyVaultAccess.bicep' = if (usesKeyVault) {
+  name: 'WebAppKeyVaultAccessDeploy'
+  scope: resourceGroup(keyVaultSubscriptionId, keyVaultResourceGroup)
+  params: {
+    vaultName: keyVaultName
+    principalId: webAppModule.outputs.identity
   }
 }

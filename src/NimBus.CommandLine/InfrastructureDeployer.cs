@@ -11,12 +11,22 @@ internal sealed class InfrastructureDeployer
     private readonly CommandContext _context;
     private readonly IAzureCliRunner _az;
     private readonly PrivateEndpointDnsCheck _dnsCheck;
+    private readonly Func<TimeSpan, CancellationToken, Task> _delay;
 
-    public InfrastructureDeployer(CommandContext context, IAzureCliRunner az, PrivateEndpointDnsCheck? dnsCheck = null)
+    /// <summary>How often, and how far apart, nb checks that the apps' Key Vault references resolve.</summary>
+    internal const int KeyVaultReferenceChecks = 6;
+    internal static readonly TimeSpan KeyVaultReferenceCheckInterval = TimeSpan.FromSeconds(30);
+
+    public InfrastructureDeployer(
+        CommandContext context,
+        IAzureCliRunner az,
+        PrivateEndpointDnsCheck? dnsCheck = null,
+        Func<TimeSpan, CancellationToken, Task>? delay = null)
     {
         _context = context;
         _az = az;
         _dnsCheck = dnsCheck ?? new PrivateEndpointDnsCheck(az);
+        _delay = delay ?? Task.Delay;
     }
 
     public async Task ApplyAsync(InfrastructureOptions options, CancellationToken cancellationToken)
@@ -28,6 +38,7 @@ internal sealed class InfrastructureDeployer
         if (options.ResolverPlan is { } explicitPlan)
         {
             _ = PlanSelection.ResolveResolverMaxInstances(options.ResolverMaxInstances, explicitPlan);
+            _ = PlanSelection.ResolveResolverAlwaysReady(options.ResolverAlwaysReady, explicitPlan);
         }
 
         // Private networking options (spec 034) are checked the same way as far as they can
@@ -113,6 +124,8 @@ internal sealed class InfrastructureDeployer
                 UsesCosmos: options.StorageProvider == StorageProviderChoice.Cosmos,
                 ProvisionsSqlServer: options.StorageProvider == StorageProviderChoice.SqlServer && options.SqlMode == SqlProvisioningMode.Provision,
                 CreatesResolverContentShare: resolverPlan == ResolverPlanChoice.ElasticPremium && !existingLocations.ContainsKey(names.ResolverFunctionAppName)));
+        var keyVault = KeyVaultSelection.ResolveVaultName(options.KeyVault ?? KeyVaultDeployment.None, names);
+        options = options with { KeyVault = keyVault };
         if (resourceNamePostfix is not null)
         {
             CliOutput.WriteLine(ResourceNaming.DescribePostfix(names, PostfixedNames(options, names, serviceBusNamespaceName)));
@@ -169,6 +182,7 @@ internal sealed class InfrastructureDeployer
         {
             NetworkSelection.ValidateManagementPlanSku(managementPlanSku);
             privateNetwork = await ResolvePrivateNetworkAsync(options, network, names, resolverPlan, existingLocations, resourceGroup.Location, cancellationToken).ConfigureAwait(false);
+            options = options with { KeyVault = await EnsureKeyVaultZoneAsync(options.KeyVault!, privateNetwork, cancellationToken).ConfigureAwait(false) };
             CliOutput.WriteLine(network.AllowPublicAccess
                 ? "Network mode: private-transition (private endpoints and VNet integration; public access stays on)."
                 : "Network mode: private (public network access off).");
@@ -183,6 +197,12 @@ internal sealed class InfrastructureDeployer
             : new FuncStorageDeployment(
                 funcStorageAccountName,
                 await DiscoverFuncStorageAccountAsync(options.ResourceGroupName, funcStorageAccountName, cancellationToken).ConfigureAwait(false));
+
+        // Azure Monitor (production hardening part 1): an existing Application Insights component
+        // keeps its workspace and an existing NimBus workspace keeps its retention and pricing
+        // tier. Read before anything is recorded or deployed: a guess could move telemetry or
+        // shorten retention, and neither can be undone.
+        var monitor = await ResolveMonitorAsync(options, names, existingLocations, resourceGroup.Id, cancellationToken).ConfigureAwait(false);
 
         // Private mode left a reused account at Deny with no bypass. Keeping that while the
         // cleanup removes the private endpoints and VNet integration would cut the Resolver
@@ -215,7 +235,7 @@ internal sealed class InfrastructureDeployer
         await RecordResourceNamesAsync(resourceGroup, resourceNamePostfix, funcStorageAccountName, cancellationToken).ConfigureAwait(false);
 
         CliOutput.WriteLine("Deploying core infrastructure...");
-        await DeployCoreInfrastructureAsync(options, names, resolverPlan, managementPlanSku, existingLocations, serviceBus, privateNetwork, funcStorage, cancellationToken).ConfigureAwait(false);
+        await DeployCoreInfrastructureAsync(options, names, resolverPlan, managementPlanSku, existingLocations, serviceBus, privateNetwork, funcStorage, monitor, cancellationToken).ConfigureAwait(false);
 
         // The template stops declaring the allow-all-Azure rule once a server is private, but
         // an incremental deployment does not delete it (spec 034 §5.13).
@@ -249,24 +269,11 @@ internal sealed class InfrastructureDeployer
             cancellationToken,
             $"Failed to read Application Insights app id for '{names.AppInsightsName}'.").ConfigureAwait(false);
 
-        var instrumentationKey = await _az.CaptureValueAsync(
-            new[]
-            {
-                "monitor", "app-insights", "component", "show",
-                "--app", names.AppInsightsName,
-                "--resource-group", options.ResourceGroupName,
-                "--query", "instrumentationKey",
-                "--output", "tsv",
-            },
-            cancellationToken,
-            $"Failed to read Application Insights instrumentation key for '{names.AppInsightsName}'.").ConfigureAwait(false);
-
         CliOutput.WriteLine("Deploying web app infrastructure...");
         await DeployWebAppInfrastructureAsync(
             options,
             names,
             appInsightsAppId,
-            instrumentationKey,
             cosmosAccountEndpoint,
             sqlConnectionString,
             serviceBusFullyQualifiedNamespace,
@@ -274,7 +281,20 @@ internal sealed class InfrastructureDeployer
             existingLocations,
             serviceBus,
             privateNetwork,
+            monitor,
             cancellationToken).ConfigureAwait(false);
+
+        // On a first deployment, or the run that moves secrets into the vault, the apps restart
+        // with their new Key Vault references while the role assignment that lets them read the
+        // vault may still be propagating; an unresolved reference leaves the literal reference
+        // string in the setting until App Service fetches it again.
+        if (options.KeyVault!.UsesVault)
+        {
+            await EnsureKeyVaultReferencesResolveAsync(
+                resourceGroup.Id,
+                new[] { names.ResolverFunctionAppName, names.WebAppName },
+                cancellationToken).ConfigureAwait(false);
+        }
 
         // Leaving private mode: both deployments above reopened public access while the
         // private endpoints and VNet integration still existed, so clients kept working on
@@ -451,6 +471,7 @@ internal sealed class InfrastructureDeployer
         ServiceBusDeployment serviceBus,
         ResolvedNetwork? privateNetwork,
         FuncStorageDeployment? funcStorage,
+        MonitorPlan monitor,
         CancellationToken cancellationToken)
     {
         var storageProviderParam = options.StorageProvider == StorageProviderChoice.SqlServer ? "sqlserver" : "cosmos";
@@ -510,6 +531,12 @@ internal sealed class InfrastructureDeployer
             arguments.Add(FormattableString.Invariant($"{resolverMaxInstances.ParameterName}={resolverMaxInstances.Value}"));
         }
 
+        // Template-owned like the instance ceiling: a run without the option applies the default (0).
+        if (PlanSelection.ResolveResolverAlwaysReady(options.ResolverAlwaysReady, resolverPlan) is { } alwaysReady)
+        {
+            arguments.Add(FormattableString.Invariant($"resolverAlwaysReady={alwaysReady}"));
+        }
+
         AddAlertMailParameters(arguments, options.AlertMail);
         if (options.AlertWebhook is { BearerTokens.Count: > 0 } alertWebhookTokens)
         {
@@ -517,6 +544,28 @@ internal sealed class InfrastructureDeployer
         }
         AddServiceBusParameters(arguments, serviceBus);
         AddResourceNamePostfixParameter(arguments, names);
+        AddMonitorParameters(arguments, monitor);
+        AddKeyVaultParameters(arguments, options.KeyVault);
+        if (monitor.ExistingWorkspace is { } existingWorkspace)
+        {
+            // Explicit --monitor-retention-days wins (AddMonitorParameters); otherwise the
+            // workspace keeps what it has, so a redeployment never shortens retention.
+            if (monitor.Options.RetentionDays is null && existingWorkspace.RetentionDays is { } retention)
+            {
+                arguments.Add(FormattableString.Invariant($"monitorRetentionDays={retention}"));
+            }
+
+            if (existingWorkspace.Sku is { } sku)
+            {
+                arguments.Add($"logAnalyticsSku={sku}");
+            }
+        }
+
+        if (monitor.ExistingComponent is { } component)
+        {
+            arguments.Add("appInsightsExists=true");
+            arguments.Add($"appInsightsWorkspaceId={component.WorkspaceId ?? string.Empty}");
+        }
 
         // Nothing is passed without an override, so the template's derived name and its
         // Standard_LRS / StorageV2 defaults apply exactly as before.
@@ -547,6 +596,15 @@ internal sealed class InfrastructureDeployer
         var pinned = new List<(string Name, string Location)>();
         AddPinnedLocation(arguments, existingLocations, names.ServiceBusNamespace, "serviceBusLocation", pinned);
         AddPinnedLocation(arguments, existingLocations, names.AppInsightsName, "appInsightsLocation", pinned);
+        if (monitor.Options.WorkspaceId is null)
+        {
+            AddPinnedLocation(arguments, existingLocations, names.LogAnalyticsWorkspaceName, "logAnalyticsLocation", pinned);
+        }
+
+        if ((options.KeyVault ?? KeyVaultDeployment.None).CreatesVault)
+        {
+            AddPinnedLocation(arguments, existingLocations, names.KeyVaultName, "keyVaultLocation", pinned);
+        }
         AddPinnedLocation(arguments, existingLocations, names.CosmosAccountName, "cosmosLocation", pinned);
         AddPinnedLocation(arguments, existingLocations, EffectiveSqlServerName(options, names), "sqlLocation", pinned);
         AddPinnedLocation(arguments, existingLocations, names.FuncStorageAccountName, "funcStorageLocation", pinned);
@@ -633,7 +691,6 @@ internal sealed class InfrastructureDeployer
         InfrastructureOptions options,
         DeploymentNames names,
         string appInsightsAppId,
-        string instrumentationKey,
         string cosmosAccountEndpoint,
         string sqlConnectionString,
         string serviceBusFullyQualifiedNamespace,
@@ -641,6 +698,7 @@ internal sealed class InfrastructureDeployer
         Dictionary<string, string> existingLocations,
         ServiceBusDeployment serviceBus,
         ResolvedNetwork? privateNetwork,
+        MonitorPlan monitor,
         CancellationToken cancellationToken)
     {
         var arguments = new List<string>
@@ -678,6 +736,8 @@ internal sealed class InfrastructureDeployer
         }
 
         AddResourceNamePostfixParameter(arguments, names);
+        AddWebAppMonitorParameters(arguments, monitor);
+        AddKeyVaultParameters(arguments, options.KeyVault);
 
         if (privateNetwork is not null)
         {
@@ -694,8 +754,9 @@ internal sealed class InfrastructureDeployer
             arguments.Add($"alertWebhookBearerTokens={JsonSerializer.Serialize(webAppAlertWebhookTokens.BearerTokens.Select(token => new { urlPrefix = token.UrlPrefix, audience = token.Audience }))}");
         }
 
+        // No instrumentation key: the parameter is deprecated and ignored, because the WebApp
+        // never exported telemetry with it.
         using var command = new AzureDeploymentCommand(arguments);
-        command.AddSecureParameter("instrumentationKey", instrumentationKey);
         command.AddSecureParameter("sqlConnectionString", sqlConnectionString);
         if (!string.IsNullOrWhiteSpace(options.IdentityAdminEmail))
         {
@@ -1190,6 +1251,317 @@ internal sealed class InfrastructureDeployer
             : $"Could not tell whether the storage account '{accountName}' exists, so nothing was deployed.";
         throw new CommandException(detail.Length > 0 ? message + Environment.NewLine + detail : message);
     }
+
+    /// <summary>
+    /// The Azure Monitor options with what discovery found: the existing Application Insights
+    /// component and the existing NimBus workspace, each null when this deployment creates it.
+    /// <paramref name="ComponentWorkspaceId"/> is the workspace the component uses after this
+    /// deployment, empty for a classic component.
+    /// </summary>
+    private sealed record MonitorPlan(
+        MonitorDeployment Options,
+        ExistingAppInsightsComponent? ExistingComponent,
+        ExistingLogAnalyticsWorkspace? ExistingWorkspace,
+        string ComponentWorkspaceId);
+
+    private sealed record ExistingAppInsightsComponent(string? WorkspaceId);
+
+    private sealed record ExistingLogAnalyticsWorkspace(int? RetentionDays, string? Sku);
+
+    private async Task<MonitorPlan> ResolveMonitorAsync(
+        InfrastructureOptions options,
+        DeploymentNames names,
+        Dictionary<string, string> existingLocations,
+        string resourceGroupId,
+        CancellationToken cancellationToken)
+    {
+        var monitor = options.Monitor ?? MonitorDeployment.None;
+
+        ExistingAppInsightsComponent? component = null;
+        if (existingLocations.ContainsKey(names.AppInsightsName))
+        {
+            component = await ReadAppInsightsComponentAsync(options.ResourceGroupName, names.AppInsightsName, cancellationToken).ConfigureAwait(false);
+            CliOutput.WriteLine(component.WorkspaceId is { } workspace
+                ? $"Keeping Application Insights '{names.AppInsightsName}' on its workspace '{workspace}'."
+                : $"Warning: Application Insights '{names.AppInsightsName}' has no Log Analytics workspace (classic). It is left as it is: attaching a workspace cannot be undone. " +
+                  "Microsoft has retired classic components, which no longer ingest telemetry; see docs/deployment.md (Workspace-based Application Insights) to migrate it.");
+        }
+
+        ExistingLogAnalyticsWorkspace? workspaceSettings = null;
+        if (monitor.WorkspaceId is null && existingLocations.ContainsKey(names.LogAnalyticsWorkspaceName))
+        {
+            workspaceSettings = await ReadLogAnalyticsWorkspaceAsync(options.ResourceGroupName, names.LogAnalyticsWorkspaceName, cancellationToken).ConfigureAwait(false);
+        }
+
+        var deploymentWorkspaceId = monitor.WorkspaceId
+            ?? $"{resourceGroupId}/providers/Microsoft.OperationalInsights/workspaces/{names.LogAnalyticsWorkspaceName}";
+        var componentWorkspaceId = component is null ? deploymentWorkspaceId : component.WorkspaceId ?? string.Empty;
+        return new MonitorPlan(monitor, component, workspaceSettings, componentWorkspaceId);
+    }
+
+    /// <summary>
+    /// The existing component's workspace. Guessing would move telemetry to another workspace,
+    /// so an unreadable component stops the deployment.
+    /// </summary>
+    private async Task<ExistingAppInsightsComponent> ReadAppInsightsComponentAsync(string resourceGroupName, string componentName, CancellationToken cancellationToken)
+    {
+        var result = await _az.TryRunAsync(
+            new[]
+            {
+                "resource", "show",
+                "--resource-group", resourceGroupName,
+                "--name", componentName,
+                "--resource-type", "Microsoft.Insights/components",
+                "--query", "properties.WorkspaceResourceId",
+                "--output", "tsv",
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        if (!result.Succeeded)
+        {
+            throw new CommandException(
+                $"Could not read the Log Analytics workspace of the Application Insights component '{componentName}'. Deploying without it could move its telemetry to another workspace. {result.StandardError}".Trim());
+        }
+
+        var workspace = result.StandardOutput.Trim();
+        return new ExistingAppInsightsComponent(workspace.Length > 0 && workspace.StartsWith('/') ? workspace : null);
+    }
+
+    /// <summary>
+    /// Retention and pricing tier of the existing NimBus workspace. An unreadable workspace stops
+    /// the deployment: the template default could shorten retention, which deletes older data.
+    /// </summary>
+    private async Task<ExistingLogAnalyticsWorkspace> ReadLogAnalyticsWorkspaceAsync(string resourceGroupName, string workspaceName, CancellationToken cancellationToken)
+    {
+        var result = await _az.TryRunAsync(
+            new[]
+            {
+                "resource", "show",
+                "--resource-group", resourceGroupName,
+                "--name", workspaceName,
+                "--resource-type", "Microsoft.OperationalInsights/workspaces",
+                "--query", "{retentionInDays:properties.retentionInDays, sku:properties.sku}",
+                "--output", "json",
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        if (result.Succeeded)
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(result.StandardOutput);
+                var root = document.RootElement;
+                if (root.ValueKind == JsonValueKind.Object)
+                {
+                    int? retention = root.TryGetProperty("retentionInDays", out var retentionElement) && retentionElement.ValueKind == JsonValueKind.Number
+                        ? retentionElement.GetInt32()
+                        : null;
+                    var sku = root.TryGetProperty("sku", out var skuElement) && skuElement.ValueKind == JsonValueKind.Object
+                        ? skuElement.GetRawText()
+                        : null;
+                    CliOutput.WriteLine($"Keeping the Log Analytics workspace '{workspaceName}' ({(retention is { } days ? FormattableString.Invariant($"{days} days retention") : "retention unknown")}).");
+                    return new ExistingLogAnalyticsWorkspace(retention, sku);
+                }
+            }
+            catch (JsonException)
+            {
+                // Reported below.
+            }
+        }
+
+        throw new CommandException(
+            $"Could not read the retention of the Log Analytics workspace '{workspaceName}'. Deploying without it could shorten its retention. {result.StandardError}".Trim());
+    }
+
+    // Template defaults apply to whatever is not passed: 'audit' diagnostics, 30 days retention,
+    // the NimBus workspace, alerts on outside dev with the default thresholds.
+    private static void AddMonitorParameters(List<string> arguments, MonitorPlan monitor)
+    {
+        AddAlertParameters(arguments, monitor.Options);
+        if (monitor.Options.Diagnostics is { } diagnostics)
+        {
+            arguments.Add($"monitorDiagnostics={MonitorSelection.ToParameterValue(diagnostics)}");
+        }
+
+        if (monitor.Options.RetentionDays is { } retention)
+        {
+            arguments.Add(FormattableString.Invariant($"monitorRetentionDays={retention}"));
+        }
+
+        if (monitor.Options.WorkspaceId is { } workspaceId)
+        {
+            arguments.Add($"monitorWorkspaceId={workspaceId}");
+        }
+    }
+
+    /// <summary>The platform alert options, which both templates take with the same meaning.</summary>
+    private static void AddAlertParameters(List<string> arguments, MonitorDeployment monitor)
+    {
+        if (monitor.Alerts is { } alerts)
+        {
+            arguments.Add($"monitorAlerts={(alerts ? "on" : "off")}");
+        }
+
+        if (monitor.ActionGroupId is { } actionGroupId)
+        {
+            arguments.Add($"monitorActionGroupId={actionGroupId}");
+        }
+
+        if (monitor.AlertEmail is { } alertEmail)
+        {
+            arguments.Add($"monitorAlertEmail={alertEmail}");
+        }
+
+        if (monitor.AlertThresholds is { Count: > 0 } thresholds)
+        {
+            arguments.Add($"monitorAlertThresholds={JsonSerializer.Serialize(thresholds)}");
+        }
+    }
+
+    private static void AddWebAppMonitorParameters(List<string> arguments, MonitorPlan monitor)
+    {
+        AddAlertParameters(arguments, monitor.Options);
+        if (monitor.Options.Diagnostics is { } diagnostics)
+        {
+            arguments.Add($"monitorDiagnostics={MonitorSelection.ToParameterValue(diagnostics)}");
+        }
+
+        if (monitor.Options.WorkspaceId is { } workspaceId)
+        {
+            arguments.Add($"monitorWorkspaceId={workspaceId}");
+        }
+
+        if (monitor.ComponentWorkspaceId.Length > 0)
+        {
+            arguments.Add($"appInsightsWorkspaceId={monitor.ComponentWorkspaceId}");
+        }
+    }
+
+    /// <summary>
+    /// With <c>--private-dns existing</c>, the vault's private endpoint registers in the hub's
+    /// privatelink.vaultcore.azure.net zone, which deployments made before the vault existed may
+    /// lack. An explicit <c>--key-vault create</c> then stops before deploying; the default keeps
+    /// the secrets as plain settings with a warning, so an existing private deployment still deploys.
+    /// </summary>
+    private async Task<KeyVaultDeployment> EnsureKeyVaultZoneAsync(KeyVaultDeployment keyVault, ResolvedNetwork network, CancellationToken cancellationToken)
+    {
+        if (!keyVault.CreatesVault || network.DnsMode != PrivateDnsModeChoice.Existing)
+        {
+            return keyVault;
+        }
+
+        var zoneId = $"{network.DnsZoneScope}/providers/Microsoft.Network/privateDnsZones/{KeyVaultPrivateDnsZone}";
+        var zone = await _az.TryRunAsync(
+            new[] { "network", "private-dns", "zone", "show", "--ids", zoneId, "--query", "id", "--output", "tsv" },
+            cancellationToken).ConfigureAwait(false);
+        if (zone.Succeeded && zone.StandardOutput.Trim().StartsWith('/'))
+        {
+            return keyVault;
+        }
+
+        var advice = $"Create the {KeyVaultPrivateDnsZone} zone in '{network.DnsZoneScope}' (linked to your VNets) to keep the deployment secrets in Key Vault, or pass {KeyVaultSelection.IdOption}.";
+        if (keyVault.Mode == KeyVaultModeChoice.Create)
+        {
+            throw new CommandException($"The private DNS zone {KeyVaultPrivateDnsZone} was not found in '{network.DnsZoneScope}'. {advice}");
+        }
+
+        CliOutput.WriteLine($"Warning: the private DNS zone {KeyVaultPrivateDnsZone} was not found in '{network.DnsZoneScope}', so the deployment secrets stay plain app settings. {advice}");
+        return keyVault with { Mode = KeyVaultModeChoice.None };
+    }
+
+    private const string KeyVaultPrivateDnsZone = "privatelink.vaultcore.azure.net";
+
+    // Both templates take the same Key Vault parameters; nothing is passed for the default (create).
+    private static void AddKeyVaultParameters(List<string> arguments, KeyVaultDeployment? keyVault)
+    {
+        if (keyVault?.Mode is { } mode)
+        {
+            arguments.Add($"keyVault={KeyVaultSelection.ToParameterValue(mode)}");
+        }
+
+        if (keyVault?.VaultId is { } vaultId)
+        {
+            arguments.Add($"keyVaultId={vaultId}");
+        }
+    }
+
+    /// <summary>
+    /// Waits until App Service has resolved every Key Vault reference of each app, forcing a refetch while it
+    /// has not. Role assignments can take minutes to propagate, and App Service otherwise refetches only on the
+    /// next configuration change or after 24 hours. Never fails the deployment: it warns and says what to do.
+    /// </summary>
+    private async Task EnsureKeyVaultReferencesResolveAsync(string resourceGroupId, IReadOnlyList<string> siteNames, CancellationToken cancellationToken)
+    {
+        foreach (var siteName in siteNames)
+        {
+            var siteId = $"{resourceGroupId}/providers/Microsoft.Web/sites/{siteName}";
+            var pending = await ReadUnresolvedKeyVaultReferencesAsync(siteId, cancellationToken).ConfigureAwait(false);
+            for (var check = 1; pending is { Count: > 0 } && check <= KeyVaultReferenceChecks; check++)
+            {
+                CliOutput.WriteLine($"Waiting for the Key Vault references of '{siteName}' to resolve ({DescribeReferences(pending)}); the role assignment can take a few minutes to propagate.");
+                await _az.TryRunAsync(
+                    new[] { "rest", "--method", "post", "--url", $"{siteId}/config/configreferences/appsettings/refresh?api-version=2022-03-01" },
+                    cancellationToken).ConfigureAwait(false);
+                await _delay(KeyVaultReferenceCheckInterval, cancellationToken).ConfigureAwait(false);
+                pending = await ReadUnresolvedKeyVaultReferencesAsync(siteId, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (pending is null)
+            {
+                CliOutput.WriteLine(
+                    $"Warning: could not read the Key Vault reference status of '{siteName}'. If the app fails to start, check its Key Vault references in the portal (Environment variables) and restart it.");
+            }
+            else if (pending.Count > 0)
+            {
+                CliOutput.WriteLine(
+                    $"Warning: Key Vault references of '{siteName}' are still unresolved ({DescribeReferences(pending)}). The app reads the reference text instead of the secret until they resolve. " +
+                    $"Check that its identity has Key Vault Secrets User on the vault and can reach it, then run: az rest --method post --url \"{siteId}/config/configreferences/appsettings/refresh?api-version=2022-03-01\"");
+            }
+        }
+    }
+
+    /// <summary>Settings whose reference is not 'Resolved', with their status; null when the status could not be read.</summary>
+    private async Task<IReadOnlyList<(string Setting, string Status)>?> ReadUnresolvedKeyVaultReferencesAsync(string siteId, CancellationToken cancellationToken)
+    {
+        var result = await _az.TryRunAsync(
+            new[] { "rest", "--method", "get", "--url", $"{siteId}/config/configreferences/appsettings?api-version=2022-03-01", "--output", "json" },
+            cancellationToken).ConfigureAwait(false);
+        if (!result.Succeeded || string.IsNullOrWhiteSpace(result.StandardOutput))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(result.StandardOutput);
+            if (!document.RootElement.TryGetProperty("value", out var references) || references.ValueKind != JsonValueKind.Array)
+            {
+                return null;
+            }
+
+            var pending = new List<(string, string)>();
+            foreach (var reference in references.EnumerateArray())
+            {
+                var name = reference.TryGetProperty("name", out var nameElement) ? nameElement.GetString() ?? string.Empty : string.Empty;
+                var status = reference.TryGetProperty("properties", out var properties) && properties.TryGetProperty("status", out var statusElement)
+                    ? statusElement.GetString() ?? string.Empty
+                    : string.Empty;
+                if (!string.Equals(status, "Resolved", StringComparison.OrdinalIgnoreCase))
+                {
+                    pending.Add((name[(name.LastIndexOf('/') + 1)..], status.Length == 0 ? "unknown" : status));
+                }
+            }
+
+            return pending;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static string DescribeReferences(IEnumerable<(string Setting, string Status)> references) =>
+        string.Join(", ", references.Select(reference => $"{reference.Setting}: {reference.Status}"));
 
     private sealed record ServiceBusDeployment(string? Sku, int? Capacity, string? NamespaceName);
 

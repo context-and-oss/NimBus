@@ -55,6 +55,29 @@ internal static class PlanSelection
         };
     }
 
+    /// <summary>
+    /// Parses the --resolver-always-ready option value. Null/blank means "use the template default" (0,
+    /// scale to zero). The plan check is applied by <see cref="ResolveResolverAlwaysReady"/>.
+    /// </summary>
+    public static int? ParseResolverAlwaysReadyOption(string? value) =>
+        ParseIntegerOption(value, "--resolver-always-ready", 0, MaxFlexInstances);
+
+    /// <summary>
+    /// The Flex Consumption always-ready instance count to pass as <c>resolverAlwaysReady</c>, or null to pass
+    /// nothing. Elastic Premium keeps at least one instance warm by plan, so only 0 is accepted there. On Flex,
+    /// always-ready instances are not limited by maximumInstanceCount, which caps on-demand instances only.
+    /// </summary>
+    public static int? ResolveResolverAlwaysReady(int? requested, ResolverPlanChoice plan)
+    {
+        if (requested is not { } value) return null;
+
+        if (plan == ResolverPlanChoice.FlexConsumption) return value;
+        if (value == 0) return null;
+
+        throw new CommandException(
+            $"--resolver-always-ready {value} applies to the Flex Consumption Resolver only. Elastic Premium keeps at least one instance warm by plan; omit the option.");
+    }
+
     private static int? ParseIntegerOption(string? value, string optionName, int min, int max)
     {
         if (string.IsNullOrWhiteSpace(value)) return null;

@@ -16,6 +16,21 @@ on:
   workflow_dispatch:
 
 jobs:
+  # Compiles and lints the deployment templates (deploy/bicep) and the sample .bicepparam
+  # files. bicepconfig.json sets the linter rules to error and the script fails on compiler
+  # warnings too, so a template change that would only fail at deployment time fails here.
+  # The Bicep version is pinned so a new linter rule cannot turn a green branch red; move
+  # it forward deliberately. Not part of the required "ci" check until the ruleset lists it.
+  bicep:
+    name: bicep
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install the Bicep CLI
+      run: az bicep install --version v0.49.2
+    - name: Build and lint the templates and parameter files
+      run: .github/scripts/validate-bicep.sh "$HOME/.azure/bin/bicep"
+
   build:
     # The context-and-oss org ruleset requires a status check named exactly "ci".
     name: ci

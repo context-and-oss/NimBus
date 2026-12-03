@@ -72,6 +72,7 @@ const sidebars = {
         { type: 'doc', id: 'azure-requirements', label: 'Azure requirements' },
         { type: 'doc', id: 'deployment', label: 'Deployment' },
         { type: 'doc', id: 'private-networking', label: 'Private networking' },
+        { type: 'doc', id: 'slos', label: 'Service level objectives' },
         { type: 'doc', id: 'authentication', label: 'Authentication and identity' },
         { type: 'doc', id: 'storage-providers', label: 'Storage providers' },
         { type: 'doc', id: 'rate-limiting', label: 'Rate limiting' },

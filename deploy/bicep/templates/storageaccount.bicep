@@ -86,7 +86,7 @@ resource contentShare 'Microsoft.Storage/storageAccounts/fileServices/shares@202
 }
 
 @secure()
-output connectionString string = 'DefaultEndpointsProtocol=https;AccountName=${name};AccountKey=${listKeys(storageaccount.id, storageaccount.apiVersion).keys[0].value};EndpointSuffix=core.windows.net'
+output connectionString string = 'DefaultEndpointsProtocol=https;AccountName=${name};AccountKey=${storageaccount.listKeys().keys[0].value};EndpointSuffix=${environment().suffixes.storage}'
 output storageId string = storageaccount.id
 output storageName string = storageaccount.name
 output blobEndpoint string = storageaccount.properties.primaryEndpoints.blob

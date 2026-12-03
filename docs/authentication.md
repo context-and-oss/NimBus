@@ -359,7 +359,7 @@ token from `DefaultAzureCredential` for the scope
 
 | Where the WebApp runs | Identity | Access it needs |
 |---|---|---|
-| App Service | The site's system-assigned managed identity | **Reader** on the Application Insights component. `deploy.webapp.bicep` grants it whenever `appInsightsAppId` is set, which `nb infra apply` always does |
+| App Service | The site's system-assigned managed identity | **Reader** on the Application Insights component. `deploy.webapp.bicep` grants it whenever `appInsightsAppId` is set, which `nb infra apply` always does. When the component is workspace-based and its workspace is in the deployment's resource group, the identity also gets **Log Analytics Reader** on the workspace; Microsoft documents Reader on the component as enough in resource-context access mode, which the NimBus workspace uses, so this is a safeguard until that is verified for this query path |
 | Locally | Your developer credential (Azure CLI, Visual Studio, …) | Reader, or any role with `Microsoft.Insights/components/query/read`, on the component |
 
 Reader is the role Microsoft documents for

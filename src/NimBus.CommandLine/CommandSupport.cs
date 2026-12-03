@@ -187,7 +187,16 @@ internal sealed record DeploymentNames(
     string CoreAppServicePlanName,
     string ResolverFunctionAppName,
     string WebAppName,
-    string? ResourceNamePostfix = null);
+    string? ResourceNamePostfix = null)
+{
+    private string Suffix => ResourceNamePostfix is null ? string.Empty : $"-{ResourceNamePostfix}";
+
+    /// <summary>The Log Analytics workspace NimBus creates when no --monitor-workspace-id is given.</summary>
+    public string LogAnalyticsWorkspaceName => $"log-{SolutionId}-{Environment}{Suffix}";
+
+    /// <summary>The Key Vault NimBus creates for deployment secrets, unless --key-vault-id or --key-vault none.</summary>
+    public string KeyVaultName => $"kv-{SolutionId}-{Environment}{Suffix}";
+}
 
 internal sealed record InfrastructureOptions(
     string SolutionId,
@@ -214,7 +223,10 @@ internal sealed record InfrastructureOptions(
     TimeSpan? DnsWait = null,
     AlertMailDeployment? AlertMail = null,
     string? FuncStorageAccountName = null,
-    AlertWebhookDeployment? AlertWebhook = null);
+    AlertWebhookDeployment? AlertWebhook = null,
+    int? ResolverAlwaysReady = null,
+    MonitorDeployment? Monitor = null,
+    KeyVaultDeployment? KeyVault = null);
 
 internal enum StorageProviderChoice
 {

@@ -14,10 +14,9 @@ param environment = 'dev'
 // Free-form version string surfaced in the WebApp UI/settings.
 param webAppVersion = 'manual'
 
-// Application Insights values (az monitor app-insights component show). No API key:
-// the WebApp queries Application Insights with its managed identity.
+// Application Insights app id (az monitor app-insights component show). No API key or
+// instrumentation key: the WebApp queries Application Insights with its managed identity.
 param appInsightsAppId = '<app-insights-app-id>'
-param instrumentationKey = '<app-insights-instrumentation-key>'
 
 // Exactly ONE of cosmosAccountEndpoint / sqlConnectionString must be non-empty.
 // Cosmos endpoint: az cosmosdb show --query documentEndpoint
