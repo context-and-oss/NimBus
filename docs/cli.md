@@ -501,15 +501,14 @@ delete them with `-s skipped`.
 Resubmit failed messages older than 10 minutes via Service Bus.
 
 ```bash
-nb container resubmit <endpoint-name> -sbc "..." -dbc "..." --unresolved-retention-days 365
+nb container resubmit <endpoint-name> -sbc "..." -dbc "..."
 ```
 
-Finds failed events in Cosmos DB, updates their status, and sends `ResubmissionRequest` messages to the Manager topic for re-processing.
+Finds `Failed` events older than 10 minutes in Cosmos DB, resolves each event's failed message and original event payload (falling back to event history when the terminal `ErrorResponse` carries no payload, such as failed hand-offs and CloudEvents), sends a `ResubmissionRequest` to the endpoint topic (with `From = Manager`, matching the WebApp), and archives the failed tracking row (soft-deleted with a 30-day TTL).
 
-Resubmission **rewrites the whole tracking document**. On an account using bounded
-retention, pass `--unresolved-retention-days` (or export
-`NimBus__Cosmos__UnresolvedRetentionDays`) with the same value the hosts are
-configured with — otherwise the rewritten rows revert to unlimited retention.
+Events updated within the last 10 minutes are left unchanged. A per-event error (missing failed message, missing payload, or send/archive failure) is reported, the remaining events still run, and the command exits `2` (see [Exit codes](#exit-codes)).
+
+The `--unresolved-retention-days` option (and `NimBus__Cosmos__UnresolvedRetentionDays` environment variable) remains accepted on this command for backward compatibility with existing scripts.
 
 ---
 

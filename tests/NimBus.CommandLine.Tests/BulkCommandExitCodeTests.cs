@@ -6,6 +6,7 @@ using Azure.Messaging.ServiceBus;
 using Azure.Messaging.ServiceBus.Administration;
 using NimBus.CommandLine.Models;
 using NimBus.Core.Messages;
+using NimBus.Manager;
 using NimBus.MessageStore;
 using NimBus.MessageStore.Abstractions;
 using NimBus.MessageStore.States;
@@ -65,21 +66,20 @@ public sealed class BulkCommandExitCodeTests
     {
         var store = EventStore.Create();
         store.Seed("ok", ResolutionStatus.Failed, updatedMinutesAgo: 60);
-        store.Seed("not-updated", ResolutionStatus.Failed, updatedMinutesAgo: 60);
+        store.Seed("archive-fails", ResolutionStatus.Failed, updatedMinutesAgo: 60);
         store.Seed("send-fails", ResolutionStatus.Failed, updatedMinutesAgo: 60);
         store.Seed("too-new", ResolutionStatus.Failed, updatedMinutesAgo: 1);
-        store.UploadReturnsFalseFor = "not-updated";
-        var resubmitted = new List<string>();
+        store.ArchiveThrowsFor = "archive-fails";
+        var manager = new RecordingResubmitManagerClient { FailFor = "send-fails" };
 
         var outcome = await Container.UpdateMessagesAndResubmit(
+            manager,
             store.Store,
-            @event => @event.EventId == "send-fails"
-                ? Task.FromException(new ServiceBusException("namespace unreachable", ServiceBusFailureReason.ServiceCommunicationProblem))
-                : Task.Run(() => resubmitted.Add(@event.EventId)),
             Endpoint,
             ResolutionStatus.Failed);
 
-        Assert.AreSequenceEqual(new[] { "ok" }, resubmitted);
+        Assert.AreSequenceEqual(new[] { "ok", "archive-fails" }, manager.Resubmitted);
+        Assert.AreSequenceEqual(new[] { "ok" }, store.Archived);
         Assert.AreEqual(1, outcome.Succeeded);
         Assert.AreEqual(2, outcome.Failed);
         Assert.AreEqual(1, outcome.Kept, "An event updated in the last ten minutes is left, not failed.");
@@ -229,7 +229,9 @@ public sealed class BulkCommandExitCodeTests
 
         public List<string> Removed { get; } = new();
 
-        public string? UploadReturnsFalseFor { get; set; }
+        public List<string> Archived { get; } = new();
+
+        public string? ArchiveThrowsFor { get; set; }
 
         public string? RemoveThrowsFor { get; set; }
 
@@ -265,8 +267,25 @@ public sealed class BulkCommandExitCodeTests
                             && (filter.SessionId is null || row.SessionId == filter.SessionId))
                         .ToList();
                     return Task.FromResult(new SearchResponse { Events = page, ContinuationToken = null });
-                case nameof(IMessageTrackingStore.UploadFailedMessage):
-                    return Task.FromResult((string)args![0]! != UploadReturnsFalseFor);
+                case nameof(IMessageTrackingStore.GetFailedMessage):
+                    var failedRow = _rows.FirstOrDefault(r => r.EventId == (string)args![0]!);
+                    return Task.FromResult<MessageEntity?>(failedRow is null ? null : new MessageEntity
+                    {
+                        EventId = failedRow.EventId,
+                        MessageId = "term-" + failedRow.EventId,
+                        SessionId = failedRow.SessionId!,
+                        EventTypeId = failedRow.EventTypeId!,
+                        MessageType = MessageType.ErrorResponse,
+                        MessageContent = failedRow.MessageContent,
+                    });
+                case nameof(IMessageTrackingStore.GetEventHistory):
+                    return Task.FromResult<IEnumerable<MessageEntity>>(Array.Empty<MessageEntity>());
+                case nameof(IMessageTrackingStore.ArchiveFailedEvent):
+                    var archiveEventId = (string)args![0]!;
+                    if (archiveEventId == ArchiveThrowsFor)
+                        return Task.FromException(new InvalidOperationException("Cosmos DB unavailable"));
+                    Archived.Add(archiveEventId);
+                    return Task.CompletedTask;
                 case nameof(IMessageTrackingStore.RemoveMessage):
                     var eventId = (string)args![0]!;
                     if (eventId == RemoveThrowsFor)
@@ -277,6 +296,24 @@ public sealed class BulkCommandExitCodeTests
                     throw new InvalidOperationException($"Unexpected store call {targetMethod?.Name}.");
             }
         }
+    }
+
+    private sealed class RecordingResubmitManagerClient : IManagerClient
+    {
+        public List<string> Resubmitted { get; } = new();
+
+        public string? FailFor { get; init; }
+
+        public Task Resubmit(MessageEntity errorResponse, string endpoint, string eventTypeId, string eventJson)
+        {
+            if (errorResponse.EventId == FailFor)
+                return Task.FromException(new ServiceBusException("namespace unreachable", ServiceBusFailureReason.ServiceCommunicationProblem));
+            Resubmitted.Add(errorResponse.EventId);
+            return Task.CompletedTask;
+        }
+
+        public Task Skip(MessageEntity errorResponse, string endpoint, string eventTypeId) =>
+            throw new InvalidOperationException("Resubmit must not skip.");
     }
 
     private sealed class RecordingAdministrationClient : ServiceBusAdministrationClient

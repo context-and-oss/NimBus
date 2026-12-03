@@ -375,8 +375,17 @@ internal sealed partial class CosmosDbMessageTrackingStore
 
     // Shared by every event search so the filters cannot drift apart. The caller applies the
     // status predicate, which differs per search, and WithinDateBounds to the rows read.
-    private static IQueryable<EventDbo> ApplyEventFilter(IQueryable<EventDbo> query, EventFilter filter)
+    internal static IQueryable<EventDbo> ApplyEventFilter(IQueryable<EventDbo> query, EventFilter filter)
     {
+        // Completed and Skipped rows carry deleted=true by design (see CreateCompletedDbo) so
+        // endpoint active-state counts ignore them while they remain searchable for 30 days.
+        // A deleted row in any other status was archived or removed and must be excluded.
+        query = query.Where(x =>
+            x.Status == CompletedStatus
+            || x.Status == SkippedStatus
+            || !x.Deleted.HasValue
+            || !x.Deleted.Value);
+
         // Datetimes, widened to whole seconds: Cosmos compares them as strings (see CosmosDateBounds).
         if (filter.UpdatedAtFrom != null)
         {
