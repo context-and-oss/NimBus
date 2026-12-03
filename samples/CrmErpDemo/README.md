@@ -313,6 +313,7 @@ samples/CrmErpDemo/
   Erp.Adapter.Functions/     Azure Functions isolated worker
   Erp.Web/                   React + Vite + TS + Tailwind SPA
   RegionalHub/               Worker run once per regional hub endpoint (routing keys)
+  CrmErpDemo.LoadTest/       Load-test tool (docs/load-testing.md)
 ```
 
 ### The two web apps
@@ -391,6 +392,22 @@ aspire run --apphost samples/CrmErpDemo/CrmErpDemo.AppHost/CrmErpDemo.AppHost.cs
 ```
 
 In Cosmos mode Aspire skips provisioning the `nimbus` SQL database; the Resolver and WebApp call `AddCosmosDbMessageStore()` instead.
+
+## Load testing
+
+`CrmErpDemo.LoadTest` sends account creations through the demo at a scheduled rate. It reports
+the highest rate the demo sustains, round-trip latency percentiles, the first queue to grow, and
+whether anything was lost, duplicated or dead-lettered. Start the AppHost with
+`NIMBUS_LOADTEST=true`, which applies a preset of receiver settings and maps the load-test routes
+(without it nothing changes), then run a scenario:
+
+```bash
+NIMBUS_LOADTEST=true aspire run --apphost samples/CrmErpDemo/CrmErpDemo.AppHost/CrmErpDemo.AppHost.csproj
+dotnet run --project samples/CrmErpDemo/CrmErpDemo.LoadTest -c Release -- run --scenario smoke
+```
+
+See [docs/load-testing.md](docs/load-testing.md) for the scenarios, the presets, and how to read a
+report, and [docs/load-test-results.md](docs/load-test-results.md) for recorded baselines.
 
 ## Deploy to Azure
 

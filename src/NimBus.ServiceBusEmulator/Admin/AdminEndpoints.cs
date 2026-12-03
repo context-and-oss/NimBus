@@ -146,9 +146,10 @@ internal static class AdminEndpoints
         var path = context.Request.Path.Value?.Trim('/') ?? string.Empty;
         if (context.Request.Method == HttpMethods.Get && path.Equals("$Resources/topics", StringComparison.OrdinalIgnoreCase))
         {
-            var enrich = IsEnriched(context);
+            // A list carries each entity's counts whether or not the caller asks for them, as on
+            // Service Bus: the SDK's Get*RuntimePropertiesAsync list calls send no enrich flag.
             await WriteXmlAsync(context, AdminXml.Feed(Page(context, broker.GetTopics()).Select(topic =>
-                AdminXml.TopicEntry(topic, enrich ? broker.GetTopicRuntimeProperties(topic.Name) : null)))).ConfigureAwait(false);
+                AdminXml.TopicEntry(topic, broker.GetTopicRuntimeProperties(topic.Name))))).ConfigureAwait(false);
             return;
         }
 
@@ -240,10 +241,10 @@ internal static class AdminEndpoints
     private static async Task SubscriptionListAsync(HttpContext context, BrokerNamespace broker, string topicName)
     {
         EnsureGet(context);
-        var enrich = IsEnriched(context);
+        // Counts are always included, as in the topic list above.
         await WriteXmlAsync(context, AdminXml.Feed(Page(context, broker.GetSubscriptions(topicName)).Select(subscription =>
             AdminXml.SubscriptionEntry(topicName, subscription,
-                enrich ? broker.GetSubscriptionRuntimeProperties(topicName, subscription.Name) : null)))).ConfigureAwait(false);
+                broker.GetSubscriptionRuntimeProperties(topicName, subscription.Name))))).ConfigureAwait(false);
     }
 
     private static async Task SubscriptionAsync(

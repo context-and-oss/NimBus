@@ -44,6 +44,19 @@ if (isPublish && storageProvider != "sqlserver")
     throw new InvalidOperationException("The Azure deployment provisions Azure SQL; publish with StorageProvider 'sqlserver'.");
 }
 
+// Load-test switch: NIMBUS_LOADTEST=true applies a preset of receiver and outbox settings
+// (NIMBUS_LOADTEST_PRESET=shipped|tuned) and maps the load-test routes the
+// CrmErpDemo.LoadTest tool reads. Off by default; off, nothing below changes. See
+// LoadTestProfile.cs and samples/CrmErpDemo/docs/load-testing.md.
+var loadTest = CrmErpDemo.AppHost.LoadTestProfile.Read(builder.Configuration);
+if (loadTest is not null)
+{
+    if (isPublish)
+        throw new InvalidOperationException("NIMBUS_LOADTEST is a local profile; the Azure deployment has no load-test parameters yet.");
+    if (builder.Configuration.GetValue<bool>("E2E:Enabled"))
+        throw new InvalidOperationException("NIMBUS_LOADTEST and E2E:Enabled cannot be combined: the E2E profile changes receiver settings a load test would then measure.");
+}
+
 // Optional: enable NimBus.Extensions.Identity (username/password sign-in) on the
 // nimbus-ops WebApp. Off by default locally — the demo's e2e Playwright suite relies on
 // the LocalDev auth bypass below. Same flag shape as the slim NimBus.AppHost.
@@ -101,9 +114,18 @@ if (isPublish)
 }
 else if (useEmulator)
 {
-    var emulator = builder.AddNimBusServiceBusEmulatorProject("servicebus", "../../../src/NimBus.ServiceBusEmulator/NimBus.ServiceBusEmulator.csproj");
+    // Under the load-test switch the emulator gets a fixed port, so the tool's local profile can
+    // read its queues, and a larger in-memory budget for backlogs.
+    var emulator = builder.AddNimBusServiceBusEmulatorProject(
+        "servicebus", "../../../src/NimBus.ServiceBusEmulator/NimBus.ServiceBusEmulator.csproj", loadTest?.EmulatorPort);
     servicebus = emulator.ConnectionString;
     serviceBusEmulatorProject = emulator.Project;
+    if (loadTest is not null)
+    {
+        serviceBusEmulatorProject.WithEnvironment(
+            "NIMBUS_SBEMULATOR_MAX_STORED_BYTES",
+            CrmErpDemo.AppHost.LoadTestProfile.EmulatorMaxStoredBytes.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
 }
 else
 {
@@ -581,6 +603,31 @@ else
     enrichmentAgent.WithEnvironment("ANTHROPIC_API_KEY", builder.Configuration["ANTHROPIC_API_KEY"] ?? "");
 }
 
+if (loadTest is not null)
+{
+    // The load-test routes on both APIs, and what the tool copies into every report.
+    foreach (var api in new[] { crmApi, erpApi })
+    {
+        api.WithEnvironment("LoadTest__Enabled", "true")
+           .WithEnvironment("LoadTest__Preset", loadTest.Preset)
+           .WithEnvironment("LoadTest__Settings", loadTest.Describe())
+           .WithEnvironment("LoadTest__Broker", useEmulator ? "emulator" : "azure")
+           .WithEnvironment("LoadTest__StoreProvider", storageProvider);
+    }
+
+    // Recurring partner leads would add traffic the tool did not send.
+    partnerPortal.WithEnvironment("PARTNER_PUBLISH_LEADS", "false");
+    crmApi.WithEnvironment("PARTNER_PUBLISH_LEADS", "false");
+
+    WithEnvironment(erpAdapter, loadTest.FunctionsEnvironment(CrmErpDemo.AppHost.LoadTestProfile.ErpAdapter));
+    WithEnvironment(dataPlatformAdapter, loadTest.FunctionsEnvironment(CrmErpDemo.AppHost.LoadTestProfile.DataPlatformAdapter));
+    WithEnvironment(resolver, loadTest.FunctionsEnvironment(CrmErpDemo.AppHost.LoadTestProfile.Resolver));
+    WithEnvironment(crmAdapter, loadTest.WorkerEnvironment(CrmErpDemo.AppHost.LoadTestProfile.CrmAdapter));
+    foreach (var regionalHub in regionalHubs)
+        WithEnvironment(regionalHub, loadTest.WorkerEnvironment(CrmErpDemo.AppHost.LoadTestProfile.Hubs));
+    WithEnvironment(erpApi, loadTest.OutboxEnvironment());
+}
+
 // Explicit test profile. Normal demo runs never expose E2E controls.
 if (builder.Configuration.GetValue<bool>("E2E:Enabled"))
 {
@@ -645,6 +692,12 @@ void WithFunctionsServiceBus<T>(IResourceBuilder<T> resource) where T : IResourc
         resource.WithEnvironment("AzureWebJobsServiceBus__fullyQualifiedNamespace", serviceBusNamespace);
     else
         resource.WithEnvironment("AzureWebJobsServiceBus", servicebus.Resource.ConnectionStringExpression);
+}
+
+static void WithEnvironment<T>(IResourceBuilder<T> resource, IReadOnlyDictionary<string, string> environment) where T : IResourceWithEnvironment
+{
+    foreach (var (name, value) in environment)
+        resource.WithEnvironment(name, value);
 }
 
 // A secret deploy-time input the deployment works without: declared (as Parameters__<name>,

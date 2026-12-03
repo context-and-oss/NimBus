@@ -147,3 +147,7 @@ logs/
 # committed copy is a few thousand lines of churn per regeneration and cannot be kept
 # accurate. See docs/dependency-security.md for why the converter is not a dependency.
 /src/NimBus.WebApp/api.postman_collection.json
+
+# Results the CrmErpDemo load-test tool writes (samples/CrmErpDemo/docs/load-testing.md). Baselines
+# worth keeping are copied by hand into samples/CrmErpDemo/docs/load-test-results.md.
+loadtest-results/
