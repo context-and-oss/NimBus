@@ -38,6 +38,26 @@ public sealed class ReportTests
     }
 
     [TestMethod]
+    public void A_recorded_series_with_crlf_line_endings_parses_like_one_with_lf()
+    {
+        // A Windows checkout with core.autocrlf turns the recorded series into CRLF files.
+        var path = Path.Combine(AppContext.BaseDirectory, "RecordedSeries", "sustained.csv");
+        var lf = File.ReadAllText(path).Replace("\r\n", "\n", StringComparison.Ordinal);
+        var crlf = lf.Replace("\n", "\r\n", StringComparison.Ordinal);
+
+        var expected = RecordedSeries.Parse(lf);
+        var actual = RecordedSeries.Parse(crlf);
+
+        Assert.HasCount(expected.Count, actual);
+        for (var i = 0; i < expected.Count; i++)
+        {
+            Assert.AreEqual(expected[i].TotalActive, actual[i].TotalActive);
+            Assert.AreEqual(expected[i].OutboxParked, actual[i].OutboxParked);
+            Assert.AreEqual(expected[i].Endpoints?.Sum(e => e.BlockedSessions), actual[i].Endpoints?.Sum(e => e.BlockedSessions));
+        }
+    }
+
+    [TestMethod]
     public async Task A_burst_rate_of_infinity_survives_the_json()
     {
         var directory = Path.Combine(Path.GetTempPath(), "crmerp-loadtest-tests", Guid.NewGuid().ToString("N"));
