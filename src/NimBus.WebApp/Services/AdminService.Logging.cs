@@ -8,14 +8,6 @@ namespace NimBus.WebApp.Services;
 // EventIds are stable; appended only at the end when adding new messages.
 public partial class AdminService
 {
-    [LoggerMessage(EventId = 1, Level = LogLevel.Warning,
-        Message = "Failed message not found for event {EventId} on {EndpointId}, skipping")]
-    private partial void LogFailedMessageNotFound(string eventId, string endpointId);
-
-    [LoggerMessage(EventId = 2, Level = LogLevel.Warning,
-        Message = "No event content for event {EventId}, skipping")]
-    private partial void LogNoEventContent(string eventId);
-
     [LoggerMessage(EventId = 3, Level = LogLevel.Warning,
         Message = "Failed to resubmit event {EventId}")]
     private partial void LogResubmitFailed(System.Exception ex, string eventId);

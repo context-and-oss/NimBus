@@ -14,8 +14,8 @@ param apiKey string = ''
 param appInsightsAppId string
 // Deprecated and ignored; removed in the next major version (docs/versioning.md). The WebApp
 // exports no telemetry with it: Application Insights is registered only from a connection
-// string, which this template never set. Still accepted, and still secure, so callers that
-// pass a key keep deploying.
+// string (read below from the component deploy.core.bicep creates). Still accepted, and still
+// secure, so callers that pass a key keep deploying.
 @secure()
 @description('Deprecated and ignored. The WebApp does not use the Application Insights instrumentation key.')
 #disable-next-line no-unused-params
@@ -368,6 +368,20 @@ var baseWebAppSettings = concat(coreWebAppSettings, cosmosSetting, identitySetti
 // Secret settings cross the nested-deployment boundary as a secure object. If
 // they were folded into the ordinary settings array, Azure deployment history
 // could retain their literal values even though the top-level params are secure.
+// The component deploy.core.bicep creates. The WebApp's Application Insights SDK turns on
+// only with a connection string (Startup.Observability.cs), and ingestion by instrumentation
+// key alone is retired, so the key on its own left the deployed WebApp with no telemetry.
+// Read under the same condition the query-access grant below uses. Kept plain here, like the
+// Resolver's in deploy.core.bicep: Microsoft does not treat the connection string as a vault
+// secret.
+resource appInsights 'Microsoft.Insights/components@2020-02-02' existing = {
+  name: appInsightsName
+}
+
+var coreWebAppSecretSettings = empty(appInsightsAppId) ? {} : {
+  APPLICATIONINSIGHTS_CONNECTION_STRING: appInsights.properties.ConnectionString
+}
+
 // Every secret goes through templates/appSecrets.bicep: with a vault it is written there and
 // its settings become Key Vault references, otherwise they carry the value.
 var webAppSecretValues = union(
@@ -398,7 +412,6 @@ module webAppSecrets 'templates/appSecrets.bicep' = {
     settingSecretNames: webAppSecretSettingNames
   }
 }
-
 // The WebApp's Entra ID sign-in config (AzureAd__*), the platform-admin grants
 // (Authorization__*) and the optional portal
 // deep-link config (ServiceBusManagement__*) are set out of band — this template
@@ -414,7 +427,7 @@ var preservedExistingSettings = toObject(
   s => s.value)
 
 // Template-managed secrets win over a preserved setting of the same name.
-var webAppSecretSettings = union(preservedExistingSettings, webAppSecrets.outputs.settings)
+var webAppSecretSettings = union(preservedExistingSettings, coreWebAppSecretSettings, webAppSecrets.outputs.settings)
 
 var developmentDiagnosticSettings = isDevelopmentEnvironment ? [
   {

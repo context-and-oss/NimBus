@@ -1,4 +1,5 @@
 using CrmErpDemo.Contracts.Endpoints;
+using CrmErpDemo.Contracts.Hosting;
 using CrmErpDemo.Contracts.Events;
 using NimBus.Core.Extensions;
 using NimBus.Core.Pipeline;
@@ -61,6 +62,8 @@ builder.Services.AddNimBusReceiver(opts =>
 {
     opts.TopicName = hub.EndpointId;
     opts.SubscriptionName = hub.EndpointId;
+    // The SDK defaults stay unless Receiver__* overrides them (only the load-test switch does).
+    ReceiverSettings.Apply(opts, builder.Configuration);
 });
 builder.Services.AddNimBusDeferredProcessorHostedService(hub.EndpointId);
 

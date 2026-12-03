@@ -1,6 +1,7 @@
 using Crm.Adapter.AdapterMcp;
 using Crm.Adapter.Clients;
 using CrmErpDemo.Contracts.E2E;
+using CrmErpDemo.Contracts.Hosting;
 using CrmErpDemo.Contracts.Security;
 using Crm.Adapter.Handlers;
 using Crm.Adapter.Observability;
@@ -130,6 +131,8 @@ builder.Services.AddNimBusReceiver(opts =>
     // the default 30 s for more caps the adapter at about 32 / 30 s ≈ 1 message a second.
     // 5 s frees the slot for the next session, see docs/throughput-tuning.md#sessionidletimeout.
     opts.SessionIdleTimeout = TimeSpan.FromSeconds(5);
+    // Receiver__* overrides the three values above; only the load-test switch sets them.
+    ReceiverSettings.Apply(opts, builder.Configuration);
     if (E2eSettings.IsEnabled(builder.Configuration, builder.Environment))
         opts.MaxAutoLockRenewalDuration = TimeSpan.Zero;
 });
