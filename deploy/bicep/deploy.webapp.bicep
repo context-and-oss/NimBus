@@ -284,9 +284,19 @@ var baseWebAppSettings = concat(coreWebAppSettings, cosmosSetting, identitySetti
 // Secret settings cross the nested-deployment boundary as a secure object. If
 // they were folded into the ordinary settings array, Azure deployment history
 // could retain their literal values even though the top-level params are secure.
-var coreWebAppSecretSettings = {
-  APPINSIGHTS_INSTRUMENTATIONKEY: instrumentationKey
+// The component deploy.core.bicep creates. The WebApp's Application Insights SDK turns on
+// only with a connection string (Startup.Observability.cs), and ingestion by instrumentation
+// key alone is retired, so the key on its own left the deployed WebApp with no telemetry.
+// Read under the same condition the query-access grant below uses.
+resource appInsights 'Microsoft.Insights/components@2020-02-02' existing = {
+  name: appInsightsName
 }
+
+var coreWebAppSecretSettings = union({
+  APPINSIGHTS_INSTRUMENTATIONKEY: instrumentationKey
+}, empty(appInsightsAppId) ? {} : {
+  APPLICATIONINSIGHTS_CONNECTION_STRING: appInsights.properties.ConnectionString
+})
 
 var sqlSecretSettings = hasSql ? {
   SqlConnection: sqlConnectionString
