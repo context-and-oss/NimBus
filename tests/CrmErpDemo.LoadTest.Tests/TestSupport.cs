@@ -35,7 +35,8 @@ internal static class RecordedSeries
 
     public static IReadOnlyList<Sample> Parse(string csv)
     {
-        var lines = csv.Split('\n');
+        // A Windows checkout with core.autocrlf gives the recorded files CRLF line endings.
+        var lines = csv.Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
         var header = lines[0].Split(',');
         var column = header.Select((name, index) => (name, index)).ToDictionary(c => c.name, c => c.index, StringComparer.Ordinal);
         var queueKeys = Suffixed(header, " active");
