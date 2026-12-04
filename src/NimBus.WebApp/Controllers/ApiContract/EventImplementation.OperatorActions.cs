@@ -91,6 +91,15 @@ public partial class EventImplementation
         if (body?.Reported is not bool reported)
             return new BadRequestObjectResult("The 'reported' field is required.");
 
+        if (body.OnlyIfUnmarked == true)
+        {
+            // Bulk and group Report from the Failed page: never replace a ticket another
+            // operator recorded. A marker under another ticket comes back as 409.
+            if (!reported)
+                return new BadRequestObjectResult("'onlyIfUnmarked' applies only when marking reported, not when clearing.");
+            return CommandResult(await operatorCommands.SetReportedIfUnmarkedAsync(endpointId, eventId, body.TicketId, WebAppCommand));
+        }
+
         var result = await operatorCommands.SetReportedAsync(endpointId, eventId, reported, body.TicketId, WebAppCommand);
         return CommandResult(result);
     }
@@ -340,6 +349,7 @@ public partial class EventImplementation
         OperatorCommandStatus.NotFound => new NotFoundObjectResult(result.Detail ?? "Message not found"),
         OperatorCommandStatus.Stale => new ConflictObjectResult(StaleMessageDetail),
         OperatorCommandStatus.NotAllowed => new ConflictObjectResult(result.Detail),
+        OperatorCommandStatus.Conflict => new ConflictObjectResult(result.Detail),
         OperatorCommandStatus.Forbidden => new ForbidResult(),
         OperatorCommandStatus.Invalid => new BadRequestObjectResult(result.Detail),
         OperatorCommandStatus.AuditUnavailable => new ObjectResult(result.Detail) { StatusCode = StatusCodes.Status503ServiceUnavailable },

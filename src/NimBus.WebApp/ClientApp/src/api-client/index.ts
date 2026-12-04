@@ -3177,6 +3177,10 @@ export class Client extends ApiClientBase {
             result404 = ProblemDetails.fromJS(resultData404);
             return throwException("Not Found", status, _responseText, _headers, result404);
             });
+        } else if (status === 409) {
+            return response.text().then((_responseText) => {
+            return throwException("onlyIfUnmarked was set and the event is already reported under another ticket, or without a ticket; its marker was left as it is.", status, _responseText, _headers);
+            });
         } else if (status === 503) {
             return response.text().then((_responseText) => {
             let result503: any = null;
@@ -12338,6 +12342,8 @@ export class ReportEventRequest implements IReportEventRequest {
     reported?: boolean | undefined;
     /** Optional external ticket reference (letters, digits, ".", "_", "-"; max 64 chars). Ignored when clearing the marker. */
     ticketId?: string | undefined;
+    /** True to mark the event only when it is unmarked or already carries this ticket. A marker under another ticket, or one without a ticket, is left as it is and the request returns 409 Conflict. Only with reported true. Omitted or false overwrites the marker. */
+    onlyIfUnmarked?: boolean | undefined;
 
     [key: string]: any;
 
@@ -12358,6 +12364,7 @@ export class ReportEventRequest implements IReportEventRequest {
             }
             this.reported = _data["reported"];
             this.ticketId = _data["ticketId"];
+            this.onlyIfUnmarked = _data["onlyIfUnmarked"];
         }
     }
 
@@ -12376,6 +12383,7 @@ export class ReportEventRequest implements IReportEventRequest {
         }
         data["reported"] = this.reported;
         data["ticketId"] = this.ticketId;
+        data["onlyIfUnmarked"] = this.onlyIfUnmarked;
         return data;
     }
 
@@ -12392,6 +12400,8 @@ export interface IReportEventRequest {
     reported?: boolean | undefined;
     /** Optional external ticket reference (letters, digits, ".", "_", "-"; max 64 chars). Ignored when clearing the marker. */
     ticketId?: string | undefined;
+    /** True to mark the event only when it is unmarked or already carries this ticket. A marker under another ticket, or one without a ticket, is left as it is and the request returns 409 Conflict. Only with reported true. Omitted or false overwrites the marker. */
+    onlyIfUnmarked?: boolean | undefined;
 
     [key: string]: any;
 }

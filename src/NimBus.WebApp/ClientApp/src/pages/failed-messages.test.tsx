@@ -141,7 +141,9 @@ vi.mock("components/failed-messages/failure-detail-panel", async () => {
 
 vi.mock("hooks/use-access", async () => {
   const actual =
-    await vi.importActual<typeof import("hooks/use-access")>("hooks/use-access");
+    await vi.importActual<typeof import("hooks/use-access")>(
+      "hooks/use-access",
+    );
   return {
     ...actual,
     useAccess: () => ({ access: mocks.access() }),
@@ -273,7 +275,9 @@ describe("Failed messages page", () => {
     renderPage("/Failed?display=table");
 
     await waitFor(() => expect(captured.rows?.length).toBe(3));
-    expect(captured.rows?.[0].route).toBe("/Message/Index/Crm/e1/0?from=failed");
+    expect(captured.rows?.[0].route).toBe(
+      "/Message/Index/Crm/e1/0?from=failed",
+    );
     expect(screen.queryByRole("list", { name: "Failures" })).toBeNull();
   });
 
@@ -560,9 +564,9 @@ describe("Failed messages page", () => {
     renderPage("/Failed?open=Crm/e3");
 
     expect(await screen.findByText("panel Crm/e3 3 of 3")).toBeTruthy();
-    expect(
-      (screen.getByText("panel-next") as HTMLButtonElement).disabled,
-    ).toBe(true);
+    expect((screen.getByText("panel-next") as HTMLButtonElement).disabled).toBe(
+      true,
+    );
 
     fireEvent.click(screen.getByText("panel-previous"));
 
@@ -969,6 +973,73 @@ describe("Failed messages page", () => {
     expect(await screen.findByText("OPS-99")).toBeTruthy();
   });
 
+  it("bulk Report without a ticket keeps tickets already recorded", async () => {
+    // e2 is already reported under another ticket: the server leaves it and answers 409.
+    mocks.report.mockImplementation((_endpoint: string, eventId: string) =>
+      eventId === "e2"
+        ? Promise.reject({ status: 409 })
+        : Promise.resolve(undefined),
+    );
+    renderPage();
+    await waitFor(() => expect(listItems()).toHaveLength(3));
+
+    fireEvent.click(screen.getByLabelText("Select all loaded failures"));
+    const bulk = screen.getByRole("toolbar", { name: "Bulk actions" });
+    fireEvent.click(within(bulk).getByRole("button", { name: "Report 3" }));
+    const dialog = screen.getByRole("dialog", { name: "Mark as reported" });
+    expect(
+      within(dialog).getByText(/Failures already reported keep their ticket/),
+    ).toBeTruthy();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Mark without a ticket" }),
+    );
+
+    await waitFor(() => expect(mocks.report).toHaveBeenCalledTimes(3));
+    for (const [, , body] of mocks.report.mock.calls) {
+      expect(body).toEqual(
+        expect.objectContaining({ reported: true, onlyIfUnmarked: true }),
+      );
+    }
+    expect(
+      await screen.findByText(
+        /1 failure was already reported and kept its ticket/,
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Could not update reported status/)).toBeNull();
+  });
+
+  it("editing one reported failure's ticket still replaces it", async () => {
+    mocks.search.mockResolvedValue(
+      new api.SearchResponse({
+        events: [
+          new api.Event({
+            ...event("e1", "Crm", "s1"),
+            isReported: true,
+            ticketId: "INC123",
+          }),
+        ],
+      }),
+    );
+    renderPage();
+    await waitFor(() => expect(listItems()).toHaveLength(1));
+
+    fireEvent.click(
+      within(listItems()[0]).getByRole("button", { name: "Reported…" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Mark as reported" });
+    fireEvent.change(within(dialog).getByLabelText("Ticket ID"), {
+      target: { value: "INC456" },
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Mark reported" }),
+    );
+
+    await waitFor(() => expect(mocks.report).toHaveBeenCalledTimes(1));
+    const body = mocks.report.mock.calls[0][2] as api.ReportEventRequest;
+    expect(body.ticketId).toBe("INC456");
+    expect(body.onlyIfUnmarked).toBeUndefined();
+  });
+
   it("warns when filtering to a paused endpoint", async () => {
     mocks.statusCounts.mockResolvedValueOnce([
       new api.EndpointStatusCount({
@@ -979,8 +1050,6 @@ describe("Failed messages page", () => {
     ]);
     renderPage("/Failed?endpointId=Crm");
 
-    expect(
-      await screen.findByText(/Receive is paused on/),
-    ).toBeTruthy();
+    expect(await screen.findByText(/Receive is paused on/)).toBeTruthy();
   });
 });

@@ -1731,6 +1731,10 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
+        '409':
+          description: >-
+            onlyIfUnmarked was set and the event is already reported under
+            another ticket, or without a ticket; its marker was left as it is.
         '503':
           description: >-
             The audit log could not record the command, so it was not run.
@@ -6297,6 +6301,14 @@ components:
           description: >-
             Optional external ticket reference (letters, digits, ".", "_", "-";
             max 64 chars). Ignored when clearing the marker.
+        onlyIfUnmarked:
+          type: boolean
+          nullable: true
+          description: >-
+            True to mark the event only when it is unmarked or already carries
+            this ticket. A marker under another ticket, or one without a
+            ticket, is left as it is and the request returns 409 Conflict.
+            Only with reported true. Omitted or false overwrites the marker.
     BlockedEvent:
       title: BlockedEvent
       type: object
