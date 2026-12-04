@@ -1,6 +1,7 @@
 # CrmErpDemo load and stress testing
 
-Status: plan, not started. Branch `feat/crmerp-load-test`.
+Status: PR 1 is merged (#526). PR 2 is on branch `feat/crmerp-load-test-pipeline`. PR 3 has not
+started. The addenda at the end record where the work departed from the text below.
 
 ## Goal
 
@@ -405,3 +406,98 @@ load-test routes and the tool refuses to run. The numbers are in
 - At `tuned` the round trip slowed from 2.3 s to 4.6 s at the median between 1 and 4 transactions
   per second, with no queue growing. The stop rule does not judge latency, and the runs do not
   show where the time went.
+
+## Addendum, 2026-12-03: PR 2 as built
+
+PR 2 follows "Work, in three pull requests" above. These points settle what that text left open,
+or change it.
+
+1. **The pipeline path keeps the demo running (Decision 2).** The tool still reads the preset from
+   crm-api's load-test route and samples erp-api's outbox, which stays at zero. The stop rule
+   needs every series it knows observed, and the Resolver, nimbus-ops and the broker are the
+   demo's in any case.
+2. **Latency on the pipeline path ends when the handler returns (Decision 4).** With
+   `--handler-ms` the wait is part of it. The Resolver is not: its lag is the `Resolver/Resolver`
+   backlog.
+3. **The sink is the SDK's subscriber and receiver with no pipeline behaviours and no deferred
+   processor (PR 2, item 2).** A logging behaviour would add a console write to every message, and
+   the sink's handler never fails, so nothing is ever parked for a deferred processor.
+4. **One session's messages are sent one after another (Decision 5).** With a fixed number of
+   sessions, on either path, the tool does not send two messages of one session at the same time:
+   they could reach the broker in either order, and the ordering check would report the tool's own
+   race. A session therefore takes at most one message per publish or request time, and a higher
+   rate shows up as send lag.
+5. **`hot-session` on the round trip is a few accounts updated in turn (Decision 7).** The run
+   creates `--sessions` accounts, waits until they are linked, and then sends
+   `PUT /api/accounts/{id}` at the rate, each update naming the account `lt-{runId}-{n}-v{version}`.
+   The check is the one Decision 5 asks for: every ERP customer ends with the name of the last
+   update crm-api accepted for its account. The round trip reports no latency in this scenario,
+   because crm-api measures it to an account's last change.
+6. **`failure-storm` is three equal parts with ERP error mode on in the middle one (Decision 7).**
+   A message the storm fails leaves its account unlinked, with no ERP customer, until someone
+   resubmits it. The run does not resubmit. Its checks are: every unlinked account has no ERP
+   customer, and the Monitor feed recorded as many new Failed messages as there are such accounts.
+   That is what Decision 5's "the count must match the injected failures" can mean from the
+   outside: the tool cannot know which messages the adapter drew a failure for. Recovery is
+   reported as the third part's latency and verdict next to the first part's, and as the largest
+   Failed, Deferred and blocked-session counts sampled. The tool turns error mode off again when
+   the run ends, also when it is aborted; `slow-consumer` does the same with the processing delay.
+7. **`data-volume` counts the messages the run published, and fills at a rate (Decision 7).** The
+   tool cannot read the store's row count from the outside, so `--volumes` are message counts, and
+   they are the store's size only from an empty store. A fill is a rate step (`--fill-rate`), not a
+   burst: a burst of a million would hold a million pending publishes in the tool and put the
+   backlog in the emulator's memory. `--volumes` has no default; the plan's 100k, 1M and 5M are
+   hours to days at local rates. Each measured step reports its latency, its verdict and the
+   Monitor feed's response time. The Resolver's write time is NimBus's own meter; from the outside
+   it shows as the Resolver's backlog growing in a measured step.
+8. **`soak` is `steady` with a two-hour default (Decision 7).** Every run that sends for two
+   minutes or more reports latency in ten parts of the sending time, which is where drift shows.
+   The tool does not read the hosts' memory or the store's size; those are in the Aspire dashboard.
+9. **Every rate step gets a verdict, and only a ramp stops at one (Decision 7).** In `payload`,
+   `failure-storm` and `data-volume` the verdict says whether that step kept up. Steps that only
+   prepare (a fill, creating the hot accounts) are not judged.
+10. **The sweep uses bursts (PR 2, item 4).** A burst gives the sink's drain rate with nothing
+    feeding it, which is its ceiling. A ramp on the pipeline path stops at the Resolver first.
+
+PR 2 changes nothing under `src/`.
+
+The runs are in `samples/CrmErpDemo/docs/load-test-results.md`, Baseline 2: 24 runs on the
+emulator at the `tuned` preset. What they found:
+
+- The Resolver, not the sink, limits the pipeline path: 16 messages per second sustained, 24 not.
+- The session formula predicted the sink's ceiling within 13% in the ten sweep cases that passed
+  their checks, from 0.44 to 59 messages per second. The two cases with 128 sessions lost
+  messages and are not capacity.
+- The Resolver handles a hot session at about 3.5 messages per second; the sink handles the same
+  session in milliseconds.
+- Two things for plans of their own, as the non-goals say. The emulator allows 255 AMQP links on a
+  connection where Azure Service Bus allows 4999, which a receiver with 128 concurrent sessions
+  reached. And when the broker refuses a link, NimBus dead-letters the message it was about to
+  handle, although the handler never ran.
+
+A review of PR 2 against this plan then changed these points:
+
+1. **A run that does not do what it planned fails (Decision 5).** A step skipped because the
+   queues did not empty before it, a fill that ended short of its volume, hot accounts not all
+   created and linked before their updates, and a switch that could not be turned off again each
+   fail the run, under the check "the run did everything it planned".
+2. **Drained is judged on samples taken after the last request was answered**, and on the
+   pipeline path only on samples at which the sink had handled everything accepted. An earlier
+   sample can show empty queues because a request, or a handler, was still on its way.
+3. **"Every published message was handled" compares message numbers (Decision 5).** Equal counts
+   hide one accepted message lost behind one delivered after its publish timed out.
+4. **A message's wait behind its session counts against one deadline (item 4 above).** The 30
+   seconds a request may wait for a connection now run from when it was issued and include the
+   wait for the earlier messages of its session.
+5. **Fills issue an exact count, and a run of one step reports its verdict (Decision 7).**
+6. **`hot-session` asks crm-api whether its accounts are linked** before the updates start; empty
+   queues alone are not taken as proof.
+7. **Latency over the run is over the sending time**; waits between steps are left out.
+
+The baseline was measured before these changes. The results page says how that bears on reading
+it.
+
+Not done: `data-volume` at the 100,000 messages and more that Decision 7 names (the run made
+stopped at 30,000), and a `soak` of hours (the run made lasted 20 minutes). Both are a matter of
+machine time, not of code.
+

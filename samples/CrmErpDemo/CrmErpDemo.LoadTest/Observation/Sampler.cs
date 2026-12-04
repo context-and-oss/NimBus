@@ -17,6 +17,7 @@ internal sealed class Sampler : IAsyncDisposable
     private readonly MonitorFeedClient _monitor;
     private readonly RequestLog _log;
     private readonly Action<Sample>? _onSample;
+    private readonly Func<long>? _sinkHandled;
     private readonly ConcurrentQueue<Sample> _samples = new();
     private readonly ConcurrentDictionary<string, string> _lastErrors = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _stop = new();
@@ -26,8 +27,9 @@ internal sealed class Sampler : IAsyncDisposable
     /// <summary>Creates the sampler; <see cref="Start"/> begins sampling.</summary>
     public Sampler(
         ILoadClock clock, TimeSpan interval, IBrokerObserver broker, TargetApiClient api, MonitorFeedClient monitor,
-        RequestLog log, Action<Sample>? onSample)
+        RequestLog log, Action<Sample>? onSample, Func<long>? sinkHandled = null)
     {
+        _sinkHandled = sinkHandled;
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(interval, TimeSpan.Zero);
         _clock = clock;
         _interval = interval;
@@ -49,6 +51,9 @@ internal sealed class Sampler : IAsyncDisposable
 
     /// <summary>Marks the samples that follow as taken during the drain.</summary>
     public void SetDraining() => _state = new State("drain", null, 0);
+
+    /// <summary>Marks the samples that follow as taken while the run waits for the queues to empty between two steps.</summary>
+    public void SetSettling() => _state = new State("settle", null, 0);
 
     /// <summary>Starts sampling on the interval.</summary>
     public void Start() => _loop ??= Task.Run(() => LoopAsync(_stop.Token));
@@ -78,12 +83,27 @@ internal sealed class Sampler : IAsyncDisposable
         var timeout = _interval < TimeSpan.FromSeconds(10) ? TimeSpan.FromSeconds(10) : _interval;
         var broker = ObserveAsync("broker", ct => _broker.ReadAsync(ct), timeout, cancellationToken);
         var outbox = ObserveAsync("outbox", ct => _api.GetOutboxAsync(ct), timeout, cancellationToken);
-        var monitor = ObserveAsync("monitor", ct => _monitor.GetStatusAsync(ct), timeout, cancellationToken);
+        var monitorStarted = _clock.Elapsed;
+        var monitorDone = TimeSpan.Zero;
+        var monitor = ObserveAsync(
+            "monitor",
+            async ct =>
+            {
+                var status = await _monitor.GetStatusAsync(ct);
+                monitorDone = _clock.Elapsed;
+                return status;
+            },
+            timeout,
+            cancellationToken);
         await Task.WhenAll(broker, outbox, monitor);
         return new Sample(
             at, state.Phase, state.StepIndex, state.Rate,
             _log.Issued, _log.Completed, _log.Failed,
-            broker.Result, outbox.Result?.Pending, outbox.Result?.Parked, monitor.Result?.Endpoints);
+            broker.Result, outbox.Result?.Pending, outbox.Result?.Parked, monitor.Result?.Endpoints)
+        {
+            MonitorReadMs = monitor.Result is null ? null : (monitorDone - monitorStarted).TotalMilliseconds,
+            SinkHandled = _sinkHandled?.Invoke(),
+        };
     }
 
     /// <inheritdoc />

@@ -395,16 +395,22 @@ In Cosmos mode Aspire skips provisioning the `nimbus` SQL database; the Resolver
 
 ## Load testing
 
-`CrmErpDemo.LoadTest` sends account creations through the demo at a scheduled rate. It reports
-the highest rate the demo sustains, round-trip latency percentiles, the first queue to grow, and
-whether anything was lost, duplicated or dead-lettered. Start the AppHost with
-`NIMBUS_LOADTEST=true`, which applies a preset of receiver settings and maps the load-test routes
-(without it nothing changes), then run a scenario:
+`CrmErpDemo.LoadTest` puts the demo under load at a scheduled rate. It reports the highest rate
+sustained, latency percentiles, the first queue to grow, and whether anything was lost, duplicated,
+reordered or dead-lettered. It drives one of two paths: the round trip (account creations through
+crm-api, ERP and back), or the pipeline, where the tool publishes and handles a message of its own
+and so measures NimBus without the demo's APIs and databases. Start the AppHost with
+`NIMBUS_LOADTEST=true`, which applies a preset of receiver settings, maps the load-test routes and
+adds the pipeline path's two endpoints (without it nothing changes), then run a scenario:
 
 ```bash
 NIMBUS_LOADTEST=true aspire run --apphost samples/CrmErpDemo/CrmErpDemo.AppHost/CrmErpDemo.AppHost.csproj
 dotnet run --project samples/CrmErpDemo/CrmErpDemo.LoadTest -c Release -- run --scenario smoke
+dotnet run --project samples/CrmErpDemo/CrmErpDemo.LoadTest -c Release -- run --path pipeline --scenario ramp
 ```
+
+Besides `smoke`, `steady`, `ramp` and `burst` there are stress scenarios: `soak`, `hot-session`,
+`slow-consumer`, `payload`, `failure-storm` and `data-volume`.
 
 See [docs/load-testing.md](docs/load-testing.md) for the scenarios, the presets, and how to read a
 report, and [docs/load-test-results.md](docs/load-test-results.md) for recorded baselines.

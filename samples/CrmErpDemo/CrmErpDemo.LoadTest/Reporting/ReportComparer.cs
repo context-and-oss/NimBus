@@ -19,6 +19,10 @@ internal static class ReportComparer
     {
         ArgumentNullException.ThrowIfNull(a);
         ArgumentNullException.ThrowIfNull(b);
+        // Both latency rows name what they measure when the two runs share a path.
+        var pipeline = a.Path == "pipeline" && b.Path == "pipeline";
+        var latency = pipeline ? "End to end" : a.Path == b.Path ? "Round trip" : "Latency";
+        var intake = pipeline ? "Publish" : a.Path == b.Path ? "HTTP" : "Intake";
         return
         [
             Text("Run", a.RunId, b.RunId),
@@ -31,10 +35,10 @@ internal static class ReportComparer
             Number("Achieved rate /s", a.AchievedRate, b.AchievedRate),
             Number("Last sustained rate /s", a.LastSustainedRate, b.LastSustainedRate),
             Text("Stopped by", a.StoppedBy, b.StoppedBy),
-            Number("Round trip p50 ms", a.RoundTripLatency?.P50, b.RoundTripLatency?.P50),
-            Number("Round trip p95 ms", a.RoundTripLatency?.P95, b.RoundTripLatency?.P95),
-            Number("Round trip p99 ms", a.RoundTripLatency?.P99, b.RoundTripLatency?.P99),
-            Number("HTTP p95 ms", a.HttpLatency?.P95, b.HttpLatency?.P95),
+            Number($"{latency} p50 ms", a.RoundTripLatency?.P50, b.RoundTripLatency?.P50),
+            Number($"{latency} p95 ms", a.RoundTripLatency?.P95, b.RoundTripLatency?.P95),
+            Number($"{latency} p99 ms", a.RoundTripLatency?.P99, b.RoundTripLatency?.P99),
+            Number($"{intake} p95 ms", a.HttpLatency?.P95, b.HttpLatency?.P95),
             Number("Drain s", a.DrainSeconds, b.DrainSeconds),
             Number("Peak outbox", a.PeakOutbox, b.PeakOutbox),
             Number("Peak backlog (largest subscription)", a.Queues.Select(q => (double?)q.PeakActive).Max(), b.Queues.Select(q => (double?)q.PeakActive).Max()),

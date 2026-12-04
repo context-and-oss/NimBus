@@ -59,6 +59,10 @@ internal static class ReportWriter
         md.Append(Invariant, $"| Preset | {s.Preset ?? "unknown"} |\n");
         md.Append(Invariant, $"| Broker | {s.Broker ?? "unknown"} |\n");
         md.Append(Invariant, $"| Message store | {s.StoreProvider ?? "unknown"} |\n");
+        if (s.PipelineMessages is { } messages) md.Append(Invariant, $"| Messages | {messages} |\n");
+        if (s.PipelineSink is { } sink) md.Append(Invariant, $"| Sink | {sink} |\n");
+
+        if (s.ErpDelayMs is { } erpDelay) md.Append(Invariant, $"| ERP processing delay | {erpDelay} ms per message |\n");
         md.Append(Invariant, $"| Commit | {s.GitCommit ?? "unknown"} |\n");
         md.Append(Invariant, $"| Started | {s.StartedAtUtc:yyyy-MM-dd HH:mm:ss} UTC |\n");
         md.Append(Invariant, $"| Host CPUs | {s.HostCpuCount} |\n");
@@ -68,7 +72,12 @@ internal static class ReportWriter
         md.Append(s.Valid
             ? "- **Valid run**: the tool kept to its schedule.\n"
             : $"- **Invalid run**: {Num(s.SendLagPercent)}% of requests were sent late (more than {Num(s.LagToleranceMs)} ms after they were due), so the scheduled rate was not offered. {LagCause(s)}\n");
-        md.Append(Invariant, $"- Sent {s.Issued} requests in {Num(s.SendSeconds)} s; crm-api accepted {s.Accepted} ({Num(s.AchievedRate)}/s), {s.FailedRequests} failed. Send lag {Num(s.SendLagPercent)}%: {Num(s.SchedulerLagPercent)}% issued late by the scheduler, the rest waiting for a free connection.\n");
+        var pipeline = s.Path == "pipeline";
+        md.Append(pipeline
+            ? string.Create(Invariant, $"- Published {s.Issued} messages in {Num(s.SendSeconds)} s; the broker accepted {s.Accepted} ({Num(s.AchievedRate)}/s), {s.FailedRequests} failed; the sink handled {s.Handled?.ToString(Invariant) ?? "an unknown number"}. Send lag {Num(s.SendLagPercent)}%: {Num(s.SchedulerLagPercent)}% issued late by the scheduler, the rest waiting for a publish slot or for an earlier publish of their session.\n")
+            : string.Create(Invariant, $"- Sent {s.Issued} requests in {Num(s.SendSeconds)} s; crm-api accepted {s.Accepted} ({Num(s.AchievedRate)}/s), {s.FailedRequests} failed. Send lag {Num(s.SendLagPercent)}%: {Num(s.SchedulerLagPercent)}% issued late by the scheduler, the rest waiting for a free connection.\n"));
+        if (s.Storm is { } storm)
+            md.Append(Invariant, $"- **Storm**: ERP error mode was on from {Num(storm.FromSeconds)} s to {Num(storm.ToSeconds)} s, failing {Num(storm.FailureRate * 100)}% of the messages the ERP adapter handled (reason: {storm.Reason ?? "erp-api's default"}).\n");
         if (s.Scenario == "ramp")
         {
             md.Append(s.LastSustainedRate is { } sustained
@@ -82,8 +91,19 @@ internal static class ReportWriter
                 md.Append("- Every step was sustained; the ramp ran out of steps before the target did.\n");
         }
 
+        // A run of one measured step has no steps table, so its verdict is said here.
+        if (s.Scenario != "ramp" && s.Steps is [{ Verdict: { } only }])
+        {
+            md.Append(only switch
+            {
+                { Sustained: true } => "- The rate was sustained: no backlog grew beyond its limit.\n",
+                { Inconclusive: true } => $"- **The rate could not be judged**: {string.Join("; ", only.Reasons)}.\n",
+                _ => $"- **The rate was not sustained**: {string.Join("; ", only.Reasons)}.\n",
+            });
+        }
+
         md.Append(s.DrainSeconds is { } drain
-            ? $"- Drained in {Num(drain)} s after the last request.\n"
+            ? $"- Drained in {Num(drain)} s after the last {(pipeline ? "publish" : "request")}.\n"
             : "- **Did not drain** before the timeout.\n");
         md.Append(s.HandledPerTransaction is { } handled
             ? $"- Messages per transaction, estimated: {Num(s.PublishedPerTransaction ?? 0)} published, {Num(handled)} handled. " +
@@ -92,14 +112,30 @@ internal static class ReportWriter
         md.Append('\n');
 
         md.Append("## Latency (ms)\n\n| | Count | p50 | p95 | p99 | Max |\n|---|---:|---:|---:|---:|---:|\n");
-        md.Append(LatencyRow("Round trip: account created → linked (crm-api clock)", s.RoundTripLatency));
-        md.Append(LatencyRow("crm-api `POST /api/accounts` response", s.HttpLatency));
+        md.Append(LatencyRow(pipeline ? "End to end: published → handled by the sink (tool clock)" : "Round trip: account created → linked (crm-api clock)", s.RoundTripLatency));
+        md.Append(LatencyRow(pipeline ? "Publish call" : "crm-api request response", s.HttpLatency));
         md.Append('\n');
+
+        var latencyName = pipeline ? "End to end" : "Round trip";
+        if (s.LatencyOverTime.Count(w => w.Latency is not null) > 1 && s.SendSeconds >= 120)
+        {
+            md.Append(Invariant, $"### {latencyName} over the run\n\nBy when each transaction was due. A value that keeps rising is drift.\n\n");
+            md.Append("| Due between (s) | Count | p50 | p95 | Max |\n|---|---:|---:|---:|---:|\n");
+            foreach (var window in s.LatencyOverTime)
+            {
+                md.Append(window.Latency is { } w
+                    ? string.Create(Invariant, $"| {Num(window.FromSeconds)} to {Num(window.ToSeconds)} | {w.Count} | {Num(w.P50)} | {Num(w.P95)} | {Num(w.Max)} |\n")
+                    : string.Create(Invariant, $"| {Num(window.FromSeconds)} to {Num(window.ToSeconds)} | 0 | – | – | – |\n"));
+            }
+
+            md.Append('\n');
+        }
 
         if (s.Steps.Count > 1 || s.Scenario == "ramp")
         {
-            md.Append("## Steps\n\n| Step | Rate/s | Issued | Accepted | Failed | Send lag % | Achieved/s | Round trip p95 ms | Verdict |\n");
-            md.Append("|---:|---:|---:|---:|---:|---:|---:|---:|---|\n");
+            var monitorTimed = s.Steps.Any(step => step.MonitorRead is not null) && s.Scenario == "data-volume";
+            md.Append(Invariant, $"## Steps\n\n| Step | Rate/s | Issued | Accepted | Failed | Send lag % | Achieved/s | {latencyName} p50 ms | {latencyName} p95 ms | Peak backlog |{(monitorTimed ? " Monitor feed read p50 / max ms |" : "")} Verdict |\n");
+            md.Append(Invariant, $"|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|{(monitorTimed ? "---:|" : "")}---|\n");
             foreach (var step in s.Steps)
             {
                 var verdict = step.Verdict switch
@@ -110,7 +146,8 @@ internal static class ReportWriter
                     _ => "**failed**: " + string.Join("; ", step.Verdict.Reasons),
                 };
                 if (step.Verdict is { MinimumLimitApplied: true }) verdict += " (one-message minimum limit)";
-                md.Append(Invariant, $"| {step.Index + 1} | {Num(step.Rate)} | {step.Issued} | {step.Accepted} | {step.Failed} | {Num(step.SendLagPercent)} | {Num(step.AchievedRate)} | {(step.RoundTripLatency is { } l ? Num(l.P95) : "–")} | {verdict} |\n");
+                var monitorCell = monitorTimed ? step.MonitorRead is { } m ? $" {Num(m.P50)} / {Num(m.Max)} |" : " – |" : "";
+                md.Append(Invariant, $"| {step.Index + 1}{(step.Label is null ? "" : ": " + step.Label)} | {Num(step.Rate)} | {step.Issued} | {step.Accepted} | {step.Failed} | {Num(step.SendLagPercent)} | {Num(step.AchievedRate)} | {(step.RoundTripLatency is { } l ? Num(l.P50) : "–")} | {(step.RoundTripLatency is { } l95 ? Num(l95.P95) : "–")} | {step.PeakBacklog?.ToString(Invariant) ?? "–"} |{monitorCell} {verdict} |\n");
             }
 
             md.Append('\n');
@@ -129,7 +166,19 @@ internal static class ReportWriter
             md.Append(Invariant, $"\nThe observed drain rate is how fast the backlog fell from its largest value after sending stopped. It is the subscription's ceiling only when nothing upstream still fed it; otherwise it is a lower bound. A dash means fewer than {Analysis.RunAnalysis.MinimumDrainBacklog} messages were waiting, too few to measure.\n");
         }
 
-        md.Append(Invariant, $"\nPeak erp-api outbox depth: {(s.PeakOutbox is { } outbox ? outbox.ToString(Invariant) : "not read")}.\n\n");
+        md.Append(pipeline
+            ? "\n"
+            : string.Create(Invariant, $"\nPeak erp-api outbox depth: {(s.PeakOutbox is { } outbox ? outbox.ToString(Invariant) : "not read")}.\n\n"));
+
+        var peaks = s.PeakOutcomes.Where(o => o.Failed + o.Deferred + o.Pending + o.DeadLettered > 0 || o.BlockedSessions > 0).ToList();
+        if (peaks.Count > 0)
+        {
+            md.Append("## Peak unresolved during the run (Monitor feed)\n\nThe largest count any sample saw, per endpoint, less what was there before the run.\n\n");
+            md.Append("| Endpoint | Failed | Deferred | Pending | Dead-lettered | Blocked sessions |\n|---|---:|---:|---:|---:|---:|\n");
+            foreach (var o in peaks)
+                md.Append(Invariant, $"| {o.EndpointId} | {o.Failed} | {o.Deferred} | {o.Pending} | {o.DeadLettered} | {(o.BlockedSessions?.ToString(Invariant) ?? "–")} |\n");
+            md.Append('\n');
+        }
 
         md.Append("## Correctness\n\n| Check | Result | Detail |\n|---|---|---|\n");
         foreach (var check in s.Checks)
@@ -153,7 +202,10 @@ internal static class ReportWriter
             md.Append('\n');
         }
 
-        md.Append("## Settings\n\n```text\n").Append(s.Settings?.TrimEnd() ?? "unknown").Append("\n```\n");
+        md.Append("## Settings\n\n```text\n").Append(s.Settings?.TrimEnd() ?? "unknown");
+        if (s.PipelineMessages is { } settingsMessages) md.Append("\nMessages: ").Append(settingsMessages);
+        if (s.PipelineSink is { } settingsSink) md.Append("\nSink: ").Append(settingsSink);
+        md.Append("\n```\n");
 
         if (s.Notes.Count > 0)
         {
@@ -184,6 +236,10 @@ internal static class ReportWriter
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
         var endpoints = samples.Where(s => s.Endpoints is not null).SelectMany(s => s.Endpoints!.Select(e => e.EndpointId))
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        // Two columns newer than the recorded series: written only when a sample has them, so a
+        // series read back from an older file is written out as it was.
+        var monitorTimed = samples.Any(s => s.MonitorReadMs is not null);
+        var sink = samples.Any(s => s.SinkHandled is not null);
         var csv = new StringBuilder();
         csv.Append(CsvFixedColumns);
         foreach (var key in keys) csv.Append(',').Append(Field($"{key} active")).Append(',').Append(Field($"{key} dead-letter"));
@@ -193,6 +249,8 @@ internal static class ReportWriter
             foreach (var column in MonitorColumns) csv.Append(',').Append(Field($"{endpoint} {column}"));
         }
 
+        if (monitorTimed) csv.Append(",monitor_read_ms");
+        if (sink) csv.Append(",sink_handled");
         csv.Append('\n');
         foreach (var sample in samples)
         {
@@ -216,6 +274,8 @@ internal static class ReportWriter
                     .Append(',').Append(o?.BlockedSessions?.ToString(Invariant));
             }
 
+            if (monitorTimed) csv.Append(',').Append(sample.MonitorReadMs?.ToString("0.#", Invariant));
+            if (sink) csv.Append(',').Append(sample.SinkHandled?.ToString(Invariant));
             csv.Append('\n');
         }
 
@@ -239,7 +299,11 @@ internal static class ReportWriter
     // Which half of the lag was larger decides what to tell the reader to do about it.
     private static string LagCause(RunSummary s) => s.SchedulerLagPercent * 2 >= s.SendLagPercent
         ? "The tool, not the target, was the limit: the scheduler itself issued most of them late."
-        : "Most of them waited for a free connection to crm-api: every connection was busy with a slow response, so the responses, not the schedule, set the rate. Raise --connections to keep offering the load.";
+        : s.Path == "pipeline"
+            ? "Most of them waited for a publish slot, or for an earlier publish of their session to finish: publishes took longer than the schedule allowed, so they, not the schedule, set the rate. Raise --connections, or with a fixed number of sessions spread the rate over more of them (--sessions)."
+            : s.Scenario == "hot-session"
+                ? "Most of them waited for a free connection to crm-api, or for an earlier request of their account to be answered: one account's requests go out one after another, so an account takes at most one request per response time. Lower --rate or spread it over more accounts (--sessions)."
+                : "Most of them waited for a free connection to crm-api: every connection was busy with a slow response, so the responses, not the schedule, set the rate. Raise --connections to keep offering the load.";
 
     private static string LatencyRow(string label, LatencySummary? latency) => latency is null
         ? $"| {label} | 0 | – | – | – | – |\n"

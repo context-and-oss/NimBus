@@ -1,8 +1,10 @@
 #pragma warning disable CA1707, CA2007
 
 using System.Globalization;
+using CrmErpDemo.Contracts.LoadTest;
 using CrmErpDemo.LoadTest.Engine;
 using CrmErpDemo.LoadTest.Observation;
+using CrmErpDemo.LoadTest.Pipeline;
 
 namespace CrmErpDemo.LoadTest.Tests;
 
@@ -111,5 +113,76 @@ internal sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> 
         var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
         lock (Requests) Requests.Add((request.Method, request.RequestUri!.AbsolutePath, body));
         return respond(request);
+    }
+}
+
+/// <summary>
+/// The pipeline path without a broker: a published message is handed to the sink's handler on the
+/// thread pool. A test can make it lose, repeat or hold back messages.
+/// </summary>
+internal sealed class FakePipelineTransport : IPipelineTransport
+{
+    private readonly List<Task> _deliveries = [];
+    private Func<LoadTestMessage, CancellationToken, Task>? _handle;
+
+    /// <summary>Every message published, in the order the publishes arrived.</summary>
+    public List<LoadTestMessage> Published { get; } = [];
+
+    /// <summary>The options the sink was started with.</summary>
+    public PipelineOptions? StartedWith { get; private set; }
+
+    /// <summary>Messages (by sequence) the sink never receives.</summary>
+    public Func<long, bool> Lose { get; init; } = _ => false;
+
+    /// <summary>Messages (by sequence) the sink receives twice.</summary>
+    public Func<long, bool> Repeat { get; init; } = _ => false;
+
+    /// <summary>Messages (by sequence) the sink receives although their publish then reports a failure.</summary>
+    public Func<long, bool> AckLost { get; init; } = _ => false;
+
+    /// <summary>Messages (by sequence) the sink receives a second time only while the transport shuts down.</summary>
+    public Func<long, bool> RepeatAtShutdown { get; init; } = _ => false;
+
+    /// <summary>How long the broker takes to accept a publish.</summary>
+    public Func<LoadTestMessage, TimeSpan> PublishDelay { get; init; } = _ => TimeSpan.Zero;
+
+    /// <summary>When set, every publish fails with this message.</summary>
+    public string? PublishError { get; init; }
+
+    public IReadOnlyList<string> Problems => [];
+
+    public Task StartAsync(PipelineOptions options, Func<LoadTestMessage, CancellationToken, Task> handle, CancellationToken cancellationToken)
+    {
+        StartedWith = options;
+        _handle = handle;
+        return Task.CompletedTask;
+    }
+
+    public async Task PublishAsync(LoadTestMessage message, string messageId, CancellationToken cancellationToken)
+    {
+        if (PublishError is not null) throw new InvalidOperationException(PublishError);
+        var delay = PublishDelay(message);
+        if (delay > TimeSpan.Zero) await Task.Delay(delay, cancellationToken);
+        lock (Published) Published.Add(message);
+        if (Lose(message.Sequence)) return;
+        var handle = _handle ?? throw new InvalidOperationException("The sink was not started.");
+        lock (_deliveries)
+        {
+            _deliveries.Add(Task.Run(() => handle(message, CancellationToken.None), CancellationToken.None));
+            if (Repeat(message.Sequence))
+                _deliveries.Add(Task.Run(() => handle(message, CancellationToken.None), CancellationToken.None));
+        }
+
+        if (AckLost(message.Sequence)) throw new TimeoutException("The publish was not acknowledged in time.");
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        List<LoadTestMessage> late;
+        lock (Published) late = Published.Where(m => RepeatAtShutdown(m.Sequence)).ToList();
+        foreach (var message in late) await _handle!(message, CancellationToken.None);
+        Task[] pending;
+        lock (_deliveries) pending = [.. _deliveries];
+        await Task.WhenAll(pending);
     }
 }

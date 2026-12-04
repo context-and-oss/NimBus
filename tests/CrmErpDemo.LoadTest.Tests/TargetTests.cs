@@ -6,6 +6,7 @@ using System.Text.Json;
 using CrmErpDemo.LoadTest.Engine;
 using CrmErpDemo.LoadTest.Injection;
 using CrmErpDemo.LoadTest.Observation;
+using CrmErpDemo.LoadTest.Pipeline;
 using CrmErpDemo.LoadTest.Scenarios;
 using CrmErpDemo.LoadTest.Targets;
 using Microsoft.Extensions.Configuration;
@@ -118,11 +119,144 @@ public sealed class ScenarioTests
     }
 
     [TestMethod]
-    public void Later_scenarios_say_they_arrive_with_PR_2()
+    public void An_unknown_scenario_or_path_names_the_ones_there_are()
     {
-        var exception = Assert.Throws<LoadTestException>(() => ScenarioCatalog.Build("hot-session", Defaults));
+        var scenario = Assert.Throws<LoadTestException>(() => ScenarioCatalog.Build("stampede", Defaults));
+        var path = Assert.Throws<LoadTestException>(() => ScenarioCatalog.Plan("smoke", "direct", Defaults, PipelineOptions.Default));
 
-        StringAssert.Contains(exception.Message, "PR 2", StringComparison.Ordinal);
+        StringAssert.Contains(scenario.Message, "hot-session", StringComparison.Ordinal);
+        StringAssert.Contains(path.Message, "pipeline", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    [DataRow("payload", "roundtrip", "pipeline")]
+    [DataRow("data-volume", "roundtrip", "pipeline")]
+    [DataRow("failure-storm", "pipeline", "roundtrip")]
+    public void A_scenario_that_runs_on_one_path_says_which(string scenario, string wrongPath, string rightPath)
+    {
+        var exception = Assert.Throws<LoadTestException>(() => ScenarioCatalog.Plan(scenario, wrongPath, Defaults, PipelineOptions.Default));
+
+        StringAssert.Contains(exception.Message, $"--path {rightPath}", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void Hot_session_spreads_a_steady_rate_over_a_few_sessions()
+    {
+        var pipeline = ScenarioCatalog.Plan("hot-session", "pipeline", Defaults, PipelineOptions.Default);
+        var chosen = ScenarioCatalog.Plan("hot-session", "pipeline", Defaults, PipelineOptions.Default with { Sessions = 2 });
+        var roundTrip = ScenarioCatalog.Plan("hot-session", "roundtrip", Defaults, PipelineOptions.Default);
+
+        Assert.AreEqual(ScenarioCatalog.DefaultHotSessions, pipeline.Pipeline.Sessions);
+        Assert.AreEqual(0, pipeline.HotAccounts, "The pipeline path has no accounts.");
+        Assert.AreEqual(2, chosen.Pipeline.Sessions);
+        Assert.AreEqual(ScenarioCatalog.DefaultHotSessions, roundTrip.HotAccounts);
+        Assert.AreEqual(20 * 180, pipeline.Schedule.TotalRequests);
+        // The round trip creates its accounts first and lets them link, then sends updates only.
+        var steps = roundTrip.Schedule.Steps;
+        Assert.AreEqual(ScenarioCatalog.DefaultHotSessions, steps[0].BurstCount);
+        Assert.IsTrue(steps[0].DrainAfter);
+        Assert.IsFalse(steps[0].Judged);
+        Assert.AreEqual(20 * 180, steps[1].RequestCount);
+    }
+
+    [TestMethod]
+    public void Slow_consumer_delays_the_sink_on_the_pipeline_and_the_ERP_adapter_on_the_round_trip()
+    {
+        var pipeline = ScenarioCatalog.Plan("slow-consumer", "pipeline", Defaults, PipelineOptions.Default);
+        var roundTrip = ScenarioCatalog.Plan("slow-consumer", "roundtrip", Defaults with { DelayMs = 750 }, PipelineOptions.Default);
+
+        Assert.AreEqual(ScenarioCatalog.DefaultSlowHandlerMs, pipeline.Pipeline.HandlerMs);
+        Assert.IsNull(pipeline.ErpDelayMs);
+        Assert.AreEqual(750, roundTrip.ErpDelayMs);
+        Assert.AreEqual(0, roundTrip.Pipeline.HandlerMs);
+    }
+
+    [TestMethod]
+    public void Payload_runs_one_step_per_size_at_one_rate()
+    {
+        var plan = ScenarioCatalog.Plan("payload", "pipeline", Defaults with { Rate = 4, Duration = TimeSpan.FromSeconds(90) }, PipelineOptions.Default);
+
+        CollectionAssert.AreEqual(new int?[] { 1024, 16384, 65536, 204800 }, plan.Schedule.Steps.Select(s => s.PayloadBytes).ToArray());
+        CollectionAssert.AreEqual(new[] { "1 KiB", "16 KiB", "64 KiB", "200 KiB" }, plan.Schedule.Steps.Select(s => s.Label).ToArray());
+        Assert.IsTrue(plan.Schedule.Steps.All(s => s.Rate == 4 && s.Duration == TimeSpan.FromSeconds(90)));
+        Assert.IsFalse(plan.StopsAtFirstFailedStep, "Every size is measured, whatever the one before it did.");
+        Assert.Throws<LoadTestException>(() => ScenarioCatalog.Plan("payload", "pipeline", Defaults with { PayloadSizes = [300 * 1024] }, PipelineOptions.Default));
+    }
+
+    [TestMethod]
+    public void Every_payload_size_is_checked_also_after_a_size_of_zero()
+    {
+        // A zero used to end the check: it was both "the first bad size" and "no bad size found".
+        var zero = Assert.Throws<LoadTestException>(() => ScenarioCatalog.Plan("payload", "pipeline", Defaults with { PayloadSizes = [0, 1024] }, PipelineOptions.Default));
+        var tooLarge = Assert.Throws<LoadTestException>(() => ScenarioCatalog.Plan("payload", "pipeline", Defaults with { PayloadSizes = [1024, 201 * 1024] }, PipelineOptions.Default));
+
+        StringAssert.Contains(zero.Message, "Payload size 0", StringComparison.Ordinal);
+        StringAssert.Contains(tooLarge.Message, "205824", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void A_fill_issues_exactly_its_count_when_the_rate_does_not_divide_it()
+    {
+        // 10 messages at 3/s last 3.33 s, and 3 × 3.33 floors to 9.
+        var plan = ScenarioCatalog.Plan(
+            "data-volume", "pipeline", Defaults with { Volumes = [10], FillRate = 3, Rate = 1, Duration = TimeSpan.FromSeconds(2), Warmup = TimeSpan.Zero },
+            PipelineOptions.Default);
+
+        Assert.AreEqual(10, plan.Schedule.Steps[0].RequestCount);
+        Assert.AreEqual(10, plan.Schedule.Steps[0].AcceptedTarget);
+        Assert.IsNull(plan.Schedule.Steps[1].AcceptedTarget);
+    }
+
+    [TestMethod]
+    public void Failure_storm_is_three_equal_parts_with_the_storm_in_the_middle()
+    {
+        var plan = ScenarioCatalog.Plan(
+            "failure-storm", "roundtrip", Defaults with { Duration = TimeSpan.FromMinutes(3), FailureRate = 0.5, FailureReason = "throttled" }, PipelineOptions.Default);
+
+        Assert.HasCount(3, plan.Schedule.Steps);
+        Assert.IsTrue(plan.Schedule.Steps.All(s => s.Duration == TimeSpan.FromMinutes(1) && s.Rate == 2));
+        Assert.AreEqual(1, plan.StormStep);
+        Assert.AreEqual(0.5, plan.FailureRate);
+        Assert.AreEqual("throttled", plan.FailureReason);
+        Assert.Throws<LoadTestException>(() => ScenarioCatalog.Plan("failure-storm", "roundtrip", Defaults with { FailureRate = 0 }, PipelineOptions.Default));
+    }
+
+    [TestMethod]
+    public void Data_volume_fills_to_each_volume_and_then_measures()
+    {
+        var plan = ScenarioCatalog.Plan(
+            "data-volume", "pipeline",
+            Defaults with { Volumes = [10_000, 50_000], FillRate = 100, Rate = 10, Duration = TimeSpan.FromMinutes(1), Warmup = TimeSpan.FromSeconds(20) },
+            PipelineOptions.Default);
+        var steps = plan.Schedule.Steps;
+
+        CollectionAssert.AreEqual(new[] { "fill to 10000", "measure at 10000", "fill to 50000", "measure at 50000" }, steps.Select(s => s.Label).ToArray());
+        Assert.AreEqual(10_000, steps[0].RequestCount);
+        Assert.AreEqual(600, steps[1].RequestCount);
+        // The second fill makes up what the first fill and the first measured step did not publish.
+        Assert.AreEqual(50_000 - 10_000 - 600, steps[2].RequestCount);
+        Assert.IsTrue(steps.All(s => s.DrainAfter), "Each step starts from empty queues.");
+        CollectionAssert.AreEqual(new[] { false, true, false, true }, steps.Select(s => s.Judged).ToArray());
+    }
+
+    [TestMethod]
+    public void Data_volume_needs_volumes_that_rise_by_more_than_a_measured_step()
+    {
+        var none = Assert.Throws<LoadTestException>(() => ScenarioCatalog.Plan("data-volume", "pipeline", Defaults, PipelineOptions.Default));
+        var flat = Assert.Throws<LoadTestException>(() => ScenarioCatalog.Plan(
+            "data-volume", "pipeline", Defaults with { Volumes = [1000, 1200], Rate = 10, Duration = TimeSpan.FromMinutes(1) }, PipelineOptions.Default));
+
+        StringAssert.Contains(none.Message, "--volumes", StringComparison.Ordinal);
+        StringAssert.Contains(flat.Message, "1200", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void Soak_defaults_to_two_hours_at_a_moderate_rate()
+    {
+        var schedule = ScenarioCatalog.Build("soak", Defaults);
+
+        Assert.AreEqual(5, schedule.Steps[0].Rate);
+        Assert.AreEqual(TimeSpan.FromHours(2), schedule.Steps[0].Duration);
     }
 
     [TestMethod]

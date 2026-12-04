@@ -126,9 +126,19 @@ internal sealed record CrmRunReport(
     string RunId, int Created, int Linked, IReadOnlyList<CrmLatency> Latencies, IReadOnlyList<CrmLink> Links);
 
 /// <summary>erp-api's view of a run.</summary>
+/// <param name="RunId">The run.</param>
+/// <param name="Customers">The run's ERP customers.</param>
+/// <param name="CrmAccounts">Distinct CRM accounts those customers belong to.</param>
+/// <param name="DuplicateAccounts">CRM accounts with more than one ERP customer.</param>
+/// <param name="WithoutCrmAccount">Customers that name no CRM account.</param>
+/// <param name="DuplicateAccountSample">Some of the duplicated CRM account ids.</param>
+/// <param name="Outbox">The outbox depth when the report was read.</param>
+/// <param name="Links">Every customer with the CRM account it names.</param>
+/// <param name="Versions">When asked for: per CRM account, the name its customer ended with.</param>
 internal sealed record ErpRunReport(
     string RunId, int Customers, int CrmAccounts, int DuplicateAccounts, int WithoutCrmAccount,
-    IReadOnlyList<Guid> DuplicateAccountSample, OutboxDepth Outbox, IReadOnlyList<ErpLink> Links);
+    IReadOnlyList<Guid> DuplicateAccountSample, OutboxDepth Outbox, IReadOnlyList<ErpLink> Links,
+    IReadOnlyDictionary<Guid, string>? Versions = null);
 
 /// <summary>The load-test routes on crm-api and erp-api, and their demo reset.</summary>
 internal sealed class TargetApiClient(HttpClient crm, HttpClient erp)
@@ -156,10 +166,34 @@ internal sealed class TargetApiClient(HttpClient crm, HttpClient erp)
         await crm.GetFromJsonAsync<CrmRunReport>($"{RouteBase}/{runId}", TargetHttp.Json, cancellationToken)
             ?? throw new LoadTestException("crm-api returned an empty run report.");
 
-    /// <summary>erp-api's view of a run.</summary>
-    public async Task<ErpRunReport> GetErpRunAsync(string runId, CancellationToken cancellationToken) =>
-        await erp.GetFromJsonAsync<ErpRunReport>($"{RouteBase}/{runId}", TargetHttp.Json, cancellationToken)
+    /// <summary>erp-api's view of a run; with <paramref name="versions"/>, also the name each customer ended with.</summary>
+    public async Task<ErpRunReport> GetErpRunAsync(string runId, CancellationToken cancellationToken, bool versions = false) =>
+        await erp.GetFromJsonAsync<ErpRunReport>($"{RouteBase}/{runId}{(versions ? "?details=true" : "")}", TargetHttp.Json, cancellationToken)
             ?? throw new LoadTestException("erp-api returned an empty run report.");
+
+    /// <summary>
+    /// Turns erp-api's error mode on or off (<c>PUT /api/admin/error-mode</c>, the demo's own switch):
+    /// while it is on, the ERP adapter fails the given share of the messages it handles.
+    /// </summary>
+    public Task SetErpErrorModeAsync(bool enabled, string? reason, double? failureRate, CancellationToken cancellationToken) =>
+        PutErpSwitchAsync("api/admin/error-mode", new { enabled, reason, failureRate }, cancellationToken);
+
+    /// <summary>
+    /// Turns erp-api's processing delay on or off (<c>PUT /api/admin/processing-delay</c>): while it
+    /// is on, the ERP adapter holds every message for <paramref name="delayMs"/> before handling it.
+    /// </summary>
+    public Task SetErpProcessingDelayAsync(bool enabled, int delayMs, CancellationToken cancellationToken) =>
+        PutErpSwitchAsync("api/admin/processing-delay", new { enabled, delayMs }, cancellationToken);
+
+    private async Task PutErpSwitchAsync(string path, object body, CancellationToken cancellationToken)
+    {
+        using var response = await erp.PutAsJsonAsync(new Uri(path, UriKind.Relative), body, TargetHttp.Json, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new LoadTestException(
+                $"erp-api answered {(int)response.StatusCode} to PUT {path}: {await response.Content.ReadAsStringAsync(cancellationToken)}");
+        }
+    }
 
     /// <summary>Calls the existing demo reset, <c>DELETE /api/admin/data</c>, on both APIs.</summary>
     public async Task<(string Crm, string Erp)> ResetAsync(CancellationToken cancellationToken)

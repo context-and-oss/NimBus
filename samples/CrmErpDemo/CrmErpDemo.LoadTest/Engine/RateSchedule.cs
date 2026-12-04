@@ -16,16 +16,43 @@ internal sealed record RateStep(int Index, double Rate, TimeSpan Duration, TimeS
     /// <summary>True for a burst step.</summary>
     public bool IsBurst => BurstCount is not null;
 
-    /// <summary>How many requests the step issues: <c>floor(rate × duration)</c>, or the burst count.</summary>
-    public long RequestCount => BurstCount ?? (long)Math.Floor((Rate * Duration.TotalSeconds) + 1e-9);
+    /// <summary>What the step is for, when a scenario's steps differ in more than their rate: <c>storm</c>, <c>fill to 100000</c>.</summary>
+    public string? Label { get; init; }
+
+    /// <summary>The payload size of the step's messages, when a scenario varies it per step (<c>payload</c>); null for the run's size.</summary>
+    public int? PayloadBytes { get; init; }
+
+    /// <summary>True when the run waits for every queue to empty after this step, before the next one starts.</summary>
+    public bool DrainAfter { get; init; }
+
+    /// <summary>False for a step that only prepares the next one (a fill), which the stop rule does not judge.</summary>
+    public bool Judged { get; init; } = true;
+
+    /// <summary>
+    /// An exact number of requests for a rate step, when the count matters more than the duration (a
+    /// fill). Null for <c>floor(rate × duration)</c>, which can come out one short of a count the
+    /// duration was derived from.
+    /// </summary>
+    public long? Count { get; init; }
+
+    /// <summary>
+    /// How many publishes the run must have had accepted when this step ends, for the next step's
+    /// label to be true (a fill "to 10000"). Null when the step promises nothing.
+    /// </summary>
+    public long? AcceptedTarget { get; init; }
+
+    /// <summary>How many requests the step issues: the burst count, the exact count, or <c>floor(rate × duration)</c>.</summary>
+    public long RequestCount => BurstCount ?? Count ?? (long)Math.Floor((Rate * Duration.TotalSeconds) + 1e-9);
 
     /// <summary>When request <paramref name="i"/> of the step is due, from the step's start.</summary>
     public TimeSpan DueOffset(long i) => IsBurst ? TimeSpan.Zero : TimeSpan.FromSeconds(i / Rate);
 
     /// <inheritdoc />
-    public override string ToString() => IsBurst
-        ? $"burst of {BurstCount}"
-        : $"{Rate.ToString("0.###", CultureInfo.InvariantCulture)}/s for {Duration.TotalSeconds:0}s";
+    public override string ToString() =>
+        (IsBurst
+            ? $"burst of {BurstCount}"
+            : $"{Rate.ToString("0.###", CultureInfo.InvariantCulture)}/s for {Duration.TotalSeconds:0}s")
+        + (Label is null ? "" : $" ({Label})");
 }
 
 /// <summary>The rate a run injects over time: constant, rising steps, or a burst.</summary>
@@ -75,6 +102,31 @@ internal sealed class RateSchedule
     {
         if (count < 1) throw new ArgumentOutOfRangeException(nameof(count), count, "A burst needs at least one request.");
         return new RateSchedule("burst", [new RateStep(0, double.PositiveInfinity, TimeSpan.Zero, TimeSpan.Zero, count)]);
+    }
+
+    /// <summary>
+    /// Steps a scenario put together itself (<c>payload</c>, <c>failure-storm</c>, <c>data-volume</c>).
+    /// Each rate step is validated like a ramp's; the rates need not rise.
+    /// </summary>
+    public static RateSchedule Sequence(IReadOnlyList<RateStep> steps)
+    {
+        ArgumentNullException.ThrowIfNull(steps);
+        if (steps.Count == 0) throw new ArgumentException("A schedule needs at least one step.", nameof(steps));
+        for (var i = 0; i < steps.Count; i++)
+        {
+            var step = steps[i];
+            if (step.Index != i) throw new ArgumentException($"Step {i} carries index {step.Index}.", nameof(steps));
+            if (step.IsBurst)
+            {
+                if (step.BurstCount < 1) throw new ArgumentOutOfRangeException(nameof(steps), step.BurstCount, "A burst needs at least one request.");
+                continue;
+            }
+
+            ValidateRate(step.Rate);
+            ValidateDuration(step.Duration, step.Warmup);
+        }
+
+        return new RateSchedule("steps", steps);
     }
 
     private static void ValidateRate(double rate)

@@ -7,10 +7,14 @@ dead-lettered on the way. The design and its reasons are in the
 [docs/throughput-tuning.md](../../../docs/throughput-tuning.md) gives starting points for the
 settings involved. These runs measure them.
 
-This version drives the **round trip**: `POST /api/accounts` on crm-api, through the ERP
-adapter, erp-api and its outbox, and back to the CRM link. A second, platform-only path
-(`pipeline`) and the stress scenarios (`hot-session`, `payload`, `failure-storm`, `slow-consumer`,
-`soak`, `data-volume`) come in a later pull request.
+The tool drives one of two **paths**:
+
+| Path | What one transaction is | What the numbers describe |
+|---|---|---|
+| `roundtrip` (default) | `POST /api/accounts` on crm-api, through the ERP adapter, erp-api and its outbox, and back to the CRM link | a realistic integration: NimBus plus two APIs, two databases, an outbox and an inbox |
+| `pipeline` | the tool publishes one `LoadTestMessage` and handles it itself in a subscriber it hosts | NimBus alone: the SDK's publish, the broker, the SDK's receiver and handler pipeline, the response, the Resolver and the message store |
+
+[The pipeline path](#the-pipeline-path) has its own section.
 
 ## Quick start
 
@@ -23,6 +27,10 @@ dotnet run --project samples/CrmErpDemo/CrmErpDemo.LoadTest -c Release -- run --
 
 # 3. Find the maximum sustainable rate.
 dotnet run --project samples/CrmErpDemo/CrmErpDemo.LoadTest -c Release -- run --scenario ramp
+
+# The same two on the pipeline path, which leaves the demo's APIs and databases out.
+dotnet run --project samples/CrmErpDemo/CrmErpDemo.LoadTest -c Release -- run --path pipeline --scenario smoke
+dotnet run --project samples/CrmErpDemo/CrmErpDemo.LoadTest -c Release -- run --path pipeline --scenario ramp
 ```
 
 Each run prints a line every 5 seconds and finishes with its summary. It writes
@@ -41,6 +49,9 @@ With the switch on, the AppHost:
 
 - maps `GET /api/admin/load-test/*` on crm-api and erp-api (`LoadTest__Enabled=true`);
 - applies a **preset** of receiver and outbox settings, and any individual override on top;
+- makes the provisioner and nimbus-ops use the **load-test catalog**: the demo catalog plus
+  `LoadSourceEndpoint` and `LoadSinkEndpoint`, the two endpoints of the pipeline path. Their topics
+  exist, and nimbus-ops lists them, only while the switch is on;
 - turns partner-portal's recurring leads off, so the tool's traffic is the only traffic;
 - pins the Service Bus emulator to port **17672**, where the tool's `local` profile finds it, and
   raises the emulator's memory budget from 512 MiB to 2 GiB for backlogs;
@@ -105,20 +116,65 @@ These are predictions. A `shipped` ramp has to start below them:
 
 ## Scenarios
 
-| Scenario | Shape | Options |
-|---|---|---|
-| `smoke` (default) | 1/s for 1 minute | none |
-| `steady` | a fixed rate | `--rate` (required), `--duration` (default `10m`) |
-| `ramp` | rising steps until one is not sustained | `--rates` (default `1,2,4,6,8,12,16,24,32,48,64`), `--step-duration` (default `3m`), `--warmup` (default `1m`) |
-| `burst` | N transactions as fast as possible | `--count` (default 500) |
+| Scenario | Path | Shape | Options |
+|---|---|---|---|
+| `smoke` (default) | both | 1/s for 1 minute | none |
+| `steady` | both | a fixed rate | `--rate` (required), `--duration` (default `10m`) |
+| `ramp` | both | rising steps until one is not sustained | `--rates` (default `1,2,4,6,8,12,16,24,32,48,64`), `--step-duration` (default `3m`), `--warmup` (default `1m`) |
+| `burst` | both | N transactions as fast as possible | `--count` (default 500) |
+| `soak` | both | a moderate rate for hours | `--rate` (default 5), `--duration` (default `2h`) |
+| `hot-session` | both | a fixed rate over a few sessions | `--rate` (default 20), `--duration` (default `3m`), `--sessions` (default 4) |
+| `slow-consumer` | both | a fixed rate into a handler that waits | `--rate` (default 5), `--duration` (default `3m`), `--handler-ms` (default 2000) |
+| `payload` | pipeline | one step per message size, all at one rate | `--payload-sizes` in KiB (default `1,16,64,200`), `--rate` (default 10), `--duration` per size (default `2m`) |
+| `failure-storm` | roundtrip | a fixed rate in three equal parts, with ERP error mode on in the middle one | `--rate` (default 2), `--duration` in total (default `6m`), `--failure-rate` (default 1), `--failure-reason` |
+| `data-volume` | pipeline | for each volume: fill to it, then measure | `--volumes` (required), `--fill-rate` (default 50), `--rate` (default 10), `--duration` per measured step (default `2m`) |
+
+What the stress scenarios do:
+
+- **`soak`** is `steady` with a long default. Its report's
+  [latency over the run](#reading-a-report) shows drift. Watch the hosts' memory in the Aspire
+  dashboard; the tool does not read it.
+- **`hot-session`** puts many messages on few sessions, which NimBus must handle in order.
+  On the pipeline path the messages rotate over `--sessions` session keys, and the sink checks that
+  each session arrived in order. On the round trip the run creates `--sessions` accounts, waits
+  until they are linked, and then updates them in turn (`PUT /api/accounts/{id}`); an account is
+  one session, and afterwards each ERP customer must carry the name of its account's last update.
+  One session's messages are sent one after another, so a session takes at most one message per
+  publish (or request) time. A rate above that shows up as send lag, and the run is invalid. A
+  message that has waited 30 seconds behind the earlier ones of its session is given up and counts
+  as failed, like a request that got no connection. The round trip reports no
+  latency here: crm-api measures it to an account's last change, and every update is one.
+- **`slow-consumer`** makes a handler slow. On the pipeline path the sink's handler waits
+  `--handler-ms` on every message. On the round trip the tool turns on erp-api's processing delay
+  (`PUT /api/admin/processing-delay`, the switch behind erp-web's toggle; 100 ms at least) for the
+  run and turns it off afterwards.
+- **`payload`** pads the message to each size in turn. The largest is 200 KiB, under the 256 KiB a
+  message may have on the emulator and on Service Bus Standard. Every size is run, whatever the
+  one before it did.
+- **`failure-storm`** turns on erp-api's error mode (`PUT /api/admin/error-mode`) for the middle
+  third of the run, so the ERP adapter fails that share of the messages it handles then. The
+  report shows the three parts side by side and the largest Failed, Deferred and blocked-session
+  counts the Monitor feed saw. A failed account stays unlinked until someone resubmits its message
+  in nimbus-ops; the run's checks expect that, and fail only when an unlinked account is not a
+  Failed message. The switch is turned off again when the run ends, also when it is aborted.
+- **`data-volume`** grows the message store and measures against its size. For each volume it
+  publishes at `--fill-rate` until the run has published that many messages, waits for the queues
+  to empty, and then runs a measured step at `--rate`. The report shows, per measured step, the
+  latency, whether the step was sustained (the Resolver's backlog is what grows when the store
+  slows it down) and how long the Monitor feed took to answer. A fill that ends with fewer
+  publishes accepted than its volume stops the run: the step after it would be measured below the
+  volume it is labelled with. The volumes count the messages this
+  run published; start from an empty store to make them the store's size. Filling takes
+  `volume / fill rate` seconds, so 1,000,000 messages at 50/s is five and a half hours.
 
 Options every scenario takes:
 
 | Option | Default | Meaning |
 |---|---|---|
 | `--profile` | `local` | the target: `local` or `azure` |
-| `--countries` | the seven the hubs claim (DK, SE, NO, FI, DE, AT, CH) | the account countries, rotated. Add another to send accounts to the unrouted hub, which dead-letters them |
-| `--connections` | 64 | most requests in flight to crm-api at once, one connection each |
+| `--path` | `roundtrip` | the load path: `roundtrip` or `pipeline` |
+| `--countries` | the seven the hubs claim (DK, SE, NO, FI, DE, AT, CH) | round trip: the account countries, rotated. Add another to send accounts to the unrouted hub, which dead-letters them |
+| `--connections` | 64 | most requests in flight to crm-api at once, one connection each; on the pipeline path, most publishes in flight |
 | `--lag-tolerance` | `50ms` | how late a request may be issued and still count as on time |
 | `--sample-interval` | `5s` | time between samples |
 | `--drain-timeout` | `15m` | how long to wait for every queue to empty after sending |
@@ -127,11 +183,58 @@ Options every scenario takes:
 
 The first Ctrl+C stops sending, and the run still drains and reports. A second Ctrl+C aborts.
 
+## The pipeline path
+
+`--path pipeline` measures NimBus without the demo's APIs and databases. The tool publishes
+`LoadTestMessage` on `LoadSourceEndpoint` with the SDK's publisher, single `Publish` calls as an
+adapter makes them. The topology forwards the message to `LoadSinkEndpoint`, where the tool hosts
+a subscriber and a receiver, registered with `AddNimBusSubscriber` and `AddNimBusReceiver` as an
+adapter registers them. The sink's handler does nothing, or waits `--handler-ms`. The sink's
+response goes to the Resolver, which records it in the message store, as for any endpoint.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--sessions` | 0 | session keys the messages rotate over. 0 gives every message a session of its own, which is what the demo's adapters do (one session per account) |
+| `--payload-bytes` | 0 | the size each message is padded to; 0 for no padding, 204800 at most |
+| `--handler-ms` | 0 | how long the sink's handler waits before it returns |
+| `--sink-sessions` | 64 | the sink receiver's `MaxConcurrentSessions` |
+| `--sink-prefetch` | 0 | the sink receiver's `PrefetchCount` |
+| `--sink-idle-ms` | 1000 | the sink receiver's `SessionIdleTimeout` |
+
+The sink's defaults are the `tuned` preset's receiver settings. The preset and the `LoadTest:*`
+overrides still apply to the Resolver, which every pipeline message passes: two Resolver messages
+per message, the request's copy and the sink's response.
+
+What differs from the round trip:
+
+- **Latency is end to end on one clock.** The sink's handler records the time since the publish.
+  Publisher and sink run in the tool's process, so there is no clock skew. The Resolver is not
+  part of this latency; its lag is the `Resolver/Resolver` backlog.
+- **The tool does part of the work being measured.** The sink runs inside the tool, so a busy tool
+  slows the run. The report's header gives the tool's CPU time next to the host's CPU count.
+- **Which consumer limits a run.** A ramp stops at the first backlog that grows, and that may be
+  the Resolver's, not the sink's. A `burst` gives each its own drain rate: the sink's is its
+  ceiling, since nothing feeds it after the publishes; the Resolver's is a lower bound while the
+  sink still feeds it.
+- **No accounts and no outbox.** The checks are the pipeline's own; see
+  [correctness checks](#correctness-checks). erp-api's outbox is still sampled, because the stop
+  rule needs every series it knows observed, and stays at zero.
+- **The demo must still run.** The tool reads the preset from crm-api's load-test route, and the
+  Resolver, nimbus-ops and the broker are the demo's.
+
+```bash
+# The sink's ceiling at profile B of the tuning guide: 32 sessions, a 200 ms handler.
+dotnet run --project samples/CrmErpDemo/CrmErpDemo.LoadTest -c Release -- run --path pipeline \
+  --scenario burst --count 3000 --handler-ms 200 --sink-sessions 32
+```
+
 ## How a run works
 
 1. **Preflight.** The tool reads the nimbus-ops Monitor feed and refuses an environment named
    `prod`, `production`, `prd` or `live`. It refuses a target whose load-test routes answer 404.
    It reads the broker and the outbox once, and the report notes anything already waiting.
+   On the pipeline path it also checks that the broker has the `LoadSinkEndpoint` topic, and
+   starts the sink.
 2. **Send, open loop.** Requests are issued at their scheduled times whether or not earlier ones
    have finished, so an overloaded target shows up as growing backlog and latency, not as a lower
    send rate. At most `--connections` requests are in flight at once. A request issued while all of
@@ -151,12 +254,19 @@ The first Ctrl+C stops sending, and the run still drains and reports. A second C
 4. **Drain.** The run waits for every subscription, every topic's scheduled messages and the
    outbox's pending rows to be empty in two samples in a row, or for the drain timeout. Parked
    outbox rows never drain by themselves, so the run does not wait for them; a correctness check
-   fails the run for them instead.
+   fails the run for them instead. Only samples taken after the last request was answered count:
+   an earlier one can show empty queues because a request has not arrived yet. On the pipeline
+   path the sink must also have handled, at each of the two samples, every message accepted: a
+   message being handled is on no queue. `data-volume` and `hot-session` on the round trip drain
+   like this between their steps too. If the queues do not empty in time there, the run stops and
+   fails the check "the run did everything it planned".
 5. **Read back.** crm-api reports the run's accounts (named `lt-{runId}-{n}`): how many it created
    and linked, `UpdatedAt - CreatedAt` for each, which is the round trip on crm-api's own clock, and
    the ERP customer each account is linked to. erp-api reports the run's ERP customers and the CRM
    account each one names. The tool matches the two lists account by account. The Monitor feed
-   gives an estimate of messages published and handled per transaction.
+   gives an estimate of messages published and handled per transaction. On the pipeline path there
+   is nothing to read back from the APIs: the sink has counted what it handled, in which order,
+   and how long each message took.
 
 ### The ramp's stop rule
 
@@ -206,20 +316,31 @@ at these rates, such as the `shipped` baseline, should therefore use longer step
   store, git commit, host CPU count and the tool's CPU time. Locally the tool, the SQL container
   and a dozen services share one machine, so compare local numbers with each other, not with Azure.
 - **Result.** Valid or invalid, requests sent and accepted, the achieved rate, the last sustained
-  rate (ramp), drain time, and an estimate of NimBus messages published and handled per
-  transaction. The estimate divides the Monitor feed's per-minute totals, from the minute the run
+  rate (ramp), whether the rate was sustained (a run of one step, which has no steps table), drain
+  time, and an estimate of NimBus messages published and handled per transaction. The estimate divides the Monitor feed's per-minute totals, from the minute the run
   started in to the minute it ended in, by the accepted requests. The feed does not attribute
   messages to a run, so the figure includes any other traffic in those minutes; the switch turns
   the recurring partner leads off for that reason. It is missing when the run is longer than the
   feed's hour.
-- **Latency.** p50, p95, p99 and max, computed exactly from every sample, for the round trip and
-  for crm-api's response to the POST.
-- **Steps.** Per step: rate, requests, send lag, achieved rate, round-trip p95 and the verdict.
+- **Latency.** p50, p95, p99 and max, computed exactly from every sample, for the transaction
+  (the round trip, or on the pipeline path publish to handled) and for the target taking it in
+  (crm-api's response, or the publish call). A run that sent for two minutes or more also shows
+  the transaction latency **over the run**, in ten equal parts of the sending time by when each
+  transaction was due; waits between steps are left out. A value that keeps rising from part to
+  part is drift; the overall percentiles hide it.
+- **Steps.** Per step: what it was for when the steps differ (`storm`, `64 KiB`, `fill to 100000`),
+  rate, requests, send lag, achieved rate, latency p50 and p95, the largest total backlog sampled,
+  and the verdict. `data-volume` adds how long the Monitor feed took to answer during the step.
+  Every rate step gets a verdict; only a ramp stops at one that is not sustained.
 - **Queues.** Every subscription that held a message: peak backlog, backlog when sending stopped,
   and the **observed drain rate**, which is how fast the backlog fell from its largest value after
   that. See
   [what the runs can say about a ceiling](#what-the-runs-can-say-about-a-ceiling).
 - **Correctness.** The checks below.
+- **Peak unresolved during the run.** Per endpoint, the largest Failed, Deferred, Pending,
+  dead-lettered and blocked-session counts any sample saw, from the Monitor feed. Pending is
+  usually the Resolver's lag: a message the endpoint has taken and the Resolver has not yet
+  recorded as done.
 - **Unresolved at the end.** Endpoints with Failed, Deferred, Pending or dead-lettered messages,
   from the Monitor feed.
 - **Settings.** The receiver and outbox settings the target reported.
@@ -227,8 +348,10 @@ at these rates, such as the `shipped` baseline, should therefore use longer step
 `samples.csv` holds the 5-second series, ready for a spreadsheet. Each row starts with the run's
 counters and totals (`outbox_pending`, `outbox_parked`, `total_active`, `total_scheduled`). Then
 come a column pair (active, dead-letter) per subscription, a scheduled column per topic, and the
-Monitor feed's five counts per endpoint. A cell is empty when that read gave no answer for the
-sample. The latency meters NimBus already emits (`nimbus.message.queue_wait`,
+Monitor feed's five counts per endpoint, the time the Monitor feed took to answer
+(`monitor_read_ms`) and, on the pipeline path, the messages the sink has handled (`sink_handled`).
+The `phase` column is `send`, `drain`, or `settle` while `data-volume` waits between two steps. A
+cell is empty when that read gave no answer for the sample. The latency meters NimBus already emits (`nimbus.message.queue_wait`,
 `process.duration`, `e2e_latency`, `nimbus.resolver.write.duration`,
 `nimbus.store.operation.duration`, `nimbus.outbox.dispatch.duration`) are in the Aspire dashboard
 for the same period.
@@ -269,6 +392,19 @@ Load that loses or duplicates messages is not capacity, so every report carries 
 | no dead-lettered messages | no subscription's dead-letter count rose, and the Monitor feed recorded none |
 | no Failed messages | the Monitor feed recorded no new Failed message |
 | every step could be judged | the broker and the outbox were observed for long enough in every step |
+
+Some runs replace or add checks:
+
+| Run | Check | Passes when |
+|---|---|---|
+| pipeline | the broker accepted publishes | at least one publish was accepted; in `smoke`, every one |
+| pipeline | every published message was handled | the sink handled every message whose publish the broker accepted, compared number by number: equal counts would hide one accepted message lost behind one delivered after its publish timed out. It replaces the account checks and the outbox check |
+| pipeline | no message was handled twice | the sink saw no message a second time. NimBus delivers at least once, so a repeat is not a loss; with a slow handler it usually means a message lock expired |
+| pipeline | every session was handled in order | no message was handled after a later message of its session |
+| `hot-session`, round trip | every ERP customer ended at the last version published for it | each account's ERP customer carries the name of the last update crm-api accepted for it |
+| `failure-storm` | every account is linked, or failed before it reached ERP | each unlinked account has no ERP customer. It replaces "created = linked" |
+| `failure-storm` | every failed account is a Failed message | the Monitor feed recorded as many new Failed messages as there are such accounts. It replaces "no Failed messages" |
+| any, shown only when it fails | the run did everything it planned | no step was skipped because the queues did not empty before it, no fill ended short of its volume, the hot accounts were all created and linked before their updates, and every switch the run turned on in erp-api was turned off again |
 
 The dead-letter and Failed checks compare a read at the start with a read at the end. A count that
 could not be read is not treated as zero. If the broker cannot be read at the end, or the Monitor
