@@ -37,18 +37,31 @@ public class EventTypeTimeSeriesResult
     public List<EventTypeSeriesEntry> Series { get; set; } = new();
 }
 
-// Published-message counts only; dataPoints are sparse (no zero-fill) and sorted ascending.
+// One series per event type with traffic in the window; dataPoints are sparse (no zero-fill) and
+// sorted ascending.
 public class EventTypeSeriesEntry
 {
     public string EventTypeId { get; set; } = null!;
+
+    /// <summary>Published (EventRequest) messages in the window; the series sort key. Zero for a
+    /// type that only has handled or failed messages in the window.</summary>
     public int Total { get; set; }
+
     public List<EventTypeSeriesBucket> DataPoints { get; set; } = new();
 }
 
 public class EventTypeSeriesBucket
 {
     public string Timestamp { get; set; } = null!;
+
+    /// <summary>Published (EventRequest) messages in the bucket.</summary>
     public int Published { get; set; }
+
+    /// <summary>Handled (ResolutionResponse) messages in the bucket.</summary>
+    public int Handled { get; set; }
+
+    /// <summary>Failed (ErrorResponse) messages in the bucket.</summary>
+    public int Failed { get; set; }
 }
 
 public class FailedMessageInfo
