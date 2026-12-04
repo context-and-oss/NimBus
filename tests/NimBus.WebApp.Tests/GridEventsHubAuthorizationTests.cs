@@ -80,6 +80,9 @@ public sealed class GridEventsHubAuthorizationTests
         await connection.StartAsync();
         Assert.AreEqual(HubConnectionState.Connected, connection.State,
             "Authenticated SignalR connection must reach Connected (spec 010 FR-031).");
+        Assert.IsTrue(harness.ConnectionTracker.HasConnectedClients,
+            "Connecting to GridEventsHub must register the active connection.");
+        Assert.AreEqual(1, harness.ConnectionTracker.ConnectedCount);
 
         // Broadcast through the real IHubContext — proves end-to-end
         // delivery to the authenticated client (FR-032).
@@ -91,6 +94,15 @@ public sealed class GridEventsHubAuthorizationTests
         Assert.AreEqual("endpoint-1", await received.Task);
 
         await connection.StopAsync();
+
+        // Wait briefly for server-side OnDisconnectedAsync to finish after StopAsync.
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (harness.ConnectionTracker.HasConnectedClients && DateTime.UtcNow < deadline)
+            await Task.Delay(25);
+
+        Assert.IsFalse(harness.ConnectionTracker.HasConnectedClients,
+            "Disconnecting from GridEventsHub must clear the tracked connection.");
+        Assert.AreEqual(0, harness.ConnectionTracker.ConnectedCount);
     }
 
     // FR-033 — the anonymous HubConnection.StartAsync() call must fail with an

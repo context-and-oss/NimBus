@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc.Authorization;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Identity.Web;
 using Microsoft.Identity.Web.UI;
+using NimBus.WebApp.Hubs;
 using NimBus.WebApp.Services;
 using NimBus.WebApp.Services.AgentApiKeys;
 using NimBus.WebApp.Services.DashboardTokens;
@@ -247,6 +248,7 @@ public partial class Startup
         // Singleton so storage-hook bursts (one call per Resolver write or Change Feed batch)
         // share one per-endpoint throttle; the hook controller itself is transient.
         services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<IGridEventsHubConnectionTracker, GridEventsHubConnectionTracker>();
         services.AddSingleton<IEndpointUpdateBroadcaster, EndpointUpdateBroadcaster>();
         // Spec 026: the ACL snapshot cache must be a singleton (the consuming
         // authorization service is scoped, so a shorter lifetime would never
