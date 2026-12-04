@@ -6,34 +6,75 @@ all the endpoints you can read. The sidebar badge shows the size of that backlog
 
 ## What the page shows
 
-- **Range** — `1h`, `12h`, `1d` (default), `3d`, `7d` or `30d`. When failures older than the
-  range exist, the page says how many and offers to widen it.
+- **Refresh & freshness** — the page header shows when data was last loaded and a **Refresh**
+  button to reload the histogram, list, and endpoint status counts on demand.
+- **Range** — `1h`, `12h`, `1d` (default), `3d`, `7d`, `30d`, or a custom local range. When
+  failures older than the range exist, the page says how many and offers to widen it.
 - **Summary tiles** — totals per status in the range, the number of endpoints affected and
   the busiest bucket.
 - **Failures over time** — a stacked bar chart of failures per bucket (5 minutes for `1h` up
   to a day for `30d`), split by status or by endpoint. A failure counts in the bucket of the
   time it **last** entered its status (`UpdatedAt`), so the chart and the list always describe
-  the same events. Click a bar to narrow the list to that window; click it again, or the chip,
-  to clear it. The Metrics page's failure series is message *history* instead, and includes
-  failures that were since resolved.
-- **Filters** — endpoint, event type, event ID, last message ID, session ID, publisher (From),
-  subscriber (To), error text (case-insensitive substring) and status toggles.
+  the same events. Drag the brush handles or click a bar to narrow the list, hero total, and
+  **Group by endpoint** summary to that window; click the bar again, or the chip, to clear it.
+  The Metrics page's failure series is message *history* instead, and includes failures that
+  were since resolved.
+- **Filters & search** — endpoint, event type, status toggles, publisher (`From`), subscriber
+  (`To`), and a search box supporting error-text substrings plus `event:`, `message:`, and
+  `session:` prefixes (or a bare GUID for an event ID) with an explicit **Search** button.
+  Clicking **Reset** clears search and time filters while keeping your active tab and
+  Individual items / Table preference.
+- **Paused-endpoint warnings** — endpoints whose Service Bus receive subscription is disabled
+  carry a **Paused** badge across views, and filtering to a paused endpoint shows a warning
+  banner linking to **Operations**.
 - **Views**
-  - **List** — the endpoint page's columns plus **Endpoint** and the last error, with the
-    "N blocked" chip for failures holding deferred messages in their session. Resubmit and
-    Skip per row or for the selection. Columns can be shown or hidden.
-  - **By endpoint** — counts per endpoint and status; **Show failures** narrows the list.
-  - **By error** — error category, then normalized pattern, over every matching failure.
-    Expand a category into its patterns and a pattern into its failures; Resubmit or Skip a
-    whole category, a pattern or one failure. Up to 5,000 failures are grouped; the view says
-    so when a filter matches more.
-  - **By cause**, **By guidance** and **By origin** — the same failures grouped by their
-    saved classification; see [Grouping by saved classification](#grouping-by-saved-classification).
-    These three views appear only while [failure intelligence](integration-intelligence.md)
-    is on.
+  - **Failures** — switch between **Individual items** (showing exception type, error text,
+    stuck age, blocked-in-session count across `Failed`/`DeadLettered`/`Unsupported`, ticket
+    badges, and inline actions) and **Table** (sortable loaded rows with column chooser).
+    **Hide reported** filters out reported failures with bounded auto-refill and keeps
+    **Load more** / **Show reported** available when every loaded row is reported.
+  - **Group by endpoint** — counts per endpoint (for the full range or the brushed histogram
+    window) with paused-endpoint indicators; **Show failures** narrows the list.
+  - **Group by error** — error category, then normalized pattern, over every matching failure.
+    Expand a category into its patterns and a pattern into its failures; Resubmit, Skip, or
+    Report a whole category, a pattern, or one failure. Up to 5,000 failures are grouped; the
+    view says so when a filter matches more.
+  - **Group by cause**, **Group by guidance** and **Group by origin** — the same failures
+    grouped by their saved classification; see
+    [Grouping by saved classification](#grouping-by-saved-classification). These three views
+    appear only while [failure intelligence](integration-intelligence.md) is on.
 
-The endpoint page's **Failed** tile opens this page filtered to that endpoint. Filters live in
-the URL, so a view can be shared or bookmarked.
+Clicking any failure in Individual items, Table, or expanded error/classification groups opens
+the **Transaction details** side panel in place (Ctrl/Cmd-click or middle-click opens the full
+Event Details page in a new tab). The endpoint page's **Failed** tile opens this page filtered
+to that endpoint. Filters live in the URL, so a view can be shared or bookmarked.
+
+## Acting on failures & Transaction details panel
+
+- **Resubmit, Resubmit with changes, and Skip**
+  - Single **Resubmit** runs immediately; **Skip** (single or bulk) and bulk **Resubmit**
+    (`>1` failure) require confirmation in a modal dialog. On classification views, the dialog
+    reminds operators that saved classifications describe each failure when it was analyzed.
+  - Multi-target actions execute with bounded concurrency (6 in flight at a time), display a
+    live progress bar, block overlapping batches across all views, restore any failed rows on
+    error, and report HTTP 403/409/503 reasons in toasts.
+- **Reporting & ticket links**
+  - Operators with Contributor access can mark a single failure, a selection, or an entire
+    error/classification group as **Reported** with an optional ticket ID, or update/clear
+    the marker on an already-reported failure.
+  - Reporting a selection or a group never overwrites an existing ticket: failures that are
+    already reported keep their ticket, and a toast says how many were kept. Edit or clear a
+    ticket from a single reported failure instead.
+  - When a site or endpoint ticket link template is configured, ticket badges render as
+    clickable deep-links in the list, table, grouped rows, and side panel.
+- **Transaction details side panel**
+  - Shows the end-to-end message flow Gantt, selected attempt's exception and call stack,
+    copyable IDs and dead-letter metadata in **Properties**, the **Failure intelligence**
+    card (when a classification exists), **Similar failures** (jumping to **Group by error**
+    with the matching group expanded), **Blocked in session** siblings, an inline **Comment**
+    box that writes to the audit trail and refreshes the flow, and the event **Payload**.
+  - **Resubmit with changes…** edits and resubmits the payload in place and refreshes the
+    backing list.
 
 ## Grouping by saved classification
 
@@ -46,18 +87,19 @@ groups unresolved failures by each of them:
 - **By guidance** — the guidance saved with the result, such as *Retry may help* or *Change
   likely required*. Guidance describes the failure when it was analyzed. It is not a current
   retry instruction and is never recomputed with today's thresholds; the confirmation for
-  resubmitting or skipping several failures from these views says so.
+  resubmitting or skipping from these views (including from the side panel) says so.
 - **By origin** — where the fault lies, such as *Source data* or *Target system*. A result
   recorded before fault origins existed groups under *Origin not assessed*.
 
 Each group expands to its error patterns and then to its failures, and every level can be
-resubmitted or skipped as a whole, as in **By error**. A failure row shows its saved cause and
-guidance, and opening it shows the Failure intelligence card with the rationale.
+resubmitted, skipped, or reported as a whole, as in **Group by error**. A failure row shows
+its saved cause, guidance, and reported ticket, and opening it shows the Failure intelligence
+card with the rationale.
 
 A failure is matched to the classification of its **latest** failed attempt. An event that was
 resubmitted and failed again is *Not analyzed* until the new attempt is classified.
 
-**Coverage** is shown above the groups and on each group and pattern, also in **By error**:
+**Coverage** is shown above the groups and on each group and pattern, also in **Group by error**:
 
 | State | Meaning |
 |---|---|
@@ -68,8 +110,8 @@ resubmitted and failed again is *Not analyzed* until the new attempt is classifi
 
 When saved classifications can't be read, the three views show error groups and say why: the
 classification storage can't be read, or the filter matches more failures than the enrichment
-limit. When classifications can be read but agents can't record new ones (read-only mode), the
-view says so, and *Not analyzed* failures stay that way until an Owner fixes the settings.
+limit. When classifications can't be recorded by agents (read-only mode), the view says so,
+and *Not analyzed* failures stay that way until an Owner fixes the settings.
 
 The views show unresolved failures only. Failed attempts of events that have since completed
 or been skipped are not listed; the Metrics page charts those. The former **Insights** page
@@ -79,9 +121,13 @@ redirect here.
 ## Access
 
 The page covers the endpoints you hold **Reader** on. Saved classifications are read only for
-failures on those endpoints. Naming an endpoint you cannot read in the
-filter is refused (403) and audited. Every search and error grouping writes a `SearchEvents`
-audit row. Resubmit and Skip keep their own Contributor checks.
+failures on those endpoints. Naming an endpoint you cannot read in the filter is refused
+(403) and audited. Every search and error grouping writes a `SearchEvents` audit row.
+
+Mutating actions (**Resubmit**, **Resubmit with changes**, **Skip**, **Report**, and
+**Comment**) require **Contributor** access on the target endpoint: controls for read-only
+endpoints are disabled in the UI (including bulk actions when a selection has no writable
+endpoints) and enforced by the server.
 
 ## API
 
