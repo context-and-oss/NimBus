@@ -93,7 +93,9 @@ public class PublisherClient : IPublisherClient
 
     public async Task Publish(IEvent @event)
     {
-        await Publish(@event, @event.GetSessionId(), Guid.NewGuid().ToString());
+        ArgumentNullException.ThrowIfNull(@event);
+        var message = GetMessage(@event);
+        await _sender.Send(message);
     }
 
     public async Task Publish(IEvent @event, string sessionId, string correlationId)
@@ -430,12 +432,31 @@ public class PublisherClient : IPublisherClient
 
     private static Message GetMessageStatic(IEvent @event, string? correlationId = null, string? messageId = null, string? sessionId = null)
     {
+        ArgumentNullException.ThrowIfNull(@event);
         @event.Validate();
 
         var eventType = @event.GetEventType().Id;
         var messagePayload = JsonConvert.SerializeObject(@event);
         messageId ??= DeterministicMessageId(eventType, messagePayload);
-        sessionId ??= @event.GetSessionId();
+        if (sessionId is not null)
+        {
+            if (string.IsNullOrWhiteSpace(sessionId) || SessionKeys.IsEmptyGuid(sessionId))
+            {
+                throw new ArgumentException(
+                    $"SessionId for '{eventType}' must not be empty, whitespace, or Guid.Empty ({Guid.Empty}).",
+                    nameof(sessionId));
+            }
+        }
+        else
+        {
+            sessionId = @event.GetSessionId();
+            if (string.IsNullOrWhiteSpace(sessionId) || SessionKeys.IsEmptyGuid(sessionId))
+            {
+                throw new InvalidOperationException(
+                    $"{@event.GetType().Name}.GetSessionId() returned an empty, whitespace, or Guid.Empty ({Guid.Empty}) session ID. " +
+                    "Return a non-empty session ID so unrelated events do not collapse onto a single session.");
+            }
+        }
         correlationId ??= Guid.NewGuid().ToString();
         var message = new Message()
         {

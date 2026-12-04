@@ -15,6 +15,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NimBus.MessageStore.States;
 using NimBus.Testing.Conformance;
 using NimBus.WebApp.Controllers;
+using NimBus.WebApp.Hubs;
 using NimBus.WebApp.ManagementApi;
 using NimBus.WebApp.Services;
 using static NimBus.WebApp.Tests.StorageHookWebhookKeyTests;
@@ -189,21 +190,120 @@ public sealed class EndpointUpdateBroadcasterTests
         Assert.AreEqual(9, LastStatus(fixture.Proxy).FailedCount, "The trailing broadcast carries the count after the last write.");
     }
 
+    [TestMethod]
+    public async Task Zero_connected_clients_skips_store_recount_and_broadcast()
+    {
+        var fixture = new Fixture(connectedClients: 0);
+
+        Assert.IsInstanceOfType<OkResult>(await fixture.Hook().StoragehookReceiveAsync(Endpoint));
+        await fixture.Broadcaster.RequestAsync(Endpoint);
+
+        Assert.AreEqual(0, fixture.Store.Reads(Endpoint), "Idle clusters with zero SignalR clients must skip store scans.");
+        Assert.AreEqual(0, fixture.Proxy.SentMethods.Count);
+    }
+
+    [TestMethod]
+    public async Task Connecting_a_client_resumes_broadcasts_and_disconnecting_gates_them_again()
+    {
+        var fixture = new Fixture(connectedClients: 0);
+
+        await fixture.Broadcaster.RequestAsync(Endpoint);
+        Assert.AreEqual(0, fixture.Store.Reads(Endpoint));
+
+        fixture.Connections.Add("conn-1");
+        await fixture.Broadcaster.RequestAsync(Endpoint);
+        Assert.AreEqual(1, fixture.Store.Reads(Endpoint));
+        Assert.AreEqual(1, fixture.Proxy.SentMethods.Count);
+
+        fixture.Connections.Remove("conn-1");
+        fixture.Time.Advance(Interval * 2);
+        await fixture.Broadcaster.RequestAsync(Endpoint);
+        Assert.AreEqual(1, fixture.Store.Reads(Endpoint), "Once the last client disconnects, new hooks skip store reads.");
+        Assert.AreEqual(1, fixture.Proxy.SentMethods.Count);
+    }
+
+    [TestMethod]
+    public async Task Disconnecting_the_last_client_before_a_trailing_timer_fires_skips_the_trailing_recount()
+    {
+        var fixture = new Fixture();
+
+        await fixture.Broadcaster.RequestAsync(Endpoint);
+        Assert.AreEqual(1, fixture.Store.Reads(Endpoint));
+
+        fixture.Store.FailedCount = 4;
+        await fixture.Broadcaster.RequestAsync(Endpoint); // arms trailing timer
+
+        fixture.Connections.Remove("initial-client");
+        Assert.IsFalse(fixture.Connections.HasConnectedClients);
+
+        fixture.Time.Advance(Interval);
+        await fixture.Broadcaster.CurrentBroadcast(Endpoint).WaitAsync(Guard);
+
+        Assert.AreEqual(1, fixture.Store.Reads(Endpoint), "No trailing recount should run after all clients disconnected.");
+        Assert.AreEqual(1, fixture.Proxy.SentMethods.Count);
+
+        // Reconnecting later still broadcasts cleanly.
+        fixture.Connections.Add("reconnected-client");
+        await fixture.Broadcaster.RequestAsync(Endpoint);
+        Assert.AreEqual(2, fixture.Store.Reads(Endpoint));
+        Assert.AreEqual(4, LastStatus(fixture.Proxy).FailedCount);
+    }
+
+    [TestMethod]
+    public void Connection_tracker_handles_duplicate_adds_and_removes_without_underflow()
+    {
+        var tracker = new GridEventsHubConnectionTracker();
+        Assert.IsFalse(tracker.HasConnectedClients);
+        Assert.AreEqual(0, tracker.ConnectedCount);
+
+        tracker.Remove("never-added");
+        Assert.IsFalse(tracker.HasConnectedClients);
+        Assert.AreEqual(0, tracker.ConnectedCount);
+
+        tracker.Add("c1");
+        tracker.Add("c1");
+        Assert.AreEqual(1, tracker.ConnectedCount);
+        Assert.IsTrue(tracker.HasConnectedClients);
+
+        tracker.Add("c2");
+        Assert.AreEqual(2, tracker.ConnectedCount);
+
+        tracker.Remove("c1");
+        tracker.Remove("c1");
+        Assert.AreEqual(1, tracker.ConnectedCount);
+        Assert.IsTrue(tracker.HasConnectedClients);
+
+        tracker.Remove("c2");
+        Assert.AreEqual(0, tracker.ConnectedCount);
+        Assert.IsFalse(tracker.HasConnectedClients);
+    }
+
     private static EndpointStatusCount LastStatus(RecordingClientProxy proxy) =>
         (EndpointStatusCount)proxy.SentArgs[^1][0]!;
 
     private sealed class Fixture
     {
-        public Fixture()
+        public Fixture(int connectedClients = 1)
         {
             Hub = new FakeHubContext(Proxy);
+            if (connectedClients == 1)
+            {
+                Connections.Add("initial-client");
+            }
+            else
+            {
+                for (var i = 0; i < connectedClients; i++)
+                    Connections.Add($"client-{i}");
+            }
+
             Broadcaster = new EndpointUpdateBroadcaster(
-                Hub, Store, Cache, Time, NullLogger<EndpointUpdateBroadcaster>.Instance, Interval);
+                Hub, Store, Cache, Time, NullLogger<EndpointUpdateBroadcaster>.Instance, Interval, Connections);
         }
 
         public FakeTimeProvider Time { get; } = new();
         public RecordingClientProxy Proxy { get; } = new();
         public FakeHubContext Hub { get; }
+        public GridEventsHubConnectionTracker Connections { get; } = new();
         public CountingStore Store { get; } = new();
         public StoreResultCache Cache { get; } = new(new MemoryCache(new MemoryCacheOptions()));
         public EndpointUpdateBroadcaster Broadcaster { get; }

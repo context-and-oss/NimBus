@@ -137,6 +137,25 @@ public class SessionStateValidationTests
     }
 
     [TestMethod]
+    public void MarkReplayed_ZeroesDeferredCountOnlyWhenLastSequenceIsReplayed()
+    {
+        var state = new SessionState
+        {
+            DeferredCount = 2,
+            NextDeferralSequence = 2,
+        };
+
+        state.MarkReplayed(0);
+        Assert.AreEqual(2, state.DeferredCount);
+        Assert.IsTrue(state.HasUnreplayedMessages());
+
+        state.MarkReplayed(1);
+        Assert.AreEqual(0, state.DeferredCount);
+        Assert.IsFalse(state.HasUnreplayedMessages());
+        Assert.IsFalse(state.IsEmpty(), "Sequence history stays intact so replay sequences are not reused.");
+    }
+
+    [TestMethod]
     public void TryParseJson_RejectsJsonThatBreaksAnInvariant()
     {
         Assert.IsFalse(SessionState.TryParseJson("{\"DeferredCount\":-1}", out var parsed, out var errors));

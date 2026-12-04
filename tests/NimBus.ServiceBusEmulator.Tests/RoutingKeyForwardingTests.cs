@@ -18,6 +18,7 @@ namespace NimBus.ServiceBusEmulator.Tests;
 public sealed class RoutingKeyForwardingTests
 {
     [RoutingKey(nameof(Instance))]
+    [SessionKey(nameof(CustomerNo))]
     public sealed class RoutedCustomerCreated : Event
     {
         public string? Instance { get; set; }
@@ -25,6 +26,7 @@ public sealed class RoutingKeyForwardingTests
     }
 
     [RoutingKey(nameof(Instance))]
+    [SessionKey(nameof(Instance))]
     public sealed class RouteToInstance : Command
     {
         public string? Instance { get; set; }

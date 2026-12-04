@@ -131,7 +131,11 @@ public class InMemoryMessageContext : IMessageContext
     public Task MarkDeferredMessageReplayed(int deferralSequence, CancellationToken cancellationToken = default)
     {
         if (deferralSequence < _sessionState.NextDeferralSequence)
+        {
             _sessionState.ReplayedThroughSequence = Math.Max(_sessionState.ReplayedThroughSequence ?? deferralSequence, deferralSequence);
+            if ((_sessionState.ReplayedThroughSequence ?? -1) >= _sessionState.NextDeferralSequence - 1)
+                _sessionState.DeferredCount = 0;
+        }
         return Task.CompletedTask;
     }
 

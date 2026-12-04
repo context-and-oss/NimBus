@@ -47,12 +47,14 @@ internal sealed class HubAuthorizationTestServer : IAsyncDisposable
     public IHost Host { get; }
     public TestServer Server { get; }
     public IHubContext<GridEventsHub> HubContext { get; }
+    public IGridEventsHubConnectionTracker ConnectionTracker { get; }
 
     private HubAuthorizationTestServer(IHost host)
     {
         Host = host;
         Server = host.GetTestServer();
         HubContext = host.Services.GetRequiredService<IHubContext<GridEventsHub>>();
+        ConnectionTracker = host.Services.GetRequiredService<IGridEventsHubConnectionTracker>();
     }
 
     public static async Task<HubAuthorizationTestServer> CreateAsync()
@@ -66,6 +68,7 @@ internal sealed class HubAuthorizationTestServer : IAsyncDisposable
                     services.AddLogging(b => b.SetMinimumLevel(LogLevel.Warning));
                     services.AddRouting();
                     services.AddSignalR();
+                    services.AddSingleton<IGridEventsHubConnectionTracker, GridEventsHubConnectionTracker>();
 
                     // Policy scheme picks the stub handler when the
                     // X-Test-Auth header is present, otherwise falls back to

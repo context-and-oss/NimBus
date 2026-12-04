@@ -70,13 +70,19 @@ public class SessionState
     /// <summary>
     /// Records the replay of the message parked with <paramref name="deferralSequence"/>. A
     /// sequence at or above <see cref="NextDeferralSequence"/> was assigned before the state
-    /// was cleared and is ignored.
+    /// was cleared and is ignored. Once every assigned sequence has been replayed,
+    /// <see cref="DeferredCount"/> is zeroed so session-state classification and older workers
+    /// agree that nothing remains parked.
     /// </summary>
     /// <param name="deferralSequence">The replay's deferral sequence.</param>
     public void MarkReplayed(int deferralSequence)
     {
         if (deferralSequence < NextDeferralSequence)
+        {
             ReplayedThroughSequence = Math.Max(ReplayedThroughSequence ?? deferralSequence, deferralSequence);
+            if (!HasUnreplayedMessages())
+                DeferredCount = 0;
+        }
     }
 
     /// <summary>

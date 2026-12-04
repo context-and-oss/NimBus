@@ -723,16 +723,22 @@ public class MessageContextTests
         var session = new FakeServiceBusSession();
         var ctx = CreateMessageContext(session: session);
         await ctx.GetNextDeferralSequenceAndIncrement();
+        await ctx.IncrementDeferredCount();
         await ctx.GetNextDeferralSequenceAndIncrement();
+        await ctx.IncrementDeferredCount();
 
         await ctx.MarkDeferredMessageReplayed(0);
         Assert.IsTrue(await ctx.HasUnreplayedDeferredMessages());
+        Assert.AreEqual(2, session.State.DeferredCount, "DeferredCount stays nonzero while parked messages remain.");
 
         await ctx.MarkDeferredMessageReplayed(1);
         Assert.IsFalse(await ctx.HasUnreplayedDeferredMessages());
+        Assert.AreEqual(0, session.State.DeferredCount, "DeferredCount zeroes once every parked message is replayed.");
 
+        var writesAfterLastReplay = session.SetStateCalls;
         await ctx.MarkDeferredMessageReplayed(0);
         Assert.AreEqual(1, session.State.ReplayedThroughSequence, "A repeated, older replay must not move the position back.");
+        Assert.AreEqual(writesAfterLastReplay, session.SetStateCalls, "A repeated replay with nothing to change must not write state.");
     }
 
     [TestMethod]

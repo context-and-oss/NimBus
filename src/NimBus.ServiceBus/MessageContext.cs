@@ -615,8 +615,9 @@ public class MessageContext : IMessageContext, IMessageDeliveryContext
     {
         SessionState state = await GetSessionState(cancellationToken);
         var replayedThrough = state.ReplayedThroughSequence;
+        var deferredCount = state.DeferredCount;
         state.MarkReplayed(deferralSequence);
-        if (state.ReplayedThroughSequence != replayedThrough)
+        if (state.ReplayedThroughSequence != replayedThrough || state.DeferredCount != deferredCount)
             await UpdateSessionState(state, cancellationToken);
     }
 
