@@ -196,6 +196,72 @@ public class PublisherClientFailureModeTests
         await Assert.ThrowsExactlyAsync<ArgumentException>(() => publisher.PublishFromContext(new QuoteRequested(), context, " "));
     }
 
+    // ── Session ID guards ──────────────────────────────────────────────────────────────
+
+    [TestMethod]
+    public async Task Publish_WithEmptyGuidSessionKey_ThrowsWithoutSending()
+    {
+        var sender = new RecordingSender();
+        var publisher = new PublisherClient(sender, Endpoint);
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => publisher.Publish(new KeyedOrderEvent { OrderId = Guid.Empty }));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => publisher.PublishBatch(new IEvent[] { new KeyedOrderEvent { OrderId = Guid.Empty } }));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => publisher.Schedule(new KeyedOrderEvent { OrderId = Guid.Empty }, DateTimeOffset.UtcNow.AddMinutes(1)));
+
+        Assert.AreEqual(0, sender.Sent.Count);
+        Assert.AreEqual(0, sender.BatchSends.Count);
+        Assert.AreEqual(0, sender.Scheduled.Count);
+    }
+
+    [TestMethod]
+    public async Task Publish_WhenCustomGetSessionIdReturnsEmptyGuidOrBlank_ThrowsWithoutSending()
+    {
+        var sender = new RecordingSender();
+        var publisher = new PublisherClient(sender, Endpoint);
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => publisher.Publish(new CustomSessionEvent { CustomSessionId = Guid.Empty.ToString() }));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => publisher.Publish(new CustomSessionEvent { CustomSessionId = "   " }));
+
+        Assert.AreEqual(0, sender.Sent.Count);
+    }
+
+    [TestMethod]
+    [DataRow("")]
+    [DataRow("   ")]
+    [DataRow("00000000-0000-0000-0000-000000000000")]
+    [DataRow("00000000000000000000000000000000")]
+    public async Task Publish_WithExplicitEmptyOrEmptyGuidSessionId_ThrowsArgumentException(string sessionId)
+    {
+        var sender = new RecordingSender();
+        var publisher = new PublisherClient(sender, Endpoint);
+
+        await Assert.ThrowsExactlyAsync<ArgumentException>(
+            () => publisher.Publish(new QuoteRequested(), sessionId, "corr-1"));
+        await Assert.ThrowsExactlyAsync<ArgumentException>(
+            () => publisher.Publish(new QuoteRequested(), sessionId, "corr-1", "msg-1"));
+        await Assert.ThrowsExactlyAsync<ArgumentException>(
+            () => publisher.Publish(new QuoteRequested(), sessionId, "corr-1", "msg-1", CancellationToken.None));
+
+        Assert.AreEqual(0, sender.Sent.Count);
+    }
+
+    [TestMethod]
+    public async Task Publish_WithValidationAttributeAndEmptyGuidSessionKey_RunsValidateFirst()
+    {
+        var sender = new RecordingSender();
+        var publisher = new PublisherClient(sender, Endpoint);
+
+        await Assert.ThrowsExactlyAsync<System.ComponentModel.DataAnnotations.ValidationException>(
+            () => publisher.Publish(new ValidatedKeyedEvent { OrderId = Guid.Empty, RequiredField = null! }));
+
+        Assert.AreEqual(0, sender.Sent.Count);
+    }
+
     // ── Construction ───────────────────────────────────────────────────────────────────
 
     [TestMethod]
@@ -256,6 +322,28 @@ public class PublisherClientFailureModeTests
     public sealed class QuoteRequested : Event
     {
         public string Sku { get; set; } = "SKU-1";
+    }
+
+    [SessionKey(nameof(OrderId))]
+    public sealed class KeyedOrderEvent : Event
+    {
+        public Guid OrderId { get; set; }
+    }
+
+    public sealed class CustomSessionEvent : Event
+    {
+        public string CustomSessionId { get; set; } = string.Empty;
+
+        public override string GetSessionId() => CustomSessionId;
+    }
+
+    [SessionKey(nameof(OrderId))]
+    public sealed class ValidatedKeyedEvent : Event
+    {
+        public Guid OrderId { get; set; }
+
+        [System.ComponentModel.DataAnnotations.Required]
+        public string RequiredField { get; set; } = null!;
     }
 
     public sealed class QuoteReply

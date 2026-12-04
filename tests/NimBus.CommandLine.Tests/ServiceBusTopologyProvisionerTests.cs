@@ -829,6 +829,7 @@ public sealed class ServiceBusTopologyProvisionerTests
     // ───────────────────────── Routing keys (Spec 045) ─────────────────────────
 
     [RoutingKey(nameof(Instance))]
+    [SessionKey(nameof(Instance))]
     public sealed class RoutedCustomerCreated : Event
     {
         public string Instance { get; set; } = "";
