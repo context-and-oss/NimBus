@@ -169,11 +169,15 @@ public sealed class LoadTestSwitchTests
     }
 
     [TestMethod]
-    public async Task Switch_refuses_to_publish()
+    public async Task Azure_parameters_change_nothing_in_a_local_run()
     {
-        var exception = await CatchAsync(() => CreateAsync("--NIMBUS_LOADTEST=true", "--operation", "publish"));
+        await using var builder = await CreateAsync(
+            "--NIMBUS_LOADTEST=true", "--LoadTest:Sql:Sku=S3", "--LoadTest:Resolver:Replicas=4", "--LoadTest:Apps:Cpu=1");
 
-        StringAssert.Contains(MessageChain(exception), "NIMBUS_LOADTEST", StringComparison.Ordinal);
+        var crmApi = await EnvironmentOf(builder, "crm-api");
+        Assert.AreEqual("emulator", crmApi["LoadTest__Broker"]);
+        Assert.DoesNotContain("Databases:", (string)crmApi["LoadTest__Settings"]);
+        Assert.IsFalse((await EnvironmentOf(builder, "nimbus-ops")).ContainsKey("Environment"));
     }
 
     [TestMethod]

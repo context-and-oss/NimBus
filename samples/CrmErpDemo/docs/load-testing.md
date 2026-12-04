@@ -55,8 +55,10 @@ With the switch on, the AppHost:
 - turns partner-portal's recurring leads off, so the tool's traffic is the only traffic;
 - pins the Service Bus emulator to port **17672**, where the tool's `local` profile finds it, and
   raises the emulator's memory budget from 512 MiB to 2 GiB for backlogs;
-- refuses to start with `E2E:Enabled`, which changes receiver settings itself, and refuses to
-  publish. The Azure deployment gets its load-test parameters in a later pull request.
+- refuses to start with `E2E:Enabled`, which changes receiver settings itself.
+
+On `aspire deploy` the switch makes a load-test deployment in Azure. That is a deployment of its
+own, never the demo's: see [Load testing on Azure](#load-testing-on-azure).
 
 ### Presets
 
@@ -435,9 +437,86 @@ contact, customer and audit row goes, and the target must have the load-test swi
 NimBus message store is not touched. To start it empty locally, stop the AppHost and delete the
 SQL Server container's data volume.
 
-## The azure profile
+## Load testing on Azure
 
-The `azure` profile reads its target from user-secrets or environment variables:
+`aspire deploy` with the switch on publishes a **load-test deployment**: the demo in Azure
+Container Apps as the [README](../README.md#deploy-to-azure) describes it, plus the load-test
+routes, the preset, the load-test catalog and the parameters below.
+
+> **Deploy it to a resource group of its own, and delete that group when the runs are done.**
+> Never turn the switch on for a demo deployment somebody uses. It changes the catalog and the
+> receiver settings, a run fills the databases and the message store, and `reset` deletes every
+> business row. A load-test deployment also costs more than the demo: about $2 an hour with S3
+> databases, for as long as it exists.
+
+### Deploy parameters
+
+Each is an environment variable on the `aspire deploy` process (`LoadTest__Sql__Sku=S3`) and is
+read only with the switch on. With none set, the deployment has the demo's shape. A local run
+checks the values and applies none of them.
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `LoadTest:Sql:Sku` | `Basic` | the service objective of the `crm` and `erp` databases: `Basic`, `S0` to `S12`, `P1` to `P15` |
+| `LoadTest:Sql:NimbusSku` | the value above | the `nimbus` database's, where the Resolver writes the message store |
+| `LoadTest:<App>:Replicas` | 1; the Functions apps scale by themselves | replicas, as a number (`2`) or a range (`1-4`), for `CrmAdapter`, `Hubs`, `ErpAdapter`, `DataPlatformAdapter` and `Resolver` |
+| `LoadTest:<App>:Cpu` | 0.5 | vCPUs per replica, 0.25 to 4 in steps of 0.25, for the five apps above and `CrmApi`, `ErpApi` and `NimbusOps`. Memory follows at 2 GiB per vCPU |
+| `LoadTest:Apps:Cpu` | 0.5 | the same for every app; a `LoadTest:<App>:Cpu` overrides it |
+| `LoadTest:Telemetry:DailyCapGb` | 5 | the daily ingestion cap of the telemetry workspace. Past it, telemetry is dropped until the next day; no message is lost and no report depends on it |
+
+The Service Bus namespace has no parameter: it is the demo's, on the Standard tier.
+
+Three things about the demo's shape matter for a run:
+
+- **The databases are Basic: 5 DTU and 2 GB each.** Every message costs the Resolver writes to
+  `nimbus`, so on Basic a run measures the database tier. Use `S3` or larger to measure anything
+  else, and keep one run on Basic to see what the demo sustains as shipped.
+- **The Functions apps scale by themselves.** resolver, erp-adapter and dataplatform-adapter are
+  deployed with at least one replica and no ceiling of their own, so Container Apps scales them up
+  to 10. A run then measures a moving target. Pin them with `LoadTest:<App>:Replicas`.
+- **crm-api, erp-api and nimbus-ops run exactly one replica.** They keep state in memory, so they
+  take a `Cpu` and refuse a `Replicas`.
+
+The reports show what was deployed: the `Settings` section of every `summary.md` lists the
+database objectives and each app's replicas and size.
+
+### Deploy
+
+Everything in the README's [prerequisites](../README.md#prerequisites-1) applies. The command adds
+the switch, the parameters, a resource group of its own and an environment name of its own (`-e`).
+Aspire keeps its deployment state per AppHost and environment name, so the name keeps this
+deployment's state apart from a demo deployed from the same machine.
+
+```bash
+NIMBUS_LOADTEST=true LoadTest__Sql__Sku=S3 LoadTest__Resolver__Replicas=2 \
+Azure__SubscriptionId=<subscription-id> Azure__Location=swedencentral Azure__ResourceGroup=rg-crmerp-loadtest \
+Parameters__ops_admin_email=admin@example.com Parameters__ops_admin_password='<a strong password>' \
+Parameters__demo_service_key='<at least 32 letters and digits>' \
+aspire deploy -e loadtest --apphost samples/CrmErpDemo/CrmErpDemo.AppHost/CrmErpDemo.AppHost.csproj
+```
+
+The same settings can go after `--` as arguments (`-- --NIMBUS_LOADTEST=true --LoadTest:Sql:Sku=S3`),
+which reads the same in every shell.
+
+`demo-service-key` is the key the tool presents to crm-api and erp-api. The demo generates it;
+here you choose it, so that you have it for the tool's profile. Leave the enrichment agent's keys
+out: the agent then logs 401s and does nothing else.
+
+Before the first deploy, put a budget with an alert on the subscription, filtered to the resource
+group. A deployment forgotten with S3 databases costs about $50 a day.
+
+Then start the provisioner job, which creates the topology including the two load-test endpoints:
+
+```bash
+az containerapp job start -g rg-crmerp-loadtest -n provisioner
+```
+
+To change the preset, an override or a parameter, run the same command again with the new values.
+It updates the apps in place; a database changes tier without losing data.
+
+### Point the tool at it
+
+The tool reads the target from user-secrets or environment variables:
 
 ```bash
 cd samples/CrmErpDemo/CrmErpDemo.LoadTest
@@ -445,14 +524,60 @@ dotnet user-secrets set LoadTest:Profiles:azure:CrmApiUrl https://crm-api.<env>.
 dotnet user-secrets set LoadTest:Profiles:azure:ErpApiUrl https://erp-api.<env>.azurecontainerapps.io
 dotnet user-secrets set LoadTest:Profiles:azure:NimbusOpsUrl https://nimbus-ops.<env>.azurecontainerapps.io
 dotnet user-secrets set LoadTest:Profiles:azure:ServiceBusNamespace <namespace>.servicebus.windows.net
-dotnet user-secrets set LoadTest:Profiles:azure:ServiceKey <the demo-service-key parameter>
+dotnet user-secrets set LoadTest:Profiles:azure:ServiceKey <the demo-service-key you chose>
 dotnet user-secrets set LoadTest:Profiles:azure:DashboardToken <a nimbus-ops dashboard token>
 ```
 
-It signs in to Service Bus with `DefaultAzureCredential`, and that identity needs Azure Service
-Bus Data Owner to read runtime counts. The `local` profile takes the same keys under
-`LoadTest:Profiles:local:*` to override its defaults.
+- The URLs: `az containerapp list -g <group> --query "[?properties.configuration.ingress.external].properties.configuration.ingress.fqdn" -o tsv`.
+- The namespace: `az servicebus namespace list -g <group> --query "[0].serviceBusEndpoint" -o tsv`, without the scheme and port.
+- The dashboard token: sign in to nimbus-ops as the bootstrap admin and issue one in
+  **Settings → Dashboard tokens**. The tool reads the Monitor feed with it.
+- The identity: the namespace has no keys. The tool signs in with `DefaultAzureCredential`, so
+  the account from `az login`, or the managed identity of the VM it runs on, needs **Azure
+  Service Bus Data Owner** on the namespace. It reads the queues' counts with it and, on the
+  pipeline path, publishes and receives.
 
-Azure runs need the deployment's load-test parameters, which arrive in a later pull request.
-Until then the AppHost refuses to publish with the switch on, so Azure targets have no load-test
-routes and the tool refuses them.
+  ```bash
+  az role assignment create --role "Azure Service Bus Data Owner" --assignee <principal id> \
+    --scope $(az servicebus namespace list -g <group> --query "[0].id" -o tsv)
+  ```
+
+Where the tool runs matters for one number. On the pipeline path the latency is measured in the
+tool, so it includes the network between the tool and the namespace, twice. A machine in the
+deployment's region keeps that small; from anywhere else, say where the tool ran next to the
+latency. The sustained rates and drain rates do not depend on it.
+
+Outside Azure, a network may block AMQP's port 5671, and a pipeline run then fails to connect.
+Set `LoadTest:Profiles:azure:ServiceBusTransport` to `websockets` to use port 443 instead.
+
+```bash
+dotnet run --project samples/CrmErpDemo/CrmErpDemo.LoadTest -c Release -- run --profile azure --path pipeline --scenario smoke
+```
+
+The tool refuses a target whose Monitor feed reports a production environment name. A load-test
+deployment reports `loadtest`.
+
+### What the tool does not read
+
+The database's load is not in the report. Read it for a run's time window, and note it next to the
+run:
+
+```bash
+az monitor metrics list --resource <database resource id> --metric dtu_consumption_percent \
+  --start-time <run start> --end-time <run end> --interval PT1M --aggregation Maximum -o table
+```
+
+A run that stops while a database sits at 100% measured the database.
+
+### Tear down
+
+```bash
+az group delete -n rg-crmerp-loadtest --yes
+az group exists -n rg-crmerp-loadtest
+```
+
+Delete the group the same day. Turning the apps off with `scripts/demo-power.ps1 off
+-ResourceGroup <group>` stops the Container Apps charge only: the databases bill whether or not
+anything runs.
+
+The `local` profile takes the same `LoadTest:Profiles:local:*` keys to override its defaults.

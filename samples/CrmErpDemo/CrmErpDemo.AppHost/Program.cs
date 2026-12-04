@@ -1,8 +1,11 @@
 using Aspire.Hosting.Azure;
 using Aspire.Hosting.Dotnet;
 using Azure.Provisioning;
+using Azure.Provisioning.AppContainers;
 using Azure.Provisioning.ApplicationInsights;
+using Azure.Provisioning.OperationalInsights;
 using Azure.Provisioning.Sql;
+using CrmErpDemo.AppHost;
 using Microsoft.Extensions.Configuration;
 
 var builder = DistributedApplication.CreateBuilder(args);
@@ -16,7 +19,7 @@ var isPublish = builder.ExecutionContext.IsPublishMode;
 // footer shows the NimBus version instead of the repository's 0.0.0 placeholder.
 if (isPublish)
 {
-    CrmErpDemo.AppHost.DemoBuildVersion.Apply(builder.AppHostDirectory);
+    DemoBuildVersion.Apply(builder.AppHostDirectory);
 }
 
 // NimBus storage provider toggle. Accepts the same flag names as the slim
@@ -47,15 +50,17 @@ if (isPublish && storageProvider != "sqlserver")
 // Load-test switch: NIMBUS_LOADTEST=true applies a preset of receiver and outbox settings
 // (NIMBUS_LOADTEST_PRESET=shipped|tuned) and maps the load-test routes the
 // CrmErpDemo.LoadTest tool reads. Off by default; off, nothing below changes. See
-// LoadTestProfile.cs and samples/CrmErpDemo/docs/load-testing.md.
-var loadTest = CrmErpDemo.AppHost.LoadTestProfile.Read(builder.Configuration);
-if (loadTest is not null)
+// LoadTestProfile.cs and samples/CrmErpDemo/docs/load-testing.md. On `aspire deploy` it makes a
+// load-test deployment, which belongs in a resource group of its own: its catalog, settings and
+// database tiers are not the demo's.
+var loadTest = LoadTestProfile.Read(builder.Configuration);
+if (loadTest is not null && builder.Configuration.GetValue<bool>("E2E:Enabled"))
 {
-    if (isPublish)
-        throw new InvalidOperationException("NIMBUS_LOADTEST is a local profile; the Azure deployment has no load-test parameters yet.");
-    if (builder.Configuration.GetValue<bool>("E2E:Enabled"))
-        throw new InvalidOperationException("NIMBUS_LOADTEST and E2E:Enabled cannot be combined: the E2E profile changes receiver settings a load test would then measure.");
+    throw new InvalidOperationException("NIMBUS_LOADTEST and E2E:Enabled cannot be combined: the E2E profile changes receiver settings a load test would then measure.");
 }
+
+// What a load-test deployment provisions differently in Azure. Null for the demo's own deployment.
+var loadTestAzure = isPublish ? loadTest?.Azure : null;
 
 // Optional: enable NimBus.Extensions.Identity (username/password sign-in) on the
 // nimbus-ops WebApp. Off by default locally — the demo's e2e Playwright suite relies on
@@ -84,6 +89,14 @@ if (isPublish)
         {
             var component = infra.GetProvisionableResources().OfType<ApplicationInsightsComponent>().Single();
             infra.Add(new ProvisioningOutput("appId", typeof(string)) { Value = component.AppId });
+
+            // A load test writes far more telemetry than a demo. Past the cap the workspace drops
+            // telemetry until the next day; no message is lost and no report depends on it.
+            if (loadTestAzure is not null)
+            {
+                var workspace = infra.GetProvisionableResources().OfType<OperationalInsightsWorkspace>().Single();
+                workspace.WorkspaceCapping = new OperationalInsightsWorkspaceCapping { DailyQuotaInGB = loadTestAzure.TelemetryDailyCapGb };
+            }
         });
 }
 
@@ -124,7 +137,7 @@ else if (useEmulator)
     {
         serviceBusEmulatorProject.WithEnvironment(
             "NIMBUS_SBEMULATOR_MAX_STORED_BYTES",
-            CrmErpDemo.AppHost.LoadTestProfile.EmulatorMaxStoredBytes.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            LoadTestProfile.EmulatorMaxStoredBytes.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 }
 else
@@ -145,12 +158,17 @@ if (isPublish)
     // query SQL continuously, so serverless never auto-pauses and the free allowance
     // runs out within days, pausing every database until the next month.
     // WithDefaultAzureSku drops the free-offer settings; the callback sets the SKU.
+    // A load-test deployment can name a larger tier: on Basic the database, not Service Bus,
+    // is what a run measures.
     var azureSql = builder.AddAzureSqlServer("sql")
         .ConfigureInfrastructure(infra =>
         {
             foreach (var database in infra.GetProvisionableResources().OfType<SqlDatabase>())
             {
-                database.Sku = new SqlSku { Name = "Basic", Tier = "Basic" };
+                var objective = loadTestAzure is null
+                    ? LoadTestProfile.AzureSettings.Basic
+                    : database.BicepIdentifier == "nimbus" ? loadTestAzure.NimbusSqlSku : loadTestAzure.SqlSku;
+                database.Sku = new SqlSku { Name = objective, Tier = LoadTestProfile.AzureSettings.SqlTier(objective) };
             }
         });
     crmDb = azureSql.AddDatabase("crm").WithDefaultAzureSku();
@@ -247,7 +265,7 @@ if (isPublish)
     nimbusOps
         // The WebApp keeps SignalR connections, simulation state and the agent registry
         // in memory, so it must not scale out.
-        .PublishAsAzureContainerApp((_, app) => PinToOneReplica(app))
+        .PublishAsAzureContainerApp((_, app) => PinToOneReplica(app, LoadTestProfile.NimbusOps))
         // Container Apps ingress forwards the client IP; the login rate limiter needs it.
         .WithEnvironment("RateLimiting__TrustForwardedForHeader", "true")
         // The event log view and latency metrics: the WebApp queries the component by its
@@ -473,10 +491,10 @@ if (isPublish)
     // demo toggles and handoff jobs in memory, so they (and the long-running
     // subscribers) run exactly one replica.
     crmApi.PublishWithContainerFiles(crmWeb, "./wwwroot")
-          .PublishAsAzureContainerApp((_, app) => PinToOneReplica(app));
+          .PublishAsAzureContainerApp((_, app) => PinToOneReplica(app, LoadTestProfile.CrmApi));
     erpApi.PublishWithContainerFiles(erpWeb, "./wwwroot")
-          .PublishAsAzureContainerApp((_, app) => PinToOneReplica(app));
-    crmAdapter.PublishAsAzureContainerApp((_, app) => PinToOneReplica(app));
+          .PublishAsAzureContainerApp((_, app) => PinToOneReplica(app, LoadTestProfile.ErpApi));
+    crmAdapter.PublishAsAzureContainerApp((_, app) => PinToOneReplica(app, LoadTestProfile.CrmAdapter));
 
     // The CRM and ERP apps are public, so they require sign-in with the nimbus-ops accounts:
     // both APIs read the same NimBus Identity user store (nimbus-ops creates the schema and the
@@ -585,7 +603,7 @@ if (isPublish)
     agentZone.PublishAsAzureContainerApp((_, app) => PinToOneReplica(app));
     foreach (var regionalHub in regionalHubs)
     {
-        regionalHub.PublishAsAzureContainerApp((_, app) => PinToOneReplica(app));
+        regionalHub.PublishAsAzureContainerApp((_, app) => PinToOneReplica(app, LoadTestProfile.Hubs));
     }
     enrichmentAgent.PublishAsAzureContainerApp((_, app) => PinToOneReplica(app));
 
@@ -610,8 +628,8 @@ if (loadTest is not null)
     {
         api.WithEnvironment("LoadTest__Enabled", "true")
            .WithEnvironment("LoadTest__Preset", loadTest.Preset)
-           .WithEnvironment("LoadTest__Settings", loadTest.Describe())
-           .WithEnvironment("LoadTest__Broker", useEmulator ? "emulator" : "azure")
+           .WithEnvironment("LoadTest__Settings", loadTestAzure is null ? loadTest.Describe() : loadTest.Describe() + "\n" + loadTestAzure.Describe())
+           .WithEnvironment("LoadTest__Broker", isPublish || !useEmulator ? "azure" : "emulator")
            .WithEnvironment("LoadTest__StoreProvider", storageProvider);
     }
 
@@ -625,13 +643,32 @@ if (loadTest is not null)
     partnerPortal.WithEnvironment("PARTNER_PUBLISH_LEADS", "false");
     crmApi.WithEnvironment("PARTNER_PUBLISH_LEADS", "false");
 
-    WithEnvironment(erpAdapter, loadTest.FunctionsEnvironment(CrmErpDemo.AppHost.LoadTestProfile.ErpAdapter));
-    WithEnvironment(dataPlatformAdapter, loadTest.FunctionsEnvironment(CrmErpDemo.AppHost.LoadTestProfile.DataPlatformAdapter));
-    WithEnvironment(resolver, loadTest.FunctionsEnvironment(CrmErpDemo.AppHost.LoadTestProfile.Resolver));
-    WithEnvironment(crmAdapter, loadTest.WorkerEnvironment(CrmErpDemo.AppHost.LoadTestProfile.CrmAdapter));
+    WithEnvironment(erpAdapter, loadTest.FunctionsEnvironment(LoadTestProfile.ErpAdapter));
+    WithEnvironment(dataPlatformAdapter, loadTest.FunctionsEnvironment(LoadTestProfile.DataPlatformAdapter));
+    WithEnvironment(resolver, loadTest.FunctionsEnvironment(LoadTestProfile.Resolver));
+    WithEnvironment(crmAdapter, loadTest.WorkerEnvironment(LoadTestProfile.CrmAdapter));
     foreach (var regionalHub in regionalHubs)
-        WithEnvironment(regionalHub, loadTest.WorkerEnvironment(CrmErpDemo.AppHost.LoadTestProfile.Hubs));
+        WithEnvironment(regionalHub, loadTest.WorkerEnvironment(LoadTestProfile.Hubs));
     WithEnvironment(erpApi, loadTest.OutboxEnvironment());
+
+    if (loadTestAzure is not null)
+    {
+        // The name the Monitor feed reports and every load-test report shows.
+        nimbusOps.WithEnvironment("Environment", "loadtest");
+
+        // The demo leaves the Functions apps to Container Apps, which scales them between 1 and
+        // 10 replicas by itself. A run can pin them, so that it does not measure a moving target.
+        foreach (var (functionsApp, name) in new[]
+        {
+            (resolver, LoadTestProfile.Resolver),
+            (erpAdapter, LoadTestProfile.ErpAdapter),
+            (dataPlatformAdapter, LoadTestProfile.DataPlatformAdapter),
+        })
+        {
+            if (!loadTestAzure.ShapeOf(name).IsEmpty)
+                functionsApp.PublishAsAzureContainerApp((_, app) => ApplyShape(app, loadTestAzure.ShapeOf(name)));
+        }
+    }
 }
 
 // Explicit test profile. Normal demo runs never expose E2E controls.
@@ -720,8 +757,27 @@ bool HasParameter(string parameterName) =>
     !string.IsNullOrEmpty(builder.Configuration[$"Parameters:{parameterName}"]
         ?? builder.Configuration[$"Parameters:{parameterName.Replace('-', '_')}"]);
 
-static void PinToOneReplica(Azure.Provisioning.AppContainers.ContainerApp app)
+// One replica. A load-test deployment can give the app another size, and the apps that keep no
+// state in memory more replicas (LoadTest:<App>:Cpu and LoadTest:<App>:Replicas).
+void PinToOneReplica(ContainerApp app, string? loadTestApp = null)
 {
     app.Template.Scale.MinReplicas = 1;
     app.Template.Scale.MaxReplicas = 1;
+    if (loadTestAzure is not null && loadTestApp is not null)
+        ApplyShape(app, loadTestAzure.ShapeOf(loadTestApp));
+}
+
+static void ApplyShape(ContainerApp app, LoadTestProfile.AppShape shape)
+{
+    if (shape.MinReplicas is { } min)
+    {
+        app.Template.Scale.MinReplicas = min;
+        app.Template.Scale.MaxReplicas = shape.MaxReplicas ?? min;
+    }
+
+    if (shape.Cpu is { } cpu)
+    {
+        foreach (var container in app.Template.Containers)
+            container.Value!.Resources = new AppContainerResources { Cpu = cpu, Memory = shape.Memory! };
+    }
 }
