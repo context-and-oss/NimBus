@@ -25,6 +25,9 @@ const mocks = vi.hoisted(() => ({
   sessions: vi.fn(),
   resubmit: vi.fn(),
   skip: vi.fn(),
+  report: vi.fn(),
+  access: vi.fn(),
+  appStats: vi.fn(),
   // When the panel first shows this text, it presses Next from a layout effect.
   nextOnShow: undefined as string | undefined,
 }));
@@ -136,6 +139,15 @@ vi.mock("components/failed-messages/failure-detail-panel", async () => {
   };
 });
 
+vi.mock("hooks/use-access", async () => {
+  const actual =
+    await vi.importActual<typeof import("hooks/use-access")>("hooks/use-access");
+  return {
+    ...actual,
+    useAccess: () => ({ access: mocks.access() }),
+  };
+});
+
 vi.mock("api-client", async () => {
   const actual =
     await vi.importActual<typeof import("api-client")>("api-client");
@@ -147,6 +159,8 @@ vi.mock("api-client", async () => {
     postEndpointSessionsBatch = mocks.sessions;
     postResubmitEventIds = mocks.resubmit;
     postSkipEventIds = mocks.skip;
+    postReportEvent = mocks.report;
+    getApiAppStats = mocks.appStats;
     getEndpointsAll = () => Promise.resolve(["Crm", "Erp"]);
     getEventTypes = () => Promise.resolve([]);
   }
@@ -226,6 +240,10 @@ beforeEach(() => {
   mocks.statusCounts.mockResolvedValue([]);
   mocks.sessions.mockResolvedValue([]);
   mocks.resubmit.mockResolvedValue(undefined);
+  mocks.skip.mockResolvedValue(undefined);
+  mocks.report.mockResolvedValue(undefined);
+  mocks.access.mockReturnValue(null);
+  mocks.appStats.mockResolvedValue({});
 });
 
 afterEach(() => {
@@ -671,5 +689,254 @@ describe("Failed messages page", () => {
     await waitFor(() =>
       expect(captured.rows?.some((r) => r.id === "Crm/e1")).toBe(false),
     );
+  });
+
+  it("shows an error alert instead of 0 failures when the histogram fails to load", async () => {
+    mocks.histogram.mockRejectedValueOnce(new Error("Storage offline"));
+    renderPage();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Could not load failures over time");
+    expect(alert.textContent).toContain("Storage offline");
+
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(mocks.histogram).toHaveBeenCalledTimes(2));
+  });
+
+  it("shows an error alert instead of an empty state when error groups fail to load", async () => {
+    mocks.errorGroups.mockRejectedValueOnce(new Error("Timeout"));
+    renderPage("/Failed?view=error");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Could not group failures");
+    expect(screen.queryByText("No failures to group")).toBeNull();
+  });
+
+  it("requires confirmation before skipping a failure and runs it on confirm", async () => {
+    renderPage();
+    await waitFor(() => expect(listItems()).toHaveLength(3));
+
+    fireEvent.click(
+      within(listItems()[0]).getByRole("button", { name: "Skip" }),
+    );
+    expect(mocks.skip).not.toHaveBeenCalled();
+
+    const dialog = screen.getByRole("dialog", { name: "Confirm skip" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(mocks.skip).not.toHaveBeenCalled();
+
+    fireEvent.click(
+      within(listItems()[0]).getByRole("button", { name: "Skip" }),
+    );
+    const dialog2 = screen.getByRole("dialog", { name: "Confirm skip" });
+    fireEvent.click(within(dialog2).getByRole("button", { name: "Skip" }));
+
+    await waitFor(() => expect(mocks.skip).toHaveBeenCalledWith("e1", "m-e1"));
+  });
+
+  it("requires confirmation for bulk resubmit and restores rows on 403 error", async () => {
+    mocks.resubmit.mockRejectedValueOnce({ status: 403 });
+    renderPage();
+    await waitFor(() => expect(listItems()).toHaveLength(3));
+
+    fireEvent.click(screen.getByLabelText("Select all loaded failures"));
+    const bulk = screen.getByRole("toolbar", { name: "Bulk actions" });
+    fireEvent.click(within(bulk).getByRole("button", { name: "Resubmit 3" }));
+
+    expect(mocks.resubmit).not.toHaveBeenCalled();
+    const dialog = screen.getByRole("dialog", { name: "Confirm resubmit" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Resubmit 3" }));
+
+    await waitFor(() => expect(mocks.resubmit).toHaveBeenCalledTimes(3));
+    expect(
+      await screen.findByText(/You do not have permission to resubmit/),
+    ).toBeTruthy();
+  });
+
+  it("gates actions per endpoint using access roles", async () => {
+    mocks.access.mockReturnValue(
+      new api.CurrentUserAccessInfo({
+        siteRole: api.CurrentUserAccessInfoSiteRole.Reader,
+        endpointRoles: [
+          new api.EndpointRoleInfo({
+            endpointId: "Erp",
+            role: api.EndpointRoleInfoRole.Contributor,
+          }),
+        ],
+      }),
+    );
+    renderPage();
+    await waitFor(() => expect(listItems()).toHaveLength(3));
+
+    // Crm item is read-only; Erp item is writable
+    expect(
+      (
+        within(listItems()[0]).getByRole("button", {
+          name: "Resubmit",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    expect(
+      (
+        within(listItems()[1]).getByRole("button", {
+          name: "Resubmit",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
+  });
+
+  it("uses numeric timestamps for table sorting and opens the side panel on table row click", async () => {
+    renderPage("/Failed?display=table");
+    await waitFor(() => expect(captured.rows?.length).toBe(3));
+
+    const updatedSearch = captured.rows![0].data.get("updated")?.searchValue;
+    expect(typeof updatedSearch).toBe("number");
+    expect(updatedSearch).toBe(moment("2026-09-25T07:00:00Z").valueOf());
+
+    act(() => {
+      captured.rows![0].onClick?.(captured.rows![0]);
+    });
+    expect(await screen.findByText("panel Crm/e1 1 of 3")).toBeTruthy();
+  });
+
+  it("queries blocked sessions for DeadLettered and Unsupported failures too", async () => {
+    mocks.search.mockResolvedValueOnce(
+      new api.SearchResponse({
+        events: [
+          new api.Event({
+            ...event("e1", "Crm", "s-dl"),
+            resolutionStatus: api.ResolutionStatus.DeadLettered,
+          }),
+          new api.Event({
+            ...event("e2", "Erp", "s-unsup"),
+            resolutionStatus: api.ResolutionStatus.Unsupported,
+          }),
+        ],
+      }),
+    );
+    renderPage();
+
+    await waitFor(() => expect(mocks.sessions).toHaveBeenCalledTimes(2));
+    const calls = Object.fromEntries(
+      mocks.sessions.mock.calls.map(([ep, ids]) => [ep, ids]),
+    );
+    expect(calls.Crm).toEqual(["s-dl"]);
+    expect(calls.Erp).toEqual(["s-unsup"]);
+  });
+
+  it("updates EndpointSummary and hero count for a brushed histogram window", async () => {
+    mocks.histogram.mockResolvedValueOnce(
+      new api.FailedHistogram({
+        ...histogram,
+        buckets: [
+          new api.FailedHistogramBucket({
+            start: moment("2026-09-25T05:00:00Z"),
+            failed: 2,
+            deadLettered: 0,
+            unsupported: 0,
+            byEndpoint: { Crm: 2 },
+          }),
+          new api.FailedHistogramBucket({
+            start: moment("2026-09-25T06:00:00Z"),
+            failed: 1,
+            deadLettered: 0,
+            unsupported: 0,
+            byEndpoint: { Erp: 1 },
+          }),
+        ],
+      }),
+    );
+    renderPage(
+      "/Failed?view=endpoint&windowStart=2026-09-25T06:00:00.000Z&windowEnd=2026-09-25T07:00:00.000Z",
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText(/in selected window/)).toBeTruthy(),
+    );
+    expect(screen.getByText("Erp")).toBeTruthy();
+    expect(screen.queryByText("Crm")).toBeNull();
+  });
+
+  it("keeps Load more and Show reported accessible when Hide reported hides all loaded failures", async () => {
+    let page = 0;
+    mocks.search.mockImplementation(() => {
+      page += 1;
+      return Promise.resolve(
+        new api.SearchResponse({
+          events: [
+            new api.Event({
+              ...event(`e${page}`, "Crm", `s${page}`),
+              isReported: true,
+            }),
+          ],
+          continuationToken: `page-${page + 1}`,
+        }),
+      );
+    });
+    renderPage();
+    await waitFor(() => expect(listItems()).toHaveLength(1));
+
+    fireEvent.click(screen.getByLabelText("Hide reported failures"));
+
+    expect(
+      await screen.findByText(/loaded failures are reported/i),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Load more" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show reported" }));
+    await waitFor(() => expect(listItems().length).toBeGreaterThan(0));
+  });
+
+  it("preserves Table display mode when clicking Reset filters and hides View as on grouped tabs", async () => {
+    renderPage("/Failed?display=table&errorText=503");
+    await waitFor(() => expect(captured.rows?.length).toBe(3));
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
+    expect(await screen.findByTestId("data-table-stub")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Group by error" }));
+    expect(screen.queryByRole("button", { name: "View as" })).toBeNull();
+  });
+
+  it("refreshes data from the page Refresh button and marks a failure reported via modal", async () => {
+    renderPage();
+    await waitFor(() => expect(listItems()).toHaveLength(3));
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh failures" }));
+    await waitFor(() => expect(mocks.search).toHaveBeenCalledTimes(2));
+
+    fireEvent.click(
+      within(listItems()[0]).getByRole("button", { name: "Report" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Mark as reported" });
+    fireEvent.change(within(dialog).getByLabelText("Ticket ID"), {
+      target: { value: "OPS-99" },
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Mark reported" }),
+    );
+
+    await waitFor(() =>
+      expect(mocks.report).toHaveBeenCalledWith(
+        "Crm",
+        "e1",
+        expect.objectContaining({ reported: true, ticketId: "OPS-99" }),
+      ),
+    );
+    expect(await screen.findByText("OPS-99")).toBeTruthy();
+  });
+
+  it("warns when filtering to a paused endpoint", async () => {
+    mocks.statusCounts.mockResolvedValueOnce([
+      new api.EndpointStatusCount({
+        endpointId: "Crm",
+        failedCount: 3,
+        subscriptionStatus: "disabled",
+      }),
+    ]);
+    renderPage("/Failed?endpointId=Crm");
+
+    expect(
+      await screen.findByText(/Receive is paused on/),
+    ).toBeTruthy();
   });
 });

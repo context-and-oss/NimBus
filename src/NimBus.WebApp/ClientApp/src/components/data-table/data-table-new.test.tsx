@@ -160,6 +160,25 @@ describe("DataTable row navigation", () => {
     expect(window.open).not.toHaveBeenCalled();
     expect(navigateSpy).not.toHaveBeenCalled();
   });
+
+  it("calls row.onClick on plain click while Ctrl-click still opens route in a new tab", () => {
+    const onRowClick = vi.fn();
+    const clickableRow: ITableRow = {
+      ...makeRow("r1", "alpha", 1),
+      route: ROUTE,
+      onClick: onRowClick,
+    };
+    cleanup();
+    renderTable(<DataTable headCells={headCells} rows={[clickableRow]} />);
+    const row = screen.getByText("alpha").closest("tr")!;
+
+    fireEvent.click(row);
+    expect(onRowClick).toHaveBeenCalledWith(clickableRow);
+    expect(navigateSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(row, { ctrlKey: true });
+    expect(window.open).toHaveBeenCalledWith(ROUTE, "_blank");
+  });
 });
 
 describe("DataTable row actions menu", () => {

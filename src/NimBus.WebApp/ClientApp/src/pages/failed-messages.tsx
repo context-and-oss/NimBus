@@ -11,6 +11,7 @@ import DataTable, {
 import ColumnChooser from "components/data-table/column-chooser";
 import TruncatedGuid from "components/common/truncated-guid";
 import { Badge } from "components/ui/badge";
+import { Button } from "components/ui/button";
 import { Checkbox } from "components/ui/checkbox";
 import { EmptyState } from "components/ui/empty-state";
 import { Select } from "components/ui/select";
@@ -25,38 +26,54 @@ import FailedItemList, {
   type FailureAction,
 } from "components/failed-messages/failed-item-list";
 import FailureDetailPanel from "components/failed-messages/failure-detail-panel";
+import {
+  FailedActionConfirmModal,
+  ReportFailuresModal,
+} from "components/failed-messages/failed-action-modals";
 import { SidePanel } from "components/ui/side-panel";
 import FailedErrorGroupsView, {
   GROUPING_PERSPECTIVE,
   type FailedGrouping,
 } from "components/failed-messages/failed-error-groups";
+import { useAccess } from "hooks/use-access";
+import { useTicketLinkTemplate } from "hooks/app-status";
 import { useUrlFilters } from "hooks/use-url-filters";
 import { formatMoment } from "functions/endpoint.functions";
 import { notifyError, notifySuccess } from "functions/notifications.functions";
-import { isStaleCommand } from "functions/operator-command.functions";
+import { reportedCellState } from "functions/reported.functions";
 import moment from "moment";
 import {
+  BATCH_ACTION_CONCURRENCY,
   EMPTY_FAILED_FILTER,
   SEARCH_FIELDS,
   barEnd,
   browserTimeZone,
+  canContributeEndpoint,
   customRange,
   deferredCountsBySession,
+  distinctErrorTypeOf,
   errorTextOf,
   failureBacklog,
   formatBucket,
+  isEndpointPaused,
+  pausedEndpointSet,
   periodOption,
   rangeParams,
   rangeWindow,
+  runWithConcurrency,
   selectedWindow,
+  summarizeCommandErrors,
   toFailedSearchFilter,
   toggleStatus,
   windowParams,
+  windowTotalsOf,
   type FailedFilterValues,
+  type WindowTotals,
 } from "functions/failed-messages.functions";
 import { cn } from "lib/utils";
 
 const PAGE_SIZE = 100;
+const MAX_HIDE_REPORTED_REFILL_PAGES = 3;
 
 // DataTable applies numeric widths only (a width of exactly 150 means "unset"). Every column
 // but "Event type / last error" is sized, so the error gets the remaining width.
@@ -69,11 +86,11 @@ const COLUMNS: (ITableHeadCell & { locked?: boolean })[] = [
     locked: true,
   },
   { id: "status", label: "Status", numeric: false, width: 170 },
-  { id: "endpoint", label: "Endpoint", numeric: false, width: 160 },
+  { id: "endpoint", label: "Endpoint", numeric: false, width: 170 },
   { id: "sessionId", label: "Session Id", numeric: false, width: 104 },
   { id: "error", label: "Event type / last error", numeric: false },
   { id: "resubmitCount", label: "Resubmits", numeric: true, width: 96 },
-  { id: "reported", label: "Reported", numeric: false, width: 104 },
+  { id: "reported", label: "Reported", numeric: false, width: 112 },
   { id: "updated", label: "Updated", numeric: false, width: 140 },
   { id: "added", label: "Added", numeric: false, width: 140 },
 ];
@@ -144,11 +161,53 @@ const searchKey = (v: FailedFilterValues) =>
     ...SEARCH_FIELDS.map((f) => v[f]),
   ]);
 
+interface ActionTarget {
+  eventId?: string;
+  endpointId?: string;
+  lastMessageId?: string;
+}
+
+interface ReportTarget {
+  eventId?: string;
+  endpointId?: string;
+  isReported?: boolean;
+  ticketId?: string;
+}
+
+interface PendingConfirmState {
+  action: FailureAction;
+  targets: ActionTarget[];
+  note?: string;
+  advancePanelTo?: string | null;
+}
+
+interface ReportModalState {
+  targets: ReportTarget[];
+  initialTicketId?: string;
+  canClear?: boolean;
+}
+
+interface ActionProgress {
+  label: string;
+  completed: number;
+  total: number;
+}
+
 export default function FailedMessages() {
-  const { applied, applyFilters, resetFilters } =
-    useUrlFilters<FailedFilterValues>(EMPTY_FAILED_FILTER, {
+  const { applied, applyFilters } = useUrlFilters<FailedFilterValues>(
+    EMPTY_FAILED_FILTER,
+    {
       persistKey: "nimbus.failed.filters",
-    });
+    },
+  );
+  const { access } = useAccess();
+  const ticketLinkTemplate = useTicketLinkTemplate();
+  const canAct = React.useCallback(
+    (endpointId: string | undefined) =>
+      canContributeEndpoint(access, endpointId),
+    [access],
+  );
+
   const view: View = VIEWS.includes(applied.view as View)
     ? (applied.view as View)
     : "list";
@@ -158,6 +217,7 @@ export default function FailedMessages() {
 
   const [histogram, setHistogram] = React.useState<api.FailedHistogram>();
   const [histogramLoading, setHistogramLoading] = React.useState(true);
+  const [histogramError, setHistogramError] = React.useState<string>();
   const [events, setEvents] = React.useState<api.Event[]>([]);
   const [continuationToken, setContinuationToken] = React.useState<string>();
   const [listLoading, setListLoading] = React.useState(false);
@@ -168,9 +228,21 @@ export default function FailedMessages() {
     groups: api.FailedErrorGroups;
   }>();
   const [groupsLoading, setGroupsLoading] = React.useState(false);
+  const [groupsError, setGroupsError] = React.useState<string>();
   const [blocked, setBlocked] = React.useState<Record<string, number>>({});
   const [backlog, setBacklog] = React.useState<number>();
+  const [pausedEndpoints, setPausedEndpoints] = React.useState<Set<string>>(
+    () => new Set(),
+  );
   const [hideReported, setHideReported] = React.useState(false);
+  const [lastUpdated, setLastUpdated] = React.useState<Date>();
+  const [expandErrorEventId, setExpandErrorEventId] = React.useState<string>();
+  const [pendingConfirm, setPendingConfirm] =
+    React.useState<PendingConfirmState>();
+  const [reportModal, setReportModal] = React.useState<ReportModalState>();
+  const [actionProgress, setActionProgress] = React.useState<ActionProgress>();
+  const [panelRefresh, setPanelRefresh] = React.useState(0);
+
   // Checked items in the item view (the table keeps its own selection).
   const [selected, setSelected] = React.useState<Set<string>>(
     () => new Set(),
@@ -195,7 +267,7 @@ export default function FailedMessages() {
     setHiddenColumns(defaults);
   };
   const [searchError, setSearchError] = React.useState<string>();
-  // Bumped by Search and by actions so data reloads even when the filter is unchanged.
+  // Bumped by Search, Refresh and actions so data reloads even when the filter is unchanged.
   const [refresh, setRefresh] = React.useState(0);
   const ticket = React.useRef(0);
 
@@ -212,6 +284,7 @@ export default function FailedMessages() {
   React.useEffect(() => {
     let cancelled = false;
     setHistogramLoading(true);
+    setHistogramError(undefined);
     const body = new api.FailedHistogramRequest();
     body.filter = toFailedSearchFilter(applied);
     body.period = periodOption(applied.period).value;
@@ -223,11 +296,20 @@ export default function FailedMessages() {
     }
     client
       .postFailedHistogram(body)
-      .then((h) => !cancelled && setHistogram(h))
-      .catch(
-        (e) =>
-          !cancelled && console.error("Failed to load failure histogram", e),
-      )
+      .then((h) => {
+        if (cancelled) return;
+        setHistogram(h);
+        setLastUpdated(new Date());
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        console.error("Failed to load failure histogram", e);
+        setHistogramError(
+          e instanceof Error
+            ? e.message
+            : "Could not load the failure histogram.",
+        );
+      })
       .finally(() => !cancelled && setHistogramLoading(false));
     return () => {
       cancelled = true;
@@ -235,24 +317,31 @@ export default function FailedMessages() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, refresh, client]);
 
-  // All-time backlog across endpoints, for the "outside this range" hint.
+  // All-time backlog and paused-endpoint flags across endpoints.
   React.useEffect(() => {
+    let cancelled = false;
     client
       .getEndpointStatusCountAll()
-      .then((counts) => setBacklog(failureBacklog(counts)))
-      .catch(() => setBacklog(undefined));
+      .then((counts) => {
+        if (cancelled) return;
+        setBacklog(failureBacklog(counts));
+        setPausedEndpoints(pausedEndpointSet(counts));
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setBacklog(undefined);
+        setPausedEndpoints(new Set());
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [client, refresh]);
 
   const loadBlocked = React.useCallback(
     async (rows: api.Event[], forTicket: number) => {
       const byEndpoint = new Map<string, Set<string>>();
       for (const e of rows) {
-        if (
-          e.resolutionStatus !== api.ResolutionStatus.Failed ||
-          !e.endpointId ||
-          !e.sessionId
-        )
-          continue;
+        if (!e.endpointId || !e.sessionId) continue;
         if (!byEndpoint.has(e.endpointId))
           byEndpoint.set(e.endpointId, new Set());
         byEndpoint.get(e.endpointId)!.add(e.sessionId);
@@ -304,6 +393,7 @@ export default function FailedMessages() {
           setSelected(new Set());
         }
         setContinuationToken(response.continuationToken ?? undefined);
+        setLastUpdated(new Date());
         void loadBlocked(rows, current);
       } catch (e) {
         if (current === ticket.current) {
@@ -331,103 +421,30 @@ export default function FailedMessages() {
     if (!isGrouping(view)) return;
     let cancelled = false;
     setGroupsLoading(true);
+    setGroupsError(undefined);
     const body = new api.FailedErrorGroupsRequest();
     body.filter = toFailedSearchFilter(applied, windowFor(applied));
     body.groupBy = GROUPING_PERSPECTIVE[view];
     client
       .postFailedErrorGroups(body)
-      .then((g) => !cancelled && setErrorGroups({ view, groups: g }))
-      .catch((e) => !cancelled && console.error("Failed to group failures", e))
+      .then((g) => {
+        if (cancelled) return;
+        setErrorGroups({ view, groups: g });
+        setLastUpdated(new Date());
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        console.error("Failed to group failures", e);
+        setGroupsError(
+          e instanceof Error ? e.message : "Could not group failures.",
+        );
+      })
       .finally(() => !cancelled && setGroupsLoading(false));
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, key, windowKey, refresh, client, windowFor]);
-
-  const act = React.useCallback(
-    (
-      action: "Resubmit" | "Skip",
-      targets: { eventId?: string; lastMessageId?: string }[],
-    ) => {
-      const valid = targets.filter((t) => t.eventId && t.lastMessageId);
-      if (valid.length === 0) return;
-      const ids = new Set(valid.map((t) => t.eventId));
-      setEvents((prev) => prev.filter((e) => !ids.has(e.eventId)));
-      setSelected(new Set());
-      Promise.allSettled(
-        valid.map((t) =>
-          action === "Resubmit"
-            ? client.postResubmitEventIds(t.eventId!, t.lastMessageId!)
-            : client.postSkipEventIds(t.eventId!, t.lastMessageId!),
-        ),
-      ).then((results) => {
-        const rejected = results.filter(
-          (r): r is PromiseRejectedResult => r.status === "rejected",
-        );
-        const stale = rejected.filter((r) => isStaleCommand(r.reason)).length;
-        const failed = rejected.length - stale;
-        const done = results.length - rejected.length;
-        if (done > 0)
-          notifySuccess(
-            `${action === "Resubmit" ? "Resubmitted" : "Skipped"} ${done} failure${done === 1 ? "" : "s"}.`,
-          );
-        if (stale > 0)
-          notifyError(
-            `${stale} message${stale === 1 ? " had" : "s had"} changed since the list loaded and ${stale === 1 ? "was" : "were"} not ${action === "Resubmit" ? "resubmitted" : "skipped"}.`,
-          );
-        if (failed > 0)
-          notifyError(
-            `${failed} ${action.toLowerCase()} request${failed === 1 ? "" : "s"} failed.`,
-          );
-        setRefresh((n) => n + 1);
-      });
-    },
-    [client],
-  );
-
-  const bodyActions = (e: api.Event): ITableBodyAction[] => [
-    {
-      name: "Resubmit",
-      description: "Send the message to the endpoint again",
-      onClick: () => {
-        act("Resubmit", [e]);
-        return false;
-      },
-    },
-    {
-      name: "Skip",
-      description: "Mark the message as skipped and unblock its session",
-      onClick: () => {
-        act("Skip", [e]);
-        return false;
-      },
-    },
-  ];
-
-  const headActions: ITableHeadAction[] = ["Resubmit", "Skip"].map((name) => ({
-    name,
-    onClick: (selected: ITableRow[]) => {
-      const ids = new Set(selected.map((r) => r.id));
-      act(
-        name as "Resubmit" | "Skip",
-        events.filter((e) => ids.has(failureIdOf(e))),
-      );
-      return false;
-    },
-  }));
-
-  const narrow = (patch: Partial<FailedFilterValues>) =>
-    applyFilters({ ...applied, ...patch });
-  // A search that changes nothing still reloads, so an operator can re-run it to see new
-  // failures; a changed filter reloads through the URL on its own.
-  const search = (patch: Partial<FailedFilterValues>) => {
-    if (JSON.stringify({ ...applied, ...patch }) === JSON.stringify(applied))
-      setRefresh((n) => n + 1);
-    else narrow(patch);
-  };
-
-  const visible = hideReported ? events.filter((e) => !e.isReported) : events;
 
   // The details panel is `?open=<endpointId>/<eventId>`, outside the filter values so the
   // sessionStorage mirror never reopens it. Opening adds a history entry, so Back closes it.
@@ -452,6 +469,343 @@ export default function FailedMessages() {
       ),
     [setSearchParams],
   );
+
+  const executeAct = React.useCallback(
+    (
+      action: FailureAction,
+      targets: ActionTarget[],
+      advancePanelTo?: string | null,
+    ) => {
+      const valid = targets.filter((t) => t.eventId && t.lastMessageId);
+      if (valid.length === 0) return;
+
+      const ids = new Set(valid.map((t) => t.eventId));
+      const removedByEventId = new Map<string, api.Event>();
+      setEvents((prev) => {
+        for (const e of prev) {
+          if (e.eventId && ids.has(e.eventId))
+            removedByEventId.set(e.eventId, e);
+        }
+        return prev.filter((e) => !ids.has(e.eventId));
+      });
+      setSelected(new Set());
+      if (advancePanelTo !== undefined) {
+        setOpen(advancePanelTo ?? undefined, true);
+      }
+
+      const verb = action === "Resubmit" ? "Resubmitting" : "Skipping";
+      if (valid.length > 1) {
+        setActionProgress({ label: verb, completed: 0, total: valid.length });
+      }
+
+      void runWithConcurrency(
+        valid,
+        BATCH_ACTION_CONCURRENCY,
+        (t) =>
+          action === "Resubmit"
+            ? client.postResubmitEventIds(t.eventId!, t.lastMessageId!)
+            : client.postSkipEventIds(t.eventId!, t.lastMessageId!),
+        (completed, total) => {
+          if (total > 1) setActionProgress({ label: verb, completed, total });
+        },
+      ).then((results) => {
+        setActionProgress(undefined);
+        const rejected: PromiseRejectedResult[] = [];
+        const failedIds = new Set<string>();
+        results.forEach((r, idx) => {
+          if (r.status === "rejected") {
+            rejected.push(r);
+            const id = valid[idx].eventId;
+            if (id) failedIds.add(id);
+          }
+        });
+        // Restore any rows whose request failed (e.g. 403/503) so they don't silently vanish.
+        if (failedIds.size > 0 && removedByEventId.size > 0) {
+          setEvents((prev) => {
+            const existing = new Set(prev.map((e) => e.eventId));
+            const restored = [...failedIds]
+              .map((id) => removedByEventId.get(id))
+              .filter(
+                (e): e is api.Event => !!e && !existing.has(e.eventId),
+              );
+            return restored.length > 0 ? [...restored, ...prev] : prev;
+          });
+        }
+
+        const { stale, forbidden, auditUnavailable, other } =
+          summarizeCommandErrors(rejected);
+        const done = results.length - rejected.length;
+        const past = action === "Resubmit" ? "resubmitted" : "skipped";
+        if (done > 0)
+          notifySuccess(
+            `${action === "Resubmit" ? "Resubmitted" : "Skipped"} ${done} failure${done === 1 ? "" : "s"}.`,
+          );
+        if (stale > 0)
+          notifyError(
+            `${stale} message${stale === 1 ? " had" : "s had"} changed since the list loaded and ${stale === 1 ? "was" : "were"} not ${past}.`,
+          );
+        if (forbidden > 0)
+          notifyError(
+            `You do not have permission to ${action.toLowerCase()} ${forbidden === 1 ? "this message" : `${forbidden} messages`}.`,
+          );
+        if (auditUnavailable > 0)
+          notifyError(
+            `The audit log is unavailable, so ${auditUnavailable === 1 ? "the action was" : `${auditUnavailable} actions were`} not run. Try again later.`,
+          );
+        if (other > 0)
+          notifyError(
+            `${other} ${action.toLowerCase()} request${other === 1 ? "" : "s"} failed.`,
+          );
+        setRefresh((n) => n + 1);
+      });
+    },
+    [client, setOpen],
+  );
+
+  // Confirm any Skip (destructive) or bulk Resubmit (>1 failure); single Resubmit stays one-click.
+  const requestAct = React.useCallback(
+    (
+      action: FailureAction,
+      targets: ActionTarget[],
+      advancePanelTo?: string | null,
+    ) => {
+      const valid = targets.filter((t) => t.eventId && t.lastMessageId);
+      if (valid.length === 0) return;
+      const writable = valid.filter((t) => canAct(t.endpointId));
+      if (writable.length === 0) {
+        notifyError(
+          `You do not have Contributor permission to ${action.toLowerCase()} these failures.`,
+        );
+        return;
+      }
+      const skipped = valid.length - writable.length;
+      const note =
+        skipped > 0
+          ? `${skipped} failure${skipped === 1 ? "" : "s"} on read-only endpoints will not be changed.`
+          : undefined;
+
+      if (action === "Skip" || writable.length > 1) {
+        setPendingConfirm({
+          action,
+          targets: writable,
+          note,
+          advancePanelTo,
+        });
+        return;
+      }
+      executeAct(action, writable, advancePanelTo);
+    },
+    [canAct, executeAct],
+  );
+
+  const openReportModal = React.useCallback(
+    (targets: ReportTarget[]) => {
+      const writable = targets.filter(
+        (t) => t.eventId && t.endpointId && canAct(t.endpointId),
+      );
+      if (writable.length === 0) {
+        notifyError(
+          "You do not have Contributor permission to report these failures.",
+        );
+        return;
+      }
+      const single = writable.length === 1 ? writable[0] : undefined;
+      setReportModal({
+        targets: writable,
+        initialTicketId: single?.ticketId,
+        canClear: Boolean(single?.isReported),
+      });
+    },
+    [canAct],
+  );
+
+  const executeReport = React.useCallback(
+    (targets: ReportTarget[], reported: boolean, ticketId: string | null) => {
+      const valid = targets.filter((t) => t.eventId && t.endpointId);
+      if (valid.length === 0) return;
+
+      const label = reported ? "Reporting" : "Clearing report on";
+      if (valid.length > 1) {
+        setActionProgress({ label, completed: 0, total: valid.length });
+      }
+
+      const body = new api.ReportEventRequest();
+      body.reported = reported;
+      body.ticketId = reported ? (ticketId ?? undefined) : undefined;
+
+      void runWithConcurrency(
+        valid,
+        BATCH_ACTION_CONCURRENCY,
+        (t) => client.postReportEvent(t.endpointId!, t.eventId!, body),
+        (completed, total) => {
+          if (total > 1) setActionProgress({ label, completed, total });
+        },
+      ).then((results) => {
+        setActionProgress(undefined);
+        const succeededKeys = new Set<string>();
+        const rejected: PromiseRejectedResult[] = [];
+        results.forEach((r, idx) => {
+          if (r.status === "fulfilled") {
+            succeededKeys.add(
+              `${valid[idx].endpointId}/${valid[idx].eventId}`,
+            );
+          } else {
+            rejected.push(r);
+          }
+        });
+
+        if (succeededKeys.size > 0) {
+          setEvents((prev) =>
+            prev.map((e) => {
+              if (!succeededKeys.has(failureIdOf(e))) return e;
+              return new api.Event({
+                ...e,
+                isReported: reported,
+                ticketId: reported ? (ticketId ?? undefined) : undefined,
+                reportedAtUtc: reported ? moment() : undefined,
+              });
+            }),
+          );
+          if (openId && succeededKeys.has(openId)) {
+            setPanelRefresh((n) => n + 1);
+          }
+          if (reported) {
+            notifySuccess(
+              ticketId
+                ? `Reported ${succeededKeys.size} failure${succeededKeys.size === 1 ? "" : "s"} under ${ticketId}.`
+                : `Marked ${succeededKeys.size} failure${succeededKeys.size === 1 ? "" : "s"} as reported.`,
+            );
+          } else {
+            notifySuccess("Cleared reported status.");
+          }
+        }
+
+        if (rejected.length > 0) {
+          const { forbidden, other } = summarizeCommandErrors(rejected);
+          if (forbidden > 0) {
+            notifyError(
+              `You do not have permission to update reported status on ${forbidden === 1 ? "this endpoint" : `${forbidden} failures`}.`,
+            );
+          }
+          if (other > 0 || rejected.length - forbidden > 0) {
+            const count = rejected.length - forbidden;
+            notifyError(
+              `Could not update reported status for ${count} failure${count === 1 ? "" : "s"}.`,
+            );
+          }
+        }
+      });
+    },
+    [client, openId],
+  );
+
+  const narrow = (patch: Partial<FailedFilterValues>) =>
+    applyFilters({ ...applied, ...patch });
+  // Reset only search/time/window filters, preserving the operator's view, split and table mode.
+  const resetSearchFilters = () =>
+    applyFilters({
+      ...EMPTY_FAILED_FILTER,
+      view: applied.view,
+      split: applied.split,
+      display: applied.display,
+    });
+  // A search that changes nothing still reloads, so an operator can re-run it to see new
+  // failures; a changed filter reloads through the URL on its own.
+  const search = (patch: Partial<FailedFilterValues>) => {
+    if (JSON.stringify({ ...applied, ...patch }) === JSON.stringify(applied))
+      setRefresh((n) => n + 1);
+    else narrow(patch);
+  };
+
+  const visible = hideReported ? events.filter((e) => !e.isReported) : events;
+
+  // Bounded refill when Hide reported thins the loaded batch below a screenful while more pages exist.
+  const refillBudget = React.useRef(0);
+  React.useEffect(() => {
+    refillBudget.current = hideReported ? MAX_HIDE_REPORTED_REFILL_PAGES : 0;
+  }, [hideReported, key, windowKey, refresh]);
+  React.useEffect(() => {
+    if (view !== "list" || !hideReported || listLoading) return;
+    if (refillBudget.current <= 0) return;
+    if (!continuationToken) return;
+    if (visible.length >= 20) return;
+    refillBudget.current -= 1;
+    void fetchPage(continuationToken, true);
+  }, [
+    view,
+    hideReported,
+    listLoading,
+    continuationToken,
+    visible.length,
+    fetchPage,
+  ]);
+
+  const busy = Boolean(actionProgress);
+
+  const bodyActions = (e: api.Event): ITableBodyAction[] => {
+    const writable = canAct(e.endpointId);
+    const readOnlyHint = `Requires Contributor access on ${e.endpointId}`;
+    return [
+      {
+        name: "Resubmit",
+        description: writable
+          ? "Send the message to the endpoint again"
+          : readOnlyHint,
+        disabled: busy || !writable,
+        onClick: () => {
+          requestAct("Resubmit", [e]);
+          return false;
+        },
+      },
+      {
+        name: "Skip",
+        description: writable
+          ? "Mark the message as skipped and unblock its session"
+          : readOnlyHint,
+        disabled: busy || !writable,
+        onClick: () => {
+          requestAct("Skip", [e]);
+          return false;
+        },
+      },
+      {
+        name: e.isReported ? "Edit report…" : "Report…",
+        description: writable
+          ? e.isReported
+            ? "Update or clear the reported ticket"
+            : "Mark this failure as reported"
+          : readOnlyHint,
+        disabled: busy || !writable,
+        onClick: () => {
+          openReportModal([e]);
+          return false;
+        },
+      },
+    ];
+  };
+
+  const headActions: ITableHeadAction[] = [
+    ...(["Resubmit", "Skip"] as const).map((name) => ({
+      name,
+      onClick: (selectedRows: ITableRow[]) => {
+        const ids = new Set(selectedRows.map((r) => r.id));
+        requestAct(
+          name,
+          events.filter((e) => ids.has(failureIdOf(e))),
+        );
+        return false;
+      },
+    })),
+    {
+      name: "Report",
+      onClick: (selectedRows: ITableRow[]) => {
+        const ids = new Set(selectedRows.map((r) => r.id));
+        openReportModal(events.filter((e) => ids.has(failureIdOf(e))));
+        return false;
+      },
+    },
+  ];
+
   const openIndex = openId
     ? visible.findIndex((e) => failureIdOf(e) === openId)
     : -1;
@@ -487,17 +841,16 @@ export default function FailedMessages() {
       ? () => setOpen(failureIdOf(visible[openIndex - 1]), true)
       : undefined;
   const actFromPanel = (action: FailureAction, e: api.Event) => {
-    // Move on to the neighbour before the list drops this failure.
+    // Move on to the neighbour once the action is confirmed/executed.
     const neighbour = visible[openIndex + 1] ?? visible[openIndex - 1];
-    act(action, [e]);
-    setOpen(
+    const nextId =
       neighbour && failureIdOf(neighbour) !== failureIdOf(e)
         ? failureIdOf(neighbour)
-        : undefined,
-      true,
-    );
+        : null;
+    requestAct(action, [e], nextId);
   };
-  const showSimilar = (e: api.Event) =>
+  const showSimilar = (e: api.Event) => {
+    setExpandErrorEventId(e.eventId);
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.delete("open");
@@ -506,12 +859,26 @@ export default function FailedMessages() {
       if (e.endpointId) next.append("endpointId", e.endpointId);
       return next;
     });
+  };
+
   const rows: ITableRow[] = visible.map((e) => {
     const blockedCount = blocked[`${e.endpointId}/${e.sessionId}`] ?? 0;
     const error = errorTextOf(e);
+    const errorType = distinctErrorTypeOf(e, error);
+    const paused = isEndpointPaused(pausedEndpoints, e.endpointId);
+    const reportState = reportedCellState({
+      isReported: e.isReported,
+      ticketId: e.ticketId,
+      reportedBy: e.reportedBy,
+      reportedAtFormatted: e.reportedAtUtc
+        ? formatMoment(e.reportedAtUtc)
+        : undefined,
+      ticketLinkTemplate,
+    });
     return {
       id: failureIdOf(e),
       route: failureRouteOf(e),
+      onClick: () => setOpen(failureIdOf(e)),
       bodyActions: bodyActions(e),
       tone: e.isReported ? "reported" : undefined,
       data: new Map([
@@ -521,7 +888,8 @@ export default function FailedMessages() {
             value: (
               <TruncatedGuid
                 guid={e.eventId}
-                onClick={(g) => narrow({ eventId: g })}
+                linkTo={failureRouteOf(e)}
+                onClick={() => setOpen(failureIdOf(e))}
               />
             ),
             searchValue: e.eventId ?? "",
@@ -554,13 +922,25 @@ export default function FailedMessages() {
           "endpoint",
           {
             value: (
-              <Link
-                to={`/Endpoints/Details/${e.endpointId}`}
-                onClick={(ev) => ev.stopPropagation()}
-                className="font-semibold hover:underline"
-              >
-                {e.endpointId}
-              </Link>
+              <span className="inline-flex items-center gap-1.5">
+                <Link
+                  to={`/Endpoints/Details/${e.endpointId}`}
+                  onClick={(ev) => ev.stopPropagation()}
+                  className="font-semibold hover:underline"
+                >
+                  {e.endpointId}
+                </Link>
+                {paused && (
+                  <Badge
+                    variant="warning"
+                    size="sm"
+                    withDot={false}
+                    title="Receive is paused on this endpoint"
+                  >
+                    Paused
+                  </Badge>
+                )}
+              </span>
             ),
             searchValue: e.endpointId ?? "",
           },
@@ -581,14 +961,20 @@ export default function FailedMessages() {
           "error",
           {
             value: (
-              <span className="block min-w-0" title={error}>
+              <span
+                className="block min-w-0"
+                title={errorType ? `${errorType}: ${error ?? ""}` : error}
+              >
                 <span className="block truncate">{e.eventTypeId}</span>
                 <span className="block truncate font-mono text-[11.5px] text-status-danger-ink">
+                  {errorType && (
+                    <span className="mr-1 font-semibold">{errorType}:</span>
+                  )}
                   {error ?? "—"}
                 </span>
               </span>
             ),
-            searchValue: `${e.eventTypeId ?? ""} ${error ?? ""}`,
+            searchValue: `${e.eventTypeId ?? ""} ${errorType ?? ""} ${error ?? ""}`,
           },
         ],
         [
@@ -600,22 +986,51 @@ export default function FailedMessages() {
                   {e.resubmitCount}
                 </Badge>
               ) : null,
-            searchValue: String(e.resubmitCount ?? 0),
+            searchValue: e.resubmitCount ?? 0,
           },
         ],
         [
           "reported",
           {
-            value: e.isReported ? (
-              <Badge
-                variant="info"
-                size="sm"
-                withDot={false}
-                title={e.reportedBy ? `Reported by ${e.reportedBy}` : undefined}
-              >
-                {e.ticketId || "Reported"}
-              </Badge>
-            ) : null,
+            value:
+              reportState.kind === "ticket" ? (
+                reportState.href ? (
+                  <a
+                    href={reportState.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={`${reportState.tooltip} — open ${reportState.ticketId}`}
+                    onClick={(ev) => ev.stopPropagation()}
+                  >
+                    <Badge
+                      variant="info"
+                      size="sm"
+                      withDot={false}
+                      className="font-mono hover:underline"
+                    >
+                      {reportState.ticketId}
+                    </Badge>
+                  </a>
+                ) : (
+                  <Badge
+                    variant="info"
+                    size="sm"
+                    withDot={false}
+                    title={reportState.tooltip}
+                  >
+                    {reportState.ticketId}
+                  </Badge>
+                )
+              ) : reportState.kind === "done" ? (
+                <Badge
+                  variant="info"
+                  size="sm"
+                  withDot={false}
+                  title={reportState.tooltip}
+                >
+                  Reported
+                </Badge>
+              ) : null,
             searchValue: e.isReported ? (e.ticketId ?? "reported") : "",
           },
         ],
@@ -623,14 +1038,14 @@ export default function FailedMessages() {
           "updated",
           {
             value: formatMoment(e.updatedAt, true),
-            searchValue: formatMoment(e.updatedAt) || "",
+            searchValue: e.updatedAt?.valueOf() ?? 0,
           },
         ],
         [
           "added",
           {
             value: formatMoment(e.enqueuedTimeUtc, true),
-            searchValue: formatMoment(e.enqueuedTimeUtc) || "",
+            searchValue: e.enqueuedTimeUtc?.valueOf() ?? 0,
           },
         ],
       ]),
@@ -645,6 +1060,10 @@ export default function FailedMessages() {
   const option = periodOption(applied.period);
   const custom = customRange(applied);
   const listWindow = selectedWindow(applied);
+  const winTotals = React.useMemo(
+    () => windowTotalsOf(histogram, listWindow),
+    [histogram, listWindow],
+  );
   const peak = (histogram?.buckets ?? []).reduce<
     api.FailedHistogramBucket | undefined
   >((best, b) => {
@@ -664,22 +1083,48 @@ export default function FailedMessages() {
   );
   const outsideRange =
     backlog !== undefined && unfiltered ? Math.max(0, backlog - inRange) : 0;
+  const pausedSelected = applied.endpointId.filter((id) =>
+    isEndpointPaused(pausedEndpoints, id),
+  );
   const stamp = (m: moment.Moment | Date | undefined) =>
     m ? moment(m).format("DD/MM/YYYY, HH:mm") : "…";
+  const refreshing = histogramLoading || listLoading || groupsLoading;
 
   const tabClass = (active: boolean) =>
-    active
-      ? "h-10 border-b-[3px] border-primary px-3 text-[17px] font-semibold text-foreground"
-      : "mb-1 h-8 rounded-[2px] border border-foreground px-4 text-[14px] text-foreground hover:bg-muted";
+    cn(
+      "h-9 border-b-2 px-3 text-[14px] font-semibold transition-colors",
+      active
+        ? "border-primary text-foreground"
+        : "border-transparent text-muted-foreground hover:border-border-strong hover:text-foreground",
+    );
 
   return (
     <Page
       title="Failed messages"
       subtitle="Unresolved failures across every endpoint you can read"
+      actions={
+        <div className="flex items-center gap-3">
+          {lastUpdated && (
+            <span className="font-mono text-xs text-muted-foreground">
+              Updated {moment(lastUpdated).format("HH:mm:ss")}
+            </span>
+          )}
+          <Button
+            size="sm"
+            variant="outline"
+            colorScheme="gray"
+            onClick={() => setRefresh((n) => n + 1)}
+            aria-label="Refresh failures"
+          >
+            {refreshing ? "Refreshing…" : "Refresh"}
+          </Button>
+        </div>
+      }
     >
       <div className="flex w-full flex-col gap-4">
         <FailedFilterPills
           value={applied}
+          showViewAs={view === "list"}
           statusCounts={
             totals
               ? {
@@ -690,121 +1135,217 @@ export default function FailedMessages() {
               : undefined
           }
           onApply={search}
-          onReset={resetFilters}
+          onReset={resetSearchFilters}
         />
-        <FailedSearchBox
-          value={applied}
-          onApply={search}
-        />
+        <FailedSearchBox value={applied} onApply={search} />
+
+        {pausedSelected.length > 0 && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-nb-md border border-status-warning/40 bg-status-warning/10 px-4 py-2.5 text-sm text-foreground"
+          >
+            <span>
+              Receive is paused on{" "}
+              <b>{pausedSelected.join(", ")}</b> — resubmitted messages will
+              wait until receive is resumed.
+            </span>
+            <Link
+              to="/Operations"
+              className="font-semibold text-primary-700 hover:underline"
+            >
+              Manage in Operations →
+            </Link>
+          </div>
+        )}
 
         <section
           aria-label="Failures over time"
           className="flex flex-col gap-2.5 rounded-lg border border-border bg-card px-5 pb-4 pt-4"
         >
-          <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border pb-2.5">
-            <div className="flex flex-wrap items-baseline gap-2">
-              <span className="text-[38px] font-medium leading-none tracking-tight">
-                {histogramLoading && !histogram
-                  ? "—"
-                  : inRange.toLocaleString()}
-              </span>
-              <span className="text-sm text-muted-foreground">
-                unresolved failure{inRange === 1 ? "" : "s"} between{" "}
-                <b className="text-foreground">{stamp(histogram?.from)}</b> and{" "}
-                <b className="text-foreground">{stamp(histogram?.to)}</b>
-              </span>
+          {histogramError ? (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-nb-md border border-status-danger/30 bg-status-danger-50 px-4 py-3 text-sm text-status-danger-ink dark:bg-red-950/30 dark:text-red-200"
+            >
+              <div>
+                <p className="m-0 font-semibold">
+                  Could not load failures over time
+                </p>
+                <p className="m-0 mt-0.5 text-xs opacity-90">
+                  {histogramError}
+                </p>
+              </div>
+              <Button
+                size="xs"
+                variant="outline"
+                colorScheme="gray"
+                onClick={() => setRefresh((n) => n + 1)}
+              >
+                Retry
+              </Button>
             </div>
-            <label className="flex items-center gap-2 text-[13.5px]">
-              Group by:
-              <Select
-                aria-label="Group chart by"
-                value={split}
-                onChange={(e) => narrow({ split: e.target.value })}
-                options={[
-                  { value: "status", label: "Status" },
-                  { value: "endpoint", label: "Endpoint" },
-                ]}
-                className="h-8 w-[150px] py-0"
-              />
-            </label>
-          </div>
-          {outsideRange > 0 && (
-            <span className="text-[13px] text-muted-foreground">
-              {outsideRange.toLocaleString()}
-              {custom ? "" : " older"} unresolved failure
-              {outsideRange === 1 ? "" : "s"} outside this range
-              {(custom || option.value !== api.Period._30d) && (
-                <>
-                  {" — "}
-                  <button
-                    type="button"
-                    className="font-semibold text-primary-700 hover:underline"
-                    onClick={() =>
-                      narrow({
-                        period: api.Period._30d,
-                        ...rangeParams(undefined),
-                        ...windowParams(undefined),
-                      })
-                    }
-                  >
-                    show 30d
-                  </button>
-                </>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border pb-2.5">
+                <div className="flex flex-wrap items-baseline gap-2">
+                  <span className="text-[38px] font-medium leading-none tracking-tight">
+                    {histogramLoading && !histogram
+                      ? "—"
+                      : (winTotals ? winTotals.total : inRange).toLocaleString()}
+                  </span>
+                  {winTotals ? (
+                    <span className="text-sm text-muted-foreground">
+                      unresolved failure{winTotals.total === 1 ? "" : "s"} in
+                      selected window (of{" "}
+                      <b className="text-foreground">
+                        {inRange.toLocaleString()}
+                      </b>{" "}
+                      between{" "}
+                      <b className="text-foreground">
+                        {stamp(histogram?.from)}
+                      </b>{" "}
+                      and{" "}
+                      <b className="text-foreground">{stamp(histogram?.to)}</b>)
+                    </span>
+                  ) : (
+                    <span className="text-sm text-muted-foreground">
+                      unresolved failure{inRange === 1 ? "" : "s"} between{" "}
+                      <b className="text-foreground">
+                        {stamp(histogram?.from)}
+                      </b>{" "}
+                      and{" "}
+                      <b className="text-foreground">{stamp(histogram?.to)}</b>
+                    </span>
+                  )}
+                </div>
+                <label className="flex items-center gap-2 text-[13.5px]">
+                  Group by:
+                  <Select
+                    aria-label="Group chart by"
+                    value={split}
+                    onChange={(e) => narrow({ split: e.target.value })}
+                    options={[
+                      { value: "status", label: "Status" },
+                      { value: "endpoint", label: "Endpoint" },
+                    ]}
+                    className="h-8 w-[150px] py-0"
+                  />
+                </label>
+              </div>
+              {outsideRange > 0 && (
+                <span className="text-[13px] text-muted-foreground">
+                  {outsideRange.toLocaleString()}
+                  {custom ? "" : " older"} unresolved failure
+                  {outsideRange === 1 ? "" : "s"} outside this range
+                  {(custom || option.value !== api.Period._30d) && (
+                    <>
+                      {" — "}
+                      <button
+                        type="button"
+                        className="font-semibold text-primary-700 hover:underline"
+                        onClick={() =>
+                          narrow({
+                            period: api.Period._30d,
+                            ...rangeParams(undefined),
+                            ...windowParams(undefined),
+                          })
+                        }
+                      >
+                        show 30d
+                      </button>
+                    </>
+                  )}
+                </span>
               )}
-            </span>
+              <FailedHistogram
+                histogram={histogram}
+                split={split}
+                window={listWindow}
+                onWindowChange={(w) => narrow(windowParams(w))}
+                isLoading={histogramLoading}
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-muted-foreground">
+                <span>
+                  Drag the handles, or click a bar, to narrow the list to a
+                  window.
+                </span>
+                {listWindow && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-primary-50 px-3 py-1 font-semibold text-primary-700">
+                    List window {moment(listWindow.from).format("DD/MM HH:mm")}–
+                    {moment(listWindow.to).format("DD/MM HH:mm")}
+                    <button
+                      type="button"
+                      aria-label="Clear time window"
+                      className="px-1 text-[15px]"
+                      onClick={() => narrow(windowParams(undefined))}
+                    >
+                      ×
+                    </button>
+                  </span>
+                )}
+              </div>
+              {histogram?.truncated && (
+                <p className="m-0 text-[12.5px] text-status-warning-ink">
+                  The chart stopped counting at the store&apos;s cap; counts are
+                  a lower bound.
+                </p>
+              )}
+              <FailedLegend
+                totals={totals}
+                status={applied.status}
+                onToggleStatus={(s) => {
+                  narrow({ status: toggleStatus(applied.status, s) });
+                }}
+                endpointsHint={
+                  peak
+                    ? `peak ${formatBucket(peak.start, histogram?.bucketMinutes ?? 60, peakEnd)}`
+                    : "no failures"
+                }
+                isLoading={histogramLoading}
+              />
+            </>
           )}
-          <FailedHistogram
-            histogram={histogram}
-            split={split}
-            window={listWindow}
-            onWindowChange={(w) => narrow(windowParams(w))}
-            isLoading={histogramLoading}
-          />
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-muted-foreground">
-            <span>
-              Drag the handles, or click a bar, to narrow the list to a window.
-            </span>
-            {listWindow && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-primary-50 px-3 py-1 font-semibold text-primary-700">
-                List window {moment(listWindow.from).format("DD/MM HH:mm")}–
-                {moment(listWindow.to).format("DD/MM HH:mm")}
-                <button
-                  type="button"
-                  aria-label="Clear time window"
-                  className="px-1 text-[15px]"
-                  onClick={() => narrow(windowParams(undefined))}
-                >
-                  ×
-                </button>
-              </span>
-            )}
-          </div>
-          {histogram?.truncated && (
-            <p className="m-0 text-[12.5px] text-status-warning-ink">
-              The chart stopped counting at the store&apos;s cap; counts are a
-              lower bound.
-            </p>
-          )}
-          <FailedLegend
-            totals={totals}
-            status={applied.status}
-            onToggleStatus={(s) => {
-              narrow({ status: toggleStatus(applied.status, s) });
-            }}
-            endpointsHint={
-              peak
-                ? `peak ${formatBucket(peak.start, histogram?.bucketMinutes ?? 60, peakEnd)}`
-                : "no failures"
-            }
-            isLoading={histogramLoading}
-          />
         </section>
 
-        <div className="mt-1 flex flex-wrap items-end justify-between gap-3">
+        {actionProgress && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex flex-col gap-1.5 rounded-nb-md border border-primary/30 bg-primary-50/70 px-4 py-2.5 text-sm dark:bg-primary-900/20"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-foreground">
+                {actionProgress.label} {actionProgress.completed.toLocaleString()}{" "}
+                of {actionProgress.total.toLocaleString()}…
+              </span>
+              <span className="font-mono text-xs text-muted-foreground">
+                {Math.round(
+                  (actionProgress.completed / Math.max(actionProgress.total, 1)) *
+                    100,
+                )}
+                %
+              </span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-border">
+              <div
+                className="h-full rounded-full bg-primary transition-[width] duration-150"
+                style={{
+                  width: `${Math.round(
+                    (actionProgress.completed /
+                      Math.max(actionProgress.total, 1)) *
+                      100,
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+        )}
+
+        <div className="mt-1 flex flex-wrap items-end justify-between gap-3 border-b border-border">
           <div
             role="tablist"
             aria-label="View"
-            className="flex flex-wrap items-end gap-3"
+            className="-mb-px flex flex-wrap items-end gap-1"
           >
             {[
               ["list", "Failures"] as const,
@@ -813,21 +1354,21 @@ export default function FailedMessages() {
               ...(histogram?.classificationsAvailable
                 ? CLASSIFICATION_TABS
                 : []),
-            ].map(([key, label]) => (
+            ].map(([tabKey, label]) => (
               <button
-                key={key}
+                key={tabKey}
                 type="button"
                 role="tab"
-                aria-selected={view === key}
-                className={tabClass(view === key)}
-                onClick={() => narrow({ view: key })}
+                aria-selected={view === tabKey}
+                className={tabClass(view === tabKey)}
+                onClick={() => narrow({ view: tabKey })}
               >
                 {label}
               </button>
             ))}
           </div>
           {view === "list" && (
-            <div className="flex flex-wrap items-center gap-4 pb-1 text-[13.5px]">
+            <div className="flex flex-wrap items-center gap-4 pb-2 text-[13.5px]">
               <label className="inline-flex cursor-pointer select-none items-center gap-2 text-muted-foreground">
                 <Checkbox
                   checked={hideReported}
@@ -845,20 +1386,61 @@ export default function FailedMessages() {
                 />
               )}
               <span className="text-muted-foreground">
-                <b className="text-foreground">Sort:</b> newest first (by last
-                failure)
+                {applied.display === "table" ? (
+                  <>
+                    <b className="text-foreground">Default:</b> newest first
+                    (click headers to sort loaded rows)
+                  </>
+                ) : (
+                  <>
+                    <b className="text-foreground">Sort:</b> newest first (by
+                    last failure)
+                  </>
+                )}
               </span>
             </div>
           )}
         </div>
 
-        {searchError ? (
+        {view === "list" && searchError ? (
           <div
             role="alert"
-            className="rounded-nb-md border border-border bg-card p-6"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-nb-md border border-border bg-card p-6"
           >
-            <p className="font-semibold">Search failed</p>
-            <p className="text-sm text-muted-foreground">{searchError}</p>
+            <div>
+              <p className="m-0 font-semibold">Search failed</p>
+              <p className="m-0 mt-1 text-sm text-muted-foreground">
+                {searchError}
+              </p>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              colorScheme="gray"
+              onClick={() => setRefresh((n) => n + 1)}
+            >
+              Retry
+            </Button>
+          </div>
+        ) : grouped && groupsError ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-nb-md border border-border bg-card p-6"
+          >
+            <div>
+              <p className="m-0 font-semibold">Could not group failures</p>
+              <p className="m-0 mt-1 text-sm text-muted-foreground">
+                {groupsError}
+              </p>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              colorScheme="gray"
+              onClick={() => setRefresh((n) => n + 1)}
+            >
+              Retry
+            </Button>
           </div>
         ) : grouped ? (
           <FailedErrorGroupsView
@@ -866,13 +1448,54 @@ export default function FailedMessages() {
             groups={errorGroups?.view === view ? errorGroups.groups : undefined}
             isLoading={groupsLoading}
             grouping={view}
-            onAct={act}
+            onAct={(action, evs) => executeAct(action, evs)}
+            onReport={(evs) => openReportModal(evs)}
+            onOpen={(ev) => setOpen(`${ev.endpointId}/${ev.eventId}`)}
+            openId={openId}
+            expandEventId={expandErrorEventId}
+            pausedEndpoints={pausedEndpoints}
+            canAct={canAct}
+            busy={busy}
           />
         ) : view === "endpoint" ? (
           <EndpointSummary
             totals={totals?.byEndpoint ?? []}
+            windowTotals={winTotals}
+            pausedEndpoints={pausedEndpoints}
             onShow={(endpointId) =>
               narrow({ endpointId: [endpointId], view: "list" })
+            }
+          />
+        ) : !listLoading && rows.length === 0 && hideReported && events.length > 0 ? (
+          <EmptyState
+            icon="◌"
+            title={`All ${events.length.toLocaleString()} loaded failures are reported`}
+            description={
+              continuationToken
+                ? "Unreported failures may exist on later pages, or you can show reported failures."
+                : "Every matching failure in this window is marked as reported."
+            }
+            action={
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {continuationToken && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    colorScheme="gray"
+                    onClick={() => void fetchPage(continuationToken, true)}
+                  >
+                    Load more
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  colorScheme="primary"
+                  onClick={() => setHideReported(false)}
+                >
+                  Show reported
+                </Button>
+              </div>
             }
           />
         ) : !listLoading && rows.length === 0 ? (
@@ -885,9 +1508,14 @@ export default function FailedMessages() {
           <FailedItemList
             events={visible}
             blocked={blocked}
+            pausedEndpoints={pausedEndpoints}
+            ticketLinkTemplate={ticketLinkTemplate}
+            canAct={canAct}
+            busy={busy}
             selected={selected}
             onSelectedChange={setSelected}
-            onAct={act}
+            onAct={(action, targets) => requestAct(action, targets)}
+            onReport={openReportModal}
             onOpen={(e) => setOpen(failureIdOf(e))}
             openId={openId}
             onNarrow={(field, value) => narrow({ [field]: value })}
@@ -919,6 +1547,7 @@ export default function FailedMessages() {
           />
         )}
       </div>
+
       <SidePanel
         isOpen={!!openTarget}
         onClose={() => setOpen(undefined)}
@@ -926,9 +1555,14 @@ export default function FailedMessages() {
       >
         {openTarget && (
           <FailureDetailPanel
-            key={openId}
+            key={`${openId}:${panelRefresh}`}
             endpointId={openTarget.endpointId}
             eventId={openTarget.eventId}
+            canAct={canAct(openTarget.endpointId)}
+            isEndpointPaused={isEndpointPaused(
+              pausedEndpoints,
+              openTarget.endpointId,
+            )}
             position={
               openIndex >= 0
                 ? {
@@ -942,21 +1576,130 @@ export default function FailedMessages() {
             onNext={onNextFailure}
             onClose={() => setOpen(undefined)}
             onAct={actFromPanel}
+            onReport={(e) => openReportModal([e])}
+            onChanged={() => setRefresh((n) => n + 1)}
             onShowSimilar={showSimilar}
           />
         )}
       </SidePanel>
+
+      <FailedActionConfirmModal
+        isOpen={!!pendingConfirm}
+        action={pendingConfirm?.action ?? "Resubmit"}
+        count={pendingConfirm?.targets.length ?? 0}
+        note={pendingConfirm?.note}
+        onClose={() => setPendingConfirm(undefined)}
+        onConfirm={() => {
+          if (!pendingConfirm) return;
+          const { action, targets, advancePanelTo } = pendingConfirm;
+          setPendingConfirm(undefined);
+          executeAct(action, targets, advancePanelTo);
+        }}
+      />
+
+      <ReportFailuresModal
+        isOpen={!!reportModal}
+        count={reportModal?.targets.length ?? 0}
+        initialTicketId={reportModal?.initialTicketId}
+        canClear={reportModal?.canClear}
+        onClose={() => setReportModal(undefined)}
+        onSubmit={(reported, ticketId) => {
+          if (!reportModal) return;
+          const targets = reportModal.targets;
+          setReportModal(undefined);
+          executeReport(targets, reported, ticketId);
+        }}
+      />
     </Page>
   );
 }
 
 function EndpointSummary({
   totals,
+  windowTotals,
+  pausedEndpoints,
   onShow,
 }: {
   totals: api.FailedEndpointTotals[];
+  windowTotals?: WindowTotals;
+  pausedEndpoints: ReadonlySet<string>;
   onShow: (endpointId: string) => void;
 }) {
+  const cell = "px-3 py-2.5";
+
+  if (windowTotals) {
+    const items = windowTotals.byEndpoint;
+    if (items.length === 0) {
+      return (
+        <EmptyState
+          icon="◌"
+          title="No failures in this window"
+          description="No endpoint has unresolved failures in the selected histogram window."
+        />
+      );
+    }
+    return (
+      <div className="flex flex-col gap-2">
+        <p className="m-0 text-xs text-muted-foreground">
+          Showing endpoint totals for the selected histogram window (clear the
+          list window for full-range status breakdown).
+        </p>
+        <table className="w-full border-collapse text-sm">
+          <thead>
+            <tr className="border-b border-border bg-muted text-left font-mono text-[11px] uppercase tracking-wide text-muted-foreground">
+              <th className={cn(cell, "font-medium")}>Endpoint</th>
+              <th className={cn(cell, "font-medium text-right")}>
+                In selected window
+              </th>
+              <th className={cell} />
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((t) => {
+              const paused = isEndpointPaused(pausedEndpoints, t.endpointId);
+              return (
+                <tr key={t.endpointId} className="border-b border-border">
+                  <td className={cell}>
+                    <span className="inline-flex items-center gap-2">
+                      <Link
+                        to={`/Endpoints/Details/${t.endpointId}?status=Failed&status=DeadLettered&status=Unsupported`}
+                        className="font-semibold hover:underline"
+                      >
+                        {t.endpointId}
+                      </Link>
+                      {paused && (
+                        <Badge
+                          variant="warning"
+                          size="sm"
+                          withDot={false}
+                          title="Receive is paused on this endpoint"
+                        >
+                          Paused
+                        </Badge>
+                      )}
+                    </span>
+                  </td>
+                  <td className={cn(cell, "text-right font-mono font-semibold")}>
+                    {t.total.toLocaleString()}
+                  </td>
+                  <td className={cn(cell, "text-right")}>
+                    <button
+                      type="button"
+                      onClick={() => onShow(t.endpointId)}
+                      className="rounded-md border border-border-strong px-3 py-1 text-[12px] font-semibold hover:bg-accent"
+                    >
+                      Show failures
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+
   if (totals.length === 0) {
     return (
       <EmptyState
@@ -966,7 +1709,7 @@ function EndpointSummary({
       />
     );
   }
-  const cell = "px-3 py-2.5";
+
   return (
     <table className="w-full border-collapse text-sm">
       <thead>
@@ -980,37 +1723,54 @@ function EndpointSummary({
         </tr>
       </thead>
       <tbody>
-        {totals.map((t) => (
-          <tr key={t.endpointId} className="border-b border-border">
-            <td className={cell}>
-              <Link
-                to={`/Endpoints/Details/${t.endpointId}?status=Failed&status=DeadLettered&status=Unsupported`}
-                className="font-semibold hover:underline"
-              >
-                {t.endpointId}
-              </Link>
-            </td>
-            <td className={cn(cell, "text-right font-mono")}>{t.failed}</td>
-            <td className={cn(cell, "text-right font-mono")}>
-              {t.deadLettered}
-            </td>
-            <td className={cn(cell, "text-right font-mono")}>
-              {t.unsupported}
-            </td>
-            <td className={cn(cell, "text-right font-mono font-semibold")}>
-              {(t.failed ?? 0) + (t.deadLettered ?? 0) + (t.unsupported ?? 0)}
-            </td>
-            <td className={cn(cell, "text-right")}>
-              <button
-                type="button"
-                onClick={() => onShow(t.endpointId!)}
-                className="rounded-md border border-border-strong px-3 py-1 text-[12px] font-semibold hover:bg-accent"
-              >
-                Show failures
-              </button>
-            </td>
-          </tr>
-        ))}
+        {totals.map((t) => {
+          const paused = isEndpointPaused(pausedEndpoints, t.endpointId);
+          return (
+            <tr key={t.endpointId} className="border-b border-border">
+              <td className={cell}>
+                <span className="inline-flex items-center gap-2">
+                  <Link
+                    to={`/Endpoints/Details/${t.endpointId}?status=Failed&status=DeadLettered&status=Unsupported`}
+                    className="font-semibold hover:underline"
+                  >
+                    {t.endpointId}
+                  </Link>
+                  {paused && (
+                    <Badge
+                      variant="warning"
+                      size="sm"
+                      withDot={false}
+                      title="Receive is paused on this endpoint"
+                    >
+                      Paused
+                    </Badge>
+                  )}
+                </span>
+              </td>
+              <td className={cn(cell, "text-right font-mono")}>{t.failed}</td>
+              <td className={cn(cell, "text-right font-mono")}>
+                {t.deadLettered}
+              </td>
+              <td className={cn(cell, "text-right font-mono")}>
+                {t.unsupported}
+              </td>
+              <td className={cn(cell, "text-right font-mono font-semibold")}>
+                {(t.failed ?? 0) +
+                  (t.deadLettered ?? 0) +
+                  (t.unsupported ?? 0)}
+              </td>
+              <td className={cn(cell, "text-right")}>
+                <button
+                  type="button"
+                  onClick={() => onShow(t.endpointId!)}
+                  className="rounded-md border border-border-strong px-3 py-1 text-[12px] font-semibold hover:bg-accent"
+                >
+                  Show failures
+                </button>
+              </td>
+            </tr>
+          );
+        })}
       </tbody>
     </table>
   );

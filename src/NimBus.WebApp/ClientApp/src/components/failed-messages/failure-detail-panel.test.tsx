@@ -20,7 +20,10 @@ const mocks = vi.hoisted(() => ({
   audits: vi.fn(),
   blocked: vi.fn(),
   resubmit: vi.fn(),
+  postAudit: vi.fn().mockResolvedValue(undefined),
   eventTypes: vi.fn().mockResolvedValue([]),
+  appStats: vi.fn().mockResolvedValue({}),
+  endpointMeta: vi.fn().mockResolvedValue({}),
 }));
 
 vi.mock("api-client", async () => {
@@ -32,14 +35,17 @@ vi.mock("api-client", async () => {
     getMessageAuditsEventId = mocks.audits;
     getEventBlockedId = mocks.blocked;
     postResubmitWithChangesEventIds = mocks.resubmit;
+    postMessageAudit = mocks.postAudit;
     getEventTypes = mocks.eventTypes;
+    getApiAppStats = mocks.appStats;
+    getEndpointsMetadataId = mocks.endpointMeta;
   }
   return { ...actual, Client: FakeClient, CookieAuth: () => ({}) };
 });
 
 // Failure intelligence calls its own endpoints; it has its own tests.
 vi.mock("components/event-details/intelligence-card", () => ({
-  default: () => null,
+  default: () => <div data-testid="intelligence-card-stub" />,
 }));
 
 const failed = new api.Event({
@@ -210,11 +216,78 @@ describe("FailureDetailPanel", () => {
     fireEvent.click(screen.getByLabelText("Next failure"));
     expect(props.onNext).toHaveBeenCalledTimes(1);
   });
+
+  it("renders IntelligenceCard outside Similar failures, exposes dead-letter properties, copy buttons, paused badge and RBAC gating", async () => {
+    mocks.event.mockResolvedValue(
+      new api.Event({
+        ...failed,
+        deadLetterReason: "MaxDeliveryCountExceeded",
+        deadLetterErrorDescription: "Exceeded 10 deliveries",
+        reason: "HandlerFault",
+        correlationId: "corr-99",
+      }),
+    );
+    const onReport = vi.fn();
+    renderPanel({ canAct: false, isEndpointPaused: true, onReport });
+
+    const propsRegion = await screen.findByRole("region", {
+      name: "Properties",
+    });
+    expect(within(propsRegion).getByText("MaxDeliveryCountExceeded")).toBeTruthy();
+    expect(within(propsRegion).getByText("Exceeded 10 deliveries")).toBeTruthy();
+    expect(within(propsRegion).getByText("HandlerFault")).toBeTruthy();
+    expect(
+      within(propsRegion).getByRole("button", { name: "Copy event id" }),
+    ).toBeTruthy();
+    expect(
+      within(propsRegion).getByRole("button", { name: "Copy correlation id" }),
+    ).toBeTruthy();
+
+    // IntelligenceCard sits outside Similar failures
+    const similar = screen.getByRole("region", { name: "Similar failures" });
+    expect(within(similar).queryByTestId("intelligence-card-stub")).toBeNull();
+    expect(screen.getByTestId("intelligence-card-stub")).toBeTruthy();
+
+    // Paused endpoint badge & read-only RBAC notice + disabled buttons
+    expect(screen.getByText("Endpoint paused")).toBeTruthy();
+    expect(screen.getByText(/Read-only view/)).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: "Resubmit" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: "Skip" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: "Report" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+
+  it("saves an operator comment and reloads audits", async () => {
+    renderPanel();
+    await screen.findByRole("region", { name: "Properties" });
+
+    fireEvent.change(screen.getByLabelText("Comment"), {
+      target: { value: "Investigating upstream 503" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
+
+    await waitFor(() =>
+      expect(mocks.postAudit).toHaveBeenCalledWith(
+        "b5ec63b6",
+        expect.objectContaining({ comment: "Investigating upstream 503" }),
+      ),
+    );
+    await waitFor(() => expect(mocks.audits).toHaveBeenCalledTimes(2));
+  });
 });
 
-it("edits and resubmits in the drawer without leaving the page", async () => {
+it("edits and resubmits in the drawer without leaving the page and notifies parent", async () => {
   mocks.resubmit.mockResolvedValue(undefined);
-  const props = renderPanel();
+  const onChanged = vi.fn();
+  const props = renderPanel({ onChanged });
   await screen.findByRole("region", { name: "Properties" });
   fireEvent.click(
     screen.getByRole("button", { name: /Resubmit with changes/ }),
@@ -239,6 +312,7 @@ it("edits and resubmits in the drawer without leaving the page", async () => {
     ),
   );
   expect(await screen.findByText(/Resubmission accepted/)).toBeTruthy();
+  expect(onChanged).toHaveBeenCalledTimes(1);
   expect(
     (screen.getByRole("button", { name: "Resubmit" }) as HTMLButtonElement)
       .disabled,

@@ -528,7 +528,9 @@ function RowActionsMenu({
           <DropdownItem
             key={action.name}
             title={action.description}
+            disabled={action.disabled}
             onSelect={() => {
+              if (action.disabled) return;
               try {
                 action.onClick();
               } finally {
@@ -627,15 +629,21 @@ function TableRow({
 }) {
   const navigate = useNavigate();
 
+  const clickable = Boolean(rowData.onClick || rowData.route);
+
   const handleRowClick = (e: React.MouseEvent) => {
-    if (!rowData.route || isInteractiveTarget(e)) return;
+    if (!clickable || isInteractiveTarget(e)) return;
     // Ctrl (Win/Linux) or Cmd (macOS) click -> open in a new tab, like a
     // real link.
-    if (e.ctrlKey || e.metaKey) {
+    if ((e.ctrlKey || e.metaKey) && rowData.route) {
       openRowInNewTab(rowData.route);
       return;
     }
-    navigate(rowData.route);
+    if (rowData.onClick) {
+      rowData.onClick(rowData);
+      return;
+    }
+    if (rowData.route) navigate(rowData.route);
   };
 
   // Middle-click never fires onClick; handle it here. Guard button === 1 so a
@@ -652,9 +660,9 @@ function TableRow({
         "group hover:bg-primary-tint dark:hover:bg-primary/15 transition-colors",
         rowData.tone === "reported" && "bg-green-50/60 dark:bg-green-900/15",
         row.getIsSelected() && "bg-primary-50 dark:bg-primary/10",
-        rowData.route && "cursor-pointer",
+        clickable && "cursor-pointer",
       )}
-      onClick={rowData.route ? handleRowClick : undefined}
+      onClick={clickable ? handleRowClick : undefined}
       onAuxClick={rowData.route ? handleRowAuxClick : undefined}
       title={rowData.hoverText}
     >
