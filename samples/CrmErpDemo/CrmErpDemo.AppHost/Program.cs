@@ -615,6 +615,12 @@ if (loadTest is not null)
            .WithEnvironment("LoadTest__StoreProvider", storageProvider);
     }
 
+    // The pipeline path's two endpoints: the provisioner creates their topics, and nimbus-ops
+    // lists them. Both otherwise use the demo catalog, which the load-test catalog extends.
+    provisioner.WithEnvironment("LoadTest__Enabled", "true");
+    nimbusOps.WithEnvironment(
+        "NimBus__PlatformType", typeof(CrmErpDemo.Contracts.LoadTest.CrmErpLoadTestPlatformConfiguration).FullName!);
+
     // Recurring partner leads would add traffic the tool did not send.
     partnerPortal.WithEnvironment("PARTNER_PUBLISH_LEADS", "false");
     crmApi.WithEnvironment("PARTNER_PUBLISH_LEADS", "false");

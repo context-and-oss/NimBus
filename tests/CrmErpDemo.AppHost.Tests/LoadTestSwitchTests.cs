@@ -111,6 +111,29 @@ public sealed class LoadTestSwitchTests
     }
 
     [TestMethod]
+    [DataRow("shipped")]
+    [DataRow("tuned")]
+    public async Task Either_preset_selects_the_load_test_catalog(string preset)
+    {
+        await using var builder = await CreateAsync("--NIMBUS_LOADTEST=true", $"--NIMBUS_LOADTEST_PRESET={preset}");
+
+        Assert.AreEqual("true", (await EnvironmentOf(builder, "provisioner"))["LoadTest__Enabled"]);
+        Assert.AreEqual(
+            typeof(global::CrmErpDemo.Contracts.LoadTest.CrmErpLoadTestPlatformConfiguration).FullName,
+            (await EnvironmentOf(builder, "nimbus-ops"))["NimBus__PlatformType"]);
+    }
+
+    [TestMethod]
+    public async Task Switch_off_keeps_the_demo_catalog()
+    {
+        await using var builder = await DistributedApplicationTestingBuilder.CreateAsync<AppHost::Projects.CrmErpDemo_AppHost>();
+
+        Assert.AreEqual(
+            typeof(global::CrmErpDemo.Contracts.CrmErpPlatformConfiguration).FullName,
+            (await EnvironmentOf(builder, "nimbus-ops"))["NimBus__PlatformType"]);
+    }
+
+    [TestMethod]
     public async Task Individual_overrides_apply_on_top_of_the_preset()
     {
         await using var builder = await CreateAsync(
