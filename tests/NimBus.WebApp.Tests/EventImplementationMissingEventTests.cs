@@ -115,6 +115,29 @@ public sealed class EventImplementationMissingEventTests
         Assert.IsNull(manager.EventTypeId);
     }
 
+    [TestMethod]
+    public async Task GetEventIdAsync_attaches_endpoint_scoped_report_metadata()
+    {
+        var store = new InMemoryMessageStore();
+        await store.UploadFailedMessage("evt-1", "sess-1", "Crm", new NimBus.MessageStore.UnresolvedEvent
+        {
+            EventId = "evt-1",
+            SessionId = "sess-1",
+            EndpointId = "Crm",
+            LastMessageId = "m-1",
+            EventTypeId = "OrderPlaced",
+        });
+        await store.SetEventReport("Crm", "evt-1", isReported: true, reportedBy: "alice", ticketId: "OPS-42");
+
+        var response = await Create(store).GetEventIdAsync("evt-1", "Crm");
+
+        Assert.IsNotNull(response.Value);
+        Assert.IsTrue(response.Value.IsReported);
+        Assert.AreEqual("OPS-42", response.Value.TicketId);
+        Assert.AreEqual("alice", response.Value.ReportedBy);
+        Assert.IsNotNull(response.Value.ReportedAtUtc);
+    }
+
     private static void AssertMessageNotFound(IActionResult result)
     {
         var notFound = result as NotFoundObjectResult;

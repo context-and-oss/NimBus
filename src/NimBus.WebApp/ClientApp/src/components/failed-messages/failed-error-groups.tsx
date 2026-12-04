@@ -14,6 +14,7 @@ import {
 import { FailedActionConfirmModal } from "components/failed-messages/failed-action-modals";
 import { failureRouteOf } from "components/failed-messages/failed-item-list";
 import { isEndpointPaused } from "functions/failed-messages.functions";
+import { reportedCellState } from "functions/reported.functions";
 import { cn } from "lib/utils";
 
 /** What the top level of the grouping is. */
@@ -37,7 +38,7 @@ const GROUPING_HEADER: Record<FailedGrouping, string> = {
 };
 
 // Saved guidance is a record of the analysis, not a current instruction (spec 043 §6).
-const SAVED_RESULT_NOTE =
+export const SAVED_RESULT_NOTE =
   "Saved results describe each failure when it was analyzed.";
 
 export interface FailedErrorGroupsProps {
@@ -57,6 +58,8 @@ export interface FailedErrorGroupsProps {
   expandEventId?: string;
   /** Lower-cased endpoint IDs whose receive subscription is disabled. */
   pausedEndpoints?: ReadonlySet<string>;
+  /** Site-level ticket deep-link template (optional). */
+  ticketLinkTemplate?: string;
   /** Whether the current user can run mutating actions on an endpoint. */
   canAct?: (endpointId: string | undefined) => boolean;
   /** Disables action triggers while a batch command is in flight. */
@@ -177,14 +180,19 @@ function GroupActions({
         <button
           type="button"
           disabled={disabled}
-          title={disabledTitle ?? "Mark as reported"}
+          title={
+            disabledTitle ??
+            (events.length === 1 && events[0].isReported
+              ? "Edit or clear reported ticket"
+              : "Mark as reported")
+          }
           onClick={(e) => {
             e.stopPropagation();
             if (!disabled) onReport(writable);
           }}
           className="rounded-md border border-border px-2 py-1 text-[12px] font-semibold text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
         >
-          Report
+          {events.length === 1 && events[0].isReported ? "Reported…" : "Report"}
         </button>
       )}
     </div>
@@ -227,6 +235,7 @@ export default function FailedErrorGroupsView({
   openId,
   expandEventId,
   pausedEndpoints,
+  ticketLinkTemplate,
   canAct = () => true,
   busy = false,
 }: FailedErrorGroupsProps) {
@@ -333,6 +342,15 @@ export default function FailedErrorGroupsView({
     const rowId = `${ev.endpointId}/${ev.eventId}`;
     const route = failureRouteOf(ev);
     const isRowOpen = openId === rowId;
+    const reportState = reportedCellState({
+      isReported: ev.isReported,
+      ticketId: ev.ticketId ?? undefined,
+      reportedBy: ev.reportedBy ?? undefined,
+      reportedAtFormatted: ev.reportedAtUtc
+        ? formatMoment(ev.reportedAtUtc)
+        : undefined,
+      ticketLinkTemplate,
+    });
     return (
       <tr
         key={rowId}
@@ -350,7 +368,7 @@ export default function FailedErrorGroupsView({
       >
         {/* Cells line up with the group columns: failure | – | endpoint | event type | updated | error */}
         <td className={cn(cell, indent)}>
-          <span className="flex min-w-0 items-center gap-2">
+          <span className="flex min-w-0 flex-wrap items-center gap-2">
             <Link
               to={route}
               onClick={(e) => {
@@ -372,6 +390,44 @@ export default function FailedErrorGroupsView({
             <Badge variant={statusVariant(ev.resolutionStatus)} size="sm">
               {ev.resolutionStatus}
             </Badge>
+            {reportState.kind === "ticket" &&
+              (reportState.href ? (
+                <a
+                  href={reportState.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={`${reportState.tooltip} — open ${reportState.ticketId}`}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <Badge
+                    variant="info"
+                    size="sm"
+                    withDot={false}
+                    className="font-mono hover:underline"
+                  >
+                    {reportState.ticketId}
+                  </Badge>
+                </a>
+              ) : (
+                <Badge
+                  variant="info"
+                  size="sm"
+                  withDot={false}
+                  title={reportState.tooltip}
+                >
+                  {reportState.ticketId}
+                </Badge>
+              ))}
+            {reportState.kind === "done" && (
+              <Badge
+                variant="info"
+                size="sm"
+                withDot={false}
+                title={reportState.tooltip}
+              >
+                Reported
+              </Badge>
+            )}
           </span>
           {(ev.category || ev.guidance) && (
             <div className="mt-1 truncate text-[11.5px] text-muted-foreground">

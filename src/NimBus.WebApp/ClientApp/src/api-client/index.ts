@@ -16179,6 +16179,14 @@ export class FailedEventRef implements IFailedEventRef {
     guidance?: string | undefined;
     /** Saved fault origin. */
     faultOrigin?: string | undefined;
+    /** True when an operator has marked this failure as reported on its endpoint. */
+    isReported?: boolean;
+    /** Optional ticket reference attached to the report marker. */
+    ticketId?: string | undefined;
+    /** Operator who marked the failure as reported. */
+    reportedBy?: string | undefined;
+    /** UTC timestamp when the failure was marked as reported. */
+    reportedAtUtc?: moment.Moment | undefined;
 
     [key: string]: any;
 
@@ -16209,6 +16217,10 @@ export class FailedEventRef implements IFailedEventRef {
             this.category = _data["category"];
             this.guidance = _data["guidance"];
             this.faultOrigin = _data["faultOrigin"];
+            this.isReported = _data["isReported"];
+            this.ticketId = _data["ticketId"];
+            this.reportedBy = _data["reportedBy"];
+            this.reportedAtUtc = _data["reportedAtUtc"] ? moment(_data["reportedAtUtc"].toString()) : undefined as any;
         }
     }
 
@@ -16237,6 +16249,10 @@ export class FailedEventRef implements IFailedEventRef {
         data["category"] = this.category;
         data["guidance"] = this.guidance;
         data["faultOrigin"] = this.faultOrigin;
+        data["isReported"] = this.isReported;
+        data["ticketId"] = this.ticketId;
+        data["reportedBy"] = this.reportedBy;
+        data["reportedAtUtc"] = this.reportedAtUtc ? this.reportedAtUtc.toISOString() : undefined as any;
         return data;
     }
 
@@ -16264,6 +16280,14 @@ export interface IFailedEventRef {
     guidance?: string | undefined;
     /** Saved fault origin. */
     faultOrigin?: string | undefined;
+    /** True when an operator has marked this failure as reported on its endpoint. */
+    isReported?: boolean;
+    /** Optional ticket reference attached to the report marker. */
+    ticketId?: string | undefined;
+    /** Operator who marked the failure as reported. */
+    reportedBy?: string | undefined;
+    /** UTC timestamp when the failure was marked as reported. */
+    reportedAtUtc?: moment.Moment | undefined;
 
     [key: string]: any;
 }

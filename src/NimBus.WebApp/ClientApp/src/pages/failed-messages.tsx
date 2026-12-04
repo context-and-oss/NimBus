@@ -33,6 +33,7 @@ import {
 import { SidePanel } from "components/ui/side-panel";
 import FailedErrorGroupsView, {
   GROUPING_PERSPECTIVE,
+  SAVED_RESULT_NOTE,
   type FailedGrouping,
 } from "components/failed-messages/failed-error-groups";
 import { useAccess } from "hooks/use-access";
@@ -280,6 +281,11 @@ export default function FailedMessages() {
   // True from the start of a fresh (non-append) list load until it settles, so the Hide
   // reported refill never appends with the previous query's continuation token.
   const freshLoadPending = React.useRef(false);
+  // Deduplicates concurrent append fetches (auto-refill, Load more, SidePanel Next) per token.
+  const inFlightAppendTokenRef = React.useRef<string | undefined>(undefined);
+  // Shared in-flight lock so Table, Item list, Error groups, and SidePanel never overlap batches.
+  const batchInFlightRef = React.useRef(false);
+  const [actionBusy, setActionBusy] = React.useState(false);
 
   const key = searchKey(applied);
   // Changes to the brushed window (or a legacy bar link) reload the list, not the chart.
@@ -386,6 +392,12 @@ export default function FailedMessages() {
 
   const fetchPage = React.useCallback(
     async (token: string | undefined, append: boolean) => {
+      if (append) {
+        if (!token || inFlightAppendTokenRef.current === token) return;
+        inFlightAppendTokenRef.current = token;
+      } else {
+        inFlightAppendTokenRef.current = undefined;
+      }
       const current = append ? ticket.current : ++ticket.current;
       if (!append) freshLoadPending.current = true;
       setListLoading(true);
@@ -412,6 +424,9 @@ export default function FailedMessages() {
           if (!append) setEvents([]);
         }
       } finally {
+        if (append && inFlightAppendTokenRef.current === token) {
+          inFlightAppendTokenRef.current = undefined;
+        }
         if (current === ticket.current) {
           setListLoading(false);
           if (!append) freshLoadPending.current = false;
@@ -490,17 +505,23 @@ export default function FailedMessages() {
       targets: ActionTarget[],
       advancePanelTo?: string | null,
     ) => {
+      if (batchInFlightRef.current) return;
       const valid = targets.filter((t) => t.eventId && t.lastMessageId);
       if (valid.length === 0) return;
 
-      const ids = new Set(valid.map((t) => t.eventId));
-      const removedByEventId = new Map<string, api.Event>();
+      batchInFlightRef.current = true;
+      setActionBusy(true);
+
+      const targetKey = (t: Pick<ActionTarget, "endpointId" | "eventId">) =>
+        `${t.endpointId ?? ""}/${t.eventId ?? ""}`;
+      const keys = new Set(valid.map(targetKey));
+      const removedByKey = new Map<string, api.Event>();
       setEvents((prev) => {
         for (const e of prev) {
-          if (e.eventId && ids.has(e.eventId))
-            removedByEventId.set(e.eventId, e);
+          const k = failureIdOf(e);
+          if (keys.has(k)) removedByKey.set(k, e);
         }
-        return prev.filter((e) => !ids.has(e.eventId));
+        return prev.filter((e) => !keys.has(failureIdOf(e)));
       });
       setSelected(new Set());
       if (advancePanelTo !== undefined) {
@@ -523,23 +544,27 @@ export default function FailedMessages() {
           if (total > 1) setActionProgress({ label: verb, completed, total });
         },
       ).then((results) => {
+        batchInFlightRef.current = false;
+        setActionBusy(false);
         setActionProgress(undefined);
         const rejected: PromiseRejectedResult[] = [];
-        const failedIds = new Set<string>();
+        const failedKeys = new Set<string>();
         results.forEach((r, idx) => {
           if (r.status === "rejected") {
             rejected.push(r);
-            const id = valid[idx].eventId;
-            if (id) failedIds.add(id);
+            failedKeys.add(targetKey(valid[idx]));
           }
         });
-        // Restore any rows whose request failed (e.g. 403/503) so they don't silently vanish.
-        if (failedIds.size > 0 && removedByEventId.size > 0) {
+        // Restore any rows whose request failed (e.g. 403/503) keyed by endpoint+event so
+        // multi-endpoint failures of the same eventId never collide.
+        if (failedKeys.size > 0 && removedByKey.size > 0) {
           setEvents((prev) => {
-            const existing = new Set(prev.map((e) => e.eventId));
-            const restored = [...failedIds]
-              .map((id) => removedByEventId.get(id))
-              .filter((e): e is api.Event => !!e && !existing.has(e.eventId));
+            const existing = new Set(prev.map(failureIdOf));
+            const restored = [...failedKeys]
+              .map((k) => removedByKey.get(k))
+              .filter(
+                (e): e is api.Event => !!e && !existing.has(failureIdOf(e)),
+              );
             return restored.length > 0 ? [...restored, ...prev] : prev;
           });
         }
@@ -580,7 +605,9 @@ export default function FailedMessages() {
       action: FailureAction,
       targets: ActionTarget[],
       advancePanelTo?: string | null,
+      extraNote?: string,
     ) => {
+      if (batchInFlightRef.current) return;
       const valid = targets.filter((t) => t.eventId && t.lastMessageId);
       if (valid.length === 0) return;
       const writable = valid.filter((t) => canAct(t.endpointId));
@@ -591,10 +618,14 @@ export default function FailedMessages() {
         return;
       }
       const skipped = valid.length - writable.length;
-      const note =
-        skipped > 0
-          ? `${skipped} failure${skipped === 1 ? "" : "s"} on read-only endpoints will not be changed.`
-          : undefined;
+      const notes: string[] = [];
+      if (extraNote) notes.push(extraNote);
+      if (skipped > 0) {
+        notes.push(
+          `${skipped} failure${skipped === 1 ? "" : "s"} on read-only endpoints will not be changed.`,
+        );
+      }
+      const note = notes.length > 0 ? notes.join(" ") : undefined;
 
       if (action === "Skip" || writable.length > 1) {
         setPendingConfirm({
@@ -612,6 +643,7 @@ export default function FailedMessages() {
 
   const openReportModal = React.useCallback(
     (targets: ReportTarget[]) => {
+      if (batchInFlightRef.current) return;
       const writable = targets.filter(
         (t) => t.eventId && t.endpointId && canAct(t.endpointId),
       );
@@ -640,8 +672,12 @@ export default function FailedMessages() {
       onlyIfUnmarked = false,
     ) => {
       const conditional = reported && onlyIfUnmarked;
+      if (batchInFlightRef.current) return;
       const valid = targets.filter((t) => t.eventId && t.endpointId);
       if (valid.length === 0) return;
+
+      batchInFlightRef.current = true;
+      setActionBusy(true);
 
       const label = reported ? "Reporting" : "Clearing report on";
       if (valid.length > 1) {
@@ -661,6 +697,8 @@ export default function FailedMessages() {
           if (total > 1) setActionProgress({ label, completed, total });
         },
       ).then((results) => {
+        batchInFlightRef.current = false;
+        setActionBusy(false);
         setActionProgress(undefined);
         const succeededKeys = new Set<string>();
         const rejected: PromiseRejectedResult[] = [];
@@ -686,6 +724,7 @@ export default function FailedMessages() {
         }
 
         if (succeededKeys.size > 0) {
+          const nowMoment = moment();
           setEvents((prev) =>
             prev.map((e) => {
               if (!succeededKeys.has(failureIdOf(e))) return e;
@@ -693,10 +732,47 @@ export default function FailedMessages() {
                 ...e,
                 isReported: reported,
                 ticketId: reported ? (ticketId ?? undefined) : undefined,
-                reportedAtUtc: reported ? moment() : undefined,
+                reportedAtUtc: reported ? nowMoment : undefined,
               });
             }),
           );
+          setErrorGroups((prev) => {
+            if (!prev?.groups?.groups) return prev;
+            return {
+              ...prev,
+              groups: new api.FailedErrorGroups({
+                ...prev.groups,
+                groups: prev.groups.groups.map(
+                  (g) =>
+                    new api.FailedErrorGroup({
+                      ...g,
+                      subGroups: (g.subGroups ?? []).map(
+                        (sub) =>
+                          new api.FailedErrorSubGroup({
+                            ...sub,
+                            events: (sub.events ?? []).map((ev) => {
+                              if (
+                                !succeededKeys.has(
+                                  `${ev.endpointId}/${ev.eventId}`,
+                                )
+                              )
+                                return ev;
+                              return new api.FailedEventRef({
+                                ...ev,
+                                isReported: reported,
+                                ticketId: reported
+                                  ? (ticketId ?? undefined)
+                                  : undefined,
+                                reportedAtUtc: reported ? nowMoment : undefined,
+                              });
+                            }),
+                          }),
+                      ),
+                    }),
+                ),
+              }),
+            };
+          });
           if (openId && succeededKeys.has(openId)) {
             setPanelRefresh((n) => n + 1);
           }
@@ -773,7 +849,7 @@ export default function FailedMessages() {
     fetchPage,
   ]);
 
-  const busy = Boolean(actionProgress);
+  const busy = actionBusy || Boolean(actionProgress);
 
   const bodyActions = (e: api.Event): ITableBodyAction[] => {
     const writable = canAct(e.endpointId);
@@ -817,9 +893,22 @@ export default function FailedMessages() {
     ];
   };
 
+  const tableHeadDisabledReason = (selectedRows: ITableRow[]) => {
+    if (busy) return "Another action is in progress";
+    if (selectedRows.length === 0) return undefined;
+    const ids = new Set(selectedRows.map((r) => r.id));
+    const hasWritable = events.some(
+      (e) => ids.has(failureIdOf(e)) && canAct(e.endpointId),
+    );
+    return hasWritable
+      ? undefined
+      : "Requires Contributor access on the selected endpoints";
+  };
+
   const headActions: ITableHeadAction[] = [
     ...(["Resubmit", "Skip"] as const).map((name) => ({
       name,
+      disabledReason: tableHeadDisabledReason,
       onClick: (selectedRows: ITableRow[]) => {
         const ids = new Set(selectedRows.map((r) => r.id));
         requestAct(
@@ -831,6 +920,7 @@ export default function FailedMessages() {
     })),
     {
       name: "Report",
+      disabledReason: tableHeadDisabledReason,
       onClick: (selectedRows: ITableRow[]) => {
         const ids = new Set(selectedRows.map((r) => r.id));
         openReportModal(events.filter((e) => ids.has(failureIdOf(e))));
@@ -873,6 +963,8 @@ export default function FailedMessages() {
     openIndex > 0
       ? () => setOpen(failureIdOf(visible[openIndex - 1]), true)
       : undefined;
+  const isClassificationView =
+    view === "cause" || view === "guidance" || view === "origin";
   const actFromPanel = (action: FailureAction, e: api.Event) => {
     // Move on to the neighbour once the action is confirmed/executed. A failure opened from
     // outside the loaded list (a grouped view, a deep link) has no neighbour: close the panel.
@@ -884,7 +976,12 @@ export default function FailedMessages() {
       neighbour && failureIdOf(neighbour) !== failureIdOf(e)
         ? failureIdOf(neighbour)
         : null;
-    requestAct(action, [e], nextId);
+    requestAct(
+      action,
+      [e],
+      nextId,
+      isClassificationView ? SAVED_RESULT_NOTE : undefined,
+    );
   };
   const showSimilar = (e: api.Event) => {
     setExpandErrorEventId(e.eventId);
@@ -1495,6 +1592,7 @@ export default function FailedMessages() {
             openId={openId}
             expandEventId={expandErrorEventId}
             pausedEndpoints={pausedEndpoints}
+            ticketLinkTemplate={ticketLinkTemplate}
             canAct={canAct}
             busy={busy}
           />
@@ -1603,6 +1701,7 @@ export default function FailedMessages() {
             endpointId={openTarget.endpointId}
             eventId={openTarget.eventId}
             canAct={canAct(openTarget.endpointId)}
+            busy={busy}
             isEndpointPaused={isEndpointPaused(
               pausedEndpoints,
               openTarget.endpointId,

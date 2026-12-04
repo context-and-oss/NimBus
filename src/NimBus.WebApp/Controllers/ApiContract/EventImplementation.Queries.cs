@@ -97,6 +97,7 @@ public partial class EventImplementation
             if (unresolvedEvent is null)
                 return new NotFoundObjectResult("Event not found");
             var result = Mapper.EventFromMessageStoreEvent(unresolvedEvent);
+            await EventRowEnrichment.AttachAsync(messageStore, logger, result.EndpointId ?? endpoint, [result]);
 
             // The Payload shown on the detail page must be the inbound *event
             // request* — the original EventRequest, or the latest

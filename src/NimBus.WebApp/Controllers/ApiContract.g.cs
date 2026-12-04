@@ -13766,6 +13766,10 @@ namespace NimBus.WebApp.ManagementApi
         private string _category;
         private string _guidance;
         private string _faultOrigin;
+        private bool _isReported;
+        private string _ticketId;
+        private string _reportedBy;
+        private System.DateTime? _reportedAtUtc;
 
         [Newtonsoft.Json.JsonProperty("eventId", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string EventId    {
@@ -13928,6 +13932,70 @@ namespace NimBus.WebApp.ManagementApi
                 if (_faultOrigin != value)
                 {
                     _faultOrigin = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// True when an operator has marked this failure as reported on its endpoint.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("isReported", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool IsReported    {
+            get { return _isReported; }
+            set
+            {
+                if (_isReported != value)
+                {
+                    _isReported = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Optional ticket reference attached to the report marker.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("ticketId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string TicketId    {
+            get { return _ticketId; }
+            set
+            {
+                if (_ticketId != value)
+                {
+                    _ticketId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Operator who marked the failure as reported.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("reportedBy", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string ReportedBy    {
+            get { return _reportedBy; }
+            set
+            {
+                if (_reportedBy != value)
+                {
+                    _reportedBy = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// UTC timestamp when the failure was marked as reported.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("reportedAtUtc", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTime? ReportedAtUtc    {
+            get { return _reportedAtUtc; }
+            set
+            {
+                if (_reportedAtUtc != value)
+                {
+                    _reportedAtUtc = value;
                     RaisePropertyChanged();
                 }
             }

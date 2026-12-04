@@ -213,6 +213,44 @@ describe("FailedErrorGroupsView", () => {
     expect(screen.queryByText("cccc3333…")).toBeNull();
   });
 
+  it("renders reported ticket deep-links and Reported… label on enriched grouped rows", () => {
+    const reportedRef = new api.FailedEventRef({
+      ...ref("dddd4444", "Erp"),
+      isReported: true,
+      ticketId: "OPS-88",
+      reportedBy: "alice",
+    });
+    const onReport = vi.fn();
+    renderView({
+      groups: new api.FailedErrorGroups({
+        total: 1,
+        truncated: false,
+        groups: [
+          new api.FailedErrorGroup({
+            errorCategory: "Unsupported",
+            count: 1,
+            endpoints: ["Erp"],
+            eventTypes: ["OrderPlaced"],
+            latestOccurrence: moment("2026-09-25T09:00:00Z"),
+            exampleErrorText: "Unsupported: no handler",
+            subGroups: [sub("Unsupported: no handler", [reportedRef])],
+          }),
+        ],
+      }),
+      ticketLinkTemplate: "https://tickets.example.com/{ticket}",
+      onReport,
+    });
+
+    fireEvent.click(screen.getByText("Unsupported"));
+    const link = screen.getByText("OPS-88").closest("a");
+    expect(link?.getAttribute("href")).toBe(
+      "https://tickets.example.com/OPS-88",
+    );
+    const expandedRow = screen.getByText("dddd4444…").closest("tr")!;
+    fireEvent.click(within(expandedRow).getByRole("button", { name: "Reported…" }));
+    expect(onReport).toHaveBeenCalledWith([reportedRef]);
+  });
+
   it("pages a large pattern twenty failures at a time", () => {
     const many = Array.from({ length: 25 }, (_, i) =>
       ref(`e${String(i).padStart(7, "0")}`),

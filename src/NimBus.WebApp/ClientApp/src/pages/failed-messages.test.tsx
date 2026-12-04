@@ -11,7 +11,7 @@ import {
 import { MemoryRouter } from "react-router-dom";
 import moment from "moment";
 import * as api from "api-client";
-import type { ITableRow } from "components/data-table";
+import type { ITableHeadAction, ITableRow } from "components/data-table";
 import { ToastProvider } from "components/ui";
 // Imported once with the file (the mocks are hoisted above it), so no test's timeout pays for
 // transforming the page's module graph.
@@ -32,15 +32,23 @@ const mocks = vi.hoisted(() => ({
   nextOnShow: undefined as string | undefined,
 }));
 
-const captured: { rows?: ITableRow[] } = {};
+const captured: {
+  rows?: ITableRow[];
+  headActions?: ITableHeadAction[];
+  panelBusy?: boolean;
+} = {};
 vi.mock("components/data-table", async () => {
   const actual = await vi.importActual<typeof import("components/data-table")>(
     "components/data-table",
   );
   return {
     ...actual,
-    default: (props: { rows: ITableRow[] }) => {
+    default: (props: {
+      rows: ITableRow[];
+      headActions?: ITableHeadAction[];
+    }) => {
       captured.rows = props.rows;
+      captured.headActions = props.headActions;
       return <div data-testid="data-table-stub" />;
     },
   };
@@ -84,58 +92,77 @@ vi.mock("components/failed-messages/failure-detail-panel", async () => {
   const { useLayoutEffect } =
     await vi.importActual<typeof import("react")>("react");
   return {
-    default: function PanelStub(props: {
-      endpointId: string;
-      eventId: string;
-      position?: { index: number; total: number };
-      onNext?: () => void;
-      onPrevious?: () => void;
-      onClose: () => void;
-      onAct: (action: "Resubmit" | "Skip", e: api.Event) => void;
-    }) {
-      const text = `panel ${props.endpointId}/${props.eventId} ${
-        props.position
-          ? `${props.position.index} of ${props.position.total}`
-          : "not listed"
-      }`;
-      // A layout effect runs after a commit but before that commit's passive effects: where a
-      // real click lands when the page commits outside act on a busy machine.
-      useLayoutEffect(() => {
-        if (text !== mocks.nextOnShow) return;
-        mocks.nextOnShow = undefined;
-        props.onNext?.();
-      });
-      return (
-        <div data-testid="panel">
-          <span>{text}</span>
-          <button type="button" disabled={!props.onNext} onClick={props.onNext}>
-            panel-next
-          </button>
-          <button
-            type="button"
-            disabled={!props.onPrevious}
-            onClick={props.onPrevious}
-          >
-            panel-previous
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              props.onAct(
-                "Resubmit",
-                new api.Event({
-                  eventId: props.eventId,
-                  endpointId: props.endpointId,
-                  lastMessageId: `m-${props.eventId}`,
-                }),
-              )
-            }
-          >
-            panel-resubmit
-          </button>
-        </div>
-      );
-    },
+      default: function PanelStub(props: {
+        endpointId: string;
+        eventId: string;
+        busy?: boolean;
+        position?: { index: number; total: number };
+        onNext?: () => void;
+        onPrevious?: () => void;
+        onClose: () => void;
+        onAct: (action: "Resubmit" | "Skip", e: api.Event) => void;
+      }) {
+        captured.panelBusy = props.busy;
+        const text = `panel ${props.endpointId}/${props.eventId} ${
+          props.position
+            ? `${props.position.index} of ${props.position.total}`
+            : "not listed"
+        }`;
+        // A layout effect runs after a commit but before that commit's passive effects: where a
+        // real click lands when the page commits outside act on a busy machine.
+        useLayoutEffect(() => {
+          if (text !== mocks.nextOnShow) return;
+          mocks.nextOnShow = undefined;
+          props.onNext?.();
+        });
+        return (
+          <div data-testid="panel">
+            <span>{text}</span>
+            <button type="button" disabled={!props.onNext} onClick={props.onNext}>
+              panel-next
+            </button>
+            <button
+              type="button"
+              disabled={!props.onPrevious}
+              onClick={props.onPrevious}
+            >
+              panel-previous
+            </button>
+            <button
+              type="button"
+              disabled={props.busy}
+              onClick={() =>
+                props.onAct(
+                  "Resubmit",
+                  new api.Event({
+                    eventId: props.eventId,
+                    endpointId: props.endpointId,
+                    lastMessageId: `m-${props.eventId}`,
+                  }),
+                )
+              }
+            >
+              panel-resubmit
+            </button>
+            <button
+              type="button"
+              disabled={props.busy}
+              onClick={() =>
+                props.onAct(
+                  "Skip",
+                  new api.Event({
+                    eventId: props.eventId,
+                    endpointId: props.endpointId,
+                    lastMessageId: `m-${props.eventId}`,
+                  }),
+                )
+              }
+            >
+              panel-skip
+            </button>
+          </div>
+        );
+      },
   };
 });
 
@@ -251,6 +278,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   captured.rows = undefined;
+  captured.headActions = undefined;
+  captured.panelBusy = undefined;
   mocks.nextOnShow = undefined;
   vi.clearAllMocks();
 });
@@ -1051,5 +1080,261 @@ describe("Failed messages page", () => {
     renderPage("/Failed?endpointId=Crm");
 
     expect(await screen.findByText(/Receive is paused on/)).toBeTruthy();
+  });
+
+  it("restores only the failed endpoint row when the same eventId failed on two endpoints", async () => {
+    // Keep the post-action refresh pending so we observe the optimistic removal & rollback directly.
+    let resolveRefresh!: (r: api.SearchResponse) => void;
+    mocks.search
+      .mockResolvedValueOnce(
+        new api.SearchResponse({
+          events: [
+            event("shared-evt", "Crm", "s1"),
+            event("shared-evt", "Erp", "s2"),
+          ],
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise<api.SearchResponse>((resolve) => {
+          resolveRefresh = resolve;
+        }),
+      );
+    let rejectResubmit!: (err: unknown) => void;
+    mocks.resubmit.mockReturnValueOnce(
+      new Promise<void>((_, reject) => {
+        rejectResubmit = reject;
+      }),
+    );
+
+    renderPage();
+    await waitFor(() => expect(listItems()).toHaveLength(2));
+
+    // Acting on Crm/shared-evt must remove ONLY Crm's row, keeping Erp/shared-evt visible.
+    fireEvent.click(
+      within(listItems()[0]).getByRole("button", { name: "Resubmit" }),
+    );
+    expect(listItems()).toHaveLength(1);
+    expect(within(listItems()[0]).getByText("Erp")).toBeTruthy();
+
+    // Rejecting with 403 restores Crm/shared-evt alongside Erp/shared-evt before refresh completes.
+    await act(async () => {
+      rejectResubmit({ status: 403 });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(listItems()).toHaveLength(2));
+    expect(listItems().some((li) => li.textContent?.includes("Crm"))).toBe(true);
+    expect(listItems().some((li) => li.textContent?.includes("Erp"))).toBe(true);
+
+    resolveRefresh(new api.SearchResponse({ events: [] }));
+  });
+
+  it("blocks overlapping batches across Table header actions and SidePanel while busy", async () => {
+    let finishFirst!: () => void;
+    mocks.resubmit.mockReturnValue(
+      new Promise<void>((resolve) => {
+        finishFirst = resolve;
+      }),
+    );
+
+    renderPage("/Failed?display=table&open=Crm/e1");
+    await waitFor(() => expect(captured.rows?.length).toBe(3));
+    expect(captured.panelBusy).toBe(false);
+
+    // Start batch #1 on e1 and e2 via table header action.
+    act(() => {
+      captured.headActions![0].onClick([captured.rows![0], captured.rows![1]]);
+    });
+    const dialog = screen.getByRole("dialog", { name: "Confirm resubmit" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Resubmit 2" }));
+
+    await waitFor(() => expect(captured.panelBusy).toBe(true));
+    const remainingRow = captured.rows![0];
+    const tableReason = captured.headActions![0].disabledReason;
+    expect(
+      typeof tableReason === "function"
+        ? tableReason([remainingRow])
+        : tableReason,
+    ).toBe("Another action is in progress");
+
+    // Attempting a second call while busy is ignored.
+    act(() => {
+      captured.headActions![0].onClick([remainingRow]);
+    });
+    expect(
+      screen.queryByRole("dialog", { name: "Confirm resubmit" }),
+    ).toBeNull();
+    expect(mocks.resubmit).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      finishFirst();
+      await Promise.resolve();
+    });
+  });
+
+  it("disables Table header bulk actions for an entirely read-only selection", async () => {
+    mocks.access.mockReturnValue(
+      new api.CurrentUserAccessInfo({
+        siteRole: api.CurrentUserAccessInfoSiteRole.Reader,
+        endpointRoles: [
+          new api.EndpointRoleInfo({
+            endpointId: "Erp",
+            role: api.EndpointRoleInfoRole.Contributor,
+          }),
+        ],
+      }),
+    );
+    renderPage("/Failed?display=table");
+    await waitFor(() => expect(captured.rows?.length).toBe(3));
+
+    const crmRow = captured.rows!.find((r) => r.id === "Crm/e1")!;
+    const erpRow = captured.rows!.find((r) => r.id === "Erp/e2")!;
+    for (const action of captured.headActions!) {
+      const reason =
+        typeof action.disabledReason === "function"
+          ? action.disabledReason([crmRow])
+          : action.disabledReason;
+      expect(reason).toBe(
+        "Requires Contributor access on the selected endpoints",
+      );
+      const mixedReason =
+        typeof action.disabledReason === "function"
+          ? action.disabledReason([crmRow, erpRow])
+          : action.disabledReason;
+      expect(mixedReason).toBeUndefined();
+    }
+  });
+
+  it("includes the classification disclaimer when skipping from the SidePanel on Group by guidance", async () => {
+    renderPage("/Failed?view=guidance&open=Crm/e1");
+    expect(await screen.findByTestId("panel")).toBeTruthy();
+
+    fireEvent.click(screen.getByText("panel-skip"));
+    const dialog = screen.getByRole("dialog", { name: "Confirm skip" });
+    expect(dialog.textContent).toContain(
+      "Saved results describe each failure when it was analyzed.",
+    );
+  });
+
+  it("deduplicates concurrent append fetches for the same continuation token between Hide reported auto-refill and SidePanel Next", async () => {
+    let resolvePage2!: (r: api.SearchResponse) => void;
+    mocks.search
+      .mockResolvedValueOnce(
+        new api.SearchResponse({
+          events: [
+            new api.Event({ ...event("e1", "Crm", "s1"), isReported: false }),
+          ],
+          continuationToken: "page-2",
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise<api.SearchResponse>((resolve) => {
+          resolvePage2 = resolve;
+        }),
+      );
+
+    renderPage("/Failed?open=Crm/e1");
+    expect(await screen.findByText("panel Crm/e1 1 of 1")).toBeTruthy();
+
+    // Turning on Hide reported with visible.length < 20 triggers auto-refill for "page-2".
+    fireEvent.click(screen.getByLabelText("Hide reported failures"));
+    await waitFor(() => expect(mocks.search).toHaveBeenCalledTimes(2));
+
+    // Clicking panel-next while "page-2" is already in flight must NOT issue a duplicate fetch.
+    fireEvent.click(screen.getByText("panel-next"));
+    expect(mocks.search).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      resolvePage2(
+        new api.SearchResponse({
+          events: [event("e2", "Erp", "s2")],
+        }),
+      );
+      await Promise.resolve();
+    });
+    expect(await screen.findByText("panel Erp/e2 2 of 2")).toBeTruthy();
+  });
+
+  it("updates grouped row report state in place so reopening Report shows the ticket and Clear reported", async () => {
+    mocks.errorGroups.mockResolvedValueOnce(
+      new api.FailedErrorGroups({
+        total: 1,
+        truncated: false,
+        groups: [
+          new api.FailedErrorGroup({
+            errorCategory: "TimeoutException",
+            count: 1,
+            endpoints: ["Crm"],
+            eventTypes: ["OrderPlaced"],
+            latestOccurrence: moment("2026-09-25T10:00:00Z"),
+            exampleErrorText: "TimeoutException: slow",
+            subGroups: [
+              new api.FailedErrorSubGroup({
+                normalizedPattern: "TimeoutException: slow",
+                count: 1,
+                endpoints: ["Crm"],
+                eventTypes: ["OrderPlaced"],
+                latestOccurrence: moment("2026-09-25T10:00:00Z"),
+                exampleErrorText: "TimeoutException: slow",
+                events: [
+                  new api.FailedEventRef({
+                    eventId: "aaaa1111",
+                    lastMessageId: "m-aaaa1111",
+                    endpointId: "Crm",
+                    sessionId: "s1",
+                    eventTypeId: "OrderPlaced",
+                    resolutionStatus: "Failed",
+                    updatedAt: moment("2026-09-25T10:00:00Z"),
+                    errorText: "TimeoutException: slow",
+                  }),
+                ],
+              }),
+            ],
+          }),
+        ],
+      }),
+    );
+
+    renderPage("/Failed?view=error");
+    fireEvent.click(await screen.findByText("TimeoutException"));
+    const row = screen.getByText("aaaa1111…").closest("tr")!;
+
+    // Mark reported under OPS-12
+    fireEvent.click(within(row).getByRole("button", { name: "Report" }));
+    const modal = screen.getByRole("dialog", { name: "Mark as reported" });
+    fireEvent.change(within(modal).getByLabelText("Ticket ID"), {
+      target: { value: "OPS-12" },
+    });
+    fireEvent.click(
+      within(modal).getByRole("button", { name: "Mark reported" }),
+    );
+    await waitFor(() =>
+      expect(mocks.report).toHaveBeenCalledWith(
+        "Crm",
+        "aaaa1111",
+        expect.objectContaining({ reported: true, ticketId: "OPS-12" }),
+      ),
+    );
+
+    // Reopen on the same grouped row: ticket is prefilled and Clear reported is offered
+    const updatedRow = screen.getByText("aaaa1111…").closest("tr")!;
+    expect(within(updatedRow).getByText("OPS-12")).toBeTruthy();
+    fireEvent.click(
+      within(updatedRow).getByRole("button", { name: "Reported…" }),
+    );
+    const modal2 = screen.getByRole("dialog", { name: "Mark as reported" });
+    expect(
+      (within(modal2).getByLabelText("Ticket ID") as HTMLInputElement).value,
+    ).toBe("OPS-12");
+    fireEvent.click(
+      within(modal2).getByRole("button", { name: "Clear reported" }),
+    );
+    await waitFor(() =>
+      expect(mocks.report).toHaveBeenLastCalledWith(
+        "Crm",
+        "aaaa1111",
+        expect.objectContaining({ reported: false }),
+      ),
+    );
   });
 });

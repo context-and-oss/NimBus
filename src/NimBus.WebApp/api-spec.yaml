@@ -7398,6 +7398,22 @@ components:
           type: string
           nullable: true
           description: Saved fault origin.
+        isReported:
+          type: boolean
+          description: True when an operator has marked this failure as reported on its endpoint.
+        ticketId:
+          type: string
+          nullable: true
+          description: Optional ticket reference attached to the report marker.
+        reportedBy:
+          type: string
+          nullable: true
+          description: Operator who marked the failure as reported.
+        reportedAtUtc:
+          type: string
+          format: date-time
+          nullable: true
+          description: UTC timestamp when the failure was marked as reported.
     MessageSearchRequest:
       title: MessageSearchRequest
       type: object
