@@ -178,3 +178,172 @@ held each host there.
   through the console library, which wraps at 80 columns. It now prints plain text.
 - **The `shipped` smoke test needs a longer drain wait** than the default 15 minutes, because
   dataplatform-adapter takes 40 seconds per message. The commands above pass one.
+
+## Baseline 2: the pipeline path and the stress scenarios on the emulator, `tuned`
+
+**Status: measured on 2026-12-03 and 2026-12-04.** 24 runs on the `tuned` preset, from the
+pull-request branch for the pipeline path; the machine is the one described under Baseline 1. The
+first 22 ran one after another against one demo instance, begun with an empty message store, so
+the later ones ran against a store the earlier ones had filled. The last two repeated a run each
+on a fresh instance. 20 of the 24 passed every check. Three failed at 128 sink sessions, and the
+first `hot-session` on the round trip was invalid at its rate; both are described where they belong.
+
+On the pipeline path one transaction is one `LoadTestMessage`: published by the tool, handled by
+the sink the tool hosts (64 sessions, 1 s idle timeout, prefetch 0 unless a row says otherwise) and
+recorded by the Resolver, which gets two messages for it.
+
+### How to make the runs
+
+```bash
+NIMBUS_LOADTEST=true aspire run --apphost samples/CrmErpDemo/CrmErpDemo.AppHost/CrmErpDemo.AppHost.csproj
+run="dotnet run --project samples/CrmErpDemo/CrmErpDemo.LoadTest -c Release -- run"
+
+$run --path pipeline --scenario smoke
+$run --path pipeline --scenario ramp
+$run --path pipeline --scenario burst --count 5000 --drain-timeout 20m
+# The sweep: bursts with the sink's settings and handler time from the tables below, for example
+$run --path pipeline --scenario burst --count 3000 --handler-ms 200 --sink-sessions 32 --drain-timeout 20m
+$run --path pipeline --scenario payload
+$run --path pipeline --scenario slow-consumer --sink-sessions 8
+$run --path pipeline --scenario hot-session --drain-timeout 30m
+$run --path pipeline --scenario soak --duration 20m
+$run --path pipeline --scenario data-volume --volumes 10000,30000 --fill-rate 20 --drain-timeout 30m
+$run --scenario slow-consumer
+$run --scenario hot-session --rate 2 --drain-timeout 30m
+$run --scenario failure-storm
+```
+
+### Pipeline: smoke, ramp and burst
+
+| Run | Result | End to end p50 / p95 / p99 (ms) | Drain time (s) | Checks |
+|---|---|---|---|---|
+| smoke, 60 at 1/s | every message handled | 77 / 112 / 468 | 5 | all 8 pass |
+| ramp, default ladder | **16 messages/s sustained**; stopped at 24/s by `Resolver/Resolver`, which grew by 171 messages against a limit of 120 | 66 / 116 / 139 | 5 | all 8 pass |
+| burst of 5000 | accepted at about 4900/s | 41867 / 79704 / 82964 | 175 | all 8 pass |
+
+- **The Resolver is the first limit, not the sink.** In the ramp the sink never held more than 3
+  messages. The Resolver sustained 32 messages/s (two per pipeline message at 16/s) and fell
+  behind at 48.
+- **In the burst the Resolver did better: 63 messages/s**, as a lower bound, because the sink was
+  still feeding it. A message's two Resolver messages share a session. In a burst both are often
+  waiting when the Resolver takes the session; at a steady rate the second arrives after the first
+  is done. That would explain the difference, but the runs do not show it.
+- **Latency does not rise with the rate** until a queue grows: the median stayed between 48 and 88 ms
+  from 1 to 24 messages/s. The burst's latency is queueing time: the last message waited for 4999
+  others.
+
+### The sink's ceiling: a sweep against profiles A to C
+
+Each row is a burst. Nothing feeds the sink's subscription once the burst is published, so its
+observed drain rate is the sink's ceiling. Every message has a session of its own, so the
+prediction is `sessions / (handler time + idle timeout)`. The profiles are those of
+[docs/throughput-tuning.md](../../../docs/throughput-tuning.md#workload-profiles).
+
+| Profile | Handler | Sink sessions | Idle timeout | Prefetch | Predicted (msg/s) | Observed (msg/s) | Waiting | Checks |
+|---|---|---|---|---|---|---|---|---|
+| A | none | 64 | 1 s | 0 | 64 | 58.63 | 4690 | all 8 pass |
+| A | none | 64 | 1 s | 200 | 64 | 55.61 | 4727 | all 8 pass |
+| A | none | 64 | 5 s | 200 | 12.8 | 12.49 | 1436 | all 8 pass |
+| A | none | 128 | 1 s | 0 | 128 | 111.16 | 4446 | **4 of 8** |
+| A | none | 128 | 1 s | 500 | 128 | 111.95 | 4478 | **4 of 8** |
+| B | 200 ms | 32 | 30 s | 0 | 1.06 | 0.99 | 268 | all 8 pass |
+| B | 200 ms | 32 | 1 s | 0 | 26.7 | 23.93 | 2872 | all 8 pass |
+| B | 200 ms | 32 | 1 s | 50 | 26.7 | 23.93 | 2872 | all 8 pass |
+| B | 200 ms | 16 | 1 s | 0 | 13.3 | 11.97 | 1436 | all 8 pass |
+| C | 2 s | 16 | 30 s | 0 | 0.5 | 0.44 | 84 | all 8 pass |
+| C | 2 s | 16 | 1 s | 0 | 5.33 | 5.08 | 584 | all 8 pass |
+| C | 2 s | 4 | 1 s | 0 | 1.33 | 1.31 | 196 | all 8 pass |
+
+- **The formula holds.** Every observed ceiling is within 13% below its prediction, from 0.44 to
+  112 messages per second.
+- **The idle timeout decides, when every message has its own session.** Profile B with its 30 s
+  idle timeout handles one message per second on 32 sessions; with 1 s it handles 24. Profile A's
+  5 s costs four fifths of the ceiling. The profiles' idle timeouts assume sessions that carry
+  several messages.
+- **Prefetch changed nothing here.** A prefetched message belongs to the session being read, and
+  these sessions hold one message each.
+- **128 sessions exhausted the emulator's connection.** Both runs with 128 sink sessions lost 63
+  and 76 of their 5000 messages to the dead-letter queue. The broker refused a new AMQP link with
+  "Cannot allocate more handles. The maximum number of handles is 255", and NimBus dead-lettered
+  the messages it was about to handle, which the handler never saw. The limit is the emulator's;
+  Azure Service Bus reports 4999 in the same error. A third run confirmed the cause (71 messages).
+  See "What these runs found" below.
+
+### Stress scenarios on the pipeline
+
+| Scenario | Shape | Result | Checks |
+|---|---|---|---|
+| `payload` | 10/s for 2 minutes at each size | median 89, 88, 91 and 89 ms at 1, 16, 64 and 200 KiB; every step sustained; the largest backlog was the Resolver's and grew with the size: 60, 64, 110 and 390 messages | all 8 pass |
+| `slow-consumer` | 5/s for 3 minutes, 2 s handler, 8 sink sessions | the sink fell behind as predicted: 2.58 msg/s against `8 / (2 + 1)` = 2.67; 436 waiting at the peak; drained in 170 s; no message handled twice | all 8 pass |
+| `hot-session` | 20/s for 3 minutes over 4 sessions | the sink kept up, median 15 ms, in order; the Resolver did not: 4596 waiting at the peak, drained at 13.84 msg/s, 335 s after the last publish | all 8 pass |
+| `soak` | 5/s for 20 minutes | no drift: median 86 to 88 ms in every tenth of the run; the Resolver never held more than 37 | all 8 pass |
+| `data-volume` | fill to 10,000 and 30,000 at 20/s, then 10/s for 2 minutes | below | all 8 pass |
+
+`data-volume`, from an instance that already held the earlier runs' messages:
+
+| Messages published by the run | End to end p50 / p95 (ms) | Verdict at 10/s | Monitor feed read, median / largest (ms) |
+|---|---|---|---|
+| 10,000 | 89 / 134 | sustained | 8 / 4203 |
+| 30,000 | 91 / 133 | sustained | 511 / 9183 |
+
+- **A hot session is fast in the sink and slow in the Resolver.** The sink handled 5 messages per
+  second per session with a median of 15 ms, six times quicker than with a session per message,
+  because it already holds the session. The Resolver handled about 3.5 messages per second per
+  session, so it needed five and a half minutes to catch up on three minutes of traffic.
+- **Payload size did not change latency on the emulator**, which keeps messages in memory. The
+  Resolver's backlog did grow with the size.
+- **The Monitor feed slowed down as the store grew**: its median response went from 8 ms to half a
+  second between 10,000 and 30,000 messages, and single reads took several seconds at both
+  volumes. Latency and the sustained rate did not change. Two volumes are not a trend; the plan's
+  100,000 and more would show one.
+
+### Stress scenarios on the round trip
+
+| Scenario | Shape | Result | Checks |
+|---|---|---|---|
+| `slow-consumer` | 5/s for 3 minutes, ERP processing delay 2 s | round trip 30514 / 39834 / 41930 ms; peak erp-api outbox 195; drained in 50 s | all 9 pass |
+| `failure-storm` | 2/s for 6 minutes, ERP error mode on for the middle 2 | below | all 9 pass |
+| `hot-session` | 4 accounts, then 2 updates/s over them for 3 minutes | every ERP customer ended at its account's last update (version 90); the Resolver fell behind: 235 waiting at the peak, drained at 5.45 msg/s, 44 s after the last request | all 10 pass |
+
+`failure-storm`:
+
+| Part | Accounts | Round trip p50 / p95 (ms) | What happened |
+|---|---|---|---|
+| before the storm | 240 | 5642 / 8445 | all linked |
+| storm | 240 | – | 238 failed in the ERP adapter; the other 2 were handled after the storm ended and linked |
+| after the storm | 240 | 5929 / 11289 | all linked |
+
+`hot-session` was first run at 4 updates per second, one per account per second. That run was
+invalid: 8% of the requests were sent late, because crm-api took 0.42 s at the median and 1.1 s at
+the 95th percentile to answer an update, and an account's next update waits for the answer. Its
+checks passed, the ordering check included, and the Resolver's backlog reached 1809. At 2 updates
+per second the tool kept its schedule.
+
+- **Nothing was lost.** 238 accounts stayed unlinked with no ERP customer, and the Monitor feed
+  recorded 238 new Failed messages and 238 blocked sessions on `ErpEndpoint`. They stay Failed
+  until someone resubmits them in nimbus-ops.
+- **The storm did not spread.** Nothing was parked as Deferred, because every account is its own
+  session. The accounts sent after the storm linked with a median of 5.9 s against 5.6 s before it;
+  the 95th percentile was higher, 11.3 s against 8.4 s.
+- **Ordering held on the round trip too.** After 90 updates per account, each ERP customer carried
+  its account's last name. The Resolver was again the consumer that fell behind.
+
+### What these runs found
+
+- **The Resolver limits the pipeline path** at the `tuned` settings: 16 messages per second
+  sustained, 24 not. The override to move it is `LoadTest:Resolver:*`.
+- **The Resolver handles a hot session at about 3.5 messages per second**, where the sink handles
+  the same session in milliseconds. A workload with few, busy sessions will see the Resolver's
+  backlog and the Pending count in nimbus-ops grow long before any adapter is busy.
+- **The emulator allows 255 AMQP links on a connection; Azure Service Bus allows 4999.** A receiver
+  with 128 concurrent sessions reached it. That makes the emulator stricter than Service Bus here,
+  which is worth its own change.
+- **When the broker refuses a link, NimBus dead-letters the message it was about to handle.** The
+  handler never ran for those messages. The broker's refusal is a quota error, not a fault of the
+  message, so abandoning it for redelivery would lose nothing. This also is worth its own change;
+  on Azure it needs several thousand links on one connection to appear.
+- **The session formula predicts a receiver's ceiling** across two orders of magnitude, given the
+  handler time.
+
+Not measured: the plan's volumes of 100,000 messages and more, a soak of hours, and anything on
+Azure.
