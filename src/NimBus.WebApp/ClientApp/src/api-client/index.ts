@@ -7786,7 +7786,7 @@ export class Client extends ApiClientBase {
     }
 
     /**
-     * Time-series buckets of published messages grouped by event type.
+     * Time-series buckets of published, handled and failed messages grouped by event type.
      * @param from (optional) Custom window start (inclusive). Used with `to` instead of `period`.
      * @param to (optional) Custom window end (exclusive). Used with `from` instead of `period`; the window may span at most 90 days.
      * @return OK
@@ -20338,6 +20338,8 @@ export interface ITimeSeriesDataPoint {
 export class EventTypeSeriesPoint implements IEventTypeSeriesPoint {
     timestamp?: string;
     published?: number;
+    handled?: number;
+    failed?: number;
 
     [key: string]: any;
 
@@ -20358,6 +20360,8 @@ export class EventTypeSeriesPoint implements IEventTypeSeriesPoint {
             }
             this.timestamp = _data["timestamp"];
             this.published = _data["published"];
+            this.handled = _data["handled"];
+            this.failed = _data["failed"];
         }
     }
 
@@ -20376,6 +20380,8 @@ export class EventTypeSeriesPoint implements IEventTypeSeriesPoint {
         }
         data["timestamp"] = this.timestamp;
         data["published"] = this.published;
+        data["handled"] = this.handled;
+        data["failed"] = this.failed;
         return data;
     }
 
@@ -20390,12 +20396,15 @@ export class EventTypeSeriesPoint implements IEventTypeSeriesPoint {
 export interface IEventTypeSeriesPoint {
     timestamp?: string;
     published?: number;
+    handled?: number;
+    failed?: number;
 
     [key: string]: any;
 }
 
 export class EventTypeSeries implements IEventTypeSeries {
     eventTypeId?: string;
+    /** Published messages in the window (the sort key); 0 for a type with only handled or failed messages. */
     total?: number;
     dataPoints?: EventTypeSeriesPoint[];
 
@@ -20459,6 +20468,7 @@ export class EventTypeSeries implements IEventTypeSeries {
 
 export interface IEventTypeSeries {
     eventTypeId?: string;
+    /** Published messages in the window (the sort key); 0 for a type with only handled or failed messages. */
     total?: number;
     dataPoints?: EventTypeSeriesPoint[];
 

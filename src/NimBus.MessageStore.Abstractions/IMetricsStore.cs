@@ -71,9 +71,11 @@ public interface IMetricsStore
         GetTimeSeriesMetrics(from, substringLength, bucketLabel);
 
     /// <summary>
-    /// Time-series buckets of published (EventRequest) counts grouped by event type for messages
-    /// enqueued in [<paramref name="from"/>, <paramref name="to"/>). Series are sorted by total desc;
-    /// buckets are sparse (no zero-fill) and sorted ascending. Bucket key contract matches
+    /// Time-series buckets of published (EventRequest), handled (ResolutionResponse) and failed
+    /// (ErrorResponse) counts grouped by event type for messages enqueued in
+    /// [<paramref name="from"/>, <paramref name="to"/>). Series are sorted by published total desc;
+    /// a type with only outcomes in the window has a total of 0. Buckets are sparse (no zero-fill)
+    /// and sorted ascending. Bucket key contract matches
     /// <see cref="GetTimeSeriesMetrics(DateTime, DateTime, int, string)"/>.
     /// </summary>
     Task<EventTypeTimeSeriesResult> GetEventTypeTimeSeriesMetrics(DateTime from, DateTime to, int substringLength, string bucketLabel) =>

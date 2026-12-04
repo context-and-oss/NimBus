@@ -1575,22 +1575,28 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
 
     public virtual Task<EventTypeTimeSeriesResult> GetEventTypeTimeSeriesMetrics(DateTime from, DateTime to, int substringLength, string bucketLabel)
     {
-        // Published (EventRequest) counts only; buckets stay sparse (no zero-fill)
+        // Published, handled and failed counts per type; buckets stay sparse (no zero-fill)
         // and sorted ascending — the contract shared with the SQL/Cosmos backends.
         var series = _messages.Values
             .Where(m => m.EnqueuedTimeUtc >= from
                 && m.EnqueuedTimeUtc < to
-                && m.MessageType == MessageType.EventRequest
+                && m.MessageType is MessageType.EventRequest or MessageType.ResolutionResponse or MessageType.ErrorResponse
                 && !string.IsNullOrEmpty(m.EventTypeId))
             .GroupBy(m => m.EventTypeId!)
             .Select(g => new EventTypeSeriesEntry
             {
                 EventTypeId = g.Key,
-                Total = g.Count(),
+                Total = g.Count(m => m.MessageType == MessageType.EventRequest),
                 DataPoints = g
                     .GroupBy(m => m.EnqueuedTimeUtc.ToUniversalTime().ToString("o")[..substringLength])
-                    .OrderBy(b => b.Key)
-                    .Select(b => new EventTypeSeriesBucket { Timestamp = b.Key, Published = b.Count() })
+                    .OrderBy(b => b.Key, StringComparer.Ordinal)
+                    .Select(b => new EventTypeSeriesBucket
+                    {
+                        Timestamp = b.Key,
+                        Published = b.Count(m => m.MessageType == MessageType.EventRequest),
+                        Handled = b.Count(m => m.MessageType == MessageType.ResolutionResponse),
+                        Failed = b.Count(m => m.MessageType == MessageType.ErrorResponse),
+                    })
                     .ToList(),
             })
             .OrderByDescending(s => s.Total)
