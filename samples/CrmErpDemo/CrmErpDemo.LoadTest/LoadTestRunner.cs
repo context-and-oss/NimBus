@@ -7,6 +7,7 @@ using CrmErpDemo.LoadTest.Analysis;
 using CrmErpDemo.LoadTest.Engine;
 using CrmErpDemo.LoadTest.Injection;
 using CrmErpDemo.LoadTest.Observation;
+using CrmErpDemo.LoadTest.Pipeline;
 using CrmErpDemo.LoadTest.Reporting;
 using CrmErpDemo.LoadTest.Scenarios;
 using CrmErpDemo.LoadTest.Targets;
@@ -30,11 +31,15 @@ internal sealed record RunOptions(
     string OutputDirectory,
     string? RunId)
 {
+    /// <summary>The <c>pipeline</c> path's messages and sink; unused on the round trip.</summary>
+    public PipelineOptions Pipeline { get; init; } = PipelineOptions.Default;
+
     /// <summary>Refuses options that would hang or misdirect a run, before anything is contacted.</summary>
     public void Validate()
     {
-        if (Path != "roundtrip")
-            throw new LoadTestException($"Path '{Path}': this version runs the roundtrip path; the pipeline path arrives with PR 2.");
+        if (!ScenarioCatalog.Paths.Contains(Path))
+            throw new LoadTestException($"Unknown path '{Path}'. Use one of: {string.Join(", ", ScenarioCatalog.Paths)}.");
+        Pipeline.Validate();
         if (RunId is not null && !LoadTestSettings.IsValidRunId(RunId))
             throw new LoadTestException($"--run-id '{RunId}' is not usable. {LoadTestSettings.RunIdRule}");
         if (SampleInterval <= TimeSpan.Zero)
@@ -50,6 +55,9 @@ internal sealed record RunOptions(
 /// <param name="Broker">The broker's runtime counts.</param>
 internal sealed record RunTarget(string Name, HttpClient CrmLoad, TargetApiClient Api, MonitorFeedClient Monitor, IBrokerObserver Broker)
 {
+    /// <summary>Creates the <c>pipeline</c> path's publisher and sink; null when the target has none.</summary>
+    public Func<IPipelineTransport>? Pipeline { get; init; }
+
     /// <summary>How long to wait before asking a stale or unreachable Monitor feed again at the end of a run.</summary>
     public TimeSpan MonitorRetryDelay { get; init; } = TimeSpan.FromSeconds(5);
 }
@@ -85,7 +93,10 @@ internal static class LoadTestRunner
         using var erpProbe = TargetHttp.ForApi(profile.ErpApi, profile, 4, TimeSpan.FromSeconds(30));
         using var opsHttp = TargetHttp.ForNimbusOps(profile);
         var target = new RunTarget(
-            profile.Name, crmLoad, new TargetApiClient(crmProbe, erpProbe), new MonitorFeedClient(opsHttp), ServiceBusBrokerObserver.Create(profile));
+            profile.Name, crmLoad, new TargetApiClient(crmProbe, erpProbe), new MonitorFeedClient(opsHttp), ServiceBusBrokerObserver.Create(profile))
+        {
+            Pipeline = () => new ServiceBusPipelineTransport(profile),
+        };
         return await RunAsync(options, target, stopSending, abort);
     }
 
@@ -96,7 +107,9 @@ internal static class LoadTestRunner
         ArgumentNullException.ThrowIfNull(target);
         options.Validate();
         var runId = options.RunId ?? NewRunId();
-        var schedule = ScenarioCatalog.Build(options.Scenario, options.Shape);
+        var plan = ScenarioCatalog.Plan(options.Scenario, options.Path, options.Shape, options.Pipeline);
+        var schedule = plan.Schedule;
+        var pipelineRun = options.Path == "pipeline";
         var notes = new List<string>();
         var (profile, crmLoad, api, monitor, broker) = target;
 
@@ -120,80 +133,219 @@ internal static class LoadTestRunner
         if (outboxAtStart.Parked > 0) notes.Add($"{outboxAtStart.Parked} outbox rows were already parked when the run started; the check counts only new ones.");
         if (statusAtStart.Endpoints.Sum(e => e.Failed + e.DeadLettered) is var unresolved and > 0)
             notes.Add($"{unresolved} Failed or dead-lettered messages were unresolved before the run; the checks count only new ones.");
+        if (pipelineRun && !brokerAtStart.Queues.Any(q => q.Topic == LoadSinkEndpoint.EndpointId))
+        {
+            throw new LoadTestException(
+                $"The broker has no {LoadSinkEndpoint.EndpointId} topic. The provisioner creates the pipeline path's topics under the load-test switch: " +
+                "restart the AppHost with NIMBUS_LOADTEST=true.");
+        }
 
         AnsiConsole.MarkupLine(
             $"Run [bold]{runId}[/]: [bold]{options.Scenario}[/] on the {options.Path} path, {Markup.Escape(Describe(schedule))}; " +
             $"preset [bold]{Markup.Escape(info.Preset ?? "unknown")}[/], broker {Markup.Escape(brokerName)}, store {Markup.Escape(info.StoreProvider ?? "unknown")}.");
+        if (pipelineRun) AnsiConsole.MarkupLine($"[grey]{Markup.Escape(plan.Pipeline.Describe().Replace("\n", "; ", StringComparison.Ordinal))}[/]");
 
         var clock = new StopwatchClock();
         var log = new RequestLog();
-        // A request waits for a free connection at most as long as it may then wait for its response.
-        using var injector = new RoundTripInjector(crmLoad, runId, options.Countries, clock, log, options.Connections, options.RequestTimeout);
+        IPipelineTransport? transport = null;
+        PipelineRecorder? recorder = null;
+        RoundTripInjector? roundTrip = null;
+#pragma warning disable CA1859 // The interface is the point: the two branches assign different injectors.
+        ILoadInjector injector;
+#pragma warning restore CA1859
+        if (pipelineRun)
+        {
+            transport = (target.Pipeline ?? throw new LoadTestException($"The {profile} target has no pipeline path."))();
+            recorder = new PipelineRecorder(runId, () => DateTimeOffset.UtcNow);
+            var sinkRecorder = recorder;
+            try
+            {
+                await Preflight("pipeline sink", async () =>
+                {
+                    await transport.StartAsync(
+                        plan.Pipeline,
+                        async (message, cancellationToken) =>
+                        {
+                            if (message.HandlerMs > 0) await Task.Delay(message.HandlerMs, cancellationToken);
+                            sinkRecorder.OnHandled(message);
+                        },
+                        abort);
+                    return true;
+                });
+            }
+            catch
+            {
+                await transport.DisposeAsync();
+                throw;
+            }
+            injector = new PipelineInjector(
+                transport, runId, plan.Pipeline,
+                schedule.Steps.Where(s => s.PayloadBytes is not null).ToDictionary(s => s.Index, s => s.PayloadBytes!.Value),
+                clock, log, () => DateTimeOffset.UtcNow, options.Connections, options.RequestTimeout);
+        }
+        else
+        {
+            // A request waits for a free connection at most as long as it may then wait for its response.
+            injector = roundTrip = new RoundTripInjector(
+                crmLoad, runId, options.Countries, clock, log, options.Connections, options.RequestTimeout, plan.HotAccounts);
+        }
+
         var scheduler = new OpenLoopScheduler(clock, options.LagTolerance);
         var requests = new ConcurrentBag<Task>();
         var dispatches = new List<(RateStep Step, StepDispatch Dispatch, StepVerdict? Verdict)>();
         StepVerdict? failedStep = null;
+        StormSummary? storm = null;
+        var erpDelayOn = false;
+        var stormOn = false;
+        TimeSpan sendEnd;
+        TimeSpan? drainedAt;
+        DateTimeOffset startedAt, endedAt;
+        IReadOnlyList<Sample> samples;
+        IReadOnlyDictionary<string, string> observerErrors;
 
-        await using var sampler = new Sampler(clock, options.SampleInterval, broker, api, monitor, log, PrintSample);
-        var startedAt = DateTimeOffset.UtcNow;
-        sampler.Start();
-        long sequence = 0;
-        foreach (var step in schedule.Steps)
+        try
         {
-            sampler.SetSending(step.Index, step.Rate);
-            AnsiConsole.MarkupLine($"[bold]Step {step.Index + 1}/{schedule.Steps.Count}[/]: {Markup.Escape(step.ToString())}");
-            var stepRequests = new List<Task>();
-            var dispatch = await scheduler.RunStepAsync(step, sequence, slot => stepRequests.Add(injector.Fire(slot, abort)), stopSending);
-            sequence += dispatch.Issued;
-            foreach (var request in stepRequests) requests.Add(request);
-
-            StepVerdict? verdict = null;
-            if (!step.IsBurst && !dispatch.Stopped)
+            if (plan.ErpDelayMs is { } delayMs)
             {
-                // No step is judged on requests that have no outcome yet: one still in flight may fail
-                // after the verdict. Every request ends within the admission and request timeouts.
-                await Task.WhenAll(stepRequests);
-                verdict = StopRule.Evaluate(
-                    step, dispatch, log.StatsFor(step.Index, dispatch.StartedAt + step.Warmup, options.LagTolerance),
-                    sampler.Samples, StopRuleOptions.Default);
-                AnsiConsole.MarkupLine(verdict.Sustained
-                    ? $"  [green]sustained[/] (largest growth {ReportWriter.Num(verdict.Growth)} in {Markup.Escape(verdict.GrowingSeries ?? "none")}, limit {ReportWriter.Num(verdict.Threshold)}{(verdict.MinimumLimitApplied ? ", the one-message minimum" : "")})"
-                    : $"  [{(verdict.Inconclusive ? "yellow]could not be judged" : "red]not sustained")}[/]: {Markup.Escape(string.Join("; ", verdict.Reasons))}");
+                await Preflight("erp-api processing delay", async () =>
+                {
+                    await api.SetErpProcessingDelayAsync(true, delayMs, abort);
+                    return true;
+                });
+                erpDelayOn = true;
             }
 
-            dispatches.Add((step, dispatch, verdict));
-            if (dispatch.Stopped)
+            await using var sampler = new Sampler(
+                clock, options.SampleInterval, broker, api, monitor, log, PrintSample, recorder is null ? null : () => recorder.Handled);
+            startedAt = DateTimeOffset.UtcNow;
+            sampler.Start();
+            long sequence = 0;
+            foreach (var step in schedule.Steps)
             {
-                notes.Add($"Sending was stopped by hand during step {step.Index + 1}.");
-                break;
+                sampler.SetSending(step.Index, step.Rate);
+                AnsiConsole.MarkupLine($"[bold]Step {step.Index + 1}/{schedule.Steps.Count}[/]: {Markup.Escape(step.ToString())}");
+                TimeSpan? stormFrom = null;
+                if (plan.StormStep == step.Index)
+                {
+                    await api.SetErpErrorModeAsync(true, plan.FailureReason, plan.FailureRate, abort);
+                    stormOn = true;
+                    stormFrom = clock.Elapsed;
+                }
+
+                var stepRequests = new List<Task>();
+                var dispatch = await scheduler.RunStepAsync(step, sequence, slot => stepRequests.Add(injector.Fire(slot, abort)), stopSending);
+                sequence += dispatch.Issued;
+                foreach (var request in stepRequests) requests.Add(request);
+
+                if (stormFrom is { } from)
+                {
+                    await api.SetErpErrorModeAsync(false, null, null, abort);
+                    stormOn = false;
+                    storm = new StormSummary(from.TotalSeconds, clock.Elapsed.TotalSeconds, plan.FailureRate, plan.FailureReason);
+                }
+
+                StepVerdict? verdict = null;
+                if (step.Judged && !step.IsBurst && !dispatch.Stopped)
+                {
+                    // No step is judged on requests that have no outcome yet: one still in flight may fail
+                    // after the verdict. Every request ends within the admission and request timeouts.
+                    await Task.WhenAll(stepRequests);
+                    verdict = StopRule.Evaluate(
+                        step, dispatch, log.StatsFor(step.Index, dispatch.StartedAt + step.Warmup, options.LagTolerance),
+                        sampler.Samples, StopRuleOptions.Default);
+                    AnsiConsole.MarkupLine(verdict.Sustained
+                        ? $"  [green]sustained[/] (largest growth {ReportWriter.Num(verdict.Growth)} in {Markup.Escape(verdict.GrowingSeries ?? "none")}, limit {ReportWriter.Num(verdict.Threshold)}{(verdict.MinimumLimitApplied ? ", the one-message minimum" : "")})"
+                        : $"  [{(verdict.Inconclusive ? "yellow]could not be judged" : "red]not sustained")}[/]: {Markup.Escape(string.Join("; ", verdict.Reasons))}");
+                }
+
+                dispatches.Add((step, dispatch, verdict));
+                if (dispatch.Stopped)
+                {
+                    notes.Add($"Sending was stopped by hand during step {step.Index + 1}.");
+                    break;
+                }
+
+                if (plan.StopsAtFirstFailedStep && verdict is { Sustained: false })
+                {
+                    failedStep = verdict;
+                    break;
+                }
+
+                if (step.DrainAfter && step.Index < schedule.Steps.Count - 1)
+                {
+                    // The next step starts from empty queues, so what it measures is its own load.
+                    await Task.WhenAll(stepRequests);
+                    sampler.SetSettling();
+                    AnsiConsole.MarkupLine($"[grey]Waiting for the queues to empty before the next step (timeout {options.DrainTimeout.TotalMinutes:0.#} min)…[/]");
+                    var settled = await WaitForDrainAsync(sampler, clock, clock.Elapsed, options.DrainTimeout, () => recorder is null || recorder.Handled >= log.Totals().Accepted, abort);
+                    if (settled is null)
+                    {
+                        notes.Add($"The queues did not empty within the drain timeout after step {step.Index + 1} ({step.Label ?? step.ToString()}); the run stopped there.");
+                        break;
+                    }
+                }
             }
 
-            if (options.Scenario == "ramp" && verdict is { Sustained: false })
-            {
-                failedStep = verdict;
-                break;
-            }
+            sendEnd = clock.Elapsed;
+            AnsiConsole.MarkupLine($"[grey]Sending done; waiting for {log.InFlight} {(pipelineRun ? "publishes" : "requests")} in flight…[/]");
+            await Task.WhenAll(requests);
+
+            sampler.SetDraining();
+            AnsiConsole.MarkupLine($"[grey]Draining (timeout {options.DrainTimeout.TotalMinutes:0.#} min)…[/]");
+            drainedAt = await WaitForDrainAsync(
+                sampler, clock, sendEnd, options.DrainTimeout, () => recorder is null || recorder.Handled >= log.Totals().Accepted, abort);
+            await sampler.StopAsync();
+            endedAt = DateTimeOffset.UtcNow;
+            samples = sampler.Samples;
+            observerErrors = sampler.ObserverErrors;
+        }
+        catch
+        {
+            // A run that ends here writes no report; the sink must still let go of its sessions.
+            if (transport is not null) await transport.DisposeAsync();
+            throw;
+        }
+        finally
+        {
+            // The demo's switches go back off whatever happened, so an aborted run does not leave
+            // the ERP adapter failing or delaying messages.
+            if (stormOn) await RestoreAsync("error mode", () => api.SetErpErrorModeAsync(false, null, null, CancellationToken.None), notes);
+            if (erpDelayOn) await RestoreAsync("processing delay", () => api.SetErpProcessingDelayAsync(false, plan.ErpDelayMs!.Value, CancellationToken.None), notes);
+            injector.Dispose();
         }
 
-        var sendEnd = clock.Elapsed;
-        AnsiConsole.MarkupLine($"[grey]Sending done; waiting for {log.InFlight} requests in flight…[/]");
-        await Task.WhenAll(requests);
-
-        sampler.SetDraining();
-        AnsiConsole.MarkupLine($"[grey]Draining (timeout {options.DrainTimeout.TotalMinutes:0.#} min)…[/]");
-        var drainedAt = await WaitForDrainAsync(sampler, clock, sendEnd, options.DrainTimeout, abort);
-        await sampler.StopAsync();
-        var endedAt = DateTimeOffset.UtcNow;
-
         // Read the run back once, now that it has drained.
-        var crmRun = await Optional("crm-api run report", () => api.GetCrmRunAsync(runId, abort), notes, abort);
-        var erpRun = await Optional("erp-api run report", () => api.GetErpRunAsync(runId, abort), notes, abort);
+        var totals = log.Totals();
+        var records = log.Records;
+        CrmRunReport? crmRun = null;
+        ErpRunReport? erpRun = null;
+        PipelineResult? pipelineResult = null;
+        Dictionary<long, double> latencyBySequence;
+        if (pipelineRun)
+        {
+            pipelineResult = recorder!.Result();
+            latencyBySequence = recorder.Latencies();
+            if (pipelineResult.Foreign > 0)
+                notes.Add($"The sink received {pipelineResult.Foreign} messages of another run, left on its subscription; they are not counted.");
+            foreach (var problem in transport!.Problems) notes.Add($"The sink's host logged: {problem}");
+            await transport.DisposeAsync();
+        }
+        else
+        {
+            crmRun = await Optional("crm-api run report", () => api.GetCrmRunAsync(runId, abort), notes, abort);
+            erpRun = await Optional("erp-api run report", () => api.GetErpRunAsync(runId, abort, versions: plan.HotAccounts > 0), notes, abort);
+            // An update moves the account's UpdatedAt, which the round-trip latency is measured to.
+            latencyBySequence = plan.HotAccounts > 0 ? [] : crmRun?.Latencies.ToDictionary(l => l.Sequence, l => l.LatencyMs) ?? [];
+            if (plan.HotAccounts > 0)
+                notes.Add("hot-session on the round trip reports no latency: crm-api measures it to an account's last change, and every update is one.");
+        }
+
         var statusAtEnd = await ReadFreshStatusAsync(monitor, target.MonitorRetryDelay, notes, abort);
         var metrics = await ReadMetricsAsync(monitor, endedAt, notes, abort);
         var brokerAtEnd = await Optional("broker", () => broker.ReadAsync(abort), notes, abort);
         // The outbox as it is now: erp-api's run report reads it, and failing that the final sample.
         // An earlier sample would not do; rows may have been parked since.
-        var parkedAtEnd = erpRun?.Outbox.Parked ?? (sampler.Samples is [.., var finalSample] ? finalSample.OutboxParked : null);
+        var parkedAtEnd = erpRun?.Outbox.Parked ?? (samples is [.., var finalSample] ? finalSample.OutboxParked : null);
         if (dispatches.Where(d => d.Verdict is { MinimumLimitApplied: true }).Select(d => d.Step).ToList() is { Count: > 0 } coarse)
         {
             var window = StopRule.WindowForPlanPrecision(coarse[0].Rate, StopRuleOptions.Default);
@@ -202,11 +354,14 @@ internal static class LoadTestRunner
                 "which is looser than 5 seconds' worth of the rate. A longer judged window tightens it: " +
                 $"at {ReportWriter.Num(coarse[0].Rate)}/s, {ReportWriter.Num(window.TotalMinutes)} minutes after the warm-up (--step-duration, --warmup).");
         }
-        foreach (var (observer, error) in sampler.ObserverErrors)
+        foreach (var (observer, error) in observerErrors)
             notes.Add($"The {observer} observer failed at least once; last error: {error}");
+        if (storm is not null && statusAtEnd is not null &&
+            CorrectnessChecks.NewOutcomes(statusAtStart.Endpoints, statusAtEnd.Endpoints, e => e.Failed) == 0)
+        {
+            notes.Add("The storm failed no message: the ERP adapter handled none while error mode was on, or the failure rate let every one through.");
+        }
 
-        var totals = log.Totals();
-        var records = log.Records;
         var issued = dispatches.Sum(d => d.Dispatch.Issued);
 
         // Send lag is counted where a request was handed to a connection, so it includes the wait for
@@ -214,7 +369,7 @@ internal static class LoadTestRunner
         var lagged = dispatches.Where(d => !d.Step.IsBurst).Sum(d => log.StatsFor(d.Step.Index, lagTolerance: options.LagTolerance).Lagged);
         var lagPercent = issued == 0 ? 0 : 100.0 * lagged / issued;
         var schedulerLagPercent = issued == 0 ? 0 : 100.0 * dispatches.Sum(d => d.Dispatch.Lagged) / issued;
-        var sendSeconds = SendSeconds(dispatches, records, schedule);
+        var sendSeconds = SendSeconds(dispatches, records);
         var (published, handled) = metrics is null ? (null, null) : RunAnalysis.PerTransaction(metrics, startedAt, endedAt, totals.Accepted);
         var checks = CorrectnessChecks.Evaluate(new CorrectnessInput(
             totals.Accepted,
@@ -230,10 +385,16 @@ internal static class LoadTestRunner
             EveryRequestMustBeAccepted: options.Scenario == "smoke",
             UnjudgedSteps: dispatches.Where(d => d.Verdict is { Inconclusive: true })
                 .Select(d => $"step {d.Step.Index + 1} ({ReportWriter.Num(d.Step.Rate)}/s): {string.Join("; ", d.Verdict!.Reasons)}")
-                .ToList()));
+                .ToList())
+        {
+            Pipeline = pipelineResult,
+            ExpectedCreated = plan.HotAccounts > 0 ? roundTrip!.CreatesAccepted : null,
+            FailuresInjected = plan.StormStep is not null,
+            ExpectedFinalNames = roundTrip?.ExpectedFinalNames(),
+        });
 
-        var latencyBySequence = crmRun?.Latencies.ToDictionary(l => l.Sequence, l => l.LatencyMs) ?? [];
         var lastSustained = dispatches.Where(d => d.Verdict is { Sustained: true }).Select(d => (double?)d.Step.Rate).LastOrDefault();
+        var dueBySequence = records.ToDictionary(r => r.Sequence, r => r.Due);
         var summary = new RunSummary
         {
             RunId = runId,
@@ -264,31 +425,56 @@ internal static class LoadTestRunner
             StoppedBy = failedStep?.GrowingSeries,
             StoppedWithoutVerdict = failedStep is { Inconclusive: true },
             StopReasons = failedStep?.Reasons ?? [],
-            Steps = dispatches.Select(d => StepSummary(d.Step, d.Dispatch, d.Verdict, log, records, latencyBySequence, options.LagTolerance)).ToList(),
+            Steps = dispatches.Select(d => StepSummary(d.Step, d.Dispatch, d.Verdict, log, records, latencyBySequence, options.LagTolerance, samples)).ToList(),
             PublishedPerTransaction = published,
             HandledPerTransaction = handled,
             RoundTripLatency = Percentiles.Summarize(latencyBySequence.Values),
             HttpLatency = Percentiles.Summarize(records.Where(r => r.Accepted).Select(r => r.DurationMs)),
+            LatencyOverTime = dispatches.Count == 0
+                ? []
+                : RunAnalysis.LatencyOverTime(
+                    latencyBySequence.Where(l => dueBySequence.ContainsKey(l.Key)).Select(l => (dueBySequence[l.Key], l.Value)).ToList(),
+                    dispatches[0].Dispatch.StartedAt, dispatches[^1].Dispatch.EndedAt),
+            PipelineSettings = pipelineRun ? plan.Pipeline.Describe() : null,
+            Handled = pipelineResult?.Handled,
+            Storm = storm,
+            ErpDelayMs = plan.ErpDelayMs,
+            PeakOutcomes = RunAnalysis.PeakOutcomes(samples, statusAtStart.Endpoints),
             Created = crmRun?.Created,
             Linked = crmRun?.Linked,
-            Queues = RunAnalysis.Queues(sampler.Samples, sendEnd),
-            PeakOutbox = RunAnalysis.PeakOutbox(sampler.Samples),
+            Queues = RunAnalysis.Queues(samples, sendEnd),
+            PeakOutbox = RunAnalysis.PeakOutbox(samples),
             Checks = checks,
             OutcomesAtEnd = statusAtEnd?.Endpoints ?? [],
             Notes = notes,
         };
 
         var directory = System.IO.Path.Combine(options.OutputDirectory, runId);
-        await ReportWriter.WriteAsync(directory, summary, sampler.Samples, CancellationToken.None);
+        await ReportWriter.WriteAsync(directory, summary, samples, CancellationToken.None);
         AnsiConsole.WriteLine();
-        AnsiConsole.Write(new Text(ReportWriter.Markdown(summary)));
+        Console.Out.Write(ReportWriter.Markdown(summary));
         AnsiConsole.MarkupLine($"[grey]Wrote {Markup.Escape(System.IO.Path.GetFullPath(directory))}[/]");
         return summary.Valid && checks.All(c => c.Passed) ? 0 : ExitChecksFailed;
     }
 
+    // A switch the run turned on is turned off again even when the run failed; if that fails too,
+    // the report says so, because the demo is then left failing or delaying messages.
+    private static async Task RestoreAsync(string what, Func<Task> restore, List<string> notes)
+    {
+        try
+        {
+            await restore();
+        }
+        catch (Exception exception) when (exception is HttpRequestException or LoadTestException or TaskCanceledException)
+        {
+            notes.Add($"erp-api's {what} could not be turned off again: {exception.Message}. Turn it off in erp-web before the next run.");
+            AnsiConsole.MarkupLine($"[red]erp-api's {Markup.Escape(what)} could not be turned off again: {Markup.Escape(exception.Message)}[/]");
+        }
+    }
+
     private static StepSummary StepSummary(
         RateStep step, StepDispatch dispatch, StepVerdict? verdict, RequestLog log, IReadOnlyList<RequestRecord> records,
-        Dictionary<long, double> latencyBySequence, TimeSpan lagTolerance)
+        Dictionary<long, double> latencyBySequence, TimeSpan lagTolerance, IReadOnlyList<Sample> samples)
     {
         var stats = log.StatsFor(step.Index, lagTolerance: step.IsBurst ? null : lagTolerance);
         double seconds;
@@ -307,33 +493,45 @@ internal static class LoadTestRunner
             .Select(i => dispatch.FirstSequence + i)
             .Where(latencyBySequence.ContainsKey)
             .Select(s => latencyBySequence[s]);
+        var own = samples.Where(s => s.StepIndex == step.Index).ToList();
         return new StepSummary(
             step.Index, step.Rate, stats.Issued, stats.Accepted, stats.Failed, stats.LagPercent,
-            seconds > 0 ? stats.Accepted / seconds : 0, verdict, Percentiles.Summarize(latencies));
+            seconds > 0 ? stats.Accepted / seconds : 0, verdict, Percentiles.Summarize(latencies))
+        {
+            Label = step.Label,
+            MonitorRead = Percentiles.Summarize(own.Where(s => s.MonitorReadMs is not null).Select(s => s.MonitorReadMs!.Value)),
+            PeakBacklog = own.Where(s => s.TotalActive is not null).Select(s => s.TotalActive).Max(),
+        };
     }
 
     private static double SendSeconds(
-        List<(RateStep Step, StepDispatch Dispatch, StepVerdict? Verdict)> dispatches, IReadOnlyList<RequestRecord> records, RateSchedule schedule)
+        List<(RateStep Step, StepDispatch Dispatch, StepVerdict? Verdict)> dispatches, IReadOnlyList<RequestRecord> records)
     {
-        if (dispatches.Count == 0) return 0;
-        var start = dispatches[0].Dispatch.StartedAt;
-        var end = schedule.Shape == "burst"
-            ? records.Select(r => r.Completed).DefaultIfEmpty(dispatches[^1].Dispatch.EndedAt).Max()
-            : dispatches[^1].Dispatch.EndedAt;
-        return (end - start).TotalSeconds;
+        // Step by step, so the waits between the steps of a run that settles in between do not count
+        // as sending. A burst's sending lasts until its last response.
+        return dispatches.Sum(d =>
+        {
+            var end = d.Step.IsBurst
+                ? records.Where(r => r.StepIndex == d.Step.Index).Select(r => r.Completed).DefaultIfEmpty(d.Dispatch.EndedAt).Max()
+                : d.Dispatch.EndedAt;
+            return (end - d.Dispatch.StartedAt).TotalSeconds;
+        });
     }
 
     // Drained: two samples in a row after sending stopped with every subscription, every topic's
     // scheduled messages (retries waiting to be enqueued) and the outbox's pending rows empty.
     // Parked outbox rows never drain by themselves, so they do not hold the drain; the "no parked
     // outbox rows" check fails the run for them instead.
-    private static async Task<TimeSpan?> WaitForDrainAsync(Sampler sampler, StopwatchClock clock, TimeSpan sendEnd, TimeSpan timeout, CancellationToken abort)
+    // On the pipeline path the sink must also have handled everything published (pathDone): a message
+    // being handled is on no queue.
+    private static async Task<TimeSpan?> WaitForDrainAsync(
+        Sampler sampler, StopwatchClock clock, TimeSpan sendEnd, TimeSpan timeout, Func<bool> pathDone, CancellationToken abort)
     {
         var deadline = clock.Elapsed + timeout;
         while (clock.Elapsed < deadline)
         {
             var drain = sampler.Samples.Where(s => s.Elapsed >= sendEnd).ToList();
-            for (var i = 1; i < drain.Count; i++)
+            for (var i = 1; pathDone() && i < drain.Count; i++)
             {
                 if (IsEmpty(drain[i - 1]) && IsEmpty(drain[i]))
                     return drain[i - 1].Elapsed;
@@ -431,6 +629,7 @@ internal static class LoadTestRunner
 
     private static string Describe(RateSchedule schedule) => schedule.Shape switch
     {
+        "steps" when schedule.Steps.Any(s => s.Label is not null) => $"{schedule.Steps.Count} steps: {string.Join(", then ", schedule.Steps.Select(s => s.ToString()))}",
         "steps" => $"{schedule.Steps.Count} steps of {schedule.Steps[0].Duration.TotalSeconds:0} s from {ReportWriter.Num(schedule.Steps[0].Rate)}/s to {ReportWriter.Num(schedule.Steps[^1].Rate)}/s",
         _ => schedule.Steps[0].ToString(),
     };
@@ -444,7 +643,7 @@ internal static class LoadTestRunner
         var where = sample.StepIndex is { } step ? $"step {step + 1} {ReportWriter.Num(sample.TargetRate)}/s" : sample.Phase;
         AnsiConsole.MarkupLine(Markup.Escape(string.Create(
             CultureInfo.InvariantCulture,
-            $"{sample.Elapsed.TotalSeconds,7:0}s  {where,-16} sent {sample.Issued} ok {sample.Completed - sample.Failed} failed {sample.Failed} in flight {sample.Issued - sample.Completed}  {backlog}  outbox {(sample.OutboxPending?.ToString(CultureInfo.InvariantCulture) ?? "?")}")));
+            $"{sample.Elapsed.TotalSeconds,7:0}s  {where,-16} sent {sample.Issued} ok {sample.Completed - sample.Failed} failed {sample.Failed} in flight {sample.Issued - sample.Completed}{(sample.SinkHandled is { } sunk ? $" handled {sunk}" : "")}  {backlog}  outbox {(sample.OutboxPending?.ToString(CultureInfo.InvariantCulture) ?? "?")}")));
     }
 
     private static string? GitCommit()

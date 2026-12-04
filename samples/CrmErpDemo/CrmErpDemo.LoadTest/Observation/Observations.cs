@@ -50,6 +50,12 @@ internal sealed record Sample(
     long? OutboxParked,
     IReadOnlyList<EndpointOutcome>? Endpoints)
 {
+    /// <summary>How long the Monitor feed took to answer this sample's read, in milliseconds; null when it gave no answer.</summary>
+    public double? MonitorReadMs { get; init; }
+
+    /// <summary>Messages the pipeline path's sink has handled so far; null on the roundtrip path.</summary>
+    public long? SinkHandled { get; init; }
+
     /// <summary>The sum of every subscription's active count, or null when the broker was unread.</summary>
     public long? TotalActive => Broker?.Queues.Sum(q => q.Active);
 

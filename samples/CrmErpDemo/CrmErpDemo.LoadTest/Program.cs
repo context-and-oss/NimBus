@@ -2,6 +2,7 @@ using System.Globalization;
 using CrmErpDemo.LoadTest;
 using CrmErpDemo.LoadTest.Injection;
 using CrmErpDemo.LoadTest.Observation;
+using CrmErpDemo.LoadTest.Pipeline;
 using CrmErpDemo.LoadTest.Reporting;
 using CrmErpDemo.LoadTest.Scenarios;
 using CrmErpDemo.LoadTest.Targets;
@@ -22,13 +23,24 @@ app.Command("run", run =>
     run.Description = "Run a scenario and write summary.json, summary.md and samples.csv.";
     var profile = run.Option("--profile <NAME>", "Target profile: local (default) or azure.", CommandOptionType.SingleValue);
     var scenario = run.Option("--scenario <NAME>", $"One of: {string.Join(", ", ScenarioCatalog.Names)} (default smoke).", CommandOptionType.SingleValue);
-    var path = run.Option("--path <PATH>", "Load path: roundtrip (default).", CommandOptionType.SingleValue);
-    var rate = run.Option("--rate <PER_SECOND>", "steady: transactions per second.", CommandOptionType.SingleValue);
-    var duration = run.Option("--duration <DURATION>", "steady: how long (default 10m).", CommandOptionType.SingleValue);
+    var path = run.Option("--path <PATH>", "Load path: roundtrip (default, through crm-api and ERP) or pipeline (the tool publishes and handles LoadTestMessage itself).", CommandOptionType.SingleValue);
+    var rate = run.Option("--rate <PER_SECOND>", "Transactions per second, for every scenario but smoke, ramp and burst (steady needs it; the others have a default).", CommandOptionType.SingleValue);
+    var duration = run.Option("--duration <DURATION>", "How long the rate is held (steady 10m, soak 2h, hot-session and slow-consumer 3m, payload and data-volume 2m per step, failure-storm 6m in three parts).", CommandOptionType.SingleValue);
     var rates = run.Option("--rates <LIST>", $"ramp: rising rates, comma-separated (default {string.Join(",", ScenarioCatalog.DefaultRampRates)}).", CommandOptionType.SingleValue);
     var stepDuration = run.Option("--step-duration <DURATION>", "ramp: length of each step (default 3m).", CommandOptionType.SingleValue);
     var warmup = run.Option("--warmup <DURATION>", "ramp: part of each step the stop rule ignores (default 1m).", CommandOptionType.SingleValue);
     var count = run.Option("--count <N>", "burst: number of transactions (default 500).", CommandOptionType.SingleValue);
+    var sessions = run.Option("--sessions <N>", "pipeline: session keys the messages rotate over; 0 (default) gives every message its own. hot-session: the hot sessions, or on the round trip the accounts updated in turn (default 4).", CommandOptionType.SingleValue);
+    var payloadBytes = run.Option("--payload-bytes <N>", "pipeline: size each message is padded to (default 0, no padding; at most 204800).", CommandOptionType.SingleValue);
+    var payloadSizes = run.Option("--payload-sizes <LIST>", "payload: sizes in KiB, one step each (default 1,16,64,200).", CommandOptionType.SingleValue);
+    var handlerMs = run.Option("--handler-ms <N>", "pipeline: how long the sink's handler waits (default 0). slow-consumer: the delay, on either path (default 2000).", CommandOptionType.SingleValue);
+    var sinkSessions = run.Option("--sink-sessions <N>", "pipeline: the sink receiver's MaxConcurrentSessions (default 64).", CommandOptionType.SingleValue);
+    var sinkPrefetch = run.Option("--sink-prefetch <N>", "pipeline: the sink receiver's PrefetchCount (default 0).", CommandOptionType.SingleValue);
+    var sinkIdleMs = run.Option("--sink-idle-ms <N>", "pipeline: the sink receiver's SessionIdleTimeout in milliseconds (default 1000).", CommandOptionType.SingleValue);
+    var failureRate = run.Option("--failure-rate <SHARE>", "failure-storm: share of messages the ERP adapter fails during the storm, above 0 and at most 1 (default 1).", CommandOptionType.SingleValue);
+    var failureReason = run.Option("--failure-reason <ID>", "failure-storm: an error-mode reason from erp-api's GET /api/admin/error-mode/reasons (default: erp-api's own).", CommandOptionType.SingleValue);
+    var volumes = run.Option("--volumes <LIST>", "data-volume: message counts to fill to, rising, such as 100000,1000000; each is followed by a measured step.", CommandOptionType.SingleValue);
+    var fillRate = run.Option("--fill-rate <PER_SECOND>", "data-volume: the rate of the fill steps (default 50).", CommandOptionType.SingleValue);
     var countries = run.Option("--countries <LIST>", "Countries to rotate over (default the seven the regional hubs claim).", CommandOptionType.SingleValue);
     var connections = run.Option("--connections <N>", "Most requests in flight to crm-api at once, one connection each (default 64).", CommandOptionType.SingleValue);
     var lagTolerance = run.Option("--lag-tolerance <DURATION>", "How late a request may be issued and still be on time (default 50ms).", CommandOptionType.SingleValue);
@@ -49,7 +61,17 @@ app.Command("run", run =>
                 rates.HasValue() ? ScenarioCatalog.ParseRates(rates.Value()!) : null,
                 DurationParser.Parse(stepDuration.Value() ?? "3m"),
                 DurationParser.Parse(warmup.Value() ?? "1m"),
-                count.HasValue() ? (long)Number(count.Value()!, "--count") : 500),
+                count.HasValue() ? (long)Number(count.Value()!, "--count") : 500)
+            {
+                PayloadSizes = payloadSizes.HasValue()
+                    ? ScenarioCatalog.ParseCounts(payloadSizes.Value()!, "--payload-sizes").Select(kib => checked((int)(kib * 1024))).ToList()
+                    : null,
+                Volumes = volumes.HasValue() ? ScenarioCatalog.ParseCounts(volumes.Value()!, "--volumes") : null,
+                FillRate = fillRate.HasValue() ? Number(fillRate.Value()!, "--fill-rate") : 50,
+                FailureRate = failureRate.HasValue() ? Number(failureRate.Value()!, "--failure-rate") : 1,
+                FailureReason = failureReason.Value(),
+                DelayMs = handlerMs.HasValue() ? Whole(handlerMs.Value()!, "--handler-ms") : null,
+            },
             countries.HasValue()
                 ? countries.Value()!.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(c => c.ToUpperInvariant()).ToList()
                 : RoundTripInjector.RoutedCountries,
@@ -59,7 +81,16 @@ app.Command("run", run =>
             DurationParser.Parse(sampleInterval.Value() ?? "5s"),
             DurationParser.Parse(drainTimeout.Value() ?? "15m"),
             output.Value() ?? "loadtest-results",
-            runId.Value());
+            runId.Value())
+        {
+            Pipeline = new PipelineOptions(
+                sessions.HasValue() ? Whole(sessions.Value()!, "--sessions") : PipelineOptions.Default.Sessions,
+                payloadBytes.HasValue() ? Whole(payloadBytes.Value()!, "--payload-bytes") : PipelineOptions.Default.PayloadBytes,
+                handlerMs.HasValue() ? Whole(handlerMs.Value()!, "--handler-ms") : PipelineOptions.Default.HandlerMs,
+                sinkSessions.HasValue() ? Whole(sinkSessions.Value()!, "--sink-sessions") : PipelineOptions.Default.SinkSessions,
+                sinkPrefetch.HasValue() ? Whole(sinkPrefetch.Value()!, "--sink-prefetch") : PipelineOptions.Default.SinkPrefetch,
+                sinkIdleMs.HasValue() ? TimeSpan.FromMilliseconds(Whole(sinkIdleMs.Value()!, "--sink-idle-ms")) : PipelineOptions.Default.SinkIdle),
+        };
 
         // First Ctrl+C stops sending and still drains and reports; a second one aborts.
         using var stopSending = new CancellationTokenSource();
@@ -176,6 +207,11 @@ static double Number(string value, string option) =>
     double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && number > 0
         ? number
         : throw new LoadTestException($"{option} must be a positive number; got '{value}'.");
+
+static int Whole(string value, string option) =>
+    int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var number)
+        ? number
+        : throw new LoadTestException($"{option} must be a whole number, 0 or more; got '{value}'.");
 
 static string RunDirectory(string root, string run) =>
     Directory.Exists(run) ? run : Path.Combine(root, run);

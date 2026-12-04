@@ -2,7 +2,9 @@
 
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using CrmErpDemo.LoadTest.Observation;
+using CrmErpDemo.LoadTest.Pipeline;
 using CrmErpDemo.LoadTest.Reporting;
 using CrmErpDemo.LoadTest.Scenarios;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -95,60 +97,290 @@ public sealed class RunnerTests
         Assert.IsTrue(summary.Steps[0].Verdict!.Sustained, string.Join("; ", summary.Steps[0].Verdict!.Reasons));
     }
 
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public async Task A_clean_pipeline_run_passes_and_reports_what_the_sink_handled()
+    {
+        using var target = new FakeTarget();
+        var options = target.Options("steady", Steady(20, 1), "pipeline") with { Pipeline = PipelineOptions.Default with { Sessions = 4, SinkSessions = 16 } };
+
+        var exit = await LoadTestRunner.RunAsync(options, target.Target, CancellationToken.None, CancellationToken.None);
+        var summary = await ReportWriter.ReadAsync(target.RunDirectory, CancellationToken.None);
+
+        Assert.AreEqual(0, exit, Failures(summary));
+        Assert.AreEqual("pipeline", summary.Path);
+        Assert.AreEqual(20, summary.Accepted);
+        Assert.AreEqual(20, summary.Handled);
+        Assert.AreEqual(20, summary.RoundTripLatency!.Count);
+        Assert.AreEqual(16, target.Transport.StartedWith!.SinkSessions, "The sink was started with the run's settings.");
+        Assert.HasCount(4, target.Transport.Published.Select(m => m.SessionKey).Distinct().ToList());
+        Assert.AreEqual(0, target.CrmRequests, "The pipeline path sends nothing to crm-api.");
+        Assert.IsTrue(summary.Checks.Single(c => c.Name == "every session was handled in order").Passed);
+    }
+
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public async Task A_pipeline_run_whose_sink_never_gets_a_message_neither_drains_nor_passes()
+    {
+        // The queues are empty throughout; only the sink's own count shows that a message is missing.
+        using var target = new FakeTarget(transport: new FakePipelineTransport { Lose = sequence => sequence == 3 });
+        var options = target.Options("steady", Steady(20, 1), "pipeline") with { DrainTimeout = TimeSpan.FromSeconds(2) };
+
+        var exit = await LoadTestRunner.RunAsync(options, target.Target, CancellationToken.None, CancellationToken.None);
+        var summary = await ReportWriter.ReadAsync(target.RunDirectory, CancellationToken.None);
+
+        Assert.AreEqual(LoadTestRunner.ExitChecksFailed, exit);
+        Assert.IsNull(summary.DrainSeconds);
+        Assert.IsFalse(summary.Checks.Single(c => c.Name == "drained").Passed);
+        var handled = summary.Checks.Single(c => c.Name == "every published message was handled");
+        Assert.IsFalse(handled.Passed);
+        StringAssert.Contains(handled.Detail, "published 20, handled 19", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public async Task A_pipeline_run_in_which_a_message_is_delivered_twice_fails_that_check_only()
+    {
+        using var target = new FakeTarget(transport: new FakePipelineTransport { Repeat = sequence => sequence == 5 });
+        var options = target.Options("steady", Steady(20, 1), "pipeline");
+
+        var exit = await LoadTestRunner.RunAsync(options, target.Target, CancellationToken.None, CancellationToken.None);
+        var summary = await ReportWriter.ReadAsync(target.RunDirectory, CancellationToken.None);
+
+        Assert.AreEqual(LoadTestRunner.ExitChecksFailed, exit);
+        CollectionAssert.AreEqual(new[] { "no message was handled twice" }, summary.Checks.Where(c => !c.Passed).Select(c => c.Name).ToArray());
+    }
+
+    [TestMethod]
+    public async Task A_pipeline_run_against_a_broker_without_the_load_test_topics_is_refused()
+    {
+        using var target = new FakeTarget(loadTestTopics: false);
+        var options = target.Options("steady", Steady(20, 1), "pipeline");
+
+        var exception = await Assert.ThrowsAsync<LoadTestException>(
+            () => LoadTestRunner.RunAsync(options, target.Target, CancellationToken.None, CancellationToken.None));
+
+        StringAssert.Contains(exception.Message, "NIMBUS_LOADTEST=true", StringComparison.Ordinal);
+        Assert.IsNull(target.Transport.StartedWith, "Nothing was started.");
+    }
+
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public async Task A_failure_storm_turns_ERP_error_mode_on_for_the_middle_part_and_off_again()
+    {
+        using var target = new FakeTarget();
+        var options = target.Options("failure-storm", Steady(10, 3) with { FailureRate = 0.5, FailureReason = "throttled" });
+
+        var exit = await LoadTestRunner.RunAsync(options, target.Target, CancellationToken.None, CancellationToken.None);
+        var summary = await ReportWriter.ReadAsync(target.RunDirectory, CancellationToken.None);
+
+        Assert.AreEqual(0, exit, Failures(summary));
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                """/api/admin/error-mode {"enabled":true,"reason":"throttled","failureRate":0.5}""",
+                """/api/admin/error-mode {"enabled":false,"reason":null,"failureRate":null}""",
+            },
+            target.ErpSwitches.ToArray());
+        Assert.HasCount(3, summary.Steps);
+        Assert.AreEqual("storm: ERP error mode on", summary.Steps[1].Label);
+        Assert.IsNotNull(summary.Storm);
+        Assert.IsGreaterThan(summary.Storm.FromSeconds, summary.Storm.ToSeconds);
+        // 10 of the 30 requests were sent while the mode was on: after the first step, before the last.
+        Assert.AreEqual(10, target.CrmRequestsWhileErrorModeOn);
+        Assert.IsTrue(summary.Notes.Any(n => n.Contains("The storm failed no message", StringComparison.Ordinal)), "The stand-in ERP fails nothing, and the report says so.");
+    }
+
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public async Task A_failure_storm_that_is_aborted_still_turns_ERP_error_mode_off()
+    {
+        using var target = new FakeTarget();
+        var options = target.Options("failure-storm", Steady(10, 6));
+        using var abort = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+
+        await Assert.ThrowsAsync<OperationCanceledException>(
+            () => LoadTestRunner.RunAsync(options, target.Target, CancellationToken.None, abort.Token));
+
+        Assert.HasCount(2, target.ErpSwitches);
+        StringAssert.Contains(target.ErpSwitches[^1], "\"enabled\":false", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public async Task Slow_consumer_on_the_round_trip_delays_the_ERP_adapter_for_the_run_and_no_longer()
+    {
+        using var target = new FakeTarget();
+        var options = target.Options("slow-consumer", Steady(10, 1) with { DelayMs = 750 });
+
+        var exit = await LoadTestRunner.RunAsync(options, target.Target, CancellationToken.None, CancellationToken.None);
+        var summary = await ReportWriter.ReadAsync(target.RunDirectory, CancellationToken.None);
+
+        Assert.AreEqual(0, exit, Failures(summary));
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                """/api/admin/processing-delay {"enabled":true,"delayMs":750}""",
+                """/api/admin/processing-delay {"enabled":false,"delayMs":750}""",
+            },
+            target.ErpSwitches.ToArray());
+        Assert.AreEqual(0, target.CrmRequestsBeforeFirstSwitch, "The delay was on before the first request.");
+        Assert.AreEqual(750, summary.ErpDelayMs);
+    }
+
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public async Task Hot_session_on_the_round_trip_creates_its_accounts_once_and_then_updates_them_in_turn()
+    {
+        using var target = new FakeTarget();
+        var options = target.Options("hot-session", Steady(10, 1)) with { Pipeline = PipelineOptions.Default with { Sessions = 2 } };
+
+        var exit = await LoadTestRunner.RunAsync(options, target.Target, CancellationToken.None, CancellationToken.None);
+        var summary = await ReportWriter.ReadAsync(target.RunDirectory, CancellationToken.None);
+
+        Assert.AreEqual(0, exit, Failures(summary));
+        Assert.AreEqual(2, target.CrmCreates);
+        Assert.AreEqual(10, target.CrmUpdates);
+        CollectionAssert.AreEquivalent(new[] { "lt-run1-0-v5", "lt-run1-1-v5" }, target.AccountNames.ToArray());
+        Assert.AreEqual("create the accounts", summary.Steps[0].Label);
+        Assert.IsNull(summary.Steps[0].Verdict, "Creating the accounts is preparation, not a judged step.");
+        var order = summary.Checks.Single(c => c.Name == "every ERP customer ended at the last version published for it");
+        Assert.IsTrue(order.Passed, order.Detail);
+        StringAssert.Contains(summary.Checks.Single(c => c.Name == "every accepted request created an account").Detail, "accepted creations 2, created 2", StringComparison.Ordinal);
+        Assert.IsNull(summary.RoundTripLatency, "An update moves the timestamp the latency is measured to.");
+    }
+
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public async Task Hot_session_fails_when_an_ERP_customer_is_left_at_an_earlier_version()
+    {
+        // ERP applies every update but the last one of the second account.
+        using var target = new FakeTarget(erpIgnores: name => name == "lt-run1-1-v5");
+        var options = target.Options("hot-session", Steady(10, 1)) with { Pipeline = PipelineOptions.Default with { Sessions = 2 } };
+
+        var exit = await LoadTestRunner.RunAsync(options, target.Target, CancellationToken.None, CancellationToken.None);
+        var summary = await ReportWriter.ReadAsync(target.RunDirectory, CancellationToken.None);
+
+        Assert.AreEqual(LoadTestRunner.ExitChecksFailed, exit);
+        var order = summary.Checks.Single(c => c.Name == "every ERP customer ended at the last version published for it");
+        Assert.IsFalse(order.Passed);
+        StringAssert.Contains(order.Detail, "expected 'lt-run1-1-v5', ERP has 'lt-run1-1-v4'", StringComparison.Ordinal);
+    }
+
+    private static ScenarioOptions Steady(double rate, double seconds) =>
+        new(rate, TimeSpan.FromSeconds(seconds), null, TimeSpan.FromMinutes(3), TimeSpan.FromMinutes(1), 0);
+
+    private static string Failures(RunSummary summary) =>
+        string.Join("; ", summary.Checks.Where(c => !c.Passed).Select(c => $"{c.Name}: {c.Detail}"));
+
     /// <summary>
-    /// Stand-ins for the three services and the broker. crm-api's <c>POST /api/accounts</c> answers as
-    /// the test says; everything accepted is reported back as created, linked and held once by ERP.
+    /// Stand-ins for the three services, the broker and the pipeline transport. crm-api answers its
+    /// account requests as the test says; every account it accepts is reported back as created,
+    /// linked and held once by ERP, under the name of its last accepted request.
     /// </summary>
     private sealed class FakeTarget : IDisposable
     {
         private const string RunId = "run1";
         private readonly string _output = Path.Combine(Path.GetTempPath(), "crmerp-loadtest-tests", Guid.NewGuid().ToString("N"));
         private readonly List<HttpClient> _clients = [];
-        private readonly List<(Guid Account, Guid Customer)> _accepted = [];
+        private readonly List<Account> _accounts = [];
+        private readonly Func<string, bool> _erpIgnores;
         private int _crmRequests;
+        private int _crmCreates;
+        private int _crmUpdates;
+        private int _crmRequestsWhileErrorModeOn;
+        private int _crmRequestsBeforeFirstSwitch = -1;
+        private volatile bool _errorModeOn;
 
-        public FakeTarget(Func<HttpRequestMessage, Task<HttpResponseMessage>>? crm = null, Func<bool>? monitorStale = null)
+        public FakeTarget(
+            Func<HttpRequestMessage, Task<HttpResponseMessage>>? crm = null, Func<bool>? monitorStale = null,
+            FakePipelineTransport? transport = null, bool loadTestTopics = true, Func<string, bool>? erpIgnores = null)
         {
-            crm ??= _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created));
+            _erpIgnores = erpIgnores ?? (_ => false);
+            Transport = transport ?? new FakePipelineTransport();
             var crmLoad = Client(async request =>
             {
                 Interlocked.Increment(ref _crmRequests);
-                var response = await crm(request);
-                if (response.StatusCode == HttpStatusCode.Created)
+                if (_errorModeOn) Interlocked.Increment(ref _crmRequestsWhileErrorModeOn);
+                if (crm is not null) return Record(await crm(request), null, null);
+                var name = JsonDocument.Parse(await request.Content!.ReadAsStringAsync()).RootElement.GetProperty("legalName").GetString()!;
+                if (request.Method == HttpMethod.Put)
                 {
-                    lock (_accepted) _accepted.Add((Guid.NewGuid(), Guid.NewGuid()));
+                    Interlocked.Increment(ref _crmUpdates);
+                    return Record(new HttpResponseMessage(HttpStatusCode.OK), Guid.Parse(request.RequestUri!.Segments[^1]), name);
                 }
 
-                return response;
+                Interlocked.Increment(ref _crmCreates);
+                return Record(new HttpResponseMessage(HttpStatusCode.Created), null, name);
             });
             var crmProbe = Client(request => Task.FromResult(Json(request.RequestUri!.AbsolutePath.EndsWith("/load-test", StringComparison.Ordinal)
                 ? """{"enabled":true,"service":"crm-api","preset":"tuned","settings":"test","broker":"emulator","storeProvider":"sqlserver"}"""
                 : CrmReport())));
-            var erpProbe = Client(request => Task.FromResult(Json(request.RequestUri!.AbsolutePath switch
+            var erpProbe = Client(async request =>
             {
-                var path when path.EndsWith("/load-test", StringComparison.Ordinal) =>
-                    """{"enabled":true,"service":"erp-api","preset":"tuned","settings":"test","broker":"emulator","storeProvider":"sqlserver"}""",
-                var path when path.EndsWith("/outbox", StringComparison.Ordinal) => """{"pending":0,"parked":0,"oldestPendingAgeMs":null}""",
-                _ => ErpReport(),
-            })));
+                var path = request.RequestUri!.AbsolutePath;
+                if (request.Method == HttpMethod.Put)
+                {
+                    var body = await request.Content!.ReadAsStringAsync();
+                    lock (ErpSwitches)
+                    {
+                        if (ErpSwitches.Count == 0) _crmRequestsBeforeFirstSwitch = CrmRequests;
+                        ErpSwitches.Add($"{path} {body}");
+                    }
+
+                    if (path.EndsWith("/error-mode", StringComparison.Ordinal)) _errorModeOn = body.Contains("\"enabled\":true", StringComparison.Ordinal);
+                    return Json("{}");
+                }
+
+                return Json(path switch
+                {
+                    _ when path.EndsWith("/load-test", StringComparison.Ordinal) =>
+                        """{"enabled":true,"service":"erp-api","preset":"tuned","settings":"test","broker":"emulator","storeProvider":"sqlserver"}""",
+                    _ when path.EndsWith("/outbox", StringComparison.Ordinal) => """{"pending":0,"parked":0,"oldestPendingAgeMs":null}""",
+                    _ => ErpReport(),
+                });
+            });
             var ops = Client(request => Task.FromResult(Json(request.RequestUri!.AbsolutePath.EndsWith("/status", StringComparison.Ordinal)
                 ? $$"""{"environment":"dev","stale":{{(monitorStale?.Invoke() == true ? "true" : "false")}},"endpoints":[{"status":{"endpointId":"ErpEndpoint","failedCount":0,"deferredCount":0,"pendingCount":0,"deadletterCount":0},"blockedSessionCount":0}]}"""
                 : """{"generatedAtUtc":"2999-01-01T00:00:00Z","lastHour":[]}""")));
-            Target = new RunTarget("test", crmLoad, new TargetApiClient(crmProbe, erpProbe), new MonitorFeedClient(ops), new EmptyBroker())
+            Target = new RunTarget("test", crmLoad, new TargetApiClient(crmProbe, erpProbe), new MonitorFeedClient(ops), new EmptyBroker(loadTestTopics))
             {
                 MonitorRetryDelay = TimeSpan.FromMilliseconds(20),
+                Pipeline = () => Transport,
             };
         }
 
         public RunTarget Target { get; }
 
+        public FakePipelineTransport Transport { get; }
+
+        /// <summary>Every PUT erp-api received, as "path body", in order.</summary>
+        public List<string> ErpSwitches { get; } = [];
+
         public int CrmRequests => Volatile.Read(ref _crmRequests);
+
+        public int CrmCreates => Volatile.Read(ref _crmCreates);
+
+        public int CrmUpdates => Volatile.Read(ref _crmUpdates);
+
+        public int CrmRequestsWhileErrorModeOn => Volatile.Read(ref _crmRequestsWhileErrorModeOn);
+
+        public int CrmRequestsBeforeFirstSwitch => Volatile.Read(ref _crmRequestsBeforeFirstSwitch);
+
+        /// <summary>The name each account ended with in CRM.</summary>
+        public List<string> AccountNames
+        {
+            get
+            {
+                lock (_accounts) return _accounts.Select(a => a.CrmName).ToList();
+            }
+        }
 
         public string RunDirectory => Path.Combine(_output, RunId);
 
         // A lag tolerance no build machine exceeds: these tests are not about the tool's own timing.
-        public RunOptions Options(string scenario, ScenarioOptions shape) => new(
-            "test", scenario, "roundtrip", shape, ["DK"], 64, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30),
+        public RunOptions Options(string scenario, ScenarioOptions shape, string path = "roundtrip") => new(
+            "test", scenario, path, shape, ["DK"], 64, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30),
             TimeSpan.FromMilliseconds(50), TimeSpan.FromSeconds(30), _output, RunId);
 
         public void Dispose()
@@ -157,21 +389,44 @@ public sealed class RunnerTests
             if (Directory.Exists(_output)) Directory.Delete(_output, recursive: true);
         }
 
+        // An accepted create adds an account; an accepted update renames it, in CRM and (unless the
+        // test says ERP ignores that name) in ERP.
+        private HttpResponseMessage Record(HttpResponseMessage response, Guid? updated, string? name)
+        {
+            lock (_accounts)
+            {
+                if (response.StatusCode == HttpStatusCode.Created)
+                {
+                    var account = new Account(Guid.NewGuid(), Guid.NewGuid()) { CrmName = name ?? "", ErpName = name ?? "" };
+                    _accounts.Add(account);
+                    response.Content = new StringContent($$"""{"id":"{{account.Id}}"}""", Encoding.UTF8, "application/json");
+                }
+                else if (updated is { } id && name is not null && _accounts.SingleOrDefault(a => a.Id == id) is { } existing)
+                {
+                    existing.CrmName = name;
+                    if (!_erpIgnores(name)) existing.ErpName = name;
+                }
+            }
+
+            return response;
+        }
+
         private string CrmReport()
         {
-            lock (_accepted)
+            lock (_accounts)
             {
-                var links = string.Join(",", _accepted.Select(a => $$"""{"accountId":"{{a.Account}}","erpCustomerId":"{{a.Customer}}"}"""));
-                return $$"""{"runId":"{{RunId}}","created":{{_accepted.Count}},"linked":{{_accepted.Count}},"latencies":[],"links":[{{links}}]}""";
+                var links = string.Join(",", _accounts.Select(a => $$"""{"accountId":"{{a.Id}}","erpCustomerId":"{{a.Customer}}"}"""));
+                return $$"""{"runId":"{{RunId}}","created":{{_accounts.Count}},"linked":{{_accounts.Count}},"latencies":[],"links":[{{links}}]}""";
             }
         }
 
         private string ErpReport()
         {
-            lock (_accepted)
+            lock (_accounts)
             {
-                var links = string.Join(",", _accepted.Select(a => $$"""{"customerId":"{{a.Customer}}","crmAccountId":"{{a.Account}}"}"""));
-                return $$"""{"runId":"{{RunId}}","customers":{{_accepted.Count}},"crmAccounts":{{_accepted.Count}},"duplicateAccounts":0,"withoutCrmAccount":0,"duplicateAccountSample":[],"outbox":{"pending":0,"parked":0,"oldestPendingAgeMs":null},"links":[{{links}}],"versions":null}""";
+                var links = string.Join(",", _accounts.Select(a => $$"""{"customerId":"{{a.Customer}}","crmAccountId":"{{a.Id}}"}"""));
+                var versions = string.Join(",", _accounts.Select(a => $"\"{a.Id}\":\"{a.ErpName}\""));
+                return $$"""{"runId":"{{RunId}}","customers":{{_accounts.Count}},"crmAccounts":{{_accounts.Count}},"duplicateAccounts":0,"withoutCrmAccount":0,"duplicateAccountSample":[],"outbox":{"pending":0,"parked":0,"oldestPendingAgeMs":null},"links":[{{links}}],"versions":{""" + versions + "}}";
             }
         }
 
@@ -184,6 +439,17 @@ public sealed class RunnerTests
 
         private static HttpResponseMessage Json(string body) =>
             new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+
+        private sealed class Account(Guid id, Guid customer)
+        {
+            public Guid Id { get; } = id;
+
+            public Guid Customer { get; } = customer;
+
+            public string CrmName { get; set; } = "";
+
+            public string ErpName { get; set; } = "";
+        }
     }
 
     private sealed class AsyncHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : HttpMessageHandler
@@ -191,11 +457,14 @@ public sealed class RunnerTests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => respond(request);
     }
 
-    /// <summary>A broker with one subscription that never holds a message.</summary>
-    private sealed class EmptyBroker : IBrokerObserver
+    /// <summary>A broker whose subscriptions never hold a message.</summary>
+    private sealed class EmptyBroker(bool loadTestTopics) : IBrokerObserver
     {
         public Task<BrokerSnapshot> ReadAsync(CancellationToken cancellationToken) => Task.FromResult(new BrokerSnapshot(
-            [new QueueDepth("ErpEndpoint", "ErpEndpoint", 0, 0)], new Dictionary<string, long> { ["ErpEndpoint"] = 0 }));
+            loadTestTopics
+                ? [new QueueDepth("ErpEndpoint", "ErpEndpoint", 0, 0), new QueueDepth("LoadSinkEndpoint", "LoadSinkEndpoint", 0, 0)]
+                : [new QueueDepth("ErpEndpoint", "ErpEndpoint", 0, 0)],
+            new Dictionary<string, long> { ["ErpEndpoint"] = 0 }));
 
         public Task<string> DescribeAsync(CancellationToken cancellationToken) => Task.FromResult("emulator");
     }

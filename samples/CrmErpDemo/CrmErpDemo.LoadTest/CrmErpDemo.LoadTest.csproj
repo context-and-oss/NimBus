@@ -21,13 +21,15 @@
     <PackageReference Include="Microsoft.Extensions.Configuration.Binder" Version="10.0.14" />
     <PackageReference Include="Microsoft.Extensions.Configuration.EnvironmentVariables" Version="10.0.14" />
     <PackageReference Include="Microsoft.Extensions.Configuration.UserSecrets" Version="10.0.14" />
+    <!-- The pipeline path hosts the SDK's subscriber and receiver inside the tool. -->
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.14" />
     <PackageReference Include="Spectre.Console" Version="0.57.2" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- LoadTestSettings (run-id and account-name rules) and RegionalHubs (the countries a hub claims). -->
+    <!-- LoadTestSettings (run-id and account-name rules), RegionalHubs (the countries a hub claims) and the load-test catalog. -->
     <ProjectReference Include="..\CrmErpDemo.Contracts\CrmErpDemo.Contracts.csproj" />
-    <!-- The pipeline path (PR 2) publishes and receives with the SDK. -->
+    <!-- The pipeline path publishes and receives with the SDK. -->
     <ProjectReference Include="..\..\..\src\NimBus.SDK\NimBus.SDK.csproj" />
   </ItemGroup>
 

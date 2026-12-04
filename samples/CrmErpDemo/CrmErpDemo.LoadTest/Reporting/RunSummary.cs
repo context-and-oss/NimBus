@@ -10,10 +10,10 @@ internal sealed class RunSummary
     /// <summary>The run id; account names start with <c>lt-{RunId}-</c>.</summary>
     public required string RunId { get; init; }
 
-    /// <summary>The scenario: smoke, steady, ramp or burst.</summary>
+    /// <summary>The scenario, one of <c>ScenarioCatalog.Names</c>.</summary>
     public required string Scenario { get; init; }
 
-    /// <summary>The load path: roundtrip (pipeline arrives with PR 2).</summary>
+    /// <summary>The load path: roundtrip or pipeline.</summary>
     public required string Path { get; init; }
 
     /// <summary>The target profile.</summary>
@@ -52,7 +52,7 @@ internal sealed class RunSummary
     /// <summary>Requests issued.</summary>
     public long Issued { get; init; }
 
-    /// <summary>Requests crm-api accepted.</summary>
+    /// <summary>Requests crm-api accepted, or on the pipeline path publishes the broker accepted.</summary>
     public long Accepted { get; init; }
 
     /// <summary>Requests that failed or timed out.</summary>
@@ -110,11 +110,35 @@ internal sealed class RunSummary
     /// <summary>The same estimate for messages handled per accepted transaction.</summary>
     public double? HandledPerTransaction { get; init; }
 
-    /// <summary>crm-api's insert to ERP link, per account, both on crm-api's clock.</summary>
+    /// <summary>
+    /// The transaction's latency. Round trip: crm-api's insert to the ERP link, per account, both on
+    /// crm-api's clock. Pipeline: the publish to the end of the sink's handler, both on the tool's clock.
+    /// </summary>
     public LatencySummary? RoundTripLatency { get; init; }
 
-    /// <summary>crm-api's response time to <c>POST /api/accounts</c>, measured by the tool.</summary>
+    /// <summary>
+    /// How long the target took to accept a unit of load, measured by the tool: crm-api's response
+    /// to the request, or on the pipeline path the publish call.
+    /// </summary>
     public LatencySummary? HttpLatency { get; init; }
+
+    /// <summary>The same latency as <see cref="RoundTripLatency"/> in ten equal parts of the sending time, by when each transaction was due.</summary>
+    public IReadOnlyList<LatencyWindow> LatencyOverTime { get; init; } = [];
+
+    /// <summary>The pipeline path's messages and sink settings, one per line; null on the round trip.</summary>
+    public string? PipelineSettings { get; init; }
+
+    /// <summary>Messages the pipeline path's sink handled; null on the round trip.</summary>
+    public long? Handled { get; init; }
+
+    /// <summary><c>failure-storm</c>: when ERP error mode was on, and how.</summary>
+    public StormSummary? Storm { get; init; }
+
+    /// <summary><c>slow-consumer</c> on the round trip: the delay erp-api's processing-delay switch held every message for.</summary>
+    public int? ErpDelayMs { get; init; }
+
+    /// <summary>Per endpoint, the largest Failed, Deferred, Pending, dead-lettered and blocked-session counts any sample saw, less what was there before the run.</summary>
+    public IReadOnlyList<EndpointOutcome> PeakOutcomes { get; init; } = [];
 
     /// <summary>Accounts crm-api created for the run.</summary>
     public int? Created { get; init; }
@@ -150,4 +174,27 @@ internal sealed class RunSummary
 /// <param name="RoundTripLatency">The round trip of the transactions this step issued.</param>
 internal sealed record StepSummary(
     int Index, double Rate, long Issued, long Accepted, long Failed, double SendLagPercent, double AchievedRate,
-    StepVerdict? Verdict, LatencySummary? RoundTripLatency);
+    StepVerdict? Verdict, LatencySummary? RoundTripLatency)
+{
+    /// <summary>What the step was for, when the scenario's steps differ in more than their rate.</summary>
+    public string? Label { get; init; }
+
+    /// <summary>How long the Monitor feed took to answer during the step; null when it never did.</summary>
+    public LatencySummary? MonitorRead { get; init; }
+
+    /// <summary>The largest total backlog sampled during the step; null when the broker was never read.</summary>
+    public long? PeakBacklog { get; init; }
+}
+
+/// <summary>The latency of the transactions due in one part of the sending time.</summary>
+/// <param name="FromSeconds">The part's start, from the start of sending.</param>
+/// <param name="ToSeconds">The part's end.</param>
+/// <param name="Latency">The latency of the transactions due in it; null when none finished.</param>
+internal sealed record LatencyWindow(double FromSeconds, double ToSeconds, LatencySummary? Latency);
+
+/// <summary>When a <c>failure-storm</c> had ERP error mode on.</summary>
+/// <param name="FromSeconds">When it was turned on, on the run clock.</param>
+/// <param name="ToSeconds">When it was turned off.</param>
+/// <param name="FailureRate">The share of messages failed.</param>
+/// <param name="Reason">The failure reason, or null for erp-api's default.</param>
+internal sealed record StormSummary(double FromSeconds, double ToSeconds, double FailureRate, string? Reason);

@@ -87,6 +87,62 @@ internal static class RunAnalysis
         return seconds <= 0 ? null : Math.Max(0, start.Active - end.Active) / seconds;
     }
 
+    /// <summary>
+    /// The latency of the transactions due in each of <paramref name="parts"/> equal parts of the
+    /// sending time. A run that slows down as it goes shows it here, where the overall percentiles
+    /// hide it.
+    /// </summary>
+    /// <param name="due">Each transaction's due time on the run clock and its latency in milliseconds.</param>
+    /// <param name="sendStart">When sending began.</param>
+    /// <param name="sendEnd">When it ended.</param>
+    /// <param name="parts">The number of parts.</param>
+    public static IReadOnlyList<Reporting.LatencyWindow> LatencyOverTime(
+        IReadOnlyList<(TimeSpan Due, double LatencyMs)> due, TimeSpan sendStart, TimeSpan sendEnd, int parts = 10)
+    {
+        ArgumentNullException.ThrowIfNull(due);
+        ArgumentOutOfRangeException.ThrowIfLessThan(parts, 1);
+        var length = (sendEnd - sendStart).TotalSeconds / parts;
+        if (!(length > 0)) return [];
+        var buckets = Enumerable.Range(0, parts).Select(_ => new List<double>()).ToArray();
+        foreach (var (at, latency) in due)
+        {
+            var index = (int)Math.Floor((at - sendStart).TotalSeconds / length);
+            buckets[Math.Clamp(index, 0, parts - 1)].Add(latency);
+        }
+
+        return buckets
+            .Select((values, i) => new Reporting.LatencyWindow(
+                Math.Round(i * length, 1), Math.Round((i + 1) * length, 1), Engine.Percentiles.Summarize(values)))
+            .ToList();
+    }
+
+    /// <summary>
+    /// Per endpoint, the largest of each Monitor feed count any sample saw, less what was already
+    /// there at the start (<paramref name="baseline"/>): what the run itself added at its worst.
+    /// </summary>
+    public static IReadOnlyList<EndpointOutcome> PeakOutcomes(IReadOnlyList<Sample> samples, IReadOnlyList<EndpointOutcome>? baseline = null)
+    {
+        ArgumentNullException.ThrowIfNull(samples);
+        var before = (baseline ?? []).ToDictionary(e => e.EndpointId, StringComparer.Ordinal);
+        return samples
+            .Where(s => s.Endpoints is not null)
+            .SelectMany(s => s.Endpoints!)
+            .GroupBy(e => e.EndpointId, StringComparer.Ordinal)
+            .Select(g =>
+            {
+                var start = before.GetValueOrDefault(g.Key);
+                return new EndpointOutcome(
+                    g.Key,
+                    Math.Max(0, g.Max(e => e.Failed) - (start?.Failed ?? 0)),
+                    Math.Max(0, g.Max(e => e.Deferred) - (start?.Deferred ?? 0)),
+                    Math.Max(0, g.Max(e => e.Pending) - (start?.Pending ?? 0)),
+                    Math.Max(0, g.Max(e => e.DeadLettered) - (start?.DeadLettered ?? 0)),
+                    g.Max(e => e.BlockedSessions) is { } blocked ? Math.Max(0, blocked - (start?.BlockedSessions ?? 0)) : null);
+            })
+            .OrderBy(e => e.EndpointId, StringComparer.Ordinal)
+            .ToList();
+    }
+
     /// <summary>The largest pending outbox depth sampled, or null when the outbox was never read.</summary>
     public static long? PeakOutbox(IReadOnlyList<Sample> samples) =>
         samples.Where(s => s.OutboxPending is not null).Select(s => s.OutboxPending!.Value).DefaultIfEmpty(-1).Max() is var peak && peak >= 0
