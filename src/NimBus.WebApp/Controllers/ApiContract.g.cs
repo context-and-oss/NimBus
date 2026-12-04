@@ -3189,7 +3189,7 @@ namespace NimBus.WebApp.ManagementApi
         System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<TimeSeriesOverview>> GetMetricsTimeseriesAsync(Period period, System.DateTime? from, System.DateTime? to);
 
         /// <summary>
-        /// Time-series buckets of published messages grouped by event type.
+        /// Time-series buckets of published, handled and failed messages grouped by event type.
         /// </summary>
 
 
@@ -3305,7 +3305,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// Time-series buckets of published messages grouped by event type.
+        /// Time-series buckets of published, handled and failed messages grouped by event type.
         /// </summary>
         /// <param name="from">Custom window start (inclusive). Used with `to` instead of `period`.</param>
         /// <param name="to">Custom window end (exclusive). Used with `from` instead of `period`; the window may span at most 90 days.</param>
@@ -19577,6 +19577,8 @@ namespace NimBus.WebApp.ManagementApi
     {
         private string _timestamp;
         private int _published;
+        private int _handled;
+        private int _failed;
 
         [Newtonsoft.Json.JsonProperty("timestamp", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string Timestamp    {
@@ -19599,6 +19601,32 @@ namespace NimBus.WebApp.ManagementApi
                 if (_published != value)
                 {
                     _published = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("handled", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public int Handled    {
+            get { return _handled; }
+            set
+            {
+                if (_handled != value)
+                {
+                    _handled = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("failed", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public int Failed    {
+            get { return _failed; }
+            set
+            {
+                if (_failed != value)
+                {
+                    _failed = value;
                     RaisePropertyChanged();
                 }
             }
@@ -19655,6 +19683,9 @@ namespace NimBus.WebApp.ManagementApi
             }
         }
 
+        /// <summary>
+        /// Published messages in the window (the sort key); 0 for a type with only handled or failed messages.
+        /// </summary>
         [Newtonsoft.Json.JsonProperty("total", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public int Total    {
             get { return _total; }

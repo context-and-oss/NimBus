@@ -4446,7 +4446,7 @@ paths:
         - Metrics
   /api/v1/metrics/timeseries-by-eventtype:
     get:
-      summary: Time-series buckets of published messages grouped by event type.
+      summary: Time-series buckets of published, handled and failed messages grouped by event type.
       operationId: get-metrics-timeseries-by-eventtype
       parameters:
         - name: period
@@ -8440,6 +8440,10 @@ components:
           type: string
         published:
           type: integer
+        handled:
+          type: integer
+        failed:
+          type: integer
     EventTypeSeries:
       title: EventTypeSeries
       type: object
@@ -8448,6 +8452,7 @@ components:
           type: string
         total:
           type: integer
+          description: Published messages in the window (the sort key); 0 for a type with only handled or failed messages.
         dataPoints:
           type: array
           items:

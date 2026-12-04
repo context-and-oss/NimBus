@@ -211,6 +211,8 @@ public class MetricsImplementation : IMetricsApiController
                 {
                     Timestamp = p.Timestamp,
                     Published = p.Published,
+                    Handled = p.Handled,
+                    Failed = p.Failed,
                 }).ToList(),
             }).ToList(),
         };
