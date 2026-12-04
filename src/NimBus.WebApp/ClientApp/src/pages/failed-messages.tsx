@@ -39,7 +39,11 @@ import { useAccess } from "hooks/use-access";
 import { useTicketLinkTemplate } from "hooks/app-status";
 import { useUrlFilters } from "hooks/use-url-filters";
 import { formatMoment } from "functions/endpoint.functions";
-import { notifyError, notifySuccess } from "functions/notifications.functions";
+import {
+  notifyError,
+  notifyInfo,
+  notifySuccess,
+} from "functions/notifications.functions";
 import { reportedCellState } from "functions/reported.functions";
 import moment from "moment";
 import {
@@ -185,6 +189,11 @@ interface ReportModalState {
   targets: ReportTarget[];
   initialTicketId?: string;
   canClear?: boolean;
+  /**
+   * Mark only failures that aren't reported yet (the server leaves a recorded ticket as it is).
+   * Off only when editing the ticket of one failure the operator can see is reported.
+   */
+  onlyIfUnmarked: boolean;
 }
 
 interface ActionProgress {
@@ -244,9 +253,7 @@ export default function FailedMessages() {
   const [panelRefresh, setPanelRefresh] = React.useState(0);
 
   // Checked items in the item view (the table keeps its own selection).
-  const [selected, setSelected] = React.useState<Set<string>>(
-    () => new Set(),
-  );
+  const [selected, setSelected] = React.useState<Set<string>>(() => new Set());
   const [hiddenColumns, setHiddenColumns] =
     React.useState<Set<string>>(loadHiddenColumns);
   const headCells = React.useMemo(
@@ -270,6 +277,9 @@ export default function FailedMessages() {
   // Bumped by Search, Refresh and actions so data reloads even when the filter is unchanged.
   const [refresh, setRefresh] = React.useState(0);
   const ticket = React.useRef(0);
+  // True from the start of a fresh (non-append) list load until it settles, so the Hide
+  // reported refill never appends with the previous query's continuation token.
+  const freshLoadPending = React.useRef(false);
 
   const key = searchKey(applied);
   // Changes to the brushed window (or a legacy bar link) reload the list, not the chart.
@@ -377,6 +387,7 @@ export default function FailedMessages() {
   const fetchPage = React.useCallback(
     async (token: string | undefined, append: boolean) => {
       const current = append ? ticket.current : ++ticket.current;
+      if (!append) freshLoadPending.current = true;
       setListLoading(true);
       setSearchError(undefined);
       try {
@@ -401,7 +412,10 @@ export default function FailedMessages() {
           if (!append) setEvents([]);
         }
       } finally {
-        if (current === ticket.current) setListLoading(false);
+        if (current === ticket.current) {
+          setListLoading(false);
+          if (!append) freshLoadPending.current = false;
+        }
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -525,9 +539,7 @@ export default function FailedMessages() {
             const existing = new Set(prev.map((e) => e.eventId));
             const restored = [...failedIds]
               .map((id) => removedByEventId.get(id))
-              .filter(
-                (e): e is api.Event => !!e && !existing.has(e.eventId),
-              );
+              .filter((e): e is api.Event => !!e && !existing.has(e.eventId));
             return restored.length > 0 ? [...restored, ...prev] : prev;
           });
         }
@@ -614,13 +626,20 @@ export default function FailedMessages() {
         targets: writable,
         initialTicketId: single?.ticketId,
         canClear: Boolean(single?.isReported),
+        onlyIfUnmarked: !single?.isReported,
       });
     },
     [canAct],
   );
 
   const executeReport = React.useCallback(
-    (targets: ReportTarget[], reported: boolean, ticketId: string | null) => {
+    (
+      targets: ReportTarget[],
+      reported: boolean,
+      ticketId: string | null,
+      onlyIfUnmarked = false,
+    ) => {
+      const conditional = reported && onlyIfUnmarked;
       const valid = targets.filter((t) => t.eventId && t.endpointId);
       if (valid.length === 0) return;
 
@@ -632,6 +651,7 @@ export default function FailedMessages() {
       const body = new api.ReportEventRequest();
       body.reported = reported;
       body.ticketId = reported ? (ticketId ?? undefined) : undefined;
+      if (conditional) body.onlyIfUnmarked = true;
 
       void runWithConcurrency(
         valid,
@@ -644,15 +664,26 @@ export default function FailedMessages() {
         setActionProgress(undefined);
         const succeededKeys = new Set<string>();
         const rejected: PromiseRejectedResult[] = [];
+        // With onlyIfUnmarked, 409 means "already reported under another ticket": kept, not failed.
+        let kept = 0;
         results.forEach((r, idx) => {
           if (r.status === "fulfilled") {
-            succeededKeys.add(
-              `${valid[idx].endpointId}/${valid[idx].eventId}`,
-            );
+            succeededKeys.add(`${valid[idx].endpointId}/${valid[idx].eventId}`);
+          } else if (
+            conditional &&
+            (r.reason as { status?: number } | null)?.status === 409
+          ) {
+            kept++;
           } else {
             rejected.push(r);
           }
         });
+
+        if (kept > 0) {
+          notifyInfo(
+            `${kept} failure${kept === 1 ? " was" : "s were"} already reported and kept ${kept === 1 ? "its" : "their"} ticket.`,
+          );
+        }
 
         if (succeededKeys.size > 0) {
           setEvents((prev) =>
@@ -726,6 +757,8 @@ export default function FailedMessages() {
   }, [hideReported, key, windowKey, refresh]);
   React.useEffect(() => {
     if (view !== "list" || !hideReported || listLoading) return;
+    // A fresh load started in this commit: the token and rows still belong to the old query.
+    if (freshLoadPending.current) return;
     if (refillBudget.current <= 0) return;
     if (!continuationToken) return;
     if (visible.length >= 20) return;
@@ -841,8 +874,12 @@ export default function FailedMessages() {
       ? () => setOpen(failureIdOf(visible[openIndex - 1]), true)
       : undefined;
   const actFromPanel = (action: FailureAction, e: api.Event) => {
-    // Move on to the neighbour once the action is confirmed/executed.
-    const neighbour = visible[openIndex + 1] ?? visible[openIndex - 1];
+    // Move on to the neighbour once the action is confirmed/executed. A failure opened from
+    // outside the loaded list (a grouped view, a deep link) has no neighbour: close the panel.
+    const neighbour =
+      openIndex >= 0
+        ? (visible[openIndex + 1] ?? visible[openIndex - 1])
+        : undefined;
     const nextId =
       neighbour && failureIdOf(neighbour) !== failureIdOf(e)
         ? failureIdOf(neighbour)
@@ -1145,9 +1182,8 @@ export default function FailedMessages() {
             className="flex flex-wrap items-center justify-between gap-2 rounded-nb-md border border-status-warning/40 bg-status-warning/10 px-4 py-2.5 text-sm text-foreground"
           >
             <span>
-              Receive is paused on{" "}
-              <b>{pausedSelected.join(", ")}</b> — resubmitted messages will
-              wait until receive is resumed.
+              Receive is paused on <b>{pausedSelected.join(", ")}</b> —
+              resubmitted messages will wait until receive is resumed.
             </span>
             <Link
               to="/Operations"
@@ -1191,7 +1227,10 @@ export default function FailedMessages() {
                   <span className="text-[38px] font-medium leading-none tracking-tight">
                     {histogramLoading && !histogram
                       ? "—"
-                      : (winTotals ? winTotals.total : inRange).toLocaleString()}
+                      : (winTotals
+                          ? winTotals.total
+                          : inRange
+                        ).toLocaleString()}
                   </span>
                   {winTotals ? (
                     <span className="text-sm text-muted-foreground">
@@ -1315,12 +1354,14 @@ export default function FailedMessages() {
           >
             <div className="flex items-center justify-between gap-2">
               <span className="font-semibold text-foreground">
-                {actionProgress.label} {actionProgress.completed.toLocaleString()}{" "}
-                of {actionProgress.total.toLocaleString()}…
+                {actionProgress.label}{" "}
+                {actionProgress.completed.toLocaleString()} of{" "}
+                {actionProgress.total.toLocaleString()}…
               </span>
               <span className="font-mono text-xs text-muted-foreground">
                 {Math.round(
-                  (actionProgress.completed / Math.max(actionProgress.total, 1)) *
+                  (actionProgress.completed /
+                    Math.max(actionProgress.total, 1)) *
                     100,
                 )}
                 %
@@ -1466,7 +1507,10 @@ export default function FailedMessages() {
               narrow({ endpointId: [endpointId], view: "list" })
             }
           />
-        ) : !listLoading && rows.length === 0 && hideReported && events.length > 0 ? (
+        ) : !listLoading &&
+          rows.length === 0 &&
+          hideReported &&
+          events.length > 0 ? (
           <EmptyState
             icon="◌"
             title={`All ${events.length.toLocaleString()} loaded failures are reported`}
@@ -1602,12 +1646,13 @@ export default function FailedMessages() {
         count={reportModal?.targets.length ?? 0}
         initialTicketId={reportModal?.initialTicketId}
         canClear={reportModal?.canClear}
+        keepsExistingTickets={reportModal?.onlyIfUnmarked}
         onClose={() => setReportModal(undefined)}
         onSubmit={(reported, ticketId) => {
           if (!reportModal) return;
-          const targets = reportModal.targets;
+          const { targets, onlyIfUnmarked } = reportModal;
           setReportModal(undefined);
-          executeReport(targets, reported, ticketId);
+          executeReport(targets, reported, ticketId, onlyIfUnmarked);
         }}
       />
     </Page>
@@ -1679,7 +1724,9 @@ function EndpointSummary({
                       )}
                     </span>
                   </td>
-                  <td className={cn(cell, "text-right font-mono font-semibold")}>
+                  <td
+                    className={cn(cell, "text-right font-mono font-semibold")}
+                  >
                     {t.total.toLocaleString()}
                   </td>
                   <td className={cn(cell, "text-right")}>
@@ -1755,9 +1802,7 @@ function EndpointSummary({
                 {t.unsupported}
               </td>
               <td className={cn(cell, "text-right font-mono font-semibold")}>
-                {(t.failed ?? 0) +
-                  (t.deadLettered ?? 0) +
-                  (t.unsupported ?? 0)}
+                {(t.failed ?? 0) + (t.deadLettered ?? 0) + (t.unsupported ?? 0)}
               </td>
               <td className={cn(cell, "text-right")}>
                 <button

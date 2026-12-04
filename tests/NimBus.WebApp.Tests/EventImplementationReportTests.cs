@@ -101,6 +101,59 @@ public sealed class EventImplementationReportTests
         Assert.IsNull(reports[EventId].TicketId);
     }
 
+    [TestMethod]
+    public async Task Report_only_if_unmarked_keeps_a_ticket_recorded_earlier()
+    {
+        var store = new InMemoryMessageStore();
+        await store.SetEventReport(CanonicalEndpointId, EventId, isReported: true, reportedBy: "alice", ticketId: "INC123");
+        var sut = CreateSut(store);
+
+        // Bulk "Mark without a ticket" from the Failed page.
+        var result = await sut.PostReportEventAsync(
+            new ReportEventRequest { Reported = true, OnlyIfUnmarked = true },
+            CanonicalEndpointId,
+            EventId);
+
+        Assert.IsInstanceOfType<ConflictObjectResult>(result);
+        var reports = await store.GetEventReports(CanonicalEndpointId, new[] { EventId });
+        Assert.AreEqual("INC123", reports[EventId].TicketId);
+        Assert.AreEqual("alice", reports[EventId].ReportedBy);
+    }
+
+    [TestMethod]
+    public async Task Report_only_if_unmarked_marks_an_unmarked_event()
+    {
+        var store = new InMemoryMessageStore();
+        var sut = CreateSut(store);
+
+        var result = await sut.PostReportEventAsync(
+            new ReportEventRequest { Reported = true, TicketId = "OPS-9", OnlyIfUnmarked = true },
+            CanonicalEndpointId,
+            EventId);
+
+        Assert.IsInstanceOfType<OkResult>(result);
+        var reports = await store.GetEventReports(CanonicalEndpointId, new[] { EventId });
+        Assert.IsTrue(reports[EventId].IsReported);
+        Assert.AreEqual("OPS-9", reports[EventId].TicketId);
+    }
+
+    [TestMethod]
+    public async Task Report_only_if_unmarked_is_rejected_when_clearing()
+    {
+        var store = new InMemoryMessageStore();
+        await store.SetEventReport(CanonicalEndpointId, EventId, isReported: true, reportedBy: "alice", ticketId: "T-1");
+        var sut = CreateSut(store);
+
+        var result = await sut.PostReportEventAsync(
+            new ReportEventRequest { Reported = false, OnlyIfUnmarked = true },
+            CanonicalEndpointId,
+            EventId);
+
+        Assert.IsInstanceOfType<BadRequestObjectResult>(result);
+        var reports = await store.GetEventReports(CanonicalEndpointId, new[] { EventId });
+        Assert.IsTrue(reports[EventId].IsReported);
+    }
+
     private static EventImplementation CreateSut(InMemoryMessageStore store) =>
         new(
             applicationInsightsService: null!,

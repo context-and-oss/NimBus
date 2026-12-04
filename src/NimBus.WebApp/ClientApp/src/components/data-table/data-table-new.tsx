@@ -244,9 +244,11 @@ export function DataTable({
                   key={i}
                   size="xs"
                   variant="outline"
+                  disabled={action.disabled}
                   onClick={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
+                    if (action.disabled) return;
                     try {
                       action.onClick();
                     } finally {

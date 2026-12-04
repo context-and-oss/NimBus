@@ -189,6 +189,30 @@ describe("FailedErrorGroupsView", () => {
     expect(screen.getAllByText("Crm · paused").length).toBeGreaterThan(0);
   });
 
+  it("does not reopen a collapsed auto-expanded group when the groups reload", () => {
+    const tree = (g: api.FailedErrorGroups) => (
+      <ToastProvider>
+        <MemoryRouter>
+          <FailedErrorGroupsView
+            groups={g}
+            isLoading={false}
+            onAct={vi.fn()}
+            expandEventId="cccc3333"
+          />
+        </MemoryRouter>
+      </ToastProvider>
+    );
+    const { rerender } = render(tree(groups));
+    expect(screen.getByText("cccc3333…")).toBeTruthy();
+
+    fireEvent.click(screen.getByText("HttpRequestException"));
+    expect(screen.queryByText("cccc3333…")).toBeNull();
+
+    // A refresh hands the view a new groups object holding the same failure.
+    rerender(tree(new api.FailedErrorGroups({ ...groups })));
+    expect(screen.queryByText("cccc3333…")).toBeNull();
+  });
+
   it("pages a large pattern twenty failures at a time", () => {
     const many = Array.from({ length: 25 }, (_, i) =>
       ref(`e${String(i).padStart(7, "0")}`),

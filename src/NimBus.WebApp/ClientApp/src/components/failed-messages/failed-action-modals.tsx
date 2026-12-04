@@ -62,10 +62,7 @@ export function FailedActionConfirmModal({
         <Button variant="outline" colorScheme="gray" onClick={onClose}>
           Cancel
         </Button>
-        <Button
-          colorScheme={isSkip ? "red" : "primary"}
-          onClick={onConfirm}
-        >
+        <Button colorScheme={isSkip ? "red" : "primary"} onClick={onConfirm}>
           {action} {count > 1 ? count.toLocaleString() : ""}
         </Button>
       </ModalFooter>
@@ -79,6 +76,8 @@ export interface ReportFailuresModalProps {
   /** When acting on a single already-reported failure, prefill its ticket and allow clearing it. */
   initialTicketId?: string;
   canClear?: boolean;
+  /** Say that failures already reported keep their ticket (bulk and group Report). */
+  keepsExistingTickets?: boolean;
   onSubmit: (reported: boolean, ticketId: string | null) => void;
   onClose: () => void;
 }
@@ -92,6 +91,7 @@ export function ReportFailuresModal({
   count,
   initialTicketId,
   canClear = false,
+  keepsExistingTickets = false,
   onSubmit,
   onClose,
 }: ReportFailuresModalProps) {
@@ -123,12 +123,7 @@ export function ReportFailuresModal({
   };
 
   return (
-    <Modal
-      isOpen={isOpen}
-      onClose={onClose}
-      size="sm"
-      label="Mark as reported"
-    >
+    <Modal isOpen={isOpen} onClose={onClose} size="sm" label="Mark as reported">
       <ModalHeader onClose={onClose}>
         {count === 1
           ? canClear
@@ -141,6 +136,9 @@ export function ReportFailuresModal({
           Paste the ticket reference{" "}
           {count === 1 ? "this failure was" : "these failures were"} reported
           under (optional).
+          {keepsExistingTickets &&
+            count > 1 &&
+            " Failures already reported keep their ticket."}
         </p>
         <div>
           <label
@@ -194,7 +192,12 @@ export function ReportFailuresModal({
           )}
         </div>
         <div className="flex items-center gap-2">
-          <Button size="sm" variant="outline" colorScheme="gray" onClick={onClose}>
+          <Button
+            size="sm"
+            variant="outline"
+            colorScheme="gray"
+            onClick={onClose}
+          >
             Cancel
           </Button>
           <Button size="sm" colorScheme="primary" onClick={() => submit(true)}>

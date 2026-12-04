@@ -8264,6 +8264,7 @@ namespace NimBus.WebApp.ManagementApi
     {
         private bool? _reported;
         private string _ticketId;
+        private bool? _onlyIfUnmarked;
 
         /// <summary>
         /// True to mark the event reported, false to clear the marker. Required in practice: the server rejects requests that omit it (modelled nullable so an omitted value binds as null instead of silently defaulting to false and clearing the marker).
@@ -8292,6 +8293,22 @@ namespace NimBus.WebApp.ManagementApi
                 if (_ticketId != value)
                 {
                     _ticketId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// True to mark the event only when it is unmarked or already carries this ticket. A marker under another ticket, or one without a ticket, is left as it is and the request returns 409 Conflict. Only with reported true. Omitted or false overwrites the marker.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("onlyIfUnmarked", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? OnlyIfUnmarked    {
+            get { return _onlyIfUnmarked; }
+            set
+            {
+                if (_onlyIfUnmarked != value)
+                {
+                    _onlyIfUnmarked = value;
                     RaisePropertyChanged();
                 }
             }
