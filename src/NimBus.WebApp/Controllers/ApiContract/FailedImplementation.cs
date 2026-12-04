@@ -158,6 +158,13 @@ public class FailedImplementation : IFailedApiController
 
         // Without saved classifications there is nothing to group by but the error.
         var result = BuildErrorGroups(grouped, truncated, assessed == null ? InsightsPerspective.ErrorPattern : body.GroupBy, assessed);
+        var refsByEndpoint = (result.Groups ?? [])
+            .SelectMany(g => g.SubGroups ?? [])
+            .SelectMany(s => s.Events ?? [])
+            .Where(e => !string.IsNullOrEmpty(e.EndpointId))
+            .GroupBy(e => e.EndpointId!, StringComparer.Ordinal);
+        foreach (var endpointRefs in refsByEndpoint)
+            await EventRowEnrichment.AttachReportFlagsAsync(_messageStore, _logger, endpointRefs.Key, endpointRefs.ToList());
         result.Enrichment = enrichment;
         result.EnrichmentLimit = _insightsOptions.EnrichmentCeiling;
         result.AnalysisAvailable = _enrichment.IsEnabled && _enrichment.CanRecord;
