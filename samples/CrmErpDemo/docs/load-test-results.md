@@ -234,8 +234,8 @@ $run --scenario failure-storm
 
 ### The sink's ceiling: a sweep against profiles A to C
 
-Each row is a burst. Nothing feeds the sink's subscription once the burst is published, so its
-observed drain rate is the sink's ceiling. Every message has a session of its own, so the
+Each row is a burst. Nothing feeds the sink's subscription once the burst is published, so in a
+run that passes its checks the observed drain rate is the sink's ceiling. Every message has a session of its own, so the
 prediction is `sessions / (handler time + idle timeout)`. The profiles are those of
 [docs/throughput-tuning.md](../../../docs/throughput-tuning.md#workload-profiles).
 
@@ -244,8 +244,8 @@ prediction is `sessions / (handler time + idle timeout)`. The profiles are those
 | A | none | 64 | 1 s | 0 | 64 | 58.63 | 4690 | all 8 pass |
 | A | none | 64 | 1 s | 200 | 64 | 55.61 | 4727 | all 8 pass |
 | A | none | 64 | 5 s | 200 | 12.8 | 12.49 | 1436 | all 8 pass |
-| A | none | 128 | 1 s | 0 | 128 | 111.16 | 4446 | **4 of 8** |
-| A | none | 128 | 1 s | 500 | 128 | 111.95 | 4478 | **4 of 8** |
+| A | none | 128 | 1 s | 0 | 128 | not a capacity: the queue emptied at 111.16, with 76 messages dead-lettered | 4446 | **4 of 8** |
+| A | none | 128 | 1 s | 500 | 128 | not a capacity: the queue emptied at 111.95, with 63 dead-lettered | 4478 | **4 of 8** |
 | B | 200 ms | 32 | 30 s | 0 | 1.06 | 0.99 | 268 | all 8 pass |
 | B | 200 ms | 32 | 1 s | 0 | 26.7 | 23.93 | 2872 | all 8 pass |
 | B | 200 ms | 32 | 1 s | 50 | 26.7 | 23.93 | 2872 | all 8 pass |
@@ -254,8 +254,9 @@ prediction is `sessions / (handler time + idle timeout)`. The profiles are those
 | C | 2 s | 16 | 1 s | 0 | 5.33 | 5.08 | 584 | all 8 pass |
 | C | 2 s | 4 | 1 s | 0 | 1.33 | 1.31 | 196 | all 8 pass |
 
-- **The formula holds.** Every observed ceiling is within 13% below its prediction, from 0.44 to
-  112 messages per second.
+- **The formula holds in the ten runs that passed.** Each observed ceiling is within 13% below
+  its prediction, from 0.44 to 59 messages per second. The two runs with 128 sessions are not
+  evidence for it: they lost messages, and load that loses messages is not capacity.
 - **The idle timeout decides, when every message has its own session.** Profile B with its 30 s
   idle timeout handles one message per second on 32 sessions; with 1 s it handles 24. Profile A's
   5 s costs four fifths of the ceiling. The profiles' idle timeouts assume sessions that carry
@@ -343,7 +344,17 @@ per second the tool kept its schedule.
   message, so abandoning it for redelivery would lose nothing. This also is worth its own change;
   on Azure it needs several thousand links on one connection to appear.
 - **The session formula predicts a receiver's ceiling** across two orders of magnitude, given the
-  handler time.
+  handler time, in every sweep run that passed its checks.
+
+The runs were made before a review changed the tool. Four of its changes bear on reading them:
+
+- A run is now drained only on samples taken after the last request was answered, and on the
+  pipeline path only when the sink had caught up at those samples. The drain times above were
+  measured without that, so a rerun may report a drain a sample or two longer.
+- "every published message was handled" now compares message numbers, not counts.
+- Latency over the run now leaves out the waits between steps, which changes `data-volume`'s and
+  nothing else's here.
+- A run that skips a step now fails. None of these skipped one.
 
 Not measured: the plan's volumes of 100,000 messages and more, a soak of hours, and anything on
 Azure.

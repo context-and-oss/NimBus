@@ -73,23 +73,33 @@ internal sealed class PipelineInjector : ILoadInjector
     public Task Fire(SendSlot slot, CancellationToken cancellationToken)
     {
         _log.OnIssued(slot);
+        // One deadline from the moment it is issued covers the wait for the session's earlier
+        // publishes and the wait for a publish slot.
+        var deadline = _clock.Elapsed + _admissionTimeout;
         // Queued here, on the scheduler's thread, so a session's publishes keep their fire order.
         return _options.Sessions == 0
-            ? SendAsync(slot, cancellationToken)
-            : _order.Enqueue(SessionFor(slot.Sequence), () => SendAsync(slot, cancellationToken));
+            ? SendAsync(slot, deadline, cancellationToken)
+            : _order.Enqueue(SessionFor(slot.Sequence), () => SendAsync(slot, deadline, cancellationToken));
     }
 
     /// <inheritdoc />
     public void Dispose() => _admission.Dispose();
 
-    private async Task SendAsync(SendSlot slot, CancellationToken cancellationToken)
+    private async Task SendAsync(SendSlot slot, TimeSpan deadline, CancellationToken cancellationToken)
     {
         // Leave the scheduler's thread at once, so issuing the next publish never waits on this one.
         await Task.Yield();
+        var remaining = deadline - _clock.Elapsed;
+        if (remaining <= TimeSpan.Zero)
+        {
+            Fail(slot, _clock.Elapsed, $"waited {_admissionTimeout.TotalSeconds:0} s for the earlier publishes of its session");
+            return;
+        }
+
         bool admitted;
         try
         {
-            admitted = await _admission.WaitAsync(_admissionTimeout, cancellationToken);
+            admitted = await _admission.WaitAsync(remaining, cancellationToken);
         }
         catch (OperationCanceledException)
         {

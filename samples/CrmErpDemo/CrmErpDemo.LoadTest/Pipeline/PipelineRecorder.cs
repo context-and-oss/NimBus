@@ -9,7 +9,34 @@ namespace CrmErpDemo.LoadTest.Pipeline;
 /// <param name="Foreign">Messages of another run the sink received (left over on the subscription).</param>
 /// <param name="Sessions">Distinct sessions seen.</param>
 /// <param name="Examples">The first few duplicates and ordering faults, for the report.</param>
-internal sealed record PipelineResult(long Handled, long Duplicates, long OutOfOrder, long Foreign, int Sessions, IReadOnlyList<string> Examples);
+internal sealed record PipelineResult(long Handled, long Duplicates, long OutOfOrder, long Foreign, int Sessions, IReadOnlyList<string> Examples)
+{
+    /// <summary>
+    /// Sequence numbers of publishes the broker accepted that the sink never handled, lowest first.
+    /// Null when the two were not compared one by one; the counts are then all there is.
+    /// </summary>
+    public IReadOnlyList<long>? Missing { get; init; }
+
+    /// <summary>
+    /// Messages the sink handled although their publish reported a failure, such as a timeout after
+    /// the broker had taken the message. Not a loss, but equal counts can hide a loss behind one.
+    /// </summary>
+    public long HandledUnaccepted { get; init; }
+
+    /// <summary>Sets <see cref="Missing"/> and <see cref="HandledUnaccepted"/> from the publishes the broker accepted.</summary>
+    public PipelineResult ComparedWith(IEnumerable<long> acceptedSequences, IReadOnlyCollection<long> handledSequences)
+    {
+        ArgumentNullException.ThrowIfNull(acceptedSequences);
+        ArgumentNullException.ThrowIfNull(handledSequences);
+        var handled = handledSequences.ToHashSet();
+        var accepted = acceptedSequences.ToHashSet();
+        return this with
+        {
+            Missing = accepted.Where(sequence => !handled.Contains(sequence)).Order().ToList(),
+            HandledUnaccepted = handled.Count(sequence => !accepted.Contains(sequence)),
+        };
+    }
+}
 
 /// <summary>
 /// Records every message the sink handles: its latency from the publish, whether it was handled

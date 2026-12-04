@@ -465,14 +465,37 @@ The runs are in `samples/CrmErpDemo/docs/load-test-results.md`, Baseline 2: 24 r
 emulator at the `tuned` preset. What they found:
 
 - The Resolver, not the sink, limits the pipeline path: 16 messages per second sustained, 24 not.
-- The session formula predicted the sink's ceiling within 13% in all twelve sweep cases, from 0.44
-  to 112 messages per second.
+- The session formula predicted the sink's ceiling within 13% in the ten sweep cases that passed
+  their checks, from 0.44 to 59 messages per second. The two cases with 128 sessions lost
+  messages and are not capacity.
 - The Resolver handles a hot session at about 3.5 messages per second; the sink handles the same
   session in milliseconds.
 - Two things for plans of their own, as the non-goals say. The emulator allows 255 AMQP links on a
   connection where Azure Service Bus allows 4999, which a receiver with 128 concurrent sessions
   reached. And when the broker refuses a link, NimBus dead-letters the message it was about to
   handle, although the handler never ran.
+
+A review of PR 2 against this plan then changed these points:
+
+1. **A run that does not do what it planned fails (Decision 5).** A step skipped because the
+   queues did not empty before it, a fill that ended short of its volume, hot accounts not all
+   created and linked before their updates, and a switch that could not be turned off again each
+   fail the run, under the check "the run did everything it planned".
+2. **Drained is judged on samples taken after the last request was answered**, and on the
+   pipeline path only on samples at which the sink had handled everything accepted. An earlier
+   sample can show empty queues because a request, or a handler, was still on its way.
+3. **"Every published message was handled" compares message numbers (Decision 5).** Equal counts
+   hide one accepted message lost behind one delivered after its publish timed out.
+4. **A message's wait behind its session counts against one deadline (item 4 above).** The 30
+   seconds a request may wait for a connection now run from when it was issued and include the
+   wait for the earlier messages of its session.
+5. **Fills issue an exact count, and a run of one step reports its verdict (Decision 7).**
+6. **`hot-session` asks crm-api whether its accounts are linked** before the updates start; empty
+   queues alone are not taken as proof.
+7. **Latency over the run is over the sending time**; waits between steps are left out.
+
+The baseline was measured before these changes. The results page says how that bears on reading
+it.
 
 Not done: `data-volume` at the 100,000 messages and more that Decision 7 names (the run made
 stopped at 30,000), and a `soak` of hours (the run made lasted 20 minutes). Both are a matter of

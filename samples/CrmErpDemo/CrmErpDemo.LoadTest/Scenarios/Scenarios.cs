@@ -187,8 +187,12 @@ internal static class ScenarioCatalog
     {
         var sizes = options.PayloadSizes ?? DefaultPayloadSizes;
         if (sizes.Count == 0) throw new LoadTestException("payload needs at least one size (--payload-sizes).");
-        if (sizes.FirstOrDefault(size => size is < 1 or > PipelineOptions.MaxPayloadBytes) is var bad and not 0)
-            throw new LoadTestException($"Payload size {bad} is outside 1 to {PipelineOptions.MaxPayloadBytes} bytes (200 KiB).");
+        foreach (var size in sizes)
+        {
+            if (size is < 1 or > PipelineOptions.MaxPayloadBytes)
+                throw new LoadTestException($"Payload size {size} is outside 1 to {PipelineOptions.MaxPayloadBytes} bytes (200 KiB).");
+        }
+
         var duration = options.Duration ?? TimeSpan.FromMinutes(2);
         var warmup = options.Warmup < duration ? options.Warmup : TimeSpan.Zero;
         return RateSchedule.Sequence(sizes
@@ -232,9 +236,12 @@ internal static class ScenarioCatalog
                     $"Volume {volume} is not above the {published} messages the run has published by then. Volumes must rise by more than a measured step sends.");
             }
 
+            // The count is exact: derived back from the duration it could come out one short.
             var fillStep = new RateStep(steps.Count, options.FillRate, TimeSpan.FromSeconds(fill / options.FillRate), TimeSpan.Zero)
             {
                 Label = string.Create(CultureInfo.InvariantCulture, $"fill to {volume}"),
+                Count = fill,
+                AcceptedTarget = volume,
                 DrainAfter = true,
                 Judged = false,
             };

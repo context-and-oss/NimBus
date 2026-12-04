@@ -35,9 +35,15 @@ internal sealed record PipelineOptions(int Sessions, int PayloadBytes, int Handl
         if (SinkIdle <= TimeSpan.Zero) throw new LoadTestException("--sink-idle-ms must be more than 0.");
     }
 
-    /// <summary>One line for the report.</summary>
-    public string Describe() => string.Create(
+    /// <summary>The messages, for the report: sessions, payload and handler time.</summary>
+    public string DescribeMessages() => string.Create(
         CultureInfo.InvariantCulture,
-        $"Messages: {(Sessions == 0 ? "a session per message" : $"{Sessions} sessions")}, payload {(PayloadBytes == 0 ? "not padded" : $"{PayloadBytes} bytes")}, handler {HandlerMs} ms\n" +
-        $"Sink: sessions {SinkSessions}, idle {SinkIdle:c}, prefetch {SinkPrefetch}");
+        $"{(Sessions == 0 ? "a session per message" : $"{Sessions} sessions")}, payload {(PayloadBytes == 0 ? "not padded" : $"{PayloadBytes} bytes")}, handler {HandlerMs} ms");
+
+    /// <summary>The sink's receiver settings, for the report.</summary>
+    public string DescribeSink() => string.Create(
+        CultureInfo.InvariantCulture, $"sessions {SinkSessions}, idle {SinkIdle:c}, prefetch {SinkPrefetch}");
+
+    /// <summary>Both, one per line, for the console.</summary>
+    public string Describe() => $"Messages: {DescribeMessages()}\nSink: {DescribeSink()}";
 }

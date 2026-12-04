@@ -175,6 +175,28 @@ public sealed class PipelineInjectorTests
     }
 
     [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task A_publish_that_waited_out_its_time_behind_its_session_gives_up_without_a_fresh_timeout()
+    {
+        // One session, each publish taking 300 ms, and 400 ms for a publish to get going. The third
+        // would start at 600 ms. Without a deadline from when it was issued it would wait as long as
+        // the queue ahead of it took and then start a new 400 ms of its own.
+        var transport = new FakePipelineTransport { PublishDelay = _ => TimeSpan.FromMilliseconds(300) };
+        await transport.StartAsync(PipelineOptions.Default, (_, _) => Task.CompletedTask, CancellationToken.None);
+        var log = new RequestLog();
+        using var injector = new PipelineInjector(
+            transport, "r1", PipelineOptions.Default with { Sessions = 1 }, new Dictionary<int, int>(),
+            new StopwatchClock(), log, () => Now, 8, TimeSpan.FromMilliseconds(400));
+
+        await Task.WhenAll(Enumerable.Range(0, 3).Select(i => injector.Fire(Slot(i), CancellationToken.None)).ToList());
+
+        CollectionAssert.AreEqual(new long[] { 0, 1 }, transport.Published.Select(m => m.Sequence).ToArray());
+        var failed = log.Records.Single(r => !r.Accepted);
+        Assert.AreEqual(2, failed.Sequence);
+        StringAssert.Contains(failed.Error, "earlier publishes of its session", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
     public void Options_outside_what_the_path_can_run_are_refused()
     {
         PipelineOptions.Default.Validate();
@@ -266,6 +288,40 @@ public sealed class PipelineCheckTests
         Assert.IsFalse(order.Passed);
         StringAssert.Contains(order.Detail, "message 2 was handled after message 3", StringComparison.Ordinal);
         Assert.IsTrue(overtaken.Single(c => c.Name == "no message was handled twice").Passed);
+    }
+
+    [TestMethod]
+    public void An_accepted_message_that_never_arrived_fails_even_when_the_counts_are_equal()
+    {
+        // Message 3 was accepted and lost; message 5 was handled although its publish timed out.
+        // 99 accepted, 99 handled.
+        var accepted = Enumerable.Range(0, 100).Where(i => i != 5).Select(i => (long)i);
+        var handled = Enumerable.Range(0, 100).Where(i => i != 3).Select(i => (long)i).ToList();
+        var result = new PipelineResult(99, 0, 0, 0, 99, []).ComparedWith(accepted, handled);
+
+        var check = CorrectnessChecks.Evaluate(Input(result) with { Accepted = 99, FailedRequests = 1 })
+            .Single(c => c.Name == "every published message was handled");
+
+        CollectionAssert.AreEqual(new long[] { 3 }, result.Missing!.ToArray());
+        Assert.AreEqual(1, result.HandledUnaccepted);
+        Assert.IsFalse(check.Passed);
+        StringAssert.Contains(check.Detail, "1 accepted messages never reached the sink (numbers 3)", StringComparison.Ordinal);
+        StringAssert.Contains(check.Detail, "1 handled although their publish reported a failure", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void A_run_that_did_not_do_what_it_planned_fails_and_says_what_is_missing()
+    {
+        var clean = CorrectnessChecks.Evaluate(Input(new PipelineResult(100, 0, 0, 0, 100, [])) with { Incomplete = [] });
+        var cut = CorrectnessChecks.Evaluate(Input(new PipelineResult(100, 0, 0, 0, 100, [])) with
+        {
+            Incomplete = ["the queues did not empty within the drain timeout after step 1 (fill to 100); step 2 did not run"],
+        });
+
+        Assert.IsFalse(clean.Any(c => c.Name == "the run did everything it planned"), "A complete run has nothing to say here.");
+        var check = cut.Single(c => c.Name == "the run did everything it planned");
+        Assert.IsFalse(check.Passed);
+        StringAssert.Contains(check.Detail, "step 2 did not run", StringComparison.Ordinal);
     }
 
     [TestMethod]
@@ -440,7 +496,8 @@ public sealed class PipelineReportTests
             Issued = 600, Accepted = 600, Handled = 600, SendSeconds = 60, AchievedRate = 10, DrainSeconds = 5,
             RoundTripLatency = new LatencySummary(600, 40, 90, 120, 300, 45),
             HttpLatency = new LatencySummary(600, 1, 2, 9, 150, 1.2),
-            PipelineSettings = PipelineOptions.Default.Describe(),
+            PipelineMessages = PipelineOptions.Default.DescribeMessages(),
+            PipelineSink = PipelineOptions.Default.DescribeSink(),
         });
 
         StringAssert.Contains(markdown, "Published 600 messages in 60 s; the broker accepted 600 (10/s), 0 failed; the sink handled 600.", StringComparison.Ordinal);
@@ -449,6 +506,25 @@ public sealed class PipelineReportTests
         StringAssert.Contains(markdown, "| Sink | sessions 64, idle 00:00:01, prefetch 0 |", StringComparison.Ordinal);
         StringAssert.Contains(markdown, "Drained in 5 s after the last publish.", StringComparison.Ordinal);
         Assert.IsFalse(markdown.Contains("outbox", StringComparison.OrdinalIgnoreCase), "The pipeline path has no outbox.");
+    }
+
+    [TestMethod]
+    public void A_run_of_one_step_says_whether_its_rate_was_sustained()
+    {
+        // One step has no steps table. A slow-consumer run that fell behind, drained and passed
+        // every check used to say nowhere that it had fallen behind.
+        RunSummary Run(StepVerdict verdict) => new()
+        {
+            RunId = "v1", Scenario = "slow-consumer", Path = "pipeline", Profile = "local", Valid = true, DrainSeconds = 170,
+            Steps = [new StepSummary(0, 5, 900, 900, 0, 0, 5, verdict, null)],
+        };
+        var behind = new StepVerdict(0, 5, false, "LoadSinkEndpoint/LoadSinkEndpoint", 410, 25, 0, 0, 36, ["LoadSinkEndpoint/LoadSinkEndpoint grew by 410 messages; the limit is 25"]);
+        var kept = new StepVerdict(0, 5, true, null, 0, 25, 0, 0, 36, []);
+
+        StringAssert.Contains(
+            ReportWriter.Markdown(Run(behind)),
+            "- **The rate was not sustained**: LoadSinkEndpoint/LoadSinkEndpoint grew by 410 messages; the limit is 25.", StringComparison.Ordinal);
+        StringAssert.Contains(ReportWriter.Markdown(Run(kept)), "- The rate was sustained", StringComparison.Ordinal);
     }
 
     [TestMethod]

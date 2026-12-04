@@ -108,18 +108,21 @@ internal sealed class RoundTripInjector : ILoadInjector
     public Task Fire(SendSlot slot, CancellationToken cancellationToken)
     {
         _log.OnIssued(slot);
+        // One deadline from the moment it is issued covers the wait for the account's earlier
+        // requests and the wait for a connection.
+        var deadline = _clock.Elapsed + _admissionTimeout;
         // Queued here, on the scheduler's thread, so an account's requests keep their fire order.
         return _hotAccounts == 0
-            ? SendAsync(slot, cancellationToken)
+            ? SendAsync(slot, deadline, cancellationToken)
             : _order.Enqueue(
                 (slot.Sequence % _hotAccounts).ToString(System.Globalization.CultureInfo.InvariantCulture),
-                () => SendAsync(slot, cancellationToken));
+                () => SendAsync(slot, deadline, cancellationToken));
     }
 
     /// <inheritdoc />
     public void Dispose() => _admission.Dispose();
 
-    private async Task SendAsync(SendSlot slot, CancellationToken cancellationToken)
+    private async Task SendAsync(SendSlot slot, TimeSpan deadline, CancellationToken cancellationToken)
     {
         // Leave the scheduler's thread at once, so issuing the next request never waits on this one.
         await Task.Yield();
@@ -143,10 +146,17 @@ internal sealed class RoundTripInjector : ILoadInjector
         var account = new { legalName = name, countryCode = CountryFor(_hotAccounts == 0 ? slot.Sequence : index) };
         var body = JsonSerializer.SerializeToUtf8Bytes(account, TargetHttp.Json);
 
+        var remaining = deadline - _clock.Elapsed;
+        if (remaining <= TimeSpan.Zero)
+        {
+            Fail(slot, _clock.Elapsed, $"waited {_admissionTimeout.TotalSeconds:0} s for the earlier requests of its account");
+            return;
+        }
+
         bool admitted;
         try
         {
-            admitted = await _admission.WaitAsync(_admissionTimeout, cancellationToken);
+            admitted = await _admission.WaitAsync(remaining, cancellationToken);
         }
         catch (OperationCanceledException)
         {

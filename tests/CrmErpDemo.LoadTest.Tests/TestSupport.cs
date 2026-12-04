@@ -137,6 +137,12 @@ internal sealed class FakePipelineTransport : IPipelineTransport
     /// <summary>Messages (by sequence) the sink receives twice.</summary>
     public Func<long, bool> Repeat { get; init; } = _ => false;
 
+    /// <summary>Messages (by sequence) the sink receives although their publish then reports a failure.</summary>
+    public Func<long, bool> AckLost { get; init; } = _ => false;
+
+    /// <summary>Messages (by sequence) the sink receives a second time only while the transport shuts down.</summary>
+    public Func<long, bool> RepeatAtShutdown { get; init; } = _ => false;
+
     /// <summary>How long the broker takes to accept a publish.</summary>
     public Func<LoadTestMessage, TimeSpan> PublishDelay { get; init; } = _ => TimeSpan.Zero;
 
@@ -166,10 +172,15 @@ internal sealed class FakePipelineTransport : IPipelineTransport
             if (Repeat(message.Sequence))
                 _deliveries.Add(Task.Run(() => handle(message, CancellationToken.None), CancellationToken.None));
         }
+
+        if (AckLost(message.Sequence)) throw new TimeoutException("The publish was not acknowledged in time.");
     }
 
     public async ValueTask DisposeAsync()
     {
+        List<LoadTestMessage> late;
+        lock (Published) late = Published.Where(m => RepeatAtShutdown(m.Sequence)).ToList();
+        foreach (var message in late) await _handle!(message, CancellationToken.None);
         Task[] pending;
         lock (_deliveries) pending = [.. _deliveries];
         await Task.WhenAll(pending);

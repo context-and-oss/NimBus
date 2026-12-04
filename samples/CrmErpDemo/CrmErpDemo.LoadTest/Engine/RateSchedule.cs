@@ -28,8 +28,21 @@ internal sealed record RateStep(int Index, double Rate, TimeSpan Duration, TimeS
     /// <summary>False for a step that only prepares the next one (a fill), which the stop rule does not judge.</summary>
     public bool Judged { get; init; } = true;
 
-    /// <summary>How many requests the step issues: <c>floor(rate × duration)</c>, or the burst count.</summary>
-    public long RequestCount => BurstCount ?? (long)Math.Floor((Rate * Duration.TotalSeconds) + 1e-9);
+    /// <summary>
+    /// An exact number of requests for a rate step, when the count matters more than the duration (a
+    /// fill). Null for <c>floor(rate × duration)</c>, which can come out one short of a count the
+    /// duration was derived from.
+    /// </summary>
+    public long? Count { get; init; }
+
+    /// <summary>
+    /// How many publishes the run must have had accepted when this step ends, for the next step's
+    /// label to be true (a fill "to 10000"). Null when the step promises nothing.
+    /// </summary>
+    public long? AcceptedTarget { get; init; }
+
+    /// <summary>How many requests the step issues: the burst count, the exact count, or <c>floor(rate × duration)</c>.</summary>
+    public long RequestCount => BurstCount ?? Count ?? (long)Math.Floor((Rate * Duration.TotalSeconds) + 1e-9);
 
     /// <summary>When request <paramref name="i"/> of the step is due, from the step's start.</summary>
     public TimeSpan DueOffset(long i) => IsBurst ? TimeSpan.Zero : TimeSpan.FromSeconds(i / Rate);

@@ -59,11 +59,8 @@ internal static class ReportWriter
         md.Append(Invariant, $"| Preset | {s.Preset ?? "unknown"} |\n");
         md.Append(Invariant, $"| Broker | {s.Broker ?? "unknown"} |\n");
         md.Append(Invariant, $"| Message store | {s.StoreProvider ?? "unknown"} |\n");
-        foreach (var line in (s.PipelineSettings ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var colon = line.IndexOf(':', StringComparison.Ordinal);
-            md.Append(Invariant, $"| {line[..colon]} | {line[(colon + 1)..].Trim()} |\n");
-        }
+        if (s.PipelineMessages is { } messages) md.Append(Invariant, $"| Messages | {messages} |\n");
+        if (s.PipelineSink is { } sink) md.Append(Invariant, $"| Sink | {sink} |\n");
 
         if (s.ErpDelayMs is { } erpDelay) md.Append(Invariant, $"| ERP processing delay | {erpDelay} ms per message |\n");
         md.Append(Invariant, $"| Commit | {s.GitCommit ?? "unknown"} |\n");
@@ -92,6 +89,17 @@ internal static class ReportWriter
                 md.Append(Invariant, $"- Stopped at {Num(stoppedAt)}/s; the series that grew most was `{s.StoppedBy ?? "none"}`: {string.Join("; ", s.StopReasons)}.\n");
             else
                 md.Append("- Every step was sustained; the ramp ran out of steps before the target did.\n");
+        }
+
+        // A run of one measured step has no steps table, so its verdict is said here.
+        if (s.Scenario != "ramp" && s.Steps is [{ Verdict: { } only }])
+        {
+            md.Append(only switch
+            {
+                { Sustained: true } => "- The rate was sustained: no backlog grew beyond its limit.\n",
+                { Inconclusive: true } => $"- **The rate could not be judged**: {string.Join("; ", only.Reasons)}.\n",
+                _ => $"- **The rate was not sustained**: {string.Join("; ", only.Reasons)}.\n",
+            });
         }
 
         md.Append(s.DrainSeconds is { } drain
@@ -195,7 +203,8 @@ internal static class ReportWriter
         }
 
         md.Append("## Settings\n\n```text\n").Append(s.Settings?.TrimEnd() ?? "unknown");
-        if (s.PipelineSettings is { } pipelineSettings) md.Append('\n').Append(pipelineSettings.TrimEnd());
+        if (s.PipelineMessages is { } settingsMessages) md.Append("\nMessages: ").Append(settingsMessages);
+        if (s.PipelineSink is { } settingsSink) md.Append("\nSink: ").Append(settingsSink);
         md.Append("\n```\n");
 
         if (s.Notes.Count > 0)

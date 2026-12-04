@@ -267,6 +267,167 @@ public sealed class RunnerTests
         StringAssert.Contains(order.Detail, "expected 'lt-run1-1-v5', ERP has 'lt-run1-1-v4'", StringComparison.Ordinal);
     }
 
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public async Task A_pipeline_run_is_not_drained_while_the_sinks_handler_still_holds_a_message()
+    {
+        // The handler takes 1.5 s, and a message in a handler is on no queue: every sample shows empty
+        // queues from the start. Drained must wait for samples taken after the sink had caught up.
+        using var target = new FakeTarget();
+        var options = target.Options("steady", Steady(10, 1), "pipeline") with { Pipeline = PipelineOptions.Default with { HandlerMs = 1500 } };
+
+        var exit = await LoadTestRunner.RunAsync(options, target.Target, CancellationToken.None, CancellationToken.None);
+        var summary = await ReportWriter.ReadAsync(target.RunDirectory, CancellationToken.None);
+
+        Assert.AreEqual(0, exit, Failures(summary));
+        // The last message is published about 0.9 s in and handled about 2.4 s in; sending ends at 1 s.
+        Assert.IsGreaterThan(1.2, summary.DrainSeconds!.Value);
+    }
+
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public async Task A_pipeline_run_that_lost_an_accepted_message_fails_although_as_many_were_handled_as_accepted()
+    {
+        // Message 3 is accepted and never delivered. Message 5 is delivered, and its publish then
+        // reports a timeout. 19 accepted, 19 handled.
+        using var target = new FakeTarget(transport: new FakePipelineTransport { Lose = s => s == 3, AckLost = s => s == 5 });
+        var options = target.Options("steady", Steady(20, 1), "pipeline");
+
+        var exit = await LoadTestRunner.RunAsync(options, target.Target, CancellationToken.None, CancellationToken.None);
+        var summary = await ReportWriter.ReadAsync(target.RunDirectory, CancellationToken.None);
+
+        Assert.AreEqual(LoadTestRunner.ExitChecksFailed, exit);
+        Assert.AreEqual(19, summary.Accepted);
+        Assert.AreEqual(19, summary.Handled);
+        var handled = summary.Checks.Single(c => c.Name == "every published message was handled");
+        Assert.IsFalse(handled.Passed);
+        StringAssert.Contains(handled.Detail, "numbers 3", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public async Task A_repeat_delivered_while_the_sink_shuts_down_is_still_counted()
+    {
+        using var target = new FakeTarget(transport: new FakePipelineTransport { RepeatAtShutdown = s => s == 7 });
+        var options = target.Options("steady", Steady(20, 1), "pipeline");
+
+        var exit = await LoadTestRunner.RunAsync(options, target.Target, CancellationToken.None, CancellationToken.None);
+        var summary = await ReportWriter.ReadAsync(target.RunDirectory, CancellationToken.None);
+
+        Assert.AreEqual(LoadTestRunner.ExitChecksFailed, exit);
+        Assert.IsFalse(summary.Checks.Single(c => c.Name == "no message was handled twice").Passed);
+    }
+
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public async Task A_data_volume_run_whose_queues_never_empty_after_a_fill_fails_and_names_the_step_it_skipped()
+    {
+        // The sink never gets message 3, so the run cannot settle after the fill. The final drain
+        // would then find the queues empty; without this check the run passed with nothing measured.
+        using var target = new FakeTarget(transport: new FakePipelineTransport { Lose = s => s == 3 });
+        var options = target.Options("data-volume", Volume(20), "pipeline") with { DrainTimeout = TimeSpan.FromSeconds(1) };
+
+        var exit = await LoadTestRunner.RunAsync(options, target.Target, CancellationToken.None, CancellationToken.None);
+        var summary = await ReportWriter.ReadAsync(target.RunDirectory, CancellationToken.None);
+
+        Assert.AreEqual(LoadTestRunner.ExitChecksFailed, exit);
+        Assert.HasCount(1, summary.Steps, "The measured step never ran.");
+        var planned = summary.Checks.Single(c => c.Name == "the run did everything it planned");
+        Assert.IsFalse(planned.Passed);
+        StringAssert.Contains(planned.Detail, "step 1 (fill to 20); step 2 did not run", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public async Task A_data_volume_fill_that_falls_short_of_its_volume_does_not_go_on_to_measure_at_it()
+    {
+        using var target = new FakeTarget(transport: new FakePipelineTransport { AckLost = s => s == 4 });
+        var options = target.Options("data-volume", Volume(20), "pipeline");
+
+        var exit = await LoadTestRunner.RunAsync(options, target.Target, CancellationToken.None, CancellationToken.None);
+        var summary = await ReportWriter.ReadAsync(target.RunDirectory, CancellationToken.None);
+
+        Assert.AreEqual(LoadTestRunner.ExitChecksFailed, exit);
+        Assert.HasCount(1, summary.Steps);
+        StringAssert.Contains(
+            summary.Checks.Single(c => c.Name == "the run did everything it planned").Detail,
+            "ended with 19 publishes accepted, short of 20", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public async Task Latency_over_the_run_leaves_out_the_wait_between_two_steps()
+    {
+        // 1 s of filling, at least 1 s of settling (the handler takes that long), 1 s of measuring.
+        using var target = new FakeTarget();
+        var options = target.Options("data-volume", Volume(20), "pipeline") with { Pipeline = PipelineOptions.Default with { HandlerMs = 1000 } };
+
+        var exit = await LoadTestRunner.RunAsync(options, target.Target, CancellationToken.None, CancellationToken.None);
+        var summary = await ReportWriter.ReadAsync(target.RunDirectory, CancellationToken.None);
+
+        Assert.AreEqual(0, exit, Failures(summary));
+        Assert.HasCount(2, summary.Steps);
+        Assert.IsLessThan(2.4, summary.LatencyOverTime[^1].ToSeconds, "Two seconds were spent sending.");
+        Assert.IsTrue(summary.LatencyOverTime.All(w => w.Latency is not null), "No part of the sending time is empty.");
+        Assert.IsLessThan(2.4, summary.SendSeconds);
+    }
+
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public async Task Hot_session_does_not_start_updating_until_every_account_is_linked()
+    {
+        // crm-api never links the second account, though the queues are empty.
+        using var target = new FakeTarget(linked: created => Math.Min(created, 1));
+        var options = target.Options("hot-session", Steady(10, 1)) with
+        {
+            Pipeline = PipelineOptions.Default with { Sessions = 2 }, DrainTimeout = TimeSpan.FromSeconds(2),
+        };
+
+        var exit = await LoadTestRunner.RunAsync(options, target.Target, CancellationToken.None, CancellationToken.None);
+        var summary = await ReportWriter.ReadAsync(target.RunDirectory, CancellationToken.None);
+
+        Assert.AreEqual(LoadTestRunner.ExitChecksFailed, exit);
+        Assert.AreEqual(0, target.CrmUpdates, "No update was sent.");
+        StringAssert.Contains(
+            summary.Checks.Single(c => c.Name == "the run did everything it planned").Detail,
+            "crm-api has 2 of the 2 accounts and 1 of them linked", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public async Task A_storm_whose_switch_on_was_applied_but_never_answered_is_still_switched_off()
+    {
+        // erp-api turns error mode on, and the connection drops before its answer arrives.
+        using var target = new FakeTarget(erpDropsAnswer: body => body.Contains("\"enabled\":true", StringComparison.Ordinal));
+        var options = target.Options("failure-storm", Steady(10, 3));
+
+        await Assert.ThrowsAsync<HttpRequestException>(
+            () => LoadTestRunner.RunAsync(options, target.Target, CancellationToken.None, CancellationToken.None));
+
+        Assert.HasCount(2, target.ErpSwitches);
+        StringAssert.Contains(target.ErpSwitches[^1], "\"enabled\":false", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public async Task A_run_that_cannot_switch_the_ERP_delay_off_again_does_not_exit_with_success()
+    {
+        using var target = new FakeTarget(erpDropsAnswer: body => body.Contains("\"enabled\":false", StringComparison.Ordinal));
+        var options = target.Options("slow-consumer", Steady(10, 1) with { DelayMs = 750 });
+
+        var exit = await LoadTestRunner.RunAsync(options, target.Target, CancellationToken.None, CancellationToken.None);
+        var summary = await ReportWriter.ReadAsync(target.RunDirectory, CancellationToken.None);
+
+        Assert.AreEqual(LoadTestRunner.ExitChecksFailed, exit);
+        StringAssert.Contains(
+            summary.Checks.Single(c => c.Name == "the run did everything it planned").Detail,
+            "processing delay could not be turned off again", StringComparison.Ordinal);
+    }
+
+    // data-volume with one volume: a fill of one second at 20/s, then a measured second at 10/s.
+    private static ScenarioOptions Volume(long volume) =>
+        Steady(10, 1) with { Volumes = [volume], FillRate = 20, Warmup = TimeSpan.Zero };
+
     private static ScenarioOptions Steady(double rate, double seconds) =>
         new(rate, TimeSpan.FromSeconds(seconds), null, TimeSpan.FromMinutes(3), TimeSpan.FromMinutes(1), 0);
 
@@ -285,6 +446,7 @@ public sealed class RunnerTests
         private readonly List<HttpClient> _clients = [];
         private readonly List<Account> _accounts = [];
         private readonly Func<string, bool> _erpIgnores;
+        private readonly Func<int, int> _linked;
         private int _crmRequests;
         private int _crmCreates;
         private int _crmUpdates;
@@ -294,9 +456,11 @@ public sealed class RunnerTests
 
         public FakeTarget(
             Func<HttpRequestMessage, Task<HttpResponseMessage>>? crm = null, Func<bool>? monitorStale = null,
-            FakePipelineTransport? transport = null, bool loadTestTopics = true, Func<string, bool>? erpIgnores = null)
+            FakePipelineTransport? transport = null, bool loadTestTopics = true, Func<string, bool>? erpIgnores = null,
+            Func<int, int>? linked = null, Func<string, bool>? erpDropsAnswer = null)
         {
             _erpIgnores = erpIgnores ?? (_ => false);
+            _linked = linked ?? (created => created);
             Transport = transport ?? new FakePipelineTransport();
             var crmLoad = Client(async request =>
             {
@@ -329,6 +493,8 @@ public sealed class RunnerTests
                     }
 
                     if (path.EndsWith("/error-mode", StringComparison.Ordinal)) _errorModeOn = body.Contains("\"enabled\":true", StringComparison.Ordinal);
+                    // The switch is applied either way; the test decides whether the caller hears of it.
+                    if (erpDropsAnswer?.Invoke(body) == true) throw new HttpRequestException("The connection was closed before the response arrived.");
                     return Json("{}");
                 }
 
@@ -416,7 +582,7 @@ public sealed class RunnerTests
             lock (_accounts)
             {
                 var links = string.Join(",", _accounts.Select(a => $$"""{"accountId":"{{a.Id}}","erpCustomerId":"{{a.Customer}}"}"""));
-                return $$"""{"runId":"{{RunId}}","created":{{_accounts.Count}},"linked":{{_accounts.Count}},"latencies":[],"links":[{{links}}]}""";
+                return $$"""{"runId":"{{RunId}}","created":{{_accounts.Count}},"linked":{{_linked(_accounts.Count)}},"latencies":[],"links":[{{links}}]}""";
             }
         }
 

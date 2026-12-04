@@ -51,6 +51,13 @@ internal sealed record CorrectnessInput(
     /// Its ERP customer must end with that name, which proves the session's messages were applied in order.
     /// </summary>
     public IReadOnlyDictionary<Guid, string>? ExpectedFinalNames { get; init; }
+
+    /// <summary>
+    /// What the run planned and did not do: steps it never reached, a fill that fell short of its
+    /// volume, accounts that were not there to update, a switch it could not turn off again. Any
+    /// entry fails the run; a run that passes on the steps it did reach has not passed.
+    /// </summary>
+    public IReadOnlyList<string>? Incomplete { get; init; }
 }
 
 /// <summary>crm-api's links set against erp-api's customers, account by account.</summary>
@@ -103,8 +110,20 @@ internal static class CorrectnessChecks
         var expectedFailed = input.ExpectedFailed;
         if (input.Pipeline is { } pipeline)
         {
-            checks.Add(new("every published message was handled", pipeline.Handled == input.Accepted,
-                string.Create(CultureInfo.InvariantCulture, $"published {input.Accepted}, handled {pipeline.Handled} in {pipeline.Sessions} sessions")));
+            // Message by message where the two were compared: one accepted message lost and one
+            // failed publish delivered leave the counts equal.
+            var delivered = string.Create(CultureInfo.InvariantCulture, $"published {input.Accepted}, handled {pipeline.Handled} in {pipeline.Sessions} sessions");
+            if (pipeline.Missing is { Count: > 0 } missing)
+            {
+                delivered += string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"; {missing.Count} accepted messages never reached the sink (numbers {string.Join(", ", missing.Take(5))}{(missing.Count > 5 ? ", …" : "")})");
+            }
+
+            if (pipeline.HandledUnaccepted > 0)
+                delivered += string.Create(CultureInfo.InvariantCulture, $"; {pipeline.HandledUnaccepted} handled although their publish reported a failure");
+            checks.Add(new("every published message was handled",
+                pipeline.Missing is { } compared ? compared.Count == 0 : pipeline.Handled == input.Accepted, delivered));
             checks.Add(new("no message was handled twice", pipeline.Duplicates == 0,
                 string.Create(CultureInfo.InvariantCulture, $"{pipeline.Duplicates} repeated deliveries") + Examples(pipeline, "handled again")));
             checks.Add(new("every session was handled in order", pipeline.OutOfOrder == 0,
@@ -175,6 +194,10 @@ internal static class CorrectnessChecks
                 : expectedFailed == 0 ? "no Failed messages" : "Failed messages match the injected failures",
             input.NewFailed == expectedFailed,
             $"{Count(input.NewFailed, "the Monitor feed gave no fresh read at the end")} new Failed, {expectedFailed} expected"));
+
+        // Shown only when it fails: a run that did everything it planned has nothing to say here.
+        if (input.Incomplete is { Count: > 0 } incomplete)
+            checks.Add(new("the run did everything it planned", false, string.Join("; ", incomplete)));
 
         if (input.UnjudgedSteps is { } unjudged)
         {

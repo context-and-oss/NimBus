@@ -125,8 +125,11 @@ internal sealed class RunSummary
     /// <summary>The same latency as <see cref="RoundTripLatency"/> in ten equal parts of the sending time, by when each transaction was due.</summary>
     public IReadOnlyList<LatencyWindow> LatencyOverTime { get; init; } = [];
 
-    /// <summary>The pipeline path's messages and sink settings, one per line; null on the round trip.</summary>
-    public string? PipelineSettings { get; init; }
+    /// <summary>The pipeline path's messages: sessions, payload and handler time; null on the round trip.</summary>
+    public string? PipelineMessages { get; init; }
+
+    /// <summary>The pipeline path's sink receiver settings; null on the round trip.</summary>
+    public string? PipelineSink { get; init; }
 
     /// <summary>Messages the pipeline path's sink handled; null on the round trip.</summary>
     public long? Handled { get; init; }

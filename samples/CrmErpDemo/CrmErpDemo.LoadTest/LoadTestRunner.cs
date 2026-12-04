@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
@@ -191,8 +190,11 @@ internal static class LoadTestRunner
         }
 
         var scheduler = new OpenLoopScheduler(clock, options.LagTolerance);
-        var requests = new ConcurrentBag<Task>();
+        // Requests of steps the loop has not waited for; a step it has waited for keeps no task alive.
+        var outstanding = new List<Task>();
         var dispatches = new List<(RateStep Step, StepDispatch Dispatch, StepVerdict? Verdict)>();
+        // What the run planned and did not do. Any entry fails it.
+        var incomplete = new List<string>();
         StepVerdict? failedStep = null;
         StormSummary? storm = null;
         var erpDelayOn = false;
@@ -207,12 +209,13 @@ internal static class LoadTestRunner
         {
             if (plan.ErpDelayMs is { } delayMs)
             {
+                // Marked before the request goes out: erp-api may apply it and the answer be lost.
+                erpDelayOn = true;
                 await Preflight("erp-api processing delay", async () =>
                 {
                     await api.SetErpProcessingDelayAsync(true, delayMs, abort);
                     return true;
                 });
-                erpDelayOn = true;
             }
 
             await using var sampler = new Sampler(
@@ -227,15 +230,16 @@ internal static class LoadTestRunner
                 TimeSpan? stormFrom = null;
                 if (plan.StormStep == step.Index)
                 {
-                    await api.SetErpErrorModeAsync(true, plan.FailureReason, plan.FailureRate, abort);
+                    // Marked before the request goes out: erp-api may apply it and the answer be lost.
                     stormOn = true;
+                    await api.SetErpErrorModeAsync(true, plan.FailureReason, plan.FailureRate, abort);
                     stormFrom = clock.Elapsed;
                 }
 
                 var stepRequests = new List<Task>();
                 var dispatch = await scheduler.RunStepAsync(step, sequence, slot => stepRequests.Add(injector.Fire(slot, abort)), stopSending);
                 sequence += dispatch.Issued;
-                foreach (var request in stepRequests) requests.Add(request);
+                var awaited = false;
 
                 if (stormFrom is { } from)
                 {
@@ -250,6 +254,7 @@ internal static class LoadTestRunner
                     // No step is judged on requests that have no outcome yet: one still in flight may fail
                     // after the verdict. Every request ends within the admission and request timeouts.
                     await Task.WhenAll(stepRequests);
+                    awaited = true;
                     verdict = StopRule.Evaluate(
                         step, dispatch, log.StatsFor(step.Index, dispatch.StartedAt + step.Warmup, options.LagTolerance),
                         sampler.Samples, StopRuleOptions.Default);
@@ -261,6 +266,7 @@ internal static class LoadTestRunner
                 dispatches.Add((step, dispatch, verdict));
                 if (dispatch.Stopped)
                 {
+                    outstanding.AddRange(stepRequests);
                     notes.Add($"Sending was stopped by hand during step {step.Index + 1}.");
                     break;
                 }
@@ -271,29 +277,53 @@ internal static class LoadTestRunner
                     break;
                 }
 
-                if (step.DrainAfter && step.Index < schedule.Steps.Count - 1)
+                var last = step.Index == schedule.Steps.Count - 1;
+                if (step.DrainAfter && !last)
                 {
                     // The next step starts from empty queues, so what it measures is its own load.
                     await Task.WhenAll(stepRequests);
+                    awaited = true;
+                    var name = $"step {step.Index + 1} ({step.Label ?? step.ToString()})";
+                    var skipped = $"step{(schedule.Steps.Count - step.Index > 2 ? "s" : "")} {step.Index + 2}{(schedule.Steps.Count - step.Index > 2 ? $" to {schedule.Steps.Count}" : "")} did not run";
+                    if (step.AcceptedTarget is { } volume && log.Totals().Accepted < volume)
+                    {
+                        // The next step's label names this volume; measuring below it would mislabel the result.
+                        incomplete.Add($"{name} ended with {log.Totals().Accepted} publishes accepted, short of {volume}; {skipped}");
+                        break;
+                    }
+
                     sampler.SetSettling();
                     AnsiConsole.MarkupLine($"[grey]Waiting for the queues to empty before the next step (timeout {options.DrainTimeout.TotalMinutes:0.#} min)…[/]");
-                    var settled = await WaitForDrainAsync(sampler, clock, clock.Elapsed, options.DrainTimeout, () => recorder is null || recorder.Handled >= log.Totals().Accepted, abort);
+                    var settled = await WaitForDrainAsync(sampler, clock, clock.Elapsed, options.DrainTimeout, SinkCaughtUp, abort);
                     if (settled is null)
                     {
-                        notes.Add($"The queues did not empty within the drain timeout after step {step.Index + 1} ({step.Label ?? step.ToString()}); the run stopped there.");
+                        incomplete.Add($"the queues did not empty within the drain timeout after {name}; {skipped}");
+                        break;
+                    }
+
+                    if (plan.HotAccounts > 0 && await HotAccountsMissingAsync(api, runId, plan.HotAccounts, clock, options.DrainTimeout, abort) is { } missing)
+                    {
+                        incomplete.Add($"{missing} after {name}; {skipped}");
                         break;
                     }
                 }
+
+                if (!awaited) outstanding.AddRange(stepRequests);
             }
 
             sendEnd = clock.Elapsed;
             AnsiConsole.MarkupLine($"[grey]Sending done; waiting for {log.InFlight} {(pipelineRun ? "publishes" : "requests")} in flight…[/]");
-            await Task.WhenAll(requests);
+            await Task.WhenAll(outstanding);
 
+            // Drained is judged on samples taken from here on: one taken while a request was still on
+            // its way shows queues that are empty only because the request had not arrived.
             sampler.SetDraining();
             AnsiConsole.MarkupLine($"[grey]Draining (timeout {options.DrainTimeout.TotalMinutes:0.#} min)…[/]");
-            drainedAt = await WaitForDrainAsync(
-                sampler, clock, sendEnd, options.DrainTimeout, () => recorder is null || recorder.Handled >= log.Totals().Accepted, abort);
+            drainedAt = await WaitForDrainAsync(sampler, clock, clock.Elapsed, options.DrainTimeout, SinkCaughtUp, abort);
+
+            // On the pipeline path a sample counts as drained only if the sink had, at that sample,
+            // handled everything accepted: a message in a handler is on no queue.
+            bool SinkCaughtUp(Sample sample) => recorder is null || sample.SinkHandled >= log.Totals().Accepted;
             await sampler.StopAsync();
             endedAt = DateTimeOffset.UtcNow;
             samples = sampler.Samples;
@@ -309,8 +339,8 @@ internal static class LoadTestRunner
         {
             // The demo's switches go back off whatever happened, so an aborted run does not leave
             // the ERP adapter failing or delaying messages.
-            if (stormOn) await RestoreAsync("error mode", () => api.SetErpErrorModeAsync(false, null, null, CancellationToken.None), notes);
-            if (erpDelayOn) await RestoreAsync("processing delay", () => api.SetErpProcessingDelayAsync(false, plan.ErpDelayMs!.Value, CancellationToken.None), notes);
+            if (stormOn) await RestoreAsync("error mode", () => api.SetErpErrorModeAsync(false, null, null, CancellationToken.None), incomplete);
+            if (erpDelayOn) await RestoreAsync("processing delay", () => api.SetErpProcessingDelayAsync(false, plan.ErpDelayMs!.Value, CancellationToken.None), incomplete);
             injector.Dispose();
         }
 
@@ -323,12 +353,13 @@ internal static class LoadTestRunner
         Dictionary<long, double> latencyBySequence;
         if (pipelineRun)
         {
-            pipelineResult = recorder!.Result();
-            latencyBySequence = recorder.Latencies();
+            // The sink is stopped first, so no handler is still running when its counts are read.
+            await transport!.DisposeAsync();
+            latencyBySequence = recorder!.Latencies();
+            pipelineResult = recorder.Result().ComparedWith(records.Where(r => r.Accepted).Select(r => r.Sequence), latencyBySequence.Keys);
             if (pipelineResult.Foreign > 0)
                 notes.Add($"The sink received {pipelineResult.Foreign} messages of another run, left on its subscription; they are not counted.");
-            foreach (var problem in transport!.Problems) notes.Add($"The sink's host logged: {problem}");
-            await transport.DisposeAsync();
+            foreach (var problem in transport.Problems) notes.Add($"The sink's host logged: {problem}");
         }
         else
         {
@@ -391,10 +422,21 @@ internal static class LoadTestRunner
             ExpectedCreated = plan.HotAccounts > 0 ? roundTrip!.CreatesAccepted : null,
             FailuresInjected = plan.StormStep is not null,
             ExpectedFinalNames = roundTrip?.ExpectedFinalNames(),
+            Incomplete = incomplete,
         });
 
         var lastSustained = dispatches.Where(d => d.Verdict is { Sustained: true }).Select(d => (double?)d.Step.Rate).LastOrDefault();
-        var dueBySequence = records.ToDictionary(r => r.Sequence, r => r.Due);
+        // Each transaction's due time as sending time: the waits between the steps of a run that
+        // settles in between are left out, so ten parts of the sending time each hold a tenth of it.
+        var sendingTime = TimeSpan.Zero;
+        var stepOffset = new Dictionary<int, TimeSpan>();
+        foreach (var (step, dispatch, _) in dispatches)
+        {
+            stepOffset[step.Index] = sendingTime - dispatch.StartedAt;
+            sendingTime += dispatch.EndedAt - dispatch.StartedAt;
+        }
+
+        var sentAfterBySequence = records.Where(r => stepOffset.ContainsKey(r.StepIndex)).ToDictionary(r => r.Sequence, r => r.Due + stepOffset[r.StepIndex]);
         var summary = new RunSummary
         {
             RunId = runId,
@@ -430,12 +472,11 @@ internal static class LoadTestRunner
             HandledPerTransaction = handled,
             RoundTripLatency = Percentiles.Summarize(latencyBySequence.Values),
             HttpLatency = Percentiles.Summarize(records.Where(r => r.Accepted).Select(r => r.DurationMs)),
-            LatencyOverTime = dispatches.Count == 0
-                ? []
-                : RunAnalysis.LatencyOverTime(
-                    latencyBySequence.Where(l => dueBySequence.ContainsKey(l.Key)).Select(l => (dueBySequence[l.Key], l.Value)).ToList(),
-                    dispatches[0].Dispatch.StartedAt, dispatches[^1].Dispatch.EndedAt),
-            PipelineSettings = pipelineRun ? plan.Pipeline.Describe() : null,
+            LatencyOverTime = RunAnalysis.LatencyOverTime(
+                latencyBySequence.Where(l => sentAfterBySequence.ContainsKey(l.Key)).Select(l => (sentAfterBySequence[l.Key], l.Value)).ToList(),
+                TimeSpan.Zero, sendingTime),
+            PipelineMessages = pipelineRun ? plan.Pipeline.DescribeMessages() : null,
+            PipelineSink = pipelineRun ? plan.Pipeline.DescribeSink() : null,
             Handled = pipelineResult?.Handled,
             Storm = storm,
             ErpDelayMs = plan.ErpDelayMs,
@@ -458,8 +499,8 @@ internal static class LoadTestRunner
     }
 
     // A switch the run turned on is turned off again even when the run failed; if that fails too,
-    // the report says so, because the demo is then left failing or delaying messages.
-    private static async Task RestoreAsync(string what, Func<Task> restore, List<string> notes)
+    // the run fails for it, because the demo is then left failing or delaying messages.
+    private static async Task RestoreAsync(string what, Func<Task> restore, List<string> incomplete)
     {
         try
         {
@@ -467,7 +508,7 @@ internal static class LoadTestRunner
         }
         catch (Exception exception) when (exception is HttpRequestException or LoadTestException or TaskCanceledException)
         {
-            notes.Add($"erp-api's {what} could not be turned off again: {exception.Message}. Turn it off in erp-web before the next run.");
+            incomplete.Add($"erp-api's {what} could not be turned off again ({exception.Message}); turn it off in erp-web before the next run");
             AnsiConsole.MarkupLine($"[red]erp-api's {Markup.Escape(what)} could not be turned off again: {Markup.Escape(exception.Message)}[/]");
         }
     }
@@ -522,18 +563,18 @@ internal static class LoadTestRunner
     // scheduled messages (retries waiting to be enqueued) and the outbox's pending rows empty.
     // Parked outbox rows never drain by themselves, so they do not hold the drain; the "no parked
     // outbox rows" check fails the run for them instead.
-    // On the pipeline path the sink must also have handled everything published (pathDone): a message
-    // being handled is on no queue.
+    // Each of the two samples must also satisfy pathDone, which on the pipeline path is the sink
+    // having handled everything accepted by then.
     private static async Task<TimeSpan?> WaitForDrainAsync(
-        Sampler sampler, StopwatchClock clock, TimeSpan sendEnd, TimeSpan timeout, Func<bool> pathDone, CancellationToken abort)
+        Sampler sampler, StopwatchClock clock, TimeSpan from, TimeSpan timeout, Func<Sample, bool> pathDone, CancellationToken abort)
     {
         var deadline = clock.Elapsed + timeout;
         while (clock.Elapsed < deadline)
         {
-            var drain = sampler.Samples.Where(s => s.Elapsed >= sendEnd).ToList();
-            for (var i = 1; pathDone() && i < drain.Count; i++)
+            var drain = sampler.Samples.Where(s => s.Elapsed >= from).ToList();
+            for (var i = 1; i < drain.Count; i++)
             {
-                if (IsEmpty(drain[i - 1]) && IsEmpty(drain[i]))
+                if (IsEmpty(drain[i - 1]) && IsEmpty(drain[i]) && pathDone(drain[i - 1]) && pathDone(drain[i]))
                     return drain[i - 1].Elapsed;
             }
 
@@ -544,6 +585,36 @@ internal static class LoadTestRunner
 
         static bool IsEmpty(Sample sample) =>
             sample.TotalActive == 0 && sample.TotalScheduled == 0 && sample.OutboxPending == 0;
+    }
+
+    // hot-session on the round trip updates accounts, so each must exist and be linked before the
+    // updates start. Empty queues say the messages are through; this asks crm-api for the result.
+    // Returns what is missing, or null when every account is there.
+    private static async Task<string?> HotAccountsMissingAsync(
+        TargetApiClient api, string runId, int accounts, StopwatchClock clock, TimeSpan timeout, CancellationToken abort)
+    {
+        var deadline = clock.Elapsed + timeout;
+        var seen = "crm-api's run report could not be read";
+        do
+        {
+            try
+            {
+                var run = await api.GetCrmRunAsync(runId, abort);
+                if (run.Created == accounts && run.Linked == accounts) return null;
+                seen = $"crm-api has {run.Created} of the {accounts} accounts and {run.Linked} of them linked";
+                // An account that was refused never arrives; waiting longer would not help.
+                if (run.Created < accounts && run.Created == run.Linked) return seen;
+            }
+            catch (Exception exception) when (exception is HttpRequestException or LoadTestException or TaskCanceledException && !abort.IsCancellationRequested)
+            {
+                seen = $"crm-api's run report could not be read: {exception.Message}";
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(1), abort);
+        }
+        while (clock.Elapsed < deadline);
+
+        return seen;
     }
 
     // The outcome checks compare the feed at the start with the feed at the end, so the end read

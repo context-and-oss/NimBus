@@ -26,6 +26,8 @@ internal sealed class KeyedSendOrder
     /// <summary>
     /// Runs <paramref name="send"/> once every earlier unit of <paramref name="key"/> has finished,
     /// whether it succeeded or not. Call it from the scheduler's thread, so units queue in fire order.
+    /// The wait has no limit of its own: <paramref name="send"/> must check its unit's deadline when
+    /// it starts, so a unit that waited too long gives up at once and the queue behind it moves on.
     /// </summary>
     public Task Enqueue(string key, Func<Task> send)
     {

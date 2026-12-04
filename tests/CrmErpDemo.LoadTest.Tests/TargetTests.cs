@@ -184,6 +184,30 @@ public sealed class ScenarioTests
     }
 
     [TestMethod]
+    public void Every_payload_size_is_checked_also_after_a_size_of_zero()
+    {
+        // A zero used to end the check: it was both "the first bad size" and "no bad size found".
+        var zero = Assert.Throws<LoadTestException>(() => ScenarioCatalog.Plan("payload", "pipeline", Defaults with { PayloadSizes = [0, 1024] }, PipelineOptions.Default));
+        var tooLarge = Assert.Throws<LoadTestException>(() => ScenarioCatalog.Plan("payload", "pipeline", Defaults with { PayloadSizes = [1024, 201 * 1024] }, PipelineOptions.Default));
+
+        StringAssert.Contains(zero.Message, "Payload size 0", StringComparison.Ordinal);
+        StringAssert.Contains(tooLarge.Message, "205824", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void A_fill_issues_exactly_its_count_when_the_rate_does_not_divide_it()
+    {
+        // 10 messages at 3/s last 3.33 s, and 3 × 3.33 floors to 9.
+        var plan = ScenarioCatalog.Plan(
+            "data-volume", "pipeline", Defaults with { Volumes = [10], FillRate = 3, Rate = 1, Duration = TimeSpan.FromSeconds(2), Warmup = TimeSpan.Zero },
+            PipelineOptions.Default);
+
+        Assert.AreEqual(10, plan.Schedule.Steps[0].RequestCount);
+        Assert.AreEqual(10, plan.Schedule.Steps[0].AcceptedTarget);
+        Assert.IsNull(plan.Schedule.Steps[1].AcceptedTarget);
+    }
+
+    [TestMethod]
     public void Failure_storm_is_three_equal_parts_with_the_storm_in_the_middle()
     {
         var plan = ScenarioCatalog.Plan(
