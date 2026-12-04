@@ -249,6 +249,40 @@ describe("DataTable row actions menu", () => {
     expect(screen.queryByRole("button", { name: "Actions" })).toBeNull();
     expect(screen.getByRole("button", { name: "Resubmit" })).toBeDefined();
   });
+
+  it("disables headActions with tooltip when disabledReason returns a message", () => {
+    const onBulk = vi.fn(() => false);
+    renderTable(
+      <DataTable
+        headCells={headCells}
+        rows={actionRows(() => false)}
+        withCheckboxes={true}
+        rowActions="menu"
+        headActions={[
+          {
+            name: "Resubmit",
+            disabledReason: (selected) =>
+              selected.every((r) => r.id === "r1")
+                ? "Requires Contributor access on the selected endpoints"
+                : undefined,
+            onClick: onBulk,
+          },
+        ]}
+      />,
+    );
+
+    const checkboxes = screen.getAllByRole("checkbox");
+    fireEvent.click(checkboxes[1]); // select r1 only
+    const btn = screen.getByRole("button", {
+      name: "Resubmit",
+    }) as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+    expect(btn.getAttribute("title")).toBe(
+      "Requires Contributor access on the selected endpoints",
+    );
+    fireEvent.click(btn);
+    expect(onBulk).not.toHaveBeenCalled();
+  });
 });
 
 // Characterizes the @tanstack/react-table behaviors the table relies on, so a

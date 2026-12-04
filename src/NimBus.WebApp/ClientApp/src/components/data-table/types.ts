@@ -16,6 +16,10 @@ export interface ITableBodyAction {
 
 export interface ITableHeadAction {
   name: string;
+  /** Disables the header action statically or for the currently selected rows. */
+  disabled?: boolean | ((selectedRows: ITableRow[]) => boolean);
+  /** Optional tooltip explaining why the action is disabled (also disables when non-empty). */
+  disabledReason?: string | ((selectedRows: ITableRow[]) => string | undefined);
   onClick: (selectedRows: ITableRow[]) => boolean;
 }
 

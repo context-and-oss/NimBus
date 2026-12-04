@@ -282,6 +282,38 @@ describe("FailureDetailPanel", () => {
     );
     await waitFor(() => expect(mocks.audits).toHaveBeenCalledTimes(2));
   });
+
+  it("shows saved report ticket link, Reported… label, and disables actions when busy", async () => {
+    mocks.appStats.mockResolvedValue({
+      ticketLinkTemplate: "https://tickets.example.com/{ticket}",
+    });
+    mocks.event.mockResolvedValue(
+      new api.Event({
+        ...failed,
+        isReported: true,
+        ticketId: "OPS-55",
+        reportedBy: "alice",
+      }),
+    );
+    renderPanel({ busy: true, onReport: vi.fn() });
+
+    const propsRegion = await screen.findByRole("region", {
+      name: "Properties",
+    });
+    expect(within(propsRegion).getByText("OPS-55")).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: "Resubmit" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: "Skip" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: "Reported…" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
 });
 
 it("edits and resubmits in the drawer without leaving the page and notifies parent", async () => {

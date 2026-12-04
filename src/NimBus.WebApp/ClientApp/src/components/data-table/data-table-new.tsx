@@ -198,35 +198,51 @@ export function DataTable({
     if (rows.some((row) => row.bodyActions && row.bodyActions.length > 0)) {
       cols.push({
         id: "actions",
-        header: () =>
-          headActions && headActions.length > 0 ? (
+        header: () => {
+          if (!headActions || headActions.length === 0) return null;
+          const selectedRows = rows.filter((r) => rowSelection[r.id]);
+          return (
             <div className="flex justify-end gap-2">
-              {headActions.map((action, i) => (
-                <Button
-                  key={i}
-                  size="xs"
-                  variant="outline"
-                  disabled={!rows.some((r) => rowSelection[r.id])}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    // Selection is keyed by stable row id (getRowId below), so
-                    // filtering/reordering the rows prop can never redirect an
-                    // action to a different event. Hidden-but-selected rows are
-                    // excluded because they are absent from `rows`.
-                    const selectedRows = rows.filter((r) => rowSelection[r.id]);
-                    try {
-                      action.onClick(selectedRows);
-                    } finally {
-                      clearRowSelection();
-                    }
-                  }}
-                >
-                  {action.name}
-                </Button>
-              ))}
+              {headActions.map((action, i) => {
+                const reason =
+                  typeof action.disabledReason === "function"
+                    ? action.disabledReason(selectedRows)
+                    : action.disabledReason;
+                const actionDisabled =
+                  typeof action.disabled === "function"
+                    ? action.disabled(selectedRows)
+                    : Boolean(action.disabled);
+                const isDisabled =
+                  selectedRows.length === 0 || actionDisabled || Boolean(reason);
+                return (
+                  <Button
+                    key={i}
+                    size="xs"
+                    variant="outline"
+                    disabled={isDisabled}
+                    title={isDisabled ? reason : undefined}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (isDisabled) return;
+                      // Selection is keyed by stable row id (getRowId below), so
+                      // filtering/reordering the rows prop can never redirect an
+                      // action to a different event. Hidden-but-selected rows are
+                      // excluded because they are absent from `rows`.
+                      try {
+                        action.onClick(selectedRows);
+                      } finally {
+                        clearRowSelection();
+                      }
+                    }}
+                  >
+                    {action.name}
+                  </Button>
+                );
+              })}
             </div>
-          ) : null,
+          );
+        },
         cell: ({ row }) => {
           const actions = row.original.bodyActions;
           if (!actions || actions.length === 0) return null;
@@ -245,6 +261,7 @@ export function DataTable({
                   size="xs"
                   variant="outline"
                   disabled={action.disabled}
+                  title={action.description}
                   onClick={(e) => {
                     e.preventDefault();
                     e.stopPropagation();

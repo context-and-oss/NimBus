@@ -35,6 +35,8 @@ export interface FailureDetailPanelProps {
   eventId: string;
   /** Whether the current user has Contributor access on this endpoint. */
   canAct?: boolean;
+  /** Disables action triggers while a batch command is in flight on the parent page. */
+  busy?: boolean;
   /** True when receive is paused on this endpoint. */
   isEndpointPaused?: boolean;
   /** 1-based place of this failure in the loaded list, when it is in it. */
@@ -89,6 +91,7 @@ export default function FailureDetailPanel({
   endpointId,
   eventId,
   canAct: hasWriteAccess = true,
+  busy = false,
   isEndpointPaused = false,
   position,
   onPrevious,
@@ -181,12 +184,15 @@ export default function FailureDetailPanel({
   const payload = prettyJson(rawPayload);
   const canAct =
     hasWriteAccess &&
+    !busy &&
     !!event?.lastMessageId &&
     isFailure(status) &&
     acceptedFor !== event.lastMessageId;
-  const readOnlyHint = !hasWriteAccess
+  const actionDisabledHint = !hasWriteAccess
     ? `Requires Contributor access on ${endpointId}`
-    : undefined;
+    : busy
+      ? "Another action is in progress"
+      : undefined;
   const age = formatAge(event?.enqueuedTimeUtc);
 
   const resubmitWithChanges = async (body: api.ResubmitWithChanges) => {
@@ -344,7 +350,7 @@ export default function FailureDetailPanel({
           size="sm"
           colorScheme="primary"
           disabled={!canAct}
-          title={readOnlyHint}
+          title={actionDisabledHint}
           onClick={() => event && onAct("Resubmit", event)}
         >
           Resubmit
@@ -354,7 +360,7 @@ export default function FailureDetailPanel({
           variant="outline"
           colorScheme="gray"
           disabled={!canAct}
-          title={readOnlyHint}
+          title={actionDisabledHint}
           onClick={() => setEditorOpen(true)}
         >
           Resubmit with changes…
@@ -364,7 +370,7 @@ export default function FailureDetailPanel({
           variant="outline"
           colorScheme="gray"
           disabled={!canAct}
-          title={readOnlyHint}
+          title={actionDisabledHint}
           onClick={() => event && onAct("Skip", event)}
         >
           Skip
@@ -374,9 +380,9 @@ export default function FailureDetailPanel({
             size="sm"
             variant="outline"
             colorScheme="gray"
-            disabled={!event || !hasWriteAccess}
+            disabled={!event || !hasWriteAccess || busy}
             title={
-              readOnlyHint ??
+              actionDisabledHint ??
               (event?.isReported
                 ? "Edit or clear reported ticket"
                 : "Mark this failure as reported")
