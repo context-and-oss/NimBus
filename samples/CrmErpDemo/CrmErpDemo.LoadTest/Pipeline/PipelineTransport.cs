@@ -107,8 +107,8 @@ internal sealed class ServiceBusPipelineTransport(TargetProfile profile) : IPipe
 
     private ServiceBusClient CreateClient() =>
         profile.ServiceBusConnectionString is { Length: > 0 } connectionString
-            ? new ServiceBusClient(connectionString)
-            : new ServiceBusClient(profile.ServiceBusNamespace, new DefaultAzureCredential());
+            ? new ServiceBusClient(connectionString, profile.ClientOptions())
+            : new ServiceBusClient(profile.ServiceBusNamespace, new DefaultAzureCredential(), profile.ClientOptions());
 
     /// <summary>The run's handler, handed to <see cref="SinkHandler"/> through the sink's container.</summary>
     internal sealed record SinkCallback(Func<LoadTestMessage, CancellationToken, Task> Handle);
