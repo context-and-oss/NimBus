@@ -270,6 +270,9 @@ export default function FailedMessages() {
   // Bumped by Search, Refresh and actions so data reloads even when the filter is unchanged.
   const [refresh, setRefresh] = React.useState(0);
   const ticket = React.useRef(0);
+  // True from the start of a fresh (non-append) list load until it settles, so the Hide
+  // reported refill never appends with the previous query's continuation token.
+  const freshLoadPending = React.useRef(false);
 
   const key = searchKey(applied);
   // Changes to the brushed window (or a legacy bar link) reload the list, not the chart.
@@ -377,6 +380,7 @@ export default function FailedMessages() {
   const fetchPage = React.useCallback(
     async (token: string | undefined, append: boolean) => {
       const current = append ? ticket.current : ++ticket.current;
+      if (!append) freshLoadPending.current = true;
       setListLoading(true);
       setSearchError(undefined);
       try {
@@ -401,7 +405,10 @@ export default function FailedMessages() {
           if (!append) setEvents([]);
         }
       } finally {
-        if (current === ticket.current) setListLoading(false);
+        if (current === ticket.current) {
+          setListLoading(false);
+          if (!append) freshLoadPending.current = false;
+        }
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -726,6 +733,8 @@ export default function FailedMessages() {
   }, [hideReported, key, windowKey, refresh]);
   React.useEffect(() => {
     if (view !== "list" || !hideReported || listLoading) return;
+    // A fresh load started in this commit: the token and rows still belong to the old query.
+    if (freshLoadPending.current) return;
     if (refillBudget.current <= 0) return;
     if (!continuationToken) return;
     if (visible.length >= 20) return;
@@ -841,8 +850,12 @@ export default function FailedMessages() {
       ? () => setOpen(failureIdOf(visible[openIndex - 1]), true)
       : undefined;
   const actFromPanel = (action: FailureAction, e: api.Event) => {
-    // Move on to the neighbour once the action is confirmed/executed.
-    const neighbour = visible[openIndex + 1] ?? visible[openIndex - 1];
+    // Move on to the neighbour once the action is confirmed/executed. A failure opened from
+    // outside the loaded list (a grouped view, a deep link) has no neighbour: close the panel.
+    const neighbour =
+      openIndex >= 0
+        ? (visible[openIndex + 1] ?? visible[openIndex - 1])
+        : undefined;
     const nextId =
       neighbour && failureIdOf(neighbour) !== failureIdOf(e)
         ? failureIdOf(neighbour)

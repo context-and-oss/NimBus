@@ -23,7 +23,6 @@ import {
   type FlowRow,
 } from "functions/flow-gantt.functions";
 import { notifyError, notifySuccess } from "functions/notifications.functions";
-import { describeCommandError } from "functions/operator-command.functions";
 import { reportedCellState } from "functions/reported.functions";
 import { useEndpointTicketLinkTemplate } from "hooks/app-status";
 import { copyToClipboard } from "lib/clipboard";
@@ -554,6 +553,18 @@ export default function FailureDetailPanel({
   );
 }
 
+/** A toast-ready explanation of why saving a comment failed. */
+function describeCommentError(caught: unknown): string {
+  switch ((caught as { status?: number } | null)?.status) {
+    case 403:
+      return "You do not have permission to comment on this message.";
+    case 404:
+      return "The message was not found. Refresh and try again.";
+    default:
+      return "The comment could not be saved.";
+  }
+}
+
 function PanelCommentBox({
   eventId,
   endpointId,
@@ -580,7 +591,7 @@ function PanelCommentBox({
       notifySuccess("Comment added to the audit trail.");
       await onSaved();
     } catch (caught) {
-      notifyError(describeCommandError(caught, "resubmit").replace("resubmit", "add comment"));
+      notifyError(describeCommentError(caught));
     } finally {
       setSaving(false);
     }

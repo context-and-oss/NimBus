@@ -251,13 +251,17 @@ export default function FailedErrorGroupsView({
   );
   const [pendingConfirm, setPendingConfirm] = React.useState<PendingConfirm>();
 
-  // When navigated from "Show similar", automatically expand the group & pattern holding that failure.
+  // When navigated from "Show similar", automatically expand the group & pattern holding that
+  // failure — once, so a later reload of the groups doesn't reopen what the operator collapsed.
+  const expandedFor = React.useRef<string | undefined>(undefined);
   React.useEffect(() => {
     if (!expandEventId || !groups?.groups?.length) return;
+    if (expandedFor.current === expandEventId) return;
     for (const g of groups.groups) {
       const gKey = g.groupKey ?? g.errorCategory ?? "";
       for (const sub of g.subGroups ?? []) {
         if ((sub.events ?? []).some((ev) => ev.eventId === expandEventId)) {
+          expandedFor.current = expandEventId;
           setOpenGroups((prev) => new Set(prev).add(gKey));
           if ((g.subGroups?.length ?? 0) > 1) {
             const pKey = `${gKey}\u0000${sub.normalizedPattern}`;

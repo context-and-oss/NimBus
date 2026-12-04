@@ -660,6 +660,18 @@ describe("Failed messages page", () => {
     expect(await screen.findByText(/panel Erp\/e2/)).toBeTruthy();
   });
 
+  it("closes the panel after acting on a failure that is not in the loaded list", async () => {
+    renderPage("/Failed?open=Crm/zzz");
+    expect(await screen.findByText("panel Crm/zzz not listed")).toBeTruthy();
+    await waitFor(() => expect(listItems()).toHaveLength(3));
+
+    fireEvent.click(screen.getByText("panel-resubmit"));
+
+    expect(mocks.resubmit).toHaveBeenCalledWith("zzz", "m-zzz");
+    await waitFor(() => expect(screen.queryByTestId("panel")).toBeNull());
+    expect(screen.queryByText(/panel Crm\/e1/)).toBeNull();
+  });
+
   it("resubmits a table row and removes it from the list", async () => {
     // After the resubmit the page reloads; the server no longer lists e1.
     mocks.search
@@ -884,6 +896,38 @@ describe("Failed messages page", () => {
     expect(screen.getByRole("button", { name: "Load more" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Show reported" }));
     await waitFor(() => expect(listItems().length).toBeGreaterThan(0));
+  });
+
+  it("does not refill Hide reported with the previous query's continuation token after a filter change", async () => {
+    let page = 0;
+    mocks.search.mockImplementation(() => {
+      page += 1;
+      return Promise.resolve(
+        new api.SearchResponse({
+          events: [
+            new api.Event({
+              ...event(`e${page}`, "Crm", `s${page}`),
+              isReported: true,
+            }),
+          ],
+          continuationToken: `page-${page + 1}`,
+        }),
+      );
+    });
+    renderPage();
+    await waitFor(() => expect(listItems()).toHaveLength(1));
+
+    fireEvent.click(screen.getByLabelText("Hide reported failures"));
+    // The first page plus the bounded refill.
+    await waitFor(() => expect(mocks.search).toHaveBeenCalledTimes(4));
+    const before = mocks.search.mock.calls.length;
+
+    fireEvent.click(screen.getByText("select-bar"));
+
+    const tokens = mocks.search.mock.calls
+      .slice(before)
+      .map(([body]) => (body as api.FailedSearchRequest).continuationToken);
+    expect(tokens).toEqual([undefined]);
   });
 
   it("preserves Table display mode when clicking Reset filters and hides View as on grouped tabs", async () => {
