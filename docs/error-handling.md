@@ -31,7 +31,7 @@ flowchart TD
     Mw -- MessageAlreadyDeadLetteredException --> MwDLQ[middleware already dead-lettered<br/>send dead-letter notification only]
     Mw -- any other Exception --> MwUnex[catch unexpected<br/>send dead-letter notification + DeadLetter inbound]
 
-    Hc -- TransientException --> Trans[backoff → Abandon → ReleaseSession<br/>redelivered first in its session<br/>no Resolver notification]
+    Hc -- TransientException --> Trans[backoff → Abandon → ReleaseSession<br/>redelivered first in its session<br/>last delivery: release session block, dead-letter notification<br/>+ DeadLetter TransientRetriesExhausted, Resolver: DeadLettered]
     Hc -- EventHandlerNotFoundException --> Unsup[SendUnsupportedResponse → Complete<br/>Resolver: Unsupported]
     Hc -- ordinary Exception --> Classify{failure disposition}
     Classify -- DeadLetter --> Perm[wrap as PermanentFailureException<br/>send dead-letter notification + DeadLetter inbound<br/>Resolver: DeadLettered]
@@ -51,7 +51,7 @@ flowchart TD
 
 | Exception | Origin | Inbound | Resolver | Adapter sees |
 |---|---|---|---|---|
-| `TransientException` | Handler | **Abandon** after a backoff, then release the session | — | Same message redelivered before the rest of its session; lifecycle observers fire `OnFailed` only |
+| `TransientException` | Handler | **Abandon** after a backoff, then release the session; on the last delivery (10) **DeadLetter** `TransientRetriesExhausted` + notify Resolver | — until the last delivery, then `DeadLettered` | Same message redelivered before the rest of its session; lifecycle observers fire `OnFailed`, plus `OnDeadLettered` on the last delivery |
 | `EventHandlerNotFoundException` | Handler | Complete | `Unsupported` | One-shot — there's no handler, so nothing replays |
 | `SessionBlockedException` | Handler — internal, raised when session is already blocked | Complete + parked on `Deferred` sub | `Deferred` | Will replay when session unblocks (resubmit / skip / retry success) |
 | `EventContextHandlerException` (auto-wrap for the `Retry` disposition) | Handler | BlockSession + Complete | `Failed` | Retry scheduled if `IRetryPolicyProvider` matches; otherwise stays Failed until operator action |
@@ -106,9 +106,23 @@ events would overtake it. See
 [Transient Failure → Abandon → Redeliver](message-flows.md#11-transient-failure--abandon--redeliver)
 for the details.
 
-No notification reaches the Resolver, so audit visibility is intentionally
-minimal for this path. Every attempt counts toward the subscription's max
-delivery count (10), which runs out about 2.5 minutes after the first failure.
+Every attempt counts toward the subscription's max delivery count (10), which
+runs out about 2.5 minutes after the first failure. The Resolver hears nothing
+of the earlier attempts. On the last delivery NimBus does not abandon the
+message; it settles it itself, in this order:
+
+1. If the event blocks its own session, it unblocks the session and drains its
+   deferred messages, as a permanent failure during a retry does. The
+   dead-letter never blocks the session.
+2. It sends the dead-letter notification to the Resolver with the reason
+   `TransientRetriesExhausted` and the `TransientException` as the
+   description. The Resolver records the event as `DeadLettered`, so it does
+   not stay Pending.
+3. It dead-letters the message with the reason `TransientRetriesExhausted`.
+
+If the notification fails, the message is still dead-lettered and one Error
+log carries the event id, message id and session id. A message context with no
+delivery count (such as `InMemoryMessageContext`) is always abandoned.
 For downstream outages and throttling, use typed exceptions and retry rules
 instead (see [When to throw what](#when-to-throw-what)).
 
@@ -124,6 +138,7 @@ sequenceDiagram
     Sub->>Ep: Abandon (DeliveryCount +1)
     Sub->>Lock: ReleaseSession
     Ep->>Sub: EventRequest (delivery #2), ahead of later events
+    Note over Sub: still failing on delivery #10: release any session block,<br/>dead-letter notification to the Resolver,<br/>DeadLetter (TransientRetriesExhausted)
 ```
 
 ### Permanent failure (`DeadLetter` → dead-letter)
@@ -274,13 +289,15 @@ rules and breaker settings are worked through in
 [building-adapters.md#resilience](building-adapters.md#resilience).
 
 `TransientException` is not the tool for downstream outages. It takes the
-[abandon path](#transient-failure-abandon--redeliver): no audit record reaches
-the Resolver, retry policies and `Retry-After` are ignored, the same message is
-redelivered after a short fixed backoff (1 s doubling to 30 s) while its session
-waits, and each attempt spends a Service Bus delivery. After 10 deliveries,
-about 2.5 minutes, the message is dead-lettered by the broker rather than
-failed in NimBus. Reserve it for infrastructure faults where redelivering the
-identical message is the right answer and nothing is worth recording — NimBus
+[abandon path](#transient-failure-abandon--redeliver): the Resolver records
+nothing until the retries run out, retry policies and `Retry-After` are
+ignored, the same message is redelivered after a short fixed backoff (1 s
+doubling to 30 s) while its session waits, and each attempt spends a Service
+Bus delivery. On the 10th delivery, about 2.5 minutes in, NimBus dead-letters
+the message with the reason `TransientRetriesExhausted` and the Resolver
+records it as `DeadLettered`; there is no scheduled retry. Reserve it for
+infrastructure faults where redelivering the identical message is the right
+answer and the individual attempts are not worth recording — NimBus
 itself throws it for a lost session lock or a transient Service Bus SDK error.
 Handlers that throw it must be idempotent. The circuit breaker counts it like
 any other retryable failure.

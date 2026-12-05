@@ -316,7 +316,15 @@ A session message has no lock of its own. An unsettled message stays locked to t
 2. **Abandons the message.** The abandon spends one delivery of the subscription's max delivery count (10).
 3. **Releases the session.** The receiver closes after the callback and drops anything it prefetched. When a receiver accepts the session again, the failed message is first.
 
-After ten deliveries the broker dead-letters the message (`MaxDeliveryCountExceeded`). With the default budget that happens about 2.5 minutes after the first failure. During each wait the failing session holds one of the receiver's `MaxConcurrentSessions` slots, which is the cost of keeping its order. On the Functions isolated worker the same steps run through `ServiceBusMessageActions` and `ServiceBusSessionMessageActions.ReleaseSession`. A caller-owned `ServiceBusSessionReceiver` (`SubscriberClient`) cannot be released by NimBus, so the message is only abandoned. That caller should not prefetch. No notification is sent to the Resolver, so audit visibility is intentionally minimal for this path. Downstream outages and throttling belong on the [scheduled retry](#6-retry-automatic) path instead, through typed exceptions and `AddExceptionRule<T>` (see [error-handling.md](error-handling.md#when-to-throw-what)).
+Every delivery before the last is abandoned this way. On the last delivery the subscription allows (`DeliveryCount` 10, `Constants.ServiceBusMaxDeliveryCount`), about 2.5 minutes after the first failure with the default budget, NimBus does not abandon the message. It settles it itself:
+
+1. **Releases a session block the event holds**, as a permanent failure during a retry or resubmission does: it unblocks the session and drains its deferred messages. The dead-letter never blocks the session.
+2. **Notifies the Resolver** with a dead-letter response whose `DeadLetterReason` is `TransientRetriesExhausted` and whose `DeadLetterErrorDescription` is the `TransientException`. The Resolver records the event as `DeadLettered`, so it does not stay Pending (see [Dead-letter Routed to Resolver](#12-dead-letter-routed-to-resolver)).
+3. **Dead-letters the message** with the reason `TransientRetriesExhausted` and the exception as the description, so the broker never reaches `MaxDeliveryCountExceeded`.
+
+If the notification cannot be sent, the message is still dead-lettered and one Error log carries its event id, message id and session id. Lifecycle observers receive `OnMessageFailed` for every failed delivery and `OnMessageDeadLettered` for the last. A message context with no delivery count (such as `InMemoryMessageContext`) is always abandoned.
+
+During each wait the failing session holds one of the receiver's `MaxConcurrentSessions` slots, which is the cost of keeping its order. On the Functions isolated worker the same steps run through `ServiceBusMessageActions` and `ServiceBusSessionMessageActions.ReleaseSession`. A caller-owned `ServiceBusSessionReceiver` (`SubscriberClient`) cannot be released by NimBus, so the message is only abandoned. That caller should not prefetch. Until the last delivery the Resolver hears nothing of these retries. Downstream outages and throttling belong on the [scheduled retry](#6-retry-automatic) path instead, through typed exceptions and `AddExceptionRule<T>` (see [error-handling.md](error-handling.md#when-to-throw-what)).
 
 Resolver treats store failures more deliberately, and never dead-letters a
 message because the store is unavailable. When the store throttles a write
@@ -356,13 +364,14 @@ sequenceDiagram
     Sub->>Sub: handle (success)
     Sub->>Ep: ResolutionResponse (To=Resolver)
     Ep->>Sub: E2
+    Note over Sub: if E1 still fails on delivery #10: release any session block,<br/>dead-letter response (TransientRetriesExhausted) to the Resolver,<br/>then DeadLetter E1 (TransientRetriesExhausted)
 ```
 
-Handlers must be **idempotent** for this to be safe. The same event can be delivered again and again until it succeeds or the max delivery count dead-letters it.
+Handlers must be **idempotent** for this to be safe. The same event can be delivered again and again until it succeeds or NimBus dead-letters it on the last delivery.
 
 ### 12. Dead-letter Routed to Resolver
 
-When `MessageHandler` dead-letters a message (unexpected exception, permanent failure, or middleware-validated dead-letter), it also publishes a notification to the Resolver carrying `DeadLetterReason` and `DeadLetterErrorDescription` as user properties. The Resolver short-circuits on `DeadLetterErrorDescription` and writes the audit record with `ResolutionStatus = DeadLettered`. The actual message still ends up in the Service Bus dead-letter queue — the notification just gives operators a record.
+When `MessageHandler` dead-letters a message (unexpected exception, permanent failure, exhausted transient retries, or middleware-validated dead-letter), it also publishes a notification to the Resolver carrying `DeadLetterReason` and `DeadLetterErrorDescription` as user properties. The Resolver short-circuits on `DeadLetterErrorDescription` and writes the audit record with `ResolutionStatus = DeadLettered`. The actual message still ends up in the Service Bus dead-letter queue — the notification just gives operators a record.
 
 ```mermaid
 sequenceDiagram
