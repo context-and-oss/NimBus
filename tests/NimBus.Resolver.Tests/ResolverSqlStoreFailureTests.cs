@@ -1,0 +1,85 @@
+#pragma warning disable CA1707, CA1515, CA2007
+using System.Reflection;
+using Microsoft.Data.SqlClient;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using NimBus.Core.Messages;
+using NimBus.MessageStore.Abstractions;
+using NimBus.MessageStore.SqlServer;
+using NimBus.Resolver.Services;
+using static NimBus.Resolver.Tests.ResolverTestMessages;
+using FakeCosmosDbClient = NimBus.Resolver.Tests.ResolverServiceTests.FakeCosmosDbClient;
+
+namespace NimBus.Resolver.Tests;
+
+/// <summary>
+/// The Resolver is provider-neutral: it reschedules only failures a provider has translated.
+/// These tests pass a native SQL failure through the SQL provider's real translation so a
+/// login failure during a credential rotation is proven to reschedule end to end.
+/// </summary>
+[TestClass]
+public sealed class ResolverSqlStoreFailureTests
+{
+    [TestMethod]
+    public async Task Handle_SqlLoginFailure_IsRescheduledNotDeadLettered()
+    {
+        var translated = await CaptureTranslated(CreateSqlException(18456, "Login failed for user 'nimbus'."));
+        var store = new FakeCosmosDbClient { StoreMessageException = translated };
+        var message = CreateMessageContext(messageType: MessageType.EventRequest);
+
+        await new ResolverService(store, new NoopMessageStateChangeNotifier()).Handle(message);
+
+        Assert.AreEqual(1, message.ScheduleRedeliveryCalls);
+        Assert.AreEqual(TimeSpan.FromSeconds(5), message.LastScheduledDelay);
+        Assert.AreEqual(0, message.DeadLetterCalls);
+        Assert.AreEqual(0, message.CompletedCalls);
+        Assert.AreEqual(0, message.AbandonCalls);
+    }
+
+    [TestMethod]
+    public async Task Handle_UntranslatedSqlFailure_IsStillDeadLettered()
+    {
+        var store = new FakeCosmosDbClient { StoreMessageException = CreateSqlException(2627, "duplicate key") };
+        var message = CreateMessageContext(messageType: MessageType.EventRequest);
+
+        await new ResolverService(store, new NoopMessageStateChangeNotifier()).Handle(message);
+
+        Assert.AreEqual(1, message.DeadLetterCalls);
+        Assert.AreEqual(0, message.ScheduleRedeliveryCalls);
+    }
+
+    private static async Task<Exception> CaptureTranslated(SqlException native)
+    {
+        try
+        {
+            await SqlServerExceptionTranslation.TranslateAsync(() => Task.FromException(native));
+        }
+        catch (Exception ex)
+        {
+            return ex;
+        }
+
+        throw new AssertFailedException("The translation did not throw.");
+    }
+
+    private static SqlException CreateSqlException(int number, string message)
+    {
+        var error = (SqlError)Activator.CreateInstance(
+            typeof(SqlError),
+            BindingFlags.Instance | BindingFlags.NonPublic,
+            binder: null,
+            args: new object?[] { number, (byte)0, (byte)0, "server", message, "procedure", 0, 0, null },
+            culture: null)!;
+        var errors = (SqlErrorCollection)Activator.CreateInstance(
+            typeof(SqlErrorCollection), nonPublic: true)!;
+        typeof(SqlErrorCollection)
+            .GetMethod("Add", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(errors, new object[] { error });
+
+        return (SqlException)Activator.CreateInstance(
+            typeof(SqlException),
+            BindingFlags.Instance | BindingFlags.NonPublic,
+            binder: null,
+            args: new object?[] { message, errors, null, Guid.NewGuid() },
+            culture: null)!;
+    }
+}
