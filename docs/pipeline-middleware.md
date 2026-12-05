@@ -71,7 +71,20 @@ Message processing metrics and the `NimBus.Process` span are emitted by the tran
 |--------|------|------|------|
 | `nimbus.message.received` | Counter | messages | `messaging.system`, `messaging.destination.name`, `nimbus.event_type` |
 | `nimbus.message.processed` | Counter | messages | `messaging.system`, `messaging.destination.name`, `nimbus.event_type`, `nimbus.outcome` |
-| `nimbus.message.process.duration` | Histogram | ms | same as `processed`, with `error.type` on failure |
+| `nimbus.message.process.duration` | Histogram | ms | same as `processed` |
+
+`nimbus.outcome` is how the handler settled the delivery. The handlers record it on the message context (`IMessageContext.SettledOutcome`) at each settlement branch, and the instrumentation reads it after the handler returns. It takes exactly six values:
+
+| `nimbus.outcome` | Meaning | Span status |
+|------------------|---------|-------------|
+| `completed` | Handled, or answered without a failure (heartbeat, skip, handoff settlement, pending handoff, unsupported event type), and completed. Also reported when the handler recorded no outcome. | Ok |
+| `duplicate` | The inbox found the message already processed; it was answered as a duplicate. | Ok |
+| `deferred` | Parked for later: behind the event that blocks its session, or behind messages awaiting replay (status Ok). The Resolver also reports `deferred` when a store failure (throttled or transient) was re-sent as a scheduled copy; that span has status **Error** and `error.type`, because the store did not persist the message. | Ok, or Error after a Resolver store failure |
+| `failed` | The handler failed and the failure was settled (ErrorResponse with the session blocked, a failed RetryRequest or ResubmissionRequest, a discarded failure), a settlement call itself failed, or an exception escaped the handler. | Error |
+| `abandoned` | Abandoned for broker redelivery after a transient failure (or a Resolver store failure that could not be rescheduled). | Error |
+| `dead_lettered` | Dead-lettered: a permanent failure, a message already dead-lettered by middleware, an unexpected exception, or an exhausted Resolver store-retry budget. | Error |
+
+An Error span carries `error.type`: the full type name of the failure, unwrapped from `EventContextHandlerException`, `PermanentFailureException` and `TransientException` to the exception they wrap. After a Resolver store failure it is the store exception (`RequestLimitException` or `StorageProviderTransientException`). `error.type` is a span attribute only; the metrics carry `nimbus.outcome` but not `error.type`. The `NimBus.Process` span also carries the `nimbus.outcome` tag. An exception that escapes the handler is reported as `failed`, with an `exception` event on the span, and rethrown.
 
 Wire these via `AddNimBusInstrumentation()` (see `docs/observability.md` — pending) or directly:
 
@@ -274,6 +287,8 @@ Middleware has access to the full message context:
 | `MessageContent` | MessageContent | Event payload and error content |
 | `HandlerOutcome` | HandlerOutcome | How handler dispatch ended: `Default`, `PendingHandoff`, `DuplicateDetected` or `NotDispatched` (answered without running a handler); read it after `next` returns |
 | `HandledFailure` | Exception? | Failure the handler settled without rethrowing (a failed RetryRequest or ResubmissionRequest, or a discarded failure); read it after `next` returns |
+| `SettledOutcome` | string? | How the handler settled the delivery, one of the six `nimbus.outcome` values (`ConsumerOutcome` constants); `null` when it completed normally. Read by the consumer instrumentation |
+| `SettledFailure` | Exception? | The failure behind a `failed`, `dead_lettered` or `abandoned` outcome, or behind a `deferred` outcome caused by a Resolver store failure; reported as `error.type` |
 
 Control methods: `Complete()`, `Abandon()`, `DeadLetter()`, `Defer()`, `BlockSession()`, `UnblockSession()`.
 

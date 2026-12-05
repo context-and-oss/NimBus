@@ -1,3 +1,4 @@
+using NimBus.Core.Diagnostics;
 using NimBus.Core.Events;
 using NimBus.Core.Extensions;
 using NimBus.Core.Inbox;
@@ -297,6 +298,7 @@ public partial class StrictMessageHandler : MessageHandler
             // Settled here rather than rethrown: report the failure through the context so
             // pipeline behaviors (the circuit breaker recorder) do not see a success.
             messageContext.HandledFailure = exception;
+            RecordSettlement(messageContext, ConsumerOutcome.Failed, exception);
         }
     }
 
@@ -384,6 +386,7 @@ public partial class StrictMessageHandler : MessageHandler
             await CompleteMessage(messageContext);
             // Settled rather than rethrown, as in HandleRetryRequest.
             messageContext.HandledFailure = exception;
+            RecordSettlement(messageContext, ConsumerOutcome.Failed, exception);
         }
     }
 
@@ -516,6 +519,7 @@ public partial class StrictMessageHandler : MessageHandler
     {
         await _responseService.SendDuplicateResponse(messageContext, SettlementToken);
         await CompleteMessage(messageContext);
+        RecordSettlement(messageContext, ConsumerOutcome.Duplicate, failure: null);
         LogInfo(messageContext, $"Successfully processed ({logSuffix})");
     }
 
@@ -601,6 +605,7 @@ public partial class StrictMessageHandler : MessageHandler
         }
 
         await CompleteMessage(messageContext);
+        RecordSettlement(messageContext, ConsumerOutcome.Deferred, failure: null);
         LogInfo(messageContext, "Successfully processed (parked behind messages awaiting replay)");
     }
 
@@ -770,6 +775,7 @@ public partial class StrictMessageHandler : MessageHandler
         // Settled rather than rethrown, as in HandleRetryRequest. The circuit breaker does not
         // count it: only the retry disposition does.
         messageContext.HandledFailure = discardedFailure.Exception;
+        RecordSettlement(messageContext, ConsumerOutcome.Failed, discardedFailure.Exception);
     }
 
     private async Task ContinueWithAnyDeferredMessages(IMessageContext messageContext)

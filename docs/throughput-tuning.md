@@ -429,6 +429,7 @@ NimBus emits these OpenTelemetry meters
 | `nimbus.message.queue_wait` | Time in the broker before consumer entry. **Rising = under-provisioned consumers.** The clearest under-capacity signal. |
 | `nimbus.message.e2e_latency` | What the business actually experiences |
 | `nimbus.message.received` vs `nimbus.message.processed` | Divergence = in-flight backlog building |
+| `nimbus.message.processed` by `nimbus.outcome` | How deliveries settled: `completed`, `duplicate`, `deferred`, `failed`, `abandoned` or `dead_lettered`. Failures the handler settles itself are no longer counted as `completed`, so alert on the failure outcomes. |
 | `nimbus.message.publish.duration` | Publish-side cost; spikes here mean broker throttling |
 | `nimbus.outbox.dispatch.duration` | Outbox dispatcher keeping up or not |
 
