@@ -1,3 +1,4 @@
+using NimBus.Core.Diagnostics;
 using NimBus.Core.Extensions;
 using NimBus.Core.Messages.Exceptions;
 using NimBus.Core.Pipeline;
@@ -79,6 +80,7 @@ public partial class MessageHandler : IMessageHandler
             try
             {
                 await messageContext.Abandon(transientException);
+                RecordSettlement(messageContext, ConsumerOutcome.Abandoned, transientException);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -86,11 +88,15 @@ public partial class MessageHandler : IMessageHandler
             }
             catch (Exception ex)
             {
+                RecordSettlement(messageContext, ConsumerOutcome.Failed, transientException);
                 LogFailedToAbandonMessage(_logger, ex, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
             }
         }
         catch (SessionBlockedException sessionBlocked)
         {
+            // Parked behind the blocking event: a deferral, not a failure of this message.
+            RecordSettlement(messageContext, ConsumerOutcome.Deferred, failure: null);
+
             // The session is blocked by an earlier failed event; this message has been
             // deferred (StrictMessageHandler) and is swallowed here so it is not retried.
             // Surface the block as a lifecycle signal so observers (e.g. notifications)
@@ -102,6 +108,8 @@ public partial class MessageHandler : IMessageHandler
         }
         catch (EventContextHandlerException handlerFailure)
         {
+            RecordSettlement(messageContext, ConsumerOutcome.Failed, handlerFailure);
+
             // Strict handling has already recorded the error and settled the delivery.
             // Observers still need the original failure, without settling it again.
             if (_lifecycleNotifier?.HasObservers == true)
@@ -129,6 +137,7 @@ public partial class MessageHandler : IMessageHandler
                     : $"Permanent failure: {inner.GetType().Name}: {inner.Message}";
                 await NotifyResolverOfDeadLetter(messageContext, reason, permanentFailure.InnerException, cancellationToken);
                 await messageContext!.DeadLetter(reason, permanentFailure.InnerException, cancellationToken);
+                RecordSettlement(messageContext, ConsumerOutcome.DeadLettered, permanentFailure);
 
                 if (_lifecycleNotifier?.HasObservers == true)
                 {
@@ -141,6 +150,7 @@ public partial class MessageHandler : IMessageHandler
             }
             catch (Exception ex)
             {
+                RecordSettlement(messageContext, ConsumerOutcome.Failed, permanentFailure);
                 LogFailedToDeadLetterPermanentFailure(_logger, ex, messageContext?.EventId);
             }
         }
@@ -150,6 +160,7 @@ public partial class MessageHandler : IMessageHandler
             // Fire lifecycle notifications without attempting to dead-letter again.
             LogMessageAlreadyDeadLetteredByMiddleware(_logger, messageContext?.EventId, alreadyDeadLettered.Message);
 
+            RecordSettlement(messageContext, ConsumerOutcome.DeadLettered, alreadyDeadLettered);
             await NotifyResolverOfDeadLetter(messageContext, alreadyDeadLettered.Message, alreadyDeadLettered, cancellationToken);
 
             if (_lifecycleNotifier?.HasObservers == true)
@@ -170,6 +181,7 @@ public partial class MessageHandler : IMessageHandler
                 LogUnexpectedError(_logger, unexpectedException, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
                 await NotifyResolverOfDeadLetter(messageContext, "Failed to handle message.", unexpectedException, cancellationToken);
                 await messageContext.DeadLetter("Failed to handle message.", unexpectedException, cancellationToken);
+                RecordSettlement(messageContext, ConsumerOutcome.DeadLettered, unexpectedException);
 
                 if (_lifecycleNotifier?.HasObservers == true)
                 {
@@ -182,9 +194,22 @@ public partial class MessageHandler : IMessageHandler
             }
             catch (Exception ex)
             {
+                RecordSettlement(messageContext, ConsumerOutcome.Failed, unexpectedException);
                 LogFailedToDeadletterMessage(_logger, ex, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
             }
         }
+    }
+
+    /// <summary>
+    /// Records how the delivery was settled for the consumer instrumentation
+    /// (<see cref="IMessageContext.SettledOutcome"/> and <see cref="IMessageContext.SettledFailure"/>).
+    /// Called after the settlement call succeeded.
+    /// </summary>
+    private protected static void RecordSettlement(IMessageContext? messageContext, string outcome, Exception? failure)
+    {
+        if (messageContext is null) return;
+        messageContext.SettledOutcome = outcome;
+        messageContext.SettledFailure = failure;
     }
 
     private async Task NotifyResolverOfDeadLetter(IMessageContext? messageContext, string reason, Exception? exception, CancellationToken cancellationToken)

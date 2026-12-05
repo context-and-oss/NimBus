@@ -81,7 +81,8 @@ To close it, Purge sets `UserMetadata` to the purge marker
 update that activates the paused subscription. `nb topology apply` leaves a
 forwarder that carries the marker and has its destination detached alone, as it
 does a paused forwarder: no update, delete or recreate, only its rules are
-re-ensured. A session-flag mismatch still recreates it. When the drain ends,
+re-ensured. A session-flag mismatch makes `nb topology apply` stop instead, unless
+the subscription is named with `--recreate-subscription`. When the drain ends,
 including when it fails, the same update that restores the paused status puts the
 original `UserMetadata` back, or empty if there was none or it was itself a
 leftover marker. A subscription that was already Active is not marked.

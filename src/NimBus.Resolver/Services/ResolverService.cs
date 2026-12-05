@@ -191,17 +191,19 @@ public partial class ResolverService : IMessageHandler
         }
         catch (StorageProviderTransientException ex)
         {
-            await HandleThrottling(messageContext, ex.RetryAfter, cancellationToken);
+            await HandleThrottling(messageContext, ex, cancellationToken);
         }
         catch (TransientException transientException)
         {
             LogResolverTransientExceptionEventId(_logger, transientException, messageContext.GetEventIdOrDefault());
             await messageContext.Abandon(transientException);
+            RecordSettlement(messageContext, ConsumerOutcome.Abandoned, transientException);
         }
         catch (Exception unexpectedException)
         {
             LogResolverFailedToHandleMessage(_logger, unexpectedException, messageContext.GetEventIdOrDefault());
             await messageContext.DeadLetter("Failed to handle message.", unexpectedException, cancellationToken);
+            RecordSettlement(messageContext, ConsumerOutcome.DeadLettered, unexpectedException);
         }
     }
 
@@ -211,8 +213,8 @@ public partial class ResolverService : IMessageHandler
         CancellationToken cancellationToken) =>
         HandleStoreFailure(messageContext, exception, exception.RetryAfter, StoreRetryReason.Throttled, cancellationToken);
 
-    private Task HandleThrottling(IMessageContext messageContext, TimeSpan? retryAfter, CancellationToken cancellationToken) =>
-        HandleStoreFailure(messageContext, exception: null, retryAfter, StoreRetryReason.Transient, cancellationToken);
+    private Task HandleThrottling(IMessageContext messageContext, StorageProviderTransientException exception, CancellationToken cancellationToken) =>
+        HandleStoreFailure(messageContext, exception, exception.RetryAfter, StoreRetryReason.Transient, cancellationToken);
 
     // One settlement path for every message the store could not persist, whether Cosmos
     // rate-limited it (throttled) or the provider failed transiently. The Resolver never
@@ -226,7 +228,7 @@ public partial class ResolverService : IMessageHandler
     // reported as done.
     private async Task HandleStoreFailure(
         IMessageContext messageContext,
-        Exception? exception,
+        Exception exception,
         TimeSpan? retryAfter,
         string reason,
         CancellationToken cancellationToken)
@@ -251,10 +253,9 @@ public partial class ResolverService : IMessageHandler
         {
             LogResolverHeartbeatStoreWriteFailed(_logger, exception, reason, eventId, sessionId);
             var heartbeatFailure = $"Heartbeat store write failed ({reason}).";
-            await messageContext.Abandon(exception is null
-                ? new TransientException(heartbeatFailure)
-                : new TransientException(heartbeatFailure, exception));
+            await messageContext.Abandon(new TransientException(heartbeatFailure, exception));
             RecordStoreRetry(endpointId, reason, RetryAction.Abandoned);
+            RecordSettlement(messageContext, ConsumerOutcome.Abandoned, exception);
             return;
         }
 
@@ -284,11 +285,14 @@ public partial class ResolverService : IMessageHandler
             LogResolverFailedToScheduleRedelivery(_logger, ex, eventId, sessionId);
             await messageContext.Abandon(ex);
             RecordStoreRetry(endpointId, reason, RetryAction.Abandoned);
+            RecordSettlement(messageContext, ConsumerOutcome.Abandoned, exception);
             return;
         }
 
         RecordStoreRetry(endpointId, reason, RetryAction.Rescheduled);
         RecordRetryDelay(endpointId, delay, useProviderRetryAfter);
+        // Deferred, but a failure: the store did not persist this copy.
+        RecordSettlement(messageContext, ConsumerOutcome.Deferred, exception);
     }
 
     // The store refused the write because the audit row already holds a later outcome:
@@ -394,6 +398,10 @@ public partial class ResolverService : IMessageHandler
 
         LogResolverRejectedSourceMismatch(_logger, stamp, claimed ?? string.Empty, messageType, messageContext.GetEventIdOrDefault());
         await messageContext.DeadLetter(SourceMismatchDeadLetterReason, null, cancellationToken);
+        RecordSettlement(
+            messageContext,
+            ConsumerOutcome.DeadLettered,
+            new InvalidMessageException($"{SourceMismatchDeadLetterReason}: the message claims endpoint '{claimed}' but came through '{stamp}'."));
         return true;
     }
 
@@ -402,6 +410,14 @@ public partial class ResolverService : IMessageHandler
         try { await _notifier.NotifyEndpointStateChangedAsync(endpointId, cancellationToken); }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception notifyEx) { LogResolverStateChangeNotificationFailed(_logger, notifyEx); }
+    }
+
+    // Records how the delivery was settled for the consumer instrumentation, after the
+    // settlement call succeeded.
+    private static void RecordSettlement(IMessageContext messageContext, string outcome, Exception failure)
+    {
+        messageContext.SettledOutcome = outcome;
+        messageContext.SettledFailure = failure;
     }
 
     private static void RecordStoreRetry(string? endpoint, string reason, string action) =>
@@ -501,6 +517,7 @@ public partial class ResolverService : IMessageHandler
             // deliberately skip the scheduled-redelivery path used for event traffic —
             // the next probe supersedes this one anyway.
             LogResolverStorageTemporarilyUnavailable(_logger, ex, endpointId, messageContext.GetEventIdOrDefault());
+            RecordSettlement(messageContext, ConsumerOutcome.Abandoned, ex);
             return;
         }
 
@@ -553,6 +570,7 @@ public partial class ResolverService : IMessageHandler
         catch (StorageProviderTransientException ex)
         {
             LogResolverStorageTemporarilyUnavailableWillReprocess2(_logger, ex, messageContext.GetEventIdOrDefault());
+            RecordSettlement(messageContext, ConsumerOutcome.Abandoned, ex);
             return;
         }
 

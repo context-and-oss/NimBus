@@ -48,8 +48,9 @@ resource serviceBusRoleAssignment 'Microsoft.Authorization/roleAssignments@2022-
 
 // ----------------------------------------------------------------------------
 // Cosmos DB Built-in Data Contributor — only when the active provider is Cosmos.
-// Provisioned SQL Server deployments use the SQL login created with the server;
-// no Azure RBAC data-plane role assignment is available here.
+// Azure SQL has no Azure RBAC data-plane role: a provisioned SQL server's apps sign in
+// as contained database users for their managed identities, which nb creates after the
+// deployment (docs/deployment.md), or with the admin login on the 'password' path.
 // ----------------------------------------------------------------------------
 
 var cosmosDataContributorRoleId = '00000000-0000-0000-0000-000000000002'

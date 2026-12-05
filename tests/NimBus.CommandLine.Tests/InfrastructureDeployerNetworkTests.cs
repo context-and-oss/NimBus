@@ -532,7 +532,9 @@ public sealed class InfrastructureDeployerNetworkTests
                 {
                     resolvesPrivately ? EndpointAddress(host) : System.Net.IPAddress.Parse("20.38.116.190"),
                 }),
-                (_, _) => Task.CompletedTask));
+                (_, _) => Task.CompletedTask),
+            new FakeSqlDatabase(),
+            TimeProvider.System);
 
     // One address per endpoint, as the fake network interfaces report them.
     private static System.Net.IPAddress EndpointAddress(string host) => System.Net.IPAddress.Parse(
