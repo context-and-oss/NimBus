@@ -1,6 +1,7 @@
 #pragma warning disable CA1707, CA2007
 
 using System.Text;
+using Azure.Core;
 using CrmErpDemo.Contracts.LoadTest;
 using CrmErpDemo.LoadTest.Analysis;
 using CrmErpDemo.LoadTest.Engine;
@@ -8,6 +9,7 @@ using CrmErpDemo.LoadTest.Injection;
 using CrmErpDemo.LoadTest.Observation;
 using CrmErpDemo.LoadTest.Pipeline;
 using CrmErpDemo.LoadTest.Reporting;
+using CrmErpDemo.LoadTest.Targets;
 using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Newtonsoft.Json;
@@ -627,5 +629,76 @@ public sealed class ProblemLogTests
             "[InvalidOperationException: Cannot allocate more handles. The maximum number of handles is 255.] (71×)",
             summary[0]);
         Assert.AreEqual("Warning from StrictMessageHandler: Session receiver restarted (1×)", summary[1]);
+    }
+}
+
+[TestClass]
+public sealed class PipelineCredentialWarmUpTests
+{
+    [TestMethod]
+    public async Task Warm_up_acquires_a_Service_Bus_token_for_namespace_profiles()
+    {
+        var fake = new CountingCredential(() => DateTimeOffset.UtcNow.AddHours(1));
+        var profile = new TargetProfile("azure", new Uri("https://crm.test"), new Uri("https://erp.test"), new Uri("https://ops.test"),
+            null, "demo.servicebus.windows.net", "key", "token");
+        await using var transport = new ServiceBusPipelineTransport(profile, fake);
+
+        await transport.WarmUpCredentialAsync(CancellationToken.None);
+
+        Assert.AreEqual(1, fake.Calls);
+        CollectionAssert.AreEqual(new[] { ServiceBusPipelineTransport.ServiceBusScope }, fake.LastScopes);
+    }
+
+    [TestMethod]
+    public async Task Warm_up_does_nothing_for_connection_string_profiles()
+    {
+        var fake = new CountingCredential(() => DateTimeOffset.UtcNow.AddHours(1));
+        var profile = new TargetProfile("local", new Uri("http://crm.test"), new Uri("http://erp.test"), new Uri("http://ops.test"),
+            "Endpoint=sb://localhost:17672;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=nimbus-local;UseDevelopmentEmulator=true",
+            null, null, null);
+        await using var transport = new ServiceBusPipelineTransport(profile, fake);
+
+        await transport.WarmUpCredentialAsync(CancellationToken.None);
+
+        Assert.AreEqual(0, fake.Calls);
+    }
+
+    [TestMethod]
+    public async Task Caching_credential_reuses_a_warmed_token_until_near_expiry_then_refreshes()
+    {
+        var now = new DateTimeOffset(2026, 12, 5, 12, 0, 0, TimeSpan.Zero);
+        var fake = new CountingCredential(() => now.AddHours(1));
+        using var caching = new CachingTokenCredential(fake, () => now, TimeSpan.FromMinutes(5));
+        var context = new TokenRequestContext([ServiceBusPipelineTransport.ServiceBusScope]);
+
+        var first = await caching.GetTokenAsync(context, CancellationToken.None);
+        now = now.AddMinutes(50);
+        var second = await caching.GetTokenAsync(context, CancellationToken.None);
+        now = now.AddMinutes(6);
+        var refreshed = await caching.GetTokenAsync(context, CancellationToken.None);
+
+        Assert.AreEqual("token-1", first.Token);
+        Assert.AreEqual("token-1", second.Token);
+        Assert.AreEqual("token-2", refreshed.Token);
+        Assert.AreEqual(2, fake.Calls);
+    }
+
+    private sealed class CountingCredential(Func<DateTimeOffset> expiresOn) : TokenCredential
+    {
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public string[] LastScopes { get; private set; } = [];
+
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken)
+        {
+            LastScopes = requestContext.Scopes;
+            var n = Interlocked.Increment(ref _calls);
+            return new AccessToken($"token-{n}", expiresOn());
+        }
+
+        public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(GetToken(requestContext, cancellationToken));
     }
 }
