@@ -496,7 +496,8 @@ aspire deploy -e loadtest --apphost samples/CrmErpDemo/CrmErpDemo.AppHost/CrmErp
 ```
 
 The same settings can go after `--` as arguments (`-- --NIMBUS_LOADTEST=true --LoadTest:Sql:Sku=S3`),
-which reads the same in every shell.
+which reads the same in every shell. If your account can see more than one tenant, also set
+`Azure__TenantId` (or `--Azure:TenantId=<tenant-id>`).
 
 `demo-service-key` is the key the tool presents to crm-api and erp-api. The demo generates it;
 here you choose it, so that you have it for the tool's profile. Leave the enrichment agent's keys

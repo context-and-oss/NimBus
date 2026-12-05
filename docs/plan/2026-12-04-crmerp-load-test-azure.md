@@ -338,7 +338,8 @@ repeated.
 Every command is one line and has no shell-specific syntax: settings go to the AppHost as
 arguments after `--`, which the tests and a local `aspire publish` use the same way. If
 `aspire deploy` still asks for the subscription, location or resource group, set them as the
-README does (`Azure__SubscriptionId`, `Azure__Location`, `Azure__ResourceGroup`).
+README does (`Azure__SubscriptionId`, `Azure__Location`, `Azure__ResourceGroup`). If your account
+can see more than one tenant, also pass `--Azure:TenantId=<tenant-id>` (or `Azure__TenantId`).
 
 Replace `<sub>`, `<email>`, `<password>` and `<key>`. `<key>` is a service key you make up: at
 least 32 letters and digits. Use the same four values in every deploy.
@@ -420,8 +421,8 @@ On deploy A:
 |---|---|---|
 | `a1smoke` | `--path pipeline --scenario smoke` | 2 min |
 | `a2ramp` | `--path pipeline --scenario ramp` | up to 35 min, then the drain |
-| `a2rtsmoke` | `--scenario smoke` | 2 min |
-| `a2rtramp` | `--scenario ramp` | up to 35 min, then the drain |
+| `a2rtsmoke` | `--scenario smoke --drain-timeout 50m` | about 40 min (shipped `dataplatform-adapter` drains at ~0.025 msg/s) |
+| `a2rtramp` | `--scenario ramp --rates 0.01,0.02,0.05,0.1,0.25,0.5,1 --step-duration 10m --warmup 2m --drain-timeout 60m` | about 45 min, then the drain |
 
 **Deploy B**, the measured shape: the deploy command of step 1 without
 `--NIMBUS_LOADTEST_PRESET=shipped`, and with these arguments added at the end:
