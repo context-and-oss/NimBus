@@ -74,7 +74,8 @@ reaches the endpoint. Several failures prevent that:
 
 - the replay is handled by an instance still running the previous version during a rolling deploy;
 - the trigger is dead-lettered after repeated drain failures;
-- a concurrent drain can't lock the `Deferred` session and does nothing (`SessionCannotBeLocked`);
+- a concurrent drain can't lock the `Deferred` session (`SessionCannotBeLocked`); since AF-265 it retries,
+  but gives up after 5 minutes and dead-letters its trigger as `DeferredSessionBusy`;
 - the parked copy is purged or removed by hand;
 - the replay itself is dead-lettered.
 
@@ -114,15 +115,14 @@ the session state.
 
 - One extra session-state read per `EventRequest` (the guard), and up to three state operations
   per replay.
-- **Pre-existing race, slightly wider (not fixed here).** When two instances run the drain trigger
-  at once, the second can't lock the `Deferred` session and treats that as "nothing to drain"
-  (`SessionCannotBeLocked`). A message parked between the first drain's final empty receive and its
-  lock release then waits for the next drain. If that message requested the drain, the expiry above
-  recovers it only when another event arrives. Unblock triggers already have this race. The fix is
-  for the drain to retry on lock contention instead of doing nothing, but it depends on what Service
-  Bus returns when accepting a session that has no messages. If that also raises
-  `SessionCannotBeLocked`, a retry would loop on every empty drain, so it needs checking against a
-  real namespace first. It is left as a separate change.
+- **Pre-existing race, slightly wider. Resolved by AF-265 (Maturity 4b).** When two instances ran
+  the drain trigger at once, the second could not lock the `Deferred` session and treated that as
+  "nothing to drain" (`SessionCannotBeLocked`). A message parked between the first drain's final
+  empty receive and its lock release then waited for the next drain. Service Bus accepts a session
+  that has no messages, so `SessionCannotBeLocked` only means another receiver holds the lock. The
+  drain now schedules a retry trigger for the session 10 seconds later, carrying a retry count, and
+  completes the current trigger without waiting. After 30 retries (5 minutes of contention) the
+  trigger is dead-lettered as `DeferredSessionBusy` and one Error names the endpoint and session.
 - After a lost request, recovery needs a new event: the next one parked after the expiry requests
   the drain. If no event arrives, the messages already parked stay parked, just as messages
   stranded by a lost unblock trigger do today. "Reprocess deferred" in the WebApp clears the

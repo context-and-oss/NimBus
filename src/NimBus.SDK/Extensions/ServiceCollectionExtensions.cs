@@ -270,8 +270,13 @@ public static class ServiceCollectionExtensions
         // TryAddSingleton preserves the ability to override (e.g., a custom subscription name).
         // The trigger-side BackgroundService is *not* auto-registered — see
         // AddNimBusDeferredProcessorHostedService for the explicit opt-in.
+        // The logger carries the Error written when a drain gives up on a session another
+        // receiver kept locked; it reaches both the Worker host and Functions triggers.
         services.TryAddSingleton<IDeferredMessageProcessor>(sp =>
-            new DeferredMessageProcessor(sp.GetRequiredService<ServiceBusClient>()));
+            new DeferredMessageProcessor(
+                sp.GetRequiredService<ServiceBusClient>(),
+                deferredSubscriptionName: null,
+                sp.GetService<ILoggerFactory>()?.CreateLogger<DeferredMessageProcessor>()));
 
         services.TryAddSingleton<ISubscriberClient>(sp =>
         {

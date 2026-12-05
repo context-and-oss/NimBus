@@ -161,7 +161,7 @@ public sealed class SimulatedEndpointHost : ISimulatedEndpointHost
         var handler = BuildMessageHandler(EndpointId, _eventTypeIds, _behavior, sender, _loggerFactory, _stopping.Token);
 
         _adapter = new ServiceBusAdapter(handler, _client);
-        _deferredProcessor = new DeferredMessageProcessor(_client);
+        _deferredProcessor = new DeferredMessageProcessor(_client, null, _loggerFactory.CreateLogger<DeferredMessageProcessor>());
         _receiver = new NimBusReceiverHostedService(
             _client,
             _adapter,

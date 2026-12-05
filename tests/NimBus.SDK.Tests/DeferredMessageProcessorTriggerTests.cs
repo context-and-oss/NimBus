@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Azure.Messaging.ServiceBus;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NimBus.Core.Messages;
@@ -48,17 +49,39 @@ public partial class DeferredMessageProcessorHostedServiceTests
     [TestMethod]
     public async Task SessionWithNothingParked_CompletesTheTrigger()
     {
-        // SessionCannotBeLocked means nothing is parked for the session right now.
-        var deferred = new ScriptedDeferredProcessor
-        {
-            Failure = new ServiceBusException("no session", ServiceBusFailureReason.SessionCannotBeLocked),
-        };
+        // The session was accepted and the drain found nothing parked.
+        var deferred = new ScriptedDeferredProcessor { Outcome = DeferredDrainOutcome.Drained };
         await using var harness = await TriggerHarness.StartAsync(deferred);
 
         await harness.RaiseAsync(sessionId: "order-42");
 
         Assert.AreEqual(1, harness.Receiver.Completed);
-        Assert.AreEqual(0, harness.Receiver.Abandoned);
+        Assert.AreEqual(0, harness.Receiver.Abandoned + harness.Receiver.DeadLettered);
+    }
+
+    [TestMethod]
+    public async Task SessionHeldElsewhere_RetryScheduled_CompletesTheTrigger()
+    {
+        var deferred = new ScriptedDeferredProcessor { Outcome = DeferredDrainOutcome.RetryScheduled };
+        await using var harness = await TriggerHarness.StartAsync(deferred);
+
+        await harness.RaiseAsync(sessionId: "order-42");
+
+        Assert.AreEqual(1, harness.Receiver.Completed);
+        Assert.AreEqual(0, harness.Receiver.Abandoned + harness.Receiver.DeadLettered);
+    }
+
+    [TestMethod]
+    public async Task SessionHeldElsewhereThroughEveryRetry_DeadLettersTheTriggerAsSessionBusy()
+    {
+        var deferred = new ScriptedDeferredProcessor { Outcome = DeferredDrainOutcome.SessionBusy };
+        await using var harness = await TriggerHarness.StartAsync(deferred);
+
+        await harness.RaiseAsync(sessionId: "order-42");
+
+        Assert.AreEqual(1, harness.Receiver.DeadLettered);
+        Assert.AreEqual(DeferredDrainRetry.SessionBusyReason, harness.Receiver.LastDeadLetterReason);
+        Assert.AreEqual(0, harness.Receiver.Completed + harness.Receiver.Abandoned);
     }
 
     [TestMethod]
@@ -125,23 +148,25 @@ public partial class DeferredMessageProcessorHostedServiceTests
         public RecordingProcessor Processor { get; }
         public RecordingReceiver Receiver { get; } = new();
 
-        public static async Task<TriggerHarness> StartAsync(IDeferredMessageProcessor deferred)
+        public static async Task<TriggerHarness> StartAsync(
+            IDeferredMessageProcessor deferred,
+            ILogger<DeferredMessageProcessorHostedService>? logger = null)
         {
             var client = new RecordingClient();
             var service = new DeferredMessageProcessorHostedService(
                 client,
                 deferred,
-                new DeferredMessageProcessorHostedServiceOptions("orders", "deferredprocessor"),
-                NullLogger<DeferredMessageProcessorHostedService>.Instance);
+                new DeferredMessageProcessorHostedServiceOptions("orders", "deferredprocessor", MaxConcurrentCalls: 1),
+                logger ?? NullLogger<DeferredMessageProcessorHostedService>.Instance);
             await service.StartAsync(CancellationToken.None);
             await WaitForProcessorAsync(client);
             return new TriggerHarness(service, client.Processors[0]);
         }
 
         public Task RaiseAsync(string? sessionId) =>
-            Processor.RaiseMessageAsync(
-                ServiceBusModelFactory.ServiceBusReceivedMessage(messageId: "trigger-1", sessionId: sessionId),
-                Receiver);
+            RaiseAsync(ServiceBusModelFactory.ServiceBusReceivedMessage(messageId: "trigger-1", sessionId: sessionId));
+
+        public Task RaiseAsync(ServiceBusReceivedMessage trigger) => Processor.RaiseMessageAsync(trigger, Receiver);
 
         public async ValueTask DisposeAsync()
         {
@@ -163,6 +188,10 @@ public partial class DeferredMessageProcessorHostedServiceTests
     {
         public List<(string SessionId, string TopicName)> Calls { get; } = new();
         public Exception? Failure { get; init; }
+
+        /// <summary>When set, the processor implements the retry-aware drain and returns this.</summary>
+        public DeferredDrainOutcome? Outcome { get; init; }
+
         public bool BlockUntilCancelled { get; init; }
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -180,6 +209,12 @@ public partial class DeferredMessageProcessorHostedServiceTests
             {
                 throw Failure;
             }
+        }
+
+        public async Task<DeferredDrainOutcome> DrainDeferredSessionAsync(string sessionId, string topicName, int contendedRetries, CancellationToken cancellationToken = default)
+        {
+            await ProcessDeferredMessagesAsync(sessionId, topicName, cancellationToken);
+            return Outcome ?? DeferredDrainOutcome.Drained;
         }
     }
 

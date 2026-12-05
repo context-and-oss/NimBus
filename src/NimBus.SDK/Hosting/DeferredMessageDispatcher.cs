@@ -38,8 +38,9 @@ public readonly record struct DeferredMessageDispatchOutcome(
 /// <para>Both <see cref="DeferredMessageProcessorHostedService"/> (Worker
 /// hosting) and the Azure Functions trigger class in
 /// <c>samples/CrmErpDemo/Erp.Adapter.Functions</c> call this — there is no
-/// other place where SessionId extraction or
-/// <see cref="ServiceBusFailureReason.SessionCannotBeLocked"/> handling
+/// other place where SessionId extraction, the trigger's
+/// <see cref="DeferredDrainRetry.RetryCountPropertyName"/> or the
+/// <see cref="DeferredDrainRetry.SessionBusyReason"/> dead-letter decision
 /// should live.</para>
 /// </summary>
 public static class DeferredMessageDispatcher
@@ -52,6 +53,10 @@ public static class DeferredMessageDispatcher
     /// <param name="triggerMessage">The non-session trigger that landed on the <c>deferredprocessor</c> subscription. Its <see cref="ServiceBusReceivedMessage.SessionId"/> (preferred) or its <c>"SessionId"</c> application property (tolerance fallback) names the session to drain on the <c>Deferred</c> parking subscription.</param>
     /// <param name="processor">The drain. The dispatcher does not own this — it's resolved from DI by the caller (the Worker BackgroundService) or from the Functions DI container.</param>
     /// <param name="topicName">The endpoint topic the deferred messages must be re-published to. Matches the endpoint name passed to <c>AddNimBusSubscriber</c>.</param>
+    /// <returns><see cref="DeferredMessageDispatchAction.Complete"/> once the session is drained or a retry
+    /// trigger is scheduled because another receiver holds it; <see cref="DeferredMessageDispatchAction.DeadLetter"/>
+    /// with <c>No SessionId</c>, or with <see cref="DeferredDrainRetry.SessionBusyReason"/> once the
+    /// session stayed locked through <see cref="DeferredDrainRetry.MaxRetries"/> retries.</returns>
     /// <param name="cancellationToken">Cancellation propagated from the host. The dispatcher hands it to the processor; on shutdown the processor may throw <see cref="OperationCanceledException"/>, which propagates to the caller (the caller is responsible for distinguishing shutdown from failure).</param>
     public static async Task<DeferredMessageDispatchOutcome> ProcessAsync(
         ServiceBusReceivedMessage triggerMessage,
@@ -81,16 +86,40 @@ public static class DeferredMessageDispatcher
         if (string.IsNullOrEmpty(sessionId))
             return new DeferredMessageDispatchOutcome(DeferredMessageDispatchAction.DeadLetter, "No SessionId");
 
+        // A trigger without retry data (every trigger before this field existed, and every
+        // trigger the endpoint or the WebApp sends) is a first attempt.
+        var contendedRetries = ReadContendedRetries(triggerMessage);
+
         try
         {
-            await processor.ProcessDeferredMessagesAsync(sessionId, topicName, cancellationToken).ConfigureAwait(false);
-            return new DeferredMessageDispatchOutcome(DeferredMessageDispatchAction.Complete, null);
+            var drained = await processor.DrainDeferredSessionAsync(sessionId, topicName, contendedRetries, cancellationToken)
+                .ConfigureAwait(false);
+            return drained == DeferredDrainOutcome.SessionBusy
+                ? new DeferredMessageDispatchOutcome(DeferredMessageDispatchAction.DeadLetter, DeferredDrainRetry.SessionBusyReason)
+                : new DeferredMessageDispatchOutcome(DeferredMessageDispatchAction.Complete, null);
         }
         catch (ServiceBusException ex) when (ex.Reason == ServiceBusFailureReason.SessionCannotBeLocked)
         {
-            // No messages parked for this session right now — graceful no-op.
-            // The trigger is still completed so we don't redeliver indefinitely.
+            // Another receiver holds the session. The built-in DeferredMessageProcessor never
+            // gets here: it schedules a retry trigger itself and returns RetryScheduled (or
+            // SessionBusy once the retries run out). A processor that implements only
+            // ProcessDeferredMessagesAsync cannot schedule a retry, so its trigger is completed
+            // as before rather than redelivered in a tight loop.
             return new DeferredMessageDispatchOutcome(DeferredMessageDispatchAction.Complete, null);
         }
+    }
+
+    private static int ReadContendedRetries(ServiceBusReceivedMessage triggerMessage)
+    {
+        if (!triggerMessage.ApplicationProperties.TryGetValue(DeferredDrainRetry.RetryCountPropertyName, out var value))
+            return 0;
+
+        var retries = value switch
+        {
+            int i => i,
+            long l => (int)Math.Clamp(l, 0, int.MaxValue),
+            _ => int.TryParse(value?.ToString(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsed) ? parsed : 0,
+        };
+        return Math.Max(retries, 0);
     }
 }

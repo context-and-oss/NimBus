@@ -209,8 +209,13 @@ internal sealed class RecordingServiceBusSender : ServiceBusSender
         return Task.CompletedTask;
     }
 
+    /// <summary>When set, <see cref="ScheduleMessageAsync"/> throws this instead of recording the message.</summary>
+    public Exception? ScheduleFailure { get; set; }
+
     public override Task<long> ScheduleMessageAsync(Azure.Messaging.ServiceBus.ServiceBusMessage message, DateTimeOffset scheduledEnqueueTime, CancellationToken cancellationToken = default)
     {
+        if (ScheduleFailure is not null)
+            return Task.FromException<long>(ScheduleFailure);
         ScheduledMessages.Add((message, scheduledEnqueueTime));
         return Task.FromResult(1L);
     }
