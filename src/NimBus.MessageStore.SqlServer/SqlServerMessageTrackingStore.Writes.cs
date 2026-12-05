@@ -149,7 +149,7 @@ SELECT @@ROWCOUNT;";
 
     /// <summary>
     /// Writes one status transition. The MATCHED branch carries the stale-write guard,
-    /// transliterated from <see cref="StaleWriteGuard.Allows"/>: keep the two in step — the
+    /// transliterated from <see cref="StaleWriteGuard.Allows(ResolutionStatus, UnresolvedEvent, UnresolvedEvent?, System.Collections.Generic.IReadOnlyCollection{string}?)"/>: keep the two in step — the
     /// conformance suite runs the same cases against this provider and against the rule.
     /// <para>The row's <c>AppliedTerminalMessageIds</c> (a JSON array) is read, checked and
     /// extended in the same statement: a terminal response whose id is listed is refused, and an
