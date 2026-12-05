@@ -23,9 +23,11 @@ public sealed class EventImplementationResubmitPayloadTests
         MessageType type,
         string enqueuedUtc,
         string? eventJson = null,
-        string? eventTypeId = null) =>
+        string? eventTypeId = null,
+        string? endpointId = null) =>
         new()
         {
+            EndpointId = endpointId!,
             MessageType = type,
             EnqueuedTimeUtc = DateTime.Parse(enqueuedUtc, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal),
             EventTypeId = eventTypeId!,
@@ -47,7 +49,7 @@ public sealed class EventImplementationResubmitPayloadTests
             Entity(MessageType.ErrorResponse, "2026-06-01T23:37:02Z"),
         };
 
-        var result = EventImplementation.LatestRequestMessageWithPayload(history);
+        var result = EventImplementation.LatestRequestMessageWithPayload(history, "SubscriberEp");
 
         Assert.IsNotNull(result);
         Assert.AreEqual(MessageType.EventRequest, result!.MessageType);
@@ -63,7 +65,7 @@ public sealed class EventImplementationResubmitPayloadTests
             Entity(MessageType.ResubmissionRequest, "2026-06-01T11:00:00Z", eventJson: "{\"v\":2}"),
         };
 
-        var result = EventImplementation.LatestRequestMessageWithPayload(history);
+        var result = EventImplementation.LatestRequestMessageWithPayload(history, "SubscriberEp");
 
         Assert.AreEqual(MessageType.ResubmissionRequest, result!.MessageType);
         Assert.AreEqual("{\"v\":2}", result.MessageContent.EventContent!.EventJson);
@@ -78,7 +80,7 @@ public sealed class EventImplementationResubmitPayloadTests
             Entity(MessageType.ErrorResponse, "2026-06-01T10:00:01Z", eventJson: "{\"resp\":true}"),
         };
 
-        var result = EventImplementation.LatestRequestMessageWithPayload(history);
+        var result = EventImplementation.LatestRequestMessageWithPayload(history, "SubscriberEp");
 
         Assert.AreEqual(MessageType.EventRequest, result!.MessageType);
     }
@@ -94,7 +96,7 @@ public sealed class EventImplementationResubmitPayloadTests
             Entity(MessageType.RetryRequest, "2026-06-01T10:05:00Z"),
         };
 
-        var result = EventImplementation.LatestRequestMessageWithPayload(history);
+        var result = EventImplementation.LatestRequestMessageWithPayload(history, "SubscriberEp");
 
         Assert.AreEqual(MessageType.EventRequest, result!.MessageType);
     }
@@ -108,9 +110,30 @@ public sealed class EventImplementationResubmitPayloadTests
             Entity(MessageType.ProcessDeferredRequest, "2026-06-01T10:10:00Z", eventJson: "{\"v\":2}"),
         };
 
-        var result = EventImplementation.LatestRequestMessageWithPayload(history);
+        var result = EventImplementation.LatestRequestMessageWithPayload(history, "SubscriberEp");
 
         Assert.AreEqual(MessageType.ProcessDeferredRequest, result!.MessageType);
+    }
+
+    [TestMethod]
+    public void Skips_requests_recorded_under_another_endpoint()
+    {
+        // An endpoint chooses the event id of what it sends to its own topic, so a request of
+        // another endpoint can share this event's id. Endpoint ids compare case-insensitively,
+        // and a row with no recorded endpoint (older data) still counts.
+        var history = new List<MessageEntity>
+        {
+            Entity(MessageType.EventRequest, "2026-06-01T10:00:00Z", eventJson: "{\"v\":0}"),
+            Entity(MessageType.EventRequest, "2026-06-01T10:01:00Z", eventJson: "{\"v\":1}", endpointId: "subscriberep"),
+            Entity(MessageType.ResubmissionRequest, "2026-06-01T11:00:00Z", eventJson: "{\"planted\":true}", endpointId: "OtherEp"),
+        };
+
+        var result = EventImplementation.LatestRequestMessageWithPayload(history, "SubscriberEp");
+
+        Assert.AreEqual("{\"v\":1}", result?.MessageContent?.EventContent?.EventJson);
+        Assert.AreEqual(
+            "{\"planted\":true}",
+            EventImplementation.LatestRequestMessageWithPayload(history, "OtherEp")?.MessageContent?.EventContent?.EventJson);
     }
 
     [TestMethod]
@@ -122,7 +145,7 @@ public sealed class EventImplementationResubmitPayloadTests
             Entity(MessageType.ResolutionResponse, "2026-06-01T10:05:01Z"),
         };
 
-        Assert.IsNull(EventImplementation.LatestRequestMessageWithPayload(history));
-        Assert.IsNull(EventImplementation.LatestRequestMessageWithPayload(new List<MessageEntity>()));
+        Assert.IsNull(EventImplementation.LatestRequestMessageWithPayload(history, "SubscriberEp"));
+        Assert.IsNull(EventImplementation.LatestRequestMessageWithPayload(new List<MessageEntity>(), "SubscriberEp"));
     }
 }

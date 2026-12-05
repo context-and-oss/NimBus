@@ -114,12 +114,33 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
     }
 
     /// <summary>
-    /// The latest request message that still carries the event payload: the original
-    /// EventRequest, or a later Resubmission/Retry/Continuation/ProcessDeferredRequest.
+    /// Whether <paramref name="message"/> belongs to <paramref name="endpointId"/>'s event: it was
+    /// recorded under that endpoint, or under none.
     /// </summary>
-    internal static MessageEntity? LatestRequestMessageWithPayload(IEnumerable<MessageEntity> history) =>
+    /// <remarks>
+    /// Messages are stored and read by event id, and an endpoint chooses the event id of what it
+    /// sends to its own topic. The Resolver records every message under the endpoint whose topic
+    /// it arrived on (<see cref="MessageEntity.EndpointId"/>), which the sender cannot choose, so
+    /// a message recorded under another endpoint is not part of this endpoint's event, whatever
+    /// its event id, <c>From</c> or <c>To</c> say. Rows without an endpoint id predate the field
+    /// and are kept.
+    /// </remarks>
+    internal static bool IsRecordedUnder(MessageEntity message, string endpointId)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        return string.IsNullOrEmpty(message.EndpointId)
+            || string.Equals(message.EndpointId, endpointId, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The latest request message recorded under <paramref name="endpointId"/> that still carries
+    /// the event payload: the original EventRequest, or a later
+    /// Resubmission/Retry/Continuation/ProcessDeferredRequest.
+    /// </summary>
+    internal static MessageEntity? LatestRequestMessageWithPayload(IEnumerable<MessageEntity> history, string endpointId) =>
         history
-            .Where(m => PayloadCarryingRequestTypes.Contains(m.MessageType)
+            .Where(m => IsRecordedUnder(m, endpointId)
+                     && PayloadCarryingRequestTypes.Contains(m.MessageType)
                      && !string.IsNullOrEmpty(m.MessageContent?.EventContent?.EventJson))
             .OrderByDescending(m => m.EnqueuedTimeUtc)
             .FirstOrDefault();
@@ -133,7 +154,7 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(target);
         var history = await store.GetEventHistory(target.EventId).ConfigureAwait(false);
-        return LatestRequestMessageWithPayload(history)?.MessageContent?.EventContent?.EventJson
+        return LatestRequestMessageWithPayload(history, target.EndpointId)?.MessageContent?.EventContent?.EventJson
             ?? target.Message.MessageContent?.EventContent?.EventJson;
     }
 
@@ -146,6 +167,11 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
 
         var endpointId = TargetEndpoint(message);
         if (string.IsNullOrEmpty(endpointId))
+            return new(OperatorCommandStatus.NotFound);
+
+        // From and To are the sender's words. A message that names this endpoint but was recorded
+        // under another one is not a message of this endpoint's event.
+        if (!IsRecordedUnder(message, endpointId))
             return new(OperatorCommandStatus.NotFound);
 
         UnresolvedEvent? row;
@@ -191,7 +217,10 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
         if (row == null)
             return new(OperatorCommandStatus.NotFound);
 
-        var message = (string.IsNullOrEmpty(row.LastMessageId) ? null : await _store.GetMessage(eventId, row.LastMessageId))
+        // A stored message recorded under another endpoint is not this row's message; the row
+        // itself, which only this endpoint's messages write, stands in as it does for one that
+        // has expired.
+        var message = await GetMessageOnEndpointAsync(eventId, row.LastMessageId, endpointId)
             ?? MessageEntityFromUnresolvedEvent(row);
 
         // Commands go to the endpoint the latest message names. A row whose message points
@@ -215,9 +244,8 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
         // from the request history rather than the originating message. Falls back to the
         // originating-message lookup, and finally to the terminal message itself.
         var history = await _store.GetEventHistory(target.EventId);
-        var requestMessage = LatestRequestMessageWithPayload(history)
-            ?? await GetMessageWithFallback(target.EventId, message.OriginatingMessageId)
-            ?? message;
+        var requestMessage = LatestRequestMessageWithPayload(history, target.EndpointId)
+            ?? await OriginatingMessageOrRowAsync(target);
         return !string.IsNullOrWhiteSpace(requestMessage.EventTypeId)
             ? requestMessage.EventTypeId
             : requestMessage.MessageContent?.EventContent?.EventTypeId!;
@@ -235,10 +263,13 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
         // source the payload (and, when missing, the event type) from the latest REQUEST message
         // that carries it. A CloudEvent may be stored without native EventContent; the
         // subscriber's PendingHandoffResponse preserves the validated event JSON it parked.
+        // Only what was recorded under the target endpoint: another endpoint can put a request
+        // with this event id into the history, and its payload must not be the one replayed.
         var history = (await _store.GetEventHistory(target.EventId)).ToList();
-        var latestRequest = LatestRequestMessageWithPayload(history);
+        var latestRequest = LatestRequestMessageWithPayload(history, target.EndpointId);
         var parkedPayload = history
-            .Where(m => m.MessageType == MessageType.PendingHandoffResponse
+            .Where(m => IsRecordedUnder(m, target.EndpointId)
+                && m.MessageType == MessageType.PendingHandoffResponse
                 && !string.IsNullOrEmpty(m.MessageContent?.EventContent?.EventJson))
             .OrderByDescending(m => m.EnqueuedTimeUtc)
             .FirstOrDefault();
@@ -248,8 +279,7 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
         if (string.IsNullOrEmpty(eventTypeId))
         {
             var typeSource = latestRequest ?? parkedPayload
-                ?? await GetMessageWithFallback(target.EventId, message.OriginatingMessageId)
-                ?? message;
+                ?? await OriginatingMessageOrRowAsync(target);
             eventTypeId = !string.IsNullOrWhiteSpace(typeSource.EventTypeId)
                 ? typeSource.EventTypeId
                 : typeSource.MessageContent?.EventContent?.EventTypeId!;
@@ -287,7 +317,7 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
         // event type, so proceed without it rather than failing.
         var eventTypeId = message.EventTypeId;
         if (string.IsNullOrEmpty(eventTypeId))
-            eventTypeId = (await GetMessageWithFallback(target.EventId, message.OriginatingMessageId))?.EventTypeId!;
+            eventTypeId = (await OriginatingMessageOrRowAsync(target)).EventTypeId;
 
         return await RunAsync(target, context, MessageAuditType.Skip, eventTypeId, Describe(target, context),
             () => context.Journal is { } journal && _managerClient is IManagerCommandClient commands
@@ -542,6 +572,23 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
         }, context.AgentKeyId);
 
     private static string Verb(MessageAuditType type) => type == MessageAuditType.Skip ? "skipped" : "resubmitted";
+
+    // The stored message with these ids, when it was recorded under the endpoint.
+    private async Task<MessageEntity?> GetMessageOnEndpointAsync(string eventId, string? messageId, string endpointId)
+    {
+        if (string.IsNullOrEmpty(messageId))
+            return null;
+
+        var message = await _store.GetMessage(eventId, messageId);
+        return message != null && IsRecordedUnder(message, endpointId) ? message : null;
+    }
+
+    // Where the event type comes from when the target's latest message names none: the message
+    // it answers, when that is stored under the target endpoint, otherwise the target's own row.
+    // Other endpoints' rows for the same event id are not consulted.
+    private async Task<MessageEntity> OriginatingMessageOrRowAsync(OperatorCommandTarget target) =>
+        await GetMessageOnEndpointAsync(target.EventId, target.Message.OriginatingMessageId, target.EndpointId)
+        ?? MessageEntityFromUnresolvedEvent(target.Row);
 
     private async Task<MessageEntity?> GetMessageWithFallback(string eventId, string? messageId)
     {
