@@ -226,7 +226,9 @@ internal sealed record InfrastructureOptions(
     AlertWebhookDeployment? AlertWebhook = null,
     int? ResolverAlwaysReady = null,
     MonitorDeployment? Monitor = null,
-    KeyVaultDeployment? KeyVault = null);
+    KeyVaultDeployment? KeyVault = null,
+    string? SqlEntraAdmin = null,
+    bool SqlEntraOnly = false);
 
 internal enum StorageProviderChoice
 {

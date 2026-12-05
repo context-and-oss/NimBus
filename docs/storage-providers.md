@@ -98,8 +98,9 @@ Choose **Cosmos DB** when:
 
 - the load is high or very bursty and you would rather raise throughput per container than size
   and change a database tier;
-- you need a data path with no secrets today. The provisioned SQL path puts the SQL admin password
-  in an app setting;
+- you cannot give a provisioned SQL server's apps two subnets with the `Microsoft.Sql` service
+  endpoint, or private mode: in public mode the server admits only those subnets
+  ([details](deployment.md#provisioned-azure-sql-identity-and-network));
 - your operators depend on the [Cosmos-only tools](#operator-tools-that-are-cosmos-only-in-v1);
 - you deploy through the `deploy.yml` workflow or the Azure Pipelines template, which support only
   Cosmos so far. SQL deployments run `nb` directly, passing `--storage-provider sqlserver` to
@@ -461,16 +462,22 @@ To deploy NimBus without Cosmos DB at all (no Cosmos resources provisioned, no
 Cosmos secrets required, no Cosmos packages referenced):
 
 ```bash
-export NIMBUS_SQL_ADMIN_PASSWORD='<strong-password>'
 nb infra apply \
   --solution-id mybus \
   --environment prod \
   --resource-group rg-mybus-prod \
   --storage-provider sqlserver \
   --sql-mode provision \
-  --sql-admin-login dbadmin
-unset NIMBUS_SQL_ADMIN_PASSWORD
+  --resolver-subnet-id <resolver subnet id> \
+  --webapp-subnet-id <webapp subnet id>
 ```
+
+The apps sign in with their managed identities and no app setting holds a SQL password. The
+identity running `nb` becomes (or must already be) the server's Entra administrator, and the
+server admits only the two app subnets, each with the `Microsoft.Sql` service endpoint (or use
+`--network-mode private`). A server created by an earlier `nb` still needs `--sql-admin-login`
+and `NIMBUS_SQL_ADMIN_PASSWORD` until `--sql-entra-only` turns SQL authentication off. See
+[Provisioned Azure SQL: identity and network](deployment.md#provisioned-azure-sql-identity-and-network).
 
 Or to use an externally-provisioned SQL Server:
 

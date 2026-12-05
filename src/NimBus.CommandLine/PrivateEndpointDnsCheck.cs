@@ -54,6 +54,8 @@ internal static class PrivateEndpointNames
     public static string ServiceBus(string namespaceName) => $"pe-{namespaceName}-namespace";
 
     public static string Site(string siteName) => $"pe-{siteName}-sites";
+
+    public static string SqlServer(string serverName) => $"pe-{serverName}-sqlserver";
 }
 
 /// <summary>

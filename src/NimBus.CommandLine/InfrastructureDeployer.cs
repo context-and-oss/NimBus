@@ -8,9 +8,14 @@ internal sealed class InfrastructureDeployer
 {
     private static readonly string[] RegisterEventGridArguments = ["provider", "register", "--namespace", "Microsoft.EventGrid"];
 
+    private const string AllowAllAzureRuleName = "AllowAllWindowsAzureIps";
+    private const string SqlDatabaseName = "MessageDatabase";
+
     private readonly CommandContext _context;
     private readonly IAzureCliRunner _az;
     private readonly PrivateEndpointDnsCheck _dnsCheck;
+    private readonly ISqlDatabaseConnector _sql;
+    private readonly TimeProvider _time;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
 
     /// <summary>How often, and how far apart, nb checks that the apps' Key Vault references resolve.</summary>
@@ -21,11 +26,15 @@ internal sealed class InfrastructureDeployer
         CommandContext context,
         IAzureCliRunner az,
         PrivateEndpointDnsCheck? dnsCheck = null,
+        ISqlDatabaseConnector? sql = null,
+        TimeProvider? time = null,
         Func<TimeSpan, CancellationToken, Task>? delay = null)
     {
         _context = context;
         _az = az;
         _dnsCheck = dnsCheck ?? new PrivateEndpointDnsCheck(az);
+        _sql = sql ?? new SqlClientDatabaseConnector();
+        _time = time ?? TimeProvider.System;
         _delay = delay ?? Task.Delay;
     }
 
@@ -45,7 +54,18 @@ internal sealed class InfrastructureDeployer
         // be before the recorded setup is read: malformed or contradictory values fail
         // before login or any Azure call.
         var explicitNetwork = options.Network ?? NetworkOptions.None;
-        NetworkSelection.ValidateSyntax(explicitNetwork);
+        var provisionsSql = options.StorageProvider == StorageProviderChoice.SqlServer && options.SqlMode == SqlProvisioningMode.Provision;
+        if (!provisionsSql && (!string.IsNullOrWhiteSpace(options.SqlEntraAdmin) || options.SqlEntraOnly))
+        {
+            throw new CommandException("--sql-entra-admin and --sql-entra-only apply only with --storage-provider sqlserver --sql-mode provision.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(options.SqlEntraAdmin))
+        {
+            _ = SqlEntraAdministrator.ParseOption(options.SqlEntraAdmin);
+        }
+
+        NetworkSelection.ValidateSyntax(explicitNetwork, appSubnetsInPublicMode: provisionsSql);
         if (!string.IsNullOrWhiteSpace(options.ServiceBusNamespaceName))
         {
             NetworkSelection.ValidateServiceBusNamespaceName(options.ServiceBusNamespaceName.Trim());
@@ -141,7 +161,21 @@ internal sealed class InfrastructureDeployer
             existingServiceBus,
             names.ServiceBusNamespace);
         network = network with { Mode = networkMode };
-        NetworkSelection.ValidateOptions(network);
+
+        // A provisioned SQL server in public mode admits only the apps' subnets.
+        // Subnets not given now come from the record, including a private one
+        // the deployment is leaving.
+        var publicSqlNetwork = provisionsSql && networkMode == NetworkModeChoice.Public;
+        if (publicSqlNetwork)
+        {
+            network = network with
+            {
+                ResolverSubnetId = network.ResolverSubnetId ?? stored?.Network.ResolverSubnetId,
+                WebAppSubnetId = network.WebAppSubnetId ?? stored?.Network.WebAppSubnetId,
+            };
+        }
+
+        NetworkSelection.ValidateOptions(network, appSubnetsInPublicMode: provisionsSql);
 
         var isPrivate = networkMode == NetworkModeChoice.Private;
         var (serviceBusSku, serviceBusCapacity) = NetworkSelection.ResolveServiceBusSku(isPrivate, existingServiceBus, options.ServiceBusCapacity, names.ServiceBusNamespace);
@@ -152,6 +186,27 @@ internal sealed class InfrastructureDeployer
         var currentState = NetworkIntent.CurrentState(stored, existingServiceBus);
         var targetState = NetworkIntent.TargetState(networkMode, network.AllowPublicAccess);
         NetworkIntent.ValidateTransition(currentState, targetState, deploymentExists, network.SkipTransition);
+
+        // The SQL server's state decides the stages of this run. Read strictly,
+        // before anything is recorded or deployed.
+        var sqlServerName = EffectiveSqlServerName(options, names);
+        SqlServerState? sqlState = null;
+        if (provisionsSql)
+        {
+            sqlState = await SqlServerState.ReadAsync(_az, options.ResourceGroupName, sqlServerName, resourceGroup.Tags, cancellationToken).ConfigureAwait(false);
+            if (sqlState.AcceptsSqlLogins && (string.IsNullOrWhiteSpace(options.SqlAdminLogin) || string.IsNullOrWhiteSpace(options.SqlAdminPassword)))
+            {
+                throw new CommandException(
+                    $"--sql-admin-login and environment variable '{DeploymentSecrets.SqlAdminPasswordEnvironmentVariable}' are required when --sql-mode is 'provision'.");
+            }
+
+            if (options.SqlEntraOnly && sqlState.Exists && !sqlState.TaggedManagedIdentity)
+            {
+                throw new CommandException(
+                    $"--sql-entra-only turns SQL authentication off on '{sqlServerName}', which is safe only once the apps sign in with managed identity. " +
+                    "This deployment has not finished that move yet: run once without --sql-entra-only first, then rerun with it.");
+            }
+        }
 
         // Pass 2 locks everything, so this is the last chance to stop: the endpoints exist
         // from pass 1, and a runner that does not resolve them now would lock itself out of
@@ -188,6 +243,24 @@ internal sealed class InfrastructureDeployer
                 : "Network mode: private (public network access off).");
         }
 
+        AppSubnets? publicSqlSubnets = null;
+        if (publicSqlNetwork)
+        {
+            NetworkSelection.ValidateManagementPlanSku(managementPlanSku);
+            var sqlLocation = sqlState?.Location
+                ?? LocationOf(existingLocations, sqlServerName)
+                ?? options.Location
+                ?? resourceGroup.Location;
+            publicSqlSubnets = await ResolvePublicSqlSubnetsAsync(options, network, names, resolverPlan, existingLocations, resourceGroup.Location, sqlLocation, cancellationToken).ConfigureAwait(false);
+            CliOutput.WriteLine("Network mode: public. The SQL server admits only the Resolver's and the WebApp's subnets.");
+        }
+
+        // The administrator is decided before anything changes: a token that cannot be read
+        // stops the run here.
+        var sqlAdmin = sqlState is null
+            ? null
+            : await SqlEntraAdministrator.ResolveAsync(_az, options.SqlEntraAdmin, sqlState, cancellationToken).ConfigureAwait(false);
+
         var serviceBus = new ServiceBusDeployment(serviceBusSku, serviceBusCapacity, serviceBusNamespaceName);
 
         // A reused storage account keeps its SKU and kind; an unusable kind fails here, before
@@ -221,7 +294,7 @@ internal sealed class InfrastructureDeployer
         // Leaving private mode records a pending cleanup with the intent, so an interrupted
         // cleanup still runs on the next deployment; it is cleared only once it finishes.
         var needsCleanup = NetworkIntent.NeedsCleanup(stored, targetState);
-        if (stored is not null || isPrivate || !string.IsNullOrWhiteSpace(serviceBusNamespaceName))
+        if (stored is not null || isPrivate || publicSqlNetwork || !string.IsNullOrWhiteSpace(serviceBusNamespaceName))
         {
             var desired = new Dictionary<string, string>(NetworkIntent.ToTags(network, serviceBusNamespaceName), StringComparer.OrdinalIgnoreCase);
             if (needsCleanup)
@@ -234,55 +307,67 @@ internal sealed class InfrastructureDeployer
 
         await RecordResourceNamesAsync(resourceGroup, resourceNamePostfix, funcStorageAccountName, cancellationToken).ConfigureAwait(false);
 
-        CliOutput.WriteLine("Deploying core infrastructure...");
-        await DeployCoreInfrastructureAsync(options, names, resolverPlan, managementPlanSku, existingLocations, serviceBus, privateNetwork, funcStorage, monitor, cancellationToken).ConfigureAwait(false);
-
-        // The template stops declaring the allow-all-Azure rule once a server is private, but
-        // an incremental deployment does not delete it.
-        if (targetState == NetworkState.Private
-            && options.StorageProvider == StorageProviderChoice.SqlServer
-            && options.SqlMode == SqlProvisioningMode.Provision)
+        var userStep = new SqlUserStep(_az, _sql, _time);
+        if (sqlState is { Exists: true } && targetState != NetworkState.Private)
         {
-            await DeleteSqlAllowAzureRuleAsync(options.ResourceGroupName, EffectiveSqlServerName(options, names), cancellationToken).ConfigureAwait(false);
+            await userStep.DeleteStaleFirewallRulesAsync(options.ResourceGroupName, sqlServerName, cancellationToken).ConfigureAwait(false);
         }
 
-        CliOutput.WriteLine("Preparing web app infrastructure inputs...");
-        await _az.EnsureExtensionAsync("application-insights", cancellationToken).ConfigureAwait(false);
+        // The stages: an existing password server keeps the password string
+        // until both users are verified, then moves in a second pass; every other state makes
+        // one managed-identity pass. The user step always follows the first pass.
+        var passes = sqlState is null
+            ? new[] { SqlAppAuth.Password }
+            : sqlState.NeedsPasswordPass
+                ? new[] { SqlAppAuth.Password, SqlAppAuth.ManagedIdentity }
+                : new[] { SqlAppAuth.ManagedIdentity };
+        var sql = sqlState is null || sqlAdmin is null
+            ? null
+            : new SqlDeployment(sqlAdmin, EntraOnly: !sqlState.AcceptsSqlLogins, SendCredentials: sqlState.AcceptsSqlLogins, publicSqlSubnets);
 
-        // No Application Insights API key: the query API stopped accepting them on 2026-03-31.
-        // The WebApp queries with its managed identity, which deploy.webapp.bicep grants Reader
-        // on the component.
-        var cosmosAccountEndpoint = options.StorageProvider == StorageProviderChoice.Cosmos
-            ? await GetCosmosAccountEndpointAsync(options.ResourceGroupName, names.CosmosAccountName, cancellationToken).ConfigureAwait(false)
-            : string.Empty;
-        var sqlConnectionString = ResolveSqlConnectionString(options, names);
-        var serviceBusFullyQualifiedNamespace = GetServiceBusFullyQualifiedNamespace(names.ServiceBusNamespace);
-        var appInsightsAppId = await _az.CaptureValueAsync(
-            new[]
+        WebAppInputs? webAppInputs = null;
+        for (var pass = 0; pass < passes.Length; pass++)
+        {
+            var sqlAppAuth = passes[pass];
+            if (sql is not null)
             {
-                "monitor", "app-insights", "component", "show",
-                "--app", names.AppInsightsName,
-                "--resource-group", options.ResourceGroupName,
-                "--query", "appId",
-                "--output", "tsv",
-            },
-            cancellationToken,
-            $"Failed to read Application Insights app id for '{names.AppInsightsName}'.").ConfigureAwait(false);
+                CliOutput.WriteLine(sqlAppAuth == SqlAppAuth.Password
+                    ? "SQL: the apps keep the password connection string until their database users are verified."
+                    : "SQL: the apps sign in with their managed identities.");
+            }
 
-        CliOutput.WriteLine("Deploying web app infrastructure...");
-        await DeployWebAppInfrastructureAsync(
-            options,
-            names,
-            appInsightsAppId,
-            cosmosAccountEndpoint,
-            sqlConnectionString,
-            serviceBusFullyQualifiedNamespace,
-            PlanSelection.SupportsAlwaysOn(managementPlanSku),
-            existingLocations,
-            serviceBus,
-            privateNetwork,
-            monitor,
-            cancellationToken).ConfigureAwait(false);
+            CliOutput.WriteLine("Deploying core infrastructure...");
+            await DeployCoreInfrastructureAsync(options, names, resolverPlan, managementPlanSku, existingLocations, serviceBus, privateNetwork, funcStorage, monitor, sql, sqlAppAuth, cancellationToken).ConfigureAwait(false);
+
+            // The template stops declaring the allow-all-Azure rule once a server is private, but
+            // an incremental deployment does not delete it.
+            if (pass == 0 && targetState == NetworkState.Private && provisionsSql)
+            {
+                await DeleteSqlAllowAzureRuleAsync(options.ResourceGroupName, sqlServerName, cancellationToken).ConfigureAwait(false);
+            }
+
+            webAppInputs ??= await ReadWebAppInputsAsync(options, names, cancellationToken).ConfigureAwait(false);
+
+            CliOutput.WriteLine("Deploying web app infrastructure...");
+            await DeployWebAppInfrastructureAsync(
+                options,
+                names,
+                webAppInputs,
+                ResolveSqlConnectionString(options, names, sqlAppAuth),
+                PlanSelection.SupportsAlwaysOn(managementPlanSku),
+                existingLocations,
+                serviceBus,
+                privateNetwork,
+                monitor,
+                sql is null ? null : sqlAppAuth,
+                publicSqlSubnets,
+                cancellationToken).ConfigureAwait(false);
+
+            if (pass == 0 && sql is not null)
+            {
+                await RunSqlUserStepAsync(options, names, resourceGroup, sqlServerName, targetState, userStep, cancellationToken).ConfigureAwait(false);
+            }
+        }
 
         // On a first deployment, or the run that moves secrets into the vault, the apps restart
         // with their new Key Vault references while the role assignment that lets them read the
@@ -296,6 +381,17 @@ internal sealed class InfrastructureDeployer
                 cancellationToken).ConfigureAwait(false);
         }
 
+        // Written only after the user step verified both users, so an interrupted move
+        // repeats from its first stage on the next run.
+        if (sqlState is { TaggedManagedIdentity: false })
+        {
+            await _az.EnsureSuccessAsync(
+                TagUpdateArguments(resourceGroup.Id, "Merge", new Dictionary<string, string> { [SqlServerState.AuthTag] = SqlServerState.ManagedIdentityTagValue }),
+                cancellationToken,
+                $"The apps now sign in to SQL with managed identity, but the {SqlServerState.AuthTag} tag could not be written to the resource group. " +
+                "The next run repeats the (idempotent) move; allow the tag to end that.").ConfigureAwait(false);
+        }
+
         // Leaving private mode: both deployments above reopened public access while the
         // private endpoints and VNet integration still existed, so clients kept working on
         // either path. Only now is the private network taken down. Runs on
@@ -307,7 +403,8 @@ internal sealed class InfrastructureDeployer
                 PrivateNetworkCleanup.OwnerValue(names),
                 names,
                 stored!.Network.DnsMode,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                keepVnetIntegration: publicSqlNetwork).ConfigureAwait(false);
 
             await _az.EnsureSuccessAsync(
                 TagUpdateArguments(
@@ -317,15 +414,237 @@ internal sealed class InfrastructureDeployer
                 cancellationToken,
                 "The private network cleanup finished, but its pending marker could not be removed from the resource group. The next public deployment repeats the (now empty) cleanup.").ConfigureAwait(false);
         }
+
+        if (sqlState is { Exists: true })
+        {
+            await FinishSqlNetworkPathAsync(options.ResourceGroupName, sqlServerName, names, targetState, publicSqlSubnets, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (sqlState is not null)
+        {
+            if (options.SqlEntraOnly && sqlState.Exists && sqlState.AcceptsSqlLogins)
+            {
+                CliOutput.WriteLine($"Turning SQL authentication off on '{sqlServerName}' (--sql-entra-only).");
+                await _az.EnsureSuccessAsync(
+                    new[] { "sql", "server", "ad-only-auth", "enable", "--resource-group", options.ResourceGroupName, "--name", sqlServerName },
+                    cancellationToken,
+                    $"Could not turn SQL authentication off on '{sqlServerName}'. The apps already use managed identity; rerun with --sql-entra-only.").ConfigureAwait(false);
+            }
+            else if (sqlState.AcceptsSqlLogins)
+            {
+                CliOutput.WriteLine(
+                    $"Notice: '{sqlServerName}' still accepts SQL logins (the admin login and password). The apps no longer need them: " +
+                    "rerun with --sql-entra-only to turn SQL authentication off.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// The user step and its network path. In the private state nb runs
+    /// in-network: the SQL private endpoint must resolve first, and no firewall rule is added.
+    /// </summary>
+    private async Task RunSqlUserStepAsync(
+        InfrastructureOptions options,
+        DeploymentNames names,
+        ResourceGroupInfo resourceGroup,
+        string sqlServerName,
+        NetworkState targetState,
+        SqlUserStep userStep,
+        CancellationToken cancellationToken)
+    {
+        if (targetState == NetworkState.Private)
+        {
+            await PrivateNetworkPreflight.RunAsync(
+                _dnsCheck,
+                options.ResourceGroupName,
+                new[] { PrivateEndpointNames.SqlServer(sqlServerName) },
+                options.DnsWait,
+                failOnMismatch: true,
+                "creating the database users",
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        var sitesPrefix = $"{resourceGroup.Id}/providers/Microsoft.Web/sites/";
+        await userStep.RunAsync(
+            options.ResourceGroupName,
+            sqlServerName,
+            new SqlConnectionTarget($"{sqlServerName}.database.windows.net", SqlDatabaseName),
+            new[]
+            {
+                new SqlAppIdentity(names.ResolverFunctionAppName, sitesPrefix + names.ResolverFunctionAppName),
+                new SqlAppIdentity(names.WebAppName, sitesPrefix + names.WebAppName),
+            },
+            allowTemporaryFirewallRule: targetState != NetworkState.Private,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The allow-all-Azure rule on an existing server. Public state: deleted
+    /// once both apps are on their subnets and both virtual network rules are Ready, else left
+    /// in place and the run fails naming what is missing. Private-transition: left until the
+    /// switch to private, with a notice. Private: already deleted after the core deployment.
+    /// </summary>
+    private async Task FinishSqlNetworkPathAsync(
+        string resourceGroupName,
+        string serverName,
+        DeploymentNames names,
+        NetworkState targetState,
+        AppSubnets? subnets,
+        CancellationToken cancellationToken)
+    {
+        if (targetState == NetworkState.Private || !await SqlAllowAzureRuleExistsAsync(resourceGroupName, serverName, cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        if (targetState == NetworkState.PrivateTransition || subnets is null)
+        {
+            CliOutput.WriteLine(
+                $"Notice: the '{AllowAllAzureRuleName}' firewall rule is still on '{serverName}' and admits every Azure tenant. " +
+                "It is deleted on the switch to --network-mode private.");
+            return;
+        }
+
+        var missing = new List<string>();
+        await CheckSiteSubnetAsync("functionapp", resourceGroupName, names.ResolverFunctionAppName, subnets.ResolverSubnetId, missing, cancellationToken).ConfigureAwait(false);
+        await CheckSiteSubnetAsync("webapp", resourceGroupName, names.WebAppName, subnets.WebAppSubnetId, missing, cancellationToken).ConfigureAwait(false);
+
+        var rules = await _az.TryRunAsync(
+            new[]
+            {
+                "sql", "server", "vnet-rule", "list",
+                "--resource-group", resourceGroupName,
+                "--server", serverName,
+                "--query", "[].{subnet:virtualNetworkSubnetId, state:state}",
+                "--output", "json",
+            },
+            cancellationToken).ConfigureAwait(false);
+        var ruleStates = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (rules.Succeeded)
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(string.IsNullOrWhiteSpace(rules.StandardOutput) ? "[]" : rules.StandardOutput);
+                if (document.RootElement.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var rule in document.RootElement.EnumerateArray())
+                    {
+                        if (rule.TryGetProperty("subnet", out var subnet) && subnet.ValueKind == JsonValueKind.String)
+                        {
+                            ruleStates[subnet.GetString()!] = rule.TryGetProperty("state", out var state) && state.ValueKind == JsonValueKind.String ? state.GetString()! : "unknown";
+                        }
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                missing.Add("the server's virtual network rules could not be read");
+            }
+        }
+        else
+        {
+            missing.Add($"the server's virtual network rules could not be read ({rules.StandardError.Trim()})");
+        }
+
+        foreach (var subnetId in new[] { subnets.ResolverSubnetId, subnets.WebAppSubnetId })
+        {
+            if (!ruleStates.TryGetValue(subnetId, out var state))
+            {
+                missing.Add($"no virtual network rule admits '{subnetId}'");
+            }
+            else if (!string.Equals(state, "Ready", StringComparison.OrdinalIgnoreCase))
+            {
+                missing.Add($"the virtual network rule for '{subnetId}' is {state}, not Ready");
+            }
+        }
+
+        if (missing.Count > 0)
+        {
+            throw new CommandException(
+                $"The '{AllowAllAzureRuleName}' firewall rule stays on '{serverName}' until the apps reach the server through their subnets: " +
+                $"{string.Join("; ", missing)}. Rerun the same command once that is fixed.");
+        }
+
+        CliOutput.WriteLine($"Deleting the '{AllowAllAzureRuleName}' firewall rule from '{serverName}': both apps now reach it through their subnets.");
+        await _az.EnsureSuccessAsync(
+            new[] { "sql", "server", "firewall-rule", "delete", "--resource-group", resourceGroupName, "--server", serverName, "--name", AllowAllAzureRuleName },
+            cancellationToken,
+            $"Could not delete the '{AllowAllAzureRuleName}' firewall rule from '{serverName}'. Rerun the same command, or delete it manually.").ConfigureAwait(false);
+    }
+
+    private async Task CheckSiteSubnetAsync(string appKind, string resourceGroupName, string appName, string expectedSubnetId, List<string> missing, CancellationToken cancellationToken)
+    {
+        var result = await _az.TryRunAsync(
+            new[] { appKind, "show", "--resource-group", resourceGroupName, "--name", appName, "--query", "virtualNetworkSubnetId", "--output", "tsv" },
+            cancellationToken).ConfigureAwait(false);
+        var actual = result.Succeeded ? result.StandardOutput.Trim() : string.Empty;
+        if (!string.Equals(actual, expectedSubnetId, StringComparison.OrdinalIgnoreCase))
+        {
+            missing.Add($"'{appName}' is not integrated with '{expectedSubnetId}'{(actual.Length > 0 && !actual.StartsWith('[') ? $" (it uses '{actual}')" : string.Empty)}");
+        }
+    }
+
+    private async Task<bool> SqlAllowAzureRuleExistsAsync(string resourceGroupName, string serverName, CancellationToken cancellationToken)
+    {
+        var existing = await _az.TryRunAsync(
+            new[] { "sql", "server", "firewall-rule", "show", "--resource-group", resourceGroupName, "--server", serverName, "--name", AllowAllAzureRuleName, "--output", "json" },
+            cancellationToken).ConfigureAwait(false);
+        if (!existing.Succeeded)
+        {
+            // Only a confirmed "not found" means the rule is gone. Any other failure
+            // (authorization, a transient error) must not read as absent, or the run would
+            // report success while the rule still admits every Azure tenant.
+            if (IsResourceNotFound(existing.StandardError))
+            {
+                return false;
+            }
+
+            throw new CommandException(
+                $"Could not read the '{AllowAllAzureRuleName}' firewall rule of '{serverName}', so the run cannot tell whether it still admits every Azure tenant. " +
+                $"Rerun the same command once this is fixed.{Environment.NewLine}{existing.StandardError}".TrimEnd());
+        }
+
+        return !string.IsNullOrWhiteSpace(existing.StandardOutput) && !existing.StandardOutput.TrimStart().StartsWith('[');
+    }
+
+    /// <summary>
+    /// True when az reports that the resource (or its parent) does not exist, as opposed to an
+    /// authorization or transient failure. Matches ParentResourceNotFound too.
+    /// </summary>
+    private static bool IsResourceNotFound(string standardError) =>
+        standardError.Contains("ResourceNotFound", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The inputs of the WebApp deployment read from the core deployment's resources.</summary>
+    private async Task<WebAppInputs> ReadWebAppInputsAsync(InfrastructureOptions options, DeploymentNames names, CancellationToken cancellationToken)
+    {
+        CliOutput.WriteLine("Preparing web app infrastructure inputs...");
+        await _az.EnsureExtensionAsync("application-insights", cancellationToken).ConfigureAwait(false);
+
+        // No Application Insights API key: the query API stopped accepting them on 2026-03-31.
+        // The WebApp queries with its managed identity, which deploy.webapp.bicep grants Reader
+        // on the component.
+        var cosmosAccountEndpoint = options.StorageProvider == StorageProviderChoice.Cosmos
+            ? await GetCosmosAccountEndpointAsync(options.ResourceGroupName, names.CosmosAccountName, cancellationToken).ConfigureAwait(false)
+            : string.Empty;
+        var appInsightsAppId = await _az.CaptureValueAsync(
+            new[]
+            {
+                "monitor", "app-insights", "component", "show",
+                "--app", names.AppInsightsName,
+                "--resource-group", options.ResourceGroupName,
+                "--query", "appId",
+                "--output", "tsv",
+            },
+            cancellationToken,
+            $"Failed to read Application Insights app id for '{names.AppInsightsName}'.").ConfigureAwait(false);
+
+        return new WebAppInputs(appInsightsAppId, cosmosAccountEndpoint, GetServiceBusFullyQualifiedNamespace(names.ServiceBusNamespace));
     }
 
     private async Task DeleteSqlAllowAzureRuleAsync(string resourceGroupName, string serverName, CancellationToken cancellationToken)
     {
-        const string ruleName = "AllowAllWindowsAzureIps";
-        var existing = await _az.TryRunAsync(
-            new[] { "sql", "server", "firewall-rule", "show", "--resource-group", resourceGroupName, "--server", serverName, "--name", ruleName, "--output", "json" },
-            cancellationToken).ConfigureAwait(false);
-        if (!existing.Succeeded || string.IsNullOrWhiteSpace(existing.StandardOutput) || existing.StandardOutput.TrimStart().StartsWith('['))
+        const string ruleName = AllowAllAzureRuleName;
+        if (!await SqlAllowAzureRuleExistsAsync(resourceGroupName, serverName, cancellationToken).ConfigureAwait(false))
         {
             return;
         }
@@ -436,7 +755,7 @@ internal sealed class InfrastructureDeployer
         }
     }
 
-    private static string ResolveSqlConnectionString(InfrastructureOptions options, DeploymentNames names)
+    private static string ResolveSqlConnectionString(InfrastructureOptions options, DeploymentNames names, SqlAppAuth sqlAppAuth)
     {
         if (options.StorageProvider != StorageProviderChoice.SqlServer) return string.Empty;
         if (options.SqlMode == SqlProvisioningMode.External)
@@ -445,10 +764,17 @@ internal sealed class InfrastructureDeployer
         }
 
         var sqlServerName = EffectiveSqlServerName(options, names);
+
+        // No user id and no password: the app signs in as its own managed identity.
+        if (sqlAppAuth == SqlAppAuth.ManagedIdentity)
+        {
+            return $"Server=tcp:{sqlServerName}.database.windows.net,1433;Initial Catalog={SqlDatabaseName};Authentication=Active Directory Managed Identity;Encrypt=true;";
+        }
+
         var builder = new DbConnectionStringBuilder
         {
             ["Server"] = $"tcp:{sqlServerName}.database.windows.net,1433",
-            ["Initial Catalog"] = "MessageDatabase",
+            ["Initial Catalog"] = SqlDatabaseName,
             ["User ID"] = options.SqlAdminLogin ?? string.Empty,
             ["Password"] = options.SqlAdminPassword ?? string.Empty,
             ["Encrypt"] = true,
@@ -472,6 +798,8 @@ internal sealed class InfrastructureDeployer
         ResolvedNetwork? privateNetwork,
         FuncStorageDeployment? funcStorage,
         MonitorPlan monitor,
+        SqlDeployment? sql,
+        SqlAppAuth sqlAppAuth,
         CancellationToken cancellationToken)
     {
         var storageProviderParam = options.StorageProvider == StorageProviderChoice.SqlServer ? "sqlserver" : "cosmos";
@@ -504,9 +832,9 @@ internal sealed class InfrastructureDeployer
             }
         }
 
-        if (options.StorageProvider == StorageProviderChoice.SqlServer && options.SqlMode == SqlProvisioningMode.Provision)
+        if (sql is not null)
         {
-            arguments.Add($"sqlAdminLogin={options.SqlAdminLogin}");
+            AddSqlParameters(arguments, sql, sqlAppAuth, options);
         }
 
         if (!string.IsNullOrWhiteSpace(options.SqlServerName))
@@ -621,17 +949,25 @@ internal sealed class InfrastructureDeployer
             }
         }
 
+        if (sql?.Subnets is { } appSubnets)
+        {
+            arguments.Add($"resolverSubnetId={appSubnets.ResolverSubnetId}");
+            arguments.Add($"managementSubnetId={appSubnets.WebAppSubnetId}");
+        }
+
         using var command = new AzureDeploymentCommand(arguments);
-        if (options.StorageProvider == StorageProviderChoice.SqlServer && options.SqlMode == SqlProvisioningMode.Provision)
+
+        // The admin password only while the server still accepts SQL logins.
+        if (sql is { SendCredentials: true })
         {
             command.AddSecureParameter("sqlAdminPassword", options.SqlAdminPassword ?? string.Empty);
         }
 
         // The Resolver's SqlConnection for an external server (#391). A provisioned server's
-        // connection string is built by the template from the admin password above.
+        // connection string is built by the template.
         if (options.StorageProvider == StorageProviderChoice.SqlServer && options.SqlMode == SqlProvisioningMode.External)
         {
-            command.AddSecureParameter("sqlConnectionString", ResolveSqlConnectionString(options, names));
+            command.AddSecureParameter("sqlConnectionString", ResolveSqlConnectionString(options, names, SqlAppAuth.Password));
         }
 
         if (options.AlertMail?.SmtpPassword is { } alertMailSmtpPassword)
@@ -650,6 +986,36 @@ internal sealed class InfrastructureDeployer
             cancellationToken,
             "Core infrastructure deployment failed.").ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// The provisioned SQL server's identity settings: the Entra administrator,
+    /// whether SQL authentication is off, how the apps sign in, and the admin login only while
+    /// the server accepts SQL logins.
+    /// </summary>
+    private static void AddSqlParameters(List<string> arguments, SqlDeployment sql, SqlAppAuth sqlAppAuth, InfrastructureOptions options)
+    {
+        arguments.Add($"sqlAppAuth={ToParameterValue(sqlAppAuth)}");
+        arguments.Add($"sqlEntraAdminObjectId={sql.Admin.ObjectId}");
+        arguments.Add($"sqlEntraAdminLogin={sql.Admin.Login}");
+        if (sql.Admin.PrincipalType is { } principalType)
+        {
+            arguments.Add($"sqlEntraAdminPrincipalType={principalType}");
+        }
+
+        if (sql.Admin.TenantId is { } tenantId)
+        {
+            arguments.Add($"sqlEntraAdminTenantId={tenantId}");
+        }
+
+        arguments.Add($"sqlEntraOnly={(sql.EntraOnly ? "true" : "false")}");
+        if (sql.SendCredentials)
+        {
+            arguments.Add($"sqlAdminLogin={options.SqlAdminLogin}");
+        }
+    }
+
+    private static string ToParameterValue(SqlAppAuth sqlAppAuth) =>
+        sqlAppAuth == SqlAppAuth.ManagedIdentity ? "managed-identity" : "password";
 
     /// <summary>
     /// Alert mail for the Resolver (endpoint alerts) and the WebApp (alert rules). Nothing is passed when it is off, so the template
@@ -690,17 +1056,18 @@ internal sealed class InfrastructureDeployer
     private async Task DeployWebAppInfrastructureAsync(
         InfrastructureOptions options,
         DeploymentNames names,
-        string appInsightsAppId,
-        string cosmosAccountEndpoint,
+        WebAppInputs inputs,
         string sqlConnectionString,
-        string serviceBusFullyQualifiedNamespace,
         bool alwaysOnEnabled,
         Dictionary<string, string> existingLocations,
         ServiceBusDeployment serviceBus,
         ResolvedNetwork? privateNetwork,
         MonitorPlan monitor,
+        SqlAppAuth? sqlAppAuth,
+        AppSubnets? publicSqlSubnets,
         CancellationToken cancellationToken)
     {
+        var (appInsightsAppId, cosmosAccountEndpoint, serviceBusFullyQualifiedNamespace) = inputs;
         var arguments = new List<string>
         {
             "deployment", "group", "create",
@@ -743,6 +1110,15 @@ internal sealed class InfrastructureDeployer
         {
             AddSharedNetworkParameters(arguments, privateNetwork);
             arguments.Add($"managementSubnetId={privateNetwork.WebAppSubnetId}");
+        }
+        else if (publicSqlSubnets is not null)
+        {
+            arguments.Add($"managementSubnetId={publicSqlSubnets.WebAppSubnetId}");
+        }
+
+        if (sqlAppAuth is { } auth)
+        {
+            arguments.Add($"sqlAppAuth={ToParameterValue(auth)}");
         }
 
         var pinned = new List<(string Name, string Location)>();
@@ -954,6 +1330,43 @@ internal sealed class InfrastructureDeployer
             network.DnsLinkVnetIds ?? Array.Empty<string>());
     }
 
+    /// <summary>
+    /// Reads and checks the two app subnets of a public provisioned SQL deployment before
+    /// anything deploys: delegation, the Microsoft.Sql service endpoint and the region.
+    /// </summary>
+    private async Task<AppSubnets> ResolvePublicSqlSubnetsAsync(
+        InfrastructureOptions options,
+        NetworkOptions network,
+        DeploymentNames names,
+        ResolverPlanChoice resolverPlan,
+        IReadOnlyDictionary<string, string> existingLocations,
+        string? resourceGroupLocation,
+        string? sqlLocation,
+        CancellationToken cancellationToken)
+    {
+        var vnetLocations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var resolverSubnet = await DescribeSubnetAsync(network.ResolverSubnetId!.Trim(), vnetLocations, cancellationToken).ConfigureAwait(false);
+        var webAppSubnet = await DescribeSubnetAsync(network.WebAppSubnetId!.Trim(), vnetLocations, cancellationToken).ConfigureAwait(false);
+
+        var resolverLocation = LocationOf(existingLocations, names.ResolverFunctionAppName)
+            ?? LocationOf(existingLocations, names.CoreAppServicePlanName)
+            ?? options.Location
+            ?? resourceGroupLocation;
+        var webAppLocation = LocationOf(existingLocations, names.WebAppName)
+            ?? LocationOf(existingLocations, names.ManagementAppServicePlanName)
+            ?? options.Location
+            ?? resourceGroupLocation;
+
+        NetworkSelection.ValidatePublicSqlSubnet(resolverSubnet, SubnetRole.Resolver, resolverPlan, resolverLocation, sqlLocation);
+        NetworkSelection.ValidatePublicSqlSubnet(webAppSubnet, SubnetRole.WebApp, resolverPlan, webAppLocation, sqlLocation);
+        if (resolverPlan == ResolverPlanChoice.FlexConsumption)
+        {
+            await WarnIfProviderNotRegisteredAsync("Microsoft.App", "the Flex Consumption subnet delegation", cancellationToken).ConfigureAwait(false);
+        }
+
+        return new AppSubnets(resolverSubnet.Id, webAppSubnet.Id);
+    }
+
     private async Task<SubnetInfo> DescribeSubnetAsync(string subnetId, Dictionary<string, string> vnetLocations, CancellationToken cancellationToken)
     {
         using var subnet = await _az.CaptureJsonAsync(
@@ -961,7 +1374,7 @@ internal sealed class InfrastructureDeployer
             {
                 "network", "vnet", "subnet", "show",
                 "--ids", subnetId,
-                "--query", "{name:name, delegations:delegations[].serviceName}",
+                "--query", "{name:name, delegations:delegations[].serviceName, serviceEndpoints:serviceEndpoints[].service}",
                 "--output", "json",
             },
             cancellationToken,
@@ -975,6 +1388,10 @@ internal sealed class InfrastructureDeployer
             ? delegationElement.EnumerateArray().Select(d => d.GetString()).OfType<string>().ToList()
             : new List<string>();
 
+        var serviceEndpoints = root.TryGetProperty("serviceEndpoints", out var endpointElement) && endpointElement.ValueKind == JsonValueKind.Array
+            ? endpointElement.EnumerateArray().Select(e => e.GetString()).OfType<string>().ToList()
+            : new List<string>();
+
         var vnetId = NetworkSelection.VnetIdOf(subnetId);
         if (!vnetLocations.TryGetValue(vnetId, out var vnetLocation))
         {
@@ -985,7 +1402,7 @@ internal sealed class InfrastructureDeployer
             vnetLocations[vnetId] = vnetLocation;
         }
 
-        return new SubnetInfo(subnetId, name, vnetLocation, delegations);
+        return new SubnetInfo(subnetId, name, vnetLocation, delegations, serviceEndpoints);
     }
 
     private async Task WarnIfProviderNotRegisteredAsync(string providerNamespace, string neededFor, CancellationToken cancellationToken)
@@ -1564,6 +1981,18 @@ internal sealed class InfrastructureDeployer
         string.Join(", ", references.Select(reference => $"{reference.Setting}: {reference.Status}"));
 
     private sealed record ServiceBusDeployment(string? Sku, int? Capacity, string? NamespaceName);
+
+    /// <summary>The two app subnets a public provisioned SQL server admits.</summary>
+    private sealed record AppSubnets(string ResolverSubnetId, string WebAppSubnetId);
+
+    /// <summary>
+    /// A provisioned SQL server's settings for this run: its Entra administrator, whether SQL
+    /// authentication is off (new servers, and servers already switched), whether the admin
+    /// credentials are still sent, and the app subnets in public mode.
+    /// </summary>
+    private sealed record SqlDeployment(SqlEntraAdmin Admin, bool EntraOnly, bool SendCredentials, AppSubnets? Subnets);
+
+    private sealed record WebAppInputs(string AppInsightsAppId, string CosmosAccountEndpoint, string ServiceBusFullyQualifiedNamespace);
 
     private sealed record ResolvedNetwork(
         bool AllowPublicAccess,

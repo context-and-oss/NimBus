@@ -86,13 +86,80 @@ public class PrivateNetworkingTemplateTests
         Assert.Contains("defaultAction: 'Allow'", storage, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The allow-all-Azure rule admitted every Azure tenant. No network
+    /// state declares it: public mode admits the apps' subnets through virtual network rules.
+    /// </summary>
     [TestMethod]
-    public void Sql_allow_all_azure_rule_exists_only_while_public_access_does()
+    public void Sql_template_declares_no_allow_all_azure_rule()
     {
-        Assert.Contains(
-            "resource allowAzureRule 'Microsoft.Sql/servers/firewallRules@2023-08-01-preview' = if (publicNetworkAccess == 'Enabled')",
-            Module("azureSql.bicep"),
-            StringComparison.Ordinal);
+        var sql = Module("azureSql.bicep");
+
+        Assert.DoesNotContain("AllowAllWindowsAzureIps", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("0.0.0.0", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("Microsoft.Sql/servers/firewallRules", sql, StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void Sql_template_admits_each_allowed_subnet_through_a_virtual_network_rule()
+    {
+        var sql = Module("azureSql.bicep");
+
+        Assert.Contains("'Microsoft.Sql/servers/virtualNetworkRules@2023-08-01-preview' = [for rule in virtualNetworkRules:", sql, StringComparison.Ordinal);
+        Assert.Contains("virtualNetworkSubnetId: rule.subnetId", sql, StringComparison.Ordinal);
+        Assert.Contains("ignoreMissingVnetServiceEndpoint: false", sql, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The Entra administrator sits in the server's administrators block, and the admin login
+    /// and password are set only while SQL authentication is on.
+    /// </summary>
+    [TestMethod]
+    public void Sql_template_declares_the_entra_administrator_and_the_login_only_while_sql_authentication_is_on()
+    {
+        var sql = Module("azureSql.bicep");
+
+        Assert.Contains("administrators: hasEntraAdministrator ? union({", sql, StringComparison.Ordinal);
+        Assert.Contains("azureADOnlyAuthentication: entraOnly", sql, StringComparison.Ordinal);
+        Assert.Contains("var sqlAuthenticationEnabled = !hasEntraAdministrator || !entraOnly", sql, StringComparison.Ordinal);
+        Assert.Contains("administratorLogin: sqlAuthenticationEnabled ? administratorLogin : null", sql, StringComparison.Ordinal);
+        Assert.Contains("administratorLoginPassword: sqlAuthenticationEnabled ? administratorPassword : null", sql, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Raw Bicep keeps the password path: managed identity needs the user step only nb runs,
+    /// and no administrators block is declared without an administrator id.
+    /// </summary>
+    [TestMethod]
+    public void Both_entry_templates_default_to_the_password_connection_string()
+    {
+        Assert.Contains("param sqlAppAuth string = 'password'", Core, StringComparison.Ordinal);
+        Assert.Contains("param sqlAppAuth string = 'password'", WebAppEntry, StringComparison.Ordinal);
+        Assert.Contains("param sqlEntraAdminObjectId string = ''", Core, StringComparison.Ordinal);
+        Assert.Contains("var hasEntraAdministrator = !empty(entraAdminObjectId)", Module("azureSql.bicep"), StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void Managed_identity_connection_string_carries_no_credentials()
+    {
+        const string managedIdentity = "? 'Server=tcp:${azureSql!.outputs.serverFqdn},1433;Initial Catalog=${sqlDbName};Authentication=Active Directory Managed Identity;Encrypt=true;'";
+        Assert.Contains(managedIdentity, Core, StringComparison.Ordinal);
+        Assert.Contains("sqlAppAuth == 'managed-identity'", Core, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Public provisioned SQL needs both app subnets: template validation fails without them,
+    /// and the Resolver joins its subnet only after the SQL module (and its rules) exists.
+    /// </summary>
+    [TestMethod]
+    public void Public_provisioned_sql_requires_both_app_subnets()
+    {
+        Assert.Contains("var publicSqlNetwork = !isPrivate && storageProvider == 'sqlserver' && sqlMode == 'provision'", Core, StringComparison.Ordinal);
+        Assert.Contains("fail('resolverSubnetId is required for a provisioned SQL server in public network mode", Core, StringComparison.Ordinal);
+        Assert.Contains("fail('managementSubnetId is required for a provisioned SQL server in public network mode", Core, StringComparison.Ordinal);
+        Assert.Contains("name: 'azureSqlDeploy${sqlNetworkValidation}'", Core, StringComparison.Ordinal);
+        Assert.Contains("virtualNetworkSubnetId: isPrivate || publicSqlNetwork ? resolverSubnetId : ''", Core, StringComparison.Ordinal);
+        Assert.Contains("virtualNetworkSubnetId: managementSubnetId", WebAppEntry, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -142,7 +209,7 @@ public class PrivateNetworkingTemplateTests
     public void Network_validation_is_evaluated_through_a_module_name()
     {
         Assert.Contains("name : 'ServicebusNamespaceDeploy${networkValidation}'", Core, StringComparison.Ordinal);
-        Assert.Contains("name: 'webAppDeploy${networkValidation}${storageValidation}'", WebAppEntry, StringComparison.Ordinal);
+        Assert.Contains("name: 'webAppDeploy${networkValidation}${storageValidation}${sqlAuthValidation}'", WebAppEntry, StringComparison.Ordinal);
         Assert.Contains("fail('Private networking needs a Premium Service Bus namespace", Core, StringComparison.Ordinal);
     }
 
