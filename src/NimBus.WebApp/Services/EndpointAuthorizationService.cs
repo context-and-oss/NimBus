@@ -214,7 +214,7 @@ public partial class EndpointAuthorizationService : IEndpointAuthorizationServic
 
     /// <summary>
     /// The identifiers an access-control entry is matched against: the principal's lowercase
-    /// email-bearing claims and its Entra object id.
+    /// sign-in name and email claims and its Entra object id. The display name is not one of them.
     /// </summary>
     public static IReadOnlyList<string> ResolveIdentifiers(ClaimsPrincipal user)
     {
@@ -226,11 +226,17 @@ public partial class EndpointAuthorizationService : IEndpointAuthorizationServic
 
     private static List<string> ResolveEmails(ClaimsPrincipal user)
     {
-        // DIS's email → upn → name ladder, generalized to a set: an ACL entry may
-        // have been granted against any of the principal's email-bearing claims.
+        // An ACL entry may have been granted against any of the claims in which the identity
+        // system states who signed in. ClaimTypes.Name is one of those: the Identity user name
+        // (the account's email) and Entra's unique_name map to it.
+        //
+        // The display name ("name") is not. It is free text chosen by whoever creates or invites
+        // the account, so an account named after an Owner's email would inherit that Owner's
+        // grants. Identity sign-ins carry a "name" too (NimBusClaimsTransformation), from the
+        // display name the user registered with.
         var candidateTypes = new[]
         {
-            ClaimTypes.Email, "email", ClaimTypes.Upn, "upn", "preferred_username", "name", ClaimTypes.Name,
+            ClaimTypes.Email, "email", ClaimTypes.Upn, "upn", "preferred_username", ClaimTypes.Name,
         };
 
         return candidateTypes

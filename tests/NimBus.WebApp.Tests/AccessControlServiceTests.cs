@@ -183,6 +183,83 @@ public class AccessControlServiceTests
         Assert.IsFalse(await sut.HasRoleAsync(AccessRole.Owner));
     }
 
+    [TestMethod]
+    public async Task Display_name_that_is_someone_elses_email_grants_nothing()
+    {
+        // The display name ("name") is free text: whoever creates or invites an account picks
+        // it. Matching it let an account named after an Owner's email inherit that Owner's grants.
+        const string ownerEmail = "owner@example.com";
+        await SeedSite(owners: new[] { ownerEmail }, piiReaders: new[] { ownerEmail });
+        await _store.SetEndpointAccessControl("Storefront", new AccessControlList
+        {
+            Contributors = new List<string> { ownerEmail },
+        });
+        var sut = CreateService(Principal(
+            new Claim("name", ownerEmail),
+            new Claim("preferred_username", "guest@example.net"),
+            new Claim("oid", "22222222-2222-2222-2222-222222222222")));
+
+        Assert.IsFalse(await sut.HasRoleAsync(AccessRole.Reader));
+        Assert.IsFalse(await sut.HasRoleAsync(AccessRole.Reader, "Storefront"));
+        Assert.IsFalse(await sut.CanReadPiiAsync());
+        var access = await sut.GetCurrentUserAccessAsync();
+        Assert.AreEqual(AccessRole.None, access.SiteRole);
+        Assert.AreEqual(0, access.EndpointRoles.Count);
+    }
+
+    [TestMethod]
+    public void ResolveIdentifiers_leaves_the_display_name_out()
+    {
+        var identifiers = EndpointAuthorizationService.ResolveIdentifiers(Principal(
+            new Claim("name", "owner@example.com"),
+            new Claim("preferred_username", "Guest@Example.net"),
+            new Claim("oid", UserOid)));
+
+        CollectionAssert.AreEquivalent(new[] { "guest@example.net", UserOid }, identifiers.ToList());
+    }
+
+    [TestMethod]
+    [DataRow(ClaimTypes.Email)]
+    [DataRow("email")]
+    [DataRow(ClaimTypes.Upn)]
+    [DataRow("upn")]
+    [DataRow("preferred_username")]
+    [DataRow(ClaimTypes.Name)]
+    public async Task Sign_in_name_and_email_claims_still_match_an_email_entry(string claimType)
+    {
+        // ClaimTypes.Name is the Identity user name (the account's email) and Entra's unique_name:
+        // the identity system sets it, the user does not.
+        await SeedSite(contributors: new[] { UserEmail });
+        var sut = CreateService(Principal(new Claim(claimType, UserEmail)));
+
+        Assert.IsTrue(await sut.HasRoleAsync(AccessRole.Contributor));
+    }
+
+    [TestMethod]
+    public async Task Identity_user_matches_by_account_email_not_by_the_display_name_it_chose()
+    {
+        // An Identity sign-in after NimBusClaimsTransformation, for an account whose stored
+        // "DisplayName" claim is another person's email.
+        await SeedSite(owners: new[] { "owner@example.com" }, readers: new[] { UserEmail });
+        var identity = new ClaimsIdentity(
+            new[]
+            {
+                new Claim(ClaimTypes.NameIdentifier, "identity-user-1"),
+                new Claim(ClaimTypes.Name, UserEmail),
+                new Claim(ClaimTypes.Email, UserEmail),
+                new Claim("DisplayName", "owner@example.com"),
+            },
+            Microsoft.AspNetCore.Identity.IdentityConstants.ApplicationScheme);
+        var principal = await new NimBus.Extensions.Identity.Services.NimBusClaimsTransformation()
+            .TransformAsync(new ClaimsPrincipal(identity));
+        Assert.AreEqual("owner@example.com", principal.FindFirst("name")?.Value, "The transformation carries the display name");
+
+        var sut = CreateService(principal);
+
+        Assert.IsTrue(await sut.HasRoleAsync(AccessRole.Reader));
+        Assert.IsFalse(await sut.HasRoleAsync(AccessRole.Contributor));
+    }
+
     // ───────── Compat union (bootstrap) ─────────
 
     [TestMethod]
