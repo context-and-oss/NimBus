@@ -243,9 +243,9 @@ GROUP BY DATEDIFF_BIG(millisecond, @WindowFrom, UpdatedAtUtc) / @BucketMs, Endpo
             commandTimeout: _context.CommandTimeout);
 
         var rows = (await SqlServerExceptionTranslation.TranslateAsync(
-            () => multi.ReadAsync())).ToList();
+            () => multi.ReadAsync(), SqlServerExceptionTranslation.LoggerFor(conn))).ToList();
         var total = await SqlServerExceptionTranslation.TranslateAsync(
-            () => multi.ReadFirstAsync<int>());
+            () => multi.ReadFirstAsync<int>(), SqlServerExceptionTranslation.LoggerFor(conn));
 
         return new BlockedMessageEventPage
         {
