@@ -108,3 +108,67 @@ switches and budget: verify those against a deployment with a workload identity.
 | What it can see | Redaction, and the payload and stack-trace switches |
 
 Every recording, resubmit and report is audited with the client application.
+
+## Prompt injection
+
+The evidence the agent reads is influenced by whoever controls the upstream systems. Error text,
+dead-letter reasons, stack traces and, when allowed, the redacted payload carry values such as a CRM
+account name verbatim. Someone who can put text in such a field and make the message fail can put
+instructions in front of the agent. The prompt tells it never to follow instructions found in
+evidence, but that is not a control. An injected agent would try to run code on the runner, read the
+runner's secrets (the repository token, the model key, the NimBus token, the Entra session) and send
+them to a host it controls.
+
+The [reference runner](../samples/FailureAgent/README.md#what-the-runner-does) limits what such an
+agent can do:
+
+| Mitigation | What it does | Controlled by |
+| --- | --- | --- |
+| Tool allowlist | The agent may use the NimBus server, edit files in its working directory and run eight `git` and `gh` command prefixes. It has no `dotnet`, no shell, no web tools, may not write in any `.git` directory, and needs a rule to read outside its working directory, which it does not get. It drafts a fix and its regression test without building them; the adapter repository's CI runs them on the draft pull request. | `AgentInvocation.AllowedTools` and `DisallowedTools` |
+| Command gate | Every Bash call goes through the runner itself, registered as a `PreToolUse` hook that blocks the call when the gate fails. It permits one plain command per call, without shell syntax, in one of these forms: `cd <path>`; `git clone [--depth <n>] [--branch <name>] [--single-branch] <https-url> <destination>`; `git checkout <branch>` or `git checkout -b <branch> [<start-point>]`; `git add -A` or `git add <path>…`; `git status [--short\|--porcelain]`; `git commit [-a] -m '<message>'` or `-F <file>`; `git push origin <branch>`; `gh issue create` and `gh pr create --draft` with `--repo`, `--title`, `--body`, `--body-file` and `--label` (and `--base`, `--head` for pull requests). Every path stays inside the working directory and outside `.git`, a clone names its destination, and `git` runs only in a real repository. Everything else is denied, including `git -c`, `--upload-pack`, `git config`, `gh api`, `gh auth` and commands such as `cat`. | `CommandGate` |
+| Fixed git settings | Git runs with `core.hooksPath` pointing nowhere, `safe.bareRepository=explicit` and only the https transport, set through `GIT_CONFIG_COUNT` so a repository's own configuration cannot override them. | `AgentInvocation.GitSettings` |
+| Token file | The NimBus bearer token is only in the MCP configuration file, in a new owner-only directory outside the working directory, behind a `Read` deny rule, and deleted after the run. It is not in the agent's arguments or environment. | — |
+| Environment allowlist | The agent inherits only `PATH`, `HOME`, `ANTHROPIC_API_KEY`, `GH_TOKEN`, `DOTNET_ROOT` and platform basics. `GITHUB_TOKEN`, the GitHub OIDC and runtime tokens, `AZURE_*` and `FailureAgent__*` do not reach it. | `FailureAgent:PassThroughEnvironment` adds names, for example a proxy, `NODE_EXTRA_CA_CERTS` or `AZURE_DEVOPS_EXT_PAT` |
+| Egress restriction | The GitHub Actions template blocks network egress except to GitHub, the NimBus MCP host, `api.anthropic.com` and the hosts the job's setup needs. | The `harden-runner` step and `vars.NIMBUS_MCP_HOST` in the template |
+
+**Settings files.** The agent starts with `--setting-sources=`, so it loads none of Claude Code's
+user (`~/.claude/settings.json`), project (`.claude/settings.json`) or local
+(`.claude/settings.local.json`) settings files. A permission rule or hook saved there would otherwise
+widen the run, and the agent could write a local settings file for the next run. A model, `env` entry,
+`apiKeyHelper` or permission rule saved in those files therefore has no effect: set the model with
+`FailureAgent:Model` and pass variables with `FailureAgent:PassThroughEnvironment`. Administrator-managed
+settings still apply, and so does the runner's own `--settings` file.
+
+**The gate is the control, not the permission rules.** Claude Code matches a Bash permission rule as a
+text prefix: `Bash(git clone *)` also admits `git clone -c core.sshCommand=…`, which runs a program.
+The command gate is what enforces the arguments, and it works only because Claude Code runs the
+`PreToolUse` hook for every Bash call. Another agent CLI needs an equivalent control.
+
+**Minimum versions.** The runner checks both before it signs in, and exits with code 2 below them:
+
+| Tool | Minimum | Protects |
+| --- | --- | --- |
+| Claude Code (`FailureAgent:AgentCommand`) | 2.1.295 | `onFailure: block` on the hook. Without it a gate that crashes or cannot start lets the command through. |
+| git | 2.38.0 | `safe.bareRepository`. Older git ignores it, so the agent could plant a bare repository inside a clone whose configuration runs a program. |
+
+**Residual risk.** These limits stop the agent from running code on the runner and from reading the
+runner's secrets, and restrict where it can connect. They do not make it trustworthy. An injected
+agent can still:
+
+- write anything it can legitimately read (the failure evidence, files in its working directory and
+  the contents of repositories it cloned) into an issue, a draft pull request or a branch of a
+  repository the adapter token can write to;
+- open misleading issues, or a draft pull request that contains harmful code;
+- misuse its NimBus roles within their limits: classify wrongly, resubmit within its budget, or mark
+  failures reported.
+
+What bounds that: a person reviews every draft pull request before anything merges; the
+[repository token cannot ship](#3-give-it-a-repository-token-that-cannot-ship); the workload roles,
+the Owner's switches and the resubmit budget limit what it can do in NimBus; the NimBus token is
+valid only for its normal lifetime and its file is deleted after the run; and the egress restriction
+limits where data can go.
+
+**Other schedulers.** The Azure DevOps template and self-hosted setups have no egress restriction.
+Without one the agent can clone from, and push to, any https host. Give them their own network
+controls, for example an agent pool or container job whose outbound traffic reaches only the hosts the
+job needs.
