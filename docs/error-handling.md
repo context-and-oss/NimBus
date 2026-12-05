@@ -242,6 +242,19 @@ See Flow 12 in [`message-flows.md`](message-flows.md#12-dead-letter-routed-to-re
 The notification is best-effort — if the publish fails, the SB DLQ remains
 the source of truth and operators can recover via the Manager.
 
+### Resolver store unavailable
+
+When the Resolver cannot persist a message because the store throttles it or
+fails transiently, it never dead-letters the message for that reason. It
+reschedules the message with backoff, up to 5 minutes between attempts, for as
+long as the store call fails, and the next delivery after the store recovers is
+stored and completed. From the tenth logical attempt (scheduled re-sends plus
+broker deliveries) every failing attempt logs a Warning and increments
+`nimbus.resolver.store_unavailable` (tags `nimbus.endpoint`,
+`nimbus.store.reason`); alert on that counter. Heartbeats are abandoned instead
+of rescheduled, at every attempt, and are bounded by the broker's delivery
+count. See Flow 11 in [`message-flows.md`](message-flows.md#11-transient-failure--abandon--redeliver).
+
 ## Adapter author guidance
 
 ### When to throw what

@@ -318,18 +318,26 @@ A session message has no lock of its own. An unsettled message stays locked to t
 
 After ten deliveries the broker dead-letters the message (`MaxDeliveryCountExceeded`). With the default budget that happens about 2.5 minutes after the first failure. During each wait the failing session holds one of the receiver's `MaxConcurrentSessions` slots, which is the cost of keeping its order. On the Functions isolated worker the same steps run through `ServiceBusMessageActions` and `ServiceBusSessionMessageActions.ReleaseSession`. A caller-owned `ServiceBusSessionReceiver` (`SubscriberClient`) cannot be released by NimBus, so the message is only abandoned. That caller should not prefetch. No notification is sent to the Resolver, so audit visibility is intentionally minimal for this path. Downstream outages and throttling belong on the [scheduled retry](#6-retry-automatic) path instead, through typed exceptions and `AddExceptionRule<T>` (see [error-handling.md](error-handling.md#when-to-throw-what)).
 
-Resolver treats Cosmos DB 429s more deliberately. Scheduled replacements and
-broker redeliveries consume one shared ten-attempt budget
-(`ThrottleRetryCount + DeliveryCount`). On the final attempt Resolver explicitly
-dead-letters with the stable reason `CosmosDbThrottled`; generic storage
-transients retain the existing redelivery behavior. If the replacement can't be
-scheduled at all (no sender, or the broker refuses it), the original is left for
-the session to redeliver instead. Heartbeats never get a scheduled replacement:
-a throttled heartbeat is retried in place, because a copy arriving minutes later
-could overwrite a newer heartbeat. Owners can inspect and atomically replay
-these regular Resolver dead letters from Topology → Subscriptions; a replay keeps
-the `MessageId` and drops `ThrottleRetryCount`, so it starts a fresh budget. See
-[the subscription incident-response guide](service-bus-subscription-admin.md#replaying-resolver-dead-letters).
+Resolver treats store failures more deliberately, and never dead-letters a
+message because the store is unavailable. When the store throttles a write
+(Cosmos DB 429) or fails transiently, Resolver schedules a replacement with the
+same `MessageId` after a backoff of 5, 10, 20, 40, 80 and 160 seconds, then
+5 minutes (a longer `RetryAfter` hint from the store wins), and keeps doing so
+at up to 5 minutes for as long as the store call fails. The attempt number is
+the logical attempt: scheduled replacements plus broker redeliveries
+(`ThrottleRetryCount + DeliveryCount`). From the tenth logical attempt on, about
+20 minutes after the first failure, every failing attempt also logs a Warning
+("Store unavailable", with the endpoint, event id, session id, attempt and
+reason) and increments `nimbus.resolver.store_unavailable`, tagged with
+`nimbus.endpoint` and `nimbus.store.reason` (`throttled` or `transient`). That
+counter is the signal to alert on. When the store recovers, the next delivery of
+a held message is stored and completed with no operator action. If the
+replacement can't be scheduled at all (no sender, or the broker refuses it), the
+original is left for the session to redeliver instead. Heartbeats never get a
+scheduled replacement: a throttled heartbeat is abandoned and retried in place
+at every attempt, because a copy arriving minutes later could overwrite a newer
+heartbeat, so only the broker's delivery count bounds it. Heartbeats raise no
+store-unavailable signal.
 
 ```mermaid
 sequenceDiagram
