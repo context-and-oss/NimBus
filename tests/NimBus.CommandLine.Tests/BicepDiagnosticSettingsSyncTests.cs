@@ -34,6 +34,7 @@ public sealed partial class BicepDiagnosticSettingsSyncTests
         ["Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments"] = "Role assignment; no logs.",
         ["Microsoft.Sql/servers"] = "Diagnostic settings for Azure SQL are per database.",
         ["Microsoft.Sql/servers/firewallRules"] = "Configuration; no logs.",
+        ["Microsoft.Sql/servers/virtualNetworkRules"] = "Configuration; no logs.",
         ["Microsoft.Storage/storageAccounts"] = "The account's blob service carries the setting; the Functions host's queue and table traffic is its own housekeeping.",
         ["Microsoft.Storage/storageAccounts/blobServices/containers"] = "Logged through the blob service's setting.",
         ["Microsoft.Storage/storageAccounts/fileServices"] = "The Elastic Premium content share; its traffic is the Functions host's own.",

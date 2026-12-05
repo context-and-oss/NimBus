@@ -14,28 +14,21 @@ public sealed class InfrastructureDeployerSecretTests
     {
         const string sqlPassword = "sql-password-marker";
         const string identityPassword = "identity-password-marker";
-        var azureCli = new RecordingAzureCliRunner();
-        var deployer = new InfrastructureDeployer(new CommandContext(Path.GetTempPath()), azureCli);
-        var options = new InfrastructureOptions(
-            "nimbus",
-            "dev",
-            "rg-nimbus-dev",
-            ResourceNamePostFix: null,
-            Location: null,
-            WebAppVersion: "test",
-            StorageProviderChoice.SqlServer,
-            SqlProvisioningMode.Provision,
-            SqlConnectionString: null,
-            SqlAdminLogin: "nimbusadmin",
-            SqlAdminPassword: sqlPassword,
-            SqlServerName: null,
-            ResolverPlan: null,
-            IdentityAdminEmail: "admin@example.com",
-            IdentityAdminPassword: identityPassword);
+        // An existing server with SQL authentication on: the one state that still sends the
+        // admin password, to the first (password) pass.
+        var fake = new SqlDeploymentFake().WithPasswordServer();
+        var azureCli = fake.Cli;
+        var deployer = fake.Deployer();
+        var options = SqlDeploymentFake.PasswordOptions() with
+        {
+            SqlAdminPassword = sqlPassword,
+            IdentityAdminEmail = "admin@example.com",
+            IdentityAdminPassword = identityPassword,
+        };
 
         await deployer.ApplyAsync(options, CancellationToken.None);
 
-        Assert.AreEqual(2, azureCli.Deployments.Count);
+        Assert.AreEqual(4, azureCli.Deployments.Count);
         foreach (var deployment in azureCli.Deployments)
         {
             Assert.DoesNotContain(argument => argument.Contains(sqlPassword, StringComparison.Ordinal), deployment.Arguments);
@@ -50,6 +43,7 @@ public sealed class InfrastructureDeployerSecretTests
         Assert.DoesNotContain(c => c.Contains("instrumentationKey", StringComparer.Ordinal), azureCli.Commands);
         Assert.Contains(sqlPassword, azureCli.Deployments[1].SecureParameters["sqlConnectionString"], StringComparison.Ordinal);
         Assert.AreEqual(identityPassword, azureCli.Deployments[1].SecureParameters["identityAdminPassword"]);
+        Assert.DoesNotContain(sqlPassword, azureCli.Deployments[3].SecureParameters["sqlConnectionString"], StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -95,20 +89,12 @@ public sealed class InfrastructureDeployerSecretTests
     [DataRow(false)]
     public async Task ApplyAsync_PassesNoSqlConnectionStringToTheCoreDeploymentOutsideExternalMode(bool provisionedSql)
     {
-        var azureCli = new RecordingAzureCliRunner();
-        var deployer = new InfrastructureDeployer(new CommandContext(Path.GetTempPath()), azureCli);
-        var options = new InfrastructureOptions(
-            "nimbus",
-            "dev",
-            "rg-nimbus-dev",
-            ResourceNamePostFix: null,
-            Location: null,
-            WebAppVersion: "test",
-            provisionedSql ? StorageProviderChoice.SqlServer : StorageProviderChoice.Cosmos,
-            SqlProvisioningMode.Provision,
-            SqlConnectionString: null,
-            SqlAdminLogin: "nimbusadmin",
-            SqlAdminPassword: "sql-password-marker");
+        var fake = new SqlDeploymentFake().WithPasswordServer();
+        var azureCli = fake.Cli;
+        var deployer = fake.Deployer();
+        var options = provisionedSql
+            ? SqlDeploymentFake.PasswordOptions()
+            : SqlDeploymentFake.Options(NetworkOptions.None) with { StorageProvider = StorageProviderChoice.Cosmos };
 
         await deployer.ApplyAsync(options, CancellationToken.None);
 

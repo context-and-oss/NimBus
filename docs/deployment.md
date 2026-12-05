@@ -68,6 +68,108 @@ az servicebus topic show -g <rg> --namespace-name <ns> -n Resolver
 `properties`, so read the field rather than relying on a `--query` path). Duplicate detection is create-time only, so turning it off means recreating
 the topic.
 
+## Provisioned Azure SQL: identity and network
+
+This applies to `--storage-provider sqlserver --sql-mode provision` only. Cosmos DB and an
+external SQL server (`--sql-mode external`) are not affected.
+
+**The apps sign in as their own managed identities.** `nb` gives the SQL server an Entra
+administrator, creates a contained database user for the Resolver's and the WebApp's
+system-assigned identities (`db_datareader`, `db_datawriter` and `db_ddladmin`, because the
+apps run their schema migrations), and sets both apps' `SqlConnection` (and the WebApp's
+`NimBusIdentity__ConnectionString`) to
+`Server=tcp:<server>.database.windows.net,1433;Initial Catalog=MessageDatabase;Authentication=Active Directory Managed Identity;Encrypt=true;`.
+No app setting holds the admin login or password. A new server is created with SQL
+authentication off, so it needs neither `--sql-admin-login` nor `NIMBUS_SQL_ADMIN_PASSWORD`.
+
+**The identity running `nb` must be the server's Entra administrator**, or a member of the
+administrator group: it connects to the database to create the two users. The administrator
+is `--sql-entra-admin <object id>` (a group is recommended, with the pipeline's service
+principal and the operators in it), else the administrator already on the server, else the
+identity running `nb` (the `oid` of its access token, which is right for users and service
+principals). The users are created by SID from each identity's client id, read from ARM, so
+no Microsoft Graph permission is needed. In public mode the step first connects; if the
+server refuses this machine's address, `nb` adds a firewall rule for that one address named
+`nimbus-nb-<UTC timestamp>` and removes it when the step ends (rules a dead run left behind
+are deleted after an hour). In private mode the step runs from the in-network runner and adds
+no rule. When the move is complete `nb` writes the resource-group tag
+`nimbus-sql-auth=managed-identity`.
+
+**In public mode the server admits only the apps' subnets.** There is no
+`AllowAllWindowsAzureIps` rule, which admitted every Azure tenant. Instead both apps join
+customer subnets and the server admits exactly those two through virtual network rules:
+
+- `--resolver-subnet-id`: delegated to `Microsoft.App/environments` (Flex Consumption) or
+  `Microsoft.Web/serverFarms` (Elastic Premium);
+- `--webapp-subnet-id`: delegated to `Microsoft.Web/serverFarms`; the management plan must be
+  B1 or above;
+- both with the `Microsoft.Sql` service endpoint, two different subnets, in a VNet in the SQL
+  server's (and the apps') region.
+
+`nb` checks this before it changes anything and records the two ids on the resource group
+(`nimbus-network-resolver-subnet`, `nimbus-network-webapp-subnet`), so later runs need not
+repeat them. **Both apps then send all outbound traffic through their subnets**, so the
+subnets need outbound access to Service Bus, Entra ID, storage and Azure Monitor: a NAT gateway
+on a VNet dedicated to NimBus, or your firewall's rules on a hub-and-spoke network. `nb` never
+changes your VNet. Without the subnets, use `--network-mode private` ([Private
+networking](private-networking.md)).
+
+```bash
+az network vnet subnet update --ids <resolver subnet id> --service-endpoints Microsoft.Sql
+az network vnet subnet update --ids <webapp subnet id> --service-endpoints Microsoft.Sql
+nb infra apply --solution-id nimbus --environment prod --resource-group rg-nimbus-prod \
+  --storage-provider sqlserver --sql-mode provision \
+  --resolver-subnet-id <resolver subnet id> --webapp-subnet-id <webapp subnet id>
+```
+
+(`--service-endpoints` replaces the list: name every endpoint the subnet already has.)
+
+**An existing provisioned deployment moves on its next `nb infra apply`.** This is a breaking
+change for provisioned SQL in public mode: the run is refused until the two subnets are given.
+With them, and with `--sql-admin-login` and `NIMBUS_SQL_ADMIN_PASSWORD` as before, the run:
+
+1. deploys the core and WebApp templates with the administrator and the subnet rules added,
+   while the apps keep the password connection string and the existing allow-all rule;
+2. creates and verifies the two database users;
+3. deploys both templates again with the managed-identity strings (one restart of each app;
+   Service Bus holds the messages meanwhile) and writes the `nimbus-sql-auth` tag;
+4. deletes `AllowAllWindowsAzureIps` once both apps report their subnet and both virtual network
+   rules are `Ready`. Otherwise the rule stays and the run fails naming what is missing; rerun
+   once that is fixed.
+
+An interrupted run repeats the unfinished stages on the next run. SQL authentication stays on,
+so the admin login keeps working until you turn it off: run once more with `--sql-entra-only`
+(refused until the move is complete). From then on no run needs the admin login or password.
+To roll the identity move back while SQL authentication is on, remove the `nimbus-sql-auth` tag
+and redeploy with the previous `nb`.
+
+**Deploying the Bicep with your own tooling.** The templates keep the password path by default
+(`sqlAppAuth=password`) because managed identity needs the users that `nb` creates. To use
+managed identity:
+
+1. pass `sqlEntraAdminObjectId` (plus `sqlEntraAdminLogin`, and `sqlEntraAdminPrincipalType`
+   `User`, `Group` or `Application`), `sqlEntraOnly=true` for a new server, and in public mode
+   `resolverSubnetId` and `managementSubnetId` (to `deploy.core.bicep`) and `managementSubnetId`
+   (to `deploy.webapp.bicep`). The core template fails validation without the subnets in public
+   mode;
+2. connect to `MessageDatabase` as the Entra administrator and create the users, with each
+   app's client id from `az resource show --ids <site id>/providers/Microsoft.ManagedIdentity/identities/default --query properties.clientId`:
+
+   ```sql
+   -- SID = the client id as uniqueidentifier bytes: CONVERT(varbinary(16), CAST('<client id>' AS uniqueidentifier))
+   CREATE USER [func-<solution>-<env>-resolver] WITH SID = 0x<client id bytes>, TYPE = E;
+   CREATE USER [webapp-<solution>-<env>-management] WITH SID = 0x<client id bytes>, TYPE = E;
+   ALTER ROLE db_datareader ADD MEMBER [func-<solution>-<env>-resolver];
+   ALTER ROLE db_datawriter ADD MEMBER [func-<solution>-<env>-resolver];
+   ALTER ROLE db_ddladmin ADD MEMBER [func-<solution>-<env>-resolver];
+   ALTER ROLE db_datareader ADD MEMBER [webapp-<solution>-<env>-management];
+   ALTER ROLE db_datawriter ADD MEMBER [webapp-<solution>-<env>-management];
+   ALTER ROLE db_ddladmin ADD MEMBER [webapp-<solution>-<env>-management];
+   ```
+
+3. deploy both templates again with `sqlAppAuth=managed-identity`, passing the WebApp the
+   managed-identity connection string above as `sqlConnectionString`.
+
 ## Path 1: One command
 
 ```bash
@@ -164,6 +266,7 @@ az deployment group create \
 Parameter notes (see the comments in the sample files):
 - `resolverId` must be `Resolver` — it matches the compiled-in constant `src/NimBus.Core/Constants.cs`.
 - `solutionId`/`environment` are woven into every resource name; the storage account `st{solutionId}{environment}func` must stay ≤ 24 characters, lowercase alphanumeric.
+- Provisioned SQL (`storageProvider=sqlserver`, `sqlMode=provision`): in public mode `resolverSubnetId` and `managementSubnetId` are required, and the apps use the admin password unless you follow [Provisioned Azure SQL: identity and network](#provisioned-azure-sql-identity-and-network) (parameters `sqlAppAuth`, `sqlEntraAdmin*`, `sqlEntraOnly`, and the T-SQL for the users).
 - Defaults: `storageProvider=cosmos`, `resolverPlan=FlexConsumption`, `managementPlanSku` empty → B1 for dev/development, S1 otherwise. **ElasticPremium ↔ FlexConsumption cannot be converted in place** — to switch, delete the resolver Function App *and* the core App Service Plan first.
 - Resolver capacity: `resolverMaxConcurrentSessions` (default 16, range 1–200) is applied as a template-owned host override that wins over the Resolver's `host.json`. `resolverMaxInstances` (Elastic Premium `functionAppScaleLimit`; default 0 = no per-app cap, max 10; 0 is written explicitly, so it also clears a cap set by an earlier deployment) and `resolverFlexMaximumInstanceCount` (Flex Consumption `maximumInstanceCount`; default 100, range 1–1000) cap the instance count for their respective plan. Through the CLI these are `--resolver-max-sessions` and `--resolver-max-instances`.
 - `resolverAlwaysReady` (Flex Consumption only; default 0, range 0–1000) keeps that many Resolver instances warm for its Service Bus trigger. At 0 the Resolver scales to zero, so the first message after an idle period waits for a cold start; each always-ready instance is billed while idle. `resolverFlexMaximumInstanceCount` caps on-demand instances only, so always-ready instances come on top of it. Through the CLI this is `--resolver-always-ready`.

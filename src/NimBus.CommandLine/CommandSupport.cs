@@ -226,7 +226,9 @@ internal sealed record InfrastructureOptions(
     AlertWebhookDeployment? AlertWebhook = null,
     int? ResolverAlwaysReady = null,
     MonitorDeployment? Monitor = null,
-    KeyVaultDeployment? KeyVault = null);
+    KeyVaultDeployment? KeyVault = null,
+    string? SqlEntraAdmin = null,
+    bool SqlEntraOnly = false);
 
 internal enum StorageProviderChoice
 {
@@ -252,7 +254,8 @@ internal sealed record TopologyOptions(
     string ResourceGroupName,
     string? ServiceBusNamespaceName = null,
     TimeSpan? DnsWait = null,
-    string? ResourceNamePostfix = null);
+    string? ResourceNamePostfix = null,
+    IReadOnlyList<string>? RecreateSubscriptions = null);
 
 internal sealed record AppDeploymentOptions(
     string SolutionId,
