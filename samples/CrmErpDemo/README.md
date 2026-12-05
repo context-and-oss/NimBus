@@ -886,6 +886,13 @@ Key mechanics on display:
   so no subscriber configuration is needed.
 - **Alternate prefix** — the partner uses `ce-*` properties (not NimBus's own `cloudEvents:*`)
   to prove the reader's `AcceptedPrefixes` handle non-Microsoft producers.
+- **Allow-list on the ingress receiver** — the partner decides what it puts on `PartnerInbound`,
+  and the second receiver shares crm-adapter's whole pipeline. It is therefore registered with
+  `ExternalIngress = new ExternalIngressOptions().Allow<PartnerLeadSubmitted>()`: a CloudEvent of
+  any other type (say `x.ErpCustomerDeleted`, which would otherwise run the ERP delete handler),
+  a native operator command, or a message carrying retry or deferral state is dead-lettered with
+  the reason `ExternalIngressRejected` before any handler runs. See
+  [AddNimBusReceiver](../../docs/sdk-api-reference.md#receivers-on-a-topic-other-than-the-endpoints-own).
 - **AutoDetect** — crm-adapter and dataplatform-adapter handle native and CloudEvents traffic
   on the same subscription; native messages are processed byte-identically.
 - **Outbox survival** — ERP events flow business-transactionally through
