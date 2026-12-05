@@ -25,7 +25,7 @@ using UnresolvedEvent = global::NimBus.MessageStore.UnresolvedEvent;
 namespace NimBus.WebApp.Tests;
 
 [TestClass]
-public class AgentImplementationTests
+public partial class AgentImplementationTests
 {
     // ── Minimal fake IPlatform ──────────────────────────────────────────
 
