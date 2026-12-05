@@ -1,3 +1,4 @@
+using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.Configuration;
 
 namespace CrmErpDemo.LoadTest.Targets;
@@ -33,6 +34,16 @@ internal sealed record TargetProfile(
 
     private static readonly string[] AzureRequired = ["CrmApiUrl", "ErpApiUrl", "NimbusOpsUrl", "ServiceKey", "DashboardToken"];
 
+    /// <summary>
+    /// How the tool's own Service Bus clients connect (<c>ServiceBusTransport</c>): AMQP over TCP on
+    /// port 5671 (<c>tcp</c>, the default), or AMQP over WebSockets on port 443 (<c>websockets</c>)
+    /// for a network that blocks 5671.
+    /// </summary>
+    public ServiceBusTransportType Transport { get; init; } = ServiceBusTransportType.AmqpTcp;
+
+    /// <summary>The options for the tool's publisher and sink clients.</summary>
+    public ServiceBusClientOptions ClientOptions() => new() { TransportType = Transport };
+
     /// <summary>True when the broker is the NimBus Service Bus emulator.</summary>
     public bool IsEmulator =>
         ServiceBusConnectionString?.Contains("UseDevelopmentEmulator=true", StringComparison.OrdinalIgnoreCase) == true;
@@ -54,7 +65,8 @@ internal sealed record TargetProfile(
                         $"Endpoint=sb://localhost:{LocalEmulatorPort};SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=nimbus-local;UseDevelopmentEmulator=true",
                     null,
                     section["ServiceKey"],
-                    section["DashboardToken"]);
+                    section["DashboardToken"])
+                { Transport = TransportOf(section) };
 
             case "azure":
                 var missing = AzureRequired
@@ -78,12 +90,21 @@ internal sealed record TargetProfile(
                     section["ServiceBusConnectionString"],
                     section["ServiceBusNamespace"],
                     section["ServiceKey"],
-                    section["DashboardToken"]);
+                    section["DashboardToken"])
+                { Transport = TransportOf(section) };
 
             default:
                 throw new LoadTestException($"Unknown profile '{name}'. Use one of: {string.Join(", ", Names)}.");
         }
     }
+
+    private static ServiceBusTransportType TransportOf(IConfiguration section) =>
+        section["ServiceBusTransport"]?.Trim().ToLowerInvariant() switch
+        {
+            null or "" or "tcp" => ServiceBusTransportType.AmqpTcp,
+            "websockets" => ServiceBusTransportType.AmqpWebSockets,
+            var other => throw new LoadTestException($"ServiceBusTransport '{other}' is not known. Use 'tcp' (port 5671, the default) or 'websockets' (port 443)."),
+        };
 
     private static Uri Url(IConfiguration section, string key, string? fallback)
     {

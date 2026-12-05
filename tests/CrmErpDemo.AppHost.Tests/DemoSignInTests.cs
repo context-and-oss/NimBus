@@ -2,6 +2,7 @@
 
 using System.Net;
 using System.Net.Http.Json;
+using CrmErpDemo.Contracts.LoadTest;
 using CrmErpDemo.Contracts.Security;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -82,6 +83,38 @@ public sealed class DemoSignInTests
         Assert.AreEqual("demo-service", await response.Content.ReadAsStringAsync());
     }
 
+    // A load-test deployment in Azure is public like the demo. Its routes read counts and switch
+    // erp-api's error mode, so they sit in the same protected group as every other API route.
+    [TestMethod]
+    public async Task Load_test_routes_need_sign_in_or_the_service_key()
+    {
+        await using var app = await StartAsync();
+        using var client = app.GetTestClient();
+
+        using var anonymous = await client.GetAsync(LoadTestSettings.RoutePrefix);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+
+        client.DefaultRequestHeaders.Add(DemoSignIn.ServiceKeyHeader, ServiceKey);
+        using var keyed = await client.GetAsync(LoadTestSettings.RoutePrefix);
+        Assert.AreEqual(HttpStatusCode.OK, keyed.StatusCode);
+    }
+
+    // The APIs map their routes on one group that requires sign-in. A route mapped on the app
+    // itself would be public in Azure.
+    [TestMethod]
+    [DataRow("Crm.Api")]
+    [DataRow("Erp.Api")]
+    public void The_api_maps_its_load_test_routes_inside_the_protected_group(string project)
+    {
+        var program = File.ReadAllText(Path.Combine(SamplesDirectory(), project, "Program.cs"));
+
+        var group = program.IndexOf("var api = app.MapGroup(\"\");", StringComparison.Ordinal);
+        Assert.IsGreaterThanOrEqualTo(0, group, "The protected group is gone.");
+        Assert.Contains("if (signIn) api.RequireDemoSignIn();", program[group..]);
+        Assert.AreEqual(1, program.Split("LoadTestEndpoints(").Length - 1, "The load-test routes are mapped once.");
+        Assert.MatchesRegex(@"\bapi\.Map(Crm|Erp)LoadTestEndpoints\(", program[group..]);
+    }
+
     [TestMethod]
     [DataRow("wrong-key")]
     [DataRow("")]
@@ -151,6 +184,7 @@ public sealed class DemoSignInTests
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             [DemoSignIn.ServiceKeyConfigKey] = serviceKey,
+            [LoadTestSettings.EnabledKey] = "true",
         });
         builder.Services.AddNimBusIdentity("Server=127.0.0.1,1;Database=nimbus;Connect Timeout=1");
         // The initializer would create the Identity schema; there is no database here.
@@ -167,9 +201,19 @@ public sealed class DemoSignInTests
         app.MapHealthChecks("/health");
         var api = app.MapGroup("").RequireDemoSignIn();
         api.MapGet("/api/accounts", (HttpContext context) => context.User.Identity!.Name);
+        api.MapLoadTestGroup(app.Configuration, "crm-api");
         api.MapFallback(() => "index.html");
         await app.StartAsync();
         return app;
+    }
+
+    private static string SamplesDirectory()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "samples", "CrmErpDemo", "README.md")))
+            directory = directory.Parent;
+        Assert.IsNotNull(directory, "Could not find samples/CrmErpDemo above the test output.");
+        return Path.Combine(directory.FullName, "samples", "CrmErpDemo");
     }
 
     private static IConfiguration Config(Dictionary<string, string?> values) =>

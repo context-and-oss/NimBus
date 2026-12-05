@@ -84,6 +84,35 @@ public sealed class TargetProfileTests
         Assert.AreEqual("demo.servicebus.windows.net", profile.ServiceBusNamespace);
         Assert.IsNull(profile.ServiceBusConnectionString);
         Assert.IsFalse(profile.IsEmulator);
+        Assert.AreEqual(Azure.Messaging.ServiceBus.ServiceBusTransportType.AmqpTcp, profile.ClientOptions().TransportType);
+    }
+
+    // A tool that runs outside Azure may sit behind a network that blocks AMQP's port 5671.
+    [TestMethod]
+    [DataRow("websockets", Azure.Messaging.ServiceBus.ServiceBusTransportType.AmqpWebSockets)]
+    [DataRow("WebSockets", Azure.Messaging.ServiceBus.ServiceBusTransportType.AmqpWebSockets)]
+    [DataRow("tcp", Azure.Messaging.ServiceBus.ServiceBusTransportType.AmqpTcp)]
+    public void A_profile_can_reach_Service_Bus_over_websockets(string value, Azure.Messaging.ServiceBus.ServiceBusTransportType expected)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["LoadTest:Profiles:local:ServiceBusTransport"] = value,
+        }).Build();
+
+        Assert.AreEqual(expected, TargetProfile.Resolve("local", configuration).ClientOptions().TransportType);
+    }
+
+    [TestMethod]
+    public void An_unknown_transport_is_refused()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["LoadTest:Profiles:local:ServiceBusTransport"] = "http",
+        }).Build();
+
+        var exception = Assert.Throws<LoadTestException>(() => TargetProfile.Resolve("local", configuration));
+
+        StringAssert.Contains(exception.Message, "ServiceBusTransport", StringComparison.Ordinal);
     }
 
     [TestMethod]
