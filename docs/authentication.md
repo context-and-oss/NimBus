@@ -304,6 +304,13 @@ Entra object IDs. Grants are stored in the message store (Cosmos
 container `accesscontrol` / SQL table `AccessControl`) and take effect
 immediately on the mutating instance (≤45s elsewhere).
 
+An email entry matches a user whose sign-in name or email is that
+address: the `email`, `upn`, `preferred_username` and `unique_name`
+claims of an Entra token, or the account's email for an Identity user.
+The display name (`name`) is never matched, because whoever creates or
+invites an account chooses it. An object ID entry matches the `oid`
+claim and is the most precise way to grant an Entra user or workload.
+
 **Bootstrap / compat.** The internal `EIP_Management` marker claim maps
 to site Owner, so the first Owner never locks themselves out of an
 empty store. The marker is materialized by any of:
