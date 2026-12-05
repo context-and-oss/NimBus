@@ -92,7 +92,7 @@ public sealed class AsyncApiExporterTests
         Assert.AreEqual("BillingEndpoint", fwd[0]!["forwardTo"]!.GetValue<string>());
         Assert.AreEqual("user.EventTypeId = 'OrderPlaced' AND user.MessageType = 'EventRequest' AND user.From IS NULL", fwd[0]!["filter"]!.GetValue<string>());
         Assert.AreEqual(
-            "SET user.From = 'StorefrontEndpoint'; SET user.EventId = newid(); SET user.To = 'BillingEndpoint';",
+            "SET user.From = 'StorefrontEndpoint'; SET user.EventId = newid(); SET user.To = 'BillingEndpoint'; REMOVE user.DeferralSequence; REMOVE user.InboxMessageId;",
             fwd[0]!["action"]!.GetValue<string>());
     }
 

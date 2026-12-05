@@ -46,7 +46,7 @@ Each endpoint topic has these subscriptions:
 | `Retry` | OFF | self topic | `user.To = 'Retry'` | `SET user.To = '{endpointId}'; SET user.From = 'Retry'` | (forwarded back to main sub) |
 | `Deferred` | ON | — | `user.To = 'Deferred'` | — | **DeferredMessageProcessor** (reads via AcceptSession) |
 | `DeferredProcessor` | OFF | — | `user.To = 'DeferredProcessor'` | — | **DeferredProcessorFunction** |
-| `{eventTypeId}` | OFF | consuming endpoint topic | `user.EventTypeId = '{eventTypeId}' AND user.MessageType = 'EventRequest' AND user.From IS NULL` | `SET user.From = '{endpointId}'; SET user.EventId = newid(); SET user.To = '{consumerId}'` | (forwarded to consumer) |
+| `{eventTypeId}` | OFF | consuming endpoint topic | `user.EventTypeId = '{eventTypeId}' AND user.MessageType = 'EventRequest' AND user.From IS NULL` | `SET user.From = '{endpointId}'; SET user.EventId = newid(); SET user.To = '{consumerId}'; REMOVE user.DeferralSequence; REMOVE user.InboxMessageId` | (forwarded to consumer) |
 | `{requesterId}-reply` | OFF | requesting endpoint topic | `user.To = '{requesterId}-reply'` | `SET user.From = '{endpointId}'` | (forwards a reply to the requester's `{requesterId}-reply` subscription) |
 
 One `{requesterId}-reply` forwarder exists on this topic for every other endpoint whose topic forwards to this one (it produces an event type this endpoint consumes, or declares a dynamic forward to it). Its single rule is named `reply-{requesterId}`.

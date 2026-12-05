@@ -153,6 +153,56 @@ public sealed class ServiceBusTopologyProvisionerTests
     }
 
     [TestMethod]
+    public void ForwardAction_removes_the_replay_state_a_publisher_could_set()
+    {
+        // The consumer reads DeferralSequence and InboxMessageId as the marks of a replayed
+        // parked message: the first advances its session's replay position, and either lets the
+        // message pass the replay guard. Only the consumer's own deferred processor sets them,
+        // on the consumer's own topic, so a copy forwarded from a producer must not carry them.
+        var action = TopologyDescriptor.ForwardAction("CrmEndpoint", "ErpEndpoint");
+
+        Assert.AreEqual(
+            "SET user.From = 'CrmEndpoint'; SET user.EventId = newid(); SET user.To = 'ErpEndpoint'; REMOVE user.DeferralSequence; REMOVE user.InboxMessageId;",
+            action);
+    }
+
+    [TestMethod]
+    public void ForwardAction_fits_the_Service_Bus_rule_action_limit_for_the_longest_topic_names()
+    {
+        // Service Bus rejects a rule action longer than 1,024 characters or with more than 32
+        // statements; a topic name can be 260 characters.
+        var action = TopologyDescriptor.ForwardAction(new string('p', 260), new string('c', 260));
+
+        Assert.IsTrue(action.Length <= 1024, $"The action is {action.Length} characters");
+        Assert.IsTrue(action.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Length <= 32);
+    }
+
+    [TestMethod]
+    public async Task ApplyAsync_RealNamespace_UpdatesAForwarderRuleThatStillHasTheOldAction()
+    {
+        // An existing namespace has forwarder rules whose action only re-stamps the message.
+        // nb topology apply has to bring them to the current action without a gap in forwarding.
+        var client = new RecordingAdministrationClient();
+        var sut = CreateProvisioner(client, CrmErpPlatform(), RealNamespaceConnectionString);
+        await sut.ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None);
+        const string previousAction = "SET user.From = 'CrmEndpoint'; SET user.EventId = newid(); SET user.To = 'ErpEndpoint';";
+        client.SeedRule("CrmEndpoint", "ErpEndpoint", ServiceBusModelFactory.RuleProperties(
+            "ContactCreated", new SqlRuleFilter(NewContactCreatedFilter), new SqlRuleAction(previousAction)));
+        client.ResetRecords();
+
+        await sut.ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None);
+
+        var updated = Assert.ContainsSingle(client.UpdatedRules);
+        Assert.AreEqual(("CrmEndpoint", "ErpEndpoint", "ContactCreated"), (updated.TopicName, updated.SubscriptionName, updated.RuleName));
+        Assert.AreEqual(TopologyDescriptor.ForwardAction("CrmEndpoint", "ErpEndpoint"), updated.Action, StringComparer.Ordinal);
+        Assert.Contains("REMOVE user.DeferralSequence", updated.Action);
+
+        client.ResetRecords();
+        await sut.ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None);
+        Assert.IsEmpty(client.UpdatedRules, "A second apply changes nothing");
+    }
+
+    [TestMethod]
     public async Task ApplyAsync_Emulator_RecreatesMismatchedRule()
     {
         // The emulator's admin endpoint rejects a PUT for a rule that exists, so it keeps

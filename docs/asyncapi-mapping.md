@@ -18,7 +18,7 @@ NimBus does **not** use a topic per event category. Its runtime shape (created b
 - **Auto-forwarding between topics.** A producer publishes only to its *own* topic
   (`user.To` = event class name, `user.From` = null). For each consumer, a forward subscription on
   the producer topic — rule `user.EventTypeId = 'X' AND user.MessageType = 'EventRequest' AND user.From IS NULL`,
-  action `SET user.From=<producer>; SET user.EventId=newid(); SET user.To=<consumer>` — auto-forwards a
+  action `SET user.From=<producer>; SET user.EventId=newid(); SET user.To=<consumer>; REMOVE user.DeferralSequence; REMOVE user.InboxMessageId` — auto-forwards a
   rewritten copy into the consumer's topic. The two guards restrict the rule to **original
   publishes**: `MessageType = 'EventRequest'` keeps the producer's own control traffic about an
   event of type X (responses to the Resolver, retry and deferred-processing requests,

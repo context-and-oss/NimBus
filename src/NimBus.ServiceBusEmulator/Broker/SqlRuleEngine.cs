@@ -190,6 +190,18 @@ internal static partial class SqlRuleEngine
             return properties => properties[key] = value;
         }
 
+        // Removing a user property that is not there is not an error, as on Azure Service Bus.
+        var removeAction = Regex.Match(
+            expression,
+            "^REMOVE\\s+user\\.([A-Za-z_][A-Za-z0-9_]*)$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+            RegexTimeout);
+        if (removeAction.Success)
+        {
+            var key = removeAction.Groups[1].Value;
+            return properties => properties.Remove(key);
+        }
+
         throw new FormatException($"Unsupported SQL rule action '{expression}'.");
     }
 }

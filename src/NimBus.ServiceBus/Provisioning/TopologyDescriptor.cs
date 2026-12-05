@@ -368,10 +368,18 @@ public static class TopologyDescriptor
     /// <summary>
     /// Action for a forwarder rule: re-stamps the message as coming from the
     /// producing endpoint and addressed to the consumer, with a fresh EventId per
-    /// fan-out copy.
+    /// fan-out copy, and removes the replay state a publisher could have set.
     /// </summary>
+    /// <remarks>
+    /// The consumer reads <c>DeferralSequence</c> and <c>InboxMessageId</c> as the marks of a
+    /// replayed parked message: the first advances its session's replay position, either lets
+    /// the message pass the replay guard, and the second is the id its inbox records. Only the
+    /// consumer's own deferred processor and retry path set them, on the consumer's own topic.
+    /// Everything else on a forwarded copy is the publisher's, so the copy must not carry them.
+    /// </remarks>
     public static string ForwardAction(string producerEndpointId, string consumerEndpointId) =>
-        $"SET user.From = '{producerEndpointId}'; SET user.EventId = newid(); SET user.To = '{consumerEndpointId}';";
+        $"SET user.From = '{producerEndpointId}'; SET user.EventId = newid(); SET user.To = '{consumerEndpointId}'; " +
+        $"REMOVE user.{nameof(UserPropertyName.DeferralSequence)}; REMOVE user.{nameof(UserPropertyName.InboxMessageId)};";
 
     /// <summary>Action re-addressing a control message (continuation, retry) to the endpoint.</summary>
     public static string RedirectAction(string endpointId, string fromId) =>
