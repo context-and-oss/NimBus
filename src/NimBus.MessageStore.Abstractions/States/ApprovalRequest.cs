@@ -7,7 +7,7 @@ using Newtonsoft.Json.Converters;
 namespace NimBus.MessageStore.States;
 
 /// <summary>
-/// One approval request (Spec 051 §3): a caller names the fields of a failed message it believes
+/// One approval request: a caller names the fields of a failed message it believes
 /// are wrong, a person enters the corrected values and decides, and NimBus resubmits once. The
 /// request id is derived from the caller, its client and its idempotency key, so a repeat of the
 /// key finds the same request and no other client's key can.
@@ -121,7 +121,7 @@ public sealed class ApprovalRequest
     }
 }
 
-/// <summary>A field a caller believes is wrong (Spec 051 §3.2).</summary>
+/// <summary>A field a caller believes is wrong.</summary>
 public sealed class ApprovalSuspectField
 {
     /// <summary>The correctable path, in the payload's spelling, for example <c>$.CountryCode</c>.</summary>
@@ -159,7 +159,7 @@ public sealed class ApprovalFieldValue
     public string Value { get; set; } = string.Empty;
 }
 
-/// <summary>Where an approval request stands (Spec 051 §3.6).</summary>
+/// <summary>Where an approval request stands.</summary>
 public enum ApprovalRequestState
 {
     /// <summary>Waiting for a person.</summary>

@@ -59,7 +59,7 @@ function duration(seconds?: number): string {
 
 export default function Heartbeat() {
   const [windowDays, setWindowDays] = useState<(typeof WINDOWS)[number]>(30);
-  // Platform services came here from Admin → Health (Spec 038 §9.1). Its API is
+  // Platform services came here from Admin → Health. Its API is
   // site-Owner only, so it renders for them alone; the server still enforces it.
   const canManageSite = useAccess().access?.canManageAccessControl ?? false;
   const [data, setData] = useState<api.HeartbeatPage | null>(null);

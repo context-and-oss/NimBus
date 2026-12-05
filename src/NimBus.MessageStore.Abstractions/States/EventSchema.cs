@@ -3,7 +3,7 @@ using System;
 
 namespace NimBus.MessageStore.States;
 
-/// <summary>One agent-defined event-type contract (spec 022). Immutable after creation.</summary>
+/// <summary>One agent-defined event-type contract. Immutable after creation.</summary>
 public class EventSchema
 {
     /// <summary>Namespaced, globally-unique id, e.g. "crm.contact.enriched.v1". Cosmos partition key.</summary>

@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging;
 namespace NimBus.Adapter.Mcp;
 
 /// <summary>
-/// The read log (Spec 051 §7): one structured entry per tool call, event <c>AdapterRead</c>, with
+/// The read log: one structured entry per tool call, event <c>AdapterRead</c>, with
 /// the caller, the client, the tool, the entity and the key. It never carries a record value.
 /// </summary>
 internal sealed partial class AdapterReadLog(ILoggerFactory loggers)

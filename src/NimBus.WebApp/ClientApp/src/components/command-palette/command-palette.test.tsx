@@ -54,7 +54,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// Spec 038 §10: site Owners can jump to operations and settings from Ctrl K.
+// Site Owners can jump to operations and settings from Ctrl K.
 describe("CommandPalette for a site Owner", () => {
   beforeEach(() => {
     mocks.access.current = { canManageAccessControl: true, endpointRoles: [] };

@@ -43,7 +43,7 @@ import { useEffect, useMemo, useState } from "react";
 const SLOW_PROCESSING_MS = 1000;
 
 // Lowercased forms of the messageType enum so callers can compare without
-// caring about transport casing (see FR-003 of spec 005).
+// caring about transport casing.
 const START_ANCHOR_TYPE = "eventrequest";
 const WAITED_LIFECYCLE_TYPES = new Set([
   "deferralresponse",
@@ -85,7 +85,7 @@ export function diffMs(later: unknown, earlier: unknown): number | undefined {
 }
 
 /**
- * Spec 005 — derive the "queue" portion of a waited lifecycle from the
+ * Derive the "queue" portion of a waited lifecycle from the
  * message history.
  *
  * The captured row-level `queueTimeMs` is the millisecond gap between dequeue
@@ -101,10 +101,10 @@ export function diffMs(later: unknown, earlier: unknown): number | undefined {
 export function getHistoryQueueTimeMs(
   messages: api.Message[] | null | undefined,
 ): number | undefined {
-  // FR-002: empty / missing input -> undefined.
+  // Empty / missing input -> undefined.
   if (!messages || messages.length === 0) return undefined;
 
-  // Normalise once (FR-003) and capture the parsed timestamp alongside so the
+  // Normalise once and capture the parsed timestamp alongside so the
   // function stays O(n) over the input.
   const normalised: { type: string; ts: number }[] = [];
   let waited = false;
@@ -117,14 +117,13 @@ export function getHistoryQueueTimeMs(
     if (WAITED_LIFECYCLE_TYPES.has(type)) waited = true;
   }
 
-  // FR-004: override is gated on lifecycle shape — non-waited events fall
+  // Override is gated on lifecycle shape — non-waited events fall
   // through to today's row-level value.
   if (!waited) return undefined;
   if (normalised.length === 0) return undefined;
 
-  // FR-005 start anchor: earliest EventRequest. FR-006 partial-history
-  // fallback: earliest message overall, validated by FR-008's non-negative
-  // guard.
+  // Start anchor: earliest EventRequest. Partial-history fallback: earliest
+  // message overall, validated by the non-negative guard.
   let startAnchor: number | undefined;
   let earliestOverall: number = Number.POSITIVE_INFINITY;
   for (const n of normalised) {
@@ -141,7 +140,7 @@ export function getHistoryQueueTimeMs(
   }
   if (startAnchor === undefined) return undefined;
 
-  // FR-005/FR-007 end anchor: latest message whose normalised type is a
+  // End anchor: latest message whose normalised type is a
   // recognised lifecycle outcome (deferral/pending-handoff are valid end
   // anchors because still-waiting events have no terminal outcome yet — the
   // segment then reads "wait so far").
@@ -152,12 +151,12 @@ export function getHistoryQueueTimeMs(
   }
   if (endAnchor === undefined) return undefined;
 
-  // FR-008: negative spans (clock skew between SB enqueue time and Resolver
+  // Negative spans (clock skew between SB enqueue time and Resolver
   // timestamps) -> undefined so the caller silently falls back to the row
   // value.
   const span = endAnchor - startAnchor;
   if (span < 0) return undefined;
-  // FR-009: result is in milliseconds, same units as queueTimeMs.
+  // Result is in milliseconds, same units as queueTimeMs.
   return span;
 }
 
@@ -254,7 +253,7 @@ interface IMessageListingProps {
   eventDetails: api.Event | undefined;
   /**
    * Full message history for the event (same array `FlowTimeline` consumes).
-   * Spec 005 (FR-015..FR-017): when populated and the lifecycle contains a
+   * When populated and the lifecycle contains a
    * deferral or pending-handoff entry, the Queue segment is derived from the
    * history instead of the per-delivery `queueTimeMs`. Omitting it preserves
    * today's behaviour.
@@ -275,7 +274,7 @@ interface IMessageListingProps {
   ) => Promise<void>;
   onCommentAdded?: () => void;
   /**
-   * Spec 006: id of the event currently blocking this session, parsed by the
+   * Id of the event currently blocking this session, parsed by the
    * page from the most recent deferral error text. Drives the "Blocked by" row
    * in the Properties panel. Omit when not deferred or no GUID could be parsed.
    */
@@ -301,7 +300,7 @@ export default function MessageListing(props: IMessageListingProps) {
     props.eventDetails,
     props.messages,
   );
-  // A link to one failed attempt (Insights drill-down, spec 043 §7) names it with ?message=.
+  // A link to one failed attempt (Insights drill-down) names it with ?message=.
   const [searchParams] = useSearchParams();
   const linkedMessageId = searchParams.get("message") ?? undefined;
   // The original event payload: the latest payload-carrying request message
@@ -679,7 +678,7 @@ export default function MessageListing(props: IMessageListingProps) {
         >
           {/* Timing bar — queue · processing · ack as a stacked horizontal bar.
 
-              Spec 005 (FR-020/FR-050): the Queue value is chosen via
+              The Queue value is chosen via
               `getHistoryQueueTimeMs(props.messages) ?? event.queueTimeMs ??
               diffMs(event.updatedAt, event.enqueuedTimeUtc)`. The override fires
               only on waited (deferred / pending-handoff) lifecycles so the
@@ -687,8 +686,8 @@ export default function MessageListing(props: IMessageListingProps) {
               not silently report a millisecond for an event that actually spent
               minutes waiting. Use `??` (not `||`) so a measured `0` is preserved.
               DO NOT collapse this chain back to a single `event.queueTimeMs`
-              read; that regresses the spec. Processing time stays on the existing
-              chain (FR-021). */}
+              read. Processing time stays on the existing
+              chain. */}
           {(props.eventDetails?.queueTimeMs !== undefined ||
             props.eventDetails?.processingTimeMs !== undefined) &&
             (() => {
@@ -700,7 +699,7 @@ export default function MessageListing(props: IMessageListingProps) {
                   props.eventDetails?.enqueuedTimeUtc,
                 );
               const processingMs = props.eventDetails?.processingTimeMs;
-              // FR-022: Total uses the displayed Queue + Processing — if Queue is
+              // Total uses the displayed Queue + Processing — if Queue is
               // overridden, the override participates in the total.
               const totalMs = (queueMs ?? 0) + (processingMs ?? 0);
               return (
@@ -741,7 +740,7 @@ export default function MessageListing(props: IMessageListingProps) {
                       </span>
                     </span>
                   }
-                  // FR-023: the slow-processing callout evaluates Processing only,
+                  // The slow-processing callout evaluates Processing only,
                   // never the overridden Queue value.
                   trailing={
                     (processingMs ?? 0) >= SLOW_PROCESSING_MS
@@ -808,7 +807,7 @@ export default function MessageListing(props: IMessageListingProps) {
                 value={formatMoment(props.eventDetails?.enqueuedTimeUtc)}
                 mono
               />
-              {/* Spec 006: render only when the event is deferred AND a blocker
+              {/* Render only when the event is deferred AND a blocker
                   GUID was parsed AND we have an endpointId to build the link with.
                   All three are required — endpointId is part of the route, and a
                   row without a valid link would mislead operators. */}

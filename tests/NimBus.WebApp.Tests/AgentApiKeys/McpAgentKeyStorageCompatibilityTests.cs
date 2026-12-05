@@ -6,14 +6,14 @@ using NimBus.MessageStore.States;
 namespace NimBus.WebApp.Tests.AgentApiKeys;
 
 /// <summary>
-/// Spec 052 §7: records saved before MCP keys existed read back unchanged. A stored key without a
+/// Records saved before MCP keys existed read back unchanged. A stored key without a
 /// use is an Agent API key, and a stored policy without the switch keeps keys off.
 /// </summary>
 [TestClass]
 public sealed class McpAgentKeyStorageCompatibilityTests
 {
     [TestMethod]
-    public void A_key_stored_before_Spec_052_is_an_agent_api_key_without_a_grant()
+    public void A_key_stored_without_a_use_is_an_agent_api_key_without_a_grant()
     {
         const string Stored = """
             {"id":"AgentApiKeys","Revision":"r1","Keys":[{"KeyId":"abcdefghijkl","AgentId":"enrichment-agent","SecretHash":"x","CreatedAtUtc":"2026-10-01T00:00:00Z"}]}
@@ -28,7 +28,7 @@ public sealed class McpAgentKeyStorageCompatibilityTests
     }
 
     [TestMethod]
-    public void A_policy_stored_before_Spec_052_keeps_agent_keys_off()
+    public void A_policy_stored_without_the_switch_keeps_agent_keys_off()
     {
         const string Stored = """
             {"id":"McpAccessSettings","Revision":"r1","Enabled":true,"AllowWorkloads":true,"AllowWorkloadResubmit":true}

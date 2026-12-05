@@ -179,7 +179,7 @@ public class ServiceBusAdapter : IServiceBusAdapter, IAsyncDisposable, IDisposab
             // are owned at the transport boundary so every subscriber path is
             // covered, regardless of whether a host has registered a pipeline.
             // The span lifetime covers any broker-settle calls the handler
-            // makes (FR-012) because the handler runs inside the helper.
+            // makes because the handler runs inside the helper.
             await NimBusConsumerInstrumentation.RunAsync(
                 messageContext,
                 MessagingSystem.ServiceBus,

@@ -44,7 +44,7 @@ describe("BulkResubmitCard", () => {
     expect((screen.getByRole("button", { name: "Preview" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  // Spec 038 §6.2: a row action opens the operation pre-filled with its endpoint.
+  // A row action opens the operation pre-filled with its endpoint.
   it("starts from a pre-filled endpoint", async () => {
     render(<BulkResubmitCard endpoints={endpoints} initialEndpoint="erp" />);
 
@@ -53,7 +53,7 @@ describe("BulkResubmitCard", () => {
     await waitFor(() => expect(mocks.getAdminFailedPreview).toHaveBeenCalledWith("erp"));
   });
 
-  // Spec 038 §6.4: recovery is confirmed but not presented as destructive.
+  // Recovery is confirmed but not presented as destructive.
   it("confirms a resubmit with a plain Resubmit button", async () => {
     render(<BulkResubmitCard endpoints={endpoints} initialEndpoint="erp" />);
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
@@ -69,7 +69,7 @@ describe("BulkResubmitCard", () => {
 });
 
 describe("DeleteEventCard", () => {
-  // Spec 038 slice 3: single delete gains the typed confirmation every other delete has.
+  // Single delete gains the typed confirmation every other delete has.
   it("asks for the event ID to be typed before deleting", async () => {
     render(<DeleteEventCard endpoints={endpoints} initialEndpoint="crm" />);
     fireEvent.change(screen.getByPlaceholderText("Enter event ID..."), { target: { value: "evt-42" } });

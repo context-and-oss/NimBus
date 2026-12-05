@@ -39,7 +39,7 @@ using CoreEndpoint = NimBus.Core.Endpoints.Endpoint;
 
 namespace NimBus.WebApp.Tests.Mcp;
 
-/// <summary>Spec 037: policy rules, the settings service, the cached provider and the Admin API.</summary>
+/// <summary>Policy rules, the settings service, the cached provider and the Admin API.</summary>
 [TestClass]
 public class McpAccessSettingsTests
 {
@@ -142,7 +142,7 @@ public class McpAccessSettingsTests
             changes.Select(c => (c.Text, c.Widens)).ToArray());
     }
 
-    // ── Spec 035 Phase 3: the recovery capabilities ────────────────────────
+    // ── The recovery capabilities ────────────────────────
 
     private static readonly NimBus.WebApp.Mcp.Operations.OperatorAction[] RecoveryActions =
     [
@@ -251,7 +251,7 @@ public class McpAccessSettingsTests
     [TestMethod]
     public void Letting_workloads_request_approvals_widens_survives_the_api_mapping_and_an_omitted_value_is_off()
     {
-        // Spec 051 §3.8: off by default, a confirmed widening, and an older page that omits it saves false.
+        // Off by default, a confirmed widening, and an older page that omits it saves false.
         var before = new McpAccessSettings();
         Assert.IsFalse(before.AllowWorkloadApprovalRequests);
         var after = before.Clone();
@@ -312,7 +312,7 @@ public class McpAccessSettingsTests
     [TestMethod]
     public void Allowing_agent_keys_widens_survives_the_api_mapping_and_an_omitted_value_is_off()
     {
-        // Spec 052 §6.5: a confirmed widening; §16 fact 7: an older page that omits it saves false.
+        // A confirmed widening; an older page that omits it saves false.
         var before = new McpAccessSettings();
         var after = before.Clone();
         after.AllowAgentKeys = true;

@@ -23,7 +23,7 @@ using AccessRole = NimBus.WebApp.Services.AccessRole;
 namespace NimBus.WebApp.Tests;
 
 /// <summary>
-/// Spec 026 phase C: the /api/access-control management surface — grant/revoke
+/// The /api/access-control management surface — grant/revoke
 /// round-trips, dedupe semantics, the endpoint piiReader rejection, Owner
 /// gating with access-denied audits, and immediate effect via cache
 /// invalidation.
@@ -237,7 +237,7 @@ public class AccessControlApiTests
     [DataRow(RoleEntryRole.PiiReader, DisplayName = "site PII reader")]
     public async Task An_agent_entry_is_refused_on_the_owner_and_pii_reader_lists(RoleEntryRole role)
     {
-        // Spec 052 §6.7: an MCP key's agent is a Reader or Contributor, never an Owner or PiiReader.
+        // An MCP key's agent is a Reader or Contributor, never an Owner or PiiReader.
         var sut = CreateSut(Admin());
 
         var result = await sut.PostAccessControlRoleAsync(Entry(role, "agent:sre-agent"));

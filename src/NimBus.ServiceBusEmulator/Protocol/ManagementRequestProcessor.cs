@@ -90,8 +90,8 @@ internal sealed class ManagementRequestProcessor(
             "set-session-state" => SetSessionState(topicName, subscriptionName, body, owner!),
             "peek-message" => Peek(topicName, subscriptionName, body, isDeadLetter),
             "update-disposition" => UpdateDisposition(topicName, subscriptionName, body),
-            "receive-by-sequence-number" => throw new NotSupportedException("Service Bus deferral is outside Spec 027 section 3."),
-            _ => throw new NotSupportedException($"Management operation '{operation}' is outside Spec 027."),
+            "receive-by-sequence-number" => throw new NotSupportedException("The emulator does not support Service Bus deferral."),
+            _ => throw new NotSupportedException($"The emulator does not support management operation '{operation}'."),
         };
     }
 
@@ -202,7 +202,7 @@ internal sealed class ManagementRequestProcessor(
         var status = RequiredString(body, "disposition-status");
         if (string.Equals(status, "defered", StringComparison.OrdinalIgnoreCase))
         {
-            throw new NotSupportedException("Service Bus deferral is outside Spec 027 section 3.");
+            throw new NotSupportedException("The emulator does not support Service Bus deferral.");
         }
 
         if (GetValue(body, "lock-tokens") is not System.Collections.IEnumerable values)
@@ -235,7 +235,7 @@ internal sealed class ManagementRequestProcessor(
                         GetValue(body, "deadletter-description")?.ToString());
                     break;
                 default:
-                    throw new NotSupportedException($"Disposition status '{status}' is outside Spec 027.");
+                    throw new NotSupportedException($"The emulator does not support disposition status '{status}'.");
             }
         }
 

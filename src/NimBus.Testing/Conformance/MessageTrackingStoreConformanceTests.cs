@@ -275,7 +275,7 @@ public abstract partial class MessageTrackingStoreConformanceTests
         // The rule's own tests run on in-memory MessageEntity objects. This case runs it on history
         // the PROVIDER hands back, because providers disagree on what a NULL column reads as (SQL
         // Server: string.Empty; Cosmos, in-memory: null) and that difference once made every SQL
-        // Server row classify as dead-lettered. Spec 032 §4.2.
+        // Server row classify as dead-lettered.
         var store = CreateStore();
         var endpointId = Id("ep-reconcile-history");
         var eventId = Id("classify-1");
@@ -349,7 +349,7 @@ public abstract partial class MessageTrackingStoreConformanceTests
     }
 
     // ---------------------------------------------------------------------------------
-    // Spec 030 - the stale-write guard. A late copy of a message (auto-forward lag, a
+    // The stale-write guard. A late copy of a message (auto-forward lag, a
     // ScheduleRedelivery copy, a dead-letter replay) must never reopen or downgrade a row
     // that already holds a later outcome. StaleWriteGuard is the single source of truth;
     // these cases pin that every provider applies it identically.
@@ -444,7 +444,7 @@ public abstract partial class MessageTrackingStoreConformanceTests
     public async Task Duplicate_skip_does_not_rewrite_a_settled_row()
     {
         // The inbox answers a delivery it already processed (a redelivered deferred replay, say)
-        // with a SkipResponse carrying the duplicate reason. Spec 041 §2.7, bug 2.
+        // with a SkipResponse carrying the duplicate reason.
         var store = CreateStore();
         var endpointId = Id("ep-duplicate-skip");
 
@@ -719,7 +719,7 @@ public abstract partial class MessageTrackingStoreConformanceTests
         // No companion case for "archive, then a stale request copy": the providers legitimately
         // differ there. The in-memory store hard-removes on archive (so the copy is applied against
         // an absent row) while Cosmos and SQL soft-delete (so the Failed row is still there to
-        // refuse it). See StaleWriteGuard and Spec 030 section 5.5.
+        // refuse it). See StaleWriteGuard.
         Assert.IsTrue(await store.UploadPendingMessage(eventId, "s1", endpointId,
             GuardedEvent(endpointId, eventId, "s1", MessageType.ResubmissionRequest, "rs-1")));
         Assert.AreEqual(ResolutionStatus.Pending, (await store.GetPendingEvent(endpointId, eventId, "s1"))!.ResolutionStatus);
@@ -1619,7 +1619,7 @@ public abstract partial class MessageTrackingStoreConformanceTests
         Assert.IsTrue(items.All(a => a.Audit.AuditorName == auditor));
     }
 
-    // ───── Spec 008: round-trip of the four new MessageAuditEntity fields ─────
+    // ───── Round-trip of the four new MessageAuditEntity fields ─────
 
     [TestMethod]
     public async Task StoreMessageAudit_roundtrips_AccessDenied_and_Data_fields()
@@ -1663,7 +1663,7 @@ public abstract partial class MessageTrackingStoreConformanceTests
     [TestMethod]
     public async Task StoreMessageAudit_legacy_row_defaults_AccessDenied_false_and_Data_null()
     {
-        // Per spec FR-074: rows written without the new fields (the legacy code
+        // Rows written without the new fields (the legacy code
         // path, or a row created from a pre-migration entity) MUST project with
         // AccessDenied = false and Data = null so the audit-list UI renders unchanged.
         var store = CreateStore();
@@ -2308,7 +2308,7 @@ public abstract partial class MessageTrackingStoreConformanceTests
         Assert.AreEqual(1, byType.Rows.Sum(r => r.Count), "The histogram applies the search filter.");
     }
 
-    // Spec 053 counts a rule's failures with this histogram and an error-text filter, so every
+    // An alert rule counts its failures with this histogram and an error-text filter, so every
     // provider must match the error text the same way: case-insensitive substring.
     [TestMethod]
     public async Task GetFailedEventHistogram_matches_error_text_as_a_case_insensitive_substring()

@@ -8,7 +8,7 @@ using NimBus.MessageStore.States;
 namespace NimBus.Testing.Conformance;
 
 /// <summary>
-/// In-memory <see cref="IAlertRuleStore"/> (Spec 053). Rules are keyed by endpoint and rule id;
+/// In-memory <see cref="IAlertRuleStore"/>. Rules are keyed by endpoint and rule id;
 /// every read and write copies the rule, so no caller holds a stored instance by reference.
 /// </summary>
 public class InMemoryAlertRuleStore : IAlertRuleStore

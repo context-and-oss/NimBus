@@ -123,7 +123,7 @@ internal static class NamingConventions
     /// <summary>
     /// Same as <see cref="Build(string, string)"/>, with optional overrides:
     /// <paramref name="serviceBusNamespaceName"/> replaces the derived namespace (a Premium
-    /// namespace deployed next to the Standard one it replaces, spec 034 §6, option A);
+    /// namespace deployed next to the Standard one it replaces);
     /// <paramref name="resourceNamePostfix"/> is appended the way the legacy pipeline scripts
     /// appended it (see <see cref="ResourceNaming"/>); <paramref name="funcStorageAccountName"/>
     /// replaces the derived function storage account.

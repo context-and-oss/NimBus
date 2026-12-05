@@ -7,7 +7,7 @@ using NimBus.MessageStore.States;
 namespace NimBus.WebApp.Services.AlertRules;
 
 /// <summary>
-/// Reads an alert rule's condition (Spec 053 §5.1): whether it holds now and the value a notice
+/// Reads an alert rule's condition: whether it holds now and the value a notice
 /// reports. Shared by the evaluator and the rule preview, so both read a condition the same way.
 /// </summary>
 internal sealed class AlertRuleConditionReader

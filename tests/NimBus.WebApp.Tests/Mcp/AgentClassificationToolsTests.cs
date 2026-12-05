@@ -30,7 +30,7 @@ using SearchResponse = NimBus.WebApp.ManagementApi.SearchResponse;
 namespace NimBus.WebApp.Tests.Mcp;
 
 /// <summary>
-/// Spec 044 Phase 1 over the real MCP pipeline: an agent reads the evidence, records its answers
+/// Classification over the real MCP pipeline: an agent reads the evidence, records its answers
 /// and finds what is classified, through the real recorder with no provider configured.
 /// </summary>
 [TestClass]

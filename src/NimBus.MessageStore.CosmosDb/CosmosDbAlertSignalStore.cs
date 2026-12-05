@@ -13,7 +13,7 @@ using System.Threading.Tasks;
 namespace NimBus.MessageStore;
 
 /// <summary>
-/// Cosmos DB implementation of <see cref="IAlertSignalStore"/> (Spec 053 Phases 2 and 3). Failed attempts
+/// Cosmos DB implementation of <see cref="IAlertSignalStore"/>. Failed attempts
 /// and completions are read from the shared <c>messages</c> container, blocking events from the
 /// endpoint's own container.
 /// </summary>

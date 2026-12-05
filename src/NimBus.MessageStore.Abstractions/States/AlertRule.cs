@@ -7,7 +7,7 @@ using Newtonsoft.Json.Converters;
 namespace NimBus.MessageStore.States;
 
 /// <summary>
-/// An alert rule on one endpoint (Spec 053): a condition the WebApp evaluates every minute, its
+/// An alert rule on one endpoint: a condition the WebApp evaluates every minute, its
 /// recipients, and the state the evaluator keeps. The condition kinds are in
 /// <see cref="AlertRuleConditionKinds"/>.
 /// </summary>
@@ -330,7 +330,7 @@ public sealed class AlertRulePendingNotice
 }
 
 /// <summary>
-/// The evaluator lease (Spec 053 revision 5): scaled-out WebApp instances claim one tick at a time,
+/// The evaluator lease: scaled-out WebApp instances claim one tick at a time,
 /// and the store keeps when the last tick was claimed and completed.
 /// </summary>
 public sealed class AlertRuleEvaluatorStatus

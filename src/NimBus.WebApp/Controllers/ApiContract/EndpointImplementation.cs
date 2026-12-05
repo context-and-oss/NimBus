@@ -652,7 +652,7 @@ public partial class EndpointImplementation : IEndpointApiController
         var mapped = Mapper.SubscriptionsFromEndpointsubscriptions(subscriptions);
 
         // Subscription payload filters are payload fragments — visible only to
-        // PiiReaders (spec 026 phase D).
+        // PiiReaders.
         if (!await _authorizationService.CanReadPiiAsync())
             mapped.ForEach(s => PayloadRedaction.RedactSubscription(s));
 
@@ -993,7 +993,7 @@ public partial class EndpointImplementation : IEndpointApiController
             return new NotFoundObjectResult("Endpoint not found");
         }
 
-        // Spec 026: metadata writes were previously ungated — editing ownership
+        // Metadata writes were previously ungated — editing ownership
         // and contact records is an endpoint-Owner operation.
         if (!await _authorizationService.HasRoleAsync(AccessRole.Owner, endpointId))
         {

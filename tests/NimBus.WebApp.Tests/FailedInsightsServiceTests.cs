@@ -29,7 +29,7 @@ using NimBus.WebApp.Services.Insights;
 
 namespace NimBus.WebApp.Tests;
 
-/// <summary>Spec 043: failed-message insights enriched with saved classifications.</summary>
+/// <summary>Failed-message insights enriched with saved classifications.</summary>
 [TestClass]
 public sealed partial class FailedInsightsServiceTests
 {
@@ -62,7 +62,7 @@ public sealed partial class FailedInsightsServiceTests
     [TestMethod]
     public async Task Agent_and_provider_results_count_alike_and_occurrences_show_who_made_them()
     {
-        // Spec 044 §6.8: coverage, causes and guidance group agent recordings like provider results;
+        // Coverage, causes and guidance group agent recordings like provider results;
         // group detail shows the provider and fault origin per occurrence.
         var store = new CountingStore();
         await Fail(store, "orders", "e1", "by-agent", "Customer 4711 not found", minutesAgo: 30);
@@ -92,7 +92,7 @@ public sealed partial class FailedInsightsServiceTests
     [TestMethod]
     public async Task Failures_group_by_fault_origin_with_their_sources_and_version_1_results_are_not_assessed()
     {
-        // Spec 044 Phase 3 §8.5: the data-quality view for a source's owner.
+        // The data-quality view for a source's owner.
         var store = new CountingStore();
         await Fail(store, "orders", "e1", "m1", "Country 'Denmark' is not ISO alpha-2", minutesAgo: 30, publisher: "crm");
         await Fail(store, "orders", "e2", "m2", "Country 'Sweden' is not ISO alpha-2", minutesAgo: 25, publisher: "crm");

@@ -9,7 +9,7 @@ using System.Linq;
 namespace NimBus.EndToEnd.Tests;
 
 /// <summary>
-/// Spec 022 Phase 3C — proves that the typed <see cref="AgentZoneParkHandler"/>
+/// Proves that the typed <see cref="AgentZoneParkHandler"/>
 /// parks a <see cref="CrmContactCreated"/> event as Pending+Handoff via the
 /// standard EndToEnd harness, matching what the hosted AgentZone worker does at runtime.
 /// </summary>

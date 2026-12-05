@@ -5,7 +5,7 @@ using NimBus.WebApp.ManagementApi;
 
 namespace NimBus.WebApp.Services.Insights;
 
-/// <summary>How far a failure's saved analysis got (spec 043 §5).</summary>
+/// <summary>How far a failure's saved analysis got.</summary>
 internal enum CoverageState { Classified, Uncertain, NotAnalyzed, NotEligible }
 
 /// <summary>One failure's coverage state, perspective keys, the result shown in details and its operation marker.</summary>
@@ -90,7 +90,7 @@ internal static class FailureAssessor
 
         // Stored guidance is a Newtonsoft integer: an out-of-range value deserializes without error.
         var guidanceKey = Enum.IsDefined(latest.Guidance) ? latest.Guidance.ToString() : nameof(FailureGuidance.Uncertain);
-        // Version 1 records have no origin (Spec 044 §6.2); an origin outside the set is unknown.
+        // Version 1 records have no origin; an origin outside the set is unknown.
         var originKey = string.IsNullOrEmpty(latest.FaultOrigin)
             ? NotAssessed
             : FailureClassificationQuestionSet.FaultOrigins.Contains(latest.FaultOrigin) ? latest.FaultOrigin : "unknown";
@@ -101,7 +101,7 @@ internal static class FailureAssessor
 
     /// <summary>
     /// Why the latest operation differs from the counted result: a newer analysis is running, its
-    /// outcome is unknown, or it failed (spec 043 §5). Null when the latest operation completed.
+    /// outcome is unknown, or it failed. Null when the latest operation completed.
     /// </summary>
     internal static string? Marker(ClassificationSnapshot? snapshot) => snapshot?.LatestOperationStatus switch
     {

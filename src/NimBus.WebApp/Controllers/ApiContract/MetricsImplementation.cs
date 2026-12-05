@@ -50,8 +50,7 @@ public class MetricsImplementation : IMetricsApiController
     /// <summary>The request's abort token, so a client that leaves stops the insights reads it waits on.</summary>
     private CancellationToken RequestAborted => _httpContextAccessor?.HttpContext?.RequestAborted ?? CancellationToken.None;
 
-    // Metrics are cross-endpoint aggregates, so the read floor is a site role
-    // (spec 026 phase D).
+    // Metrics are cross-endpoint aggregates, so the read floor is a site role.
     private Task<bool> IsSiteReaderAsync() => _authorizationService.HasRoleAsync(AccessRole.Reader);
 
     public async Task<ActionResult<MetricsOverview>> GetMetricsOverviewAsync(Period period, DateTime? from = null, DateTime? to = null)
@@ -136,7 +135,7 @@ public class MetricsImplementation : IMetricsApiController
     public async Task<ActionResult<FailedInsightsOverview>> GetMetricsFailedInsightsAsync(Period period, DateTime? from = null, DateTime? to = null,
         string? endpointId = null, bool? refresh = null)
     {
-        // Spec 043: the service authorizes outside its caches, resolves and caches the window, and
+        // The service authorizes outside its caches, resolves and caches the window, and
         // enriches error patterns with saved classifications.
         var result = await _failedInsights.GetOverviewAsync(new FailedInsightsRequest(period, from, to, endpointId, Enrich: true, Refresh: refresh == true), RequestAborted);
         return result.Status switch

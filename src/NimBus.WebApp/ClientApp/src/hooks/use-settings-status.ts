@@ -5,7 +5,7 @@ import type { FiSummary, SettingsSnapshot } from "components/settings/feature-st
 import { AGENT_KEYS_URL, type AgentKeysState } from "components/admin/agent-keys-model";
 import { DASHBOARD_TOKENS_URL, type DashboardTokensState } from "components/admin/dashboard-tokens-model";
 
-// Loads what the Settings list shows for each feature (Spec 038 §7.1), from the
+// Loads what the Settings list shows for each feature, from the
 // same endpoints the feature's own panel uses. Each feature loads on its own, so
 // one slow or failing API leaves the other rows intact.
 
@@ -62,7 +62,7 @@ export function useSettingsStatus() {
 
   const reload = useCallback(() => setVersion((v) => v + 1), []);
 
-  /** Spec 038 §7.2 quick action: stops all agent access; the MCP panel's turn-off, without opening it. */
+  /** Quick action: stops all agent access; the MCP panel's turn-off, without opening it. */
   const turnOffMcp = useCallback(async () => {
     const mcp = snapshot.mcp;
     if (!mcp || mcp === "error") throw new Error("MCP access settings are not loaded.");
@@ -75,7 +75,7 @@ export function useSettingsStatus() {
     reload();
   }, [snapshot.mcp, reload]);
 
-  /** Spec 038 §7.2 quick action: probes every included endpoint once. Returns how many. */
+  /** Quick action: probes every included endpoint once. Returns how many. */
   const sendHeartbeat = useCallback(async () => {
     const result = await client.postAdminHeartbeatSend();
     reload();

@@ -35,7 +35,7 @@ internal static class AmqpMessageConverter
                 Data data => data.Binary,
                 AmqpValue { Value: byte[] bytes } => bytes,
                 null => ReadOnlyMemory<byte>.Empty,
-                _ => throw new NotSupportedException("Spec 027 supports binary Service Bus message bodies only."),
+                _ => throw new NotSupportedException("The emulator supports binary Service Bus message bodies only."),
             },
             // Real Service Bus assigns a broker-side id when the sender omits message-id;
             // NimBus's ResponseService relies on that for responses to MessageId-less

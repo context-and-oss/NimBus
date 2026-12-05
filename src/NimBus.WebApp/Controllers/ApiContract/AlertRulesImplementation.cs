@@ -15,7 +15,7 @@ using AccessRole = NimBus.WebApp.Services.AccessRole;
 namespace NimBus.WebApp.Controllers.ApiContract;
 
 /// <summary>
-/// The alert rules API (Spec 053). Anyone who can read an endpoint sees its rules; only the
+/// The alert rules API. Anyone who can read an endpoint sees its rules; only the
 /// endpoint's Owners (and Site Owners) see where notices go, and only they create, change and
 /// delete rules. Every write is audited, never with a secret. A rule is always loaded by the
 /// endpoint in the URL and its id together, so a rule id from another endpoint is not found.

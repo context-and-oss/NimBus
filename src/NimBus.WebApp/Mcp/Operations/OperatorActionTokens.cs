@@ -17,10 +17,10 @@ namespace NimBus.WebApp.Mcp.Operations;
 /// <param name="TenantId">The caller's tenant, when known.</param>
 /// <param name="ClientId">The OAuth client the caller used, when known.</param>
 /// <param name="Environment">The NimBus environment that issued the token.</param>
-/// <param name="TicketId">For a resubmit by ticket (Spec 044 Phase 3), the ticket; null for one message.</param>
+/// <param name="TicketId">For a resubmit by ticket, the ticket; null for one message.</param>
 /// <param name="Members">For a resubmit by ticket, each eligible message at the version it was previewed.</param>
 /// <param name="ContentHash">
-/// For a resubmit with changes (Spec 035 Phase 3), the SHA-256 of the edited payload that was
+/// For a resubmit with changes, the SHA-256 of the edited payload that was
 /// previewed, so the run can send only that payload.
 /// </param>
 public sealed record OperatorActionGrant(
@@ -102,7 +102,7 @@ public sealed class OperatorActionTokens
     {
         ArgumentNullException.ThrowIfNull(user);
 
-        // Spec 052 §6.8: a key is named after its agent, as caller and as client, so the budget
+        // A key is named after its agent, as caller and as client, so the budget
         // counts per agent and a token prepared under one key works under a sibling key.
         if (NimBus.WebApp.Services.AgentApiKeys.McpAgentKeyDefaults.Read(user) is { } key)
             return (key.Principal, null, key.Principal);

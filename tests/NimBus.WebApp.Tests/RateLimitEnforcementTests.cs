@@ -30,7 +30,7 @@ using NimBus.WebApp.RateLimiting;
 namespace NimBus.WebApp.Tests;
 
 /// <summary>
-/// AC-4 to AC-7, AC-10 and AC-11: what actually happens to a request at, under
+/// What actually happens to a request at, under
 /// and over each limit. Test-only small limits keep these fast and
 /// deterministic; the production values are asserted in
 /// <see cref="RateLimitWiringTests.Defaults_are_the_documented_values"/>.
@@ -40,7 +40,7 @@ namespace NimBus.WebApp.Tests;
 /// HttpContext.User. It stands up its own SignalR, health checks and stub auth
 /// scheme rather than extending HubAuthorizationTestServer, which is internal
 /// sealed, has a fixed Configure with no rate limiting, and is shared with the
-/// spec-010 hub authorization tests.
+/// hub authorization tests.
 /// </para>
 /// </summary>
 [TestClass]
@@ -53,7 +53,7 @@ public class RateLimitEnforcementTests
     [TestMethod]
     public async Task Receive_rejects_exactly_one_request_beyond_permits_plus_queue()
     {
-        // AC-4. Permits 2 + queue 1 = 3 slots; the 4th arrival is rejected.
+        // Permits 2 + queue 1 = 3 slots; the 4th arrival is rejected.
         await using var host = await Host(new()
         {
             ["RateLimiting:AgentReceive:PermitLimit"] = "2",
@@ -117,7 +117,7 @@ public class RateLimitEnforcementTests
     [TestMethod]
     public async Task Receive_under_the_limit_keeps_its_existing_status_codes()
     {
-        // AC-5: the limiter changes no successful-path behaviour.
+        // The limiter changes no successful-path behaviour.
         await using var host = await Host(new() { ["RateLimiting:AgentReceive:PermitLimit"] = "2" });
         using var client = host.AuthenticatedClient();
 
@@ -139,7 +139,7 @@ public class RateLimitEnforcementTests
     [TestMethod]
     public async Task Admin_rejects_requests_beyond_the_window_allowance()
     {
-        // AC-6, against two different bulk routes.
+        // Against two different bulk routes.
         await using var host = await Host(new() { ["RateLimiting:Admin:PermitLimit"] = "2" });
         using var client = host.AuthenticatedClient();
 
@@ -187,7 +187,7 @@ public class RateLimitEnforcementTests
     [TestMethod]
     public async Task Admin_budgets_are_per_user_not_shared()
     {
-        // Without this a single shared bucket would still pass AC-6 while
+        // Without this a single shared bucket would still pass the test above while
         // throttling a whole team, and UserPartitionKey would be untested.
         await using var host = await Host(new() { ["RateLimiting:Admin:PermitLimit"] = "2" });
 
@@ -212,7 +212,6 @@ public class RateLimitEnforcementTests
     [TestMethod]
     public async Task Search_rejects_requests_beyond_the_window_allowance()
     {
-        // AC-7.
         foreach (var route in new[] { "/api/messages/search", "/api/audits/search" })
         {
             await using var host = await Host(new() { ["RateLimiting:Search:PermitLimit"] = "2" });
@@ -273,7 +272,7 @@ public class RateLimitEnforcementTests
     [TestMethod]
     public async Task Health_and_the_hub_are_untouched_while_receive_permits_are_exhausted()
     {
-        // AC-10. Asserting the exact status, not merely "not 429", so the case
+        // Asserting the exact status, not merely "not 429", so the case
         // cannot pass for the 401 reason GridEventsHubAuthorizationTests documents.
         await using var host = await Host(new()
         {
@@ -394,7 +393,7 @@ public class RateLimitEnforcementTests
 
         var connection = host.BuildHubConnection();
         await connection.StartAsync();
-        Assert.AreEqual(HubConnectionState.Connected, connection.State, "The AC-10 case is meaningless unless the hub client really connects.");
+        Assert.AreEqual(HubConnectionState.Connected, connection.State, "The case is meaningless unless the hub client really connects.");
 
         try
         {
@@ -427,7 +426,7 @@ public class RateLimitEnforcementTests
     [TestMethod]
     public async Task Scripted_spa_session_produces_no_throttling_under_production_defaults()
     {
-        // AC-11, made finite: the §5 scripted sequences. 7 admin requests of 60
+        // The scripted sequences, made finite. 7 admin requests of 60
         // and 35 search requests of 120, as one authenticated user, inside one
         // 60-second window.
         await using var host = await Host([]);

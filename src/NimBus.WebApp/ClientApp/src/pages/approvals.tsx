@@ -19,7 +19,7 @@ const TH = "px-3 py-2 text-left font-mono text-[10.5px] font-semibold uppercase 
 const TD = "px-3 py-2.5 align-top text-sm";
 
 /**
- * The Approvals inbox (Spec 051 §3.5): the requests an agent filed for a person to correct a
+ * The Approvals inbox: the requests an agent filed for a person to correct a
  * failed message, on the endpoints the person may act on. Opening one shows it in a side panel;
  * the open request lives in the URL so a notification can link to it.
  */

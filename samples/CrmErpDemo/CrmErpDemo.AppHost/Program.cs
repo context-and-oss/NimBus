@@ -100,7 +100,7 @@ if (isPublish)
         });
 }
 
-// Service Bus source. The in-process NimBus Service Bus emulator (spec 027) is
+// Service Bus source. The in-process NimBus Service Bus emulator is
 // the default, so local/CI demos need neither Azure nor another container. Set
 // `UseEmulator=false` (CLI flag) or `NIMBUS_SB_EMULATOR=false` (env var) to use
 // a real Azure namespace via the connection string in the AppHost's user-secrets.
@@ -245,7 +245,7 @@ var nimbusOps = builder.AddDotnetProject("nimbus-ops", "../../../src/NimBus.WebA
     .WithReference(servicebus)
     .WithEnvironment("NimBus__PlatformType", typeof(CrmErpDemo.Contracts.CrmErpPlatformConfiguration).FullName!)
     .WithEnvironment("NimBus__PlatformAssembly", isPublish ? Path.GetFileName(crmErpContractsPath) : crmErpContractsPath)
-    // Failure classification by agents (Spec 044): an agent connected to /mcp reads a
+    // Failure classification by agents: an agent connected to /mcp reads a
     // failure's evidence and records its classification. NimBus calls no model.
     // Classifications are stored with the message store (SQL).
     .WithEnvironment("NimBus__IntegrationIntelligence__Enabled", "true")
@@ -335,7 +335,7 @@ else
     nimbusOps.WithEnvironment("EnableLocalDevAuthentication", "true");
 }
 
-// Live Flow / Monitor realtime push (spec 020). SQL storage has no Cosmos
+// Live Flow / Monitor realtime push. SQL storage has no Cosmos
 // Change Feed, so point the Resolver's write-path notifier at the WebApp's
 // storage-hook webhook; the WebApp downloads the counts and broadcasts the
 // endpointupdate that the Flow page animates. Best-effort — failures are
@@ -368,7 +368,7 @@ else
         .WithEnvironment("NimBus__Alerts__Mail__Smtp__UseSsl", "false")
         .WithEnvironment("NimBus__Alerts__Mail__From", "nimbus-alerts@crmerp-demo.example")
         .WithEnvironment("NimBus__Alerts__Mail__WebAppUrl", nimbusOps.GetEndpoint("https"));
-    // Alert rules (Spec 053) mail their targets from the WebApp, through the same Mailpit.
+    // Alert rules mail their targets from the WebApp, through the same Mailpit.
     nimbusOps
         .WithEnvironment("NimBus__Alerts__Mail__Smtp__Host", smtp.Property(EndpointProperty.Host))
         .WithEnvironment("NimBus__Alerts__Mail__Smtp__Port", smtp.Property(EndpointProperty.Port))
@@ -459,7 +459,7 @@ var erpAdapter = builder.AddAzureFunctionsProject<Projects.Erp_Adapter_Functions
     .WithExternalHttpEndpoints();
 WithFunctionsServiceBus(erpAdapter);
 
-// The adapter MCP servers (Spec 051 §7, docs/adapter-mcp.md), erp-adapter's at /api/mcp and
+// The adapter MCP servers (docs/adapter-mcp.md), erp-adapter's at /api/mcp and
 // crm-adapter's at /mcp, accept tokens for the deployment's one Entra adapter registration. Given
 // only when the deploy supplies its tenant and client id (adapter-tenant-id, adapter-audience);
 // without them the adapters serve no MCP server, so a local run needs neither. adapter-app-id-uri is
@@ -564,7 +564,7 @@ if (isPublish)
                  .PublishAsAzureContainerApp((_, app) => PinToOneReplica(app));
 }
 
-// Agent Zone (spec 022). The park host subscribes to AgentZoneEndpoint and parks
+// Agent Zone. The park host subscribes to AgentZoneEndpoint and parks
 // every inbound CrmContactCreated as Pending+Handoff. Wired exactly like the
 // Crm.Adapter worker subscriber (WithReference(servicebus) + gate on the
 // provisioner): the AgentZoneEndpoint topology is created by the provisioner —
@@ -582,7 +582,7 @@ var enrichmentAgent = builder.AddDotnetProject("enrichment-agent", "../Enrichmen
     .WithReference(nimbusOps)
     .WaitFor(nimbusOps);
 
-// Regional hubs — the routing-keys showcase (Spec 045). One adapter project, started once per
+// Regional hubs — the routing-keys showcase. One adapter project, started once per
 // hub: each instance serves its own endpoint and receives only the CRM accounts whose country
 // (the routing key) that endpoint claims. The unrouted hub is the unmatched consumer: accounts
 // in a country no hub claims are dead-lettered there with a reason naming the country.
@@ -607,7 +607,7 @@ if (isPublish)
     }
     enrichmentAgent.PublishAsAzureContainerApp((_, app) => PinToOneReplica(app));
 
-    // nimbus-ops requires sign-in in Azure, so the agent needs an agent API key (Spec 039).
+    // nimbus-ops requires sign-in in Azure, so the agent needs an agent API key.
     // An Owner issues it in the deployed nimbus-ops (Settings → Agent keys), so the first
     // deploy has none: the agent then gets 401 and the Agent Zone holds contacts as Pending
     // until a redeploy passes Parameters__enrichment_agent_key. Container Apps refuses empty

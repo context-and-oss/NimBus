@@ -8,7 +8,7 @@ public interface ICrmApiClient
     Task MarkAccountByErpIdDeletedAsync(Guid erpCustomerId, CancellationToken ct);
     Task MarkContactDeletedAsync(Guid contactId, CancellationToken ct);
 
-    // Reads for the adapter MCP server (Spec 051 §7): null when crm-api has no such record.
+    // Reads for the adapter MCP server: null when crm-api has no such record.
     Task<CrmAccountRecord?> GetAccountByErpCustomerIdAsync(Guid erpCustomerId, CancellationToken ct);
     Task<CrmContactRecord?> GetContactAsync(Guid contactId, CancellationToken ct);
 }

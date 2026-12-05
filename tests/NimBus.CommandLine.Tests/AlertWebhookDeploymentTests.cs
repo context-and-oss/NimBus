@@ -156,7 +156,7 @@ public sealed class AlertWebhookDeploymentTests
         var entry = json.RootElement.EnumerateArray().Single();
         Assert.AreEqual("https://agent.example.com/api/triggers", entry.GetProperty("urlPrefix").GetString());
         Assert.AreEqual("https://azuresre.dev", entry.GetProperty("audience").GetString());
-        // Spec 053: the WebApp delivers alert rule notices, so it gets the same prefixes.
+        // The WebApp delivers alert rule notices, so it gets the same prefixes.
         Assert.AreEqual(argument, webApp.Arguments.Single(a => a.StartsWith(name, StringComparison.Ordinal)));
     }
 

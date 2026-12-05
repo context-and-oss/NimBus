@@ -84,7 +84,7 @@ describe("EndpointControlsCard", () => {
     );
   });
 
-  // Spec 038 §6.2: the kill switch and the backlog side by side.
+  // The kill switch and the backlog side by side.
   it("shows each endpoint's counts without double counting", async () => {
     render(
       <EndpointControlsCard

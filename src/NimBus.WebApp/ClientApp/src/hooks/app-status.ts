@@ -130,7 +130,7 @@ export const useStorageProvider = () => {
 // or empty when no ticket system is configured (the Reported column then
 // renders a plain badge without a link).
 /**
- * The ticket link for one endpoint (Spec 044 Phase 3): its own template from its ownership
+ * The ticket link for one endpoint: its own template from its ownership
  * metadata when an Owner set one, else the site's. Undefined while loading or when neither is set.
  */
 export const useEndpointTicketLinkTemplate = (endpointId: string | undefined) => {

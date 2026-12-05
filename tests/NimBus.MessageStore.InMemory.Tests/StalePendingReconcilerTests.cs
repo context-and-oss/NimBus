@@ -8,7 +8,7 @@ using NimBus.Core.Messages;
 namespace NimBus.MessageStore.InMemory.Tests;
 
 /// <summary>
-/// The classification and projection rules of Spec 032 §4.2 (Spec 030 §9 steps 2 and 3), exercised on
+/// The classification and projection rules, exercised on
 /// the incident shape of 2026-09-14 and on every neighbouring shape that must NOT be repaired.
 /// Ported from the EET.Deploy reference tool's RepairRulesTests.
 /// </summary>
@@ -266,7 +266,7 @@ public class StalePendingReconcilerTests
     [TestMethod]
     public void ARescheduledCopySharingTheRowsMessageId_StillCountsAsALaterCopy()
     {
-        // Spec 030 §5.7: ScheduleRedelivery keeps the original MessageId, so a stored copy can share
+        // ScheduleRedelivery keeps the original MessageId, so a stored copy can share
         // the row's LastMessageId. The rule keys on enqueue time alone precisely so this is caught.
         var response = Response("ok-1", ResponseAt);
         var staleCopy = Request("copy-1", StaleCopyAt);
@@ -381,7 +381,7 @@ public class StalePendingReconcilerTests
     // ── Candidate selection ──────────────────────────────────────────────────────────────
 
     [TestMethod]
-    public void CandidateRowTypes_MatchSpec030Section9Step1()
+    public void CandidateRowTypes_AreTheFiveRequestTypes()
     {
         CollectionAssert.AreEquivalent(
             new[]

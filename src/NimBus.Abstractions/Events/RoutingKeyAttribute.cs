@@ -3,8 +3,8 @@ using System;
 namespace NimBus.Core.Events;
 
 /// <summary>
-/// Names the payload property whose value routes a message to the consumers that claim it
-/// (Spec 045). NimBus stamps the value on the message as the <c>RoutingKey</c> application
+/// Names the payload property whose value routes a message to the consumers that claim it.
+/// NimBus stamps the value on the message as the <c>RoutingKey</c> application
 /// property, and a consumer declared with <c>Consumes&lt;TEvent&gt;(routingKeys: …)</c> only
 /// receives the messages whose key it claims.
 /// <code>[RoutingKey(nameof(ErpInstance))]</code>

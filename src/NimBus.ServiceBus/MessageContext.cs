@@ -126,7 +126,7 @@ public class MessageContext : IMessageContext, IMessageDeliveryContext
 
     public string ParentMessageId => _sbMessage.GetUserProperty(UserPropertyName.ParentMessageId) ?? Constants.Self;
 
-    /// <summary>The <c>RoutingKey</c> application property (Spec 045), or null when absent.</summary>
+    /// <summary>The <c>RoutingKey</c> application property, or null when absent.</summary>
     public string? RoutingKey => _sbMessage.GetUserProperty(UserPropertyName.RoutingKey);
 
     public string? InboxMessageId
@@ -687,7 +687,7 @@ public class MessageContext : IMessageContext, IMessageDeliveryContext
         {
             SessionId = SessionId,
             CorrelationId = CorrelationId,
-            // The copy keeps the original MessageId (Spec 030 §5.7). The scheduled copy lands
+            // The copy keeps the original MessageId. The scheduled copy lands
             // behind whatever is already queued in the session, so it can arrive after the
             // outcome it belongs to; the store's stale-write guard recognises it as an
             // already-answered message only if it still carries its own id. It also makes the

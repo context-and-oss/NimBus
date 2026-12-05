@@ -8,7 +8,7 @@ using NimBus.MessageStore.Abstractions;
 
 namespace NimBus.Extensions.IntegrationIntelligence.Tests;
 
-/// <summary>Spec 044 §6.4: an agent records a classification; NimBus validates, scrubs and composes guidance.</summary>
+/// <summary>An agent records a classification; NimBus validates, scrubs and composes guidance.</summary>
 [TestClass]
 public sealed class RecorderTests
 {

@@ -98,7 +98,7 @@ describe("IntelligenceCard", () => {
   });
 
   it("shows a saved result in read-only mode and says agents can't record", async () => {
-    // Spec 043 read-only mode: recording is unavailable, but saved results stay readable.
+    // Read-only mode: recording is unavailable, but saved results stay readable.
     globalThis.fetch = vi.fn()
       .mockResolvedValueOnce(readOnly())
       .mockResolvedValueOnce(new Response(JSON.stringify({ category: "business_rule", categoryConfidence: 0.9, retryLikelihood: 0, changeRequiredLikelihood: 1, externalDependencyLikelihood: 0, guidance: "ChangeLikelyRequired", revision: 2, model: "test", createdAtUtc: "2026-09-20T00:00:00Z" }))) as typeof fetch;
@@ -109,7 +109,7 @@ describe("IntelligenceCard", () => {
   });
 
   it("shows an agent's recording with its provenance, fault origin and rationale as plain text", async () => {
-    // Spec 044 §6.8: an agent result names who recorded it; the rationale is untrusted text.
+    // An agent result names who recorded it; the rationale is untrusted text.
     globalThis.fetch = vi.fn()
       .mockResolvedValueOnce(recordable())
       .mockResolvedValueOnce(new Response(JSON.stringify({

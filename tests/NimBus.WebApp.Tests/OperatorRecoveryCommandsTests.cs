@@ -20,7 +20,7 @@ using NimBus.WebApp.Tests.Mcp;
 namespace NimBus.WebApp.Tests;
 
 /// <summary>
-/// Spec 035 Phase 3: the recovery commands the operator MCP tools run. Each is refused without
+/// The recovery commands the operator MCP tools run. Each is refused without
 /// Contributor on fresh access lists, and a command that changes the bus runs only once its
 /// audit row exists.
 /// </summary>

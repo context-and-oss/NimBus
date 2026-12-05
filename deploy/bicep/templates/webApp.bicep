@@ -18,7 +18,7 @@ var appsettings = concat(settings, secretAppSettings, [
   }
 ])
 
-// Private networking (spec 034). Empty keeps the app off the VNet, as in public mode.
+// Private networking. Empty keeps the app off the VNet, as in public mode.
 param virtualNetworkSubnetId string = ''
 
 @allowed([

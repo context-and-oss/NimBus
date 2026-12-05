@@ -435,7 +435,7 @@ const EventsPanel = (props: EventsPanelProps) => {
   };
 
   // Pending+Handoff entries are healthy in-flight messages but operators retain
-  // manual override (FR-042) — they should expose the same Resubmit/Skip
+  // manual override — they should expose the same Resubmit/Skip
   // actions as the standard actionable statuses.
   const isActionableEvent = (event: api.Event): boolean =>
     isActionableStatus(event.resolutionStatus) || isHandoffEvent(event);

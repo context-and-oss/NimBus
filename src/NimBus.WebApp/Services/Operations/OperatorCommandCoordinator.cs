@@ -29,7 +29,7 @@ namespace NimBus.WebApp.Services.Operations;
 /// <see cref="MessageAuditType.CommandNotSent"/>, and is rethrown.</item>
 /// </list>
 /// A crash between the claim and the publish leaves the row archived with no command sent. For a
-/// journaled command (<see cref="OperatorCommandContext.Journal"/>, Spec 044 Phase 2) the journal
+/// journaled command (<see cref="OperatorCommandContext.Journal"/>) the journal
 /// records each step before it is taken, so the operation reconciler can tell "never sent" from
 /// "maybe sent" and repair the row; the command is published under the operation id so its
 /// response can be found in the Resolver's history.
@@ -49,7 +49,7 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
 
     // What the Web UI offers resubmit and skip on (events-panel ACTIONABLE_STATUSES, plus the
     // Pending+Handoff manual override). The MCP server is narrower: handoff and deferred
-    // recovery are Spec 035 Phase 3.
+    // recovery are the recovery commands (OperatorRecoveryCommands).
     private static readonly FrozenSet<ResolutionStatus> WebAppActionable = FrozenSet.ToFrozenSet(new[]
     {
         ResolutionStatus.Failed, ResolutionStatus.DeadLettered, ResolutionStatus.Unsupported, ResolutionStatus.Deferred,
@@ -397,7 +397,7 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
         Func<Task> publish)
     {
         var journal = context.Journal;
-        // A command decided earlier (Spec 051 §3.6) may run without a request, from the
+        // A command decided earlier may run without a request, from the
         // background task; its audit rows then carry no principal, only the decider's name.
         var decidedBy = string.IsNullOrWhiteSpace(context.DecidedBy) ? null : context.DecidedBy;
         var httpContext = _httpContextAccessor.HttpContext ?? (decidedBy is not null ? new DefaultHttpContext() : null!);

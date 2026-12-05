@@ -148,7 +148,7 @@ SELECT @@ROWCOUNT;";
     Deleted = 0";
 
     /// <summary>
-    /// Writes one status transition. The MATCHED branch carries the Spec 030 stale-write guard,
+    /// Writes one status transition. The MATCHED branch carries the stale-write guard,
     /// transliterated from <see cref="StaleWriteGuard.Allows"/>: keep the two in step — the
     /// conformance suite runs the same cases against this provider and against the rule.
     /// <para>HOLDLOCK (a serializable range lock) makes the write serializable per key. It is the

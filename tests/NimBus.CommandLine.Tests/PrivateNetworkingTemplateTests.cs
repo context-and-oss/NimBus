@@ -6,7 +6,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace NimBus.CommandLine.Tests;
 
 /// <summary>
-/// Pins the private networking rules of spec 034 in the embedded Bicep templates. CI has
+/// Pins the private networking rules in the embedded Bicep templates. CI has
 /// no Bicep compiler, so these are text checks on the templates the CLI ships; compile
 /// them with `az bicep build` when changing them.
 /// </summary>
@@ -40,7 +40,7 @@ public class PrivateNetworkingTemplateTests
 
     /// <summary>
     /// Only the private state closes public access; public and private-transition keep it
-    /// open (spec 034 §5.13), so an existing deployment can add private paths first.
+    /// open, so an existing deployment can add private paths first.
     /// </summary>
     [TestMethod]
     public void Public_access_is_disabled_only_in_the_private_state()
@@ -148,7 +148,7 @@ public class PrivateNetworkingTemplateTests
 
     /// <summary>
     /// The Resolver joins the VNet only after every data-service endpoint exists, so it never
-    /// starts in a network where its dependencies don't resolve (spec 034 §5.13).
+    /// starts in a network where its dependencies don't resolve.
     /// </summary>
     [TestMethod]
     public void Resolver_depends_on_every_data_service_private_endpoint()
@@ -177,7 +177,7 @@ public class PrivateNetworkingTemplateTests
         Assert.Contains("registrationEnabled: false", zones, StringComparison.Ordinal);
     }
 
-    /// <summary>The rollback cleanup deletes only resources carrying this tag (spec 034 §5.13).</summary>
+    /// <summary>The rollback cleanup deletes only resources carrying this tag.</summary>
     [TestMethod]
     public void Network_resources_carry_the_ownership_tag()
     {

@@ -21,8 +21,8 @@ public static class PlatformValidation
 {
     /// <summary>
     /// Validates that every <see cref="Command"/>-derived event type in the catalog has a
-    /// single recipient. Unkeyed: exactly one consumer, declaring no routing keys. Keyed
-    /// (Spec 045 §7): the command class provides a routing key, every consumer is keyed or
+    /// single recipient. Unkeyed: exactly one consumer, declaring no routing keys. Keyed:
+    /// the command class provides a routing key, every consumer is keyed or
     /// unmatched, each key is claimed by exactly one consumer, exactly one consumer is the
     /// unmatched one, and the class doesn't set <see cref="RoutingKeyAttribute.DropUnmatched"/>.
     /// </summary>
@@ -71,7 +71,7 @@ public static class PlatformValidation
     }
 
     /// <summary>
-    /// Validates routing-key declarations (Spec 045 §8): key format, case-only duplicates, an
+    /// Validates routing-key declarations: key format, case-only duplicates, an
     /// endpoint declaring keys and unmatched for one type, a keyed type without an unmatched
     /// consumer (unless its class sets <see cref="RoutingKeyAttribute.DropUnmatched"/>), keys
     /// declared for a type whose class provides no routing key, and a routing-key property that

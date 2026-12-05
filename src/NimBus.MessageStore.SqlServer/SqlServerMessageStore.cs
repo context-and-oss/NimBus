@@ -339,7 +339,7 @@ public sealed class SqlServerMessageStore : INimBusMessageStore, IHeartbeatHisto
 
     public Task<EventSchema> DefineEventType(EventSchema schema) => _eventSchemas.DefineEventType(schema);
 
-    // ───────── Access-control store (spec 026) — implementation in SqlServerAccessControlStore ─────────
+    // ───────── Access-control store — implementation in SqlServerAccessControlStore ─────────
 
     public Task<AccessControlList?> GetSiteAccessControl() => _accessControl.GetSiteAccessControl();
 

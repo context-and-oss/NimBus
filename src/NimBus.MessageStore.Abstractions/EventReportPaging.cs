@@ -7,8 +7,8 @@ using NimBus.MessageStore.States;
 namespace NimBus.MessageStore.Abstractions;
 
 /// <summary>
-/// The order and the continuation token every provider uses to page reported events
-/// (Spec 051 §8). Reports are ordered newest report first, ties broken by event id (ordinal);
+/// The order and the continuation token every provider uses to page reported events.
+/// Reports are ordered newest report first, ties broken by event id (ordinal);
 /// a report without a time sorts as <see cref="DateTime.MinValue"/>. The token is a keyset: the
 /// last row's time and event id, so a page never repeats or skips a report that keeps its marker.
 /// </summary>

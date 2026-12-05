@@ -6,7 +6,7 @@ export interface TopologyMiniMapProps {
   producers: string[];
   /** Consumer endpoint names; rendered as a vertical stack on the right. */
   consumers: string[];
-  /** Spec 045: a routing label per consumer name ("keys 01, 02", "unmatched"). */
+  /** A routing label per consumer name ("keys 01, 02", "unmatched"). */
   consumerNotes?: Record<string, string>;
   /** Center node label (e.g. the event type name). */
   centerLabel: string;

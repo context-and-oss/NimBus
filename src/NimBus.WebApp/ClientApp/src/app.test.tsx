@@ -30,7 +30,7 @@ describe("App", () => {
     expect(screen.getByText("NimBus")).toBeTruthy();
   });
 
-  // Spec 038 §12.1: the Admin page is gone; old links and bookmarks land on Operations.
+  // The Admin page is gone; old links and bookmarks land on Operations.
   it.each(["/Admin", "/admin"])("redirects %s to Operations", async (path) => {
     render(
       <MemoryRouter initialEntries={[path]}>
@@ -43,7 +43,7 @@ describe("App", () => {
     ).toBeTruthy();
   });
 
-  // Spec 038 §5.2: each operation has its own URL.
+  // Each operation has its own URL.
   it("routes an operation's URL to the Operations page", async () => {
     render(
       <MemoryRouter initialEntries={["/Operations/dlq"]}>

@@ -16,7 +16,7 @@ using NimBus.MessageStore.States;
 namespace NimBus.WebApp.Services.Operations;
 
 /// <summary>
-/// The operator operation journal (Spec 044 Phase 2, from Spec 035 Phase 2b). It derives
+/// The operator operation journal. It derives
 /// operation ids from the caller's idempotency key, tracks a command's progress through the
 /// coordinator, counts operations for agent budgets and per-message caps, and reconciles an
 /// operation against the Resolver's history: the stored command message (published under the
@@ -114,7 +114,7 @@ public sealed partial class OperatorOperationJournal
 
     /// <summary>
     /// Takes over an operation whose request stopped before anything was claimed, for a caller
-    /// that is about to run its command (Spec 051 §3.6): the lease starts again and the operation
+    /// that is about to run its command: the lease starts again and the operation
     /// records the version the command now runs against. Null when the operation is no longer
     /// <see cref="OperatorOperationStatus.Accepted"/>: its command ran, or was given up.
     /// </summary>

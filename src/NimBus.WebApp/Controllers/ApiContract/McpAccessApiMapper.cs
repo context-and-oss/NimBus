@@ -81,7 +81,7 @@ internal static class McpAccessApiMapper
         AllowWorkloadClassification = a.AllowWorkloadClassification,
         AllowWorkloadResubmit = a.AllowWorkloadResubmit,
         AllowWorkloadAnnotation = a.AllowWorkloadAnnotation,
-        // An older page omits it, which binds as false: it can never turn keys on (Spec 052 §8).
+        // An older page omits it, which binds as false: it can never turn keys on.
         AllowAgentKeys = a.AllowAgentKeys,
         AllowWorkloadApprovalRequests = a.AllowWorkloadApprovalRequests,
         ApprovalWebhookUrl = a.ApprovalWebhookUrl,

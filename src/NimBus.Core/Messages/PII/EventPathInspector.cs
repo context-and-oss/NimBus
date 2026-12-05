@@ -8,7 +8,7 @@ using Newtonsoft.Json.Serialization;
 
 namespace NimBus.Core.Messages.PII;
 
-/// <summary>What a dotted payload path names in an event class (Spec 051 §4).</summary>
+/// <summary>What a dotted payload path names in an event class.</summary>
 public enum EventPathKind
 {
     /// <summary>One value that is not sensitive: a string, number, boolean, date, GUID or enum.</summary>
@@ -55,8 +55,7 @@ public static partial class EventPathInspector
     /// <summary>
     /// Tells what <paramref name="path"/> names in <paramref name="eventType"/>, and for a
     /// <see cref="EventPathKind.Value"/> gives the path in the payload's own spelling and the type
-    /// the value is read into, so a corrected value can be written as the JSON that type takes
-    /// (Spec 051 §3.6).
+    /// the value is read into, so a corrected value can be written as the JSON that type takes.
     /// </summary>
     /// <param name="eventType">The event class.</param>
     /// <param name="path">A dotted path such as <c>$.Address.Street</c>.</param>

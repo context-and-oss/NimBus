@@ -47,12 +47,12 @@ param identityAdminPassword string = ''
 // webhooks off: the WebApp then refuses webhook subscriptions.
 @secure()
 param alertWebhookSigningKey string = ''
-// Alert rules (Spec 053): the WebApp evaluates rules and calls their webhook targets, so it
+// Alert rules: the WebApp evaluates rules and calls their webhook targets, so it
 // gets the same token prefixes as the Resolver: [{ urlPrefix, audience }]. The WebApp's own
 // identity needs the role at the receiver.
 param alertWebhookBearerTokens array = []
 
-// Alert rules (Spec 053) mail their targets from the WebApp: the same SMTP settings as
+// Alert rules mail their targets from the WebApp: the same SMTP settings as
 // deploy.core.bicep gives the Resolver. Off unless both alertMailSmtpHost and alertMailFrom
 // are set. Pass them on every deploy, like the Resolver's.
 param alertMailSmtpHost string = ''
@@ -88,7 +88,7 @@ param alwaysOnEnabled bool = true
 // a site that has not been created yet.
 param webAppExists bool = false
 
-// Private networking (spec 034). Same meaning as in deploy.core.bicep, which runs
+// Private networking. Same meaning as in deploy.core.bicep, which runs
 // first and, with privateDnsMode 'create', has already created the privatelink zones.
 @allowed([
   'public'
@@ -322,7 +322,7 @@ var identitySettings = identityEnabled ? [
 
 var alertMailEnabled = !empty(alertMailSmtpHost) && !empty(alertMailFrom)
 
-// Alert rules (Spec 053): SMTP for mail targets, the same keys the Resolver reads.
+// Alert rules: SMTP for mail targets, the same keys the Resolver reads.
 var alertMailSettings = alertMailEnabled ? concat([
   {
     name: 'NimBus__Alerts__Mail__Smtp__Host'

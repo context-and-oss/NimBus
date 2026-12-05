@@ -178,7 +178,7 @@ public partial class Startup
             services.AddTransient<IClaimsTransformation, EntraAdminClaimsTransformation>();
         }
 
-        // Spec 039: agents authenticate to /api/agent/* with an API key in every mode. The key
+        // Agents authenticate to /api/agent/* with an API key in every mode. The key
         // scheme is never a default, so a key admits nothing else.
         services.AddNimBusAgentApiKeys();
 
@@ -194,8 +194,8 @@ public partial class Startup
         services.Configure<Microsoft.AspNetCore.Mvc.MvcOptions>(options =>
             options.Conventions.Add(new AllowAnonymousActionsConvention()));
 
-        // Entra/OIDC parity with the Identity cookie's clean-401 behaviour
-        // (spec 010 FR-011/FR-012). When an anonymous, non-bearer request to
+        // Entra/OIDC parity with the Identity cookie's clean-401 behaviour.
+        // When an anonymous, non-bearer request to
         // the SignalR hub or /api/* is challenged, the policy scheme forwards
         // to OpenIdConnect, whose default OnRedirectToIdentityProvider issues a
         // 302 to the IdP — which a SignalR negotiate or SPA fetch cannot follow.
@@ -250,12 +250,12 @@ public partial class Startup
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<IGridEventsHubConnectionTracker, GridEventsHubConnectionTracker>();
         services.AddSingleton<IEndpointUpdateBroadcaster, EndpointUpdateBroadcaster>();
-        // Spec 026: the ACL snapshot cache must be a singleton (the consuming
+        // The ACL snapshot cache must be a singleton (the consuming
         // authorization service is scoped, so a shorter lifetime would never
         // hit); the authorization service memoizes one resolution per request.
         services.AddSingleton<IAccessControlSnapshotProvider, AccessControlSnapshotProvider>();
         services.AddScoped<IEndpointAuthorizationService, EndpointAuthorizationService>();
-        // Spec 008: centralized audit-write contract. Scoped to the request's
+        // Centralized audit-write contract. Scoped to the request's
         // audit workflow; its narrow store dependency resolves to the selected
         // provider singleton.
         // Settings → Audit logging selection. Singleton so its short-TTL cache survives the
@@ -269,7 +269,7 @@ public partial class Startup
         // second settle on another request sees them (per process, not across instances).
         services.AddSingleton(sp => new HandoffSettlementTracker(sp.GetService<TimeProvider>() ?? TimeProvider.System));
         services.AddScoped<NimBus.WebApp.Services.Operations.IOperatorCommands, NimBus.WebApp.Services.Operations.OperatorCommandCoordinator>();
-        // Spec 035 Phase 3: handoff settlement and deferred recovery for the operator MCP tools,
+        // Handoff settlement and deferred recovery for the operator MCP tools,
         // over the same services the Web UI's recovery actions use.
         services.AddScoped(sp => new DeferredTrackingRecovery(
             sp.GetRequiredService<NimBus.MessageStore.Abstractions.IMessageTrackingStore>(),

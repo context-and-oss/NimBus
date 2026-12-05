@@ -27,7 +27,7 @@ param alwaysReadyInstanceCount int = 0
 // Consumption scales each non-HTTP function on its own, under the name 'function:<name>'.
 param alwaysReadyFunctionName string = 'Resolver'
 
-// Private networking (spec 034). Empty keeps the app off the VNet, as in public mode.
+// Private networking. Empty keeps the app off the VNet, as in public mode.
 // Flex Consumption routes all outbound traffic into the integrated VNet by itself and
 // scales on VNet-restricted triggers natively, so no routing or scale-monitoring
 // setting is needed. The subnet must be delegated to Microsoft.App/environments.

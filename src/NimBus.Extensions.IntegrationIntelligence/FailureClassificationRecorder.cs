@@ -7,7 +7,7 @@ using NimBus.MessageStore.Abstractions;
 namespace NimBus.Extensions.IntegrationIntelligence;
 
 /// <summary>
-/// An agent's answers to the current question set for one failed attempt (Spec 044 §6.4). Every
+/// An agent's answers to the current question set for one failed attempt. Every
 /// value is untrusted input: the recorder validates, bounds and scrubs it before anything is stored.
 /// </summary>
 public sealed record FailureClassificationRecording
@@ -74,7 +74,7 @@ public sealed record FailureEvidence(FailureClassificationInput Input, FailureCl
 }
 
 /// <summary>
-/// Records classifications that agents make over MCP (Spec 044 §6.4). It checks Contributor and
+/// Records classifications that agents make over MCP. It checks Contributor and
 /// eligibility, scrubs the rationale like evidence text, composes guidance with the saved
 /// thresholds, and stores one revision through the idempotent operation path of the store.
 /// It calls no model.
@@ -394,7 +394,7 @@ public sealed class FailureClassificationRecorder
         });
         if (!string.IsNullOrWhiteSpace(request.AgentKeyId))
         {
-            // The MCP agent key that recorded it (NimBus Spec 052 §6.9); other rows keep their shape.
+            // The MCP agent key that recorded it; other rows keep their shape.
             var withKey = System.Text.Json.Nodes.JsonNode.Parse(data)!.AsObject();
             withKey["agentKeyId"] = request.AgentKeyId.Trim();
             data = withKey.ToJsonString();

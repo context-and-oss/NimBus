@@ -47,7 +47,7 @@ public class NotificationRouterTests
         Assert.AreEqual(1, critChannel.Received.Count);
     }
 
-    // ── FR-031: short-circuit when no channel qualifies ──────────────────
+    // ── Short-circuit when no channel qualifies ──────────────────
 
     [TestMethod]
     public async Task Route_WhenAllChannelsGatedAbove_DeliversNothing()
@@ -136,7 +136,7 @@ public class NotificationRouterTests
         Assert.AreEqual(50, channel.Received.Count);
     }
 
-    // ── NFR-001: a throwing channel never blocks siblings ────────────────
+    // ── A throwing channel never blocks siblings ────────────────
 
     [TestMethod]
     public async Task Route_ThrowingChannel_DoesNotPreventSiblingDelivery()

@@ -8,7 +8,7 @@ using NimBus.WebApp.Services.Approvals;
 namespace NimBus.WebApp.Tests.Approvals;
 
 /// <summary>
-/// Spec 051 §3.5, §3.6: reading the values an approval request names from a stored payload, and
+/// Reading the values an approval request names from a stored payload, and
 /// writing the values a person entered as the JSON each field's type takes.
 /// </summary>
 [TestClass]

@@ -16,7 +16,7 @@ public static class McpAuthenticationSchemes
     public const string Challenge = "NimBusMcpChallenge";
 
     /// <summary>
-    /// The policy scheme the MCP policy names in Entra mode (Spec 052 §6.2). It forwards a request
+    /// The policy scheme the MCP policy names in Entra mode. It forwards a request
     /// that carries an MCP agent key to the key scheme, when the deployment allows keys, and
     /// everything else to <see cref="Bearer"/>; so one request is authenticated by exactly one scheme.
     /// </summary>
@@ -49,7 +49,7 @@ public static class McpOperatorPermissions
     /// </summary>
     public const string PayloadReadScope = "nimbus.payload.read";
 
-    /// <summary>Delegated scope for <c>nimbus_resubmit_message</c> (Spec 035 Phase 2a).</summary>
+    /// <summary>Delegated scope for <c>nimbus_resubmit_message</c>.</summary>
     public const string ResubmitScope = "nimbus.resubmit";
 
     /// <summary>Delegated scope for <c>nimbus_skip_message</c>.</summary>
@@ -62,29 +62,29 @@ public static class McpOperatorPermissions
     public const string ClassifyScope = "nimbus.classify";
 
     /// <summary>
-    /// Delegated scope for <c>nimbus_settle_handoff</c> (Spec 035 Phase 3). The Phase 3 scopes
+    /// Delegated scope for <c>nimbus_settle_handoff</c>. The Phase 3 scopes
     /// have no workload app role: these tools stay with a person's agent.
     /// </summary>
     public const string SettleScope = "nimbus.settle";
 
-    /// <summary>Delegated scope for <c>nimbus_reprocess_deferred</c> and <c>nimbus_skip_deferred_tracking</c> (Spec 035 Phase 3).</summary>
+    /// <summary>Delegated scope for <c>nimbus_reprocess_deferred</c> and <c>nimbus_skip_deferred_tracking</c>.</summary>
     public const string RecoverScope = "nimbus.recover";
 
     /// <summary>
-    /// Delegated scope for <c>nimbus_resubmit_with_changes</c> (Spec 035 Phase 3). It adds to, and
+    /// Delegated scope for <c>nimbus_resubmit_with_changes</c>. It adds to, and
     /// never replaces, the Contributor and PiiReader grants.
     /// </summary>
     public const string EditScope = "nimbus.edit";
 
     /// <summary>
-    /// Application role for workloads that record failure classifications (Spec 044 §6.6). It
+    /// Application role for workloads that record failure classifications. It
     /// admits <c>nimbus_record_classification</c> only, and only while the Owner allows it; it
     /// changes no message.
     /// </summary>
     public const string ClassifyRole = "Nimbus.Workload.Classify";
 
     /// <summary>
-    /// Application role for workloads that resubmit failed messages unattended (Spec 044 Phase 2).
+    /// Application role for workloads that resubmit failed messages unattended.
     /// It admits <c>nimbus_prepare_action</c> and <c>nimbus_resubmit_message</c> only, only while
     /// the Owner allows it and the operation journal is available, and within the budget and
     /// per-message cap. There is no role for skip.
@@ -92,13 +92,12 @@ public static class McpOperatorPermissions
     public const string ResubmitRole = "Nimbus.Workload.Resubmit";
 
     /// <summary>
-    /// Application role for workloads that mark messages reported with a ticket id (Spec 044
-    /// Phase 3). It admits <c>nimbus_set_message_reported</c> only, while the Owner allows it.
+    /// Application role for workloads that mark messages reported with a ticket id. It admits <c>nimbus_set_message_reported</c> only, while the Owner allows it.
     /// </summary>
     public const string AnnotateRole = "Nimbus.Workload.Annotate";
 
     /// <summary>
-    /// Application role for workloads that file approval requests (Spec 051 §3.8). It admits
+    /// Application role for workloads that file approval requests. It admits
     /// <c>nimbus_request_approval</c> only, while the Owner allows it. A request changes no
     /// message: a person supplies the corrected values and decides. A person's agent uses
     /// <see cref="EditScope"/> instead.
@@ -139,8 +138,8 @@ public static class McpOperatorPermissions
     }
 
     /// <summary>
-    /// True when <paramref name="user"/> holds the observe scope or app role, or is an MCP agent key
-    /// (Spec 052), which always holds observe.
+    /// True when <paramref name="user"/> holds the observe scope or app role, or is an MCP agent key,
+    /// which always holds observe.
     /// </summary>
     public static bool CanObserve(ClaimsPrincipal user)
     {
@@ -152,7 +151,7 @@ public static class McpOperatorPermissions
 
     /// <summary>
     /// True when <paramref name="user"/> is a workload (no <c>scp</c>) holding <paramref name="role"/>:
-    /// an Entra app role, or for an MCP agent key the matching permission of its grant (Spec 052 §6.4).
+    /// an Entra app role, or for an MCP agent key the matching permission of its grant.
     /// </summary>
     public static bool IsWorkloadWithRole(ClaimsPrincipal user, string role)
     {

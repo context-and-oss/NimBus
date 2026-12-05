@@ -9,7 +9,7 @@ using NimBus.Testing.Conformance;
 namespace NimBus.ServiceBus.Tests;
 
 /// <summary>
-/// Service Bus concrete subclass of the FR-085 conformance harness. Skips
+/// Service Bus concrete subclass of the instrumentation conformance harness. Skips
 /// (Inconclusive) when no <c>NIMBUS_SERVICEBUS_TEST_CONNECTION</c> environment
 /// variable is set so CI without a real namespace stays green; runs the full
 /// publish→consume conformance check against the configured namespace

@@ -5,7 +5,7 @@ using NimBus.MessageStore.States;
 namespace NimBus.WebApp.Services.AlertRules;
 
 /// <summary>
-/// Previews an alert rule before it is saved (Spec 053 Phase 3): its value now, and for the
+/// Previews an alert rule before it is saved: its value now, and for the
 /// conditions message history replays exactly — failure occurrences and silence — when it would
 /// have fired in the last 24 hours. The replay runs the evaluator's state machine minute by minute,
 /// so the periods honour the fire-after and resolve times as the real evaluator would.

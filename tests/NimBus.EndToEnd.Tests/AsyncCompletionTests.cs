@@ -8,17 +8,17 @@ using NimBus.SDK.EventHandlers;
 namespace NimBus.EndToEnd.Tests;
 
 /// <summary>
-/// End-to-end coverage for the PendingHandoff outcome (issue #15 / spec 002).
+/// End-to-end coverage for the PendingHandoff outcome (issue #15).
 ///
-/// Test 1 (SC-008) — handler signals PendingHandoff, siblings defer, the
+/// Test 1 — handler signals PendingHandoff, siblings defer, the
 /// Manager completes the handoff, and deferred siblings replay in FIFO.
-/// Critically asserts the user handler is NOT re-invoked on settlement (SC-003).
+/// Critically asserts the user handler is NOT re-invoked on settlement.
 ///
-/// Test 2 (SC-009) — handler signals PendingHandoff, the Manager fails the
+/// Test 2 — handler signals PendingHandoff, the Manager fails the
 /// handoff carrying DMF-shaped error text. Asserts the operator-supplied
-/// errorText is preserved verbatim on the resulting ErrorResponse audit row
-/// (SC-004 / NFR-004), then drives an operator Skip and asserts siblings
-/// replay through the existing skip flow (SC-006).
+/// errorText is preserved verbatim on the resulting ErrorResponse audit row,
+/// then drives an operator Skip and asserts siblings
+/// replay through the existing skip flow.
 ///
 /// Settlement messages (HandoffCompletedRequest / HandoffFailedRequest) are
 /// constructed directly to mirror what <c>NimBus.Manager.ManagerClient</c>
@@ -35,7 +35,7 @@ public class AsyncCompletionTests
     {
         // Arrange — handler that hands off the FIRST event it sees, returns
         // normally on subsequent invocations. Records every call so we can
-        // verify the original event is NOT re-invoked on settlement (SC-003).
+        // verify the original event is NOT re-invoked on settlement.
         const string sessionId = "session-handoff-complete";
         var fixture = new EndToEndFixture();
         var handler = new HandoffOnFirstHandler
@@ -101,7 +101,7 @@ public class AsyncCompletionTests
         await fixture.DeliverAll();
 
         // Assert — the original event flips to Completed without re-invoking
-        // the user handler (SC-003).
+        // the user handler.
         Assert.AreEqual(1, handler.HandleCalls,
             "HandoffCompleted must NOT re-invoke the user handler on the original event.");
         Assert.IsTrue(fixture.ResponseBus.SentMessages.Any(r =>
@@ -189,7 +189,7 @@ public class AsyncCompletionTests
     {
         // Sister test of the CompleteAsync case above — IHandoffClient.FailAsync
         // must produce an ErrorResponse whose ErrorText carries the operator-
-        // supplied message verbatim (SC-004 / NFR-004).
+        // supplied message verbatim.
         const string sessionId = "session-handoff-client-fail";
         const string dmfErrorText = "DMF rejected: missing mandatory address line";
         const string dmfErrorType = "DmfValidationError";
@@ -293,7 +293,7 @@ public class AsyncCompletionTests
             .LastOrDefault();
         Assert.IsNotNull(errorResponse, "FailHandoff should produce an ErrorResponse to the Resolver.");
 
-        // SC-004 / NFR-004: errorText is preserved verbatim. ErrorType wraps
+        // ErrorText is preserved verbatim. ErrorType wraps
         // a synthetic HandoffFailedException by intent — see ADR-012.
         var errorContent = errorResponse.MessageContent?.ErrorContent;
         Assert.IsNotNull(errorContent, "ErrorContent must be populated.");
@@ -303,7 +303,7 @@ public class AsyncCompletionTests
 
         // Act 2 — operator-initiated Skip on the failed handoff entry,
         // mirroring ManagerClient.Skip. Existing skip → unblock → replay flow
-        // must work without modification (SC-006).
+        // must work without modification.
         var skipRequest = CreateSkipRequest(
             sessionId,
             pendingEventId,

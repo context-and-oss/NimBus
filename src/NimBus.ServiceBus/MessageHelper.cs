@@ -25,7 +25,7 @@ public static class MessageHelper
             result.ApplicationProperties[UserPropertyName.From.ToString()] = message.From;
         result.ApplicationProperties[UserPropertyName.EventTypeId.ToString()] =  message.EventTypeId ?? message.MessageContent?.EventContent?.EventTypeId;
 
-        // Spec 045: forward rules filter on the routing key, so it is written only when the
+        // Forward rules filter on the routing key, so it is written only when the
         // message has one. A keyless message looks exactly as it did before routing keys.
         if (!string.IsNullOrEmpty(message.RoutingKey))
             result.ApplicationProperties[UserPropertyName.RoutingKey.ToString()] = message.RoutingKey;
@@ -102,7 +102,7 @@ public static class MessageHelper
             result.ApplicationProperties[UserPropertyName.CloudEventSubject.ToString()] = message.CloudEventSubject;
 
         // W3C trace propagation: traceparent (and optional tracestate) is the
-        // canonical format on every transport (FR-030). Legacy Diagnostic-Id is
+        // canonical format on every transport. Legacy Diagnostic-Id is
         // not written or read by NimBus.
         var (traceParent, traceState) = W3CMessagePropagator.CaptureCurrent();
         if (!string.IsNullOrEmpty(traceParent))

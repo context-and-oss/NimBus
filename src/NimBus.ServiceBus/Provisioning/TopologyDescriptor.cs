@@ -12,13 +12,13 @@ namespace NimBus.ServiceBus.Provisioning;
 public sealed record ExpectedRule(string Name, string Filter, string? Action = null)
 {
     /// <summary>
-    /// The routing-key shape of a forward rule (Spec 045), or null for a rule that doesn't
+    /// The routing-key shape of a forward rule, or null for a rule that doesn't
     /// filter on a routing key. The provisioner uses it to widen a rule before narrowing it.
     /// </summary>
     public RoutingRule? Routing { get; init; }
 }
 
-/// <summary>How a forward rule filters on the routing key (Spec 045).</summary>
+/// <summary>How a forward rule filters on the routing key.</summary>
 public enum RoutingRuleMode
 {
     /// <summary>The consumer takes only the listed keys.</summary>
@@ -29,7 +29,7 @@ public enum RoutingRuleMode
 }
 
 /// <summary>
-/// The routing-key part of a forward rule (Spec 045). For <see cref="RoutingRuleMode.Keyed"/>,
+/// The routing-key part of a forward rule. For <see cref="RoutingRuleMode.Keyed"/>,
 /// <see cref="Keys"/> are the keys the consumer takes; for <see cref="RoutingRuleMode.Unmatched"/>,
 /// the keys other consumers claim, which the rule excludes. Keys are distinct and in ordinal order.
 /// </summary>
@@ -54,7 +54,7 @@ public sealed record RoutingRule(RoutingRuleMode Mode, IReadOnlyList<string> Key
 }
 
 /// <summary>
-/// One event type a consumer takes from a producer, with its routing-key shape (Spec 045);
+/// One event type a consumer takes from a producer, with its routing-key shape;
 /// <paramref name="Routing"/> is null for an unkeyed consumer.
 /// </summary>
 /// <param name="EventTypeId">The event type id; also the forward rule's name.</param>
@@ -118,7 +118,7 @@ public static class TopologyDescriptor
     /// <summary>Suffix of the per-endpoint request/reply subscription.</summary>
     public const string ReplySubscriptionSuffix = "-reply";
 
-    /// <summary>Subscription-name prefix for dynamically-typed forwards (spec 022 D5).</summary>
+    /// <summary>Subscription-name prefix for dynamically-typed forwards.</summary>
     public const string DynamicForwardPrefix = "AgentDyn-";
 
     /// <summary>
@@ -175,7 +175,7 @@ public static class TopologyDescriptor
     public static string ForwardFilter(string eventTypeId) =>
         $"user.EventTypeId = '{eventTypeId}' AND user.MessageType = '{nameof(MessageType.EventRequest)}' AND user.From IS NULL";
 
-    // ───────────────────────── Routing keys (Spec 045) ─────────────────────────
+    // ───────────────────────── Routing keys ─────────────────────────
 
     /// <summary>The Service Bus SQL filter limit.</summary>
     public const int MaxFilterLength = 1024;
@@ -265,7 +265,7 @@ public static class TopologyDescriptor
 
     /// <summary>
     /// The filter a forward rule holds between the widen and narrow passes of
-    /// <c>nb topology apply</c> (Spec 045 §4): it takes every message either the existing or
+    /// <c>nb topology apply</c>: it takes every message either the existing or
     /// the final filter takes, so no message is unrouted while keys move. A keyed rule takes
     /// the union of old and new keys; an unmatched rule excludes only the keys excluded both
     /// before and after. An existing filter not in canonical form, or a change of mode, widens
@@ -531,7 +531,7 @@ public static class TopologyDescriptor
 
     /// <summary>
     /// The forwarder subscription a producing topic carries for one consuming endpoint, with
-    /// each event type's routing-key shape (Spec 045). Rule names are the event type ids, so a
+    /// each event type's routing-key shape. Rule names are the event type ids, so a
     /// change of keys updates a rule in place.
     /// </summary>
     public static ExpectedSubscription ConsumerForwarderSubscription(
@@ -557,7 +557,7 @@ public static class TopologyDescriptor
     }
 
     /// <summary>
-    /// The forwarder subscription for dynamically-typed events (spec 022 D5), which
+    /// The forwarder subscription for dynamically-typed events, which
     /// the compiled producer/consumer loop cannot derive.
     /// </summary>
     public static ExpectedSubscription DynamicForwardSubscription(
@@ -609,7 +609,7 @@ public static class TopologyDescriptor
         // produces itself is excluded: it would collide with its own terminal
         // subscription above, and Service Bus rejects a subscription forwarding to its
         // own topic anyway.
-        // Each rule carries the consumer's routing-key shape for that event type (Spec 045).
+        // Each rule carries the consumer's routing-key shape for that event type.
         var eventTypesByConsumer = new Dictionary<string, List<ForwardedEventType>>(StringComparer.Ordinal);
         foreach (var eventType in endpoint.EventTypesProduced.OrderBy(eventType => eventType.Id, StringComparer.Ordinal))
         {

@@ -1,4 +1,4 @@
-// Spec 037 — Settings → MCP access. Types mirror the /api/admin/mcp/* contract in
+// Settings → MCP access. Types mirror the /api/admin/mcp/* contract in
 // api-spec.yaml; the change list and the access preview mirror the server rules
 // (McpAccessRules, McpAccessPolicy) for display only. The server stays authoritative.
 
@@ -17,25 +17,25 @@ export interface McpSettings {
   enabled: boolean;
   capabilities: {
     payloads: boolean; report: boolean; classify: boolean; resubmit: boolean; skip: boolean;
-    /** Spec 035 Phase 3. Off unless a site Owner turns it on; a missing value is off. */
+    /** Off unless a site Owner turns it on; a missing value is off. */
     settleHandoffs?: boolean;
-    /** Spec 035 Phase 3. Off unless a site Owner turns it on; a missing value is off. */
+    /** Off unless a site Owner turns it on; a missing value is off. */
     recoverDeferred?: boolean;
-    /** Spec 035 Phase 3. Off unless a site Owner turns it on; a missing value is off. */
+    /** Off unless a site Owner turns it on; a missing value is off. */
     editPayloads?: boolean;
   };
   allowWorkloads: boolean;
-  /** Spec 044: workloads with the Nimbus.Workload.Classify app role may record classifications. Effective only with allowWorkloads. */
+  /** Workloads with the Nimbus.Workload.Classify app role may record classifications. Effective only with allowWorkloads. */
   allowWorkloadClassification?: boolean;
-  /** Spec 044 Phase 2: workloads with the Nimbus.Workload.Resubmit app role may resubmit unattended. Effective only with allowWorkloads. */
+  /** Workloads with the Nimbus.Workload.Resubmit app role may resubmit unattended. Effective only with allowWorkloads. */
   allowWorkloadResubmit?: boolean;
-  /** Spec 044 Phase 3: workloads with the Nimbus.Workload.Annotate app role may mark messages reported. */
+  /** Workloads with the Nimbus.Workload.Annotate app role may mark messages reported. */
   allowWorkloadAnnotation?: boolean;
-  /** Agent API keys issued for MCP may connect as workloads (Spec 052). Off by default. */
+  /** Agent API keys issued for MCP may connect as workloads. Off by default. */
   allowAgentKeys?: boolean;
-  /** Spec 051: workloads with the Nimbus.Workload.RequestApproval app role may file approval requests. Effective only with allowWorkloads. Off by default. */
+  /** Workloads with the Nimbus.Workload.RequestApproval app role may file approval requests. Effective only with allowWorkloads. Off by default. */
   allowWorkloadApprovalRequests?: boolean;
-  /** Spec 051: the https address of a Teams webhook told about a new approval request. Empty for none. */
+  /** The https address of a Teams webhook told about a new approval request. Empty for none. */
   approvalWebhookUrl?: string | null;
   /** Resubmits per workload client in a rolling 24 hours (0-500, default 20). */
   workloadResubmitsPerDay?: number | null;
@@ -60,7 +60,7 @@ export interface McpDeployment {
   authority?: string | null;
   allowedOrigins: string[];
   rateLimitsEnabled: boolean;
-  /** Whether the deployment accepts agent API keys on /mcp (NimBus__Mcp__AgentKeys__Enabled, Spec 052). */
+  /** Whether the deployment accepts agent API keys on /mcp (NimBus__Mcp__AgentKeys__Enabled). */
   agentKeysEnabled?: boolean;
   requestLimit: WindowLimit;
   mutationLimit: WindowLimit;
@@ -92,7 +92,7 @@ export interface McpActivityItem {
   atUtc: string; kind: "action" | "refused" | "settings"; type: string;
   endpointId?: string | null; eventId?: string | null; auditor?: string | null;
   clientId?: string | null; reason?: string | null; detail?: string | null;
-  /** The MCP agent key the call came with (Spec 052); null for Entra callers. */
+  /** The MCP agent key the call came with; null for Entra callers. */
   agentKeyId?: string | null;
 }
 export interface McpActivity {
@@ -167,7 +167,7 @@ const listChanges = (before: string[], after: string[], added: (v: string) => Mc
 export const WORKLOAD_RESUBMITS_PER_DAY = 20;
 export const WORKLOAD_RESUBMITS_PER_MESSAGE = 2;
 
-/** The differences from `a` to `b`, each marked as widening or narrowing access (Spec 037 §6.4). */
+/** The differences from `a` to `b`, each marked as widening or narrowing access. */
 export function describeChanges(a: McpSettings, b: McpSettings): McpChange[] {
   const out: McpChange[] = [];
   const add = (text: string, widens: boolean) => out.push({ text, widens });
@@ -287,13 +287,13 @@ export const PERSONAS: Record<Persona, { label: string; delegated: boolean; cont
   contributor: { label: "Contributor", delegated: true, contributor: true, pii: false },
   pii: { label: "Contributor + PiiReader", delegated: true, contributor: true, pii: true },
   workload: { label: "Workload", delegated: false, contributor: false, pii: false },
-  // Spec 052: an MCP agent key is a workload whose grant stands in for the app roles.
+  // An MCP agent key is a workload whose grant stands in for the app roles.
   agentKey: { label: "Agent key", delegated: false, contributor: false, pii: false },
 };
 
 export interface PreviewRow { name: string; allowed: boolean; why: string }
 
-/** The Spec 035 Phase 3 capabilities: delegated callers only, never a workload. */
+/** The recovery capabilities: delegated callers only, never a workload. */
 const RECOVERY_KEYS: CapabilityKey[] = ["settleHandoffs", "recoverDeferred", "editPayloads"];
 
 /** What a caller of the given kind could use under `s` — a preview of the server's rules. */
@@ -307,18 +307,18 @@ export function previewAccess(s: McpSettings, d: McpDeployment, persona: Persona
     : !s.allowAgentKeys ? "agent keys off" : undefined;
   const gate = d.mode === "disabled" ? "not set up" : !s.enabled ? "endpoint off" : keyGate ?? (!p.delegated && !s.allowWorkloads ? "workloads off" : undefined);
   const rows: PreviewRow[] = [{ name: `${READ_TOOL_COUNT} read tools`, allowed: !gate, why: gate ?? (local ? "Reader" : p.delegated ? "nimbus.observe" : isKey ? "agent key" : "Nimbus.Workload.Observe role") }];
-  // The grant of an MCP key stands in for the workload app role (Spec 052 §6.6).
+  // The grant of an MCP key stands in for the workload app role.
   const holder = (role: string) => (isKey ? "key grant + switch" : `${role} role`);
   const cap = (name: string, key: CapabilityKey): PreviewRow => {
     if (gate) return { name, allowed: false, why: gate };
     if (!s.capabilities[key]) return { name, allowed: false, why: "switched off here" };
     if (key === "classify" && !classifyAvailable) return { name, allowed: false, why: "Failure intelligence off" };
-    // Spec 044 §6.6: a workload may record classifications with the Nimbus.Workload.Classify role, when allowed here.
+    // A workload may record classifications with the Nimbus.Workload.Classify role, when allowed here.
     if (!p.delegated && key === "classify")
       return s.allowWorkloadClassification
         ? { name, allowed: true, why: `${holder("Nimbus.Workload.Classify")} + Contributor` }
         : { name, allowed: false, why: "workload recording off" };
-    // Spec 044 Phase 2: a workload may resubmit with the Nimbus.Workload.Resubmit role, within its budget, when allowed here. Never skip.
+    // A workload may resubmit with the Nimbus.Workload.Resubmit role, within its budget, when allowed here. Never skip.
     if (!p.delegated && key === "report")
       return s.allowWorkloadAnnotation
         ? { name, allowed: true, why: `${holder("Nimbus.Workload.Annotate")} + Contributor` }
@@ -327,7 +327,7 @@ export function previewAccess(s: McpSettings, d: McpDeployment, persona: Persona
       return s.allowWorkloadResubmit
         ? { name, allowed: true, why: `${holder("Nimbus.Workload.Resubmit")} + Contributor, within budget` }
         : { name, allowed: false, why: "unattended resubmits off" };
-    // Spec 035 Phase 3: the recovery tools stay with the agent of a person.
+    // The recovery tools stay with the agent of a person.
     if (!p.delegated && RECOVERY_KEYS.includes(key)) return { name, allowed: false, why: "workloads never recover" };
     if (!p.delegated) return { name, allowed: false, why: key === "payloads" ? "no app role for payloads" : key === "skip" ? "workloads never skip" : "workloads can't change" };
     if (key === "payloads") return p.pii ? { name, allowed: true, why: local ? "PiiReader" : "scope + PiiReader" } : { name, allowed: false, why: "needs PiiReader" };

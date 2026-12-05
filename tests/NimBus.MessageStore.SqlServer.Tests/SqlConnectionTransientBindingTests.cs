@@ -18,7 +18,7 @@ namespace NimBus.MessageStore.SqlServer.Tests;
 ///
 /// <para>These tests read back the method C# actually bound for a <see cref="SqlConnection"/>
 /// receiver. They fail at the moment a store starts using an unshielded Dapper method — which is
-/// what happened when the Spec 030 MERGE moved from <c>ExecuteAsync</c> to
+/// what happened when the stale-write guard's MERGE moved from <c>ExecuteAsync</c> to
 /// <c>QuerySingleAsync</c>.</para>
 /// </summary>
 [TestClass]
@@ -27,7 +27,7 @@ public sealed class SqlConnectionTransientBindingTests
     [TestMethod]
     public void QuerySingleAsync_binds_to_the_translating_overload()
     {
-        // The Spec 030 stale-write guard reads its applied/refused answer from SELECT @@ROWCOUNT,
+        // The stale-write guard reads its applied/refused answer from SELECT @@ROWCOUNT,
         // and the same statement now takes a HOLDLOCK range lock, which makes deadlocks likelier.
         AssertTranslated<int>(connection => connection.QuerySingleAsync<int>("SELECT 1"));
     }

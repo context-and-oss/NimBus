@@ -16,7 +16,7 @@ using AccessRole = NimBus.WebApp.Services.AccessRole;
 namespace NimBus.WebApp.Controllers.ApiContract;
 
 /// <summary>
-/// Site- and endpoint-scoped role management (spec 026). Mutations are
+/// Site- and endpoint-scoped role management. Mutations are
 /// read-modify-write against <see cref="IAccessControlStore"/>, audited as
 /// GrantRole/RevokeRole, and bump the snapshot cache so grants take effect on
 /// the next request of this instance.
@@ -101,7 +101,7 @@ public partial class AccessControlImplementation : IAccessControlApiController
         => MutateEndpointAsync(body, endpointId, grant: false);
 
     /// <summary>
-    /// Spec 052 §6.7: an <c>agent:&lt;agentId&gt;</c> entry names an MCP agent key's agent. It must
+    /// An <c>agent:&lt;agentId&gt;</c> entry names an MCP agent key's agent. It must
     /// name a valid agent id, and may be a Reader or Contributor but never an Owner or PiiReader.
     /// Other entries are not newly validated. Null when <paramref name="entry"/> is acceptable.
     /// </summary>

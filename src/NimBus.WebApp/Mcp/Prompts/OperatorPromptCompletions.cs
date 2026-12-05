@@ -5,7 +5,7 @@ using NimBus.WebApp.Mcp.Operations;
 namespace NimBus.WebApp.Mcp.Prompts;
 
 /// <summary>
-/// Completions for the operator prompts' arguments (Spec 046 §5): the fixed values each prompt
+/// Completions for the operator prompts' arguments: the fixed values each prompt
 /// validates against, and the endpoints the caller can read. Event ids are not completed. A
 /// completion reads the platform model and the caller's roles, never the message store, and is
 /// not audited; the prompt access filter answers nothing for a prompt the caller can't list.

@@ -7,7 +7,7 @@ using NimBus.MessageStore.States;
 namespace NimBus.WebApp.Services;
 
 /// <summary>
-/// Validates and normalises an endpoint's record bindings (Spec 051 §5). A caller takes the key
+/// Validates and normalises an endpoint's record bindings. A caller takes the key
 /// from the redacted payload at the binding's path, so a path is a plain dotted path, never a
 /// query: no wildcards, indexes, filters or recursive descent.
 /// </summary>

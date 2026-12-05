@@ -4,7 +4,7 @@ using NimBus.MessageStore.States;
 namespace NimBus.WebApp.Mcp.Operations;
 
 /// <summary>
-/// One option a tool result offers the user (Spec 046 §3): which tool to call next and with which
+/// One option a tool result offers the user: which tool to call next and with which
 /// arguments. A hint only: the tool it names authorizes, audits and rate-limits the call itself.
 /// </summary>
 /// <param name="Id">Stable within the result: investigate, resubmit, skip, report, classify, run, check, open_web_ui, resubmit_ticket, settle_handoff, reprocess_deferred, skip_deferred_tracking or resubmit_with_changes.</param>
@@ -20,7 +20,7 @@ public sealed record NextAction(
     IReadOnlyList<string> Needs, bool Confirm, string? Url = null);
 
 /// <summary>
-/// Builds the <see cref="NextAction"/> lists of the operator tools (Spec 046 §3). Every input is an
+/// Builds the <see cref="NextAction"/> lists of the operator tools. Every input is an
 /// id, a version, a token or an enum: there is no parameter through which error text, log text or
 /// payload values could reach a label. Options come from checks the caller already passed
 /// (<see cref="OperatorActionAccess.EligibleActionsAsync"/>); an option the caller can't run is
@@ -83,7 +83,7 @@ public static class OperatorNextActions
         /// <summary>Check an operation.</summary>
         public const string Check = "Check the outcome";
 
-        /// <summary>Settle a pending handoff (Spec 035 Phase 3).</summary>
+        /// <summary>Settle a pending handoff.</summary>
         public const string SettleHandoff = "Complete or fail this pending handoff";
 
         /// <summary>Reprocess the deferred messages of a session.</summary>
@@ -146,7 +146,7 @@ public static class OperatorNextActions
         NextAction? resubmit = null, skip = null;
         if (messageVersion is not null && Has(eligibleActions, OperatorAction.Resubmit))
             resubmit = Prepare("resubmit", Labels.Resubmit, Kinds.Change, endpointId, eventId, messageVersion, isWorkload);
-        // A workload never skips (Spec 044 Phase 2); its scope check already says so.
+        // A workload never skips; its scope check already says so.
         if (messageVersion is not null && !isWorkload && Has(eligibleActions, OperatorAction.Skip))
             skip = Prepare("skip", Labels.Skip, Kinds.Destructive, endpointId, eventId, messageVersion, isWorkload: false);
 
@@ -157,7 +157,7 @@ public static class OperatorNextActions
             ? Option("report", Labels.Report, Kinds.Change, "nimbus_set_message_reported",
                 Args(("endpointId", endpointId), ("eventId", eventId), ("reported", true)), [.. ChangeNeeds, "ticketId"], confirm: !isWorkload)
             : null;
-        // Spec 035 Phase 3: the recovery actions, for the agent of a person only. Eligibility
+        // The recovery actions, for the agent of a person only. Eligibility
         // already says whether the Owner switched each on and the caller holds its scope and role.
         NextAction? settle = null, reprocess = null, skipTracking = null, edit = null;
         if (messageVersion is not null && !isWorkload)
@@ -262,7 +262,7 @@ public static class OperatorNextActions
             OperatorOperationStatus.Succeeded or OperatorOperationStatus.Refused => [],
             // The message read again offers what may be done now, through the same checks.
             OperatorOperationStatus.Failed or OperatorOperationStatus.NotSent => [readAgain],
-            // A person decides; never offer a resubmit (Spec 044 Phase 2).
+            // A person decides; never offer a resubmit.
             OperatorOperationStatus.OutcomeUnknown => webUiUrl is null ? [] : [WebUi(webUiUrl)],
             OperatorOperationStatus.Dispatched when parked => [Check(operationId), readAgain],
             _ => [Check(operationId)],

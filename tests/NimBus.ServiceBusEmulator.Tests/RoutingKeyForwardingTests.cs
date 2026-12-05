@@ -10,7 +10,7 @@ using NimBus.ServiceBusEmulator.Broker;
 namespace NimBus.ServiceBusEmulator.Tests;
 
 /// <summary>
-/// Spec 045 end to end on the in-process broker: the descriptor's routing-key rules, loaded into
+/// Routing keys end to end on the in-process broker: the descriptor's routing-key rules, loaded into
 /// the emulator, send each published key to exactly one consumer, and everything unclaimed or
 /// keyless to the unmatched consumer.
 /// </summary>

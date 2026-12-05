@@ -10,7 +10,7 @@ using Api = NimBus.WebApp.ManagementApi;
 namespace NimBus.WebApp.Controllers.ApiContract;
 
 /// <summary>
-/// Settings → Agent keys API (Spec 039). Site Owner only, like every other <c>/api/admin/*</c>
+/// Settings → Agent keys API. Site Owner only, like every other <c>/api/admin/*</c>
 /// operation. Writes are always audited, never with the key itself; their <c>X-NimBus-CSRF</c>
 /// antiforgery token is checked by <c>[AutoValidateAntiforgeryToken]</c> on the generated
 /// controller before they get here.
@@ -186,7 +186,7 @@ public class AgentKeysImplementation : Api.IAgentKeysApiController
             RequestsPerWindow = grant.RequestsPerWindow,
         };
 
-    // Spec 052 §6.9: the use, the grant and, for a rotation, the predecessor. Never the key.
+    // The use, the grant and, for a rotation, the predecessor. Never the key.
     private Task AuditAsync(MessageAuditType type, AgentApiKey key)
         => _audit.LogAuditAsync(type, _context, data: JsonConvert.SerializeObject(new
         {

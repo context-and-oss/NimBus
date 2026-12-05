@@ -88,7 +88,7 @@ const operationUrl = (operationId: string, endpointId?: string) =>
   `/Operations/${operationId}${endpointId ? `?endpoint=${encodeURIComponent(endpointId)}` : ""}`;
 
 /**
- * The Operations page (Spec 038 §6) as a workspace with two tabs. Endpoints,
+ * The Operations page as a workspace with two tabs. Endpoints,
  * at /Operations, is the kill switch and each endpoint's backlog. Operations,
  * at /Operations/:operation?endpoint=:id, lists the bulk operations by blast
  * radius; the selected one runs from the inspector and keeps its own form,

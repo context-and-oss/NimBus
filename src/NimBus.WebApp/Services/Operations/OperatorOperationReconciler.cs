@@ -8,7 +8,7 @@ using Microsoft.Extensions.Logging;
 namespace NimBus.WebApp.Services.Operations;
 
 /// <summary>
-/// Visits non-terminal journaled operations (Spec 044 Phase 2): repairs commands a crashed
+/// Visits non-terminal journaled operations: repairs commands a crashed
 /// request left behind, confirms dispatch from the Resolver's history, records outcomes and
 /// purges expired operations. Every write is optimistic, so several WebApp instances can run it
 /// at once. It never republishes a command.

@@ -184,7 +184,7 @@ jobs:
           exit 1
         fi
     - name: SQL Server conformance must not skip
-      # Same evidence gate for the SQL providers. The Spec 030 stale-write guard lives in the
+      # Same evidence gate for the SQL providers. The stale-write guard lives in the
       # UnresolvedEvents MERGE predicate, and the outbox's claim fencing and 100-id checkpoint
       # chunking live in its SQL, so a suite that skipped itself would let a wrong predicate
       # pass CI by being inconclusive rather than by conforming. Both the message store and the

@@ -88,7 +88,7 @@ public sealed class ContractsAndStoreTests
     [TestMethod]
     public void QuestionSet_Contains_All_Version_One_Questions()
     {
-        // Spec 044 §6.2: agents answer version 2, which keeps the four version 1 questions (asked by
+        // Agents answer version 2, which keeps the four version 1 questions (asked by
         // the built-in provider removed in v5.0.0) and adds fault_origin.
         CollectionAssert.AreEquivalent(
             QuestionIds.Append("fault_origin").ToArray(),

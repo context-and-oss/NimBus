@@ -5,7 +5,7 @@ using NimBus.MessageStore.States;
 namespace NimBus.Alerts;
 
 /// <summary>
-/// One notice of an alert rule's transition (Spec 053): the rule opened or resolved. The same
+/// One notice of an alert rule's transition: the rule opened or resolved. The same
 /// notice id is sent on every retry, so a receiver can drop a duplicate.
 /// </summary>
 /// <param name="NoticeId"><c>&lt;ruleId&gt;:&lt;transitionSeq&gt;:&lt;targetId&gt;</c>.</param>

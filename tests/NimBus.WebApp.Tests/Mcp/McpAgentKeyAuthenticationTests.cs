@@ -24,7 +24,7 @@ using NimBus.WebApp.Services.AgentApiKeys;
 namespace NimBus.WebApp.Tests.Mcp;
 
 /// <summary>
-/// Spec 052 §6.2, §6.4 and §6.10: how <c>/mcp</c> authenticates an agent API key issued for MCP.
+/// How <c>/mcp</c> authenticates an agent API key issued for MCP.
 /// The handler is exercised directly for its checks, and through the real MCP pipeline for the
 /// routing between keys and Entra tokens.
 /// </summary>
@@ -139,7 +139,7 @@ public sealed class McpAgentKeyAuthenticationTests
     [TestMethod]
     public async Task A_key_list_older_than_five_minutes_refuses_every_key()
     {
-        // §6.10: an instance that cannot read the key list keeps the last one, but only so long.
+        // An instance that cannot read the key list keeps the last one, but only so long.
         var store = new SwitchableKeyStore();
         await using var host = await HandlerHost.CreateAsync(store);
         var key = await host.IssueAsync("sre-agent");
@@ -172,7 +172,7 @@ public sealed class McpAgentKeyAuthenticationTests
     [TestMethod]
     public void An_entra_token_identity_is_never_read_as_a_key()
     {
-        // §6.4: key claims are read only from an identity of the key scheme.
+        // Key claims are read only from an identity of the key scheme.
         var forged = new ClaimsPrincipal(new ClaimsIdentity(
             new[]
             {

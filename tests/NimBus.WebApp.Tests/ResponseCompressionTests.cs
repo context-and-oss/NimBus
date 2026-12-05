@@ -20,9 +20,9 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace NimBus.WebApp.Tests;
 
 /// <summary>
-/// Integration tests covering spec 009 (Response Compression).
+/// Integration tests covering response compression.
 ///
-/// Spec FR-050..FR-053 require that:
+/// What must hold:
 ///   - SPA asset (e.g. JS) with `Accept-Encoding: br, gzip` returns `Content-Encoding: br`
 ///     and a body smaller than uncompressed.
 ///   - JSON API endpoint advertising br returns `Content-Encoding: br`.
@@ -51,7 +51,7 @@ public class ResponseCompressionTests
         "[" + string.Join(",", Enumerable.Range(0, 200).Select(i =>
             $"{{\"id\":{i},\"name\":\"endpoint-{i}\",\"status\":\"Healthy\"}}")) + "]";
 
-    // FR-001 / FR-004: the four MIME types the WebApp serves that aren't on the
+    // The four MIME types the WebApp serves that aren't on the
     // default list. Hoisted to a static field to satisfy CA1861.
     private static readonly string[] AdditionalMimeTypes =
     {
@@ -108,7 +108,7 @@ public class ResponseCompressionTests
         return builder.Start();
     }
 
-    /// <summary>FR-050: SPA asset advertising br + gzip returns Content-Encoding: br
+    /// <summary>SPA asset advertising br + gzip returns Content-Encoding: br
     /// and a body smaller than the uncompressed body.</summary>
     [TestMethod]
     public async Task SpaAsset_WithBrotliAdvertised_ReturnsBrotliEncoded_AndShorterBody()
@@ -143,7 +143,7 @@ public class ResponseCompressionTests
         Assert.AreEqual(LargeJsBody, decoded);
     }
 
-    /// <summary>FR-051: JSON API endpoint with br advertised returns Content-Encoding: br.</summary>
+    /// <summary>JSON API endpoint with br advertised returns Content-Encoding: br.</summary>
     [TestMethod]
     public async Task JsonApi_WithBrotliAdvertised_ReturnsBrotliEncoded()
     {
@@ -168,7 +168,7 @@ public class ResponseCompressionTests
             $"Compressed JSON body ({compressedBody.Length} B) should be smaller than uncompressed ({uncompressedLength} B).");
     }
 
-    /// <summary>FR-052: Request with `Accept-Encoding: identity` returns no Content-Encoding header.</summary>
+    /// <summary>Request with `Accept-Encoding: identity` returns no Content-Encoding header.</summary>
     [TestMethod]
     public async Task IdentityRequest_ReturnsUncompressed_NoContentEncodingHeader()
     {
@@ -196,7 +196,7 @@ public class ResponseCompressionTests
     }
 
     /// <summary>
-    /// FR-053: `UseResponseCompression` MUST run before `UseStaticFiles` in the real
+    /// `UseResponseCompression` MUST run before `UseStaticFiles` in the real
     /// `NimBus.WebApp/Startup.cs`. We assert this by source-level introspection of the
     /// embedded Startup.Configure body so that future refactors that move middleware
     /// around cannot silently regress the ordering invariant.
@@ -215,16 +215,16 @@ public class ResponseCompressionTests
         int idxStatic = source.IndexOf("app.UseStaticFiles", StringComparison.Ordinal);
         int idxRouting = source.IndexOf("app.UseRouting", StringComparison.Ordinal);
 
-        Assert.IsTrue(idxCompression > 0, "Startup.cs is missing `app.UseResponseCompression()` — spec FR-010 violated.");
+        Assert.IsTrue(idxCompression > 0, "Startup.cs is missing `app.UseResponseCompression()`.");
         Assert.IsTrue(idxStatic > 0, "Startup.cs is missing `app.UseStaticFiles(...)` (expected to remain).");
         Assert.IsTrue(idxRouting > 0, "Startup.cs is missing `app.UseRouting()` (expected to remain).");
 
         Assert.IsTrue(
             idxCompression < idxStatic,
-            "FR-010: `app.UseResponseCompression()` MUST be called BEFORE `app.UseStaticFiles(...)`. The static-file middleware short-circuits the request; compression must run earlier or the SPA bundle ships uncompressed.");
+            "`app.UseResponseCompression()` MUST be called BEFORE `app.UseStaticFiles(...)`. The static-file middleware short-circuits the request; compression must run earlier or the SPA bundle ships uncompressed.");
         Assert.IsTrue(
             idxCompression < idxRouting,
-            "FR-010: `app.UseResponseCompression()` MUST be called BEFORE `app.UseRouting()` so JSON API responses also negotiate compression.");
+            "`app.UseResponseCompression()` MUST be called BEFORE `app.UseRouting()` so JSON API responses also negotiate compression.");
     }
 
     private static string LocateStartupSource()

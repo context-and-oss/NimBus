@@ -5,7 +5,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace NimBus.CommandLine.Tests;
 
 /// <summary>
-/// How the private networking options (spec 034) reach the two Bicep deployments, and what
+/// How the private networking options reach the two Bicep deployments, and what
 /// the deployer refuses before it deploys anything.
 /// </summary>
 [TestClass]

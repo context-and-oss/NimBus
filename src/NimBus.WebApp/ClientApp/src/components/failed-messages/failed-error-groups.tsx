@@ -37,7 +37,7 @@ const GROUPING_HEADER: Record<FailedGrouping, string> = {
   origin: "Fault origin",
 };
 
-// Saved guidance is a record of the analysis, not a current instruction (spec 043 §6).
+// Saved guidance is a record of the analysis, not a current instruction.
 export const SAVED_RESULT_NOTE =
   "Saved results describe each failure when it was analyzed.";
 

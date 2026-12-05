@@ -189,7 +189,7 @@ public sealed record CapabilitiesResult(
 /// <param name="IsWorkload">Whether the caller is an unattended app-only (workload) token or an MCP agent key; no person is present.</param>
 public sealed record CallerInfo(string? Name, string? ObjectId, string SiteRole, bool CanReadPayloads, bool IsWorkload = false)
 {
-    /// <summary>The agent of an MCP agent key caller (Spec 052); null for an Entra caller.</summary>
+    /// <summary>The agent of an MCP agent key caller; null for an Entra caller.</summary>
     public string? AgentId { get; init; }
 
     /// <summary>The MCP agent key the caller authenticated with; null for an Entra caller.</summary>
@@ -199,14 +199,14 @@ public sealed record CallerInfo(string? Name, string? ObjectId, string SiteRole,
     public DateTime? CredentialExpiresAtUtc { get; init; }
 
     /// <summary>
-    /// Whether the caller may file approval requests with nimbus_request_approval (Spec 051 §3) on
+    /// Whether the caller may file approval requests with nimbus_request_approval on
     /// the endpoints where it holds Contributor: the role or scope, the Owner's switch for workloads,
     /// and a deployment that stores requests. nimbus_get_message's eligibleActions says it per message.
     /// </summary>
     public bool CanRequestApprovals { get; init; }
 }
 
-/// <summary>Limits on an unattended workload's changes (Spec 044 Phase 2).</summary>
+/// <summary>Limits on an unattended workload's changes.</summary>
 /// <param name="ResubmitsPerWindow">Resubmits this client may make per window.</param>
 /// <param name="ResubmitsUsed">Resubmits this client made in the current window.</param>
 /// <param name="WindowHours">The rolling window, in hours.</param>
@@ -245,13 +245,13 @@ public sealed record EndpointSummary(
     IReadOnlyList<string> EventTypesConsumed)
 {
     /// <summary>
-    /// Consumed event type ids the endpoint takes only for some routing keys (Spec 045), with
+    /// Consumed event type ids the endpoint takes only for some routing keys, with
     /// those keys. Null when the endpoint takes every key of everything it consumes.
     /// </summary>
     public IReadOnlyDictionary<string, IReadOnlyList<string>>? RoutingKeysConsumed { get; init; }
 
     /// <summary>
-    /// Consumed event type ids the endpoint is the unmatched consumer of (Spec 045): it receives
+    /// Consumed event type ids the endpoint is the unmatched consumer of: it receives
     /// the messages whose routing key no endpoint claims. Null when none.
     /// </summary>
     public IReadOnlyList<string>? UnmatchedEventTypes { get; init; }

@@ -17,7 +17,7 @@ using NimBus.Testing.Conformance;
 namespace NimBus.WebApp.Tests.Mcp;
 
 /// <summary>
-/// Spec 044 Phase 3, linking failures to a report: <c>nimbus_set_message_reported</c> marks a
+/// Linking failures to a report: <c>nimbus_set_message_reported</c> marks a
 /// batch under one ticket, <c>nimbus_find_reports</c> finds a ticket to reuse, and workloads with
 /// the <c>Nimbus.Workload.Annotate</c> app role may mark messages while an Owner allows it.
 /// </summary>

@@ -6,7 +6,7 @@ using ModelContextProtocol.Server;
 namespace NimBus.WebApp.Mcp.Prompts;
 
 /// <summary>
-/// Workflow prompts for the operator MCP server (Spec 040). Each prompt is static text that tells
+/// Workflow prompts for the operator MCP server. Each prompt is static text that tells
 /// the agent which tools to call, in which order. Prompts read no data and check no role: every
 /// read and change still goes through the tools and their authorization, redaction and audit.
 /// </summary>
@@ -16,7 +16,7 @@ public static class OperatorPrompts
     /// <summary>The prompt that leads to resubmit or skip; listed only while those are available.</summary>
     public const string RecoverMessage = "recover-message";
 
-    /// <summary>The prompt that classifies failures and acts on them; listed only while recording is available (Spec 044 §6.9).</summary>
+    /// <summary>The prompt that classifies failures and acts on them; listed only while recording is available.</summary>
     public const string HandleFailures = "handle-failures";
 
     /// <summary>The longest endpoint or event id a prompt accepts.</summary>
@@ -75,8 +75,8 @@ public static class OperatorPrompts
         => Render("failure-report", new Dictionary<string, string?> { ["period"] = period });
 
     /// <summary>
-    /// Classifies every unclassified failure and acts on the outcome (Spec 044 §6.9): with the
-    /// user's confirmation, or unattended within the workload's budget (Spec 044 Phase 2).
+    /// Classifies every unclassified failure and acts on the outcome: with the
+    /// user's confirmation, or unattended within the workload's budget.
     /// </summary>
     [McpServerPrompt(Name = HandleFailures, Title = "Handle NimBus failures")]
     [Description("Classifies the failed and dead-lettered messages on every endpoint you can read (or one endpoint), records each classification in NimBus, and then retries the transient ones, drafts data-quality reports for source owners, opens bugs with draft fixes in the adapter's repository, or hands the rest to a person. Attended by default: every retry needs your yes. With unattended=true no person is asked, and NimBus enforces the workload's budget and per-message cap.")]

@@ -1,4 +1,4 @@
--- Spec 037: the site Owner's MCP access policy. A single row holding the policy as JSON,
+-- The site Owner's MCP access policy. A single row holding the policy as JSON,
 -- fenced by Revision so a stale editor cannot overwrite a newer save. No seed: a missing
 -- row means the defaults, which reproduce the behaviour from before the policy existed.
 IF OBJECT_ID('[$schema$].[McpAccessSettings]', 'U') IS NULL

@@ -6,7 +6,7 @@ using NimBus.MessageStore.States;
 namespace NimBus.MessageStore.Abstractions;
 
 /// <summary>
-/// Stores approval requests (Spec 051 §3): one record per request, with who asked, the suspect
+/// Stores approval requests: one record per request, with who asked, the suspect
 /// fields and their evidence, the state, who decided and with which values, and the operation
 /// that carried it out. A separate optional capability (ADR-018): without a registered
 /// implementation the WebApp offers no approval requests.

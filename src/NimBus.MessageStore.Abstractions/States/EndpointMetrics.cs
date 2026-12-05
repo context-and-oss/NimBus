@@ -88,7 +88,7 @@ public class FailedMessageInfo
 
     /// <summary>
     /// The endpoint that published the failed event (<c>OriginatingFrom</c>), for grouping
-    /// source-data failures by source (Spec 044 Phase 3). Null when a provider does not project it
+    /// source-data failures by source. Null when a provider does not project it
     /// or the message carries none.
     /// </summary>
     public string? OriginatingFrom { get; set; }

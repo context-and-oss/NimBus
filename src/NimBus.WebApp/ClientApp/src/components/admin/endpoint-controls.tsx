@@ -91,7 +91,7 @@ export interface EndpointControlsCardProps {
 }
 
 /**
- * The Operations page's Endpoints table (Spec 038 §6.2): each endpoint's kill
+ * The Operations page's Endpoints table: each endpoint's kill
  * switch beside its backlog. The selected endpoint shows in the inspector with
  * the operations that start from it.
  * Two independent Service Bus entity-status switches per endpoint:

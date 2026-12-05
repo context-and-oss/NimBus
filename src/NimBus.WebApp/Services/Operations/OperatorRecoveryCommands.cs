@@ -19,7 +19,7 @@ public sealed record DeferredReprocessOutcome(
     IReadOnlyList<string>? Errors = null);
 
 /// <summary>
-/// The recovery commands the operator MCP server adds in Spec 035 Phase 3: settling a pending
+/// The recovery commands the operator MCP server adds: settling a pending
 /// handoff, reprocessing a session's deferred messages and skipping a stale Deferred tracking
 /// row. Each checks Contributor against fresh access-control lists and audits a denial. The
 /// caller has already validated the action token, the message version and the state.

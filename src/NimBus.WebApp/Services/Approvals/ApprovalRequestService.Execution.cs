@@ -20,7 +20,7 @@ using NimBus.WebApp.Services.Operations;
 
 namespace NimBus.WebApp.Services.Approvals;
 
-/// <content>Carrying out an approved request, once, and what the background task does (Spec 051 §3.6).</content>
+/// <content>Carrying out an approved request, once, and what the background task does.</content>
 public sealed partial class ApprovalRequestService
 {
     /// <summary>
@@ -117,7 +117,7 @@ public sealed partial class ApprovalRequestService
     }
 
     /// <summary>
-    /// Deletes requests whose message is gone (Spec 051 §3.4): neither the tracked row nor the
+    /// Deletes requests whose message is gone: neither the tracked row nor the
     /// failed attempt's history exists any more, after a purge, an erasure or retention. Also purges
     /// requests past their own retention.
     /// </summary>

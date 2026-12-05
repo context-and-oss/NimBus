@@ -16,7 +16,7 @@ using NimBus.WebApp.Services.AlertRules;
 
 namespace NimBus.WebApp.Tests.AlertRules;
 
-/// <summary>Spec 053 §5.3–§5.5: the alert rule evaluator against the in-memory stores.</summary>
+/// <summary>The alert rule evaluator against the in-memory stores.</summary>
 [TestClass]
 public sealed class AlertRuleEvaluatorTests
 {

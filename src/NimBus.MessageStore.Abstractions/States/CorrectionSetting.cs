@@ -1,7 +1,7 @@
 namespace NimBus.MessageStore.States;
 
 /// <summary>
-/// A correction setting (Spec 051 §4): for one event type, the value at <see cref="PayloadPath"/>
+/// A correction setting: for one event type, the value at <see cref="PayloadPath"/>
 /// may be named as wrong in an approval request. A person supplies the corrected value; NimBus
 /// never takes it from the caller. The setting may bind one evidence source, a field of the record
 /// that a <see cref="RecordBinding"/> of the same event type identifies; a caller may attach

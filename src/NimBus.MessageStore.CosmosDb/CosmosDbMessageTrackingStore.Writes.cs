@@ -322,7 +322,7 @@ internal sealed partial class CosmosDbMessageTrackingStore
     }
 
     /// <summary>
-    /// Non-terminal write that <see cref="StaleWriteGuard"/> governs (Spec 030): read the row,
+    /// Non-terminal write that <see cref="StaleWriteGuard"/> governs: read the row,
     /// evaluate the rule against it, and replace it only under its ETag so a concurrent writer
     /// cannot slip between the read and the write.
     ///
@@ -341,7 +341,7 @@ internal sealed partial class CosmosDbMessageTrackingStore
     /// point read each, and two round-trips (404 + create) for the first projection of an event.
     /// The read returns the whole document, <c>MessageContent</c> included. Terminal writes are
     /// unguarded and unaffected. Narrowing the read to the fields the rule needs would require
-    /// new adapter overloads (Spec 030 §11).</para>
+    /// new adapter overloads.</para>
     /// </summary>
     private async Task<bool> UploadGuarded(string eventId, string sessionId, string endpointId,
         UnresolvedEvent content, string status, bool settled = false)
@@ -395,7 +395,7 @@ internal sealed partial class CosmosDbMessageTrackingStore
             {
                 // Fail closed: never treat an unreadable row as still in flight. This is a
                 // refusal, not a failure, so the message is completed and the projection is
-                // dropped — deliberate (Spec 030 §5.1), because an unreadable row is the one
+                // dropped — deliberate, because an unreadable row is the one
                 // state where applying the write could silently undo a recorded outcome. The
                 // warning plus the Resolver's Comment audit are the operator's signal.
                 LogCosmosUpsertRefused(_logger, eventDbo.Id, current.Resource?.Status);

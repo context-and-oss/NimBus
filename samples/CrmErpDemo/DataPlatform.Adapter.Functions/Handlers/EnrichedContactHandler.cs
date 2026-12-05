@@ -8,7 +8,7 @@ namespace DataPlatform.Adapter.Functions.Handlers;
 /// <summary>
 /// Enriched-contact payload published by the AI agent as a dynamically-typed event
 /// "crm.contact.enriched.v1". No compiled IEvent class exists for this event — it is
-/// routed by EventTypeId string only (spec 022).
+/// routed by EventTypeId string only.
 /// </summary>
 internal sealed record EnrichedContact(
     string ContactId,

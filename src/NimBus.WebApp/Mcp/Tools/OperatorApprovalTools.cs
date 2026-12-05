@@ -10,7 +10,7 @@ using NimBus.WebApp.Services.Approvals;
 namespace NimBus.WebApp.Mcp.Tools;
 
 /// <summary>
-/// Approval requests (Spec 051 §3): a caller that may not change a payload names the fields of a
+/// Approval requests: a caller that may not change a payload names the fields of a
 /// failed message it believes are wrong, and a person supplies the corrected values and decides in
 /// the Web UI. Filing changes no message and counts against the MCP request limit only.
 /// </summary>
@@ -64,7 +64,7 @@ public sealed class OperatorApprovalTools
             throw OperatorToolErrors.FeatureUnavailable("This deployment does not take approval requests: it has no approval store or no operation journal.");
 
         // A hidden endpoint and a missing Contributor role are refused and audited; the hidden
-        // endpoint still answers like a missing one (Spec 037).
+        // endpoint still answers like a missing one.
         if (_catalog.IsHidden(endpointId?.Trim()))
         {
             await _access.RecordRefusalAsync(McpRefusalReason.Endpoint, OperatorAction.RequestApproval, endpointId!.Trim()).ConfigureAwait(false);

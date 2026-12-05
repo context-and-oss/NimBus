@@ -21,7 +21,7 @@ const crumbsAt = (path: string) => {
 
 afterEach(() => cleanup());
 
-// Spec 038 §5.2: the Manage pages and their sub-views are named in the breadcrumbs.
+// The Manage pages and their sub-views are named in the breadcrumbs.
 describe("Topbar breadcrumbs", () => {
   it.each([
     ["/Operations", "Operations"],

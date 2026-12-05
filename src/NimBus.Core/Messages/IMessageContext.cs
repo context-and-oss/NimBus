@@ -145,7 +145,7 @@ public interface IMessageContext : IReceivedMessage
     /// Used for exponential backoff when Cosmos DB is throttled.
     /// <para>The copy keeps the original <c>MessageId</c>: it can arrive after the outcome it
     /// belongs to, and the tracking store's stale-write guard recognises an already-answered
-    /// message by that id (Spec 030). Implementations must not mint a fresh one, and the
+    /// message by that id. Implementations must not mint a fresh one, and the
     /// receiving entity must not have duplicate detection enabled.</para>
     /// </summary>
     /// <param name="delay">The delay before the message is redelivered.</param>

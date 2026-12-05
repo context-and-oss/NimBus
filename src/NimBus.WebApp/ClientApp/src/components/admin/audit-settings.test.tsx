@@ -196,7 +196,7 @@ describe("AuditSettings", () => {
     expect((await screen.findByRole("alert")).textContent).toBe("Forbidden");
   });
 
-  // Spec 038 slice 2: inside the Settings panel frame.
+  // Inside the Settings panel frame.
   it("reports unsaved changes to the panel and saves from its footer", async () => {
     const { onDirtyChange } = renderInPanel(<AuditSettings />, "audit");
     const footer = screen.getByRole("contentinfo");

@@ -8,7 +8,7 @@ using NimBus.WebApp.ManagementApi;
 
 namespace NimBus.WebApp.Services.AgentApiKeys;
 
-/// <summary>Registers agent API key authentication (Spec 039).</summary>
+/// <summary>Registers agent API key authentication.</summary>
 public static class AgentApiKeyServiceCollectionExtensions
 {
     /// <summary>

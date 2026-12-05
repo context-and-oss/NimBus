@@ -14,7 +14,7 @@ namespace NimBus.WebApp.Services.AlertRules;
 public sealed record AlertRuleTickResult(bool Claimed, int Evaluated, int Saved);
 
 /// <summary>
-/// One evaluator tick (Spec 053 §5.3, revision 5): claim the tick, read each rule's failure backlog,
+/// One evaluator tick: claim the tick, read each rule's failure backlog,
 /// move rules between Ok and Firing, save a rule only when its state changed (with a pending notice
 /// per target for a transition), then deliver pending notices.
 /// </summary>
@@ -201,7 +201,7 @@ public sealed partial class AlertRuleEvaluator
     }
 
     /// <summary>
-    /// Applies the state machine of spec §5.4 to <paramref name="state"/>; true when it changed.
+    /// Applies the rule's state machine to <paramref name="state"/>; true when it changed.
     /// </summary>
     internal static bool Apply(AlertRule rule, AlertRuleState state, ConditionReading reading, DateTime now, bool gap, bool simulate = false)
     {

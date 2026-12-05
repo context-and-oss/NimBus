@@ -12,10 +12,10 @@ public class SessionState
 
     /// <summary>
     /// Legacy: sequence numbers of messages parked with the Azure Service Bus defer API, which
-    /// NimBus no longer writes or drains (spec 027 §3). The value still round-trips so legacy
+    /// NimBus no longer writes or drains. The value still round-trips so legacy
     /// state is not lost, but it no longer blocks the session.
     /// </summary>
-    [Obsolete("Legacy Service Bus defer state; no longer written or drained (spec 027 §3). Drain legacy deferred messages with the nb CLI. Removed in the next major version.")]
+    [Obsolete("Legacy Service Bus defer state; no longer written or drained. Drain legacy deferred messages with the nb CLI. Removed in the next major version.")]
     public List<long> DeferredSequenceNumbers
     {
         get => _legacyDeferredSequenceNumbers;

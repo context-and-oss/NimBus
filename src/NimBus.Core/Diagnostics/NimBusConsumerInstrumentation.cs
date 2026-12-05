@@ -14,7 +14,7 @@ namespace NimBus.Core.Diagnostics;
 /// <see cref="NimBusMeters.MessagesReceived"/>, runs the inner handler, then records
 /// <see cref="NimBusMeters.MessagesProcessed"/> + <see cref="NimBusMeters.ProcessDuration"/>
 /// with the outcome and closes the span. The span lifetime covers any broker
-/// settle calls the handler makes (FR-012).
+/// settle calls the handler makes.
 /// </summary>
 public static class NimBusConsumerInstrumentation
 {

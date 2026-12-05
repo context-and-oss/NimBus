@@ -10,7 +10,7 @@ using NimBus.Adapter.Mcp;
 
 namespace Microsoft.Extensions.DependencyInjection;
 
-/// <summary>Registers and maps the adapter MCP server (Spec 051 §7).</summary>
+/// <summary>Registers and maps the adapter MCP server.</summary>
 public static class AdapterMcpServiceCollectionExtensions
 {
     /// <summary>

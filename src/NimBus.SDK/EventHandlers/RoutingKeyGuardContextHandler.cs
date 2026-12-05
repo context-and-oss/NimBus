@@ -13,7 +13,7 @@ using NimBus.Core.Messages.Exceptions;
 namespace NimBus.SDK.EventHandlers;
 
 /// <summary>
-/// The receive check of Spec 045 §5. Before the handler runs, for an event type the endpoint
+/// The receive check for routing keys. Before the handler runs, for an event type the endpoint
 /// takes only for some routing keys, the key derived from the payload must be one of them; and
 /// whenever the message carries a <c>RoutingKey</c> property, it must equal the payload's key.
 /// Either failure dead-letters the message with a <see cref="RoutingKeyRejectedException"/>,
@@ -230,7 +230,7 @@ internal sealed class RoutingKeyGuardContextHandler : IEventContextHandler
 /// </summary>
 internal sealed record RoutingKeyPolicy(Type? EventClass, IReadOnlyList<string>? Keys);
 
-/// <summary>What a subscriber builder configured for the receive check (Spec 045 §5).</summary>
+/// <summary>What a subscriber builder configured for the receive check.</summary>
 internal sealed class RoutingKeyEnforcement
 {
     /// <summary>The endpoint whose declarations are enforced, from <c>EnforceRoutingKeys&lt;TEndpoint&gt;()</c>.</summary>

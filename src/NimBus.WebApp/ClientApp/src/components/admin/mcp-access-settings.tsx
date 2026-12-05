@@ -22,7 +22,7 @@ const OBSERVE = "observe";
 type SelectedCapability = CapabilityKey | typeof OBSERVE;
 const OBSERVE_DESCRIPTION = "Endpoint health, messages, history, sessions, metrics, failure evidence, stored classifications, operation outcomes and reports. Never stack traces.";
 
-// Spec 037 — Settings → MCP access. Site Owner only. The policy narrows what the
+// Settings → MCP access. Site Owner only. The policy narrows what the
 // deployment, Entra scopes and NimBus roles allow, and applies to every instance
 // within 30 seconds without a restart.
 

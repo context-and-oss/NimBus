@@ -41,7 +41,7 @@ internal sealed class InfrastructureDeployer
             _ = PlanSelection.ResolveResolverAlwaysReady(options.ResolverAlwaysReady, explicitPlan);
         }
 
-        // Private networking options (spec 034) are checked the same way as far as they can
+        // Private networking options are checked the same way as far as they can
         // be before the recorded setup is read: malformed or contradictory values fail
         // before login or any Azure call.
         var explicitNetwork = options.Network ?? NetworkOptions.None;
@@ -71,7 +71,7 @@ internal sealed class InfrastructureDeployer
                 $"{Environment.NewLine}{eventGridRegistration.StandardError}".TrimEnd());
         }
 
-        // The recorded setup completes whatever the command line leaves out (spec 034 §5.13).
+        // The recorded setup completes whatever the command line leaves out.
         var resourceGroup = await ResourceGroupTags.ReadAsync(_az, options.ResourceGroupName, cancellationToken).ConfigureAwait(false);
         var stored = NetworkIntent.FromTags(resourceGroup.Tags);
         var (network, serviceBusNamespaceName) = NetworkIntent.Merge(explicitNetwork, options.ServiceBusNamespaceName, stored);
@@ -155,7 +155,7 @@ internal sealed class InfrastructureDeployer
 
         // Pass 2 locks everything, so this is the last chance to stop: the endpoints exist
         // from pass 1, and a runner that does not resolve them now would lock itself out of
-        // the topology and app deployment steps that follow (spec 034 §5.7).
+        // the topology and app deployment steps that follow.
         if (currentState == NetworkState.PrivateTransition && targetState == NetworkState.Private)
         {
             await PrivateNetworkPreflight.RunAsync(
@@ -238,7 +238,7 @@ internal sealed class InfrastructureDeployer
         await DeployCoreInfrastructureAsync(options, names, resolverPlan, managementPlanSku, existingLocations, serviceBus, privateNetwork, funcStorage, monitor, cancellationToken).ConfigureAwait(false);
 
         // The template stops declaring the allow-all-Azure rule once a server is private, but
-        // an incremental deployment does not delete it (spec 034 §5.13).
+        // an incremental deployment does not delete it.
         if (targetState == NetworkState.Private
             && options.StorageProvider == StorageProviderChoice.SqlServer
             && options.SqlMode == SqlProvisioningMode.Provision)
@@ -298,7 +298,7 @@ internal sealed class InfrastructureDeployer
 
         // Leaving private mode: both deployments above reopened public access while the
         // private endpoints and VNet integration still existed, so clients kept working on
-        // either path. Only now is the private network taken down (spec 034 §5.13). Runs on
+        // either path. Only now is the private network taken down. Runs on
         // every public deployment that has a record, so an interrupted cleanup continues.
         if (needsCleanup)
         {
@@ -652,7 +652,7 @@ internal sealed class InfrastructureDeployer
     }
 
     /// <summary>
-    /// Alert mail for the Resolver (endpoint alerts) and the WebApp (alert rules, Spec 053). Nothing is passed when it is off, so the template
+    /// Alert mail for the Resolver (endpoint alerts) and the WebApp (alert rules). Nothing is passed when it is off, so the template
     /// leaves the settings out; the Resolver's app settings are template-owned, so that also
     /// turns off alert mail an earlier run turned on. Unset optional values keep the template
     /// defaults. The password is a secure parameter, never a process argument.
@@ -764,7 +764,7 @@ internal sealed class InfrastructureDeployer
         }
 
         // The WebApp derives each webhook subscription's signing secret from the same key the
-        // Resolver signs with, and since Spec 053 it also delivers alert rule notices itself, so
+        // Resolver signs with, and it also delivers alert rule notices itself, so
         // it gets the same mail settings and token prefixes.
         if (options.AlertWebhook is { } alertWebhook)
         {

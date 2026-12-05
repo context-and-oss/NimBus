@@ -21,7 +21,7 @@ using NimBus.WebApp.Services.Operations;
 namespace NimBus.WebApp.Services.Approvals;
 
 /// <summary>
-/// Approval requests (Spec 051 §3): a caller names the fields of a failed message it believes are
+/// Approval requests: a caller names the fields of a failed message it believes are
 /// wrong, a person enters the corrected values and decides, and NimBus resubmits once.
 /// <list type="bullet">
 /// <item>Filing checks the message, the endpoint Owner's correction settings and the caller's free

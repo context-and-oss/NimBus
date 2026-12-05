@@ -8,7 +8,7 @@ using NimBus.Core.Messages.PII;
 namespace NimBus.Core.Events;
 
 /// <summary>
-/// Shared rules for routing keys (Spec 045): the declared-key format, the canonical order keys
+/// Shared rules for routing keys: the declared-key format, the canonical order keys
 /// are written in, and how the routing-key property of an event class is resolved.
 /// </summary>
 public static partial class RoutingKeys

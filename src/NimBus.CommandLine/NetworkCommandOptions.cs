@@ -3,7 +3,7 @@ using McMaster.Extensions.CommandLineUtils;
 namespace NimBus.CommandLine;
 
 /// <summary>
-/// The private networking options (spec 034) shared by <c>nb infra apply</c> and
+/// The private networking options shared by <c>nb infra apply</c> and
 /// <c>nb setup</c>, registered once so both commands describe and parse them the same way.
 /// </summary>
 internal sealed class NetworkCommandOptions

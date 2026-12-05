@@ -22,7 +22,7 @@ using Api = NimBus.WebApp.ManagementApi;
 namespace NimBus.WebApp.Tests.Mcp;
 
 /// <summary>
-/// Spec 035 Phase 3 over the real MCP pipeline: settling a pending handoff, reprocessing a
+/// The recovery tools over the real MCP pipeline: settling a pending handoff, reprocessing a
 /// session's deferred messages, skipping stale deferred tracking and resubmitting with an edited
 /// payload. Each is off until a site Owner switches it on, takes a preview and a token like
 /// resubmit and skip, and never runs for a workload.

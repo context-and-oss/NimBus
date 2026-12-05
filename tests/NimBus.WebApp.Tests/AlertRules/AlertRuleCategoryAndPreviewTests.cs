@@ -18,7 +18,7 @@ using NimBus.WebApp.Services.AlertRules;
 
 namespace NimBus.WebApp.Tests.AlertRules;
 
-/// <summary>Spec 053 Phase 3: classification categories on alert rules, and the rule preview.</summary>
+/// <summary>Classification categories on alert rules, and the rule preview.</summary>
 [TestClass]
 public sealed class AlertRuleCategoryAndPreviewTests
 {

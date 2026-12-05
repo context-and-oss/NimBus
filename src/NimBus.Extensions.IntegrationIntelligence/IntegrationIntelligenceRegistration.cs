@@ -60,8 +60,8 @@ public static class IntegrationIntelligenceRegistration
         var validationErrors = bindingErrors.Concat(options.ValidateEvidence()).ToArray();
         var hasStorage = services.Any(d => d.ServiceType == typeof(IIntegrationIntelligenceStorageSettings) || d.ServiceType == typeof(IFailureClassificationStore));
         var hasHostAdapter = services.Any(d => d.ServiceType == typeof(IIntegrationIntelligenceHost));
-        // Spec 043: saved classifications stay readable when only threshold or evidence settings
-        // are invalid. A binding failure still fails closed. Spec 044 §6.7: recording needs valid
+        // Saved classifications stay readable when only threshold or evidence settings
+        // are invalid. A binding failure still fails closed. Recording needs valid
         // evidence and thresholds.
         var readable = options.Enabled && bindingErrors.Count == 0 && hasStorage && hasHostAdapter;
         var recordable = readable && validationErrors.Length == 0;
@@ -255,13 +255,13 @@ public sealed record IntegrationIntelligenceActivation(bool Enabled, IReadOnlyLi
 {
     /// <summary>
     /// True when saved classifications can be read: enabled, bound, with storage and a host adapter.
-    /// Read-only mode is readable without being recordable (spec 043).
+    /// Read-only mode is readable without being recordable.
     /// </summary>
     public bool Readable { get; init; }
 
     /// <summary>
     /// True when agents can read evidence and record classifications over MCP: readable, with
-    /// valid evidence and threshold settings (Spec 044 §6.7).
+    /// valid evidence and threshold settings.
     /// </summary>
     public bool Recordable { get; init; }
 }

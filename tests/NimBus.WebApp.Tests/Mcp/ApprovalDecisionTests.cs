@@ -21,7 +21,7 @@ using static NimBus.WebApp.Tests.Mcp.ApprovalTestHost;
 namespace NimBus.WebApp.Tests.Mcp;
 
 /// <summary>
-/// Spec 051 §3.5, §3.6 and the acceptance of §3.9: what a person is shown, deciding, and that
+/// Approval decisions: what a person is shown, deciding, and that
 /// NimBus carries an approved request out exactly once, also when it is interrupted. A request is
 /// filed over MCP and decided through the REST implementation the Approvals inbox calls.
 /// </summary>
@@ -65,7 +65,7 @@ public class ApprovalDecisionTests
 
     private static McpTestHost.RecordingManagerClient Manager(McpTestHost host) => host.Get<McpTestHost.RecordingManagerClient>();
 
-    // ───────── What a person is shown (§3.5) ─────────
+    // ───────── What a person is shown ─────────
 
     [TestMethod]
     public async Task The_inbox_lists_pending_requests_and_a_request_shows_the_value_the_unverified_evidence_and_the_kind()
@@ -146,7 +146,7 @@ public class ApprovalDecisionTests
         Assert.IsTrue(denied.All(r => r.Denied));
     }
 
-    // ───────── Deciding and executing (§3.6, §3.9) ─────────
+    // ───────── Deciding and executing ─────────
 
     [TestMethod]
     public async Task An_approved_request_resubmits_once_with_the_entered_values_only_and_the_audit_names_the_person_and_the_caller()
@@ -609,7 +609,7 @@ public class ApprovalDecisionTests
         Assert.AreEqual(0, await RunWorkerAsync(host, removeOrphans: true));
     }
 
-    // ───────── Deleted with its message (§3.4) ─────────
+    // ───────── Deleted with its message ─────────
 
     [TestMethod]
     public async Task A_request_is_deleted_once_its_message_is_gone_and_kept_while_the_message_or_its_history_exists()

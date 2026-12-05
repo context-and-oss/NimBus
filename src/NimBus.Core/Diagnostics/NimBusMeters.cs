@@ -82,7 +82,7 @@ public static class NimBusMeters
     public static readonly Counter<long> ResolverOutcomeWritten = Resolver.CreateCounter<long>(
         "nimbus.resolver.outcome_written", "{records}", "Outcome rows written by the resolver.");
 
-    // Spec 030: a non-terminal write the store refused because the row already held a later
+    // A non-terminal write the store refused because the row already held a later
     // outcome. Together with outcome_written this is one per handled message, so a dashboard
     // that used outcome_written as throughput should sum the two.
     public static readonly Counter<long> ResolverOutcomeIgnored = Resolver.CreateCounter<long>(
@@ -122,7 +122,7 @@ public static class NimBusMeters
         "nimbus.store.operation.failed", "{ops}", "Message-store operations that threw.");
 
     /// <summary>
-    /// Rows the message store deleted because their retention period ran out (Spec 050), tagged with
+    /// Rows the message store deleted because their retention period ran out, tagged with
     /// <c>nimbus.retention.period</c>: <c>open_events</c>, <c>resolved_events</c>, <c>message_history</c> or
     /// <c>audit_trail</c>. Recorded by the SQL Server cleanup; Cosmos DB expires data by TTL and records nothing.
     /// </summary>

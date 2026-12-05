@@ -1241,7 +1241,7 @@ public partial class StrictMessageHandlerTests
         Assert.AreEqual(0, ctx.UnblockSessionCalls, "Should not unblock on failure");
     }
 
-    // ── Permanent failure while retrying or resubmitting (Spec 045 §5) ──
+    // ── Permanent failure while retrying or resubmitting ──
 
     // A permanent failure during a retry or a resubmission — such as a resubmit-with-changes
     // that moved the payload to another routing key — dead-letters the event. The event no

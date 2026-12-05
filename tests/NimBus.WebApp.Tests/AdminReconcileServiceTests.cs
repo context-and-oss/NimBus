@@ -20,7 +20,7 @@ using StoreSearchResponse = NimBus.MessageStore.States.SearchResponse;
 namespace NimBus.WebApp.Tests;
 
 /// <summary>
-/// Spec 032 §5: the preview classifies the endpoint's Pending rows from their stored history, and
+/// The preview classifies the endpoint's Pending rows from their stored history, and
 /// the reconcile repairs only the rows the rule calls repairable — over a real store, so the
 /// projection, the conditional write and the audit are the ones production would produce.
 /// </summary>
@@ -284,7 +284,7 @@ public sealed class AdminReconcileServiceTests
 
     // ── seeding ──────────────────────────────────────────────────────────────
     //
-    // The incident shape of Spec 030 §1: the endpoint answered, and then a redelivered copy of the
+    // The incident shape: the endpoint answered, and then a redelivered copy of the
     // request overtook the answer and reopened the row as Pending.
 
     private static async Task SeedRepairable(

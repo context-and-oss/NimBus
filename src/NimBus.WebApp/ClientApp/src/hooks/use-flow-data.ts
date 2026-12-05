@@ -37,7 +37,7 @@ export interface UseFlowDataOptions {
   period: api.Period;
   /**
    * While true, derived activity buffers instead of advancing counters, log,
-   * or dots; the buffer applies in one pass on resume (spec US3-1). Snapshot
+   * or dots; the buffer applies in one pass on resume. Snapshot
    * tracking continues throughout, so parking strips stay authoritative and
    * nothing is lost or double-counted.
    */
@@ -53,7 +53,7 @@ export interface UseFlowDataResult {
   counters: FlowCounters;
   log: ActivityEntry[];
   mode: ConnectionMode; // "connecting" | "live" | "polling"
-  /** Latest authoritative snapshot per endpoint — drives parking strips (FR-006). */
+  /** Latest authoritative snapshot per endpoint — drives parking strips. */
   snapshots: Record<string, StatusSnapshot>;
 }
 
@@ -66,7 +66,7 @@ const ZERO_COUNTERS: FlowCounters = {
 };
 
 /**
- * Bound on derived events held back while paused (US3-1). On overflow the
+ * Bound on derived events held back while paused. On overflow the
  * oldest events are evicted: their dots and log lines condense into a single
  * marker line on resume, but their counter contributions are carried forward
  * so the gauges never lose counts ("buffered deltas apply ... without being
@@ -136,7 +136,7 @@ function toSnapshot(raw: unknown): StatusSnapshot | undefined {
 }
 
 /**
- * Live data feed for the Flow page (spec 020, Phase 1). One pipeline serves
+ * Live data feed for the Flow page. One pipeline serves
  * both signal sources: hub `endpointupdate` events and status polls each
  * become StatusSnapshots, diff against the previous snapshot per endpoint
  * (deriveDelta), and fan out to counters, the activity log, the parking-strip
@@ -144,11 +144,11 @@ function toSnapshot(raw: unknown): StatusSnapshot | undefined {
  *
  *  - On mount a full status poll BASELINES every endpoint: deriveDelta marks
  *    first sightings baseline (no animation) but the snapshots populate the
- *    parking strips immediately (US2 acceptance 1).
+ *    parking strips immediately.
  *  - While the hub is connected ("live") fallback polling stays off; when it
  *    drops we poll every POLL_MS ("polling") and re-upgrade on reconnect.
  *  - A reconcile poll runs every RECONCILE_MS regardless of mode (missed
- *    broadcasts drift the counters, FR-005). Its snapshots flow through the
+ *    broadcasts drift the counters). Its snapshots flow through the
  *    same pipeline so corrections animate naturally; it skips a tick when
  *    fallback polling already covered the window.
  *  - Counters seed from /api/metrics/overview for the selected period and
@@ -156,7 +156,7 @@ function toSnapshot(raw: unknown): StatusSnapshot | undefined {
  *    prevRef tracks status counts, which are unrelated to the metrics window.
  *  - While `paused`, derived activity buffers (bounded) instead of advancing
  *    counters/log/dots; the resume edge applies the whole buffer in one pass
- *    (US3-1). Snapshots keep updating regardless — FR-006 strips stay live.
+ *    Snapshots keep updating regardless — the strips stay live.
  */
 export function useFlowData(opts: UseFlowDataOptions): UseFlowDataResult {
   const { period, paused } = opts;
@@ -205,7 +205,7 @@ export function useFlowData(opts: UseFlowDataOptions): UseFlowDataResult {
     [],
   );
 
-  // Pause buffering (US3-1). The pipeline reads `pausedRef` — not the prop —
+  // Pause buffering. The pipeline reads `pausedRef` — not the prop —
   // so hub events arriving between renders see the current value. Evicted
   // overflow keeps a count (for the condensed log line) and a counter fold
   // (so the gauges still reconcile exactly on resume).
@@ -217,7 +217,7 @@ export function useFlowData(opts: UseFlowDataOptions): UseFlowDataResult {
   /**
    * Shared processing pass for hub events and poll results. Batched: one
    * setCounters + one setLog + one setSnapshots per pass regardless of how
-   * many endpoints changed (NFR-002 throttling posture).
+   * many endpoints changed (throttling posture).
    */
   const processSnapshots = useCallback((snaps: StatusSnapshot[]) => {
     if (snaps.length === 0) return;
@@ -231,14 +231,14 @@ export function useFlowData(opts: UseFlowDataOptions): UseFlowDataResult {
       events.push(...delta.events);
     }
 
-    // Snapshots are authoritative even when nothing animated (FR-006 — the
+    // Snapshots are authoritative even when nothing animated (the
     // parking strip must track DeferredCount, not just deferred deltas).
     snapshotsRef.current = { ...snapshotsRef.current, ...changed };
     setSnapshots(snapshotsRef.current);
 
     if (events.length === 0) return;
 
-    // US3-1: while paused nothing advances visibly. prevRef above ALREADY
+    // While paused nothing advances visibly. prevRef above ALREADY
     // moved on, so diffing keeps tracking the live stream — the buffer holds
     // exactly the deltas the user hasn't seen yet, ready to apply in one
     // pass on resume without loss or double-counting.
@@ -387,7 +387,7 @@ export function useFlowData(opts: UseFlowDataOptions): UseFlowDataResult {
     return () => window.clearInterval(handle);
   }, [mode, pollStatus]);
 
-  // Reconcile poll — always on, drift correction per FR-005. Skips the tick
+  // Reconcile poll — always on, drift correction. Skips the tick
   // when fallback polling already covered the window so degraded mode never
   // double-polls.
   useEffect(() => {

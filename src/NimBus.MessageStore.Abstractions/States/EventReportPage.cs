@@ -2,7 +2,7 @@ using System.Collections.Generic;
 
 namespace NimBus.MessageStore.States;
 
-/// <summary>One page of reported events (Spec 051 §8).</summary>
+/// <summary>One page of reported events.</summary>
 public sealed class EventReportPage
 {
     /// <summary>The reports on this page, newest report first.</summary>

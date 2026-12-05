@@ -17,7 +17,7 @@ param administratorPassword string
 ])
 param skuName string = 'S0'
 
-// 'Disabled' only in the private network state (spec 034 §5.13).
+// 'Disabled' only in the private network state.
 @allowed([
   'Enabled'
   'Disabled'

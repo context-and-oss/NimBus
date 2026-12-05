@@ -40,7 +40,7 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
-// Spec 038 §5.1: the Admin page is split into three site-Owner pages.
+// The Admin page is split into three site-Owner pages.
 describe("Sidebar Manage pages", () => {
   it("shows Operations, Topology and Settings to a site Owner, and no Admin item", async () => {
     mocks.access.current = { canManageAccessControl: true, endpointRoles: [] };

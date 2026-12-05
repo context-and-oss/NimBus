@@ -203,7 +203,7 @@ public class AgentImplementationTests
         return (impl, store, publisher, handoffs, registry);
     }
 
-    // An accessor whose caller authenticated with an agent API key (Spec 039) and sent no header.
+    // An accessor whose caller authenticated with an agent API key and sent no header.
     private static IHttpContextAccessor AgentKeyContext(string agentId) => AgentApiTestCallers.AgentKey(agentId);
 
     // Seeds a Pending+Handoff event under the Agent Zone endpoint, exactly as Task 7's

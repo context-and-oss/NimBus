@@ -202,7 +202,7 @@ internal static class AdminEndpoints
             }
         }
 
-        await WriteErrorAsync(context, StatusCodes.Status501NotImplemented, "NotSupported", "The requested route is outside Spec 027.").ConfigureAwait(false);
+        await WriteErrorAsync(context, StatusCodes.Status501NotImplemented, "NotSupported", "The emulator does not support the requested route.").ConfigureAwait(false);
     }
 
     private static async Task TopicAsync(

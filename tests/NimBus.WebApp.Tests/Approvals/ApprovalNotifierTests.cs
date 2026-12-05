@@ -19,7 +19,7 @@ using NimBus.WebApp.Services.Approvals;
 namespace NimBus.WebApp.Tests.Approvals;
 
 /// <summary>
-/// Spec 051 §3.7: a Teams webhook set in Settings is told about a new approval request, with a
+/// A Teams webhook set in Settings is told about a new approval request, with a
 /// link to the inbox and no payload or evidence; mail to the endpoint's alert subscribers is the
 /// fallback.
 /// </summary>

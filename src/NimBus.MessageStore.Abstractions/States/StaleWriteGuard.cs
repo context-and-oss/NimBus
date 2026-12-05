@@ -10,8 +10,7 @@ namespace NimBus.MessageStore;
 ///
 /// <para>Applied by every provider <em>inside</em> its non-terminal status write, atomically
 /// against the row it is about to replace, and pinned for all providers by
-/// <c>MessageTrackingStoreConformanceTests</c>. See Spec 030 for the incident and the
-/// decision table.</para>
+/// <c>MessageTrackingStoreConformanceTests</c>.</para>
 ///
 /// <para><strong>Maintenance:</strong> any future <see cref="MessageType"/> that the Resolver
 /// projects as <see cref="ResolutionStatus.Pending"/> or <see cref="ResolutionStatus.Deferred"/>
@@ -58,7 +57,7 @@ public static class StaleWriteGuard
     /// (reason <see cref="NimBus.Core.Inbox.InboxMiddleware.DuplicateReason"/>). Unlike an
     /// operator's skip it records no decision of its own, so it must not rewrite a settled row:
     /// a deferred replay redelivered after its handler and inbox record committed would otherwise
-    /// turn the replay's Completed outcome into Skipped (Spec 041 §2.7), and a late duplicate
+    /// turn the replay's Completed outcome into Skipped, and a late duplicate
     /// would replace an operator's skip, or a Failed row whose successful retry is still being
     /// recorded. It still lands on a row that isn't settled. It is the one terminal write the
     /// rule guards; providers read the current row for it.

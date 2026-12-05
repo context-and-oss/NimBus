@@ -468,7 +468,7 @@ public sealed class BrokerNamespaceTests
     [TestMethod]
     public async Task DynamicForwarderRule_MatchesOnlyOriginalPublishes()
     {
-        // The same guards apply to a dynamically-typed forward (spec 022 D5).
+        // The same guards apply to a dynamically-typed forward.
         var platform = new ForwarderPlatform(
             [new NimBus.Core.Endpoints.DynamicForward("CrmEndpoint", nameof(ContactCreated), "ErpEndpoint")],
             new ForwarderEndpoint("CrmEndpoint", produces: [], consumes: []),

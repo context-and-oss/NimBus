@@ -11,7 +11,7 @@ using FakeCosmosDbClient = NimBus.Resolver.Tests.ResolverServiceTests.FakeCosmos
 namespace NimBus.Resolver.Tests;
 
 /// <summary>
-/// Spec 030 from the Resolver's side. The first block drives a fake store that simply answers
+/// The stale-write guard from the Resolver's side. The first block drives a fake store that simply answers
 /// "refused"; the rest run the real <see cref="InMemoryMessageStore"/>, which applies
 /// <see cref="StaleWriteGuard"/>, so the message orders from the incident are exercised
 /// end to end rather than against a stubbed decision.
@@ -193,7 +193,7 @@ public class ResolverStaleCopyTests
     [DataRow(false, DisplayName = "duplicate before the response")]
     public async Task A_duplicate_skip_leaves_the_row_Completed(bool responseFirst)
     {
-        // Spec 041 §2.7, bug 2: a deferred replay is redelivered after its handler and inbox
+        // A deferred replay is redelivered after its handler and inbox
         // record committed. The endpoint's inbox answers the redelivery with a SkipResponse,
         // which must not rewrite the replay's Completed outcome.
         var store = new InMemoryMessageStore();

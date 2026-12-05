@@ -280,7 +280,7 @@ const EventTypesList: React.FC = () => {
 interface EndpointBadgesProps {
   endpoints?: string[];
   variant: "success" | "info";
-  /** Spec 045: a routing label per endpoint name ("keys 01, 02", "unmatched"). */
+  /** A routing label per endpoint name ("keys 01, 02", "unmatched"). */
   notes?: Record<string, string>;
 }
 

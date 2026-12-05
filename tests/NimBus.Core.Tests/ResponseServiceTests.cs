@@ -214,7 +214,7 @@ public class ResponseServiceTests
     [TestMethod]
     public async Task SendErrorResponse_StoresTheHandlerExceptionsFramesWhenAskedTo()
     {
-        // Spec 044 Phase 3: opt-in, so failure-handling agents can locate the defect.
+        // Opt-in, so failure-handling agents can locate the defect.
         var sender = new RecordingSender();
         var sut = new ResponseService(sender, new ResponseServiceOptions { IncludeStackTrace = true });
         var inner = Thrown(new SomeCustomException("handler blew up"));
@@ -601,7 +601,7 @@ public class ResponseServiceTests
         Assert.ThrowsExactly<ArgumentNullException>(() => new ResponseService(null!));
     }
 
-    // ── Park instrumentation (Phase 4.2 §2) ─────────────────────────────
+    // ── Park instrumentation ─────────────────────────────
 
     [TestMethod]
     public async Task SendToDeferredSubscription_emits_park_span_and_increments_counter()
@@ -624,7 +624,7 @@ public class ResponseServiceTests
         Assert.AreEqual(1, counter.Value);
         Assert.AreEqual("BillingEndpoint", counter.Tags[NimBus.Core.Diagnostics.MessagingAttributes.NimBusEndpoint]);
         Assert.IsFalse(counter.Tags.ContainsKey(NimBus.Core.Diagnostics.MessagingAttributes.NimBusSessionKey),
-            "Session key must stay off the parked counter (FR-045 high-cardinality guard)");
+            "Session key must stay off the parked counter (high-cardinality guard)");
     }
 
     [TestMethod]

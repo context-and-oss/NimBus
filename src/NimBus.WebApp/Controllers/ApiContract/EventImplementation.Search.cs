@@ -26,7 +26,7 @@ public partial class EventImplementation
         // regardless of the casing the request arrived with.
         endpointId = CanonicalEndpointId(endpointId);
 
-        // Spec 008 FR-032: pass the search filter (serialized) as Data so
+        // Pass the search filter (serialized) as Data so
         // operators answering "what searches has user X run?" see the
         // query parameters, not just the bare action. The payload term itself is
         // replaced by its hash: endpoint Readers can read this row through the

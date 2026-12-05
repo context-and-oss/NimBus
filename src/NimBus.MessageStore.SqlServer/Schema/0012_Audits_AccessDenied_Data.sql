@@ -1,4 +1,4 @@
--- Spec 008: centralized audit log service. Extends the existing
+-- Centralized audit log service. Extends the existing
 -- [$schema$].[MessageAudits] table (provisioned in 0004_Audits.sql) with two
 -- new columns required by IAuditLogService:
 --

@@ -14,7 +14,7 @@ using static NimBus.WebApp.Tests.Mcp.ApprovalTestHost;
 namespace NimBus.WebApp.Tests.Mcp;
 
 /// <summary>
-/// Spec 051 §3.2, §3.3, §3.8: filing and reading approval requests over MCP. What NimBus refuses,
+/// Filing and reading approval requests over MCP. What NimBus refuses,
 /// with the reason a caller branches on; that a refusal stores nothing; the key that finds only
 /// its own caller's request; and who may file.
 /// </summary>
@@ -115,7 +115,7 @@ public class OperatorApprovalToolsTests
         Assert.AreEqual(1, (await StoredAsync(host)).Count);
     }
 
-    // ───────── What NimBus refuses (§3.3), and that nothing is stored ─────────
+    // ───────── What NimBus refuses, and that nothing is stored ─────────
 
     [TestMethod]
     [DataRow("$.CreditLimit", DisplayName = "not on the Owner's list")]
@@ -339,7 +339,7 @@ public class OperatorApprovalToolsTests
         Assert.AreEqual("DK (***)", stored.Fields[0].EvidenceValue);
     }
 
-    // ───────── Idempotency and the key lookup (§3.2) ─────────
+    // ───────── Idempotency and the key lookup ─────────
 
     [TestMethod]
     public async Task Repeating_the_key_returns_the_same_request_whatever_its_state()
@@ -465,7 +465,7 @@ public class OperatorApprovalToolsTests
         StringAssert.Contains(error, "that you can read", StringComparison.Ordinal);
     }
 
-    // ───────── Access (§3.8) ─────────
+    // ───────── Access ─────────
 
     [TestMethod]
     [DataRow(true, true, true, true, DisplayName = "role, switch and Contributor")]

@@ -24,7 +24,7 @@ using Api = NimBus.WebApp.ManagementApi;
 
 namespace NimBus.WebApp.Tests.AlertRules;
 
-/// <summary>Spec 053 §5.8: the alert rules API.</summary>
+/// <summary>The alert rules API.</summary>
 [TestClass]
 public sealed partial class AlertRulesApiTests
 {

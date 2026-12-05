@@ -1,4 +1,4 @@
-// Spec 051 §4: the fields of each event type an approval request may name as wrong, each with an
+// The fields of each event type an approval request may name as wrong, each with an
 // optional evidence source: a field of the record a record binding of the same event type
 // identifies. Mirrors EndpointCorrectionSettings on the server, which stays authoritative and also
 // refuses a path that is sensitive, names an object or a list, or is not a field of the event.
@@ -95,7 +95,7 @@ export function validateCorrectionSettings(settings: CorrectionSettingInput[], b
   return undefined;
 }
 
-/** Spec 051 §3.6: the hours an approval request waits when the Owner sets none, and the most an Owner may set. */
+/** The hours an approval request waits when the Owner sets none, and the most an Owner may set. */
 export const DEFAULT_APPROVAL_EXPIRY_HOURS = 72;
 export const MAXIMUM_APPROVAL_EXPIRY_HOURS = 720;
 

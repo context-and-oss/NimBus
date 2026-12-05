@@ -50,7 +50,7 @@ function Targets({ targets }: { targets: api.AlertRuleTargetModel[] | undefined 
 }
 
 /**
- * The Rules section of an endpoint's Alerts tab (Spec 053): rules that fire on a condition of the
+ * The Rules section of an endpoint's Alerts tab: rules that fire on a condition of the
  * endpoint, such as its failure backlog, failures in a time window, a blocked session or silence.
  * Everyone who can read the endpoint sees the rules and their state; Owners also see the targets'
  * addresses and can create, change and delete rules.

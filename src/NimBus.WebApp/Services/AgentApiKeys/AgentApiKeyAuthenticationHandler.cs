@@ -6,7 +6,7 @@ using Microsoft.Extensions.Options;
 namespace NimBus.WebApp.Services.AgentApiKeys;
 
 /// <summary>
-/// Authenticates an agent by the key in <see cref="AgentApiKeyDefaults.HeaderName"/> (Spec 039).
+/// Authenticates an agent by the key in <see cref="AgentApiKeyDefaults.HeaderName"/>.
 /// The principal names the agent the key was issued for and carries no <c>groups</c> or
 /// <c>oid</c> claim, so it can never match the platform-admin marker or an ACL entry. Only
 /// the agent API's authorization policy names this scheme.
@@ -46,7 +46,7 @@ public sealed partial class AgentApiKeyAuthenticationHandler : AuthenticationHan
         if (settings is null)
             return Refuse("key store unavailable", keyId);
 
-        // A key issued for MCP is refused like an unknown key: it opens /mcp only (Spec 052 §6.1).
+        // A key issued for MCP is refused like an unknown key: it opens /mcp only.
         var key = settings.Keys.FirstOrDefault(k => string.Equals(k.KeyId, keyId, StringComparison.Ordinal));
         if (key is null || key.Use != NimBus.MessageStore.States.AgentApiKeyUse.AgentApi || !AgentApiKeyFormat.SecretMatches(secret, key.SecretHash))
             return Refuse("unknown key", keyId);

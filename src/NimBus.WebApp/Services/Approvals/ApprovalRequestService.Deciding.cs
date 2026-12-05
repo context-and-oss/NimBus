@@ -20,7 +20,7 @@ using NimBus.WebApp.Services.Operations;
 
 namespace NimBus.WebApp.Services.Approvals;
 
-/// <content>Deciding a pending request (Spec 051 §3.6): one conditional update from Pending.</content>
+/// <content>Deciding a pending request: one conditional update from Pending.</content>
 public sealed partial class ApprovalRequestService
 {
     /// <summary>

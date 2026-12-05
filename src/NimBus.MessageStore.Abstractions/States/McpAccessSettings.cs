@@ -6,7 +6,7 @@ using Newtonsoft.Json.Converters;
 namespace NimBus.MessageStore.States;
 
 /// <summary>
-/// The site Owner's policy for the operator MCP endpoint (Spec 037). It can only narrow what the
+/// The site Owner's policy for the operator MCP endpoint. It can only narrow what the
 /// deployment, Entra scopes and NimBus roles already allow. A single record: one row on SQL
 /// Server, one document with a fixed id on Cosmos. A store that has never been written returns
 /// these defaults with a null <see cref="Revision"/>, which reproduce the behaviour from before
@@ -40,14 +40,14 @@ public class McpAccessSettings
     public bool AllowWorkloads { get; set; } = true;
 
     /// <summary>
-    /// Let workloads holding the <c>Nimbus.Workload.Classify</c> app role record failure classifications
-    /// (Spec 044 §6.6). Effective only while <see cref="AllowWorkloads"/> is on. Default false.
+    /// Let workloads holding the <c>Nimbus.Workload.Classify</c> app role record failure classifications.
+    /// Effective only while <see cref="AllowWorkloads"/> is on. Default false.
     /// </summary>
     public bool AllowWorkloadClassification { get; set; }
 
     /// <summary>
     /// Let workloads holding the <c>Nimbus.Workload.Resubmit</c> app role resubmit failed messages
-    /// unattended (Spec 044 Phase 2), within <see cref="WorkloadResubmitsPerDay"/> and
+    /// unattended, within <see cref="WorkloadResubmitsPerDay"/> and
     /// <see cref="WorkloadResubmitsPerMessage"/>. Effective only while <see cref="AllowWorkloads"/>
     /// is on and the operation journal is available. There is no workload switch for skip.
     /// Default false.
@@ -56,13 +56,13 @@ public class McpAccessSettings
 
     /// <summary>
     /// Let workloads holding the <c>Nimbus.Workload.Annotate</c> app role mark messages reported with a
-    /// ticket id (Spec 044 Phase 3). It changes nothing on the bus. Effective only while
+    /// ticket id. It changes nothing on the bus. Effective only while
     /// <see cref="AllowWorkloads"/> is on. Default false.
     /// </summary>
     public bool AllowWorkloadAnnotation { get; set; }
 
     /// <summary>
-    /// Accept agent API keys issued for MCP as unattended workloads on <c>/mcp</c> (Spec 052).
+    /// Accept agent API keys issued for MCP as unattended workloads on <c>/mcp</c>.
     /// Effective only while <see cref="AllowWorkloads"/> is on and the deployment allows keys
     /// (<c>NimBus:Mcp:AgentKeys:Enabled</c>). Default false, also in a policy saved before the switch existed.
     /// </summary>
@@ -70,15 +70,14 @@ public class McpAccessSettings
 
     /// <summary>
     /// Let workloads holding the <c>Nimbus.Workload.RequestApproval</c> app role file approval
-    /// requests (Spec 051 §3.8): they name the fields of a failed message they believe are wrong,
+    /// requests: they name the fields of a failed message they believe are wrong,
     /// and a person supplies the values and decides. A request changes no message. Effective only
     /// while <see cref="AllowWorkloads"/> is on. Default false.
     /// </summary>
     public bool AllowWorkloadApprovalRequests { get; set; }
 
     /// <summary>
-    /// The https address of a Teams webhook that is told when an approval request is filed (Spec
-    /// 051 §3.7). The message carries the endpoint, the event type and a link to the inbox, and no
+    /// The https address of a Teams webhook that is told when an approval request is filed. The message carries the endpoint, the event type and a link to the inbox, and no
     /// payload or evidence. Null when none is set: the endpoint's mail subscribers are told instead.
     /// </summary>
     public string? ApprovalWebhookUrl { get; set; }
@@ -143,20 +142,19 @@ public class McpCapabilitySettings
     public bool Skip { get; set; } = true;
 
     /// <summary>
-    /// <c>nimbus_settle_handoff</c>, and <c>nimbus_prepare_action</c> for it (Spec 035 Phase 3).
+    /// <c>nimbus_settle_handoff</c>, and <c>nimbus_prepare_action</c> for it.
     /// Off until a site Owner turns it on, also in a policy saved before the switch existed.
     /// </summary>
     public bool SettleHandoffs { get; set; }
 
     /// <summary>
     /// <c>nimbus_reprocess_deferred</c> and <c>nimbus_skip_deferred_tracking</c>, and
-    /// <c>nimbus_prepare_action</c> for them (Spec 035 Phase 3). Off until a site Owner turns it on.
+    /// <c>nimbus_prepare_action</c> for them. Off until a site Owner turns it on.
     /// </summary>
     public bool RecoverDeferred { get; set; }
 
     /// <summary>
-    /// <c>nimbus_resubmit_with_changes</c>, and <c>nimbus_prepare_action</c> for it (Spec 035
-    /// Phase 3). Off until a site Owner turns it on.
+    /// <c>nimbus_resubmit_with_changes</c>, and <c>nimbus_prepare_action</c> for it. Off until a site Owner turns it on.
     /// </summary>
     public bool EditPayloads { get; set; }
 }

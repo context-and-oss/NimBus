@@ -20,14 +20,14 @@ public interface IPlatform
     IEnumerable<IEndpoint> GetProducers(IEventType eventType);
 
     /// <summary>
-    /// Dynamically-typed event forwards (spec 022 D5). Empty for platforms with no dynamic events.
+    /// Dynamically-typed event forwards. Empty for platforms with no dynamic events.
     /// Provisioning creates a forward subscription + EventTypeId rule for each.
     /// </summary>
     IReadOnlyList<NimBus.Core.Endpoints.DynamicForward> DynamicForwards
         => Array.Empty<NimBus.Core.Endpoints.DynamicForward>();
 
     /// <summary>
-    /// Every routing key a consumer of <paramref name="eventType"/> claims (Spec 045), distinct
+    /// Every routing key a consumer of <paramref name="eventType"/> claims, distinct
     /// and in ordinal order. The unmatched consumer's forward rule excludes exactly these keys.
     /// </summary>
     /// <param name="eventType">The event type.</param>
