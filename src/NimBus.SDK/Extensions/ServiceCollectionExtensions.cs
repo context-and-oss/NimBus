@@ -233,7 +233,7 @@ public static class ServiceCollectionExtensions
         }
 
         if (isFirstSubscriberRegistration)
-            services.AddSingleton(new SubscriberEndpointMarker(options.Endpoint));
+            services.AddSingleton(new SubscriberEndpointMarker(options.Endpoint, options));
 
         // Match the publisher path — consumer-side spans + meters depend on
         // the same OTel ActivitySource/Meter registrations.
@@ -391,6 +391,7 @@ public static class ServiceCollectionExtensions
             throw new ArgumentException("TopicName must be specified.", nameof(configure));
         if (string.IsNullOrEmpty(options.SubscriptionName))
             throw new ArgumentException("SubscriptionName must be specified.", nameof(configure));
+        options.ExternalIngress?.Validate();
 
         // NOT AddHostedService: that registers via TryAddEnumerable keyed on the
         // implementation type, so a SECOND AddNimBusReceiver call (e.g. one endpoint
@@ -403,7 +404,19 @@ public static class ServiceCollectionExtensions
             var logger = sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<NimBusReceiverHostedService>>();
             var circuitBreaker = sp.GetService<IEndpointCircuitBreaker>();
 
-            return new NimBusReceiverHostedService(client, subscriber, options, logger, circuitBreaker);
+            // The subscriber this receiver feeds: its CloudEvents options let the external-ingress
+            // guard read a message as the pipeline will, and its endpoint tells the receiver
+            // whether it reads the endpoint's own topic.
+            var subscriberRegistration = sp.GetService<SubscriberEndpointMarker>();
+
+            return new NimBusReceiverHostedService(
+                client,
+                subscriber,
+                options,
+                logger,
+                circuitBreaker,
+                subscriberRegistration?.Options.CloudEvents?.ToReadOptions(),
+                subscriberRegistration?.Endpoint);
         });
 
         return services;
@@ -684,7 +697,16 @@ public static class ServiceCollectionExtensions
     // silently keeping the first registration's handlers.
     private sealed class SubscriberEndpointMarker
     {
-        public SubscriberEndpointMarker(string endpoint) => Endpoint = endpoint;
+        public SubscriberEndpointMarker(string endpoint, NimBusSubscriberOptions options)
+        {
+            Endpoint = endpoint;
+            Options = options;
+        }
+
         public string Endpoint { get; }
+
+        // The options the subscriber factory composes from, so a receiver can read the same
+        // CloudEvents consume settings.
+        public NimBusSubscriberOptions Options { get; }
     }
 }
