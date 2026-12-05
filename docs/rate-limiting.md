@@ -26,7 +26,7 @@ to 5 per 60 s per tenant, client application and user (`RateLimiting:McpMutation
 call shares the one `/mcp` route, so this limit is counted inside the tools and answered with a
 `[RateLimited]` tool error rather than a 429. It is off when `Enabled` is false.
 
-A site Owner can lower both MCP limits in **Settings → MCP access** without a restart (Spec 037). The
+A site Owner can lower both MCP limits in **Settings → MCP access** without a restart. The
 configured values are the ceiling. The effective limit is part of the partition key, so a changed
 limit starts a new window rather than reusing the cached limiter.
 
@@ -97,7 +97,7 @@ a rate component on this endpoint, which is deliberately out of scope here.
 Set `RateLimiting:AgentReceive:QueueLimit = 0` for a hard 20-slot cap, at the
 cost of 429-ing an agent-host restart herd instead of absorbing it.
 
-Agent API keys ([Spec 039](spec/039-agent-api-keys/spec.md)) are checked during
+Agent API keys are checked during
 authentication, which runs before the rate limiter, so failed key attempts are not
 throttled. Keys carry a 256-bit secret, which makes guessing one infeasible, and every
 refusal is logged with the key id and client IP. A successful agent request is

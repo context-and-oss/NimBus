@@ -210,7 +210,7 @@ Important code anchors:
 - `src/NimBus.WebApp/Services/AuditLogService.cs`
 - `src/NimBus.WebApp/Services/ApplicationInsights/ApplicationInsightsService.cs`
 
-Audit-write contract (spec 008):
+Audit-write contract:
 
 - Every privileged-action handler invokes `IAuditLogService.LogAuditAsync(...)`
   exactly once — on both the success and access-denied branches — for the set

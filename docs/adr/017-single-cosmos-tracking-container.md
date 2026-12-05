@@ -13,12 +13,10 @@ small:
 - The 500-resource limit doesn't bind.
 
 What remained was the 400 RU/s minimum per container. That applies to the platform containers
-too, and [Spec 047](../spec/047-cosmos-capacity-modes/spec.md) addresses it for every container
+too, and the Cosmos capacity modes address it for every container
 with serverless accounts and autoscale, with no migration or major release. Against that, this
 decision needs a v5.0.0 major, an offline migration of existing Cosmos deployments, a shared
 throughput budget and divergence from DIS.
-[Spec 036 §0](../spec/036-cosmos-single-tracking-container/spec.md) records the evaluation, the
-stale points for a revival, and the conditions that would reopen this decision.
 
 The rest of this record is the decision as proposed.
 
@@ -134,7 +132,7 @@ Options considered:
   physical partitions, capped at 10,000 RU/s: 4,000 RU/s at the default. Before, the ceiling was
   its container's provisioned RU/s.
 - **Emulator dependence.** CI depends on the emulator's hierarchical-key support, which is recent.
-  Spec 036 Phase 0 verifies it before any code lands.
+  It is verified before any code lands.
 - **Migration outage.** Existing deployments take a planned outage while the migration copies
   every row. The Resolver is paused through its trigger setting, and v5 is deployed before the
   copy.

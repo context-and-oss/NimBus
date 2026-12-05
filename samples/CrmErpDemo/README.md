@@ -428,7 +428,7 @@ report, and [docs/load-test-results.md](docs/load-test-results.md) for recorded 
 | Mailpit catches the Resolver's endpoint alert mail | No Mailpit; endpoint alert mail is off |
 | crm-web and erp-web are anonymous | crm-web and erp-web require sign-in with the nimbus-ops accounts; the adapters present a generated service key |
 | Provisioner runs before the subscribers | Provisioner is a manually started Container Apps job |
-| enrichment-agent signs in through the local-dev bypass | enrichment-agent signs in with an agent API key issued in nimbus-ops (Spec 039) |
+| enrichment-agent signs in through the local-dev bypass | enrichment-agent signs in with an agent API key issued in nimbus-ops |
 | Logs, traces and metrics in the Aspire dashboard | Every .NET service except partner-portal and the provisioner exports to one Application Insights resource; nimbus-ops reads an event's log entries from it with its managed identity (Reader on the component) |
 
 Only `crm-api`, `erp-api`, `nimbus-ops`, `erp-adapter` and `crm-adapter` (for their [adapter MCP servers](#showcase-adapter-mcp-servers-an-agent-looks-into-erp-and-crm) at `/api/mcp` and `/mcp`, which accept Entra tokens only) are public. Everything else is internal to the Container Apps environment. The Azure deployment has no Aspire dashboard; logs, traces and metrics are in the Application Insights resource in the same resource group.
@@ -1074,7 +1074,7 @@ credit check returning **On hold**, which is also how the two showcases prove ea
 ## Showcase: Routing keys (regional hubs)
 
 By default an event goes to every endpoint that consumes its type. A
-[routing key](../../docs/routing-keys.md) (Spec 045, preview) routes by data as well: one
+[routing key](../../docs/routing-keys.md) (preview) routes by data as well: one
 source, several targets of the same kind, each receiving only its own share.
 
 Here the key is the account's country. `CrmAccountCreated` and `CrmAccountUpdated` name it, and
@@ -1143,8 +1143,8 @@ rules send each key to exactly one consumer on the in-process broker).
 
 ## Showcase: Adapter MCP servers (an agent looks into ERP and CRM)
 
-Both adapters serve a read-only MCP server with [NimBus.Adapter.Mcp](../../docs/adapter-mcp.md)
-(Spec 051 §7): `erp-adapter` at `/api/mcp`, `crm-adapter` at `/mcp`. An operations agent working on
+Both adapters serve a read-only MCP server with [NimBus.Adapter.Mcp](../../docs/adapter-mcp.md):
+`erp-adapter` at `/api/mcp`, `crm-adapter` at `/mcp`. An operations agent working on
 a failed message connects to the adapter of the message's endpoint directly, with its own Entra
 token, and asks what that system holds. NimBus forwards nothing.
 

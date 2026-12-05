@@ -108,7 +108,7 @@ suite against a `mcr.microsoft.com/mssql/server:2022-latest` service container.
 ## Consequences
 
 ### Positive
-- A NimBus solution can be deployed with zero Cosmos resources (SC-001).
+- A NimBus solution can be deployed with zero Cosmos resources.
 - Existing Cosmos-backed deployments continue to work without data migration.
 - Future providers (PostgreSQL, MySQL, Azure Table Storage) implement the same
   four contracts and pass the same conformance suite — no further architecture

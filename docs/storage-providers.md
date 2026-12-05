@@ -142,7 +142,7 @@ always apply. Terminal-over-terminal reorders stay last-writer-wins.
 Why: a copy of a message can reach the Resolver after the outcome it belongs to,
 through auto-forward lag, a `ScheduleRedelivery` re-send, a dead-letter replay or a
 double deferred drain. Without the guard its `Pending` projection replaced the
-settled row; see [Spec 030](spec/030-stale-pending-guard/spec.md) for the incident.
+settled row.
 
 **If you are writing a provider**, the guard is not optional — the shared
 conformance suite fails you until you apply it, and a refusal must be the only
@@ -159,7 +159,7 @@ compare-and-swap. There is no retry: a lost race means someone else decided, and
 re-reads. Provider failures throw.
 
 It exists for one caller, the operator reconcile of rows corrupted before the guard shipped
-([Spec 032](spec/032-stale-pending-reconcile/spec.md), driven from the Operations page). Every other
+(driven from the Operations page). Every other
 terminal write stays unguarded and unconditional.
 
 The interface ships a **default implementation** — read the row, compare, then
@@ -412,7 +412,7 @@ probe), and a check that takes longer than `NimBus:SqlServer:HealthCheckTimeout`
 ### Retention
 
 SQL Server has no TTL, so the WebApp runs a cleanup job that deletes rows whose
-retention period ran out (Spec 050). In 4.x every period is **unlimited by default**:
+retention period ran out. In 4.x every period is **unlimited by default**:
 an upgraded SQL Server deployment deletes nothing until you pin a period in host
 configuration on the WebApp.
 
@@ -441,7 +441,7 @@ and the audit trail to 365.
   `IX_UnresolvedEvents_Deleted_UpdatedAtUtc` so each batch seeks.
 
 Settings → Retention (setting the periods from the WebApp) and pinning them through
-`nb infra apply` are later phases of Spec 050.
+`nb infra apply` come in later phases.
 
 ### Schema layout
 

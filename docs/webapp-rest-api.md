@@ -339,7 +339,7 @@ privileges.
 
 ### McpAccess
 
-Settings → MCP access (Spec 037): `GET`/`PUT /api/v1/admin/mcp/settings`,
+Settings → MCP access: `GET`/`PUT /api/v1/admin/mcp/settings`,
 `POST /api/v1/admin/mcp/turn-off` and `GET /api/v1/admin/mcp/activity`. Site Owner only, under the
 `nimbus-admin` rate limit. The writes require the `X-NimBus-CSRF` antiforgery token that `GET`
 returns, and `PUT` is fenced by the policy revision (409 when stale). See
@@ -430,7 +430,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 `GET /api/v1/metrics/failed-insights` groups failure occurrences (one per failed attempt) by error
 pattern. When saved failure classifications are readable it also groups them by likely cause
 and by recovery guidance, and reports coverage: `classified`, `uncertain`, `notAnalyzed` and
-`notEligible` ([Spec 043](spec/043-intelligent-failed-message-insights/spec.md)). Reading it
+`notEligible`. Reading it
 never starts an analysis.
 
 - `endpointId` narrows the scope to one endpoint. `refresh=true` re-reads saved
@@ -559,10 +559,10 @@ One gap remains before this API can be offered to external integrators
 without caveats:
 
 1. **API-key / service-principal auth — agents only.** Agents have
-   Owner-issued, revocable API keys for `/api/v1/agent/*`
-   ([Spec 039](spec/039-agent-api-keys/spec.md)). The rest of the API still
+   Owner-issued, revocable API keys for `/api/v1/agent/*`.
+   The rest of the API still
    needs a signed-in person or an Entra ID token; a general integrator key
-   with a role and endpoint scope is planned (Spec 045).
+   with a role and endpoint scope is planned.
 
 Closed since the first version of this list: the
 [problem error envelope](#errors), a [global rate limit](rate-limiting.md) on
@@ -573,7 +573,7 @@ enforced per process; see [Rate Limiting](rate-limiting.md#scope).
 
 ## Audit
 
-Spec 008 (centralized audit log service) requires every privileged-action
+The centralized audit log service requires every privileged-action
 handler in the WebApp to call `IAuditLogService.LogAuditAsync(...)` exactly
 once, on both the success and access-denied branches. The service writes the
 audit row to two independent sinks:
@@ -645,7 +645,7 @@ JSON paths, on both channels and on refused attempts too; the edited values are 
 written before this change may still hold the request body.
 
 `Retry` and `Comment` remain on the enum for backward compatibility with rows
-written before spec 008.
+written before the audit log service.
 
 ### Audit row shape
 
@@ -680,7 +680,7 @@ traces
 ### Guarantees and non-goals
 
 - **Best-effort, not transactional.** A failure to write the audit row does
-  not fail the user action. See spec 008 NFR-002 and User Story 5.
+  not fail the user action.
 - **One row per event for bulk actions.** Not one row per batch — matches
   the audit-list UI's per-event granularity.
 - **No PII masking inside the service.** Callers MUST pass already-masked

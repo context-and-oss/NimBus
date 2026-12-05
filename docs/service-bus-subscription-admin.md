@@ -47,7 +47,7 @@ Each endpoint topic carries:
   here as well as on the consumer;
 - **`Deferred`** (sessions on) and **`DeferredProcessor`** (sessions off);
 - **`AgentDyn-{target}`** forwarders for any dynamically-typed events declared as
-  `DynamicForward`s (spec 022).
+  `DynamicForward`s.
 
 So one bad publishing run on `CrmEndpoint` inflates the `ErpEndpoint`
 subscription on `CrmEndpoint` *and* the `Resolver` subscription on `CrmEndpoint`
@@ -119,7 +119,7 @@ choices. If more messages exist, the dialog marks the snapshot as truncated;
 replay the snapshot and repeat the operation for the next batch. Each request has
 a 180-second server budget.
 
-Replay keeps the message ID (Spec 030 §5.7: the tracking store's stale-write guard
+Replay keeps the message ID (the tracking store's stale-write guard
 recognises a replayed copy that lands after its own outcome only by that id) and
 preserves the body, session, correlation, reply, content and ordinary application
 metadata. It removes the broker dead-letter fields and `ThrottleRetryCount`, so a

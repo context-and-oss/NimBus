@@ -33,7 +33,7 @@ Entra OIDC flow.
 
 ## Agent API keys
 
-Agents built on `NimBus.Agents` call the agent API (`/api/v1/agent/*`) without a person signed in. A site Owner issues each agent its own key in **Settings → Agent keys**, or through the admin API below. The design is [Spec 039](spec/039-agent-api-keys/spec.md).
+Agents built on `NimBus.Agents` call the agent API (`/api/v1/agent/*`) without a person signed in. A site Owner issues each agent its own key in **Settings → Agent keys**, or through the admin API below.
 
 | Request | Does |
 |---|---|
@@ -65,11 +65,11 @@ The local Aspire AppHost's development sign-in bypass admits agents without a ke
 
 ### Two uses
 
-A key is issued for one use, fixed when it is issued ([Spec 052](spec/052-mcp-agent-api-keys/spec.md)):
+A key is issued for one use, fixed when it is issued:
 
 | Use | Authenticates on | Sent as |
 |---|---|---|
-| `agentApi` (the default, and every key issued before Spec 052) | `/api/v1/agent/*` | `X-NimBus-Agent-Key` |
+| `agentApi` (the default, and every key stored without a use) | `/api/v1/agent/*` | `X-NimBus-Agent-Key` |
 | `mcp` | `/mcp`, as an unattended workload | `Authorization: Bearer nbak_…` or `X-NimBus-Agent-Key` |
 
 Each scheme refuses a key of the other use. An MCP key needs an expiry at most 365 days ahead, carries
@@ -293,7 +293,7 @@ separator, user-secrets, Azure App Service settings):
 | `NimBusIdentity:Smtp:Password` | (unset) | Optional SMTP auth. |
 | `NimBusIdentity:Smtp:UseSsl` | `true` | |
 
-### Authorization: storage-backed roles (spec 026)
+### Authorization: storage-backed roles
 
 Authorization (as opposed to authentication) uses storage-backed
 access-control lists: **Reader < Contributor < Owner** site-wide and

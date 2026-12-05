@@ -1,7 +1,7 @@
 # Failure-handling agent
 
-An agent you run handles failed messages without a person
-([Spec 044](spec/044-agent-first/spec.md)). For every failure it records a classification in NimBus
+An agent you run handles failed messages without a person.
+For every failure it records a classification in NimBus
 and reaches one of four outcomes:
 
 | Outcome | When | What the agent does |

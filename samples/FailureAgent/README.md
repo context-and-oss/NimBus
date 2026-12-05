@@ -1,7 +1,7 @@
 # Failure agent (reference runner)
 
-A scheduled, unattended agent that handles failed NimBus messages
-([Spec 044](../../docs/spec/044-agent-first/spec.md) Phase 4). For every failure it reaches one of
+A scheduled, unattended agent that handles failed NimBus messages.
+For every failure it reaches one of
 four outcomes and leaves the record in NimBus: **retry** a transient failure, **report data
 quality** to the source's owner, **register a bug and draft a fix** in the adapter's repository, or
 **hand it to a person**.

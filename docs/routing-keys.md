@@ -10,8 +10,6 @@ The typical case is one source and several targets of the same kind. CRM publish
 adapter code. Each instance is its own endpoint, with its own circuit breaker, scaling and
 maintenance window, and receives only its own customers.
 
-The design is in [Spec 045](spec/045-routing-keys/spec.md).
-
 ## Declare the key on the event
 
 ```csharp
