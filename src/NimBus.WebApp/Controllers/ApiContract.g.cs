@@ -1285,7 +1285,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Anyone who can read the endpoint (Spec 053). Each rule's condition, state and recent transitions. Owners of the endpoint and Site Owners also get each target's mail address or webhook URL; everyone else gets only each target's id and type. Never a secret.
+        /// Anyone who can read the endpoint. Each rule's condition, state and recent transitions. Owners of the endpoint and Site Owners also get each target's mail address or webhook URL; everyone else gets only each target's id and type. Never a secret.
         /// </remarks>
 
         /// <returns>OK</returns>
@@ -1297,7 +1297,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Owner of the endpoint or Site Owner (Spec 053). Phase 1 rules watch the failure backlog: the events on the endpoint that are failed now. The response carries each webhook target's signing secret, once.
+        /// Owner of the endpoint or Site Owner. Phase 1 rules watch the failure backlog: the events on the endpoint that are failed now. The response carries each webhook target's signing secret, once.
         /// </remarks>
 
 
@@ -1311,7 +1311,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Anyone who can read the endpoint (Spec 053 Phase 3). Evaluates a draft condition without saving it: its value now and, for failure_occurrences and silence, when it would have fired in the last 24 hours, replayed from message history with the draft's resolve time. Backlog and blocked-session rules, and rules with categories, get no replay.
+        /// Anyone who can read the endpoint. Evaluates a draft condition without saving it: its value now and, for failure_occurrences and silence, when it would have fired in the last 24 hours, replayed from message history with the draft's resolve time. Backlog and blocked-session rules, and rules with categories, get no replay.
         /// </remarks>
 
 
@@ -1325,7 +1325,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Owner of the endpoint or Site Owner (Spec 053). Targets sent with an existing id keep that id and their signing secret; new webhook targets get a secret, returned once. Changing the condition of a Firing rule, or disabling it, resolves it: its targets get a resolved notice with the reason rule_changed or rule_disabled.
+        /// Owner of the endpoint or Site Owner. Targets sent with an existing id keep that id and their signing secret; new webhook targets get a secret, returned once. Changing the condition of a Firing rule, or disabling it, resolves it: its targets get a resolved notice with the reason rule_changed or rule_disabled.
         /// </remarks>
 
 
@@ -1339,7 +1339,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Owner of the endpoint or Site Owner (Spec 053). Deleting a Firing rule sends its targets a resolved notice with the reason rule_deleted, best-effort.
+        /// Owner of the endpoint or Site Owner. Deleting a Firing rule sends its targets a resolved notice with the reason rule_deleted, best-effort.
         /// </remarks>
 
 
@@ -1353,7 +1353,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// The endpoints the caller can read that have at least one Firing alert rule (Spec 053), for the endpoint list's marker. Empty when the storage provider cannot store alert rules.
+        /// The endpoints the caller can read that have at least one Firing alert rule, for the endpoint list's marker. Empty when the storage provider cannot store alert rules.
         /// </remarks>
 
         /// <returns>OK</returns>
@@ -1376,7 +1376,7 @@ namespace NimBus.WebApp.ManagementApi
         /// List the endpoint's alert rules
         /// </summary>
         /// <remarks>
-        /// Anyone who can read the endpoint (Spec 053). Each rule's condition, state and recent transitions. Owners of the endpoint and Site Owners also get each target's mail address or webhook URL; everyone else gets only each target's id and type. Never a secret.
+        /// Anyone who can read the endpoint. Each rule's condition, state and recent transitions. Owners of the endpoint and Site Owners also get each target's mail address or webhook URL; everyone else gets only each target's id and type. Never a secret.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpGet, Microsoft.AspNetCore.Mvc.Route("api/v1/endpoint/{endpointId}/alert-rules")]
@@ -1390,7 +1390,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Create an alert rule
         /// </summary>
         /// <remarks>
-        /// Owner of the endpoint or Site Owner (Spec 053). Phase 1 rules watch the failure backlog: the events on the endpoint that are failed now. The response carries each webhook target's signing secret, once.
+        /// Owner of the endpoint or Site Owner. Phase 1 rules watch the failure backlog: the events on the endpoint that are failed now. The response carries each webhook target's signing secret, once.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPost, Microsoft.AspNetCore.Mvc.Route("api/v1/endpoint/{endpointId}/alert-rules")]
@@ -1404,7 +1404,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Preview an alert rule
         /// </summary>
         /// <remarks>
-        /// Anyone who can read the endpoint (Spec 053 Phase 3). Evaluates a draft condition without saving it: its value now and, for failure_occurrences and silence, when it would have fired in the last 24 hours, replayed from message history with the draft's resolve time. Backlog and blocked-session rules, and rules with categories, get no replay.
+        /// Anyone who can read the endpoint. Evaluates a draft condition without saving it: its value now and, for failure_occurrences and silence, when it would have fired in the last 24 hours, replayed from message history with the draft's resolve time. Backlog and blocked-session rules, and rules with categories, get no replay.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPost, Microsoft.AspNetCore.Mvc.Route("api/v1/endpoint/{endpointId}/alert-rules/preview")]
@@ -1418,7 +1418,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Change an alert rule
         /// </summary>
         /// <remarks>
-        /// Owner of the endpoint or Site Owner (Spec 053). Targets sent with an existing id keep that id and their signing secret; new webhook targets get a secret, returned once. Changing the condition of a Firing rule, or disabling it, resolves it: its targets get a resolved notice with the reason rule_changed or rule_disabled.
+        /// Owner of the endpoint or Site Owner. Targets sent with an existing id keep that id and their signing secret; new webhook targets get a secret, returned once. Changing the condition of a Firing rule, or disabling it, resolves it: its targets get a resolved notice with the reason rule_changed or rule_disabled.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPut, Microsoft.AspNetCore.Mvc.Route("api/v1/endpoint/{endpointId}/alert-rules/{ruleId}")]
@@ -1432,7 +1432,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Delete an alert rule
         /// </summary>
         /// <remarks>
-        /// Owner of the endpoint or Site Owner (Spec 053). Deleting a Firing rule sends its targets a resolved notice with the reason rule_deleted, best-effort.
+        /// Owner of the endpoint or Site Owner. Deleting a Firing rule sends its targets a resolved notice with the reason rule_deleted, best-effort.
         /// </remarks>
         /// <returns>Deleted</returns>
         [Microsoft.AspNetCore.Mvc.HttpDelete, Microsoft.AspNetCore.Mvc.Route("api/v1/endpoint/{endpointId}/alert-rules/{ruleId}")]
@@ -1446,7 +1446,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Endpoints with a firing alert rule
         /// </summary>
         /// <remarks>
-        /// The endpoints the caller can read that have at least one Firing alert rule (Spec 053), for the endpoint list's marker. Empty when the storage provider cannot store alert rules.
+        /// The endpoints the caller can read that have at least one Firing alert rule, for the endpoint list's marker. Empty when the storage provider cannot store alert rules.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpGet, Microsoft.AspNetCore.Mvc.Route("api/v1/alert-rules/firing")]
@@ -2526,7 +2526,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Spec 037. Site Owner only. Returns the saved policy (revision null when nothing was saved), the policy this instance enforces, the deployment's read-only MCP settings and an antiforgery token for the write operations.
+        /// Site Owner only. Returns the saved policy (revision null when nothing was saved), the policy this instance enforces, the deployment's read-only MCP settings and an antiforgery token for the write operations.
         /// </remarks>
 
         /// <returns>OK</returns>
@@ -2538,7 +2538,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Spec 037. Site Owner only; requires the X-NimBus-CSRF antiforgery header. Saves when revision matches the stored revision (409 otherwise). A change that widens access needs confirmWidening (400 ConfirmationRequired otherwise). Applies to every instance within 30 seconds.
+        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. Saves when revision matches the stored revision (409 otherwise). A change that widens access needs confirmWidening (400 ConfirmationRequired otherwise). Applies to every instance within 30 seconds.
         /// </remarks>
 
         /// <returns>OK</returns>
@@ -2550,7 +2550,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Spec 037. Site Owner only; requires the X-NimBus-CSRF antiforgery header. Turns the endpoint off on the latest saved policy, whatever revision the caller last read, and keeps every other setting. Agents get 503 [Disabled] within 30 seconds.
+        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. Turns the endpoint off on the latest saved policy, whatever revision the caller last read, and keeps every other setting. Agents get 503 [Disabled] within 30 seconds.
         /// </remarks>
 
         /// <returns>OK</returns>
@@ -2562,7 +2562,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Spec 037. Site Owner only. Actions, refusals and settings changes from the audit log (channel Mcp) in the last `hours` (1-168, default 24). Read-only tool calls are not audited.
+        /// Site Owner only. Actions, refusals and settings changes from the audit log (channel Mcp) in the last `hours` (1-168, default 24). Read-only tool calls are not audited.
         /// </remarks>
 
         /// <returns>OK</returns>
@@ -2585,7 +2585,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Get the MCP access policy and the deployment's MCP configuration
         /// </summary>
         /// <remarks>
-        /// Spec 037. Site Owner only. Returns the saved policy (revision null when nothing was saved), the policy this instance enforces, the deployment's read-only MCP settings and an antiforgery token for the write operations.
+        /// Site Owner only. Returns the saved policy (revision null when nothing was saved), the policy this instance enforces, the deployment's read-only MCP settings and an antiforgery token for the write operations.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpGet, Microsoft.AspNetCore.Mvc.Route("api/v1/admin/mcp/settings")]
@@ -2599,7 +2599,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Save the MCP access policy
         /// </summary>
         /// <remarks>
-        /// Spec 037. Site Owner only; requires the X-NimBus-CSRF antiforgery header. Saves when revision matches the stored revision (409 otherwise). A change that widens access needs confirmWidening (400 ConfirmationRequired otherwise). Applies to every instance within 30 seconds.
+        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. Saves when revision matches the stored revision (409 otherwise). A change that widens access needs confirmWidening (400 ConfirmationRequired otherwise). Applies to every instance within 30 seconds.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPut, Microsoft.AspNetCore.Mvc.Route("api/v1/admin/mcp/settings")]
@@ -2613,7 +2613,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Turn MCP access off now
         /// </summary>
         /// <remarks>
-        /// Spec 037. Site Owner only; requires the X-NimBus-CSRF antiforgery header. Turns the endpoint off on the latest saved policy, whatever revision the caller last read, and keeps every other setting. Agents get 503 [Disabled] within 30 seconds.
+        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. Turns the endpoint off on the latest saved policy, whatever revision the caller last read, and keeps every other setting. Agents get 503 [Disabled] within 30 seconds.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPost, Microsoft.AspNetCore.Mvc.Route("api/v1/admin/mcp/turn-off")]
@@ -2627,7 +2627,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Recent agent activity over MCP
         /// </summary>
         /// <remarks>
-        /// Spec 037. Site Owner only. Actions, refusals and settings changes from the audit log (channel Mcp) in the last `hours` (1-168, default 24). Read-only tool calls are not audited.
+        /// Site Owner only. Actions, refusals and settings changes from the audit log (channel Mcp) in the last `hours` (1-168, default 24). Read-only tool calls are not audited.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpGet, Microsoft.AspNetCore.Mvc.Route("api/v1/admin/mcp/activity")]
@@ -2648,7 +2648,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Spec 039. Site Owner only. Every issued key with its status and last use, never the secret, plus an antiforgery token for the write operations.
+        /// Site Owner only. Every issued key with its status and last use, never the secret, plus an antiforgery token for the write operations.
         /// </remarks>
 
         /// <returns>OK</returns>
@@ -2660,7 +2660,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Spec 039 and Spec 052. Site Owner only; requires the X-NimBus-CSRF antiforgery header. Returns the full key once; only its hash is stored. A key of use agentApi (the default) authenticates as agentId on /api/v1/agent/* and nowhere else. A key of use mcp authenticates on /mcp as an unattended workload and nowhere else; it needs an expiry at most 365 days ahead, carries the grant in mcp, and works only while the deployment and the MCP access policy allow agent keys. Either applies on every instance within 30 seconds.
+        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. Returns the full key once; only its hash is stored. A key of use agentApi (the default) authenticates as agentId on /api/v1/agent/* and nowhere else. A key of use mcp authenticates on /mcp as an unattended workload and nowhere else; it needs an expiry at most 365 days ahead, carries the grant in mcp, and works only while the deployment and the MCP access policy allow agent keys. Either applies on every instance within 30 seconds.
         /// </remarks>
 
         /// <returns>OK</returns>
@@ -2672,7 +2672,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Spec 039. Site Owner only; requires the X-NimBus-CSRF antiforgery header. The key stops working on every instance within 30 seconds and stays listed until it is removed.
+        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. The key stops working on every instance within 30 seconds and stays listed until it is removed.
         /// </remarks>
 
         /// <returns>OK</returns>
@@ -2684,7 +2684,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Spec 052. Site Owner only; requires the X-NimBus-CSRF antiforgery header. Issues a successor with the same agent, use and grant, and replaces set to the old key. Both keys work until the old one is revoked or expires. The expiry defaults to the old key's length from now. Returns the new key once. 400 for a revoked or expired key.
+        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. Issues a successor with the same agent, use and grant, and replaces set to the old key. Both keys work until the old one is revoked or expires. The expiry defaults to the old key's length from now. Returns the new key once. 400 for a revoked or expired key.
         /// </remarks>
 
 
@@ -2698,7 +2698,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Spec 039. Site Owner only; requires the X-NimBus-CSRF antiforgery header. An active key must be revoked first (400 StillActive).
+        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. An active key must be revoked first (400 StillActive).
         /// </remarks>
 
         /// <returns>OK</returns>
@@ -2721,7 +2721,7 @@ namespace NimBus.WebApp.ManagementApi
         /// List the agent API keys
         /// </summary>
         /// <remarks>
-        /// Spec 039. Site Owner only. Every issued key with its status and last use, never the secret, plus an antiforgery token for the write operations.
+        /// Site Owner only. Every issued key with its status and last use, never the secret, plus an antiforgery token for the write operations.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpGet, Microsoft.AspNetCore.Mvc.Route("api/v1/admin/agent-keys")]
@@ -2735,7 +2735,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Issue an agent API key
         /// </summary>
         /// <remarks>
-        /// Spec 039 and Spec 052. Site Owner only; requires the X-NimBus-CSRF antiforgery header. Returns the full key once; only its hash is stored. A key of use agentApi (the default) authenticates as agentId on /api/v1/agent/* and nowhere else. A key of use mcp authenticates on /mcp as an unattended workload and nowhere else; it needs an expiry at most 365 days ahead, carries the grant in mcp, and works only while the deployment and the MCP access policy allow agent keys. Either applies on every instance within 30 seconds.
+        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. Returns the full key once; only its hash is stored. A key of use agentApi (the default) authenticates as agentId on /api/v1/agent/* and nowhere else. A key of use mcp authenticates on /mcp as an unattended workload and nowhere else; it needs an expiry at most 365 days ahead, carries the grant in mcp, and works only while the deployment and the MCP access policy allow agent keys. Either applies on every instance within 30 seconds.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPost, Microsoft.AspNetCore.Mvc.Route("api/v1/admin/agent-keys")]
@@ -2749,7 +2749,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Revoke an agent API key
         /// </summary>
         /// <remarks>
-        /// Spec 039. Site Owner only; requires the X-NimBus-CSRF antiforgery header. The key stops working on every instance within 30 seconds and stays listed until it is removed.
+        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. The key stops working on every instance within 30 seconds and stays listed until it is removed.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPost, Microsoft.AspNetCore.Mvc.Route("api/v1/admin/agent-keys/{keyId}/revoke")]
@@ -2763,7 +2763,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Rotate an agent API key
         /// </summary>
         /// <remarks>
-        /// Spec 052. Site Owner only; requires the X-NimBus-CSRF antiforgery header. Issues a successor with the same agent, use and grant, and replaces set to the old key. Both keys work until the old one is revoked or expires. The expiry defaults to the old key's length from now. Returns the new key once. 400 for a revoked or expired key.
+        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. Issues a successor with the same agent, use and grant, and replaces set to the old key. Both keys work until the old one is revoked or expires. The expiry defaults to the old key's length from now. Returns the new key once. 400 for a revoked or expired key.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPost, Microsoft.AspNetCore.Mvc.Route("api/v1/admin/agent-keys/{keyId}/rotate")]
@@ -2777,7 +2777,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Remove a revoked or expired agent API key
         /// </summary>
         /// <remarks>
-        /// Spec 039. Site Owner only; requires the X-NimBus-CSRF antiforgery header. An active key must be revoked first (400 StillActive).
+        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. An active key must be revoked first (400 StillActive).
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpDelete, Microsoft.AspNetCore.Mvc.Route("api/v1/admin/agent-keys/{keyId}")]
@@ -4013,7 +4013,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Spec 051 §3.5. The approval requests on the endpoints the caller holds Contributor on, oldest first: an agent named the fields of a failed message it believes are wrong, and a person supplies the corrected values and decides. state is pending (the default), decided or all. Answers 501 when the deployment has no approval store.
+        /// The approval requests on the endpoints the caller holds Contributor on, oldest first: an agent named the fields of a failed message it believes are wrong, and a person supplies the corrected values and decides. state is pending (the default), decided or all. Answers 501 when the deployment has no approval store.
         /// </remarks>
 
         /// <returns>OK</returns>
@@ -4025,7 +4025,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Spec 051 §3.5. One request with, for each suspect field, the value in the message now, the caller's evidence (unverified) and the kind of value the field takes. Needs Contributor on the request's endpoint; a request the caller may not act on answers 404.
+        /// One request with, for each suspect field, the value in the message now, the caller's evidence (unverified) and the kind of value the field takes. Needs Contributor on the request's endpoint; a request the caller may not act on answers 404.
         /// </remarks>
 
         /// <returns>OK</returns>
@@ -4037,7 +4037,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Spec 051 §3.6. Needs Contributor on the request's endpoint, as resubmit with changes does, checked now; requires the X-NimBus-CSRF antiforgery header. values holds the corrected value for each field the person filled in; a field without one is not changed, and at least one is required. NimBus resubmits the message once with those values. Answers 409 with code AlreadyDecided when the request is no longer pending, Expired when its time ran out and Stale when the message changed since the request; nothing is sent in any of them.
+        /// Needs Contributor on the request's endpoint, as resubmit with changes does, checked now; requires the X-NimBus-CSRF antiforgery header. values holds the corrected value for each field the person filled in; a field without one is not changed, and at least one is required. NimBus resubmits the message once with those values. Answers 409 with code AlreadyDecided when the request is no longer pending, Expired when its time ran out and Stale when the message changed since the request; nothing is sent in any of them.
         /// </remarks>
 
 
@@ -4051,7 +4051,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Spec 051 §3.6. Needs Contributor on the request's endpoint; requires the X-NimBus-CSRF antiforgery header. Nothing is sent. The note is returned to the caller that filed the request. Answers 409 with code AlreadyDecided when the request is no longer pending.
+        /// Needs Contributor on the request's endpoint; requires the X-NimBus-CSRF antiforgery header. Nothing is sent. The note is returned to the caller that filed the request. Answers 409 with code AlreadyDecided when the request is no longer pending.
         /// </remarks>
 
 
@@ -4076,7 +4076,7 @@ namespace NimBus.WebApp.ManagementApi
         /// List approval requests
         /// </summary>
         /// <remarks>
-        /// Spec 051 §3.5. The approval requests on the endpoints the caller holds Contributor on, oldest first: an agent named the fields of a failed message it believes are wrong, and a person supplies the corrected values and decides. state is pending (the default), decided or all. Answers 501 when the deployment has no approval store.
+        /// The approval requests on the endpoints the caller holds Contributor on, oldest first: an agent named the fields of a failed message it believes are wrong, and a person supplies the corrected values and decides. state is pending (the default), decided or all. Answers 501 when the deployment has no approval store.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpGet, Microsoft.AspNetCore.Mvc.Route("api/v1/approvals")]
@@ -4090,7 +4090,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Read an approval request
         /// </summary>
         /// <remarks>
-        /// Spec 051 §3.5. One request with, for each suspect field, the value in the message now, the caller's evidence (unverified) and the kind of value the field takes. Needs Contributor on the request's endpoint; a request the caller may not act on answers 404.
+        /// One request with, for each suspect field, the value in the message now, the caller's evidence (unverified) and the kind of value the field takes. Needs Contributor on the request's endpoint; a request the caller may not act on answers 404.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpGet, Microsoft.AspNetCore.Mvc.Route("api/v1/approvals/{requestId}")]
@@ -4104,7 +4104,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Approve an approval request
         /// </summary>
         /// <remarks>
-        /// Spec 051 §3.6. Needs Contributor on the request's endpoint, as resubmit with changes does, checked now; requires the X-NimBus-CSRF antiforgery header. values holds the corrected value for each field the person filled in; a field without one is not changed, and at least one is required. NimBus resubmits the message once with those values. Answers 409 with code AlreadyDecided when the request is no longer pending, Expired when its time ran out and Stale when the message changed since the request; nothing is sent in any of them.
+        /// Needs Contributor on the request's endpoint, as resubmit with changes does, checked now; requires the X-NimBus-CSRF antiforgery header. values holds the corrected value for each field the person filled in; a field without one is not changed, and at least one is required. NimBus resubmits the message once with those values. Answers 409 with code AlreadyDecided when the request is no longer pending, Expired when its time ran out and Stale when the message changed since the request; nothing is sent in any of them.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPost, Microsoft.AspNetCore.Mvc.Route("api/v1/approvals/{requestId}/approve")]
@@ -4118,7 +4118,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Reject an approval request
         /// </summary>
         /// <remarks>
-        /// Spec 051 §3.6. Needs Contributor on the request's endpoint; requires the X-NimBus-CSRF antiforgery header. Nothing is sent. The note is returned to the caller that filed the request. Answers 409 with code AlreadyDecided when the request is no longer pending.
+        /// Needs Contributor on the request's endpoint; requires the X-NimBus-CSRF antiforgery header. Nothing is sent. The note is returned to the caller that filed the request. Answers 409 with code AlreadyDecided when the request is no longer pending.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPost, Microsoft.AspNetCore.Mvc.Route("api/v1/approvals/{requestId}/reject")]
@@ -6930,7 +6930,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// The payload property that holds the routing key (Spec 045), or null when the event type isn't routed by key.
+        /// The payload property that holds the routing key, or null when the event type isn't routed by key.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("routingKeyProperty", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string RoutingKeyProperty    {
@@ -6946,7 +6946,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// How each consumer takes the event type (Spec 045), one entry per consumer in the order of `consumers`. `consumers` is unchanged.
+        /// How each consumer takes the event type, one entry per consumer in the order of `consumers`. `consumers` is unchanged.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("consumerRouting", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public System.Collections.Generic.List<ConsumerRouting> ConsumerRouting    {
@@ -7081,7 +7081,7 @@ namespace NimBus.WebApp.ManagementApi
     }
 
     /// <summary>
-    /// The routing-key filter of one forward rule on a subscription (Spec 045), read back from the rule's live SQL filter.
+    /// The routing-key filter of one forward rule on a subscription, read back from the rule's live SQL filter.
     /// </summary>
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
     public partial class SubscriptionRuleRouting : System.ComponentModel.INotifyPropertyChanged
@@ -7356,7 +7356,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// How each consumer takes the event type (Spec 045); see EventType.consumerRouting.
+        /// How each consumer takes the event type; see EventType.consumerRouting.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("consumerRouting", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public System.Collections.Generic.List<ConsumerRouting> ConsumerRouting    {
@@ -11915,7 +11915,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// The business system the endpoint's adapter integrates, at most 200 characters (Spec 044 Phase 3).
+        /// The business system the endpoint's adapter integrates, at most 200 characters.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("sourceSystem", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string SourceSystem    {
@@ -11931,7 +11931,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// The https address of the adapter's repository, where agents file adapter defects (Spec 044 Phase 3). No credentials, query string or fragment.
+        /// The https address of the adapter's repository, where agents file adapter defects. No credentials, query string or fragment.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("repositoryUrl", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string RepositoryUrl    {
@@ -11947,7 +11947,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// The issue tracker as an https link template containing {ticketId}. Overrides the site's ticket link for this endpoint (Spec 044 Phase 3).
+        /// The issue tracker as an https link template containing {ticketId}. Overrides the site's ticket link for this endpoint.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("ticketLinkTemplate", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string TicketLinkTemplate    {
@@ -11963,7 +11963,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// The https address of the read-only MCP server the endpoint's adapter serves (Spec 051 §6). No credentials, query string or fragment.
+        /// The https address of the read-only MCP server the endpoint's adapter serves. No credentials, query string or fragment.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("adapterMcpUrl", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string AdapterMcpUrl    {
@@ -11979,7 +11979,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// Per event type, the payload path holding the key of an entity in this endpoint's adapter (Spec 051 §5).
+        /// Per event type, the payload path holding the key of an entity in this endpoint's adapter.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("recordBindings", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public System.Collections.Generic.List<RecordBinding> RecordBindings    {
@@ -11995,7 +11995,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// Per event type, the payload paths an approval request may name as wrong, each with an optional evidence source (Spec 051 §4). A body without the list stores none.
+        /// Per event type, the payload paths an approval request may name as wrong, each with an optional evidence source. A body without the list stores none.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("correctionSettings", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public System.Collections.Generic.List<CorrectionSetting> CorrectionSettings    {
@@ -12011,7 +12011,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// How long an approval request on this endpoint waits for a decision, in hours (Spec 051 §3.6). Null or omitted is three days.
+        /// How long an approval request on this endpoint waits for a decision, in hours. Null or omitted is three days.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("approvalExpiryHours", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         [System.ComponentModel.DataAnnotations.Range(1, 720)]
@@ -12122,7 +12122,7 @@ namespace NimBus.WebApp.ManagementApi
     }
 
     /// <summary>
-    /// The value at payloadPath in messages of eventTypeId is the key of entity in this endpoint's adapter (Spec 051 §5).
+    /// The value at payloadPath in messages of eventTypeId is the key of entity in this endpoint's adapter.
     /// </summary>
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
     public partial class RecordBinding : System.ComponentModel.INotifyPropertyChanged
@@ -12208,7 +12208,7 @@ namespace NimBus.WebApp.ManagementApi
     }
 
     /// <summary>
-    /// The value at payloadPath in messages of eventTypeId may be named as wrong in an approval request (Spec 051 §4). The path names one value that is not sensitive. The evidence source, when set, is a field of the record that this event type's record binding at evidenceRecordPath identifies.
+    /// The value at payloadPath in messages of eventTypeId may be named as wrong in an approval request. The path names one value that is not sensitive. The evidence source, when set, is a field of the record that this event type's record binding at evidenceRecordPath identifies.
     /// </summary>
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
     public partial class CorrectionSetting : System.ComponentModel.INotifyPropertyChanged
@@ -15475,7 +15475,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// The routing-key filter (Spec 045) of each forward rule that has one, read back from the live rule. Rules that take every key are absent.
+        /// The routing-key filter of each forward rule that has one, read back from the live rule. Rules that take every key are absent.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("ruleRouting", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public System.Collections.Generic.List<SubscriptionRuleRouting> RuleRouting    {
@@ -18093,7 +18093,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// Occurrences grouped by the fault origin agents recorded (Spec 044 Phase 3) - source_data, adapter_code, target_system, configuration, platform, unknown - plus notAssessed (question set version 1), uncertain, notAnalyzed and notEligible. Null unless enrichment is available.
+        /// Occurrences grouped by the fault origin agents recorded - source_data, adapter_code, target_system, configuration, platform, unknown - plus notAssessed (question set version 1), uncertain, notAnalyzed and notEligible. Null unless enrichment is available.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("faultOriginGroups", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public System.Collections.Generic.List<InsightGroup> FaultOriginGroups    {
@@ -18393,7 +18393,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// The publishing endpoints of the group's failures with their counts, most first (Spec 044 Phase 3) - the data-quality view for a source's owner.
+        /// The publishing endpoints of the group's failures with their counts, most first - the data-quality view for a source's owner.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("sources", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public System.Collections.Generic.List<InsightSourceCount> Sources    {
@@ -21897,7 +21897,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// An email address, an Entra object id, or agent:&lt;agentId&gt; for an MCP agent key's agent (Spec 052). An agent: entry is refused with 400 on the owner and piiReader lists.
+        /// An email address, an Entra object id, or agent:&lt;agentId&gt; for an MCP agent key's agent. An agent: entry is refused with 400 on the owner and piiReader lists.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("entry", Required = Newtonsoft.Json.Required.Always)]
         [System.ComponentModel.DataAnnotations.Required(AllowEmptyStrings = true)]
@@ -22384,7 +22384,7 @@ namespace NimBus.WebApp.ManagementApi
     }
 
     /// <summary>
-    /// The site Owner's MCP access policy (Spec 037). It can only narrow what the deployment, Entra scopes and NimBus roles allow.
+    /// The site Owner's MCP access policy. It can only narrow what the deployment, Entra scopes and NimBus roles allow.
     /// </summary>
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
     public partial class McpAccessSettings : System.ComponentModel.INotifyPropertyChanged
@@ -22496,7 +22496,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// Whether workloads with the Nimbus.Workload.Classify app role may record failure classifications (Spec 044). Effective only while allowWorkloads is on. Default false.
+        /// Whether workloads with the Nimbus.Workload.Classify app role may record failure classifications. Effective only while allowWorkloads is on. Default false.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("allowWorkloadClassification", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public bool AllowWorkloadClassification    {
@@ -22512,7 +22512,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// Whether workloads with the Nimbus.Workload.Resubmit app role may resubmit failed messages unattended (Spec 044 Phase 2), within the budget and per-message cap. Effective only while allowWorkloads is on and the operation journal is available. There is no workload switch for skip. Default false.
+        /// Whether workloads with the Nimbus.Workload.Resubmit app role may resubmit failed messages unattended, within the budget and per-message cap. Effective only while allowWorkloads is on and the operation journal is available. There is no workload switch for skip. Default false.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("allowWorkloadResubmit", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public bool AllowWorkloadResubmit    {
@@ -22528,7 +22528,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// Whether workloads with the Nimbus.Workload.Annotate app role may mark messages reported with a ticket id (Spec 044 Phase 3). Changes nothing on the bus. Default false.
+        /// Whether workloads with the Nimbus.Workload.Annotate app role may mark messages reported with a ticket id. Changes nothing on the bus. Default false.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("allowWorkloadAnnotation", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public bool AllowWorkloadAnnotation    {
@@ -22544,7 +22544,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// Whether agent API keys issued for MCP may connect as unattended workloads (Spec 052). Effective only while allowWorkloads is on and the deployment allows keys. Default false; an omitted value saves false.
+        /// Whether agent API keys issued for MCP may connect as unattended workloads. Effective only while allowWorkloads is on and the deployment allows keys. Default false; an omitted value saves false.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("allowAgentKeys", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public bool AllowAgentKeys    {
@@ -22560,7 +22560,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// Whether workloads with the Nimbus.Workload.RequestApproval app role may file approval requests (Spec 051). A request changes no message; a person supplies the corrected values and decides. Effective only while allowWorkloads is on. Default false; an omitted value saves false.
+        /// Whether workloads with the Nimbus.Workload.RequestApproval app role may file approval requests. A request changes no message; a person supplies the corrected values and decides. Effective only while allowWorkloads is on. Default false; an omitted value saves false.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("allowWorkloadApprovalRequests", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public bool AllowWorkloadApprovalRequests    {
@@ -22576,7 +22576,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// The https address of a Teams webhook that is told when an approval request is filed (Spec 051). The message carries the endpoint, the event type and a link to the inbox, never a payload or evidence. Null or omitted sets none; the endpoint's mail subscribers are told instead.
+        /// The https address of a Teams webhook that is told when an approval request is filed. The message carries the endpoint, the event type and a link to the inbox, never a payload or evidence. Null or omitted sets none; the endpoint's mail subscribers are told instead.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("approvalWebhookUrl", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         [System.ComponentModel.DataAnnotations.StringLength(2000)]
@@ -22785,7 +22785,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// nimbus_settle_handoff (Spec 035 Phase 3). Off unless a site Owner turns it on; a missing value is off.
+        /// nimbus_settle_handoff. Off unless a site Owner turns it on; a missing value is off.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("settleHandoffs", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public bool SettleHandoffs    {
@@ -22801,7 +22801,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// nimbus_reprocess_deferred and nimbus_skip_deferred_tracking (Spec 035 Phase 3). Off unless a site Owner turns it on; a missing value is off.
+        /// nimbus_reprocess_deferred and nimbus_skip_deferred_tracking. Off unless a site Owner turns it on; a missing value is off.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("recoverDeferred", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public bool RecoverDeferred    {
@@ -22817,7 +22817,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// nimbus_resubmit_with_changes (Spec 035 Phase 3). Off unless a site Owner turns it on; a missing value is off.
+        /// nimbus_resubmit_with_changes. Off unless a site Owner turns it on; a missing value is off.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("editPayloads", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public bool EditPayloads    {
@@ -23575,7 +23575,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// Whether the deployment accepts agent API keys on /mcp (NimBus__Mcp__AgentKeys__Enabled, Spec 052). Keys also need the Owner's switch.
+        /// Whether the deployment accepts agent API keys on /mcp (NimBus__Mcp__AgentKeys__Enabled). Keys also need the Owner's switch.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("agentKeysEnabled", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public bool AgentKeysEnabled    {
@@ -24201,7 +24201,7 @@ namespace NimBus.WebApp.ManagementApi
     }
 
     /// <summary>
-    /// An approval request with its suspect fields (Spec 051 §3.5). It repeats the members of ApprovalSummary and does not derive from it: the generated client leaves an inherited date as text.
+    /// An approval request with its suspect fields. It repeats the members of ApprovalSummary and does not derive from it: the generated client leaves an inherited date as text.
     /// </summary>
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
     public partial class ApprovalDetail : System.ComponentModel.INotifyPropertyChanged
@@ -25093,7 +25093,7 @@ namespace NimBus.WebApp.ManagementApi
     }
 
     /// <summary>
-    /// An issued agent API key (Spec 039). Never carries the secret.
+    /// An issued agent API key. Never carries the secret.
     /// </summary>
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
     public partial class AgentApiKeyInfo : System.ComponentModel.INotifyPropertyChanged
@@ -25341,7 +25341,7 @@ namespace NimBus.WebApp.ManagementApi
     }
 
     /// <summary>
-    /// Where a key authenticates, fixed when it is issued (Spec 052). agentApi is /api/v1/agent/*; mcp is /mcp as an unattended workload.
+    /// Where a key authenticates, fixed when it is issued. agentApi is /api/v1/agent/*; mcp is /mcp as an unattended workload.
     /// </summary>
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
     public enum AgentApiKeyUse
@@ -25356,7 +25356,7 @@ namespace NimBus.WebApp.ManagementApi
     }
 
     /// <summary>
-    /// The most an mcp key may do (Spec 052). Observe is implied. Each permission still needs its switch in the MCP access policy, and a key never skips, reads payloads or uses the delegated-only tools.
+    /// The most an mcp key may do. Observe is implied. Each permission still needs its switch in the MCP access policy, and a key never skips, reads payloads or uses the delegated-only tools.
     /// </summary>
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
     public partial class AgentApiKeyMcpGrant : System.ComponentModel.INotifyPropertyChanged
@@ -26416,7 +26416,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// Whether an alert rule on the endpoint is firing (Spec 053 Phase 3). Never which rule. Null when the store has no alert rules or they couldn't be read.
+        /// Whether an alert rule on the endpoint is firing. Never which rule. Null when the store has no alert rules or they couldn't be read.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("alertRuleFiring", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public bool? AlertRuleFiring    {
@@ -27242,7 +27242,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// The MCP agent key the call came with (Spec 052); null for Entra callers.
+        /// The MCP agent key the call came with; null for Entra callers.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("agentKeyId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string AgentKeyId    {

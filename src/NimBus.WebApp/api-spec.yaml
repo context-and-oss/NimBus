@@ -1174,7 +1174,7 @@ paths:
     get:
       summary: List the endpoint's alert rules
       description: >-
-        Anyone who can read the endpoint (Spec 053). Each rule's condition, state and recent
+        Anyone who can read the endpoint. Each rule's condition, state and recent
         transitions. Owners of the endpoint and Site Owners also get each target's mail address
         or webhook URL; everyone else gets only each target's id and type. Never a secret.
       operationId: get-endpoint-alert-rules
@@ -1208,7 +1208,7 @@ paths:
     post:
       summary: Create an alert rule
       description: >-
-        Owner of the endpoint or Site Owner (Spec 053). Phase 1 rules watch the failure backlog:
+        Owner of the endpoint or Site Owner. Phase 1 rules watch the failure backlog:
         the events on the endpoint that are failed now. The response carries each webhook
         target's signing secret, once.
       operationId: post-endpoint-alert-rule
@@ -1260,7 +1260,7 @@ paths:
     post:
       summary: Preview an alert rule
       description: >-
-        Anyone who can read the endpoint (Spec 053 Phase 3). Evaluates a draft condition without
+        Anyone who can read the endpoint. Evaluates a draft condition without
         saving it: its value now and, for failure_occurrences and silence, when it would have
         fired in the last 24 hours, replayed from message history with the draft's resolve time.
         Backlog and blocked-session rules, and rules with categories, get no replay.
@@ -1318,7 +1318,7 @@ paths:
     put:
       summary: Change an alert rule
       description: >-
-        Owner of the endpoint or Site Owner (Spec 053). Targets sent with an existing id keep
+        Owner of the endpoint or Site Owner. Targets sent with an existing id keep
         that id and their signing secret; new webhook targets get a secret, returned once.
         Changing the condition of a Firing rule, or disabling it, resolves it: its targets get a
         resolved notice with the reason rule_changed or rule_disabled.
@@ -1370,7 +1370,7 @@ paths:
     delete:
       summary: Delete an alert rule
       description: >-
-        Owner of the endpoint or Site Owner (Spec 053). Deleting a Firing rule sends its targets
+        Owner of the endpoint or Site Owner. Deleting a Firing rule sends its targets
         a resolved notice with the reason rule_deleted, best-effort.
       operationId: delete-endpoint-alert-rule
       tags:
@@ -1406,7 +1406,7 @@ paths:
     get:
       summary: Endpoints with a firing alert rule
       description: >-
-        The endpoints the caller can read that have at least one Firing alert rule (Spec 053),
+        The endpoints the caller can read that have at least one Firing alert rule,
         for the endpoint list's marker. Empty when the storage provider cannot store alert rules.
       operationId: get-alert-rules-firing
       tags:
@@ -2070,7 +2070,7 @@ paths:
     get:
       summary: Get the MCP access policy and the deployment's MCP configuration
       description: >-
-        Spec 037. Site Owner only. Returns the saved policy (revision null when nothing was
+        Site Owner only. Returns the saved policy (revision null when nothing was
         saved), the policy this instance enforces, the deployment's read-only MCP settings and
         an antiforgery token for the write operations.
       operationId: get-admin-mcp-settings
@@ -2092,7 +2092,7 @@ paths:
     put:
       summary: Save the MCP access policy
       description: >-
-        Spec 037. Site Owner only; requires the X-NimBus-CSRF antiforgery header. Saves when
+        Site Owner only; requires the X-NimBus-CSRF antiforgery header. Saves when
         revision matches the stored revision (409 otherwise). A change that widens access
         needs confirmWidening (400 ConfirmationRequired otherwise). Applies to every instance
         within 30 seconds.
@@ -2133,7 +2133,7 @@ paths:
     post:
       summary: Turn MCP access off now
       description: >-
-        Spec 037. Site Owner only; requires the X-NimBus-CSRF antiforgery header. Turns the
+        Site Owner only; requires the X-NimBus-CSRF antiforgery header. Turns the
         endpoint off on the latest saved policy, whatever revision the caller last read, and
         keeps every other setting. Agents get 503 [Disabled] within 30 seconds.
       operationId: post-admin-mcp-turn-off
@@ -2168,7 +2168,7 @@ paths:
     get:
       summary: Recent agent activity over MCP
       description: >-
-        Spec 037. Site Owner only. Actions, refusals and settings changes from the audit log
+        Site Owner only. Actions, refusals and settings changes from the audit log
         (channel Mcp) in the last `hours` (1-168, default 24). Read-only tool calls are not
         audited.
       operationId: get-admin-mcp-activity
@@ -2200,7 +2200,7 @@ paths:
     get:
       summary: List the agent API keys
       description: >-
-        Spec 039. Site Owner only. Every issued key with its status and last use, never the
+        Site Owner only. Every issued key with its status and last use, never the
         secret, plus an antiforgery token for the write operations.
       operationId: get-admin-agent-keys
       tags:
@@ -2221,7 +2221,7 @@ paths:
     post:
       summary: Issue an agent API key
       description: >-
-        Spec 039 and Spec 052. Site Owner only; requires the X-NimBus-CSRF antiforgery header.
+        Site Owner only; requires the X-NimBus-CSRF antiforgery header.
         Returns the full key once; only its hash is stored. A key of use agentApi (the default)
         authenticates as agentId on /api/v1/agent/* and nowhere else. A key of use mcp
         authenticates on /mcp as an unattended workload and nowhere else; it needs an expiry at
@@ -2264,7 +2264,7 @@ paths:
     post:
       summary: Revoke an agent API key
       description: >-
-        Spec 039. Site Owner only; requires the X-NimBus-CSRF antiforgery header. The key stops
+        Site Owner only; requires the X-NimBus-CSRF antiforgery header. The key stops
         working on every instance within 30 seconds and stays listed until it is removed.
       operationId: post-admin-agent-key-revoke
       tags:
@@ -2304,7 +2304,7 @@ paths:
     post:
       summary: Rotate an agent API key
       description: >-
-        Spec 052. Site Owner only; requires the X-NimBus-CSRF antiforgery header. Issues a
+        Site Owner only; requires the X-NimBus-CSRF antiforgery header. Issues a
         successor with the same agent, use and grant, and replaces set to the old key. Both keys
         work until the old one is revoked or expires. The expiry defaults to the old key's
         length from now. Returns the new key once. 400 for a revoked or expired key.
@@ -2357,7 +2357,7 @@ paths:
     delete:
       summary: Remove a revoked or expired agent API key
       description: >-
-        Spec 039. Site Owner only; requires the X-NimBus-CSRF antiforgery header. An active key
+        Site Owner only; requires the X-NimBus-CSRF antiforgery header. An active key
         must be revoked first (400 StillActive).
       operationId: delete-admin-agent-key
       tags:
@@ -5236,7 +5236,7 @@ paths:
     get:
       summary: List approval requests
       description: >-
-        Spec 051 §3.5. The approval requests on the endpoints the caller holds Contributor on,
+        The approval requests on the endpoints the caller holds Contributor on,
         oldest first: an agent named the fields of a failed message it believes are wrong, and a
         person supplies the corrected values and decides. state is pending (the default), decided
         or all. Answers 501 when the deployment has no approval store.
@@ -5267,7 +5267,7 @@ paths:
     get:
       summary: Read an approval request
       description: >-
-        Spec 051 §3.5. One request with, for each suspect field, the value in the message now,
+        One request with, for each suspect field, the value in the message now,
         the caller's evidence (unverified) and the kind of value the field takes. Needs
         Contributor on the request's endpoint; a request the caller may not act on answers 404.
       operationId: get-approval
@@ -5296,7 +5296,7 @@ paths:
     post:
       summary: Approve an approval request
       description: >-
-        Spec 051 §3.6. Needs Contributor on the request's endpoint, as resubmit with changes does,
+        Needs Contributor on the request's endpoint, as resubmit with changes does,
         checked now; requires the X-NimBus-CSRF antiforgery header. values holds the corrected
         value for each field the person filled in; a field without one is not changed, and at
         least one is required. NimBus resubmits the message once with those values. Answers 409
@@ -5351,7 +5351,7 @@ paths:
     post:
       summary: Reject an approval request
       description: >-
-        Spec 051 §3.6. Needs Contributor on the request's endpoint; requires the X-NimBus-CSRF
+        Needs Contributor on the request's endpoint; requires the X-NimBus-CSRF
         antiforgery header. Nothing is sent. The note is returned to the caller that filed the
         request. Answers 409 with code AlreadyDecided when the request is no longer pending.
       operationId: post-approval-reject
@@ -5950,12 +5950,12 @@ components:
           type: string
           nullable: true
           description: >-
-            The payload property that holds the routing key (Spec 045), or null
+            The payload property that holds the routing key, or null
             when the event type isn't routed by key.
         consumerRouting:
           type: array
           description: >-
-            How each consumer takes the event type (Spec 045), one entry per
+            How each consumer takes the event type, one entry per
             consumer in the order of `consumers`. `consumers` is unchanged.
           items:
             $ref: '#/components/schemas/ConsumerRouting'
@@ -5986,7 +5986,7 @@ components:
       title: SubscriptionRuleRouting
       type: object
       description: >-
-        The routing-key filter of one forward rule on a subscription (Spec 045),
+        The routing-key filter of one forward rule on a subscription,
         read back from the rule's live SQL filter.
       required:
         - ruleName
@@ -6044,7 +6044,7 @@ components:
             type: string
         consumerRouting:
           type: array
-          description: How each consumer takes the event type (Spec 045); see EventType.consumerRouting.
+          description: How each consumer takes the event type; see EventType.consumerRouting.
           items:
             $ref: '#/components/schemas/ConsumerRouting'
     FakeEventPayload:
@@ -7020,27 +7020,27 @@ components:
         sourceSystem:
           type: string
           nullable: true
-          description: The business system the endpoint's adapter integrates, at most 200 characters (Spec 044 Phase 3).
+          description: The business system the endpoint's adapter integrates, at most 200 characters.
         repositoryUrl:
           type: string
           nullable: true
-          description: The https address of the adapter's repository, where agents file adapter defects (Spec 044 Phase 3). No credentials, query string or fragment.
+          description: The https address of the adapter's repository, where agents file adapter defects. No credentials, query string or fragment.
         ticketLinkTemplate:
           type: string
           nullable: true
-          description: The issue tracker as an https link template containing {ticketId}. Overrides the site's ticket link for this endpoint (Spec 044 Phase 3).
+          description: The issue tracker as an https link template containing {ticketId}. Overrides the site's ticket link for this endpoint.
         adapterMcpUrl:
           type: string
           nullable: true
-          description: The https address of the read-only MCP server the endpoint's adapter serves (Spec 051 §6). No credentials, query string or fragment.
+          description: The https address of the read-only MCP server the endpoint's adapter serves. No credentials, query string or fragment.
         recordBindings:
           type: array
-          description: Per event type, the payload path holding the key of an entity in this endpoint's adapter (Spec 051 §5).
+          description: Per event type, the payload path holding the key of an entity in this endpoint's adapter.
           items:
             $ref: '#/components/schemas/RecordBinding'
         correctionSettings:
           type: array
-          description: Per event type, the payload paths an approval request may name as wrong, each with an optional evidence source (Spec 051 §4). A body without the list stores none.
+          description: Per event type, the payload paths an approval request may name as wrong, each with an optional evidence source. A body without the list stores none.
           items:
             $ref: '#/components/schemas/CorrectionSetting'
         approvalExpiryHours:
@@ -7049,7 +7049,7 @@ components:
           nullable: true
           minimum: 1
           maximum: 720
-          description: How long an approval request on this endpoint waits for a decision, in hours (Spec 051 §3.6). Null or omitted is three days.
+          description: How long an approval request on this endpoint waits for a decision, in hours. Null or omitted is three days.
     TechnicalContact:
       title: TechnicalContact
       x-stoplight:
@@ -7063,7 +7063,7 @@ components:
     RecordBinding:
       title: RecordBinding
       type: object
-      description: The value at payloadPath in messages of eventTypeId is the key of entity in this endpoint's adapter (Spec 051 §5).
+      description: The value at payloadPath in messages of eventTypeId is the key of entity in this endpoint's adapter.
       properties:
         eventTypeId:
           type: string
@@ -7076,7 +7076,7 @@ components:
     CorrectionSetting:
       title: CorrectionSetting
       type: object
-      description: The value at payloadPath in messages of eventTypeId may be named as wrong in an approval request (Spec 051 §4). The path names one value that is not sensitive. The evidence source, when set, is a field of the record that this event type's record binding at evidenceRecordPath identifies.
+      description: The value at payloadPath in messages of eventTypeId may be named as wrong in an approval request. The path names one value that is not sensitive. The evidence source, when set, is a field of the record that this event type's record binding at evidenceRecordPath identifies.
       properties:
         eventTypeId:
           type: string
@@ -7702,7 +7702,7 @@ components:
           items:
             $ref: '#/components/schemas/SubscriptionRuleRouting'
           description: >-
-            The routing-key filter (Spec 045) of each forward rule that has one,
+            The routing-key filter of each forward rule that has one,
             read back from the live rule. Rules that take every key are absent.
         canRecreate:
           type: boolean
@@ -8175,7 +8175,7 @@ components:
         faultOriginGroups:
           type: array
           nullable: true
-          description: Occurrences grouped by the fault origin agents recorded (Spec 044 Phase 3) - source_data, adapter_code, target_system, configuration, platform, unknown - plus notAssessed (question set version 1), uncertain, notAnalyzed and notEligible. Null unless enrichment is available.
+          description: Occurrences grouped by the fault origin agents recorded - source_data, adapter_code, target_system, configuration, platform, unknown - plus notAssessed (question set version 1), uncertain, notAnalyzed and notEligible. Null unless enrichment is available.
           items:
             $ref: '#/components/schemas/InsightGroup'
     InsightsEnrichmentStatus:
@@ -8234,7 +8234,7 @@ components:
         sources:
           type: array
           nullable: true
-          description: The publishing endpoints of the group's failures with their counts, most first (Spec 044 Phase 3) - the data-quality view for a source's owner.
+          description: The publishing endpoints of the group's failures with their counts, most first - the data-quality view for a source's owner.
           items:
             $ref: '#/components/schemas/InsightSourceCount'
         latestOccurrence:
@@ -8920,8 +8920,8 @@ components:
         entry:
           type: string
           description: >-
-            An email address, an Entra object id, or agent:<agentId> for an MCP agent key's agent
-            (Spec 052). An agent: entry is refused with 400 on the owner and piiReader lists.
+            An email address, an Entra object id, or agent:<agentId> for an MCP agent key's agent.
+            An agent: entry is refused with 400 on the owner and piiReader lists.
         label:
           type: string
           maxLength: 100
@@ -9016,7 +9016,7 @@ components:
     McpAccessSettings:
       title: McpAccessSettings
       type: object
-      description: The site Owner's MCP access policy (Spec 037). It can only narrow what the deployment, Entra scopes and NimBus roles allow.
+      description: The site Owner's MCP access policy. It can only narrow what the deployment, Entra scopes and NimBus roles allow.
       properties:
         revision:
           type: string
@@ -9039,24 +9039,24 @@ components:
           type: boolean
         allowWorkloadClassification:
           type: boolean
-          description: Whether workloads with the Nimbus.Workload.Classify app role may record failure classifications (Spec 044). Effective only while allowWorkloads is on. Default false.
+          description: Whether workloads with the Nimbus.Workload.Classify app role may record failure classifications. Effective only while allowWorkloads is on. Default false.
         allowWorkloadResubmit:
           type: boolean
-          description: Whether workloads with the Nimbus.Workload.Resubmit app role may resubmit failed messages unattended (Spec 044 Phase 2), within the budget and per-message cap. Effective only while allowWorkloads is on and the operation journal is available. There is no workload switch for skip. Default false.
+          description: Whether workloads with the Nimbus.Workload.Resubmit app role may resubmit failed messages unattended, within the budget and per-message cap. Effective only while allowWorkloads is on and the operation journal is available. There is no workload switch for skip. Default false.
         allowWorkloadAnnotation:
           type: boolean
-          description: Whether workloads with the Nimbus.Workload.Annotate app role may mark messages reported with a ticket id (Spec 044 Phase 3). Changes nothing on the bus. Default false.
+          description: Whether workloads with the Nimbus.Workload.Annotate app role may mark messages reported with a ticket id. Changes nothing on the bus. Default false.
         allowAgentKeys:
           type: boolean
-          description: Whether agent API keys issued for MCP may connect as unattended workloads (Spec 052). Effective only while allowWorkloads is on and the deployment allows keys. Default false; an omitted value saves false.
+          description: Whether agent API keys issued for MCP may connect as unattended workloads. Effective only while allowWorkloads is on and the deployment allows keys. Default false; an omitted value saves false.
         allowWorkloadApprovalRequests:
           type: boolean
-          description: Whether workloads with the Nimbus.Workload.RequestApproval app role may file approval requests (Spec 051). A request changes no message; a person supplies the corrected values and decides. Effective only while allowWorkloads is on. Default false; an omitted value saves false.
+          description: Whether workloads with the Nimbus.Workload.RequestApproval app role may file approval requests. A request changes no message; a person supplies the corrected values and decides. Effective only while allowWorkloads is on. Default false; an omitted value saves false.
         approvalWebhookUrl:
           type: string
           nullable: true
           maxLength: 2000
-          description: The https address of a Teams webhook that is told when an approval request is filed (Spec 051). The message carries the endpoint, the event type and a link to the inbox, never a payload or evidence. Null or omitted sets none; the endpoint's mail subscribers are told instead.
+          description: The https address of a Teams webhook that is told when an approval request is filed. The message carries the endpoint, the event type and a link to the inbox, never a payload or evidence. Null or omitted sets none; the endpoint's mail subscribers are told instead.
         workloadResubmitsPerDay:
           type: integer
           format: int32
@@ -9091,13 +9091,13 @@ components:
           type: boolean
         settleHandoffs:
           type: boolean
-          description: nimbus_settle_handoff (Spec 035 Phase 3). Off unless a site Owner turns it on; a missing value is off.
+          description: nimbus_settle_handoff. Off unless a site Owner turns it on; a missing value is off.
         recoverDeferred:
           type: boolean
-          description: nimbus_reprocess_deferred and nimbus_skip_deferred_tracking (Spec 035 Phase 3). Off unless a site Owner turns it on; a missing value is off.
+          description: nimbus_reprocess_deferred and nimbus_skip_deferred_tracking. Off unless a site Owner turns it on; a missing value is off.
         editPayloads:
           type: boolean
-          description: nimbus_resubmit_with_changes (Spec 035 Phase 3). Off unless a site Owner turns it on; a missing value is off.
+          description: nimbus_resubmit_with_changes. Off unless a site Owner turns it on; a missing value is off.
     McpPeopleMode:
       title: McpPeopleMode
       type: string
@@ -9239,7 +9239,7 @@ components:
           type: boolean
         agentKeysEnabled:
           type: boolean
-          description: Whether the deployment accepts agent API keys on /mcp (NimBus__Mcp__AgentKeys__Enabled, Spec 052). Keys also need the Owner's switch.
+          description: Whether the deployment accepts agent API keys on /mcp (NimBus__Mcp__AgentKeys__Enabled). Keys also need the Owner's switch.
         requestLimit:
           $ref: '#/components/schemas/McpWindowLimit'
         mutationLimit:
@@ -9345,7 +9345,7 @@ components:
     ApprovalDetail:
       title: ApprovalDetail
       description: >-
-        An approval request with its suspect fields (Spec 051 §3.5). It repeats the members of
+        An approval request with its suspect fields. It repeats the members of
         ApprovalSummary and does not derive from it: the generated client leaves an inherited
         date as text.
       type: object
@@ -9519,7 +9519,7 @@ components:
     AgentApiKeyInfo:
       title: AgentApiKeyInfo
       type: object
-      description: An issued agent API key (Spec 039). Never carries the secret.
+      description: An issued agent API key. Never carries the secret.
       properties:
         keyId:
           type: string
@@ -9569,7 +9569,7 @@ components:
     AgentApiKeyUse:
       title: AgentApiKeyUse
       type: string
-      description: Where a key authenticates, fixed when it is issued (Spec 052). agentApi is /api/v1/agent/*; mcp is /mcp as an unattended workload.
+      description: Where a key authenticates, fixed when it is issued. agentApi is /api/v1/agent/*; mcp is /mcp as an unattended workload.
       enum:
         - agentApi
         - mcp
@@ -9577,7 +9577,7 @@ components:
       title: AgentApiKeyMcpGrant
       type: object
       description: >-
-        The most an mcp key may do (Spec 052). Observe is implied. Each permission still needs
+        The most an mcp key may do. Observe is implied. Each permission still needs
         its switch in the MCP access policy, and a key never skips, reads payloads or uses the
         delegated-only tools.
       properties:
@@ -9791,7 +9791,7 @@ components:
           type: boolean
           nullable: true
           description: >-
-            Whether an alert rule on the endpoint is firing (Spec 053 Phase 3). Never which rule.
+            Whether an alert rule on the endpoint is firing. Never which rule.
             Null when the store has no alert rules or they couldn't be read.
     MonitorFeedHeartbeat:
       title: MonitorFeedHeartbeat
@@ -9928,7 +9928,7 @@ components:
         agentKeyId:
           type: string
           nullable: true
-          description: The MCP agent key the call came with (Spec 052); null for Entra callers.
+          description: The MCP agent key the call came with; null for Entra callers.
         reason:
           type: string
           nullable: true
