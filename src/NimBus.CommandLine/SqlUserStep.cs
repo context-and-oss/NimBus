@@ -57,7 +57,7 @@ internal interface ISqlDatabaseSession : IAsyncDisposable
 internal sealed record SqlAppIdentity(string AppName, string SiteId);
 
 /// <summary>
-/// The user step of Spec 048 §5.3. After both apps exist, nb connects to the database as the
+/// The user step. After both apps exist, nb connects to the database as the
 /// signed-in identity and creates a contained user per app from its managed identity's client
 /// id (<c>CREATE USER … WITH SID = …, TYPE = E</c>), so no Microsoft Graph lookup and no Graph
 /// permission is needed. Each user gets <c>db_datareader</c>, <c>db_datawriter</c> and

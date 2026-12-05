@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.Logging;
 using NimBus.WebApp.ManagementApi;
+using NimBus.WebApp.Services.Operations;
 using CoreConstants = NimBus.Core.Messages.Constants;
 
 namespace NimBus.WebApp.Services;
@@ -35,22 +37,22 @@ public partial class AdminService
         };
     }
 
+    // Recorded as the reason on each resubmit's audit row, so a bulk resubmit can be told apart
+    // from a per-message one.
+    private static readonly OperatorCommandContext BulkResubmitCommand =
+        new(OperatorChannel.WebApp, Reason: "Bulk resubmit from Operations");
+
     public async Task<BulkOperationResult> BulkResubmitFailedAsync(string endpointId)
     {
+        var operatorCommands = _operatorCommands
+            ?? throw new InvalidOperationException($"Bulk resubmit needs an {nameof(IOperatorCommands)}.");
+
         var cutoff = DateTime.UtcNow.AddMinutes(-AgeThresholdMinutes);
-        int processed = 0;
-        int succeeded = 0;
-        int failed = 0;
-        var errors = new ConcurrentBag<string>();
+
+        // Collect every eligible event before mutating any row: archiving shifts offset-paged
+        // stores, which would skip rows past the first page (P7a).
+        var eventIds = new List<string>();
         string? continuationToken = string.Empty;
-
-        // Per-event work (GetFailedMessage + Resubmit + ArchiveFailedEvent) is
-        // independent across distinct EventIds within a page. Parallelize with
-        // a small concurrency cap so Cosmos + Service Bus don't see a thundering
-        // herd. Pages still drain serially via the continuation token.
-        const int ResubmitConcurrency = 5;
-        using var gate = new SemaphoreSlim(ResubmitConcurrency);
-
         do
         {
             var response = await _messageStore.GetEventsByFilter(
@@ -61,62 +63,121 @@ public partial class AdminService
                 },
                 continuationToken, PageSize);
 
-            var eligible = response.Events.Where(ev => ev.UpdatedAt < cutoff).ToList();
-            Interlocked.Add(ref processed, eligible.Count);
-
-            await Task.WhenAll(eligible.Select(async ev =>
-            {
-                await gate.WaitAsync();
-                try
-                {
-                    var failedMessage = await _messageStore.GetFailedMessage(ev.EventId, endpointId);
-                    if (failedMessage == null)
-                    {
-                        LogFailedMessageNotFound(ev.EventId, endpointId);
-                        Interlocked.Increment(ref failed);
-                        errors.Add($"{ev.EventId}: failed message not found");
-                        return;
-                    }
-
-                    var eventTypeId = failedMessage.EventTypeId;
-                    var eventJson = failedMessage.MessageContent?.EventContent?.EventJson;
-
-                    if (string.IsNullOrEmpty(eventJson))
-                    {
-                        LogNoEventContent(ev.EventId);
-                        Interlocked.Increment(ref failed);
-                        errors.Add($"{ev.EventId}: no event content");
-                        return;
-                    }
-
-                    await _managerClient.Resubmit(failedMessage, endpointId, eventTypeId, eventJson);
-                    await _messageStore.ArchiveFailedEvent(ev.EventId, ev.SessionId!, endpointId);
-                    Interlocked.Increment(ref succeeded);
-                }
-                catch (Exception ex)
-                {
-                    LogResubmitFailed(ex, ev.EventId);
-                    Interlocked.Increment(ref failed);
-                    errors.Add($"{ev.EventId}: {ex.Message}");
-                }
-                finally
-                {
-                    gate.Release();
-                }
-            }));
+            eventIds.AddRange(response.Events
+                .Where(ev => ev.UpdatedAt < cutoff)
+                .Select(ev => ev.EventId));
 
             continuationToken = response.ContinuationToken;
         }
-        while (continuationToken != null);
+        while (!string.IsNullOrEmpty(continuationToken));
+
+        int succeeded = 0;
+        int failed = 0;
+        int stopRecorded = 0;
+        var errors = new ConcurrentBag<string>();
+
+        // Per-event work (FindCurrentAsync + ResubmitAsync) is independent across distinct
+        // EventIds. Parallelize with a small concurrency cap so storage + Service Bus don't
+        // see a thundering herd, and cancel scheduling on a fatal refusal.
+        const int ResubmitConcurrency = 5;
+        using var gate = new SemaphoreSlim(ResubmitConcurrency);
+        using var stopCts = new CancellationTokenSource();
+
+        await Task.WhenAll(eventIds.Select(async eventId =>
+        {
+            if (stopCts.IsCancellationRequested)
+                return;
+
+            try
+            {
+                await gate.WaitAsync(stopCts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            try
+            {
+                if (stopCts.IsCancellationRequested)
+                    return;
+
+                var lookup = await operatorCommands.FindCurrentAsync(endpointId, eventId);
+                var target = lookup.Target;
+
+                // Resolved, archived, or removed since it was collected: nothing left to do.
+                if (lookup.Status == OperatorCommandStatus.NotFound)
+                    return;
+
+                if (target == null)
+                {
+                    Interlocked.Increment(ref failed);
+                    errors.Add($"{eventId}: {lookup.Status}");
+                    return;
+                }
+
+                // A row that moved on since it was read (another status, or a newer attempt inside
+                // the age threshold) is no longer eligible for this bulk resubmit.
+                if (target.Row.ResolutionStatus != MessageStore.ResolutionStatus.Failed
+                    || target.Row.UpdatedAt >= cutoff)
+                {
+                    return;
+                }
+
+                if (stopCts.IsCancellationRequested)
+                    return;
+
+                var result = await operatorCommands.ResubmitAsync(target, BulkResubmitCommand);
+
+                if (result.Status == OperatorCommandStatus.Accepted)
+                {
+                    Interlocked.Increment(ref succeeded);
+                    return;
+                }
+
+                // These refuse every row alike, so stop instead of repeating the refusal per row.
+                if (result.Status is OperatorCommandStatus.AuditUnavailable or OperatorCommandStatus.Forbidden)
+                {
+                    await stopCts.CancelAsync();
+                    if (Interlocked.Exchange(ref stopRecorded, 1) == 0)
+                    {
+                        Interlocked.Increment(ref failed);
+                        errors.Add($"Stopped after {Volatile.Read(ref succeeded)} of {eventIds.Count} events: {DescribeResubmitRefusal(result)}");
+                    }
+
+                    return;
+                }
+
+                Interlocked.Increment(ref failed);
+                errors.Add($"{eventId}: {DescribeResubmitRefusal(result)}");
+            }
+            catch (Exception ex)
+            {
+                LogResubmitFailed(ex, eventId);
+                Interlocked.Increment(ref failed);
+                errors.Add($"{eventId}: {ex.Message}");
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }));
 
         return new BulkOperationResult
         {
-            Processed = processed,
+            Processed = succeeded + failed,
             Succeeded = succeeded,
             Failed = failed,
             Errors = errors.ToList()
         };
     }
+
+    private static string DescribeResubmitRefusal(OperatorCommandResult result) => result.Detail ?? result.Status switch
+    {
+        OperatorCommandStatus.Stale => "changed while the resubmit ran, so it was not resubmitted",
+        OperatorCommandStatus.Forbidden => "resubmitting needs the Contributor role on this endpoint",
+        _ => result.Status.ToString(),
+    };
 
     public async Task<int> GetDeadLetteredCountAsync(string endpointId)
     {

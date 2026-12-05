@@ -50,6 +50,50 @@ public partial class NimBusReceiverHostedServiceTests
     }
 
     [TestMethod]
+    public async Task StopAsync_WaitsForTheProcessorToDrainBeforeReturning()
+    {
+        // Regression: the loop stopped the processor with the already-cancelled stopping
+        // token, which abandoned the stop at once, so the host shut down while handlers were
+        // still running and settling. A blocked stop stands in for an in-flight handler.
+        var client = new RecordingServiceBusClient();
+        var service = CreateService(client, new NimBusReceiverOptions { TopicName = "orders", SubscriptionName = "orders" });
+        await service.StartAsync(CancellationToken.None);
+        client.Processors[0].BlockStop();
+
+        var stop = service.StopAsync(CancellationToken.None);
+        await WaitUntilAsync(() => client.Processors[0].StopCalls == 1, () => $"StopCalls={client.Processors[0].StopCalls}");
+
+        Assert.IsFalse(stop.IsCompleted, "StopAsync returned before the processor finished stopping.");
+        Assert.AreEqual(0, service.DisposeCalls, "The processor was disposed before it finished stopping.");
+
+        client.Processors[0].ReleaseStop();
+        await stop.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.AreEqual(1, client.Processors[0].StopCalls);
+        Assert.AreEqual(1, service.DisposeCalls);
+    }
+
+    [TestMethod]
+    public async Task StopAsync_StopsWaitingForTheDrainWhenTheHostShutdownTimeoutExpires()
+    {
+        // The host's shutdown token bounds the drain: a handler that never finishes must not
+        // hold the host open past its shutdown timeout.
+        var client = new RecordingServiceBusClient();
+        var service = CreateService(client, new NimBusReceiverOptions { TopicName = "orders", SubscriptionName = "orders" });
+        await service.StartAsync(CancellationToken.None);
+        client.Processors[0].BlockStop();
+        using var shutdownTimeout = new CancellationTokenSource();
+
+        var stop = service.StopAsync(shutdownTimeout.Token);
+        await WaitUntilAsync(() => client.Processors[0].StopCalls == 1, () => $"StopCalls={client.Processors[0].StopCalls}");
+        await shutdownTimeout.CancelAsync();
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => stop.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.AreEqual(1, service.DisposeCalls, "Disposal is still started when the drain is abandoned.");
+        client.Processors[0].ReleaseStop();
+    }
+
+    [TestMethod]
     public async Task ReceivedMessage_IsHandedToTheAdapter_AndResetsTheRecoverableErrorCount()
     {
         // A successfully handled message proves the connection works again, so an earlier

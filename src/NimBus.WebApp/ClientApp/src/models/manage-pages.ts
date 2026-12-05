@@ -1,4 +1,4 @@
-// URL segments and names for the Manage pages (Spec 038 §5.2). Kept apart from
+// URL segments and names for the Manage pages. Kept apart from
 // the lazily loaded pages so the topbar can name a route without bundling them.
 
 /** Topology views in tab order; each has its own URL: /Topology/:view. */
@@ -125,7 +125,7 @@ export const SETTINGS_FEATURES: readonly SettingsFeature[] = [
   },
 ];
 
-/** Blast-radius groups for the Operations list, safest first (Spec 038 §6.3). */
+/** Blast-radius groups for the Operations list, safest first. */
 export const OPERATION_GROUPS = [
   { id: "recovery", label: "Recovery", caption: "Safe · reversible", tone: "success" },
   { id: "cleanup", label: "Cleanup", caption: "Changes state · not replayed", tone: "warning" },

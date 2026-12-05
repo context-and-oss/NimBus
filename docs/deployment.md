@@ -39,14 +39,14 @@ Every path ultimately performs the same three layers, in order:
 **RBAC for the deploying identity.** The Bicep creates role assignments (`Microsoft.Authorization/roleAssignments`: Azure Service Bus Data Owner, Reader on Application Insights for the WebApp and, on Flex Consumption, Storage Blob Data Owner), and plain **Contributor cannot write role assignments**. On the target resource group, grant the pipeline/service principal either:
 
 - **Owner**, or
-- least-privilege: **Contributor + Role Based Access Control Administrator** (role id `f58310d9-a9f6-439a-9e8d-f62e7b41a168`), ideally with an [ABAC condition](https://learn.microsoft.com/azure/role-based-access-control/delegate-role-assignments-overview) restricting assignable roles to Azure Service Bus Data Owner (`090c5cfd-751d-490a-894a-3ce6f1109419`), Storage Blob Data Owner (`b7e6dc6d-f1e8-4753-8033-0f276bb0955b`), Cosmos DB Operator (`230815da-be43-4aae-9cb4-875f7bd000aa`), and Reader (`acdd72a7-3385-48ef-bd42-f606fba81ae7`). A condition written before the WebApp's Reader grant lacks Reader; add it, or the WebApp deployment fails when it assigns Reader.
+- least-privilege: **Contributor + Role Based Access Control Administrator** (role id `f58310d9-a9f6-439a-9e8d-f62e7b41a168`), ideally with an [ABAC condition](https://learn.microsoft.com/azure/role-based-access-control/delegate-role-assignments-overview) restricting assignable roles to Azure Service Bus Data Owner (`090c5cfd-751d-490a-894a-3ce6f1109419`), Storage Blob Data Owner (`b7e6dc6d-f1e8-4753-8033-0f276bb0955b`), Cosmos DB Operator (`230815da-be43-4aae-9cb4-875f7bd000aa`), Reader (`acdd72a7-3385-48ef-bd42-f606fba81ae7`), Log Analytics Reader (`73c42c96-874c-492b-b04d-ab87d138a893`) and Key Vault Secrets User (`4633458b-17de-408a-b874-0445c86b69e6`). A condition written before a grant was added lacks that role; add it, or the deployment fails when it assigns the role.
 
 Cosmos data-plane role assignments (`Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments`) live under the DocumentDB provider and are covered by Contributor.
 
 **Resource provider registration.** On a fresh subscription, all providers the deployment uses must be registered — ARM auto-registers them only when the deploying identity has subscription-scope permission, which resource-group-scoped pipeline identities lack. Pre-register once per subscription with an admin account ([full provider list](azure-requirements.md#resource-provider-registrations)):
 
 ```bash
-for ns in Microsoft.ServiceBus Microsoft.Web Microsoft.Storage Microsoft.Insights Microsoft.DocumentDB Microsoft.EventGrid; do
+for ns in Microsoft.ServiceBus Microsoft.Web Microsoft.Storage Microsoft.Insights Microsoft.OperationalInsights Microsoft.KeyVault Microsoft.DocumentDB Microsoft.EventGrid; do
   az provider register --namespace $ns
 done
 ```
@@ -66,8 +66,7 @@ az servicebus topic show -g <rg> --namespace-name <ns> -n Resolver
 
 `requiresDuplicateDetection` must be `false` (some CLI versions nest the entity settings under
 `properties`, so read the field rather than relying on a `--query` path). Duplicate detection is create-time only, so turning it off means recreating
-the topic — see [Spec 030](spec/030-stale-pending-guard/spec.md) §5.7 for the alternative if you
-cannot.
+the topic.
 
 ## Provisioned Azure SQL: identity and network
 
@@ -270,9 +269,37 @@ Parameter notes (see the comments in the sample files):
 - Provisioned SQL (`storageProvider=sqlserver`, `sqlMode=provision`): in public mode `resolverSubnetId` and `managementSubnetId` are required, and the apps use the admin password unless you follow [Provisioned Azure SQL: identity and network](#provisioned-azure-sql-identity-and-network) (parameters `sqlAppAuth`, `sqlEntraAdmin*`, `sqlEntraOnly`, and the T-SQL for the users).
 - Defaults: `storageProvider=cosmos`, `resolverPlan=FlexConsumption`, `managementPlanSku` empty → B1 for dev/development, S1 otherwise. **ElasticPremium ↔ FlexConsumption cannot be converted in place** — to switch, delete the resolver Function App *and* the core App Service Plan first.
 - Resolver capacity: `resolverMaxConcurrentSessions` (default 16, range 1–200) is applied as a template-owned host override that wins over the Resolver's `host.json`. `resolverMaxInstances` (Elastic Premium `functionAppScaleLimit`; default 0 = no per-app cap, max 10; 0 is written explicitly, so it also clears a cap set by an earlier deployment) and `resolverFlexMaximumInstanceCount` (Flex Consumption `maximumInstanceCount`; default 100, range 1–1000) cap the instance count for their respective plan. Through the CLI these are `--resolver-max-sessions` and `--resolver-max-instances`.
+- `resolverAlwaysReady` (Flex Consumption only; default 0, range 0–1000) keeps that many Resolver instances warm for its Service Bus trigger. At 0 the Resolver scales to zero, so the first message after an idle period waits for a cold start; each always-ready instance is billed while idle. `resolverFlexMaximumInstanceCount` caps on-demand instances only, so always-ready instances come on top of it. Through the CLI this is `--resolver-always-ready`.
 - Endpoint alert mail (the WebApp's Alerts tab, see [notifications](notifications.md#endpoint-alerts-alerts-tab)): set `alertMailSmtpHost` and `alertMailFrom` to turn it on; `alertMailSmtpPort` (default 587), `alertMailSmtpUseSsl` (default true), `alertMailSmtpUsername` and the secure `alertMailSmtpPassword` are optional. `alertMailWebAppUrl` defaults to `https://webapp-{solutionId}-{environment}-management.azurewebsites.net`; set it when the WebApp has a custom domain. Through the CLI these are the `--alert-mail-*` options, with the password in `NIMBUS_ALERT_MAIL_SMTP_PASSWORD`. The Resolver's app settings are replaced on every deploy, so pass them on every deploy; a deploy without them turns alert mail off. `deploy.webapp.bicep` takes the same `alertMail*` parameters for [alert rules](notifications.md#alert-rules-alerts-tab), which the WebApp delivers; pass them to both.
 - Endpoint alert webhooks (see [notifications](notifications.md#webhook-configuration)): set the secure `alertWebhookSigningKey` (at least 32 characters) to turn them on, and pass the same value to `deploy.webapp.bicep`, which needs it to show a webhook subscription its signing secret. `alertWebhookBearerTokens` is an array of `{ urlPrefix, audience }`: requests to a URL under a prefix also carry a token of the Resolver's managed identity for that audience. `deploy.webapp.bicep` takes the same array for alert rules, for the WebApp's identity. The template assigns that identity no role at the receiver. Through the CLI these are `NIMBUS_ALERT_WEBHOOK_SIGNING_KEY` and `--alert-webhook-token`. Pass them on every deploy, with the same key: another key changes every subscription's secret, and a deploy without it turns alert webhooks off.
 - **Brownfield note.** An unmodified `nb setup` now applies 16 sessions per instance to the Resolver through a template-owned app setting (previously 200 from `host.json`). The other consumer bounds (1 s session idle timeout, prefetch 0, dynamic concurrency off) ship in the Resolver's `host.json` with the binary. No instance cap is applied unless `--resolver-max-instances` is passed. Sessions and the instance cap roll back with another `nb setup`; changing the `host.json` values needs a Resolver redeploy.
+
+Optional parameters added by the production hardening work. Each has an `nb` option and an
+input in both shipped pipelines; [Azure requirements](azure-requirements.md#deployment-parameters)
+lists what each one adds to the subscription.
+
+| Parameter | Template | `nb` option | Default |
+|---|---|---|---|
+| `resolverAlwaysReady` | core | `--resolver-always-ready` | `0` (scale to zero) |
+| `monitorDiagnostics` | core and WebApp | `--monitor-diagnostics` | `audit` |
+| `monitorRetentionDays` | core | `--monitor-retention-days` | existing workspace's, else `30` |
+| `monitorWorkspaceId` | core and WebApp | `--monitor-workspace-id` | empty: create `log-{solutionId}-{environment}` |
+| `monitorAlerts` | core and WebApp | `--monitor-alerts` | empty: on unless `dev`/`development` |
+| `monitorActionGroupId` | core and WebApp | `--monitor-action-group` | empty |
+| `monitorAlertEmail` | core and WebApp | `--monitor-alert-email` | empty |
+| `monitorAlertThresholds` | core and WebApp | `--monitor-alert-threshold` | `{}` (defaults in [SLOs](slos.md#platform-alert-rules)) |
+| `keyVault` | core and WebApp | `--key-vault` | `create` |
+| `keyVaultId` | core and WebApp | `--key-vault-id` | empty |
+
+Raw-Bicep upgrades of an existing deployment must also pass what `nb` discovers by itself, as
+they already pass `webAppExists` and the `*Location` pins: `appInsightsExists=true` with
+`appInsightsWorkspaceId` set to the component's current workspace (empty for a classic
+component) on the core template, and that same `appInsightsWorkspaceId` on the WebApp template.
+Without them the template treats the component as new and attaches it to the NimBus workspace,
+which [cannot be undone](#workspace-based-application-insights). An existing
+`log-{solutionId}-{environment}` workspace also needs its current retention in
+`monitorRetentionDays`, or it is set back to 30 days.
+
 
 ### 4.2 WebApp infrastructure
 
@@ -283,37 +310,25 @@ az extension add --name application-insights --upgrade
 
 APP_ID=$(az monitor app-insights component show \
   --app ai-nimbus-dev-global-tracelog --resource-group rg-nimbus-dev --query appId -o tsv)
-IKEY=$(az monitor app-insights component show \
-  --app ai-nimbus-dev-global-tracelog --resource-group rg-nimbus-dev --query instrumentationKey -o tsv)
+AI_WORKSPACE=$(az monitor app-insights component show \
+  --app ai-nimbus-dev-global-tracelog --resource-group rg-nimbus-dev --query workspaceResourceId -o tsv)
 COSMOS_ENDPOINT=$(az cosmosdb show \
   --resource-group rg-nimbus-dev --name cosmos-nimbus-dev --query documentEndpoint -o tsv)
-
-# Keep secret values out of the az process arguments and deployment history.
-# Store this file with owner-only permissions, never commit it, and delete it
-# immediately after the deployment.
-umask 077
-SECURE_PARAMETERS=$(mktemp)
-trap 'rm -f "$SECURE_PARAMETERS"' EXIT
-cat > "$SECURE_PARAMETERS" <<EOF
-{
-  "\$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
-  "contentVersion": "1.0.0.0",
-  "parameters": {
-    "instrumentationKey": { "value": "$IKEY" }
-  }
-}
-EOF
 
 az deployment group create \
   --resource-group rg-nimbus-dev \
   --template-file deploy/bicep/deploy.webapp.bicep \
   --parameters deploy/bicep/parameters/deploy.webapp.example.bicepparam \
-  --parameters "@$SECURE_PARAMETERS" \
   --parameters appInsightsAppId="$APP_ID" \
+    appInsightsWorkspaceId="$AI_WORKSPACE" \
     cosmosAccountEndpoint="$COSMOS_ENDPOINT"
-rm -f "$SECURE_PARAMETERS"
-trap - EXIT
 ```
+
+A SQL Server deployment also passes the secure `sqlConnectionString` (and, with username and
+password sign-in, `identityAdminPassword`). Keep secret values out of the `az` process
+arguments and deployment history: write them to a parameters file with owner-only
+permissions (`umask 077`), pass it as `--parameters "@<file>"`, and delete it right after the
+deployment. The `instrumentationKey` parameter is deprecated and ignored; leave it out.
 
 The Service Bus namespace follows the convention `sb-{solutionId}-{environment}.servicebus.windows.net`.
 
@@ -347,6 +362,116 @@ nb deploy apps   --solution-id nimbus --environment dev --resource-group rg-nimb
 
 Neither needs a repository clone: `nb deploy apps` deploys the Resolver and WebApp released for the CLI's own version. To build them from a clone instead, add `--from-source`; that source build needs Node.js 22 for the WebApp SPA.
 
+## Azure Monitor
+
+Every deployment path sends platform logs and metrics to Log Analytics and runs Application
+Insights on that workspace.
+
+- **Workspace.** NimBus creates `log-{solutionId}-{environment}` (`PerGB2018`, 30 days, set
+  with `--monitor-retention-days`), or uses the workspace you name with
+  `--monitor-workspace-id`. An existing NimBus workspace keeps its retention and pricing tier.
+- **Diagnostic settings.** Each resource gets a `nimbus-diagnostics` setting.
+  `--monitor-diagnostics` chooses how much it sends:
+
+  | Resource | `audit` (default) | `all` |
+  |---|---|---|
+  | Service Bus namespace | `OperationalLogs`; on Premium also `RuntimeAuditLogs` and `VNetAndIPFilteringLogs`; all metrics | every category |
+  | Cosmos DB account | `ControlPlaneRequests`, `PartitionKeyRUConsumption`; request metrics | every category, including `DataPlaneRequests` |
+  | SQL database (provisioned) | `Errors`, `Timeouts`, `Deadlocks`, `SQLInsights`; basic metrics | every category |
+  | Resolver storage, blob service | `StorageWrite`, `StorageDelete`; transaction metrics | adds `StorageRead` |
+  | Resolver | `FunctionAppLogs` | the same |
+  | WebApp | `AppServiceHTTPLogs`, `AppServiceAppLogs`, `AppServiceAuditLogs`; all metrics | adds `AppServiceIPSecAuditLogs` |
+
+  Service Bus, Cosmos DB and the apps write resource-specific tables (`AZMS*`, `CDB*`,
+  `AppService*`, `FunctionAppLogs`); Azure SQL writes `AzureDiagnostics`. **`all` can cost
+  more than the resources it watches**: Cosmos DB data-plane logs write a row per request, and
+  on a busy account their ingestion can exceed the account's own bill. `off` stops creating
+  settings but leaves existing ones in place; delete them with
+  `az monitor diagnostic-settings delete --name nimbus-diagnostics --resource <id>`.
+
+- **Platform alerts and workbook.** Outside `dev` environments, Azure Monitor alert rules
+  watch Service Bus, the store, the Resolver storage account, the WebApp and the NimBus
+  metrics, and a shared workbook shows the same signals. The rules, their thresholds and the
+  objectives they guard are on [Service level objectives](slos.md). Pass
+  `--monitor-action-group` or `--monitor-alert-email` so they notify someone.
+
+### Workspace-based Application Insights
+
+A new component is workspace-based on the NimBus workspace. **An existing component keeps the
+workspace it has**: `nb` reads it and passes it back, so telemetry never moves between
+workspaces. Since Microsoft retired classic Application Insights, most existing components
+already sit on a workspace Microsoft created for them (`managed-<name>-ws` in a resource group
+`ai_<name>_<id>_managed`, see [managed workspaces](https://learn.microsoft.com/azure/azure-monitor/app/managed-workspaces));
+they stay there. Microsoft documents attaching a workspace to a classic component as
+permanent, so `nb` leaves a component that still has none as it is and warns: classic
+components no longer ingest telemetry. To move one, attach it yourself once you have decided
+on the workspace:
+
+```bash
+az monitor app-insights component update --app ai-nimbus-dev-global-tracelog \
+  --resource-group rg-nimbus-dev --workspace <workspace-resource-id>
+```
+
+The WebApp's managed identity queries telemetry through the component, with Reader on it.
+When the component's workspace is in the deployment's resource group, it also gets Log
+Analytics Reader on the workspace ([details](authentication.md#application-insights-log-queries)).
+
+## Key Vault for deployment secrets
+
+By default every deployment path keeps NimBus's deployment secrets in a Key Vault,
+`kv-{solutionId}-{environment}` (`--key-vault create`), instead of in app settings:
+
+| Secret | Vault secret | App settings that reference it |
+|---|---|---|
+| SQL connection string (provisioned or external) | `resolver-sql-connection`, `webapp-sql-connection` | `SqlConnection`, and `NimBusIdentity__ConnectionString` with username and password sign-in |
+| Identity bootstrap password | `webapp-identity-admin-password` | `NimBusIdentity__Bootstrap__Password` |
+| SMTP password | `resolver-alert-mail-smtp-password`, `webapp-alert-mail-smtp-password` | `NimBus__Alerts__Mail__Smtp__Password` |
+| Webhook signing key | `resolver-alert-webhook-signing-key`, `webapp-alert-webhook-signing-key` | `NimBus__Alerts__Webhook__SigningKey` |
+
+The setting then holds `@Microsoft.KeyVault(VaultName=…;SecretName=…)`, and App Service
+resolves it with the app's managed identity, which gets **Key Vault Secrets User** on the
+vault. The apps themselves are unchanged: they read the same setting names.
+
+- **Moving an existing deployment.** `nb` reads every secret from its environment variable on
+  each run, so the next `nb infra apply` or `nb setup` writes them into the vault and switches
+  the settings over. `--key-vault none` switches back to plain settings; the vault stays.
+- **Your own vault.** `--key-vault-id <resource id>` uses a vault you own instead, in any
+  resource group. It must use RBAC authorization, and the deploying identity needs to write
+  its secrets and role assignments. NimBus then creates no vault, private endpoint or
+  diagnostic setting for it.
+- **Not moved.** The Functions host's storage connection strings (`AzureWebJobsStorage`, and
+  `WEBSITE_CONTENTAZUREFILECONNECTIONSTRING` on Elastic Premium) stay plain settings, as do
+  the Application Insights connection string and settings you add by hand, such as
+  `AzureAd__ClientSecret`. Microsoft documents extra steps for a Key Vault reference in
+  `WEBSITE_CONTENTAZUREFILECONNECTIONSTRING`, such as skipping the content share validation
+  ([Key Vault references](https://learn.microsoft.com/azure/app-service/app-service-key-vault-references)),
+  that have not been verified for NimBus.
+- **First start.** On a new deployment, or the run that moves secrets into the vault, the apps
+  restart with their references while the new role assignment may still be propagating. An
+  unresolved reference leaves the reference text in the setting, and App Service otherwise
+  fetches it again only on the next configuration change or after 24 hours. After deploying,
+  `nb` therefore reads each app's reference status and, while any reference is unresolved,
+  asks App Service to fetch them again, for up to three minutes. If one is still unresolved
+  it prints a warning with the command to retry; the deployment itself does not fail.
+- **Rotation.** Run `nb infra apply` or `nb setup` with the new value in the environment
+  variable. Each run stores the current value as the newest version; the apps follow it within
+  24 hours, or at once after the restart the deployment causes.
+- **Purge protection.** The vault has soft delete (90 days) and purge protection, and neither
+  can be turned off. Deleting the resource group keeps the vault's name reserved for 90 days,
+  so redeploying it under the same name fails until you recover the vault
+  (`az keyvault recover --name kv-<solution>-<environment>`) or pass `--key-vault-id`.
+- **Private mode.** The vault gets a private endpoint and the
+  `privatelink.vaultcore.azure.net` zone like the other services, and its firewall denies all
+  but trusted Azure services. ARM writes the secrets through the Key Vault control plane,
+  which the vault firewall does not filter.
+- **Name length.** A vault name is at most 24 characters. When
+  `kv-{solutionId}-{environment}[-{postfix}]` is longer, `nb` keeps the secrets as plain
+  settings and warns, unless `--key-vault create` was passed explicitly, which then fails.
+  Raw Bicep fails at validation; pass `keyVault=none` or `keyVaultId`.
+
+Raw Bicep: pass the same `keyVault` and `keyVaultId` to both templates; the core template
+creates the vault that the WebApp template writes to.
+
 ## Troubleshooting
 
 | Symptom | Cause / fix |
@@ -357,8 +482,11 @@ Neither needs a repository clone: `nb deploy apps` deploys the Resolver and WebA
 | `Failed to register Azure provider` warning | The identity lacks subscription-level `/register` permission. Harmless unless you use Event Grid storage hooks — then pre-register once per subscription (see Prerequisites). |
 | SQL server name conflict after deleting an environment | Azure SQL server DNS names are held globally for 24–72 h after deletion. Use `--sql-server-name` (or the `sqlServerName` param) to pick a fresh name. |
 | Flex Consumption zip deploy fails with `SSLEOFError` / "Certificate verification failed … behind a proxy" against `<app>.scm.azurewebsites.net` | The local Azure CLI is < 2.60.0 and pushed to the legacy Kudu zipdeploy endpoint — the proxy/certificate hint is a red herring. Run `az upgrade` (or `winget upgrade Microsoft.AzureCLI`) and retry. `nb` fails fast on this before publishing. |
+| Resolver backlog alert fires during `nb deploy apps` on Elastic Premium | Expected: the Elastic Premium Resolver is stopped for its zip deploy (one to three minutes) to avoid file locks, because it does not run from a package. Messages wait in the subscription and are processed after the restart. |
 | Resolver zip deploy reports failure on Flex Consumption | Update the Azure CLI (≥ 2.70 recommended). Do not stop the app before deploying — the CLI health-checks the running host after publishing. |
 | Role assignment errors during Bicep deployment | The deploying identity lacks `Microsoft.Authorization/roleAssignments/write`, or an ABAC condition on its grant doesn't list the role being assigned (Reader is the most recent addition). See [Prerequisites](#prerequisites-all-paths). |
 | `RoleAssignmentExists` from the WebApp role assignments | The identity already holds that role from a grant made outside the template, for example a manual Reader grant on Application Insights. Delete the manual assignment and re-run; the template then owns it. |
+| `VaultAlreadyExists` or a soft-deleted vault name when creating `kv-…` | A deleted vault keeps its name for 90 days (purge protection). Recover it with `az keyvault recover --name <vault>`, or pass `--key-vault-id`. See [Key Vault for deployment secrets](#key-vault-for-deployment-secrets). |
+| `Key Vault references … are still unresolved` after a deployment | The app identity's Key Vault Secrets User assignment had not propagated, or the app cannot reach the vault. Check the app's environment variables in the portal, then retry with the `az rest … refresh` command `nb` printed. |
 | Private-mode errors: Standard namespace, subnet delegation, pre-flight DNS check, recorded network mode | See [Private networking › Troubleshooting](private-networking.md#troubleshooting). |
 | The event logs endpoint returns no entries | The WebApp queries Application Insights with its managed identity. Check that `AppInsights:ApplicationId` is set and that the identity has Reader on the component. See [Authentication](authentication.md#application-insights-log-queries). |

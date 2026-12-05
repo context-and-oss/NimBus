@@ -1,4 +1,4 @@
--- Operator operation journal (Spec 044 Phase 2): one row per operator command sent over MCP.
+-- Operator operation journal: one row per operator command sent over MCP.
 -- OperationId is derived from tenant, caller and idempotency key, so the primary key makes a
 -- retry with the same key find the same row. Version is the optimistic-concurrency token.
 IF OBJECT_ID('[$schema$].[OperatorOperations]', 'U') IS NULL

@@ -12,7 +12,7 @@ param administratorLogin string = ''
 @secure()
 param administratorPassword string = ''
 
-// The server's Entra administrator (security finding M6, Spec 048 §5.3). Empty declares no
+// The server's Entra administrator. Empty declares no
 // administrators block, as raw Bicep deployments did before; the nb CLI always passes one.
 param entraAdminObjectId string = ''
 param entraAdminLogin string = ''
@@ -38,7 +38,7 @@ param entraOnly bool = false
 ])
 param skuName string = 'S0'
 
-// 'Disabled' only in the private network state (spec 034 §5.13).
+// 'Disabled' only in the private network state.
 @allowed([
   'Enabled'
   'Disabled'

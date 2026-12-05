@@ -75,7 +75,7 @@ function renderAt(url: string) {
   );
 }
 
-describe("MessageListing failure occurrence link (spec 043 §7)", () => {
+describe("MessageListing failure occurrence link", () => {
   it("highlights the failed attempt named by the message query parameter", () => {
     renderAt("/Message/Index/orders/event-1/0?message=failure-2");
 

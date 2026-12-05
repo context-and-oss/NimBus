@@ -25,6 +25,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Shared\CachedHealthProbe.cs" Link="HealthChecks\CachedHealthProbe.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\NimBus.Core\NimBus.Core.csproj" />
   </ItemGroup>
 

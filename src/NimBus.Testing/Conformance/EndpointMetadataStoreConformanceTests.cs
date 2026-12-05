@@ -101,6 +101,74 @@ public abstract class EndpointMetadataStoreConformanceTests
     }
 
     [TestMethod]
+    public async Task Approval_expiry_round_trips_and_is_unset_by_default()
+    {
+        var store = CreateStore();
+        var withExpiry = Id("ep-expiry");
+        var without = Id("ep-no-expiry");
+        var metadata = SampleMetadata(withExpiry);
+        metadata.ApprovalExpiryHours = 24;
+
+        await store.SetEndpointMetadata(metadata);
+        await store.SetEndpointMetadata(SampleMetadata(without));
+
+        Assert.AreEqual(24, (await store.GetEndpointMetadata(withExpiry))!.ApprovalExpiryHours);
+        Assert.IsNull((await store.GetEndpointMetadata(without))!.ApprovalExpiryHours);
+
+        // Clearing it stores the default again.
+        metadata.ApprovalExpiryHours = null;
+        await store.SetEndpointMetadata(metadata);
+        Assert.IsNull((await store.GetEndpointMetadata(withExpiry))!.ApprovalExpiryHours);
+    }
+
+    [TestMethod]
+    public async Task Correction_settings_round_trip()
+    {
+        var store = CreateStore();
+        var endpointId = Id("ep-corrections");
+        var metadata = SampleMetadata(endpointId);
+        metadata.RecordBindings = new List<RecordBinding>
+        {
+            new() { EventTypeId = "CrmAccountCreated", PayloadPath = "$.AccountId", Entity = "customer" },
+        };
+        metadata.CorrectionSettings = new List<CorrectionSetting>
+        {
+            new()
+            {
+                EventTypeId = "CrmAccountCreated",
+                PayloadPath = "$.CountryCode",
+                EvidenceRecordPath = "$.AccountId",
+                EvidenceField = "country",
+            },
+            new() { EventTypeId = "CrmAccountCreated", PayloadPath = "$.Name" },
+        };
+
+        await store.SetEndpointMetadata(metadata);
+        var fetched = await store.GetEndpointMetadata(endpointId);
+
+        Assert.AreEqual(2, fetched!.CorrectionSettings!.Count);
+        var country = fetched.CorrectionSettings.Single(s => s.PayloadPath == "$.CountryCode");
+        Assert.AreEqual("CrmAccountCreated", country.EventTypeId);
+        Assert.AreEqual("$.AccountId", country.EvidenceRecordPath);
+        Assert.AreEqual("country", country.EvidenceField);
+        var name = fetched.CorrectionSettings.Single(s => s.PayloadPath == "$.Name");
+        Assert.IsNull(name.EvidenceRecordPath);
+        Assert.IsNull(name.EvidenceField);
+    }
+
+    [TestMethod]
+    public async Task Correction_settings_round_trip_as_empty()
+    {
+        var store = CreateStore();
+        var endpointId = Id("ep-no-corrections");
+
+        await store.SetEndpointMetadata(SampleMetadata(endpointId));
+        var fetched = await store.GetEndpointMetadata(endpointId);
+
+        Assert.AreEqual(0, fetched!.CorrectionSettings?.Count ?? 0);
+    }
+
+    [TestMethod]
     public async Task GetMetadatas_filters_by_endpoint_ids()
     {
         var store = CreateStore();
@@ -330,10 +398,10 @@ public abstract class EndpointMetadataStoreConformanceTests
         Assert.IsTrue(defaults.Capabilities.Skip);
         Assert.IsFalse(
             defaults.Capabilities.SettleHandoffs || defaults.Capabilities.RecoverDeferred || defaults.Capabilities.EditPayloads,
-            "The recovery capabilities are off until an Owner turns them on (Spec 035 Phase 3).");
-        Assert.IsFalse(defaults.AllowWorkloadClassification, "Workload recording is off until an Owner turns it on (Spec 044 §6.6).");
-        Assert.IsFalse(defaults.AllowWorkloadResubmit, "Unattended resubmits are off until an Owner turns them on (Spec 044 Phase 2).");
-        Assert.IsFalse(defaults.AllowAgentKeys, "Agent API keys on /mcp are off until an Owner turns them on (Spec 052).");
+            "The recovery capabilities are off until an Owner turns them on.");
+        Assert.IsFalse(defaults.AllowWorkloadClassification, "Workload recording is off until an Owner turns it on.");
+        Assert.IsFalse(defaults.AllowWorkloadResubmit, "Unattended resubmits are off until an Owner turns them on.");
+        Assert.IsFalse(defaults.AllowAgentKeys, "Agent API keys on /mcp are off until an Owner turns them on.");
         Assert.AreEqual(McpAccessSettings.DefaultWorkloadResubmitsPerDay, defaults.WorkloadResubmitsPerDay);
         Assert.AreEqual(McpAccessSettings.DefaultWorkloadResubmitsPerMessage, defaults.WorkloadResubmitsPerMessage);
     }
@@ -758,7 +826,7 @@ public abstract class EndpointMetadataStoreConformanceTests
         Assert.AreEqual(T0.AddHours(1).Ticks, revoked.RevokedAtUtc!.Value.Ticks);
         Assert.AreEqual("owner@example.com", revoked.RevokedBy);
 
-        // Spec 052: an MCP key keeps its use, grant and predecessor.
+        // An MCP key keeps its use, grant and predecessor.
         var mcp = stored.Keys.Single(k => k.KeyId == "yzabcdefghij");
         Assert.AreEqual(AgentApiKeyUse.Mcp, mcp.Use);
         Assert.IsNotNull(mcp.Mcp);

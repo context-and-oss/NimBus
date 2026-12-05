@@ -518,7 +518,7 @@ public sealed class SubscriptionAdminServiceTests
     [TestMethod]
     public async Task GetSubscriptions_ReadsTheRoutingKeysOfEachForwardRule()
     {
-        // Spec 045: a keyed forward rule is named after its event type like an unkeyed one,
+        // A keyed forward rule is named after its event type like an unkeyed one,
         // so the rule name alone doesn't say which keys a subscription takes. The keys are
         // read back from the live filter, which is what actually routes.
         var management = new FakeServiceBusManagement();

@@ -109,7 +109,7 @@ public partial class EndpointAuthorizationService : IEndpointAuthorizationServic
             return new CurrentUserAccess();
         }
 
-        // Spec 052 §6.7: an MCP agent key is matched as its agent only, never as an Owner or
+        // An MCP agent key is matched as its agent only, never as an Owner or
         // PiiReader, and never through the compat admin marker or code-defined role assignments.
         if (AgentApiKeys.McpAgentKeyDefaults.Read(user) is { } key)
             return await ResolveAgentKeyAsync(key);
@@ -149,7 +149,7 @@ public partial class EndpointAuthorizationService : IEndpointAuthorizationServic
         }
 
         // PII reveal: store grant or an Entra-issued PiiReader app role. Never
-        // implied by Owner/compat (spec 021 — masked by default everywhere,
+        // implied by Owner/compat (masked by default everywhere,
         // including local dev). The explicit dev opt-in flag is safe to read
         // unconditionally: Startup fail-fasts when it is set outside Development.
         var isPiiReader = MatchesAny(snapshot.Site?.PiiReaders, identifiers)
@@ -214,7 +214,7 @@ public partial class EndpointAuthorizationService : IEndpointAuthorizationServic
 
     /// <summary>
     /// The identifiers an access-control entry is matched against: the principal's lowercase
-    /// email-bearing claims and its Entra object id.
+    /// sign-in name and email claims and its Entra object id. The display name is not one of them.
     /// </summary>
     public static IReadOnlyList<string> ResolveIdentifiers(ClaimsPrincipal user)
     {
@@ -226,11 +226,17 @@ public partial class EndpointAuthorizationService : IEndpointAuthorizationServic
 
     private static List<string> ResolveEmails(ClaimsPrincipal user)
     {
-        // DIS's email → upn → name ladder, generalized to a set: an ACL entry may
-        // have been granted against any of the principal's email-bearing claims.
+        // An ACL entry may have been granted against any of the claims in which the identity
+        // system states who signed in. ClaimTypes.Name is one of those: the Identity user name
+        // (the account's email) and Entra's unique_name map to it.
+        //
+        // The display name ("name") is not. It is free text chosen by whoever creates or invites
+        // the account, so an account named after an Owner's email would inherit that Owner's
+        // grants. Identity sign-ins carry a "name" too (NimBusClaimsTransformation), from the
+        // display name the user registered with.
         var candidateTypes = new[]
         {
-            ClaimTypes.Email, "email", ClaimTypes.Upn, "upn", "preferred_username", "name", ClaimTypes.Name,
+            ClaimTypes.Email, "email", ClaimTypes.Upn, "upn", "preferred_username", ClaimTypes.Name,
         };
 
         return candidateTypes

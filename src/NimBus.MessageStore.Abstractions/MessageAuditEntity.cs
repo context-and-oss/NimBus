@@ -102,10 +102,10 @@ public enum MessageAuditType
     /// </summary>
     ReportEvent,
 
-    /// <summary>Operator granted an access-control role (spec 026; scope/role/entry recorded as Data).</summary>
+    /// <summary>Operator granted an access-control role (scope/role/entry recorded as Data).</summary>
     GrantRole,
 
-    /// <summary>Operator revoked an access-control role (spec 026; scope/role/entry recorded as Data).</summary>
+    /// <summary>Operator revoked an access-control role (scope/role/entry recorded as Data).</summary>
     RevokeRole,
 
     /// <summary>
@@ -168,28 +168,28 @@ public enum MessageAuditType
     CommandNotSent,
 
     /// <summary>
-    /// A site Owner saved the MCP access policy or turned MCP access off (Spec 037). The
+    /// A site Owner saved the MCP access policy or turned MCP access off. The
     /// revisions and the list of changes are recorded as Data. Always recorded.
     /// </summary>
     UpdateMcpSettings,
 
     /// <summary>
-    /// An MCP call was refused by the MCP access policy or for a missing scope (Spec 037),
+    /// An MCP call was refused by the MCP access policy or for a missing scope,
     /// recorded with <see cref="MessageAuditEntity.AccessDenied"/> set. The reason, tool and
     /// client are recorded as Data. Always recorded, deduplicated per caller and reason.
     /// </summary>
     McpAccessRefused,
 
     /// <summary>
-    /// A site Owner issued an agent API key (Spec 039). The key id, agent id and name are
+    /// A site Owner issued an agent API key. The key id, agent id and name are
     /// recorded as Data, never the key. Always recorded.
     /// </summary>
     AgentApiKeyCreated,
 
-    /// <summary>A site Owner revoked an agent API key (Spec 039). Always recorded.</summary>
+    /// <summary>A site Owner revoked an agent API key. Always recorded.</summary>
     AgentApiKeyRevoked,
 
-    /// <summary>A site Owner removed a revoked or expired agent API key (Spec 039). Always recorded.</summary>
+    /// <summary>A site Owner removed a revoked or expired agent API key. Always recorded.</summary>
     AgentApiKeyRemoved,
 
     /// <summary>
@@ -226,24 +226,38 @@ public enum MessageAuditType
 
     /// <summary>
     /// An operator reset a session's deferred state and requested a drain of its deferred
-    /// messages, from the Web UI (GH#401) or through an agent over MCP (Spec 035 Phase 3). Data
+    /// messages, from the Web UI (GH#401) or through an agent over MCP. Data
     /// carries the channel and the session; over MCP also the deferred count the caller
     /// previewed and the reason. Always recorded: the reset runs only once the row exists.
     /// </summary>
     ReprocessDeferred,
 
-    /// <summary>An endpoint Owner created an alert rule (Spec 053). Data carries the rule without secrets. Always recorded.</summary>
+    /// <summary>An endpoint Owner created an alert rule. Data carries the rule without secrets. Always recorded.</summary>
     AlertRuleCreated,
 
-    /// <summary>An endpoint Owner changed an alert rule (Spec 053). Data carries the rule before and after, without secrets. Always recorded.</summary>
+    /// <summary>An endpoint Owner changed an alert rule. Data carries the rule before and after, without secrets. Always recorded.</summary>
     AlertRuleUpdated,
 
-    /// <summary>An endpoint Owner deleted an alert rule (Spec 053). Data carries the rule as it was. Always recorded.</summary>
+    /// <summary>An endpoint Owner deleted an alert rule. Data carries the rule as it was. Always recorded.</summary>
     AlertRuleDeleted,
 
     /// <summary>
-    /// A Site Owner erased an event copy (Spec 049). Data carries identifiers, counts per place and
+    /// A Site Owner erased an event copy. Data carries identifiers, counts per place and
     /// the outcome, never payload. An erasure never redacts or deletes these records. Always recorded.
     /// </summary>
     EraseEvent,
+
+    /// <summary>
+    /// A caller filed an approval request over MCP, or was refused one for a missing
+    /// role (recorded with <see cref="MessageAuditEntity.AccessDenied"/>). Data carries the request
+    /// id, the client, the failed attempt and the suspect paths, never a value. Always recorded.
+    /// </summary>
+    ApprovalRequested,
+
+    /// <summary>
+    /// An approval request left Pending: a person approved or rejected it, it
+    /// expired, or its message changed. Data carries the request id, the outcome, the caller and
+    /// client that asked, and for an approval the changed paths, never a value. Always recorded.
+    /// </summary>
+    ApprovalDecided,
 }

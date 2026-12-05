@@ -7,7 +7,7 @@ import type {
 import { buildFlowLayout, topEndpointIds } from "./layout";
 import { TOP_N_DEFAULT } from "./types";
 
-// Spec 020 — layout engine unit tests. buildFlowLayout is pure (no DOM, no
+// Layout engine unit tests. buildFlowLayout is pure (no DOM, no
 // clock, no randomness), so every assertion here pins exact geometry / ids;
 // any drift in the layout contract should fail loudly rather than render
 // subtly wrong.

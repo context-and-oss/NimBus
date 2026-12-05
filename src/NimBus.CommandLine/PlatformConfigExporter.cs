@@ -118,7 +118,7 @@ internal sealed class EventTypeJson
     public string Id { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
 
-    /// <summary>The payload property that holds the routing key (Spec 045); omitted when none.</summary>
+    /// <summary>The payload property that holds the routing key; omitted when none.</summary>
     public string? RoutingKeyProperty { get; set; }
 
     /// <summary>The keys a consumer takes the type for; omitted for every key.</summary>

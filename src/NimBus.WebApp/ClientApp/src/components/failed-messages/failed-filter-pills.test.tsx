@@ -207,6 +207,18 @@ describe("FailedFilterPills", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
     expect(onReset).toHaveBeenCalledTimes(1);
   });
+
+  it("hides the View as pill when showViewAs is false", () => {
+    render(
+      <FailedFilterPills
+        value={{ ...EMPTY_FAILED_FILTER, view: "error" }}
+        showViewAs={false}
+        onApply={vi.fn()}
+        onReset={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "View as" })).toBeNull();
+  });
 });
 
 describe("FailedSearchBox", () => {
@@ -228,6 +240,23 @@ describe("FailedSearchBox", () => {
       lastMessageId: "",
       sessionId: "",
       errorText: "",
+    });
+  });
+
+  it("applies draft text when clicking the Search button", () => {
+    const onApply = vi.fn();
+    render(
+      <FailedSearchBox value={EMPTY_FAILED_FILTER} onApply={onApply} />,
+    );
+    fireEvent.change(screen.getByLabelText("Search failures"), {
+      target: { value: "503 timeout" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(onApply).toHaveBeenCalledWith({
+      eventId: "",
+      lastMessageId: "",
+      sessionId: "",
+      errorText: "503 timeout",
     });
   });
 });

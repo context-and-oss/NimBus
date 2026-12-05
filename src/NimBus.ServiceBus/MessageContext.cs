@@ -54,6 +54,17 @@ public class MessageContext : IMessageContext, IMessageDeliveryContext
 
     public string To => GetUserProperty(UserPropertyName.To);
 
+    /// <inheritdoc />
+    public string? NimBusSource
+    {
+        get
+        {
+            // Raw read, no CloudEvents fallback: only a fan-out rule action sets it.
+            var stamp = _sbMessage.GetUserProperty(UserPropertyName.NimBusSource);
+            return string.IsNullOrEmpty(stamp) ? null : stamp;
+        }
+    }
+
     public string EventId => GetUserProperty(UserPropertyName.EventId);
 
     public string EventTypeId
@@ -115,7 +126,7 @@ public class MessageContext : IMessageContext, IMessageDeliveryContext
 
     public string ParentMessageId => _sbMessage.GetUserProperty(UserPropertyName.ParentMessageId) ?? Constants.Self;
 
-    /// <summary>The <c>RoutingKey</c> application property (Spec 045), or null when absent.</summary>
+    /// <summary>The <c>RoutingKey</c> application property, or null when absent.</summary>
     public string? RoutingKey => _sbMessage.GetUserProperty(UserPropertyName.RoutingKey);
 
     public string? InboxMessageId
@@ -171,28 +182,41 @@ public class MessageContext : IMessageContext, IMessageDeliveryContext
 
     public DateTime EnqueuedTimeUtc => _sbMessage.EnqueuedTimeUtc;
 
-    public int? RetryCount
-    {
-        get { try { return Int32.Parse(GetUserProperty(UserPropertyName.RetryCount), CultureInfo.InvariantCulture); } catch (InvalidMessageException) { return null; } catch (FormatException) { return null; } }
-    }
+    /// <summary>
+    /// The number of retries so far, or null when the property is absent or is not a number.
+    /// Never negative: the publisher sets the property, and a negative count would never reach
+    /// a retry policy's MaxRetries.
+    /// </summary>
+    public int? RetryCount =>
+        ReadInt32(UserPropertyName.RetryCount) is { } retryCount ? Math.Max(0, retryCount) : null;
 
     public string? OriginalSessionId
     {
         get { try { return GetUserProperty(UserPropertyName.OriginalSessionId); } catch (InvalidMessageException) { return null; } }
     }
 
-    public int? DeferralSequence
+    /// <summary>
+    /// The position of a replayed parked message in its session's deferral order, or null when
+    /// the property is absent or is not a sequence number. Sequences are assigned from zero.
+    /// </summary>
+    public int? DeferralSequence =>
+        ReadInt32(UserPropertyName.DeferralSequence) is { } sequence && sequence >= 0 ? sequence : null;
+
+    // An integer property as the sender wrote it, or null when it is absent, malformed or out
+    // of range. Int32.Parse would throw OverflowException for the last, which no caller expects.
+    private int? ReadInt32(UserPropertyName property)
     {
-        get
+        string? value;
+        try
         {
-            try
-            {
-                var value = GetUserProperty(UserPropertyName.DeferralSequence);
-                return value != null ? Int32.Parse(value, CultureInfo.InvariantCulture) : null;
-            }
-            catch (InvalidMessageException) { return null; }
-            catch (FormatException) { return null; }
+            value = GetUserProperty(property);
         }
+        catch (InvalidMessageException)
+        {
+            return null;
+        }
+
+        return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : null;
     }
 
     public int ThrottleRetryCount
@@ -604,8 +628,9 @@ public class MessageContext : IMessageContext, IMessageDeliveryContext
     {
         SessionState state = await GetSessionState(cancellationToken);
         var replayedThrough = state.ReplayedThroughSequence;
+        var deferredCount = state.DeferredCount;
         state.MarkReplayed(deferralSequence);
-        if (state.ReplayedThroughSequence != replayedThrough)
+        if (state.ReplayedThroughSequence != replayedThrough || state.DeferredCount != deferredCount)
             await UpdateSessionState(state, cancellationToken);
     }
 
@@ -675,7 +700,7 @@ public class MessageContext : IMessageContext, IMessageDeliveryContext
         {
             SessionId = SessionId,
             CorrelationId = CorrelationId,
-            // The copy keeps the original MessageId (Spec 030 §5.7). The scheduled copy lands
+            // The copy keeps the original MessageId. The scheduled copy lands
             // behind whatever is already queued in the session, so it can arrive after the
             // outcome it belongs to; the store's stale-write guard recognises it as an
             // already-answered message only if it still carries its own id. It also makes the

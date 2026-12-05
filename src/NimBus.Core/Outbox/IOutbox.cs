@@ -11,7 +11,7 @@ namespace NimBus.Core.Outbox;
 /// <c>nimbus.outbox.pending</c> and <c>nimbus.outbox.dispatch_lag</c>. Implemented
 /// by outbox providers that can answer them without a full table scan; when no
 /// implementation is registered, the gauge service skips the corresponding
-/// observations (FR-052).
+/// observations.
 /// </summary>
 public interface IOutboxMetricsQuery
 {
@@ -33,7 +33,7 @@ public interface IOutboxMetricsQuery
 /// production deployments (<c>ActiveMessageCount</c> on the deferred subscription)
 /// and by tests-shaped fakes elsewhere. When no implementation is registered,
 /// <c>nimbus.deferred.pending</c> and <c>nimbus.deferred.blocked_sessions</c> are
-/// not observed (FR-052).
+/// not observed.
 /// </summary>
 public interface IDeferredMessageMetricsQuery
 {

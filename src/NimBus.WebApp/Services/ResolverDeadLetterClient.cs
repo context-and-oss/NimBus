@@ -302,7 +302,7 @@ public sealed partial class ResolverDeadLetterClient : IResolverDeadLetterClient
 
     internal static ServiceBusMessage CloneForReplay(ServiceBusReceivedMessage source)
     {
-        // The replay keeps the source MessageId (Spec 030 §5.7). A replayed control request can
+        // The replay keeps the source MessageId. A replayed control request can
         // land after the outcome it asked for, and the tracking store's stale-write guard
         // recognises an already-answered message by that id; a fresh GUID would reopen the
         // settled row permanently. DeadLetterOriginalMessageId is kept for continuity with

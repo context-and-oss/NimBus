@@ -17,8 +17,7 @@ namespace NimBus.OpenTelemetry.Instrumentation;
 /// <c>nimbus.store.operation</c> + <c>nimbus.store.provider</c> tags, and on
 /// exception increments <c>nimbus.store.operation.failed</c> tagged additionally
 /// with <c>error.type</c>. Per-operation spans are emitted only when
-/// <see cref="NimBusOpenTelemetryOptions.Verbose"/> is <c>true</c> (per FR-010 /
-/// FR-055): non-verbose installs cover the store via metrics alone.
+/// <see cref="NimBusOpenTelemetryOptions.Verbose"/> is <c>true</c>: non-verbose installs cover the store via metrics alone.
 /// </summary>
 internal sealed class InstrumentingMessageTrackingStoreDecorator : IMessageTrackingStore
 {
@@ -282,11 +281,17 @@ internal sealed class InstrumentingMessageTrackingStoreDecorator : IMessageTrack
     public Task SetEventReport(string endpointId, string eventId, bool isReported, string? reportedBy, string? ticketId) =>
         InstrumentAsync(nameof(SetEventReport), () => _inner.SetEventReport(endpointId, eventId, isReported, reportedBy, ticketId));
 
+    public Task<EventReportMarkResult> MarkEventReportedIfUnmarked(string endpointId, string eventId, string? reportedBy, string? ticketId) =>
+        InstrumentAsync(nameof(MarkEventReportedIfUnmarked), () => _inner.MarkEventReportedIfUnmarked(endpointId, eventId, reportedBy, ticketId));
+
     public Task<IReadOnlyDictionary<string, EventReport>> GetEventReports(string endpointId, IReadOnlyCollection<string> eventIds) =>
         InstrumentAsync(nameof(GetEventReports), () => _inner.GetEventReports(endpointId, eventIds));
 
     public Task<IReadOnlyList<EventReport>> FindEventReports(string endpointId, string? ticketId, int limit) =>
         InstrumentAsync(nameof(FindEventReports), () => _inner.FindEventReports(endpointId, ticketId, limit));
+
+    public Task<EventReportPage> FindEventReportsPage(string endpointId, string? ticketId, int limit, string? continuationToken) =>
+        InstrumentAsync(nameof(FindEventReportsPage), () => _inner.FindEventReportsPage(endpointId, ticketId, limit, continuationToken));
 
     // ── Endpoint diagnostics ────────────────────────────────────────────
 

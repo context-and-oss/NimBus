@@ -12,7 +12,7 @@ using NimBus.MessageStore.States;
 namespace NimBus.MessageStore.SqlServer;
 
 /// <summary>
-/// SQL Server implementation of <see cref="IAlertRuleStore"/> (Spec 053): one row per rule in
+/// SQL Server implementation of <see cref="IAlertRuleStore"/>: one row per rule in
 /// <c>AlertRules</c> and the evaluator lease as the single row of <c>AlertRuleEvaluator</c>
 /// (migration 0029).
 /// </summary>
@@ -267,6 +267,7 @@ VALUES (1, @Now, @InstanceId);";
         var state = rule.State;
         state.SinceUtc = Utc(state.SinceUtc);
         state.UpdatedAtUtc = Utc(state.UpdatedAtUtc);
+        state.ConditionTrueSinceUtc = Utc(state.ConditionTrueSinceUtc);
         state.ConditionFalseSinceUtc = Utc(state.ConditionFalseSinceUtc);
         state.PendingNotices ??= [];
         foreach (var notice in state.PendingNotices)
@@ -295,6 +296,7 @@ VALUES (1, @Now, @InstanceId);";
     private sealed class Definition
     {
         public AlertRuleCondition Condition { get; set; } = new();
+        public int FireAfterMinutes { get; set; }
         public int ResolveAfterMinutes { get; set; }
         public List<AlertRuleTarget> Targets { get; set; } = new();
         public string CreatedBy { get; set; } = string.Empty;
@@ -303,6 +305,7 @@ VALUES (1, @Now, @InstanceId);";
         public static Definition From(AlertRule rule) => new()
         {
             Condition = rule.Condition ?? new AlertRuleCondition(),
+            FireAfterMinutes = rule.FireAfterMinutes,
             ResolveAfterMinutes = rule.ResolveAfterMinutes,
             Targets = rule.Targets ?? [],
             CreatedBy = rule.CreatedBy ?? string.Empty,
@@ -338,6 +341,7 @@ VALUES (1, @Now, @InstanceId);";
                 Name = Name,
                 Enabled = Enabled,
                 Condition = definition.Condition,
+                FireAfterMinutes = definition.FireAfterMinutes,
                 ResolveAfterMinutes = definition.ResolveAfterMinutes,
                 Targets = definition.Targets,
                 CreatedBy = definition.CreatedBy,

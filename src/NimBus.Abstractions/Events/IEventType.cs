@@ -14,7 +14,7 @@ public interface IEventType
     IEvent? GetEventExample();
 
     /// <summary>
-    /// The payload property that holds the routing key (Spec 045), or null when the event type
+    /// The payload property that holds the routing key, or null when the event type
     /// isn't routed by key.
     /// </summary>
     string? RoutingKeyProperty => null;

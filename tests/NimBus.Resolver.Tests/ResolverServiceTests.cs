@@ -129,7 +129,7 @@ public class ResolverServiceTests
     [TestMethod]
     public async Task Handle_DynamicallyTypedEvent_RecordsPendingThenCompleted_KeyedByEventTypeId()
     {
-        // Spec 022 Phase 0: the Resolver/audit trail must work for an event identified only by a
+        // The Resolver/audit trail must work for an event identified only by a
         // dynamic EventTypeId string (e.g. "crm.contact.enriched.v1") with no compiled C# IEvent.
         // The Resolver keys purely off strings, so the agent zone's dynamically-typed events are
         // first-class in the audit trail with no special casing.
@@ -912,7 +912,7 @@ public class ResolverServiceTests
         public Exception? SetHeartbeatException { get; set; }
         public Exception? SetServiceHealthException { get; set; }
 
-        /// <summary>What <see cref="UploadPendingMessage"/> reports back (Spec 030): false stands
+        /// <summary>What <see cref="UploadPendingMessage"/> reports back: false stands
         /// for a write StaleWriteGuard refused because the row already holds a later outcome.</summary>
         public bool PendingUploadResult { get; set; } = true;
 

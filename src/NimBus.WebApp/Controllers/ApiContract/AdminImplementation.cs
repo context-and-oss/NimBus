@@ -1078,7 +1078,7 @@ public partial class AdminImplementation : IAdminApiController
     }
 
     // Every /api/admin/* operation is cross-endpoint and destructive-capable, so
-    // the gate is the site Owner role (spec 026; the EIP_Management marker claim
+    // the gate is the site Owner role (the EIP_Management marker claim
     // still maps to site Owner via the authorization service's compat union).
     private Task<bool> IsSiteOwnerAsync() => _authorizationService.HasRoleAsync(AccessRole.Owner);
 

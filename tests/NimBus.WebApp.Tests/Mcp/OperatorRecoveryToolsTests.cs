@@ -22,7 +22,7 @@ using Api = NimBus.WebApp.ManagementApi;
 namespace NimBus.WebApp.Tests.Mcp;
 
 /// <summary>
-/// Spec 035 Phase 3 over the real MCP pipeline: settling a pending handoff, reprocessing a
+/// The recovery tools over the real MCP pipeline: settling a pending handoff, reprocessing a
 /// session's deferred messages, skipping stale deferred tracking and resubmitting with an edited
 /// payload. Each is off until a site Owner switches it on, takes a preview and a token like
 /// resubmit and skip, and never runs for a workload.
@@ -137,7 +137,7 @@ public class OperatorRecoveryToolsTests
         await using var failedClient = await failedHost.CreateClientAsync();
         await SeedRowAsync(failedHost, ResolutionStatus.Failed);
         var failed = await CallAsync(failedClient, "nimbus_get_message", read);
-        CollectionAssert.AreEqual(new[] { "resubmit", "skip", "resubmit_with_changes", "report" }, Strings(failed.GetProperty("eligibleActions")));
+        CollectionAssert.AreEqual(new[] { "resubmit", "skip", "resubmit_with_changes", "request_approval", "report" }, Strings(failed.GetProperty("eligibleActions")));
         var capabilities = await CallAsync(failedClient, "nimbus_get_capabilities", new());
         CollectionAssert.IsSubsetOf(
             new[] { "settle_handoff", "reprocess_deferred", "skip_deferred_tracking", "resubmit_with_changes" },

@@ -49,12 +49,12 @@ vi.mock("recharts", () => {
   };
 });
 
-// The By event type tab reads the theme; its own tests cover it.
-vi.mock("components/metrics/by-event-type-tab", async () => ({
-  ...(await vi.importActual<
-    typeof import("components/metrics/by-event-type-tab")
-  >("components/metrics/by-event-type-tab")),
-  default: () => null,
+// The event-type chart reads the theme; its own tests cover it.
+vi.mock("components/metrics/event-types", async () => ({
+  ...(await vi.importActual<typeof import("components/metrics/event-types")>(
+    "components/metrics/event-types",
+  )),
+  PublishedByEventTypeChart: () => null,
 }));
 
 afterEach(() => {

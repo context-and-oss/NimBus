@@ -1,7 +1,7 @@
 namespace NimBus.Extensions.IntegrationIntelligence;
 
 /// <summary>
-/// When a saved classification counts for a failed attempt (spec 043 §5): the rule Insights and
+/// When a saved classification counts for a failed attempt: the rule Insights and
 /// alert rules share, so a failure is "classified" in the same way everywhere.
 /// </summary>
 public static class ClassificationMatch

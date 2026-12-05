@@ -52,6 +52,28 @@ public class RequestJsonHandlerTests
         };
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Reply_NamesTheEndpointThatReceivedTheRequestAsResponder(bool handlerFails)
+    {
+        // The reply is sent to the responder's own topic and forwarded to the requester, so
+        // the handler tells the dispatcher which endpoint took the request (its To).
+        var dispatcher = new InMemoryReplyDispatcher();
+        IRequestHandler<PingRequest, PongResponse> inner = handlerFails ? new ThrowingRequestHandler() : new EchoRequestHandler();
+        var handler = new RequestJsonHandler<PingRequest, PongResponse>(inner, dispatcher);
+        var context = ContextFor(JsonConvert.SerializeObject(new PingRequest { Text = "hello" }));
+        context.To = "ErpEndpoint";
+
+        try { await handler.Handle(context); }
+        catch (InvalidOperationException) when (handlerFails) { }
+
+        var reply = Assert.ContainsSingle(dispatcher.SentReplies);
+        Assert.AreEqual("ErpEndpoint", reply.ResponderEndpoint);
+        Assert.AreEqual("CrmEndpoint", reply.ReplyTo);
+        Assert.AreEqual(handlerFails, reply.IsError);
+    }
+
+    [TestMethod]
     public async Task SuccessfulHandler_SendsSuccessReplyWithPayloadSessionAndCorrelation()
     {
         var dispatcher = new InMemoryReplyDispatcher();

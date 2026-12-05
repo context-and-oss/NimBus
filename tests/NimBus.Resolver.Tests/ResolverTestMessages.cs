@@ -6,7 +6,7 @@ namespace NimBus.Resolver.Tests;
 
 /// <summary>
 /// The message context the Resolver tests drive, and the factory that builds one. Hoisted out
-/// of <see cref="ResolverServiceTests"/> so the Spec 030 stale-copy tests can reuse them, and
+/// of <see cref="ResolverServiceTests"/> so the stale-copy tests can reuse them, and
 /// extended with the identity fields that decide a stale write: the message id and the parent
 /// message id an outcome would have answered.
 /// </summary>
@@ -71,6 +71,7 @@ internal sealed class FakeMessageContext : IMessageContext, IMessageDeliveryCont
     }
 
     public string To { get; set; } = string.Empty;
+    public string? NimBusSource { get; set; }
     public string SessionId { get; set; } = string.Empty;
     public string CorrelationId { get; set; } = string.Empty;
     public string MessageId { get; set; } = string.Empty;

@@ -67,8 +67,8 @@ public sealed class AlertMailComposer
     }
 
     /// <summary>
-    /// Composes the mail an alert rule's mail target gets when the rule opens or resolves
-    /// (Spec 053). It names the rule, the endpoint and the condition in words; it never carries
+    /// Composes the mail an alert rule's mail target gets when the rule opens or resolves.
+    /// It names the rule, the endpoint and the condition in words; it never carries
     /// error text or a payload.
     /// </summary>
     /// <param name="notice">The notice.</param>
@@ -81,7 +81,7 @@ public sealed class AlertMailComposer
         var firing = notice.Status == AlertRuleStatus.Firing;
         var since = DateTime.SpecifyKind(notice.SinceUtc, DateTimeKind.Utc)
             .ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " UTC";
-        var condition = AlertRuleText.DescribeCondition(notice.Condition);
+        var condition = AlertRuleText.DescribeCondition(notice.Condition, notice.FireAfterMinutes);
         var headline = firing
             ? $"{notice.RuleName} is firing on {notice.EndpointId}"
             : $"{notice.RuleName} resolved on {notice.EndpointId}";

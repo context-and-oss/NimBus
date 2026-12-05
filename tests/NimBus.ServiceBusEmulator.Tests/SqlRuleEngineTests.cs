@@ -28,6 +28,37 @@ public sealed class SqlRuleEngineTests
     }
 
     [TestMethod]
+    public void Remove_action_drops_the_property_and_ignores_one_that_is_absent()
+    {
+        // The forward rules remove replay state from a forwarded copy. On Azure Service Bus,
+        // REMOVE of a user property that is not there is not an error.
+        var rule = SqlRuleEngine.Compile(
+            "1=1",
+            "SET user.To = 'consumer'; REMOVE user.DeferralSequence; remove user.InboxMessageId;");
+        var properties = new Dictionary<string, object?>
+        {
+            ["DeferralSequence"] = 3,
+            ["RetryCount"] = 0,
+        };
+
+        rule.Apply(properties);
+
+        Assert.IsFalse(properties.ContainsKey("DeferralSequence"));
+        Assert.IsFalse(properties.ContainsKey("InboxMessageId"));
+        Assert.AreEqual("consumer", properties["To"]);
+        Assert.AreEqual(0, properties["RetryCount"]);
+    }
+
+    [TestMethod]
+    [DataRow("REMOVE DeferralSequence")]
+    [DataRow("REMOVE user.")]
+    [DataRow("REMOVE user.A, user.B")]
+    public void Malformed_remove_action_is_rejected(string action)
+    {
+        Assert.ThrowsExactly<FormatException>(() => SqlRuleEngine.Compile("1=1", action));
+    }
+
+    [TestMethod]
     [DataRow("1=0")]
     [DataRow("1 = 0")]
     public void False_filter_matches_nothing(string expression)

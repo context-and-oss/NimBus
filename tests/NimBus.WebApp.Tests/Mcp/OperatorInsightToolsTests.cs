@@ -131,7 +131,7 @@ public class OperatorInsightToolsTests
         Assert.AreEqual("Timeout", group.GetProperty("errorCategory").GetString());
         Assert.AreEqual(500, group.GetProperty("exampleErrorText").GetString()!.Length);
         Assert.AreEqual(5, json.GetProperty("failures").GetProperty("totalFailed").GetInt32());
-        // Spec 043 §8.4: the MCP failures view never reads classification storage.
+        // The MCP failures view never reads classification storage.
         Assert.IsFalse(request!.Enrich);
     }
 

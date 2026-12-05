@@ -30,10 +30,10 @@ namespace NimBus.WebApp.Tests;
 // Two auth schemes are registered:
 //   * "TestCookie" — a CookieAuthenticationHandler whose Events are populated
 //     by NimBusCookieAuthenticationEvents.Create(). This is the surface under
-//     test for FR-011 / FR-012.
+//     test.
 //   * "TestAuthenticated" — a stub handler that returns a fixed authenticated
 //     principal when the caller presents the X-Test-Auth header. This stands
-//     in for LocalDevAuthHandler (FR-031 / FR-032).
+//     in for LocalDevAuthHandler.
 //
 // The default scheme is "TestCookie" — anonymous calls hit the cookie events
 // and get a 401 on the hub path. Authenticated calls send X-Test-Auth and
@@ -47,12 +47,14 @@ internal sealed class HubAuthorizationTestServer : IAsyncDisposable
     public IHost Host { get; }
     public TestServer Server { get; }
     public IHubContext<GridEventsHub> HubContext { get; }
+    public IGridEventsHubConnectionTracker ConnectionTracker { get; }
 
     private HubAuthorizationTestServer(IHost host)
     {
         Host = host;
         Server = host.GetTestServer();
         HubContext = host.Services.GetRequiredService<IHubContext<GridEventsHub>>();
+        ConnectionTracker = host.Services.GetRequiredService<IGridEventsHubConnectionTracker>();
     }
 
     public static async Task<HubAuthorizationTestServer> CreateAsync()
@@ -66,6 +68,7 @@ internal sealed class HubAuthorizationTestServer : IAsyncDisposable
                     services.AddLogging(b => b.SetMinimumLevel(LogLevel.Warning));
                     services.AddRouting();
                     services.AddSignalR();
+                    services.AddSingleton<IGridEventsHubConnectionTracker, GridEventsHubConnectionTracker>();
 
                     // Policy scheme picks the stub handler when the
                     // X-Test-Auth header is present, otherwise falls back to
@@ -109,14 +112,14 @@ internal sealed class HubAuthorizationTestServer : IAsyncDisposable
 
     /// <summary>
     /// HttpClient that runs against the in-process TestServer with no
-    /// authentication — used by FR-030 to assert the 401 negotiate response.
+    /// authentication — used to assert the 401 negotiate response.
     /// </summary>
     public HttpClient CreateAnonymousClient() => Server.CreateClient();
 
     /// <summary>
     /// HttpClient that always carries the X-Test-Auth header so the
     /// StubAuthenticatedHandler issues an authenticated principal —
-    /// stands in for the LocalDevAuthHandler for FR-031 / FR-032.
+    /// stands in for the LocalDevAuthHandler.
     /// </summary>
     public HttpClient CreateAuthenticatedClient()
     {

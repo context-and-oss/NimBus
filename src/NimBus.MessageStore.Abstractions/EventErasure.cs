@@ -5,7 +5,7 @@ namespace NimBus.MessageStore.Abstractions;
 
 /// <summary>
 /// Asks a store to erase one event copy, the pair (<see cref="EndpointId"/>, <see cref="EventId"/>),
-/// through <see cref="IMessageTrackingStore.EraseEventCopyAsync"/> (Spec 049).
+/// through <see cref="IMessageTrackingStore.EraseEventCopyAsync"/>.
 /// </summary>
 /// <param name="EndpointId">The endpoint the event copy is tracked on.</param>
 /// <param name="EventId">The event id of the copy.</param>

@@ -3,7 +3,7 @@ using System.Security.Claims;
 
 namespace NimBus.WebApp.Services.AgentApiKeys;
 
-/// <summary>Names shared by the agent API key scheme (Spec 039).</summary>
+/// <summary>Names shared by the agent API key scheme.</summary>
 public static class AgentApiKeyDefaults
 {
     /// <summary>The authentication scheme. Never a default scheme: only the agent API names it.</summary>

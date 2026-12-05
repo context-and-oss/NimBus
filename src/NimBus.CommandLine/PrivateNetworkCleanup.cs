@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace NimBus.CommandLine;
 
 /// <summary>
-/// Leaving private mode (spec 034 §5.13). Incremental deployments keep resources that drop
+/// Leaving private mode. Incremental deployments keep resources that drop
 /// out of the template, so after the public deployment has reopened access, nb removes the
 /// apps' VNet integration and deletes the network resources it owns: private endpoints and,
 /// with privateDnsMode 'create', the VNet links and zones it created. Ownership is the
@@ -38,8 +38,8 @@ internal sealed class PrivateNetworkCleanup
     {
         // 1. Apps leave the VNet first; public access is already back, so they reach
         //    Service Bus, the store and storage on the public path from here on. A provisioned
-        //    SQL server's public state admits the apps only through their subnets (security
-        //    finding M6), so such a deployment keeps the integration.
+        //    SQL server's public state admits the apps only through their subnets,
+        //    so such a deployment keeps the integration.
         if (!keepVnetIntegration)
         {
             await RemoveVnetIntegrationAsync("webapp", resourceGroupName, names.WebAppName, cancellationToken).ConfigureAwait(false);

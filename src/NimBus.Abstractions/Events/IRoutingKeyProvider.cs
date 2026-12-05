@@ -1,7 +1,7 @@
 namespace NimBus.Core.Events;
 
 /// <summary>
-/// A message that can name its routing key (Spec 045). <see cref="Event"/> implements it from
+/// A message that can name its routing key. <see cref="Event"/> implements it from
 /// <see cref="RoutingKeyAttribute"/>; the publisher stamps the key on the message and the
 /// subscriber's receive check compares it with what the endpoint declared.
 /// </summary>

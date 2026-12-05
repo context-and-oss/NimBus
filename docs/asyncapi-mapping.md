@@ -18,7 +18,7 @@ NimBus does **not** use a topic per event category. Its runtime shape (created b
 - **Auto-forwarding between topics.** A producer publishes only to its *own* topic
   (`user.To` = event class name, `user.From` = null). For each consumer, a forward subscription on
   the producer topic — rule `user.EventTypeId = 'X' AND user.MessageType = 'EventRequest' AND user.From IS NULL`,
-  action `SET user.From=<producer>; SET user.EventId=newid(); SET user.To=<consumer>` — auto-forwards a
+  action `SET user.From=<producer>; SET user.EventId=newid(); SET user.To=<consumer>; REMOVE user.DeferralSequence; REMOVE user.InboxMessageId` — auto-forwards a
   rewritten copy into the consumer's topic. The two guards restrict the rule to **original
   publishes**: `MessageType = 'EventRequest'` keeps the producer's own control traffic about an
   event of type X (responses to the Resolver, retry and deferred-processing requests,
@@ -88,7 +88,7 @@ Two ways to produce the same full-platform document:
 | `ExternalDocsUrl` / `ExternalDocsDescription` | message `externalDocs.url` / `externalDocs.description` |
 | `Deprecated` | payload schema `deprecated: true` (the AsyncAPI/JSON-Schema marker), mirrored as `x-nimbus-governance.deprecated` |
 | `Event`'s static example instance (`GetEventExample()`) + fluent `o.AsyncApi.Examples` | message `examples[]` (derived `sample` first, then fluent examples) |
-| `DynamicForward` (spec 022) | message flagged `x-nimbus-dynamic` + its send/receive operations |
+| `DynamicForward` | message flagged `x-nimbus-dynamic` + its send/receive operations |
 
 ## Enrichment: attributes and fluent per-publish config
 

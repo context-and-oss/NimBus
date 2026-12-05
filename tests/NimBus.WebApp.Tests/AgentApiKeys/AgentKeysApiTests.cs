@@ -175,7 +175,7 @@ public class AgentKeysApiTests
         Assert.AreEqual(HttpStatusCode.NotFound, remove.StatusCode);
     }
 
-    // ---- Spec 052: keys for MCP -----------------------------------------------------------------
+    // ---- Keys for MCP -----------------------------------------------------------------
 
     [TestMethod]
     public async Task An_mcp_key_is_issued_with_its_use_grant_and_expiry_and_audited_with_them()

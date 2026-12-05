@@ -17,7 +17,7 @@ using NimBus.Testing.Conformance;
 namespace NimBus.WebApp.Tests.Mcp;
 
 /// <summary>
-/// Spec 037: the site Owner's MCP access policy over the real MCP pipeline. The policy is
+/// The site Owner's MCP access policy over the real MCP pipeline. The policy is
 /// seeded into the store before the first call, which loads it.
 /// </summary>
 [TestClass]

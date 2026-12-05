@@ -6,7 +6,7 @@ namespace NimBus.CommandLine;
 /// <summary>How the apps of a provisioned SQL deployment sign in to the database.</summary>
 internal enum SqlAppAuth
 {
-    /// <summary>The server admin login and password, as NimBus deployed before security finding M6.</summary>
+    /// <summary>The server admin login and password, as NimBus deployed before managed identity.</summary>
     Password,
 
     /// <summary>Each app's system-assigned managed identity, as a contained database user.</summary>
@@ -21,7 +21,7 @@ internal enum SqlAppAuth
 internal sealed record SqlEntraAdmin(string ObjectId, string Login, string? PrincipalType, string? TenantId);
 
 /// <summary>
-/// A provisioned SQL server as the run finds it before deploying (Spec 048 §5.3), and the
+/// A provisioned SQL server as the run finds it before deploying, and the
 /// recorded <c>nimbus-sql-auth</c> tag. Every read is strict: anything but a clear "no server"
 /// stops the run before a deployment.
 /// </summary>
@@ -140,7 +140,7 @@ internal sealed record SqlServerState(
 }
 
 /// <summary>
-/// Picks the server's Entra administrator (task AF-248 §2): the <c>--sql-entra-admin</c> value,
+/// Picks the server's Entra administrator: the <c>--sql-entra-admin</c> value,
 /// else the administrator already on the server, else the identity running nb. The caller's
 /// object id is the <c>oid</c> claim of its access token, decoded locally; <c>az account show</c>
 /// would give a service principal's application id, which is the wrong id. The token is never

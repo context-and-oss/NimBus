@@ -6,7 +6,7 @@ using NimBus.WebApp.RateLimiting;
 namespace NimBus.WebApp.Mcp.Access;
 
 /// <summary>
-/// The MCP access policy this instance enforces (Spec 037), read from the shared record
+/// The MCP access policy this instance enforces, read from the shared record
 /// through a short cache. Registered only when the deployment serves <c>/mcp</c>.
 /// </summary>
 public interface IMcpAccessPolicyProvider

@@ -18,8 +18,8 @@ public interface IMessageTrackingStore
     //
     // Every one of them returns true when the audit row was created or replaced, and false when
     // StaleWriteGuard refused the write because the row already holds a later outcome — a copy
-    // delayed by auto-forward lag, by ScheduleRedelivery, or replayed from the dead-letter queue
-    // (Spec 030). Nothing is written on a refusal, and the caller must not retry: the row is
+    // delayed by auto-forward lag, by ScheduleRedelivery, or replayed from the dead-letter queue.
+    // Nothing is written on a refusal, and the caller must not retry: the row is
     // already correct. Provider failures, including a lost compare-and-swap, throw rather than
     // returning false, so an unavailable store is never mistaken for a refusal.
     //
@@ -282,7 +282,7 @@ public interface IMessageTrackingStore
     Task ArchiveFailedEvent(string eventId, string sessionId, string endpointId);
 
     /// <summary>
-    /// Erases one event copy from this store (Spec 049): hard-deletes its tracking rows (every
+    /// Erases one event copy from this store: hard-deletes its tracking rows (every
     /// status and session, archived and soft-deleted included) unless a visible row blocks its
     /// session, deletes its event report marker and every message-history entry for the event id
     /// on the endpoint, and redacts the payload-carrying audit entries for the event id and the
@@ -302,7 +302,7 @@ public interface IMessageTrackingStore
 
     /// <summary>
     /// Deletes at most <paramref name="batchSize"/> rows per bounded period of
-    /// <paramref name="periods"/> whose age at <paramref name="nowUtc"/> exceeds it (Spec 050):
+    /// <paramref name="periods"/> whose age at <paramref name="nowUtc"/> exceeds it:
     /// open tracking rows (Pending, Failed, Deferred, DeadLettered, Unsupported) and resolved ones
     /// (Completed, Skipped, archived and removed) by their last update, message history and audit
     /// entries by when they were written. Unlimited periods delete nothing. Callers repeat the call
@@ -420,6 +420,23 @@ public interface IMessageTrackingStore
         => throw new NotSupportedException($"This {nameof(IMessageTrackingStore)} implementation does not support event reports.");
 
     /// <summary>
+    /// Marks the event reported under <paramref name="ticketId"/> only when it is unmarked: no
+    /// marker, or a cleared one. A marker under the same ticket (compared
+    /// ordinally) is left exactly as it is, time and author included, so a repeat is harmless. A
+    /// marker under another ticket, or one reported without a ticket, is never overwritten. The
+    /// check and the write are one atomic step: of concurrent callers, exactly one marks.
+    /// <para>Default implementation throws <see cref="NotSupportedException"/>, so a conditional
+    /// write never silently becomes an overwrite.</para>
+    /// </summary>
+    /// <param name="endpointId">The endpoint.</param>
+    /// <param name="eventId">The event.</param>
+    /// <param name="reportedBy">Who marks it, recorded only when the event is marked.</param>
+    /// <param name="ticketId">The caller's ticket; null to mark it reported without a ticket.</param>
+    /// <returns>What the call did, and the ticket the marker carries after it.</returns>
+    Task<EventReportMarkResult> MarkEventReportedIfUnmarked(string endpointId, string eventId, string? reportedBy, string? ticketId)
+        => throw new NotSupportedException($"This {nameof(IMessageTrackingStore)} implementation does not support conditional event reports.");
+
+    /// <summary>
     /// Batched lookup of "reported" markers for the given events on
     /// <paramref name="endpointId"/>. Events that were never reported are absent
     /// from the result. Implementations answer with a single query so callers
@@ -433,7 +450,7 @@ public interface IMessageTrackingStore
     /// <summary>
     /// The events on <paramref name="endpointId"/> currently marked reported, newest report first,
     /// at most <paramref name="limit"/>; only those reported under <paramref name="ticketId"/> when
-    /// it is given (Spec 044 Phase 3: an agent looks for a ticket to reuse, and resubmits the
+    /// it is given (an agent looks for a ticket to reuse, and resubmits the
     /// failures linked to one after the fix).
     /// <para>Default implementation returns an empty list so pre-existing external providers keep
     /// compiling; nothing is then found by ticket.</para>
@@ -443,6 +460,28 @@ public interface IMessageTrackingStore
     /// <param name="limit">The most reports to return.</param>
     Task<IReadOnlyList<EventReport>> FindEventReports(string endpointId, string? ticketId, int limit)
         => Task.FromResult<IReadOnlyList<EventReport>>([]);
+
+    /// <summary>
+    /// One page of the events on <paramref name="endpointId"/> currently marked reported, in the
+    /// order of <see cref="FindEventReports"/>: newest report first, ties broken by event id.
+    /// Pass the page's <see cref="EventReportPage.ContinuationToken"/> back for the
+    /// next page; it is null on the last page. <see cref="EventReportPaging"/> defines the order
+    /// and the token.
+    /// <para>Default implementation, so pre-existing external providers keep compiling: the first
+    /// page from <see cref="FindEventReports"/> with no continuation, and an empty page for any
+    /// token.</para>
+    /// </summary>
+    /// <param name="endpointId">The endpoint.</param>
+    /// <param name="ticketId">Only reports under this ticket; null for every reported event.</param>
+    /// <param name="limit">The most reports on the page.</param>
+    /// <param name="continuationToken">The previous page's token; null for the first page.</param>
+    /// <exception cref="ArgumentException"><paramref name="continuationToken"/> is not a report page token.</exception>
+    async Task<EventReportPage> FindEventReportsPage(string endpointId, string? ticketId, int limit, string? continuationToken)
+    {
+        if (EventReportPaging.Decode(continuationToken) is not null)
+            return new EventReportPage();
+        return new EventReportPage { Reports = await FindEventReports(endpointId, ticketId, limit).ConfigureAwait(false) };
+    }
 
     // Endpoint diagnostics
     Task<string> GetEndpointErrorList(string endpointId);

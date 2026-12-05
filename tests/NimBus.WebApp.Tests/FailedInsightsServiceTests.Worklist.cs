@@ -8,7 +8,7 @@ using NimBus.WebApp.Services.Insights;
 
 namespace NimBus.WebApp.Tests;
 
-/// <summary>Spec 046 §4.1: the occurrence read behind the operator worklist.</summary>
+/// <summary>The occurrence read behind the operator worklist.</summary>
 public sealed partial class FailedInsightsServiceTests
 {
     [TestMethod]

@@ -114,7 +114,7 @@ public class AgentApiKeyAuthenticationTests
     [TestMethod]
     public async Task A_key_issued_for_mcp_fails_on_the_agent_api()
     {
-        // Spec 052 §6.1: an MCP key authenticates on /mcp and nowhere else.
+        // An MCP key authenticates on /mcp and nowhere else.
         await using var host = await Host.CreateAsync();
         var key = await host.IssueAsync("sre-agent", k =>
         {

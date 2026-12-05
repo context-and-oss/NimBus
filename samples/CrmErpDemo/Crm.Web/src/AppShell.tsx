@@ -3,13 +3,13 @@ import { Link, useLocation } from 'react-router-dom';
 import CircuitBreakerPanel from './components/admin/circuit-breaker-panel';
 import DataResetPanel from './components/admin/data-reset-panel';
 import PartnerLeadsPanel from './components/admin/partner-leads-panel';
-import SimulatorPanel from './components/admin/simulator-panel';
+import TrafficPanel from './components/admin/traffic-panel';
 import SignedInBadge from './components/SignedInBadge';
 import { useDemoPane } from './components/shell/demo-pane';
 import { BuildingIcon, CloseIcon, GearIcon, HandshakeIcon, PersonIcon, Waffle } from './components/shell/icons';
 import { BarPill } from './components/shell/ui';
 import { useCrmDemoState } from './demo-state';
-import { useSimulator } from './simulator';
+import { patternLabel, useTraffic } from './traffic';
 
 // Sales-app shell: dark app bar, site map on the left, page in the middle and the Demo
 // controls pane on the right (open by default).
@@ -31,7 +31,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
 function AppBar() {
   const pane = useDemoPane();
-  const sim = useSimulator();
+  const traffic = useTraffic();
   const { outage, circuit } = useCrmDemoState();
   return (
     <header className="flex h-12 shrink-0 items-center gap-4 bg-bar px-4 text-white">
@@ -41,7 +41,11 @@ function AppBar() {
         <span className="hidden text-[13px] text-white/60 sm:inline">Sales</span>
       </Link>
       <div className="ml-auto flex min-w-0 items-center gap-2">
-        {sim.running && <BarPill tone="busy">Simulating · {sim.ratePerMinute}/min</BarPill>}
+        {traffic?.running && (
+          <BarPill tone="busy" title={traffic.phase}>
+            Traffic · {patternLabel(traffic.settings.pattern)} · {Math.round(traffic.currentPerMinute)}/min
+          </BarPill>
+        )}
         {outage && <BarPill tone="bad">CRM API outage</BarPill>}
         {circuit?.state === 'Open' && <BarPill tone="bad" title={circuit.reason}>Circuit open</BarPill>}
         {circuit?.state === 'HalfOpen' && <BarPill tone="warn" title={circuit.reason}>Circuit half-open</BarPill>}
@@ -120,7 +124,7 @@ function DemoPane({ onClose }: { onClose: () => void }) {
         </button>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <SimulatorPanel />
+        <TrafficPanel />
         <CircuitBreakerPanel />
         <PartnerLeadsPanel />
         <DataResetPanel />

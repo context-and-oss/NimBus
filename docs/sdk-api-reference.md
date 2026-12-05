@@ -87,6 +87,44 @@ services.AddNimBusReceiver(opts =>
 
 Registers a hosted service that listens to a Service Bus session-enabled subscription using `ServiceBusSessionProcessor`.
 
+#### Receivers on a topic other than the endpoint's own
+
+Every receiver hands its messages to the endpoint's one subscriber pipeline, and the pipeline
+trusts the application properties on a message: `EventTypeId` picks the handler, `MessageType`
+with `From = Manager` selects operator commands such as resubmit and skip, and `RetryCount` and
+`DeferralSequence` steer redelivery. On the endpoint's own subscription the provisioned rules
+decide what arrives. A subscription on any other topic, such as a partner ingress topic, has no
+such rules, so its senders decide. Give such a receiver an allow-list:
+
+```csharp
+services.AddNimBusReceiver(opts =>
+{
+    opts.TopicName = "PartnerInbound";
+    opts.SubscriptionName = "CrmEndpoint";
+    opts.ExternalIngress = new ExternalIngressOptions().Allow<PartnerLeadSubmitted>();
+});
+```
+
+With `ExternalIngress` set, the receiver accepts a message only when all of these hold:
+
+- it is an event: a CloudEvent, or a native message whose `MessageType` is `EventRequest`;
+- its event type, as the pipeline resolves it (the `EventTypeId` property, or the mapped
+  CloudEvents `type`), is on the list, compared case-sensitively;
+- it carries no redelivery or operator state: `RetryCount` is absent or `0`, and no other NimBus
+  property is set beyond the ones a published event has (`To`, `MessageType`, `EventId`,
+  `EventTypeId`, `OriginatingMessageId`, `ParentMessageId`, `OriginatingFrom`, `RoutingKey`, `From`);
+- it does not name `Manager` or `Resolver` as its sender, in `From` or as the CloudEvents `source`.
+
+Anything else is dead-lettered with the reason `ExternalIngressRejected` before a handler, a
+pipeline behavior, the inbox or the session state sees it, and a warning is logged. `Allow("Id")`
+takes an explicit event type id for handlers registered under one. An empty list is rejected at
+registration.
+
+The receiver logs a warning at startup when its topic is not the subscriber's endpoint and
+`ExternalIngress` is not set. The guard belongs to `AddNimBusReceiver`: a host that feeds
+`ISubscriberClient.Handle` itself, such as an Azure Functions trigger on an ingress
+subscription, has to apply the same checks before it calls `Handle`.
+
 ### AddNimBus
 
 ```csharp
@@ -691,8 +729,9 @@ Returns `TResponse`, or throws `TimeoutException` if no response is received wit
 
 1. Requester generates a unique `replySessionId` and stamps `ReplyTo = {its own endpoint}` and `ReplyToSessionId` on the outgoing request (which routes by event type like any event)
 2. Requester opens a `ServiceBusSessionReceiver` on its own `{endpoint}-reply` subscription for that session id
-3. Responder's `RequestJsonHandler` invokes the registered `IRequestHandler` and sends the JSON-serialized response as a raw session message to the `ReplyTo` topic (application property `To = '{endpoint}-reply'` matches the reply subscription's rule and nothing else — replies are not NimBus events and are not audited)
-4. Requester receives the reply, checks its `ReplyStatus`, deserializes the body as `TResponse`, and returns
+3. Responder's `RequestJsonHandler` invokes the registered `IRequestHandler` and sends the JSON-serialized response as a raw session message to the responder's **own** topic, with application property `To = '{requester}-reply'` and the requester's reply session id. Replies are not NimBus events and are not audited
+4. The `{requester}-reply` forwarder on the responder's topic stamps `From` with the responder and forwards the reply to the requester's topic, where `To = '{requester}-reply'` matches the requester's reply subscription and nothing else. Sending through its own topic means a responder needs Send on that topic only
+5. Requester receives the reply, checks its `ReplyStatus`, deserializes the body as `TResponse`, and returns
 
 ### IRequestHandler\<TRequest, TResponse\>
 
@@ -785,6 +824,7 @@ These are set automatically by `PublisherClient.Request()` and mapped to the cor
 
 ### Limitations
 
+- The `{endpoint}-reply` session subscription on the requester's topic and the `{requester}-reply` forwarder on the responder's topic must exist; `nb topology apply` creates both. Without the forwarder a reply is dropped and the requester times out, so apply the topology before upgrading responders
 - The `{endpoint}-reply` session subscription must exist (created by `nb topology apply` and the emulator topology; endpoint ids must stay ≤ 44 characters to fit Service Bus's 50-character subscription-name cap)
 - Not supported via the transactional outbox (request/response is inherently synchronous)
 - Each request creates and disposes a `ServiceBusSessionReceiver` — not suited for high-throughput scenarios (use pub/sub for that)
@@ -841,9 +881,26 @@ Both extensions hang off `IHealthChecksBuilder` and resolve their client from DI
 
 ```csharp
 var healthChecks = services.AddHealthChecks()
-    .AddServiceBusHealthCheck();   // checks ServiceBusClient.IsClosed
+    .AddServiceBusHealthCheck();   // peeks one message on the Resolver's subscription
 healthChecks.AddCosmosDbHealthCheck();  // calls ReadAccountAsync
 ```
+
+The SQL Server provider registers `SqlServerMessageStoreHealthCheck` with
+`AddSqlServerMessageStore()`; add it with `AddCheck<SqlServerMessageStoreHealthCheck>(...)`.
+
+Each check reaches its dependency, caches the result (healthy or not) for 30 seconds so
+frequent `/health` and `/ready` hits don't each make a round trip, and reports Unhealthy when
+the round trip takes longer than 5 seconds. Keep the timeout below your orchestrator's probe
+interval.
+
+| Check | Probe | Configure |
+|---|---|---|
+| `servicebus` | Peeks one message (`PeekMessageAsync`) on an entity the app can read. It needs only the `Listen` claim (`Azure Service Bus Data Receiver` or `Data Owner`), and locks or changes nothing. A broker outage, DNS or network failure, revoked access or a missing entity reports Unhealthy. | `AddServiceBusHealthCheck(o => { o.EntityPath = "Resolver"; o.SubscriptionName = "Resolver"; o.CacheDuration = ...; o.Timeout = ...; })`. Set `SubscriptionName = null` to peek a queue. |
+| `cosmosdb` | `CosmosClient.ReadAccountAsync` | `AddCosmosDbHealthCheck(o => { o.CacheDuration = ...; o.Timeout = ...; })` |
+| `sqlserver-messagestore` | Opens a connection and checks the schema's DbUp journal | `NimBus:SqlServer:HealthCheckCacheDuration` and `NimBus:SqlServer:HealthCheckTimeout`, or `options.HealthCheckCacheDuration` and `options.HealthCheckTimeout` |
+
+The checks keep their cache in the instance, so register them as singletons; the extensions
+above do.
 
 ### Checking whether the platform is alive
 

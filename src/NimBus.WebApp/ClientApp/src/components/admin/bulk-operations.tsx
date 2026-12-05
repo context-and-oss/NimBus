@@ -454,7 +454,7 @@ export function DeleteEventCard({ endpoints, initialEndpoint }: { endpoints: End
             </div>
           )}
 
-          {/* Typed like every other delete (Spec 038 §6.4); it used to delete on one click. */}
+          {/* Typed like every other delete; it used to delete on one click. */}
           <ConfirmDestructiveAction
             isOpen={showConfirm}
             onClose={() => setShowConfirm(false)}

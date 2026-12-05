@@ -17,20 +17,20 @@ namespace NimBus.WebApp.Tests;
 [TestClass]
 public sealed class GridEventsHubAuthorizationTests
 {
-    // FR-001 / FR-002 — verify the [Authorize] attribute is applied at the
+    // Verify the [Authorize] attribute is applied at the
     // class level, with no policy override (the default policy is the
     // RequireAuthenticatedUser policy used everywhere else in the WebApp).
     [TestMethod]
     public void GridEventsHub_HasClassLevelAuthorizeAttribute()
     {
         var attr = typeof(GridEventsHub).GetCustomAttribute<AuthorizeAttribute>(inherit: false);
-        Assert.IsNotNull(attr, "GridEventsHub must carry a class-level [Authorize] attribute (spec 010 FR-001/FR-002).");
+        Assert.IsNotNull(attr, "GridEventsHub must carry a class-level [Authorize] attribute.");
         Assert.IsNull(attr!.Policy, "No named policy expected — RequireAuthenticatedUser (default) is sufficient.");
         Assert.IsNull(attr.Roles, "No role requirements expected.");
     }
 
-    // FR-030 — anonymous POST to the SignalR negotiate endpoint returns 401.
-    // This is the headline contract of spec 010: an attacker / unauthenticated
+    // Anonymous POST to the SignalR negotiate endpoint returns 401.
+    // This is the headline contract: an attacker / unauthenticated
     // browser cannot open the hub WebSocket.
     [TestMethod]
     public async Task Anonymous_NegotiatePost_Returns401()
@@ -43,10 +43,10 @@ public sealed class GridEventsHubAuthorizationTests
         var response = await client.PostAsync(url, content);
 
         Assert.AreEqual(HttpStatusCode.Unauthorized, response.StatusCode,
-            "Anonymous negotiate must return 401 — cookie events convert the 302 redirect (spec 010 FR-011).");
+            "Anonymous negotiate must return 401 — cookie events convert the 302 redirect.");
     }
 
-    // FR-031 — an authenticated client (LocalDevAuthHandler stand-in) must
+    // An authenticated client (LocalDevAuthHandler stand-in) must
     // successfully negotiate and complete the long-polling handshake to the hub.
     [TestMethod]
     public async Task Authenticated_NegotiatePost_ReturnsConnectionToken()
@@ -65,7 +65,7 @@ public sealed class GridEventsHubAuthorizationTests
             "Negotiate response must include a connectionToken — proves the hub responded, not the auth middleware.");
     }
 
-    // FR-031 / FR-032 — an authenticated client opens a full HubConnection and
+    // An authenticated client opens a full HubConnection and
     // receives a broadcast invocation. This exercises the SignalR pipeline
     // beyond the negotiate step.
     [TestMethod]
@@ -79,21 +79,33 @@ public sealed class GridEventsHubAuthorizationTests
 
         await connection.StartAsync();
         Assert.AreEqual(HubConnectionState.Connected, connection.State,
-            "Authenticated SignalR connection must reach Connected (spec 010 FR-031).");
+            "Authenticated SignalR connection must reach Connected.");
+        Assert.IsTrue(harness.ConnectionTracker.HasConnectedClients,
+            "Connecting to GridEventsHub must register the active connection.");
+        Assert.AreEqual(1, harness.ConnectionTracker.ConnectedCount);
 
         // Broadcast through the real IHubContext — proves end-to-end
-        // delivery to the authenticated client (FR-032).
+        // delivery to the authenticated client.
         await harness.HubContext.Clients.All.SendAsync(EventSignalNames.EndpointUpdate, "endpoint-1");
 
         var completed = await Task.WhenAny(received.Task, Task.Delay(TimeSpan.FromSeconds(5)));
         Assert.AreSame(received.Task, completed,
-            "Authenticated hub client must receive the EndpointUpdate broadcast within 5s (spec 010 FR-032).");
+            "Authenticated hub client must receive the EndpointUpdate broadcast within 5s.");
         Assert.AreEqual("endpoint-1", await received.Task);
 
         await connection.StopAsync();
+
+        // Wait briefly for server-side OnDisconnectedAsync to finish after StopAsync.
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (harness.ConnectionTracker.HasConnectedClients && DateTime.UtcNow < deadline)
+            await Task.Delay(25);
+
+        Assert.IsFalse(harness.ConnectionTracker.HasConnectedClients,
+            "Disconnecting from GridEventsHub must clear the tracked connection.");
+        Assert.AreEqual(0, harness.ConnectionTracker.ConnectedCount);
     }
 
-    // FR-033 — the anonymous HubConnection.StartAsync() call must fail with an
+    // The anonymous HubConnection.StartAsync() call must fail with an
     // HTTP 401, NOT a transport-level "negotiate failed: unexpected response"
     // (which is what happens without the cookie events override).
     [TestMethod]

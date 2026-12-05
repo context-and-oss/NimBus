@@ -42,7 +42,7 @@ function StatusBadge({ status }: { status?: FeatureStatus }) {
 }
 
 /**
- * Opt-in capabilities as a workspace (Spec 038 §7, §8): one chip per feature
+ * Opt-in capabilities as a workspace: one chip per feature
  * with its live state, and the chosen feature's settings below, at
  * /Settings/:feature?tab=:tab. /Settings alone shows the first feature. Site
  * Owner only, like every /api/admin/* call the chips and settings make.
@@ -63,7 +63,7 @@ export default function Settings() {
   const tab = open?.tabs.find((t) => t.id === requestedTab)?.id ?? open?.tabs[0].id ?? "";
 
   // While edits are unsaved, a reload or closing the tab asks first. Browser
-  // Back is not guarded: that needs a data router (Spec 038 slice 2 decision).
+  // Back is not guarded: that needs a data router.
   useEffect(() => {
     if (dirty === 0) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {

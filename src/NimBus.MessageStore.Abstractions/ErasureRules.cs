@@ -7,7 +7,7 @@ using Newtonsoft.Json.Linq;
 namespace NimBus.MessageStore.Abstractions;
 
 /// <summary>
-/// Provider-neutral rules for erasing an event copy (Spec 049). Every storage provider applies
+/// Provider-neutral rules for erasing an event copy. Every storage provider applies
 /// them, through <see cref="EventErasureRunner"/>, so an erasure removes the same data whatever
 /// store is configured.
 /// </summary>
@@ -24,7 +24,7 @@ public static class ErasureRules
 
     /// <summary>
     /// Audit types whose <see cref="MessageAuditEntity.Data"/> can carry the event's payload or
-    /// free text tied to the event (the payload list of Spec 049's audit type inventory). Their
+    /// free text tied to the event. Their
     /// data is replaced with a <see cref="RedactionMarker"/>.
     /// </summary>
     public static IReadOnlySet<MessageAuditType> PayloadAuditTypes { get; } = new HashSet<MessageAuditType>

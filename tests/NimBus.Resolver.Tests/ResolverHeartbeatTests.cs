@@ -153,6 +153,9 @@ public class ResolverHeartbeatTests
                 ForwardReceivedTime = receivedAt,
                 SdkVersion = "1.2.3",
             });
+        // The broker accepted the probe after the endpoint sent it; a send time later than the
+        // enqueued time would be clamped to it.
+        message.EnqueuedTimeUtc = sentAt.AddSeconds(1);
         var service = CreateService(store);
 
         await service.Handle(message);

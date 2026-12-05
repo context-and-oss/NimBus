@@ -8,7 +8,7 @@ namespace NimBus.WebApp.Mcp.Operations;
 /// The catalog endpoints the current caller may read, resolved once per request. Every tool
 /// that takes an endpoint id checks it here first, so an unreadable endpoint is refused before
 /// any store is touched and ids are normalized to their catalog spelling. Endpoints the site
-/// Owner's MCP access policy hides (Spec 037) are left out, as if the caller could not read them.
+/// Owner's MCP access policy hides are left out, as if the caller could not read them.
 /// </summary>
 public sealed class OperatorEndpointCatalog
 {

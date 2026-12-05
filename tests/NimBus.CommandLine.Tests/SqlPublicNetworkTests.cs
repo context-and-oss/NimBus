@@ -5,7 +5,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace NimBus.CommandLine.Tests;
 
 /// <summary>
-/// The apps' network path to a provisioned SQL server in public mode (security finding M6):
+/// The apps' network path to a provisioned SQL server in public mode:
 /// both apps join customer subnets and the server admits exactly those subnets, so the
 /// allow-all-Azure rule can go.
 /// </summary>

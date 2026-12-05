@@ -24,7 +24,7 @@ namespace NimBus.WebApp.Services;
 ///
 /// <para>Best-effort: if the message-store write or the structured-log emit
 /// fail, the failure is absorbed and logged as a warning — the privileged
-/// action MUST proceed regardless. See spec 008 NFR-002 and User Story 5.</para>
+/// action MUST proceed regardless.</para>
 /// </summary>
 public interface IAuditLogService
 {
@@ -82,6 +82,33 @@ public interface IAuditLogService
         CancellationToken cancellationToken = default) =>
         LogAuditAsync(type, context, data: data, eventId: eventId, endpointId: endpointId,
             eventTypeId: eventTypeId, cancellationToken: cancellationToken);
+
+    /// <summary>
+    /// <see cref="LogRequiredAuditAsync"/> for a command NimBus runs for a person who decided it
+    /// earlier: the row is recorded under <paramref name="auditorName"/>, not under
+    /// the principal of <paramref name="context"/>, which may be the background task's empty one.
+    /// The default implementation keeps the name and the best-effort behavior of
+    /// <see cref="LogAuditAsync"/> for implementations that predate it.
+    /// </summary>
+    /// <param name="auditorName">The person the command runs for.</param>
+    /// <param name="type">The <see cref="MessageAuditType"/> describing the command.</param>
+    /// <param name="context">The current <see cref="HttpContext"/>, or an empty one.</param>
+    /// <param name="data">Structured command context, truncated like <see cref="LogAuditAsync"/>.</param>
+    /// <param name="eventId">Event id the audit row is associated with.</param>
+    /// <param name="endpointId">Endpoint id the audit row is associated with.</param>
+    /// <param name="eventTypeId">Event-type id the audit row is associated with, when known.</param>
+    /// <param name="cancellationToken">Token observed by the underlying store write.</param>
+    Task LogRequiredAuditForAsync(
+        string auditorName,
+        MessageAuditType type,
+        HttpContext context,
+        string? data = null,
+        string? eventId = null,
+        string? endpointId = null,
+        string? eventTypeId = null,
+        CancellationToken cancellationToken = default) =>
+        LogAuditAsync(type, context, data: data, eventId: eventId, endpointId: endpointId,
+            eventTypeId: eventTypeId, auditorNameOverride: auditorName, cancellationToken: cancellationToken);
 }
 
 /// <summary>

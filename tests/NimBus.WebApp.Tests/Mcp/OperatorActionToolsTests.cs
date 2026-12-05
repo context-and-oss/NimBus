@@ -26,7 +26,7 @@ using NimBus.WebApp.Mcp.Operations;
 namespace NimBus.WebApp.Tests.Mcp;
 
 /// <summary>
-/// Spec 035 Phase 2a write tools over the real MCP pipeline: preview with
+/// The write tools over the real MCP pipeline: preview with
 /// <c>nimbus_prepare_action</c>, run with the returned token, and the guards that make a
 /// token single-use, caller-bound and state-bound.
 /// </summary>
@@ -46,7 +46,7 @@ public class OperatorActionToolsTests
         await using var client = await host.CreateClientAsync();
 
         var message = await CallAsync(client, "nimbus_get_message", new() { ["endpointId"] = Endpoint, ["eventId"] = EventId });
-        CollectionAssert.AreEqual(new[] { "resubmit", "skip", "report" }, Strings(message.GetProperty("eligibleActions")));
+        CollectionAssert.AreEqual(new[] { "resubmit", "skip", "request_approval", "report" }, Strings(message.GetProperty("eligibleActions")));
         var version = message.GetProperty("messageVersion").GetString();
 
         var prepared = await CallAsync(client, "nimbus_prepare_action", new()

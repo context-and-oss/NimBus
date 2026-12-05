@@ -10,7 +10,7 @@ using NimBus.MessageStore.Abstractions;
 
 namespace NimBus.Testing.Conformance;
 
-// Erasure of one event copy (Spec 049) and age-based deletion (Spec 050) for the in-memory store.
+// Erasure of one event copy and age-based deletion for the in-memory store.
 public partial class InMemoryMessageStore
 {
     // The event type and write time of each audit entry, which MessageAuditEntity doesn't carry.

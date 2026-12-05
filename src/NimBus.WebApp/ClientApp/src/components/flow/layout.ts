@@ -1,4 +1,4 @@
-// Layout engine for the Live Flow page (spec 020, FR-002). Consumes the
+// Layout engine for the Live Flow page. Consumes the
 // Topology page's already-derived TopologyData and produces the deterministic
 // three-column layered layout: producers → topics → consumers.
 // Deliberately pure — no DOM, no clock, no randomness — so vitest can pin the

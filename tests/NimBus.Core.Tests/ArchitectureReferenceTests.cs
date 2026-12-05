@@ -43,7 +43,7 @@ public sealed class ArchitectureReferenceTests
         if (offenders.Count > 0)
         {
             Assert.Fail(
-                "SC-009 violation: host assemblies must not reference Microsoft.Azure.Cosmos directly. Offenders: " +
+                "Host assemblies must not reference Microsoft.Azure.Cosmos directly. Offenders: " +
                 string.Join(", ", offenders));
         }
     }

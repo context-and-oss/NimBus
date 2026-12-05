@@ -21,7 +21,7 @@ using NimBus.WebApp.Services.Operations;
 namespace NimBus.WebApp.Tests;
 
 /// <summary>
-/// Spec 035 Phase 2a: the shared guard for operator commands. A command runs only while the
+/// The shared guard for operator commands. A command runs only while the
 /// row still has the version the caller saw, after a fresh role check and an audit row, so the
 /// Web UI and an agent racing on the same message send exactly one command.
 /// </summary>
@@ -57,6 +57,79 @@ public sealed class OperatorCommandCoordinatorTests
 
         Assert.AreEqual(OperatorCommandStatus.Stale, lookup.Status);
         Assert.IsNull(lookup.Target);
+    }
+
+    [TestMethod]
+    public async Task The_current_target_does_not_use_a_stored_message_recorded_under_another_endpoint()
+    {
+        // The stored message the row points at was recorded under another endpoint (a Cosmos
+        // upsert lets a later message with the same ids replace it). The lookup by endpoint falls
+        // back to the row, as it does when the message has expired.
+        var harness = await Harness.CreateAsync();
+        // The row as the Resolver writes it, with the sender fields of its latest message.
+        await harness.Store.UploadFailedMessage(EventId, Session, Endpoint, new UnresolvedEvent
+        {
+            EventId = EventId,
+            SessionId = Session,
+            EndpointId = Endpoint,
+            LastMessageId = TerminalMessageId,
+            MessageType = MessageType.ErrorResponse,
+            ResolutionStatus = ResolutionStatus.Failed,
+            EventTypeId = "Demo.Type",
+            From = Endpoint,
+            To = "Resolver",
+            OriginatingMessageId = "req-1",
+            UpdatedAt = DateTime.UtcNow,
+            EnqueuedTimeUtc = DateTime.UtcNow,
+            MessageContent = new MessageContent(),
+        });
+        var planted = (await harness.Store.GetMessage(EventId, TerminalMessageId))!;
+        planted.EndpointId = "Other";
+        planted.EventTypeId = "Other.Type";
+        planted.MessageContent = new MessageContent { EventContent = new EventContent { EventJson = "{\"planted\":true}" } };
+        await harness.Store.StoreMessage(planted);
+
+        var lookup = await harness.Sut.FindCurrentAsync(Endpoint, EventId);
+
+        Assert.AreEqual(OperatorCommandStatus.Accepted, lookup.Status);
+        Assert.AreEqual(Endpoint, lookup.Target!.Message.EndpointId);
+        Assert.AreNotEqual("Other.Type", lookup.Target.Message.EventTypeId);
+    }
+
+    [TestMethod]
+    public async Task The_stored_payload_of_a_target_comes_from_its_own_endpoints_history()
+    {
+        var harness = await Harness.CreateAsync();
+        var target = await harness.FindAsync();
+        await harness.Store.StoreMessage(new MessageEntity
+        {
+            EventId = EventId,
+            MessageId = "crm-req",
+            SessionId = Session,
+            EndpointId = "crm",
+            MessageType = MessageType.EventRequest,
+            EnqueuedTimeUtc = DateTime.UtcNow.AddMinutes(-5),
+            EventTypeId = "Demo.Type",
+            To = Endpoint,
+            MessageContent = new MessageContent { EventContent = new EventContent { EventJson = "{\"crm\":1}" } },
+        });
+        await harness.Store.StoreMessage(new MessageEntity
+        {
+            EventId = EventId,
+            MessageId = "planted-1",
+            SessionId = Session,
+            EndpointId = "Other",
+            MessageType = MessageType.ResubmissionRequest,
+            EnqueuedTimeUtc = DateTime.UtcNow.AddMinutes(5),
+            EventTypeId = "Other.Type",
+            To = "Other",
+            MessageContent = new MessageContent { EventContent = new EventContent { EventJson = "{\"planted\":true}" } },
+        });
+
+        var payload = await OperatorCommandCoordinator.StoredPayloadAsync(harness.Store, target);
+
+        Assert.AreEqual("{\"crm\":1}", payload);
+        Assert.AreEqual("Demo.Type", await harness.Sut.ResolveEventTypeIdAsync(target));
     }
 
     [TestMethod]
@@ -146,6 +219,7 @@ public sealed class OperatorCommandCoordinatorTests
     [DataRow(ResolutionStatus.Completed, OperatorChannel.WebApp)]
     [DataRow(ResolutionStatus.Deferred, OperatorChannel.Mcp)]
     [DataRow(ResolutionStatus.Pending, OperatorChannel.Mcp)]
+    [DataRow(ResolutionStatus.Deferred, OperatorChannel.Approval)]
     public async Task A_state_the_channel_cannot_act_on_is_not_allowed(ResolutionStatus status, OperatorChannel channel)
     {
         var harness = await Harness.CreateAsync(rowStatus: status);
@@ -159,9 +233,42 @@ public sealed class OperatorCommandCoordinatorTests
     }
 
     [TestMethod]
+    public async Task A_command_decided_earlier_runs_for_that_person_without_a_role_check_or_a_request_principal()
+    {
+        // The role was checked when the person approved, so the background task can
+        // carry the request out with no principal at all, audited under the approver's name.
+        var harness = await Harness.CreateAsync(authorization: new Authorization { Cached = false, Fresh = false }, withRequest: false);
+        var target = await harness.FindAsync();
+
+        var result = await harness.Sut.ResubmitWithChangesAsync(target, "Demo.Type", "{\"v\":2}", "{\"approvedBy\":\"Reviewer Rita\"}",
+            new OperatorCommandContext(OperatorChannel.Approval) { DecidedBy = "Reviewer Rita" });
+
+        Assert.AreEqual(OperatorCommandStatus.Accepted, result.Status);
+        Assert.AreEqual(1, harness.Manager.Sends);
+        CollectionAssert.AreEqual(new[] { "Reviewer Rita" }, harness.Audit.RequiredFor.ToList());
+        Assert.AreEqual(MessageAuditType.ResubmitWithChanges, harness.Audit.Required.Single().Type);
+        // The row must exist before the send, as for every command.
+        CollectionAssert.AreEqual(new[] { "audit:ResubmitWithChanges", "send:Resubmit" }, harness.Timeline.ToList());
+    }
+
+    [TestMethod]
+    public async Task A_command_nobody_decided_earlier_still_needs_the_role()
+    {
+        var harness = await Harness.CreateAsync(authorization: new Authorization { Fresh = false });
+        var target = await harness.FindAsync();
+
+        var result = await harness.Sut.ResubmitWithChangesAsync(target, "Demo.Type", "{\"v\":2}", "{}",
+            new OperatorCommandContext(OperatorChannel.Approval));
+
+        Assert.AreEqual(OperatorCommandStatus.Forbidden, result.Status);
+        Assert.AreEqual(0, harness.Manager.Sends);
+        Assert.AreEqual(0, harness.Audit.RequiredFor.Count);
+    }
+
+    [TestMethod]
     public async Task A_journaled_resubmit_with_changes_is_published_under_its_operation_id()
     {
-        // Spec 035 Phase 3: the reconciler finds a command's outcome by the response parented to
+        // The reconciler finds a command's outcome by the response parented to
         // the operation id, so an edited resubmit must be sent under it like a plain one.
         var commands = new CommandManager();
         var harness = await Harness.CreateAsync(commandManager: commands);
@@ -243,7 +350,8 @@ public sealed class OperatorCommandCoordinatorTests
             string rowLastMessageId = TerminalMessageId,
             ResolutionStatus rowStatus = ResolutionStatus.Failed,
             Authorization? authorization = null,
-            IManagerClient? commandManager = null)
+            IManagerClient? commandManager = null,
+            bool withRequest = true)
         {
             var store = new InMemoryMessageStore();
             await store.StoreMessage(new MessageEntity
@@ -272,7 +380,7 @@ public sealed class OperatorCommandCoordinatorTests
                 commandManager ?? manager,
                 authorization ?? new Authorization(),
                 audit,
-                new HttpContextAccessor { HttpContext = new DefaultHttpContext() },
+                new HttpContextAccessor { HttpContext = withRequest ? new DefaultHttpContext() : null },
                 new Catalog(),
                 NullLogger<OperatorCommandCoordinator>.Instance);
             return new Harness { Store = store, Manager = manager, Audit = audit, Sut = sut, Timeline = timeline };
@@ -382,6 +490,16 @@ public sealed class OperatorCommandCoordinatorTests
         public IReadOnlyList<AuditCall> Required => RequiredCalls.ToList();
 
         public bool FailRequired { get; set; }
+
+        /// <summary>Who each required row of a command decided earlier was recorded under.</summary>
+        public ConcurrentQueue<string> RequiredFor { get; } = new();
+
+        public Task LogRequiredAuditForAsync(string auditorName, MessageAuditType type, HttpContext context, string? data = null,
+            string? eventId = null, string? endpointId = null, string? eventTypeId = null, CancellationToken cancellationToken = default)
+        {
+            RequiredFor.Enqueue(auditorName);
+            return LogRequiredAuditAsync(type, context, data, eventId, endpointId, eventTypeId, cancellationToken);
+        }
 
         public Task LogAuditAsync(MessageAuditType type, HttpContext context, bool accessDenied = false, string? data = null,
             string? eventId = null, string? endpointId = null, string? eventTypeId = null, string? auditorNameOverride = null,

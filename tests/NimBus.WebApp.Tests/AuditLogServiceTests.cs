@@ -16,7 +16,7 @@ using NimBus.WebApp.Services;
 namespace NimBus.WebApp.Tests;
 
 /// <summary>
-/// Spec 008 FR-050 — unit coverage of the centralized audit-write service.
+/// Unit coverage of the centralized audit-write service.
 /// Six scenarios: claim-priority resolution and "anonymous" fallback,
 /// concurrent message-store + logger write, store-failure absorption,
 /// logger-failure absorption, access-denied flag propagation, and full
@@ -25,7 +25,7 @@ namespace NimBus.WebApp.Tests;
 [TestClass]
 public sealed class AuditLogServiceTests
 {
-    // ───────── FR-050 case 1: claim-priority + anonymous fallback ─────────
+    // ───────── Claim-priority + anonymous fallback ─────────
 
     [TestMethod]
     public async Task LogAuditAsync_resolves_name_claim_first()
@@ -107,7 +107,7 @@ public sealed class AuditLogServiceTests
         Assert.AreEqual(AuditLogService.AnonymousAuditorName, store.Entries.Single().Entity.AuditorName);
     }
 
-    // ───────── FR-050 case 2: awaits the store AND emits the logger scope ─────────
+    // ───────── Awaits the store AND emits the logger scope ─────────
 
     [TestMethod]
     public async Task LogAuditAsync_awaits_message_store_and_emits_structured_log()
@@ -170,7 +170,7 @@ public sealed class AuditLogServiceTests
         Assert.AreEqual("{\"a\":1}\n{\"b\":2}", entity.Data);
     }
 
-    // ───────── FR-050 case 3: store write failure is absorbed ─────────
+    // ───────── Store write failure is absorbed ─────────
 
     [TestMethod]
     public async Task LogAuditAsync_swallows_message_store_failure_and_warns()
@@ -188,7 +188,7 @@ public sealed class AuditLogServiceTests
             "a warning must have been logged for the store failure");
     }
 
-    // ───────── Spec 035 Phase 2a: commands that must not run unaudited ─────────
+    // ───────── Commands that must not run unaudited ─────────
 
     [TestMethod]
     public async Task LogRequiredAuditAsync_throws_when_the_store_write_fails()
@@ -242,7 +242,7 @@ public sealed class AuditLogServiceTests
             throw new NotSupportedException();
     }
 
-    // ───────── FR-050 case 4: logger (App Insights) failure is absorbed ─────────
+    // ───────── Logger (App Insights) failure is absorbed ─────────
 
     [TestMethod]
     public async Task LogAuditAsync_swallows_logger_failure()
@@ -258,7 +258,7 @@ public sealed class AuditLogServiceTests
         Assert.AreEqual(1, store.Entries.Count, "store write should still have run");
     }
 
-    // ───────── FR-050 case 5: accessDenied flag propagation ─────────
+    // ───────── AccessDenied flag propagation ─────────
 
     [TestMethod]
     public async Task LogAuditAsync_propagates_accessDenied_flag()
@@ -274,7 +274,7 @@ public sealed class AuditLogServiceTests
         Assert.IsTrue(entity.AccessDenied);
     }
 
-    // ───────── FR-050 case 6: all four new entity fields are populated ─────────
+    // ───────── All four new entity fields are populated ─────────
 
     [TestMethod]
     public async Task LogAuditAsync_populates_four_new_entity_fields()
@@ -298,7 +298,7 @@ public sealed class AuditLogServiceTests
         Assert.AreEqual("OrderPlaced", entry.EventTypeId);
     }
 
-    // ───────── Data truncation (NFR-004) ─────────
+    // ───────── Data truncation ─────────
 
     [TestMethod]
     public async Task LogAuditAsync_truncates_oversized_Data_field()

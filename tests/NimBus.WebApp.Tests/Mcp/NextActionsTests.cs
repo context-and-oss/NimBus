@@ -31,7 +31,7 @@ using SessionStatus = NimBus.WebApp.ManagementApi.SessionStatus;
 
 namespace NimBus.WebApp.Tests.Mcp;
 
-/// <summary>Spec 046 §3: the options tool results offer the user.</summary>
+/// <summary>The options tool results offer the user.</summary>
 [TestClass]
 public class NextActionsTests
 {
@@ -53,7 +53,7 @@ public class NextActionsTests
             .Concat(OperatorNextActions.ForGroup(Endpoint, EventId, "v1", eligible, null, false, null))
             .Concat(OperatorNextActions.ForPrepared("resubmit", "token", false))
             .Concat(OperatorNextActions.ForPrepared("skip", "token", false))
-            // Spec 035 Phase 3: the recovery actions and the tools that run them.
+            // The recovery actions and the tools that run them.
             .Concat(OperatorNextActions.ForMessage(Endpoint, EventId, "v1", ["reprocess_deferred", "skip_deferred_tracking", "report"], "Deferred", null, "https://x/m", false, null))
             .Concat(OperatorNextActions.ForMessage(Endpoint, EventId, "v1", ["settle_handoff"], "Pending", "Handoff", "https://x/m", false, null))
             .Concat(OperatorNextActions.ForMessage(Endpoint, EventId, "v1", ["resubmit", "resubmit_with_changes"], "Failed", null, "https://x/m", false, null))
@@ -81,7 +81,7 @@ public class NextActionsTests
     [TestMethod]
     public void A_deferred_message_or_pending_handoff_offers_its_recovery_in_place_of_the_web_ui_link()
     {
-        // Spec 035 Phase 3: eligibility says whether the Owner switched the action on.
+        // Eligibility says whether the Owner switched the action on.
         var deferred = OperatorNextActions.ForMessage(Endpoint, EventId, "v1", ["reprocess_deferred", "skip_deferred_tracking"], "Deferred", null, "https://x/m", false, null);
         var handoff = OperatorNextActions.ForMessage(Endpoint, EventId, "v1", ["settle_handoff"], "Pending", "Handoff", "https://x/m", false, null);
         var notSwitchedOn = OperatorNextActions.ForMessage(Endpoint, EventId, "v1", [], "Deferred", null, "https://x/m", false, null);

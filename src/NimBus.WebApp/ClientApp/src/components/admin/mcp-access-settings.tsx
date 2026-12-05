@@ -10,6 +10,7 @@ import { cn } from "lib/utils";
 import {
   CAPABILITIES, PERSONAS, READ_TOOL_COUNT, TOTAL_TOOL_COUNT, WORKLOAD_RESUBMITS_PER_DAY, WORKLOAD_RESUBMITS_PER_MESSAGE, describeChanges, listedToolCount, mcpEndpointState, previewAccess, validate,
   type ApprovedClient, type CapabilityKey, type McpActivity, type McpChange, type McpProblem, type McpSettings, type McpState, type Persona,
+  isApprovalWebhook,
 } from "./mcp-access-model";
 import { PanelFooter, PanelInspector, PanelSection, useInPanel, usePanelDirty, usePanelReviewing } from "components/settings/panel-frame";
 import { Badge } from "components/ui/badge";
@@ -21,7 +22,7 @@ const OBSERVE = "observe";
 type SelectedCapability = CapabilityKey | typeof OBSERVE;
 const OBSERVE_DESCRIPTION = "Endpoint health, messages, history, sessions, metrics, failure evidence, stored classifications, operation outcomes and reports. Never stack traces.";
 
-// Spec 037 — Settings → MCP access. Site Owner only. The policy narrows what the
+// Settings → MCP access. Site Owner only. The policy narrows what the
 // deployment, Entra scopes and NimBus roles allow, and applies to every instance
 // within 30 seconds without a restart.
 
@@ -279,6 +280,20 @@ export default function McpAccessSettings() {
                       description="Across all agents. After this many, NimBus refuses another unattended resubmit and the message stays with a person."
                       value={draft.workloadResubmitsPerMessage} onChange={v => edit(s => { s.workloadResubmitsPerMessage = v; })} />
                   </> : <p className="m-0 text-xs text-muted-foreground">The limits apply once agents may resubmit. Turn on the Agents switch on the Resubmit messages row.</p>}
+                </div>
+                <div className="space-y-3 rounded-md border border-border p-3">
+                  <p className="m-0 text-sm font-bold">Approval requests</p>
+                  <SettingRow label="Workloads may request approvals" description="Callers with the Nimbus.Workload.RequestApproval app role may flag fields of a failed message as wrong. A person enters the corrected values in Approvals and decides; nothing is sent until then. Off by default.">
+                    <Toggle aria-label="Workloads may request approvals" checked={Boolean(draft.allowWorkloadApprovalRequests)}
+                      disabled={local || !draft.allowWorkloads} onChange={v => edit(s => { s.allowWorkloadApprovalRequests = v; })} />
+                  </SettingRow>
+                  <div>
+                    <p className="text-sm font-semibold">Approval notification webhook</p>
+                    <p className="text-xs text-muted-foreground">A Teams webhook that is told when a request is filed, with a link to the inbox and no payload or evidence. Without one, the endpoint's mail subscribers are told.</p>
+                    <Input aria-label="Approval notification webhook" type="url" className="mt-1" placeholder="https://…webhook.office.com/…"
+                      error={!isApprovalWebhook(draft.approvalWebhookUrl)}
+                      value={draft.approvalWebhookUrl ?? ""} onChange={e => edit(s => { s.approvalWebhookUrl = e.target.value === "" ? null : e.target.value; })} />
+                  </div>
                 </div>
                 <div className="space-y-2 rounded-md bg-muted p-3 text-xs text-muted-foreground">
                   <p className="m-0 text-sm font-bold text-foreground">Good to know</p>

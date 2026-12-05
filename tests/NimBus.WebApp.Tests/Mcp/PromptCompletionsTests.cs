@@ -12,7 +12,7 @@ using NimBus.Testing.Conformance;
 
 namespace NimBus.WebApp.Tests.Mcp;
 
-/// <summary>Spec 046 §5: completions for prompt arguments.</summary>
+/// <summary>Completions for prompt arguments.</summary>
 [TestClass]
 public class PromptCompletionsTests
 {

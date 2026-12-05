@@ -29,6 +29,8 @@ internal static class McpAccessApiMapper
         AllowWorkloadResubmit = s.AllowWorkloadResubmit,
         AllowWorkloadAnnotation = s.AllowWorkloadAnnotation,
         AllowAgentKeys = s.AllowAgentKeys,
+        AllowWorkloadApprovalRequests = s.AllowWorkloadApprovalRequests,
+        ApprovalWebhookUrl = s.ApprovalWebhookUrl,
         WorkloadResubmitsPerDay = s.WorkloadResubmitsPerDay,
         WorkloadResubmitsPerMessage = s.WorkloadResubmitsPerMessage,
         People = new Api.McpPeople
@@ -79,8 +81,10 @@ internal static class McpAccessApiMapper
         AllowWorkloadClassification = a.AllowWorkloadClassification,
         AllowWorkloadResubmit = a.AllowWorkloadResubmit,
         AllowWorkloadAnnotation = a.AllowWorkloadAnnotation,
-        // An older page omits it, which binds as false: it can never turn keys on (Spec 052 §8).
+        // An older page omits it, which binds as false: it can never turn keys on.
         AllowAgentKeys = a.AllowAgentKeys,
+        AllowWorkloadApprovalRequests = a.AllowWorkloadApprovalRequests,
+        ApprovalWebhookUrl = a.ApprovalWebhookUrl,
         WorkloadResubmitsPerDay = a.WorkloadResubmitsPerDay ?? Store.McpAccessSettings.DefaultWorkloadResubmitsPerDay,
         WorkloadResubmitsPerMessage = a.WorkloadResubmitsPerMessage ?? Store.McpAccessSettings.DefaultWorkloadResubmitsPerMessage,
         People = new Store.McpPeopleSettings

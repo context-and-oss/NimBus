@@ -4,7 +4,7 @@ using NimBus.Adapter.Mcp;
 namespace Crm.Adapter.AdapterMcp;
 
 /// <summary>
-/// Wires the CRM adapter's MCP server (Spec 051 §7, <c>docs/adapter-mcp.md</c>): the crm-api client
+/// Wires the CRM adapter's MCP server (<c>docs/adapter-mcp.md</c>): the crm-api client
 /// with its call log, and the server itself at <c>/mcp</c> when the deployment gives it an Entra
 /// tenant and audience.
 /// </summary>

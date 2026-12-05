@@ -9,7 +9,7 @@ using ModelContextProtocol.Server;
 namespace NimBus.Adapter.Mcp;
 
 /// <summary>
-/// The four read-only adapter tools (Spec 051 §7). Their names, arguments and result shapes are a
+/// The four read-only adapter tools. Their names, arguments and result shapes are a
 /// contract other teams build clients against: change none of them.
 /// </summary>
 internal static class AdapterTools

@@ -6,7 +6,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace NimBus.CommandLine.Tests;
 
 /// <summary>
-/// Pins the private networking rules of spec 034 in the embedded Bicep templates. CI has
+/// Pins the private networking rules in the embedded Bicep templates. CI has
 /// no Bicep compiler, so these are text checks on the templates the CLI ships; compile
 /// them with `az bicep build` when changing them.
 /// </summary>
@@ -40,7 +40,7 @@ public class PrivateNetworkingTemplateTests
 
     /// <summary>
     /// Only the private state closes public access; public and private-transition keep it
-    /// open (spec 034 §5.13), so an existing deployment can add private paths first.
+    /// open, so an existing deployment can add private paths first.
     /// </summary>
     [TestMethod]
     public void Public_access_is_disabled_only_in_the_private_state()
@@ -66,9 +66,9 @@ public class PrivateNetworkingTemplateTests
     [TestMethod]
     public void Core_template_passes_the_network_state_to_every_data_service_and_the_resolver()
     {
-        // Service Bus, Cosmos, SQL, storage and both Resolver plan branches.
+        // Service Bus, Cosmos, SQL, storage, the Key Vault and both Resolver plan branches.
         var passes = Core.Split("publicNetworkAccess: publicAccess").Length - 1;
-        Assert.AreEqual(6, passes);
+        Assert.AreEqual(7, passes);
     }
 
     /// <summary>
@@ -87,7 +87,7 @@ public class PrivateNetworkingTemplateTests
     }
 
     /// <summary>
-    /// The allow-all-Azure rule admitted every Azure tenant (security finding M6). No network
+    /// The allow-all-Azure rule admitted every Azure tenant. No network
     /// state declares it: public mode admits the apps' subnets through virtual network rules.
     /// </summary>
     [TestMethod]
@@ -142,7 +142,7 @@ public class PrivateNetworkingTemplateTests
     [TestMethod]
     public void Managed_identity_connection_string_carries_no_credentials()
     {
-        const string managedIdentity = "? 'Server=tcp:${azureSql.outputs.serverFqdn},1433;Initial Catalog=${sqlDbName};Authentication=Active Directory Managed Identity;Encrypt=true;'";
+        const string managedIdentity = "? 'Server=tcp:${azureSql!.outputs.serverFqdn},1433;Initial Catalog=${sqlDbName};Authentication=Active Directory Managed Identity;Encrypt=true;'";
         Assert.Contains(managedIdentity, Core, StringComparison.Ordinal);
         Assert.Contains("sqlAppAuth == 'managed-identity'", Core, StringComparison.Ordinal);
     }
@@ -209,13 +209,13 @@ public class PrivateNetworkingTemplateTests
     public void Network_validation_is_evaluated_through_a_module_name()
     {
         Assert.Contains("name : 'ServicebusNamespaceDeploy${networkValidation}'", Core, StringComparison.Ordinal);
-        Assert.Contains("name: 'webAppDeploy${networkValidation}${sqlAuthValidation}'", WebAppEntry, StringComparison.Ordinal);
+        Assert.Contains("name: 'webAppDeploy${networkValidation}${storageValidation}${sqlAuthValidation}'", WebAppEntry, StringComparison.Ordinal);
         Assert.Contains("fail('Private networking needs a Premium Service Bus namespace", Core, StringComparison.Ordinal);
     }
 
     /// <summary>
     /// The Resolver joins the VNet only after every data-service endpoint exists, so it never
-    /// starts in a network where its dependencies don't resolve (spec 034 §5.13).
+    /// starts in a network where its dependencies don't resolve.
     /// </summary>
     [TestMethod]
     public void Resolver_depends_on_every_data_service_private_endpoint()
@@ -226,7 +226,7 @@ public class PrivateNetworkingTemplateTests
                 peCosmos
                 peSql
                 peStorage
-                azureSql
+                peKeyVault
               ]
             """;
         var normalizedCore = Core.Replace("\r\n", "\n", StringComparison.Ordinal);
@@ -244,7 +244,7 @@ public class PrivateNetworkingTemplateTests
         Assert.Contains("registrationEnabled: false", zones, StringComparison.Ordinal);
     }
 
-    /// <summary>The rollback cleanup deletes only resources carrying this tag (spec 034 §5.13).</summary>
+    /// <summary>The rollback cleanup deletes only resources carrying this tag.</summary>
     [TestMethod]
     public void Network_resources_carry_the_ownership_tag()
     {

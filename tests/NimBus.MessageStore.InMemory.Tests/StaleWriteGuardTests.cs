@@ -5,7 +5,7 @@ using NimBus.Core.Messages;
 namespace NimBus.MessageStore.InMemory.Tests;
 
 /// <summary>
-/// One case per row of the Spec 030 decision table. The conformance suite pins that every
+/// One case per row of the stale-write guard's decision table. The conformance suite pins that every
 /// provider applies the same rule; these tests pin the rule itself.
 /// </summary>
 [TestClass]

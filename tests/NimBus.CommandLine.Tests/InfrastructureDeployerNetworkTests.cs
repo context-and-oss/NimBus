@@ -5,7 +5,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace NimBus.CommandLine.Tests;
 
 /// <summary>
-/// How the private networking options (spec 034) reach the two Bicep deployments, and what
+/// How the private networking options reach the two Bicep deployments, and what
 /// the deployer refuses before it deploys anything.
 /// </summary>
 [TestClass]
@@ -26,6 +26,58 @@ public sealed class InfrastructureDeployerNetworkTests
         DnsMode: PrivateDnsModeChoice.Existing,
         DnsZoneScope: DnsScope,
         MonitorPrivateLink: MonitorPrivateLinkChoice.None);
+
+    /// <summary>
+    /// The vault's private endpoint registers in the hub's privatelink.vaultcore.azure.net zone. A hub
+    /// without it would fail the deployment, so by default the secrets stay plain settings instead.
+    /// </summary>
+    [TestMethod]
+    public async Task ApplyAsync_ExistingDnsWithoutTheVaultZoneKeepsSecretsInAppSettings()
+    {
+        var azureCli = WithVaultZone(CustomerNetwork(existingServiceBus: null), exists: false);
+
+        await Deployer(azureCli).ApplyAsync(Options(PrivateNetwork), CancellationToken.None);
+
+        Assert.Contains(c => c.Contains($"{DnsScope}/providers/Microsoft.Network/privateDnsZones/privatelink.vaultcore.azure.net"), azureCli.Commands);
+        foreach (var deployment in azureCli.Deployments)
+        {
+            Assert.Contains("keyVault=none", deployment.Arguments);
+        }
+    }
+
+    [TestMethod]
+    public async Task ApplyAsync_ExistingDnsWithTheVaultZoneKeepsTheVault()
+    {
+        var azureCli = WithVaultZone(CustomerNetwork(existingServiceBus: null), exists: true);
+
+        await Deployer(azureCli).ApplyAsync(Options(PrivateNetwork), CancellationToken.None);
+
+        foreach (var deployment in azureCli.Deployments)
+        {
+            Assert.DoesNotContain("keyVault=none", deployment.Arguments);
+        }
+    }
+
+    [TestMethod]
+    public async Task ApplyAsync_ExplicitVaultWithoutTheZoneStopsBeforeDeploying()
+    {
+        var azureCli = WithVaultZone(CustomerNetwork(existingServiceBus: null), exists: false);
+        var options = Options(PrivateNetwork) with { KeyVault = new KeyVaultDeployment(KeyVaultModeChoice.Create) };
+
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() => Deployer(azureCli).ApplyAsync(options, CancellationToken.None));
+
+        Assert.Contains("privatelink.vaultcore.azure.net", error.Message, StringComparison.Ordinal);
+        Assert.IsEmpty(azureCli.Deployments);
+    }
+
+    private static RecordingAzureCliRunner WithVaultZone(RecordingAzureCliRunner azureCli, bool exists)
+    {
+        var network = azureCli.Responder!;
+        azureCli.Responder = arguments => arguments.Contains("private-dns") && arguments.Contains("zone") && arguments.Contains("show")
+            ? (exists ? $"{DnsScope}/providers/Microsoft.Network/privateDnsZones/privatelink.vaultcore.azure.net" : "[]")
+            : network(arguments);
+        return azureCli;
+    }
 
     [TestMethod]
     public async Task ApplyAsync_PublicModePassesNoNetworkParameters()

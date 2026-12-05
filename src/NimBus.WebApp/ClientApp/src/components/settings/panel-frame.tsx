@@ -9,7 +9,7 @@ import {
 import { createPortal } from "react-dom";
 import { InspectorPortal, Workspace, WorkspaceTabs } from "components/workspace/workspace";
 
-// The Settings frame (Spec 038 §8): the workspace around one feature's
+// The Settings frame: the workspace around one feature's
 // settings. A settings component opts into the frame through the helpers
 // below; rendered standalone (no frame above it) every helper falls back to
 // rendering in place, so the component works and tests the same either way.

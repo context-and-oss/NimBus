@@ -1,6 +1,6 @@
 import { isAntiforgeryRefusal, type ApiProblem } from "api-client/problem";
 
-// Settings → Agent keys (Spec 039): the shapes of /api/admin/agent-keys and the rules the
+// Settings → Agent keys: the shapes of /api/admin/agent-keys and the rules the
 // panel checks before sending. The server enforces the same rules.
 
 export type AgentKeyStatus = "active" | "revoked" | "expired";
@@ -19,7 +19,7 @@ export interface AgentKeyInfo {
   revokedBy: string | null;
   /** Recorded at most every 5 minutes per instance; null when never used. */
   lastUsedAtUtc: string | null;
-  /** Where the key authenticates (Spec 052); missing on a server from before keys had a use. */
+  /** Where the key authenticates; missing on a server from before keys had a use. */
   use?: AgentKeyUse;
   /** What an MCP key may do; null for an Agent API key. */
   mcp?: AgentKeyMcpGrant | null;
@@ -114,7 +114,7 @@ export const EXPIRY_OPTIONS = [
 
 export type ExpiryChoice = (typeof EXPIRY_OPTIONS)[number]["value"];
 
-/** An MCP key always expires, within a year (Spec 052 §6.10); 90 days is the default. */
+/** An MCP key always expires, within a year; 90 days is the default. */
 export const MCP_EXPIRY_OPTIONS = EXPIRY_OPTIONS.filter((o) => o.value !== "never");
 export const MCP_DEFAULT_EXPIRY: ExpiryChoice = "90";
 

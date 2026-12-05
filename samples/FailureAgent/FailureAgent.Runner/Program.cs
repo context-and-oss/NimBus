@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Net.Http.Headers;
-using System.Text;
 using System.Text.Json;
 using Azure.Core;
 using Azure.Identity;
@@ -9,10 +8,15 @@ using Microsoft.Extensions.Configuration;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
-// Spec 044 Phase 4: a scheduled, unattended failure-handling agent. It signs in as its own
+// A scheduled, unattended failure-handling agent. It signs in as its own
 // workload, checks what it may do, fetches the handle-failures prompt from NimBus and hands it to
 // a headless coding agent with the NimBus MCP server and its own repository and tracker tools.
 // NimBus enforces everything the prompt says: roles, switches, the budget and the per-message cap.
+
+// Gate mode: the agent runs this executable as its PreToolUse hook for every Bash call. It needs no
+// configuration and must not depend on any, so it runs before the settings are loaded.
+if (args.Length > 0 && args[0] == CommandGate.Mode)
+    return CommandGate.RunHook(Console.In, Console.Error, args.Length == 2 ? args[1] : null);
 
 var configuration = new ConfigurationBuilder()
     .AddJsonFile("appsettings.json", optional: true)
@@ -27,6 +31,30 @@ if (problems.Count > 0)
     foreach (var problem in problems)
         Console.Error.WriteLine(problem);
     return 2;
+}
+
+// The MCP configuration holds the bearer token, so it lives in a private directory outside the
+// agent's working directory, where the agent's file tools are not pre-approved.
+var privateDirectory = AgentInvocation.NewPrivateDirectoryPath();
+if (AgentInvocation.IsSameOrBeneath(privateDirectory, options.WorkingDirectory))
+{
+    Console.Error.WriteLine($"FailureAgent:WorkingDirectory ({options.WorkingDirectory}) contains the runner's private directory for the MCP token ({privateDirectory}). Use a dedicated directory, for example a subdirectory of the temp directory.");
+    return 2;
+}
+
+// The agent starts with an explicit minimal environment; the version check runs with it too.
+var childEnvironment = AgentInvocation.ChildEnvironment(options, AgentInvocation.CurrentEnvironment());
+foreach (var (command, name, minimum) in new[]
+         {
+             (options.AgentCommand, "FailureAgent:AgentCommand", AgentInvocation.MinimumAgentVersion),
+             ("git", "git", AgentInvocation.MinimumGitVersion),
+         })
+{
+    if (await AgentInvocation.VersionProblemAsync(command, name, minimum, childEnvironment) is { } versionProblem)
+    {
+        Console.Error.WriteLine(versionProblem);
+        return 2;
+    }
 }
 
 using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(options.MaxRunMinutes));
@@ -70,19 +98,13 @@ await using (var client = await ConnectAsync(options.McpUrl, accessToken, cancel
 }
 
 Directory.CreateDirectory(options.WorkingDirectory);
-var configPath = AgentInvocation.WritePrivateFile(Path.GetTempPath(), AgentInvocation.McpConfig(options.McpUrl, accessToken));
+AgentInvocation.CreatePrivateDirectory(privateDirectory);
 try
 {
-    var start = new ProcessStartInfo(options.AgentCommand)
-    {
-        WorkingDirectory = options.WorkingDirectory,
-        RedirectStandardInput = true,
-        RedirectStandardOutput = true,
-        UseShellExecute = false,
-        StandardOutputEncoding = Encoding.UTF8,
-    };
-    foreach (var argument in AgentInvocation.Arguments(options, configPath))
-        start.ArgumentList.Add(argument);
+    var configPath = AgentInvocation.WritePrivateFile(privateDirectory, AgentInvocation.McpConfig(options.McpUrl, accessToken));
+    var settingsPath = AgentInvocation.WritePrivateFile(
+        privateDirectory, AgentInvocation.SettingsJson(AgentInvocation.CurrentGateCommand(options.WorkingDirectory)), "settings");
+    var start = AgentInvocation.StartInfo(options, AgentInvocation.Arguments(options, configPath, settingsPath), AgentInvocation.CurrentEnvironment());
 
     using var agent = Process.Start(start) ?? throw new InvalidOperationException($"Could not start {options.AgentCommand}.");
     await agent.StandardInput.WriteAsync(prompt.AsMemory(), cancellationToken);
@@ -98,7 +120,7 @@ try
 }
 finally
 {
-    File.Delete(configPath);
+    Directory.Delete(privateDirectory, recursive: true);
 }
 
 static async Task<McpClient> ConnectAsync(string url, string? accessToken, CancellationToken cancellationToken)

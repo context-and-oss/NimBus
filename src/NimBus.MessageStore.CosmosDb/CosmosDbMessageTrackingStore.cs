@@ -80,7 +80,7 @@ internal sealed partial class CosmosDbMessageTrackingStore : IMessageTrackingSto
         [JsonProperty(PropertyName = "sessionId")] public string SessionId { get; set; } = null!;
     }
 
-    private sealed class EventDbo
+    internal sealed class EventDbo
     {
         [JsonProperty(PropertyName = "id")] public string Id { get; set; } = null!;
         [JsonProperty(PropertyName = "status")] public string Status { get; set; } = null!;

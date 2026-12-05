@@ -6,7 +6,7 @@ using NimBus.MessageStore.States;
 namespace NimBus.MessageStore.Abstractions;
 
 /// <summary>
-/// The operator operation journal (Spec 044 Phase 2): a durable record of every operator
+/// The operator operation journal: a durable record of every operator
 /// command sent over MCP, so a retry with the same idempotency key never runs twice, a crash
 /// between claim and publish is repaired, the outcome can be read later, and agent budgets
 /// and per-message caps hold across instances and restarts. A separate optional capability

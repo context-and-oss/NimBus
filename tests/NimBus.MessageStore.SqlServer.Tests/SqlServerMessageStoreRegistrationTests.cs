@@ -39,6 +39,7 @@ public sealed class SqlServerMessageStoreRegistrationTests
         Assert.AreSame((object)aggregate, (object)provider.GetRequiredService<IMonitorMetricsStore>());
         Assert.AreSame((object)aggregate, (object)provider.GetRequiredService<IDashboardTokenStore>());
         Assert.AreSame((object)aggregate, (object)provider.GetRequiredService<IAlertSignalStore>());
+        Assert.AreSame((object)aggregate, (object)provider.GetRequiredService<IApprovalRequestStore>());
         Assert.AreSame((object)aggregate, (object)provider.GetRequiredService<INimBusMessageStore>());
     }
 }

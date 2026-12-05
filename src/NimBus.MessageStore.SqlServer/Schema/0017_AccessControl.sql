@@ -1,4 +1,4 @@
--- Access-control lists (spec 026). One row per ACL document: the single
+-- Access-control lists. One row per ACL document: the single
 -- site-wide ACL (Id = 'site') and one per endpoint (Id = 'endpoint:{endpointId}').
 -- The whole AccessControlList is stored as opaque JSON — role lists are read and
 -- replaced as a unit, mirroring the Cosmos single-document model.

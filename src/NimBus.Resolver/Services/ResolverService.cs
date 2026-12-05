@@ -34,6 +34,13 @@ public partial class ResolverService : IMessageHandler
     private const int MaxDelaySeconds = 300; // 5 minutes
     private const string TransientDeadLetterReason = "Max throttle retries exceeded";
 
+    /// <summary>
+    /// Dead-letter reason for a message whose stamped source
+    /// (<see cref="UserPropertyName.NimBusSource"/>, set by the endpoint topic's fan-out rule)
+    /// differs from the endpoint it claims: <c>To</c> for a request, <c>From</c> otherwise.
+    /// </summary>
+    public const string SourceMismatchDeadLetterReason = "SourceMismatch";
+
     // Backoff for a message the store could not persist: 5 s doubling to 5 min, the
     // same schedule NimBus.Core.RetryPolicy offers to handlers. Attempt 0 = 5 s.
     private static readonly RetryPolicy StoreBackoff = new()
@@ -128,6 +135,14 @@ public partial class ResolverService : IMessageHandler
                 return;
             }
 
+            // Security finding M1: a message that came through an endpoint topic carries that
+            // topic's endpoint as its stamped source. One claiming another endpoint is forged
+            // and is refused before anything is written.
+            if (await RejectSourceMismatch(messageContext, cancellationToken))
+            {
+                return;
+            }
+
             MessageEntity messageEntity = CreateMessageEntity(messageContext);
 
             await _store.StoreMessage(messageEntity);
@@ -155,7 +170,7 @@ public partial class ResolverService : IMessageHandler
 
             // Completed either way: the history document is already stored, so the Flow tab
             // keeps showing the late copy after the response — the forensic trail that made
-            // the Spec 030 incident diagnosable.
+            // the stale-copy incident diagnosable.
             await messageContext.Complete(cancellationToken);
 
             // After settlement, so a slow or failing mail server can neither hold the lock nor
@@ -273,8 +288,8 @@ public partial class ResolverService : IMessageHandler
         RecordRetryDelay(endpointId, delay, useProviderRetryAfter);
     }
 
-    // The store refused the write because the audit row already holds a later outcome
-    // (Spec 030): a copy delayed by auto-forward lag, by ScheduleRedelivery, or replayed
+    // The store refused the write because the audit row already holds a later outcome:
+    // a copy delayed by auto-forward lag, by ScheduleRedelivery, or replayed
     // from the dead-letter queue. Nothing is retried — the row is already correct — but the
     // copy is attributed, because a silent drop is indistinguishable from a lost message.
     private async Task HandleStaleOutcome(
@@ -353,6 +368,32 @@ public partial class ResolverService : IMessageHandler
         }
     }
 
+    // True when the message was refused: stamped, and the endpoint it claims is missing or
+    // differs from the stamp. An unstamped message (sent directly to the Resolver topic, or in
+    // flight before `nb topology apply` added the stamp) is handled as before; direct sends to
+    // the Resolver topic are closed by RBAC, not here.
+    private async Task<bool> RejectSourceMismatch(IMessageContext messageContext, CancellationToken cancellationToken)
+    {
+        var stamp = messageContext.NimBusSource;
+        if (string.IsNullOrEmpty(stamp))
+        {
+            return false;
+        }
+
+        var messageType = messageContext.MessageType;
+        var claimed = IsRequest(messageType)
+            ? messageContext.GetEndpointIdOrDefault()
+            : messageContext.GetFromOrDefault();
+        if (!string.IsNullOrEmpty(claimed) && string.Equals(stamp, claimed, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        LogResolverRejectedSourceMismatch(_logger, stamp, claimed ?? string.Empty, messageType, messageContext.GetEventIdOrDefault());
+        await messageContext.DeadLetter(SourceMismatchDeadLetterReason, null, cancellationToken);
+        return true;
+    }
+
     private async Task NotifyEndpointStateChanged(string endpointId, CancellationToken cancellationToken)
     {
         try { await _notifier.NotifyEndpointStateChangedAsync(endpointId, cancellationToken); }
@@ -413,7 +454,15 @@ public partial class ResolverService : IMessageHandler
             return;
         }
 
-        var endpointId = GetHeartbeatEndpointId(messageContext);
+        var (endpointId, namedEndpoint) = GetHeartbeatEndpointId(messageContext);
+        if (namedEndpoint is not null)
+        {
+            // Stamped by one endpoint's topic but naming another: recorded for neither.
+            LogResolverHeartbeatSourceMismatch(_logger, endpointId!, namedEndpoint, messageContext.GetEventIdOrDefault());
+            await messageContext.Complete(cancellationToken);
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(endpointId))
         {
             LogResolverHeartbeatResponseWithoutEndpoint(_logger, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault());
@@ -536,24 +585,39 @@ public partial class ResolverService : IMessageHandler
     /// emitter can arrive with it blank while the payload always carries the endpoint
     /// the SDK answered for.
     /// </summary>
-    private static string? GetHeartbeatEndpointId(IReceivedMessage message)
+    // The endpoint a heartbeat answer is recorded for. A stamped answer belongs to the stamp;
+    // the endpoint its body names is accepted only when it is the same endpoint, and a
+    // different one is returned as MismatchedEndpoint so the answer is recorded for neither.
+    // An unstamped answer keeps the body endpoint, then From.
+    private static (string? EndpointId, string? MismatchedEndpoint) GetHeartbeatEndpointId(IReceivedMessage message)
     {
         var content = DeserializeHeartbeat(message);
-        return !string.IsNullOrWhiteSpace(content.Endpoint)
-            ? content.Endpoint
-            : message.From;
+        var stamp = message.NimBusSource;
+        if (string.IsNullOrEmpty(stamp))
+        {
+            return (!string.IsNullOrWhiteSpace(content.Endpoint) ? content.Endpoint : message.From, null);
+        }
+
+        return string.IsNullOrWhiteSpace(content.Endpoint) || string.Equals(content.Endpoint, stamp, StringComparison.OrdinalIgnoreCase)
+            ? (stamp, null)
+            : (stamp, content.Endpoint);
     }
 
     private static Heartbeat CreateHeartbeat(IReceivedMessage message)
     {
         var content = DeserializeHeartbeat(message);
         var now = DateTime.UtcNow;
+        // The send time is the sender's claim; the broker's enqueued time bounds it, so a
+        // heartbeat dated in the future cannot pin an endpoint's status (the SQL store ranks
+        // heartbeats by start time).
+        var enqueued = TimestampOrDefault(message.EnqueuedTimeUtc, now);
+        var sent = TimestampOrDefault(content.ForwardSendTime, enqueued);
         return new Heartbeat
         {
             MessageId = !string.IsNullOrWhiteSpace(message.CorrelationId)
                 ? message.CorrelationId
                 : message.MessageId,
-            StartTime = TimestampOrDefault(content.ForwardSendTime, TimestampOrDefault(message.EnqueuedTimeUtc, now)),
+            StartTime = sent > enqueued ? enqueued : sent,
             ReceivedTime = TimestampOrDefault(content.ForwardReceivedTime, now),
             EndTime = now,
             SdkVersion = content.SdkVersion ?? string.Empty,
@@ -655,10 +719,22 @@ public partial class ResolverService : IMessageHandler
     /// <remarks>
     /// A request (see <see cref="IsRequest"/>) is addressed to the subscriber, so its endpoint
     /// is <c>To</c>; anything else is a response from the subscriber, so its endpoint is
-    /// <c>From</c>. The role is always <see cref="EndpointRole.Subscriber"/>.
+    /// <c>From</c>. A stamped message (non-empty <see cref="UserPropertyName.NimBusSource"/>)
+    /// is attributed to the stamp instead: the Resolver has already checked that the claimed
+    /// endpoint matches it case-insensitively, and the stamp's spelling comes from the topology,
+    /// not the sender, so one endpoint's history is never split across spellings. The role is
+    /// always <see cref="EndpointRole.Subscriber"/>.
     /// </remarks>
-    internal static (string? endpointId, EndpointRole role) DetermineEndpoint(IReceivedMessage message) =>
-        (IsRequest(message.MessageType) ? message.To : message.From, EndpointRole.Subscriber);
+    internal static (string? endpointId, EndpointRole role) DetermineEndpoint(IReceivedMessage message)
+    {
+        var stamp = message.NimBusSource;
+        if (!string.IsNullOrEmpty(stamp))
+        {
+            return (stamp, EndpointRole.Subscriber);
+        }
+
+        return (IsRequest(message.MessageType) ? message.To : message.From, EndpointRole.Subscriber);
+    }
 
     // Failure-path variant of DetermineEndpoint: To, From or the message type may be absent on
     // the wire, and a missing endpoint only drops the metric tag.
@@ -761,8 +837,8 @@ public partial class ResolverService : IMessageHandler
     }
 
     /// <summary>
-    /// Projects the message onto the audit row. <c>Applied</c> is the store's answer
-    /// (Spec 030): false means <c>StaleWriteGuard</c> refused the write because the row
+    /// Projects the message onto the audit row. <c>Applied</c> is the store's answer:
+    /// false means <c>StaleWriteGuard</c> refused the write because the row
     /// already holds a later outcome. A status with no upload handler writes nothing and
     /// counts as applied, exactly as before.
     /// </summary>
@@ -798,10 +874,10 @@ public partial class ResolverService : IMessageHandler
         string? eventTypeId = null)
     {
         var auditType = audit.AuditType.ToString().ToLowerInvariant();
-        // RetryRequest is a request type, so DetermineEndpoint resolves to message.To.
-        // We use that directly to avoid recomputing; a caller that already knows the
-        // endpoint (the stale-copy audit) passes it explicitly.
-        var endpoint = endpointId ?? message.To;
+        // RetryRequest is a request type, so DetermineEndpoint resolves to the stamp or
+        // message.To; a caller that already knows the endpoint (the stale-copy audit)
+        // passes it explicitly.
+        var endpoint = endpointId ?? DetermineEndpointOrDefault(message);
         var startTimestamp = Stopwatch.GetTimestamp();
         using var activity = NimBusActivitySources.Resolver.StartActivity(
             "NimBus.Resolver.RecordAudit", ActivityKind.Internal);
@@ -1003,6 +1079,12 @@ public partial class ResolverService : IMessageHandler
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Resolver: Answered liveness probe. RoundTripMs:{RoundTripMs}, Version:{Version}, MessageId:{MessageId}")]
     private static partial void LogResolverAnsweredLivenessProbe(ILogger logger, long? roundTripMs, string version, string? messageId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Resolver: Rejected message: stamped source '{StampedSource}' differs from claimed endpoint '{ClaimedEndpoint}'. MessageType:{MessageType}, EventId:{EventId}")]
+    private static partial void LogResolverRejectedSourceMismatch(ILogger logger, string stampedSource, string claimedEndpoint, MessageType messageType, string? eventId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Resolver: Ignored heartbeat stamped by '{StampedSource}' naming endpoint '{NamedEndpoint}'. EventId:{EventId}")]
+    private static partial void LogResolverHeartbeatSourceMismatch(ILogger logger, string stampedSource, string namedEndpoint, string? eventId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Resolver: service health notification failed (non-fatal)")]
     private static partial void LogResolverServiceHealthNotificationFailed(ILogger logger, Exception exception);

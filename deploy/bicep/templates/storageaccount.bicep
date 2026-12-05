@@ -20,7 +20,7 @@ param existingNetworkAcls object = {}
 param createDeploymentContainer bool = false
 param deploymentContainerName string = 'app-package-resolver'
 
-// 'Disabled' only in the private network state (spec 034 §5.13). In the public and
+// 'Disabled' only in the private network state. In the public and
 // private-transition states the firewall default stays Allow: Deny alone would cut
 // off every client that does not yet have a private path.
 @allowed([
@@ -86,7 +86,7 @@ resource contentShare 'Microsoft.Storage/storageAccounts/fileServices/shares@202
 }
 
 @secure()
-output connectionString string = 'DefaultEndpointsProtocol=https;AccountName=${name};AccountKey=${listKeys(storageaccount.id, storageaccount.apiVersion).keys[0].value};EndpointSuffix=core.windows.net'
+output connectionString string = 'DefaultEndpointsProtocol=https;AccountName=${name};AccountKey=${storageaccount.listKeys().keys[0].value};EndpointSuffix=${environment().suffixes.storage}'
 output storageId string = storageaccount.id
 output storageName string = storageaccount.name
 output blobEndpoint string = storageaccount.properties.primaryEndpoints.blob

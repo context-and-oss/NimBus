@@ -7,7 +7,7 @@ using NimBus.MessageStore.Abstractions;
 
 namespace NimBus.WebApp.Services.AlertRules;
 
-/// <summary>Registers alert rules (Spec 053) in the WebApp.</summary>
+/// <summary>Registers alert rules in the WebApp.</summary>
 public static partial class AlertRuleServiceCollectionExtensions
 {
     /// <summary>

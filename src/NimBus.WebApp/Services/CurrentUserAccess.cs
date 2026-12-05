@@ -3,7 +3,7 @@ using System.Collections.Generic;
 namespace NimBus.WebApp.Services;
 
 /// <summary>
-/// The access ladder (spec 026, mirroring DIS): each level implies everything
+/// The access ladder (mirroring DIS): each level implies everything
 /// below it. <c>PiiReader</c> is deliberately NOT part of this ladder —
 /// it is an orthogonal, separately-granted capability.
 /// </summary>

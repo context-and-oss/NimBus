@@ -47,6 +47,7 @@ public sealed class CosmosBicepContainerSyncTests
         ["endpointacknowledgements"] = "/id",
         ["operatoroperations"] = "/id",
         ["alertrules"] = "/endpointId",
+        ["approvalrequests"] = "/id",
     };
 
     [TestMethod]

@@ -42,7 +42,7 @@ using IServiceModeClient = ErpAdapter::Erp.Adapter.Functions.Clients.IServiceMod
 namespace CrmErpDemo.AppHost.Tests;
 
 /// <summary>
-/// The ERP adapter's MCP server (Spec 051 §7): its view of the ERP (customers by CRM account id,
+/// The ERP adapter's MCP server: its view of the ERP (customers by CRM account id,
 /// the mapping of the CRM events it handles, ERP's health), the call log on its ERP client, and
 /// the HTTP trigger that serves it, driven by the official MCP client.
 /// </summary>

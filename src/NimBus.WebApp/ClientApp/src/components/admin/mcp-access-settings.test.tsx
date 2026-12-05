@@ -3,7 +3,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import McpAccessSettings from "./mcp-access-settings";
 import { renderInPanel } from "../../test-utils/render-in-panel";
-import { CAPABILITIES, TOTAL_TOOL_COUNT, describeChanges, listedToolCount, previewAccess, type McpDeployment, type McpSettings, type McpState } from "./mcp-access-model";
+import { CAPABILITIES, TOTAL_TOOL_COUNT, describeChanges, isApprovalWebhook, listedToolCount, previewAccess, validate, type McpDeployment, type McpSettings, type McpState } from "./mcp-access-model";
 
 const originalFetch = globalThis.fetch;
 afterEach(() => { cleanup(); globalThis.fetch = originalFetch; });
@@ -43,7 +43,64 @@ function mockFetch(...responses: Response[]) {
   return fetchMock;
 }
 
-// Spec 052: the Owner's switch for agent API keys on /mcp.
+// The Owner's switch for approval requests, and where people are told.
+describe("MCP access: approval requests", () => {
+  it("is off by default, and turning it on widens access", async () => {
+    mockFetch(Response.json(state()), Response.json(activity));
+    const user = userEvent.setup();
+    renderInPanel(<McpAccessSettings />, "mcp", "permissions");
+
+    const toggle = await screen.findByRole("switch", { name: "Workloads may request approvals" });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect((toggle as HTMLButtonElement).disabled).toBe(false);
+    await user.click(toggle);
+
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(describeChanges(settings(), { ...settings(), allowWorkloadApprovalRequests: true })).toEqual([
+      { text: "Let workloads request approvals", widens: true },
+    ]);
+    expect(describeChanges({ ...settings(), allowWorkloadApprovalRequests: true }, settings())).toEqual([
+      { text: "Stop workloads requesting approvals", widens: false },
+    ]);
+  });
+
+  it("needs workload tokens to be accepted", async () => {
+    const off = { ...settings(), allowWorkloads: false };
+    mockFetch(Response.json(state({ saved: off, effective: off })), Response.json(activity));
+    renderInPanel(<McpAccessSettings />, "mcp", "permissions");
+
+    expect(((await screen.findByRole("switch", { name: "Workloads may request approvals" })) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("takes a notification webhook, and names no address in the change", async () => {
+    mockFetch(Response.json(state()), Response.json(activity));
+    const user = userEvent.setup();
+    renderInPanel(<McpAccessSettings />, "mcp", "permissions");
+
+    await user.type(await screen.findByLabelText("Approval notification webhook"), "https://example.webhook.office.com/hook/secret");
+
+    expect((screen.getByLabelText("Approval notification webhook") as HTMLInputElement).value).toBe("https://example.webhook.office.com/hook/secret");
+    const withHook = { ...settings(), approvalWebhookUrl: "https://example.webhook.office.com/hook/secret" };
+    expect(describeChanges(settings(), withHook)).toEqual([{ text: "Set the approval notification webhook", widens: false }]);
+    expect(describeChanges(withHook, { ...withHook, approvalWebhookUrl: "https://example.webhook.office.com/hook/other" })).toEqual([
+      { text: "Change the approval notification webhook", widens: false },
+    ]);
+    expect(describeChanges(withHook, { ...settings(), approvalWebhookUrl: "  " })).toEqual([
+      { text: "Remove the approval notification webhook", widens: false },
+    ]);
+    expect(describeChanges(settings(), { ...settings(), approvalWebhookUrl: null })).toEqual([]);
+  });
+
+  it("accepts only an absolute https address, or none", () => {
+    for (const ok of [undefined, null, "", "  ", "https://example.webhook.office.com/hook"]) expect(isApprovalWebhook(ok)).toBe(true);
+    for (const bad of ["http://example.com/hook", "example.com/hook", "https://user:secret@example.com/hook", `https://example.com/${"x".repeat(2000)}`])
+      expect(isApprovalWebhook(bad)).toBe(false);
+    expect(validate({ ...settings(), approvalWebhookUrl: "http://example.com/hook" }, deployment())).toContain("approval notification webhook");
+    expect(validate({ ...settings(), approvalWebhookUrl: "https://example.com/hook" }, deployment())).toBeUndefined();
+  });
+});
+
+// The Owner's switch for agent API keys on /mcp.
 describe("MCP access: agent API keys", () => {
   it("offers the switch once the deployment accepts keys, and turning it on widens access", async () => {
     mockFetch(Response.json(state({ deployment: { ...deployment(), agentKeysEnabled: true } })), Response.json(activity));
@@ -99,7 +156,7 @@ describe("MCP access: agent API keys", () => {
   });
 });
 
-// Spec 038 slice 2: inside the Settings panel frame.
+// Inside the Settings panel frame.
 describe("MCP access settings in the Settings panel", () => {
   it("shows one tab at a time", async () => {
     mockFetch(Response.json(state()), Response.json(activity));
@@ -452,7 +509,7 @@ describe("MCP access model", () => {
   });
 
   it("lets a workload record classifications only when the switch is on", () => {
-    // Spec 044 §6.6: the Nimbus.Workload.Classify app role admits recording, nothing else.
+    // The Nimbus.Workload.Classify app role admits recording, nothing else.
     const s = { ...settings(), allowWorkloadClassification: true };
     const on = previewAccess(s, deployment(), "workload", true);
     const off = previewAccess({ ...s, allowWorkloadClassification: false }, deployment(), "workload", true);
@@ -465,7 +522,7 @@ describe("MCP access model", () => {
   });
 
   it("lets a workload resubmit, never skip, only when unattended resubmits are on", () => {
-    // Spec 044 Phase 2: the Nimbus.Workload.Resubmit app role admits resubmit within a budget; skip stays with a person.
+    // The Nimbus.Workload.Resubmit app role admits resubmit within a budget; skip stays with a person.
     const s = { ...settings(), allowWorkloadResubmit: true, capabilities: { ...settings().capabilities, skip: true } };
     const on = previewAccess(s, deployment(), "workload", true);
     const off = previewAccess({ ...s, allowWorkloadResubmit: false }, deployment(), "workload", true);
@@ -476,7 +533,7 @@ describe("MCP access model", () => {
     expect(describeChanges({ ...s, allowWorkloadResubmit: false }, s)).toEqual([{ text: "Let workloads resubmit failed messages unattended", widens: true }]);
   });
 
-  describe("recovery capabilities (Spec 035 Phase 3)", () => {
+  describe("recovery capabilities", () => {
     const recovery = { settleHandoffs: true, recoverDeferred: true, editPayloads: true };
     const withRecovery = (): McpSettings => ({ ...settings(), capabilities: { ...settings().capabilities, ...recovery } });
     const tools = ["nimbus_settle_handoff", "nimbus_reprocess_deferred", "nimbus_skip_deferred_tracking", "nimbus_resubmit_with_changes"];

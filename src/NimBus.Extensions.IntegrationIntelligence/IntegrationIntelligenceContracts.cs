@@ -34,7 +34,7 @@ public sealed class FailureClassificationOptions
     public bool IncludeEventPayload { get; set; }
 
     /// <summary>
-    /// Whether agents may read a failure's scrubbed stack trace in its evidence (Spec 044 Phase 3).
+    /// Whether agents may read a failure's scrubbed stack trace in its evidence.
     /// The trace is stored only by subscribers that opt in. Off by default.
     /// </summary>
     public bool IncludeStackTrace { get; set; }
@@ -151,7 +151,7 @@ public sealed record FailureClassificationInput
 
     /// <summary>
     /// The failing handler's scrubbed stack trace, when the subscriber stored one and an Owner
-    /// allows agents to read it (Spec 044 Phase 3). At most 8,000 characters.
+    /// allows agents to read it. At most 8,000 characters.
     /// </summary>
     public string? StackTrace { get; init; }
 }
@@ -208,7 +208,7 @@ public sealed record FailureClassification
 /// <summary>The <see cref="FailureClassification.Provider"/> values of stored results.</summary>
 public static class FailureClassificationProviders
 {
-    /// <summary>An agent recorded the result over MCP (Spec 044).</summary>
+    /// <summary>An agent recorded the result over MCP.</summary>
     public const string Agent = "Agent";
 
     /// <summary>The built-in provider made the result before it was removed in v5.0.0.</summary>
@@ -268,7 +268,7 @@ public sealed record ClassificationSnapshot(
     bool Deleted);
 
 /// <summary>
-/// Optional bulk-read capability of a classification store (spec 043). Implementations read many
+/// Optional bulk-read capability of a classification store. Implementations read many
 /// failures per call without one round trip per failure, and throw when storage is unavailable,
 /// including a missing table or container; an id with no stored state is simply absent from the
 /// result.

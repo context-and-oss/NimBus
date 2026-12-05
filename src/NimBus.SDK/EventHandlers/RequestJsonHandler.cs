@@ -10,7 +10,8 @@ namespace NimBus.SDK.EventHandlers;
 
 /// <summary>
 /// Dispatches a request message to an <see cref="IRequestHandler{TRequest,TResponse}"/>
-/// and sends the JSON-serialized response to the requester's reply subscription.
+/// and sends the JSON-serialized response to the requester's reply subscription, through
+/// the topic of the endpoint that received the request.
 /// When the inbound message carries no <c>ReplyTo</c> (the request type was published
 /// as a plain event), the handler still runs but the response is discarded.
 /// Handler failures send a best-effort error reply — so the requester fails fast
@@ -42,6 +43,9 @@ public class RequestJsonHandler<TRequest, TResponse> : IEventJsonHandler
 
         var replyTo = context.ReplyTo;
         var replySessionId = context.ReplyToSessionId;
+        // The endpoint that took the request: its subscription only delivers messages
+        // addressed To it. The reply goes out through that endpoint's own topic.
+        var responder = context.GetEndpointIdOrDefault();
         var canReply = !string.IsNullOrEmpty(replyTo) && !string.IsNullOrEmpty(replySessionId);
 
         TRequest request;
@@ -60,7 +64,7 @@ public class RequestJsonHandler<TRequest, TResponse> : IEventJsonHandler
         {
             if (canReply)
             {
-                await TrySendErrorReplyAsync(replyTo!, replySessionId!, context.CorrelationId, exception, cancellationToken)
+                await TrySendErrorReplyAsync(replyTo!, replySessionId!, responder, context.CorrelationId, exception, cancellationToken)
                     .ConfigureAwait(false);
             }
 
@@ -76,7 +80,7 @@ public class RequestJsonHandler<TRequest, TResponse> : IEventJsonHandler
         }
         catch (Exception exception) when (canReply)
         {
-            await TrySendErrorReplyAsync(replyTo!, replySessionId!, context.CorrelationId, exception, cancellationToken)
+            await TrySendErrorReplyAsync(replyTo!, replySessionId!, responder, context.CorrelationId, exception, cancellationToken)
                 .ConfigureAwait(false);
             throw;
         }
@@ -86,6 +90,7 @@ public class RequestJsonHandler<TRequest, TResponse> : IEventJsonHandler
             await _replyDispatcher.SendReplyAsync(
                 new ReplyMessage(replyTo!, replySessionId!)
                 {
+                    ResponderEndpoint = responder,
                     CorrelationId = context.CorrelationId,
                     PayloadJson = JsonConvert.SerializeObject(response),
                 },
@@ -96,6 +101,7 @@ public class RequestJsonHandler<TRequest, TResponse> : IEventJsonHandler
     private async Task TrySendErrorReplyAsync(
         string replyTo,
         string replySessionId,
+        string? responder,
         string? correlationId,
         Exception exception,
         CancellationToken cancellationToken)
@@ -105,6 +111,7 @@ public class RequestJsonHandler<TRequest, TResponse> : IEventJsonHandler
             await _replyDispatcher.SendReplyAsync(
                 new ReplyMessage(replyTo, replySessionId)
                 {
+                    ResponderEndpoint = responder,
                     CorrelationId = correlationId,
                     IsError = true,
                     ErrorType = exception.GetType().FullName,

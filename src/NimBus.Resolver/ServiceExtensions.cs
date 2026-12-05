@@ -74,12 +74,12 @@ public static partial class ServiceExtensions
     }
 
     /// <summary>
-    /// Registers the Resolver write-path state-change notifier (spec 020).
+    /// Registers the Resolver write-path state-change notifier.
     /// When <c>NimBus:Flow:WebAppUrl</c> is configured the Resolver pushes
     /// <c>endpointupdate</c> broadcasts to the management WebApp's storage-hook
     /// webhook (driving the live Flow / Monitor pages for storage providers
     /// without a Change Feed). Absent that config it registers the no-op
-    /// notifier, so existing deployments are unaffected (spec NFR-004).
+    /// notifier, so existing deployments are unaffected.
     /// The pushes leave the message path and are coalesced per endpoint, at most
     /// one per <c>NimBus:Flow:NotifyInterval</c> (default 1 s), with at most
     /// <c>NimBus:Flow:NotifyMaxConcurrency</c> endpoints (default 4) in flight at once.

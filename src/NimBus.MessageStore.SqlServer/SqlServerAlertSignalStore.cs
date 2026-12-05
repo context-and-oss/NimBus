@@ -11,7 +11,7 @@ using NimBus.MessageStore.States;
 namespace NimBus.MessageStore.SqlServer;
 
 /// <summary>
-/// SQL Server implementation of <see cref="IAlertSignalStore"/> (Spec 053 Phases 2 and 3): failed
+/// SQL Server implementation of <see cref="IAlertSignalStore"/>: failed
 /// attempts, per-minute counts and completions from <c>Messages</c>, blocking events from
 /// <c>UnresolvedEvents</c>.
 /// </summary>

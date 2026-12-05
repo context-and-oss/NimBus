@@ -183,7 +183,7 @@ public sealed partial class OperatorMessageTools
 
     /// <summary>
     /// Joins one bulk read of saved classifications onto the failed rows, on each row's latest
-    /// message id (Spec 044 §6.5). The caller already holds Reader on <paramref name="endpoint"/>.
+    /// message id. The caller already holds Reader on <paramref name="endpoint"/>.
     /// When storage can't answer, the rows carry nothing and the status says so.
     /// </summary>
     private async Task<(List<MessageSummary> Messages, string Status)> WithClassificationsAsync(
@@ -443,8 +443,7 @@ public sealed partial class OperatorMessageTools
         => OperatorProjection.WebUiUrl(_httpContextAccessor.HttpContext?.Request, endpointId, eventId);
 
     /// <summary>
-    /// The saved guidance of a failed message's latest attempt, to order its options (Spec 046
-    /// §3.1). Read only when a resubmit is on offer, since only then does it change the order.
+    /// The saved guidance of a failed message's latest attempt, to order its options. Read only when a resubmit is on offer, since only then does it change the order.
     /// A read that fails orders nothing: the message stays readable.
     /// </summary>
     private async Task<string?> GuidanceAsync(string endpoint, NimBus.MessageStore.UnresolvedEvent row, IReadOnlyList<string> eligibleActions,
@@ -502,7 +501,7 @@ public sealed record OverviewResult(
 /// <param name="Ownership">Who owns the endpoint and where its adapter's code and tracker live; null when nothing is recorded.</param>
 public sealed record EndpointHealthResult(string? Environment, DateTimeOffset AsOfUtc, EndpointHealth Endpoint, EndpointOwnership? Ownership = null);
 
-/// <summary>An endpoint's ownership and code location (Spec 044 Phase 3), as an Owner recorded it.</summary>
+/// <summary>An endpoint's ownership and code location, as an Owner recorded it.</summary>
 /// <param name="Owner">The owner.</param>
 /// <param name="Team">The owning team.</param>
 /// <param name="Email">The owner's email.</param>
@@ -510,7 +509,7 @@ public sealed record EndpointHealthResult(string? Environment, DateTimeOffset As
 /// <param name="SourceSystem">The business system the adapter integrates.</param>
 /// <param name="RepositoryUrl">The adapter's repository: file adapter defects here, never in the NimBus repository.</param>
 /// <param name="TicketLinkTemplate">The issue tracker's link, with {ticketId} where the ticket id goes.</param>
-/// <param name="AdapterMcpUrl">The read-only MCP server the endpoint's adapter serves (Spec 051 §6). Connect to it directly, with a token for the adapter resource, never a NimBus token.</param>
+/// <param name="AdapterMcpUrl">The read-only MCP server the endpoint's adapter serves. Connect to it directly, with a token for the adapter resource, never a NimBus token.</param>
 public sealed record EndpointOwnership(
     string? Owner, string? Team, string? Email, IReadOnlyList<TechnicalContactInfo> TechnicalContacts,
     string? SourceSystem, string? RepositoryUrl, string? TicketLinkTemplate, string? AdapterMcpUrl = null);
@@ -600,7 +599,7 @@ public sealed record MessageSummary(
 public sealed record MessageDetailResult(string? Environment, DateTimeOffset AsOfUtc, string EndpointId, MessageSummary Message, string? Status, MessageError? LatestError, string? WebUiUrl, PayloadInfo? Payload,
     string? MessageVersion, IReadOnlyList<string> EligibleActions)
 {
-    /// <summary>What you can do next, recommended first: offer these to the user as a numbered choice (Spec 046).</summary>
+    /// <summary>What you can do next, recommended first: offer these to the user as a numbered choice.</summary>
     public IReadOnlyList<NextAction> NextActions { get; init; } = [];
 }
 

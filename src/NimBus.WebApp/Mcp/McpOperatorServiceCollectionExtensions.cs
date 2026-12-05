@@ -24,7 +24,7 @@ namespace NimBus.WebApp.Mcp;
 /// <param name="Options">The bound <c>NimBus:Mcp</c> options.</param>
 public sealed record McpOperatorRuntime(McpAuthenticationMode Mode, McpOperatorOptions Options);
 
-/// <summary>Registers, guards and maps the opt-in operator MCP endpoint (Spec 035).</summary>
+/// <summary>Registers, guards and maps the opt-in operator MCP endpoint.</summary>
 public static class McpOperatorServiceCollectionExtensions
 {
     /// <summary>
@@ -61,14 +61,14 @@ public static class McpOperatorServiceCollectionExtensions
             }
 
             // The policy scheme picks exactly one of the bearer and the key scheme per request, so a
-            // key principal and an Entra principal are never merged (Spec 052 §6.2).
+            // key principal and an Entra principal are never merged.
             policy.AddAuthenticationSchemes(McpAuthenticationSchemes.Auth)
                 .RequireAuthenticatedUser()
                 .RequireAssertion(context => McpOperatorPermissions.CanObserve(context.User))
                 .AddRequirements(new McpAccessRequirement());
         }));
 
-        // Spec 037: the site Owner's access policy, read live from shared storage.
+        // The site Owner's access policy, read live from shared storage.
         services.AddSingleton<IMcpAccessPolicyProvider, McpAccessPolicyProvider>();
         services.AddSingleton<McpAccessRefusals>();
         services.AddScoped<IAuthorizationHandler, McpAccessRequirementHandler>();
@@ -89,6 +89,7 @@ public static class McpOperatorServiceCollectionExtensions
             .WithTools<OperatorInsightTools>(ToolSerializerOptions)
             .WithTools<OperatorActionTools>(ToolSerializerOptions)
             .WithTools<OperatorWorklistTools>(ToolSerializerOptions)
+            .WithTools<OperatorApprovalTools>(ToolSerializerOptions)
             .WithPrompts([typeof(OperatorPrompts)])
             .WithCompleteHandler(OperatorPromptCompletions.HandleAsync)
             .WithRequestFilters(filters => filters
@@ -108,14 +109,16 @@ public static class McpOperatorServiceCollectionExtensions
         services.AddScoped<OperatorWorklist>();
         services.AddSingleton<OperatorActionTokens>();
         services.AddSingleton<OperatorMutationLimiter>();
-        // Spec 044 Phase 2: the operator operation journal and its reconciler. Both do nothing
+        // The operator operation journal and its reconciler. Both do nothing
         // without a registered IOperatorOperationStore (ADR-018). AddSingleton<IHostedService>
         // with a factory, because a second AddHostedService of a class is silently dropped.
-        services.AddScoped<NimBus.WebApp.Services.Operations.OperatorOperationJournal>();
+        services.TryAddScoped<NimBus.WebApp.Services.Operations.OperatorOperationJournal>();
         services.AddSingleton<NimBus.WebApp.Services.Operations.OperatorOperationReconciler>();
         services.AddSingleton<Microsoft.Extensions.Hosting.IHostedService>(sp => sp.GetRequiredService<NimBus.WebApp.Services.Operations.OperatorOperationReconciler>());
         services.TryAddSingleton(TimeProvider.System);
         services.AddDataProtection();
+        // The approval tools file requests through the same service the inbox decides them with.
+        NimBus.WebApp.Services.Approvals.ApprovalServiceCollectionExtensions.AddNimBusApprovals(services);
 
         return services;
     }
@@ -176,7 +179,7 @@ public static class McpOperatorServiceCollectionExtensions
         var authentication = services.AddAuthentication();
         authentication.AddPolicyScheme(McpAuthenticationSchemes.Auth, "NimBus operator MCP: Entra token or agent key", scheme =>
         {
-            // By prefix, never by JWT shape: nbak_ names a NimBus key positively (Spec 052 §6.2).
+            // By prefix, never by JWT shape: nbak_ names a NimBus key positively.
             scheme.ForwardDefaultSelector = context => agentKeys && McpAgentKeyDefaults.CarriesKey(context.Request)
                 ? McpAgentKeyDefaults.SchemeName
                 : McpAuthenticationSchemes.Bearer;

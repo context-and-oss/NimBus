@@ -37,7 +37,7 @@ public sealed class IntelligenceDataRedactor
     public const int MaximumStackTraceLength = 8000;
 
     /// <summary>
-    /// Scrubs a stack trace for agents (Spec 044 Phase 3): keeps the frames, shortens file paths to
+    /// Scrubs a stack trace for agents: keeps the frames, shortens file paths to
     /// the file name and redacts credential-shaped values. Unlike <see cref="ScrubText"/>, frames
     /// are what is wanted here.
     /// </summary>

@@ -219,7 +219,7 @@ describe("HeartbeatCard", () => {
     expect(screen.getByText("excluded")).toBeTruthy();
   });
 
-  // Spec 038 slice 2: inside the Settings panel frame.
+  // Inside the Settings panel frame.
   describe("in the Settings panel", () => {
     it("counts unsaved schedule edits and discards them", async () => {
       const { onDirtyChange } = renderInPanel(<HeartbeatCard />, "heartbeat");

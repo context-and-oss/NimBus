@@ -7,7 +7,7 @@ using NimBus.SDK.EventHandlers;
 namespace NimBus.EndToEnd.Tests;
 
 /// <summary>
-/// Spec 022 Phase 0 — the dynamic-routing gate. Proves a <em>dynamically-typed</em> event
+/// The dynamic-routing gate. Proves a <em>dynamically-typed</em> event
 /// (identified only by an <c>EventTypeId</c> string with a JSON body and NO compiled C# IEvent
 /// class) publishes, round-trips the Service Bus wire, dispatches to a coded participant, and
 /// settles with a ResolutionResponse — exactly like a compiled event, with no special casing.
@@ -58,7 +58,7 @@ public class DynamicEventRoutingTests
     {
         // A dynamic event with no registered handler must degrade gracefully via the existing
         // Unsupported path — never a crash or a stuck message. This is the same guarantee
-        // compiled events get; spec 022 reuses it rather than inventing agent-specific handling.
+        // compiled events get; the Agent Zone reuses it rather than inventing agent-specific handling.
         var fixture = new EndToEndFixture();
 
         await fixture.PublishBus.Send(CreateDynamicEventRequest("crm.contact.unhandled.v1", "session-2", "{}"));

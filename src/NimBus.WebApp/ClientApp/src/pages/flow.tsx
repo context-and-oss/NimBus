@@ -49,7 +49,7 @@ interface FlowPrefs {
    * Explicit endpoint selection. Three-state on purpose:
    *  - string[]  — the user hand-picked endpoints
    *  - null      — the user chose "Show all"
-   *  - undefined — never chosen; the page applies the FR-007 default
+   *  - undefined — never chosen; the page applies the default
    *                (top TOP_N_DEFAULT by traffic when the catalog is bigger)
    */
   endpointIds?: string[] | null;
@@ -105,7 +105,7 @@ export default function Flow() {
   const { topology, topologyLoading, topologyError, mode, snapshots } =
     useFlowData({ period, paused: false, onActivity: NOOP_ACTIVITY });
 
-  // FR-007 default: top N busiest endpoints when the catalog is bigger than
+  // Default: top N busiest endpoints when the catalog is bigger than
   // N; everything otherwise. Only applies until the user makes an explicit
   // choice (persisted across visits).
   const effectiveSelection = useMemo<string[] | null>(() => {
@@ -361,7 +361,7 @@ interface EndpointFilterMenuProps {
   onShowAll: () => void;
 }
 
-// Dropdown panel with per-endpoint checkboxes plus the FR-007 quick actions.
+// Dropdown panel with per-endpoint checkboxes plus the quick actions.
 // Same lightweight popover pattern as the Topology page's AddFilterMenu:
 // local open state, click-outside to close.
 const EndpointFilterMenu = ({

@@ -14,7 +14,7 @@ namespace NimBus.WebApp.Services.AlertRules;
 public sealed record AlertRuleTickResult(bool Claimed, int Evaluated, int Saved);
 
 /// <summary>
-/// One evaluator tick (Spec 053 §5.3, revision 5): claim the tick, read each rule's failure backlog,
+/// One evaluator tick: claim the tick, read each rule's failure backlog,
 /// move rules between Ok and Firing, save a rule only when its state changed (with a pending notice
 /// per target for a transition), then deliver pending notices.
 /// </summary>
@@ -105,8 +105,8 @@ public sealed partial class AlertRuleEvaluator
             return new AlertRuleTickResult(false, 0, 0);
         }
 
-        // Two false samples an hour apart do not prove the backlog stayed low: after a gap of more
-        // than two intervals, a Firing rule's resolve time starts again.
+        // Two samples an hour apart do not prove the condition stayed as it was: after a gap of more
+        // than two intervals, a rule's fire-after and resolve times start again.
         var gap = previous.LastCompletedAtUtc is not { } last || now - last > 2 * Interval;
 
         var rules = await _rules.ListAlertRulesToEvaluate(MaxRulesPerTick).ConfigureAwait(false);
@@ -201,7 +201,7 @@ public sealed partial class AlertRuleEvaluator
     }
 
     /// <summary>
-    /// Applies the state machine of spec §5.4 to <paramref name="state"/>; true when it changed.
+    /// Applies the rule's state machine to <paramref name="state"/>; true when it changed.
     /// </summary>
     internal static bool Apply(AlertRule rule, AlertRuleState state, ConditionReading reading, DateTime now, bool gap, bool simulate = false)
     {
@@ -225,14 +225,36 @@ public sealed partial class AlertRuleEvaluator
                 changed = true;
             }
 
-            if (holds)
+            if (!holds)
             {
-                state.LastValue = backlog;
-                Transition(rule, state, AlertRuleStatus.Firing, reason: null, backlog, now, simulate);
-                return true;
+                if (state.ConditionTrueSinceUtc is not null)
+                {
+                    state.ConditionTrueSinceUtc = null;
+                    changed = true;
+                }
+
+                return changed;
             }
 
-            return changed;
+            if (rule.FireAfterMinutes > 0)
+            {
+                // The mirror of the resolve time: the condition must hold for the whole fire-after
+                // time, and a gap in the evaluations proves nothing about the time in between.
+                if (state.ConditionTrueSinceUtc is null || gap)
+                {
+                    state.ConditionTrueSinceUtc = now;
+                    return true;
+                }
+
+                if (!HasLasted(state.ConditionTrueSinceUtc.Value, now, rule.FireAfterMinutes))
+                {
+                    return changed;
+                }
+            }
+
+            state.LastValue = backlog;
+            Transition(rule, state, AlertRuleStatus.Firing, reason: null, backlog, now, simulate);
+            return true;
         }
 
         if (holds)
@@ -252,7 +274,7 @@ public sealed partial class AlertRuleEvaluator
             return true;
         }
 
-        if (now - state.ConditionFalseSinceUtc.Value >= TimeSpan.FromMinutes(rule.ResolveAfterMinutes))
+        if (HasLasted(state.ConditionFalseSinceUtc.Value, now, rule.ResolveAfterMinutes))
         {
             state.LastValue = backlog;
             Transition(rule, state, AlertRuleStatus.Ok, AlertRuleResolveReasons.Cleared, backlog, now, simulate);
@@ -263,6 +285,15 @@ public sealed partial class AlertRuleEvaluator
     }
 
     /// <summary>
+    /// Whether a run that began at <paramref name="since"/> has lasted <paramref name="minutes"/>.
+    /// Ticks are a minute apart only to within the timer's jitter, and another instance may claim
+    /// one up to <see cref="ClaimSlack"/> early, so a run that is short by no more than that counts:
+    /// otherwise a two-minute time would pass on the second tick or the third by chance.
+    /// </summary>
+    private static bool HasLasted(DateTime since, DateTime now, int minutes)
+        => now - since >= TimeSpan.FromMinutes(minutes) - ClaimSlack;
+
+    /// <summary>
     /// Records a transition and queues one pending notice per target. Also used by the API when an
     /// edit, a disable or a delete closes an incident.
     /// </summary>
@@ -271,6 +302,7 @@ public sealed partial class AlertRuleEvaluator
         state.TransitionSeq++;
         state.Status = status;
         state.SinceUtc = now;
+        state.ConditionTrueSinceUtc = null;
         state.ConditionFalseSinceUtc = null;
         state.Transitions.Insert(0, new AlertRuleTransition
         {
@@ -320,7 +352,8 @@ public sealed partial class AlertRuleEvaluator
                 pending.Value,
                 rule.Condition,
                 pending.SinceUtc,
-                AlertRuleText.LinkFor(_delivery.WebAppUrl, rule.EndpointId, rule.Condition));
+                AlertRuleText.LinkFor(_delivery.WebAppUrl, rule.EndpointId, rule.Condition),
+                rule.FireAfterMinutes);
             try
             {
                 await _delivery.DeliverAsync(notice, pending.Target, cancellationToken).ConfigureAwait(false);

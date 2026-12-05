@@ -21,7 +21,7 @@ using ResolutionStatus = NimBus.MessageStore.ResolutionStatus;
 
 namespace NimBus.WebApp.Tests;
 
-/// <summary>Spec 043 §8.2: occurrence drill-down and group-pattern pages.</summary>
+/// <summary>Occurrence drill-down and group-pattern pages.</summary>
 public sealed partial class FailedInsightsServiceTests
 {
     [TestMethod]

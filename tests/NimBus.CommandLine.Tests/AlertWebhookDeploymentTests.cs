@@ -156,7 +156,7 @@ public sealed class AlertWebhookDeploymentTests
         var entry = json.RootElement.EnumerateArray().Single();
         Assert.AreEqual("https://agent.example.com/api/triggers", entry.GetProperty("urlPrefix").GetString());
         Assert.AreEqual("https://azuresre.dev", entry.GetProperty("audience").GetString());
-        // Spec 053: the WebApp delivers alert rule notices, so it gets the same prefixes.
+        // The WebApp delivers alert rule notices, so it gets the same prefixes.
         Assert.AreEqual(argument, webApp.Arguments.Single(a => a.StartsWith(name, StringComparison.Ordinal)));
     }
 
@@ -171,13 +171,15 @@ public sealed class AlertWebhookDeploymentTests
         Assert.Contains("param alertWebhookBearerTokens array", core, StringComparison.Ordinal);
         Assert.Contains("@secure()\nparam alertWebhookSigningKey string", webApp, StringComparison.Ordinal);
 
-        // Only the secure settings objects may carry the key: a plain settings array is kept in
-        // the nested deployment's history.
-        Assert.Contains("NimBus__Alerts__Webhook__SigningKey: alertWebhookSigningKey", core, StringComparison.Ordinal);
-        Assert.Contains("NimBus__Alerts__Webhook__SigningKey: alertWebhookSigningKey", webApp, StringComparison.Ordinal);
+        // The key reaches the apps only through the secrets module (a Key Vault reference, or the
+        // module's secure output without a vault): a plain settings array is kept in the nested
+        // deployment's history.
+        Assert.Contains("{ 'resolver-alert-webhook-signing-key': alertWebhookSigningKey }", core, StringComparison.Ordinal);
+        Assert.Contains("{ NimBus__Alerts__Webhook__SigningKey: 'resolver-alert-webhook-signing-key' }", core, StringComparison.Ordinal);
+        Assert.Contains("{ 'webapp-alert-webhook-signing-key': alertWebhookSigningKey }", webApp, StringComparison.Ordinal);
+        Assert.Contains("{ NimBus__Alerts__Webhook__SigningKey: 'webapp-alert-webhook-signing-key' }", webApp, StringComparison.Ordinal);
         Assert.DoesNotContain("value: alertWebhookSigningKey", core, StringComparison.Ordinal);
         Assert.DoesNotContain("value: alertWebhookSigningKey", webApp, StringComparison.Ordinal);
-        Assert.Contains("  alertWebhookResolverSecretSettings,\n", core, StringComparison.Ordinal);
     }
 
     private static string ReadNormalized(string path) => File.ReadAllText(path).Replace("\r\n", "\n", StringComparison.Ordinal);

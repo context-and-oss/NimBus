@@ -89,9 +89,10 @@ Choose **SQL Server** when:
 - your organization already runs Azure SQL or SQL Server, or doesn't allow Cosmos DB;
 - you want to bring your own database (`--sql-mode external`). Cosmos DB has no equivalent.
 
-**Plan for SQL storage growth.** The SQL provider never deletes old data. Watch the database's
-used space, and delete old rows yourself before it reaches the tier's limit: Completed and Skipped
-rows in `UnresolvedEvents`, old `Messages` and old `MessageAudits`. Automatic cleanup is planned.
+**Plan for SQL storage growth.** The SQL provider deletes nothing by default. The WebApp's
+cleanup job deletes old `UnresolvedEvents`, `Messages` and `MessageAudits` rows only once you set
+retention periods for it ([Retention](#retention)). Until then, watch the database's used space
+before it reaches the tier's limit.
 
 Choose **Cosmos DB** when:
 
@@ -142,7 +143,7 @@ always apply. Terminal-over-terminal reorders stay last-writer-wins.
 Why: a copy of a message can reach the Resolver after the outcome it belongs to,
 through auto-forward lag, a `ScheduleRedelivery` re-send, a dead-letter replay or a
 double deferred drain. Without the guard its `Pending` projection replaced the
-settled row; see [Spec 030](spec/030-stale-pending-guard/spec.md) for the incident.
+settled row.
 
 **If you are writing a provider**, the guard is not optional — the shared
 conformance suite fails you until you apply it, and a refusal must be the only
@@ -159,7 +160,7 @@ compare-and-swap. There is no retry: a lost race means someone else decided, and
 re-reads. Provider failures throw.
 
 It exists for one caller, the operator reconcile of rows corrupted before the guard shipped
-([Spec 032](spec/032-stale-pending-reconcile/spec.md), driven from the Operations page). Every other
+(driven from the Operations page). Every other
 terminal write stays unguarded and unconditional.
 
 The interface ships a **default implementation** — read the row, compare, then
@@ -399,10 +400,20 @@ Startup holds until the upgrade (or the wait for it) completes. A platform start
 gives up sooner restarts the instance mid-upgrade; give it at least this long, or run the
 upgrade from the deployment pipeline and use `VerifyOnly`.
 
+### Health check
+
+`AddSqlServerMessageStore()` registers `SqlServerMessageStoreHealthCheck`, which the WebApp
+adds to `/health` and `/ready` as `sqlserver-messagestore`. It opens a connection and checks
+that the schema's DbUp journal exists. The result, healthy or not, is reused for
+`NimBus:SqlServer:HealthCheckCacheDuration` (default `00:00:30`; `00:00:00` checks on every
+probe), and a check that takes longer than `NimBus:SqlServer:HealthCheckTimeout` (default
+`00:00:05`) reports Unhealthy. The environment forms are
+`NimBus__SqlServer__HealthCheckCacheDuration` and `NimBus__SqlServer__HealthCheckTimeout`.
+
 ### Retention
 
 SQL Server has no TTL, so the WebApp runs a cleanup job that deletes rows whose
-retention period ran out (Spec 050). In 4.x every period is **unlimited by default**:
+retention period ran out. In 4.x every period is **unlimited by default**:
 an upgraded SQL Server deployment deletes nothing until you pin a period in host
 configuration on the WebApp.
 
@@ -431,7 +442,7 @@ and the audit trail to 365.
   `IX_UnresolvedEvents_Deleted_UpdatedAtUtc` so each batch seeks.
 
 Settings → Retention (setting the periods from the WebApp) and pinning them through
-`nb infra apply` are later phases of Spec 050.
+`nb infra apply` come in later phases.
 
 ### Schema layout
 

@@ -6,7 +6,7 @@ using NimBus.MessageStore.Abstractions;
 
 namespace NimBus.Extensions.IntegrationIntelligence.Tests;
 
-/// <summary>Spec 043: reading saved classifications without a provider, one at a time and in bulk.</summary>
+/// <summary>Reading saved classifications without a provider, one at a time and in bulk.</summary>
 [TestClass]
 public sealed class ClassificationReaderTests
 {
@@ -22,7 +22,7 @@ public sealed class ClassificationReaderTests
         Assert.AreEqual(1, (await reader.GetLatestAsync("event", "failure", default))!.Revision);
         Assert.HasCount(1, await reader.GetHistoryAsync("event", "failure", default));
 
-        // The single-failure GET keeps answering 409 while a newer analysis runs (spec 043 decision 4).
+        // The single-failure GET keeps answering 409 while a newer analysis runs.
         await store.ReserveAsync("failure", Guid.NewGuid().ToString("D"), true, DateTimeOffset.UtcNow,
             new ClassificationScope("failure", "event", "endpoint", null));
         var error = await Assert.ThrowsExactlyAsync<ClassificationServiceException>(() => reader.GetLatestAsync("event", "failure", default));

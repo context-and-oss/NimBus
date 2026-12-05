@@ -19,7 +19,7 @@ using Endpoint = NimBus.Core.Endpoints.Endpoint;
 namespace NimBus.WebApp.Tests;
 
 /// <summary>
-/// Spec 032 §5: the gates in front of the reconcile. Site Owner only, a known endpoint only, and a
+/// The gates in front of the reconcile. Site Owner only, a known endpoint only, and a
 /// cut-off that is genuinely in the past — a denied or rejected call must not reach the service, and
 /// every invocation that does is audited.
 /// </summary>

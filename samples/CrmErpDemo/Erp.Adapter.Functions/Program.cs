@@ -151,7 +151,7 @@ builder.Services.AddNimBusNotifications(channels =>
 
 builder.Services.AddE2eExecution(builder.Configuration, builder.Environment, ResolveErpApiBaseUrl(builder.Configuration));
 
-// The adapter's read-only MCP server (Spec 051 §7) at /api/mcp, for operations agents that look
+// The adapter's read-only MCP server at /api/mcp, for operations agents that look
 // into ERP while they work on a failed message. Only with an Entra adapter registration
 // (AdapterMcp__TenantId, AdapterMcp__Audience); without one AdapterMcpFunction answers 404.
 ErpAdapterMcp.AddServer(builder.Services, builder.Configuration);

@@ -5,10 +5,10 @@ using NimBus.MessageStore.States;
 namespace NimBus.WebApp.Services.AlertRules;
 
 /// <summary>
-/// Previews an alert rule before it is saved (Spec 053 Phase 3): its value now, and for the
+/// Previews an alert rule before it is saved: its value now, and for the
 /// conditions message history replays exactly — failure occurrences and silence — when it would
 /// have fired in the last 24 hours. The replay runs the evaluator's state machine minute by minute,
-/// so the periods honour the resolve time as the real evaluator would.
+/// so the periods honour the fire-after and resolve times as the real evaluator would.
 /// </summary>
 internal sealed class AlertRulePreviewer
 {
@@ -28,11 +28,12 @@ internal sealed class AlertRulePreviewer
     /// <summary>Previews <paramref name="condition"/> on <paramref name="endpointId"/> at <paramref name="now"/>.</summary>
     /// <param name="endpointId">The endpoint.</param>
     /// <param name="condition">The draft condition, already validated.</param>
+    /// <param name="fireAfterMinutes">The draft's fire-after time.</param>
     /// <param name="resolveAfterMinutes">The draft's resolve time.</param>
     /// <param name="now">The time the preview is for.</param>
     /// <param name="cancellationToken">Cancels the reads.</param>
     public async Task<AlertRulePreviewResult> PreviewAsync(
-        string endpointId, AlertRuleCondition condition, int resolveAfterMinutes, DateTime now, CancellationToken cancellationToken)
+        string endpointId, AlertRuleCondition condition, int fireAfterMinutes, int resolveAfterMinutes, DateTime now, CancellationToken cancellationToken)
     {
         var rule = new AlertRule
         {
@@ -41,6 +42,7 @@ internal sealed class AlertRulePreviewer
             Name = "preview",
             Enabled = true,
             Condition = condition,
+            FireAfterMinutes = fireAfterMinutes,
             ResolveAfterMinutes = resolveAfterMinutes,
         };
 
@@ -153,7 +155,7 @@ internal sealed class AlertRulePreviewer
 
 /// <summary>What a preview found.</summary>
 /// <param name="ValueNow">The condition's value now, or null when it can't be read.</param>
-/// <param name="HoldsNow">Whether the rule would fire now, or null when it can't be read.</param>
+/// <param name="HoldsNow">Whether the condition holds now, or null when it can't be read.</param>
 /// <param name="NowUnavailableReason">Why the value now can't be read, one of <see cref="AlertRuleSkipReasons"/>.</param>
 /// <param name="Replay">The last 24 hours replayed, or null.</param>
 /// <param name="ReplayUnsupportedReason">Why there is no replay, one of <see cref="AlertRuleReplayUnsupported"/>.</param>

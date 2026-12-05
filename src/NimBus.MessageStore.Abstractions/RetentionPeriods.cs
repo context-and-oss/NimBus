@@ -5,7 +5,7 @@ using System.Globalization;
 namespace NimBus.MessageStore.Abstractions;
 
 /// <summary>
-/// How long the message store keeps each kind of data, in whole days (Spec 050). A period of
+/// How long the message store keeps each kind of data, in whole days. A period of
 /// <see cref="Unlimited"/> keeps the data forever.
 /// </summary>
 /// <param name="OpenEventsDays">Tracking rows in Pending, Failed, Deferred, DeadLettered or Unsupported.</param>
@@ -102,10 +102,10 @@ public sealed record RetentionPurgeResult(int OpenEvents, int ResolvedEvents, in
 }
 
 /// <summary>
-/// The effective retention periods for a deployment (Spec 050): a period pinned in host
+/// The effective retention periods for a deployment: a period pinned in host
 /// configuration (<c>NimBus:Retention:OpenEventsDays</c>, <c>ResolvedEventsDays</c>,
 /// <c>MessageHistoryDays</c>, <c>AuditTrailDays</c>) wins over the provider's default.
-/// Periods saved from the WebApp's Settings → Retention page are a later phase of Spec 050.
+/// Periods saved from the WebApp's Settings → Retention page come in a later phase.
 /// </summary>
 public sealed class RetentionPolicy
 {

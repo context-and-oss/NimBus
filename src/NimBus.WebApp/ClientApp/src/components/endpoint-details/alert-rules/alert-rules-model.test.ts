@@ -9,6 +9,7 @@ import {
   draftFromRule,
   emptyDraft,
   evaluatorFreshness,
+  fireText,
   lastValueText,
   nowUnavailableText,
   periodText,
@@ -132,6 +133,27 @@ describe("alert rule words", () => {
     expect(ruleStatus(rule(), now)).toMatchObject({ label: "Ok", variant: "success" });
   });
 
+  it("says Pending while a rule waits out its fire-after time", () => {
+    const now = moment("2026-11-20T12:00:00Z");
+    const trueSince = moment("2026-11-20T11:56:00Z");
+    const state = { status: "Ok", conditionTrueSinceUtc: trueSince.toISOString() };
+    const pending = ruleStatus(rule({ fireAfterMinutes: 10, state }), now);
+    expect(pending.variant).toBe("warning");
+    expect(pending.label).toBe(`Pending since ${trueSince.clone().local().format("HH:mm")}`);
+    expect(pending.title).toContain("fires once it has held for 10 min");
+    expect(ruleStatus(rule({ fireAfterMinutes: 10 }), now).label).toBe("Ok");
+    expect(ruleStatus(rule({ fireAfterMinutes: 10, enabled: false, state }), now).label).toBe("Disabled");
+  });
+
+  it("names the fire-after time only for a rule that has one", () => {
+    expect(fireText(rule())).toBeUndefined();
+    expect(fireText(rule({ fireAfterMinutes: 0 }))).toBeUndefined();
+    expect(fireText(rule({ fireAfterMinutes: 10 }))).toBe("Fires after 10 min at or above the threshold");
+    expect(fireText(rule({ fireAfterMinutes: 1, condition: { kind: "silence", minutes: 60 } }))).toBe(
+      "Fires after 1 min of the condition",
+    );
+  });
+
   it("summarises targets by number and kind", () => {
     expect(targetsSummary([new api.AlertRuleTargetModel({ id: "t1", type: "mail" })])).toBe("1 target (mail)");
     expect(
@@ -183,6 +205,16 @@ describe("alert rule draft", () => {
     expect(validateDraft(valid({ targets: eleven }), delivery).targets).toBe("A rule has at most 10 targets.");
   });
 
+  it("takes a fire-after time of 0 to 60 whole minutes", () => {
+    expect(emptyDraft().fireAfterMinutes).toBe("0");
+    expect(validateDraft(valid({ fireAfterMinutes: "0" }), delivery)).toEqual({});
+    expect(validateDraft(valid({ fireAfterMinutes: "60" }), delivery)).toEqual({});
+    for (const bad of ["61", "-1", "", "2.5"])
+      expect(validateDraft(valid({ fireAfterMinutes: bad }), delivery).fireAfterMinutes).toBe(
+        "Enter a whole number of minutes from 0 to 60.",
+      );
+  });
+
   it("checks each target and the deployment's delivery settings", () => {
     const targets = [
       { key: "m", type: "mail" as const, value: "not-an-address" },
@@ -202,7 +234,9 @@ describe("alert rule draft", () => {
     expect(request.enabled).toBe(false);
     expect(request.name).toBe("ERP timeouts");
     expect(request.condition?.threshold).toBe(5);
+    expect(request.fireAfterMinutes).toBe(0);
     expect(request.resolveAfterMinutes).toBe(5);
+    expect(requestFromRule(rule({ fireAfterMinutes: 10 }), { enabled: false }).fireAfterMinutes).toBe(10);
     expect(request.targets?.map((t) => [t.id, t.type, t.address, t.url])).toEqual([
       ["t1", "mail", "erp@example.com", undefined],
       ["t2", "webhook", undefined, "https://hooks.example.com/nimbus"],
@@ -391,13 +425,19 @@ describe("alert rule preview", () => {
       threshold: "Enter a whole number from 1 to 100.",
     });
     expect(validateCondition({ ...emptyDraft(), resolveAfterMinutes: "61" }).resolveAfterMinutes).toBeDefined();
+    expect(validateCondition({ ...emptyDraft(), fireAfterMinutes: "61" }).fireAfterMinutes).toBeDefined();
   });
 
   it("sends the draft's condition and resolve time", () => {
     const body = JSON.parse(
       JSON.stringify(previewRequestFromDraft(valid({ kind: "silence", silenceMinutes: "90", resolveAfterMinutes: "7" }))),
     );
-    expect(body).toEqual({ condition: { kind: "silence", minutes: 90, categories: [] }, resolveAfterMinutes: 7 });
+    expect(body).toEqual({
+      condition: { kind: "silence", minutes: 90, categories: [] },
+      fireAfterMinutes: 0,
+      resolveAfterMinutes: 7,
+    });
+    expect(previewRequestFromDraft(valid({ fireAfterMinutes: "12" })).fireAfterMinutes).toBe(12);
   });
 
   it("writes each period in local time, open or closed", () => {

@@ -23,10 +23,10 @@ using NimBus.WebApp.Versioning;
 namespace NimBus.WebApp.Tests;
 
 /// <summary>
-/// AC-2/AC-3/AC-10: which endpoints carry which policy, asserted as exhaustive
+/// Which endpoints carry which policy, asserted as exhaustive
 /// set equality against the live <see cref="EndpointDataSource"/> built through
 /// the production registration. Reading the real endpoint data source is what
-/// makes AC-3's "a clean rebuild still leaves every policy applied" real: the
+/// makes "a clean rebuild still leaves every policy applied" real: the
 /// controllers under test are the ones NSwag just regenerated, so a renamed
 /// action breaks the build (via nameof) and a moved route breaks this test.
 /// <para>
@@ -67,12 +67,13 @@ public class RateLimitEndpointMetadataTests
     }
 
     [TestMethod]
-    public void Login_policy_binds_to_the_post_only()
+    public void Login_policy_binds_to_the_credential_posts_only()
     {
+        // Security review M5: forgot-password and reset-password share the login budget.
         CollectionAssert.AreEquivalent(
-            new[] { "POST account/login" },
+            new[] { "POST account/login", "POST account/forgot-password", "POST account/reset-password" },
             Routes(RateLimitPolicyNames.Login),
-            "GET account/login renders the sign-in page; throttling it would break sign-in for anyone who reloads.");
+            "The GET pages render forms; throttling them would break sign-in for anyone who reloads.");
     }
 
     [TestMethod]
@@ -133,7 +134,7 @@ public class RateLimitEndpointMetadataTests
     [TestMethod]
     public void Surfaces_that_must_not_be_throttled_carry_no_policy()
     {
-        // AC-10 plus the named negatives. Set equality above implies these, but
+        // The routes that must stay unlimited, plus the named negatives. Set equality above implies these, but
         // spelling them out is what a reviewer reads.
         string[] mustBeFree =
         [
@@ -142,8 +143,8 @@ public class RateLimitEndpointMetadataTests
             "GET api/agent/catalog",
             "GET account/login",
             "GET account/register", "POST account/register",
-            "GET account/forgot-password", "POST account/forgot-password",
-            "GET account/reset-password", "POST account/reset-password",
+            "GET account/forgot-password",
+            "GET account/reset-password",
             "GET api/auth/me",
             "POST api/auth/logout",
             "GET api/me",
@@ -159,7 +160,7 @@ public class RateLimitEndpointMetadataTests
 
             foreach (var endpoint in matches)
             {
-                Assert.IsNull(endpoint.Policy, $"{candidate} must not be rate limited (AC-10), but carries '{endpoint.Policy}'.");
+                Assert.IsNull(endpoint.Policy, $"{candidate} must not be rate limited, but carries '{endpoint.Policy}'.");
             }
         }
 

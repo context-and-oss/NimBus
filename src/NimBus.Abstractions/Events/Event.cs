@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
-using System.Reflection;
 
 namespace NimBus.Core.Events;
 
@@ -22,20 +21,41 @@ public abstract class Event : IEvent, IRoutingKeyProvider
 
     public virtual string GetSessionId()
     {
-        var attr = GetType().GetCustomAttribute<SessionKeyAttribute>();
-        if (attr is null)
+        var prop = SessionKeys.ResolveProperty(GetType());
+        if (prop is null)
             return Guid.NewGuid().ToString();
 
-        var prop = GetType().GetProperty(attr.PropertyName);
-        if (prop is null)
-            throw new InvalidOperationException(
-                $"[SessionKey(\"{attr.PropertyName}\")] on {GetType().Name} references a property that does not exist.");
+        var value = prop.GetValue(this);
+        if (value is null)
+            return Guid.NewGuid().ToString();
 
-        return prop.GetValue(this)?.ToString() ?? Guid.NewGuid().ToString();
+        if (value is Guid guid && guid == Guid.Empty)
+        {
+            throw new InvalidOperationException(
+                $"[SessionKey(\"{prop.Name}\")] on {GetType().Name} evaluated to Guid.Empty ({Guid.Empty}). " +
+                "Set a non-empty value so unrelated events do not collapse onto a single session.");
+        }
+
+        var sessionId = value.ToString();
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            throw new InvalidOperationException(
+                $"[SessionKey(\"{prop.Name}\")] on {GetType().Name} evaluated to an empty or whitespace value. " +
+                "Set a non-empty session key.");
+        }
+
+        if (SessionKeys.IsEmptyGuid(sessionId))
+        {
+            throw new InvalidOperationException(
+                $"[SessionKey(\"{prop.Name}\")] on {GetType().Name} evaluated to Guid.Empty ({Guid.Empty}). " +
+                "Set a non-empty value so unrelated events do not collapse onto a single session.");
+        }
+
+        return sessionId;
     }
 
     /// <summary>
-    /// The routing key (Spec 045): the value of the property <see cref="RoutingKeyAttribute"/>
+    /// The routing key: the value of the property <see cref="RoutingKeyAttribute"/>
     /// names, or null when the class has no attribute or the value is null or empty. Override
     /// to compute a key from other properties.
     /// </summary>

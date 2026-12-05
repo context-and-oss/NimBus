@@ -21,7 +21,7 @@ using NimBus.WebApp.RateLimiting;
 namespace NimBus.WebApp.Tests;
 
 /// <summary>
-/// AC-8: the per-client-IP login limiter, which fills the gap the per-account
+/// The per-client-IP login limiter, which fills the gap the per-account
 /// Identity lockout cannot — one password tried once each across many accounts.
 /// <para>
 /// The route-to-policy binding is already proved by
@@ -40,7 +40,7 @@ public class LoginRateLimitTests
     [TestMethod]
     public async Task Spraying_distinct_accounts_from_one_address_is_throttled()
     {
-        // AC-8. Every request targets a DIFFERENT email, so no account
+        // Every request targets a DIFFERENT email, so no account
         // accumulates more than one failure: the per-IP throttle fires strictly
         // before any account approaches its 5-failure lockout.
         const int permits = 4;
@@ -204,7 +204,7 @@ public class LoginRateLimitTests
     [TestMethod]
     public async Task Shared_corporate_egress_is_not_throttled_at_the_shipped_default()
     {
-        // The §5 scenario the default is sized from: 8 operators behind one
+        // The scenario the default is sized from: 8 operators behind one
         // NAT'd address, 3 POSTs each (two typos then success) = 24 of 50.
         await using var host = await Host([]);
 

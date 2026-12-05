@@ -6,7 +6,7 @@ using NimBus.MessageStore.Abstractions;
 
 namespace NimBus.MessageStore.SqlServer;
 
-// Erasure of one event copy (Spec 049). Each place is one statement, so each commits on its own:
+// Erasure of one event copy. Each place is one statement, so each commits on its own:
 // one transaction across the tables would hold locks on all of them while the audits are redacted.
 internal sealed partial class SqlServerMessageTrackingStore
 {
@@ -162,7 +162,7 @@ SELECT @@ROWCOUNT;";
         }
     }
 
-    // ───────── Retention (Spec 050) ─────────
+    // ───────── Retention ─────────
 
     private const string OpenStatusList = "'Pending','Failed','Deferred','DeadLettered','Unsupported'";
     private const string ResolvedStatusList = "'Completed','Skipped'";

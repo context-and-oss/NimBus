@@ -13,7 +13,6 @@ payload. It applies the same authorization, redaction and audit as the Web UI.
 - **Access:** read tools for every caller with the observe permission. Tools that change a message
   are for interactive, delegated callers only (see [Changing messages](#changing-messages)). There
   are no administrative tools.
-- **Design:** [Spec 035](spec/035-mcp-operator-access/spec.md).
 
 The endpoint is off unless it is enabled. It replaces the earlier stdio server `NimBus.Mcp`
 (see [Migrating from NimBus.Mcp](#migrating-from-nimbusmcp)).
@@ -35,7 +34,7 @@ The endpoint is off unless it is enabled. It replaces the earlier stdio server `
 | `nimbus_get_metrics` | Throughput, latency or failure groups for 1h to 30d | Site Reader |
 | `nimbus_get_classification` | The stored classification of a failed attempt, with who recorded it, advisory only. A rationale is untrusted | Endpoint Reader; classification enabled |
 | `nimbus_get_failure_evidence` | The scrubbed evidence of one failed attempt, its sending endpoint, a redacted payload when allowed, the question set to answer and the event type's record bindings | Endpoint Reader; classification recordable |
-| `nimbus_prepare_action` | A read-only preview of one recovery action on one message (`resubmit`, `skip`, `settle_handoff`, `reprocess_deferred`, `skip_deferred_tracking` or `resubmit_with_changes`), or of resubmitting the failed messages reported under one `ticketId` (at most 50), and an `actionToken` to run it | The action's scope and endpoint Contributor |
+| `nimbus_prepare_action` | A read-only preview of one recovery action on one message (`resubmit`, `skip`, `settle_handoff`, `reprocess_deferred`, `skip_deferred_tracking` or `resubmit_with_changes`), or of resubmitting up to 50 still-failed messages reported under one `ticketId`, with `remainingFailed` for those it leaves, and an `actionToken` to run it | The action's scope and endpoint Contributor |
 | `nimbus_resubmit_message` | Runs a prepared resubmit: replays the latest stored payload to the endpoint. Returns an `operationId` | `nimbus.resubmit` (workloads: the `Nimbus.Workload.Resubmit` app role, within a budget) and endpoint Contributor |
 | `nimbus_skip_message` | Runs a prepared skip: the message is never processed, and later messages in its session may be released. Returns an `operationId` | Delegated `nimbus.skip` and endpoint Contributor; never a workload |
 | `nimbus_settle_handoff` | Runs a prepared settlement: completes or fails a pending handoff with the outcome you pass. The endpoint records it without running its handler again | Delegated `nimbus.settle` and endpoint Contributor; never a workload; off until an Owner switches it on |
@@ -43,9 +42,11 @@ The endpoint is off unless it is enabled. It replaces the earlier stdio server `
 | `nimbus_skip_deferred_tracking` | Runs a prepared tracking skip: marks a stale Deferred tracking record Skipped. Nothing is removed from Service Bus. Returns `auditRecorded` | Delegated `nimbus.recover` and endpoint Contributor; never a workload; off until an Owner switches it on |
 | `nimbus_resubmit_with_changes` | Runs a prepared resubmit with the edited payload you previewed, in place of the stored one. Returns an `operationId` | Delegated `nimbus.edit`, endpoint Contributor and PiiReader; never a workload; off until an Owner switches it on |
 | `nimbus_get_operation` | The status and observed outcome of a resubmit, skip or resubmit with changes: Dispatched, Succeeded, Failed, NotSent, OutcomeUnknown or Refused | Endpoint Reader on the operation's endpoint; the operation journal |
-| `nimbus_set_message_reported` | Sets or clears the "reported" marker on one message (`eventId`) or up to 50 on one endpoint (`eventIds`), optionally with an external ticket id | `nimbus.annotate` (workloads: the `Nimbus.Workload.Annotate` app role) and endpoint Contributor |
-| `nimbus_find_reports` | An endpoint's reported messages, optionally under one ticket, with each one's status and normalized error pattern, to reuse a ticket | Endpoint Reader |
+| `nimbus_set_message_reported` | Sets or clears the "reported" marker on one message (`eventId`) or up to 50 on one endpoint (`eventIds`), optionally with an external ticket id. With `onlyIfUnmarked`, never over another ticket | `nimbus.annotate` (workloads: the `Nimbus.Workload.Annotate` app role) and endpoint Contributor |
+| `nimbus_find_reports` | An endpoint's reported messages, optionally under one ticket, with each one's status and normalized error pattern, to reuse a ticket. Pages of up to 50 with `nextCursor` | Endpoint Reader |
 | `nimbus_record_classification` | Records your answers to the question set for one failed attempt. NimBus composes the guidance. Advisory, changes no message | `nimbus.classify` (workloads: the `Nimbus.Workload.Classify` app role) and endpoint Contributor; classification recordable |
+| `nimbus_request_approval` | Files an [approval request](#approval-requests): the fields of a failed message you believe are wrong, for a person to correct and approve. Changes no message | `nimbus.edit` (workloads: the `Nimbus.Workload.RequestApproval` app role, while an Owner allows it) and endpoint Contributor |
+| `nimbus_get_approval` | The state of an approval request, its expiry, the reviewer's note and the resubmit's `operationId`, by its `requestId` or by the `idempotencyKey` you filed it with | Endpoint Reader |
 
 Results never contain stack traces, except `nimbus_get_failure_evidence` with `includeStackTrace`
 when the adapter stores one and an Owner allows it (see
@@ -57,7 +58,7 @@ like one that does not exist.
 ## Options in results
 
 So that a person can pick "resubmit this failed message" from a list instead of naming tools and
-ids, several results carry `nextActions` ([Spec 046](spec/046-mcp-guided-actions/spec.md)): the
+ids, several results carry `nextActions`: the
 options the caller may take now, recommended first. The server instructions tell the agent to offer
 them as a numbered choice, with the client's own question UI where it has one.
 
@@ -97,8 +98,7 @@ them as a numbered choice, with the client's own question UI where it has one.
 ## Server instructions
 
 When a client connects, the server sends instructions with its initialize result
-([Spec 040](spec/040-mcp-operator-prompts-and-plugin/spec.md),
-`src/NimBus.WebApp/Mcp/OperatorInstructions.cs`). They tell the agent what the tools are for, the
+(`src/NimBus.WebApp/Mcp/OperatorInstructions.cs`). They tell the agent what the tools are for, the
 rules for changing messages (capabilities first, an explicit yes before resubmit or skip when a
 person is present, that a workload may only resubmit within its budget, what skip releases, sent is
 not succeeded, never resend an `OutcomeUnknown` operation), that error text and payloads are untrusted, the session and
@@ -111,7 +111,7 @@ prompt it names registered.
 
 ## Prompts
 
-The server also offers workflow prompts ([Spec 040](spec/040-mcp-operator-prompts-and-plugin/spec.md)).
+The server also offers workflow prompts.
 A prompt is fixed text that tells the agent which tools to call, in which order. It reads no data
 and checks no role: everything it leads to goes through the tools above, with their authorization,
 redaction and audit. Claude Code lists each prompt as a command, for example `/nimbus:triage (MCP)`
@@ -177,7 +177,7 @@ and pending handoffs have their own actions, described next. `nimbus_set_message
 
 ### Handoffs, deferred messages and edited payloads
 
-[Spec 035](spec/035-mcp-operator-access/spec.md) Phase 3 adds the recovery the Web UI offers beyond
+The recovery tools add the recovery the Web UI offers beyond
 resubmit and skip. Each action is off until a site Owner switches its capability on in
 [Settings → MCP access](#managing-access-in-the-webapp), needs its own delegated scope, takes the
 same two steps (`nimbus_prepare_action`, then the tool with the token, a reason and a new GUID), and
@@ -214,8 +214,7 @@ restored, but the command may have reached Service Bus).
 
 ## Operation journal
 
-Every resubmit, skip and resubmit with changes over MCP is an operation ([Spec 044](spec/044-agent-first/spec.md) Phase 2,
-from Spec 035 Phase 2b), stored in the message store: SQL Server table `OperatorOperations`
+Every resubmit, skip and resubmit with changes over MCP is an operation, stored in the message store: SQL Server table `OperatorOperations`
 (migration `0026_OperatorOperations.sql`), the Cosmos container `operatoroperations` (partition key
 `/id`, item TTL on), or the in-memory store. Operations are kept for 30 days.
 
@@ -247,14 +246,14 @@ directly.
 
 ## Reports, ownership and resubmit by ticket
 
-[Spec 044](spec/044-agent-first/spec.md) Phase 3 lets an agent link failures to the report or bug it
+An agent can link failures to the report or bug it
 filed and resubmit them after the fix:
 
 - **Ownership.** An endpoint Owner records the source system, the adapter's repository and the issue
   tracker's link template (`{ticketId}`) on the endpoint's **Ownership** tab. `nimbus_get_endpoint`
   returns them. Agents file adapter defects only in that repository, never in the NimBus
   repository; without one they hand adapter faults to a person.
-- **Adapter reads** ([Spec 051](spec/051-operations-agent-support/spec.md) §5, §6). On the same tab
+- **Adapter reads**. On the same tab
   the Owner records the address of the adapter's read-only MCP server (https, no credentials or
   query string) and the **record bindings**: for an event type, the payload path whose value is
   the key of an entity in this endpoint's adapter, such as `CrmAccountCreated`, `$.AccountId`,
@@ -265,14 +264,38 @@ filed and resubmit them after the fix:
   to the adapter and holds no credential for it: an agent connects directly, with a token for the
   adapters' own Entra resource, and reads only the records a binding names. A binding does not
   vouch for the message: a sender that puts another record's key at the path names that record.
+- **Correctable fields**. On the same tab
+  the Owner lists, per event type, the payload paths an approval request may name as wrong, such
+  as `CrmAccountCreated`, `$.CountryCode`. A path names one value by the names the payload carries,
+  and is stored in the payload's spelling: NimBus resolves it against the event's class and refuses a path that is marked sensitive (or lies under a sensitive property or
+  class), names an object or a list, or is not a field of an event type this NimBus knows. A path
+  may bind one **evidence source**: a field of the record that one of the event type's record
+  bindings names, such as the `country` of `customer` at `$.AccountId`. The list is empty by
+  default and audited with the endpoint's metadata. `nimbus_get_failure_evidence` returns the
+  evidence's event type's settings as `correctionSettings`: each `payloadPath` with its `evidence`
+  (`entity`, `field` and the binding's `recordPath`), or `evidence: null` when evidence may not be
+  attached. The settings limit approval requests only, not what a signed-in person may change with
+  resubmit with changes. Next to them the Owner sets how long an
+  [approval request](#approval-requests) on the endpoint waits for a decision: 1 to 720 hours,
+  three days when left empty.
 - **Reuse a ticket.** `nimbus_find_reports` lists an endpoint's reported messages with their ticket
-  and normalized error pattern, so a repeated pattern goes on the existing ticket.
+  and normalized error pattern, so a repeated pattern goes on the existing ticket. It returns up to
+  50 rows, newest report first; pass `nextCursor` back as `cursor`, with the same `endpointId`,
+  `ticketId` and `limit`, for the next page.
 - **Mark a batch.** `nimbus_set_message_reported` with `eventIds` marks up to 50 messages under one
   reason and ticket, auditing each and returning a result per message.
-- **Resubmit by ticket.** `nimbus_prepare_action` with `ticketId` (resubmit only) previews the failed
-  messages reported under it, and `nimbus_resubmit_message` runs each as its own journaled operation,
-  keyed by the idempotency key and the event id. Stale members are skipped; a workload's budget and
-  cap apply per member.
+- **Never replace another ticket.** With `onlyIfUnmarked: true` (marking only), a message is marked
+  only when it is unmarked or already carries the same ticket. One reported under another ticket, or
+  without a ticket, keeps its marker and comes back as `Conflict` with that `ticketId` (for a single
+  `eventId`, as `[ActionNotAllowed]`). The check and the write are one atomic step in the store, and
+  a repeat changes nothing, not even the report time.
+- **Resubmit by ticket.** `nimbus_prepare_action` with `ticketId` (resubmit only) previews up to 50
+  of the messages reported under it that are still failed, and `nimbus_resubmit_message` runs each as
+  its own journaled operation, keyed by the idempotency key and the event id. Stale members are
+  skipped; a workload's budget and cap apply per member. The preview's `remainingFailed` counts the
+  failed messages it leaves: prepare and resubmit again until it is 0. One preview inspects at most
+  the newest 500 reports under the ticket; past that, `remainingComplete` is false and the count is a
+  lower bound.
 - **Stack traces.** With `includeStackTrace`, `nimbus_get_failure_evidence` returns the scrubbed
   trace when the adapter stores one and an Owner allows it (see
   [Integration Intelligence](integration-intelligence.md)).
@@ -307,7 +330,7 @@ hands a message to a person when a limit refuses it. There is no app role for sk
 
 ## Recording classifications
 
-An agent classifies a failure with its own model ([Spec 044](spec/044-agent-first/spec.md)):
+An agent classifies a failure with its own model:
 
 1. `nimbus_find_messages` with `includeClassification: true` finds the failures whose latest
    attempt has no saved classification. When classification storage cannot answer,
@@ -338,9 +361,116 @@ reports or tests.
 and the workload's object id has Contributor on the endpoint in Access Control. The role admits
 `nimbus_record_classification` only: never resubmit, skip or report.
 
+## Approval requests
+
+An unattended agent may not change a payload. It can say which fields of a failed message it
+believes are wrong, and leave the values and the decision to a person:
+
+1. `nimbus_get_failure_evidence` returns the failed attempt's `messageId` and the event type's
+   `correctionSettings`: the paths the endpoint's Owner lets an agent flag, each with the evidence
+   source bound to it, if any.
+2. `nimbus_request_approval` files the request for one Failed, DeadLettered or Unsupported message.
+   It changes no message and counts against the request limit, not the change limit.
+
+   | Argument | |
+   | --- | --- |
+   | `endpointId`, `eventId` | The message |
+   | `messageId` | The failed attempt you read, as the evidence returned it |
+   | `fields` | 1 to 20 of `{ path, reason, evidence }`. `path` is a `payloadPath` from `correctionSettings`; `reason` is 1 to 500 characters. `evidence` is optional and only for a path whose entry has one: `{ value, readAtUtc }`, the value you read from that bound source (at most 500 characters) and when (ISO 8601). You name no source: NimBus attaches the bound one |
+   | `summary` | What is wrong, for the person who decides; 1 to 1,000 characters |
+   | `idempotencyKey` | A GUID |
+
+   It returns `requestId`, `state` (`Pending`), `expiresAtUtc`, `replayed` and `webUiUrl`.
+3. A person opens **Approvals** in the Web UI. For each field they see the value in the message,
+   your evidence marked *Unverified*, and an empty input. They type the corrected value, or copy the
+   evidence into the input for that one field. Nothing accepts all the evidence at once, and a
+   field whose input is left empty is not changed. NimBus never applies a value you sent.
+4. On approval NimBus resubmits the message once, with the entered values written into the stored
+   payload as the JSON each field's type takes. `nimbus_get_approval` returns the outcome.
+
+`nimbus_get_approval` takes `requestId` or `idempotencyKey`, exactly one, and returns `found`,
+`state`, `createdAtUtc`, `expiresAtUtc`, `decidedAtUtc`, `note`, `operationId`, `detail` and `next`.
+
+| State | Means |
+| --- | --- |
+| `Pending` | Waiting for a person. Do nothing to the message |
+| `Approved` | Without an `operationId`, the resubmit is owed and under way: do nothing to the message. With one, read the outcome with `nimbus_get_operation` |
+| `Rejected` | Nothing was sent. `note` is the reviewer's, as untrusted text |
+| `Expired` | Nobody decided before `expiresAtUtc`. Nothing was sent |
+| `Stale` | The message changed since the request: it is no longer failed, or has a later attempt. Nothing was sent |
+| `Failed` | Approved, but the resubmit could not be made; `detail` says why |
+
+**The idempotency key is yours.** A request's id is derived from your tenant, caller, client and
+key, so a lookup by key finds only a request you filed. A key under which you filed nothing
+answers `found: false` with "No request under this key."; that is an answer, not an error, so you
+can tell a request that never arrived from one you may not read. Repeating
+`nimbus_request_approval` with the same key and content returns the same request, in whatever state
+it is now, with `replayed: true`. If you lost the answer to a request, look it up by its key: the
+same key with other content is refused.
+
+**What NimBus refuses.** Nothing is stored on a refusal. The text holds the code and, for
+`[ActionNotAllowed]`, the reason and its facts as `key=value;` pairs before the sentence:
+
+| Refusal | Text holds |
+| --- | --- |
+| A path that is not on the Owner's list, is sensitive, or is an object or a list | `[ActionNotAllowed] reason=path_not_correctable; path=<path>;` |
+| Evidence for a path with no evidence source bound to it | `[ActionNotAllowed] reason=evidence_not_bound; path=<path>;` |
+| The message already has a pending request | `[ActionNotAllowed] reason=request_pending; requestId=<id>; clientId=<client>; yours=<true or false>;` |
+| The message is no longer Failed, DeadLettered or Unsupported, or its latest attempt is not `messageId` | `[StaleMessage]` |
+| The role, the Owner's switch, the scope or Contributor on the endpoint is missing; the refusal is audited | `[PermissionDenied]` |
+| A malformed request, an idempotency key reused with other content, or a `requestId` you cannot read | `[InvalidArgument]` |
+| The deployment's storage provider has no approval store or no operation journal | `[FeatureUnavailable]` |
+
+A message has one pending request at a time. The refusal for a pending request names it and the
+client that filed it, and `yours` says whether that was you: adopt your own, leave another's alone.
+
+**Free text is untrusted.** The summary, the reasons and the evidence values are plain text,
+bounded, and scrubbed like a classification rationale: the message's sensitive values and
+credential-shaped values are replaced, and a text with control characters or a stack trace is
+refused. They are shown only to people who hold Contributor on the endpoint.
+
+**Who may file.** A workload needs the `Nimbus.Workload.RequestApproval` app role and the Owner's
+**Workloads may request approvals** switch in **Settings → MCP access**, which is off by default
+and effective only while workload tokens are accepted. A person's agent needs the delegated
+`nimbus.edit` scope. Both need Contributor on the endpoint, checked against fresh access-control
+lists, and the endpoint must not be hidden from agents or left off the list where agents may
+change messages. An [MCP agent key](#agent-api-keys-on-mcp) cannot request approvals.
+`nimbus_get_capabilities` returns `caller.canRequestApprovals` and lists `request_approval` in
+`permittedActions`; `nimbus_get_message` lists it in `eligibleActions` for a message a request can
+be filed for.
+
+**Deciding.** The Approvals inbox lists the pending requests on the endpoints a person holds
+Contributor on, which is what resubmit with changes needs; the role is checked again when they
+decide. The decision is one conditional update: of two people who decide at once, one succeeds and
+the other is told the request is already decided. The same update records the entered values, and
+NimBus then runs resubmit with changes as one [journaled operation](#operation-journal) whose id is
+derived from the request. If the WebApp stops between the decision and the resubmit, a background
+task makes the resubmit when its two-minute lease has run out; an attempt the journal proves was
+never sent is made again, at most three times. The same task expires requests nobody decided,
+marks a pending request `Stale` when its message moved on, and deletes a request once its message
+is gone from both the tracked rows and the history. Every request is purged 30 days after its
+expiry or decision.
+
+**Audit.** A filed request is audited as `ApprovalRequested` with its paths, and a decision as
+`ApprovalDecided` with its outcome; neither holds a value. The resubmit is audited as
+`ResubmitWithChanges` under the person who approved, and names the request and the caller and
+client that asked.
+
+**Telling people.** In **Settings → MCP access** a site Owner can set an **Approval notification
+webhook**, the HTTPS address of a Teams webhook. NimBus posts an Adaptive Card there when a request
+is filed, with the endpoint, the event type and a link to the inbox, and never the summary, a
+payload or evidence. Without an address, or when the post fails, it mails the endpoint's
+[mail subscribers](notifications.md#endpoint-alerts-alerts-tab) when alert mail is configured. The
+link uses `NimBus:Alerts:Mail:WebAppUrl` when it is set, otherwise the host that took the request.
+
+Requests are stored in `IApprovalRequestStore`, an optional store of the storage provider (SQL
+Server migration `0035_ApprovalRequests.sql`; the `approvalrequests` container on Cosmos DB). The
+Web UI's API is `GET /api/v1/approvals`, `GET /api/v1/approvals/{requestId}` and
+`POST /api/v1/approvals/{requestId}/approve` and `/reject`.
+
 ## Managing access in the WebApp
 
-A site Owner manages MCP access in **Settings → MCP access** ([Spec 037](spec/037-mcp-admin-access/spec.md)).
+A site Owner manages MCP access in **Settings → MCP access**.
 There are two layers:
 
 - **The deployment** decides whether `/mcp` can exist and whom NimBus trusts for tokens:
@@ -361,6 +491,8 @@ The policy covers:
 | Classify failures, Agents column | Whether workloads with the `Nimbus.Workload.Classify` app role may call `nimbus_record_classification`. Off by default; effective only while workload tokens are accepted and **Classify failures** is on. |
 | Mark reported, Agents column | Whether workloads with the `Nimbus.Workload.Annotate` app role may call `nimbus_set_message_reported`. Off by default. |
 | Resubmit messages, Agents column | Whether workloads with the `Nimbus.Workload.Resubmit` app role may resubmit unattended, with the resubmits per agent per day and the unsuccessful resubmits per message (see [Unattended resubmits](#unattended-resubmits)). Off by default. |
+| Workloads may request approvals | Whether workloads with the `Nimbus.Workload.RequestApproval` app role may call `nimbus_request_approval` (see [Approval requests](#approval-requests)). Off by default; effective only while workload tokens are accepted. A request changes no message. |
+| Approval notification webhook | The HTTPS address of a Teams webhook that is told when an approval request is filed. Empty by default: the endpoint's mail subscribers are told instead. A save records that it changed, never the address. |
 | Agent API keys | Whether hosted agents may connect with an agent API key issued for MCP (see [Agent API keys on /mcp](#agent-api-keys-on-mcp)). Off by default; effective only while workload tokens are accepted and the deployment sets `NimBus__Mcp__AgentKeys__Enabled`. The client list does not apply to keys. |
 | People | Everyone with a NimBus role, or only listed users and groups (email, user object id, or a group object id from the `groups` claim). Workloads are governed by the workload switch instead. |
 | Client applications | Any client Entra lets sign in, or only approved ones, matched on `azp` (then `appid`). Each approved client can be allowed or denied the tools that change messages. |
@@ -387,7 +519,7 @@ container). The API is `GET`/`PUT /api/v1/admin/mcp/settings`, `POST /api/v1/adm
 
 Some hosted agents can send only a fixed secret. Azure SRE Agent's MCP connector, for example,
 offers a bearer token field, and an Entra access token pasted there expires within about an hour.
-Such an agent can connect with an **MCP agent key** instead ([Spec 052](spec/052-mcp-agent-api-keys/spec.md)).
+Such an agent can connect with an **MCP agent key** instead.
 A key acts as an **unattended workload**, governed like an app-only token.
 
 1. **The deployment** allows keys: set `NimBus__Mcp__AgentKeys__Enabled=true` (Entra mode only; off
@@ -413,8 +545,8 @@ A key acts as an **unattended workload**, governed like an app-only token.
    credential per request.
 
 What a key can never do, whatever its grant and the switches say: skip a message, read a payload, use
-`nimbus_settle_handoff`, `nimbus_reprocess_deferred`, `nimbus_skip_deferred_tracking` or
-`nimbus_resubmit_with_changes`, or open any endpoint other than `/mcp`. An Agent API key (for `/api/v1/agent/*`) never works on `/mcp`, and an
+`nimbus_settle_handoff`, `nimbus_reprocess_deferred`, `nimbus_skip_deferred_tracking`,
+`nimbus_resubmit_with_changes` or `nimbus_request_approval`, or open any endpoint other than `/mcp`. An Agent API key (for `/api/v1/agent/*`) never works on `/mcp`, and an
 MCP key never works there.
 
 - **Audit.** Every action and refusal names the agent as `agent:<agentId>` and records `agentKeyId`.
@@ -441,7 +573,7 @@ Never type a password or token into the chat. The sign-in happens in your browse
 | Client | Status |
 | --- | --- |
 | Claude Code | Supported. Local development: see [the next section](#local-development-aspire). Entra: `claude mcp add --transport http --client-id <mcp-client-app-id> --callback-port <port> nimbus https://<webapp>/mcp`, then `/mcp` to sign in ([Verify](#3-verify)) |
-| Claude Desktop, Codex | Not yet documented. They need a pre-registered Entra client id and a registered redirect URI, and a client that connects from its vendor's cloud cannot reach a local stack or a [private network](spec/034-private-networking/spec.md). Steps follow once each has been connected end to end ([Spec 046 §6.1](spec/046-mcp-guided-actions/spec.md)) |
+| Claude Desktop, Codex | Not yet documented. They need a pre-registered Entra client id and a registered redirect URI, and a client that connects from its vendor's cloud cannot reach a local stack or a [private network](private-networking.md). Steps follow once each has been connected end to end |
 
 ### Example flows
 
@@ -528,9 +660,10 @@ In the tenant that signs in your operators:
    id as their audience whichever identifier the client asked for.
 5. **App roles** (optional, for unattended workloads): add `Nimbus.Workload.Observe` for
    applications, `Nimbus.Workload.Classify` for workloads that record failure classifications,
-   `Nimbus.Workload.Resubmit` for [unattended resubmits](#unattended-resubmits) and
-   `Nimbus.Workload.Annotate` for marking messages reported, each with allowed member type
-   **Applications**. No app role grants payload access, skip, handoff settlement, deferred
+   `Nimbus.Workload.Resubmit` for [unattended resubmits](#unattended-resubmits),
+   `Nimbus.Workload.Annotate` for marking messages reported and
+   `Nimbus.Workload.RequestApproval` for [approval requests](#approval-requests), each with allowed
+   member type **Applications**. No app role grants payload access, skip, handoff settlement, deferred
    recovery or payload edits. Before NimBus 4.19 the roles were named `Nimbus.Observe`,
    `Nimbus.Classify`, `Nimbus.Resubmit` and `Nimbus.Annotate`. Entra can't create those next to
    the scopes, because app-role and scope values must be unique ignoring case. NimBus still
@@ -605,7 +738,7 @@ keys, rather than serving an unauthenticated endpoint.
   `permittedActions`. After you add a scope to the registration, sign in again so the token
   carries it.
 
-In [private networking mode](spec/034-private-networking/spec.md), only clients inside the network
+In [private networking mode](private-networking.md), only clients inside the network
 can reach `/mcp`. Cloud-hosted agents need a path through the Application Gateway.
 
 ## Troubleshooting

@@ -5,7 +5,7 @@ using NimBus.MessageStore.States;
 namespace NimBus.MessageStore.Abstractions;
 
 /// <summary>
-/// Storage for the site-wide and endpoint-scoped access-control lists (spec 026).
+/// Storage for the site-wide and endpoint-scoped access-control lists.
 /// Documents are whole-replaced on write; read-modify-write and entry
 /// normalization/dedup are the caller's concern.
 /// </summary>

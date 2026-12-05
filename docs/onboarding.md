@@ -109,7 +109,7 @@ Several of these belong to other teams and take time. Start them first.
 - [ ] An app registration for WebApp sign-in, with redirect URI
       `https://<webapp-host>/.auth/login/aad/callback` ([authentication.md](authentication.md#configuration-reference)).
 - [ ] The object ids of the first WebApp administrators, or of a security group
-      ([authentication.md](authentication.md#authorization-storage-backed-roles-spec-026)).
+      ([authentication.md](authentication.md#authorization-storage-backed-roles)).
 - [ ] Business Central: an app registration with **Dynamics 365 Business Central →
       `API.ReadWrite.All`** (application permission, admin consent), registered in BC under
       **Microsoft Entra applications** with permission sets. See the

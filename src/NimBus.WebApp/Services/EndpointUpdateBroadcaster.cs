@@ -44,6 +44,7 @@ public sealed partial class EndpointUpdateBroadcaster : IEndpointUpdateBroadcast
     private readonly IStoreResultCache _cache;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<EndpointUpdateBroadcaster> _logger;
+    private readonly IGridEventsHubConnectionTracker? _connectionTracker;
     private readonly TimeSpan _interval;
     private readonly object _gate = new();
     private readonly Dictionary<string, Slot> _slots = new(StringComparer.Ordinal);
@@ -55,13 +56,18 @@ public sealed partial class EndpointUpdateBroadcaster : IEndpointUpdateBroadcast
     /// <param name="cache">The store-result cache that coalesces the recounts.</param>
     /// <param name="timeProvider">The clock.</param>
     /// <param name="logger">The logger.</param>
+    /// <param name="connectionTracker">
+    /// Optional tracker of connected <see cref="GridEventsHub"/> clients. When supplied and no
+    /// clients are connected, recounts and broadcasts are skipped.
+    /// </param>
     public EndpointUpdateBroadcaster(
         IHubContext<GridEventsHub> hubContext,
         IMessageTrackingStore messageStore,
         IStoreResultCache cache,
         TimeProvider timeProvider,
-        ILogger<EndpointUpdateBroadcaster> logger)
-        : this(hubContext, messageStore, cache, timeProvider, logger, DefaultInterval)
+        ILogger<EndpointUpdateBroadcaster> logger,
+        IGridEventsHubConnectionTracker? connectionTracker = null)
+        : this(hubContext, messageStore, cache, timeProvider, logger, DefaultInterval, connectionTracker)
     {
     }
 
@@ -71,16 +77,20 @@ public sealed partial class EndpointUpdateBroadcaster : IEndpointUpdateBroadcast
         IStoreResultCache cache,
         TimeProvider timeProvider,
         ILogger<EndpointUpdateBroadcaster> logger,
-        TimeSpan interval)
+        TimeSpan interval,
+        IGridEventsHubConnectionTracker? connectionTracker = null)
     {
         _hubContext = hubContext ?? throw new ArgumentNullException(nameof(hubContext));
         _messageStore = messageStore ?? throw new ArgumentNullException(nameof(messageStore));
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _connectionTracker = connectionTracker;
         ArgumentOutOfRangeException.ThrowIfLessThan(interval, TimeSpan.Zero);
         _interval = interval;
     }
+
+    private bool HasConnectedClients => _connectionTracker?.HasConnectedClients ?? true;
 
     /// <summary>The broadcast running or last run for <paramref name="endpointId"/>; tests await it.</summary>
     internal Task CurrentBroadcast(string endpointId)
@@ -93,6 +103,9 @@ public sealed partial class EndpointUpdateBroadcaster : IEndpointUpdateBroadcast
     public Task RequestAsync(string endpointId)
     {
         ArgumentException.ThrowIfNullOrEmpty(endpointId);
+
+        if (!HasConnectedClients)
+            return Task.CompletedTask;
 
         lock (_gate)
         {
@@ -172,6 +185,12 @@ public sealed partial class EndpointUpdateBroadcaster : IEndpointUpdateBroadcast
         {
             if (_disposed || slot.State != SlotState.Armed)
                 return;
+            if (!HasConnectedClients)
+            {
+                slot.State = SlotState.Idle;
+                slot.Pending = false;
+                return;
+            }
             // A trailing broadcast has no caller to await it; BroadcastAsync never throws.
             _ = StartLocked(slot);
         }
@@ -183,6 +202,9 @@ public sealed partial class EndpointUpdateBroadcaster : IEndpointUpdateBroadcast
         await Task.Yield();
         try
         {
+            if (!HasConnectedClients)
+                return;
+
             // RefreshAsync never joins a read that has already begun, so this count is read
             // after the hook call that scheduled the run, and so after the write it reports.
             var state = await _cache.RefreshAsync(
@@ -202,8 +224,10 @@ public sealed partial class EndpointUpdateBroadcaster : IEndpointUpdateBroadcast
             lock (_gate)
             {
                 slot.State = SlotState.Idle;
-                if (slot.Pending && !_disposed)
+                if (slot.Pending && !_disposed && HasConnectedClients)
                     _ = ScheduleLocked(slot);
+                else
+                    slot.Pending = false;
             }
         }
     }

@@ -36,7 +36,7 @@ export default function AccountsList() {
           <tbody>
             {loading && <tr><td colSpan={8} className={grid.empty}>Loading…</td></tr>}
             {!loading && rows.length === 0 && (
-              <tr><td colSpan={8} className={grid.empty}>{q ? 'No accounts match the filter.' : 'No accounts yet. Create one, or turn on Simulate in Demo controls.'}</td></tr>
+              <tr><td colSpan={8} className={grid.empty}>{q ? 'No accounts match the filter.' : 'No accounts yet. Create one, or start Simulated traffic in Demo controls.'}</td></tr>
             )}
             {rows.map(r => (
               <tr key={r.id} className={`${grid.row} ${r.isDeleted ? 'text-ink-muted line-through' : ''}`}>

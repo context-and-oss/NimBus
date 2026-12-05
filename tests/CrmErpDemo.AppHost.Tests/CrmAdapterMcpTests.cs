@@ -41,7 +41,7 @@ using Tokens = CrmErpDemo.AppHost.Tests.ErpAdapterMcpTests.Tokens;
 namespace CrmErpDemo.AppHost.Tests;
 
 /// <summary>
-/// The CRM adapter's MCP server (Spec 051 §7): its view of CRM (accounts by ERP customer id,
+/// The CRM adapter's MCP server: its view of CRM (accounts by ERP customer id,
 /// contacts by id, the mapping of the events it handles, CRM's health), the call log on its CRM
 /// client, and the endpoint that serves it, driven by the official MCP client.
 /// </summary>

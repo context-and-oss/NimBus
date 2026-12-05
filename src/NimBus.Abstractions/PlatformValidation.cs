@@ -21,8 +21,8 @@ public static class PlatformValidation
 {
     /// <summary>
     /// Validates that every <see cref="Command"/>-derived event type in the catalog has a
-    /// single recipient. Unkeyed: exactly one consumer, declaring no routing keys. Keyed
-    /// (Spec 045 §7): the command class provides a routing key, every consumer is keyed or
+    /// single recipient. Unkeyed: exactly one consumer, declaring no routing keys. Keyed:
+    /// the command class provides a routing key, every consumer is keyed or
     /// unmatched, each key is claimed by exactly one consumer, exactly one consumer is the
     /// unmatched one, and the class doesn't set <see cref="RoutingKeyAttribute.DropUnmatched"/>.
     /// </summary>
@@ -71,7 +71,7 @@ public static class PlatformValidation
     }
 
     /// <summary>
-    /// Validates routing-key declarations (Spec 045 §8): key format, case-only duplicates, an
+    /// Validates routing-key declarations: key format, case-only duplicates, an
     /// endpoint declaring keys and unmatched for one type, a keyed type without an unmatched
     /// consumer (unless its class sets <see cref="RoutingKeyAttribute.DropUnmatched"/>), keys
     /// declared for a type whose class provides no routing key, and a routing-key property that
@@ -153,14 +153,63 @@ public static class PlatformValidation
     }
 
     /// <summary>
-    /// Runs every catalog rule (<see cref="ValidateCommandConsumers"/> and
-    /// <see cref="ValidateRoutingKeys"/>) and throws when any is violated.
+    /// Validates session-key declarations: every <see cref="SessionKeyAttribute"/> in the
+    /// catalog must reference a readable public instance property, and every produced
+    /// <see cref="Event"/>-derived type (other than <see cref="Heartbeat"/>) must either carry
+    /// <see cref="SessionKeyAttribute"/> or override <see cref="Event.GetSessionId"/> so
+    /// produced events cannot silently lose FIFO ordering by falling back to random GUIDs.
+    /// </summary>
+    /// <param name="platform">The platform catalog to validate.</param>
+    /// <returns>One error message per violation; empty when the catalog is valid.</returns>
+    public static IReadOnlyList<string> ValidateSessionKeys(IPlatform platform)
+    {
+        ArgumentNullException.ThrowIfNull(platform);
+
+        var errors = new List<string>();
+        var producedIds = platform.Endpoints
+            .SelectMany(endpoint => endpoint.EventTypesProduced)
+            .Select(eventType => eventType.Id)
+            .ToHashSet(StringComparer.Ordinal);
+
+        foreach (var eventType in platform.EventTypes.OrderBy(eventType => eventType.Id, StringComparer.Ordinal))
+        {
+            var clrType = eventType.GetEventClassType();
+            if (clrType is null || !typeof(Event).IsAssignableFrom(clrType) || clrType == typeof(Heartbeat))
+                continue;
+
+            var attribute = SessionKeys.GetAttribute(clrType);
+            if (attribute is not null)
+            {
+                var problem = SessionKeys.DescribePropertyProblem(clrType, attribute.PropertyName, out _);
+                if (problem is not null)
+                    errors.Add(problem);
+                continue;
+            }
+
+            if (producedIds.Contains(eventType.Id) && !SessionKeys.IsProvidedBy(clrType))
+            {
+                errors.Add(
+                    $"Produced event '{eventType.Id}' ({clrType.Name}) has no session key. " +
+                    "Add [SessionKey(nameof(Property))] or override GetSessionId() so events do not silently lose FIFO ordering.");
+            }
+        }
+
+        return errors;
+    }
+
+    /// <summary>
+    /// Runs every catalog rule (<see cref="ValidateCommandConsumers"/>,
+    /// <see cref="ValidateRoutingKeys"/>, and <see cref="ValidateSessionKeys"/>) and throws
+    /// when any is violated.
     /// </summary>
     /// <param name="platform">The platform catalog to validate.</param>
     /// <exception cref="InvalidOperationException">Thrown with all violations joined.</exception>
     public static void EnsureValid(IPlatform platform)
     {
-        var errors = ValidateCommandConsumers(platform).Concat(ValidateRoutingKeys(platform)).ToList();
+        var errors = ValidateCommandConsumers(platform)
+            .Concat(ValidateRoutingKeys(platform))
+            .Concat(ValidateSessionKeys(platform))
+            .ToList();
         if (errors.Count > 0)
         {
             throw new InvalidOperationException(string.Join(System.Environment.NewLine, errors));

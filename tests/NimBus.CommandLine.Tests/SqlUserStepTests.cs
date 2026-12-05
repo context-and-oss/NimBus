@@ -6,7 +6,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace NimBus.CommandLine.Tests;
 
 /// <summary>
-/// The user step (Spec 048 §5.3): contained users by SID for both apps' managed identities,
+/// The user step: contained users by SID for both apps' managed identities,
 /// their roles and verification, and the network path the CLI takes to the server.
 /// </summary>
 [TestClass]

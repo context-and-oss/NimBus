@@ -8,7 +8,7 @@ using NimBus.MessageStore.States;
 
 namespace NimBus.Alerts.Tests;
 
-/// <summary>Spec 053: alert rule notices by webhook and mail, and the words and links they carry.</summary>
+/// <summary>Alert rule notices by webhook and mail, and the words and links they carry.</summary>
 [TestClass]
 public class AlertRuleNoticeTests
 {
@@ -153,6 +153,19 @@ public class AlertRuleNoticeTests
         StringAssert.Contains(mail.TextBody, "2026-11-23 09:14:00 UTC");
         StringAssert.Contains(mail.TextBody, "https://nimbus.example.com/Failed?endpointId=ErpEndpoint");
         Assert.IsFalse(mail.TextBody.Contains("Reason", StringComparison.Ordinal), "A firing notice has no reason.");
+    }
+
+    [TestMethod]
+    public void The_mail_names_the_time_the_condition_had_to_hold()
+    {
+        var composer = new AlertMailComposer(new AlertMailOptions());
+
+        var held = composer.ComposeRuleNotice(Notice() with { FireAfterMinutes = 10 }, "team@example.com");
+        var atOnce = composer.ComposeRuleNotice(Notice(), "team@example.com");
+
+        StringAssert.Contains(held.TextBody, "with an error containing \"timeout\", held for 10 min");
+        StringAssert.Contains(held.HtmlBody, "held for 10 min");
+        Assert.IsFalse(atOnce.TextBody.Contains("held for", StringComparison.Ordinal), "A rule that fires at once has no hold to name.");
     }
 
     [TestMethod]

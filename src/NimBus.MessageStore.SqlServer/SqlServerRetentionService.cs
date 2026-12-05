@@ -11,7 +11,7 @@ using NimBus.MessageStore.Abstractions;
 namespace NimBus.MessageStore.SqlServer;
 
 /// <summary>
-/// Deletes SQL Server rows whose retention period ran out (Spec 050 §5.4), once per
+/// Deletes SQL Server rows whose retention period ran out, once per
 /// <see cref="SqlServerMessageStoreOptions.RetentionInterval"/>. The periods come from
 /// <see cref="RetentionPolicy"/>, read at the start of every run; with every period unlimited (the
 /// SQL Server default in 4.x) a run deletes nothing. The first run starts once the schema

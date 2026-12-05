@@ -54,6 +54,10 @@ public class RetryPolicy
     /// <returns>The calculated retry delay.</returns>
     public TimeSpan GetDelay(int retryAttempt, Random? rng = null)
     {
+        // The attempt number comes off the wire. A negative one would give no delay at all
+        // (exponential) or a negative one (linear); it is the first attempt.
+        retryAttempt = Math.Max(0, retryAttempt);
+
         var delay = Strategy switch
         {
             BackoffStrategy.Fixed => BaseDelay,

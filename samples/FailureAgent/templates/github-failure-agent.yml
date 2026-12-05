@@ -1,15 +1,21 @@
 # Template, not active in this repository: copy it to .github/workflows/ in the repository that
 # holds your copy of FailureAgent.Runner. It runs the NimBus failure-handling agent unattended
-# every 30 minutes (Spec 044 Phase 4; see docs/failure-agent.md).
+# every 30 minutes (see docs/failure-agent.md).
 #
 # Needs, as repository variables (vars) and secrets:
 #   vars.NIMBUS_MCP_URL          https://<webapp>/mcp
+#   vars.NIMBUS_MCP_HOST         the host name of NIMBUS_MCP_URL, for example nimbus.example.com; the
+#                                egress allowlist below admits it
 #   vars.NIMBUS_MCP_SCOPE        api://<mcp-resource-app-id>/.default
 #   vars.RUNNER_CLIENT_ID        the runner's Entra app registration (federated credential for this repo)
 #   vars.AZURE_TENANT_ID         your tenant
 #   vars.ADAPTER_APP_ID          a GitHub App installed on the adapter repositories only
 #   secrets.ADAPTER_APP_KEY      its private key
 #   secrets.ANTHROPIC_API_KEY    the model key for Claude Code (or swap the agent CLI)
+#
+# The agent reads failure evidence that upstream systems influence, so treat it as able to be
+# prompt-injected (docs/failure-agent.md#prompt-injection). The first step blocks network egress to
+# every host not listed; a run that needs another host fails rather than reaching it.
 name: NimBus failure agent
 
 on:
@@ -30,6 +36,37 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
+      # Egress allowlist, enforced (block, not audit) from here on. Pinned to the v2.23.0 commit.
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            objects.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            raw.githubusercontent.com:443
+            *.actions.githubusercontent.com:443
+            builds.dotnet.microsoft.com:443
+            dotnetcli.azureedge.net:443
+            api.nuget.org:443
+            registry.npmjs.org:443
+            login.microsoftonline.com:443
+            management.azure.com:443
+            api.anthropic.com:443
+            ${{ vars.NIMBUS_MCP_HOST }}:443
+          # github.com, api.github.com: checkout, the adapter token, and the agent's git clone/push
+          #   and gh issue/pr create against the adapter repositories.
+          # objects/release-assets/raw.githubusercontent.com: downloads by setup-dotnet and setup-node.
+          # *.actions.githubusercontent.com: the OIDC token request for the Entra sign-in.
+          # builds.dotnet.microsoft.com, dotnetcli.azureedge.net: the .NET SDK (setup-dotnet).
+          # api.nuget.org: package restore for dotnet run.
+          # registry.npmjs.org: installing Claude Code.
+          # login.microsoftonline.com: Entra sign-in (azure/login and the runner's token).
+          # management.azure.com: azure/login's account check after sign-in.
+          # api.anthropic.com: the model API for Claude Code.
+          # NIMBUS_MCP_HOST: the NimBus operator MCP endpoint.
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-dotnet@v4
@@ -59,6 +96,16 @@ jobs:
           app-id: ${{ vars.ADAPTER_APP_ID }}
           private-key: ${{ secrets.ADAPTER_APP_KEY }}
           owner: ${{ github.repository_owner }}
+
+      # The agent may not run git config or gh auth, so its commit identity and its credentials for
+      # github.com (gh as git's credential helper, reading GH_TOKEN) are set up here.
+      - name: Set up git for the agent
+        env:
+          GH_TOKEN: ${{ steps.adapter-token.outputs.token }}
+        run: |
+          git config --global user.name "nimbus-failure-agent[bot]"
+          git config --global user.email "nimbus-failure-agent[bot]@users.noreply.github.com"
+          gh auth setup-git --hostname github.com
 
       - name: Run the failure agent
         env:

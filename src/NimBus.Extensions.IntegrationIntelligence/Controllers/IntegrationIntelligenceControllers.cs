@@ -34,7 +34,7 @@ public sealed class IntegrationIntelligenceStatusController : ControllerBase
 
 /// <summary>
 /// Serves saved classification results. Available whenever classification storage is readable,
-/// including read-only mode (spec 043). Agents record new results over MCP.
+/// including read-only mode. Agents record new results over MCP.
 /// </summary>
 [ApiController]
 [Authorize]

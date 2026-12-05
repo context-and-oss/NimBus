@@ -104,7 +104,7 @@ public class ServiceBusAdapter : IServiceBusAdapter, IAsyncDisposable, IDisposab
     public async Task Handle(ServiceBusReceivedMessage message, ServiceBusSessionMessageActions sessionActions, CancellationToken cancellationToken = default)
     {
         var messageWrapper = new ServiceBusMessage(message);
-        var sessionWrapper = new ServiceBusSession(sessionActions, _serviceBusClient, _entityPath, message.SessionId) { SenderCache = _senderCache };
+        var sessionWrapper = new ServiceBusSession(sessionActions, _serviceBusClient, _entityPath, message.SessionId) { SenderCache = _senderCache, BackoffCancellationToken = cancellationToken };
         var messageContext = new MessageContext(messageWrapper, sessionWrapper, isDeferred: false, _cloudEventReadOptions);
 
         await HandleWithLatencyTracking(message, messageContext, cancellationToken);
@@ -114,7 +114,7 @@ public class ServiceBusAdapter : IServiceBusAdapter, IAsyncDisposable, IDisposab
     public async Task Handle(ServiceBusReceivedMessage message, ServiceBusMessageActions messageActions, ServiceBusSessionMessageActions sessionActions, CancellationToken cancellationToken = default)
     {
         var messageWrapper = new ServiceBusMessage(message);
-        var sessionWrapper = new ServiceBusSession(messageActions, sessionActions, _serviceBusClient, _entityPath, message.SessionId) { SenderCache = _senderCache };
+        var sessionWrapper = new ServiceBusSession(messageActions, sessionActions, _serviceBusClient, _entityPath, message.SessionId) { SenderCache = _senderCache, BackoffCancellationToken = cancellationToken };
         var messageContext = new MessageContext(messageWrapper, sessionWrapper, isDeferred: false, _cloudEventReadOptions);
 
         await HandleWithLatencyTracking(message, messageContext, cancellationToken);
@@ -123,7 +123,7 @@ public class ServiceBusAdapter : IServiceBusAdapter, IAsyncDisposable, IDisposab
     public async Task Handle(ServiceBusReceivedMessage message, ServiceBusSessionReceiver sessionReceiver, CancellationToken cancellationToken = default)
     {
         var messageWrapper = new ServiceBusMessage(message);
-        var sessionWrapper = new ServiceBusSession(sessionReceiver);
+        var sessionWrapper = new ServiceBusSession(sessionReceiver) { BackoffCancellationToken = cancellationToken };
         var messageContext = new MessageContext(messageWrapper, sessionWrapper, isDeferred: false, _cloudEventReadOptions);
 
         await HandleWithLatencyTracking(message, messageContext, cancellationToken);
@@ -132,7 +132,7 @@ public class ServiceBusAdapter : IServiceBusAdapter, IAsyncDisposable, IDisposab
     public async Task Handle(ProcessSessionMessageEventArgs args, CancellationToken cancellationToken = default)
     {
         var messageWrapper = new ServiceBusMessage(args.Message);
-        var sessionWrapper = new ServiceBusSession(args, _serviceBusClient, _entityPath) { SenderCache = _senderCache };
+        var sessionWrapper = new ServiceBusSession(args, _serviceBusClient, _entityPath) { SenderCache = _senderCache, BackoffCancellationToken = cancellationToken };
         var messageContext = new MessageContext(messageWrapper, sessionWrapper, isDeferred: false, _cloudEventReadOptions);
 
         await HandleWithLatencyTracking(args.Message, messageContext, cancellationToken);
@@ -179,7 +179,7 @@ public class ServiceBusAdapter : IServiceBusAdapter, IAsyncDisposable, IDisposab
             // are owned at the transport boundary so every subscriber path is
             // covered, regardless of whether a host has registered a pipeline.
             // The span lifetime covers any broker-settle calls the handler
-            // makes (FR-012) because the handler runs inside the helper.
+            // makes because the handler runs inside the helper.
             await NimBusConsumerInstrumentation.RunAsync(
                 messageContext,
                 MessagingSystem.ServiceBus,

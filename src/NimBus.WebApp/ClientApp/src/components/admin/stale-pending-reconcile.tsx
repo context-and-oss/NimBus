@@ -22,7 +22,7 @@ interface EndpointOption {
 }
 
 /**
- * Spec 032. A row that a redelivered request copy reopened after the endpoint had already
+ * A row that a redelivered request copy reopened after the endpoint had already
  * answered reads Pending forever: the Resolver's outcome is stored, the row just does not
  * reflect it. Preview classifies every Pending row from its stored history; Repair re-applies
  * the stored ResolutionResponse to the rows the rule calls Repairable and nothing else.

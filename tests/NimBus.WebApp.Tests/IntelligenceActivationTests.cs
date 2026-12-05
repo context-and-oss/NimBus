@@ -71,7 +71,7 @@ public sealed class IntelligenceActivationTests
     [TestMethod]
     public async Task Invalid_Thresholds_Keep_Saved_Classifications_Readable_And_Serve_Only_Reads()
     {
-        // Spec 043 §9 read-only mode: an out-of-range threshold blocks recording, not reading what
+        // Read-only mode: an out-of-range threshold blocks recording, not reading what
         // was already saved.
         using var host = await CreateHost("local", true, "2");
 

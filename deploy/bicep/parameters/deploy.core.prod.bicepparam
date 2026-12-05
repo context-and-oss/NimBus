@@ -14,9 +14,11 @@ param environment = 'prod'
 // (src/NimBus.Core/Constants.cs: ResolverId = 'Resolver').
 param resolverId = 'Resolver'
 
-// Salts the Elastic Premium content-share name; pass a fresh value (e.g. a
-// build id) per deployment when using the ElasticPremium plan.
-param uniqueDeploy = 'manual-prod'
+// Elastic Premium only: the Resolver's content share name is derived from the resource
+// group and app, and is stable across deployments (uniqueDeploy is deprecated and ignored,
+// so it is not set here). A Resolver first deployed with an older template keeps its code
+// only if you pass its current WEBSITE_CONTENTSHARE app setting:
+//   --parameters existingResolverContentShare=<current share name>
 
 param locationParam = 'westeurope'
 
@@ -34,3 +36,13 @@ param storageProvider = 'cosmos' // or 'sqlserver' (+ sqlMode, then sqlAdmin* fo
 param resolverMaxConcurrentSessions = 16 // 1-200 Service Bus sessions per instance
 param resolverFlexMaximumInstanceCount = 100 // FlexConsumption: 1-1000
 // param resolverMaxInstances = 4            // ElasticPremium: 0 = no per-app cap, max 10
+
+// Azure Monitor and secrets (docs/deployment.md, docs/slos.md). The defaults create a Log
+// Analytics workspace with 'audit' diagnostic settings, turn the platform alerts on outside dev,
+// and keep the deployment secrets in kv-{solutionId}-{environment}. Pass the same values to
+// deploy.webapp.bicep.
+// param monitorDiagnostics = 'audit'                  // off | audit | all
+// param monitorRetentionDays = 30
+// param monitorAlertEmail = 'platform-ops@example.com'
+// param monitorAlertThresholds = { resolverBacklog: 5000 }
+// param keyVault = 'create'                           // or 'none'; keyVaultId for your own vault

@@ -109,4 +109,4 @@ Deferred (follow-up): fluent-registry enrichment via a host provider abstraction
 `--assembly` path sees attribute enrichment only), generated `users/`/`teams/` resources so
 Owner/Team can become real `owners:` pointers instead of badges, request/reply `triggers:`
 mapping (needs request→reply metadata in the catalog model), and runtime schema-registry
-(spec 022) schemas for dynamic events.
+schemas for dynamic events.

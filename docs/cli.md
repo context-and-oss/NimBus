@@ -80,6 +80,28 @@ DB data-plane role (e.g. `Cosmos DB Built-in Data Contributor`) on the account.
 
 ---
 
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | The command did what it was asked, found nothing to do, or the operator answered "no" at a confirmation prompt. |
+| `1` | The command did not run: invalid arguments, a missing connection string, a confirmation that can't be asked (see below), or an error before or outside the per-item work. |
+| `2` | A bulk command ran to the end, but one or more items failed. |
+
+The bulk commands (`nb container skip`, `resubmit`, `delete`, `event delete`, `message delete`
+and `copy`; `nb endpoint session delete`, `purge` and `topics removeDeprecated`) carry on past an
+item that fails, print why it failed, and end with a summary such as `2 of 40 skips failed.`
+A store that reports it changed nothing (for example, the event was already gone) counts as a
+failed item. Items a command leaves on purpose, such as an event that blocks its session in
+`nb container delete`, are listed as left unchanged and don't count as failures.
+
+### Confirmation prompts
+
+`nb endpoint purge` and `nb endpoint topics removeDeprecated` ask before they delete anything.
+Pass `-y` or `--yes` to answer yes without a prompt, for scripts and pipelines. Without it, when
+input is redirected or there is no terminal, the command stops with exit code `1` before it
+connects, and asks you to pass `--yes`.
+
 ## Commands
 
 ### `nb infra apply`
@@ -113,6 +135,7 @@ before they are released.
 | `--resolver-plan` | No | Resolver Function App hosting plan: `FlexConsumption` (default for new deployments; FC1, scale-to-zero Linux) or `ElasticPremium` (EP1 Windows). Existing deployments keep their current plan type unless this flag is passed. |
 | `--resolver-max-sessions` | No | Resolver Service Bus session concurrency per instance (1–200). Defaults to the template value (16). Applied as a template-owned host override (`AzureFunctionsJobHost__extensions__serviceBus__maxConcurrentSessions`), so it wins over the Resolver's `host.json`. |
 | `--resolver-max-instances` | No | Resolver Function App instance ceiling. Elastic Premium: `0` (no cap, default) to `10`, applied as `functionAppScaleLimit`; passing `0` clears a cap set by an earlier deployment. Flex Consumption: `1`–`1000`, applied as `maximumInstanceCount` (default 100). |
+| `--resolver-always-ready` | No | Flex Consumption only: Resolver instances kept warm for its Service Bus trigger (0–1000). Default 0: the Resolver scales to zero, and the first message after an idle period waits for a cold start (typically several seconds). Always-ready instances are billed while idle and count against the regional core quota; `--resolver-max-instances` caps on-demand instances only, so they come on top of it. Template-owned: a run without the option sets 0 again. Refused on Elastic Premium, which keeps at least one instance warm by plan. |
 | `--management-plan-sku` | No | SKU for the management App Service Plan hosting the WebApp. Default for new deployments: `B1` for `dev`/`development`, `S1` otherwise. Existing deployments keep their current SKU unless this flag is passed. |
 | `--network-mode` | No | `public` or `private`. `private` puts every NimBus endpoint behind a private endpoint in your subnets and turns public network access off ([Private networking](private-networking.md)). Defaults to the mode recorded on the resource group, otherwise `public`. |
 | `--allow-public-access` | No | With private mode: the transition pass for an existing deployment. Private endpoints, DNS and VNet integration are added while public access stays on. |
@@ -127,6 +150,15 @@ before they are released.
 | `--service-bus-capacity` | No | Premium messaging units: `1`, `2`, `4`, `8` or `16`. Defaults to the existing namespace's capacity, otherwise 1. |
 | `--service-bus-namespace-name` | No | Override the namespace name (default `sb-{solution-id}-{environment}`), e.g. a new Premium namespace next to the Standard one it replaces. Recorded, so `nb topology apply` follows it. |
 | `--dns-wait` | No | Minutes to wait for this machine to resolve the private endpoints before locking at the end of a transition (default 10; `0` checks once). |
+| `--monitor-diagnostics` | No | `off`, `audit` (default) or `all`. What each NimBus resource sends to Log Analytics through its diagnostic setting: Service Bus, Cosmos DB or the provisioned SQL database, the Resolver's storage blob service, the Resolver, the WebApp and, with a Key Vault, the vault. `audit` sends audit and operational logs plus metrics; `all` sends every log category, and **Cosmos DB data-plane logs can then cost more than the database itself**. `off` creates no settings and leaves existing ones in place; delete them with `az monitor diagnostic-settings delete`. See [Azure Monitor](deployment.md#azure-monitor). |
+| `--monitor-retention-days` | No | Retention of the Log Analytics workspace NimBus creates, 30–730 days. Defaults to the existing workspace's retention, otherwise 30, so a redeployment never shortens it. |
+| `--monitor-workspace-id` | No | An existing Log Analytics workspace (resource id) for the diagnostic settings and a new Application Insights component, instead of creating `log-{solution-id}-{environment}`. An existing component keeps the workspace it already has. |
+| `--monitor-alerts` | No | `on` or `off`: the Azure Monitor platform alert rules listed in [Service level objectives](slos.md#platform-alert-rules). Default `on` unless the environment is `dev` or `development`. These are not the `--alert-*` options, which configure NimBus's own endpoint alerts. |
+| `--monitor-action-group` | No | Resource id of an action group the platform alert rules notify. Without it or `--monitor-alert-email` the rules fire in the portal only. |
+| `--monitor-alert-email` | No | Creates `ag-{solution-id}-{environment}`, an action group that mails this address, for the platform alert rules. Ignored with `--monitor-action-group`. |
+| `--monitor-alert-threshold` | No | `<name>=<value>`: overrides one platform alert threshold, e.g. `resolverBacklog=5000`. Repeatable. Names and defaults: [Service level objectives](slos.md#platform-alert-rules). The rules are template-owned, so pass overrides on every run. |
+| `--key-vault` | No | `create` (default) or `none`. With `create`, NimBus keeps the deployment secrets below in `kv-{solution-id}-{environment}` and both apps read them through Key Vault references; an existing deployment moves on its next run. `none` keeps them as plain app settings. See [Key Vault for deployment secrets](deployment.md#key-vault-for-deployment-secrets). |
+| `--key-vault-id` | No | Resource id of an existing vault (RBAC authorization) to keep the secrets in instead. The deploying identity must be able to write secrets and role assignments there. Not together with `--key-vault`. |
 | `--alert-mail-smtp-host` | No | SMTP server the Resolver mails [endpoint alert](notifications.md#endpoint-alerts-alerts-tab) subscribers through, and the WebApp mails [alert rule](notifications.md#alert-rules-alerts-tab) targets through, e.g. `smtp.azurecomm.net`. Alert mail is on only with both this and `--alert-mail-from`. |
 | `--alert-mail-from` | With `--alert-mail-smtp-host` | Sender address of endpoint alert mail. |
 | `--alert-mail-smtp-port` | No | SMTP port (1–65535). Default 587. |
@@ -198,7 +230,7 @@ integration and deletes the private endpoints and DNS resources tagged
 `nimbus-deployment={solution-id}-{environment}`. Details and the migration runbook:
 [Private networking](private-networking.md).
 
-Deployment secrets are intentionally not accepted as command-line options because process arguments can be inspected by other tools. Set the required environment variable before invoking `nb`:
+Deployment secrets are intentionally not accepted as command-line options because process arguments can be inspected by other tools. Set the required environment variable before invoking `nb`. `nb` reads them on every run and, with a Key Vault (the default), writes them into the vault, so rotating one means running `nb infra apply` or `nb setup` with the new value:
 
 | Environment variable | Required when |
 |---|---|
@@ -362,7 +394,7 @@ behaviour: `dotnet publish` both apps locally, stamping the version from the lat
 tag. If no artifacts exist for the installed CLI version the command fails and says so;
 it never falls back to a source tree that could be a different revision.
 
-Deploys via the Azure CLI. `--only webapp` skips the resolver build and deploy entirely (and vice versa) — useful for fast WebApp-only iterations. On a Flex Consumption resolver the zip is deployed directly (the app must stay running — the Azure CLI verifies host health after publishing); on Elastic Premium the app is stopped for the deployment and restarted afterwards.
+Deploys via the Azure CLI. `--only webapp` skips the resolver build and deploy entirely (and vice versa) — useful for fast WebApp-only iterations. On a Flex Consumption resolver the zip is deployed directly (the app must stay running — the Azure CLI verifies host health after publishing); on Elastic Premium the app is stopped for the deployment and restarted afterwards. The Elastic Premium Resolver does not run from a package (`WEBSITE_RUN_FROM_PACKAGE` is not set), so a zip deploy copies files over the running app; stopping it first avoids the file-lock failures Microsoft documents for that case. **The Resolver processes nothing while it is stopped**, typically one to three minutes for the zip upload and the restart. Messages wait in the Resolver subscription and nothing is lost, but alerts that watch the Resolver backlog can fire during a deployment.
 
 ---
 
@@ -374,7 +406,7 @@ Run infrastructure, topology, and app deployment in sequence.
 nb setup --solution-id nimbus --environment dev --resource-group rg-nimbus-dev
 ```
 
-Combines `infra apply` → `topology apply` → `deploy apps` in a single command. Accepts all options from the individual commands, including `--storage-provider`, `--sql-mode`, `--sql-admin-login`, `--sql-entra-admin`, `--sql-entra-only`, `--sql-server-name`, `--resource-name-postfix`, `--func-storage-account-name`, `--resolver-plan`, `--resolver-max-sessions`, `--resolver-max-instances`, `--management-plan-sku`, the private networking options, the `--alert-mail-*` options, `--alert-webhook-token`, `--assembly`, and `--from-source`. On a private deployment the topology and app steps each check first that this machine resolves the private endpoints, so the check runs after the infrastructure step has created them. SQL, bootstrap-admin, SMTP and alert webhook secrets use the environment variables documented under `nb infra apply`.
+Combines `infra apply` → `topology apply` → `deploy apps` in a single command. Accepts all options from the individual commands, including `--storage-provider`, `--sql-mode`, `--sql-admin-login`, `--sql-entra-admin`, `--sql-entra-only`, `--sql-server-name`, `--resource-name-postfix`, `--func-storage-account-name`, `--resolver-plan`, `--resolver-max-sessions`, `--resolver-max-instances`, `--resolver-always-ready`, `--management-plan-sku`, the private networking options, the `--monitor-*` options, `--key-vault`, `--key-vault-id`, the `--alert-mail-*` options, `--alert-webhook-token`, `--assembly`, and `--from-source`. On a private deployment the topology and app steps each check first that this machine resolves the private endpoints, so the check runs after the infrastructure step has created them. SQL, bootstrap-admin, SMTP and alert webhook secrets use the environment variables documented under `nb infra apply`.
 
 Like the individual commands, this needs no repository clone. Deploying your own event
 catalog means passing `--platform-package`: the topology step provisions your endpoints and
@@ -398,7 +430,7 @@ nb endpoint session delete <endpoint-name> <session-id> -sbc "..."
 | `endpoint-name` | Yes | Name of the endpoint |
 | `session` | Yes | Session ID to delete |
 
-Accepts the session, removes all active and deferred messages from Service Bus, removes corresponding events from Cosmos DB, and clears the session state.
+Accepts the session, removes all active and deferred messages from Service Bus, removes corresponding events from Cosmos DB, and clears the session state. A message or row that can't be removed is reported, the rest still run, and the command exits `2` (see [Exit codes](#exit-codes)).
 
 ---
 
@@ -407,10 +439,14 @@ Accepts the session, removes all active and deferred messages from Service Bus, 
 Remove deprecated subscriptions and rules from a Service Bus topic.
 
 ```bash
-nb endpoint topics removeDeprecated <endpoint-name> -sbc "..."
+nb endpoint topics removeDeprecated <endpoint-name> -sbc "..." [--yes]
 ```
 
-Compares the expected topology (from `PlatformConfiguration`) against the actual Service Bus state. Displays a visual tree with deprecated items highlighted in red, prompts for confirmation, then deletes them with progress tracking.
+| Option | Required | Description |
+|---|---|---|
+| `-y`, `--yes` | No | Delete without the confirmation prompt. Required when input is not interactive |
+
+Compares the expected topology (from `PlatformConfiguration`) against the actual Service Bus state. Displays a visual tree with deprecated items highlighted in red, prompts for confirmation, then deletes each rule and subscription. A rule or subscription that can't be deleted is reported, the rest are still deleted, and the command exits `2`.
 
 ---
 
@@ -427,8 +463,9 @@ nb endpoint purge <endpoint-name> --state Active,Deferred --before 2026-03-01T00
 | `--subscription` | No | Subscription name (defaults to endpoint name) |
 | `--state` | No | Comma-separated states: `Active`, `Deferred` (default: all) |
 | `--before` | No | Only purge messages enqueued before this UTC datetime |
+| `-y`, `--yes` | No | Purge without the confirmation prompt. Required when input is not interactive |
 
-Scans all messages, filters by state and time, organizes by session, prompts for confirmation, then completes matching messages.
+Scans all messages, filters by state and time, organizes by session, prompts for confirmation, then completes matching messages. A message that can't be completed, or a session that can't be accepted, is reported, the other messages are still purged, and the command exits `2`.
 
 ---
 
@@ -488,15 +525,14 @@ delete them with `-s skipped`.
 Resubmit failed messages older than 10 minutes via Service Bus.
 
 ```bash
-nb container resubmit <endpoint-name> -sbc "..." -dbc "..." --unresolved-retention-days 365
+nb container resubmit <endpoint-name> -sbc "..." -dbc "..."
 ```
 
-Finds failed events in Cosmos DB, updates their status, and sends `ResubmissionRequest` messages to the Manager topic for re-processing.
+Finds `Failed` events older than 10 minutes in Cosmos DB, resolves each event's failed message and original event payload (falling back to event history when the terminal `ErrorResponse` carries no payload, such as failed hand-offs and CloudEvents), sends a `ResubmissionRequest` to the endpoint topic (with `From = Manager`, matching the WebApp), and archives the failed tracking row (soft-deleted with a 30-day TTL).
 
-Resubmission **rewrites the whole tracking document**. On an account using bounded
-retention, pass `--unresolved-retention-days` (or export
-`NimBus__Cosmos__UnresolvedRetentionDays`) with the same value the hosts are
-configured with — otherwise the rewritten rows revert to unlimited retention.
+Events updated within the last 10 minutes are left unchanged. A per-event error (missing failed message, missing payload, or send/archive failure) is reported, the remaining events still run, and the command exits `2` (see [Exit codes](#exit-codes)).
+
+The `--unresolved-retention-days` option (and `NimBus__Cosmos__UnresolvedRetentionDays` environment variable) remains accepted on this command for backward compatibility with existing scripts.
 
 ---
 
@@ -580,7 +616,7 @@ eventcatalog/
 └── channels/{EndpointId}.topic/index.mdx # Service Bus topic: address, amqp, at-least-once
 ```
 
-Mapping highlights: `[AsyncApiMessage]` `Version` drives the message version and every service pin; `Deprecated` renders EventCatalog's deprecation banner; `Owner`/`Team`/`Tags` surface as badges; `[SessionKey]` is documented in the message body; dynamically-typed events (spec 022 `DynamicForward`) appear under `events/` with a `Dynamic event` badge and no schema.
+Mapping highlights: `[AsyncApiMessage]` `Version` drives the message version and every service pin; `Deprecated` renders EventCatalog's deprecation banner; `Owner`/`Team`/`Tags` surface as badges; `[SessionKey]` is documented in the message body; dynamically-typed events (`DynamicForward`) appear under `events/` with a `Dynamic event` badge and no schema.
 
 > **Ownership rule.** The exporter fully owns the five generated directories `domains/`, `services/`, `events/`, `commands/`, `channels/` — they are **deleted and regenerated on every run** (removing resources for renamed/deleted endpoints and events). Everything else in the catalog directory — the scaffold files, `public/`, `teams/`, `users/`, custom pages, and any resources you add outside those five directories — is never touched. Scaffold files are created only when missing, so `eventcatalog.config.js` customizations (and its generated-once `cId`) survive re-export.
 
@@ -605,7 +641,7 @@ Generates an AsyncAPI 3.0 specification with:
 - **Channels** — one per endpoint **topic** (both producers and consumers, since a consumer's own topic carries the auto-forwarded copy), with `x-servicebus` topic bindings.
 - **Operations** — a `send` per producer and a `receive` per consumer. Each `receive` carries an `x-servicebus-delivery` extension documenting the **physical delivery path**: the consumer's own session subscription (`user.To = '<endpoint>'`) plus the forward subscription(s) on each producer topic (filter `user.EventTypeId = 'X' AND user.MessageType = 'EventRequest' AND user.From IS NULL`, the rewrite action, and `forwardTo`). The `MessageType` guard keeps the producer's own control traffic off the forwarder and `From IS NULL` keeps forwarded copies off it; see [Upgrading forwarder rules](asyncapi-mapping.md#upgrading-forwarder-rules).
 - **Messages** — event types with a shared `NimBusMessageHeaders` header schema (the `user.*` application properties), `x-servicebus` message settings (session requirement, dead-letter, `MessageId`/`CorrelationId` conventions), an example payload, and `[Description]`/`[AsyncApiMessage]` enrichment.
-- **Schemas** — JSON Schema from C# types (formats, required from `[Required]`/non-nullable, `[Range]`, enums, collections, and nested objects). Dynamically-typed events (spec 022 `DynamicForward`) appear as messages flagged `x-nimbus-dynamic`.
+- **Schemas** — JSON Schema from C# types (formats, required from `[Required]`/non-nullable, `[Range]`, enums, collections, and nested objects). Dynamically-typed events (`DynamicForward`) appear as messages flagged `x-nimbus-dynamic`.
 
 > **Mapping note.** Because there is no official AsyncAPI Service Bus binding, the document keeps portable **logical** channels/operations and carries Service Bus specifics via `x-servicebus*` / `x-nimbus*` specification extensions. See [`docs/asyncapi-mapping.md`](asyncapi-mapping.md) for the full NimBus → AsyncAPI concept mapping.
 
@@ -733,6 +769,9 @@ nb endpoint session delete my-endpoint session-123 -sbc "..." -dbc "..."
 
 # Remove stale Service Bus subscriptions
 nb endpoint topics removeDeprecated my-endpoint -sbc "..."
+
+# The same from a pipeline: no prompt, and a non-zero exit code if any deletion failed
+nb endpoint topics removeDeprecated my-endpoint -sbc "..." --yes || echo "exit code $?"
 ```
 
 ### Generate architecture documentation

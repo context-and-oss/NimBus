@@ -52,7 +52,7 @@ public sealed class ActivationDiagnosticsTests
     [TestMethod]
     public void Provider_None_Without_A_Key_Is_Recordable_Without_A_Warning()
     {
-        // Spec 044 §6.7: recording needs storage and valid evidence and thresholds, not a provider.
+        // Recording needs storage and valid evidence and thresholds, not a provider.
         using var provider = Build(new Dictionary<string, string?>
         {
             ["NimBus:IntegrationIntelligence:Enabled"] = "true",

@@ -6,7 +6,7 @@ namespace NimBus.WebApp.Mcp.Access;
 
 /// <summary>
 /// Hides the tools the MCP access policy switches off from <c>tools/list</c> and refuses direct
-/// calls to them (Spec 037). The read tools are never hidden.
+/// calls to them. The read tools are never hidden.
 /// </summary>
 public static class McpToolAccess
 {
@@ -21,6 +21,8 @@ public static class McpToolAccess
         ["nimbus_reprocess_deferred"] = OperatorAction.ReprocessDeferred,
         ["nimbus_skip_deferred_tracking"] = OperatorAction.SkipDeferredTracking,
         ["nimbus_resubmit_with_changes"] = OperatorAction.ResubmitWithChanges,
+        // It changes no message, but like recording a classification it is not a read.
+        ["nimbus_request_approval"] = OperatorAction.RequestApproval,
     };
 
     /// <summary>The actions <c>nimbus_prepare_action</c> previews.</summary>

@@ -73,14 +73,16 @@ WHEN MATCHED THEN UPDATE SET
     TicketLinkTemplate = @TicketLinkTemplate,
     AdapterMcpUrl = @AdapterMcpUrl,
     RecordBindingsJson = @RecordBindingsJson,
+    CorrectionSettingsJson = @CorrectionSettingsJson,
+    ApprovalExpiryHours = @ApprovalExpiryHours,
     UpdatedAtUtc = SYSUTCDATETIME()
 WHEN NOT MATCHED THEN INSERT (
     EndpointId, EndpointOwner, EndpointOwnerTeam, EndpointOwnerEmail,
     IsHeartbeatEnabled, EndpointHeartbeatStatus, TechnicalContactsJson, SubscriptionStatus,
-    SourceSystem, RepositoryUrl, TicketLinkTemplate, AdapterMcpUrl, RecordBindingsJson)
+    SourceSystem, RepositoryUrl, TicketLinkTemplate, AdapterMcpUrl, RecordBindingsJson, CorrectionSettingsJson, ApprovalExpiryHours)
 VALUES (@EndpointId, @EndpointOwner, @EndpointOwnerTeam, @EndpointOwnerEmail,
     @IsHeartbeatEnabled, @Status, @TechnicalContactsJson, @SubscriptionStatus,
-    @SourceSystem, @RepositoryUrl, @TicketLinkTemplate, @AdapterMcpUrl, @RecordBindingsJson);";
+    @SourceSystem, @RepositoryUrl, @TicketLinkTemplate, @AdapterMcpUrl, @RecordBindingsJson, @CorrectionSettingsJson, @ApprovalExpiryHours);";
         await using var conn = await OpenAsync();
         var rows = await conn.ExecuteAsync(sql, new
         {
@@ -97,6 +99,8 @@ VALUES (@EndpointId, @EndpointOwner, @EndpointOwnerTeam, @EndpointOwnerEmail,
             endpointMetadata.TicketLinkTemplate,
             endpointMetadata.AdapterMcpUrl,
             RecordBindingsJson = JsonConvert.SerializeObject(endpointMetadata.RecordBindings ?? new List<RecordBinding>()),
+            CorrectionSettingsJson = JsonConvert.SerializeObject(endpointMetadata.CorrectionSettings ?? new List<CorrectionSetting>()),
+            endpointMetadata.ApprovalExpiryHours,
         }, commandTimeout: _context.CommandTimeout);
         return rows > 0;
     }
@@ -123,6 +127,10 @@ VALUES (@EndpointId, @EndpointOwner, @EndpointOwnerTeam, @EndpointOwnerEmail,
         RecordBindings = string.IsNullOrEmpty((string?)row.RecordBindingsJson)
             ? new List<RecordBinding>()
             : JsonConvert.DeserializeObject<List<RecordBinding>>((string)row.RecordBindingsJson) ?? new List<RecordBinding>(),
+        CorrectionSettings = string.IsNullOrEmpty((string?)row.CorrectionSettingsJson)
+            ? new List<CorrectionSetting>()
+            : JsonConvert.DeserializeObject<List<CorrectionSetting>>((string)row.CorrectionSettingsJson) ?? new List<CorrectionSetting>(),
+        ApprovalExpiryHours = row.ApprovalExpiryHours,
     };
 
     // ───────── Endpoint heartbeat ─────────

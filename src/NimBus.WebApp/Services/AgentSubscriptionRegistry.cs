@@ -7,7 +7,7 @@ namespace NimBus.WebApp.Services;
 /// <summary>
 /// Thread-safe, in-memory <see cref="IAgentSubscriptionRegistry"/>. Registered as a
 /// singleton so subscriptions survive across requests for the process lifetime.
-/// Subscriptions are NOT persisted (spec 022 v1 scope).
+/// Subscriptions are NOT persisted (v1 scope).
 /// </summary>
 public sealed class AgentSubscriptionRegistry : IAgentSubscriptionRegistry
 {

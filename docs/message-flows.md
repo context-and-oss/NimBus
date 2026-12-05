@@ -39,13 +39,19 @@ Each endpoint topic has these subscriptions:
 | Subscription | Sessions | Forward-To | Filter | Action | Consumer |
 |---|---|---|---|---|---|
 | `{endpointId}` | ON | — | `user.To = '{endpointId}'` | — | **SubscriberClient** (main handler) |
-| `Resolver` | OFF | Resolver topic | `user.To = 'Resolver'` | `SET user.From = '{endpointId}'` | (forwarded) |
-| `Resolver` (2nd rule) | OFF | Resolver topic | `user.To = '{endpointId}'` | — | (forwarded, for EventRequest tracking) |
+| `{endpointId}-reply` | ON | — | `user.To = '{endpointId}-reply'` | — | **PublisherClient** (request/reply responses) |
+| `Resolver` | OFF | Resolver topic | `user.To = 'Resolver'` | `SET user.From = '{endpointId}'; SET user.NimBusSource = '{endpointId}'` | (forwarded) |
+| `Resolver` (2nd rule) | OFF | Resolver topic | `user.To = '{endpointId}'` | `SET user.NimBusSource = '{endpointId}'` | (forwarded, for EventRequest tracking) |
 | `Continuation` | OFF | self topic | `user.To = 'Continuation'` | `SET user.To = '{endpointId}'; SET user.From = 'Continuation'` | (forwarded back to main sub) |
 | `Retry` | OFF | self topic | `user.To = 'Retry'` | `SET user.To = '{endpointId}'; SET user.From = 'Retry'` | (forwarded back to main sub) |
 | `Deferred` | ON | — | `user.To = 'Deferred'` | — | **DeferredMessageProcessor** (reads via AcceptSession) |
 | `DeferredProcessor` | OFF | — | `user.To = 'DeferredProcessor'` | — | **DeferredProcessorFunction** |
-| `{eventTypeId}` | OFF | consuming endpoint topic | `user.EventTypeId = '{eventTypeId}' AND user.MessageType = 'EventRequest' AND user.From IS NULL` | `SET user.From = '{endpointId}'; SET user.EventId = newid(); SET user.To = '{consumerId}'` | (forwarded to consumer) |
+| `{eventTypeId}` | OFF | consuming endpoint topic | `user.EventTypeId = '{eventTypeId}' AND user.MessageType = 'EventRequest' AND user.From IS NULL` | `SET user.From = '{endpointId}'; SET user.EventId = newid(); SET user.To = '{consumerId}'; REMOVE user.DeferralSequence; REMOVE user.InboxMessageId` | (forwarded to consumer) |
+| `{requesterId}-reply` | OFF | requesting endpoint topic | `user.To = '{requesterId}-reply'` | `SET user.From = '{endpointId}'` | (forwards a reply to the requester's `{requesterId}-reply` subscription) |
+
+One `{requesterId}-reply` forwarder exists on this topic for every other endpoint whose topic forwards to this one (it produces an event type this endpoint consumes, or declares a dynamic forward to it). Its single rule is named `reply-{requesterId}`.
+
+Existing namespaces pick up the `NimBusSource` actions on both Resolver rules and the reply forwarders with `nb topology apply`: the provisioner updates the two rules in place and creates the forwarders without touching the other subscriptions.
 
 ### Key Design Points
 
@@ -53,6 +59,8 @@ Each endpoint topic has these subscriptions:
 - **Forward subscriptions** (`Continuation`, `Retry`): catch messages, rewrite properties, forward back to the same topic — the rewritten `To` then matches the main subscription
 - **DeferredProcessor**: NOT session-enabled — it can trigger independently of the main function's session lock
 - **Resolver subscription has two rules**: catches both responses (`To = 'Resolver'`) and original EventRequests (`To = '{endpointId}'`) so the Resolver sees the full message history
+- **Both Resolver rules stamp `NimBusSource`** with the topic's endpoint. A rule action overwrites whatever the sender set, so the Resolver trusts it: a stamped message whose claimed endpoint (`To` for a request, `From` for anything else) differs from the stamp is dead-lettered with reason `SourceMismatch` and nothing is recorded. A stamped heartbeat answer is attributed to the stamp. Messages without the stamp (the WebApp's liveness probe, sent straight to the Resolver topic, or messages in flight before the migration) are handled as before
+- **Replies travel through the responder's own topic**: a request handler sends its reply to its own topic with `To = '{requesterId}-reply'`; the reply forwarder stamps `From` with the responder and forwards it to the requester's topic, where it matches only the requester's reply subscription. A worker therefore needs Send on its own topic only (see [Hosting endpoints as Workers](worker-hosting.md))
 - **Forwarder rules match only original publishes**: `MessageType = 'EventRequest'` keeps the endpoint's own control traffic about an event (responses, RetryRequest, ProcessDeferredRequest, resubmissions) off the forwarder, and `From IS NULL` keeps forwarded, parked and Manager copies off it
 
 ---

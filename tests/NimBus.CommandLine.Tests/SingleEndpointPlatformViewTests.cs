@@ -7,7 +7,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace NimBus.CommandLine.Tests;
 
 // The per-service AsyncAPI document narrows consumers to one endpoint, but the unmatched
-// consumer's filter excludes every key claimed on the platform (Spec 045 §3).
+// consumer's filter excludes every key claimed on the platform.
 [TestClass]
 public sealed class SingleEndpointPlatformViewTests
 {

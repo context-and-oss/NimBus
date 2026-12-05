@@ -6,7 +6,7 @@ interface IEventTypePropertiesTableProps {
   properties: api.EventTypeProperty[];
   /** The property named by the class's [SessionKey]: its value is the default session key. */
   sessionKeyProperty?: string;
-  /** The property named by the class's [RoutingKey] (Spec 045). */
+  /** The property named by the class's [RoutingKey]. */
   routingKeyProperty?: string;
 }
 

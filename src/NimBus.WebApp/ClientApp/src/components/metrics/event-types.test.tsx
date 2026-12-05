@@ -4,26 +4,31 @@ import { render, screen, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import * as api from "api-client";
 import { ThemeProvider } from "hooks/use-theme";
-import ByEventTypeTab, {
+import {
+  EventTypesTable,
   MAX_CHART_SERIES,
+  PublishedByEventTypeChart,
   buildBucketGrid,
   buildChartRows,
   buildTableRows,
   formatBucketLabel,
   pickVisibleSeries,
   spansMoreThanOneDay,
-} from "./by-event-type-tab";
+  sumSeriesByBucket,
+} from "./event-types";
 
 function series(
   eventTypeId: string,
-  points: [string, number][],
+  points: [string, number, number?, number?][],
 ): api.EventTypeSeries {
   return {
     eventTypeId,
     total: points.reduce((s, [, n]) => s + n, 0),
-    dataPoints: points.map(([timestamp, published]) => ({
+    dataPoints: points.map(([timestamp, published, handled, failed]) => ({
       timestamp,
       published,
+      handled: handled ?? 0,
+      failed: failed ?? 0,
     })),
   } as api.EventTypeSeries;
 }
@@ -55,6 +60,46 @@ describe("pickVisibleSeries", () => {
   it("caps an oversized selection at the palette size", () => {
     const visible = pickVisibleSeries(all, ["A", "B", "C", "D", "E", "F"]);
     expect(visible).toHaveLength(MAX_CHART_SERIES);
+  });
+
+  it("leaves out types with no published traffic in the window", () => {
+    const outcomesOnly = series("Z", [["2026-08-10T10", 0, 3, 1]]);
+    expect(
+      pickVisibleSeries([all[0], outcomesOnly], []).map((s) => s.eventTypeId),
+    ).toEqual(["A"]);
+    expect(pickVisibleSeries([all[0], outcomesOnly], ["Z"])).toEqual([]);
+  });
+});
+
+describe("sumSeriesByBucket", () => {
+  const all = [
+    series("A", [
+      ["2026-08-10T10", 5, 4, 1],
+      ["2026-08-10T12", 2, 2, 0],
+    ]),
+    series("B", [["2026-08-10T10", 7, 6, 1]]),
+    series("C", [["2026-08-10T11", 100, 100, 0]]),
+  ];
+
+  it("sums published, handled and failed of the selected types per bucket", () => {
+    expect(sumSeriesByBucket(all, ["A", "B"])).toEqual([
+      { timestamp: "2026-08-10T10", published: 12, handled: 10, failed: 2 },
+      { timestamp: "2026-08-10T12", published: 2, handled: 2, failed: 0 },
+    ]);
+  });
+
+  it("zero-fills the grid keys so the axis matches the unfiltered chart", () => {
+    expect(
+      sumSeriesByBucket(
+        all,
+        ["B"],
+        ["2026-08-10T09", "2026-08-10T10", "2026-08-10T11"],
+      ),
+    ).toEqual([
+      { timestamp: "2026-08-10T09", published: 0, handled: 0, failed: 0 },
+      { timestamp: "2026-08-10T10", published: 7, handled: 6, failed: 1 },
+      { timestamp: "2026-08-10T11", published: 0, handled: 0, failed: 0 },
+    ]);
   });
 });
 
@@ -98,14 +143,9 @@ describe("formatBucketLabel", () => {
 
 describe("buildBucketGrid", () => {
   it("fills hour gaps between the observed keys", () => {
-    expect(
-      buildBucketGrid(["2026-08-10T10", "2026-08-10T13"], "hour"),
-    ).toEqual([
-      "2026-08-10T10",
-      "2026-08-10T11",
-      "2026-08-10T12",
-      "2026-08-10T13",
-    ]);
+    expect(buildBucketGrid(["2026-08-10T10", "2026-08-10T13"], "hour")).toEqual(
+      ["2026-08-10T10", "2026-08-10T11", "2026-08-10T12", "2026-08-10T13"],
+    );
   });
 
   it("steps days across month boundaries", () => {
@@ -156,7 +196,10 @@ describe("buildTableRows", () => {
     } as unknown as api.MetricsOverview;
 
     const rows = buildTableRows(
-      [series("A", [["2026-08-10T10", 6]]), series("B", [["2026-08-10T10", 2]])],
+      [
+        series("A", [["2026-08-10T10", 6]]),
+        series("B", [["2026-08-10T10", 2]]),
+      ],
       overview,
     );
 
@@ -167,7 +210,7 @@ describe("buildTableRows", () => {
   });
 });
 
-describe("ByEventTypeTab", () => {
+describe("EventTypesTable", () => {
   const data = {
     bucketSize: "hour",
     series: [
@@ -176,34 +219,28 @@ describe("ByEventTypeTab", () => {
     ],
   } as unknown as api.EventTypeTimeSeriesOverview;
 
-  function renderTab(
-    props: Partial<ComponentProps<typeof ByEventTypeTab>> = {},
+  function renderTable(
+    props: Partial<ComponentProps<typeof EventTypesTable>> = {},
   ) {
     return render(
-      <ThemeProvider>
-        <ByEventTypeTab
-          data={data}
-          overview={null}
-          periodLabel="1d"
-          loading={false}
-          selectedTypes={[]}
-          onSelectedTypesChange={() => {}}
-          {...props}
-        />
-      </ThemeProvider>,
+      <EventTypesTable
+        data={data}
+        overview={null}
+        periodLabel="1d"
+        selectedTypes={[]}
+        {...props}
+      />,
     );
   }
 
-  it("lists every event type in the table", () => {
-    renderTab();
-    expect(screen.getAllByText("EmployeeHiredEvent").length).toBeGreaterThan(0);
-    expect(
-      screen.getAllByText("EmployeeStoppedEvent").length,
-    ).toBeGreaterThan(0);
+  it("lists every event type", () => {
+    renderTable();
+    expect(screen.getByText("EmployeeHiredEvent")).toBeTruthy();
+    expect(screen.getByText("EmployeeStoppedEvent")).toBeTruthy();
   });
 
-  it("search narrows the table rows", async () => {
-    renderTab();
+  it("search narrows the rows", async () => {
+    renderTable();
     await userEvent.type(
       screen.getByLabelText(/search event types/i),
       "Stopped",
@@ -211,18 +248,39 @@ describe("ByEventTypeTab", () => {
     expect(screen.getByText("1 of 2 · 1d")).toBeTruthy();
   });
 
-  it("a selection filters the table to the selected types", () => {
-    renderTab({ selectedTypes: ["EmployeeStoppedEvent"] });
+  it("a selection narrows the rows to the selected types", () => {
+    renderTable({ selectedTypes: ["EmployeeStoppedEvent"] });
     expect(screen.getByText("1 of 2 · 1d")).toBeTruthy();
+    expect(screen.queryByText("EmployeeHiredEvent")).toBeNull();
   });
 
   it("shows the empty state when there is no traffic", () => {
-    renderTab({
+    renderTable({
       data: {
         bucketSize: "hour",
         series: [],
       } as unknown as api.EventTypeTimeSeriesOverview,
     });
+    expect(screen.getByText(/no event types in this window/i)).toBeTruthy();
+  });
+});
+
+describe("PublishedByEventTypeChart", () => {
+  it("shows the empty state when nothing was published", () => {
+    render(
+      <ThemeProvider>
+        <PublishedByEventTypeChart
+          data={
+            {
+              bucketSize: "hour",
+              series: [series("OnlyFailed", [["2026-08-10T10", 0, 0, 2]])],
+            } as unknown as api.EventTypeTimeSeriesOverview
+          }
+          periodLabel="1d"
+          selectedTypes={[]}
+        />
+      </ThemeProvider>,
+    );
     expect(
       screen.getByText(/no published messages in this window/i),
     ).toBeTruthy();

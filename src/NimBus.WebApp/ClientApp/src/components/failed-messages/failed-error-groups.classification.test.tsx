@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import moment from "moment";
 import * as api from "api-client";
@@ -142,14 +142,15 @@ describe("FailedErrorGroupsView grouped by saved classification", () => {
   });
 
   it("resubmits a whole group, saying that saved results are not current instructions", () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     const onAct = renderView(byCause(), "guidance");
 
     fireEvent.click(screen.getByRole("button", { name: "Resubmit 2" }));
 
-    expect(confirm.mock.calls[0][0]).toContain(
+    const dialog = screen.getByRole("dialog", { name: "Confirm resubmit" });
+    expect(dialog.textContent).toContain(
       "Saved results describe each failure when it was analyzed.",
     );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Resubmit 2" }));
     const [action, events] = onAct.mock.calls[0];
     expect(action).toBe("Resubmit");
     expect(events.map((e: api.FailedEventRef) => e.eventId)).toEqual([

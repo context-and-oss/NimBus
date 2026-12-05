@@ -15,7 +15,7 @@ public partial class EventImplementation
     public async Task<ActionResult<Message>> GetEventIdsAsync(string eventId, string messageId)
     {
         // Cross-endpoint message lookup (no endpoint scope on the route) —
-        // the read floor is a site role (spec 026 phase D).
+        // the read floor is a site role.
         if (!await authorizationService.HasRoleAsync(AccessRole.Reader))
             return new ForbidResult();
 
@@ -97,6 +97,7 @@ public partial class EventImplementation
             if (unresolvedEvent is null)
                 return new NotFoundObjectResult("Event not found");
             var result = Mapper.EventFromMessageStoreEvent(unresolvedEvent);
+            await EventRowEnrichment.AttachAsync(messageStore, logger, result.EndpointId ?? endpoint, [result]);
 
             // The Payload shown on the detail page must be the inbound *event
             // request* — the original EventRequest, or the latest
@@ -106,7 +107,7 @@ public partial class EventImplementation
             // container stores the *last* message's content, which for
             // completed/settled events is the resolution response, so resolve
             // the request payload from the full message history instead.
-            var requestJson = await GetLatestEventRequestPayload(id);
+            var requestJson = await GetLatestEventRequestPayload(id, result.EndpointId ?? endpoint);
             if (!string.IsNullOrEmpty(requestJson))
             {
                 result.MessageContent ??= new ManagementApi.MessageContent();
@@ -194,7 +195,7 @@ public partial class EventImplementation
     }
 
     // Every GetEventDetailsIdAsync return path funnels through here so no
-    // branch can leak a raw payload to a non-PiiReader (spec 026 phase D).
+    // branch can leak a raw payload to a non-PiiReader.
     private async Task<EventDetails> RedactDetailsForNonPiiReadersAsync(EventDetails details)
     {
         if (!await authorizationService.CanReadPiiAsync())
@@ -400,7 +401,11 @@ public partial class EventImplementation
     // (a ResolutionResponse, handoff control message, etc.). Returns the
     // EventJson of the most recent EventRequest / ResubmissionRequest in the
     // event's history, or null when none carries event content.
-    private async Task<string?> GetLatestEventRequestPayload(string eventId)
+    //
+    // Only a request recorded under the endpoint being viewed counts: an endpoint chooses the
+    // event id of what it sends to its own topic, so another endpoint's request can share this id
+    // (OperatorCommandCoordinator.IsRecordedUnder).
+    private async Task<string?> GetLatestEventRequestPayload(string eventId, string endpointId)
     {
         try
         {
@@ -408,7 +413,17 @@ public partial class EventImplementation
             // instead of pulling the whole message history and filtering in
             // memory on every event-detail load.
             var request = await messageStore.GetLatestEventRequestMessage(eventId);
-            return request?.MessageContent?.EventContent?.EventJson;
+            if (request == null || OperatorCommandCoordinator.IsRecordedUnder(request, endpointId))
+                return request?.MessageContent?.EventContent?.EventJson;
+
+            // The newest request belongs to another endpoint. Rare, so only now read the history
+            // for this endpoint's own latest EventRequest or ResubmissionRequest.
+            return (await messageStore.GetEventHistory(eventId))
+                .Where(m => OperatorCommandCoordinator.IsRecordedUnder(m, endpointId)
+                    && m.MessageType is NimBus.Core.Messages.MessageType.EventRequest or NimBus.Core.Messages.MessageType.ResubmissionRequest
+                    && !string.IsNullOrEmpty(m.MessageContent?.EventContent?.EventJson))
+                .OrderByDescending(m => m.EnqueuedTimeUtc)
+                .FirstOrDefault()?.MessageContent?.EventContent?.EventJson;
         }
         catch (Exception e)
         {
@@ -423,8 +438,8 @@ public partial class EventImplementation
     // Retry/Continuation/ProcessDeferredRequest) rather than the terminal
     // ErrorResponse, which for a failed hand-off carries neither payload nor
     // event type. Internal for unit tests (InternalsVisibleTo).
-    internal static MessageEntity? LatestRequestMessageWithPayload(IEnumerable<MessageEntity> history) =>
-        OperatorCommandCoordinator.LatestRequestMessageWithPayload(history);
+    internal static MessageEntity? LatestRequestMessageWithPayload(IEnumerable<MessageEntity> history, string endpointId) =>
+        OperatorCommandCoordinator.LatestRequestMessageWithPayload(history, endpointId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Event Message not found. EventId: {EventId}, MessageId: {MessageId}, Ex: {Exception}")]
     private static partial void LogEventMessageNotFound(ILogger logger, string eventId, string messageId, string exception);

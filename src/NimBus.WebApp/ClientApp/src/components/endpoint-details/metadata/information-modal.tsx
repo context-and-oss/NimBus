@@ -18,6 +18,19 @@ import {
   validateAdapterMcpUrl,
   validateRecordBindings,
 } from "./adapter-mcp";
+import { Select } from "components/ui/select";
+import { errorMessage } from "api-client/problem";
+import {
+  CORRECTION_PLACEHOLDERS,
+  CorrectionSettingInput,
+  evidenceChoices,
+  followBindingChange,
+  validateCorrectionSettings,
+  DEFAULT_APPROVAL_EXPIRY_HOURS,
+  MAXIMUM_APPROVAL_EXPIRY_HOURS,
+  parseApprovalExpiryHours,
+  validateApprovalExpiryHours,
+} from "./correction-settings";
 
 // Icons
 const AddIcon = () => (
@@ -81,21 +94,47 @@ export default function MetadataButton(props: IInformationButtonProps) {
       : "",
   );
 
-  // Spec 044 Phase 3: where agents file adapter defects and how tickets link.
+  // Where agents file adapter defects and how tickets link.
   const [sourceSystem, setSourceSystem] = useState(props.metaData?.sourceSystem ?? "");
   const [repositoryUrl, setRepositoryUrl] = useState(props.metaData?.repositoryUrl ?? "");
   const [ticketLinkTemplate, setTicketLinkTemplate] = useState(props.metaData?.ticketLinkTemplate ?? "");
   const codeLocationError =
     validateSourceSystem(sourceSystem) ?? validateRepositoryUrl(repositoryUrl) ?? validateTicketLinkTemplate(ticketLinkTemplate);
 
-  // Spec 051 §5–6: where an agent reads the adapter's records, and which records a message names.
+  // Where an agent reads the adapter's records, and which records a message names.
   const [adapterMcpUrl, setAdapterMcpUrl] = useState(props.metaData?.adapterMcpUrl ?? "");
   const [recordBindings, setRecordBindings] = useState<RecordBindingInput[]>(
     (props.metaData?.recordBindings ?? []).map((b) => ({ eventTypeId: b.eventTypeId, payloadPath: b.payloadPath, entity: b.entity })),
   );
   const adapterError = validateAdapterMcpUrl(adapterMcpUrl) ?? validateRecordBindings(recordBindings);
-  const updateBinding = (index: number, change: Partial<RecordBindingInput>) =>
-    setRecordBindings(recordBindings.map((b, i) => (i === index ? { ...b, ...change } : b)));
+  // A correctable field's evidence source follows its binding.
+  const updateBinding = (index: number, change: Partial<RecordBindingInput>) => {
+    const after = { ...recordBindings[index], ...change };
+    setCorrectionSettings((current) => followBindingChange(current, recordBindings[index], after));
+    setRecordBindings(recordBindings.map((b, i) => (i === index ? after : b)));
+  };
+  const deleteBinding = (index: number) => {
+    setCorrectionSettings((current) => followBindingChange(current, recordBindings[index], undefined));
+    setRecordBindings(recordBindings.filter((_, i) => i !== index));
+  };
+
+  // Which fields an approval request may name as wrong, and the evidence source of each.
+  const [correctionSettings, setCorrectionSettings] = useState<CorrectionSettingInput[]>(
+    (props.metaData?.correctionSettings ?? []).map((s) => ({
+      eventTypeId: s.eventTypeId,
+      payloadPath: s.payloadPath,
+      evidenceRecordPath: s.evidenceRecordPath ?? "",
+      evidenceField: s.evidenceField ?? "",
+    })),
+  );
+  // How long an approval request on this endpoint waits for a decision.
+  const [approvalExpiryHours, setApprovalExpiryHours] = useState(
+    props.metaData?.approvalExpiryHours != null ? String(props.metaData.approvalExpiryHours) : "",
+  );
+  const correctionError =
+    validateCorrectionSettings(correctionSettings, recordBindings) ?? validateApprovalExpiryHours(approvalExpiryHours);
+  const updateCorrection = (index: number, change: Partial<CorrectionSettingInput>) =>
+    setCorrectionSettings(correctionSettings.map((s, i) => (i === index ? { ...s, ...change } : s)));
 
   const [technicalContacts, setTechnicalContacts] = useState<
     api.TechnicalContact[]
@@ -114,7 +153,7 @@ export default function MetadataButton(props: IInformationButtonProps) {
 
   React.useEffect(() => {
     validate();
-  }, [endpointOwner, endpointOwnerTeam, technicalContacts, endpointOwnerEmail, codeLocationError, adapterError]);
+  }, [endpointOwner, endpointOwnerTeam, technicalContacts, endpointOwnerEmail, codeLocationError, adapterError, correctionError]);
 
   const handleOwnerInputChange = (e: React.FormEvent<HTMLInputElement>) => {
     setEndpointOwner(e.currentTarget.value);
@@ -199,7 +238,8 @@ export default function MetadataButton(props: IInformationButtonProps) {
       !pattern.test(endpointOwnerEmail) ||
       !technicalContactValidation ||
       codeLocationError !== undefined ||
-      adapterError !== undefined
+      adapterError !== undefined ||
+      correctionError !== undefined
     ) {
       setValidation(false);
     } else {
@@ -246,19 +286,29 @@ export default function MetadataButton(props: IInformationButtonProps) {
       recordBindings: recordBindings.map(
         (b) => new api.RecordBinding({ eventTypeId: b.eventTypeId?.trim(), payloadPath: b.payloadPath?.trim(), entity: b.entity?.trim() }),
       ),
+      correctionSettings: correctionSettings.map(
+        (s) =>
+          new api.CorrectionSetting({
+            eventTypeId: s.eventTypeId?.trim(),
+            payloadPath: s.payloadPath?.trim(),
+            evidenceRecordPath: s.evidenceRecordPath?.trim() || undefined,
+            evidenceField: s.evidenceRecordPath?.trim() ? s.evidenceField?.trim() : undefined,
+          }),
+      ),
+      approvalExpiryHours: parseApprovalExpiryHours(approvalExpiryHours),
     });
     client
       .postMetadataEndpoint(params.id!, body)
       .then((r) => {
         props.onClose(body);
         setFeedback("Successfully added metadata to " + params.id!);
+        setFBcolour("text-green-500");
+        setTimeout(clearAlertsFeedback, 4000);
       })
       .catch((r) => {
-        setFeedback("Unable to add metadata. " + r);
+        // The server's reason stays until the next save: a refused path cannot be checked here.
+        setFeedback("Unable to save metadata: " + errorMessage(r));
         setFBcolour("text-red-500");
-      })
-      .finally(() => {
-        setTimeout(clearAlertsFeedback, 4000);
       });
   };
 
@@ -302,7 +352,7 @@ export default function MetadataButton(props: IInformationButtonProps) {
       >
         {props.buttonText}
       </Button>
-      <Modal isOpen={isOpen} onClose={() => setIsOpen(false)} size="xl">
+      <Modal isOpen={isOpen} onClose={() => setIsOpen(false)} size="2xl">
         <ModalHeader onClose={() => setIsOpen(false)}>
           {props.metaData ? "Update metadata on" : "Add metadata to"}{" "}
           {params.id!}
@@ -421,7 +471,7 @@ export default function MetadataButton(props: IInformationButtonProps) {
                       size="sm"
                       colorScheme="red"
                       aria-label={`Delete binding ${idx + 1}`}
-                      onClick={() => setRecordBindings(recordBindings.filter((_, i) => i !== idx))}
+                      onClick={() => deleteBinding(idx)}
                     >
                       <DeleteIcon />
                     </Button>
@@ -441,6 +491,121 @@ export default function MetadataButton(props: IInformationButtonProps) {
           </Button>
           {adapterError && (
             <p role="alert" className="mt-1 text-sm text-status-danger">{adapterError}</p>
+          )}
+          <p className="font-bold mt-2">Correctable fields</p>
+          <p className="text-xs text-muted-foreground">
+            The fields an agent may flag as wrong in a failed message, for a person to correct and approve. A field must be one value that is not sensitive. Evidence is optional: a field of a record one of this event type's bindings names, shown to the approver as unverified.
+          </p>
+          <table className="w-full text-sm mt-1">
+            <thead>
+              <tr className="border-b border-border">
+                <th className="text-left py-2 font-semibold">Event type</th>
+                <th className="text-left py-2 font-semibold">Payload path</th>
+                <th className="text-left py-2 font-semibold">Evidence record</th>
+                <th className="text-left py-2 font-semibold">Evidence field</th>
+                <th className="text-left py-2 font-semibold">Delete</th>
+              </tr>
+            </thead>
+            <tbody>
+              {correctionSettings.map((setting, idx) => {
+                const choices = evidenceChoices(setting.eventTypeId, recordBindings);
+                const hasRecord = !!setting.evidenceRecordPath?.trim();
+                return (
+                  <tr key={idx} className="border-b border-border">
+                    <td className="py-2 pr-2">
+                      <Input
+                        aria-label={`Event type of correctable field ${idx + 1}`}
+                        className={EXAMPLE_PLACEHOLDER_CLASS}
+                        placeholder={CORRECTION_PLACEHOLDERS.eventTypeId}
+                        value={setting.eventTypeId ?? ""}
+                        onChange={(e) => updateCorrection(idx, { eventTypeId: e.currentTarget.value })}
+                      />
+                    </td>
+                    <td className="py-2 pr-2">
+                      <Input
+                        aria-label={`Payload path of correctable field ${idx + 1}`}
+                        className={EXAMPLE_PLACEHOLDER_CLASS}
+                        placeholder={CORRECTION_PLACEHOLDERS.payloadPath}
+                        value={setting.payloadPath ?? ""}
+                        onChange={(e) => updateCorrection(idx, { payloadPath: e.currentTarget.value })}
+                      />
+                    </td>
+                    <td className="py-2 pr-2">
+                      <Select
+                        aria-label={`Evidence record of correctable field ${idx + 1}`}
+                        value={setting.evidenceRecordPath ?? ""}
+                        onChange={(e) =>
+                          updateCorrection(idx, {
+                            evidenceRecordPath: e.currentTarget.value,
+                            evidenceField: e.currentTarget.value ? setting.evidenceField : "",
+                          })
+                        }
+                      >
+                        <option value="">No evidence</option>
+                        {choices.map((c) => (
+                          <option key={c.payloadPath} value={c.payloadPath}>
+                            {c.entity} ({c.payloadPath})
+                          </option>
+                        ))}
+                        {hasRecord && !choices.some((c) => c.payloadPath.toUpperCase() === setting.evidenceRecordPath!.trim().toUpperCase()) && (
+                          <option value={setting.evidenceRecordPath}>{setting.evidenceRecordPath} (no binding)</option>
+                        )}
+                      </Select>
+                    </td>
+                    <td className="py-2 pr-2">
+                      <Input
+                        aria-label={`Evidence field of correctable field ${idx + 1}`}
+                        className={EXAMPLE_PLACEHOLDER_CLASS}
+                        placeholder={hasRecord ? CORRECTION_PLACEHOLDERS.evidenceField : ""}
+                        disabled={!hasRecord}
+                        value={setting.evidenceField ?? ""}
+                        onChange={(e) => updateCorrection(idx, { evidenceField: e.currentTarget.value })}
+                      />
+                    </td>
+                    <td className="py-2">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        colorScheme="red"
+                        aria-label={`Delete correctable field ${idx + 1}`}
+                        onClick={() => setCorrectionSettings(correctionSettings.filter((_, i) => i !== idx))}
+                      >
+                        <DeleteIcon />
+                      </Button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label="Add correctable field"
+            leftIcon={<AddIcon />}
+            onClick={() =>
+              setCorrectionSettings([...correctionSettings, { eventTypeId: "", payloadPath: "", evidenceRecordPath: "", evidenceField: "" }])
+            }
+          >
+            Add correctable field
+          </Button>
+          <p className="font-bold mt-2">Approval requests expire after</p>
+          <p className="text-xs text-muted-foreground">
+            How long a request to correct a message on this endpoint waits for a person. An undecided request expires and sends nothing.
+          </p>
+          <div className="mt-1 flex items-center gap-2">
+            <Input
+              aria-label="Approval requests expire after, in hours"
+              className="w-28"
+              inputMode="numeric"
+              placeholder={String(DEFAULT_APPROVAL_EXPIRY_HOURS)}
+              value={approvalExpiryHours}
+              onChange={(e) => setApprovalExpiryHours(e.currentTarget.value)}
+            />
+            <span className="text-sm text-muted-foreground">hours (1 to {MAXIMUM_APPROVAL_EXPIRY_HOURS}; empty for {DEFAULT_APPROVAL_EXPIRY_HOURS}, three days)</span>
+          </div>
+          {correctionError && (
+            <p role="alert" className="mt-1 text-sm text-status-danger">{correctionError}</p>
           )}
           <br />
 

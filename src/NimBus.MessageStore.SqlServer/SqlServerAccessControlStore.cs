@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 namespace NimBus.MessageStore.SqlServer;
 
 /// <summary>
-/// SQL Server implementation of <see cref="IAccessControlStore"/> (spec 026).
+/// SQL Server implementation of <see cref="IAccessControlStore"/>.
 /// Carved out of <see cref="SqlServerMessageStore"/>, which supplies
 /// connection/quoting/timeout via <see cref="SqlServerStoreContext"/>.
 /// </summary>

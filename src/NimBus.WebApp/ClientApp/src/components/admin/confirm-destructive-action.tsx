@@ -27,7 +27,7 @@ interface ConfirmDestructiveActionProps {
   caseSensitive?: boolean;
   /**
    * "danger" (default) for deletes and purges: red button and an undo warning.
-   * "primary" for recovery operations that replay messages (Spec 038 §6.4):
+   * "primary" for recovery operations that replay messages:
    * still typed-confirmed, but neither red nor described as irreversible.
    */
   tone?: "danger" | "primary";

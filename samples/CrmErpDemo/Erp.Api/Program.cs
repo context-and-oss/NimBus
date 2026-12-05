@@ -1,9 +1,11 @@
 using Azure.Messaging.ServiceBus;
+using CrmErpDemo.Contracts.Demo.Traffic;
 using CrmErpDemo.Contracts.E2E;
 using CrmErpDemo.Contracts.Security;
 using Erp.Api;
 using Erp.Api.Endpoints;
 using Erp.Api.HandoffMode;
+using Erp.Api.Traffic;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -39,6 +41,10 @@ builder.Services.AddSingleton<HandoffJobTracker>();
 builder.Services.AddSingleton<AlertsState>();
 builder.Services.AddSingleton<EndpointAlertWebhookState>();
 
+// Simulated ERP users (the Traffic panel in erp-web): a usage pattern drives customer and contact
+// activity through this API's own routes.
+builder.Services.AddDemoTraffic<ErpTrafficActions>();
+
 // ERP hosts the outbox dispatcher (the Functions adapter doesn't host long-running polling).
 builder.Services.AddNimBusSqlServerOutbox(erpConnectionString);
 if (hasServiceBus)
@@ -61,7 +67,10 @@ if (hasServiceBus)
         var client = sp.GetRequiredService<ServiceBusClient>();
         return new OutboxDispatcherSender(client.CreateSender("ErpEndpoint"));
     });
-    builder.Services.AddNimBusOutboxDispatcher(TimeSpan.FromSeconds(1));
+    // Outbox__PollingInterval / Outbox__BatchSize override the 1 s poll and batch of 100;
+    // only the load-test switch sets them.
+    var outboxDispatch = OutboxDispatchSettings.Read(builder.Configuration);
+    builder.Services.AddNimBusOutboxDispatcher(outboxDispatch.PollingInterval, outboxDispatch.BatchSize);
 
     // IHandoffClient drives Pending → Completed/Failed transitions for handoff
     // jobs once the ERP "DMF import" completes. Only registered when Service Bus
@@ -193,6 +202,8 @@ api.MapAdminEndpoints();
 api.MapAlertsEndpoints();
 api.MapHandoffEndpoints();
 api.MapAuditEndpoints();
+// Load-test probes: mapped only with LoadTest:Enabled (the AppHost's NIMBUS_LOADTEST switch).
+api.MapErpLoadTestEndpoints(app.Configuration);
 
 api.MapFallbackToFile("index.html");
 

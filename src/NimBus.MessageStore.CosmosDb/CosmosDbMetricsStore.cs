@@ -255,20 +255,20 @@ internal sealed class CosmosDbMetricsStore : IMetricsStore
         var toIso = to.ToString("o");
 
         // Same `SELECT VALUE { agg, non-agg }` restriction as GetEndpointMetrics —
-        // use plain column aliases instead. Result rows: { count, eventTypeId, bucket }.
+        // use plain column aliases instead. Result rows: { count, eventTypeId, messageType, bucket }.
         var sql =
-            $"SELECT COUNT(1) AS count, c.message.EventTypeId AS eventTypeId, " +
+            $"SELECT COUNT(1) AS count, c.message.EventTypeId AS eventTypeId, c.message.MessageType AS messageType, " +
             $"SUBSTRING(c.message.EnqueuedTimeUtc, 0, {substringLength}) AS bucket " +
-            "FROM c WHERE c.message.MessageType = 'EventRequest' " +
+            "FROM c WHERE c.message.MessageType IN ('EventRequest', 'ResolutionResponse', 'ErrorResponse') " +
             "AND c.message.EnqueuedTimeUtc >= @from AND c.message.EnqueuedTimeUtc < @to " +
-            $"GROUP BY c.message.EventTypeId, SUBSTRING(c.message.EnqueuedTimeUtc, 0, {substringLength})";
+            $"GROUP BY c.message.EventTypeId, c.message.MessageType, SUBSTRING(c.message.EnqueuedTimeUtc, 0, {substringLength})";
 
         var query = new QueryDefinition(sql).WithParameter("@from", fromIso).WithParameter("@to", toIso);
         var iterator = container.GetItemQueryIterator<EventTypeBucketCountRow>(query);
 
         // Cross-partition GROUP BY can surface partial aggregates per physical
         // partition — accumulate with += rather than assigning.
-        var counts = new Dictionary<(string EventTypeId, string Bucket), int>();
+        var buckets = new Dictionary<(string EventTypeId, string Bucket), EventTypeSeriesBucket>();
         while (iterator.HasMoreResults)
         {
             var page = await iterator.ReadNextAsync();
@@ -277,20 +277,36 @@ internal sealed class CosmosDbMetricsStore : IMetricsStore
                 if (string.IsNullOrEmpty(item.EventTypeId) || string.IsNullOrEmpty(item.Bucket))
                     continue;
                 var key = (item.EventTypeId, item.Bucket);
-                counts.TryGetValue(key, out var existing);
-                counts[key] = existing + item.Count;
+                if (!buckets.TryGetValue(key, out var bucket))
+                {
+                    bucket = new EventTypeSeriesBucket { Timestamp = item.Bucket };
+                    buckets[key] = bucket;
+                }
+
+                switch (item.MessageType)
+                {
+                    case "EventRequest":
+                        bucket.Published += item.Count;
+                        break;
+                    case "ResolutionResponse":
+                        bucket.Handled += item.Count;
+                        break;
+                    case "ErrorResponse":
+                        bucket.Failed += item.Count;
+                        break;
+                }
             }
         }
 
-        var series = counts
+        var series = buckets
             .GroupBy(kv => kv.Key.EventTypeId)
             .Select(g => new EventTypeSeriesEntry
             {
                 EventTypeId = g.Key,
-                Total = g.Sum(kv => kv.Value),
+                Total = g.Sum(kv => kv.Value.Published),
                 DataPoints = g
-                    .OrderBy(kv => kv.Key.Bucket)
-                    .Select(kv => new EventTypeSeriesBucket { Timestamp = kv.Key.Bucket, Published = kv.Value })
+                    .OrderBy(kv => kv.Key.Bucket, StringComparer.Ordinal)
+                    .Select(kv => kv.Value)
                     .ToList(),
             })
             .OrderByDescending(s => s.Total)
@@ -497,6 +513,7 @@ internal sealed class CosmosDbMetricsStore : IMetricsStore
     {
         [JsonProperty("count")] public int Count { get; set; }
         [JsonProperty("eventTypeId")] public string? EventTypeId { get; set; }
+        [JsonProperty("messageType")] public string? MessageType { get; set; }
         [JsonProperty("bucket")] public string? Bucket { get; set; }
     }
 

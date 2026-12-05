@@ -109,7 +109,7 @@ internal sealed class RecordingCosmosContainerAdapter : ICosmosContainerAdapter
     public List<QueryDefinition> Queries { get; } = new();
 
     /// <summary>Every created document, in order. Unlike the unconditional upsert path, the
-    /// guarded write (Spec 030) creates the first projection of an event.</summary>
+    /// guarded write creates the first projection of an event.</summary>
     public List<object?> CreatedItems { get; } = new();
 
     /// <summary>Scripted <see cref="ReadItemAsync{T}(string, PartitionKey)"/> results, consumed in

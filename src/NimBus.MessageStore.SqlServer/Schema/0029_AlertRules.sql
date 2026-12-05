@@ -1,4 +1,4 @@
--- Alert rules (Spec 053): one row per rule, keyed by endpoint and rule. The definition and the
+-- Alert rules: one row per rule, keyed by endpoint and rule. The definition and the
 -- evaluator's state are JSON; the state's transitions live in their own column so the evaluator's
 -- list never reads them. Version is the logical version the store bumps on every write, compared
 -- by every conditional write. Enabled, HasPendingNotices and Status mirror the JSON for the

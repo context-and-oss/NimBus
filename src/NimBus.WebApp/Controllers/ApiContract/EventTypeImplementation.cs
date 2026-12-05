@@ -31,7 +31,7 @@ public class EventTypeImplementation : IEventTypeApiController
     }
 
     // Event-type catalog data is platform-wide, so the read floor is a site
-    // role (spec 026 phase D).
+    // role.
     private Task<bool> IsSiteReaderAsync() => authorizationService.HasRoleAsync(AccessRole.Reader);
 
     public async Task<ActionResult<IEnumerable<ManagementApi.EventType>>> GetEventTypesAsync()

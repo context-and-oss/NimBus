@@ -7,7 +7,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace NimBus.CommandLine.Tests;
 
 /// <summary>
-/// Provisioned SQL moves to managed identity (security finding M6, Spec 048 §5.3): the Entra
+/// Provisioned SQL moves to managed identity: the Entra
 /// administrator, the credentials each server state needs, the connection strings, the stage
 /// order per state and how an interrupted run resumes.
 /// </summary>

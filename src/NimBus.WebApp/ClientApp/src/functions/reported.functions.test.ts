@@ -25,7 +25,7 @@ describe("normalizeTicketId", () => {
 });
 
 describe("ticketUrl", () => {
-  it("fills an endpoint template's {ticketId} placeholder (Spec 044)", () => {
+  it("fills an endpoint template's {ticketId} placeholder", () => {
     expect(ticketUrl("https://github.com/example/adapter/issues/{ticketId}", "42")).toBe(
       "https://github.com/example/adapter/issues/42",
     );

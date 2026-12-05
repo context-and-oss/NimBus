@@ -18,6 +18,16 @@ public interface IReceivedMessage : IMessage
     new string? HandoffReason { get; }
     new string? ExternalJobId { get; }
     new DateTime? ExpectedBy { get; }
+
+    /// <summary>
+    /// Gets the endpoint whose topic the message was sent to, as stamped by the Resolver
+    /// fan-out rules (<see cref="UserPropertyName.NimBusSource"/>), or <see langword="null"/>
+    /// when the message carries no stamp (sent directly to the Resolver topic, in flight
+    /// before the topology was migrated, or a transport that does not stamp). The broker
+    /// overwrites any value the sender set, so a non-empty stamp is authoritative.
+    /// The default implementation returns <see langword="null"/>.
+    /// </summary>
+    string? NimBusSource => null;
 }
 
 public interface IMessageContext : IReceivedMessage
@@ -135,7 +145,7 @@ public interface IMessageContext : IReceivedMessage
     /// Used for exponential backoff when Cosmos DB is throttled.
     /// <para>The copy keeps the original <c>MessageId</c>: it can arrive after the outcome it
     /// belongs to, and the tracking store's stale-write guard recognises an already-answered
-    /// message by that id (Spec 030). Implementations must not mint a fresh one, and the
+    /// message by that id. Implementations must not mint a fresh one, and the
     /// receiving entity must not have duplicate detection enabled.</para>
     /// </summary>
     /// <param name="delay">The delay before the message is redelivered.</param>

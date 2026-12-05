@@ -3,6 +3,7 @@ import React, { useState } from "react";
 import { Button } from "components/ui/button";
 import MetadataButton from "./information-modal";
 import "./metadata.css";
+import { describeApprovalExpiry } from "./correction-settings";
 
 // Icons
 const EditIcon = () => (
@@ -148,6 +149,33 @@ const MetadataColumn = (props: IMetadataColumnProps) => {
             "None: agents read no record for this endpoint's messages"
           )}
         </div>
+
+        <span className="font-bold py-1">Correctable fields</span>
+        <div className="col-span-2 py-1">
+          {endpointMetadata?.correctionSettings?.length ? (
+            <ul className="font-mono text-xs space-y-1">
+              {endpointMetadata.correctionSettings.map((s, idx) => {
+                const entity = endpointMetadata.recordBindings?.find(
+                  (b) =>
+                    b.eventTypeId?.toUpperCase() === s.eventTypeId?.toUpperCase() &&
+                    b.payloadPath?.toUpperCase() === s.evidenceRecordPath?.toUpperCase(),
+                )?.entity;
+                const evidence = s.evidenceRecordPath ? ` ← ${entity ?? s.evidenceRecordPath}.${s.evidenceField}` : "";
+                const text = `${s.eventTypeId}: ${s.payloadPath}${evidence}`;
+                return (
+                  <li key={idx} className="truncate" title={text}>
+                    {text}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            "None: agents cannot ask for a correction on this endpoint"
+          )}
+        </div>
+
+        <span className="font-bold py-1">Approval requests expire after</span>
+        <div className="col-span-2 py-1">{describeApprovalExpiry(endpointMetadata?.approvalExpiryHours)}</div>
       </div>
       <br />
       <hr className="border-border" />

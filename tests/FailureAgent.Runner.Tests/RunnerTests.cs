@@ -56,7 +56,7 @@ public sealed class RunnerTests
         options.Model = "sonnet";
         options.MaxBudgetUsd = 2.5m;
 
-        var arguments = AgentInvocation.Arguments(options, "config.json");
+        var arguments = AgentInvocation.Arguments(options, "config.json", "settings.json");
 
         CollectionAssert.Contains(arguments.ToList(), "-p");
         CollectionAssert.Contains(arguments.ToList(), "--strict-mcp-config");

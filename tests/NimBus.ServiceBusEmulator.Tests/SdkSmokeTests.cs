@@ -19,6 +19,57 @@ namespace NimBus.ServiceBusEmulator.Tests;
 public sealed class SdkSmokeTests
 {
     [TestMethod]
+    [TestCategory("CommonFidelity")]
+    [Timeout(60_000)]
+    public async Task Listing_runtime_properties_returns_the_same_counts_as_reading_one_entity()
+    {
+        await using var emulator = await EmulatorProcess.StartAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var entityName = $"counts-{Guid.NewGuid():N}";
+        var admin = new ServiceBusAdministrationClient(emulator.ConnectionString);
+        await admin.CreateTopicAsync(entityName, timeout.Token);
+        try
+        {
+            await admin.CreateSubscriptionAsync(entityName, "consumer", timeout.Token);
+            await using var client = new ServiceBusClient(emulator.ConnectionString);
+            await using var sender = client.CreateSender(entityName);
+            await sender.SendMessageAsync(new ServiceBusMessage("one"), timeout.Token);
+            await sender.SendMessageAsync(new ServiceBusMessage("two"), timeout.Token);
+            await sender.ScheduleMessageAsync(new ServiceBusMessage("later"), DateTimeOffset.UtcNow.AddMinutes(5), timeout.Token);
+
+            // The SDK's list calls send no enrich flag; Service Bus returns the counts anyway.
+            // Azure's counts can trail a send by a moment, so read until they arrive.
+            SubscriptionRuntimeProperties? listedSubscription = null;
+            TopicRuntimeProperties? listedTopic = null;
+            while (true)
+            {
+                await foreach (var subscription in admin.GetSubscriptionsRuntimePropertiesAsync(entityName, timeout.Token))
+                    listedSubscription = subscription;
+                await foreach (var topic in admin.GetTopicsRuntimePropertiesAsync(timeout.Token))
+                {
+                    if (topic.Name == entityName) listedTopic = topic;
+                }
+
+                if (listedSubscription?.ActiveMessageCount == 2 && listedTopic?.ScheduledMessageCount == 1) break;
+                if (timeout.IsCancellationRequested) break;
+                await Task.Delay(250, CancellationToken.None);
+            }
+
+            Assert.IsNotNull(listedSubscription);
+            Assert.IsNotNull(listedTopic);
+            Assert.AreEqual(2L, listedSubscription.ActiveMessageCount);
+            Assert.AreEqual(2L, listedSubscription.TotalMessageCount);
+            Assert.AreEqual(1L, listedTopic.ScheduledMessageCount);
+            Assert.AreEqual(2L, (await admin.GetSubscriptionRuntimePropertiesAsync(entityName, "consumer", CancellationToken.None)).Value.ActiveMessageCount);
+            Assert.AreEqual(1L, (await admin.GetTopicRuntimePropertiesAsync(entityName, CancellationToken.None)).Value.ScheduledMessageCount);
+        }
+        finally
+        {
+            await admin.DeleteTopicAsync(entityName, CancellationToken.None);
+        }
+    }
+
+    [TestMethod]
     [TestCategory("EmulatorOnly")]
     [Timeout(60_000)]
     public async Task Batch_and_scheduling_enforce_limits_without_partial_delivery()
@@ -510,10 +561,13 @@ public sealed class SdkSmokeTests
         var client = new ServiceBusClient(emulator.ConnectionString);
         ServiceBusSender sender = client.CreateSender(entityName);
         ServiceBusReceiver receiver = client.CreateReceiver(entityName, "consumer");
-        var due = DateTimeOffset.UtcNow.AddMilliseconds(500);
-        long cancelled = await sender.ScheduleMessageAsync(new ServiceBusMessage("cancelled"), due, timeout.Token);
+        // The first send also opens the AMQP connection, which can take longer than a short
+        // due time; the broker then enqueues the message at once and there is nothing to cancel.
+        long cancelled = await sender.ScheduleMessageAsync(
+            new ServiceBusMessage("cancelled"), DateTimeOffset.UtcNow.AddMinutes(1), timeout.Token);
         await sender.CancelScheduledMessageAsync(cancelled, timeout.Token);
-        await sender.ScheduleMessageAsync(new ServiceBusMessage("delivered"), due, timeout.Token);
+        await sender.ScheduleMessageAsync(
+            new ServiceBusMessage("delivered"), DateTimeOffset.UtcNow.AddMilliseconds(500), timeout.Token);
 
         ServiceBusReceivedMessage? received = await receiver.ReceiveMessageAsync(TimeSpan.FromSeconds(5), timeout.Token);
         Assert.IsNotNull(received);

@@ -153,6 +153,56 @@ public sealed class ServiceBusTopologyProvisionerTests
     }
 
     [TestMethod]
+    public void ForwardAction_removes_the_replay_state_a_publisher_could_set()
+    {
+        // The consumer reads DeferralSequence and InboxMessageId as the marks of a replayed
+        // parked message: the first advances its session's replay position, and either lets the
+        // message pass the replay guard. Only the consumer's own deferred processor sets them,
+        // on the consumer's own topic, so a copy forwarded from a producer must not carry them.
+        var action = TopologyDescriptor.ForwardAction("CrmEndpoint", "ErpEndpoint");
+
+        Assert.AreEqual(
+            "SET user.From = 'CrmEndpoint'; SET user.EventId = newid(); SET user.To = 'ErpEndpoint'; REMOVE user.DeferralSequence; REMOVE user.InboxMessageId;",
+            action);
+    }
+
+    [TestMethod]
+    public void ForwardAction_fits_the_Service_Bus_rule_action_limit_for_the_longest_topic_names()
+    {
+        // Service Bus rejects a rule action longer than 1,024 characters or with more than 32
+        // statements; a topic name can be 260 characters.
+        var action = TopologyDescriptor.ForwardAction(new string('p', 260), new string('c', 260));
+
+        Assert.IsTrue(action.Length <= 1024, $"The action is {action.Length} characters");
+        Assert.IsTrue(action.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Length <= 32);
+    }
+
+    [TestMethod]
+    public async Task ApplyAsync_RealNamespace_UpdatesAForwarderRuleThatStillHasTheOldAction()
+    {
+        // An existing namespace has forwarder rules whose action only re-stamps the message.
+        // nb topology apply has to bring them to the current action without a gap in forwarding.
+        var client = new RecordingAdministrationClient();
+        var sut = CreateProvisioner(client, CrmErpPlatform(), RealNamespaceConnectionString);
+        await sut.ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None);
+        const string previousAction = "SET user.From = 'CrmEndpoint'; SET user.EventId = newid(); SET user.To = 'ErpEndpoint';";
+        client.SeedRule("CrmEndpoint", "ErpEndpoint", ServiceBusModelFactory.RuleProperties(
+            "ContactCreated", new SqlRuleFilter(NewContactCreatedFilter), new SqlRuleAction(previousAction)));
+        client.ResetRecords();
+
+        await sut.ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None);
+
+        var updated = Assert.ContainsSingle(client.UpdatedRules);
+        Assert.AreEqual(("CrmEndpoint", "ErpEndpoint", "ContactCreated"), (updated.TopicName, updated.SubscriptionName, updated.RuleName));
+        Assert.AreEqual(TopologyDescriptor.ForwardAction("CrmEndpoint", "ErpEndpoint"), updated.Action, StringComparer.Ordinal);
+        Assert.Contains("REMOVE user.DeferralSequence", updated.Action);
+
+        client.ResetRecords();
+        await sut.ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None);
+        Assert.IsEmpty(client.UpdatedRules, "A second apply changes nothing");
+    }
+
+    [TestMethod]
     public async Task ApplyAsync_Emulator_RecreatesMismatchedRule()
     {
         // The emulator's admin endpoint rejects a PUT for a rule that exists, so it keeps
@@ -307,8 +357,9 @@ public sealed class ServiceBusTopologyProvisionerTests
         client.SeedRule("orders", "orders", ServiceBusModelFactory.RuleProperties("to-orders", new SqlRuleFilter("user.To = 'orders'")));
         client.SeedRule("orders", "orders-reply", ServiceBusModelFactory.RuleProperties("ReplyFilter", new SqlRuleFilter("user.To = 'orders-reply'")));
         client.SeedRule("orders", Constants.ResolverId, ServiceBusModelFactory.RuleProperties("from-orders", new SqlRuleFilter($"user.To = '{Constants.ResolverId}'"),
-            new SqlRuleAction("SET user.From = 'orders'")));
-        client.SeedRule("orders", Constants.ResolverId, ServiceBusModelFactory.RuleProperties("to-orders", new SqlRuleFilter("user.To = 'orders'")));
+            new SqlRuleAction("SET user.From = 'orders'; SET user.NimBusSource = 'orders'")));
+        client.SeedRule("orders", Constants.ResolverId, ServiceBusModelFactory.RuleProperties("to-orders", new SqlRuleFilter("user.To = 'orders'"),
+            new SqlRuleAction("SET user.NimBusSource = 'orders'")));
         client.SeedRule("orders", "orders", ServiceBusModelFactory.RuleProperties("continuation", new SqlRuleFilter($"user.To = '{Constants.ContinuationId}'"),
             new SqlRuleAction($"SET user.To = 'orders'; SET user.From = '{Constants.ContinuationId}'")));
         client.SeedRule("orders", "orders", ServiceBusModelFactory.RuleProperties("retry", new SqlRuleFilter($"user.To = '{Constants.RetryId}'"),
@@ -718,6 +769,87 @@ public sealed class ServiceBusTopologyProvisionerTests
             requiresSession: false, forwardTo: string.Empty, status: EntityStatus.Active, userMetadata: userMetadata));
     }
 
+    [TestMethod]
+    public async Task ApplyAsync_MigratesThePreviousResolverFanoutRulesInPlace()
+    {
+        // Security finding M1: both fan-out rules now stamp NimBusSource. A namespace laid down
+        // by an earlier release has from-X setting only From and to-X with no action.
+        var client = new RecordingAdministrationClient();
+        await ApplyAsync(client, ContactForwardPlatform());
+        foreach (var endpoint in new[] { "CrmEndpoint", "ErpEndpoint" })
+        {
+            client.SeedRule(endpoint, Constants.ResolverId, ServiceBusModelFactory.RuleProperties(
+                $"from-{endpoint}", new SqlRuleFilter($"user.To = '{Constants.ResolverId}'"), new SqlRuleAction($"SET user.From = '{endpoint}'")));
+            client.SeedRule(endpoint, Constants.ResolverId, ServiceBusModelFactory.RuleProperties(
+                $"to-{endpoint}", new SqlRuleFilter($"user.To = '{endpoint}'")));
+        }
+        client.ResetRecords();
+
+        await ApplyAsync(client, ContactForwardPlatform());
+
+        Assert.IsEmpty(client.DeletedSubscriptions, "The fan-out subscription must not be recreated.");
+        Assert.IsEmpty(client.CreatedSubscriptions);
+        Assert.IsEmpty(client.DeletedRules);
+        Assert.IsEmpty(client.CreatedRules);
+        Assert.HasCount(4, client.UpdatedRules);
+        foreach (var endpoint in new[] { "CrmEndpoint", "ErpEndpoint" })
+        {
+            var from = Assert.ContainsSingle(rule => rule.TopicName == endpoint && rule.RuleName == $"from-{endpoint}", client.UpdatedRules);
+            Assert.AreEqual(Constants.ResolverId, from.SubscriptionName);
+            Assert.AreEqual($"user.To = '{Constants.ResolverId}'", from.Filter, StringComparer.Ordinal);
+            Assert.AreEqual($"SET user.From = '{endpoint}'; SET user.NimBusSource = '{endpoint}'", from.Action, StringComparer.Ordinal);
+
+            var to = Assert.ContainsSingle(rule => rule.TopicName == endpoint && rule.RuleName == $"to-{endpoint}", client.UpdatedRules);
+            Assert.AreEqual(Constants.ResolverId, to.SubscriptionName);
+            Assert.AreEqual($"user.To = '{endpoint}'", to.Filter, StringComparer.Ordinal);
+            Assert.AreEqual($"SET user.NimBusSource = '{endpoint}'", to.Action, StringComparer.Ordinal);
+        }
+
+        client.ResetRecords();
+        await ApplyAsync(client, ContactForwardPlatform());
+
+        Assert.IsEmpty(client.UpdatedRules, "A second apply changes no rule.");
+        Assert.IsEmpty(client.CreatedRules);
+        Assert.IsEmpty(client.DeletedRules);
+        Assert.IsEmpty(client.CreatedSubscriptions);
+        Assert.IsEmpty(client.DeletedSubscriptions);
+    }
+
+    [TestMethod]
+    public async Task ApplyAsync_CreatesTheReplyForwarderOnAnExistingNamespace()
+    {
+        // ErpEndpoint consumes what CrmEndpoint produces, so ErpEndpoint replies to CrmEndpoint
+        // through its own topic: ErpEndpoint's topic carries CrmEndpoint-reply → CrmEndpoint.
+        var client = new RecordingAdministrationClient();
+        await ApplyAsync(client, ContactForwardPlatform());
+        // An earlier release never laid the forwarder down.
+        await client.DeleteRuleAsync("ErpEndpoint", "CrmEndpoint-reply", "reply-CrmEndpoint");
+        await client.DeleteSubscriptionAsync("ErpEndpoint", "CrmEndpoint-reply");
+        client.ResetRecords();
+
+        await ApplyAsync(client, ContactForwardPlatform());
+
+        var created = Assert.ContainsSingle(client.CreatedSubscriptions);
+        Assert.AreEqual(("ErpEndpoint", "CrmEndpoint-reply"), (created.TopicName, created.SubscriptionName));
+        Assert.IsFalse(created.RequiresSession);
+        Assert.AreEqual("CrmEndpoint", created.ForwardTo);
+        var rule = Assert.ContainsSingle(client.CreatedRules);
+        Assert.AreEqual(("ErpEndpoint", "CrmEndpoint-reply", "reply-CrmEndpoint"), (rule.TopicName, rule.SubscriptionName, rule.Rule.Name));
+        Assert.AreEqual("user.To = 'CrmEndpoint-reply'", ((SqlRuleFilter)rule.Rule.Filter).SqlExpression, StringComparer.Ordinal);
+        Assert.AreEqual("SET user.From = 'ErpEndpoint'", ((SqlRuleAction)rule.Rule.Action).SqlExpression, StringComparer.Ordinal);
+        Assert.DoesNotContain(subscription => subscription.SubscriptionName == "ErpEndpoint-reply" && subscription.ForwardTo is not null, client.CreatedSubscriptions);
+
+        client.ResetRecords();
+        await ApplyAsync(client, ContactForwardPlatform());
+
+        Assert.IsEmpty(client.CreatedSubscriptions, "A second apply changes nothing.");
+        Assert.IsEmpty(client.UpdatedSubscriptions);
+        Assert.IsEmpty(client.DeletedSubscriptions);
+        Assert.IsEmpty(client.CreatedRules);
+        Assert.IsEmpty(client.UpdatedRules);
+        Assert.IsEmpty(client.DeletedRules);
+    }
+
     /// <summary>CrmEndpoint publishes ContactCreated, ErpEndpoint consumes it: one forwarder.</summary>
     private static TestPlatform ContactForwardPlatform() => new(
         new EventEndpoint("CrmEndpoint", produces: new[] { "ContactCreated" }, consumes: Array.Empty<string>()),
@@ -744,9 +876,10 @@ public sealed class ServiceBusTopologyProvisionerTests
             forwardDeadLetteredMessagesTo: string.Empty,
             userMetadata: userMetadata);
 
-    // ───────────────────────── Routing keys (Spec 045) ─────────────────────────
+    // ───────────────────────── Routing keys ─────────────────────────
 
     [RoutingKey(nameof(Instance))]
+    [SessionKey(nameof(Instance))]
     public sealed class RoutedCustomerCreated : Event
     {
         public string Instance { get; set; } = "";
@@ -798,7 +931,7 @@ public sealed class ServiceBusTopologyProvisionerTests
     public async Task ApplyAsync_UnmatchedConsumerWithoutKeyedConsumers_KeepsThePlainFilter()
     {
         // Keyed events must keep flowing between "publishers stamp keys" and "the first
-        // instance endpoint exists" (Spec 045 §4, last row of the filter table).
+        // instance endpoint exists".
         var client = new RecordingAdministrationClient();
 
         await ApplyAsync(client, RoutedPlatform(new Dictionary<string, string[]>()));

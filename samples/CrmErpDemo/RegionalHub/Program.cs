@@ -1,11 +1,12 @@
 using CrmErpDemo.Contracts.Endpoints;
+using CrmErpDemo.Contracts.Hosting;
 using CrmErpDemo.Contracts.Events;
 using NimBus.Core.Extensions;
 using NimBus.Core.Pipeline;
 using NimBus.SDK.Extensions;
 using RegionalHub.Handlers;
 
-// Regional hub adapter — the routing-keys showcase (Spec 045, docs/routing-keys.md).
+// Regional hub adapter — the routing-keys showcase (docs/routing-keys.md).
 //
 // One adapter, several instances: the AppHost starts this project once per hub and tells each
 // instance which endpoint it is (RegionalHub__Endpoint). CRM account events carry their country
@@ -61,6 +62,8 @@ builder.Services.AddNimBusReceiver(opts =>
 {
     opts.TopicName = hub.EndpointId;
     opts.SubscriptionName = hub.EndpointId;
+    // The SDK defaults stay unless Receiver__* overrides them (only the load-test switch does).
+    ReceiverSettings.Apply(opts, builder.Configuration);
 });
 builder.Services.AddNimBusDeferredProcessorHostedService(hub.EndpointId);
 

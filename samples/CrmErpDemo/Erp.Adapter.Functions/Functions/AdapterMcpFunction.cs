@@ -7,7 +7,7 @@ using NimBus.Adapter.Mcp;
 namespace Erp.Adapter.Functions.Functions;
 
 /// <summary>
-/// The ERP adapter's read-only MCP server (Spec 051 §7) at <c>/api/mcp</c>. Anonymous at the
+/// The ERP adapter's read-only MCP server at <c>/api/mcp</c>. Anonymous at the
 /// Functions level: <see cref="AdapterMcpHandler"/> validates the caller's Entra token itself.
 /// </summary>
 /// <remarks>

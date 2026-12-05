@@ -12,13 +12,13 @@ namespace NimBus.ServiceBus.Provisioning;
 public sealed record ExpectedRule(string Name, string Filter, string? Action = null)
 {
     /// <summary>
-    /// The routing-key shape of a forward rule (Spec 045), or null for a rule that doesn't
+    /// The routing-key shape of a forward rule, or null for a rule that doesn't
     /// filter on a routing key. The provisioner uses it to widen a rule before narrowing it.
     /// </summary>
     public RoutingRule? Routing { get; init; }
 }
 
-/// <summary>How a forward rule filters on the routing key (Spec 045).</summary>
+/// <summary>How a forward rule filters on the routing key.</summary>
 public enum RoutingRuleMode
 {
     /// <summary>The consumer takes only the listed keys.</summary>
@@ -29,7 +29,7 @@ public enum RoutingRuleMode
 }
 
 /// <summary>
-/// The routing-key part of a forward rule (Spec 045). For <see cref="RoutingRuleMode.Keyed"/>,
+/// The routing-key part of a forward rule. For <see cref="RoutingRuleMode.Keyed"/>,
 /// <see cref="Keys"/> are the keys the consumer takes; for <see cref="RoutingRuleMode.Unmatched"/>,
 /// the keys other consumers claim, which the rule excludes. Keys are distinct and in ordinal order.
 /// </summary>
@@ -54,7 +54,7 @@ public sealed record RoutingRule(RoutingRuleMode Mode, IReadOnlyList<string> Key
 }
 
 /// <summary>
-/// One event type a consumer takes from a producer, with its routing-key shape (Spec 045);
+/// One event type a consumer takes from a producer, with its routing-key shape;
 /// <paramref name="Routing"/> is null for an unkeyed consumer.
 /// </summary>
 /// <param name="EventTypeId">The event type id; also the forward rule's name.</param>
@@ -118,7 +118,7 @@ public static class TopologyDescriptor
     /// <summary>Suffix of the per-endpoint request/reply subscription.</summary>
     public const string ReplySubscriptionSuffix = "-reply";
 
-    /// <summary>Subscription-name prefix for dynamically-typed forwards (spec 022 D5).</summary>
+    /// <summary>Subscription-name prefix for dynamically-typed forwards.</summary>
     public const string DynamicForwardPrefix = "AgentDyn-";
 
     /// <summary>
@@ -175,7 +175,7 @@ public static class TopologyDescriptor
     public static string ForwardFilter(string eventTypeId) =>
         $"user.EventTypeId = '{eventTypeId}' AND user.MessageType = '{nameof(MessageType.EventRequest)}' AND user.From IS NULL";
 
-    // ───────────────────────── Routing keys (Spec 045) ─────────────────────────
+    // ───────────────────────── Routing keys ─────────────────────────
 
     /// <summary>The Service Bus SQL filter limit.</summary>
     public const int MaxFilterLength = 1024;
@@ -265,7 +265,7 @@ public static class TopologyDescriptor
 
     /// <summary>
     /// The filter a forward rule holds between the widen and narrow passes of
-    /// <c>nb topology apply</c> (Spec 045 §4): it takes every message either the existing or
+    /// <c>nb topology apply</c>: it takes every message either the existing or
     /// the final filter takes, so no message is unrouted while keys move. A keyed rule takes
     /// the union of old and new keys; an unmatched rule excludes only the keys excluded both
     /// before and after. An existing filter not in canonical form, or a change of mode, widens
@@ -368,10 +368,18 @@ public static class TopologyDescriptor
     /// <summary>
     /// Action for a forwarder rule: re-stamps the message as coming from the
     /// producing endpoint and addressed to the consumer, with a fresh EventId per
-    /// fan-out copy.
+    /// fan-out copy, and removes the replay state a publisher could have set.
     /// </summary>
+    /// <remarks>
+    /// The consumer reads <c>DeferralSequence</c> and <c>InboxMessageId</c> as the marks of a
+    /// replayed parked message: the first advances its session's replay position, either lets
+    /// the message pass the replay guard, and the second is the id its inbox records. Only the
+    /// consumer's own deferred processor and retry path set them, on the consumer's own topic.
+    /// Everything else on a forwarded copy is the publisher's, so the copy must not carry them.
+    /// </remarks>
     public static string ForwardAction(string producerEndpointId, string consumerEndpointId) =>
-        $"SET user.From = '{producerEndpointId}'; SET user.EventId = newid(); SET user.To = '{consumerEndpointId}';";
+        $"SET user.From = '{producerEndpointId}'; SET user.EventId = newid(); SET user.To = '{consumerEndpointId}'; " +
+        $"REMOVE user.{nameof(UserPropertyName.DeferralSequence)}; REMOVE user.{nameof(UserPropertyName.InboxMessageId)};";
 
     /// <summary>Action re-addressing a control message (continuation, retry) to the endpoint.</summary>
     public static string RedirectAction(string endpointId, string fromId) =>
@@ -418,9 +426,20 @@ public static class TopologyDescriptor
     }
 
     /// <summary>
+    /// The action that stamps <see cref="UserPropertyName.NimBusSource"/> with the endpoint
+    /// whose topic a message was sent to. A rule action overwrites whatever the sender put in
+    /// the property, so the Resolver can trust it (security finding M1).
+    /// </summary>
+    /// <param name="endpointId">The endpoint that owns the topic.</param>
+    public static string SourceStampAction(string endpointId) =>
+        $"SET user.{nameof(UserPropertyName.NimBusSource)} = '{endpointId}'";
+
+    /// <summary>
     /// The resolver fan-out subscription on an endpoint topic. Auto-forwards every
     /// audited message on to the Resolver topic — a second copy of <em>everything</em>,
-    /// so a flood shows up here as well as on the consumer.
+    /// so a flood shows up here as well as on the consumer. Both rules stamp
+    /// <see cref="UserPropertyName.NimBusSource"/> with the topic's endpoint, so the Resolver
+    /// can refuse a message that claims another endpoint.
     /// </summary>
     public static ExpectedSubscription ResolverFanoutSubscription(string endpointId) =>
         new(
@@ -432,9 +451,35 @@ public static class TopologyDescriptor
                 new ExpectedRule(
                     $"from-{endpointId}",
                     ToFilter(Constants.ResolverId),
-                    $"SET user.From = '{endpointId}'"),
-                new ExpectedRule($"to-{endpointId}", ToFilter(endpointId)),
+                    $"SET user.From = '{endpointId}'; {SourceStampAction(endpointId)}"),
+                new ExpectedRule($"to-{endpointId}", ToFilter(endpointId), SourceStampAction(endpointId)),
             });
+
+    /// <summary>
+    /// The reply forwarder on a responder's topic: a responder sends its reply to its own
+    /// topic, and this subscription forwards it to the requester's topic, where it lands in the
+    /// requester's <c>{requester}-reply</c> subscription. The filter pins <c>To</c> to that
+    /// reply subscription and the action stamps <c>From</c> with the responder, so the
+    /// forwarded copy matches no endpoint, fan-out, deferral or event-forward rule on the
+    /// requester's topic. A worker therefore needs Send on its own topic only.
+    /// </summary>
+    /// <param name="requesterEndpointId">The endpoint the reply is for; also the subscription's name prefix and forward target.</param>
+    /// <param name="responderEndpointId">The endpoint whose topic carries the subscription.</param>
+    public static ExpectedSubscription ReplyForwarderSubscription(string requesterEndpointId, string responderEndpointId)
+    {
+        var name = requesterEndpointId + ReplySubscriptionSuffix;
+        return new ExpectedSubscription(
+            name,
+            RequiresSession: false,
+            ForwardTo: requesterEndpointId,
+            Rules: new[]
+            {
+                new ExpectedRule(
+                    $"reply-{requesterEndpointId}",
+                    ToFilter(name),
+                    $"SET user.From = '{responderEndpointId}'"),
+            });
+    }
 
     /// <summary>
     /// The Deferred subscription — sessions on, holds messages parked behind a
@@ -494,7 +539,7 @@ public static class TopologyDescriptor
 
     /// <summary>
     /// The forwarder subscription a producing topic carries for one consuming endpoint, with
-    /// each event type's routing-key shape (Spec 045). Rule names are the event type ids, so a
+    /// each event type's routing-key shape. Rule names are the event type ids, so a
     /// change of keys updates a rule in place.
     /// </summary>
     public static ExpectedSubscription ConsumerForwarderSubscription(
@@ -520,7 +565,7 @@ public static class TopologyDescriptor
     }
 
     /// <summary>
-    /// The forwarder subscription for dynamically-typed events (spec 022 D5), which
+    /// The forwarder subscription for dynamically-typed events, which
     /// the compiled producer/consumer loop cannot derive.
     /// </summary>
     public static ExpectedSubscription DynamicForwardSubscription(
@@ -546,7 +591,8 @@ public static class TopologyDescriptor
     /// Every subscription expected on an endpoint's own topic: the endpoint's own
     /// consumer subscription, its reply subscription, the resolver fan-out, Deferred,
     /// DeferredProcessor, one forwarder per endpoint consuming something this
-    /// endpoint produces, and one per dynamic forward out of it.
+    /// endpoint produces, one per dynamic forward out of it, and one reply forwarder per
+    /// endpoint whose topic forwards to this one.
     /// </summary>
     public static IReadOnlyList<ExpectedSubscription> ForEndpointTopic(
         IEndpoint endpoint,
@@ -571,7 +617,7 @@ public static class TopologyDescriptor
         // produces itself is excluded: it would collide with its own terminal
         // subscription above, and Service Bus rejects a subscription forwarding to its
         // own topic anyway.
-        // Each rule carries the consumer's routing-key shape for that event type (Spec 045).
+        // Each rule carries the consumer's routing-key shape for that event type.
         var eventTypesByConsumer = new Dictionary<string, List<ForwardedEventType>>(StringComparer.Ordinal);
         foreach (var eventType in endpoint.EventTypesProduced.OrderBy(eventType => eventType.Id, StringComparer.Ordinal))
         {
@@ -622,7 +668,31 @@ public static class TopologyDescriptor
             .OrderBy(pair => pair.Key, StringComparer.Ordinal)
             .Select(pair => DynamicForwardSubscription(pair.Value.Source, pair.Key, pair.Value.EventTypeIds)));
 
+        // Replies travel back the way requests came: every endpoint whose topic forwards to
+        // this one may send it a request, so this topic carries a reply forwarder to it. The
+        // platform model can't tell request types from event types, so every such pair gets one.
+        subscriptions.AddRange(RequestersOf(endpoint, platform)
+            .Select(requester => ReplyForwarderSubscription(requester, endpoint.Id)));
+
         return subscriptions;
+    }
+
+    // Declared endpoints, other than the responder itself, whose topic carries a forwarder to
+    // it: a consumer forwarder (they produce what it consumes) or a dynamic forward.
+    private static IEnumerable<string> RequestersOf(IEndpoint responder, IPlatform platform)
+    {
+        return platform.Endpoints
+            .Where(candidate => !string.Equals(candidate.Id, responder.Id, StringComparison.OrdinalIgnoreCase))
+            .Where(candidate =>
+                // The same consumer lookup ForEndpointTopic lays the event forwarders down from.
+                candidate.EventTypesProduced.Any(eventType =>
+                    platform.GetConsumers(eventType).Any(consumer => string.Equals(consumer.Id, responder.Id, StringComparison.Ordinal)))
+                || platform.DynamicForwards.Any(forward =>
+                    string.Equals(forward.SourceEndpoint, candidate.Id, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(forward.TargetEndpoint, responder.Id, StringComparison.OrdinalIgnoreCase)))
+            .Select(candidate => candidate.Id)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(id => id, StringComparer.Ordinal);
     }
 
     // ───────────────────────── System topic ─────────────────────────

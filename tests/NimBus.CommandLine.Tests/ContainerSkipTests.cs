@@ -30,9 +30,10 @@ public sealed class ContainerSkipTests
         var manager = new RecordingManagerClient();
 
         // The store fails on any write: the Resolver records Skipped from the endpoint's SkipResponse.
-        var sent = await Container.SendSkipRequests(manager, store.Store, Endpoint, Failed, before: null);
+        var outcome = await Container.SendSkipRequests(manager, store.Store, Endpoint, Failed, before: null);
 
-        Assert.AreEqual(2, sent);
+        Assert.AreEqual(2, outcome.Succeeded);
+        Assert.AreEqual(0, outcome.ExitCode);
         Assert.AreSequenceEqual(
             new[]
             {
@@ -49,9 +50,10 @@ public sealed class ContainerSkipTests
         store.SeedFailed("evt-1");
         var manager = new RecordingManagerClient();
 
-        var sent = await Container.SendSkipRequests(manager, store.Store, Endpoint, Failed, before: DateTime.UtcNow.AddHours(-1));
+        var outcome = await Container.SendSkipRequests(manager, store.Store, Endpoint, Failed, before: DateTime.UtcNow.AddHours(-1));
 
-        Assert.AreEqual(0, sent);
+        Assert.AreEqual(0, outcome.Attempted);
+        Assert.AreEqual(0, outcome.ExitCode);
         Assert.IsEmpty(manager.Calls);
     }
 
@@ -63,10 +65,13 @@ public sealed class ContainerSkipTests
         store.SeedFailed("evt-2");
         var manager = new RecordingManagerClient { FailFor = "evt-1" };
 
-        var sent = await Container.SendSkipRequests(manager, store.Store, Endpoint, Failed, before: null);
+        var outcome = await Container.SendSkipRequests(manager, store.Store, Endpoint, Failed, before: null);
 
-        Assert.AreEqual(1, sent);
+        Assert.AreEqual(1, outcome.Succeeded);
+        Assert.AreEqual(1, outcome.Failed);
         Assert.AreEqual("evt-2", Assert.ContainsSingle(manager.Calls).EventId);
+        // A partial failure exits non-zero, so a script notices that a skip did not go out.
+        Assert.AreEqual(ExitCodes.PartialFailure, outcome.ExitCode);
     }
 
     // A skip settles none of these: a Deferred event's parked copy replays and runs once its

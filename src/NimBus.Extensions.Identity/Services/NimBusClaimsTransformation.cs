@@ -5,11 +5,15 @@ using Microsoft.AspNetCore.Identity;
 namespace NimBus.Extensions.Identity.Services;
 
 /// <summary>
-/// Maps ASP.NET Core Identity claims to the claim types that
-/// <c>EndpointAuthorizationService</c> already checks (oid, name, groups).
-/// This allows Identity users to work with existing NimBus authorization
-/// without any changes to the authorization service.
+/// Maps ASP.NET Core Identity claims to the claim types the WebApp reads for an Entra sign-in:
+/// <c>oid</c> and <c>groups</c> for authorization, <c>name</c> for display and audit. This allows
+/// Identity users to work with existing NimBus authorization without any changes to the
+/// authorization service.
 /// </summary>
+/// <remarks>
+/// <c>name</c> carries the display name the user chose and grants nothing: access-control entries
+/// are matched against the account's email (the Identity user name and email claims) and its id.
+/// </remarks>
 public class NimBusClaimsTransformation : IClaimsTransformation
 {
     public Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal)

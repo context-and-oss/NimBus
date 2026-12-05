@@ -1,5 +1,6 @@
 #pragma warning disable CA1707, CA2007
 using Azure.Messaging.ServiceBus;
+using Grpc.Core;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -57,14 +58,20 @@ public class TransientAbandonTests
         session.TransientRetryDelayPolicy = deliveryCount =>
         {
             requestedFor = deliveryCount;
-            args.Operations.Add("wait");
-            return TimeSpan.FromMilliseconds(1);
+            return TimeSpan.FromMilliseconds(150);
         };
 
-        await new MessageContext(new ServiceBusMessage(args.Message), session).Abandon(new TransientException("transient"));
+        var abandonTask = new MessageContext(new ServiceBusMessage(args.Message), session)
+            .Abandon(new TransientException("transient"));
+
+        await Task.Delay(30);
+        Assert.IsFalse(abandonTask.IsCompleted);
+        Assert.AreEqual(0, args.Operations.Count);
+
+        await abandonTask.WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.AreEqual(3, requestedFor);
-        CollectionAssert.AreEqual(new[] { "wait", "abandon", "release" }, args.Operations);
+        CollectionAssert.AreEqual(new[] { "abandon", "release" }, args.Operations);
     }
 
     [TestMethod]
@@ -72,14 +79,92 @@ public class TransientAbandonTests
     public async Task Abandon_OnProcessor_StoppingProcessorCutsTheBackoffShort()
     {
         using var stopping = new CancellationTokenSource();
-        await stopping.CancelAsync();
         var args = new RecordingSessionArgs(Message(deliveryCount: 1), stopping.Token);
-        var session = new ServiceBusSession(args) { TransientRetryDelayPolicy = _ => Timeout.InfiniteTimeSpan };
+        var session = new ServiceBusSession(args) { TransientRetryDelayPolicy = _ => TimeSpan.FromMinutes(1) };
 
-        await new MessageContext(new ServiceBusMessage(args.Message), session).Abandon(new TransientException("transient"));
+        var abandonTask = new MessageContext(new ServiceBusMessage(args.Message), session)
+            .Abandon(new TransientException("transient"));
+
+        await Task.Delay(30);
+        Assert.IsFalse(abandonTask.IsCompleted);
+        Assert.AreEqual(0, args.Operations.Count);
+
+        await stopping.CancelAsync();
+        await abandonTask.WaitAsync(TimeSpan.FromSeconds(5));
 
         CollectionAssert.AreEqual(new[] { "abandon", "release" }, args.Operations);
         Assert.AreEqual(CancellationToken.None, args.AbandonCancellationToken, "The abandon itself must not observe the stopping token.");
+    }
+
+    [TestMethod]
+    [Timeout(10_000)]
+    public async Task ServiceBusAdapter_FunctionsInvocationCancellation_CutsBackoffShort()
+    {
+        using var cts = new CancellationTokenSource();
+        var operations = new List<string>();
+        var messageActions = new RecordingMessageActions(operations);
+        var sessionActions = new RecordingSessionActions(operations);
+        var received = Message(deliveryCount: 6);
+        using var adapter = new ServiceBusAdapter(new ThrowingHandler(new TransientException("transient")));
+
+        var handleTask = adapter.Handle(received, messageActions, sessionActions, cts.Token);
+
+        await Task.Delay(50);
+        Assert.IsFalse(handleTask.IsCompleted);
+        Assert.AreEqual(0, operations.Count);
+
+        await cts.CancelAsync();
+        await handleTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        CollectionAssert.AreEqual(new[] { "abandon", "release" }, operations);
+        Assert.AreSame(received, messageActions.AbandonedMessage);
+        Assert.AreEqual(CancellationToken.None, messageActions.AbandonCancellationToken);
+        Assert.AreEqual(CancellationToken.None, sessionActions.ReleaseCancellationToken);
+    }
+
+    [TestMethod]
+    public async Task Abandon_OnFunctionsWorker_WhenBothAbandonAndReleaseFail_PreservesAbandonFailureAndRetainsReleaseFailure()
+    {
+        var operations = new List<string>();
+        var abandonRpc = new RpcException(new Status(StatusCode.Unknown,
+            "Azure.Messaging.ServiceBus.ServiceBusException: The service is busy. (ServiceBusy). " +
+            "For troubleshooting information, see https://aka.ms/azsdk/net/servicebus/exceptions/troubleshoot."));
+        var releaseRpc = new RpcException(new Status(StatusCode.Unavailable, "host unavailable"));
+        var messageActions = new RecordingMessageActions(operations) { AbandonException = abandonRpc };
+        var sessionActions = new RecordingSessionActions(operations) { ReleaseException = releaseRpc };
+        var received = Message(deliveryCount: 1);
+        var session = NoWait(new ServiceBusSession(messageActions, sessionActions, null, null, "session-1"));
+
+        var aggregate = await Assert.ThrowsExactlyAsync<AggregateException>(() =>
+            new MessageContext(new ServiceBusMessage(received), session).Abandon(new TransientException("transient")));
+
+        CollectionAssert.AreEqual(new[] { "abandon", "release" }, operations);
+        Assert.AreEqual(2, aggregate.InnerExceptions.Count);
+        var primary = Assert.IsInstanceOfType<ServiceBusException>(aggregate.InnerExceptions[0]);
+        Assert.AreEqual(ServiceBusFailureReason.ServiceBusy, primary.Reason);
+        Assert.AreSame(releaseRpc, aggregate.InnerExceptions[1]);
+    }
+
+    [TestMethod]
+    public async Task Abandon_OnFunctionsWorker_WhenAbandonHitsSessionLockLostAndReleaseFails_SwallowsSessionLockLost()
+    {
+        var operations = new List<string>();
+        var messageActions = new RecordingMessageActions(operations)
+        {
+            AbandonException = new RpcException(new Status(StatusCode.Unknown,
+                "Azure.Messaging.ServiceBus.ServiceBusException: The session lock was lost. (SessionLockLost). " +
+                "For troubleshooting information, see https://aka.ms/azsdk/net/servicebus/exceptions/troubleshoot.")),
+        };
+        var sessionActions = new RecordingSessionActions(operations)
+        {
+            ReleaseException = new RpcException(new Status(StatusCode.Unavailable, "host unavailable")),
+        };
+        var received = Message(deliveryCount: 1);
+        var session = NoWait(new ServiceBusSession(messageActions, sessionActions, null, null, "session-1"));
+
+        await new MessageContext(new ServiceBusMessage(received), session).Abandon(new TransientException("transient"));
+
+        CollectionAssert.AreEqual(new[] { "abandon", "release" }, operations);
     }
 
     [TestMethod]
@@ -183,11 +268,16 @@ public class TransientAbandonTests
 
         public ServiceBusReceivedMessage? AbandonedMessage { get; private set; }
 
+        public CancellationToken AbandonCancellationToken { get; private set; }
+
+        public Exception? AbandonException { get; set; }
+
         public override Task AbandonMessageAsync(ServiceBusReceivedMessage message, IDictionary<string, object>? propertiesToModify = null, CancellationToken cancellationToken = default)
         {
             _operations.Add("abandon");
             AbandonedMessage = message;
-            return Task.CompletedTask;
+            AbandonCancellationToken = cancellationToken;
+            return AbandonException is null ? Task.CompletedTask : Task.FromException(AbandonException);
         }
     }
 
@@ -197,10 +287,15 @@ public class TransientAbandonTests
 
         public RecordingSessionActions(List<string> operations) => _operations = operations;
 
+        public CancellationToken ReleaseCancellationToken { get; private set; }
+
+        public Exception? ReleaseException { get; set; }
+
         public override Task ReleaseSession(CancellationToken cancellationToken = default)
         {
             _operations.Add("release");
-            return Task.CompletedTask;
+            ReleaseCancellationToken = cancellationToken;
+            return ReleaseException is null ? Task.CompletedTask : Task.FromException(ReleaseException);
         }
     }
 }

@@ -10,17 +10,24 @@ export interface ITableBodyAction {
   // Optional one-liner shown under the name when actions are presented in
   // the row actions modal (DataTable rowActions="menu").
   description?: string;
+  disabled?: boolean;
   onClick: () => boolean;
 }
 
 export interface ITableHeadAction {
   name: string;
+  /** Disables the header action statically or for the currently selected rows. */
+  disabled?: boolean | ((selectedRows: ITableRow[]) => boolean);
+  /** Optional tooltip explaining why the action is disabled (also disables when non-empty). */
+  disabledReason?: string | ((selectedRows: ITableRow[]) => string | undefined);
   onClick: (selectedRows: ITableRow[]) => boolean;
 }
 
 export interface ITableRow {
   id: string;
   route?: string;
+  /** Optional click handler for plain row clicks (Ctrl/Cmd/middle click still opens `route`). */
+  onClick?: (row: ITableRow) => void;
   data: Map<string, ITableData>;
   bodyActions?: ITableBodyAction[];
   hoverText?: string;

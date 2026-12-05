@@ -65,7 +65,7 @@ public sealed class DurableStoreConformanceTests
     [DataRow("cosmos")]
     public async Task Bulk_Read_Returns_Latest_Completed_Result_And_Normalized_Operation_State(string provider)
     {
-        // Spec 043 §5 and §8.1: one bulk read returns, per failure, the latest completed result,
+        // One bulk read returns, per failure, the latest completed result,
         // the latest operation's state (expired active normalizes to an unknown outcome), and
         // tombstones; absent ids are simply missing from the result.
         await using var fixture = await StoreFixture.CreateAsync(provider);
@@ -103,7 +103,7 @@ public sealed class DurableStoreConformanceTests
     [DataRow("cosmos")]
     public async Task Bulk_Read_Reports_Missing_Storage_As_Unavailable_Not_Empty(string provider)
     {
-        // A missing table or container is "unavailable", never "no classifications" (spec 043 §8.1).
+        // A missing table or container is "unavailable", never "no classifications".
         await using var fixture = await StoreFixture.CreateAsync(provider, provisionStorage: false);
         var reader = new FailureClassificationReader(new TestIntelligenceHost(), fixture.First,
             System.Reflection.DispatchProxy.Create<NimBus.MessageStore.Abstractions.IMessageTrackingStore, MessageSource>());
@@ -120,7 +120,7 @@ public sealed class DurableStoreConformanceTests
     [DataRow("cosmos")]
     public async Task Agent_Recordings_Round_Trip_Their_New_Fields_Beside_Version_One_Results(string provider)
     {
-        // Spec 044 §6.4: the new fields are optional members of the JSON document; no migration.
+        // The new fields are optional members of the JSON document; no migration.
         await using var fixture = await StoreFixture.CreateAsync(provider);
         var store = fixture.First;
         var id = Guid.NewGuid().ToString("D");

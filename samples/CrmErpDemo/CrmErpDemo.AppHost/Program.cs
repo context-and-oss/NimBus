@@ -1,6 +1,11 @@
 using Aspire.Hosting.Azure;
 using Aspire.Hosting.Dotnet;
+using Azure.Provisioning;
+using Azure.Provisioning.AppContainers;
+using Azure.Provisioning.ApplicationInsights;
+using Azure.Provisioning.OperationalInsights;
 using Azure.Provisioning.Sql;
+using CrmErpDemo.AppHost;
 using Microsoft.Extensions.Configuration;
 
 var builder = DistributedApplication.CreateBuilder(args);
@@ -14,7 +19,7 @@ var isPublish = builder.ExecutionContext.IsPublishMode;
 // footer shows the NimBus version instead of the repository's 0.0.0 placeholder.
 if (isPublish)
 {
-    CrmErpDemo.AppHost.DemoBuildVersion.Apply(builder.AppHostDirectory);
+    DemoBuildVersion.Apply(builder.AppHostDirectory);
 }
 
 // NimBus storage provider toggle. Accepts the same flag names as the slim
@@ -42,6 +47,21 @@ if (isPublish && storageProvider != "sqlserver")
     throw new InvalidOperationException("The Azure deployment provisions Azure SQL; publish with StorageProvider 'sqlserver'.");
 }
 
+// Load-test switch: NIMBUS_LOADTEST=true applies a preset of receiver and outbox settings
+// (NIMBUS_LOADTEST_PRESET=shipped|tuned) and maps the load-test routes the
+// CrmErpDemo.LoadTest tool reads. Off by default; off, nothing below changes. See
+// LoadTestProfile.cs and samples/CrmErpDemo/docs/load-testing.md. On `aspire deploy` it makes a
+// load-test deployment, which belongs in a resource group of its own: its catalog, settings and
+// database tiers are not the demo's.
+var loadTest = LoadTestProfile.Read(builder.Configuration);
+if (loadTest is not null && builder.Configuration.GetValue<bool>("E2E:Enabled"))
+{
+    throw new InvalidOperationException("NIMBUS_LOADTEST and E2E:Enabled cannot be combined: the E2E profile changes receiver settings a load test would then measure.");
+}
+
+// What a load-test deployment provisions differently in Azure. Null for the demo's own deployment.
+var loadTestAzure = isPublish ? loadTest?.Azure : null;
+
 // Optional: enable NimBus.Extensions.Identity (username/password sign-in) on the
 // nimbus-ops WebApp. Off by default locally — the demo's e2e Playwright suite relies on
 // the LocalDev auth bypass below. Same flag shape as the slim NimBus.AppHost.
@@ -51,14 +71,36 @@ var identityEnabled = isPublish || string.Equals(
     "true",
     StringComparison.OrdinalIgnoreCase);
 
+// Application Insights for the Azure deployment: every .NET service exports its logs, traces
+// and metrics to it (APPLICATIONINSIGHTS_CONNECTION_STRING, wired at the end of this file), and
+// nimbus-ops queries it for an event's log entries and the latency percentiles. A local run
+// keeps the Aspire dashboard.
+IResourceBuilder<AzureApplicationInsightsResource>? appInsights = null;
 if (isPublish)
 {
-    // Provisions the Container Apps environment, a container registry, the managed
-    // identities and the Aspire dashboard.
-    builder.AddAzureContainerAppEnvironment("aca");
+    // Provisions the Container Apps environment, a container registry and the managed
+    // identities. No Aspire dashboard: it is a development tool, nothing exports OTLP to it
+    // in Azure, and Application Insights below holds the deployed telemetry.
+    builder.AddAzureContainerAppEnvironment("aca").WithDashboard(false);
+
+    appInsights = builder.AddAzureApplicationInsights("appinsights")
+        // The WebApp's query API takes the component's application ID (AppInsights:ApplicationId).
+        .ConfigureInfrastructure(infra =>
+        {
+            var component = infra.GetProvisionableResources().OfType<ApplicationInsightsComponent>().Single();
+            infra.Add(new ProvisioningOutput("appId", typeof(string)) { Value = component.AppId });
+
+            // A load test writes far more telemetry than a demo. Past the cap the workspace drops
+            // telemetry until the next day; no message is lost and no report depends on it.
+            if (loadTestAzure is not null)
+            {
+                var workspace = infra.GetProvisionableResources().OfType<OperationalInsightsWorkspace>().Single();
+                workspace.WorkspaceCapping = new OperationalInsightsWorkspaceCapping { DailyQuotaInGB = loadTestAzure.TelemetryDailyCapGb };
+            }
+        });
 }
 
-// Service Bus source. The in-process NimBus Service Bus emulator (spec 027) is
+// Service Bus source. The in-process NimBus Service Bus emulator is
 // the default, so local/CI demos need neither Azure nor another container. Set
 // `UseEmulator=false` (CLI flag) or `NIMBUS_SB_EMULATOR=false` (env var) to use
 // a real Azure namespace via the connection string in the AppHost's user-secrets.
@@ -85,9 +127,18 @@ if (isPublish)
 }
 else if (useEmulator)
 {
-    var emulator = builder.AddNimBusServiceBusEmulatorProject("servicebus", "../../../src/NimBus.ServiceBusEmulator/NimBus.ServiceBusEmulator.csproj");
+    // Under the load-test switch the emulator gets a fixed port, so the tool's local profile can
+    // read its queues, and a larger in-memory budget for backlogs.
+    var emulator = builder.AddNimBusServiceBusEmulatorProject(
+        "servicebus", "../../../src/NimBus.ServiceBusEmulator/NimBus.ServiceBusEmulator.csproj", loadTest?.EmulatorPort);
     servicebus = emulator.ConnectionString;
     serviceBusEmulatorProject = emulator.Project;
+    if (loadTest is not null)
+    {
+        serviceBusEmulatorProject.WithEnvironment(
+            "NIMBUS_SBEMULATOR_MAX_STORED_BYTES",
+            LoadTestProfile.EmulatorMaxStoredBytes.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
 }
 else
 {
@@ -107,12 +158,17 @@ if (isPublish)
     // query SQL continuously, so serverless never auto-pauses and the free allowance
     // runs out within days, pausing every database until the next month.
     // WithDefaultAzureSku drops the free-offer settings; the callback sets the SKU.
+    // A load-test deployment can name a larger tier: on Basic the database, not Service Bus,
+    // is what a run measures.
     var azureSql = builder.AddAzureSqlServer("sql")
         .ConfigureInfrastructure(infra =>
         {
             foreach (var database in infra.GetProvisionableResources().OfType<SqlDatabase>())
             {
-                database.Sku = new SqlSku { Name = "Basic", Tier = "Basic" };
+                var objective = loadTestAzure is null
+                    ? LoadTestProfile.AzureSettings.Basic
+                    : database.BicepIdentifier == "nimbus" ? loadTestAzure.NimbusSqlSku : loadTestAzure.SqlSku;
+                database.Sku = new SqlSku { Name = objective, Tier = LoadTestProfile.AzureSettings.SqlTier(objective) };
             }
         });
     crmDb = azureSql.AddDatabase("crm").WithDefaultAzureSku();
@@ -189,7 +245,7 @@ var nimbusOps = builder.AddDotnetProject("nimbus-ops", "../../../src/NimBus.WebA
     .WithReference(servicebus)
     .WithEnvironment("NimBus__PlatformType", typeof(CrmErpDemo.Contracts.CrmErpPlatformConfiguration).FullName!)
     .WithEnvironment("NimBus__PlatformAssembly", isPublish ? Path.GetFileName(crmErpContractsPath) : crmErpContractsPath)
-    // Failure classification by agents (Spec 044): an agent connected to /mcp reads a
+    // Failure classification by agents: an agent connected to /mcp reads a
     // failure's evidence and records its classification. NimBus calls no model.
     // Classifications are stored with the message store (SQL).
     .WithEnvironment("NimBus__IntegrationIntelligence__Enabled", "true")
@@ -209,9 +265,15 @@ if (isPublish)
     nimbusOps
         // The WebApp keeps SignalR connections, simulation state and the agent registry
         // in memory, so it must not scale out.
-        .PublishAsAzureContainerApp((_, app) => PinToOneReplica(app))
+        .PublishAsAzureContainerApp((_, app) => PinToOneReplica(app, LoadTestProfile.NimbusOps))
         // Container Apps ingress forwards the client IP; the login rate limiter needs it.
-        .WithEnvironment("RateLimiting__TrustForwardedForHeader", "true");
+        .WithEnvironment("RateLimiting__TrustForwardedForHeader", "true")
+        // The event log view and latency metrics: the WebApp queries the component by its
+        // application ID with its managed identity, which needs Reader on the component.
+        .WithEnvironment("AppInsights__ApplicationId", new BicepOutputReference("appId", appInsights!.Resource))
+        .WithAnnotation(new RoleAssignmentAnnotation(
+            appInsights.Resource,
+            new HashSet<RoleDefinition> { new("acdd72a7-3385-48ef-bd42-f606fba81ae7", "Reader") }));
     WithFunctionsServiceBus(nimbusOps);
 }
 else
@@ -220,6 +282,14 @@ else
         .WithEndpoint("http", e => e.Port = 18080)
         .WithEndpoint("https", e => e.Port = 18443);
 }
+
+// The WebApp's appsettings.json logs at Debug, so each agent poll logs its sign-in. The sample
+// runs it at Information, with the same filters as the sample's own services.
+nimbusOps
+    .WithEnvironment("Logging__LogLevel__Default", "Information")
+    .WithEnvironment("Logging__LogLevel__ModelContextProtocol", "Warning");
+WithQuietLogging(nimbusOps);
+WithQuietLogging(resolver);
 
 if (identityEnabled)
 {
@@ -265,7 +335,7 @@ else
     nimbusOps.WithEnvironment("EnableLocalDevAuthentication", "true");
 }
 
-// Live Flow / Monitor realtime push (spec 020). SQL storage has no Cosmos
+// Live Flow / Monitor realtime push. SQL storage has no Cosmos
 // Change Feed, so point the Resolver's write-path notifier at the WebApp's
 // storage-hook webhook; the WebApp downloads the counts and broadcasts the
 // endpointupdate that the Flow page animates. Best-effort — failures are
@@ -298,7 +368,7 @@ else
         .WithEnvironment("NimBus__Alerts__Mail__Smtp__UseSsl", "false")
         .WithEnvironment("NimBus__Alerts__Mail__From", "nimbus-alerts@crmerp-demo.example")
         .WithEnvironment("NimBus__Alerts__Mail__WebAppUrl", nimbusOps.GetEndpoint("https"));
-    // Alert rules (Spec 053) mail their targets from the WebApp, through the same Mailpit.
+    // Alert rules mail their targets from the WebApp, through the same Mailpit.
     nimbusOps
         .WithEnvironment("NimBus__Alerts__Mail__Smtp__Host", smtp.Property(EndpointProperty.Host))
         .WithEnvironment("NimBus__Alerts__Mail__Smtp__Port", smtp.Property(EndpointProperty.Port))
@@ -389,7 +459,7 @@ var erpAdapter = builder.AddAzureFunctionsProject<Projects.Erp_Adapter_Functions
     .WithExternalHttpEndpoints();
 WithFunctionsServiceBus(erpAdapter);
 
-// The adapter MCP servers (Spec 051 §7, docs/adapter-mcp.md), erp-adapter's at /api/mcp and
+// The adapter MCP servers (docs/adapter-mcp.md), erp-adapter's at /api/mcp and
 // crm-adapter's at /mcp, accept tokens for the deployment's one Entra adapter registration. Given
 // only when the deploy supplies its tenant and client id (adapter-tenant-id, adapter-audience);
 // without them the adapters serve no MCP server, so a local run needs neither. adapter-app-id-uri is
@@ -421,10 +491,10 @@ if (isPublish)
     // demo toggles and handoff jobs in memory, so they (and the long-running
     // subscribers) run exactly one replica.
     crmApi.PublishWithContainerFiles(crmWeb, "./wwwroot")
-          .PublishAsAzureContainerApp((_, app) => PinToOneReplica(app));
+          .PublishAsAzureContainerApp((_, app) => PinToOneReplica(app, LoadTestProfile.CrmApi));
     erpApi.PublishWithContainerFiles(erpWeb, "./wwwroot")
-          .PublishAsAzureContainerApp((_, app) => PinToOneReplica(app));
-    crmAdapter.PublishAsAzureContainerApp((_, app) => PinToOneReplica(app));
+          .PublishAsAzureContainerApp((_, app) => PinToOneReplica(app, LoadTestProfile.ErpApi));
+    crmAdapter.PublishAsAzureContainerApp((_, app) => PinToOneReplica(app, LoadTestProfile.CrmAdapter));
 
     // The CRM and ERP apps are public, so they require sign-in with the nimbus-ops accounts:
     // both APIs read the same NimBus Identity user store (nimbus-ops creates the schema and the
@@ -494,7 +564,7 @@ if (isPublish)
                  .PublishAsAzureContainerApp((_, app) => PinToOneReplica(app));
 }
 
-// Agent Zone (spec 022). The park host subscribes to AgentZoneEndpoint and parks
+// Agent Zone. The park host subscribes to AgentZoneEndpoint and parks
 // every inbound CrmContactCreated as Pending+Handoff. Wired exactly like the
 // Crm.Adapter worker subscriber (WithReference(servicebus) + gate on the
 // provisioner): the AgentZoneEndpoint topology is created by the provisioner —
@@ -512,7 +582,7 @@ var enrichmentAgent = builder.AddDotnetProject("enrichment-agent", "../Enrichmen
     .WithReference(nimbusOps)
     .WaitFor(nimbusOps);
 
-// Regional hubs — the routing-keys showcase (Spec 045). One adapter project, started once per
+// Regional hubs — the routing-keys showcase. One adapter project, started once per
 // hub: each instance serves its own endpoint and receives only the CRM accounts whose country
 // (the routing key) that endpoint claims. The unrouted hub is the unmatched consumer: accounts
 // in a country no hub claims are dead-lettered there with a reason naming the country.
@@ -533,11 +603,11 @@ if (isPublish)
     agentZone.PublishAsAzureContainerApp((_, app) => PinToOneReplica(app));
     foreach (var regionalHub in regionalHubs)
     {
-        regionalHub.PublishAsAzureContainerApp((_, app) => PinToOneReplica(app));
+        regionalHub.PublishAsAzureContainerApp((_, app) => PinToOneReplica(app, LoadTestProfile.Hubs));
     }
     enrichmentAgent.PublishAsAzureContainerApp((_, app) => PinToOneReplica(app));
 
-    // nimbus-ops requires sign-in in Azure, so the agent needs an agent API key (Spec 039).
+    // nimbus-ops requires sign-in in Azure, so the agent needs an agent API key.
     // An Owner issues it in the deployed nimbus-ops (Settings → Agent keys), so the first
     // deploy has none: the agent then gets 401 and the Agent Zone holds contacts as Pending
     // until a redeploy passes Parameters__enrichment_agent_key. Container Apps refuses empty
@@ -549,6 +619,56 @@ else
 {
     // Locally the development sign-in bypass admits the agent without a key.
     enrichmentAgent.WithEnvironment("ANTHROPIC_API_KEY", builder.Configuration["ANTHROPIC_API_KEY"] ?? "");
+}
+
+if (loadTest is not null)
+{
+    // The load-test routes on both APIs, and what the tool copies into every report.
+    foreach (var api in new[] { crmApi, erpApi })
+    {
+        api.WithEnvironment("LoadTest__Enabled", "true")
+           .WithEnvironment("LoadTest__Preset", loadTest.Preset)
+           .WithEnvironment("LoadTest__Settings", loadTestAzure is null ? loadTest.Describe() : loadTest.Describe() + "\n" + loadTestAzure.Describe())
+           .WithEnvironment("LoadTest__Broker", isPublish || !useEmulator ? "azure" : "emulator")
+           .WithEnvironment("LoadTest__StoreProvider", storageProvider);
+    }
+
+    // The pipeline path's two endpoints: the provisioner creates their topics, and nimbus-ops
+    // lists them. Both otherwise use the demo catalog, which the load-test catalog extends.
+    provisioner.WithEnvironment("LoadTest__Enabled", "true");
+    nimbusOps.WithEnvironment(
+        "NimBus__PlatformType", typeof(CrmErpDemo.Contracts.LoadTest.CrmErpLoadTestPlatformConfiguration).FullName!);
+
+    // Recurring partner leads would add traffic the tool did not send.
+    partnerPortal.WithEnvironment("PARTNER_PUBLISH_LEADS", "false");
+    crmApi.WithEnvironment("PARTNER_PUBLISH_LEADS", "false");
+
+    WithEnvironment(erpAdapter, loadTest.FunctionsEnvironment(LoadTestProfile.ErpAdapter));
+    WithEnvironment(dataPlatformAdapter, loadTest.FunctionsEnvironment(LoadTestProfile.DataPlatformAdapter));
+    WithEnvironment(resolver, loadTest.FunctionsEnvironment(LoadTestProfile.Resolver));
+    WithEnvironment(crmAdapter, loadTest.WorkerEnvironment(LoadTestProfile.CrmAdapter));
+    foreach (var regionalHub in regionalHubs)
+        WithEnvironment(regionalHub, loadTest.WorkerEnvironment(LoadTestProfile.Hubs));
+    WithEnvironment(erpApi, loadTest.OutboxEnvironment());
+
+    if (loadTestAzure is not null)
+    {
+        // The name the Monitor feed reports and every load-test report shows.
+        nimbusOps.WithEnvironment("Environment", "loadtest");
+
+        // The demo leaves the Functions apps to Container Apps, which scales them between 1 and
+        // 10 replicas by itself. A run can pin them, so that it does not measure a moving target.
+        foreach (var (functionsApp, name) in new[]
+        {
+            (resolver, LoadTestProfile.Resolver),
+            (erpAdapter, LoadTestProfile.ErpAdapter),
+            (dataPlatformAdapter, LoadTestProfile.DataPlatformAdapter),
+        })
+        {
+            if (!loadTestAzure.ShapeOf(name).IsEmpty)
+                functionsApp.PublishAsAzureContainerApp((_, app) => ApplyShape(app, loadTestAzure.ShapeOf(name)));
+        }
+    }
 }
 
 // Explicit test profile. Normal demo runs never expose E2E controls.
@@ -571,7 +691,38 @@ if (builder.Configuration.GetValue<bool>("E2E:Enabled"))
         .WithEnvironment("AzureFunctionsJobHost__extensions__serviceBus__sessionIdleTimeout", "00:00:01");
     enrichmentAgent.WithEnvironment("ANTHROPIC_API_KEY", "");
 }
+
+// The Functions hosts log two or three lines for every invocation (Executing, trigger details,
+// Executed). Failed invocations are logged at Error, so they still show.
+foreach (var functionsApp in new[] { resolver, erpAdapter, dataPlatformAdapter })
+{
+    functionsApp.WithEnvironment("AzureFunctionsJobHost__logging__logLevel__Function", "Warning");
+}
+
+if (appInsights is not null)
+{
+    // Every service that logs through Microsoft.Extensions.Logging. partner-portal (a simulated
+    // external system without NimBus) and the provisioner job write to the console only.
+    foreach (var service in new IResourceBuilder<IResourceWithEnvironment>[]
+    {
+        nimbusOps, resolver, crmApi, crmAdapter, erpApi, erpAdapter, dataPlatformAdapter, agentZone, enrichmentAgent,
+    }.Concat(regionalHubs))
+    {
+        service.WithReference(appInsights);
+    }
+}
+
 builder.Build().Run();
+
+// The same filters as the sample services' appsettings.json, for the NimBus projects the sample
+// runs unchanged: the Azure SDK, HttpClient and Polly log every poll and request at Information.
+static void WithQuietLogging<T>(IResourceBuilder<T> resource) where T : IResourceWithEnvironment
+{
+    foreach (var category in new[] { "Azure", "System.Net.Http.HttpClient", "Polly" })
+    {
+        resource.WithEnvironment($"Logging__LogLevel__{category}", "Warning");
+    }
+}
 
 // Functions triggers bind Connection = "AzureWebJobsServiceBus", and the Resolver and
 // WebApp switch to managed identity when AzureWebJobsServiceBus__fullyQualifiedNamespace
@@ -584,6 +735,12 @@ void WithFunctionsServiceBus<T>(IResourceBuilder<T> resource) where T : IResourc
         resource.WithEnvironment("AzureWebJobsServiceBus__fullyQualifiedNamespace", serviceBusNamespace);
     else
         resource.WithEnvironment("AzureWebJobsServiceBus", servicebus.Resource.ConnectionStringExpression);
+}
+
+static void WithEnvironment<T>(IResourceBuilder<T> resource, IReadOnlyDictionary<string, string> environment) where T : IResourceWithEnvironment
+{
+    foreach (var (name, value) in environment)
+        resource.WithEnvironment(name, value);
 }
 
 // A secret deploy-time input the deployment works without: declared (as Parameters__<name>,
@@ -600,8 +757,27 @@ bool HasParameter(string parameterName) =>
     !string.IsNullOrEmpty(builder.Configuration[$"Parameters:{parameterName}"]
         ?? builder.Configuration[$"Parameters:{parameterName.Replace('-', '_')}"]);
 
-static void PinToOneReplica(Azure.Provisioning.AppContainers.ContainerApp app)
+// One replica. A load-test deployment can give the app another size, and the apps that keep no
+// state in memory more replicas (LoadTest:<App>:Cpu and LoadTest:<App>:Replicas).
+void PinToOneReplica(ContainerApp app, string? loadTestApp = null)
 {
     app.Template.Scale.MinReplicas = 1;
     app.Template.Scale.MaxReplicas = 1;
+    if (loadTestAzure is not null && loadTestApp is not null)
+        ApplyShape(app, loadTestAzure.ShapeOf(loadTestApp));
+}
+
+static void ApplyShape(ContainerApp app, LoadTestProfile.AppShape shape)
+{
+    if (shape.MinReplicas is { } min)
+    {
+        app.Template.Scale.MinReplicas = min;
+        app.Template.Scale.MaxReplicas = shape.MaxReplicas ?? min;
+    }
+
+    if (shape.Cpu is { } cpu)
+    {
+        foreach (var container in app.Template.Containers)
+            container.Value!.Resources = new AppContainerResources { Cpu = cpu, Memory = shape.Memory! };
+    }
 }

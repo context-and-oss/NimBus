@@ -5,7 +5,7 @@ import { Timeouts } from "../helpers/service-urls.js";
 import { waitFor } from "../helpers/wait-for.js";
 
 /**
- * AI agent bus participation — end-to-end enrichment loop (spec 022, Phase 3).
+ * AI agent bus participation — end-to-end enrichment loop.
  *
  * REQUIRES the live CrmErpDemo AppHost running in emulator mode
  * (`UseEmulator=true` / `NIMBUS_SB_EMULATOR=true`). Leave ANTHROPIC_API_KEY

@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 namespace NimBus.MessageStore;
 
 /// <summary>
-/// Cosmos DB implementation of <see cref="IAccessControlStore"/> (spec 026).
+/// Cosmos DB implementation of <see cref="IAccessControlStore"/>.
 /// Carved out of <see cref="CosmosDbClient"/>, which keeps the container cache
 /// and exposes the accesscontrol container via the injected accessor.
 /// </summary>

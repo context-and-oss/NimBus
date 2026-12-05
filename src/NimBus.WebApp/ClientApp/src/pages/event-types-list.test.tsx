@@ -80,7 +80,7 @@ describe("EventTypesList", () => {
     expect(screen.queryByRole("button", { name: "Table view" })).toBeNull();
   });
 
-  it("shows each consumer's routing keys and the unmatched consumer (Spec 045)", async () => {
+  it("shows each consumer's routing keys and the unmatched consumer", async () => {
     mocks.getEventTypes.mockResolvedValue([
       Object.assign(new api.EventType(), {
         id: "CustomerCreated",

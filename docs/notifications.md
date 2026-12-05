@@ -489,8 +489,12 @@ MCP worklist ([`nimbus_get_worklist`](mcp-server.md)) lists firing rules.
 
 ### What a rule watches
 
-Each rule has one condition. Every condition resolves when it has stayed false for the rule's
-resolve time (1–60 minutes, default 5).
+Each rule has one condition and two times:
+
+- **Fire after** (0–60 minutes, default 0): how long the condition must hold before the rule
+  fires. See [Fire after](#fire-after).
+- **Resolve after** (1–60 minutes, default 5): how long the condition must stay false before the
+  rule resolves.
 
 | Condition | Fires when | Fields |
 |---|---|---|
@@ -532,6 +536,28 @@ an endpoint that receives no messages, so set it on endpoints that are expected 
 A count (backlog, occurrences) is capped at the threshold: "≥ 5" means at least five. A blocked or
 silent rule reports minutes.
 
+### Fire after
+
+With **fire after** at 0, a rule fires at the first evaluation that finds its condition true. Set
+it to N minutes and the condition must hold for N minutes without a break first, like the
+violation count of an Azure Monitor alert rule or `for:` in Prometheus. A spike that clears sooner
+sends nothing.
+
+- The time starts at the first evaluation that finds the condition true. Meanwhile the rule stays
+  Ok, and the Rules table shows it as **Pending since** that time.
+- One evaluation that finds the condition false ends it; the next true evaluation starts again
+  from zero.
+- If the evaluator did not run for more than two minutes, the time starts again: two true readings
+  an hour apart don't show that the condition held in between.
+- The *opened* notice is sent when the rule fires, so it arrives N minutes after the condition
+  began. Its `sinceUtc` is the time the rule fired.
+- Changing only the fire-after time keeps the time the condition has already held. Changing the
+  condition starts it again.
+
+It suits the count conditions most: "5 or more failed events for 10 minutes" ignores a backlog
+that retries clear by themselves. **Blocked session** and **silence** already wait for their own
+minutes; fire after adds to them, so "silent for 60 min" with fire after 5 fires after 65.
+
 ### Classification categories
 
 When [Integration Intelligence](integration-intelligence.md) is on, a backlog or occurrences rule
@@ -551,10 +577,10 @@ left as it is for that minute instead of resolving, and the evaluator logs it.
 
 ### Preview
 
-**Preview** in the rule form evaluates the draft without saving it: whether it would fire now, and
-its value. For **failure occurrences** and **silence** it also replays the last 24 hours from
-message history, minute by minute with the draft's resolve time, and shows the value over the day
-and when the rule would have been firing. That replay is exact. Backlog and blocked-session rules
+**Preview** in the rule form evaluates the draft without saving it: whether its condition holds
+now, and its value. For **failure occurrences** and **silence** it also replays the last 24 hours
+from message history, minute by minute with the draft's fire-after and resolve times, and shows the
+value over the day and when the rule would have been firing. That replay is exact. Backlog and blocked-session rules
 get no replay: deleted events leave no trace in history, and there is no record of past deferred
 counts, so a replay would be a guess. Rules with categories get no replay either, because
 classifications arrive after the failure.
@@ -580,8 +606,8 @@ rule's condition, disabling it or deleting it sends a *resolved* notice with the
 `rule_changed`, `rule_disabled` or `rule_deleted` (best-effort for a deleted rule).
 
 **Mail:** the subject is `[NimBus] Firing: {Rule} on {Endpoint}` or `[NimBus] Resolved: …`. The
-mail names the rule, the endpoint, the condition in words, the value (the count, or the minutes
-blocked or silent), since when, and for a resolved notice why, with a link to the endpoint's failed
+mail names the rule, the endpoint, the condition in words (with "held for N min" for a rule with
+[fire after](#fire-after)), the value (the count, or the minutes blocked or silent), since when, and for a resolved notice why, with a link to the endpoint's failed
 events (failure conditions) or the endpoint itself (blocked session, silence). It never carries
 error text or a payload.
 

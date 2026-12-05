@@ -1,6 +1,8 @@
 using Azure.Identity;
 using Azure.Messaging.ServiceBus.Administration;
 using CrmErpDemo.Contracts;
+using CrmErpDemo.Contracts.LoadTest;
+using NimBus.Core;
 using NimBus.ServiceBus.Provisioning;
 
 // Partner-facing entities for the CloudEvents interop showcase (created here for both the
@@ -23,20 +25,29 @@ const string partnerCaptureSubscription = "PartnerPortalCapture";
 var serviceBus = Environment.GetEnvironmentVariable("ConnectionStrings__servicebus")
     ?? throw new InvalidOperationException("ConnectionStrings__servicebus is required.");
 
+// Under the load-test switch the AppHost sets LoadTest__Enabled, and the topology gains the two
+// endpoints of the load test's pipeline path. A normal run provisions the demo catalog only.
+var loadTest = Environment.GetEnvironmentVariable("LoadTest__Enabled") == "true";
+Func<IPlatform> catalog = loadTest
+    ? () => new CrmErpLoadTestPlatformConfiguration()
+    : () => new CrmErpPlatformConfiguration();
+
 ServiceBusAdministrationClient adminClient;
 ServiceBusTopologyProvisioner provisioner;
 if (serviceBus.Contains("Endpoint=", StringComparison.OrdinalIgnoreCase))
 {
     adminClient = new ServiceBusAdministrationClient(serviceBus);
-    provisioner = new ServiceBusTopologyProvisioner(serviceBus, () => new CrmErpPlatformConfiguration());
+    provisioner = new ServiceBusTopologyProvisioner(serviceBus, catalog);
 }
 else
 {
     adminClient = new ServiceBusAdministrationClient(new Uri(serviceBus).Host, new DefaultAzureCredential());
-    provisioner = new ServiceBusTopologyProvisioner(adminClient, () => new CrmErpPlatformConfiguration());
+    provisioner = new ServiceBusTopologyProvisioner(adminClient, catalog);
 }
 
-Console.WriteLine("Provisioning CRM/ERP demo Service Bus topology...");
+Console.WriteLine(loadTest
+    ? "Provisioning CRM/ERP demo Service Bus topology with the load-test endpoints..."
+    : "Provisioning CRM/ERP demo Service Bus topology...");
 await provisioner.ApplyAsync(CancellationToken.None);
 Console.WriteLine("Topology provisioning complete.");
 

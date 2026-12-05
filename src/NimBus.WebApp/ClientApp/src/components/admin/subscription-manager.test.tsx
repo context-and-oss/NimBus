@@ -249,7 +249,7 @@ describe("SubscriptionManager", () => {
     expect(screen.getByText("$Default")).toBeTruthy();
   });
 
-  it("shows each forward rule's routing keys next to the rule (Spec 045)", async () => {
+  it("shows each forward rule's routing keys next to the rule", async () => {
     const keyedFilter =
       "user.EventTypeId = 'AccountCreated' AND user.RoutingKey IN ('AT', 'CH', 'DE')";
     mocks.getAdminServicebusSubscriptions.mockResolvedValue([

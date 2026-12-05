@@ -1,4 +1,4 @@
--- Spec 050 (GH#291): indexes for the retention cleanup's cutoff predicates, so each
+-- GH#291: indexes for the retention cleanup's cutoff predicates, so each
 -- DELETE TOP (5000) batch seeks instead of scanning the table.
 --   Message history   Messages          WHERE CreatedAtUtc < @Cutoff
 --   Resolved events   UnresolvedEvents  WHERE Deleted = 1 AND UpdatedAtUtc < @Cutoff

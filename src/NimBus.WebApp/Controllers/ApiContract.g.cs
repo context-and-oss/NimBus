@@ -1285,7 +1285,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Anyone who can read the endpoint (Spec 053). Each rule's condition, state and recent transitions. Owners of the endpoint and Site Owners also get each target's mail address or webhook URL; everyone else gets only each target's id and type. Never a secret.
+        /// Anyone who can read the endpoint. Each rule's condition, state and recent transitions. Owners of the endpoint and Site Owners also get each target's mail address or webhook URL; everyone else gets only each target's id and type. Never a secret.
         /// </remarks>
 
         /// <returns>OK</returns>
@@ -1297,7 +1297,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Owner of the endpoint or Site Owner (Spec 053). Phase 1 rules watch the failure backlog: the events on the endpoint that are failed now. The response carries each webhook target's signing secret, once.
+        /// Owner of the endpoint or Site Owner. Phase 1 rules watch the failure backlog: the events on the endpoint that are failed now. The response carries each webhook target's signing secret, once.
         /// </remarks>
 
 
@@ -1311,7 +1311,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Anyone who can read the endpoint (Spec 053 Phase 3). Evaluates a draft condition without saving it: its value now and, for failure_occurrences and silence, when it would have fired in the last 24 hours, replayed from message history with the draft's resolve time. Backlog and blocked-session rules, and rules with categories, get no replay.
+        /// Anyone who can read the endpoint. Evaluates a draft condition without saving it: its value now and, for failure_occurrences and silence, when it would have fired in the last 24 hours, replayed from message history with the draft's resolve time. Backlog and blocked-session rules, and rules with categories, get no replay.
         /// </remarks>
 
 
@@ -1325,7 +1325,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Owner of the endpoint or Site Owner (Spec 053). Targets sent with an existing id keep that id and their signing secret; new webhook targets get a secret, returned once. Changing the condition of a Firing rule, or disabling it, resolves it: its targets get a resolved notice with the reason rule_changed or rule_disabled.
+        /// Owner of the endpoint or Site Owner. Targets sent with an existing id keep that id and their signing secret; new webhook targets get a secret, returned once. Changing the condition of a Firing rule, or disabling it, resolves it: its targets get a resolved notice with the reason rule_changed or rule_disabled.
         /// </remarks>
 
 
@@ -1339,7 +1339,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Owner of the endpoint or Site Owner (Spec 053). Deleting a Firing rule sends its targets a resolved notice with the reason rule_deleted, best-effort.
+        /// Owner of the endpoint or Site Owner. Deleting a Firing rule sends its targets a resolved notice with the reason rule_deleted, best-effort.
         /// </remarks>
 
 
@@ -1353,7 +1353,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// The endpoints the caller can read that have at least one Firing alert rule (Spec 053), for the endpoint list's marker. Empty when the storage provider cannot store alert rules.
+        /// The endpoints the caller can read that have at least one Firing alert rule, for the endpoint list's marker. Empty when the storage provider cannot store alert rules.
         /// </remarks>
 
         /// <returns>OK</returns>
@@ -1376,7 +1376,7 @@ namespace NimBus.WebApp.ManagementApi
         /// List the endpoint's alert rules
         /// </summary>
         /// <remarks>
-        /// Anyone who can read the endpoint (Spec 053). Each rule's condition, state and recent transitions. Owners of the endpoint and Site Owners also get each target's mail address or webhook URL; everyone else gets only each target's id and type. Never a secret.
+        /// Anyone who can read the endpoint. Each rule's condition, state and recent transitions. Owners of the endpoint and Site Owners also get each target's mail address or webhook URL; everyone else gets only each target's id and type. Never a secret.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpGet, Microsoft.AspNetCore.Mvc.Route("api/v1/endpoint/{endpointId}/alert-rules")]
@@ -1390,7 +1390,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Create an alert rule
         /// </summary>
         /// <remarks>
-        /// Owner of the endpoint or Site Owner (Spec 053). Phase 1 rules watch the failure backlog: the events on the endpoint that are failed now. The response carries each webhook target's signing secret, once.
+        /// Owner of the endpoint or Site Owner. Phase 1 rules watch the failure backlog: the events on the endpoint that are failed now. The response carries each webhook target's signing secret, once.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPost, Microsoft.AspNetCore.Mvc.Route("api/v1/endpoint/{endpointId}/alert-rules")]
@@ -1404,7 +1404,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Preview an alert rule
         /// </summary>
         /// <remarks>
-        /// Anyone who can read the endpoint (Spec 053 Phase 3). Evaluates a draft condition without saving it: its value now and, for failure_occurrences and silence, when it would have fired in the last 24 hours, replayed from message history with the draft's resolve time. Backlog and blocked-session rules, and rules with categories, get no replay.
+        /// Anyone who can read the endpoint. Evaluates a draft condition without saving it: its value now and, for failure_occurrences and silence, when it would have fired in the last 24 hours, replayed from message history with the draft's resolve time. Backlog and blocked-session rules, and rules with categories, get no replay.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPost, Microsoft.AspNetCore.Mvc.Route("api/v1/endpoint/{endpointId}/alert-rules/preview")]
@@ -1418,7 +1418,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Change an alert rule
         /// </summary>
         /// <remarks>
-        /// Owner of the endpoint or Site Owner (Spec 053). Targets sent with an existing id keep that id and their signing secret; new webhook targets get a secret, returned once. Changing the condition of a Firing rule, or disabling it, resolves it: its targets get a resolved notice with the reason rule_changed or rule_disabled.
+        /// Owner of the endpoint or Site Owner. Targets sent with an existing id keep that id and their signing secret; new webhook targets get a secret, returned once. Changing the condition of a Firing rule, or disabling it, resolves it: its targets get a resolved notice with the reason rule_changed or rule_disabled.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPut, Microsoft.AspNetCore.Mvc.Route("api/v1/endpoint/{endpointId}/alert-rules/{ruleId}")]
@@ -1432,7 +1432,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Delete an alert rule
         /// </summary>
         /// <remarks>
-        /// Owner of the endpoint or Site Owner (Spec 053). Deleting a Firing rule sends its targets a resolved notice with the reason rule_deleted, best-effort.
+        /// Owner of the endpoint or Site Owner. Deleting a Firing rule sends its targets a resolved notice with the reason rule_deleted, best-effort.
         /// </remarks>
         /// <returns>Deleted</returns>
         [Microsoft.AspNetCore.Mvc.HttpDelete, Microsoft.AspNetCore.Mvc.Route("api/v1/endpoint/{endpointId}/alert-rules/{ruleId}")]
@@ -1446,7 +1446,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Endpoints with a firing alert rule
         /// </summary>
         /// <remarks>
-        /// The endpoints the caller can read that have at least one Firing alert rule (Spec 053), for the endpoint list's marker. Empty when the storage provider cannot store alert rules.
+        /// The endpoints the caller can read that have at least one Firing alert rule, for the endpoint list's marker. Empty when the storage provider cannot store alert rules.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpGet, Microsoft.AspNetCore.Mvc.Route("api/v1/alert-rules/firing")]
@@ -2526,7 +2526,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Spec 037. Site Owner only. Returns the saved policy (revision null when nothing was saved), the policy this instance enforces, the deployment's read-only MCP settings and an antiforgery token for the write operations.
+        /// Site Owner only. Returns the saved policy (revision null when nothing was saved), the policy this instance enforces, the deployment's read-only MCP settings and an antiforgery token for the write operations.
         /// </remarks>
 
         /// <returns>OK</returns>
@@ -2538,7 +2538,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Spec 037. Site Owner only; requires the X-NimBus-CSRF antiforgery header. Saves when revision matches the stored revision (409 otherwise). A change that widens access needs confirmWidening (400 ConfirmationRequired otherwise). Applies to every instance within 30 seconds.
+        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. Saves when revision matches the stored revision (409 otherwise). A change that widens access needs confirmWidening (400 ConfirmationRequired otherwise). Applies to every instance within 30 seconds.
         /// </remarks>
 
         /// <returns>OK</returns>
@@ -2550,7 +2550,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Spec 037. Site Owner only; requires the X-NimBus-CSRF antiforgery header. Turns the endpoint off on the latest saved policy, whatever revision the caller last read, and keeps every other setting. Agents get 503 [Disabled] within 30 seconds.
+        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. Turns the endpoint off on the latest saved policy, whatever revision the caller last read, and keeps every other setting. Agents get 503 [Disabled] within 30 seconds.
         /// </remarks>
 
         /// <returns>OK</returns>
@@ -2562,7 +2562,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Spec 037. Site Owner only. Actions, refusals and settings changes from the audit log (channel Mcp) in the last `hours` (1-168, default 24). Read-only tool calls are not audited.
+        /// Site Owner only. Actions, refusals and settings changes from the audit log (channel Mcp) in the last `hours` (1-168, default 24). Read-only tool calls are not audited.
         /// </remarks>
 
         /// <returns>OK</returns>
@@ -2585,7 +2585,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Get the MCP access policy and the deployment's MCP configuration
         /// </summary>
         /// <remarks>
-        /// Spec 037. Site Owner only. Returns the saved policy (revision null when nothing was saved), the policy this instance enforces, the deployment's read-only MCP settings and an antiforgery token for the write operations.
+        /// Site Owner only. Returns the saved policy (revision null when nothing was saved), the policy this instance enforces, the deployment's read-only MCP settings and an antiforgery token for the write operations.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpGet, Microsoft.AspNetCore.Mvc.Route("api/v1/admin/mcp/settings")]
@@ -2599,7 +2599,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Save the MCP access policy
         /// </summary>
         /// <remarks>
-        /// Spec 037. Site Owner only; requires the X-NimBus-CSRF antiforgery header. Saves when revision matches the stored revision (409 otherwise). A change that widens access needs confirmWidening (400 ConfirmationRequired otherwise). Applies to every instance within 30 seconds.
+        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. Saves when revision matches the stored revision (409 otherwise). A change that widens access needs confirmWidening (400 ConfirmationRequired otherwise). Applies to every instance within 30 seconds.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPut, Microsoft.AspNetCore.Mvc.Route("api/v1/admin/mcp/settings")]
@@ -2613,7 +2613,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Turn MCP access off now
         /// </summary>
         /// <remarks>
-        /// Spec 037. Site Owner only; requires the X-NimBus-CSRF antiforgery header. Turns the endpoint off on the latest saved policy, whatever revision the caller last read, and keeps every other setting. Agents get 503 [Disabled] within 30 seconds.
+        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. Turns the endpoint off on the latest saved policy, whatever revision the caller last read, and keeps every other setting. Agents get 503 [Disabled] within 30 seconds.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPost, Microsoft.AspNetCore.Mvc.Route("api/v1/admin/mcp/turn-off")]
@@ -2627,7 +2627,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Recent agent activity over MCP
         /// </summary>
         /// <remarks>
-        /// Spec 037. Site Owner only. Actions, refusals and settings changes from the audit log (channel Mcp) in the last `hours` (1-168, default 24). Read-only tool calls are not audited.
+        /// Site Owner only. Actions, refusals and settings changes from the audit log (channel Mcp) in the last `hours` (1-168, default 24). Read-only tool calls are not audited.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpGet, Microsoft.AspNetCore.Mvc.Route("api/v1/admin/mcp/activity")]
@@ -2648,7 +2648,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Spec 039. Site Owner only. Every issued key with its status and last use, never the secret, plus an antiforgery token for the write operations.
+        /// Site Owner only. Every issued key with its status and last use, never the secret, plus an antiforgery token for the write operations.
         /// </remarks>
 
         /// <returns>OK</returns>
@@ -2660,7 +2660,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Spec 039 and Spec 052. Site Owner only; requires the X-NimBus-CSRF antiforgery header. Returns the full key once; only its hash is stored. A key of use agentApi (the default) authenticates as agentId on /api/v1/agent/* and nowhere else. A key of use mcp authenticates on /mcp as an unattended workload and nowhere else; it needs an expiry at most 365 days ahead, carries the grant in mcp, and works only while the deployment and the MCP access policy allow agent keys. Either applies on every instance within 30 seconds.
+        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. Returns the full key once; only its hash is stored. A key of use agentApi (the default) authenticates as agentId on /api/v1/agent/* and nowhere else. A key of use mcp authenticates on /mcp as an unattended workload and nowhere else; it needs an expiry at most 365 days ahead, carries the grant in mcp, and works only while the deployment and the MCP access policy allow agent keys. Either applies on every instance within 30 seconds.
         /// </remarks>
 
         /// <returns>OK</returns>
@@ -2672,7 +2672,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Spec 039. Site Owner only; requires the X-NimBus-CSRF antiforgery header. The key stops working on every instance within 30 seconds and stays listed until it is removed.
+        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. The key stops working on every instance within 30 seconds and stays listed until it is removed.
         /// </remarks>
 
         /// <returns>OK</returns>
@@ -2684,7 +2684,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Spec 052. Site Owner only; requires the X-NimBus-CSRF antiforgery header. Issues a successor with the same agent, use and grant, and replaces set to the old key. Both keys work until the old one is revoked or expires. The expiry defaults to the old key's length from now. Returns the new key once. 400 for a revoked or expired key.
+        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. Issues a successor with the same agent, use and grant, and replaces set to the old key. Both keys work until the old one is revoked or expires. The expiry defaults to the old key's length from now. Returns the new key once. 400 for a revoked or expired key.
         /// </remarks>
 
 
@@ -2698,7 +2698,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Spec 039. Site Owner only; requires the X-NimBus-CSRF antiforgery header. An active key must be revoked first (400 StillActive).
+        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. An active key must be revoked first (400 StillActive).
         /// </remarks>
 
         /// <returns>OK</returns>
@@ -2721,7 +2721,7 @@ namespace NimBus.WebApp.ManagementApi
         /// List the agent API keys
         /// </summary>
         /// <remarks>
-        /// Spec 039. Site Owner only. Every issued key with its status and last use, never the secret, plus an antiforgery token for the write operations.
+        /// Site Owner only. Every issued key with its status and last use, never the secret, plus an antiforgery token for the write operations.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpGet, Microsoft.AspNetCore.Mvc.Route("api/v1/admin/agent-keys")]
@@ -2735,7 +2735,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Issue an agent API key
         /// </summary>
         /// <remarks>
-        /// Spec 039 and Spec 052. Site Owner only; requires the X-NimBus-CSRF antiforgery header. Returns the full key once; only its hash is stored. A key of use agentApi (the default) authenticates as agentId on /api/v1/agent/* and nowhere else. A key of use mcp authenticates on /mcp as an unattended workload and nowhere else; it needs an expiry at most 365 days ahead, carries the grant in mcp, and works only while the deployment and the MCP access policy allow agent keys. Either applies on every instance within 30 seconds.
+        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. Returns the full key once; only its hash is stored. A key of use agentApi (the default) authenticates as agentId on /api/v1/agent/* and nowhere else. A key of use mcp authenticates on /mcp as an unattended workload and nowhere else; it needs an expiry at most 365 days ahead, carries the grant in mcp, and works only while the deployment and the MCP access policy allow agent keys. Either applies on every instance within 30 seconds.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPost, Microsoft.AspNetCore.Mvc.Route("api/v1/admin/agent-keys")]
@@ -2749,7 +2749,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Revoke an agent API key
         /// </summary>
         /// <remarks>
-        /// Spec 039. Site Owner only; requires the X-NimBus-CSRF antiforgery header. The key stops working on every instance within 30 seconds and stays listed until it is removed.
+        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. The key stops working on every instance within 30 seconds and stays listed until it is removed.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPost, Microsoft.AspNetCore.Mvc.Route("api/v1/admin/agent-keys/{keyId}/revoke")]
@@ -2763,7 +2763,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Rotate an agent API key
         /// </summary>
         /// <remarks>
-        /// Spec 052. Site Owner only; requires the X-NimBus-CSRF antiforgery header. Issues a successor with the same agent, use and grant, and replaces set to the old key. Both keys work until the old one is revoked or expires. The expiry defaults to the old key's length from now. Returns the new key once. 400 for a revoked or expired key.
+        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. Issues a successor with the same agent, use and grant, and replaces set to the old key. Both keys work until the old one is revoked or expires. The expiry defaults to the old key's length from now. Returns the new key once. 400 for a revoked or expired key.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPost, Microsoft.AspNetCore.Mvc.Route("api/v1/admin/agent-keys/{keyId}/rotate")]
@@ -2777,7 +2777,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Remove a revoked or expired agent API key
         /// </summary>
         /// <remarks>
-        /// Spec 039. Site Owner only; requires the X-NimBus-CSRF antiforgery header. An active key must be revoked first (400 StillActive).
+        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. An active key must be revoked first (400 StillActive).
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpDelete, Microsoft.AspNetCore.Mvc.Route("api/v1/admin/agent-keys/{keyId}")]
@@ -3189,7 +3189,7 @@ namespace NimBus.WebApp.ManagementApi
         System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<TimeSeriesOverview>> GetMetricsTimeseriesAsync(Period period, System.DateTime? from, System.DateTime? to);
 
         /// <summary>
-        /// Time-series buckets of published messages grouped by event type.
+        /// Time-series buckets of published, handled and failed messages grouped by event type.
         /// </summary>
 
 
@@ -3305,7 +3305,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// Time-series buckets of published messages grouped by event type.
+        /// Time-series buckets of published, handled and failed messages grouped by event type.
         /// </summary>
         /// <param name="from">Custom window start (inclusive). Used with `to` instead of `period`.</param>
         /// <param name="to">Custom window end (exclusive). Used with `from` instead of `period`; the window may span at most 90 days.</param>
@@ -4000,6 +4000,132 @@ namespace NimBus.WebApp.ManagementApi
         {
 
             return _implementation.PostAdminSimulationStopAsync();
+        }
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NSwag", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public interface IApprovalsApiController
+    {
+
+        /// <summary>
+        /// List approval requests
+        /// </summary>
+
+        /// <remarks>
+        /// The approval requests on the endpoints the caller holds Contributor on, oldest first: an agent named the fields of a failed message it believes are wrong, and a person supplies the corrected values and decides. state is pending (the default), decided or all. Answers 501 when the deployment has no approval store.
+        /// </remarks>
+
+        /// <returns>OK</returns>
+
+        System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<ApprovalList>> GetApprovalsAsync(string state);
+
+        /// <summary>
+        /// Read an approval request
+        /// </summary>
+
+        /// <remarks>
+        /// One request with, for each suspect field, the value in the message now, the caller's evidence (unverified) and the kind of value the field takes. Needs Contributor on the request's endpoint; a request the caller may not act on answers 404.
+        /// </remarks>
+
+        /// <returns>OK</returns>
+
+        System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<ApprovalDetail>> GetApprovalAsync(string requestId);
+
+        /// <summary>
+        /// Approve an approval request
+        /// </summary>
+
+        /// <remarks>
+        /// Needs Contributor on the request's endpoint, as resubmit with changes does, checked now; requires the X-NimBus-CSRF antiforgery header. values holds the corrected value for each field the person filled in; a field without one is not changed, and at least one is required. NimBus resubmits the message once with those values. Answers 409 with code AlreadyDecided when the request is no longer pending, Expired when its time ran out and Stale when the message changed since the request; nothing is sent in any of them.
+        /// </remarks>
+
+
+
+        /// <returns>OK</returns>
+
+        System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<ApprovalDetail>> PostApprovalApproveAsync(string requestId, ApprovalDecision body);
+
+        /// <summary>
+        /// Reject an approval request
+        /// </summary>
+
+        /// <remarks>
+        /// Needs Contributor on the request's endpoint; requires the X-NimBus-CSRF antiforgery header. Nothing is sent. The note is returned to the caller that filed the request. Answers 409 with code AlreadyDecided when the request is no longer pending.
+        /// </remarks>
+
+
+
+        /// <returns>OK</returns>
+
+        System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<ApprovalDetail>> PostApprovalRejectAsync(string requestId, ApprovalRejection body);
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NSwag", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class ApprovalsApiController : Microsoft.AspNetCore.Mvc.Controller
+    {
+        private IApprovalsApiController _implementation;
+
+        public ApprovalsApiController(IApprovalsApiController implementation)
+        {
+            _implementation = implementation;
+        }
+
+        /// <summary>
+        /// List approval requests
+        /// </summary>
+        /// <remarks>
+        /// The approval requests on the endpoints the caller holds Contributor on, oldest first: an agent named the fields of a failed message it believes are wrong, and a person supplies the corrected values and decides. state is pending (the default), decided or all. Answers 501 when the deployment has no approval store.
+        /// </remarks>
+        /// <returns>OK</returns>
+        [Microsoft.AspNetCore.Mvc.HttpGet, Microsoft.AspNetCore.Mvc.Route("api/v1/approvals")]
+        public System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<ApprovalList>> GetApprovals([Microsoft.AspNetCore.Mvc.FromQuery] string state)
+        {
+
+            return _implementation.GetApprovalsAsync(state ?? "pending");
+        }
+
+        /// <summary>
+        /// Read an approval request
+        /// </summary>
+        /// <remarks>
+        /// One request with, for each suspect field, the value in the message now, the caller's evidence (unverified) and the kind of value the field takes. Needs Contributor on the request's endpoint; a request the caller may not act on answers 404.
+        /// </remarks>
+        /// <returns>OK</returns>
+        [Microsoft.AspNetCore.Mvc.HttpGet, Microsoft.AspNetCore.Mvc.Route("api/v1/approvals/{requestId}")]
+        public System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<ApprovalDetail>> GetApproval(string requestId)
+        {
+
+            return _implementation.GetApprovalAsync(requestId);
+        }
+
+        /// <summary>
+        /// Approve an approval request
+        /// </summary>
+        /// <remarks>
+        /// Needs Contributor on the request's endpoint, as resubmit with changes does, checked now; requires the X-NimBus-CSRF antiforgery header. values holds the corrected value for each field the person filled in; a field without one is not changed, and at least one is required. NimBus resubmits the message once with those values. Answers 409 with code AlreadyDecided when the request is no longer pending, Expired when its time ran out and Stale when the message changed since the request; nothing is sent in any of them.
+        /// </remarks>
+        /// <returns>OK</returns>
+        [Microsoft.AspNetCore.Mvc.HttpPost, Microsoft.AspNetCore.Mvc.Route("api/v1/approvals/{requestId}/approve")]
+        public System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<ApprovalDetail>> PostApprovalApprove(string requestId, [Microsoft.AspNetCore.Mvc.FromBody] ApprovalDecision body)
+        {
+
+            return _implementation.PostApprovalApproveAsync(requestId, body);
+        }
+
+        /// <summary>
+        /// Reject an approval request
+        /// </summary>
+        /// <remarks>
+        /// Needs Contributor on the request's endpoint; requires the X-NimBus-CSRF antiforgery header. Nothing is sent. The note is returned to the caller that filed the request. Answers 409 with code AlreadyDecided when the request is no longer pending.
+        /// </remarks>
+        /// <returns>OK</returns>
+        [Microsoft.AspNetCore.Mvc.HttpPost, Microsoft.AspNetCore.Mvc.Route("api/v1/approvals/{requestId}/reject")]
+        public System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<ApprovalDetail>> PostApprovalReject(string requestId, [Microsoft.AspNetCore.Mvc.FromBody] ApprovalRejection body)
+        {
+
+            return _implementation.PostApprovalRejectAsync(requestId, body);
         }
 
     }
@@ -6804,7 +6930,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// The payload property that holds the routing key (Spec 045), or null when the event type isn't routed by key.
+        /// The payload property that holds the routing key, or null when the event type isn't routed by key.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("routingKeyProperty", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string RoutingKeyProperty    {
@@ -6820,7 +6946,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// How each consumer takes the event type (Spec 045), one entry per consumer in the order of `consumers`. `consumers` is unchanged.
+        /// How each consumer takes the event type, one entry per consumer in the order of `consumers`. `consumers` is unchanged.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("consumerRouting", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public System.Collections.Generic.List<ConsumerRouting> ConsumerRouting    {
@@ -6955,7 +7081,7 @@ namespace NimBus.WebApp.ManagementApi
     }
 
     /// <summary>
-    /// The routing-key filter of one forward rule on a subscription (Spec 045), read back from the rule's live SQL filter.
+    /// The routing-key filter of one forward rule on a subscription, read back from the rule's live SQL filter.
     /// </summary>
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
     public partial class SubscriptionRuleRouting : System.ComponentModel.INotifyPropertyChanged
@@ -7230,7 +7356,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// How each consumer takes the event type (Spec 045); see EventType.consumerRouting.
+        /// How each consumer takes the event type; see EventType.consumerRouting.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("consumerRouting", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public System.Collections.Generic.List<ConsumerRouting> ConsumerRouting    {
@@ -8138,6 +8264,7 @@ namespace NimBus.WebApp.ManagementApi
     {
         private bool? _reported;
         private string _ticketId;
+        private bool? _onlyIfUnmarked;
 
         /// <summary>
         /// True to mark the event reported, false to clear the marker. Required in practice: the server rejects requests that omit it (modelled nullable so an omitted value binds as null instead of silently defaulting to false and clearing the marker).
@@ -8166,6 +8293,22 @@ namespace NimBus.WebApp.ManagementApi
                 if (_ticketId != value)
                 {
                     _ticketId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// True to mark the event only when it is unmarked or already carries this ticket. A marker under another ticket, or one without a ticket, is left as it is and the request returns 409 Conflict. Only with reported true. Omitted or false overwrites the marker.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("onlyIfUnmarked", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? OnlyIfUnmarked    {
+            get { return _onlyIfUnmarked; }
+            set
+            {
+                if (_onlyIfUnmarked != value)
+                {
+                    _onlyIfUnmarked = value;
                     RaisePropertyChanged();
                 }
             }
@@ -8885,6 +9028,7 @@ namespace NimBus.WebApp.ManagementApi
         private string _name;
         private bool _enabled;
         private AlertRuleCondition _condition;
+        private int _fireAfterMinutes;
         private int _resolveAfterMinutes;
         private System.Collections.Generic.List<AlertRuleTargetModel> _targets;
 
@@ -8923,6 +9067,23 @@ namespace NimBus.WebApp.ManagementApi
                 if (_condition != value)
                 {
                     _condition = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// How long the condition must be true, continuously, before the rule fires. 0, or omitted, fires on the first evaluation that finds it true.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("fireAfterMinutes", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [System.ComponentModel.DataAnnotations.Range(0, 60)]
+        public int FireAfterMinutes    {
+            get { return _fireAfterMinutes; }
+            set
+            {
+                if (_fireAfterMinutes != value)
+                {
+                    _fireAfterMinutes = value;
                     RaisePropertyChanged();
                 }
             }
@@ -9107,6 +9268,7 @@ namespace NimBus.WebApp.ManagementApi
         private string _status;
         private System.DateTime? _sinceUtc;
         private int? _lastValue;
+        private System.DateTime? _conditionTrueSinceUtc;
         private System.DateTime? _conditionFalseSinceUtc;
         private int _pendingNotices;
         private System.Collections.Generic.List<AlertRuleTransitionModel> _transitions;
@@ -9151,6 +9313,22 @@ namespace NimBus.WebApp.ManagementApi
                 if (_lastValue != value)
                 {
                     _lastValue = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// While Ok, since when the condition has been true; the rule fires once that is fireAfterMinutes ago.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("conditionTrueSinceUtc", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTime? ConditionTrueSinceUtc    {
+            get { return _conditionTrueSinceUtc; }
+            set
+            {
+                if (_conditionTrueSinceUtc != value)
+                {
+                    _conditionTrueSinceUtc = value;
                     RaisePropertyChanged();
                 }
             }
@@ -9237,6 +9415,7 @@ namespace NimBus.WebApp.ManagementApi
         private string _name;
         private bool _enabled;
         private AlertRuleCondition _condition;
+        private int _fireAfterMinutes;
         private int _resolveAfterMinutes;
         private System.Collections.Generic.List<AlertRuleTargetModel> _targets;
         private AlertRuleStateModel _state;
@@ -9305,6 +9484,19 @@ namespace NimBus.WebApp.ManagementApi
                 if (_condition != value)
                 {
                     _condition = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("fireAfterMinutes", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public int FireAfterMinutes    {
+            get { return _fireAfterMinutes; }
+            set
+            {
+                if (_fireAfterMinutes != value)
+                {
+                    _fireAfterMinutes = value;
                     RaisePropertyChanged();
                 }
             }
@@ -9604,6 +9796,7 @@ namespace NimBus.WebApp.ManagementApi
     public partial class AlertRulePreviewRequest : System.ComponentModel.INotifyPropertyChanged
     {
         private AlertRuleCondition _condition;
+        private int _fireAfterMinutes;
         private int _resolveAfterMinutes;
 
         [Newtonsoft.Json.JsonProperty("condition", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
@@ -9614,6 +9807,20 @@ namespace NimBus.WebApp.ManagementApi
                 if (_condition != value)
                 {
                     _condition = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("fireAfterMinutes", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [System.ComponentModel.DataAnnotations.Range(0, 60)]
+        public int FireAfterMinutes    {
+            get { return _fireAfterMinutes; }
+            set
+            {
+                if (_fireAfterMinutes != value)
+                {
+                    _fireAfterMinutes = value;
                     RaisePropertyChanged();
                 }
             }
@@ -9690,7 +9897,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// Whether the rule would fire now; null when it can't be read.
+        /// Whether the condition holds now; null when it can't be read. A rule with fireAfterMinutes fires once it has held that long.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("holdsNow", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public bool? HoldsNow    {
@@ -11626,6 +11833,8 @@ namespace NimBus.WebApp.ManagementApi
         private string _ticketLinkTemplate;
         private string _adapterMcpUrl;
         private System.Collections.Generic.List<RecordBinding> _recordBindings;
+        private System.Collections.Generic.List<CorrectionSetting> _correctionSettings;
+        private int? _approvalExpiryHours;
 
         [Newtonsoft.Json.JsonProperty("id", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string Id    {
@@ -11706,7 +11915,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// The business system the endpoint's adapter integrates, at most 200 characters (Spec 044 Phase 3).
+        /// The business system the endpoint's adapter integrates, at most 200 characters.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("sourceSystem", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string SourceSystem    {
@@ -11722,7 +11931,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// The https address of the adapter's repository, where agents file adapter defects (Spec 044 Phase 3). No credentials, query string or fragment.
+        /// The https address of the adapter's repository, where agents file adapter defects. No credentials, query string or fragment.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("repositoryUrl", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string RepositoryUrl    {
@@ -11738,7 +11947,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// The issue tracker as an https link template containing {ticketId}. Overrides the site's ticket link for this endpoint (Spec 044 Phase 3).
+        /// The issue tracker as an https link template containing {ticketId}. Overrides the site's ticket link for this endpoint.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("ticketLinkTemplate", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string TicketLinkTemplate    {
@@ -11754,7 +11963,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// The https address of the read-only MCP server the endpoint's adapter serves (Spec 051 §6). No credentials, query string or fragment.
+        /// The https address of the read-only MCP server the endpoint's adapter serves. No credentials, query string or fragment.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("adapterMcpUrl", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string AdapterMcpUrl    {
@@ -11770,7 +11979,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// Per event type, the payload path holding the key of an entity in this endpoint's adapter (Spec 051 §5).
+        /// Per event type, the payload path holding the key of an entity in this endpoint's adapter.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("recordBindings", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public System.Collections.Generic.List<RecordBinding> RecordBindings    {
@@ -11780,6 +11989,39 @@ namespace NimBus.WebApp.ManagementApi
                 if (_recordBindings != value)
                 {
                     _recordBindings = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Per event type, the payload paths an approval request may name as wrong, each with an optional evidence source. A body without the list stores none.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("correctionSettings", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.Collections.Generic.List<CorrectionSetting> CorrectionSettings    {
+            get { return _correctionSettings; }
+            set
+            {
+                if (_correctionSettings != value)
+                {
+                    _correctionSettings = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// How long an approval request on this endpoint waits for a decision, in hours. Null or omitted is three days.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("approvalExpiryHours", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [System.ComponentModel.DataAnnotations.Range(1, 720)]
+        public int? ApprovalExpiryHours    {
+            get { return _approvalExpiryHours; }
+            set
+            {
+                if (_approvalExpiryHours != value)
+                {
+                    _approvalExpiryHours = value;
                     RaisePropertyChanged();
                 }
             }
@@ -11880,7 +12122,7 @@ namespace NimBus.WebApp.ManagementApi
     }
 
     /// <summary>
-    /// The value at payloadPath in messages of eventTypeId is the key of entity in this endpoint's adapter (Spec 051 §5).
+    /// The value at payloadPath in messages of eventTypeId is the key of entity in this endpoint's adapter.
     /// </summary>
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
     public partial class RecordBinding : System.ComponentModel.INotifyPropertyChanged
@@ -11953,6 +12195,109 @@ namespace NimBus.WebApp.ManagementApi
         {
 
             return Newtonsoft.Json.JsonConvert.DeserializeObject<RecordBinding>(data, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+
+        protected virtual void RaisePropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string propertyName = null)
+        {
+            var handler = PropertyChanged;
+            if (handler != null)
+                handler(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
+        }
+    }
+
+    /// <summary>
+    /// The value at payloadPath in messages of eventTypeId may be named as wrong in an approval request. The path names one value that is not sensitive. The evidence source, when set, is a field of the record that this event type's record binding at evidenceRecordPath identifies.
+    /// </summary>
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class CorrectionSetting : System.ComponentModel.INotifyPropertyChanged
+    {
+        private string _eventTypeId;
+        private string _payloadPath;
+        private string _evidenceRecordPath;
+        private string _evidenceField;
+
+        [Newtonsoft.Json.JsonProperty("eventTypeId", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string EventTypeId    {
+            get { return _eventTypeId; }
+            set
+            {
+                if (_eventTypeId != value)
+                {
+                    _eventTypeId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// A dotted JSON path to one value, such as $.CountryCode. No wildcards, indexes or filters.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("payloadPath", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string PayloadPath    {
+            get { return _payloadPath; }
+            set
+            {
+                if (_payloadPath != value)
+                {
+                    _payloadPath = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The payloadPath of a record binding of the same event type. Set together with evidenceField, or not at all.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("evidenceRecordPath", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string EvidenceRecordPath    {
+            get { return _evidenceRecordPath; }
+            set
+            {
+                if (_evidenceRecordPath != value)
+                {
+                    _evidenceRecordPath = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The field of that record shown as evidence, such as country.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("evidenceField", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string EvidenceField    {
+            get { return _evidenceField; }
+            set
+            {
+                if (_evidenceField != value)
+                {
+                    _evidenceField = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        private System.Collections.Generic.IDictionary<string, object> _additionalProperties;
+
+        [Newtonsoft.Json.JsonExtensionData]
+        public System.Collections.Generic.IDictionary<string, object> AdditionalProperties
+        {
+            get { return _additionalProperties ?? (_additionalProperties = new System.Collections.Generic.Dictionary<string, object>()); }
+            set { _additionalProperties = value; }
+        }
+
+        public string ToJson()
+        {
+
+            return Newtonsoft.Json.JsonConvert.SerializeObject(this, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public static CorrectionSetting FromJson(string data)
+        {
+
+            return Newtonsoft.Json.JsonConvert.DeserializeObject<CorrectionSetting>(data, new Newtonsoft.Json.JsonSerializerSettings());
 
         }
         public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
@@ -13421,6 +13766,10 @@ namespace NimBus.WebApp.ManagementApi
         private string _category;
         private string _guidance;
         private string _faultOrigin;
+        private bool _isReported;
+        private string _ticketId;
+        private string _reportedBy;
+        private System.DateTime? _reportedAtUtc;
 
         [Newtonsoft.Json.JsonProperty("eventId", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string EventId    {
@@ -13583,6 +13932,70 @@ namespace NimBus.WebApp.ManagementApi
                 if (_faultOrigin != value)
                 {
                     _faultOrigin = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// True when an operator has marked this failure as reported on its endpoint.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("isReported", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool IsReported    {
+            get { return _isReported; }
+            set
+            {
+                if (_isReported != value)
+                {
+                    _isReported = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Optional ticket reference attached to the report marker.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("ticketId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string TicketId    {
+            get { return _ticketId; }
+            set
+            {
+                if (_ticketId != value)
+                {
+                    _ticketId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Operator who marked the failure as reported.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("reportedBy", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string ReportedBy    {
+            get { return _reportedBy; }
+            set
+            {
+                if (_reportedBy != value)
+                {
+                    _reportedBy = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// UTC timestamp when the failure was marked as reported.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("reportedAtUtc", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTime? ReportedAtUtc    {
+            get { return _reportedAtUtc; }
+            set
+            {
+                if (_reportedAtUtc != value)
+                {
+                    _reportedAtUtc = value;
                     RaisePropertyChanged();
                 }
             }
@@ -15062,7 +15475,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// The routing-key filter (Spec 045) of each forward rule that has one, read back from the live rule. Rules that take every key are absent.
+        /// The routing-key filter of each forward rule that has one, read back from the live rule. Rules that take every key are absent.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("ruleRouting", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public System.Collections.Generic.List<SubscriptionRuleRouting> RuleRouting    {
@@ -17680,7 +18093,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// Occurrences grouped by the fault origin agents recorded (Spec 044 Phase 3) - source_data, adapter_code, target_system, configuration, platform, unknown - plus notAssessed (question set version 1), uncertain, notAnalyzed and notEligible. Null unless enrichment is available.
+        /// Occurrences grouped by the fault origin agents recorded - source_data, adapter_code, target_system, configuration, platform, unknown - plus notAssessed (question set version 1), uncertain, notAnalyzed and notEligible. Null unless enrichment is available.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("faultOriginGroups", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public System.Collections.Generic.List<InsightGroup> FaultOriginGroups    {
@@ -17980,7 +18393,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// The publishing endpoints of the group's failures with their counts, most first (Spec 044 Phase 3) - the data-quality view for a source's owner.
+        /// The publishing endpoints of the group's failures with their counts, most first - the data-quality view for a source's owner.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("sources", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public System.Collections.Generic.List<InsightSourceCount> Sources    {
@@ -19249,6 +19662,8 @@ namespace NimBus.WebApp.ManagementApi
     {
         private string _timestamp;
         private int _published;
+        private int _handled;
+        private int _failed;
 
         [Newtonsoft.Json.JsonProperty("timestamp", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string Timestamp    {
@@ -19271,6 +19686,32 @@ namespace NimBus.WebApp.ManagementApi
                 if (_published != value)
                 {
                     _published = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("handled", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public int Handled    {
+            get { return _handled; }
+            set
+            {
+                if (_handled != value)
+                {
+                    _handled = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("failed", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public int Failed    {
+            get { return _failed; }
+            set
+            {
+                if (_failed != value)
+                {
+                    _failed = value;
                     RaisePropertyChanged();
                 }
             }
@@ -19327,6 +19768,9 @@ namespace NimBus.WebApp.ManagementApi
             }
         }
 
+        /// <summary>
+        /// Published messages in the window (the sort key); 0 for a type with only handled or failed messages.
+        /// </summary>
         [Newtonsoft.Json.JsonProperty("total", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public int Total    {
             get { return _total; }
@@ -21453,7 +21897,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// An email address, an Entra object id, or agent:&lt;agentId&gt; for an MCP agent key's agent (Spec 052). An agent: entry is refused with 400 on the owner and piiReader lists.
+        /// An email address, an Entra object id, or agent:&lt;agentId&gt; for an MCP agent key's agent. An agent: entry is refused with 400 on the owner and piiReader lists.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("entry", Required = Newtonsoft.Json.Required.Always)]
         [System.ComponentModel.DataAnnotations.Required(AllowEmptyStrings = true)]
@@ -21940,7 +22384,7 @@ namespace NimBus.WebApp.ManagementApi
     }
 
     /// <summary>
-    /// The site Owner's MCP access policy (Spec 037). It can only narrow what the deployment, Entra scopes and NimBus roles allow.
+    /// The site Owner's MCP access policy. It can only narrow what the deployment, Entra scopes and NimBus roles allow.
     /// </summary>
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
     public partial class McpAccessSettings : System.ComponentModel.INotifyPropertyChanged
@@ -21955,6 +22399,8 @@ namespace NimBus.WebApp.ManagementApi
         private bool _allowWorkloadResubmit;
         private bool _allowWorkloadAnnotation;
         private bool _allowAgentKeys;
+        private bool _allowWorkloadApprovalRequests;
+        private string _approvalWebhookUrl;
         private int? _workloadResubmitsPerDay;
         private int? _workloadResubmitsPerMessage;
         private McpPeople _people;
@@ -22050,7 +22496,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// Whether workloads with the Nimbus.Workload.Classify app role may record failure classifications (Spec 044). Effective only while allowWorkloads is on. Default false.
+        /// Whether workloads with the Nimbus.Workload.Classify app role may record failure classifications. Effective only while allowWorkloads is on. Default false.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("allowWorkloadClassification", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public bool AllowWorkloadClassification    {
@@ -22066,7 +22512,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// Whether workloads with the Nimbus.Workload.Resubmit app role may resubmit failed messages unattended (Spec 044 Phase 2), within the budget and per-message cap. Effective only while allowWorkloads is on and the operation journal is available. There is no workload switch for skip. Default false.
+        /// Whether workloads with the Nimbus.Workload.Resubmit app role may resubmit failed messages unattended, within the budget and per-message cap. Effective only while allowWorkloads is on and the operation journal is available. There is no workload switch for skip. Default false.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("allowWorkloadResubmit", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public bool AllowWorkloadResubmit    {
@@ -22082,7 +22528,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// Whether workloads with the Nimbus.Workload.Annotate app role may mark messages reported with a ticket id (Spec 044 Phase 3). Changes nothing on the bus. Default false.
+        /// Whether workloads with the Nimbus.Workload.Annotate app role may mark messages reported with a ticket id. Changes nothing on the bus. Default false.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("allowWorkloadAnnotation", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public bool AllowWorkloadAnnotation    {
@@ -22098,7 +22544,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// Whether agent API keys issued for MCP may connect as unattended workloads (Spec 052). Effective only while allowWorkloads is on and the deployment allows keys. Default false; an omitted value saves false.
+        /// Whether agent API keys issued for MCP may connect as unattended workloads. Effective only while allowWorkloads is on and the deployment allows keys. Default false; an omitted value saves false.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("allowAgentKeys", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public bool AllowAgentKeys    {
@@ -22108,6 +22554,39 @@ namespace NimBus.WebApp.ManagementApi
                 if (_allowAgentKeys != value)
                 {
                     _allowAgentKeys = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Whether workloads with the Nimbus.Workload.RequestApproval app role may file approval requests. A request changes no message; a person supplies the corrected values and decides. Effective only while allowWorkloads is on. Default false; an omitted value saves false.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("allowWorkloadApprovalRequests", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool AllowWorkloadApprovalRequests    {
+            get { return _allowWorkloadApprovalRequests; }
+            set
+            {
+                if (_allowWorkloadApprovalRequests != value)
+                {
+                    _allowWorkloadApprovalRequests = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The https address of a Teams webhook that is told when an approval request is filed. The message carries the endpoint, the event type and a link to the inbox, never a payload or evidence. Null or omitted sets none; the endpoint's mail subscribers are told instead.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("approvalWebhookUrl", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [System.ComponentModel.DataAnnotations.StringLength(2000)]
+        public string ApprovalWebhookUrl    {
+            get { return _approvalWebhookUrl; }
+            set
+            {
+                if (_approvalWebhookUrl != value)
+                {
+                    _approvalWebhookUrl = value;
                     RaisePropertyChanged();
                 }
             }
@@ -22306,7 +22785,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// nimbus_settle_handoff (Spec 035 Phase 3). Off unless a site Owner turns it on; a missing value is off.
+        /// nimbus_settle_handoff. Off unless a site Owner turns it on; a missing value is off.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("settleHandoffs", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public bool SettleHandoffs    {
@@ -22322,7 +22801,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// nimbus_reprocess_deferred and nimbus_skip_deferred_tracking (Spec 035 Phase 3). Off unless a site Owner turns it on; a missing value is off.
+        /// nimbus_reprocess_deferred and nimbus_skip_deferred_tracking. Off unless a site Owner turns it on; a missing value is off.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("recoverDeferred", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public bool RecoverDeferred    {
@@ -22338,7 +22817,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// nimbus_resubmit_with_changes (Spec 035 Phase 3). Off unless a site Owner turns it on; a missing value is off.
+        /// nimbus_resubmit_with_changes. Off unless a site Owner turns it on; a missing value is off.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("editPayloads", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public bool EditPayloads    {
@@ -23096,7 +23575,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// Whether the deployment accepts agent API keys on /mcp (NimBus__Mcp__AgentKeys__Enabled, Spec 052). Keys also need the Owner's switch.
+        /// Whether the deployment accepts agent API keys on /mcp (NimBus__Mcp__AgentKeys__Enabled). Keys also need the Owner's switch.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("agentKeysEnabled", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public bool AgentKeysEnabled    {
@@ -23393,6 +23872,1114 @@ namespace NimBus.WebApp.ManagementApi
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class ApprovalList : System.ComponentModel.INotifyPropertyChanged
+    {
+        private System.Collections.Generic.List<ApprovalSummary> _items;
+        private int _pending;
+
+        [Newtonsoft.Json.JsonProperty("items", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.Collections.Generic.List<ApprovalSummary> Items    {
+            get { return _items; }
+            set
+            {
+                if (_items != value)
+                {
+                    _items = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The pending requests on the endpoints the caller may act on, whatever state was asked for.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("pending", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public int Pending    {
+            get { return _pending; }
+            set
+            {
+                if (_pending != value)
+                {
+                    _pending = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        private System.Collections.Generic.IDictionary<string, object> _additionalProperties;
+
+        [Newtonsoft.Json.JsonExtensionData]
+        public System.Collections.Generic.IDictionary<string, object> AdditionalProperties
+        {
+            get { return _additionalProperties ?? (_additionalProperties = new System.Collections.Generic.Dictionary<string, object>()); }
+            set { _additionalProperties = value; }
+        }
+
+        public string ToJson()
+        {
+
+            return Newtonsoft.Json.JsonConvert.SerializeObject(this, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public static ApprovalList FromJson(string data)
+        {
+
+            return Newtonsoft.Json.JsonConvert.DeserializeObject<ApprovalList>(data, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+
+        protected virtual void RaisePropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string propertyName = null)
+        {
+            var handler = PropertyChanged;
+            if (handler != null)
+                handler(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
+        }
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class ApprovalSummary : System.ComponentModel.INotifyPropertyChanged
+    {
+        private string _requestId;
+        private string _endpointId;
+        private string _eventId;
+        private string _eventTypeId;
+        private string _messageId;
+        private string _state;
+        private string _summary;
+        private string _requestedBy;
+        private string _clientId;
+        private bool _isWorkload;
+        private int _fieldCount;
+        private System.DateTime _createdAtUtc;
+        private System.DateTime _expiresAtUtc;
+        private string _decidedBy;
+        private System.DateTime? _decidedAtUtc;
+
+        [Newtonsoft.Json.JsonProperty("requestId", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string RequestId    {
+            get { return _requestId; }
+            set
+            {
+                if (_requestId != value)
+                {
+                    _requestId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("endpointId", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string EndpointId    {
+            get { return _endpointId; }
+            set
+            {
+                if (_endpointId != value)
+                {
+                    _endpointId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("eventId", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string EventId    {
+            get { return _eventId; }
+            set
+            {
+                if (_eventId != value)
+                {
+                    _eventId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("eventTypeId", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string EventTypeId    {
+            get { return _eventTypeId; }
+            set
+            {
+                if (_eventTypeId != value)
+                {
+                    _eventTypeId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The failed attempt the request was filed against.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("messageId", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string MessageId    {
+            get { return _messageId; }
+            set
+            {
+                if (_messageId != value)
+                {
+                    _messageId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Pending, Approved, Rejected, Expired, Stale or Failed.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("state", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string State    {
+            get { return _state; }
+            set
+            {
+                if (_state != value)
+                {
+                    _state = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The caller's summary. Untrusted text.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("summary", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string Summary    {
+            get { return _summary; }
+            set
+            {
+                if (_summary != value)
+                {
+                    _summary = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The caller, as audited.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("requestedBy", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string RequestedBy    {
+            get { return _requestedBy; }
+            set
+            {
+                if (_requestedBy != value)
+                {
+                    _requestedBy = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The client application the caller filed the request through.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("clientId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string ClientId    {
+            get { return _clientId; }
+            set
+            {
+                if (_clientId != value)
+                {
+                    _clientId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Whether the caller was an unattended workload.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("isWorkload", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool IsWorkload    {
+            get { return _isWorkload; }
+            set
+            {
+                if (_isWorkload != value)
+                {
+                    _isWorkload = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("fieldCount", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public int FieldCount    {
+            get { return _fieldCount; }
+            set
+            {
+                if (_fieldCount != value)
+                {
+                    _fieldCount = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("createdAtUtc", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTime CreatedAtUtc    {
+            get { return _createdAtUtc; }
+            set
+            {
+                if (_createdAtUtc != value)
+                {
+                    _createdAtUtc = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("expiresAtUtc", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTime ExpiresAtUtc    {
+            get { return _expiresAtUtc; }
+            set
+            {
+                if (_expiresAtUtc != value)
+                {
+                    _expiresAtUtc = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("decidedBy", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string DecidedBy    {
+            get { return _decidedBy; }
+            set
+            {
+                if (_decidedBy != value)
+                {
+                    _decidedBy = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("decidedAtUtc", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTime? DecidedAtUtc    {
+            get { return _decidedAtUtc; }
+            set
+            {
+                if (_decidedAtUtc != value)
+                {
+                    _decidedAtUtc = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        private System.Collections.Generic.IDictionary<string, object> _additionalProperties;
+
+        [Newtonsoft.Json.JsonExtensionData]
+        public System.Collections.Generic.IDictionary<string, object> AdditionalProperties
+        {
+            get { return _additionalProperties ?? (_additionalProperties = new System.Collections.Generic.Dictionary<string, object>()); }
+            set { _additionalProperties = value; }
+        }
+
+        public string ToJson()
+        {
+
+            return Newtonsoft.Json.JsonConvert.SerializeObject(this, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public static ApprovalSummary FromJson(string data)
+        {
+
+            return Newtonsoft.Json.JsonConvert.DeserializeObject<ApprovalSummary>(data, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+
+        protected virtual void RaisePropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string propertyName = null)
+        {
+            var handler = PropertyChanged;
+            if (handler != null)
+                handler(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
+        }
+    }
+
+    /// <summary>
+    /// An approval request with its suspect fields. It repeats the members of ApprovalSummary and does not derive from it: the generated client leaves an inherited date as text.
+    /// </summary>
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class ApprovalDetail : System.ComponentModel.INotifyPropertyChanged
+    {
+        private string _requestId;
+        private string _endpointId;
+        private string _eventId;
+        private string _eventTypeId;
+        private string _messageId;
+        private string _state;
+        private string _summary;
+        private string _requestedBy;
+        private string _clientId;
+        private bool _isWorkload;
+        private int _fieldCount;
+        private System.DateTime _createdAtUtc;
+        private System.DateTime _expiresAtUtc;
+        private string _decidedBy;
+        private System.DateTime? _decidedAtUtc;
+        private string _note;
+        private string _operationId;
+        private string _detail;
+        private bool _messageAvailable;
+        private System.Collections.Generic.List<ApprovalField> _fields;
+
+        [Newtonsoft.Json.JsonProperty("requestId", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string RequestId    {
+            get { return _requestId; }
+            set
+            {
+                if (_requestId != value)
+                {
+                    _requestId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("endpointId", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string EndpointId    {
+            get { return _endpointId; }
+            set
+            {
+                if (_endpointId != value)
+                {
+                    _endpointId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("eventId", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string EventId    {
+            get { return _eventId; }
+            set
+            {
+                if (_eventId != value)
+                {
+                    _eventId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("eventTypeId", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string EventTypeId    {
+            get { return _eventTypeId; }
+            set
+            {
+                if (_eventTypeId != value)
+                {
+                    _eventTypeId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The failed attempt the request was filed against.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("messageId", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string MessageId    {
+            get { return _messageId; }
+            set
+            {
+                if (_messageId != value)
+                {
+                    _messageId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Pending, Approved, Rejected, Expired, Stale or Failed.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("state", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string State    {
+            get { return _state; }
+            set
+            {
+                if (_state != value)
+                {
+                    _state = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The caller's summary. Untrusted text.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("summary", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string Summary    {
+            get { return _summary; }
+            set
+            {
+                if (_summary != value)
+                {
+                    _summary = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The caller, as audited.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("requestedBy", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string RequestedBy    {
+            get { return _requestedBy; }
+            set
+            {
+                if (_requestedBy != value)
+                {
+                    _requestedBy = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The client application the caller filed the request through.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("clientId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string ClientId    {
+            get { return _clientId; }
+            set
+            {
+                if (_clientId != value)
+                {
+                    _clientId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Whether the caller was an unattended workload.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("isWorkload", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool IsWorkload    {
+            get { return _isWorkload; }
+            set
+            {
+                if (_isWorkload != value)
+                {
+                    _isWorkload = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("fieldCount", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public int FieldCount    {
+            get { return _fieldCount; }
+            set
+            {
+                if (_fieldCount != value)
+                {
+                    _fieldCount = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("createdAtUtc", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTime CreatedAtUtc    {
+            get { return _createdAtUtc; }
+            set
+            {
+                if (_createdAtUtc != value)
+                {
+                    _createdAtUtc = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("expiresAtUtc", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTime ExpiresAtUtc    {
+            get { return _expiresAtUtc; }
+            set
+            {
+                if (_expiresAtUtc != value)
+                {
+                    _expiresAtUtc = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("decidedBy", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string DecidedBy    {
+            get { return _decidedBy; }
+            set
+            {
+                if (_decidedBy != value)
+                {
+                    _decidedBy = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("decidedAtUtc", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTime? DecidedAtUtc    {
+            get { return _decidedAtUtc; }
+            set
+            {
+                if (_decidedAtUtc != value)
+                {
+                    _decidedAtUtc = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The reviewer's note.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("note", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string Note    {
+            get { return _note; }
+            set
+            {
+                if (_note != value)
+                {
+                    _note = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The journaled resubmit, once it was started.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("operationId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string OperationId    {
+            get { return _operationId; }
+            set
+            {
+                if (_operationId != value)
+                {
+                    _operationId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Why the request is Stale or Failed, or what happened to its resubmit.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("detail", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string Detail    {
+            get { return _detail; }
+            set
+            {
+                if (_detail != value)
+                {
+                    _detail = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Whether the message is still the failed attempt the request names. When false a pending request can only be rejected.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("messageAvailable", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool MessageAvailable    {
+            get { return _messageAvailable; }
+            set
+            {
+                if (_messageAvailable != value)
+                {
+                    _messageAvailable = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("fields", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.Collections.Generic.List<ApprovalField> Fields    {
+            get { return _fields; }
+            set
+            {
+                if (_fields != value)
+                {
+                    _fields = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        private System.Collections.Generic.IDictionary<string, object> _additionalProperties;
+
+        [Newtonsoft.Json.JsonExtensionData]
+        public System.Collections.Generic.IDictionary<string, object> AdditionalProperties
+        {
+            get { return _additionalProperties ?? (_additionalProperties = new System.Collections.Generic.Dictionary<string, object>()); }
+            set { _additionalProperties = value; }
+        }
+
+        public string ToJson()
+        {
+
+            return Newtonsoft.Json.JsonConvert.SerializeObject(this, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public static ApprovalDetail FromJson(string data)
+        {
+
+            return Newtonsoft.Json.JsonConvert.DeserializeObject<ApprovalDetail>(data, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+
+        protected virtual void RaisePropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string propertyName = null)
+        {
+            var handler = PropertyChanged;
+            if (handler != null)
+                handler(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
+        }
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class ApprovalField : System.ComponentModel.INotifyPropertyChanged
+    {
+        private string _path;
+        private string _reason;
+        private string _currentValue;
+        private string _valueKind;
+        private ApprovalEvidence _evidence;
+        private string _enteredValue;
+
+        /// <summary>
+        /// The payload path of the suspect value, for example $.CountryCode.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("path", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string Path    {
+            get { return _path; }
+            set
+            {
+                if (_path != value)
+                {
+                    _path = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Why the caller believes it is wrong. Untrusted text.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("reason", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string Reason    {
+            get { return _reason; }
+            set
+            {
+                if (_reason != value)
+                {
+                    _reason = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The value in the message now, as text. Null when the payload holds none or the message is gone.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("currentValue", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string CurrentValue    {
+            get { return _currentValue; }
+            set
+            {
+                if (_currentValue != value)
+                {
+                    _currentValue = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The kind of value the field takes - text, number or boolean.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("valueKind", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string ValueKind    {
+            get { return _valueKind; }
+            set
+            {
+                if (_valueKind != value)
+                {
+                    _valueKind = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("evidence", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public ApprovalEvidence Evidence    {
+            get { return _evidence; }
+            set
+            {
+                if (_evidence != value)
+                {
+                    _evidence = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The corrected value the approver entered, once the request was approved.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("enteredValue", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string EnteredValue    {
+            get { return _enteredValue; }
+            set
+            {
+                if (_enteredValue != value)
+                {
+                    _enteredValue = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        private System.Collections.Generic.IDictionary<string, object> _additionalProperties;
+
+        [Newtonsoft.Json.JsonExtensionData]
+        public System.Collections.Generic.IDictionary<string, object> AdditionalProperties
+        {
+            get { return _additionalProperties ?? (_additionalProperties = new System.Collections.Generic.Dictionary<string, object>()); }
+            set { _additionalProperties = value; }
+        }
+
+        public string ToJson()
+        {
+
+            return Newtonsoft.Json.JsonConvert.SerializeObject(this, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public static ApprovalField FromJson(string data)
+        {
+
+            return Newtonsoft.Json.JsonConvert.DeserializeObject<ApprovalField>(data, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+
+        protected virtual void RaisePropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string propertyName = null)
+        {
+            var handler = PropertyChanged;
+            if (handler != null)
+                handler(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
+        }
+    }
+
+    /// <summary>
+    /// What the caller says it read from the evidence source the endpoint's Owner bound to the field. Unverified - NimBus never applies it.
+    /// </summary>
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class ApprovalEvidence : System.ComponentModel.INotifyPropertyChanged
+    {
+        private string _entity;
+        private string _field;
+        private string _recordPath;
+        private string _value;
+        private System.DateTime? _readAtUtc;
+
+        /// <summary>
+        /// The adapter entity of the bound record.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("entity", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string Entity    {
+            get { return _entity; }
+            set
+            {
+                if (_entity != value)
+                {
+                    _entity = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The field of that record.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("field", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string Field    {
+            get { return _field; }
+            set
+            {
+                if (_field != value)
+                {
+                    _field = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The payload path that holds the record's key.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("recordPath", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string RecordPath    {
+            get { return _recordPath; }
+            set
+            {
+                if (_recordPath != value)
+                {
+                    _recordPath = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("value", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string Value    {
+            get { return _value; }
+            set
+            {
+                if (_value != value)
+                {
+                    _value = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("readAtUtc", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTime? ReadAtUtc    {
+            get { return _readAtUtc; }
+            set
+            {
+                if (_readAtUtc != value)
+                {
+                    _readAtUtc = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        private System.Collections.Generic.IDictionary<string, object> _additionalProperties;
+
+        [Newtonsoft.Json.JsonExtensionData]
+        public System.Collections.Generic.IDictionary<string, object> AdditionalProperties
+        {
+            get { return _additionalProperties ?? (_additionalProperties = new System.Collections.Generic.Dictionary<string, object>()); }
+            set { _additionalProperties = value; }
+        }
+
+        public string ToJson()
+        {
+
+            return Newtonsoft.Json.JsonConvert.SerializeObject(this, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public static ApprovalEvidence FromJson(string data)
+        {
+
+            return Newtonsoft.Json.JsonConvert.DeserializeObject<ApprovalEvidence>(data, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+
+        protected virtual void RaisePropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string propertyName = null)
+        {
+            var handler = PropertyChanged;
+            if (handler != null)
+                handler(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
+        }
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class ApprovalValue : System.ComponentModel.INotifyPropertyChanged
+    {
+        private string _path;
+        private string _value;
+
+        [Newtonsoft.Json.JsonProperty("path", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string Path    {
+            get { return _path; }
+            set
+            {
+                if (_path != value)
+                {
+                    _path = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("value", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string Value    {
+            get { return _value; }
+            set
+            {
+                if (_value != value)
+                {
+                    _value = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        private System.Collections.Generic.IDictionary<string, object> _additionalProperties;
+
+        [Newtonsoft.Json.JsonExtensionData]
+        public System.Collections.Generic.IDictionary<string, object> AdditionalProperties
+        {
+            get { return _additionalProperties ?? (_additionalProperties = new System.Collections.Generic.Dictionary<string, object>()); }
+            set { _additionalProperties = value; }
+        }
+
+        public string ToJson()
+        {
+
+            return Newtonsoft.Json.JsonConvert.SerializeObject(this, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public static ApprovalValue FromJson(string data)
+        {
+
+            return Newtonsoft.Json.JsonConvert.DeserializeObject<ApprovalValue>(data, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+
+        protected virtual void RaisePropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string propertyName = null)
+        {
+            var handler = PropertyChanged;
+            if (handler != null)
+                handler(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
+        }
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class ApprovalDecision : System.ComponentModel.INotifyPropertyChanged
+    {
+        private System.Collections.Generic.List<ApprovalValue> _values;
+        private string _note;
+
+        /// <summary>
+        /// The corrected value of each field the person filled in. A field left out is not changed.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("values", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.Collections.Generic.List<ApprovalValue> Values    {
+            get { return _values; }
+            set
+            {
+                if (_values != value)
+                {
+                    _values = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("note", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [System.ComponentModel.DataAnnotations.StringLength(1000)]
+        public string Note    {
+            get { return _note; }
+            set
+            {
+                if (_note != value)
+                {
+                    _note = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        private System.Collections.Generic.IDictionary<string, object> _additionalProperties;
+
+        [Newtonsoft.Json.JsonExtensionData]
+        public System.Collections.Generic.IDictionary<string, object> AdditionalProperties
+        {
+            get { return _additionalProperties ?? (_additionalProperties = new System.Collections.Generic.Dictionary<string, object>()); }
+            set { _additionalProperties = value; }
+        }
+
+        public string ToJson()
+        {
+
+            return Newtonsoft.Json.JsonConvert.SerializeObject(this, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public static ApprovalDecision FromJson(string data)
+        {
+
+            return Newtonsoft.Json.JsonConvert.DeserializeObject<ApprovalDecision>(data, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+
+        protected virtual void RaisePropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string propertyName = null)
+        {
+            var handler = PropertyChanged;
+            if (handler != null)
+                handler(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
+        }
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class ApprovalRejection : System.ComponentModel.INotifyPropertyChanged
+    {
+        private string _note;
+
+        [Newtonsoft.Json.JsonProperty("note", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [System.ComponentModel.DataAnnotations.StringLength(1000)]
+        public string Note    {
+            get { return _note; }
+            set
+            {
+                if (_note != value)
+                {
+                    _note = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        private System.Collections.Generic.IDictionary<string, object> _additionalProperties;
+
+        [Newtonsoft.Json.JsonExtensionData]
+        public System.Collections.Generic.IDictionary<string, object> AdditionalProperties
+        {
+            get { return _additionalProperties ?? (_additionalProperties = new System.Collections.Generic.Dictionary<string, object>()); }
+            set { _additionalProperties = value; }
+        }
+
+        public string ToJson()
+        {
+
+            return Newtonsoft.Json.JsonConvert.SerializeObject(this, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public static ApprovalRejection FromJson(string data)
+        {
+
+            return Newtonsoft.Json.JsonConvert.DeserializeObject<ApprovalRejection>(data, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+
+        protected virtual void RaisePropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string propertyName = null)
+        {
+            var handler = PropertyChanged;
+            if (handler != null)
+                handler(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
+        }
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
     public partial class McpAccessChange : System.ComponentModel.INotifyPropertyChanged
     {
         private string _text;
@@ -23506,7 +25093,7 @@ namespace NimBus.WebApp.ManagementApi
     }
 
     /// <summary>
-    /// An issued agent API key (Spec 039). Never carries the secret.
+    /// An issued agent API key. Never carries the secret.
     /// </summary>
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
     public partial class AgentApiKeyInfo : System.ComponentModel.INotifyPropertyChanged
@@ -23754,7 +25341,7 @@ namespace NimBus.WebApp.ManagementApi
     }
 
     /// <summary>
-    /// Where a key authenticates, fixed when it is issued (Spec 052). agentApi is /api/v1/agent/*; mcp is /mcp as an unattended workload.
+    /// Where a key authenticates, fixed when it is issued. agentApi is /api/v1/agent/*; mcp is /mcp as an unattended workload.
     /// </summary>
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
     public enum AgentApiKeyUse
@@ -23769,7 +25356,7 @@ namespace NimBus.WebApp.ManagementApi
     }
 
     /// <summary>
-    /// The most an mcp key may do (Spec 052). Observe is implied. Each permission still needs its switch in the MCP access policy, and a key never skips, reads payloads or uses the delegated-only tools.
+    /// The most an mcp key may do. Observe is implied. Each permission still needs its switch in the MCP access policy, and a key never skips, reads payloads or uses the delegated-only tools.
     /// </summary>
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
     public partial class AgentApiKeyMcpGrant : System.ComponentModel.INotifyPropertyChanged
@@ -24829,7 +26416,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// Whether an alert rule on the endpoint is firing (Spec 053 Phase 3). Never which rule. Null when the store has no alert rules or they couldn't be read.
+        /// Whether an alert rule on the endpoint is firing. Never which rule. Null when the store has no alert rules or they couldn't be read.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("alertRuleFiring", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public bool? AlertRuleFiring    {
@@ -25655,7 +27242,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// The MCP agent key the call came with (Spec 052); null for Entra callers.
+        /// The MCP agent key the call came with; null for Entra callers.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("agentKeyId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string AgentKeyId    {
@@ -28161,6 +29748,12 @@ namespace NimBus.WebApp.ManagementApi
         [System.Runtime.Serialization.EnumMember(Value = @"eraseEvent")]
         EraseEvent = 50,
 
+        [System.Runtime.Serialization.EnumMember(Value = @"approvalRequested")]
+        ApprovalRequested = 51,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"approvalDecided")]
+        ApprovalDecided = 52,
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -28533,6 +30126,12 @@ namespace NimBus.WebApp.ManagementApi
         [System.Runtime.Serialization.EnumMember(Value = @"eraseEvent")]
         EraseEvent = 50,
 
+        [System.Runtime.Serialization.EnumMember(Value = @"approvalRequested")]
+        ApprovalRequested = 51,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"approvalDecided")]
+        ApprovalDecided = 52,
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -28793,6 +30392,12 @@ namespace NimBus.WebApp.ManagementApi
 
         [System.Runtime.Serialization.EnumMember(Value = @"eraseEvent")]
         EraseEvent = 50,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"approvalRequested")]
+        ApprovalRequested = 51,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"approvalDecided")]
+        ApprovalDecided = 52,
 
     }
 

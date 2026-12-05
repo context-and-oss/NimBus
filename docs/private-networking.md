@@ -3,8 +3,7 @@
 How to run NimBus with every component inside your virtual network: Service Bus, the
 message store, the Functions storage account and both apps reached only through private
 endpoints, all outbound traffic through your firewall, and nothing answering the public
-internet. The design, its reasoning and what is still to come are in
-[Spec 034](spec/034-private-networking/spec.md); this page is the how-to.
+internet. This page is the how-to.
 
 Private mode is opt-in. Without `--network-mode private`, `nb` deploys exactly what it always
 has.
@@ -16,13 +15,14 @@ has.
 | Service Bus | Standard, public | **Premium**, private endpoint, public access off |
 | Cosmos DB or Azure SQL | Public. A provisioned SQL server admits only the apps' two subnets through virtual network rules ([details](deployment.md#provisioned-azure-sql-identity-and-network)) | Private endpoint, public access off, any leftover SQL allow-all rule deleted |
 | Functions storage | Public | Private endpoints for blob, queue and table (plus file on Elastic Premium) |
+| Key Vault (NimBus's own) | Public, RBAC, purge protection | Private endpoint, public access off, firewall denies all but trusted Azure services |
 | Resolver | Not in a VNet | VNet-integrated, private endpoint for its Kudu/scm site |
 | WebApp | Public site and Kudu | VNet-integrated with all traffic routed, reached through its private endpoint |
 | Deployments | Any machine, GitHub-hosted runners | A runner or agent inside the network |
 
-Application Insights telemetry still leaves through your firewall to the public Azure
-Monitor endpoints in this release (`--monitor-private-link none`); private monitoring
-arrives later.
+Application Insights telemetry and the diagnostic settings' data still leave through your
+firewall to the public Azure Monitor endpoints in this release (`--monitor-private-link none`);
+private monitoring through an Azure Monitor Private Link Scope arrives later.
 
 ## Before you start
 
@@ -57,6 +57,12 @@ Choose who owns the `privatelink.*` zones with `--private-dns`:
 
 Do not use `create` in a VNet that other workloads share: a linked zone answers for every
 name of its type in that VNet.
+
+The Key Vault NimBus creates for its deployment secrets needs `privatelink.vaultcore.azure.net`
+as well. With `existing`, `nb` checks that the zone exists under `--private-dns-zone-scope`;
+when it does not, the secrets stay plain app settings and `nb` warns (an explicit
+`--key-vault create` stops instead). With `external`, add records for the vault's endpoint
+like the others.
 
 Every network whose DNS carries one of these zones (adapter VNets linked to your hub zones,
 for example) needs the NimBus records too. Once a private endpoint exists, the public name
@@ -136,8 +142,11 @@ new name and move your adapters:
    `nb` records the name, and `nb topology apply` provisions the topology on it.
 3. Re-point your adapters to the new namespace, then delete the old one.
 
-Spec 034 §6 describes Microsoft's in-place migration and the drain-and-recreate alternative
-for non-production environments.
+For a non-production environment you can instead drain the namespace, delete it and recreate it as
+Premium under the same name: every name stays the same, anything not drained is lost, and the
+adapters' role assignments on the namespace go with it. Microsoft also offers a Standard to Premium
+migration that keeps the old name as an alias; NimBus has not been verified with it behind private
+endpoints.
 
 ### 2. Two passes
 
@@ -279,11 +288,14 @@ servers hold (remove those yourself).
 
 ## Not in this release
 
-- Private monitoring (`--monitor-private-link existing` or `create`) and workspace-based
-  Application Insights.
+- Private monitoring through an Azure Monitor Private Link Scope (`--monitor-private-link
+  existing` or `create`). Workspace-based Application Insights and diagnostic settings ship,
+  but their traffic uses the public Azure Monitor endpoints.
 - A NimBus-created VNet for evaluation.
-- Local authentication off (Service Bus, Cosmos DB, storage, Application Insights) and Key
-  Vault references.
+- Local authentication off on Cosmos DB and Service Bus. Key Vault references for the
+  deployment secrets ship (see
+  [Key Vault for deployment secrets](deployment.md#key-vault-for-deployment-secrets)); the
+  vault gets a private endpoint in private mode.
 - Support behind a reverse proxy: the login rate limiter's `TrustedProxyHops` setting.
 
 ## Troubleshooting

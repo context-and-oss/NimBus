@@ -358,7 +358,7 @@ const EventDetails = (props: EventDetailsProps) => {
   const tabs = () => {
     const blockedCount = blockedTotal > 99 ? "99+" : blockedTotal;
 
-    // Spec 006: derive the blocking event id from the most recent deferral
+    // Derive the blocking event id from the most recent deferral
     // history entry. Older deferrals can name a different (already-resolved)
     // blocker, so we walk newest-first by enqueuedTimeUtc and pick the first
     // entry whose error text parses to a GUID. Falls through to undefined when
@@ -413,7 +413,7 @@ const EventDetails = (props: EventDetailsProps) => {
               failHandoff={failHandoff}
               onCommentAdded={reloadAudits}
               eventDetails={cosmosEvent}
-              // Spec 005 (FR-016): the same `histories` array already fed to
+              // The same `histories` array already fed to
               // `FlowTimeline` is forwarded here so MessageListing can derive a
               // lifecycle-aware Queue value for deferred / pending-handoff
               // events.

@@ -1,7 +1,7 @@
 namespace NimBus.WebApp.Mcp;
 
 /// <summary>
-/// The instructions the operator MCP server sends in its initialize result (Spec 040): how to use
+/// The instructions the operator MCP server sends in its initialize result: how to use
 /// the tools together, the rules for changing messages, and the NimBus model the tool
 /// descriptions don't explain. Claude Code cuts server instructions at 4,096 characters (2,048
 /// before v2.1.296), so the safety rules come first.

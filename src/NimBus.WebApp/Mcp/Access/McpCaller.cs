@@ -5,7 +5,7 @@ using NimBus.WebApp.Services.AgentApiKeys;
 namespace NimBus.WebApp.Mcp.Access;
 
 /// <summary>
-/// Who is calling the operator MCP endpoint, as the MCP access policy (Spec 037) sees it.
+/// Who is calling the operator MCP endpoint, as the MCP access policy sees it.
 /// MCP tokens keep raw claim names (<c>MapInboundClaims = false</c>).
 /// </summary>
 /// <param name="LocalDevelopment">The local-dev bypass authenticated the call; people, client and workload rules do not apply.</param>
@@ -22,7 +22,7 @@ public sealed record McpCaller(
     bool IsWorkload,
     IReadOnlyCollection<string> Identifiers)
 {
-    /// <summary>The agent of an MCP agent key caller (Spec 052); null for every other caller.</summary>
+    /// <summary>The agent of an MCP agent key caller; null for every other caller.</summary>
     public string? AgentId { get; init; }
 
     /// <summary>The key id of an MCP agent key caller, recorded in audit rows; null for every other caller.</summary>

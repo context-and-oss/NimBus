@@ -18,7 +18,7 @@ using NimBus.WebApp.Services.AlertRules;
 namespace NimBus.WebApp.Tests.AlertRules;
 
 /// <summary>
-/// Spec 053 Phase 2: the failure-occurrences, blocked-session and silence conditions, read
+/// The failure-occurrences, blocked-session and silence conditions, read
 /// through a scripted <see cref="IAlertSignalStore"/> (the stores themselves have a conformance suite).
 /// </summary>
 [TestClass]

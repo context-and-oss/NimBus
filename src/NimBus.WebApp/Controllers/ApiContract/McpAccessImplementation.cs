@@ -14,7 +14,7 @@ using Store = NimBus.MessageStore.States;
 namespace NimBus.WebApp.Controllers.ApiContract;
 
 /// <summary>
-/// Settings → MCP access API (Spec 037). Site Owner only, like every other <c>/api/admin/*</c>
+/// Settings → MCP access API. Site Owner only, like every other <c>/api/admin/*</c>
 /// operation. Writes are always audited; their <c>X-NimBus-CSRF</c> antiforgery token is checked
 /// by <c>[AutoValidateAntiforgeryToken]</c> on the generated controller before they get here.
 /// </summary>
@@ -165,7 +165,7 @@ public class McpAccessImplementation : Api.IMcpAccessApiController
             Authority = entra.IsConfigured ? entra.Authority : null,
             AllowedOrigins = _runtime.Options.AllowedOrigins.ToList(),
             RateLimitsEnabled = _rateLimits.Enabled,
-            // Keys are accepted only in Entra mode with the deployment's ceiling on (Spec 052 §6.5).
+            // Keys are accepted only in Entra mode with the deployment's ceiling on.
             AgentKeysEnabled = isEntra && _runtime.Options.AgentKeys.Enabled,
             RequestLimit = new Api.McpWindowLimit { Permit = _rateLimits.Mcp.PermitLimit, WindowSeconds = _rateLimits.Mcp.WindowSeconds },
             MutationLimit = new Api.McpWindowLimit { Permit = _rateLimits.McpMutations.PermitLimit, WindowSeconds = _rateLimits.McpMutations.WindowSeconds },

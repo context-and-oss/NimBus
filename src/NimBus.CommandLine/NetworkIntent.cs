@@ -1,6 +1,6 @@
 namespace NimBus.CommandLine;
 
-/// <summary>The three network states of a deployment (spec 034 §5.13).</summary>
+/// <summary>The three network states of a deployment.</summary>
 internal enum NetworkState
 {
     /// <summary>What NimBus always deployed: every endpoint public.</summary>
@@ -20,7 +20,7 @@ internal enum NetworkState
 internal sealed record StoredNetwork(NetworkState State, NetworkOptions Network, string? ServiceBusNamespaceName, bool CleanupPending = false);
 
 /// <summary>
-/// The recorded network setup (spec 034 §5.13). The CLI stores the full private networking
+/// The recorded network setup. The CLI stores the full private networking
 /// setup as tags on the deployment's resource group before it deploys, so a rerun without
 /// flags reproduces it, including the private-transition state, and an interrupted run
 /// converges on the next one. Explicit flags win setting by setting.
@@ -62,7 +62,7 @@ internal static class NetworkIntent
         var state = TargetState(network.Mode ?? NetworkModeChoice.Public, network.AllowPublicAccess);
         Add(tags, ModeTag, ToTagValue(state));
 
-        // Public mode carries app subnets only for a provisioned SQL server (security finding M6).
+        // Public mode carries app subnets only for a provisioned SQL server.
         Add(tags, ResolverSubnetTag, network.ResolverSubnetId);
         Add(tags, WebAppSubnetTag, network.WebAppSubnetId);
 
@@ -214,7 +214,7 @@ internal static class NetworkIntent
 
     /// <summary>
     /// A direct public → private switch locks the data services before the apps join the
-    /// VNet (spec 034 §5.13), so an existing deployment goes through the transition first
+    /// VNet, so an existing deployment goes through the transition first
     /// unless the operator accepts the downtime.
     /// </summary>
     public static void ValidateTransition(NetworkState current, NetworkState target, bool deploymentExists, bool skipTransition)

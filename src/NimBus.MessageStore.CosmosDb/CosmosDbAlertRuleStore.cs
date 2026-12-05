@@ -12,7 +12,7 @@ using System.Threading.Tasks;
 namespace NimBus.MessageStore;
 
 /// <summary>
-/// Cosmos DB implementation of <see cref="IAlertRuleStore"/> (Spec 053): one document per rule in
+/// Cosmos DB implementation of <see cref="IAlertRuleStore"/>: one document per rule in
 /// the <c>alertrules</c> container (id = rule id, partition key <c>/endpointId</c>), plus the
 /// evaluator lease as one document under a reserved partition that is never an endpoint id.
 /// </summary>
@@ -35,10 +35,11 @@ internal sealed class CosmosDbAlertRuleStore : IAlertRuleStore
     // Every rule property except State.Transitions, flattened so the projection needs no object
     // construction in the query.
     private const string EvaluateProjection =
-        "c.id, c.endpointId, c.Name, c.Enabled, c.Condition, c.ResolveAfterMinutes, c.Targets, c.CreatedBy, " +
+        "c.id, c.endpointId, c.Name, c.Enabled, c.Condition, c.FireAfterMinutes, c.ResolveAfterMinutes, c.Targets, c.CreatedBy, " +
         "c.CreatedAtUtc, c.UpdatedBy, c.UpdatedAtUtc, c.Version, c._etag, " +
         "c.State.Status AS StateStatus, c.State.SinceUtc AS StateSinceUtc, c.State.LastValue AS StateLastValue, " +
-        "c.State.UpdatedAtUtc AS StateUpdatedAtUtc, c.State.ConditionFalseSinceUtc AS StateConditionFalseSinceUtc, " +
+        "c.State.UpdatedAtUtc AS StateUpdatedAtUtc, c.State.ConditionTrueSinceUtc AS StateConditionTrueSinceUtc, " +
+        "c.State.ConditionFalseSinceUtc AS StateConditionFalseSinceUtc, " +
         "c.State.TransitionSeq AS StateTransitionSeq, c.State.PendingNotices AS StatePendingNotices";
 
     private readonly Func<Task<ICosmosContainerAdapter>> _getContainer;
@@ -310,6 +311,7 @@ internal sealed class CosmosDbAlertRuleStore : IAlertRuleStore
         var state = rule.State;
         state.SinceUtc = AsUtc(state.SinceUtc);
         state.UpdatedAtUtc = AsUtc(state.UpdatedAtUtc);
+        state.ConditionTrueSinceUtc = AsUtc(state.ConditionTrueSinceUtc);
         state.ConditionFalseSinceUtc = AsUtc(state.ConditionFalseSinceUtc);
         state.PendingNotices ??= [];
         foreach (var notice in state.PendingNotices)
@@ -362,6 +364,7 @@ internal sealed class CosmosDbAlertRuleStore : IAlertRuleStore
         public string Name { get; set; } = string.Empty;
         public bool Enabled { get; set; }
         public AlertRuleCondition? Condition { get; set; }
+        public int FireAfterMinutes { get; set; }
         public int ResolveAfterMinutes { get; set; }
         public List<AlertRuleTarget>? Targets { get; set; }
         public string CreatedBy { get; set; } = string.Empty;
@@ -379,6 +382,7 @@ internal sealed class CosmosDbAlertRuleStore : IAlertRuleStore
         public DateTime? StateSinceUtc { get; set; }
         public int? StateLastValue { get; set; }
         public DateTime? StateUpdatedAtUtc { get; set; }
+        public DateTime? StateConditionTrueSinceUtc { get; set; }
         public DateTime? StateConditionFalseSinceUtc { get; set; }
         public long StateTransitionSeq { get; set; }
         public List<AlertRulePendingNotice>? StatePendingNotices { get; set; }
@@ -390,6 +394,7 @@ internal sealed class CosmosDbAlertRuleStore : IAlertRuleStore
             Name = Name,
             Enabled = Enabled,
             Condition = Condition ?? new AlertRuleCondition(),
+            FireAfterMinutes = FireAfterMinutes,
             ResolveAfterMinutes = ResolveAfterMinutes,
             Targets = Targets ?? [],
             CreatedBy = CreatedBy,
@@ -404,6 +409,7 @@ internal sealed class CosmosDbAlertRuleStore : IAlertRuleStore
                 SinceUtc = StateSinceUtc,
                 LastValue = StateLastValue,
                 UpdatedAtUtc = StateUpdatedAtUtc,
+                ConditionTrueSinceUtc = StateConditionTrueSinceUtc,
                 ConditionFalseSinceUtc = StateConditionFalseSinceUtc,
                 TransitionSeq = StateTransitionSeq,
                 PendingNotices = StatePendingNotices ?? [],

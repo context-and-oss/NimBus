@@ -5,6 +5,7 @@ using NimBus.CommandLine.Models;
 using NimBus.Core;
 using NimBus.Core.Messages;
 using NimBus.MessageStore;
+using NimBus.MessageStore.Abstractions;
 using NimBus.MessageStore.States;
 using NimBus.ServiceBus.Provisioning;
 using Spectre.Console;
@@ -13,27 +14,31 @@ namespace NimBus.CommandLine;
 
 static class Endpoint
 {
-    public static async Task DeleteSession(ServiceBusClient serviceBusClient, CosmosDbClient dbClient, CommandArgument nameArg, CommandArgument sessionIdArg)
+    public static async Task<int> DeleteSession(ServiceBusClient serviceBusClient, CosmosDbClient dbClient, CommandArgument nameArg, CommandArgument sessionIdArg)
     {
         string sessionId = sessionIdArg.Value!;
         string endpoint = nameArg.Value!;
 
         Console.WriteLine($"Waiting to accept session {sessionId}");
 
-        var receiver = await serviceBusClient.AcceptSessionAsync(endpoint, endpoint, sessionId);
+        await using var receiver = await serviceBusClient.AcceptSessionAsync(endpoint, endpoint, sessionId);
 
         Console.WriteLine($"Get service bus session retriever");
 
-        int numberOfMessages = await RemoveActiveMessagesFromServiceBus(receiver);
-        numberOfMessages += await RemoveDeferredMessagesFromServiceBus(receiver);
+        var outcome = new BulkOutcome("session items");
+        await RemoveActiveMessagesFromServiceBus(receiver, outcome);
+        await RemoveDeferredMessagesFromServiceBus(receiver, outcome);
 
-        await RemoveMessagesFromCosmosDB(dbClient, sessionId, endpoint);
+        await RemoveMessagesFromStore(dbClient, sessionId, endpoint, outcome);
 
         Console.WriteLine($"Clear session state for session {sessionId}");
-        await receiver.SetSessionStateAsync(null);
+        await outcome.RunAsync($"clear session state of {sessionId}", () => receiver.SetSessionStateAsync(null));
+
+        outcome.WriteSummary();
+        return outcome.ExitCode;
     }
 
-    public static async Task RemoveDeprecated(ServiceBusAdministrationClient sbAdmin, CommandArgument nameArg)
+    public static async Task<int> RemoveDeprecated(ServiceBusAdministrationClient sbAdmin, CommandArgument nameArg, bool assumeYes)
     {
         string endpointName = nameArg.Value!.ToLowerInvariant();
 
@@ -53,13 +58,21 @@ static class Endpoint
         AnsiConsole.Write(isDeprecatedTree);
         AnsiConsole.WriteLine();
 
-        if (!AnsiConsole.Confirm("Do you want to remove the marked topics and rules?"))
-            return;
+        if (!Confirmation.Confirm(RemoveDeprecatedCommandName, "Do you want to remove the marked topics and rules?", assumeYes))
+        {
+            AnsiConsole.MarkupLine("[yellow]Cancelled.[/]");
+            return ExitCodes.Success;
+        }
 
-        await DeleteDeprecated(sbAdmin, endpointName, isDeprecatedTopic);
+        var outcome = await DeleteDeprecated(sbAdmin, endpointName, isDeprecatedTopic);
+        return outcome.ExitCode;
     }
 
-    public static async Task PurgeSubscription(ServiceBusClient client, string topicName, string subscriptionName, List<string> stateFilters, DateTime? before)
+    internal const string RemoveDeprecatedCommandName = "nb endpoint topics removeDeprecated";
+
+    internal const string PurgeCommandName = "nb endpoint purge";
+
+    public static async Task<int> PurgeSubscription(ServiceBusClient client, string topicName, string subscriptionName, List<string> stateFilters, DateTime? before, bool assumeYes)
     {
         bool purgeActive = stateFilters.Count == 0 || stateFilters.Contains("active");
         bool purgeDeferred = stateFilters.Count == 0 || stateFilters.Contains("deferred");
@@ -109,13 +122,16 @@ static class Endpoint
         if (totalMatching == 0)
         {
             AnsiConsole.MarkupLine("[yellow]No messages match the filter[/]");
-            return;
+            return ExitCodes.Success;
         }
 
-        if (!AnsiConsole.Confirm($"Purge {totalMatching} messages?"))
-            return;
+        if (!Confirmation.Confirm(PurgeCommandName, $"Purge {totalMatching} messages?", assumeYes))
+        {
+            AnsiConsole.MarkupLine("[yellow]Cancelled.[/]");
+            return ExitCodes.Success;
+        }
 
-        int totalCompleted = 0;
+        var outcome = new BulkOutcome("message removals");
 
         foreach (var (sid, messages) in sessionMessages)
         {
@@ -124,9 +140,11 @@ static class Endpoint
             {
                 sessionReceiver = await client.AcceptSessionAsync(topicName, subscriptionName, sid);
             }
-            catch (ServiceBusException ex)
+#pragma warning disable CA1031 // A session that can't be accepted fails its messages; the other sessions still run.
+            catch (Exception ex)
+#pragma warning restore CA1031
             {
-                AnsiConsole.MarkupLine($"  [red]Failed to accept session '{sid.EscapeMarkup()}': {ex.Message.EscapeMarkup()}[/]");
+                outcome.Fail($"accept session '{sid}' ({messages.Count} messages)", ex.Message, messages.Count);
                 continue;
             }
 
@@ -142,50 +160,80 @@ static class Endpoint
 
                 foreach (var seqNum in deferredSeqNums)
                 {
-                    try
+                    await outcome.RunAsync($"complete deferred message (seq: {seqNum}) in session '{sid}'", async () =>
                     {
-                        var msg = await sessionReceiver.ReceiveDeferredMessageAsync(seqNum);
+                        ServiceBusReceivedMessage? msg;
+                        try
+                        {
+                            msg = await sessionReceiver.ReceiveDeferredMessageAsync(seqNum);
+                        }
+                        catch (ServiceBusException ex) when (ex.Reason == ServiceBusFailureReason.MessageNotFound)
+                        {
+                            // Already completed or expired: it is gone, which is what the purge wants.
+                            return true;
+                        }
+
                         if (msg != null)
                         {
                             await sessionReceiver.CompleteMessageAsync(msg);
                             sessionCompleted++;
                             AnsiConsole.MarkupLine($"  [dim]Completed deferred message (seq: {seqNum})[/]");
                         }
-                    }
-                    catch (ServiceBusException ex) when (ex.Reason == ServiceBusFailureReason.MessageNotFound)
-                    {
-                        // Already completed or expired
-                    }
+
+                        return true;
+                    });
                 }
 
                 if (messages.Any(m => m.State == ServiceBusMessageState.Active))
                 {
                     while (true)
                     {
-                        var received = await sessionReceiver.ReceiveMessagesAsync(100, TimeSpan.FromSeconds(5));
+                        IReadOnlyList<ServiceBusReceivedMessage> received;
+                        try
+                        {
+                            received = await sessionReceiver.ReceiveMessagesAsync(100, TimeSpan.FromSeconds(5));
+                        }
+#pragma warning disable CA1031 // A receive failure ends this session's purge; the other sessions still run.
+                        catch (Exception ex)
+#pragma warning restore CA1031
+                        {
+                            outcome.Fail($"receive active messages in session '{sid}'", ex.Message);
+                            break;
+                        }
+
                         if (received.Count == 0) break;
 
-                        bool anyCompleted = false;
+                        bool anyMatched = false;
                         foreach (var msg in received)
                         {
                             if (!before.HasValue || msg.EnqueuedTime.UtcDateTime < before.Value)
                             {
-                                await sessionReceiver.CompleteMessageAsync(msg);
-                                sessionCompleted++;
-                                anyCompleted = true;
-                                AnsiConsole.MarkupLine($"  [dim]Completed active message (id: {msg.MessageId.EscapeMarkup()})[/]");
+                                anyMatched = true;
+                                if (await outcome.RunAsync($"complete active message (id: {msg.MessageId}) in session '{sid}'", () => sessionReceiver.CompleteMessageAsync(msg)))
+                                {
+                                    sessionCompleted++;
+                                    AnsiConsole.MarkupLine($"  [dim]Completed active message (id: {msg.MessageId.EscapeMarkup()})[/]");
+                                }
                             }
                             else
                             {
-                                await sessionReceiver.AbandonMessageAsync(msg);
+                                try
+                                {
+                                    await sessionReceiver.AbandonMessageAsync(msg);
+                                }
+#pragma warning disable CA1031 // The message is outside the filter; its lock simply expires.
+                                catch (Exception ex)
+#pragma warning restore CA1031
+                                {
+                                    AnsiConsole.MarkupLine($"  [yellow]Could not release message {msg.MessageId.EscapeMarkup()} outside the filter: {ex.Message.EscapeMarkup()}[/]");
+                                }
                             }
                         }
 
-                        if (!anyCompleted) break;
+                        // A batch of only newer messages means the rest of the session is newer too.
+                        if (!anyMatched) break;
                     }
                 }
-
-                totalCompleted += sessionCompleted;
 
                 if (sessionCompleted > 0)
                     AnsiConsole.MarkupLine($"  [green]Completed {sessionCompleted} messages[/]");
@@ -198,7 +246,9 @@ static class Endpoint
             }
         }
 
-        AnsiConsole.MarkupLine($"\n[green]Purge complete. Total messages removed: {totalCompleted}[/]");
+        AnsiConsole.MarkupLine($"\n[green]Purge complete. Total messages removed: {outcome.Succeeded}[/]");
+        outcome.WriteSummary();
+        return outcome.ExitCode;
     }
 
     internal static TopicDto GetIsDeprecatedTopic(TopicDto expectedTopic, TopicDto actualTopic)
@@ -217,59 +267,28 @@ static class Endpoint
         return actualTopic;
     }
 
-    static async Task DeleteDeprecated(ServiceBusAdministrationClient sbAdmin, string topicName, TopicDto topic)
+    internal static async Task<BulkOutcome> DeleteDeprecated(ServiceBusAdministrationClient sbAdmin, string topicName, TopicDto topic)
     {
-        var deprecatedRules = topic.Subscriptions.SelectMany(x => x.Rules).Where(x => x.IsDeprecated);
-        var deprecatedSubscriptions = topic.Subscriptions.Where(x => x.IsDeprecated);
+        var deprecatedRules = topic.Subscriptions.SelectMany(x => x.Rules).Where(x => x.IsDeprecated).ToList();
+        var deprecatedSubscriptions = topic.Subscriptions.Where(x => x.IsDeprecated).ToList();
+        var outcome = new BulkOutcome("deletions");
 
-        await AnsiConsole.Progress()
-            .AutoRefresh(true)
-            .AutoClear(false)
-            .HideCompleted(false)
-            .Columns(new ProgressColumn[]
-            {
-                new TaskDescriptionColumn(),
-                new ProgressBarColumn(),
-                new PercentageColumn(),
-                new RemainingTimeColumn(),
-                new SpinnerColumn(),
-            })
-            .StartAsync(async ctx =>
-            {
-                var deleteRulesTask = ctx.AddTask("[green]Deleting rules[/]");
-                var deleteSubscriptionsTask = ctx.AddTask("[green]Deleting subscriptions[/]");
+        AnsiConsole.MarkupLine($"[blue]Deleting {deprecatedRules.Count} rule(s) and {deprecatedSubscriptions.Count} subscription(s)[/]");
 
-                while (!ctx.IsFinished)
-                {
-                    if (deprecatedRules.Any())
-                    {
-                        var ruleIncrements = (double)(100M / deprecatedRules.Count());
-                        foreach (var rule in deprecatedRules)
-                        {
-                            await sbAdmin.DeleteRuleAsync(topicName, rule.SubscriptionName, rule.Name);
-                            deleteRulesTask.Increment(ruleIncrements);
-                        }
-                    }
-                    else
-                    {
-                        deleteRulesTask.Increment(100);
-                    }
+        foreach (var rule in deprecatedRules)
+        {
+            if (await outcome.RunAsync($"delete rule {rule.SubscriptionName}/{rule.Name}", () => sbAdmin.DeleteRuleAsync(topicName, rule.SubscriptionName, rule.Name)))
+                AnsiConsole.MarkupLine($"[dim]Deleted rule {rule.SubscriptionName.EscapeMarkup()}/{rule.Name.EscapeMarkup()}[/]");
+        }
 
-                    if (deprecatedSubscriptions.Any())
-                    {
-                        var subscriptionIncrements = (double)(100M / deprecatedSubscriptions.Count());
-                        foreach (var sub in deprecatedSubscriptions)
-                        {
-                            await sbAdmin.DeleteSubscriptionAsync(topicName, sub.Name);
-                            deleteSubscriptionsTask.Increment(subscriptionIncrements);
-                        }
-                    }
-                    else
-                    {
-                        deleteSubscriptionsTask.Increment(100);
-                    }
-                }
-            });
+        foreach (var sub in deprecatedSubscriptions)
+        {
+            if (await outcome.RunAsync($"delete subscription {sub.Name}", () => sbAdmin.DeleteSubscriptionAsync(topicName, sub.Name)))
+                AnsiConsole.MarkupLine($"[dim]Deleted subscription {sub.Name.EscapeMarkup()}[/]");
+        }
+
+        outcome.WriteSummary();
+        return outcome;
     }
 
     static Tree TopicToTree(TopicDto topic)
@@ -368,7 +387,7 @@ static class Endpoint
         return topic;
     }
 
-    static async Task<int> RemoveDeferredMessagesFromServiceBus(ServiceBusSessionReceiver receiver)
+    static async Task RemoveDeferredMessagesFromServiceBus(ServiceBusSessionReceiver receiver, BulkOutcome outcome)
     {
         Console.WriteLine($"Removing deferred messages...");
 
@@ -381,47 +400,53 @@ static class Endpoint
             {
                 if (message.State == ServiceBusMessageState.Deferred)
                 {
-                    Console.WriteLine($"Receiving deferred message {message.MessageId} with sequence number {message.SequenceNumber}");
-                    var deferredMessage = await receiver.ReceiveDeferredMessageAsync(message.SequenceNumber);
-                    if (deferredMessage != null)
+                    await outcome.RunAsync($"remove deferred message {message.MessageId} (seq: {message.SequenceNumber})", async () =>
                     {
-                        var sbMessage = new NimBus.ServiceBus.ServiceBusMessage(deferredMessage);
-                        string? eventId = sbMessage.GetUserProperty(UserPropertyName.EventId);
+                        Console.WriteLine($"Receiving deferred message {message.MessageId} with sequence number {message.SequenceNumber}");
+                        var deferredMessage = await receiver.ReceiveDeferredMessageAsync(message.SequenceNumber);
+                        if (deferredMessage != null)
+                        {
+                            var sbMessage = new NimBus.ServiceBus.ServiceBusMessage(deferredMessage);
+                            string? eventId = sbMessage.GetUserProperty(UserPropertyName.EventId);
 
-                        Console.WriteLine($"Received deferred message {deferredMessage.MessageId} EventId: {eventId}");
-                        await receiver.CompleteMessageAsync(deferredMessage);
-                        Console.WriteLine($"Completed message {deferredMessage.MessageId}");
-                    }
+                            Console.WriteLine($"Received deferred message {deferredMessage.MessageId} EventId: {eventId}");
+                            await receiver.CompleteMessageAsync(deferredMessage);
+                            Console.WriteLine($"Completed message {deferredMessage.MessageId}");
+                        }
+                    });
                 }
             }
         } while (numberOfMessages > 0);
-        return numberOfMessages;
     }
 
-    static async Task<int> RemoveActiveMessagesFromServiceBus(ServiceBusSessionReceiver receiver)
+    static async Task RemoveActiveMessagesFromServiceBus(ServiceBusSessionReceiver receiver, BulkOutcome outcome)
     {
         Console.WriteLine($"Removing active messages...");
 
         int numberOfMessages;
         do
         {
+            // A message whose completion fails stays locked to this session receiver, so it is
+            // not received again and the loop still ends.
             var messages = await receiver.ReceiveMessagesAsync(100);
             numberOfMessages = messages.Count;
 
             foreach (var message in messages)
             {
-                var sbMessage = new NimBus.ServiceBus.ServiceBusMessage(message);
-                string? eventId = sbMessage.GetUserProperty(UserPropertyName.EventId);
+                await outcome.RunAsync($"remove active message {message.MessageId}", async () =>
+                {
+                    var sbMessage = new NimBus.ServiceBus.ServiceBusMessage(message);
+                    string? eventId = sbMessage.GetUserProperty(UserPropertyName.EventId);
 
-                Console.WriteLine($"MessageId: {message.MessageId} EventId: {eventId}");
-                await receiver.CompleteMessageAsync(message);
-                Console.WriteLine($"Completed message {message.MessageId}");
+                    Console.WriteLine($"MessageId: {message.MessageId} EventId: {eventId}");
+                    await receiver.CompleteMessageAsync(message);
+                    Console.WriteLine($"Completed message {message.MessageId}");
+                });
             }
         } while (numberOfMessages > 0);
-        return numberOfMessages;
     }
 
-    static async Task RemoveMessagesFromCosmosDB(CosmosDbClient dbClient, string sessionId, string endpoint)
+    internal static async Task RemoveMessagesFromStore(IMessageTrackingStore dbClient, string sessionId, string endpoint, BulkOutcome outcome)
     {
         Console.WriteLine($"Removing messages in CosmosDB...");
 
@@ -437,8 +462,7 @@ static class Endpoint
             foreach (var @event in searchResponse.Events)
             {
                 Console.WriteLine($"Removing message with EventId {@event.EventId} from DB");
-                bool messageRemovedFromDb = await dbClient.RemoveMessage(@event.EventId, sessionId, endpoint);
-                if (messageRemovedFromDb)
+                if (await outcome.RunAsync($"remove event {@event.EventId}", () => dbClient.RemoveMessage(@event.EventId, sessionId, endpoint)))
                 {
                     Console.WriteLine($"Removed message from DB");
                 }

@@ -16,7 +16,7 @@ using UnresolvedEvent = NimBus.MessageStore.UnresolvedEvent;
 
 namespace NimBus.WebApp.Services.Insights;
 
-/// <summary>A request for the failed-message insights overview (spec 043).</summary>
+/// <summary>A request for the failed-message insights overview.</summary>
 /// <param name="Period">Preset window, used when <paramref name="From"/> and <paramref name="To"/> are null.</param>
 /// <param name="From">Custom window start (inclusive).</param>
 /// <param name="To">Custom window end (exclusive).</param>
@@ -44,7 +44,7 @@ public enum FailedInsightsQueryStatus
 /// <summary>Result of <see cref="IFailedInsightsQuery.GetOverviewAsync"/>.</summary>
 public sealed record FailedInsightsQueryResult(FailedInsightsQueryStatus Status, FailedInsightsOverview? Overview);
 
-/// <summary>A request for one page of an insights group (spec 043 §8.2).</summary>
+/// <summary>A request for one page of an insights group.</summary>
 /// <param name="From">Window start, as returned by the overview.</param>
 /// <param name="To">Window end, as returned by the overview.</param>
 /// <param name="EndpointId">Exact endpoint filter, or null.</param>
@@ -58,7 +58,7 @@ public sealed record FailedInsightsPageRequest(DateTime From, DateTime To, strin
 /// <summary>Result of a page query.</summary>
 public sealed record FailedInsightsPageResult<T>(FailedInsightsQueryStatus Status, T? Page, string? Error = null) where T : class;
 
-/// <summary>One failed attempt in a window (Spec 046 §4.1).</summary>
+/// <summary>One failed attempt in a window.</summary>
 /// <param name="EndpointId">The endpoint it failed on.</param>
 /// <param name="EventTypeId">Its event type.</param>
 /// <param name="EventId">Its event id.</param>
@@ -94,7 +94,7 @@ public interface IFailedInsightsQuery
 
     /// <summary>
     /// The failed attempts of a preset window on <paramref name="endpointIds"/>, from the same cached
-    /// read as the overview (Spec 046 §4.1). Unlike the other members it checks no role: pass only
+    /// read as the overview. Unlike the other members it checks no role: pass only
     /// endpoints the current user may read. An empty set returns nothing and reads nothing.
     /// </summary>
     Task<FailureOccurrenceSet> GetOccurrencesForEndpointsAsync(Period period, IReadOnlyCollection<string> endpointIds, CancellationToken cancellationToken = default);
@@ -394,7 +394,7 @@ public sealed class FailedInsightsService : IFailedInsightsQuery
             if (!known)
                 return (BadRequest<T>("Unknown groupKey for this perspective."), null);
             members = scope.Rows.Where(r => keyOf(scope.Assessed[r]) == request.GroupKey).ToList();
-            // A known key with no occurrences is not a group of this scope (spec 043 §8.2).
+            // A known key with no occurrences is not a group of this scope.
             if (members.Count == 0) return (BadRequest<T>("Unknown groupKey for this window and endpoint."), null);
         }
 
@@ -417,7 +417,7 @@ public sealed class FailedInsightsService : IFailedInsightsQuery
 
     /// <summary>
     /// Current event status for one page: one GetEventsByIds call per endpoint, with stored ids
-    /// ({EventId}_{SessionId}); a bare event id finds nothing on Cosmos (spec 043 §4.3).
+    /// ({EventId}_{SessionId}); a bare event id finds nothing on Cosmos.
     /// </summary>
     private async Task<Dictionary<(string, string), string>> ReadCurrentStatusAsync(IReadOnlyList<OccurrenceRow> page, CancellationToken cancellationToken)
     {
@@ -518,7 +518,7 @@ public sealed class FailedInsightsService : IFailedInsightsQuery
     /// <summary>
     /// The API writes DateTimes to the millisecond (<see cref="UtcDateTimeJsonConverter"/>), so the
     /// window is kept to whole milliseconds: a drill-down then sends back exactly the bounds the
-    /// overview's cache keys were built from (spec 043 §8.3).
+    /// overview's cache keys were built from.
     /// </summary>
     private static DateTime WholeMilliseconds(DateTime value) => new(value.Ticks - (value.Ticks % TimeSpan.TicksPerMillisecond), value.Kind);
 
@@ -536,7 +536,7 @@ public sealed class FailedInsightsService : IFailedInsightsQuery
                 var seen = new HashSet<(string, string, string)>();
                 var kept = new List<OccurrenceRow>(rows.Count);
                 var duplicates = 0;
-                // Earliest first, so a collapsed duplicate keeps its earliest row (spec 043 §4.1).
+                // Earliest first, so a collapsed duplicate keeps its earliest row.
                 foreach (var info in rows.OrderBy(r => r.EnqueuedTimeUtc))
                 {
                     if (!string.IsNullOrEmpty(info.MessageId)
@@ -599,7 +599,7 @@ public sealed class FailedInsightsService : IFailedInsightsQuery
         return read;
     }
 
-    /// <summary>Classifies each occurrence into a coverage state and its cause and guidance keys (spec 043 §5, §6).</summary>
+    /// <summary>Classifies each occurrence into a coverage state and its cause and guidance keys.</summary>
     private Dictionary<OccurrenceRow, Assessment> Assess(IReadOnlyList<OccurrenceRow> scoped, IReadOnlyDictionary<string, ClassificationSnapshot> snapshots)
     {
         var assessed = new Dictionary<OccurrenceRow, Assessment>(scoped.Count, ReferenceEqualityComparer.Instance);

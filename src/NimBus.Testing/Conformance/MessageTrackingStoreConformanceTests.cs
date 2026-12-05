@@ -275,7 +275,7 @@ public abstract partial class MessageTrackingStoreConformanceTests
         // The rule's own tests run on in-memory MessageEntity objects. This case runs it on history
         // the PROVIDER hands back, because providers disagree on what a NULL column reads as (SQL
         // Server: string.Empty; Cosmos, in-memory: null) and that difference once made every SQL
-        // Server row classify as dead-lettered. Spec 032 §4.2.
+        // Server row classify as dead-lettered.
         var store = CreateStore();
         var endpointId = Id("ep-reconcile-history");
         var eventId = Id("classify-1");
@@ -349,7 +349,7 @@ public abstract partial class MessageTrackingStoreConformanceTests
     }
 
     // ---------------------------------------------------------------------------------
-    // Spec 030 - the stale-write guard. A late copy of a message (auto-forward lag, a
+    // The stale-write guard. A late copy of a message (auto-forward lag, a
     // ScheduleRedelivery copy, a dead-letter replay) must never reopen or downgrade a row
     // that already holds a later outcome. StaleWriteGuard is the single source of truth;
     // these cases pin that every provider applies it identically.
@@ -444,7 +444,7 @@ public abstract partial class MessageTrackingStoreConformanceTests
     public async Task Duplicate_skip_does_not_rewrite_a_settled_row()
     {
         // The inbox answers a delivery it already processed (a redelivered deferred replay, say)
-        // with a SkipResponse carrying the duplicate reason. Spec 041 §2.7, bug 2.
+        // with a SkipResponse carrying the duplicate reason.
         var store = CreateStore();
         var endpointId = Id("ep-duplicate-skip");
 
@@ -719,7 +719,7 @@ public abstract partial class MessageTrackingStoreConformanceTests
         // No companion case for "archive, then a stale request copy": the providers legitimately
         // differ there. The in-memory store hard-removes on archive (so the copy is applied against
         // an absent row) while Cosmos and SQL soft-delete (so the Failed row is still there to
-        // refuse it). See StaleWriteGuard and Spec 030 section 5.5.
+        // refuse it). See StaleWriteGuard.
         Assert.IsTrue(await store.UploadPendingMessage(eventId, "s1", endpointId,
             GuardedEvent(endpointId, eventId, "s1", MessageType.ResubmissionRequest, "rs-1")));
         Assert.AreEqual(ResolutionStatus.Pending, (await store.GetPendingEvent(endpointId, eventId, "s1"))!.ResolutionStatus);
@@ -1619,7 +1619,7 @@ public abstract partial class MessageTrackingStoreConformanceTests
         Assert.IsTrue(items.All(a => a.Audit.AuditorName == auditor));
     }
 
-    // ───── Spec 008: round-trip of the four new MessageAuditEntity fields ─────
+    // ───── Round-trip of the four new MessageAuditEntity fields ─────
 
     [TestMethod]
     public async Task StoreMessageAudit_roundtrips_AccessDenied_and_Data_fields()
@@ -1663,7 +1663,7 @@ public abstract partial class MessageTrackingStoreConformanceTests
     [TestMethod]
     public async Task StoreMessageAudit_legacy_row_defaults_AccessDenied_false_and_Data_null()
     {
-        // Per spec FR-074: rows written without the new fields (the legacy code
+        // Rows written without the new fields (the legacy code
         // path, or a row created from a pre-migration entity) MUST project with
         // AccessDenied = false and Data = null so the audit-list UI renders unchanged.
         var store = CreateStore();
@@ -1906,6 +1906,123 @@ public abstract partial class MessageTrackingStoreConformanceTests
         Assert.AreEqual(3, all.Count, "a cleared marker is not reported");
         Assert.AreEqual(1, limited.Count);
         Assert.AreEqual(0, (await store.FindEventReports(endpointId, Id("NONE"), 100)).Count);
+    }
+
+    [TestMethod]
+    public async Task FindEventReportsPage_pages_every_report_once_in_the_unpaged_order()
+    {
+        var store = CreateStore();
+        var endpointId = Id("ep-rep5");
+        var ticket = Id("TCK");
+        for (var i = 0; i < 7; i++)
+            await store.SetEventReport(endpointId, Id($"evt-{i}"), isReported: true, reportedBy: "agent", ticketId: ticket);
+        await store.SetEventReport(endpointId, Id("evt-other"), isReported: true, reportedBy: "agent", ticketId: Id("OTHER"));
+        await store.SetEventReport(endpointId, Id("evt-cleared"), isReported: true, reportedBy: "agent", ticketId: ticket);
+        await store.SetEventReport(endpointId, Id("evt-cleared"), isReported: false, reportedBy: "agent", ticketId: null);
+
+        var paged = new List<string>();
+        var pages = 0;
+        string? token = null;
+        do
+        {
+            var page = await store.FindEventReportsPage(endpointId, ticket, 3, token);
+            Assert.IsTrue(page.Reports.Count <= 3, "a page holds at most the limit");
+            paged.AddRange(page.Reports.Select(r => r.EventId));
+            token = page.ContinuationToken;
+            pages++;
+            Assert.IsTrue(pages <= 4, "paging ends");
+        }
+        while (token is not null);
+
+        var unpaged = (await store.FindEventReports(endpointId, ticket, 100)).Select(r => r.EventId).ToList();
+        Assert.AreEqual(3, pages, "7 reports at 3 a page: 3 + 3 + 1, and the last page has no token");
+        CollectionAssert.AreEqual(unpaged, paged, "every report once, in the order of the unpaged query");
+        Assert.HasCount(7, paged);
+
+        var all = await store.FindEventReportsPage(endpointId, null, 100, null);
+        Assert.HasCount(8, all.Reports, "without a ticket every reported event, but not a cleared one");
+        Assert.IsNull(all.ContinuationToken);
+    }
+
+    [TestMethod]
+    public async Task FindEventReportsPage_refuses_a_malformed_continuation_token()
+    {
+        var store = CreateStore();
+
+        await Assert.ThrowsAsync<ArgumentException>(() => store.FindEventReportsPage(Id("ep-rep6"), null, 10, "not-a-token"));
+    }
+
+    [TestMethod]
+    public async Task MarkEventReportedIfUnmarked_marks_an_unmarked_or_cleared_event()
+    {
+        var store = CreateStore();
+        var endpointId = Id("ep-rep7");
+        await store.SetEventReport(endpointId, Id("evt-cleared"), isReported: true, reportedBy: "person", ticketId: Id("OLD"));
+        await store.SetEventReport(endpointId, Id("evt-cleared"), isReported: false, reportedBy: "person", ticketId: null);
+
+        var fresh = await store.MarkEventReportedIfUnmarked(endpointId, Id("evt-new"), "agent", Id("TCK"));
+        var cleared = await store.MarkEventReportedIfUnmarked(endpointId, Id("evt-cleared"), "agent", Id("TCK"));
+
+        Assert.AreEqual(EventReportMarkOutcome.Marked, fresh.Outcome);
+        Assert.AreEqual(EventReportMarkOutcome.Marked, cleared.Outcome);
+        var stored = await store.GetEventReports(endpointId, new[] { Id("evt-new"), Id("evt-cleared") });
+        Assert.IsTrue(stored.Values.All(r => r.IsReported && r.TicketId == Id("TCK") && r.ReportedBy == "agent"));
+        Assert.AreEqual(Id("TCK"), fresh.TicketId);
+    }
+
+    [TestMethod]
+    public async Task MarkEventReportedIfUnmarked_leaves_the_same_ticket_unchanged()
+    {
+        var store = CreateStore();
+        var endpointId = Id("ep-rep8");
+        var eventId = Id("evt-a");
+        await store.MarkEventReportedIfUnmarked(endpointId, eventId, "agent-1", Id("TCK"));
+        var before = (await store.GetEventReports(endpointId, new[] { eventId }))[eventId];
+
+        var repeat = await store.MarkEventReportedIfUnmarked(endpointId, eventId, "agent-2", Id("TCK"));
+
+        Assert.AreEqual(EventReportMarkOutcome.AlreadyMarked, repeat.Outcome);
+        var after = (await store.GetEventReports(endpointId, new[] { eventId }))[eventId];
+        Assert.AreEqual("agent-1", after.ReportedBy, "a repeat changes nothing");
+        Assert.AreEqual(before.ReportedAtUtc?.Ticks, after.ReportedAtUtc?.Ticks, "a repeat does not restamp the marker");
+    }
+
+    [TestMethod]
+    [DataRow(true, DisplayName = "another ticket")]
+    [DataRow(false, DisplayName = "marked without a ticket")]
+    public async Task MarkEventReportedIfUnmarked_keeps_a_marker_under_another_ticket(bool otherHasTicket)
+    {
+        var store = CreateStore();
+        var endpointId = Id("ep-rep9");
+        var eventId = Id("evt-a");
+        var other = otherHasTicket ? Id("OTHER") : null;
+        await store.SetEventReport(endpointId, eventId, isReported: true, reportedBy: "person", ticketId: other);
+
+        var result = await store.MarkEventReportedIfUnmarked(endpointId, eventId, "agent", Id("TCK"));
+
+        Assert.AreEqual(EventReportMarkOutcome.MarkedUnderOtherTicket, result.Outcome);
+        Assert.AreEqual(other, result.TicketId);
+        var stored = (await store.GetEventReports(endpointId, new[] { eventId }))[eventId];
+        Assert.AreEqual(other, stored.TicketId);
+        Assert.AreEqual("person", stored.ReportedBy);
+    }
+
+    [TestMethod]
+    public async Task MarkEventReportedIfUnmarked_lets_exactly_one_of_racing_writers_mark()
+    {
+        var store = CreateStore();
+        var endpointId = Id("ep-rep10");
+        var eventId = Id("evt-a");
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 8)
+            .Select(i => Task.Run(() => store.MarkEventReportedIfUnmarked(endpointId, eventId, $"agent-{i}", Id($"TCK-{i}")))));
+
+        var winners = results.Where(r => r.Outcome == EventReportMarkOutcome.Marked).ToList();
+        Assert.HasCount(1, winners, "exactly one writer marks the event");
+        Assert.IsTrue(results.Where(r => r.Outcome != EventReportMarkOutcome.Marked)
+            .All(r => r.Outcome == EventReportMarkOutcome.MarkedUnderOtherTicket && r.TicketId == winners[0].TicketId));
+        var stored = (await store.GetEventReports(endpointId, new[] { eventId }))[eventId];
+        Assert.AreEqual(winners[0].TicketId, stored.TicketId);
     }
 
     // ───── Prefix-search semantics (cross-provider contract) ─────
@@ -2191,7 +2308,7 @@ public abstract partial class MessageTrackingStoreConformanceTests
         Assert.AreEqual(1, byType.Rows.Sum(r => r.Count), "The histogram applies the search filter.");
     }
 
-    // Spec 053 counts a rule's failures with this histogram and an error-text filter, so every
+    // An alert rule counts its failures with this histogram and an error-text filter, so every
     // provider must match the error text the same way: case-insensitive substring.
     [TestMethod]
     public async Task GetFailedEventHistogram_matches_error_text_as_a_case_insensitive_substring()

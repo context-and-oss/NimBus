@@ -9,7 +9,7 @@ using NimBus.WebApp.Services.Operations;
 namespace NimBus.WebApp.Mcp.Tools;
 
 /// <summary>
-/// Spec 035 Phase 3: the recovery actions the Web UI offers beyond resubmit and skip. Settling a
+/// The recovery actions the Web UI offers beyond resubmit and skip. Settling a
 /// pending handoff, reprocessing a session's deferred messages, skipping a stale Deferred
 /// tracking record and resubmitting with an edited payload each take the same two steps as
 /// resubmit and skip, need their own delegated scope and Owner switch, and never run for an

@@ -6,7 +6,7 @@ using Newtonsoft.Json.Linq;
 namespace NimBus.WebApp.Mcp.Operations;
 
 /// <summary>
-/// The checks and the preview behind <c>nimbus_resubmit_with_changes</c> (Spec 035 Phase 3): an
+/// The checks and the preview behind <c>nimbus_resubmit_with_changes</c>: an
 /// edited payload must be a JSON object, is bound to its action token by hash, and is previewed
 /// as the JSON paths it changes, never as values.
 /// </summary>

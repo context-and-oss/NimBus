@@ -4,7 +4,7 @@ namespace NimBus.Extensions.IntegrationIntelligence;
 
 /// <summary>
 /// Versioned question sets. <see cref="Items"/> (version <see cref="Version"/>) is what agents
-/// answer when they record a classification over MCP (Spec 044 §6.2). Version 1, without the
+/// answer when they record a classification over MCP. Version 1, without the
 /// fault-origin question, was asked by the built-in provider removed in v5.0.0; its stored
 /// results stay readable.
 /// </summary>
@@ -53,13 +53,13 @@ public static class FailureClassificationQuestionSet
 
     /// <summary>
     /// Every category name the question sets can return, including <c>unknown</c>. Readers use
-    /// it to treat a stored category from a newer question set as unrecognized (spec 043 §5).
+    /// it to treat a stored category from a newer question set as unrecognized.
     /// Versions 1 and 2 share the same categories.
     /// </summary>
     public static IReadOnlySet<string> Categories { get; } =
         new HashSet<string>(FailureCategory.Criteria!.Keys, StringComparer.Ordinal);
 
-    /// <summary>Every fault origin of version 2, including <c>unknown</c> (Spec 044 §6.2).</summary>
+    /// <summary>Every fault origin of version 2, including <c>unknown</c>.</summary>
     public static IReadOnlySet<string> FaultOrigins { get; } =
         new HashSet<string>(FaultOrigin.Criteria!.Keys, StringComparer.Ordinal);
 

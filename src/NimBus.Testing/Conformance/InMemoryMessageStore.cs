@@ -22,19 +22,20 @@ namespace NimBus.Testing.Conformance;
 /// transitions, message persistence, and basic queries the conformance suite cares
 /// about. Search/pagination methods return empty results.
 /// </summary>
-public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHistoryStore, ISubscriptionNotificationStore, IMonitorMetricsStore, IDashboardTokenStore, IOperatorOperationStore, IAlertRuleStore, IAlertSignalStore
+public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHistoryStore, ISubscriptionNotificationStore, IMonitorMetricsStore, IDashboardTokenStore, IOperatorOperationStore, IAlertRuleStore, IAlertSignalStore, IApprovalRequestStore
 {
-    // The operator operation journal (Spec 044 Phase 2), kept in its own class.
+    // The operator operation journal, kept in its own class.
     private readonly InMemoryOperatorOperationStore _operations = new();
+    private readonly InMemoryApprovalRequestStore _approvals = new();
 
-    // Alert rules and the evaluator lease (Spec 053), kept in their own class.
+    // Alert rules and the evaluator lease, kept in their own class.
     private readonly InMemoryAlertRuleStore _alertRules = new();
 
     private readonly ConcurrentDictionary<(string Endpoint, string EventId, string Session), UnresolvedEvent> _events = new();
     // Rows archived by TryArchiveUnresolvedEvent, kept so TryRestoreArchivedEvent can put them back.
     private readonly ConcurrentDictionary<(string Endpoint, string EventId, string Session), UnresolvedEvent> _archived = new();
     private readonly ConcurrentDictionary<(string EventId, string MessageId), MessageEntity> _messages = new();
-    // The alert rule signals (Spec 053 Phase 2), read over the messages and live events above.
+    // The alert rule signals, read over the messages and live events above.
     private readonly InMemoryAlertSignalStore _alertSignals;
     private readonly ConcurrentDictionary<string, List<MessageAuditEntity>> _audits = new();
     private readonly ConcurrentDictionary<string, EndpointSubscription> _subscriptions = new();
@@ -497,7 +498,7 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
             .ToList());
 
     // Removed and archived rows are kept out of sight, as the SQL Server and Cosmos DB providers keep
-    // them soft-deleted, so an erasure (Spec 049) still finds them.
+    // them soft-deleted, so an erasure still finds them.
     public Task<bool> RemoveMessage(string eventId, string sessionId, string endpointId)
         => Task.FromResult(Hide(Key(endpointId, eventId, sessionId)));
 
@@ -690,6 +691,48 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
         return Task.CompletedTask;
     }
 
+    public Task<EventReportMarkResult> MarkEventReportedIfUnmarked(string endpointId, string eventId, string? reportedBy, string? ticketId)
+    {
+        if (string.IsNullOrEmpty(endpointId)) throw new ArgumentNullException(nameof(endpointId));
+        if (string.IsNullOrEmpty(eventId)) throw new ArgumentNullException(nameof(eventId));
+
+        var key = (endpointId, eventId);
+        var marked = new EventReport
+        {
+            Id = $"{endpointId}_{eventId}",
+            EndpointId = endpointId,
+            EventId = eventId,
+            IsReported = true,
+            ReportedBy = reportedBy,
+            ReportedAtUtc = DateTime.UtcNow,
+            TicketId = ticketId,
+        };
+
+        // Compare-and-swap against the stored instance, so a concurrent writer of any kind wins
+        // or loses as a whole.
+        while (true)
+        {
+            if (!_eventReports.TryGetValue(key, out var current))
+            {
+                if (_eventReports.TryAdd(key, marked))
+                    return Task.FromResult(new EventReportMarkResult(EventReportMarkOutcome.Marked, ticketId));
+                continue;
+            }
+
+            if (!current.IsReported)
+            {
+                if (_eventReports.TryUpdate(key, marked, current))
+                    return Task.FromResult(new EventReportMarkResult(EventReportMarkOutcome.Marked, ticketId));
+                continue;
+            }
+
+            var outcome = string.Equals(current.TicketId, ticketId, StringComparison.Ordinal)
+                ? EventReportMarkOutcome.AlreadyMarked
+                : EventReportMarkOutcome.MarkedUnderOtherTicket;
+            return Task.FromResult(new EventReportMarkResult(outcome, current.TicketId));
+        }
+    }
+
     public Task<IReadOnlyList<EventReport>> FindEventReports(string endpointId, string? ticketId, int limit)
     {
         IReadOnlyList<EventReport> found = string.IsNullOrEmpty(endpointId) || limit <= 0
@@ -701,6 +744,16 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
                 .Take(limit)
                 .ToList();
         return Task.FromResult(found);
+    }
+
+    public Task<EventReportPage> FindEventReportsPage(string endpointId, string? ticketId, int limit, string? continuationToken)
+    {
+        var matching = string.IsNullOrEmpty(endpointId)
+            ? []
+            : _eventReports.Values
+                .Where(r => r.EndpointId == endpointId && r.IsReported && (ticketId is null || r.TicketId == ticketId))
+                .ToList();
+        return Task.FromResult(EventReportPaging.Page(matching, limit, continuationToken));
     }
 
     public Task<IReadOnlyDictionary<string, EventReport>> GetEventReports(string endpointId, IReadOnlyCollection<string> eventIds)
@@ -1522,22 +1575,28 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
 
     public virtual Task<EventTypeTimeSeriesResult> GetEventTypeTimeSeriesMetrics(DateTime from, DateTime to, int substringLength, string bucketLabel)
     {
-        // Published (EventRequest) counts only; buckets stay sparse (no zero-fill)
+        // Published, handled and failed counts per type; buckets stay sparse (no zero-fill)
         // and sorted ascending — the contract shared with the SQL/Cosmos backends.
         var series = _messages.Values
             .Where(m => m.EnqueuedTimeUtc >= from
                 && m.EnqueuedTimeUtc < to
-                && m.MessageType == MessageType.EventRequest
+                && m.MessageType is MessageType.EventRequest or MessageType.ResolutionResponse or MessageType.ErrorResponse
                 && !string.IsNullOrEmpty(m.EventTypeId))
             .GroupBy(m => m.EventTypeId!)
             .Select(g => new EventTypeSeriesEntry
             {
                 EventTypeId = g.Key,
-                Total = g.Count(),
+                Total = g.Count(m => m.MessageType == MessageType.EventRequest),
                 DataPoints = g
                     .GroupBy(m => m.EnqueuedTimeUtc.ToUniversalTime().ToString("o")[..substringLength])
-                    .OrderBy(b => b.Key)
-                    .Select(b => new EventTypeSeriesBucket { Timestamp = b.Key, Published = b.Count() })
+                    .OrderBy(b => b.Key, StringComparer.Ordinal)
+                    .Select(b => new EventTypeSeriesBucket
+                    {
+                        Timestamp = b.Key,
+                        Published = b.Count(m => m.MessageType == MessageType.EventRequest),
+                        Handled = b.Count(m => m.MessageType == MessageType.ResolutionResponse),
+                        Failed = b.Count(m => m.MessageType == MessageType.ErrorResponse),
+                    })
                     .ToList(),
             })
             .OrderByDescending(s => s.Total)
@@ -1656,6 +1715,14 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
         => _operations.ListDueOperatorOperations(statuses, updatedBeforeUtc, limit);
     public virtual Task<int> CountOperatorOperations(OperatorOperationQuery query) => _operations.CountOperatorOperations(query);
     public virtual Task<int> PurgeExpiredOperatorOperations(DateTime nowUtc, int limit) => _operations.PurgeExpiredOperatorOperations(nowUtc, limit);
+
+    // ───────── Approval requests (IApprovalRequestStore) — implementation in InMemoryApprovalRequestStore ─────────
+    public virtual Task<ApprovalRequestCreateResult> TryCreateApprovalRequest(ApprovalRequest request) => _approvals.TryCreateApprovalRequest(request);
+    public virtual Task<ApprovalRequest?> GetApprovalRequest(string requestId) => _approvals.GetApprovalRequest(requestId);
+    public virtual Task<bool> TryUpdateApprovalRequest(ApprovalRequest request, string expectedVersion) => _approvals.TryUpdateApprovalRequest(request, expectedVersion);
+    public virtual Task<IReadOnlyList<ApprovalRequest>> ListApprovalRequests(ApprovalRequestQuery query) => _approvals.ListApprovalRequests(query);
+    public virtual Task<bool> DeleteApprovalRequest(string requestId) => _approvals.DeleteApprovalRequest(requestId);
+    public virtual Task<int> PurgeExpiredApprovalRequests(DateTime nowUtc, int limit) => _approvals.PurgeExpiredApprovalRequests(nowUtc, limit);
 
     // ───────── Alert rules (IAlertRuleStore) — implementation in InMemoryAlertRuleStore ─────────
     /// <inheritdoc />

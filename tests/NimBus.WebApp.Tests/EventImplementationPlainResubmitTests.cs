@@ -197,6 +197,91 @@ public sealed class EventImplementationPlainResubmitTests
         Assert.IsNull(manager.Endpoint, "Nothing may be sent for a stale message.");
     }
 
+    // ── A row another endpoint put into this event's history ──────────────
+    //
+    // History is read by event id, and an endpoint chooses the event id of what it sends to its
+    // own topic. The Resolver records such a message under the sending endpoint (EndpointId), so
+    // a row with another EndpointId is not part of this endpoint's event.
+
+    [TestMethod]
+    public async Task Resubmit_ignores_a_newer_request_recorded_under_another_endpoint()
+    {
+        var store = new InMemoryMessageStore();
+        await store.StoreMessage(Entity(
+            "req-1", MessageType.EventRequest, "2026-06-01T10:00:00Z",
+            eventJson: "{\"v\":1}", eventTypeId: "Demo.Type",
+            from: "PublisherEp", to: "SubscriberEp", endpointId: "SubscriberEp"));
+        await store.StoreMessage(Entity(
+            TerminalMessageId, MessageType.ErrorResponse, "2026-06-01T10:00:05Z",
+            eventTypeId: "Demo.Type",
+            from: "SubscriberEp", to: "Resolver", originatingMessageId: "req-1", endpointId: "SubscriberEp"));
+        // Sent by OtherEp to its own topic with this event's id, after the failure.
+        await store.StoreMessage(Entity(
+            "planted-1", MessageType.ResubmissionRequest, "2026-06-01T12:00:00Z",
+            eventJson: "{\"planted\":true}", eventTypeId: "Demo.Type",
+            from: "Manager", to: "OtherEp", endpointId: "OtherEp"));
+
+        var manager = new CapturingManagerClient();
+        await OperatorCommandTestRows.SeedRowForMessageAsync(store, EventId, TerminalMessageId);
+
+        var result = await CreateSut(store, manager).PostResubmitEventIdsAsync(EventId, TerminalMessageId);
+
+        Assert.IsInstanceOfType<OkResult>(result);
+        Assert.AreEqual("{\"v\":1}", manager.EventJson, "The payload this endpoint received is replayed, not another endpoint's");
+        Assert.AreEqual("SubscriberEp", manager.Endpoint);
+    }
+
+    [TestMethod]
+    public async Task Resubmit_ignores_an_event_type_and_parked_payload_recorded_under_another_endpoint()
+    {
+        // The terminal message of a failed hand-off names no event type, so it comes from history.
+        var store = new InMemoryMessageStore();
+        await store.StoreMessage(Entity(
+            "pending-1", MessageType.PendingHandoffResponse, "2026-06-01T10:00:01Z",
+            eventJson: "{\"v\":2}", eventTypeId: "Demo.Type",
+            from: "SubscriberEp", to: "Resolver", originatingMessageId: "req-1", endpointId: "subscriberep"));
+        await store.StoreMessage(Entity(
+            TerminalMessageId, MessageType.ErrorResponse, "2026-06-01T10:00:02Z",
+            from: "SubscriberEp", to: "Resolver", originatingMessageId: "req-1", endpointId: "SubscriberEp"));
+        await store.StoreMessage(Entity(
+            "planted-1", MessageType.EventRequest, "2026-06-01T12:00:00Z",
+            eventJson: "{\"planted\":true}", eventTypeId: "Other.Type",
+            from: "OtherEp", to: "OtherEp", endpointId: "OtherEp"));
+        await store.StoreMessage(Entity(
+            "planted-2", MessageType.PendingHandoffResponse, "2026-06-01T12:00:01Z",
+            eventJson: "{\"planted\":2}", eventTypeId: "Other.Type",
+            from: "OtherEp", to: "Resolver", endpointId: "OtherEp"));
+
+        var manager = new CapturingManagerClient();
+        await OperatorCommandTestRows.SeedRowForMessageAsync(store, EventId, TerminalMessageId);
+
+        var result = await CreateSut(store, manager).PostResubmitEventIdsAsync(EventId, TerminalMessageId);
+
+        Assert.IsInstanceOfType<OkResult>(result);
+        Assert.AreEqual("{\"v\":2}", manager.EventJson);
+        Assert.AreEqual("Demo.Type", manager.EventTypeId);
+    }
+
+    [TestMethod]
+    public async Task Resubmit_refuses_a_stored_message_recorded_under_another_endpoint()
+    {
+        // The message the row points at was replaced by one OtherEp sent with the same ids, and
+        // its From names this endpoint. A stored message is this endpoint's only when it was
+        // recorded under it.
+        var store = new InMemoryMessageStore();
+        await store.StoreMessage(Entity(
+            TerminalMessageId, MessageType.ErrorResponse, "2026-06-01T10:00:05Z",
+            eventJson: "{\"planted\":true}", eventTypeId: "Other.Type",
+            from: "SubscriberEp", to: "Resolver", originatingMessageId: "req-1", endpointId: "OtherEp"));
+        await OperatorCommandTestRows.SeedFailedRowAsync(store, "SubscriberEp", EventId, "sess-1", TerminalMessageId);
+
+        var manager = new CapturingManagerClient();
+        var result = await CreateSut(store, manager).PostResubmitEventIdsAsync(EventId, TerminalMessageId);
+
+        Assert.IsInstanceOfType<NotFoundObjectResult>(result);
+        Assert.IsNull(manager.Endpoint, "Nothing may be sent for a message recorded under another endpoint.");
+    }
+
     private static MessageEntity Entity(
         string messageId,
         MessageType type,
@@ -205,11 +290,13 @@ public sealed class EventImplementationPlainResubmitTests
         string? eventTypeId = null,
         string? from = null,
         string? to = null,
-        string? originatingMessageId = null) =>
+        string? originatingMessageId = null,
+        string? endpointId = null) =>
         new()
         {
             EventId = EventId,
             MessageId = messageId,
+            EndpointId = endpointId!,
             SessionId = "sess-1",
             MessageType = type,
             EnqueuedTimeUtc = DateTime.Parse(enqueuedUtc, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal),

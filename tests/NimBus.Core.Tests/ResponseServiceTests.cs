@@ -214,7 +214,7 @@ public class ResponseServiceTests
     [TestMethod]
     public async Task SendErrorResponse_StoresTheHandlerExceptionsFramesWhenAskedTo()
     {
-        // Spec 044 Phase 3: opt-in, so failure-handling agents can locate the defect.
+        // Opt-in, so failure-handling agents can locate the defect.
         var sender = new RecordingSender();
         var sut = new ResponseService(sender, new ResponseServiceOptions { IncludeStackTrace = true });
         var inner = Thrown(new SomeCustomException("handler blew up"));
@@ -340,6 +340,20 @@ public class ResponseServiceTests
         Assert.AreEqual(MessageType.RetryRequest, msg.MessageType);
         Assert.AreEqual(3, msg.RetryCount, "RetryCount should be incremented by 1");
         Assert.AreEqual(5, sender.LastDelay, "Delay should be forwarded");
+    }
+
+    [TestMethod]
+    [DataRow(int.MinValue)]
+    [DataRow(-7)]
+    public async Task SendRetryResponse_NegativeRetryCount_StartsAtOne(int retryCountOnTheWire)
+    {
+        var sender = new RecordingSender();
+        var sut = new ResponseService(sender);
+        var ctx = CreateContext(retryCount: retryCountOnTheWire);
+
+        await sut.SendRetryResponse(ctx, 0);
+
+        Assert.AreEqual(1, sender.SentMessages.Single().RetryCount, "A negative count is no retries yet, so this is the first");
     }
 
     [TestMethod]
@@ -601,7 +615,7 @@ public class ResponseServiceTests
         Assert.ThrowsExactly<ArgumentNullException>(() => new ResponseService(null!));
     }
 
-    // ── Park instrumentation (Phase 4.2 §2) ─────────────────────────────
+    // ── Park instrumentation ─────────────────────────────
 
     [TestMethod]
     public async Task SendToDeferredSubscription_emits_park_span_and_increments_counter()
@@ -624,7 +638,7 @@ public class ResponseServiceTests
         Assert.AreEqual(1, counter.Value);
         Assert.AreEqual("BillingEndpoint", counter.Tags[NimBus.Core.Diagnostics.MessagingAttributes.NimBusEndpoint]);
         Assert.IsFalse(counter.Tags.ContainsKey(NimBus.Core.Diagnostics.MessagingAttributes.NimBusSessionKey),
-            "Session key must stay off the parked counter (FR-045 high-cardinality guard)");
+            "Session key must stay off the parked counter (high-cardinality guard)");
     }
 
     [TestMethod]

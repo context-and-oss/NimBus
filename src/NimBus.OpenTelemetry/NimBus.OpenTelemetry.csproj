@@ -11,7 +11,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- API-only OpenTelemetry surface — FR-002 / NFR-003 says the package MUST NOT
+    <!-- API-only OpenTelemetry surface — the package MUST NOT
          depend on the OpenTelemetry SDK or any exporter. ProviderBuilderExtensions
          gives us the MeterProviderBuilder / TracerProviderBuilder abstractions
          without dragging the SDK in transitively (unlike

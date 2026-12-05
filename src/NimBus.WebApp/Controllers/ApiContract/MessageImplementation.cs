@@ -31,7 +31,7 @@ public class MessageImplementation : IMessageApiController
 
     public async Task<ActionResult<MessageSearchResponse>> PostMessagesSearchAsync(MessageSearchRequest body)
     {
-        // Cross-endpoint search: the read floor is a site role (spec 026 phase D).
+        // Cross-endpoint search: the read floor is a site role.
         if (!await _authorizationService.HasRoleAsync(AccessRole.Reader))
             return new ForbidResult();
 

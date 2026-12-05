@@ -29,6 +29,10 @@
     <EmbeddedResource Include="../../deploy/bicep/**/*.bicep">
       <LogicalName>deploy/bicep/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
+    <!-- templates/workbook.bicep loads the workbook body with loadTextContent at compile time. -->
+    <EmbeddedResource Include="../../deploy/workbooks/**/*.json">
+      <LogicalName>deploy/workbooks/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
 
   <ItemGroup>

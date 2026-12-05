@@ -4,7 +4,7 @@ using NimBus.Core.Events;
 
 namespace CrmErpDemo.Contracts.Endpoints;
 
-// Routing-keys showcase (Spec 045, docs/routing-keys.md): one source, several targets of the
+// Routing-keys showcase (docs/routing-keys.md): one source, several targets of the
 // same kind. CRM publishes account events keyed by country, and each region runs its own hub.
 // Every hub is its own endpoint, with its own subscription, sessions and failures, and all of
 // them are served by the same adapter code (samples/CrmErpDemo/RegionalHub). ErpEndpoint

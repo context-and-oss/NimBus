@@ -6,7 +6,7 @@ using NimBus.MessageStore.Abstractions;
 namespace NimBus.Extensions.IntegrationIntelligence;
 
 /// <summary>
-/// Reads saved failure classifications (spec 043 read-only mode and above). Registered
+/// Reads saved failure classifications (read-only mode and above). Registered
 /// whenever classification storage is readable, so saved results stay visible to the WebApp, the
 /// classification GET routes and the MCP read tool even when recording is unavailable.
 /// </summary>
