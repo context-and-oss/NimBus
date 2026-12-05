@@ -285,7 +285,9 @@ public sealed class DeploymentSecretTests
 
         Assert.Contains("storageProvider != 'sqlserver'", connection, StringComparison.Ordinal);
         Assert.Contains("sqlMode == 'provision'", connection, StringComparison.Ordinal);
-        Assert.Contains("'Server=tcp:${azureSql!.outputs.serverFqdn},1433;", connection, StringComparison.Ordinal);
+        Assert.Contains("? sqlAppAuth == 'managed-identity'", connection, StringComparison.Ordinal);
+        Assert.Contains("'Server=tcp:${azureSql!.outputs.serverFqdn},1433;Initial Catalog=${sqlDbName};Authentication=Active Directory Managed Identity;", connection, StringComparison.Ordinal);
+        Assert.Contains("'Server=tcp:${azureSql!.outputs.serverFqdn},1433;Initial Catalog=${sqlDbName};User ID=", connection, StringComparison.Ordinal);
         Assert.Contains(": sqlConnectionString", connection, StringComparison.Ordinal);
 
         // Both modes set SqlConnection, through the secrets module only: the plain settings

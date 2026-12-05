@@ -92,7 +92,7 @@ class ColoredHelpTextGenerator : IHelpTextGenerator
         return string.Join(" ", names);
     }
 
-    static string FormatOptionLabel(CommandOption option)
+    internal static string FormatOptionLabel(CommandOption option)
     {
         var parts = new List<string>();
         if (!string.IsNullOrEmpty(option.ShortName))

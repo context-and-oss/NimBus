@@ -9,9 +9,13 @@ namespace NimBus.ServiceBus.Provisioning;
 /// <summary>
 /// Provisions the Service Bus topology (topics, session-enabled subscriptions, forwarding
 /// subscriptions, and SQL routing rules) for every endpoint declared by an <see cref="IPlatform"/>.
-/// Idempotent: existing entities are left untouched when they already match the desired shape;
-/// subscriptions whose session flag differs are deleted and recreated, a wrong forward target is
-/// corrected in place, and a forwarding subscription paused from the WebApp keeps its backlog.
+/// Idempotent: existing entities are left untouched when they already match the desired shape,
+/// a wrong forward target is corrected in place, and a forwarding subscription paused from the
+/// WebApp keeps its backlog. An existing subscription whose session flag differs cannot change
+/// in place: apply refuses with a <see cref="TopologySessionMismatchException"/> before changing
+/// anything, unless the caller names that subscription in
+/// <see cref="ApplyAsync(IEnumerable{string}, CancellationToken)"/>, in which case it is deleted
+/// and recreated, discarding its messages and session state.
 /// </summary>
 /// <remarks>
 /// The <c>nb topology apply</c> command wraps this class for the built-in platform configuration.
@@ -82,79 +86,185 @@ public sealed class ServiceBusTopologyProvisioner
         return connectionString.Contains("UseDevelopmentEmulator=true", StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>Applies the platform's topology to the target namespace.</summary>
-    public async Task ApplyAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// Applies the platform's topology to the target namespace. Refuses, changing nothing,
+    /// when an existing subscription's session flag differs from the topology; see
+    /// <see cref="ApplyAsync(IEnumerable{string}, CancellationToken)"/> to authorise recreating it.
+    /// </summary>
+    /// <exception cref="TopologySessionMismatchException">
+    /// An existing subscription has the wrong session flag.
+    /// </exception>
+    public Task ApplyAsync(CancellationToken cancellationToken) =>
+        ApplyAsync(Array.Empty<string>(), cancellationToken);
+
+    /// <summary>
+    /// Applies the platform's topology to the target namespace, deleting and recreating each
+    /// existing subscription in <paramref name="recreateSubscriptions"/> whose session flag
+    /// differs from the topology. The session flag cannot change in place, so a recreate
+    /// discards the subscription's queued, deferred and dead-lettered messages and its session
+    /// state. A named subscription whose session flag already matches is never deleted.
+    /// </summary>
+    /// <param name="recreateSubscriptions">
+    /// Subscriptions authorised for a recreate, each as <c>topic/subscription</c>, matched
+    /// case-insensitively.
+    /// </param>
+    /// <param name="cancellationToken">Cancels the apply.</param>
+    /// <exception cref="ArgumentException">A value is not <c>topic/subscription</c>.</exception>
+    /// <exception cref="TopologySessionMismatchException">
+    /// An existing subscription not named in <paramref name="recreateSubscriptions"/> has the
+    /// wrong session flag. Checked before anything is created, updated or deleted.
+    /// </exception>
+    public async Task ApplyAsync(IEnumerable<string> recreateSubscriptions, CancellationToken cancellationToken)
     {
+        var recreatable = ParseRecreateSubscriptions(recreateSubscriptions);
         var platform = _platformFactory();
         PlatformValidation.EnsureValid(platform);
         var filterErrors = TopologyDescriptor.ValidateFilterLengths(platform);
         if (filterErrors.Count > 0)
             throw new InvalidOperationException(string.Join(System.Environment.NewLine, filterErrors));
-        await ApplyCoreAsync(_client, platform, _isEmulator, _log, cancellationToken).ConfigureAwait(false);
+        await ApplyCoreAsync(_client, platform, _isEmulator, recreatable, _log, cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task ApplyCoreAsync(ServiceBusAdministrationClient client, IPlatform platform, bool isEmulator, Action<string> log, CancellationToken cancellationToken)
+    /// <summary>
+    /// Parses <c>topic/subscription</c> values into a case-insensitive set of recreate keys.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// A value is not one topic name and one subscription name separated by a single <c>/</c>.
+    /// </exception>
+    internal static IReadOnlySet<string> ParseRecreateSubscriptions(IEnumerable<string>? values)
     {
-        await EnsureTopicAsync(client, Constants.ResolverId, isEmulator, log, cancellationToken).ConfigureAwait(false);
-
-        foreach (var endpoint in platform.Endpoints.OrderBy(endpoint => endpoint.Id, StringComparer.Ordinal))
+        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var value in values ?? Array.Empty<string>())
         {
-            await EnsureTopicAsync(client, endpoint.Id, isEmulator, log, cancellationToken).ConfigureAwait(false);
+            var parts = (value ?? string.Empty).Split('/');
+            if (parts.Length != 2 || string.IsNullOrWhiteSpace(parts[0]) || string.IsNullOrWhiteSpace(parts[1]))
+            {
+                throw new ArgumentException(
+                    $"'{value}' is not a valid --recreate-subscription value: expected <topic>/<subscription>, " +
+                    "one topic name and one subscription name separated by a single '/'.",
+                    nameof(values));
+            }
+
+            keys.Add(RecreateKey(parts[0], parts[1]));
         }
+
+        return keys;
+    }
+
+    private static readonly IReadOnlySet<string> NoRecreate = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    private static string RecreateKey(string topicName, string subscriptionName) => $"{topicName}/{subscriptionName}";
+
+    private static async Task ApplyCoreAsync(ServiceBusAdministrationClient client, IPlatform platform, bool isEmulator, IReadOnlySet<string> recreatable, Action<string> log, CancellationToken cancellationToken)
+    {
+        var endpoints = platform.Endpoints.OrderBy(endpoint => endpoint.Id, StringComparer.Ordinal).ToList();
 
         // What to lay down comes from TopologyDescriptor, not from strings interpolated
         // here: the WebApp's subscription admin rebuilds a deleted subscription from the
         // same descriptor, and that rebuild is only safe while the two cannot drift.
-        foreach (var expected in TopologyDescriptor.ForSystemTopic(Constants.ResolverId))
-        {
-            await EnsureSubscriptionAsync(client, Constants.ResolverId, expected, isEmulator, log, cancellationToken).ConfigureAwait(false);
-        }
+        var resolverSubscriptions = TopologyDescriptor.ForSystemTopic(Constants.ResolverId);
+        var endpointSubscriptions = endpoints
+            .Select(endpoint => (TopicName: endpoint.Id, Expected: TopologyDescriptor.ForEndpointTopic(endpoint, platform, isEmulator)))
+            .ToList();
 
         var endpointIds = new HashSet<string>(
             platform.Endpoints.Select(endpoint => endpoint.Id),
             StringComparer.OrdinalIgnoreCase);
 
-        foreach (var endpoint in platform.Endpoints.OrderBy(endpoint => endpoint.Id, StringComparer.Ordinal))
-        {
-            var expectedSubscriptions = TopologyDescriptor.ForEndpointTopic(endpoint, platform, isEmulator);
+        // A DynamicForward whose source isn't a declared endpoint has no
+        // topic in the endpoint pass. It is malformed — its topic won't exist — but this
+        // pass keeps the failure exactly where it was before the descriptor refactor
+        // rather than silently dropping the forward.
+        var orphanForwards = platform.DynamicForwards
+            .Where(forward => !endpointIds.Contains(forward.SourceEndpoint))
+            .GroupBy(forward => forward.SourceEndpoint, StringComparer.Ordinal)
+            .OrderBy(group => group.Key, StringComparer.Ordinal)
+            .SelectMany(group => group
+                .GroupBy(forward => forward.TargetEndpoint, StringComparer.Ordinal)
+                .OrderBy(byTarget => byTarget.Key, StringComparer.Ordinal)
+                .Select(target => (TopicName: group.Key, Expected: TopologyDescriptor.DynamicForwardSubscription(
+                    group.Key,
+                    target.Key,
+                    target.Select(forward => forward.EventTypeId).OrderBy(id => id, StringComparer.Ordinal).Distinct(StringComparer.Ordinal)))))
+            .ToList();
 
+        var planned = resolverSubscriptions.Select(expected => (TopicName: Constants.ResolverId, Expected: expected))
+            .Concat(endpointSubscriptions.SelectMany(topic => topic.Expected.Select(expected => (topic.TopicName, Expected: expected))))
+            .Concat(orphanForwards);
+
+        await EnsureNoUnauthorisedSessionMismatchAsync(client, planned, recreatable, cancellationToken).ConfigureAwait(false);
+
+        await EnsureTopicAsync(client, Constants.ResolverId, isEmulator, log, cancellationToken).ConfigureAwait(false);
+
+        foreach (var endpoint in endpoints)
+        {
+            await EnsureTopicAsync(client, endpoint.Id, isEmulator, log, cancellationToken).ConfigureAwait(false);
+        }
+
+        foreach (var expected in resolverSubscriptions)
+        {
+            await EnsureSubscriptionAsync(client, Constants.ResolverId, expected, isEmulator, recreatable, log, cancellationToken).ConfigureAwait(false);
+        }
+
+        foreach (var (topicName, expectedSubscriptions) in endpointSubscriptions)
+        {
             // Widen every routing-key rule on this topic before narrowing any,
             // so a key moving between consumers is never matched by nobody.
-            await WidenRoutingRulesAsync(client, endpoint.Id, expectedSubscriptions, isEmulator, log, cancellationToken).ConfigureAwait(false);
+            await WidenRoutingRulesAsync(client, topicName, expectedSubscriptions, isEmulator, recreatable, log, cancellationToken).ConfigureAwait(false);
 
             foreach (var expected in expectedSubscriptions)
             {
-                await EnsureSubscriptionAsync(client, endpoint.Id, expected, isEmulator, log, cancellationToken).ConfigureAwait(false);
+                await EnsureSubscriptionAsync(client, topicName, expected, isEmulator, recreatable, log, cancellationToken).ConfigureAwait(false);
             }
         }
 
-        // A DynamicForward whose source isn't a declared endpoint has no
-        // topic in the loop above. It is malformed — its topic won't exist — but this
-        // pass keeps the failure exactly where it was before the descriptor refactor
-        // rather than silently dropping the forward.
-        foreach (var group in platform.DynamicForwards
-            .Where(forward => !endpointIds.Contains(forward.SourceEndpoint))
-            .GroupBy(forward => forward.SourceEndpoint, StringComparer.Ordinal)
-            .OrderBy(group => group.Key, StringComparer.Ordinal))
+        foreach (var (topicName, expected) in orphanForwards)
         {
-            foreach (var target in group
-                .GroupBy(forward => forward.TargetEndpoint, StringComparer.Ordinal)
-                .OrderBy(byTarget => byTarget.Key, StringComparer.Ordinal))
-            {
-                var expected = TopologyDescriptor.DynamicForwardSubscription(
-                    group.Key,
-                    target.Key,
-                    target.Select(forward => forward.EventTypeId).OrderBy(id => id, StringComparer.Ordinal).Distinct(StringComparer.Ordinal));
+            await EnsureSubscriptionAsync(client, topicName, expected, isEmulator, recreatable, log, cancellationToken).ConfigureAwait(false);
+        }
+    }
 
-                await EnsureSubscriptionAsync(client, group.Key, expected, isEmulator, log, cancellationToken).ConfigureAwait(false);
+    /// <summary>
+    /// The pre-flight: reads every subscription the apply expects and throws, before anything
+    /// is changed, when any existing one has the wrong session flag and is not in
+    /// <paramref name="recreatable"/>. The message lists all of them, not just the first.
+    /// </summary>
+    private static async Task EnsureNoUnauthorisedSessionMismatchAsync(
+        ServiceBusAdministrationClient client,
+        IEnumerable<(string TopicName, ExpectedSubscription Expected)> planned,
+        IReadOnlySet<string> recreatable,
+        CancellationToken cancellationToken)
+    {
+        var refused = new List<(string, string, bool, bool)>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (topicName, expected) in planned)
+        {
+            var key = RecreateKey(topicName, expected.Name);
+            if (!seen.Add(key))
+            {
+                continue;
             }
+
+            var existing = await TryGetSubscriptionAsync(client, topicName, expected.Name, cancellationToken).ConfigureAwait(false);
+            if (existing is not null && existing.RequiresSession != expected.RequiresSession && !recreatable.Contains(key))
+            {
+                refused.Add((topicName, expected.Name, existing.RequiresSession, expected.RequiresSession));
+            }
+        }
+
+        if (refused.Count > 0)
+        {
+            throw TopologySessionMismatchException.For(refused, nothingChanged: true);
         }
     }
 
     /// <summary>
     /// Creates <paramref name="expected"/> on <paramref name="topicName"/>, or brings an
-    /// existing subscription up to it. A subscription whose session flag differs is deleted
-    /// and recreated, because that cannot change in place. A wrong or missing forward target
+    /// existing subscription up to it. A subscription whose session flag differs cannot change
+    /// in place: it is deleted and recreated only when <paramref name="recreatable"/> names it
+    /// (as <c>topic/subscription</c>), and otherwise a <see cref="TopologySessionMismatchException"/>
+    /// is thrown and nothing is deleted. A wrong or missing forward target
     /// and a too-short message expiry are corrected in place. A paused forwarder (forward target
     /// detached and either not Active or carrying <see cref="SubscriptionMarkers.PurgeInProgress"/>)
     /// is left alone with its messages; only its rules are ensured.
@@ -162,7 +272,8 @@ public sealed class ServiceBusTopologyProvisioner
     /// <remarks>
     /// Also the rebuild path behind <see cref="ITopologyRebuilder"/>: the WebApp's
     /// subscription admin deletes a subscription to discard a backlog and calls this to put
-    /// back something identical to what provisioning would have created.
+    /// back something identical to what provisioning would have created. That path passes no
+    /// authorisation, so it never deletes a subscription itself.
     /// <paramref name="isEmulator"/> selects how a mismatched rule is reconciled: updated in
     /// place on a real namespace, deleted and recreated on an emulator.
     /// </remarks>
@@ -171,6 +282,7 @@ public sealed class ServiceBusTopologyProvisioner
         string topicName,
         ExpectedSubscription expected,
         bool isEmulator,
+        IReadOnlySet<string>? recreatable,
         Action<string> log,
         CancellationToken cancellationToken)
     {
@@ -181,6 +293,13 @@ public sealed class ServiceBusTopologyProvisioner
         {
             if (sessionMismatched)
             {
+                // Guarded here as well as in the pre-flight: the rebuilder never authorises a
+                // recreate, and a mismatch can appear between the pre-flight and this call.
+                if (!(recreatable ?? NoRecreate).Contains(RecreateKey(topicName, expected.Name)))
+                {
+                    throw TopologySessionMismatchException.For(new[] { (topicName, expected.Name, existing!.RequiresSession, expected.RequiresSession) }, nothingChanged: false);
+                }
+
                 await client.DeleteSubscriptionAsync(topicName, expected.Name, cancellationToken).ConfigureAwait(false);
             }
 
@@ -269,6 +388,7 @@ public sealed class ServiceBusTopologyProvisioner
         string topicName,
         IReadOnlyList<ExpectedSubscription> expectedSubscriptions,
         bool isEmulator,
+        IReadOnlySet<string> recreatable,
         Action<string> log,
         CancellationToken cancellationToken)
     {
@@ -277,7 +397,7 @@ public sealed class ServiceBusTopologyProvisioner
             var existing = await TryGetSubscriptionAsync(client, topicName, expected.Name, cancellationToken).ConfigureAwait(false);
             if (existing is null)
             {
-                await EnsureSubscriptionAsync(client, topicName, expected, isEmulator, log, cancellationToken).ConfigureAwait(false);
+                await EnsureSubscriptionAsync(client, topicName, expected, isEmulator, recreatable, log, cancellationToken).ConfigureAwait(false);
                 continue;
             }
 

@@ -62,6 +62,8 @@ public class InMemoryMessageContext : IMessageContext
     public HandlerOutcome HandlerOutcome { get; set; }
     public HandoffMetadata? HandoffMetadata { get; set; }
     public Exception? HandledFailure { get; set; }
+    public string? SettledOutcome { get; set; }
+    public Exception? SettledFailure { get; set; }
     public System.Diagnostics.ActivityContext ParentTraceContext { get; set; }
 
     public Task Complete(CancellationToken cancellationToken = default)

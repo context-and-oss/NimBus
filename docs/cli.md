@@ -128,7 +128,9 @@ before they are released.
 | `--func-storage-account-name` | No | Use this storage account for the Resolver instead of `st{solution-id}{environment}func`, e.g. the legacy `st{solution-id}{environment}msgstore{postfix}` account. An existing account keeps its SKU and kind. Recorded on the resource group. |
 | `--storage-provider` | No | Storage backend: `cosmos` (default) or `sqlserver` |
 | `--sql-mode` | No | When `--storage-provider sqlserver`: `provision` (default, creates a new Azure SQL server + DB) or `external` (use an existing SQL Server) |
-| `--sql-admin-login` | Conditional | Required when `--sql-mode provision` |
+| `--sql-admin-login` | Conditional | With `--sql-mode provision`: required only while the server exists with SQL authentication on (an existing server deployed by an earlier `nb`), with `NIMBUS_SQL_ADMIN_PASSWORD`. A new server, or one with SQL authentication off, needs neither |
+| `--sql-entra-admin` | No | With `--sql-mode provision`: object id of the SQL server's Entra administrator (a group is recommended). Default: the administrator already on the server, otherwise the identity running `nb` (the `oid` of its access token). The identity running `nb` must be the administrator or a member of the administrator group. See [Provisioned SQL: managed identity](#provisioned-sql-managed-identity) |
+| `--sql-entra-only` | No | With `--sql-mode provision`: turn SQL authentication off on an existing server (`az sql server ad-only-auth enable`). Refused until a run without it has finished the move to managed identity (`nimbus-sql-auth` tag). A new server is created without SQL authentication anyway |
 | `--sql-server-name` | No | Override the SQL server name (default: `sql-{solution-id}-{environment}`). Useful when the default DNS name is held in Azure's global namespace from a recent delete (24–72h cooldown). |
 | `--resolver-plan` | No | Resolver Function App hosting plan: `FlexConsumption` (default for new deployments; FC1, scale-to-zero Linux) or `ElasticPremium` (EP1 Windows). Existing deployments keep their current plan type unless this flag is passed. |
 | `--resolver-max-sessions` | No | Resolver Service Bus session concurrency per instance (1–200). Defaults to the template value (16). Applied as a template-owned host override (`AzureFunctionsJobHost__extensions__serviceBus__maxConcurrentSessions`), so it wins over the Resolver's `host.json`. |
@@ -139,8 +141,8 @@ before they are released.
 | `--allow-public-access` | No | With private mode: the transition pass for an existing deployment. Private endpoints, DNS and VNet integration are added while public access stays on. |
 | `--skip-transition` | No | Switch an existing public deployment straight to private, accepting downtime while the apps join the VNet. |
 | `--private-endpoint-subnet-id` | Private mode | Subnet the private endpoints take their addresses from. Must not be delegated. |
-| `--resolver-subnet-id` | Private mode | Resolver VNet integration subnet: delegated to `Microsoft.App/environments` (Flex Consumption) or `Microsoft.Web/serverFarms` (Elastic Premium), in the Resolver's region. |
-| `--webapp-subnet-id` | Private mode | WebApp VNet integration subnet, delegated to `Microsoft.Web/serverFarms`, in the WebApp's region. |
+| `--resolver-subnet-id` | Private mode; public mode with a provisioned SQL server | Resolver VNet integration subnet (with a provisioned SQL server in public mode also the `Microsoft.Sql` service endpoint and the SQL server's region; recorded on the resource group): delegated to `Microsoft.App/environments` (Flex Consumption) or `Microsoft.Web/serverFarms` (Elastic Premium), in the Resolver's region. |
+| `--webapp-subnet-id` | Private mode; public mode with a provisioned SQL server | WebApp VNet integration subnet (with a provisioned SQL server in public mode also the `Microsoft.Sql` service endpoint and the SQL server's region; recorded on the resource group), delegated to `Microsoft.Web/serverFarms`, in the WebApp's region. |
 | `--private-dns` | Private mode | `create` (NimBus creates and links the privatelink zones; for VNets dedicated to NimBus), `existing` (zones in a hub resource group) or `external` (your policy or DNS servers write the records). |
 | `--private-dns-zone-scope` | With `existing` | Resource group id holding the privatelink zones. |
 | `--private-dns-link-vnet-id` | No | With `create`: VNet to link the zones to. Repeatable. Defaults to the private-endpoint subnet's VNet. |
@@ -233,7 +235,7 @@ Deployment secrets are intentionally not accepted as command-line options becaus
 | Environment variable | Required when |
 |---|---|
 | `NIMBUS_SQL_CONNECTION_STRING` | `--storage-provider sqlserver --sql-mode external` |
-| `NIMBUS_SQL_ADMIN_PASSWORD` | `--storage-provider sqlserver --sql-mode provision` |
+| `NIMBUS_SQL_ADMIN_PASSWORD` | `--storage-provider sqlserver --sql-mode provision` on a server that exists and still accepts SQL logins |
 | `NIMBUS_IDENTITY_ADMIN_PASSWORD` | `nb setup` is given `--identity-admin-email` |
 | `NIMBUS_ALERT_MAIL_SMTP_PASSWORD` | The SMTP server for `--alert-mail-smtp-host` needs a password |
 | `NIMBUS_ALERT_WEBHOOK_SIGNING_KEY` | Endpoint alert webhooks should be on |
@@ -243,7 +245,19 @@ ephemeral parameter file. An ARM deployment that Azure already accepted may
 continue server-side, so check the resource group's deployment history after a
 cancellation.
 
-Deploys core infrastructure (Service Bus, App Insights, and either Cosmos DB or Azure SQL depending on `--storage-provider`) and the web app infrastructure via bicep. The provisioned SQL path authenticates the apps with the SQL admin login: the `SqlConnection` app setting carries `--sql-admin-login` and the `NIMBUS_SQL_ADMIN_PASSWORD` password. The external path passes the supplied connection string verbatim to both the WebApp and the Resolver as their `SqlConnection` app setting, as a secure deployment parameter ([details](storage-providers.md#sql-only-deployment)). Resolves required resource endpoints/namespace settings. It creates no Application Insights API key: the WebApp queries Application Insights with its managed identity, which the web app template grants Reader on the component ([details](authentication.md#application-insights-log-queries)).
+Deploys core infrastructure (Service Bus, App Insights, and either Cosmos DB or Azure SQL depending on `--storage-provider`) and the web app infrastructure via bicep. The provisioned SQL path authenticates the apps with their managed identities: the `SqlConnection` app setting carries no login or password ([Provisioned SQL: managed identity](#provisioned-sql-managed-identity)). The external path passes the supplied connection string verbatim to both the WebApp and the Resolver as their `SqlConnection` app setting, as a secure deployment parameter ([details](storage-providers.md#sql-only-deployment)). Resolves required resource endpoints/namespace settings. It creates no Application Insights API key: the WebApp queries Application Insights with its managed identity, which the web app template grants Reader on the component ([details](authentication.md#application-insights-log-queries)).
+
+#### Provisioned SQL: managed identity
+
+With `--storage-provider sqlserver --sql-mode provision`, `nb infra apply` (and `nb setup`):
+
+- gives the server an Entra administrator (`--sql-entra-admin`, else the existing one, else the identity running `nb`) and creates a new server with SQL authentication off;
+- after both apps exist, connects to `MessageDatabase` as the identity running `nb` and creates a contained user for the Resolver's and the WebApp's managed identities (`CREATE USER … WITH SID = <client id>, TYPE = E`, client ids read from ARM, no Microsoft Graph), with `db_datareader`, `db_datawriter` and `db_ddladmin` only, then verifies them;
+- sets both apps' connection strings to `Authentication=Active Directory Managed Identity`. An existing password deployment keeps the password string until its users are verified, then a second pass switches it;
+- writes the resource-group tag `nimbus-sql-auth=managed-identity` once the move is complete;
+- in public mode, if the server refuses this machine's address, adds a firewall rule for that single address named `nimbus-nb-<UTC timestamp>` for the duration of the step and removes it afterwards; rules older than an hour left by a dead run are deleted at the start of the next run. In private mode the step runs in-network and adds no rule.
+
+**Public mode needs two subnets.** The SQL server admits only the apps' subnets through virtual network rules; no template declares `AllowAllWindowsAzureIps`. `--resolver-subnet-id` and `--webapp-subnet-id` are therefore accepted, and required, in public mode for a provisioned server (for Cosmos DB and external SQL they stay private-mode options). Each needs its delegation, the `Microsoft.Sql` service endpoint and its VNet in the SQL server's region; the management plan must be B1 or above. Both apps send all outbound traffic through their subnets, which therefore need outbound access (a NAT gateway or your firewall). The ids are recorded on the resource group for later runs. On an existing server `nb` deletes `AllowAllWindowsAzureIps` once both apps are on their subnets and both rules are `Ready`. Details and the migration of an existing deployment: [Deploying NimBus](deployment.md#provisioned-azure-sql-identity-and-network).
 
 **Existing-resource location pinning.** Before deploying, the CLI lists the resources already in the target resource group and pins each known NimBus resource (Service Bus, App Insights, Cosmos, SQL Server, function storage, app service plans, function app, web app) to its current location. This avoids the `InvalidResourceLocation` error Azure raises when a same-named resource already exists in another region. Net-new resources use `--location`, or the resource group's region if unset. To actually move a resource between regions, delete it first.
 
@@ -287,6 +301,7 @@ nb topology apply --solution-id nimbus --environment dev --resource-group rg-nim
 | `--service-bus-namespace-name` | No | Namespace name override. Defaults to the name `nb infra apply` recorded on the resource group, otherwise `sb-{solution-id}-{environment}`. |
 | `--resource-name-postfix` | No | The postfix passed to `nb infra apply`. Defaults to the one recorded on the resource group. |
 | `--dns-wait` | No | Private deployments: minutes to wait for this machine to resolve the Service Bus private endpoint (default 10; `0` checks once). |
+| `--recreate-subscription` | No | `<topic>/<subscription>`: authorises deleting and recreating that existing subscription when its session setting differs from the catalog. Repeatable; names match case-insensitively. See [Session setting changes](#session-setting-changes). |
 
 On a private deployment the command first checks that this machine resolves the Service Bus
 private endpoint, and stops with the failing host names if it does not
@@ -315,13 +330,37 @@ same from a build output. Use one or the other, not both.
 Your contracts package must be built against a compatible NimBus version, since the CLI
 loads it to resolve the `IPlatform` type.
 
-Creates topics, subscriptions, and routing rules for each endpoint. Idempotent — only recreates entities if configuration has changed. Creates:
+Creates topics, subscriptions, and routing rules for each endpoint. Idempotent: an entity that
+already matches is left alone, and a forward target, message expiry or rule that differs is
+updated in place. Creates:
 - Main subscription (session-enabled) per endpoint
 - Resolver subscription (forwarding)
 - Continuation and Retry subscriptions (forwarding back to self)
 - Deferred subscription (session-enabled)
 - DeferredProcessor subscription (sessions=OFF)
 - Event-type forwarding subscriptions for cross-endpoint routing
+
+#### Session setting changes
+
+Whether a subscription requires sessions cannot change in place: the subscription has to be
+deleted and recreated, which discards its queued, deferred and dead-lettered messages and its
+session state. So before it changes anything, the command reads every subscription the catalog
+describes. If any existing one has a different session setting, it stops with a non-zero exit
+code, changes nothing, and lists each such subscription with its topic, its current and its
+required setting, and the option that authorises the recreate. This happens even when the
+subscription is empty; message counts are not consulted.
+
+To migrate, drain or replay what the subscription holds if you need it, then name it:
+
+```bash
+nb topology apply --solution-id nimbus --environment dev --resource-group rg-nimbus-dev \
+  --recreate-subscription orders/Deferred
+```
+
+Only the subscriptions you name are recreated, and only if their session setting actually
+differs; a named subscription that already matches is left alone. `nb setup` runs the same
+check but has no `--recreate-subscription`: run `nb topology apply` with it, then `nb setup`
+again.
 
 ---
 
@@ -392,7 +431,7 @@ Run infrastructure, topology, and app deployment in sequence.
 nb setup --solution-id nimbus --environment dev --resource-group rg-nimbus-dev
 ```
 
-Combines `infra apply` → `topology apply` → `deploy apps` in a single command. Accepts all options from the individual commands, including `--storage-provider`, `--sql-mode`, `--sql-admin-login`, `--sql-server-name`, `--resource-name-postfix`, `--func-storage-account-name`, `--resolver-plan`, `--resolver-max-sessions`, `--resolver-max-instances`, `--resolver-always-ready`, `--management-plan-sku`, the private networking options, the `--monitor-*` options, `--key-vault`, `--key-vault-id`, the `--alert-mail-*` options, `--alert-webhook-token`, `--assembly`, and `--from-source`. On a private deployment the topology and app steps each check first that this machine resolves the private endpoints, so the check runs after the infrastructure step has created them. SQL, bootstrap-admin, SMTP and alert webhook secrets use the environment variables documented under `nb infra apply`.
+Combines `infra apply` → `topology apply` → `deploy apps` in a single command. Accepts all options from the individual commands, including `--storage-provider`, `--sql-mode`, `--sql-admin-login`, `--sql-entra-admin`, `--sql-entra-only`, `--sql-server-name`, `--resource-name-postfix`, `--func-storage-account-name`, `--resolver-plan`, `--resolver-max-sessions`, `--resolver-max-instances`, `--resolver-always-ready`, `--management-plan-sku`, the private networking options, the `--monitor-*` options, `--key-vault`, `--key-vault-id`, the `--alert-mail-*` options, `--alert-webhook-token`, `--assembly`, and `--from-source`. On a private deployment the topology and app steps each check first that this machine resolves the private endpoints, so the check runs after the infrastructure step has created them. SQL, bootstrap-admin, SMTP and alert webhook secrets use the environment variables documented under `nb infra apply`.
 
 Like the individual commands, this needs no repository clone. Deploying your own event
 catalog means passing `--platform-package`: the topology step provisions your endpoints and
@@ -715,17 +754,18 @@ nb setup --solution-id nimbus --environment dev --resource-group rg-nimbus-dev
 
 ### Deploy with SQL Server as the storage provider
 
-Provision a fresh Azure SQL server + database (managed-identity auth from the WebApp / Resolver):
+Provision a fresh Azure SQL server + database. The WebApp and the Resolver sign in with their managed identities, the server accepts no SQL login, and in public mode it admits only the two app subnets (each with the `Microsoft.Sql` service endpoint):
 
 ```powershell
-$env:NIMBUS_SQL_ADMIN_PASSWORD = '<strong-password>'
 nb setup `
   --solution-id nimbus --environment dev --resource-group rg-nimbus-dev `
   --storage-provider sqlserver `
   --sql-mode provision `
-  --sql-admin-login nimbusadmin
-Remove-Item Env:NIMBUS_SQL_ADMIN_PASSWORD
+  --resolver-subnet-id <resolver subnet id> `
+  --webapp-subnet-id <webapp subnet id>
 ```
+
+An existing server created by an earlier `nb` still needs `--sql-admin-login` and `NIMBUS_SQL_ADMIN_PASSWORD` until a run with `--sql-entra-only` has turned SQL authentication off.
 
 Reuse an existing SQL Server:
 
