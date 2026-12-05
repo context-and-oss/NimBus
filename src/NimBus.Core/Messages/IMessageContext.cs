@@ -218,6 +218,32 @@ public interface IMessageContext : IReceivedMessage
     Exception? HandledFailure { get => null; set { } }
 
     /// <summary>
+    /// How the message handler settled the delivery, as one of the
+    /// <see cref="Diagnostics.ConsumerOutcome"/> values. Recorded by <c>MessageHandler</c>,
+    /// <c>StrictMessageHandler</c> and the Resolver at each settlement branch, after the
+    /// settlement call succeeded; <see langword="null"/> when the delivery completed normally.
+    /// The consumer instrumentation reads it after the handler returns and reports it as
+    /// <c>nimbus.outcome</c>; it reports <c>completed</c> when no value was recorded.
+    /// </summary>
+    /// <remarks>
+    /// The default implementation discards the value so existing implementers stay
+    /// source-compatible; a context that does not store it reports every delivery that returns
+    /// normally as <c>completed</c>.
+    /// </remarks>
+    string? SettledOutcome { get => null; set { } }
+
+    /// <summary>
+    /// The failure behind <see cref="SettledOutcome"/>: recorded with every <c>failed</c>,
+    /// <c>dead_lettered</c> and <c>abandoned</c> outcome, and with a <c>deferred</c> outcome
+    /// only when a failure caused the deferral (a Resolver store failure). The consumer
+    /// instrumentation sets the span to Error and reports its type as <c>error.type</c>.
+    /// </summary>
+    /// <remarks>
+    /// The default implementation discards the value, as for <see cref="SettledOutcome"/>.
+    /// </remarks>
+    Exception? SettledFailure { get => null; set { } }
+
+    /// <summary>
     /// W3C trace context extracted from the inbound message's <c>traceparent</c> /
     /// <c>tracestate</c> headers. Populated by the transport adapter at the receive
     /// boundary; consumed by the consumer-side instrumentation (which owns the

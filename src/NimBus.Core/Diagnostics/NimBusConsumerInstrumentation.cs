@@ -1,4 +1,5 @@
 using NimBus.Core.Messages;
+using NimBus.Core.Messages.Exceptions;
 using System;
 using System.Diagnostics;
 using System.Threading;
@@ -77,39 +78,104 @@ public static class NimBusConsumerInstrumentation
         {
             await handler(cancellationToken).ConfigureAwait(false);
             sw.Stop();
-            RecordOutcome(activity, receivedTags, sw.Elapsed.TotalMilliseconds, "completed", exception: null);
+            var (outcome, failure) = ReadSettledOutcome(context);
+            RecordMetrics(receivedTags, sw.Elapsed.TotalMilliseconds, outcome);
             context.ProcessingTimeMs = sw.ElapsedMilliseconds;
-            activity?.SetStatus(ActivityStatusCode.Ok);
+            RecordSettledSpanOutcome(activity, outcome, failure);
         }
         catch (Exception ex)
         {
             sw.Stop();
-            RecordOutcome(activity, receivedTags, sw.Elapsed.TotalMilliseconds, "failed", ex);
+            RecordMetrics(receivedTags, sw.Elapsed.TotalMilliseconds, ConsumerOutcome.Failed);
             context.ProcessingTimeMs = sw.ElapsedMilliseconds;
+            RecordEscapedException(activity, ex);
             throw;
         }
     }
 
-    private static void RecordOutcome(Activity? activity, TagList baseTags, double elapsedMs, string outcome, Exception? exception)
+    private static void RecordMetrics(TagList baseTags, double elapsedMs, string outcome)
     {
         var processedTags = baseTags;
         processedTags.Add(MessagingAttributes.NimBusOutcome, outcome);
 
         NimBusMeters.MessagesProcessed.Add(1, processedTags);
         NimBusMeters.ProcessDuration.Record(elapsedMs, processedTags);
-
-        if (exception is not null && activity is { IsAllDataRequested: true })
-        {
-            activity.SetTag(MessagingAttributes.ErrorType, exception.GetType().FullName);
-            activity.SetStatus(ActivityStatusCode.Error, exception.Message);
-            activity.AddEvent(new ActivityEvent("exception", default, new ActivityTagsCollection
-            {
-                { "exception.type", exception.GetType().FullName },
-                { "exception.message", exception.Message },
-                { "exception.stacktrace", exception.ToString() },
-            }));
-        }
     }
+
+    // The outcome the handler recorded on the context, or "completed" when it recorded none or
+    // a value outside the defined set. A failure is kept only with an outcome that can carry one.
+    private static (string Outcome, Exception? Failure) ReadSettledOutcome(IMessageContext context)
+    {
+        string? outcome;
+        Exception? failure;
+        try
+        {
+            outcome = context.SettledOutcome;
+            failure = context.SettledFailure;
+        }
+        catch
+        {
+            return (ConsumerOutcome.Completed, null);
+        }
+
+        if (!ConsumerOutcome.IsDefined(outcome))
+            return (ConsumerOutcome.Completed, null);
+
+        return outcome is ConsumerOutcome.Completed or ConsumerOutcome.Duplicate
+            ? (outcome!, null)
+            : (outcome!, failure);
+    }
+
+    // failed, dead_lettered and abandoned are always errors; deferred is an error only when a
+    // failure caused it (a Resolver store failure), not when a session block parked the message.
+    private static void RecordSettledSpanOutcome(Activity? activity, string outcome, Exception? failure)
+    {
+        if (activity is null)
+            return;
+
+        activity.SetTag(MessagingAttributes.NimBusOutcome, outcome);
+
+        var isError = outcome is ConsumerOutcome.Failed or ConsumerOutcome.DeadLettered or ConsumerOutcome.Abandoned
+            || (outcome is ConsumerOutcome.Deferred && failure is not null);
+        if (!isError)
+        {
+            activity.SetStatus(ActivityStatusCode.Ok);
+            return;
+        }
+
+        var underlying = failure is null ? null : Unwrap(failure);
+        activity.SetTag(MessagingAttributes.ErrorType, underlying?.GetType().FullName ?? OtherErrorType);
+        activity.SetStatus(ActivityStatusCode.Error, underlying?.Message ?? outcome);
+    }
+
+    private static void RecordEscapedException(Activity? activity, Exception exception)
+    {
+        if (activity is null)
+            return;
+
+        activity.SetTag(MessagingAttributes.NimBusOutcome, ConsumerOutcome.Failed);
+        if (!activity.IsAllDataRequested)
+            return;
+
+        activity.SetTag(MessagingAttributes.ErrorType, exception.GetType().FullName);
+        activity.SetStatus(ActivityStatusCode.Error, exception.Message);
+        activity.AddEvent(new ActivityEvent("exception", default, new ActivityTagsCollection
+        {
+            { "exception.type", exception.GetType().FullName },
+            { "exception.message", exception.Message },
+            { "exception.stacktrace", exception.ToString() },
+        }));
+    }
+
+    // The NimBus wrappers say how a failure was classified, not what failed: report the cause.
+    private static Exception Unwrap(Exception exception) =>
+        exception is EventContextHandlerException or PermanentFailureException or TransientException
+            && exception.InnerException is { } inner
+            ? inner
+            : exception;
+
+    // OpenTelemetry's fallback error.type for a failure without a known exception type.
+    private const string OtherErrorType = "_OTHER";
 
     // Property reads on IMessageContext can throw (e.g. MessageContext.From
     // throws InvalidMessageException when the user property is missing). The
