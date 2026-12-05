@@ -287,6 +287,7 @@ nb topology apply --solution-id nimbus --environment dev --resource-group rg-nim
 | `--service-bus-namespace-name` | No | Namespace name override. Defaults to the name `nb infra apply` recorded on the resource group, otherwise `sb-{solution-id}-{environment}`. |
 | `--resource-name-postfix` | No | The postfix passed to `nb infra apply`. Defaults to the one recorded on the resource group. |
 | `--dns-wait` | No | Private deployments: minutes to wait for this machine to resolve the Service Bus private endpoint (default 10; `0` checks once). |
+| `--recreate-subscription` | No | `<topic>/<subscription>`: authorises deleting and recreating that existing subscription when its session setting differs from the catalog. Repeatable; names match case-insensitively. See [Session setting changes](#session-setting-changes). |
 
 On a private deployment the command first checks that this machine resolves the Service Bus
 private endpoint, and stops with the failing host names if it does not
@@ -315,13 +316,37 @@ same from a build output. Use one or the other, not both.
 Your contracts package must be built against a compatible NimBus version, since the CLI
 loads it to resolve the `IPlatform` type.
 
-Creates topics, subscriptions, and routing rules for each endpoint. Idempotent — only recreates entities if configuration has changed. Creates:
+Creates topics, subscriptions, and routing rules for each endpoint. Idempotent: an entity that
+already matches is left alone, and a forward target, message expiry or rule that differs is
+updated in place. Creates:
 - Main subscription (session-enabled) per endpoint
 - Resolver subscription (forwarding)
 - Continuation and Retry subscriptions (forwarding back to self)
 - Deferred subscription (session-enabled)
 - DeferredProcessor subscription (sessions=OFF)
 - Event-type forwarding subscriptions for cross-endpoint routing
+
+#### Session setting changes
+
+Whether a subscription requires sessions cannot change in place: the subscription has to be
+deleted and recreated, which discards its queued, deferred and dead-lettered messages and its
+session state. So before it changes anything, the command reads every subscription the catalog
+describes. If any existing one has a different session setting, it stops with a non-zero exit
+code, changes nothing, and lists each such subscription with its topic, its current and its
+required setting, and the option that authorises the recreate. This happens even when the
+subscription is empty; message counts are not consulted.
+
+To migrate, drain or replay what the subscription holds if you need it, then name it:
+
+```bash
+nb topology apply --solution-id nimbus --environment dev --resource-group rg-nimbus-dev \
+  --recreate-subscription orders/Deferred
+```
+
+Only the subscriptions you name are recreated, and only if their session setting actually
+differs; a named subscription that already matches is left alone. `nb setup` runs the same
+check but has no `--recreate-subscription`: run `nb topology apply` with it, then `nb setup`
+again.
 
 ---
 

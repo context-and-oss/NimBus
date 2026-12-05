@@ -74,6 +74,11 @@ internal static class TopologyCommands
                     CommandOptionType.SingleValue);
                 var topologyPostfix = applyCommand.Option(ResourceNaming.PostfixOptionTemplate, ResourceNaming.PostfixLookupOptionDescription, CommandOptionType.SingleValue);
                 var topologyDnsWait = applyCommand.Option(NetworkSelection.DnsWaitOptionTemplate, NetworkSelection.DnsWaitOptionDescription, CommandOptionType.SingleValue);
+                var recreateSubscriptions = applyCommand.Option("--recreate-subscription <TOPIC>/<SUBSCRIPTION>",
+                    "Authorise deleting and recreating this existing subscription when its session setting differs from the topology. " +
+                    "This discards its queued, deferred and dead-lettered messages and its session state. Repeatable. " +
+                    "Without it, a session mismatch makes the command fail before anything changes.",
+                    CommandOptionType.MultipleValue);
 
                 applyCommand.OnExecuteAsync(async cancellationToken =>
                 {
@@ -83,6 +88,8 @@ internal static class TopologyCommands
                     }
 
                     _ = ResourceNaming.NormalizePostfix(topologyPostfix.Value());
+                    var recreate = recreateSubscriptions.Values.Select(value => value ?? string.Empty).ToList();
+                    ServiceBusTopologyProvisioner.ValidateRecreateSubscriptions(recreate);
                     var dnsWait = NetworkSelection.ParseDnsWaitOption(topologyDnsWait.Value());
                     var az = new AzureCliRunner();
                     var platformFactory = await ResolvePlatformFactoryAsync(
@@ -95,7 +102,7 @@ internal static class TopologyCommands
                     if (!runsAgainstResourceGroup)
                     {
                         provisioner = new ServiceBusTopologyProvisioner(az, suppliedConnection!, platformFactory);
-                        options = new TopologyOptions(string.Empty, string.Empty, string.Empty);
+                        options = new TopologyOptions(string.Empty, string.Empty, string.Empty, RecreateSubscriptions: recreate);
                     }
                     else
                     {
@@ -108,7 +115,7 @@ internal static class TopologyCommands
                         }
 
                         provisioner = new ServiceBusTopologyProvisioner(az, platformFactory);
-                        options = new TopologyOptions(solutionId.Value()!, environment.Value()!, resourceGroup.Value()!, topologyNamespaceName.Value(), dnsWait, topologyPostfix.Value());
+                        options = new TopologyOptions(solutionId.Value()!, environment.Value()!, resourceGroup.Value()!, topologyNamespaceName.Value(), dnsWait, topologyPostfix.Value(), recreate);
                     }
 
                     await provisioner.ApplyAsync(options, cancellationToken).ConfigureAwait(false);

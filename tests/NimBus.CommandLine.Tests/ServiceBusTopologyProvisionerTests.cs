@@ -1,4 +1,4 @@
-#pragma warning disable CA1707, CA2007
+﻿#pragma warning disable CA1707, CA2007
 using Azure;
 using Azure.Core;
 using Azure.Messaging.ServiceBus;
@@ -38,30 +38,198 @@ public sealed class ServiceBusTopologyProvisionerTests
     }
 
     [TestMethod]
-    public async Task ApplyAsync_RecreatesDeferredSubscriptionsWhenSessionSupportMismatch()
+    public async Task ApplyAsync_RefusesASessionMismatchWithoutChangingAnything()
     {
+        // Only the Deferred subscription exists, without sessions. Every topic and every other
+        // subscription is missing, so an apply that went ahead would create them: refusing
+        // must happen before any of that.
         var client = new RecordingAdministrationClient();
-        // Deferred subscription seeded WITHOUT sessions — should be recreated WITH sessions
         client.SeedSubscription("orders", MakeSubscriptionProperties("orders", Constants.DeferredSubscriptionName,
             requiresSession: false));
-        // DeferredProcessor seeded WITH sessions — should be recreated WITHOUT sessions
-        client.SeedSubscription("orders", MakeSubscriptionProperties("orders", Constants.DeferredProcessorId,
-            requiresSession: true));
 
         var sut = CreateProvisioner(client, new TestPlatform(new TestEndpoint("orders")));
 
-        await sut.ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None);
+        await Assert.ThrowsAsync<CommandException>(
+            () => sut.ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None));
 
-        Assert.Contains(x => x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredSubscriptionName, client.DeletedSubscriptions);
-        Assert.Contains(x => x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredProcessorId, client.DeletedSubscriptions);
+        AssertNothingWritten(client);
+        Assert.IsFalse(client.GetSeeded("orders", Constants.DeferredSubscriptionName).RequiresSession);
+    }
+
+    [TestMethod]
+    public async Task ApplyAsync_RefusalNamesEveryMismatchItsSettingsTheLossAndTheFlag()
+    {
+        var client = SeedBothDeferredSubscriptionsWithTheWrongSessionFlag();
+        var sut = CreateProvisioner(client, new TestPlatform(new TestEndpoint("orders")));
+
+        var exception = await Assert.ThrowsAsync<CommandException>(
+            () => sut.ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None));
+
+        var message = exception.Message;
+        Assert.Contains($"'orders/{Constants.DeferredSubscriptionName}': RequiresSession is false, must be true", message, StringComparison.Ordinal);
+        Assert.Contains($"'orders/{Constants.DeferredProcessorId}': RequiresSession is true, must be false", message, StringComparison.Ordinal);
+        Assert.Contains("deleting and recreating the subscription", message, StringComparison.Ordinal);
+        Assert.Contains("dead-lettered messages", message, StringComparison.Ordinal);
+        Assert.Contains("session state", message, StringComparison.Ordinal);
+        Assert.Contains($"--recreate-subscription orders/{Constants.DeferredSubscriptionName}", message, StringComparison.Ordinal);
+        Assert.Contains($"--recreate-subscription orders/{Constants.DeferredProcessorId}", message, StringComparison.Ordinal);
+        AssertNothingWritten(client);
+    }
+
+    [TestMethod]
+    public async Task ApplyAsync_RecreatesSessionMismatchedSubscriptionsTheOperatorNamed()
+    {
+        var client = SeedBothDeferredSubscriptionsWithTheWrongSessionFlag();
+        var sut = CreateProvisioner(client, new TestPlatform(new TestEndpoint("orders")));
+
+        // Names match case-insensitively.
+        await sut.ApplyAsync(
+            new TopologyOptions("nimbus", "dev", "rg-test",
+                RecreateSubscriptions: new[] { "ORDERS/deferred", $"orders/{Constants.DeferredProcessorId.ToUpperInvariant()}" }),
+            CancellationToken.None);
+
+        Assert.ContainsSingle(x => x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredSubscriptionName, client.DeletedSubscriptions);
+        Assert.ContainsSingle(x => x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredProcessorId, client.DeletedSubscriptions);
 
         var recreatedDeferred = Assert.ContainsSingle(x =>
             x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredSubscriptionName, client.CreatedSubscriptions);
         var recreatedProcessor = Assert.ContainsSingle(x =>
             x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredProcessorId, client.CreatedSubscriptions);
-
         Assert.IsTrue(recreatedDeferred.RequiresSession);
         Assert.IsFalse(recreatedProcessor.RequiresSession);
+
+        Assert.Contains(x => x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredSubscriptionName && x.Rule.Name == "DeferredFilter", client.CreatedRules);
+        Assert.Contains(x => x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredProcessorId && x.Rule.Name == "DeferredProcessorFilter", client.CreatedRules);
+
+        // The rest of the apply still ran.
+        Assert.Contains("orders", client.CreatedTopics);
+        Assert.Contains(x => x.TopicName == "orders" && x.SubscriptionName == "orders", client.CreatedSubscriptions);
+    }
+
+    [TestMethod]
+    public async Task CoreApplyAsync_RefusesASessionMismatchByDefault()
+    {
+        var client = new RecordingAdministrationClient();
+        client.SeedSubscription("orders", MakeSubscriptionProperties("orders", Constants.DeferredSubscriptionName,
+            requiresSession: false));
+        var platform = new TestPlatform(new TestEndpoint("orders"));
+        var sut = new NimBus.ServiceBus.Provisioning.ServiceBusTopologyProvisioner(client, () => platform, _ => { });
+
+        var exception = await Assert.ThrowsAsync<TopologySessionMismatchException>(() => sut.ApplyAsync(CancellationToken.None));
+
+        Assert.Contains($"--recreate-subscription orders/{Constants.DeferredSubscriptionName}", exception.Message, StringComparison.Ordinal);
+        AssertNothingWritten(client);
+    }
+
+    [TestMethod]
+    public async Task ApplyAsync_LogsAnAuthorisedRecreate()
+    {
+        var client = new RecordingAdministrationClient();
+        client.SeedSubscription("orders", MakeSubscriptionProperties("orders", Constants.DeferredSubscriptionName,
+            requiresSession: false));
+        var log = new List<string>();
+        var platform = new TestPlatform(new TestEndpoint("orders"));
+        var sut = new NimBus.ServiceBus.Provisioning.ServiceBusTopologyProvisioner(client, () => platform, log.Add);
+
+        await sut.ApplyAsync(new[] { $"orders/{Constants.DeferredSubscriptionName}" }, CancellationToken.None);
+
+        Assert.ContainsSingle(l => l.StartsWith($"Recreated session subscription '{Constants.DeferredSubscriptionName}' on topic 'orders'", StringComparison.Ordinal), log);
+    }
+
+    [TestMethod]
+    public async Task ApplyAsync_NamingOnlyOneOfTwoMismatchesStillRefusesAndDeletesNeither()
+    {
+        var client = SeedBothDeferredSubscriptionsWithTheWrongSessionFlag();
+        var sut = CreateProvisioner(client, new TestPlatform(new TestEndpoint("orders")));
+
+        var exception = await Assert.ThrowsAsync<CommandException>(() => sut.ApplyAsync(
+            new TopologyOptions("nimbus", "dev", "rg-test", RecreateSubscriptions: new[] { $"orders/{Constants.DeferredSubscriptionName}" }),
+            CancellationToken.None));
+
+        Assert.Contains($"'orders/{Constants.DeferredProcessorId}'", exception.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain($"'orders/{Constants.DeferredSubscriptionName}'", exception.Message, StringComparison.Ordinal);
+        AssertNothingWritten(client);
+    }
+
+    [TestMethod]
+    public async Task ApplyAsync_NamingASubscriptionWithoutAMismatchNeverDeletesIt()
+    {
+        var client = new RecordingAdministrationClient();
+        client.SeedTopic("orders");
+        // DeferredProcessor exists and already matches; Deferred does not exist yet.
+        client.SeedSubscription("orders", MakeSubscriptionProperties("orders", Constants.DeferredProcessorId,
+            requiresSession: false));
+        var sut = CreateProvisioner(client, new TestPlatform(new TestEndpoint("orders")));
+
+        await sut.ApplyAsync(
+            new TopologyOptions("nimbus", "dev", "rg-test",
+                RecreateSubscriptions: new[] { $"orders/{Constants.DeferredProcessorId}", $"orders/{Constants.DeferredSubscriptionName}" }),
+            CancellationToken.None);
+
+        Assert.IsEmpty(client.DeletedSubscriptions);
+        Assert.DoesNotContain(x => x.SubscriptionName == Constants.DeferredProcessorId, client.CreatedSubscriptions);
+        Assert.ContainsSingle(x => x.TopicName == "orders" && x.SubscriptionName == Constants.DeferredSubscriptionName, client.CreatedSubscriptions);
+    }
+
+    [TestMethod]
+    [DataRow("orders")]
+    [DataRow("orders/")]
+    [DataRow("/Deferred")]
+    [DataRow("orders/Deferred/extra")]
+    [DataRow(" /Deferred")]
+    public async Task ApplyAsync_RejectsAMalformedRecreateValueBeforeContactingTheNamespace(string value)
+    {
+        var contacted = false;
+        var sut = new ServiceBusTopologyProvisioner(
+            new AzureCliRunner(),
+            (options, cancellationToken, runner) => { contacted = true; return Task.FromResult(RealNamespaceConnectionString); },
+            _ => { contacted = true; return new RecordingAdministrationClient(); },
+            () => new TestPlatform(new TestEndpoint("orders")));
+
+        var exception = await Assert.ThrowsAsync<CommandException>(() => sut.ApplyAsync(
+            new TopologyOptions("nimbus", "dev", "rg-test", RecreateSubscriptions: new[] { value }),
+            CancellationToken.None));
+
+        Assert.Contains("--recreate-subscription", exception.Message, StringComparison.Ordinal);
+        Assert.IsFalse(contacted);
+    }
+
+    [TestMethod]
+    public async Task Rebuilder_RefusesASessionMismatchedSubscriptionInsteadOfDeletingIt()
+    {
+        var expected = TopologyDescriptor.ForEndpointTopic(new TestEndpoint("orders"), new TestPlatform(new TestEndpoint("orders")), isEmulator: false)
+            .Single(subscription => subscription.Name == Constants.DeferredSubscriptionName);
+        var client = new RecordingAdministrationClient();
+        client.SeedTopic("orders");
+        client.SeedSubscription("orders", MakeSubscriptionProperties("orders", Constants.DeferredSubscriptionName,
+            requiresSession: false));
+
+        var exception = await Assert.ThrowsAsync<TopologySessionMismatchException>(
+            () => new ServiceBusTopologyRebuilder(client).EnsureSubscriptionAsync("orders", expected));
+
+        Assert.Contains($"'orders/{Constants.DeferredSubscriptionName}'", exception.Message, StringComparison.Ordinal);
+        AssertNothingWritten(client);
+    }
+
+    private static RecordingAdministrationClient SeedBothDeferredSubscriptionsWithTheWrongSessionFlag()
+    {
+        var client = new RecordingAdministrationClient();
+        client.SeedSubscription("orders", MakeSubscriptionProperties("orders", Constants.DeferredSubscriptionName,
+            requiresSession: false));
+        client.SeedSubscription("orders", MakeSubscriptionProperties("orders", Constants.DeferredProcessorId,
+            requiresSession: true));
+        return client;
+    }
+
+    private static void AssertNothingWritten(RecordingAdministrationClient client)
+    {
+        Assert.IsEmpty(client.CreatedTopics);
+        Assert.IsEmpty(client.CreatedSubscriptions);
+        Assert.IsEmpty(client.UpdatedSubscriptions);
+        Assert.IsEmpty(client.DeletedSubscriptions);
+        Assert.IsEmpty(client.CreatedRules);
+        Assert.IsEmpty(client.UpdatedRules);
+        Assert.IsEmpty(client.DeletedRules);
     }
 
     [TestMethod]
@@ -747,7 +915,7 @@ public sealed class ServiceBusTopologyProvisionerTests
     }
 
     [TestMethod]
-    public async Task ApplyAsync_StillRecreatesAMarkedForwarderWhoseSessionFlagIsWrong()
+    public async Task ApplyAsync_RefusesAMarkedForwarderWhoseSessionFlagIsWrong()
     {
         var client = new RecordingAdministrationClient();
         client.SeedTopic("CrmEndpoint");
@@ -755,10 +923,12 @@ public sealed class ServiceBusTopologyProvisionerTests
         client.SeedSubscription("CrmEndpoint", MakeSubscriptionProperties("CrmEndpoint", "ErpEndpoint",
             requiresSession: true, forwardTo: string.Empty, userMetadata: SubscriptionMarkers.PurgeInProgress));
 
-        await CreateProvisioner(client, ContactForwardPlatform()).ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None);
+        var exception = await Assert.ThrowsAsync<CommandException>(() =>
+            CreateProvisioner(client, ContactForwardPlatform()).ApplyAsync(new TopologyOptions("nimbus", "dev", "rg-test"), CancellationToken.None));
 
-        Assert.Contains(x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint", client.DeletedSubscriptions);
-        Assert.Contains(x => x.TopicName == "CrmEndpoint" && x.SubscriptionName == "ErpEndpoint", client.CreatedSubscriptions);
+        Assert.Contains("'CrmEndpoint/ErpEndpoint'", exception.Message, StringComparison.Ordinal);
+        AssertNothingWritten(client);
+        Assert.IsTrue(client.GetSeeded("CrmEndpoint", "ErpEndpoint").RequiresSession);
     }
 
     private static void SeedDetachedActiveForwarder(RecordingAdministrationClient client, string userMetadata)
