@@ -70,7 +70,7 @@ without an operator. **Pending** counts only `Pending` records, including Pendin
 | Disposition | Inbound message | Session | Resolver audit trail |
 |---|---|---|---|
 | `Retry` | Sends `ErrorResponse`, completes the inbound message, and schedules `RetryRequest` when policy and budget allow | Blocks after the initial failure; retry success or operator action releases it | `Failed`, including the handler error |
-| `DeadLetter` | Dead-letters immediately; no retry budget is consumed | Does not create a retry block; an already-blocked retry session still requires operator action | `DeadLettered`, including the dead-letter reason |
+| `DeadLetter` | Dead-letters immediately; no retry budget is consumed | Does not create a retry block; during a retry or resubmission, a block the event holds is released once the dead-letter succeeds | `DeadLettered`, including the dead-letter reason |
 | `Discard` | Sends an enriched `SkipResponse` and completes; never retries or enters the DLQ | Never leaves the session blocked; retry/resubmission discard unblocks and resumes deferred work | `Skipped`, with the exception type, message, and classifier name |
 
 With no `IFailureDispositionClassifier` registered, NimBus preserves its prior
@@ -136,6 +136,40 @@ type names containing `Serialization` / `Deserialization` / `Validation`.
 `StrictMessageHandler.HandleEventContent` wraps it in
 `PermanentFailureException`. The base `MessageHandler` dead-letters the
 inbound message and notifies the Resolver — there is no retry.
+
+**Retry and resubmission: dead-letter first, release after.** When the
+failure happens while handling a `RetryRequest` or a `ResubmissionRequest`, the
+session may still be blocked by the event, with siblings deferred behind it.
+The order is:
+
+1. The dead-letter response goes to the Resolver and the inbound message is
+   dead-lettered. The session block is not touched yet.
+2. Only after `DeadLetter` has succeeded, if the session is blocked by this
+   event, the endpoint unblocks it and requests the deferred drain
+   (`ProcessDeferredRequest`). A session blocked by another event, or not
+   blocked at all, is left alone. The dead-letter and the release run on the
+   settlement token, so a shutdown that arrives meanwhile does not cut them off.
+3. If `DeadLetter` fails, the delivery is abandoned instead. The session stays
+   blocked by the event and no drain is requested, so the redelivery passes the
+   ownership check and runs the handler again; a permanent failure then repeats
+   the steps above. The Resolver may receive the dead-letter response twice for
+   the same event; the event still ends `DeadLettered`. Before this order, a
+   redelivered retry found the session already released and was recorded as
+   `Completed`.
+
+If the release itself fails after the dead-letter has succeeded, the endpoint
+logs an error naming the event and session; the message is not dead-lettered
+again.
+
+**Accepted window.** A stop (process exit, lost session lock, failed release)
+between the successful dead-letter and the unblock leaves the session blocked
+by an event that is already in the dead-letter queue. Messages for that session
+keep being deferred behind it. To clear it, **skip the dead-lettered event**:
+`nb container skip <endpoint> -s deadlettered` (see
+[`nb container skip`](cli.md#nb-container-skip)), or the **Skip Messages** admin operation in the WebApp with the
+`DeadLettered` status. The skip
+reaches the endpoint, which finds the session blocked by that event, unblocks
+it, drains the deferred messages, and records the event as `Skipped`.
 
 The SDK JSON handler also normalizes missing, `null`, malformed, and
 over-depth payloads directly to `PermanentFailureException`. JSON is read with
