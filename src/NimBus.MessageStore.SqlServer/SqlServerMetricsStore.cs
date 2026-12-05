@@ -52,6 +52,7 @@ SELECT
 FROM {T("Messages")}
 WHERE EnqueuedTimeUtc >= @From
   AND EnqueuedTimeUtc < @To
+  AND MessageType IN ('EventRequest', 'ResolutionResponse', 'ErrorResponse')
 GROUP BY
     CASE
         WHEN MessageType = 'EventRequest' AND NULLIF(FromAddress, '') IS NOT NULL THEN FromAddress

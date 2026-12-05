@@ -47,6 +47,20 @@ public sealed class MetricsImplementationTests
     }
 
     [TestMethod]
+    [DataRow(Period._1h, 30)]
+    [DataRow(Period._12h, 60)]
+    [DataRow(Period._1d, 60)]
+    [DataRow(Period._3d, 120)]
+    [DataRow(Period._7d, 120)]
+    [DataRow(Period._30d, 300)]
+    public void CacheTtlFor_scales_with_window_span(Period period, int expectedSeconds)
+    {
+        var window = MetricsImplementation.ResolveWindow(period, null, null, Now)!.Value;
+
+        Assert.AreEqual(TimeSpan.FromSeconds(expectedSeconds), MetricsImplementation.CacheTtlFor(window));
+    }
+
+    [TestMethod]
     [DataRow(1, 16, "minute")]
     [DataRow(2, 16, "minute")]
     [DataRow(3, 13, "hour")]
