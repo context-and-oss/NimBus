@@ -278,11 +278,6 @@ public partial class StrictMessageHandler : MessageHandler
             await SendResolutionResponse(messageContext);
             await CompleteMessage(messageContext);
         }
-        catch (PermanentFailureException)
-        {
-            await ReleaseSessionBeforeDeadLetter(messageContext, cancellationToken);
-            throw;
-        }
         catch (EventContextHandlerException exception)
         {
             LogError(messageContext, "Failed to handle event (RetryRequest)", exception);
@@ -373,11 +368,6 @@ public partial class StrictMessageHandler : MessageHandler
             LogError(messageContext, "Failed to handle event (Resubmission)", exception);
             await SendUnsupportedResponse(messageContext);
             await CompleteMessage(messageContext);
-        }
-        catch (PermanentFailureException)
-        {
-            await ReleaseSessionBeforeDeadLetter(messageContext, cancellationToken);
-            throw;
         }
         catch (EventContextHandlerException exception)
         {
@@ -647,14 +637,23 @@ public partial class StrictMessageHandler : MessageHandler
 
     /// <summary>
     /// A permanent failure while retrying or resubmitting an event dead-letters it (the base
-    /// <see cref="MessageHandler"/> does that when the exception propagates). The event then no
-    /// longer owns its session, so a block it holds is released and its deferred siblings are
-    /// drained first; otherwise the session would stay blocked behind a dead-lettered event.
+    /// <see cref="MessageHandler"/> does that when the exception propagates). Only once the
+    /// dead-letter has succeeded does the event give up its session: a block it holds is
+    /// released and its deferred siblings are drained. Releasing first would let a failed
+    /// dead-letter's redelivery find the session unblocked and answer the retry as resolved.
+    /// A failed dead-letter abandons the delivery instead and leaves the block in place, so the
+    /// redelivery runs the handler again. A session blocked by another event is left alone.
     /// A permanent failure on first delivery never blocks the session, so this matches it.
     /// </summary>
-    private async Task ReleaseSessionBeforeDeadLetter(IMessageContext messageContext, CancellationToken cancellationToken)
+    /// <param name="messageContext">The dead-lettered message.</param>
+    /// <param name="cancellationToken">The settlement token passed by the base handler.</param>
+    /// <returns>A task that completes when the session is released.</returns>
+    protected override async Task OnPermanentFailureDeadLettered(IMessageContext messageContext, CancellationToken cancellationToken)
     {
-        if (await messageContext.IsSessionBlockedByThis(cancellationToken))
+        if (messageContext.MessageType is not (MessageType.RetryRequest or MessageType.ResubmissionRequest))
+            return;
+
+        if (await messageContext.IsSessionBlockedByThis(SettlementToken))
         {
             await UnblockSession(messageContext);
             await ContinueWithAnyDeferredMessages(messageContext);
