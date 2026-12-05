@@ -29,14 +29,8 @@ public sealed class ProcessRunnerTests
                 echoStandardOutput: false,
                 cancellation.Token);
 
-            await WaitForFileAsync(parentPidFile);
-            await WaitForFileAsync(descendantPidFile);
-            parentProcessId = int.Parse(
-                await File.ReadAllTextAsync(parentPidFile),
-                System.Globalization.CultureInfo.InvariantCulture);
-            descendantProcessId = int.Parse(
-                await File.ReadAllTextAsync(descendantPidFile),
-                System.Globalization.CultureInfo.InvariantCulture);
+            parentProcessId = await ReadProcessIdAsync(parentPidFile);
+            descendantProcessId = await ReadProcessIdAsync(descendantPidFile);
             cancellation.Cancel();
 
             await Assert.ThrowsAsync<OperationCanceledException>(() => run);
@@ -76,10 +70,7 @@ public sealed class ProcessRunnerTests
                 echoStandardOutput: false,
                 cancellation.Token);
 
-            await WaitForFileAsync(pidFile);
-            processId = int.Parse(
-                await File.ReadAllTextAsync(pidFile),
-                System.Globalization.CultureInfo.InvariantCulture);
+            processId = await ReadProcessIdAsync(pidFile);
             cancellation.Cancel();
 
             // The child sleeps for 30 seconds, so completing within 20 still proves the runner
@@ -157,19 +148,41 @@ public sealed class ProcessRunnerTests
         return ("/bin/sh", new[] { "-c", $"echo $$ > '{shellPath}'; sleep 30" });
     }
 
-    private static async Task WaitForFileAsync(string path)
+    // The child creates the file before it writes its process id, so an existing file can still
+    // be empty or partly written: wait until it holds a whole number.
+    private static async Task<int> ReadProcessIdAsync(string path)
     {
         for (var attempt = 0; attempt < 250; attempt++)
         {
-            if (File.Exists(path))
+            if (File.Exists(path)
+                && int.TryParse(
+                    await ReadSharedAsync(path),
+                    System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out var processId))
             {
-                return;
+                return processId;
             }
 
             await Task.Delay(20);
         }
 
         throw new TimeoutException("The child process did not publish its process id.");
+    }
+
+    private static async Task<string> ReadSharedAsync(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(
+                path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            return await reader.ReadToEndAsync();
+        }
+        catch (IOException)
+        {
+            return string.Empty;
+        }
     }
 
     private static bool WaitForProcessExit(int processId)
