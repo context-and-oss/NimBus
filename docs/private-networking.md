@@ -142,6 +142,12 @@ new name and move your adapters:
    `nb` records the name, and `nb topology apply` provisions the topology on it.
 3. Re-point your adapters to the new namespace, then delete the old one.
 
+For a non-production environment you can instead drain the namespace, delete it and recreate it as
+Premium under the same name: every name stays the same, anything not drained is lost, and the
+adapters' role assignments on the namespace go with it. Microsoft also offers a Standard to Premium
+migration that keeps the old name as an alias; NimBus has not been verified with it behind private
+endpoints.
+
 ### 2. Two passes
 
 A single switch would lock the data services before the apps join the VNet, so `nb` refuses

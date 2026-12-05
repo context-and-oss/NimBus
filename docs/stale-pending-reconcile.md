@@ -70,7 +70,7 @@ Only `Repairable` is ever repaired automatically. Everything else is a decision 
   `SkipRequest` whose `SkipResponse` came back reads `LatestTerminalIsSkip`, and one with no
   terminal at all reads `NoTerminal`). Settle those through the normal resubmit/skip path.
 - **Rows written by a late `RetryRequest` or `ContinuationRequest` copy are not listed at all.**
-  The candidate types are the five request types a stale copy can be, and those two are not among
+  The candidate types are fixed at five (`StalePendingReconciler.CandidateRowTypes`), and those two are not among
   them. They would only ever classify `LaterControlMessage`, so nothing is repaired that should not
   be — but you get no verdict for them either. Diagnose those from the Flow tab.
 - **Re-preview after any dead-letter replay.** Replaying a pre-3.7.0 copy out of the DLQ changes
