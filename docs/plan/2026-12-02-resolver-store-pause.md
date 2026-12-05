@@ -25,11 +25,19 @@ on how they do that and does not change them. Where this plan says "the 2a/2b pa
 ## Mechanism
 
 Both hosts share one in-process component, `ResolverStorePause` (new, `src/NimBus.Resolver/StorePause/`),
-registered as a singleton by `AddResolver()`. It holds the pause state (Closed or Open), counts
-store failures, runs the closing probe (next section), and exposes
-`WaitUntilClosedAsync(TimeSpan limit, CancellationToken)` and a state-change signal. The state
-is per process: every Functions instance and every plain-host replica pauses on its own failures.
-The hosts differ only in how the state stops intake.
+registered as a singleton by `AddResolver()`. It holds the pause state, counts store failures,
+runs the closing probe and the trial (next section), and exposes
+`WaitUntilClosedAsync(TimeSpan limit, CancellationToken)` and a state-change signal. It has three
+states:
+
+- **Closed**: intake runs normally.
+- **Open**: intake is paused; the probe runs.
+- **Trial**: the probe has succeeded; exactly one message (the trial message) is let through to
+  test the store's real writes, everything else stays paused. The trial either closes the pause
+  or sends it back to Open (Open and close conditions).
+
+The state is per process: every Functions instance and every plain-host replica pauses on its own
+failures. The hosts differ only in how the state stops intake.
 
 ### Azure Functions Resolver (`src/NimBus.Resolver`)
 
@@ -42,7 +50,13 @@ session lock while the invocation runs, up to `maxAutoLockRenewalDuration`. With
 messages, each the head of its session, and receives nothing else until the pause closes. The
 rest of the backlog stays in the subscription.
 
-- When the pause closes within `HoldLimit`, `Handle` continues with the held message as usual.
+- When the pause enters Trial, the gate releases exactly one waiter, the one that has waited
+  longest, as the trial message; the others keep waiting. If no message is waiting, the next one
+  to arrive becomes the trial message.
+- When the pause closes within `HoldLimit`, every waiter continues with its held message as usual.
+- When the trial message's store write fails, `Handle` does not settle it: it goes back to the
+  gate in the same invocation, still locked, and becomes the trial message of the next trial.
+  A failed trial therefore spends no delivery and moves no message.
 - When `HoldLimit` elapses first, `Handle` abandons the message through `MessageContext.Abandon`
   (abandon, then release the session). The message goes back to the head of its session and costs
   one delivery. The next instance that accepts the session meets the gate again.
@@ -56,10 +70,11 @@ explicitly to `00:30:00`, the Flex Consumption default (`deploy/bicep/deploy.cor
 the Resolver on Flex Consumption by default). The Resolver handles a message in milliseconds, so
 the longer renewal cap changes nothing outside a pause.
 
-Delivery budget: a held message spends one delivery per `HoldLimit`. With the topology's
-`MaxDeliveryCount` of 10, a message survives an outage of about 4 hours on the Functions host
-before the broker dead-letters it with `MaxDeliveryCountExceeded`. Changing that count is out of
-scope; the operator alert (Operator view) fires long before.
+Delivery budget: a held message, including the trial message, spends one delivery per
+`HoldLimit` and nothing per failed trial. With the topology's `MaxDeliveryCount` of 10, a message
+survives an outage of about 4 hours on the Functions host before the broker dead-letters it with
+`MaxDeliveryCountExceeded`. Changing that count is out of scope; the operator alert (Operator
+view) fires long before.
 
 Alternatives considered for the Functions host:
 
@@ -93,19 +108,32 @@ session heads locked is the point: no later message of a held session can be del
 
 **Chosen: the receiver's existing circuit-breaker hook, fed by the store pause.** A new
 `StorePauseCircuitBreaker : IEndpointCircuitBreaker` (in `src/NimBus.Resolver/StorePause/`) maps
-`ResolverStorePause` to circuit states: Closed to `CircuitState.Closed`, Open to
-`CircuitState.Open`. It never reports `HalfOpen`. `Program.cs` passes it to
-`NimBusReceiverHostedService` through the constructor's `circuitBreaker` parameter, which the
-Resolver host leaves `null` today. On Closed to Open the receiver logs its existing pause line,
-stops and disposes the processor, and waits on `WaitForStateChangeAsync` without receiving. On
-Open to Closed it starts a new processor at `Resolver:MaxConcurrentSessions`. Nothing is received
-while the pause is open, so the backlog stays in the subscription in session order and no
-delivery is spent on it.
+`ResolverStorePause` to circuit states:
 
-The gate in `ResolverService.Handle` runs on this host too. It covers the moment between the
-pause opening and the processor stopping: a handler that waits there sees its token
-(`ProcessSessionMessageEventArgs.CancellationToken`) cancelled when the processor stops, and the
-message is left to the broker, which returns it to the head of its session.
+| Store pause | Reported circuit state | Receiver behaviour |
+| --- | --- | --- |
+| Closed | `CircuitState.Closed` | processor at `Resolver:MaxConcurrentSessions` |
+| Open, no trial run yet in this pause | `CircuitState.Open` | processor stopped |
+| Trial | `CircuitState.HalfOpen` | processor at one session (the receiver's existing `HalfOpen` behaviour) |
+| Open after a failed trial | `CircuitState.HalfOpen` (unchanged) | processor stays at one session, holding the trial message |
+
+`Program.cs` passes the adapter to `NimBusReceiverHostedService` through the constructor's
+`circuitBreaker` parameter, which the Resolver host leaves `null` today. On Closed to Open the
+receiver logs its existing pause line, stops and disposes the processor, and waits on
+`WaitForStateChangeAsync` without receiving. On Open to `HalfOpen` it starts a processor at one
+session; that session's first message is the trial message. On `HalfOpen` to Closed it restarts
+at `Resolver:MaxConcurrentSessions`. A failed trial reports no transition, so the one-session
+processor keeps running and the trial message waits at the gate in its handler, still locked, for
+the next trial. Nothing else is received while the pause is open, so the backlog stays in the
+subscription in session order and no delivery is spent on it. `Program.cs` also sets
+`NimBusReceiverOptions.MaxAutoLockRenewalDuration` to 30 minutes (default 5), so the held trial
+message's lock is renewed for the whole `HoldLimit`.
+
+The gate in `ResolverService.Handle` runs on this host too. It holds the trial message between
+trials, and it covers the moment between the pause opening and the processor stopping: a handler
+that waits there sees its token (`ProcessSessionMessageEventArgs.CancellationToken`) cancelled
+when the processor stops, and the message is left to the broker, which returns it to the head of
+its session.
 
 Alternatives considered for the plain host:
 
@@ -116,8 +144,10 @@ Alternatives considered for the plain host:
   `CircuitBreakerOptions` to count. The breaker opens on a failure rate (50 % of at least 10
   outcomes in 2 minutes) and closes after a fixed `BreakDuration` followed by `HalfOpen` probes
   that are live messages at one session. A failing probe message would go down the 2a/2b path and
-  lose its place, so the probe would cost order. The adapter keeps the breaker's interface, which
-  the receiver already understands, and replaces its policy.
+  lose its place, so the probe would cost order, and its `BreakDuration` does not back off. The
+  adapter keeps the breaker's interface, including the one-session `HalfOpen` processor the
+  receiver already runs, and replaces its policy: the trial message is held at the gate instead of
+  being rescheduled.
 - **A gate in the handler only, with the processor running.** Rejected: unlike the Functions
   trigger, this host can stop receiving entirely, which holds the backlog without locking any
   message or spending deliveries.
@@ -139,30 +169,63 @@ count: `TransientException` from Service Bus or settlement, `OperationCanceledEx
 unexpected exceptions (the dead-letter branch), stale outcomes and source-mismatch rejections.
 
 **Opens:** 5 consecutive store failures in one process (`ResolverStorePauseOptions.ConsecutiveFailureThreshold`,
-default 5). Any store write that completes, such as `StoreMessage` on the main path, resets the
-count. A consecutive count was chosen over a failure rate because escaped throttling already
+default 5). Only a handling path that completes **all** its store writes counts as a success and
+resets the count; a single write that succeeds on its own, such as `StoreMessage` before a failing
+`UpdateState`, does not. The success is recorded once per message at these points:
+
+- Main path: after the last store write, which is `UpdateState`, or the retry audit
+  (`InstrumentAuditWrite`) when the message is a `RetryRequest`; before settlement.
+- `HandleHeartbeatMessage` and `HandleSelfProbe`: after their store write returns.
+
+So a failure confined to one write, for example a hot state partition while history writes still
+succeed, adds one failure per message and opens the pause after five messages. A consecutive count was chosen over a failure rate because escaped throttling already
 means the SDK's retries are spent, and with 16 sessions in flight five failures in a row with no
 success in between mean the store is failing every caller, not one partition.
 
-**Closes:** while the pause is open, `ResolverStorePauseProbeService` (a `BackgroundService`)
-probes the store:
+**Closes:** in two steps, a bounded probe and then one trial message.
+
+Step 1, the probe. While the pause is Open, `ResolverStorePauseProbeService` (a
+`BackgroundService`) probes the store:
 
 - The probe is one point read, `IMessageTrackingStore.GetMessage("nimbus-resolver-store-probe", "nimbus-resolver-store-probe")`.
   It normally returns `null`. On Cosmos DB it is a single `ReadItemAsync` (about 1 RU); on SQL
   Server, a keyed `SELECT`.
 - One probe is in flight at a time. Each attempt is bounded by `ProbeTimeout` (default 5
   seconds); a timeout counts as a failed probe.
-- Attempts run every `ProbeInterval` (default 15 seconds) for as long as the pause is open.
-- The first probe that returns without an exception within the timeout closes the pause. Any
-  exception keeps it open, and its type is logged.
+- Attempts run every `ProbeInterval` (default 15 seconds) for as long as the pause is Open.
+- The first probe that returns without an exception within the timeout moves the pause to Trial.
+  Any exception keeps it Open, and its type is logged.
 
-A read can succeed while writes still fail, for example on a read-only SQL Server replica. After
-a probe closes the pause, the threshold is therefore 1 until the next store write succeeds, so
-the first failing write reopens the pause straight away.
+Step 2, the trial. A read can succeed while writes still fail: a read-only SQL Server replica, or
+Cosmos DB throttling where a 1 RU point read passes and heavier writes still throw
+`RequestLimitException`. The probe therefore never resumes intake by itself. In Trial, exactly one
+message is handled (Mechanism, per host) and does the real writes:
+
+- When the trial message completes all its store writes (the success point above), the pause
+  closes and full intake resumes.
+- When any of its store writes throws a counted store failure, the pause goes back to Open. The trial message
+  is not settled; it waits at the gate for the next trial, so it keeps its place and spends no
+  delivery. Repeating its writes on the next trial is safe for the same reason a redelivery is
+  (In-flight messages, last paragraph).
+- Each failed trial doubles the probe interval, from `ProbeInterval` up to `MaxProbeInterval`
+  (default 5 minutes). The interval goes back to `ProbeInterval` when the pause closes. A failed
+  probe (step 1) does not double it, since a probe is one cheap read and touches no message.
+
+The trial bounds the cost of a write-only outage: at most one message per process is exposed to a
+failing write per trial, no message is settled because of it, and trials thin out to one per 5
+minutes.
+
+A write probe was considered instead of the trial and rejected. `IMessageTrackingStore` has no
+write without a visible side effect: a sentinel `StoreMessage` would appear in message history
+and in the WebApp, and a sentinel `SetServiceHealth` row would appear in the platform services
+card. A dedicated probe write would be a new storage interface member in every provider, in the
+conformance suite and in `InstrumentingMessageTrackingStoreDecorator`. And a sentinel write still
+would not hit the partition or table the real messages hit, which the trial message does.
 
 The settings are bound from configuration section `Resolver:StorePause` (`Enabled`, default
-`true`; `ConsecutiveFailureThreshold`; `ProbeInterval`; `ProbeTimeout`; `HoldLimit`, default 25
-minutes) and validated at start-up.
+`true`; `ConsecutiveFailureThreshold`; `ProbeInterval`; `MaxProbeInterval`; `ProbeTimeout`;
+`HoldLimit`, default 25 minutes) and validated at start-up (`ProbeInterval` ≤ `MaxProbeInterval` <
+`HoldLimit`).
 
 ## In-flight messages
 
@@ -183,6 +246,9 @@ A message that is being handled when the pause opens ends in one of these ways:
   `ConsecutiveFailureThreshold - 1` messages are affected at the start of each outage, including
   on every Functions instance that scales out during the pause. Changing the path below the
   threshold would redesign 2a/2b and is out of scope.
+- **It is the trial message and its write fails.** It is not settled. It goes back to the gate,
+  still locked and at the head of its session, and is the next trial message. Order is kept and
+  no delivery is spent.
 - **The abandon itself fails** (lost session lock). Service Bus returns the message to the head
   of its session by itself, as `MessageContext.Abandon` already documents. Same position as above.
 - **The message is waiting at the gate.** See Mechanism: it is held, abandoned when `HoldLimit`
@@ -200,8 +266,9 @@ Metrics, on the existing `NimBusMeters.Resolver` meter:
 
 | Name | Kind | Tags | Meaning |
 | --- | --- | --- | --- |
-| `nimbus.resolver.store_pause.state` | observable gauge | none (one series per process) | 1 while the pause is open, 0 while closed. **This marks the paused state.** |
-| `nimbus.resolver.store_pause.transitions` | counter | `nimbus.store_pause.to` = `open` or `closed` | One per transition. |
+| `nimbus.resolver.store_pause.state` | observable gauge | none (one series per process) | 1 while the pause is Open or in Trial, 0 while Closed. **This marks the paused state.** |
+| `nimbus.resolver.store_pause.transitions` | counter | `nimbus.store_pause.to` = `open`, `trial` or `closed` | One per transition. |
+| `nimbus.resolver.store_pause.trials` | counter | `nimbus.store_pause.trial_outcome` = `success` or `failure` | One per trial message. |
 | `nimbus.resolver.store_pause.probes` | counter | `nimbus.store_pause.probe_outcome` = `success`, `failure` or `timeout` | One per closing probe. |
 | `nimbus.resolver.store_pause.held` | counter | none | Messages that waited at the gate. |
 | `nimbus.resolver.store_retry` (existing) | counter | existing tags; new `nimbus.retry.action` value `paused` | In-flight messages abandoned because the pause was open (and, with `abandoned`, messages released when `HoldLimit` expired). |
@@ -218,7 +285,9 @@ Log lines (category `NimBus.Resolver.StorePause.ResolverStorePause` unless state
 | Warning | `Resolver: Store pause opened after {FailureCount} consecutive store failures; last reason {Reason}. Message intake is paused.` |
 | Warning | `Resolver: Store pause still open after {PausedSeconds}s; probe failed ({ProbeOutcome}).` (once per failed probe) |
 | Error | `Resolver: Store pause open for {PausedMinutes} minutes; held messages spend one delivery per {HoldLimit}.` (once, after 15 minutes) |
-| Information | `Resolver: Store pause closed after a successful probe. Paused for {PausedSeconds}s.` |
+| Information | `Resolver: Store probe succeeded; admitting one trial message.` |
+| Warning | `Resolver: Store pause trial failed ({Reason}); paused again, next probe in {ProbeInterval}.` |
+| Information | `Resolver: Store pause closed after a successful trial. Paused for {PausedSeconds}s.` |
 | Information | `Resolver: Holding EventId:{EventId}, SessionId:{SessionId} while the store pause is open.` (category `ResolverService`) |
 | Warning | `Resolver: Store pause hold limit {HoldLimit} reached; returning EventId:{EventId}, SessionId:{SessionId} to the head of its session. DeliveryCount:{DeliveryCount}` (category `ResolverService`) |
 | Warning | `Pausing NimBus receiver for {Topic}/{Subscription}; endpoint circuit {Endpoint} opened. Reason: {Reason}` (existing, `NimBusReceiverHostedService`, plain host only) |
@@ -243,26 +312,36 @@ Each task is one pull request, in this order. None pauses subscriber endpoints o
 1. **Store pause state, options, probe and metrics.**
    Files: new `src/NimBus.Resolver/StorePause/ResolverStorePause.cs`,
    `ResolverStorePauseOptions.cs`, `ResolverStorePauseProbeService.cs`;
-   `src/NimBus.Core/Diagnostics/NimBusMeters.cs` (the four `store_pause` instruments);
+   `src/NimBus.Core/Diagnostics/NimBusMeters.cs` (the five `store_pause` instruments);
    `src/NimBus.Resolver/ServiceExtensions.cs` (register the singleton, bind `Resolver:StorePause`,
    add the probe service). Not yet wired into message handling.
    Tests (`tests/NimBus.Resolver.Tests`, new `ResolverStorePauseTests` and
    `ResolverStorePauseProbeServiceTests`, `FakeTimeProvider`): five consecutive failures open the
-   pause and four do not; a success resets the count; after a probe closes the pause one failure
-   reopens it until a write succeeds; `WaitUntilClosedAsync` returns `true` on close, `false` at
-   the limit, and throws on cancellation; a probe that times out after `ProbeTimeout` keeps the
-   pause open and counts `timeout`; a successful probe closes it; no probe runs while closed;
-   invalid options fail validation; the gauge reports 1 while open (asserted with a `MeterListener`).
+   pause and four do not; a recorded path success resets the count, and alternating
+   "write succeeded" and failure on one message without a path success does not; a successful
+   probe moves Open to Trial, not to Closed; in Trial exactly one waiter is released, the
+   longest-waiting one, and the others stay blocked; a trial success closes the pause and releases
+   all waiters; a trial failure returns to Open, keeps the trial waiter blocked, and doubles the
+   probe interval up to `MaxProbeInterval`; closing resets the interval; a failed probe does not
+   double it; `WaitUntilClosedAsync` returns `true` on close, `false` at the limit, and throws on
+   cancellation; a probe that times out after `ProbeTimeout` keeps the pause Open and counts
+   `timeout`; no probe runs while Closed or in Trial; invalid options fail validation; the gauge
+   reports 1 while Open or in Trial and 0 while Closed (asserted with a `MeterListener`).
 
 2. **Wire the pause into `ResolverService`.**
    Files: `src/NimBus.Resolver/Services/ResolverService.cs` (gate at the start of `Handle`;
-   record failures and successes at the three catch sites; abandon with `RetryAction.Paused` when
-   open; the two `ResolverService` log lines); `src/NimBus.Core/Diagnostics/RetryAction.cs`
+   record failures at the three catch sites and one path success at the success points named in
+   Open and close conditions; abandon with `RetryAction.Paused` when Open; send a failed trial
+   message back to the gate instead of settling it; the two `ResolverService` log lines); `src/NimBus.Core/Diagnostics/RetryAction.cs`
    (`Paused`); `src/NimBus.Resolver/ServiceExtensions.cs` (pass the pause to the constructor).
    Tests (`tests/NimBus.Resolver.Tests`, new `ResolverStorePauseHandlingTests`): with the pause
    open a message waits at the gate and is handled once it closes; at `HoldLimit` it is abandoned,
    not completed, rescheduled or dead-lettered; the failure that opens the pause abandons instead
    of calling `ScheduleRedelivery`; a failure below the threshold still takes the 2a/2b path;
+   with `StoreMessage` succeeding and `UpdateState` failing on every message, the fifth message
+   opens the pause; a trial message whose write fails is neither completed, abandoned nor
+   rescheduled and is handled again on the next trial, and one whose writes succeed closes the
+   pause;
    heartbeat and liveness-probe failures count; a `TransientException` from settlement does not;
    `store_retry` is tagged `paused`. Existing `ResolverServiceTests` and
    `ResolverFailurePathTests` stay green with the pause closed.
@@ -275,17 +354,21 @@ Each task is one pull request, in this order. None pauses subscriber endpoints o
 
 4. **Plain host pause through the receiver.**
    Files: new `src/NimBus.Resolver/StorePause/StorePauseCircuitBreaker.cs`;
-   `src/NimBus.Resolver.Host/Program.cs` (pass it to `NimBusReceiverHostedService`);
+   `src/NimBus.Resolver.Host/Program.cs` (pass it to `NimBusReceiverHostedService`; set
+   `MaxAutoLockRenewalDuration` to 30 minutes);
    `tests/NimBus.ServiceBusEmulator.Tests/NimBus.ServiceBusEmulator.Tests.csproj` (reference
    `NimBus.Resolver`).
-   Tests: `tests/NimBus.Resolver.Tests/StorePauseCircuitBreakerTests` asserts the state mapping,
-   that `HalfOpen` is never reported, and that `WaitForStateChangeAsync` completes on the next
-   transition after it is armed. An emulator test in `tests/NimBus.ServiceBusEmulator.Tests`
-   runs `NimBusReceiverHostedService` with the adapter, `ResolverService` and an in-memory store
-   that fails on demand. With E1, E2 and E3 in one session and the store failing, it asserts the
-   pause opens, the processor stops receiving, E2 and E3 stay in the subscription, and nothing is
-   dead-lettered or scheduled; once the store recovers it asserts the store records E1, E2, E3 in
-   that order.
+   Tests: `tests/NimBus.Resolver.Tests/StorePauseCircuitBreakerTests` asserts the mapping table
+   in Mechanism (Closed, Open before any trial, Trial as `HalfOpen`, a failed trial reporting no
+   transition) and that `WaitForStateChangeAsync` completes on the next reported transition after
+   it is armed. An emulator test in `tests/NimBus.ServiceBusEmulator.Tests` runs
+   `NimBusReceiverHostedService` with the adapter, `ResolverService` and an in-memory store that
+   fails on demand, with `ConsecutiveFailureThreshold = 1` so that E1's failure is the one that
+   opens the pause and nothing takes the 2a/2b reschedule path. With E1, E2 and E3 in one session
+   and the store failing, it asserts the pause opens, the processor stops receiving, E2 and E3
+   stay in the subscription, and nothing is dead-lettered or scheduled. It then lets the probe
+   succeed while writes still fail and asserts one trial fails, the pause reopens and E1 is still
+   not completed. Once writes recover it asserts the store records E1, E2, E3 in that order.
 
 5. **Operator documentation.**
    Files: `docs/slos.md` (the paused-state signal and a suggested alert next to the existing
