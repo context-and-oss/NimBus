@@ -60,6 +60,79 @@ public sealed class OperatorCommandCoordinatorTests
     }
 
     [TestMethod]
+    public async Task The_current_target_does_not_use_a_stored_message_recorded_under_another_endpoint()
+    {
+        // The stored message the row points at was recorded under another endpoint (a Cosmos
+        // upsert lets a later message with the same ids replace it). The lookup by endpoint falls
+        // back to the row, as it does when the message has expired.
+        var harness = await Harness.CreateAsync();
+        // The row as the Resolver writes it, with the sender fields of its latest message.
+        await harness.Store.UploadFailedMessage(EventId, Session, Endpoint, new UnresolvedEvent
+        {
+            EventId = EventId,
+            SessionId = Session,
+            EndpointId = Endpoint,
+            LastMessageId = TerminalMessageId,
+            MessageType = MessageType.ErrorResponse,
+            ResolutionStatus = ResolutionStatus.Failed,
+            EventTypeId = "Demo.Type",
+            From = Endpoint,
+            To = "Resolver",
+            OriginatingMessageId = "req-1",
+            UpdatedAt = DateTime.UtcNow,
+            EnqueuedTimeUtc = DateTime.UtcNow,
+            MessageContent = new MessageContent(),
+        });
+        var planted = (await harness.Store.GetMessage(EventId, TerminalMessageId))!;
+        planted.EndpointId = "Other";
+        planted.EventTypeId = "Other.Type";
+        planted.MessageContent = new MessageContent { EventContent = new EventContent { EventJson = "{\"planted\":true}" } };
+        await harness.Store.StoreMessage(planted);
+
+        var lookup = await harness.Sut.FindCurrentAsync(Endpoint, EventId);
+
+        Assert.AreEqual(OperatorCommandStatus.Accepted, lookup.Status);
+        Assert.AreEqual(Endpoint, lookup.Target!.Message.EndpointId);
+        Assert.AreNotEqual("Other.Type", lookup.Target.Message.EventTypeId);
+    }
+
+    [TestMethod]
+    public async Task The_stored_payload_of_a_target_comes_from_its_own_endpoints_history()
+    {
+        var harness = await Harness.CreateAsync();
+        var target = await harness.FindAsync();
+        await harness.Store.StoreMessage(new MessageEntity
+        {
+            EventId = EventId,
+            MessageId = "crm-req",
+            SessionId = Session,
+            EndpointId = "crm",
+            MessageType = MessageType.EventRequest,
+            EnqueuedTimeUtc = DateTime.UtcNow.AddMinutes(-5),
+            EventTypeId = "Demo.Type",
+            To = Endpoint,
+            MessageContent = new MessageContent { EventContent = new EventContent { EventJson = "{\"crm\":1}" } },
+        });
+        await harness.Store.StoreMessage(new MessageEntity
+        {
+            EventId = EventId,
+            MessageId = "planted-1",
+            SessionId = Session,
+            EndpointId = "Other",
+            MessageType = MessageType.ResubmissionRequest,
+            EnqueuedTimeUtc = DateTime.UtcNow.AddMinutes(5),
+            EventTypeId = "Other.Type",
+            To = "Other",
+            MessageContent = new MessageContent { EventContent = new EventContent { EventJson = "{\"planted\":true}" } },
+        });
+
+        var payload = await OperatorCommandCoordinator.StoredPayloadAsync(harness.Store, target);
+
+        Assert.AreEqual("{\"crm\":1}", payload);
+        Assert.AreEqual("Demo.Type", await harness.Sut.ResolveEventTypeIdAsync(target));
+    }
+
+    [TestMethod]
     public async Task A_row_that_changed_after_it_was_read_is_stale_and_nothing_is_sent()
     {
         var harness = await Harness.CreateAsync();

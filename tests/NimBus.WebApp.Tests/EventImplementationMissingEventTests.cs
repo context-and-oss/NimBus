@@ -138,6 +138,65 @@ public sealed class EventImplementationMissingEventTests
         Assert.IsNotNull(response.Value.ReportedAtUtc);
     }
 
+    [TestMethod]
+    public async Task GetEventIdAsync_shows_the_request_payload_recorded_under_the_endpoint_asked_for()
+    {
+        // Two endpoints hold rows for one event id: an endpoint chooses the event id of what it
+        // sends to its own topic. Each endpoint's detail page shows its own request payload,
+        // whichever row is newer.
+        var store = new InMemoryMessageStore();
+        await store.UploadFailedMessage("evt-1", "sess-1", "Crm", new NimBus.MessageStore.UnresolvedEvent
+        {
+            EventId = "evt-1",
+            SessionId = "sess-1",
+            EndpointId = "Crm",
+            LastMessageId = "m-1",
+            EventTypeId = "OrderPlaced",
+        });
+        await store.StoreMessage(Request("crm-req", "crm", "{\"crm\":1}", new DateTime(2026, 6, 1, 10, 0, 0, DateTimeKind.Utc)));
+        await store.StoreMessage(Request("other-req", "Other", "{\"other\":1}", new DateTime(2026, 6, 1, 12, 0, 0, DateTimeKind.Utc)));
+
+        var response = await Create(store).GetEventIdAsync("evt-1", "Crm");
+
+        Assert.AreEqual("{\"crm\":1}", response.Value!.MessageContent.EventContent.EventJson);
+    }
+
+    [TestMethod]
+    public async Task GetEventIdAsync_shows_no_payload_recorded_only_under_another_endpoint()
+    {
+        var store = new InMemoryMessageStore();
+        await store.UploadFailedMessage("evt-1", "sess-1", "Crm", new NimBus.MessageStore.UnresolvedEvent
+        {
+            EventId = "evt-1",
+            SessionId = "sess-1",
+            EndpointId = "Crm",
+            LastMessageId = "m-1",
+            EventTypeId = "OrderPlaced",
+        });
+        await store.StoreMessage(Request("other-req", "Other", "{\"other\":1}", new DateTime(2026, 6, 1, 12, 0, 0, DateTimeKind.Utc)));
+
+        var response = await Create(store).GetEventIdAsync("evt-1", "Crm");
+
+        Assert.IsNotNull(response.Value);
+        Assert.AreNotEqual("{\"other\":1}", response.Value.MessageContent?.EventContent?.EventJson);
+    }
+
+    private static NimBus.MessageStore.MessageEntity Request(string messageId, string endpointId, string eventJson, DateTime enqueuedUtc) => new()
+    {
+        EventId = "evt-1",
+        MessageId = messageId,
+        SessionId = "sess-1",
+        EndpointId = endpointId,
+        MessageType = NimBus.Core.Messages.MessageType.EventRequest,
+        EnqueuedTimeUtc = enqueuedUtc,
+        EventTypeId = "OrderPlaced",
+        To = endpointId,
+        MessageContent = new NimBus.Core.Messages.MessageContent
+        {
+            EventContent = new NimBus.Core.Messages.EventContent { EventJson = eventJson, EventTypeId = "OrderPlaced" },
+        },
+    };
+
     private static void AssertMessageNotFound(IActionResult result)
     {
         var notFound = result as NotFoundObjectResult;
