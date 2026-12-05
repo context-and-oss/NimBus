@@ -252,7 +252,8 @@ internal sealed record TopologyOptions(
     string ResourceGroupName,
     string? ServiceBusNamespaceName = null,
     TimeSpan? DnsWait = null,
-    string? ResourceNamePostfix = null);
+    string? ResourceNamePostfix = null,
+    IReadOnlyList<string>? RecreateSubscriptions = null);
 
 internal sealed record AppDeploymentOptions(
     string SolutionId,
