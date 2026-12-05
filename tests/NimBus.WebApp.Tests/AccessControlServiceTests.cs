@@ -618,7 +618,7 @@ public class AccessControlServiceTests
     public async Task An_agent_api_key_matches_no_entry()
     {
         await SeedSite(contributors: new[] { "agent:enrichment-agent" });
-        var spec039 = new ClaimsPrincipal(new ClaimsIdentity(
+        var agentKeyCaller = new ClaimsPrincipal(new ClaimsIdentity(
             new[]
             {
                 new Claim(ClaimTypes.NameIdentifier, "agent:enrichment-agent"),
@@ -626,7 +626,7 @@ public class AccessControlServiceTests
             },
             NimBus.WebApp.Services.AgentApiKeys.AgentApiKeyDefaults.SchemeName));
 
-        var sut = CreateService(spec039);
+        var sut = CreateService(agentKeyCaller);
 
         Assert.IsFalse(await sut.HasRoleAsync(AccessRole.Reader));
     }

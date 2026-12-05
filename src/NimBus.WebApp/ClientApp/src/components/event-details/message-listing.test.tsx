@@ -320,15 +320,15 @@ describe("diffMs (third fallback)", () => {
 // ---------------------------------------------------------------------------
 // Render-conditionality for the "Blocked by" PropertyRow.
 // ---------------------------------------------------------------------------
-const SPEC_006_ENDPOINT_ID = "endpoint-a";
-const SPEC_006_BLOCKED_BY = "cce3b12a-1234-5678-9abc-def012345678";
+const BLOCKED_BY_ENDPOINT_ID = "endpoint-a";
+const BLOCKED_BY_EVENT_ID = "cce3b12a-1234-5678-9abc-def012345678";
 
 function buildBlockedByEvent(overrides: Partial<api.Event>): api.Event {
   return {
     eventId: "11111111-1111-1111-1111-111111111111",
     sessionId: "session-1",
     lastMessageId: "22222222-2222-2222-2222-222222222222",
-    endpointId: SPEC_006_ENDPOINT_ID,
+    endpointId: BLOCKED_BY_ENDPOINT_ID,
     ...overrides,
   } as unknown as api.Event;
 }
@@ -364,13 +364,13 @@ describe("MessageListing — Blocked by row", () => {
   it("renders a 'Blocked by' link for a deferred event with a valid blockedByEventId", () => {
     renderBlockedByListing(
       buildBlockedByEvent({ resolutionStatus: "Deferred" }),
-      SPEC_006_BLOCKED_BY,
+      BLOCKED_BY_EVENT_ID,
     );
 
     expect(screen.getByText("Blocked by")).toBeTruthy();
-    const link = screen.getByRole("link", { name: SPEC_006_BLOCKED_BY });
+    const link = screen.getByRole("link", { name: BLOCKED_BY_EVENT_ID });
     expect(link.getAttribute("href")).toBe(
-      `/Message/Index/${SPEC_006_ENDPOINT_ID}/${SPEC_006_BLOCKED_BY}/0`,
+      `/Message/Index/${BLOCKED_BY_ENDPOINT_ID}/${BLOCKED_BY_EVENT_ID}/0`,
     );
   });
 
@@ -385,7 +385,7 @@ describe("MessageListing — Blocked by row", () => {
   it("does not render 'Blocked by' for a non-deferred event even when blockedByEventId is provided", () => {
     renderBlockedByListing(
       buildBlockedByEvent({ resolutionStatus: "Completed" }),
-      SPEC_006_BLOCKED_BY,
+      BLOCKED_BY_EVENT_ID,
     );
     expect(screen.queryByText("Blocked by")).toBeNull();
   });

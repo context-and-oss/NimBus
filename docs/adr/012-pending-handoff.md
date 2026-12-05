@@ -73,19 +73,19 @@ The chosen design — `Pending` + a nullable sub-status — keeps the dashboard 
 - Settlement happens with a single control message; no extra round-trip through `ResubmissionRequest` to obtain a `ResolutionResponse`.
 - The user handler is never re-invoked on settlement; middleware metrics and audit attribution stay honest.
 - Existing dashboards work unchanged. Pending+Handoff counts under Pending; the badge tells operators what's in flight.
-- Pure additive change. Existing handlers, audit rows, transports, and operator Resubmit / Skip flows all keep working — adapters that don't call `MarkPendingHandoff` see zero behaviour change (FR-060, FR-063).
+- Pure additive change. Existing handlers, audit rows, transports, and operator Resubmit / Skip flows all keep working — adapters that don't call `MarkPendingHandoff` see zero behaviour change.
 - Subscribers stay pure Service Bus consumers (ADR-002 respected). Adapter-owned correlation stores live in the adapter, not in NimBus.
 
 ### Negative
 
-- One additional code path through `StrictMessageHandler.HandleEventRequest`. The post-handler `if (HandlerOutcome == PendingHandoff)` branch is a new joint that future maintainers need to reason about — particularly that the failure-path catch branches still take precedence (FR-012, edge case "calls MarkPendingHandoff and then throws").
+- One additional code path through `StrictMessageHandler.HandleEventRequest`. The post-handler `if (HandlerOutcome == PendingHandoff)` branch is a new joint that future maintainers need to reason about — particularly that the failure-path catch branches still take precedence (edge case "calls MarkPendingHandoff and then throws").
 - `HandoffFailedRequest`'s `errorText` is preserved verbatim, but `errorType` is wrapped in a synthetic `HandoffFailedException` so the existing `SendErrorResponse` path can fire. The audit row's `ErrorType` therefore reflects the wrapper, not the operator-supplied `errorType`. This is an explicit v1 trade-off — `errorText` is the field operators read; the `ErrorType` shape carries the round-trip wrapper. Not a bug, not worth fixing without scope discussion.
 - The new fields are nullable on every storage provider. Every conformance test had to grow a round-trip case. This is a one-time cost; future provider implementations get the test for free.
 - `NimBus.Core.Messages` now owns a type — `HandoffMetadata` — that conceptually originates from the SDK handler API. The dependency direction (Core ← SDK) makes this the only sensible home, but the layering is non-obvious and worth a one-line comment in code reviews.
 
 ### Operational
 
-- The WebApp surfaces `HandoffReason`, `ExternalJobId`, and `ExpectedBy` on the message detail page. Operators can resubmit / skip Pending+Handoff entries with the same buttons as today (FR-042, SC-006).
+- The WebApp surfaces `HandoffReason`, `ExternalJobId`, and `ExpectedBy` on the message detail page. Operators can resubmit / skip Pending+Handoff entries with the same buttons as today.
 - An optional Resolver-side timeout sweeper is in scope but not built in v1. Adapters with bounded reasonable wait times can opt in later via `ExpectedBy`. The default is "no sweeper running" — adapters with unbounded reasonable wait times stay unaffected.
 
 ## Update — 2026-05-20 — settlement API simplified
