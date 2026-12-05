@@ -343,6 +343,20 @@ public class ResponseServiceTests
     }
 
     [TestMethod]
+    [DataRow(int.MinValue)]
+    [DataRow(-7)]
+    public async Task SendRetryResponse_NegativeRetryCount_StartsAtOne(int retryCountOnTheWire)
+    {
+        var sender = new RecordingSender();
+        var sut = new ResponseService(sender);
+        var ctx = CreateContext(retryCount: retryCountOnTheWire);
+
+        await sut.SendRetryResponse(ctx, 0);
+
+        Assert.AreEqual(1, sender.SentMessages.Single().RetryCount, "A negative count is no retries yet, so this is the first");
+    }
+
+    [TestMethod]
     public async Task SendRetryResponse_NullRetryCount_StartsAtOne()
     {
         var sender = new RecordingSender();

@@ -205,6 +205,42 @@ public class MessageContextTests
     }
 
     [TestMethod]
+    [DataRow("-1")]
+    [DataRow("-2147483648")]
+    public void RetryCount_Negative_ReturnsZero(string onTheWire)
+    {
+        // The sender sets this property. A negative count would never reach MaxRetries.
+        var ctx = CreateMessageContext();
+        ctx.SetUserProperty(UserPropertyName.RetryCount, onTheWire);
+        Assert.AreEqual(0, ctx.RetryCount);
+    }
+
+    [TestMethod]
+    [DataRow("99999999999")]
+    [DataRow("-99999999999")]
+    [DataRow("1e3")]
+    [DataRow("")]
+    public void RetryCount_OutOfRangeOrMalformed_ReturnsNull(string onTheWire)
+    {
+        // Int32.Parse throws OverflowException for the first two, which the getter did not catch.
+        var ctx = CreateMessageContext();
+        ctx.SetUserProperty(UserPropertyName.RetryCount, onTheWire);
+        Assert.IsNull(ctx.RetryCount);
+    }
+
+    [TestMethod]
+    [DataRow("99999999999")]
+    [DataRow("-1")]
+    [DataRow("abc")]
+    public void DeferralSequence_OutOfRangeNegativeOrMalformed_ReturnsNull(string onTheWire)
+    {
+        // Sequences are assigned from zero. Anything else is not a replay of a parked message.
+        var ctx = CreateMessageContext();
+        ctx.SetUserProperty(UserPropertyName.DeferralSequence, onTheWire);
+        Assert.IsNull(ctx.DeferralSequence);
+    }
+
+    [TestMethod]
     public void RetryCount_NonNumeric_ReturnsNull()
     {
         var ctx = CreateMessageContext();

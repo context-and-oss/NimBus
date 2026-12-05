@@ -90,6 +90,43 @@ public sealed class BrokerNamespaceTests
     }
 
     [TestMethod]
+    public void A_forwarded_copy_does_not_carry_replay_state_the_publisher_set()
+    {
+        var broker = new BrokerNamespace(new BrokerOptions());
+        broker.CreateTopic(new TopicDefinition("events"));
+        broker.CreateSubscription("events", new SubscriptionDefinition("consumer"));
+        broker.ReplaceRule(
+            "events",
+            "consumer",
+            new RuleDefinition(
+                "route",
+                NimBus.ServiceBus.Provisioning.TopologyDescriptor.ForwardFilter("order-created"),
+                NimBus.ServiceBus.Provisioning.TopologyDescriptor.ForwardAction("orders", "consumer")));
+
+        broker.Publish("events", new BrokerMessage
+        {
+            MessageId = "message-1",
+            Body = System.Text.Encoding.UTF8.GetBytes("payload"),
+            ApplicationProperties = new Dictionary<string, object?>
+            {
+                ["EventTypeId"] = "order-created",
+                ["MessageType"] = "EventRequest",
+                ["DeferralSequence"] = 41,
+                ["InboxMessageId"] = "someone-elses-message",
+                ["RetryCount"] = 0,
+            },
+        });
+
+        var delivery = broker.TryAcquire("events", "consumer", null, "receiver-1");
+        Assert.IsNotNull(delivery);
+        Assert.IsFalse(delivery.Message.ApplicationProperties.ContainsKey("DeferralSequence"));
+        Assert.IsFalse(delivery.Message.ApplicationProperties.ContainsKey("InboxMessageId"));
+        Assert.AreEqual("orders", delivery.Message.ApplicationProperties["From"]);
+        Assert.AreEqual("consumer", delivery.Message.ApplicationProperties["To"]);
+        Assert.AreEqual(0, delivery.Message.ApplicationProperties["RetryCount"]);
+    }
+
+    [TestMethod]
     public void Publish_applies_rules_per_subscription_and_preserves_guid_type()
     {
         var broker = new BrokerNamespace(new BrokerOptions());

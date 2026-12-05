@@ -182,28 +182,41 @@ public class MessageContext : IMessageContext, IMessageDeliveryContext
 
     public DateTime EnqueuedTimeUtc => _sbMessage.EnqueuedTimeUtc;
 
-    public int? RetryCount
-    {
-        get { try { return Int32.Parse(GetUserProperty(UserPropertyName.RetryCount), CultureInfo.InvariantCulture); } catch (InvalidMessageException) { return null; } catch (FormatException) { return null; } }
-    }
+    /// <summary>
+    /// The number of retries so far, or null when the property is absent or is not a number.
+    /// Never negative: the publisher sets the property, and a negative count would never reach
+    /// a retry policy's MaxRetries.
+    /// </summary>
+    public int? RetryCount =>
+        ReadInt32(UserPropertyName.RetryCount) is { } retryCount ? Math.Max(0, retryCount) : null;
 
     public string? OriginalSessionId
     {
         get { try { return GetUserProperty(UserPropertyName.OriginalSessionId); } catch (InvalidMessageException) { return null; } }
     }
 
-    public int? DeferralSequence
+    /// <summary>
+    /// The position of a replayed parked message in its session's deferral order, or null when
+    /// the property is absent or is not a sequence number. Sequences are assigned from zero.
+    /// </summary>
+    public int? DeferralSequence =>
+        ReadInt32(UserPropertyName.DeferralSequence) is { } sequence && sequence >= 0 ? sequence : null;
+
+    // An integer property as the sender wrote it, or null when it is absent, malformed or out
+    // of range. Int32.Parse would throw OverflowException for the last, which no caller expects.
+    private int? ReadInt32(UserPropertyName property)
     {
-        get
+        string? value;
+        try
         {
-            try
-            {
-                var value = GetUserProperty(UserPropertyName.DeferralSequence);
-                return value != null ? Int32.Parse(value, CultureInfo.InvariantCulture) : null;
-            }
-            catch (InvalidMessageException) { return null; }
-            catch (FormatException) { return null; }
+            value = GetUserProperty(property);
         }
+        catch (InvalidMessageException)
+        {
+            return null;
+        }
+
+        return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : null;
     }
 
     public int ThrottleRetryCount
