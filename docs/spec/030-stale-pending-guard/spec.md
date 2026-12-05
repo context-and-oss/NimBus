@@ -88,8 +88,9 @@ Resolver topic, and in the incident the stale copy is the *newer* message.
 ## 4. Non-goals
 
 - Making auto-forwarding order-preserving; it is broker-side and out of reach of user code.
-- Terminal-over-terminal reorders (for example a throttled `ErrorResponse` landing after a retry's
-  `ResolutionResponse`). They stay last-writer-wins; a per-row state machine is out of scope.
+- A per-row state machine. Terminal-over-terminal reorders were a non-goal of the first version;
+  §5.8 (added later, AF-267) refuses the ones a row can recognise, a copy of a terminal response it
+  has already applied.
 - Replacing `ScheduleRedelivery` with lock-holding waits. Possible follow-up (§11).
 
 ## 5. Design
@@ -116,7 +117,8 @@ Vocabulary:
 
 Decision for an incoming write with status `S`, content `c`, against the existing row `r`:
 
-1. `r` absent, or `S` terminal, or `c.MessageType` not guarded: **apply** (unchanged behaviour).
+1. `r` absent, or `S` terminal, or `c.MessageType` not guarded: **apply** (unchanged behaviour),
+   subject to rule 0 below for terminal responses (§5.8).
 2. Ancestor check: if `r.ParentMessageId` is non-empty and equals `c.LastMessageId`, **refuse**.
    `ResponseService.CreateResponse` stamps every response's `ParentMessageId` with the message it
    answers, and `HandoffControlMessageFactory` stamps a settlement's `ParentMessageId` with the
@@ -184,6 +186,9 @@ public static class StaleWriteGuard
     }
 }
 ```
+
+Rule 0, added by §5.8 and evaluated before the rules above: a terminal response whose `MessageId`
+is among the row's applied terminal-response ids is **refused**.
 
 The `deleted` flag is deliberately not an input: Cosmos soft-deletes Completed rows
 (`deleted = true`, 30-day TTL) while SQL keeps them at `Deleted = 0`, and archived Failed rows must
@@ -416,6 +421,39 @@ either. Two existing tests assert the old new-id behaviour and must be flipped:
 `ResolverDeadLetterClientTests.CloneForReplay_PreservesSendableMetadataAndReplacesDeadLetterFields`.
 Update the acceptance item in `docs/plan/resolver-dead-letter-replay.md` that promises a fresh id.
 
+### 5.8 Late terminal responses (AF-267)
+
+Added after the first version; plan: `docs/plan/late-terminal-response-guard.md`.
+
+A copy of an older attempt's `ErrorResponse` (a `ScheduleRedelivery` copy or a Resolver dead-letter
+replay) used to land after the retry's `ResolutionResponse` and move the row from Completed back to
+Failed, alerting as a fresh failure.
+
+**Rule.** A *terminal response* is a write whose status is terminal and whose `MessageType` is
+`ErrorResponse`, `ResolutionResponse`, `SkipResponse` or `UnsupportedResponse`, with a non-empty
+`LastMessageId` (`StaleWriteGuard.IsTerminalResponse`). Every row remembers the ids of the terminal
+responses applied to it, most recent last, bounded to the latest 32
+(`StaleWriteGuard.MaxRecordedTerminalResponses`, `RecordTerminalResponse`). A terminal response whose
+id is already listed is **refused**; an applied one appends its id. Non-terminal writes keep the
+list, so a late copy is also refused while a resubmission has the row Pending.
+
+Copies keep the original `MessageId` (§5.7), so a late copy of a response the row already recorded
+is recognised however many attempts have happened since. A response to a newer attempt carries a new
+id and is applied, including one that overtakes its own resubmission's throttled Pending write: the
+rule never asks which request the row has seen. The decision compares no timestamp, sequence number
+or `RetryCount`. Retries and resubmissions send what they sent before; the wire is unchanged.
+
+| Provider | Where the ids live | Atomic with |
+|---|---|---|
+| Cosmos DB | `appliedTerminalMessageIds` on the document (outside `event`) | the point read + `IfMatchEtag` replace; terminal responses now take this path and pay one point read |
+| SQL Server | `UnresolvedEvents.AppliedTerminalMessageIds` (JSON array, migration `0036`) | the `UnresolvedEvents` MERGE under `HOLDLOCK`: `OPENJSON` in the `WHEN MATCHED` predicate, append and trim in `UPDATE SET` |
+| In-memory | a side dictionary keyed like the rows | `AddOrUpdate`, with status upserts serialised by a lock |
+
+Conformance: `MessageTrackingStoreConformanceTests.TerminalResponses.cs` (old error after a retried or
+resubmitted success, duplicate terminal, genuine later failure including the overtaking order, the
+bound). The Resolver already treats a `false` as stale: history kept, message completed,
+`outcome_ignored` incremented, no alert (`ResolverLateTerminalResponseTests`).
+
 ## 6. Legitimate transitions and why each still works
 
 | Flow | Message the Resolver sees | Row before | Guard outcome |
@@ -590,7 +628,17 @@ depend on the answer.
 - A late request copy over a Deferred row of the same event is applied (request-stage), hiding the
   Deferred state until the drain republishes. Same as today. Tightening it would require comparing
   `ParentMessageId` between the drain republish and the Deferred row; not worth the extra clause.
-- Terminal-over-terminal reorders stay last-writer-wins (non-goal).
+- Terminal-over-terminal reorders are refused only when the row has applied the late response
+  before (§5.8). If an `ErrorResponse`'s first delivery was never applied (its status write threw and
+  the Resolver rescheduled it) and a policy retry completed meanwhile, the late copy is still applied:
+  nothing on the row or the wire orders a policy retry's response against an unrecorded earlier
+  attempt. Closing that needs a wire change (an attempt counter resubmissions also increment).
+  Resubmissions are covered, because an operator resubmits only a recorded failure.
+- A row remembers only its latest 32 applied terminal responses; a copy of an older one applies.
+- Cosmos writes that do not read the row (the unguarded upsert for `MessageType.Unknown` and
+  `DeadLettered`) drop the remembered ids.
+- A Failed write that is applied but whose alert is lost to a Resolver crash is not alerted on
+  redelivery: the redelivery is refused as a duplicate.
 - A Completed Cosmos document expires after 30 days; a copy replayed later than that creates a
   fresh Pending row exactly as today. Replay tooling should skip copies whose event already has a
   terminal response in history.

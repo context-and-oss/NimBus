@@ -89,5 +89,13 @@ internal sealed partial class CosmosDbMessageTrackingStore : IMessageTrackingSto
         [JsonProperty(PropertyName = "event")] public UnresolvedEvent Event { get; set; } = null!;
         [JsonProperty(PropertyName = "deleted")] public bool? Deleted { get; set; }
         [JsonProperty(PropertyName = "ttl", NullValueHandling = NullValueHandling.Ignore)] public int? TimeToLive { get; set; }
+
+        /// <summary>
+        /// The ids of the terminal responses applied to this row, most recent last
+        /// (<see cref="StaleWriteGuard.RecordTerminalResponse"/>). Kept outside <see cref="Event"/>
+        /// so the projection's shape is unchanged.
+        /// </summary>
+        [JsonProperty(PropertyName = "appliedTerminalMessageIds", NullValueHandling = NullValueHandling.Ignore)]
+        public IReadOnlyList<string>? AppliedTerminalMessageIds { get; set; }
     }
 }

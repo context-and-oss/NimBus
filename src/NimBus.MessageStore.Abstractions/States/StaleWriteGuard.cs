@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using NimBus.Core.Messages;
 
 namespace NimBus.MessageStore;
@@ -8,9 +10,15 @@ namespace NimBus.MessageStore;
 /// <c>ScheduleRedelivery</c> copy, a dead-letter replay, a double deferred drain) from
 /// reopening or downgrading an audit row that already holds a later outcome.
 ///
-/// <para>Applied by every provider <em>inside</em> its non-terminal status write, atomically
+/// <para>Applied by every provider <em>inside</em> its guarded status writes, atomically
 /// against the row it is about to replace, and pinned for all providers by
 /// <c>MessageTrackingStoreConformanceTests</c>.</para>
+///
+/// <para>Terminal responses are guarded by identity: each row remembers the
+/// <c>MessageId</c>s of the terminal responses applied to it (the latest
+/// <see cref="MaxRecordedTerminalResponses"/>), and a copy of one of them is refused. A late copy
+/// of an older attempt's <c>ErrorResponse</c> therefore cannot overwrite the outcome of a newer
+/// attempt. See <c>docs/plan/late-terminal-response-guard.md</c>.</para>
 ///
 /// <para><strong>Maintenance:</strong> any future <see cref="MessageType"/> that the Resolver
 /// projects as <see cref="ResolutionStatus.Pending"/> or <see cref="ResolutionStatus.Deferred"/>
@@ -41,16 +49,61 @@ public static class StaleWriteGuard
           or MessageType.HandoffFailedRequest;
 
     /// <summary>
-    /// True when the incoming write is subject to the rule, and so needs the current row to be
-    /// read before it can be applied. Terminal writes and unguarded message types are exempt,
-    /// which keeps the hot terminal path free of an extra read. The one terminal exception, a
-    /// duplicate skip, is recognised by its reason: see <see cref="IsDuplicateSkip"/>.
+    /// True when a non-terminal write is subject to the status rules below. Terminal writes and
+    /// unguarded message types are exempt from them. Terminal writes are guarded only by
+    /// identity (<see cref="IsTerminalResponse"/>) and, for a duplicate skip, by its reason
+    /// (<see cref="IsDuplicateSkip"/>).
     /// </summary>
     public static bool IsGuarded(ResolutionStatus incomingStatus, MessageType incomingType) =>
         !IsTerminal(incomingStatus)
         && (incomingType is MessageType.EventRequest or MessageType.DeferralResponse
                 or MessageType.PendingHandoffResponse
             || IsControlRequest(incomingType));
+
+    /// <summary>
+    /// How many applied terminal-response ids a row remembers, most recent last. An older id is
+    /// forgotten, so a copy of it would be applied again.
+    /// </summary>
+    public const int MaxRecordedTerminalResponses = 32;
+
+    /// <summary>
+    /// True for a terminal response the rule tracks by identity: a write that leaves the row
+    /// terminal, made by an <see cref="MessageType.ErrorResponse"/>,
+    /// <see cref="MessageType.ResolutionResponse"/>, <see cref="MessageType.SkipResponse"/> or
+    /// <see cref="MessageType.UnsupportedResponse"/> with a non-empty
+    /// <see cref="UnresolvedEvent.LastMessageId"/>.
+    /// </summary>
+    public static bool IsTerminalResponse(ResolutionStatus incomingStatus, UnresolvedEvent incoming)
+    {
+        ArgumentNullException.ThrowIfNull(incoming);
+        return IsTerminal(incomingStatus)
+            && incoming.MessageType is MessageType.ErrorResponse or MessageType.ResolutionResponse
+                or MessageType.SkipResponse or MessageType.UnsupportedResponse
+            && !string.IsNullOrEmpty(incoming.LastMessageId);
+    }
+
+    /// <summary>
+    /// The applied terminal-response ids a row keeps after <paramref name="incoming"/> is applied:
+    /// <paramref name="applied"/> with the incoming id appended when it is a terminal response,
+    /// trimmed to the latest <see cref="MaxRecordedTerminalResponses"/>. Any other write keeps the
+    /// list unchanged.
+    /// </summary>
+    /// <param name="incomingStatus">The status the write leaves on the row.</param>
+    /// <param name="incoming">The projection being applied.</param>
+    /// <param name="applied">The ids the row holds today; <c>null</c> when none.</param>
+    public static IReadOnlyList<string>? RecordTerminalResponse(
+        ResolutionStatus incomingStatus, UnresolvedEvent incoming, IReadOnlyList<string>? applied)
+    {
+        if (!IsTerminalResponse(incomingStatus, incoming))
+        {
+            return applied;
+        }
+
+        var list = (applied ?? Array.Empty<string>()).Append(incoming.LastMessageId!).ToList();
+        return list.Count > MaxRecordedTerminalResponses
+            ? list.GetRange(list.Count - MaxRecordedTerminalResponses, MaxRecordedTerminalResponses)
+            : list;
+    }
 
     /// <summary>
     /// True for the SkipResponse an endpoint's inbox sends for a delivery it already processed
@@ -75,9 +128,32 @@ public static class StaleWriteGuard
     /// <param name="incomingStatus">The status the write would leave on the row.</param>
     /// <param name="incoming">The projection the caller wants to store.</param>
     /// <param name="current">The row as it exists today; <c>null</c> when absent.</param>
-    public static bool Allows(ResolutionStatus incomingStatus, UnresolvedEvent incoming, UnresolvedEvent? current)
+    public static bool Allows(ResolutionStatus incomingStatus, UnresolvedEvent incoming, UnresolvedEvent? current) =>
+        Allows(incomingStatus, incoming, current, appliedTerminalMessageIds: null);
+
+    /// <summary>
+    /// True when the incoming write may replace <paramref name="current"/>, given the terminal
+    /// responses already applied to it. A terminal response (<see cref="IsTerminalResponse"/>)
+    /// whose id is in <paramref name="appliedTerminalMessageIds"/> is refused: the row has already
+    /// recorded this outcome, and a later attempt may have replaced it since.
+    /// </summary>
+    /// <param name="incomingStatus">The status the write would leave on the row.</param>
+    /// <param name="incoming">The projection the caller wants to store.</param>
+    /// <param name="current">The row as it exists today; <c>null</c> when absent.</param>
+    /// <param name="appliedTerminalMessageIds">The terminal-response ids the row has applied
+    /// (<see cref="RecordTerminalResponse"/>); <c>null</c> when none.</param>
+    public static bool Allows(ResolutionStatus incomingStatus, UnresolvedEvent incoming, UnresolvedEvent? current,
+        IReadOnlyCollection<string>? appliedTerminalMessageIds)
     {
         ArgumentNullException.ThrowIfNull(incoming);
+
+        if (current is not null
+            && appliedTerminalMessageIds is { Count: > 0 }
+            && IsTerminalResponse(incomingStatus, incoming)
+            && appliedTerminalMessageIds.Contains(incoming.LastMessageId!, StringComparer.Ordinal))
+        {
+            return false;
+        }
 
         if (current is not null && IsDuplicateSkip(incoming))
         {
