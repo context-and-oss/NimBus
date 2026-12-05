@@ -140,7 +140,7 @@ public static partial class CommandGate
 
         if (!Path.IsPathFullyQualified(workingDirectory) || PathRules.Resolve(workingDirectory) is not { } work)
             return GateDecision.Deny("The command gate has no usable working directory.");
-        if (!Path.IsPathFullyQualified(cwd) || PathRules.Resolve(Path.GetFullPath(cwd)) is not { } here || !PathRules.IsSameOrBeneath(here, work))
+        if (!Path.IsPathFullyQualified(cwd) || PathRules.Resolve(cwd) is not { } here || !PathRules.IsSameOrBeneath(here, work))
             return GateDecision.Deny($"Commands run only inside the working directory {work}. Run cd <path> to a directory inside it.");
         if (PathRules.HasGitSegment(Path.GetRelativePath(work, here)))
             return GateDecision.Deny("Commands may not run inside a .git directory. Run cd to the repository's top directory.");
@@ -407,13 +407,27 @@ public static partial class CommandGate
             return "A path argument must be printable ASCII.";
         if (PathRules.HasGitSegment(path))
             return $"The path {path} names a .git directory, which the agent may not use.";
-        var resolved = PathRules.Resolve(Path.GetFullPath(path, here));
-        if (resolved is null)
-            return $"The path {path} goes through a dangling or looping symbolic link.";
-        if (!PathRules.IsSameOrBeneath(resolved, work))
-            return $"The path {path} is outside the working directory {work}.";
-        if (PathRules.HasGitSegment(Path.GetRelativePath(work, resolved)))
-            return $"The path {path} leads into a .git directory, which the agent may not use.";
+        if (Path.IsPathRooted(path) && !Path.IsPathFullyQualified(path))
+            return $"The path {path} must be relative or fully qualified.";
+
+        // Not Path.GetFullPath: it drops "link/.." as text, while the file system follows the link
+        // first, so "link/../x" is beside the link's target and not beside the link.
+        var written = Path.IsPathFullyQualified(path) ? path : Path.Combine(here, path);
+
+        // Two readings, and both must stay inside. Programs that open the path as written (gh
+        // --body-file, git commit -F) get the first. A shell's cd and anything that tidies the path
+        // before opening it get the second, which is the text form with its links then followed.
+        string?[] readings = [PathRules.Resolve(written), PathRules.Resolve(Path.GetFullPath(written))];
+        foreach (var resolved in readings)
+        {
+            if (resolved is null)
+                return $"The path {path} goes through a dangling or looping symbolic link.";
+            if (!PathRules.IsSameOrBeneath(resolved, work))
+                return $"The path {path} is outside the working directory {work}.";
+            if (PathRules.HasGitSegment(Path.GetRelativePath(work, resolved)))
+                return $"The path {path} leads into a .git directory, which the agent may not use.";
+        }
+
         return null;
     }
 
@@ -563,20 +577,36 @@ internal static class PathRules
         OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     /// <summary>
-    /// The path with every existing symbolic link followed; components that do not exist are kept
-    /// as written. Null for a dangling or looping link.
+    /// The path as the file system reaches it. Components are taken in order, and an existing
+    /// symbolic link is followed before the components after it apply, so a <c>..</c> after a link
+    /// is the parent of the link's target, not of the directory holding the link. Components that
+    /// do not exist are kept as written. Null for a dangling or looping link, and for a path that
+    /// is not fully qualified.
     /// </summary>
+    /// <remarks>
+    /// The path must not be passed through <see cref="Path.GetFullPath(string)"/> first: that
+    /// removes <c>link/..</c> as text, which is the reading this method exists to avoid.
+    /// </remarks>
     public static string? Resolve(string fullPath, int depth = 0)
     {
-        if (depth > 32)
+        if (depth > 32 || !Path.IsPathFullyQualified(fullPath))
             return null;
-        fullPath = Path.GetFullPath(fullPath);
         var root = Path.GetPathRoot(fullPath) ?? string.Empty;
         var parts = fullPath[root.Length..].Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+
+        // Holds no link and no "." or ".." at any point, so its parent as text is its parent on disk.
         var current = root;
-        for (var k = 0; k < parts.Length; k++)
+        foreach (var part in parts)
         {
-            var next = Path.Combine(current, parts[k]);
+            if (part == ".")
+                continue;
+            if (part == "..")
+            {
+                current = Path.GetDirectoryName(current) ?? current;
+                continue;
+            }
+
+            var next = Path.Combine(current, part);
             string? target;
             try
             {
@@ -591,18 +621,19 @@ internal static class PathRules
                 return null;
             }
 
-            if (target is not null)
+            if (target is null)
             {
-                var resolved = Resolve(Path.GetFullPath(target, current), depth + 1);
-                if (resolved is null || (!File.Exists(resolved) && !Directory.Exists(resolved)))
-                    return null;
-                current = resolved;
+                // A real entry, or one that does not exist: nothing beneath a missing directory can
+                // be a link, so the rest is kept as written and ".." steps back out of it as text.
+                current = next;
                 continue;
             }
 
-            if (!File.Exists(next) && !Directory.Exists(next))
-                return Path.Combine([next, .. parts[(k + 1)..]]);
-            current = next;
+            // The target is resolved the same way, from the directory that holds the link.
+            var resolved = Resolve(Path.IsPathFullyQualified(target) ? target : Path.Combine(current, target), depth + 1);
+            if (resolved is null || (!File.Exists(resolved) && !Directory.Exists(resolved)))
+                return null;
+            current = resolved;
         }
 
         return current;

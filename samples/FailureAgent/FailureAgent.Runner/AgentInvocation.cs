@@ -336,9 +336,15 @@ public static partial class AgentInvocation
     /// <param name="directory">The outer directory.</param>
     public static bool IsSameOrBeneath(string path, string directory)
     {
-        var inner = Path.GetFullPath(path);
-        var outer = Path.GetFullPath(directory);
-        return PathRules.IsSameOrBeneath(PathRules.Resolve(inner) ?? inner, PathRules.Resolve(outer) ?? outer);
+        return PathRules.IsSameOrBeneath(OnDisk(path), OnDisk(directory));
+
+        // Made absolute without Path.GetFullPath, which would drop "link/.." as text before the
+        // link is followed. The text form is only the fallback for a path with a dangling link.
+        static string OnDisk(string value)
+        {
+            var absolute = Path.IsPathFullyQualified(value) ? value : Path.Combine(Directory.GetCurrentDirectory(), value);
+            return PathRules.Resolve(absolute) ?? Path.GetFullPath(absolute);
+        }
     }
 
     /// <summary>The agent's MCP configuration: the NimBus server over HTTP, with the bearer token when there is one.</summary>

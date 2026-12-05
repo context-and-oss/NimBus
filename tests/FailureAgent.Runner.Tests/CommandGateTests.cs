@@ -33,6 +33,13 @@ public sealed class CommandGateTests
             Directory.CreateSymbolicLink(Path.Combine(work, "out"), outside);
             File.CreateSymbolicLink(Path.Combine(work, "dangling"), Path.Combine(root, "missing"));
             Directory.CreateSymbolicLink(Path.Combine(work, "in"), Path.Combine(work, "norepo"));
+
+            // For the link-then-parent cases: a directory inside the working directory with the
+            // same name as the one outside, a link whose target only reaches the outside one when
+            // its own "out" link is followed first, and a link to a directory two levels down.
+            Directory.CreateDirectory(Path.Combine(work, "outside"));
+            Directory.CreateSymbolicLink(Path.Combine(work, "sneak"), Path.Combine("out", "..", "outside"));
+            Directory.CreateSymbolicLink(Path.Combine(work, "deep"), Path.Combine(repo, "src"));
         }
     }
 
@@ -274,6 +281,105 @@ public sealed class CommandGateTests
         Assert.IsFalse(InWork("git clone https://github.com/owner/repo.git dangling").Allowed);
         Assert.IsFalse(InWork("cd dangling/x").Allowed);
         Assert.IsTrue(InWork("cd in").Allowed, InWork("cd in").Reason);
+    }
+
+    [TestMethod]
+    [DataRow("gh issue create --title t --body-file out/../outside/secret.txt")]
+    [DataRow("gh issue create --title t -F in/../out/../outside/secret.txt")]
+    [DataRow("git clone https://github.com/owner/repo.git out/../dest")]
+    [DataRow("cd out/..")]
+    public void A_parent_segment_after_a_link_leaves_the_links_target_not_its_holder(string command)
+    {
+        // Review finding: the gate collapsed ".." as text before following links. The file system
+        // follows "out" to the directory outside first, so "out/.." is that directory's parent and
+        // "out/../outside/secret.txt" is the secret, while the text form stays inside.
+        if (OperatingSystem.IsWindows())
+            Assert.Inconclusive("Creating symbolic links needs privileges on Windows.");
+
+        var decision = InWork(command);
+
+        Assert.IsFalse(decision.Allowed, command);
+        StringAssert.Contains(decision.Reason, "outside the working directory", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    [DataRow("git commit -F ../out/../outside/secret.txt")]
+    [DataRow("git add ../out/../outside/secret.txt")]
+    [DataRow("gh pr create --draft --title t --body-file ../out/../outside/secret.txt")]
+    public void A_parent_segment_after_a_link_is_resolved_for_paths_in_a_repository_too(string command)
+    {
+        if (OperatingSystem.IsWindows())
+            Assert.Inconclusive("Creating symbolic links needs privileges on Windows.");
+
+        Assert.IsFalse(InRepo(command).Allowed, command);
+    }
+
+    [TestMethod]
+    public void A_links_own_target_is_resolved_link_by_link()
+    {
+        // "sneak" points at "out/../outside". As text that is the directory of that name inside
+        // the working directory; on disk "out" is followed first and it is the one outside.
+        if (OperatingSystem.IsWindows())
+            Assert.Inconclusive("Creating symbolic links needs privileges on Windows.");
+
+        Assert.IsFalse(InWork("gh issue create --title t --body-file sneak/secret.txt").Allowed);
+        Assert.IsFalse(InWork("cd sneak").Allowed);
+    }
+
+    [TestMethod]
+    public void A_path_that_only_stays_inside_when_links_are_followed_first_is_denied()
+    {
+        // The other direction: "deep" is two levels down, so on disk "deep/../../outside" is inside
+        // the working directory. A shell's cd, and any tool that tidies the path before opening
+        // it, drops "deep/.." as text and lands outside. Both readings have to stay inside.
+        if (OperatingSystem.IsWindows())
+            Assert.Inconclusive("Creating symbolic links needs privileges on Windows.");
+
+        Assert.IsFalse(InWork("cd deep/../../outside").Allowed);
+        Assert.IsFalse(InWork("gh issue create --title t --body-file deep/../../outside/secret.txt").Allowed);
+    }
+
+    [TestMethod]
+    [DataRow("cd ..")]
+    [DataRow("cd ../norepo")]
+    [DataRow("cd src/..")]
+    [DataRow("git add src/../src")]
+    [DataRow("git commit -F ../message.txt")]
+    public void Parent_segments_that_stay_inside_are_still_permitted(string command)
+    {
+        var decision = InRepo(command);
+
+        Assert.IsTrue(decision.Allowed, decision.Reason);
+    }
+
+    [TestMethod]
+    public void Parent_segments_through_a_link_that_stays_inside_are_still_permitted()
+    {
+        if (OperatingSystem.IsWindows())
+            Assert.Inconclusive("Creating symbolic links needs privileges on Windows.");
+
+        // "in" is work/norepo, so "in/.." is the working directory by either reading.
+        var decision = InWork("cd in/../repo");
+
+        Assert.IsTrue(decision.Allowed, decision.Reason);
+    }
+
+    [TestMethod]
+    public void Resolve_follows_a_link_before_the_parent_segment_after_it()
+    {
+        if (OperatingSystem.IsWindows())
+            Assert.Inconclusive("Creating symbolic links needs privileges on Windows.");
+
+        // Compared against the resolved root: the temp directory is itself a link on macOS.
+        var realRoot = PathRules.Resolve(root)!;
+
+        Assert.AreEqual(realRoot, PathRules.Resolve(Path.Combine(work, "out", "..")));
+        Assert.AreEqual(Path.Combine(realRoot, "outside", "secret.txt"), PathRules.Resolve(Path.Combine(work, "sneak", "secret.txt")));
+        Assert.AreEqual(Path.Combine(realRoot, "work"), PathRules.Resolve(Path.Combine(work, "in", "..")));
+        Assert.AreEqual(Path.Combine(realRoot, "work", "new", "file.txt"), PathRules.Resolve(Path.Combine(work, "new", "x", "..", "file.txt")));
+        Assert.AreEqual(Path.Combine(realRoot, "work", "repo"), PathRules.Resolve(Path.Combine(work, "missing", "..", "deep", "..")));
+        Assert.IsNull(PathRules.Resolve(Path.Combine(work, "dangling", "..", "repo")));
+        Assert.IsNull(PathRules.Resolve("relative/path"));
     }
 
     [TestMethod]
