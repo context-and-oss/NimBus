@@ -1,6 +1,7 @@
 using Crm.Adapter.AdapterMcp;
 using Crm.Adapter.Clients;
 using CrmErpDemo.Contracts.E2E;
+using CrmErpDemo.Contracts.Events;
 using CrmErpDemo.Contracts.Hosting;
 using CrmErpDemo.Contracts.Security;
 using Crm.Adapter.Handlers;
@@ -12,6 +13,7 @@ using NimBus.Core.Inbox;
 using NimBus.Core.Pipeline;
 using NimBus.Inbox.SqlServer;
 using NimBus.SDK.Extensions;
+using NimBus.SDK.Hosting;
 
 // A web host since it serves the adapter MCP server at /mcp (below); the subscribers and the
 // deferred processor run as hosted services, as before.
@@ -145,6 +147,10 @@ builder.Services.AddNimBusReceiver(opts =>
 {
     opts.TopicName = "PartnerInbound";
     opts.SubscriptionName = "CrmEndpoint";
+    // The partner decides what it sends here, and this receiver shares the endpoint's whole
+    // pipeline. Without the allow-list a CloudEvent typed `x.ErpCustomerDeleted` would run the
+    // ERP delete handler, and a message with From=Manager would be taken as an operator command.
+    opts.ExternalIngress = new ExternalIngressOptions().Allow<PartnerLeadSubmitted>();
     // Partner leads are rare, one per session. Idle slots only keep opening receive links
     // while they wait for a session (about 10,700 a day with 8), so two are plenty.
     opts.MaxConcurrentSessions = 2;

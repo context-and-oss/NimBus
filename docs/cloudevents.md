@@ -109,6 +109,27 @@ services.AddNimBusSubscriber(
     configureBuilder: builder => builder.AddHandler(() => new InvoiceCreatedHandler()));
 ```
 
+### External producers on their own topic
+
+A subscription that an external producer writes to directly, outside the provisioned endpoint
+topology, receives whatever that producer sends. The subscriber pipeline dispatches on the
+CloudEvents `type` and honors native NimBus properties when a message sets them, so the producer
+could name any event type the endpoint handles, or send a native operator command. Restrict the
+receiver that drains such a subscription to the event types the producer may send:
+
+```csharp
+services.AddNimBusReceiver(opts =>
+{
+    opts.TopicName = "PartnerInbound";
+    opts.SubscriptionName = "BillingEndpoint";
+    opts.ExternalIngress = new ExternalIngressOptions().Allow<InvoiceCreated>();
+});
+```
+
+Everything else is dead-lettered with the reason `ExternalIngressRejected`. See
+[AddNimBusReceiver](sdk-api-reference.md#receivers-on-a-topic-other-than-the-endpoints-own) for
+the full rule.
+
 ### Explicit CloudEvents modes
 
 Use `CloudEventsBinary` or `CloudEventsStructuredJson` when the subscription

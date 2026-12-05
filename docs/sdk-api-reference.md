@@ -87,6 +87,44 @@ services.AddNimBusReceiver(opts =>
 
 Registers a hosted service that listens to a Service Bus session-enabled subscription using `ServiceBusSessionProcessor`.
 
+#### Receivers on a topic other than the endpoint's own
+
+Every receiver hands its messages to the endpoint's one subscriber pipeline, and the pipeline
+trusts the application properties on a message: `EventTypeId` picks the handler, `MessageType`
+with `From = Manager` selects operator commands such as resubmit and skip, and `RetryCount` and
+`DeferralSequence` steer redelivery. On the endpoint's own subscription the provisioned rules
+decide what arrives. A subscription on any other topic, such as a partner ingress topic, has no
+such rules, so its senders decide. Give such a receiver an allow-list:
+
+```csharp
+services.AddNimBusReceiver(opts =>
+{
+    opts.TopicName = "PartnerInbound";
+    opts.SubscriptionName = "CrmEndpoint";
+    opts.ExternalIngress = new ExternalIngressOptions().Allow<PartnerLeadSubmitted>();
+});
+```
+
+With `ExternalIngress` set, the receiver accepts a message only when all of these hold:
+
+- it is an event: a CloudEvent, or a native message whose `MessageType` is `EventRequest`;
+- its event type, as the pipeline resolves it (the `EventTypeId` property, or the mapped
+  CloudEvents `type`), is on the list, compared case-sensitively;
+- it carries no redelivery or operator state: `RetryCount` is absent or `0`, and no other NimBus
+  property is set beyond the ones a published event has (`To`, `MessageType`, `EventId`,
+  `EventTypeId`, `OriginatingMessageId`, `ParentMessageId`, `OriginatingFrom`, `RoutingKey`, `From`);
+- it does not name `Manager` or `Resolver` as its sender, in `From` or as the CloudEvents `source`.
+
+Anything else is dead-lettered with the reason `ExternalIngressRejected` before a handler, a
+pipeline behavior, the inbox or the session state sees it, and a warning is logged. `Allow("Id")`
+takes an explicit event type id for handlers registered under one. An empty list is rejected at
+registration.
+
+The receiver logs a warning at startup when its topic is not the subscriber's endpoint and
+`ExternalIngress` is not set. The guard belongs to `AddNimBusReceiver`: a host that feeds
+`ISubscriberClient.Handle` itself, such as an Azure Functions trigger on an ingress
+subscription, has to apply the same checks before it calls `Handle`.
+
 ### AddNimBus
 
 ```csharp
