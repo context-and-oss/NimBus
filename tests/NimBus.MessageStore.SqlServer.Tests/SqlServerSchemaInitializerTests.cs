@@ -76,6 +76,20 @@ public sealed class SqlServerSchemaInitializerTests
     }
 
     [TestMethod]
+    public async Task AutoApply_creates_the_covering_metrics_index_on_EnqueuedTimeUtc()
+    {
+        var schema = NewSchemaName();
+        var initializer = CreateInitializer(schema, SchemaProvisioningMode.AutoApply);
+
+        await initializer.StartAsync(CancellationToken.None);
+
+        // Bus-wide metrics queries seek EnqueuedTimeUtc + MessageType and cover all aggregate columns without key lookups.
+        Assert.AreEqual(
+            "EnqueuedTimeUtc,MessageType|EndpointId,EventTypeId,FromAddress,QueueTimeMs,ProcessingTimeMs",
+            await IndexShape(schema, "Messages", "IX_Messages_EnqueuedTimeUtc_Metrics"));
+    }
+
+    [TestMethod]
     public async Task AutoApply_includes_UpdatedAtUtc_in_the_endpoint_status_index_the_endpoint_counts_seek()
     {
         var schema = NewSchemaName();
