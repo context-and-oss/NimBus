@@ -260,6 +260,12 @@ public class MessageContext : IMessageContext, IMessageDeliveryContext
 
     public Exception? HandledFailure { get; set; }
 
+    /// <inheritdoc />
+    public string? SettledOutcome { get; set; }
+
+    /// <inheritdoc />
+    public Exception? SettledFailure { get; set; }
+
     public System.Diagnostics.ActivityContext ParentTraceContext { get; set; }
 
     private long? TryReadLong(UserPropertyName name)

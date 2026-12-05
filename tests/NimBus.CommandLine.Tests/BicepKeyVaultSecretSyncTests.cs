@@ -31,6 +31,7 @@ public sealed partial class BicepKeyVaultSecretSyncTests
         ["azureSql"] = "The SQL server's own administrator password, not an app setting.",
         ["sqlResolverConnectionString"] = "The provisioned or external connection string; used only in resolverSecretValues.",
         ["storageValidation"] = "Its error message names the parameter.",
+        ["sqlAuthValidation"] = "Checks that a managed-identity connection string carries no password; its error message names the parameter.",
     };
 
     [TestMethod]
