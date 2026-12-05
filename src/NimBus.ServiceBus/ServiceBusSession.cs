@@ -4,6 +4,7 @@ using NimBus.Core.Messages;
 using Microsoft.Azure.Functions.Worker;
 using System;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.ExceptionServices;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -47,6 +48,14 @@ public class ServiceBusSession : IServiceBusSession
     /// topic. When null, each scheduled send creates and disposes its own sender.
     /// </summary>
     internal ServiceBusSenderCache? SenderCache { get; init; }
+
+    /// <summary>
+    /// Invocation token supplied by <see cref="ServiceBusAdapter"/> so host shutdown cuts short
+    /// the backoff in <see cref="AbandonAsync"/> even when callers go through
+    /// <see cref="MessageContext.Abandon"/> (which takes no token). Settlement and session
+    /// release never observe this token.
+    /// </summary>
+    internal CancellationToken BackoffCancellationToken { get; init; }
 
     /// <summary>
     /// Creates a session backed only by <see cref="ServiceBusSessionMessageActions"/>. A session built
@@ -170,15 +179,43 @@ public class ServiceBusSession : IServiceBusSession
         if (_messageActions != null)
         {
             await WaitBeforeRetry(message, cancellationToken, CancellationToken.None).ConfigureAwait(false);
+            Exception? abandonFailure = null;
             try
             {
                 await FromHost(() => _messageActions.AbandonMessageAsync(message.Message, propertiesToModify: null, CancellationToken.None)).ConfigureAwait(false);
             }
-            finally
+            catch (Exception ex)
+            {
+                abandonFailure = ex;
+            }
+
+            Exception? releaseFailure = null;
+            try
             {
                 // The two-actions constructor requires session actions.
                 await FromHost(() => _sessionActions!.ReleaseSession(CancellationToken.None)).ConfigureAwait(false);
             }
+            catch (Exception ex)
+            {
+                releaseFailure = ex;
+            }
+
+            if (abandonFailure is not null)
+            {
+                // Keep the abandon failure as the primary exception while retaining a follow-up
+                // release failure for diagnostics. If the abandon failure was a lost lock, a
+                // follow-up release failure is expected and must not replace it.
+                if (releaseFailure is not null
+                    && abandonFailure is not ServiceBusException { Reason: ServiceBusFailureReason.SessionLockLost or ServiceBusFailureReason.MessageLockLost })
+                {
+                    throw new AggregateException(abandonFailure.Message, abandonFailure, releaseFailure);
+                }
+
+                ExceptionDispatchInfo.Throw(abandonFailure);
+            }
+
+            if (releaseFailure is not null)
+                ExceptionDispatchInfo.Throw(releaseFailure);
 
             return;
         }
@@ -219,7 +256,7 @@ public class ServiceBusSession : IServiceBusSession
         if (delay <= TimeSpan.Zero)
             return;
 
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, processorToken);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, processorToken, BackoffCancellationToken);
         try
         {
             await Task.Delay(delay, linked.Token).ConfigureAwait(false);
