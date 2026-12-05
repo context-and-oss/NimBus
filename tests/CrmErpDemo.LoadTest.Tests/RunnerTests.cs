@@ -99,6 +99,21 @@ public sealed class RunnerTests
 
     [TestMethod]
     [Timeout(60_000, CooperativeCancellation = true)]
+    public async Task A_pipeline_run_accepts_lowercased_topic_names_from_Azure_Service_Bus()
+    {
+        // Azure Service Bus lowercases topic names in runtime properties while preserving subscription casing.
+        using var target = new FakeTarget(lowercaseTopics: true);
+        var options = target.Options("steady", Steady(10, 1), "pipeline");
+
+        var exit = await LoadTestRunner.RunAsync(options, target.Target, CancellationToken.None, CancellationToken.None);
+        var summary = await ReportWriter.ReadAsync(target.RunDirectory, CancellationToken.None);
+
+        Assert.AreEqual(0, exit, Failures(summary));
+        Assert.AreEqual(10, summary.Handled);
+    }
+
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
     public async Task A_clean_pipeline_run_passes_and_reports_what_the_sink_handled()
     {
         using var target = new FakeTarget();
@@ -457,7 +472,7 @@ public sealed class RunnerTests
         public FakeTarget(
             Func<HttpRequestMessage, Task<HttpResponseMessage>>? crm = null, Func<bool>? monitorStale = null,
             FakePipelineTransport? transport = null, bool loadTestTopics = true, Func<string, bool>? erpIgnores = null,
-            Func<int, int>? linked = null, Func<string, bool>? erpDropsAnswer = null)
+            Func<int, int>? linked = null, Func<string, bool>? erpDropsAnswer = null, bool lowercaseTopics = false)
         {
             _erpIgnores = erpIgnores ?? (_ => false);
             _linked = linked ?? (created => created);
@@ -509,7 +524,7 @@ public sealed class RunnerTests
             var ops = Client(request => Task.FromResult(Json(request.RequestUri!.AbsolutePath.EndsWith("/status", StringComparison.Ordinal)
                 ? $$"""{"environment":"dev","stale":{{(monitorStale?.Invoke() == true ? "true" : "false")}},"endpoints":[{"status":{"endpointId":"ErpEndpoint","failedCount":0,"deferredCount":0,"pendingCount":0,"deadletterCount":0},"blockedSessionCount":0}]}"""
                 : """{"generatedAtUtc":"2999-01-01T00:00:00Z","lastHour":[]}""")));
-            Target = new RunTarget("test", crmLoad, new TargetApiClient(crmProbe, erpProbe), new MonitorFeedClient(ops), new EmptyBroker(loadTestTopics))
+            Target = new RunTarget("test", crmLoad, new TargetApiClient(crmProbe, erpProbe), new MonitorFeedClient(ops), new EmptyBroker(loadTestTopics, lowercaseTopics))
             {
                 MonitorRetryDelay = TimeSpan.FromMilliseconds(20),
                 Pipeline = () => Transport,
@@ -624,13 +639,17 @@ public sealed class RunnerTests
     }
 
     /// <summary>A broker whose subscriptions never hold a message.</summary>
-    private sealed class EmptyBroker(bool loadTestTopics) : IBrokerObserver
+    private sealed class EmptyBroker(bool loadTestTopics, bool lowercaseTopics = false) : IBrokerObserver
     {
-        public Task<BrokerSnapshot> ReadAsync(CancellationToken cancellationToken) => Task.FromResult(new BrokerSnapshot(
-            loadTestTopics
-                ? [new QueueDepth("ErpEndpoint", "ErpEndpoint", 0, 0), new QueueDepth("LoadSinkEndpoint", "LoadSinkEndpoint", 0, 0)]
-                : [new QueueDepth("ErpEndpoint", "ErpEndpoint", 0, 0)],
-            new Dictionary<string, long> { ["ErpEndpoint"] = 0 }));
+        public Task<BrokerSnapshot> ReadAsync(CancellationToken cancellationToken)
+        {
+            string Topic(string name) => lowercaseTopics ? name.ToLowerInvariant() : name;
+            return Task.FromResult(new BrokerSnapshot(
+                loadTestTopics
+                    ? [new QueueDepth(Topic("ErpEndpoint"), "ErpEndpoint", 0, 0), new QueueDepth(Topic("LoadSinkEndpoint"), "LoadSinkEndpoint", 0, 0)]
+                    : [new QueueDepth(Topic("ErpEndpoint"), "ErpEndpoint", 0, 0)],
+                new Dictionary<string, long> { [Topic("ErpEndpoint")] = 0 }));
+        }
 
         public Task<string> DescribeAsync(CancellationToken cancellationToken) => Task.FromResult("emulator");
     }

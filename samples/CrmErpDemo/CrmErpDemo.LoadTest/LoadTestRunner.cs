@@ -132,7 +132,8 @@ internal static class LoadTestRunner
         if (outboxAtStart.Parked > 0) notes.Add($"{outboxAtStart.Parked} outbox rows were already parked when the run started; the check counts only new ones.");
         if (statusAtStart.Endpoints.Sum(e => e.Failed + e.DeadLettered) is var unresolved and > 0)
             notes.Add($"{unresolved} Failed or dead-lettered messages were unresolved before the run; the checks count only new ones.");
-        if (pipelineRun && !brokerAtStart.Queues.Any(q => q.Topic == LoadSinkEndpoint.EndpointId))
+        // Azure Service Bus lowercases topic names in runtime properties while preserving subscription casing.
+        if (pipelineRun && !brokerAtStart.Queues.Any(q => string.Equals(q.Topic, LoadSinkEndpoint.EndpointId, StringComparison.OrdinalIgnoreCase)))
         {
             throw new LoadTestException(
                 $"The broker has no {LoadSinkEndpoint.EndpointId} topic. The provisioner creates the pipeline path's topics under the load-test switch: " +

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Azure.Core;
 using Azure.Identity;
 using Azure.Messaging.ServiceBus;
 using CrmErpDemo.Contracts.LoadTest;
@@ -34,9 +35,13 @@ internal interface IPipelineTransport : IAsyncDisposable
 /// the tool, registered the way an adapter registers them. Publisher and sink use separate
 /// <see cref="ServiceBusClient"/>s, so they do not share an AMQP connection.
 /// </summary>
-internal sealed class ServiceBusPipelineTransport(TargetProfile profile) : IPipelineTransport
+internal sealed class ServiceBusPipelineTransport(TargetProfile profile, TokenCredential? credential = null) : IPipelineTransport
 {
+    /// <summary>The OAuth scope Azure Service Bus clients request from Entra ID.</summary>
+    internal const string ServiceBusScope = "https://servicebus.azure.net/.default";
+
     private readonly ProblemLog _problems = new();
+    private CachingTokenCredential? _credential;
     private ServiceBusClient? _publishClient;
     private ServiceBusClient? _sinkClient;
     private IPublisherClient? _publisher;
@@ -49,6 +54,7 @@ internal sealed class ServiceBusPipelineTransport(TargetProfile profile) : IPipe
     public async Task StartAsync(PipelineOptions options, Func<LoadTestMessage, CancellationToken, Task> handle, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(options);
+        await WarmUpCredentialAsync(cancellationToken);
         _publishClient = CreateClient();
         _sinkClient = CreateClient();
         _publisher = await PublisherClient.CreateAsync(_publishClient, LoadSourceEndpoint.EndpointId, cancellationToken);
@@ -102,13 +108,25 @@ internal sealed class ServiceBusPipelineTransport(TargetProfile profile) : IPipe
 
         if (_publishClient is not null) await _publishClient.DisposeAsync();
         if (_sinkClient is not null) await _sinkClient.DisposeAsync();
+        _credential?.Dispose();
         _problems.Dispose();
+    }
+
+    /// <summary>
+    /// Acquires the first Entra ID token before sending starts, so <see cref="DefaultAzureCredential"/>
+    /// finishes probing credential sources outside the run's latency clock and both clients share the token.
+    /// </summary>
+    internal async Task WarmUpCredentialAsync(CancellationToken cancellationToken)
+    {
+        if (profile.ServiceBusConnectionString is { Length: > 0 }) return;
+        _credential = new CachingTokenCredential(credential ?? new DefaultAzureCredential());
+        await _credential.GetTokenAsync(new TokenRequestContext([ServiceBusScope]), cancellationToken);
     }
 
     private ServiceBusClient CreateClient() =>
         profile.ServiceBusConnectionString is { Length: > 0 } connectionString
             ? new ServiceBusClient(connectionString, profile.ClientOptions())
-            : new ServiceBusClient(profile.ServiceBusNamespace, new DefaultAzureCredential(), profile.ClientOptions());
+            : new ServiceBusClient(profile.ServiceBusNamespace, (TokenCredential?)_credential ?? credential ?? new DefaultAzureCredential(), profile.ClientOptions());
 
     /// <summary>The run's handler, handed to <see cref="SinkHandler"/> through the sink's container.</summary>
     internal sealed record SinkCallback(Func<LoadTestMessage, CancellationToken, Task> Handle);
@@ -120,6 +138,75 @@ internal sealed class ServiceBusPipelineTransport(TargetProfile profile) : IPipe
         public Task Handle(LoadTestMessage message, IEventHandlerContext context, CancellationToken cancellationToken = default) =>
             callback.Handle(message, cancellationToken);
     }
+}
+
+/// <summary>
+/// Caches an Entra ID token until shortly before it expires so a warmed credential serves both
+/// Service Bus clients immediately while still refreshing transparently during long soak runs.
+/// </summary>
+internal sealed class CachingTokenCredential(
+    TokenCredential inner,
+    Func<DateTimeOffset>? utcNow = null,
+    TimeSpan? refreshWindow = null) : TokenCredential, IDisposable
+{
+    private static readonly TimeSpan DefaultRefreshWindow = TimeSpan.FromMinutes(5);
+    private readonly Func<DateTimeOffset> _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
+    private readonly TimeSpan _refreshWindow = refreshWindow ?? DefaultRefreshWindow;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private CachedToken? _cached;
+
+    /// <inheritdoc />
+    public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken)
+    {
+        if (TryGetCached(out var token)) return token;
+        _gate.Wait(cancellationToken);
+        try
+        {
+            if (TryGetCached(out token)) return token;
+            token = inner.GetToken(requestContext, cancellationToken);
+            Volatile.Write(ref _cached, new CachedToken(token));
+            return token;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <inheritdoc />
+    public override async ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken)
+    {
+        if (TryGetCached(out var token)) return token;
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (TryGetCached(out token)) return token;
+            token = await inner.GetTokenAsync(requestContext, cancellationToken).ConfigureAwait(false);
+            Volatile.Write(ref _cached, new CachedToken(token));
+            return token;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <inheritdoc />
+    public void Dispose() => _gate.Dispose();
+
+    private bool TryGetCached(out AccessToken token)
+    {
+        if (Volatile.Read(ref _cached) is { } cached && cached.Value.ExpiresOn - _utcNow() > _refreshWindow)
+        {
+            token = cached.Value;
+            return true;
+        }
+
+        token = default;
+        return false;
+    }
+
+    private sealed record CachedToken(AccessToken Value);
 }
 
 /// <summary>
