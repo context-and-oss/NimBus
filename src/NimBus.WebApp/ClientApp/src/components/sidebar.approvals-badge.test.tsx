@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 // The Approvals item carries the approval requests waiting on the endpoints this person may act
-// on (Spec 051 §3.5), from /api/v1/approvals. Every other request is answered `{}`.
+// on, from /api/v1/approvals. Every other request is answered `{}`.
 const stubFetch = (approvals: { status: number; body: unknown }) => {
   const mock = vi.fn((url: RequestInfo | URL) => {
     const isApprovals = String(url).includes("/api/v1/approvals");

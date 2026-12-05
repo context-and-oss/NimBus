@@ -8,7 +8,7 @@ using Api = NimBus.WebApp.ManagementApi;
 namespace NimBus.WebApp.Controllers.ApiContract;
 
 /// <summary>
-/// The Approvals inbox (Spec 051 §3.5, §3.6): the approval requests on the endpoints a person may
+/// The Approvals inbox: the approval requests on the endpoints a person may
 /// act on, and their decisions. A request, with its evidence, is shown only to people who hold
 /// Contributor on its endpoint, which is what resubmit with changes needs; to anyone else it
 /// answers as if it did not exist. The role is checked against fresh access-control lists when a

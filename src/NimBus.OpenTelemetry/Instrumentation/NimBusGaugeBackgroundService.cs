@@ -19,9 +19,9 @@ namespace NimBus.OpenTelemetry.Instrumentation;
 /// Hosted service that polls registered metrics-query providers on a fixed
 /// cadence (<see cref="NimBusOpenTelemetryOptions.GaugePollInterval"/>) and
 /// caches the latest value so the OTel observable-gauge callbacks return
-/// synchronously without blocking the export thread (FR-044).
+/// synchronously without blocking the export thread.
 ///
-/// Skip-when-missing semantics (FR-052): if no provider for a given gauge is
+/// Skip-when-missing semantics: if no provider for a given gauge is
 /// registered, the corresponding instruments are not observed, and a single
 /// INFO log line records the skip on first poll. Hosts that *want* the gauge
 /// register the provider (<see cref="IOutboxMetricsQuery"/>,

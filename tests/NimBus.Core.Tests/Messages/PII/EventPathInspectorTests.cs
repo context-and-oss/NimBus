@@ -12,7 +12,7 @@ namespace NimBus.Core.Tests.Messages.PII;
 
 /// <summary>
 /// <see cref="EventPathInspector"/> tells whether a dotted payload path names one value that is
-/// not sensitive (Spec 051 §4). It resolves names as the masker does, so the two agree.
+/// not sensitive. It resolves names as the masker does, so the two agree.
 /// </summary>
 [TestClass]
 public class EventPathInspectorTests

@@ -9,7 +9,7 @@ namespace NimBus.WebApp.Mcp.Operations;
 /// Caps the operator MCP tools that change a message at
 /// <see cref="RateLimitOptions.McpMutations"/> per tenant, client application and user. The
 /// <c>/mcp</c> route's own limit counts every tool call alike, so the tighter limit for changes
-/// is counted here. A site Owner can lower it live (Spec 037); the limit is part of the
+/// is counted here. A site Owner can lower it live; the limit is part of the
 /// partition, so a changed limit starts a new window. Off when rate limiting is disabled.
 /// </summary>
 public sealed class OperatorMutationLimiter : IDisposable

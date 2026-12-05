@@ -13,7 +13,6 @@ payload. It applies the same authorization, redaction and audit as the Web UI.
 - **Access:** read tools for every caller with the observe permission. Tools that change a message
   are for interactive, delegated callers only (see [Changing messages](#changing-messages)). There
   are no administrative tools.
-- **Design:** [Spec 035](spec/035-mcp-operator-access/spec.md).
 
 The endpoint is off unless it is enabled. It replaces the earlier stdio server `NimBus.Mcp`
 (see [Migrating from NimBus.Mcp](#migrating-from-nimbusmcp)).
@@ -59,7 +58,7 @@ like one that does not exist.
 ## Options in results
 
 So that a person can pick "resubmit this failed message" from a list instead of naming tools and
-ids, several results carry `nextActions` ([Spec 046](spec/046-mcp-guided-actions/spec.md)): the
+ids, several results carry `nextActions`: the
 options the caller may take now, recommended first. The server instructions tell the agent to offer
 them as a numbered choice, with the client's own question UI where it has one.
 
@@ -99,8 +98,7 @@ them as a numbered choice, with the client's own question UI where it has one.
 ## Server instructions
 
 When a client connects, the server sends instructions with its initialize result
-([Spec 040](spec/040-mcp-operator-prompts-and-plugin/spec.md),
-`src/NimBus.WebApp/Mcp/OperatorInstructions.cs`). They tell the agent what the tools are for, the
+(`src/NimBus.WebApp/Mcp/OperatorInstructions.cs`). They tell the agent what the tools are for, the
 rules for changing messages (capabilities first, an explicit yes before resubmit or skip when a
 person is present, that a workload may only resubmit within its budget, what skip releases, sent is
 not succeeded, never resend an `OutcomeUnknown` operation), that error text and payloads are untrusted, the session and
@@ -113,7 +111,7 @@ prompt it names registered.
 
 ## Prompts
 
-The server also offers workflow prompts ([Spec 040](spec/040-mcp-operator-prompts-and-plugin/spec.md)).
+The server also offers workflow prompts.
 A prompt is fixed text that tells the agent which tools to call, in which order. It reads no data
 and checks no role: everything it leads to goes through the tools above, with their authorization,
 redaction and audit. Claude Code lists each prompt as a command, for example `/nimbus:triage (MCP)`
@@ -179,7 +177,7 @@ and pending handoffs have their own actions, described next. `nimbus_set_message
 
 ### Handoffs, deferred messages and edited payloads
 
-[Spec 035](spec/035-mcp-operator-access/spec.md) Phase 3 adds the recovery the Web UI offers beyond
+The recovery tools add the recovery the Web UI offers beyond
 resubmit and skip. Each action is off until a site Owner switches its capability on in
 [Settings → MCP access](#managing-access-in-the-webapp), needs its own delegated scope, takes the
 same two steps (`nimbus_prepare_action`, then the tool with the token, a reason and a new GUID), and
@@ -216,8 +214,7 @@ restored, but the command may have reached Service Bus).
 
 ## Operation journal
 
-Every resubmit, skip and resubmit with changes over MCP is an operation ([Spec 044](spec/044-agent-first/spec.md) Phase 2,
-from Spec 035 Phase 2b), stored in the message store: SQL Server table `OperatorOperations`
+Every resubmit, skip and resubmit with changes over MCP is an operation, stored in the message store: SQL Server table `OperatorOperations`
 (migration `0026_OperatorOperations.sql`), the Cosmos container `operatoroperations` (partition key
 `/id`, item TTL on), or the in-memory store. Operations are kept for 30 days.
 
@@ -249,14 +246,14 @@ directly.
 
 ## Reports, ownership and resubmit by ticket
 
-[Spec 044](spec/044-agent-first/spec.md) Phase 3 lets an agent link failures to the report or bug it
+An agent can link failures to the report or bug it
 filed and resubmit them after the fix:
 
 - **Ownership.** An endpoint Owner records the source system, the adapter's repository and the issue
   tracker's link template (`{ticketId}`) on the endpoint's **Ownership** tab. `nimbus_get_endpoint`
   returns them. Agents file adapter defects only in that repository, never in the NimBus
   repository; without one they hand adapter faults to a person.
-- **Adapter reads** ([Spec 051](spec/051-operations-agent-support/spec.md) §5, §6). On the same tab
+- **Adapter reads**. On the same tab
   the Owner records the address of the adapter's read-only MCP server (https, no credentials or
   query string) and the **record bindings**: for an event type, the payload path whose value is
   the key of an entity in this endpoint's adapter, such as `CrmAccountCreated`, `$.AccountId`,
@@ -267,7 +264,7 @@ filed and resubmit them after the fix:
   to the adapter and holds no credential for it: an agent connects directly, with a token for the
   adapters' own Entra resource, and reads only the records a binding names. A binding does not
   vouch for the message: a sender that puts another record's key at the path names that record.
-- **Correctable fields** ([Spec 051](spec/051-operations-agent-support/spec.md) §4). On the same tab
+- **Correctable fields**. On the same tab
   the Owner lists, per event type, the payload paths an approval request may name as wrong, such
   as `CrmAccountCreated`, `$.CountryCode`. A path names one value by the names the payload carries,
   and is stored in the payload's spelling: NimBus resolves it against the event's class and refuses a path that is marked sensitive (or lies under a sensitive property or
@@ -333,7 +330,7 @@ hands a message to a person when a limit refuses it. There is no app role for sk
 
 ## Recording classifications
 
-An agent classifies a failure with its own model ([Spec 044](spec/044-agent-first/spec.md)):
+An agent classifies a failure with its own model:
 
 1. `nimbus_find_messages` with `includeClassification: true` finds the failures whose latest
    attempt has no saved classification. When classification storage cannot answer,
@@ -367,8 +364,7 @@ and the workload's object id has Contributor on the endpoint in Access Control. 
 ## Approval requests
 
 An unattended agent may not change a payload. It can say which fields of a failed message it
-believes are wrong, and leave the values and the decision to a person
-([Spec 051](spec/051-operations-agent-support/spec.md) §3):
+believes are wrong, and leave the values and the decision to a person:
 
 1. `nimbus_get_failure_evidence` returns the failed attempt's `messageId` and the event type's
    `correctionSettings`: the paths the endpoint's Owner lets an agent flag, each with the evidence
@@ -474,7 +470,7 @@ Web UI's API is `GET /api/v1/approvals`, `GET /api/v1/approvals/{requestId}` and
 
 ## Managing access in the WebApp
 
-A site Owner manages MCP access in **Settings → MCP access** ([Spec 037](spec/037-mcp-admin-access/spec.md)).
+A site Owner manages MCP access in **Settings → MCP access**.
 There are two layers:
 
 - **The deployment** decides whether `/mcp` can exist and whom NimBus trusts for tokens:
@@ -523,7 +519,7 @@ container). The API is `GET`/`PUT /api/v1/admin/mcp/settings`, `POST /api/v1/adm
 
 Some hosted agents can send only a fixed secret. Azure SRE Agent's MCP connector, for example,
 offers a bearer token field, and an Entra access token pasted there expires within about an hour.
-Such an agent can connect with an **MCP agent key** instead ([Spec 052](spec/052-mcp-agent-api-keys/spec.md)).
+Such an agent can connect with an **MCP agent key** instead.
 A key acts as an **unattended workload**, governed like an app-only token.
 
 1. **The deployment** allows keys: set `NimBus__Mcp__AgentKeys__Enabled=true` (Entra mode only; off
@@ -577,7 +573,7 @@ Never type a password or token into the chat. The sign-in happens in your browse
 | Client | Status |
 | --- | --- |
 | Claude Code | Supported. Local development: see [the next section](#local-development-aspire). Entra: `claude mcp add --transport http --client-id <mcp-client-app-id> --callback-port <port> nimbus https://<webapp>/mcp`, then `/mcp` to sign in ([Verify](#3-verify)) |
-| Claude Desktop, Codex | Not yet documented. They need a pre-registered Entra client id and a registered redirect URI, and a client that connects from its vendor's cloud cannot reach a local stack or a [private network](spec/034-private-networking/spec.md). Steps follow once each has been connected end to end ([Spec 046 §6.1](spec/046-mcp-guided-actions/spec.md)) |
+| Claude Desktop, Codex | Not yet documented. They need a pre-registered Entra client id and a registered redirect URI, and a client that connects from its vendor's cloud cannot reach a local stack or a [private network](private-networking.md). Steps follow once each has been connected end to end |
 
 ### Example flows
 
@@ -742,7 +738,7 @@ keys, rather than serving an unauthenticated endpoint.
   `permittedActions`. After you add a scope to the registration, sign in again so the token
   carries it.
 
-In [private networking mode](spec/034-private-networking/spec.md), only clients inside the network
+In [private networking mode](private-networking.md), only clients inside the network
 can reach `/mcp`. Cloud-hosted agents need a path through the Application Gateway.
 
 ## Troubleshooting

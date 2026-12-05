@@ -57,7 +57,7 @@ public sealed class SqlServerMessageStoreOptions
     public const string RetentionIntervalKey = "NimBus:SqlServer:RetentionInterval";
 
     /// <summary>
-    /// Time between the start of one retention run and the start of the next (Spec 050). Defaults to
+    /// Time between the start of one retention run and the start of the next. Defaults to
     /// one hour; must be greater than zero and at most 49 days. Used only when the host registers the
     /// cleanup with <c>AddSqlServerMessageStoreRetention()</c>. The periods themselves are not SQL
     /// Server settings: they come from <c>NimBus:Retention:*</c> (see <c>RetentionPolicy</c>).

@@ -23,7 +23,7 @@ describe("formatResolutionStatus", () => {
   });
 });
 
-// Spec 006 — parser unit tests. The function extracts the blocking event GUID
+// Parser unit tests. The function extracts the blocking event GUID
 // out of a StrictMessageHandler-formatted deferral error text. It must be a
 // pure, single-pass regex with no logging and no throwing.
 

@@ -5,7 +5,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace NimBus.CommandLine.Tests;
 
 /// <summary>
-/// Pure rules behind the private networking options (spec 034): which inputs private mode
+/// Pure rules behind the private networking options: which inputs private mode
 /// needs, which subnets qualify, and which Service Bus tier a deployment may use.
 /// </summary>
 [TestClass]

@@ -11,7 +11,7 @@ using NimBus.ServiceBus.Provisioning;
 namespace CrmErpDemo.AppHost.Tests;
 
 /// <summary>
-/// The routing-keys showcase (Spec 045): CRM account events carry the country as their routing
+/// The routing-keys showcase: CRM account events carry the country as their routing
 /// key, and the regional hubs each take the accounts of their own countries.
 /// </summary>
 [TestClass]

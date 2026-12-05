@@ -7,13 +7,13 @@ import {
 import { activeKeyCount, activeKeysByUse, expiresSoon, type AgentKeysState } from "components/admin/agent-keys-model";
 import { activeTokenCount, type DashboardTokensState } from "components/admin/dashboard-tokens-model";
 
-// Status, summary, call to action and quick action for each row of the Settings list
-// (Spec 038 §7). Pure: the data comes from use-settings-status.
+// Status, summary, call to action and quick action for each row of the Settings list.
+// Pure: the data comes from use-settings-status.
 
 export type StatusTone = "ok" | "warn" | "danger" | "off";
 
 /**
- * A row's inline action. Spec 038 §7.2: a row acts inline only when the action
+ * A row's inline action. A row acts inline only when the action
  * narrows access and applies at once with no consent, key or restart. Anything
  * else is the row's call to action ({@link FeatureStatus.cta}), which opens the
  * panel so the feature's own review and confirmation run.
@@ -166,7 +166,7 @@ function agentKeys(state: NonNullable<SettingsSnapshot["agentKeys"]>): FeatureSt
   if (state === "error") return UNAVAILABLE;
   const active = activeKeyCount(state);
   const byUse = activeKeysByUse(state);
-  // Spec 052: an MCP key that expires within 14 days needs rotating before its agent stops.
+  // An MCP key that expires within 14 days needs rotating before its agent stops.
   if (state.keys.some((k) => expiresSoon(k)))
     return { tone: "warn", label: "Needs attention", summary: "An MCP key expires within 14 days: rotate it", on: true, cta: { label: "Review keys", tab: "keys" } };
   const summary = byUse.mcp > 0

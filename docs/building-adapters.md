@@ -583,8 +583,8 @@ Update opportunity 0bb0…0105 failed: Dataverse API PATCH /api/data/v9.2/opport
 
 To let operators, and failure-handling agents an Owner allows, locate a defect in
 your code, a subscriber can store the stack trace of the exception its handler
-threw on the error response
-([Spec 044](spec/044-agent-first/spec.md) Phase 3). It is off by default:
+threw on the error response.
+It is off by default:
 
 ```csharp
 services.AddNimBusSubscriber(

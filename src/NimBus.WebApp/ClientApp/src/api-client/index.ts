@@ -11213,9 +11213,9 @@ export class EventType implements IEventType {
     consumers?: string[];
     /** The payload property named by the class's [SessionKey] attribute, whose value is the default session key. Null when the class has no attribute (it overrides GetSessionId, or each event gets its own session). */
     sessionKeyProperty?: string | undefined;
-    /** The payload property that holds the routing key (Spec 045), or null when the event type isn't routed by key. */
+    /** The payload property that holds the routing key, or null when the event type isn't routed by key. */
     routingKeyProperty?: string | undefined;
-    /** How each consumer takes the event type (Spec 045), one entry per consumer in the order of `consumers`. `consumers` is unchanged. */
+    /** How each consumer takes the event type, one entry per consumer in the order of `consumers`. `consumers` is unchanged. */
     consumerRouting?: ConsumerRouting[];
 
     [key: string]: any;
@@ -11334,9 +11334,9 @@ export interface IEventType {
     consumers?: string[];
     /** The payload property named by the class's [SessionKey] attribute, whose value is the default session key. Null when the class has no attribute (it overrides GetSessionId, or each event gets its own session). */
     sessionKeyProperty?: string | undefined;
-    /** The payload property that holds the routing key (Spec 045), or null when the event type isn't routed by key. */
+    /** The payload property that holds the routing key, or null when the event type isn't routed by key. */
     routingKeyProperty?: string | undefined;
-    /** How each consumer takes the event type (Spec 045), one entry per consumer in the order of `consumers`. `consumers` is unchanged. */
+    /** How each consumer takes the event type, one entry per consumer in the order of `consumers`. `consumers` is unchanged. */
     consumerRouting?: ConsumerRouting[];
 
     [key: string]: any;
@@ -11422,7 +11422,7 @@ export interface IConsumerRouting {
     [key: string]: any;
 }
 
-/** The routing-key filter of one forward rule on a subscription (Spec 045), read back from the rule's live SQL filter. */
+/** The routing-key filter of one forward rule on a subscription, read back from the rule's live SQL filter. */
 export class SubscriptionRuleRouting implements ISubscriptionRuleRouting {
     /** The rule's name, which is the event type it forwards. */
     ruleName!: string;
@@ -11496,7 +11496,7 @@ export class SubscriptionRuleRouting implements ISubscriptionRuleRouting {
     }
 }
 
-/** The routing-key filter of one forward rule on a subscription (Spec 045), read back from the rule's live SQL filter. */
+/** The routing-key filter of one forward rule on a subscription, read back from the rule's live SQL filter. */
 export interface ISubscriptionRuleRouting {
     /** The rule's name, which is the event type it forwards. */
     ruleName: string;
@@ -11586,7 +11586,7 @@ export class EventTypeDetails implements IEventTypeDetails {
     codeRepoLink?: string;
     producers?: string[];
     consumers?: string[];
-    /** How each consumer takes the event type (Spec 045); see EventType.consumerRouting. */
+    /** How each consumer takes the event type; see EventType.consumerRouting. */
     consumerRouting?: ConsumerRouting[];
 
     [key: string]: any;
@@ -11672,7 +11672,7 @@ export interface IEventTypeDetails {
     codeRepoLink?: string;
     producers?: string[];
     consumers?: string[];
-    /** How each consumer takes the event type (Spec 045); see EventType.consumerRouting. */
+    /** How each consumer takes the event type; see EventType.consumerRouting. */
     consumerRouting?: ConsumerRouting[];
 
     [key: string]: any;
@@ -14790,19 +14790,19 @@ export class Metadata implements IMetadata {
     endpointOwnerEmail?: string;
     technicalContacts?: TechnicalContact[];
     subscriptionStatus?: string;
-    /** The business system the endpoint's adapter integrates, at most 200 characters (Spec 044 Phase 3). */
+    /** The business system the endpoint's adapter integrates, at most 200 characters. */
     sourceSystem?: string | undefined;
-    /** The https address of the adapter's repository, where agents file adapter defects (Spec 044 Phase 3). No credentials, query string or fragment. */
+    /** The https address of the adapter's repository, where agents file adapter defects. No credentials, query string or fragment. */
     repositoryUrl?: string | undefined;
-    /** The issue tracker as an https link template containing {ticketId}. Overrides the site's ticket link for this endpoint (Spec 044 Phase 3). */
+    /** The issue tracker as an https link template containing {ticketId}. Overrides the site's ticket link for this endpoint. */
     ticketLinkTemplate?: string | undefined;
-    /** The https address of the read-only MCP server the endpoint's adapter serves (Spec 051 §6). No credentials, query string or fragment. */
+    /** The https address of the read-only MCP server the endpoint's adapter serves. No credentials, query string or fragment. */
     adapterMcpUrl?: string | undefined;
-    /** Per event type, the payload path holding the key of an entity in this endpoint's adapter (Spec 051 §5). */
+    /** Per event type, the payload path holding the key of an entity in this endpoint's adapter. */
     recordBindings?: RecordBinding[];
-    /** Per event type, the payload paths an approval request may name as wrong, each with an optional evidence source (Spec 051 §4). A body without the list stores none. */
+    /** Per event type, the payload paths an approval request may name as wrong, each with an optional evidence source. A body without the list stores none. */
     correctionSettings?: CorrectionSetting[];
-    /** How long an approval request on this endpoint waits for a decision, in hours (Spec 051 §3.6). Null or omitted is three days. */
+    /** How long an approval request on this endpoint waits for a decision, in hours. Null or omitted is three days. */
     approvalExpiryHours?: number | undefined;
 
     [key: string]: any;
@@ -14906,19 +14906,19 @@ export interface IMetadata {
     endpointOwnerEmail?: string;
     technicalContacts?: TechnicalContact[];
     subscriptionStatus?: string;
-    /** The business system the endpoint's adapter integrates, at most 200 characters (Spec 044 Phase 3). */
+    /** The business system the endpoint's adapter integrates, at most 200 characters. */
     sourceSystem?: string | undefined;
-    /** The https address of the adapter's repository, where agents file adapter defects (Spec 044 Phase 3). No credentials, query string or fragment. */
+    /** The https address of the adapter's repository, where agents file adapter defects. No credentials, query string or fragment. */
     repositoryUrl?: string | undefined;
-    /** The issue tracker as an https link template containing {ticketId}. Overrides the site's ticket link for this endpoint (Spec 044 Phase 3). */
+    /** The issue tracker as an https link template containing {ticketId}. Overrides the site's ticket link for this endpoint. */
     ticketLinkTemplate?: string | undefined;
-    /** The https address of the read-only MCP server the endpoint's adapter serves (Spec 051 §6). No credentials, query string or fragment. */
+    /** The https address of the read-only MCP server the endpoint's adapter serves. No credentials, query string or fragment. */
     adapterMcpUrl?: string | undefined;
-    /** Per event type, the payload path holding the key of an entity in this endpoint's adapter (Spec 051 §5). */
+    /** Per event type, the payload path holding the key of an entity in this endpoint's adapter. */
     recordBindings?: RecordBinding[];
-    /** Per event type, the payload paths an approval request may name as wrong, each with an optional evidence source (Spec 051 §4). A body without the list stores none. */
+    /** Per event type, the payload paths an approval request may name as wrong, each with an optional evidence source. A body without the list stores none. */
     correctionSettings?: CorrectionSetting[];
-    /** How long an approval request on this endpoint waits for a decision, in hours (Spec 051 §3.6). Null or omitted is three days. */
+    /** How long an approval request on this endpoint waits for a decision, in hours. Null or omitted is three days. */
     approvalExpiryHours?: number | undefined;
 
     [key: string]: any;
@@ -14983,7 +14983,7 @@ export interface ITechnicalContact {
     [key: string]: any;
 }
 
-/** The value at payloadPath in messages of eventTypeId is the key of entity in this endpoint's adapter (Spec 051 §5). */
+/** The value at payloadPath in messages of eventTypeId is the key of entity in this endpoint's adapter. */
 export class RecordBinding implements IRecordBinding {
     eventTypeId?: string;
     /** A dotted JSON path such as $.AccountId. No wildcards, indexes or filters. */
@@ -15041,7 +15041,7 @@ export class RecordBinding implements IRecordBinding {
     }
 }
 
-/** The value at payloadPath in messages of eventTypeId is the key of entity in this endpoint's adapter (Spec 051 §5). */
+/** The value at payloadPath in messages of eventTypeId is the key of entity in this endpoint's adapter. */
 export interface IRecordBinding {
     eventTypeId?: string;
     /** A dotted JSON path such as $.AccountId. No wildcards, indexes or filters. */
@@ -15052,7 +15052,7 @@ export interface IRecordBinding {
     [key: string]: any;
 }
 
-/** The value at payloadPath in messages of eventTypeId may be named as wrong in an approval request (Spec 051 §4). The path names one value that is not sensitive. The evidence source, when set, is a field of the record that this event type's record binding at evidenceRecordPath identifies. */
+/** The value at payloadPath in messages of eventTypeId may be named as wrong in an approval request. The path names one value that is not sensitive. The evidence source, when set, is a field of the record that this event type's record binding at evidenceRecordPath identifies. */
 export class CorrectionSetting implements ICorrectionSetting {
     eventTypeId?: string;
     /** A dotted JSON path to one value, such as $.CountryCode. No wildcards, indexes or filters. */
@@ -15114,7 +15114,7 @@ export class CorrectionSetting implements ICorrectionSetting {
     }
 }
 
-/** The value at payloadPath in messages of eventTypeId may be named as wrong in an approval request (Spec 051 §4). The path names one value that is not sensitive. The evidence source, when set, is a field of the record that this event type's record binding at evidenceRecordPath identifies. */
+/** The value at payloadPath in messages of eventTypeId may be named as wrong in an approval request. The path names one value that is not sensitive. The evidence source, when set, is a field of the record that this event type's record binding at evidenceRecordPath identifies. */
 export interface ICorrectionSetting {
     eventTypeId?: string;
     /** A dotted JSON path to one value, such as $.CountryCode. No wildcards, indexes or filters. */
@@ -17337,7 +17337,7 @@ export class ServiceBusSubscriptionInfo implements IServiceBusSubscriptionInfo {
     missingRuleNames?: string[];
     /** Rules the platform topology can put back, and therefore the only ones safe to offer as a reversible detach. */
     detachableRuleNames?: string[];
-    /** The routing-key filter (Spec 045) of each forward rule that has one, read back from the live rule. Rules that take every key are absent. */
+    /** The routing-key filter of each forward rule that has one, read back from the live rule. Rules that take every key are absent. */
     ruleRouting?: SubscriptionRuleRouting[];
     /** Whether the platform has a recipe to rebuild this subscription after deletion */
     canRecreate?: boolean;
@@ -17473,7 +17473,7 @@ export interface IServiceBusSubscriptionInfo {
     missingRuleNames?: string[];
     /** Rules the platform topology can put back, and therefore the only ones safe to offer as a reversible detach. */
     detachableRuleNames?: string[];
-    /** The routing-key filter (Spec 045) of each forward rule that has one, read back from the live rule. Rules that take every key are absent. */
+    /** The routing-key filter of each forward rule that has one, read back from the live rule. Rules that take every key are absent. */
     ruleRouting?: SubscriptionRuleRouting[];
     /** Whether the platform has a recipe to rebuild this subscription after deletion */
     canRecreate?: boolean;
@@ -19220,7 +19220,7 @@ export class FailedInsightsOverview implements IFailedInsightsOverview {
     causeGroups?: InsightGroup[] | undefined;
     /** Occurrences grouped by saved recovery guidance. Null unless enrichment is available. */
     guidanceGroups?: InsightGroup[] | undefined;
-    /** Occurrences grouped by the fault origin agents recorded (Spec 044 Phase 3) - source_data, adapter_code, target_system, configuration, platform, unknown - plus notAssessed (question set version 1), uncertain, notAnalyzed and notEligible. Null unless enrichment is available. */
+    /** Occurrences grouped by the fault origin agents recorded - source_data, adapter_code, target_system, configuration, platform, unknown - plus notAssessed (question set version 1), uncertain, notAnalyzed and notEligible. Null unless enrichment is available. */
     faultOriginGroups?: InsightGroup[] | undefined;
 
     [key: string]: any;
@@ -19355,7 +19355,7 @@ export interface IFailedInsightsOverview {
     causeGroups?: InsightGroup[] | undefined;
     /** Occurrences grouped by saved recovery guidance. Null unless enrichment is available. */
     guidanceGroups?: InsightGroup[] | undefined;
-    /** Occurrences grouped by the fault origin agents recorded (Spec 044 Phase 3) - source_data, adapter_code, target_system, configuration, platform, unknown - plus notAssessed (question set version 1), uncertain, notAnalyzed and notEligible. Null unless enrichment is available. */
+    /** Occurrences grouped by the fault origin agents recorded - source_data, adapter_code, target_system, configuration, platform, unknown - plus notAssessed (question set version 1), uncertain, notAnalyzed and notEligible. Null unless enrichment is available. */
     faultOriginGroups?: InsightGroup[] | undefined;
 
     [key: string]: any;
@@ -19462,7 +19462,7 @@ export class InsightGroup implements IInsightGroup {
     coverage?: InsightsCoverage | undefined;
     endpoints?: string[];
     eventTypes?: string[];
-    /** The publishing endpoints of the group's failures with their counts, most first (Spec 044 Phase 3) - the data-quality view for a source's owner. */
+    /** The publishing endpoints of the group's failures with their counts, most first - the data-quality view for a source's owner. */
     sources?: InsightSourceCount[] | undefined;
     latestOccurrence?: moment.Moment;
     /** The group's most frequent error patterns, at most the configured limit. */
@@ -19575,7 +19575,7 @@ export interface IInsightGroup {
     coverage?: InsightsCoverage | undefined;
     endpoints?: string[];
     eventTypes?: string[];
-    /** The publishing endpoints of the group's failures with their counts, most first (Spec 044 Phase 3) - the data-quality view for a source's owner. */
+    /** The publishing endpoints of the group's failures with their counts, most first - the data-quality view for a source's owner. */
     sources?: InsightSourceCount[] | undefined;
     latestOccurrence?: moment.Moment;
     /** The group's most frequent error patterns, at most the configured limit. */
@@ -22143,7 +22143,7 @@ export interface IAccessControlSet {
 
 export class RoleEntry implements IRoleEntry {
     role!: RoleEntryRole;
-    /** An email address, an Entra object id, or agent:<agentId> for an MCP agent key's agent (Spec 052). An agent: entry is refused with 400 on the owner and piiReader lists. */
+    /** An email address, an Entra object id, or agent:<agentId> for an MCP agent key's agent. An agent: entry is refused with 400 on the owner and piiReader lists. */
     entry!: string;
     /** On a grant, an optional name for the entry, such as what an object id is for. Omit it to keep the current name; send an empty string to remove it. The name belongs to the entry in this scope, so it is shared by the entry's roles and dropped when its last role is revoked. Ignored on revoke. */
     label?: string | undefined;
@@ -22200,7 +22200,7 @@ export class RoleEntry implements IRoleEntry {
 
 export interface IRoleEntry {
     role: RoleEntryRole;
-    /** An email address, an Entra object id, or agent:<agentId> for an MCP agent key's agent (Spec 052). An agent: entry is refused with 400 on the owner and piiReader lists. */
+    /** An email address, an Entra object id, or agent:<agentId> for an MCP agent key's agent. An agent: entry is refused with 400 on the owner and piiReader lists. */
     entry: string;
     /** On a grant, an optional name for the entry, such as what an object id is for. Omit it to keep the current name; send an empty string to remove it. The name belongs to the entry in this scope, so it is shared by the entry's roles and dropped when its last role is revoked. Ignored on revoke. */
     label?: string | undefined;
@@ -22565,7 +22565,7 @@ export interface IAuditSettings {
     [key: string]: any;
 }
 
-/** The site Owner's MCP access policy (Spec 037). It can only narrow what the deployment, Entra scopes and NimBus roles allow. */
+/** The site Owner's MCP access policy. It can only narrow what the deployment, Entra scopes and NimBus roles allow. */
 export class McpAccessSettings implements IMcpAccessSettings {
     /** Read-only. Null when nothing was saved. */
     revision?: string | undefined;
@@ -22576,17 +22576,17 @@ export class McpAccessSettings implements IMcpAccessSettings {
     enabled?: boolean;
     capabilities?: McpCapabilities;
     allowWorkloads?: boolean;
-    /** Whether workloads with the Nimbus.Workload.Classify app role may record failure classifications (Spec 044). Effective only while allowWorkloads is on. Default false. */
+    /** Whether workloads with the Nimbus.Workload.Classify app role may record failure classifications. Effective only while allowWorkloads is on. Default false. */
     allowWorkloadClassification?: boolean;
-    /** Whether workloads with the Nimbus.Workload.Resubmit app role may resubmit failed messages unattended (Spec 044 Phase 2), within the budget and per-message cap. Effective only while allowWorkloads is on and the operation journal is available. There is no workload switch for skip. Default false. */
+    /** Whether workloads with the Nimbus.Workload.Resubmit app role may resubmit failed messages unattended, within the budget and per-message cap. Effective only while allowWorkloads is on and the operation journal is available. There is no workload switch for skip. Default false. */
     allowWorkloadResubmit?: boolean;
-    /** Whether workloads with the Nimbus.Workload.Annotate app role may mark messages reported with a ticket id (Spec 044 Phase 3). Changes nothing on the bus. Default false. */
+    /** Whether workloads with the Nimbus.Workload.Annotate app role may mark messages reported with a ticket id. Changes nothing on the bus. Default false. */
     allowWorkloadAnnotation?: boolean;
-    /** Whether agent API keys issued for MCP may connect as unattended workloads (Spec 052). Effective only while allowWorkloads is on and the deployment allows keys. Default false; an omitted value saves false. */
+    /** Whether agent API keys issued for MCP may connect as unattended workloads. Effective only while allowWorkloads is on and the deployment allows keys. Default false; an omitted value saves false. */
     allowAgentKeys?: boolean;
-    /** Whether workloads with the Nimbus.Workload.RequestApproval app role may file approval requests (Spec 051). A request changes no message; a person supplies the corrected values and decides. Effective only while allowWorkloads is on. Default false; an omitted value saves false. */
+    /** Whether workloads with the Nimbus.Workload.RequestApproval app role may file approval requests. A request changes no message; a person supplies the corrected values and decides. Effective only while allowWorkloads is on. Default false; an omitted value saves false. */
     allowWorkloadApprovalRequests?: boolean;
-    /** The https address of a Teams webhook that is told when an approval request is filed (Spec 051). The message carries the endpoint, the event type and a link to the inbox, never a payload or evidence. Null or omitted sets none; the endpoint's mail subscribers are told instead. */
+    /** The https address of a Teams webhook that is told when an approval request is filed. The message carries the endpoint, the event type and a link to the inbox, never a payload or evidence. Null or omitted sets none; the endpoint's mail subscribers are told instead. */
     approvalWebhookUrl?: string | undefined;
     /** Resubmits each workload client may make in a rolling 24 hours, 0-500. Null on a save keeps the default (20). */
     workloadResubmitsPerDay?: number | undefined;
@@ -22677,7 +22677,7 @@ export class McpAccessSettings implements IMcpAccessSettings {
     }
 }
 
-/** The site Owner's MCP access policy (Spec 037). It can only narrow what the deployment, Entra scopes and NimBus roles allow. */
+/** The site Owner's MCP access policy. It can only narrow what the deployment, Entra scopes and NimBus roles allow. */
 export interface IMcpAccessSettings {
     /** Read-only. Null when nothing was saved. */
     revision?: string | undefined;
@@ -22688,17 +22688,17 @@ export interface IMcpAccessSettings {
     enabled?: boolean;
     capabilities?: McpCapabilities;
     allowWorkloads?: boolean;
-    /** Whether workloads with the Nimbus.Workload.Classify app role may record failure classifications (Spec 044). Effective only while allowWorkloads is on. Default false. */
+    /** Whether workloads with the Nimbus.Workload.Classify app role may record failure classifications. Effective only while allowWorkloads is on. Default false. */
     allowWorkloadClassification?: boolean;
-    /** Whether workloads with the Nimbus.Workload.Resubmit app role may resubmit failed messages unattended (Spec 044 Phase 2), within the budget and per-message cap. Effective only while allowWorkloads is on and the operation journal is available. There is no workload switch for skip. Default false. */
+    /** Whether workloads with the Nimbus.Workload.Resubmit app role may resubmit failed messages unattended, within the budget and per-message cap. Effective only while allowWorkloads is on and the operation journal is available. There is no workload switch for skip. Default false. */
     allowWorkloadResubmit?: boolean;
-    /** Whether workloads with the Nimbus.Workload.Annotate app role may mark messages reported with a ticket id (Spec 044 Phase 3). Changes nothing on the bus. Default false. */
+    /** Whether workloads with the Nimbus.Workload.Annotate app role may mark messages reported with a ticket id. Changes nothing on the bus. Default false. */
     allowWorkloadAnnotation?: boolean;
-    /** Whether agent API keys issued for MCP may connect as unattended workloads (Spec 052). Effective only while allowWorkloads is on and the deployment allows keys. Default false; an omitted value saves false. */
+    /** Whether agent API keys issued for MCP may connect as unattended workloads. Effective only while allowWorkloads is on and the deployment allows keys. Default false; an omitted value saves false. */
     allowAgentKeys?: boolean;
-    /** Whether workloads with the Nimbus.Workload.RequestApproval app role may file approval requests (Spec 051). A request changes no message; a person supplies the corrected values and decides. Effective only while allowWorkloads is on. Default false; an omitted value saves false. */
+    /** Whether workloads with the Nimbus.Workload.RequestApproval app role may file approval requests. A request changes no message; a person supplies the corrected values and decides. Effective only while allowWorkloads is on. Default false; an omitted value saves false. */
     allowWorkloadApprovalRequests?: boolean;
-    /** The https address of a Teams webhook that is told when an approval request is filed (Spec 051). The message carries the endpoint, the event type and a link to the inbox, never a payload or evidence. Null or omitted sets none; the endpoint's mail subscribers are told instead. */
+    /** The https address of a Teams webhook that is told when an approval request is filed. The message carries the endpoint, the event type and a link to the inbox, never a payload or evidence. Null or omitted sets none; the endpoint's mail subscribers are told instead. */
     approvalWebhookUrl?: string | undefined;
     /** Resubmits each workload client may make in a rolling 24 hours, 0-500. Null on a save keeps the default (20). */
     workloadResubmitsPerDay?: number | undefined;
@@ -22718,11 +22718,11 @@ export class McpCapabilities implements IMcpCapabilities {
     classify?: boolean;
     resubmit?: boolean;
     skip?: boolean;
-    /** nimbus_settle_handoff (Spec 035 Phase 3). Off unless a site Owner turns it on; a missing value is off. */
+    /** nimbus_settle_handoff. Off unless a site Owner turns it on; a missing value is off. */
     settleHandoffs?: boolean;
-    /** nimbus_reprocess_deferred and nimbus_skip_deferred_tracking (Spec 035 Phase 3). Off unless a site Owner turns it on; a missing value is off. */
+    /** nimbus_reprocess_deferred and nimbus_skip_deferred_tracking. Off unless a site Owner turns it on; a missing value is off. */
     recoverDeferred?: boolean;
-    /** nimbus_resubmit_with_changes (Spec 035 Phase 3). Off unless a site Owner turns it on; a missing value is off. */
+    /** nimbus_resubmit_with_changes. Off unless a site Owner turns it on; a missing value is off. */
     editPayloads?: boolean;
 
     [key: string]: any;
@@ -22791,11 +22791,11 @@ export interface IMcpCapabilities {
     classify?: boolean;
     resubmit?: boolean;
     skip?: boolean;
-    /** nimbus_settle_handoff (Spec 035 Phase 3). Off unless a site Owner turns it on; a missing value is off. */
+    /** nimbus_settle_handoff. Off unless a site Owner turns it on; a missing value is off. */
     settleHandoffs?: boolean;
-    /** nimbus_reprocess_deferred and nimbus_skip_deferred_tracking (Spec 035 Phase 3). Off unless a site Owner turns it on; a missing value is off. */
+    /** nimbus_reprocess_deferred and nimbus_skip_deferred_tracking. Off unless a site Owner turns it on; a missing value is off. */
     recoverDeferred?: boolean;
-    /** nimbus_resubmit_with_changes (Spec 035 Phase 3). Off unless a site Owner turns it on; a missing value is off. */
+    /** nimbus_resubmit_with_changes. Off unless a site Owner turns it on; a missing value is off. */
     editPayloads?: boolean;
 
     [key: string]: any;
@@ -23302,7 +23302,7 @@ export class McpDeployment implements IMcpDeployment {
     authority?: string | undefined;
     allowedOrigins?: string[];
     rateLimitsEnabled?: boolean;
-    /** Whether the deployment accepts agent API keys on /mcp (NimBus__Mcp__AgentKeys__Enabled, Spec 052). Keys also need the Owner's switch. */
+    /** Whether the deployment accepts agent API keys on /mcp (NimBus__Mcp__AgentKeys__Enabled). Keys also need the Owner's switch. */
     agentKeysEnabled?: boolean;
     requestLimit?: McpWindowLimit;
     mutationLimit?: McpWindowLimit;
@@ -23409,7 +23409,7 @@ export interface IMcpDeployment {
     authority?: string | undefined;
     allowedOrigins?: string[];
     rateLimitsEnabled?: boolean;
-    /** Whether the deployment accepts agent API keys on /mcp (NimBus__Mcp__AgentKeys__Enabled, Spec 052). Keys also need the Owner's switch. */
+    /** Whether the deployment accepts agent API keys on /mcp (NimBus__Mcp__AgentKeys__Enabled). Keys also need the Owner's switch. */
     agentKeysEnabled?: boolean;
     requestLimit?: McpWindowLimit;
     mutationLimit?: McpWindowLimit;
@@ -23757,7 +23757,7 @@ export interface IApprovalSummary {
     [key: string]: any;
 }
 
-/** An approval request with its suspect fields (Spec 051 §3.5). It repeats the members of ApprovalSummary and does not derive from it: the generated client leaves an inherited date as text. */
+/** An approval request with its suspect fields. It repeats the members of ApprovalSummary and does not derive from it: the generated client leaves an inherited date as text. */
 export class ApprovalDetail implements IApprovalDetail {
     requestId?: string;
     endpointId?: string;
@@ -23882,7 +23882,7 @@ export class ApprovalDetail implements IApprovalDetail {
     }
 }
 
-/** An approval request with its suspect fields (Spec 051 §3.5). It repeats the members of ApprovalSummary and does not derive from it: the generated client leaves an inherited date as text. */
+/** An approval request with its suspect fields. It repeats the members of ApprovalSummary and does not derive from it: the generated client leaves an inherited date as text. */
 export interface IApprovalDetail {
     requestId?: string;
     endpointId?: string;
@@ -24392,7 +24392,7 @@ export enum AgentApiKeyStatus {
     Expired = "expired",
 }
 
-/** An issued agent API key (Spec 039). Never carries the secret. */
+/** An issued agent API key. Never carries the secret. */
 export class AgentApiKeyInfo implements IAgentApiKeyInfo {
     keyId?: string;
     /** The non-secret start of the key, nbak_<keyId>, to recognise it. */
@@ -24485,7 +24485,7 @@ export class AgentApiKeyInfo implements IAgentApiKeyInfo {
     }
 }
 
-/** An issued agent API key (Spec 039). Never carries the secret. */
+/** An issued agent API key. Never carries the secret. */
 export interface IAgentApiKeyInfo {
     keyId?: string;
     /** The non-secret start of the key, nbak_<keyId>, to recognise it. */
@@ -24509,13 +24509,13 @@ export interface IAgentApiKeyInfo {
     [key: string]: any;
 }
 
-/** Where a key authenticates, fixed when it is issued (Spec 052). agentApi is /api/v1/agent/*; mcp is /mcp as an unattended workload. */
+/** Where a key authenticates, fixed when it is issued. agentApi is /api/v1/agent/*; mcp is /mcp as an unattended workload. */
 export enum AgentApiKeyUse {
     AgentApi = "agentApi",
     Mcp = "mcp",
 }
 
-/** The most an mcp key may do (Spec 052). Observe is implied. Each permission still needs its switch in the MCP access policy, and a key never skips, reads payloads or uses the delegated-only tools. */
+/** The most an mcp key may do. Observe is implied. Each permission still needs its switch in the MCP access policy, and a key never skips, reads payloads or uses the delegated-only tools. */
 export class AgentApiKeyMcpGrant implements IAgentApiKeyMcpGrant {
     /** Record failure classifications. */
     classify?: boolean;
@@ -24578,7 +24578,7 @@ export class AgentApiKeyMcpGrant implements IAgentApiKeyMcpGrant {
     }
 }
 
-/** The most an mcp key may do (Spec 052). Observe is implied. Each permission still needs its switch in the MCP access policy, and a key never skips, reads payloads or uses the delegated-only tools. */
+/** The most an mcp key may do. Observe is implied. Each permission still needs its switch in the MCP access policy, and a key never skips, reads payloads or uses the delegated-only tools. */
 export interface IAgentApiKeyMcpGrant {
     /** Record failure classifications. */
     classify?: boolean;
@@ -25267,7 +25267,7 @@ export class MonitorFeedEndpoint implements IMonitorFeedEndpoint {
     blockedSessionCount?: number | undefined;
     heartbeat?: MonitorFeedHeartbeat;
     acknowledgement?: MonitorAcknowledgement;
-    /** Whether an alert rule on the endpoint is firing (Spec 053 Phase 3). Never which rule. Null when the store has no alert rules or they couldn't be read. */
+    /** Whether an alert rule on the endpoint is firing. Never which rule. Null when the store has no alert rules or they couldn't be read. */
     alertRuleFiring?: boolean | undefined;
 
     [key: string]: any;
@@ -25330,7 +25330,7 @@ export interface IMonitorFeedEndpoint {
     blockedSessionCount?: number | undefined;
     heartbeat?: MonitorFeedHeartbeat;
     acknowledgement?: MonitorAcknowledgement;
-    /** Whether an alert rule on the endpoint is firing (Spec 053 Phase 3). Never which rule. Null when the store has no alert rules or they couldn't be read. */
+    /** Whether an alert rule on the endpoint is firing. Never which rule. Null when the store has no alert rules or they couldn't be read. */
     alertRuleFiring?: boolean | undefined;
 
     [key: string]: any;
@@ -25913,7 +25913,7 @@ export class McpActivityItem implements IMcpActivityItem {
     auditor?: string | undefined;
     /** The client application, or agent:<agentId> for an MCP agent key. */
     clientId?: string | undefined;
-    /** The MCP agent key the call came with (Spec 052); null for Entra callers. */
+    /** The MCP agent key the call came with; null for Entra callers. */
     agentKeyId?: string | undefined;
     /** The operator's reason, or the refusal reason. */
     reason?: string | undefined;
@@ -25994,7 +25994,7 @@ export interface IMcpActivityItem {
     auditor?: string | undefined;
     /** The client application, or agent:<agentId> for an MCP agent key. */
     clientId?: string | undefined;
-    /** The MCP agent key the call came with (Spec 052); null for Entra callers. */
+    /** The MCP agent key the call came with; null for Entra callers. */
     agentKeyId?: string | undefined;
     /** The operator's reason, or the refusal reason. */
     reason?: string | undefined;

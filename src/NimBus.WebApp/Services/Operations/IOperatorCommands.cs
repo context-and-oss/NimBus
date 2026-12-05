@@ -6,7 +6,7 @@ namespace NimBus.WebApp.Services.Operations;
 
 /// <summary>
 /// The one path for operator commands that change a tracked message, shared by the Web UI's
-/// REST API and the operator MCP server (Spec 035 Phase 2a). Every command re-checks the
+/// REST API and the operator MCP server. Every command re-checks the
 /// caller's role against fresh access-control lists, claims the row atomically at the version
 /// it was decided against, records an audit row, and only then sends anything. Two callers
 /// acting on the same version can therefore never both send a command.
@@ -54,8 +54,7 @@ public interface IOperatorCommands
         string? ticketId, OperatorCommandContext context);
 
     /// <summary>
-    /// Marks an event reported under <paramref name="ticketId"/> only when it is unmarked (Spec 051
-    /// §9). A marker under the same ticket is <see cref="OperatorCommandStatus.Accepted"/> and left
+    /// Marks an event reported under <paramref name="ticketId"/> only when it is unmarked. A marker under the same ticket is <see cref="OperatorCommandStatus.Accepted"/> and left
     /// as it is; one under another ticket, or reported without a ticket, is
     /// <see cref="OperatorCommandStatus.Conflict"/> with that ticket in
     /// <see cref="OperatorCommandResult.TicketId"/>, and left as it is. The role check, ticket
@@ -78,7 +77,7 @@ public enum OperatorChannel
     Mcp,
 
     /// <summary>
-    /// An approved approval request (Spec 051 §3.6): a caller asked over MCP, a person decided in
+    /// An approved approval request: a caller asked over MCP, a person decided in
     /// the Web UI, and NimBus carries it out. It acts on what the MCP server acts on.
     /// </summary>
     Approval,
@@ -121,10 +120,10 @@ public enum OperatorCommandStatus
 /// <param name="IdempotencyKey">The caller's idempotency key, recorded for correlation.</param>
 /// <param name="ClientId">The OAuth client application, when known.</param>
 /// <param name="Journal">
-/// The operation journal entry the command reports its progress to (Spec 044 Phase 2), or null
+/// The operation journal entry the command reports its progress to, or null
 /// for an unjournaled command (the Web UI, or a deployment without a journal store).
 /// </param>
-/// <param name="AgentKeyId">The MCP agent key that issued the command (Spec 052 §6.9), recorded in its audit row.</param>
+/// <param name="AgentKeyId">The MCP agent key that issued the command, recorded in its audit row.</param>
 public sealed record OperatorCommandContext(
     OperatorChannel Channel,
     string? Reason = null,
@@ -134,7 +133,7 @@ public sealed record OperatorCommandContext(
     string? AgentKeyId = null)
 {
     /// <summary>
-    /// The person who decided this command earlier, as audited (Spec 051 §3.6). Their role was
+    /// The person who decided this command earlier, as audited. Their role was
     /// checked when they decided, so the command does not check the current principal again, and
     /// it is audited under this name. It lets the background task carry out an approved request
     /// whose own request stopped, where there is no principal. Null for every other command.

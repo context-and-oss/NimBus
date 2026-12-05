@@ -8,7 +8,7 @@ using NimBus.MessageStore.Abstractions;
 namespace NimBus.MessageStore.CosmosDb.Tests;
 
 /// <summary>
-/// Spec 030: non-terminal writes of a guarded message type go through the read + ETag replace
+/// Non-terminal writes of a guarded message type go through the read + ETag replace
 /// path instead of the unconditional upsert. The conformance suite proves the rule's outcomes
 /// against a live emulator; these tests prove the wire mechanics — which calls are made, with
 /// which preconditions, and how 404 / 409 / 412 are handled.

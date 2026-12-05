@@ -19,7 +19,7 @@ using NimBus.WebApp.Services.Operations;
 namespace NimBus.WebApp.Tests;
 
 /// <summary>
-/// The operation journal's crash and retry handling (Spec 044 Phase 2, Spec 035 Phase 2b): a
+/// The operation journal's crash and retry handling: a
 /// command a crashed request left behind is repaired from what the journal recorded before each
 /// step, dispatch is confirmed from the Resolver's stored copy of the command, and nothing is
 /// ever republished.

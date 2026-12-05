@@ -1,4 +1,4 @@
-// Domain model for the Live Flow page (spec 020, Phase 1). Three modules share
+// Domain model for the Live Flow page. Three modules share
 // these shapes: derive-deltas (pure snapshot diffing), layout (pure positioning),
 // and the animator/page (rendering). Derivation is deliberately layout-agnostic —
 // it emits semantic events keyed by endpoint; the page resolves them onto
@@ -157,7 +157,7 @@ export interface FlowCounters {
 }
 
 // ---------------------------------------------------------------------------
-// Constants (spec FR-007/FR-009; deliberately not user-configurable in v1)
+// Constants (deliberately not user-configurable in v1)
 // ---------------------------------------------------------------------------
 
 export const MAX_INFLIGHT_DOTS = 60;

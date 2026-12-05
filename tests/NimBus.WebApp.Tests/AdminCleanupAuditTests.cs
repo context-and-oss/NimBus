@@ -285,14 +285,14 @@ public sealed class AdminCleanupAuditTests
         Assert.AreEqual(44, (int)MessageAuditType.DashboardTokenRemoved);
         // Endpoint metadata changes were appended after that.
         Assert.AreEqual(45, (int)MessageAuditType.UpdateEndpointMetadata);
-        // The MCP deferred reprocess (Spec 035 Phase 3) was appended after that.
+        // The MCP deferred reprocess was appended after that.
         Assert.AreEqual(46, (int)MessageAuditType.ReprocessDeferred);
-        // Alert rule changes (Spec 053) were appended after that.
+        // Alert rule changes were appended after that.
         Assert.AreEqual(47, (int)MessageAuditType.AlertRuleCreated);
         Assert.AreEqual(49, (int)MessageAuditType.AlertRuleDeleted);
-        // Erasure records (Spec 049) were appended after that.
+        // Erasure records were appended after that.
         Assert.AreEqual(50, (int)MessageAuditType.EraseEvent);
-        // Approval requests (Spec 051 §3) were appended after that.
+        // Approval requests were appended after that.
         Assert.AreEqual(51, (int)MessageAuditType.ApprovalRequested);
         Assert.AreEqual(52, (int)MessageAuditType.ApprovalDecided);
         Assert.AreEqual(MessageAuditType.ApprovalDecided, Enum.GetValues<MessageAuditType>().Max());

@@ -93,14 +93,14 @@ public abstract class MetricsStoreConformanceTests
         Assert.AreEqual(Id("msg-insight"), row.MessageId);
         // With EventId it forms the stored event id ({EventId}_{SessionId}) that GetEventsByIds needs.
         Assert.AreEqual("session-1", row.SessionId);
-        // Spec 044 Phase 3: the publisher, for grouping source-data failures by source.
+        // The publisher, for grouping source-data failures by source.
         Assert.AreEqual(Id("publisher"), row.OriginatingFrom);
     }
 
     [TestMethod]
     public async Task GetFailedMessageInsights_rows_resolve_their_current_event_through_the_stored_id()
     {
-        // Spec 043 §4.3: the drill-down reads current status with GetEventsByIds, which is only
+        // The drill-down reads current status with GetEventsByIds, which is only
         // guaranteed for stored ids ({EventId}_{SessionId}); a bare EventId finds nothing on Cosmos.
         var store = CreateStore();
         var from = DateTime.UtcNow.AddHours(-1);
@@ -120,7 +120,7 @@ public abstract class MetricsStoreConformanceTests
     [TestMethod]
     public async Task GetFailedMessageInsights_returns_one_row_per_failed_attempt_with_its_message_id()
     {
-        // Spec 043 §4.1: the counting unit is a failed attempt, identified by its exact MessageId,
+        // The counting unit is a failed attempt, identified by its exact MessageId,
         // so an event that failed twice yields two rows that classifications can join to.
         var store = CreateStore();
         var from = DateTime.UtcNow.AddHours(-1);

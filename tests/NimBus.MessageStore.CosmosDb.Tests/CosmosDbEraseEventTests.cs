@@ -13,7 +13,7 @@ using NimBus.MessageStore.Abstractions;
 
 namespace NimBus.MessageStore.CosmosDb.Tests;
 
-/// <summary>Spec 049 on Cosmos DB: failed writes and source retention, which the conformance suite can't reach.</summary>
+/// <summary>Event erasure on Cosmos DB: failed writes and source retention, which the conformance suite can't reach.</summary>
 [TestClass]
 public sealed class CosmosDbEraseEventTests
 {

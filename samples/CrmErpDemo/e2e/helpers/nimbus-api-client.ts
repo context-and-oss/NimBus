@@ -79,7 +79,7 @@ export interface AlertSubscriptionCreated {
   signingSecret?: string | null;
 }
 
-/** An alert rule request (Spec 053): the failure backlog on the endpoint reaching a threshold. */
+/** An alert rule request: the failure backlog on the endpoint reaching a threshold. */
 export interface AlertRuleRequest {
   name: string;
   enabled: boolean;
@@ -178,7 +178,7 @@ export class NimBusApiClient {
     return (await res.json()) as AlertSubscriptionCreated;
   }
 
-  /** Create an alert rule on the endpoint (Spec 053). Returns the rule and each new webhook target's secret. */
+  /** Create an alert rule on the endpoint. Returns the rule and each new webhook target's secret. */
   async createAlertRule(endpointId: string, rule: AlertRuleRequest): Promise<AlertRuleSaved> {
     const res = await this.api.post(`/api/v1/endpoint/${endpointId}/alert-rules`, { data: rule });
     if (!res.ok()) throw new Error(`NimBus create alert rule → ${await describeFailure(res)}`);

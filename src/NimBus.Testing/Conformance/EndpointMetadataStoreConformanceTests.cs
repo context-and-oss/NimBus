@@ -398,10 +398,10 @@ public abstract class EndpointMetadataStoreConformanceTests
         Assert.IsTrue(defaults.Capabilities.Skip);
         Assert.IsFalse(
             defaults.Capabilities.SettleHandoffs || defaults.Capabilities.RecoverDeferred || defaults.Capabilities.EditPayloads,
-            "The recovery capabilities are off until an Owner turns them on (Spec 035 Phase 3).");
-        Assert.IsFalse(defaults.AllowWorkloadClassification, "Workload recording is off until an Owner turns it on (Spec 044 §6.6).");
-        Assert.IsFalse(defaults.AllowWorkloadResubmit, "Unattended resubmits are off until an Owner turns them on (Spec 044 Phase 2).");
-        Assert.IsFalse(defaults.AllowAgentKeys, "Agent API keys on /mcp are off until an Owner turns them on (Spec 052).");
+            "The recovery capabilities are off until an Owner turns them on.");
+        Assert.IsFalse(defaults.AllowWorkloadClassification, "Workload recording is off until an Owner turns it on.");
+        Assert.IsFalse(defaults.AllowWorkloadResubmit, "Unattended resubmits are off until an Owner turns them on.");
+        Assert.IsFalse(defaults.AllowAgentKeys, "Agent API keys on /mcp are off until an Owner turns them on.");
         Assert.AreEqual(McpAccessSettings.DefaultWorkloadResubmitsPerDay, defaults.WorkloadResubmitsPerDay);
         Assert.AreEqual(McpAccessSettings.DefaultWorkloadResubmitsPerMessage, defaults.WorkloadResubmitsPerMessage);
     }
@@ -826,7 +826,7 @@ public abstract class EndpointMetadataStoreConformanceTests
         Assert.AreEqual(T0.AddHours(1).Ticks, revoked.RevokedAtUtc!.Value.Ticks);
         Assert.AreEqual("owner@example.com", revoked.RevokedBy);
 
-        // Spec 052: an MCP key keeps its use, grant and predecessor.
+        // An MCP key keeps its use, grant and predecessor.
         var mcp = stored.Keys.Single(k => k.KeyId == "yzabcdefghij");
         Assert.AreEqual(AgentApiKeyUse.Mcp, mcp.Use);
         Assert.IsNotNull(mcp.Mcp);

@@ -24,18 +24,18 @@ namespace NimBus.Testing.Conformance;
 /// </summary>
 public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHistoryStore, ISubscriptionNotificationStore, IMonitorMetricsStore, IDashboardTokenStore, IOperatorOperationStore, IAlertRuleStore, IAlertSignalStore, IApprovalRequestStore
 {
-    // The operator operation journal (Spec 044 Phase 2), kept in its own class.
+    // The operator operation journal, kept in its own class.
     private readonly InMemoryOperatorOperationStore _operations = new();
     private readonly InMemoryApprovalRequestStore _approvals = new();
 
-    // Alert rules and the evaluator lease (Spec 053), kept in their own class.
+    // Alert rules and the evaluator lease, kept in their own class.
     private readonly InMemoryAlertRuleStore _alertRules = new();
 
     private readonly ConcurrentDictionary<(string Endpoint, string EventId, string Session), UnresolvedEvent> _events = new();
     // Rows archived by TryArchiveUnresolvedEvent, kept so TryRestoreArchivedEvent can put them back.
     private readonly ConcurrentDictionary<(string Endpoint, string EventId, string Session), UnresolvedEvent> _archived = new();
     private readonly ConcurrentDictionary<(string EventId, string MessageId), MessageEntity> _messages = new();
-    // The alert rule signals (Spec 053 Phase 2), read over the messages and live events above.
+    // The alert rule signals, read over the messages and live events above.
     private readonly InMemoryAlertSignalStore _alertSignals;
     private readonly ConcurrentDictionary<string, List<MessageAuditEntity>> _audits = new();
     private readonly ConcurrentDictionary<string, EndpointSubscription> _subscriptions = new();
@@ -498,7 +498,7 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
             .ToList());
 
     // Removed and archived rows are kept out of sight, as the SQL Server and Cosmos DB providers keep
-    // them soft-deleted, so an erasure (Spec 049) still finds them.
+    // them soft-deleted, so an erasure still finds them.
     public Task<bool> RemoveMessage(string eventId, string sessionId, string endpointId)
         => Task.FromResult(Hide(Key(endpointId, eventId, sessionId)));
 

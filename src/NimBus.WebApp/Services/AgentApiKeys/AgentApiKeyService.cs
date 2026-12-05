@@ -37,7 +37,7 @@ public sealed record AgentApiKeyChange(
     IReadOnlyList<string>? Errors = null);
 
 /// <summary>
-/// Issues, revokes and removes agent API keys (Spec 039). Each change touches one key, so a
+/// Issues, revokes and removes agent API keys. Each change touches one key, so a
 /// revision conflict is resolved by re-reading and re-applying it, a few times at most. A saved
 /// change is handed to <see cref="IAgentApiKeyProvider.Accept"/> so this instance applies it at once.
 /// </summary>
@@ -82,7 +82,7 @@ public sealed partial class AgentApiKeyService
         return AgentApiKeyStatus.Active;
     }
 
-    /// <summary>The longest an MCP key may stay valid (Spec 052 §6.10).</summary>
+    /// <summary>The longest an MCP key may stay valid.</summary>
     public static readonly TimeSpan MaxMcpKeyLifetime = TimeSpan.FromDays(365);
 
     /// <summary>Issues an Agent API key for <paramref name="agentId"/>.</summary>
@@ -90,7 +90,7 @@ public sealed partial class AgentApiKeyService
         => CreateAsync(agentId, name, expiresAtUtc, createdBy, AgentApiKeyUse.AgentApi, mcp: null);
 
     /// <summary>
-    /// Issues a key for <paramref name="agentId"/> with <paramref name="use"/> (Spec 052). An MCP key
+    /// Issues a key for <paramref name="agentId"/> with <paramref name="use"/>. An MCP key
     /// needs an expiry at most <see cref="MaxMcpKeyLifetime"/> ahead and carries <paramref name="mcp"/>;
     /// an Agent API key takes no grant.
     /// </summary>
@@ -126,7 +126,7 @@ public sealed partial class AgentApiKeyService
 
     /// <summary>
     /// Issues a successor of <paramref name="keyId"/> with the same agent, use and grant, and
-    /// <see cref="AgentApiKey.Replaces"/> set (Spec 052 §6.10). Both keys work until the old one is
+    /// <see cref="AgentApiKey.Replaces"/> set. Both keys work until the old one is
     /// revoked or expires. The expiry defaults to the old key's length from now; a key without an
     /// expiry gets none. A revoked or expired key cannot be rotated.
     /// </summary>

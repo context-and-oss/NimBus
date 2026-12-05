@@ -1,7 +1,7 @@
 namespace NimBus.Adapter.Mcp;
 
 /// <summary>
-/// What an adapter exposes of its system to the adapter MCP server (Spec 051 §7). The adapter
+/// What an adapter exposes of its system to the adapter MCP server. The adapter
 /// author implements it; every member only reads.
 /// </summary>
 /// <remarks>

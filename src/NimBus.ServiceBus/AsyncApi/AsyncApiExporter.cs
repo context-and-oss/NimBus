@@ -245,7 +245,7 @@ public static class AsyncApiExporter
                 // Auto-forward sources are every OTHER producer's topic (the provisioner never
                 // creates a self-forward for an event a single endpoint both produces and consumes).
                 // The routing shape is the descriptor's, so the documented filter is the one
-                // `nb topology apply` lays down (Spec 045).
+                // `nb topology apply` lays down.
                 var routing = TopologyDescriptor.RoutingFor(consumer, evt, platform);
                 var forwards = producers
                     .Where(p => !string.Equals(p.Id, consumer.Id, StringComparison.Ordinal))
@@ -443,7 +443,7 @@ public static class AsyncApiExporter
             message["x-nimbus-governance"] = governance;
         }
 
-        // Spec 045: the payload property that routes the message by key.
+        // The payload property that routes the message by key.
         if (!string.IsNullOrEmpty(evt.RoutingKeyProperty))
         {
             message["x-nimbus-routing-key"] = evt.RoutingKeyProperty!;
@@ -497,7 +497,7 @@ public static class AsyncApiExporter
     {
         ["name"] = eventTypeId,
         ["title"] = eventTypeId,
-        ["summary"] = "Dynamically-typed event (spec 022) with no compiled .NET contract; payload schema is not known at build time.",
+        ["summary"] = "Dynamically-typed event with no compiled .NET contract; payload schema is not known at build time.",
         ["contentType"] = "application/json",
         ["headers"] = new Map { ["$ref"] = "#/components/schemas/NimBusMessageHeaders" },
         ["bindings"] = new Map { ["amqp1"] = new Map() },

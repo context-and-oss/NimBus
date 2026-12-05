@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 namespace NimBus.WebApp.Mcp.Access;
 
 /// <summary>
-/// The people, client and workload rules of the MCP access policy (Spec 037), added to the
+/// The people, client and workload rules of the MCP access policy, added to the
 /// <see cref="McpOperatorPolicies.Observe"/> policy in Entra mode.
 /// </summary>
 public sealed class McpAccessRequirement : IAuthorizationRequirement;

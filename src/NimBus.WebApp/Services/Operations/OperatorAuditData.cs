@@ -8,7 +8,7 @@ internal static class OperatorAuditData
 {
     /// <summary>
     /// <paramref name="data"/> as JSON, with <c>agentKeyId</c> appended when an MCP agent key issued
-    /// the command (Spec 052 §6.9). Rows written for every other caller keep their exact shape.
+    /// the command. Rows written for every other caller keep their exact shape.
     /// </summary>
     public static string Serialize(object data, string? agentKeyId)
     {

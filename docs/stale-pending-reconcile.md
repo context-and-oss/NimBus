@@ -7,7 +7,7 @@ already answer?*
 Before 3.7.0 every status write was last-writer-wins. A copy of a request that arrived after its
 own outcome — delayed by topic auto-forward lag, or re-sent by `ScheduleRedelivery` — replaced the
 settled row with `Pending`. The message history still holds the `ResolutionResponse` the endpoint
-sent; only the one-row-per-event projection is wrong. Spec 030's stale-write guard stops new rows
+sent; only the one-row-per-event projection is wrong. The stale-write guard stops new rows
 going wrong. This card repairs the ones that already did.
 
 The reconcile **re-applies a decision the Resolver already recorded**. It never resubmits, never
@@ -70,7 +70,7 @@ Only `Repairable` is ever repaired automatically. Everything else is a decision 
   `SkipRequest` whose `SkipResponse` came back reads `LatestTerminalIsSkip`, and one with no
   terminal at all reads `NoTerminal`). Settle those through the normal resubmit/skip path.
 - **Rows written by a late `RetryRequest` or `ContinuationRequest` copy are not listed at all.**
-  Spec 032 pins the candidate types to the five in Spec 030 §9 step 1, and those two are not among
+  The candidate types are fixed at five (`StalePendingReconciler.CandidateRowTypes`), and those two are not among
   them. They would only ever classify `LaterControlMessage`, so nothing is repaired that should not
   be — but you get no verdict for them either. Diagnose those from the Flow tab.
 - **Re-preview after any dead-letter replay.** Replaying a pre-3.7.0 copy out of the DLQ changes
@@ -85,9 +85,6 @@ Only `Repairable` is ever repaired automatically. Everything else is a decision 
 
 ## Related
 
-- `docs/spec/032-stale-pending-reconcile/spec.md` — the rule, the store primitive and the API.
-- `docs/spec/030-stale-pending-guard/spec.md` — why the rows went wrong, and the guard that stops
-  new ones.
 - `docs/message-flows.md` — which messages may reopen a settled row.
 - `docs/storage-providers.md` — the conditional terminal write each provider implements.
 - `docs/service-bus-subscription-admin.md` — per-subscription backlog incident response.

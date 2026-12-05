@@ -170,7 +170,7 @@ public partial class ResolverService : IMessageHandler
 
             // Completed either way: the history document is already stored, so the Flow tab
             // keeps showing the late copy after the response — the forensic trail that made
-            // the Spec 030 incident diagnosable.
+            // the stale-copy incident diagnosable.
             await messageContext.Complete(cancellationToken);
 
             // After settlement, so a slow or failing mail server can neither hold the lock nor
@@ -288,8 +288,8 @@ public partial class ResolverService : IMessageHandler
         RecordRetryDelay(endpointId, delay, useProviderRetryAfter);
     }
 
-    // The store refused the write because the audit row already holds a later outcome
-    // (Spec 030): a copy delayed by auto-forward lag, by ScheduleRedelivery, or replayed
+    // The store refused the write because the audit row already holds a later outcome:
+    // a copy delayed by auto-forward lag, by ScheduleRedelivery, or replayed
     // from the dead-letter queue. Nothing is retried — the row is already correct — but the
     // copy is attributed, because a silent drop is indistinguishable from a lost message.
     private async Task HandleStaleOutcome(
@@ -837,8 +837,8 @@ public partial class ResolverService : IMessageHandler
     }
 
     /// <summary>
-    /// Projects the message onto the audit row. <c>Applied</c> is the store's answer
-    /// (Spec 030): false means <c>StaleWriteGuard</c> refused the write because the row
+    /// Projects the message onto the audit row. <c>Applied</c> is the store's answer:
+    /// false means <c>StaleWriteGuard</c> refused the write because the row
     /// already holds a later outcome. A status with no upload handler writes nothing and
     /// counts as applied, exactly as before.
     /// </summary>

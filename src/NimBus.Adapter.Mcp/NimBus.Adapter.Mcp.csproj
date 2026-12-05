@@ -3,7 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <IsPackable>true</IsPackable>
-    <Description>A read-only MCP server an adapter host adds next to its handlers (Spec 051 §7): the record a message is about, the adapter's mapping, its last call to the system and its health, behind an Entra resource and role. Runs in ASP.NET Core and in an Azure Functions HttpTrigger.</Description>
+    <Description>A read-only MCP server an adapter host adds next to its handlers: the record a message is about, the adapter's mapping, its last call to the system and its health, behind an Entra resource and role. Runs in ASP.NET Core and in an Azure Functions HttpTrigger.</Description>
     <PackageTags>azure;servicebus;messaging;nimbus;adapter;mcp</PackageTags>
   </PropertyGroup>
 

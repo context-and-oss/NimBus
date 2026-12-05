@@ -88,7 +88,7 @@ Two ways to produce the same full-platform document:
 | `ExternalDocsUrl` / `ExternalDocsDescription` | message `externalDocs.url` / `externalDocs.description` |
 | `Deprecated` | payload schema `deprecated: true` (the AsyncAPI/JSON-Schema marker), mirrored as `x-nimbus-governance.deprecated` |
 | `Event`'s static example instance (`GetEventExample()`) + fluent `o.AsyncApi.Examples` | message `examples[]` (derived `sample` first, then fluent examples) |
-| `DynamicForward` (spec 022) | message flagged `x-nimbus-dynamic` + its send/receive operations |
+| `DynamicForward` | message flagged `x-nimbus-dynamic` + its send/receive operations |
 
 ## Enrichment: attributes and fluent per-publish config
 

@@ -10,7 +10,7 @@ using NimBus.MessageStore.States;
 namespace NimBus.Testing.Conformance;
 
 /// <summary>
-/// Provider-agnostic conformance suite for <see cref="IAlertRuleStore"/> (Spec 053). Every test
+/// Provider-agnostic conformance suite for <see cref="IAlertRuleStore"/>. Every test
 /// scopes its endpoints and rules by unique ids, so a shared backend may hold other rows; the
 /// evaluator lease is one shared record, so lease tests work from times after whatever it holds.
 /// </summary>

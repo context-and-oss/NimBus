@@ -86,7 +86,7 @@ internal static class AdminXml
         };
         if (string.IsNullOrWhiteSpace(expression))
         {
-            throw new FormatException("Only SqlFilter, TrueFilter and FalseFilter rules are supported by Spec 027.");
+            throw new FormatException("Only SqlFilter, TrueFilter and FalseFilter rules are supported by the emulator.");
         }
 
         var action = description.Element(ServiceBus + "Action");

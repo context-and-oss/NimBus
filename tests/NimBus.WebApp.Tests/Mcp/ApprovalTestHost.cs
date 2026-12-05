@@ -29,7 +29,7 @@ using CoreEndpoint = NimBus.Core.Endpoints.Endpoint;
 namespace NimBus.WebApp.Tests.Mcp;
 
 /// <summary>
-/// What the approval request tests share (Spec 051 §3): an MCP host over the in-memory store with
+/// What the approval request tests share: an MCP host over the in-memory store with
 /// an event class that has a text, a number, a boolean, a nested, a sensitive and a list field, a
 /// clock the tests move, and helpers to seed a failed message, file a request and decide it.
 /// </summary>

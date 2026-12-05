@@ -1,4 +1,4 @@
-// Spec 051 §5–6: the adapter's read-only MCP address and the record bindings. Mirrors
+// The adapter's read-only MCP address and the record bindings. Mirrors
 // EndpointCodeLocation.ValidateAdapterMcpUrl and EndpointRecordBindings on the server, which stay
 // authoritative. A caller takes a record's key from the payload at a binding's path, so a path is
 // a plain dotted path, never a query.

@@ -55,7 +55,7 @@ public abstract class Event : IEvent, IRoutingKeyProvider
     }
 
     /// <summary>
-    /// The routing key (Spec 045): the value of the property <see cref="RoutingKeyAttribute"/>
+    /// The routing key: the value of the property <see cref="RoutingKeyAttribute"/>
     /// names, or null when the class has no attribute or the value is null or empty. Override
     /// to compute a key from other properties.
     /// </summary>

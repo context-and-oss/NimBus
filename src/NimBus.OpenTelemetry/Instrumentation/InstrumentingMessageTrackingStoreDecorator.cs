@@ -17,8 +17,7 @@ namespace NimBus.OpenTelemetry.Instrumentation;
 /// <c>nimbus.store.operation</c> + <c>nimbus.store.provider</c> tags, and on
 /// exception increments <c>nimbus.store.operation.failed</c> tagged additionally
 /// with <c>error.type</c>. Per-operation spans are emitted only when
-/// <see cref="NimBusOpenTelemetryOptions.Verbose"/> is <c>true</c> (per FR-010 /
-/// FR-055): non-verbose installs cover the store via metrics alone.
+/// <see cref="NimBusOpenTelemetryOptions.Verbose"/> is <c>true</c>: non-verbose installs cover the store via metrics alone.
 /// </summary>
 internal sealed class InstrumentingMessageTrackingStoreDecorator : IMessageTrackingStore
 {

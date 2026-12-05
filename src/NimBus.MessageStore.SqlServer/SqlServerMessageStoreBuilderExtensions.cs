@@ -109,7 +109,7 @@ public static class SqlServerMessageStoreBuilderExtensions
 
         services.TryAddSingleton<SqlServerSchemaReadiness>();
 
-        // Retention periods (Spec 050): SQL Server keeps everything unless a period is pinned in
+        // Retention periods: SQL Server keeps everything unless a period is pinned in
         // host configuration (NimBus:Retention:*). Read once; an invalid pin fails the host that
         // resolves it, which is the one running the cleanup.
         services.TryAddSingleton(sp =>
@@ -160,7 +160,7 @@ public static class SqlServerMessageStoreBuilderExtensions
     }
 
     /// <summary>
-    /// Registers the SQL Server retention cleanup (Spec 050): a hosted service that, once per
+    /// Registers the SQL Server retention cleanup: a hosted service that, once per
     /// <see cref="SqlServerMessageStoreOptions.RetentionInterval"/>, deletes the rows whose
     /// retention period ran out, with the periods of <see cref="RetentionPolicy"/>. On SQL Server
     /// every period is unlimited until it is pinned in <c>NimBus:Retention:*</c>, so by default

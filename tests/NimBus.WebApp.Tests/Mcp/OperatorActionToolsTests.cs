@@ -26,7 +26,7 @@ using NimBus.WebApp.Mcp.Operations;
 namespace NimBus.WebApp.Tests.Mcp;
 
 /// <summary>
-/// Spec 035 Phase 2a write tools over the real MCP pipeline: preview with
+/// The write tools over the real MCP pipeline: preview with
 /// <c>nimbus_prepare_action</c>, run with the returned token, and the guards that make a
 /// token single-use, caller-bound and state-bound.
 /// </summary>

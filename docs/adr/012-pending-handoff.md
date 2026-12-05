@@ -39,7 +39,7 @@ Rejected because:
 - It is control-flow-by-exception on a healthy code path. Every pipeline middleware, every lifecycle observer, every telemetry filter has to special-case the new exception to avoid mis-classifying it as a fault.
 - It pollutes stack traces and `OnFailed` observer counts even when nothing is wrong.
 - Code review and IDE tooling treat exceptions as exceptional. Adapter authors writing happy-path async code should not be obliged to throw.
-- NFR-002 explicitly forbids adding new exception types for the happy path.
+- Adding new exception types for the happy path is ruled out.
 
 ### 2. Repurposing `Resubmit` for the success case
 
@@ -70,11 +70,11 @@ The chosen design — `Pending` + a nullable sub-status — keeps the dashboard 
 ### Positive
 
 - Handler code stays linear and reads as a happy path. No exception abuse.
-- Settlement happens with a single control message; no extra round-trip through `ResubmissionRequest` to obtain a `ResolutionResponse` (NFR-003).
-- The user handler is never re-invoked on settlement (SC-003); middleware metrics and audit attribution stay honest.
+- Settlement happens with a single control message; no extra round-trip through `ResubmissionRequest` to obtain a `ResolutionResponse`.
+- The user handler is never re-invoked on settlement; middleware metrics and audit attribution stay honest.
 - Existing dashboards work unchanged. Pending+Handoff counts under Pending; the badge tells operators what's in flight.
 - Pure additive change. Existing handlers, audit rows, transports, and operator Resubmit / Skip flows all keep working — adapters that don't call `MarkPendingHandoff` see zero behaviour change (FR-060, FR-063).
-- Subscribers stay pure Service Bus consumers (NFR-005, ADR-002 respected). Adapter-owned correlation stores live in the adapter, not in NimBus.
+- Subscribers stay pure Service Bus consumers (ADR-002 respected). Adapter-owned correlation stores live in the adapter, not in NimBus.
 
 ### Negative
 
@@ -86,7 +86,7 @@ The chosen design — `Pending` + a nullable sub-status — keeps the dashboard 
 ### Operational
 
 - The WebApp surfaces `HandoffReason`, `ExternalJobId`, and `ExpectedBy` on the message detail page. Operators can resubmit / skip Pending+Handoff entries with the same buttons as today (FR-042, SC-006).
-- An optional Resolver-side timeout sweeper (FR-050) is in scope but not built in v1. Adapters with bounded reasonable wait times can opt in later via `ExpectedBy`. The default is "no sweeper running" — adapters with unbounded reasonable wait times stay unaffected.
+- An optional Resolver-side timeout sweeper is in scope but not built in v1. Adapters with bounded reasonable wait times can opt in later via `ExpectedBy`. The default is "no sweeper running" — adapters with unbounded reasonable wait times stay unaffected.
 
 ## Update — 2026-05-20 — settlement API simplified
 
@@ -107,7 +107,7 @@ The DIS platform records `HandoffCompletedRequest` / `HandoffFailedRequest` in m
 
 Why it stays: NimBus has an agent zone that DIS does not. `GetAgentReceiveAsync` is a non-claiming, oldest-first read of Pending+Handoff rows, and `HandoffSettlementService` gates settlement on that sub-status. Without the projection the zone would re-deliver the just-settled event until the subscriber's round trip completed, would admit a second settlement in that window, and would block the whole zone on that one row for the duration (the whole outage, if the subscriber were down). The projection is what moves the row out of the receive query within milliseconds of the settlement request reaching the Resolver. It is pinned by `ResolverServiceTests.Handle_HandoffSettlementRequest_ProjectsPlainPendingRow`.
 
-What the DIS rule would have bought, and why it was not enough: parity with DIS, the handoff badge staying visible during settlement, and one fewer case in the stale-write guard of Spec 030. The guard keeps a control-request clause for Resubmit and Skip regardless, so a row last written by a settlement request is already protected against a late copy of the original request. A badge-preserving variant (project the settlement but keep `PendingSubStatus = "Handoff"`, and exclude settled rows from the receive query by `MessageType`) remains possible at the cost of a query change in all three storage providers.
+What the DIS rule would have bought, and why it was not enough: parity with DIS, the handoff badge staying visible during settlement, and one fewer case in the stale-write guard. The guard keeps a control-request clause for Resubmit and Skip regardless, so a row last written by a settlement request is already protected against a late copy of the original request. A badge-preserving variant (project the settlement but keep `PendingSubStatus = "Handoff"`, and exclude settled rows from the receive query by `MessageType`) remains possible at the cost of a query change in all three storage providers.
 
 ## Note — 2026-10-11 — settlements in flight before the projection
 

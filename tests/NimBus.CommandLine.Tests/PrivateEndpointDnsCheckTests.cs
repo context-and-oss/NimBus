@@ -7,7 +7,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace NimBus.CommandLine.Tests;
 
 /// <summary>
-/// The pre-flight DNS check (spec 034 §5.7): before a data-plane step, the machine running
+/// The pre-flight DNS check: before a data-plane step, the machine running
 /// nb must resolve each private endpoint's host names to the endpoint's own address.
 /// </summary>
 /// <remarks>

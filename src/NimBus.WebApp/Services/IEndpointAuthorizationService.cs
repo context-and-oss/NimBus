@@ -3,7 +3,7 @@ using System.Threading.Tasks;
 namespace NimBus.WebApp.Services;
 
 /// <summary>
-/// Role-based authorization for the management WebApp (spec 026). Roles are
+/// Role-based authorization for the management WebApp. Roles are
 /// resolved from the storage-backed access-control lists unioned with
 /// claim-based compat grants (the <c>EIP_Management</c> marker claim maps to
 /// site <see cref="AccessRole.Owner"/>; code-defined endpoint RoleAssignments
@@ -31,7 +31,7 @@ public interface IEndpointAuthorizationService
     /// <summary>
     /// Whether the current principal may view raw event payloads. Deliberately
     /// NOT implied by <see cref="AccessRole.Owner"/> or any compat grant
-    /// (spec 021: PII reveal is a separately-granted capability).
+    /// (PII reveal is a separately-granted capability).
     /// </summary>
     Task<bool> CanReadPiiAsync();
 

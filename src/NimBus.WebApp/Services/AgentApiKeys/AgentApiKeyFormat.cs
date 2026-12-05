@@ -7,7 +7,7 @@ namespace NimBus.WebApp.Services.AgentApiKeys;
 internal sealed record GeneratedAgentApiKey(string KeyId, string Key, string SecretHash);
 
 /// <summary>
-/// Agent API key material (Spec 039): <c>nbak_&lt;keyId&gt;_&lt;secret&gt;</c>, in the shared
+/// Agent API key material: <c>nbak_&lt;keyId&gt;_&lt;secret&gt;</c>, in the shared
 /// <see cref="SecretTokenFormat"/>: a 12-character base32 key id for lookup and a 32-byte secret,
 /// base64url-encoded, of which only the SHA-256 is stored.
 /// </summary>

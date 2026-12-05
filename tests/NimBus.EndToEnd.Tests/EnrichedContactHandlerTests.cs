@@ -8,7 +8,7 @@ using NimBus.SDK.EventHandlers;
 namespace NimBus.EndToEnd.Tests;
 
 /// <summary>
-/// Spec 022 Phase 3 Task D — handler logic test for the DataPlatform enriched-contact consumer.
+/// Handler logic test for the DataPlatform enriched-contact consumer.
 /// Verifies that the crm.contact.enriched.v1 payload (industry, leadScore, rationale) round-trips
 /// correctly through the in-memory bus and that the handler deserializes and captures the enriched
 /// fields, mirroring the logic in DataPlatform.Adapter.Functions/Handlers/EnrichedContactHandler.cs.

@@ -1,6 +1,6 @@
 # Template, not active in this repository: copy it to .github/workflows/ in the repository that
 # holds your copy of FailureAgent.Runner. It runs the NimBus failure-handling agent unattended
-# every 30 minutes (Spec 044 Phase 4; see docs/failure-agent.md).
+# every 30 minutes (see docs/failure-agent.md).
 #
 # Needs, as repository variables (vars) and secrets:
 #   vars.NIMBUS_MCP_URL          https://<webapp>/mcp

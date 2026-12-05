@@ -7,7 +7,7 @@ namespace NimBus.Core.Diagnostics;
 /// </summary>
 public static class NimBusInstrumentation
 {
-    // ActivitySources (FR-010).
+    // ActivitySources.
 
     /// <summary>Source of <c>NimBus.Publish</c> spans (Producer).</summary>
     public const string PublisherActivitySourceName = "NimBus.Publisher";
@@ -27,7 +27,7 @@ public static class NimBusInstrumentation
     /// <summary>Source of <c>NimBus.Store.*</c> spans (verbose-only by default).</summary>
     public const string StoreActivitySourceName = "NimBus.Store";
 
-    // Meters (FR-040).
+    // Meters.
 
     /// <summary>Meter that emits publisher counters and histograms.</summary>
     public const string PublisherMeterName = "NimBus.Publisher";

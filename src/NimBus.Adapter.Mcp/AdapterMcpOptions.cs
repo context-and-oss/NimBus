@@ -3,7 +3,7 @@ namespace NimBus.Adapter.Mcp;
 /// <summary>
 /// The adapter MCP server's settings, bound from the <c>AdapterMcp</c> configuration section. The
 /// resource is the deployment's one Entra registration for adapter MCP servers, separate from the
-/// NimBus MCP resource (Spec 051 §7).
+/// NimBus MCP resource.
 /// </summary>
 public sealed class AdapterMcpOptions
 {

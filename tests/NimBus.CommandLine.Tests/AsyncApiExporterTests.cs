@@ -174,7 +174,7 @@ public sealed class AsyncApiExporterTests
         Assert.IsEmpty(op["x-servicebus-delivery"]!["forwardSubscriptions"]!.AsArray());
     }
 
-    // ---- Dynamic forwards (spec 022) must appear (G3) ----
+    // ---- Dynamic forwards must appear (G3) ----
 
     [TestMethod]
     public void DynamicForward_ProducesChannelsMessageAndForwardSubscription()

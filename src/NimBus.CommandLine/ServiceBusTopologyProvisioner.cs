@@ -72,7 +72,7 @@ internal sealed class ServiceBusTopologyProvisioner
         var names = await ResolveNamesAsync(az, options, cancellationToken).ConfigureAwait(false);
 
         // Topology goes through the Service Bus data plane, which a private deployment only
-        // exposes through its private endpoint (spec 034 §5.7).
+        // exposes through its private endpoint.
         await PrivateNetworkPreflight.RunIfPrivateAsync(
             az,
             new PrivateEndpointDnsCheck(az),
@@ -98,7 +98,7 @@ internal sealed class ServiceBusTopologyProvisioner
 
     /// <summary>
     /// Without --service-bus-namespace-name or --resource-name-postfix, follows the values
-    /// 'nb infra apply' recorded on the resource group (spec 034 §5.13), so both commands
+    /// 'nb infra apply' recorded on the resource group, so both commands
     /// address the same namespace.
     /// </summary>
     internal static Task<DeploymentNames> ResolveNamesAsync(IAzureCliRunner az, TopologyOptions options, CancellationToken cancellationToken) =>

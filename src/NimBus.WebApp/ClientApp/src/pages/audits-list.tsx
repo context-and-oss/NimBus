@@ -150,7 +150,7 @@ const PAGE_SIZE_OPTIONS = [25, 50, 100, 200] as const;
 const DEFAULT_PAGE_SIZE = 50;
 
 export default function AuditsList() {
-  // Only site Owners can change what is recorded (Spec 038 §9.3).
+  // Only site Owners can change what is recorded.
   const canManageSite = useAccess().access?.canManageAccessControl ?? false;
   // URL is the source of truth for the applied filter; browser Back/forward restores it for free.
   const { applied, applyFilters, resetFilters } =

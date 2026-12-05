@@ -21,7 +21,7 @@ using NimBus.WebApp.Services;
 namespace NimBus.WebApp.Tests;
 
 /// <summary>
-/// Spec 026: role resolution from the storage-backed ACLs unioned with
+/// Role resolution from the storage-backed ACLs unioned with
 /// claim-based compat grants. Uses the real snapshot provider over the
 /// in-memory store, so cache invalidation is exercised end-to-end.
 /// </summary>
@@ -545,7 +545,7 @@ public class AccessControlServiceTests
             : new IRoleAssignment[] { new FakeRoleAssignment(_assignedPrincipalId) };
     }
 
-    // ---- Spec 052 §6.7: Access Control keyed by an MCP key's agent identity ----------------------
+    // ---- Access Control keyed by an MCP key's agent identity ----------------------
 
     private static ClaimsPrincipal McpKey(string agentId) => new(new ClaimsIdentity(
         new[]

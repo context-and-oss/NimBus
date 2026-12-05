@@ -25,7 +25,7 @@ using SessionStatus = NimBus.WebApp.ManagementApi.SessionStatus;
 namespace NimBus.WebApp.Tests.Mcp;
 
 /// <summary>
-/// Spec 046 §4: <c>nimbus_get_worklist</c> over the real MCP pipeline, with the real Insights
+/// <c>nimbus_get_worklist</c> over the real MCP pipeline, with the real Insights
 /// service over the in-memory store, so the per-caller endpoint filter is what runs (plan D7).
 /// The stub authorization grants Reader on CrmEndpoint and ErpEndpoint, never BillingEndpoint,
 /// and never a site-wide role.

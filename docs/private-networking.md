@@ -3,8 +3,7 @@
 How to run NimBus with every component inside your virtual network: Service Bus, the
 message store, the Functions storage account and both apps reached only through private
 endpoints, all outbound traffic through your firewall, and nothing answering the public
-internet. The design, its reasoning and what is still to come are in
-[Spec 034](spec/034-private-networking/spec.md); this page is the how-to.
+internet. This page is the how-to.
 
 Private mode is opt-in. Without `--network-mode private`, `nb` deploys exactly what it always
 has.
@@ -143,8 +142,11 @@ new name and move your adapters:
    `nb` records the name, and `nb topology apply` provisions the topology on it.
 3. Re-point your adapters to the new namespace, then delete the old one.
 
-Spec 034 §6 describes Microsoft's in-place migration and the drain-and-recreate alternative
-for non-production environments.
+For a non-production environment you can instead drain the namespace, delete it and recreate it as
+Premium under the same name: every name stays the same, anything not drained is lost, and the
+adapters' role assignments on the namespace go with it. Microsoft also offers a Standard to Premium
+migration that keeps the old name as an alias; NimBus has not been verified with it behind private
+endpoints.
 
 ### 2. Two passes
 

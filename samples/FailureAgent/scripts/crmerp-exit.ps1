@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Spec 044 Phase 4 exit run on CrmErpDemo: seed three failures with different causes, then let
+    The failure agent's exit run on CrmErpDemo: seed three failures with different causes, then let
     the failure agent handle them unattended.
 
 .DESCRIPTION

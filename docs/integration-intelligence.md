@@ -77,7 +77,7 @@ Read-only mode means a bad threshold edit never hides results that were already 
 
 ## Upgrading from 4.x
 
-NimBus 4.x deprecated the built-in TypeSafe provider (Spec 044); 5.0.0 removes it. Stored classifications, including those with `Provider: "TypeSafe"` and question set version 1, stay readable, and the question set, the guidance rules and the Failed page's groupings are unchanged.
+NimBus 4.x deprecated the built-in TypeSafe provider; 5.0.0 removes it. Stored classifications, including those with `Provider: "TypeSafe"` and question set version 1, stay readable, and the question set, the guidance rules and the Failed page's groupings are unchanged.
 
 | Removed in 5.0.0 | Use instead |
 |---|---|
@@ -102,7 +102,7 @@ disabled. The panel edits activation, data-sharing, history, endpoint allow-list
 guidance settings. No secret is part of these settings.
 
 **Stack traces** (`Data.IncludeStackTrace`, **Settings → Failure intelligence → Agents may see stack
-traces**, off by default; Spec 044 Phase 3). A subscriber that sets
+traces**, off by default). A subscriber that sets
 `IncludeStackTraceInErrorResponses` stores the failing exception's frames on its error response.
 With the switch on, `nimbus_get_failure_evidence` returns them when called with
 `includeStackTrace: true`: file paths are cut to the file name, values marked sensitive and

@@ -27,7 +27,7 @@ namespace NimBus.WebApp.Controllers.ApiContract;
 
 /// <summary>
 /// The agent API (<c>/api/v1/agent/*</c>). An agent that authenticated with an agent API key
-/// (Spec 039) is identified by its key and is not role-checked. A signed-in person is held to
+/// is identified by its key and is not role-checked. A signed-in person is held to
 /// the roles that apply everywhere else: Reader on the Agent Zone endpoint to read, Contributor
 /// on it to change anything, PiiReader to see an unmasked payload. A person is always recorded
 /// under their own name; <c>X-Agent-Id</c> never names a person.
@@ -200,8 +200,7 @@ public partial class AgentImplementation : IAgentApiController
     // type, or one agent polling twice before it settles) can be handed the same
     // event — delivery is at-least-once with possible duplicate processing. The
     // losing /settle then 400s on the Pending+Handoff status guard. This is
-    // acceptable for the v1 demo-grade flow; a claim/lease is flagged for the spec's
-    // deferred-recovery section.
+    // acceptable for the v1 demo-grade flow; a claim/lease would close the gap.
     //
     // After a settle, the row still reads Pending+Handoff until the Resolver projects
     // the settlement. Receive skips a row whose settlement this instance has in flight
@@ -217,7 +216,7 @@ public partial class AgentImplementation : IAgentApiController
             return denied;
 
         // A person sees the payload masked unless they hold PiiReader, as on every other
-        // payload-returning endpoint. An agent key reads it unmasked (Spec 039).
+        // payload-returning endpoint. An agent key reads it unmasked.
         var maskPayload = !caller.IsAgent && !await _authorization.CanReadPiiAsync();
 
         var zoneId = AgentZone.ResolveEndpointId(_config);
@@ -473,7 +472,7 @@ public partial class AgentImplementation : IAgentApiController
     }
 
     // Who is calling, and whether they are an agent.
-    //   - An agent API key (Spec 039) is the key's agent. A mismatched X-Agent-Id never
+    //   - An agent API key is the key's agent. A mismatched X-Agent-Id never
     //     reaches here (AgentIdBindingFilter returns 403). Only the key scheme's own identity
     //     counts, so a sign-in token that happens to carry the claim is not an agent.
     //   - The local development bypass (Development only, where every caller is already an
@@ -502,7 +501,7 @@ public partial class AgentImplementation : IAgentApiController
     private static System.Security.Claims.ClaimsIdentity? FindIdentity(System.Security.Claims.ClaimsPrincipal? user, string scheme)
         => user?.Identities.FirstOrDefault(i => i.IsAuthenticated && string.Equals(i.AuthenticationType, scheme, StringComparison.Ordinal));
 
-    // Null when the caller may proceed. An agent always may (keys carry no roles; Spec 039); a
+    // Null when the caller may proceed. An agent always may (keys carry no roles); a
     // person needs the role on the Agent Zone endpoint, where a site-wide grant also counts.
     private async Task<ActionResult?> AuthorizeAsync(AgentCaller caller, AccessRole required)
     {

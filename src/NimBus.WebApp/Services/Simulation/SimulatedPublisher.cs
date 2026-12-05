@@ -94,7 +94,7 @@ public sealed class FakePayloadSimulationEventFactory : ISimulationEventFactory
 
     /// <summary>
     /// Creates the factory. With a <paramref name="platform"/>, an event type routed by key
-    /// (Spec 045) gets one of the keys its consumers claim, so simulated traffic reaches the
+    /// gets one of the keys its consumers claim, so simulated traffic reaches the
     /// instance endpoints rather than only the unmatched one.
     /// </summary>
     public FakePayloadSimulationEventFactory(FakeEventPayloadGenerator generator, IPlatform? platform)

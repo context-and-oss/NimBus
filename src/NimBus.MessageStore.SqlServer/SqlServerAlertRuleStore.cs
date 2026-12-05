@@ -12,7 +12,7 @@ using NimBus.MessageStore.States;
 namespace NimBus.MessageStore.SqlServer;
 
 /// <summary>
-/// SQL Server implementation of <see cref="IAlertRuleStore"/> (Spec 053): one row per rule in
+/// SQL Server implementation of <see cref="IAlertRuleStore"/>: one row per rule in
 /// <c>AlertRules</c> and the evaluator lease as the single row of <c>AlertRuleEvaluator</c>
 /// (migration 0029).
 /// </summary>

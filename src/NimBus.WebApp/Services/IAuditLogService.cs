@@ -24,7 +24,7 @@ namespace NimBus.WebApp.Services;
 ///
 /// <para>Best-effort: if the message-store write or the structured-log emit
 /// fail, the failure is absorbed and logged as a warning — the privileged
-/// action MUST proceed regardless. See spec 008 NFR-002 and User Story 5.</para>
+/// action MUST proceed regardless.</para>
 /// </summary>
 public interface IAuditLogService
 {
@@ -85,7 +85,7 @@ public interface IAuditLogService
 
     /// <summary>
     /// <see cref="LogRequiredAuditAsync"/> for a command NimBus runs for a person who decided it
-    /// earlier (Spec 051 §3.6): the row is recorded under <paramref name="auditorName"/>, not under
+    /// earlier: the row is recorded under <paramref name="auditorName"/>, not under
     /// the principal of <paramref name="context"/>, which may be the background task's empty one.
     /// The default implementation keeps the name and the best-effort behavior of
     /// <see cref="LogAuditAsync"/> for implementations that predate it.

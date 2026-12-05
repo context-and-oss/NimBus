@@ -45,14 +45,14 @@ public static class OperatorToolErrors
         => new($"[ActionNotAllowed] {detail}");
 
     /// <summary>
-    /// The message changed since the caller read it, so its approval request was not filed
-    /// (Spec 051 §3.3). Unlike <see cref="StaleMessage"/> there is no action token to renew.
+    /// The message changed since the caller read it, so its approval request was not filed.
+    /// Unlike <see cref="StaleMessage"/> there is no action token to renew.
     /// </summary>
     public static McpException StaleRequest(string detail)
         => new($"[StaleMessage] {detail} Nothing was filed. Read the message and its failure evidence again.");
 
     /// <summary>
-    /// An approval request NimBus refuses (Spec 051 §3.3). The text carries the reason and its
+    /// An approval request NimBus refuses. The text carries the reason and its
     /// facts as <c>key=value;</c> pairs after the code, so a caller can branch on them:
     /// <c>[ActionNotAllowed] reason=request_pending; requestId=…; clientId=…; yours=false; …</c>.
     /// A value never holds a semicolon or white space.

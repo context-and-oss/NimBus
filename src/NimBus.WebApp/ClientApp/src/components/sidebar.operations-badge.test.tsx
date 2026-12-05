@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
-// Spec 038 §5.1: Operations shows how many endpoints have receive paused, from the
+// Operations shows how many endpoints have receive paused, from the
 // status counts the sidebar already polls for the Failed badge (no extra request).
 const stubFetch = (counts: unknown) => {
   const mock = vi.fn((url: RequestInfo | URL) => {

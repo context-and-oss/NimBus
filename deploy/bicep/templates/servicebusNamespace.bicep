@@ -3,7 +3,7 @@ param location string = resourceGroup().location
 
 // Standard stays the default. Private networking needs Premium: private endpoints and
 // VNet rules exist only on that tier, and Azure cannot convert a namespace between
-// tiers in place (spec 034 §5.4).
+// tiers in place.
 @allowed([
   'Standard'
   'Premium'

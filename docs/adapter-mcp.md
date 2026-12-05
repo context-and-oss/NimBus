@@ -1,7 +1,7 @@
 # Adapter MCP server
 
 `NimBus.Adapter.Mcp` (package `Akaule.NimBus.Adapter.Mcp`) lets an adapter host serve a small,
-read-only MCP server next to its handlers ([Spec 051 §7](spec/051-operations-agent-support/spec.md#7-an-adapter-mcp-kit)).
+read-only MCP server next to its handlers.
 An operations agent that is looking at a failed message in NimBus can then ask the adapter what
 its own system holds, without NimBus forwarding anything: the agent connects to the adapter
 directly, with a token of its own, and the adapter decides what it may read.
@@ -130,8 +130,8 @@ an adapter token is refused by NimBus. No token, or a token that fails validatio
 with a `WWW-Authenticate: Bearer` challenge; a valid token without the role, 403. Signing keys are
 read from the tenant's OIDC metadata.
 
-All adapters of a deployment accept the same audience, so a token is valid at each of them
-([Spec 051 §11](spec/051-operations-agent-support/spec.md#11-risks)). A deployment that cannot
+All adapters of a deployment accept the same audience, so a token is valid at each of them.
+A deployment that cannot
 accept that registers a resource per adapter and configures each host with its own.
 
 ## The read log
@@ -189,5 +189,4 @@ server-sent event and closes the response. Clients on protocol versions with a h
 `initialize`; the SDK's own client, from protocol `2026-07-28`, sends `server/discover` instead.
 
 Set the adapter's MCP address on its endpoint in NimBus
-([Spec 051 §6](spec/051-operations-agent-support/spec.md#6-the-adapters-mcp-address-on-the-endpoint))
 so that callers can find it.

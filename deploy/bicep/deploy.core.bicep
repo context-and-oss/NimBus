@@ -117,7 +117,7 @@ param resolverFlexMaximumInstanceCount int = 100
 param resolverAlwaysReady int = 0
 
 //##############################################
-// Private networking (spec 034). 'public' deploys what NimBus always deployed.
+// Private networking. 'public' deploys what NimBus always deployed.
 //##############################################
 
 @allowed([
@@ -127,7 +127,7 @@ param resolverAlwaysReady int = 0
 param networkMode string = 'public'
 
 // With networkMode 'private': add private endpoints, DNS and VNet integration but keep
-// every public path open (the private-transition state, spec 034 §5.13). Existing
+// every public path open (the private-transition state). Existing
 // deployments pass through this state so nothing is locked before the apps reach it
 // privately.
 param allowPublicAccess bool = false
@@ -174,7 +174,7 @@ param serviceBusSku string = ''
 param serviceBusCapacity int = 1
 
 // Override for the namespace name, e.g. a new Premium namespace next to the Standard
-// one it replaces (spec 034 §6, option A). Empty means sb-{solutionId}-{environment}.
+// one it replaces. Empty means sb-{solutionId}-{environment}.
 param serviceBusNamespaceName string = ''
 
 // Legacy pipeline compatibility: appended as '-<postfix>' to the names the legacy templates
@@ -388,14 +388,14 @@ var effectiveManagementPlanSku = empty(managementPlanSku)
 //##############################################
 
 // public, private-transition (endpoints and VNet integration, public still open) or
-// private (public access off everywhere). Spec 034 §5.13 has the full state table.
+// private (public access off everywhere).
 var isPrivate = networkMode == 'private'
 var publicAccess = isPrivate && !allowPublicAccess ? 'Disabled' : 'Enabled'
 var effectiveServiceBusSku = serviceBusSku == 'Premium' || (empty(serviceBusSku) && isPrivate) ? 'Premium' : 'Standard'
 var effectivePrivateEndpointLocation = empty(privateEndpointLocation) ? location : privateEndpointLocation
 
 // Every network resource NimBus creates carries this tag; the rollback cleanup deletes
-// only resources that do (spec 034 §5.13).
+// only resources that do.
 var networkTags = {
   'nimbus-deployment': '${toLower(solutionId)}-${toLower(environment)}${nameSuffix}'
 }
@@ -739,7 +739,7 @@ var resolverSecretSettings = union(
 
 // Created after the services and before the Resolver joins the VNet (the dependsOn on
 // both Resolver modules), so the app never starts in a network where its dependencies
-// don't resolve (spec 034 §5.13).
+// don't resolve.
 module peServiceBus 'templates/privateEndpoint.bicep' = if (isPrivate) {
   name: 'peServiceBusDeploy'
   params: {

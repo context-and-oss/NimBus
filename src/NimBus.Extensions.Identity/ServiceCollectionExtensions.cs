@@ -78,8 +78,8 @@ public static class ServiceCollectionExtensions
             // get a clean 401 (or 403 on access-denied) instead of the
             // default 302 redirect to /account/login — the SignalR client
             // cannot follow the 302 and the SPA's fetch caller misinterprets
-            // it as an opaque CORS / redirect failure. See spec 010
-            // FR-011 / FR-012 and <see cref="NimBusCookieAuthenticationEvents"/>.
+            // it as an opaque CORS / redirect failure. See
+            // <see cref="NimBusCookieAuthenticationEvents"/>.
             cookie.Events = NimBusCookieAuthenticationEvents.Create();
         });
 

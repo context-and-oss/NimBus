@@ -135,7 +135,7 @@ public partial class Startup
             sp.GetRequiredService<IResolverDeadLetterClient>()));
         services.AddTransient<IAdminApiController, AdminImplementation>();
         services.AddTransient<IMetricsApiController, MetricsImplementation>();
-        // Spec 043: failed-message insights with saved-classification enrichment.
+        // Failed-message insights with saved-classification enrichment.
         services.AddOptions<Services.Insights.FailedInsightsOptions>()
             .Bind(Configuration.GetSection(Services.Insights.FailedInsightsOptions.SectionName))
             .Validate(options => options.Validate().Count == 0, "NimBus:Insights settings are out of range.")
@@ -153,19 +153,19 @@ public partial class Startup
         services.AddTransient<IAccessControlApiController, AccessControlImplementation>();
         services.AddTransient<IAgentApiController, AgentImplementation>();
         services.AddTransient<ISimulationApiController, SimulationImplementation>();
-        // Spec 037: Settings → MCP access. Registered whatever the deployment's MCP mode, so the
+        // Settings → MCP access. Registered whatever the deployment's MCP mode, so the
         // tab can explain how to set the endpoint up and a policy can be saved in advance.
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<NimBus.WebApp.Mcp.Access.McpAccessSettingsService>();
         services.AddScoped<NimBus.WebApp.Mcp.Access.McpActivityService>();
         services.AddTransient<IMcpAccessApiController, McpAccessImplementation>();
-        // Spec 039: Settings → Agent keys. The key scheme itself is registered with the sign-in
+        // Settings → Agent keys. The key scheme itself is registered with the sign-in
         // stack (Startup.Security).
         services.AddScoped<NimBus.WebApp.Services.AgentApiKeys.AgentApiKeyService>();
         services.AddTransient<IAgentKeysApiController, AgentKeysImplementation>();
         // Settings → Dashboard tokens; DashboardTokenService comes with AddNimBusDashboardTokens.
         services.AddTransient<IDashboardTokensApiController, DashboardTokensImplementation>();
-        // Spec 053: alert rules.
+        // Alert rules.
         services.AddTransient<IAlertRulesApiController, AlertRulesImplementation>();
         services.AddSingleton<IAgentEventPublisher, AgentEventPublisher>();
         services.AddSingleton<IAgentSubscriptionRegistry, AgentSubscriptionRegistry>();
@@ -177,11 +177,11 @@ public partial class Startup
         services.AddScoped<IHeartbeatService, HeartbeatService>();
         services.AddHostedService<HeartbeatBackgroundService>();
 
-        // Spec 053: alert rules. The evaluator runs only with a storage provider that offers a
+        // Alert rules. The evaluator runs only with a storage provider that offers a
         // rule store.
         Services.AlertRules.AlertRuleServiceCollectionExtensions.AddNimBusAlertRules(services);
 
-        // Spec 051 §3: approval requests. Registered whatever the deployment's MCP mode, so the
+        // Approval requests. Registered whatever the deployment's MCP mode, so the
         // inbox can show and decide what was filed before MCP was switched off.
         Services.Approvals.ApprovalServiceCollectionExtensions.AddNimBusApprovals(services);
         services.AddTransient<IApprovalsApiController, ApprovalsImplementation>();

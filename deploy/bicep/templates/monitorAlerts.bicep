@@ -1,6 +1,6 @@
 // Azure Monitor platform alerts for the resources deploy.core.bicep owns (production
 // hardening part 2). These watch the health of the platform for whoever runs it; endpoint
-// business outcomes for NimBus users are Spec 053's alert rules in the WebApp. docs/slos.md
+// business outcomes for NimBus users are the alert rules in the WebApp. docs/slos.md
 // lists every rule, its default threshold and the SLO it guards.
 
 // Prefix of every rule name: nimbus-{solutionId}-{environment}[-postfix].

@@ -20,7 +20,7 @@ param existingNetworkAcls object = {}
 param createDeploymentContainer bool = false
 param deploymentContainerName string = 'app-package-resolver'
 
-// 'Disabled' only in the private network state (spec 034 §5.13). In the public and
+// 'Disabled' only in the private network state. In the public and
 // private-transition states the firewall default stays Allow: Deny alone would cut
 // off every client that does not yet have a private path.
 @allowed([

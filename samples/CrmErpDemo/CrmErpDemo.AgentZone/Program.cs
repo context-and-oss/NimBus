@@ -16,7 +16,7 @@ builder.Services.AddNimBus(n =>
 });
 
 // Subscriber for AgentZoneEndpoint. Parks every inbound CrmContactCreated event
-// as Pending+Handoff so an external agent can pull and settle it via REST (spec 022).
+// as Pending+Handoff so an external agent can pull and settle it via REST.
 builder.Services.AddNimBusSubscriber("AgentZoneEndpoint", sub =>
 {
     sub.AddHandler<CrmErpDemo.Contracts.Events.CrmContactCreated, AgentZoneParkHandler>();

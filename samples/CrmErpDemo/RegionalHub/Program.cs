@@ -6,7 +6,7 @@ using NimBus.Core.Pipeline;
 using NimBus.SDK.Extensions;
 using RegionalHub.Handlers;
 
-// Regional hub adapter — the routing-keys showcase (Spec 045, docs/routing-keys.md).
+// Regional hub adapter — the routing-keys showcase (docs/routing-keys.md).
 //
 // One adapter, several instances: the AppHost starts this project once per hub and tells each
 // instance which endpoint it is (RegionalHub__Endpoint). CRM account events carry their country

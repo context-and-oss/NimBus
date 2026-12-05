@@ -11,7 +11,7 @@ using NimBus.Extensions.Identity;
 
 namespace NimBus.WebApp.Tests;
 
-// Unit tests for the cookie-event handlers (FR-011 / FR-012). The
+// Unit tests for the cookie-event handlers. The
 // integration tests in GridEventsHubAuthorizationTests cover the end-to-end
 // behaviour against a live hub; these tests are the focused, fast-running
 // proofs of the per-path branching that the integration suite relies on.

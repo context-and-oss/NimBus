@@ -35,7 +35,7 @@ public enum UserPropertyName
     // inbox can record it when the stand-in succeeds. Absent on every other message.
     InboxMessageId,
 
-    // The routing key a publisher took from the payload (Spec 045). Forward rules filter on
+    // The routing key a publisher took from the payload. Forward rules filter on
     // it; absent when the message has no key.
     RoutingKey,
 

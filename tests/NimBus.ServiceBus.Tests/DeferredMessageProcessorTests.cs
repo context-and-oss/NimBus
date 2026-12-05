@@ -618,7 +618,7 @@ public class DeferredMessageProcessorTests
         Assert.AreEqual("{\"orderId\":42}", republished.Body.ToString());
     }
 
-    // ── Replay instrumentation (Phase 4.2 §2) ───────────────────────────
+    // ── Replay instrumentation ───────────────────────────
 
     [TestMethod]
     public async Task ProcessDeferredMessagesAsync_emits_replay_span_and_increments_counter()

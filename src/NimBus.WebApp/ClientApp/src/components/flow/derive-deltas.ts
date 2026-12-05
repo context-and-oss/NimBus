@@ -7,7 +7,7 @@ import type {
 } from "./types";
 import { MAX_DOTS_PER_DELTA } from "./types";
 
-// Spec 020 Phase 1 — delta-to-events derivation. The only live signal today is
+// Delta-to-events derivation. The only live signal today is
 // aggregate ("endpoint X's counts are now {…}"), so this module diffs
 // consecutive snapshots per endpoint and emits semantic FlowActivityEvents for
 // the animator, the activity log, and the counters. Pure by design: no clock,
@@ -20,7 +20,7 @@ export function deriveDelta(
 ): EndpointDelta {
   // First snapshot for this endpoint: there is nothing to diff against, and
   // animating absolute counts as if they "just happened" would be fabrication.
-  // The page uses `baseline: true` to seed silently (FR-004).
+  // The page uses `baseline: true` to seed silently.
   if (prev === undefined) {
     return { endpointId: next.endpointId, events: [], baseline: true };
   }
@@ -76,7 +76,7 @@ export function deriveDelta(
   const events: FlowActivityEvent[] = [];
   for (const [kind, count] of byKind) {
     if (count <= 0) continue;
-    // FR-009: never flood the canvas — a burst renders at most
+    // Never flood the canvas — a burst renders at most
     // MAX_DOTS_PER_DELTA dots and carries the real magnitude as a "×N"
     // badge; counters and the log always use the true count.
     const dots = Math.min(count, MAX_DOTS_PER_DELTA);

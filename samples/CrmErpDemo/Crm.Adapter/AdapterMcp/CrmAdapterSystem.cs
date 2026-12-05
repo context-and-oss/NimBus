@@ -5,7 +5,7 @@ using NimBus.Adapter.Mcp;
 namespace Crm.Adapter.AdapterMcp;
 
 /// <summary>
-/// What the CRM adapter's MCP server (Spec 051 §7) shows of CRM: an account by the ERP customer it
+/// What the CRM adapter's MCP server shows of CRM: an account by the ERP customer it
 /// is linked to, a contact by its id, how each event the adapter handles maps to CRM's fields, and
 /// whether CRM is reachable. Everything is read through the adapter's own crm-api clients.
 /// </summary>

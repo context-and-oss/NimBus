@@ -21,7 +21,7 @@ using NimBus.WebApp.Services.Operations;
 namespace NimBus.WebApp.Tests;
 
 /// <summary>
-/// Spec 035 Phase 2a: the shared guard for operator commands. A command runs only while the
+/// The shared guard for operator commands. A command runs only while the
 /// row still has the version the caller saw, after a fresh role check and an audit row, so the
 /// Web UI and an agent racing on the same message send exactly one command.
 /// </summary>
@@ -162,7 +162,7 @@ public sealed class OperatorCommandCoordinatorTests
     [TestMethod]
     public async Task A_command_decided_earlier_runs_for_that_person_without_a_role_check_or_a_request_principal()
     {
-        // Spec 051 §3.6: the role was checked when the person approved, so the background task can
+        // The role was checked when the person approved, so the background task can
         // carry the request out with no principal at all, audited under the approver's name.
         var harness = await Harness.CreateAsync(authorization: new Authorization { Cached = false, Fresh = false }, withRequest: false);
         var target = await harness.FindAsync();
@@ -195,7 +195,7 @@ public sealed class OperatorCommandCoordinatorTests
     [TestMethod]
     public async Task A_journaled_resubmit_with_changes_is_published_under_its_operation_id()
     {
-        // Spec 035 Phase 3: the reconciler finds a command's outcome by the response parented to
+        // The reconciler finds a command's outcome by the response parented to
         // the operation id, so an edited resubmit must be sent under it like a plain one.
         var commands = new CommandManager();
         var harness = await Harness.CreateAsync(commandManager: commands);

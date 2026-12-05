@@ -16,7 +16,7 @@ using NimBus.WebApp.Services.AlertRules;
 
 namespace NimBus.WebApp.Services.Approvals;
 
-/// <summary>Tells people that an approval request waits for them (Spec 051 §3.7).</summary>
+/// <summary>Tells people that an approval request waits for them.</summary>
 public interface IApprovalNotifier
 {
     /// <summary>

@@ -10,7 +10,7 @@ using NimBus.WebApp.Mcp.Prompts;
 
 namespace NimBus.WebApp.Tests.Mcp;
 
-/// <summary>Spec 040: the instructions the operator MCP server sends when a client connects.</summary>
+/// <summary>The instructions the operator MCP server sends when a client connects.</summary>
 [TestClass]
 public class OperatorInstructionsTests
 {
@@ -49,7 +49,7 @@ public class OperatorInstructionsTests
     [TestMethod]
     public void The_instructions_tell_the_agent_to_offer_next_actions_under_the_confirmation_rule()
     {
-        // Spec 046 §3.4: a new rule after the safety rules, which keep their place.
+        // A new rule after the safety rules, which keep their place.
         var rule = OperatorInstructions.Text.IndexOf("7. When a result has nextActions", StringComparison.Ordinal);
 
         Assert.IsGreaterThan(OperatorInstructions.Text.IndexOf("6. Give the user", StringComparison.Ordinal), rule);

@@ -137,9 +137,9 @@ internal sealed class McpTestHost : IAsyncDisposable
                     services.AddSingleton(store);
                     services.AddSingleton<IMessageTrackingStore>(store);
                     services.AddSingleton<IEndpointMetadataStore>(store);
-                    // Spec 044 Phase 2: the operation journal, so the write tools run journaled.
+                    // The operation journal, so the write tools run journaled.
                     services.AddSingleton<IOperatorOperationStore>(store);
-                    // Spec 051 §3: approval requests.
+                    // Approval requests.
                     services.AddSingleton<IApprovalRequestStore>(store);
                     services.AddSingleton<RecordingManagerClient>();
                     services.AddSingleton<IManagerClient>(sp => sp.GetRequiredService<RecordingManagerClient>());
@@ -147,7 +147,7 @@ internal sealed class McpTestHost : IAsyncDisposable
                     services.AddSingleton<IAuditLogService>(sp => sp.GetRequiredService<RecordingAuditLog>());
                     services.AddScoped<IOperatorCommands, OperatorCommandCoordinator>();
 
-                    // Spec 035 Phase 3: the recovery commands, over recording handoff clients, a
+                    // The recovery commands, over recording handoff clients, a
                     // recording admin service and a fake broker that holds no messages.
                     services.AddSingleton<RecordingHandoffClients>();
                     services.AddSingleton<NimBus.SDK.IHandoffClientFactory>(sp => sp.GetRequiredService<RecordingHandoffClients>());

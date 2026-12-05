@@ -48,7 +48,7 @@ public sealed partial class AuditSettingsProvider : IAuditSettingsProvider
 
     /// <summary>
     /// Types recorded regardless of the selection: turning auditing down must itself
-    /// leave a trace, and operator commands that change a message (Spec 035 Phase 2a)
+    /// leave a trace, and operator commands that change a message
     /// run only once their audit row exists.
     /// </summary>
     public static readonly IReadOnlySet<MessageAuditType> AlwaysRecorded = new HashSet<MessageAuditType>

@@ -48,7 +48,7 @@ public sealed class AdapterTokenValidationResult
 
 /// <summary>
 /// Accepts only Entra access tokens issued for the adapter MCP resource by the configured tenant
-/// and carrying the read role (Spec 051 §7). The audience is the resource's client id or App ID
+/// and carrying the read role. The audience is the resource's client id or App ID
 /// URI, so a token for NimBus, or for any other resource, is refused; the issuer is the tenant's
 /// v1 or v2 issuer; the role is read from <c>roles</c>. Signing keys come from the tenant's OIDC
 /// metadata and are refreshed once when a token names a key the cached metadata lacks.

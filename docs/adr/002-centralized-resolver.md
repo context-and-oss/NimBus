@@ -48,9 +48,9 @@ Subscribers:
 
 ## Note — 2026-09-17 — Operator reconcile
 
-The Resolver is still the only component that derives a terminal status from a message. Spec 032
-adds exactly one sanctioned exception: an Admin → Operations action that repairs rows a late
-request copy left `Pending` before the Spec 030 guard shipped.
+The Resolver is still the only component that derives a terminal status from a message. The stale-pending
+reconcile adds exactly one sanctioned exception: an Admin → Operations action that repairs rows a late
+request copy left `Pending` before the stale-write guard shipped.
 
 It does not weaken this decision, because it does not decide anything. It re-applies a
 `ResolutionResponse` the Resolver had already stored for that event and session, field for field as
@@ -59,5 +59,4 @@ It does not weaken this decision, because it does not decide anything. It re-app
 `Pending` with the same `LastMessageId`. Anything the rule cannot derive from a stored outcome is
 classified and left to a human. The action is site-Owner only and audited per repaired event.
 
-See `docs/spec/032-stale-pending-reconcile/spec.md` and
-[the operator guide](../stale-pending-reconcile.md).
+See [the operator guide](../stale-pending-reconcile.md).

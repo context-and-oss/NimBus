@@ -1,4 +1,4 @@
-// Private DNS zones for privateDnsMode 'create' (spec 034 §5.3): NimBus creates each
+// Private DNS zones for privateDnsMode 'create': NimBus creates each
 // zone it needs once and links it to the given virtual networks.
 //
 // A linked zone answers for every name of its type resolved from that VNet, so a zone

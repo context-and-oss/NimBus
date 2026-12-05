@@ -8,7 +8,7 @@ using NimBus.WebApp.Services.Operations;
 
 namespace NimBus.WebApp.Services.Approvals;
 
-/// <summary>Registers the approval requests of Spec 051 §3.</summary>
+/// <summary>Registers the approval requests.</summary>
 public static class ApprovalServiceCollectionExtensions
 {
     /// <summary>

@@ -5,7 +5,7 @@ using NimBus.MessageStore.States;
 
 namespace NimBus.MessageStore;
 
-// Erasure of one event copy (Spec 049). Cosmos DB has no cross-container transactions, so each
+// Erasure of one event copy. Cosmos DB has no cross-container transactions, so each
 // document is written on its own; the shared runner orders the places and maps failures.
 internal sealed partial class CosmosDbMessageTrackingStore
 {

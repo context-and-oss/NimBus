@@ -7,9 +7,9 @@ namespace NimBus.WebApp.Mcp.Access;
 
 /// <summary>
 /// Hides the prompts that lead to a tool the MCP access policy makes unavailable from
-/// <c>prompts/list</c>, and refuses <c>prompts/get</c> for them (Spec 040). Prompts have no switch
+/// <c>prompts/list</c>, and refuses <c>prompts/get</c> for them. Prompts have no switch
 /// of their own: <c>recover-message</c> follows <c>nimbus_prepare_action</c>, and
-/// <c>handle-failures</c> follows <c>nimbus_record_classification</c> (Spec 044 §6.9).
+/// <c>handle-failures</c> follows <c>nimbus_record_classification</c>.
 /// </summary>
 public static class McpPromptAccess
 {
@@ -34,7 +34,7 @@ public static class McpPromptAccess
         };
 
     /// <summary>
-    /// The <c>completion/complete</c> filter (Spec 046 §5): nothing for a prompt the caller can't
+    /// The <c>completion/complete</c> filter: nothing for a prompt the caller can't
     /// list. No refusal is audited: the caller was refused nothing it could see.
     /// </summary>
     public static McpRequestHandler<CompleteRequestParams, CompleteResult> FilterComplete(McpRequestHandler<CompleteRequestParams, CompleteResult> next)

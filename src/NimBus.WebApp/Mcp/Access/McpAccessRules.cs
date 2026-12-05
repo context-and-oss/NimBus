@@ -9,7 +9,7 @@ namespace NimBus.WebApp.Mcp.Access;
 /// <param name="Widens">True when the change lets agents do more.</param>
 public sealed record McpAccessChange(string Text, bool Widens);
 
-/// <summary>Validation and change classification for the MCP access policy (Spec 037 §5.2, §6.4).</summary>
+/// <summary>Validation and change classification for the MCP access policy.</summary>
 public static class McpAccessRules
 {
     /// <summary>Most principals on the people allowlist.</summary>
@@ -101,7 +101,7 @@ public static class McpAccessRules
             Add(after.AllowWorkloadAnnotation ? "Let workloads mark messages reported" : "Stop workloads marking messages reported",
                 after.AllowWorkloadAnnotation);
 
-        // Spec 051 §3.8: a request changes no message, but it opens a tool to unattended callers.
+        // A request changes no message, but it opens a tool to unattended callers.
         if (before.AllowWorkloadApprovalRequests != after.AllowWorkloadApprovalRequests)
             Add(after.AllowWorkloadApprovalRequests ? "Let workloads request approvals" : "Stop workloads requesting approvals",
                 after.AllowWorkloadApprovalRequests);
@@ -115,7 +115,7 @@ public static class McpAccessRules
                 widens: false);
         }
 
-        // Spec 052 §6.5: accepting keys is a credential path outside Entra, so it widens access.
+        // Accepting keys is a credential path outside Entra, so it widens access.
         if (before.AllowAgentKeys != after.AllowAgentKeys)
             Add(after.AllowAgentKeys ? "Let hosted agents connect with agent API keys" : "Stop accepting agent API keys",
                 after.AllowAgentKeys);

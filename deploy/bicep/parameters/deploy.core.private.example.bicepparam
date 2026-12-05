@@ -1,5 +1,5 @@
 // Sample parameters for a private-network deployment of the NimBus core
-// infrastructure (spec 034). Every NimBus endpoint gets a private endpoint in a
+// infrastructure. Every NimBus endpoint gets a private endpoint in a
 // customer-owned subnet, and public network access is disabled.
 // Deploy with (Azure CLI >= 2.53.0, Bicep CLI >= 0.30):
 //   az deployment group create \
@@ -7,7 +7,7 @@
 //     --template-file ../deploy.core.bicep \
 //     --parameters deploy.core.private.example.bicepparam
 // Existing public deployments must pass through allowPublicAccess = true first
-// (the private-transition state); see docs/spec/034-private-networking/spec.md §6.
+// (the private-transition state); see docs/private-networking.md, "Moving an existing deployment".
 using '../deploy.core.bicep'
 
 param solutionId = 'nimbus'

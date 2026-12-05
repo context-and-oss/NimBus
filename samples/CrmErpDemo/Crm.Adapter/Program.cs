@@ -158,7 +158,7 @@ builder.Services.AddNimBusDeferredProcessorHostedService("CrmEndpoint");
 
 builder.Services.AddE2eExecution(builder.Configuration, builder.Environment, crmApiBaseUrl);
 
-// The adapter's read-only MCP server (Spec 051 §7) at /mcp, for operations agents that look into
+// The adapter's read-only MCP server at /mcp, for operations agents that look into
 // CRM while they work on a failed message. Only with an Entra adapter registration
 // (AdapterMcp__TenantId, AdapterMcp__Audience); without one /mcp answers 404.
 CrmAdapterMcp.AddServer(builder.Services, builder.Configuration);

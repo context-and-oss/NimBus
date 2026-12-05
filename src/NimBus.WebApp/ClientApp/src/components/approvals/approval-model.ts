@@ -1,4 +1,4 @@
-// What the Approvals inbox (Spec 051 §3.5) decides without the server: which values a person
+// What the Approvals inbox decides without the server: which values a person
 // entered, whether the request can be approved, and how its times and state read.
 
 import type { BadgeVariant } from "components/ui/badge";

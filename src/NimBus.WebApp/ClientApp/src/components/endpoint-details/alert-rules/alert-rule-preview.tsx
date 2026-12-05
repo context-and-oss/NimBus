@@ -54,7 +54,7 @@ function failureText(error: unknown): string {
 }
 
 /**
- * The Preview part of the rule form (Spec 053 Phase 3): reads the draft's condition now and, where
+ * The Preview part of the rule form: reads the draft's condition now and, where
  * message history allows, replays the last 24 hours. It runs only when asked, because previews are
  * rate-limited, and marks its answer stale once the condition, the fire-after or the resolve time changes.
  */

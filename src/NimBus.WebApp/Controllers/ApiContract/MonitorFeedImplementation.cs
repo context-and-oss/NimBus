@@ -258,7 +258,7 @@ public sealed partial class MonitorFeedImplementation : IMonitorFeedApiControlle
     }
 
     /// <summary>
-    /// The endpoints with a firing alert rule (Spec 053 Phase 3), or null when the store has no
+    /// The endpoints with a firing alert rule, or null when the store has no
     /// alert rules or can't be read. Only the fact that a rule fires reaches the wall, never the
     /// rule: a token holder sees every endpoint.
     /// </summary>

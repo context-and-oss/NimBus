@@ -1,6 +1,6 @@
 // One private endpoint to a NimBus resource, optionally registered in private DNS
 // zones through a zone group. Every NimBus private endpoint goes through this module
-// so naming, ownership tags and DNS handling stay uniform (spec 034 §5.2).
+// so naming, ownership tags and DNS handling stay uniform.
 
 param name string
 

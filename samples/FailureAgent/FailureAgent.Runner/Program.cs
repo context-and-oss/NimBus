@@ -9,7 +9,7 @@ using Microsoft.Extensions.Configuration;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
-// Spec 044 Phase 4: a scheduled, unattended failure-handling agent. It signs in as its own
+// A scheduled, unattended failure-handling agent. It signs in as its own
 // workload, checks what it may do, fetches the handle-failures prompt from NimBus and hands it to
 // a headless coding agent with the NimBus MCP server and its own repository and tracker tools.
 // NimBus enforces everything the prompt says: roles, switches, the budget and the per-message cap.

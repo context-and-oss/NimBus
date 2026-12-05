@@ -118,7 +118,7 @@ public sealed class ServiceBusTopologyProvisioner
         {
             var expectedSubscriptions = TopologyDescriptor.ForEndpointTopic(endpoint, platform, isEmulator);
 
-            // Spec 045 §4: widen every routing-key rule on this topic before narrowing any,
+            // Widen every routing-key rule on this topic before narrowing any,
             // so a key moving between consumers is never matched by nobody.
             await WidenRoutingRulesAsync(client, endpoint.Id, expectedSubscriptions, isEmulator, log, cancellationToken).ConfigureAwait(false);
 
@@ -128,7 +128,7 @@ public sealed class ServiceBusTopologyProvisioner
             }
         }
 
-        // A DynamicForward (spec 022 D5) whose source isn't a declared endpoint has no
+        // A DynamicForward whose source isn't a declared endpoint has no
         // topic in the loop above. It is malformed — its topic won't exist — but this
         // pass keeps the failure exactly where it was before the descriptor refactor
         // rather than silently dropping the forward.
@@ -256,7 +256,7 @@ public sealed class ServiceBusTopologyProvisioner
     }
 
     /// <summary>
-    /// The widen pass of Spec 045 §4. A forwarder subscription that doesn't exist yet is
+    /// The widen pass for routing keys. A forwarder subscription that doesn't exist yet is
     /// created in full: its rules are new, so they only add routes. On an existing one, each
     /// routing-key rule is set to <see cref="TopologyDescriptor.WidenedForwardFilter"/> (or created
     /// with its final filter when missing) when that differs from the current filter. The narrow

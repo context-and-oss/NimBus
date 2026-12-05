@@ -7,7 +7,7 @@ using NimBus.Core.Messages.Exceptions;
 namespace NimBus.SDK.EventHandlers;
 
 /// <summary>
-/// The built-in handler of an unmatched consumer (Spec 045 §6): every message it receives has a
+/// The built-in handler of an unmatched consumer: every message it receives has a
 /// routing key no endpoint claims, or no key, so it is dead-lettered with a reason naming the
 /// key. The message then shows in the WebApp like any other dead-lettered message. Register it
 /// with <c>subscriber.AddUnmatchedHandler&lt;TEvent&gt;()</c>.

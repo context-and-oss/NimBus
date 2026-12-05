@@ -17,7 +17,7 @@ internal static class TestTokens
     public const string TenantId = "aaaaaaaa-0000-0000-0000-000000000001";
     public const string OtherTenantId = "aaaaaaaa-0000-0000-0000-000000000002";
 
-    /// <summary>The adapter MCP resource registration (Spec 051 §7).</summary>
+    /// <summary>The adapter MCP resource registration.</summary>
     public const string AdapterClientId = "bbbbbbbb-0000-0000-0000-000000000001";
     public const string AdapterAppIdUri = "api://nimbus-adapters";
 

@@ -318,7 +318,7 @@ const EventTypeExamplePayload: React.FC<IEventTypeExamplePayloadProps> = ({
     } catch (err: unknown) {
       // 404 surfaces with status 404; everything else is treated as a
       // generic network/server failure. No fallback to the old client-side
-      // heuristic — the spec explicitly disallows that (FR-022).
+      // heuristic.
       const status = api.SwaggerException.isSwaggerException(err)
         ? err.status
         : 0;

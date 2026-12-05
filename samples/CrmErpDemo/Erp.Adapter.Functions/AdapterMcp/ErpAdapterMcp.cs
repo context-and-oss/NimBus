@@ -6,7 +6,7 @@ using NimBus.Adapter.Mcp;
 namespace Erp.Adapter.Functions.AdapterMcp;
 
 /// <summary>
-/// Wires the ERP adapter's MCP server (Spec 051 §7, <c>docs/adapter-mcp.md</c>): the ERP client
+/// Wires the ERP adapter's MCP server (<c>docs/adapter-mcp.md</c>): the ERP client
 /// with its call log, and the server itself when the deployment gives it an Entra tenant and
 /// audience. Served by <see cref="Functions.AdapterMcpFunction"/> at <c>/api/mcp</c>.
 /// </summary>

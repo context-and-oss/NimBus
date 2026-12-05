@@ -2,7 +2,7 @@ import moment from "moment";
 import * as api from "api-client";
 import type { BadgeVariant } from "components/ui/badge";
 
-// Pure helpers behind the endpoint's alert rules (Spec 053): the words for a rule's condition and
+// Pure helpers behind the endpoint's alert rules: the words for a rule's condition and
 // state, the editable draft of a rule, and the client-side checks that mirror the server's. The
 // server validates again and has the last word.
 

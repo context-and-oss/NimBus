@@ -4,7 +4,7 @@ import { manageResults } from "./manage-results";
 const titles = (query: string, storageProvider?: string) =>
   manageResults(query, storageProvider).map((r) => `${r.kind}: ${r.title} → ${r.route}`);
 
-// Spec 038 §10: site Owners can jump to the Manage pages, operations and settings.
+// Site Owners can jump to the Manage pages, operations and settings.
 describe("manageResults", () => {
   it("returns nothing for an empty query", () => {
     expect(manageResults("  ")).toEqual([]);

@@ -15,7 +15,7 @@ using NimBus.Testing.Extensions;
 namespace NimBus.ServiceBus.Tests;
 
 /// <summary>
-/// Spec 045 §5 and §6, through the in-memory test transport, which composes the subscriber the
+/// The routing-key receive check, through the in-memory test transport, which composes the subscriber the
 /// way the hosted SDK does: a message whose routing key the endpoint doesn't take, or whose
 /// property disagrees with its payload, is dead-lettered and never reaches the handler.
 /// </summary>

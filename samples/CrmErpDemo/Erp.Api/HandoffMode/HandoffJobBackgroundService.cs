@@ -10,8 +10,8 @@ namespace Erp.Api.HandoffMode;
 // Drains expired handoff jobs once per second and drives PendingHandoff →
 // Completed (or Failed) on the NimBus side via IHandoffClient.
 //
-// On success: applies the ERP upsert that the user handler skipped (the spec
-// guarantees the user handler is NOT re-invoked on settlement, so the ERP
+// On success: applies the ERP upsert that the user handler skipped (the user handler
+// is NOT re-invoked on settlement, so the ERP
 // write has to happen here for the demo to remain end-to-end coherent), then
 // publishes ErpCustomerCreated through the same outbox the live handler uses,
 // and signals IHandoffClient.CompleteAsync.

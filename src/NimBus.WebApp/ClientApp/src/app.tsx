@@ -145,7 +145,7 @@ const navigation: Navigation = [
     render: () => <Settings />,
   },
   {
-    // Spec 038 §12.1: the Admin page was split into Operations, Topology and
+    // The Admin page was split into Operations, Topology and
     // Settings. Its tabs had no URLs, so every old link lands on Operations.
     name: "Admin",
     path: "/Admin",

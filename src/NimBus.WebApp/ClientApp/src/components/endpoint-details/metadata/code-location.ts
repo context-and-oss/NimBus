@@ -1,4 +1,4 @@
-// Spec 044 Phase 3: an endpoint's code location. Mirrors EndpointCodeLocation on the server,
+// An endpoint's code location. Mirrors EndpointCodeLocation on the server,
 // which stays authoritative: agents clone from and file issues against these addresses, so only
 // plain https addresses are accepted.
 

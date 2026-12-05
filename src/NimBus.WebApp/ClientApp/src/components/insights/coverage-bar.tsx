@@ -12,7 +12,7 @@ const SEGMENTS: {
   { key: "notEligible", label: "not eligible", className: "bg-muted-foreground/70" },
 ];
 
-/** Coverage as a segmented bar with its counts spelled out (spec 043 §5). */
+/** Coverage as a segmented bar with its counts spelled out. */
 export function CoverageBar({ coverage, compact = false }: { coverage: api.InsightsCoverage; compact?: boolean }) {
   const total = coverage.total ?? 0;
   const description = SEGMENTS.map((s) => `${coverage[s.key] ?? 0} ${s.label}`).join(", ");

@@ -101,7 +101,7 @@ public sealed class OperatorQueries
 
     /// <summary>
     /// Failures grouped by error pattern. Requires site Reader. Built without classification
-    /// enrichment (spec 043 §8.4): the tool hides endpoints per caller, and coverage and cause
+    /// enrichment: the tool hides endpoints per caller, and coverage and cause
     /// totals cannot be split per endpoint, so the MCP path never reads classification storage.
     /// </summary>
     public async Task<FailedInsightsOverview> GetFailureInsightsAsync(Period period)

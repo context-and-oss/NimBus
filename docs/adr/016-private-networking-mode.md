@@ -1,8 +1,7 @@
 # ADR-016: Private Networking Is an Opt-In, Bring-Your-Own-Network Deployment Mode
 
 ## Status
-Accepted (2026-09). Phase 1 of [Spec 034](../spec/034-private-networking/spec.md) implements
-it; the how-to is [Private networking](../private-networking.md).
+Accepted (2026-09). Implemented; the how-to is [Private networking](../private-networking.md).
 
 ## Context
 

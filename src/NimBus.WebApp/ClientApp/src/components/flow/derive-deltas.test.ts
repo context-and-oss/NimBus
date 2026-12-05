@@ -8,7 +8,7 @@ import type {
 } from "./types";
 import { MAX_DOTS_PER_DELTA } from "./types";
 
-// Spec 020 Phase 1 — snapshot-diff derivation unit tests. deriveDelta turns a
+// Snapshot-diff derivation unit tests. deriveDelta turns a
 // pair of consecutive EndpointStatusCount snapshots into semantic flow events;
 // applyToCounters folds those events into the gauge-strip counters. Both are
 // pure, so plain vitest with no jsdom is sufficient.

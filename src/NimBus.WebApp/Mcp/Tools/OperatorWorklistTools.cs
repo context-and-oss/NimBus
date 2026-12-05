@@ -4,7 +4,7 @@ using NimBus.WebApp.Mcp.Operations;
 
 namespace NimBus.WebApp.Mcp.Tools;
 
-/// <summary>"What needs me?" in one call (Spec 046 §4). Read-only.</summary>
+/// <summary>"What needs me?" in one call. Read-only.</summary>
 [McpServerToolType]
 public sealed class OperatorWorklistTools
 {

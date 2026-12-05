@@ -6,7 +6,7 @@ import moment from "moment";
 import * as api from "api-client";
 import Approvals from "./approvals";
 
-// The Approvals inbox (Spec 051 §3.5): a person sees the value in the message and the agent's
+// The Approvals inbox: a person sees the value in the message and the agent's
 // evidence, types each corrected value or copies the evidence field by field, and decides.
 const mocks = vi.hoisted(() => ({
   getApprovals: vi.fn(),

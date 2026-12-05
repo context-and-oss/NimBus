@@ -13,7 +13,7 @@ using Newtonsoft.Json;
 namespace EnrichmentAgent.Tests;
 
 /// <summary>
-/// Spec 022 Phase 3 — the demo's CI gate, now targeting the NimBus.Agents SDK seam. Proves the
+/// The demo's CI gate, now targeting the NimBus.Agents SDK seam. Proves the
 /// enrichment chain IN MEMORY and deterministically (no ANTHROPIC_API_KEY, no emulator, no live
 /// WebApp): it drives <see cref="EnrichmentHandler.HandleAsync"/> with the deterministic classifier
 /// and validates the published payload against the enriched-event schema with NJsonSchema — exactly

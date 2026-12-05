@@ -10,7 +10,7 @@ using NimBus.MessageStore.Abstractions;
 namespace NimBus.Resolver;
 
 /// <summary>
-/// Resolver write-path notifier (spec 020). After the Resolver persists a
+/// Resolver write-path notifier. After the Resolver persists a
 /// state transition it calls <see cref="NotifyEndpointStateChangedAsync"/>;
 /// this implementation POSTs the endpoint id to the management WebApp's
 /// storage-hook webhook — the same route the Cosmos Change Feed → Event Grid
@@ -23,7 +23,7 @@ namespace NimBus.Resolver;
 /// pages reconcile via polling) and never affects message processing, so all
 /// transport errors are swallowed. Registered only when a WebApp hook URL is
 /// configured; otherwise the Resolver keeps the no-op notifier and existing
-/// deployments are unaffected (spec NFR-004).
+/// deployments are unaffected.
 /// </summary>
 public sealed partial class HttpEndpointStateChangeNotifier : IMessageStateChangeNotifier, IDisposable
 {

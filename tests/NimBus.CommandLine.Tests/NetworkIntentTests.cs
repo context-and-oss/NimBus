@@ -5,7 +5,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace NimBus.CommandLine.Tests;
 
 /// <summary>
-/// The recorded network setup (spec 034 §5.13): stored as resource-group tags, merged with
+/// The recorded network setup: stored as resource-group tags, merged with
 /// the command line setting by setting, and guarding transitions between network states.
 /// </summary>
 [TestClass]

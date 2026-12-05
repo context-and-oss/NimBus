@@ -6,7 +6,7 @@ using NimBus.WebApp.Services;
 namespace NimBus.WebApp.Mcp.Access;
 
 /// <summary>
-/// Writes <see cref="MessageAuditType.McpAccessRefused"/> rows (Spec 037). Refused calls are
+/// Writes <see cref="MessageAuditType.McpAccessRefused"/> rows. Refused calls are
 /// not rate-limited, because the rate limiter runs after authorization, so each instance
 /// writes at most one row per tenant, caller, client, reason and tool in <see cref="Window"/>.
 /// </summary>

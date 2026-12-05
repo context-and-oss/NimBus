@@ -105,13 +105,13 @@ var resolver = builder.AddAzureFunctionsProject<Projects.NimBus_Resolver>("resol
 var webapp = builder.AddDotnetProject("webapp", "../NimBus.WebApp/NimBus.WebApp.csproj")
     .WithReference(servicebus)
     .WithExternalHttpEndpoints()
-    // Operator MCP endpoint (Spec 035) at <webapp>/mcp. The WebApp maps it only when its
+    // Operator MCP endpoint at <webapp>/mcp. The WebApp maps it only when its
     // local-dev bypass is on (set below unless Identity sign-in is enabled), so no
     // sign-in is needed; otherwise it stays off.
     .WithEnvironment("NimBus__Mcp__EnableForLocalDevelopment", "true")
     .WaitForCompletion(provisioner);
 
-// Live Flow / Monitor realtime push (spec 020). Point the Resolver's
+// Live Flow / Monitor realtime push. Point the Resolver's
 // write-path notifier at the WebApp's storage-hook webhook so endpointupdate
 // broadcasts fire for storage providers without a Change Feed (e.g. SQL).
 resolver.WithEnvironment("NimBus__Flow__WebAppUrl", webapp.GetEndpoint("http"));
@@ -129,7 +129,7 @@ resolver
     .WithEnvironment("NimBus__Alerts__Mail__Smtp__UseSsl", "false")
     .WithEnvironment("NimBus__Alerts__Mail__From", "nimbus-alerts@nimbus.example")
     .WithEnvironment("NimBus__Alerts__Mail__WebAppUrl", webapp.GetEndpoint("https"));
-// Alert rules (Spec 053) mail their targets from the WebApp, through the same Mailpit.
+// Alert rules mail their targets from the WebApp, through the same Mailpit.
 webapp
     .WithEnvironment("NimBus__Alerts__Mail__Smtp__Host", smtp.Property(EndpointProperty.Host))
     .WithEnvironment("NimBus__Alerts__Mail__Smtp__Port", smtp.Property(EndpointProperty.Port))

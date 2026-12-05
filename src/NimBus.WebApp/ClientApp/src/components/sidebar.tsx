@@ -369,7 +369,7 @@ const useVisibleNav = (): NavGroup[] => {
   }).filter((group) => group.items.length > 0);
 };
 
-// The pages that replaced Admin (Spec 038): every API they call is site-Owner only.
+// The pages that replaced Admin: every API they call is site-Owner only.
 const SITE_OWNER_PAGES = ["/Operations", "/Topology", "/Settings"];
 
 const SIMULATION_POLL_MS = 15_000;
@@ -378,7 +378,7 @@ const FAILED_POLL_MS = 60_000;
 
 // Unresolved failures (Failed + DeadLettered + Unsupported) across all endpoints, for the
 // Failed item's attention badge. Fail-soft: no badge when the counts can't be read.
-// Spec 038 §5.1: endpoints whose receive is disabled. A null subscriptionStatus is
+// Endpoints whose receive is disabled. A null subscriptionStatus is
 // "unknown" (the metadata probe failed), never paused. Send status is not in this
 // payload, so send-paused endpoints show on the Operations page only.
 const pausedEndpoints = (counts: api.EndpointStatusCount[]): number =>
@@ -410,7 +410,7 @@ const useFailedBacklog = (): { failed?: number; paused?: number } => {
   return count;
 };
 
-// Spec 051 §3.5: the approval requests waiting on the endpoints this person may act on.
+// The approval requests waiting on the endpoints this person may act on.
 // Fail-soft like the failure backlog: no badge when the count can't be read, or the
 // deployment stores no approval requests.
 const useWaitingApprovals = (): number | undefined => {

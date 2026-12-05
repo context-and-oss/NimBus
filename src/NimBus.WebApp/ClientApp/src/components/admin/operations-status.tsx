@@ -2,7 +2,7 @@ import type * as api from "api-client";
 import { WorkspaceStat } from "components/workspace/workspace";
 import { failureBacklog } from "functions/failed-messages.functions";
 
-// The Operations page's header figures (Spec 038 §6.1). Each is also a shortcut.
+// The Operations page's header figures. Each is also a shortcut.
 //
 // Status counts overlap: failedCount already includes dead-lettered and unsupported
 // messages (Mapper.EndpointStatusCountFromEndpointStateCount), so Failed matches the

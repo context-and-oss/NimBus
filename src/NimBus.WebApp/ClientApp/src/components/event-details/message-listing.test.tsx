@@ -80,9 +80,9 @@ function msg(
 }
 
 // ---------------------------------------------------------------------------
-// FR-040 - unit tests for getHistoryQueueTimeMs (7 enumerated cases).
+// Unit tests for getHistoryQueueTimeMs (7 enumerated cases).
 // ---------------------------------------------------------------------------
-describe("getHistoryQueueTimeMs (spec 005)", () => {
+describe("getHistoryQueueTimeMs", () => {
   it("case 1 - returns undefined for empty / undefined messages", () => {
     expect(getHistoryQueueTimeMs(undefined)).toBeUndefined();
     expect(
@@ -164,7 +164,7 @@ describe("getHistoryQueueTimeMs (spec 005)", () => {
   });
 });
 
-describe("getFailureOccurrences (Spec 033)", () => {
+describe("getFailureOccurrences", () => {
   it("returns each stored failure row, including a dead-letter row without error content", () => {
     const event = {
       eventId: "event-1",
@@ -206,9 +206,9 @@ describe("getFailureOccurrences (Spec 033)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// FR-041 - timing bar uses overridden value on a deferred fixture.
+// Timing bar uses overridden value on a deferred fixture.
 // ---------------------------------------------------------------------------
-describe("MessageListing timing bar (spec 005)", () => {
+describe("MessageListing timing bar", () => {
   function eventFixture(overrides: Partial<api.IEvent>): api.Event {
     return Object.assign(new api.Event(), {
       eventId: "evt-1",
@@ -301,7 +301,7 @@ describe("MessageListing timing bar (spec 005)", () => {
 // ---------------------------------------------------------------------------
 // Helper: diffMs is the third-fallback timing source.
 // ---------------------------------------------------------------------------
-describe("diffMs (spec 005 third-fallback)", () => {
+describe("diffMs (third fallback)", () => {
   it("returns the millisecond delta between two moment values", () => {
     expect(
       diffMs(
@@ -318,12 +318,12 @@ describe("diffMs (spec 005 third-fallback)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Spec 006 — render-conditionality for the "Blocked by" PropertyRow.
+// Render-conditionality for the "Blocked by" PropertyRow.
 // ---------------------------------------------------------------------------
 const SPEC_006_ENDPOINT_ID = "endpoint-a";
 const SPEC_006_BLOCKED_BY = "cce3b12a-1234-5678-9abc-def012345678";
 
-function spec006BuildEvent(overrides: Partial<api.Event>): api.Event {
+function buildBlockedByEvent(overrides: Partial<api.Event>): api.Event {
   return {
     eventId: "11111111-1111-1111-1111-111111111111",
     sessionId: "session-1",
@@ -333,7 +333,7 @@ function spec006BuildEvent(overrides: Partial<api.Event>): api.Event {
   } as unknown as api.Event;
 }
 
-function spec006RenderListing(
+function renderBlockedByListing(
   eventDetails: api.Event,
   blockedByEventId?: string,
 ) {
@@ -347,7 +347,7 @@ function spec006RenderListing(
   );
 }
 
-describe("MessageListing — Blocked by row (spec 006)", () => {
+describe("MessageListing — Blocked by row", () => {
   beforeEach(() => {
     Object.defineProperty(window, "matchMedia", {
       configurable: true,
@@ -362,8 +362,8 @@ describe("MessageListing — Blocked by row (spec 006)", () => {
   });
 
   it("renders a 'Blocked by' link for a deferred event with a valid blockedByEventId", () => {
-    spec006RenderListing(
-      spec006BuildEvent({ resolutionStatus: "Deferred" }),
+    renderBlockedByListing(
+      buildBlockedByEvent({ resolutionStatus: "Deferred" }),
       SPEC_006_BLOCKED_BY,
     );
 
@@ -375,16 +375,16 @@ describe("MessageListing — Blocked by row (spec 006)", () => {
   });
 
   it("does not render 'Blocked by' for a deferred event when blockedByEventId is omitted", () => {
-    spec006RenderListing(
-      spec006BuildEvent({ resolutionStatus: "Deferred" }),
+    renderBlockedByListing(
+      buildBlockedByEvent({ resolutionStatus: "Deferred" }),
       undefined,
     );
     expect(screen.queryByText("Blocked by")).toBeNull();
   });
 
   it("does not render 'Blocked by' for a non-deferred event even when blockedByEventId is provided", () => {
-    spec006RenderListing(
-      spec006BuildEvent({ resolutionStatus: "Completed" }),
+    renderBlockedByListing(
+      buildBlockedByEvent({ resolutionStatus: "Completed" }),
       SPEC_006_BLOCKED_BY,
     );
     expect(screen.queryByText("Blocked by")).toBeNull();
@@ -962,7 +962,7 @@ describe("MessageListing — comment box", () => {
     render(
       <MemoryRouter>
         <MessageListing
-          eventDetails={spec006BuildEvent()}
+          eventDetails={buildBlockedByEvent()}
           onCommentAdded={onCommentAdded}
         />
       </MemoryRouter>,
@@ -979,7 +979,7 @@ describe("MessageListing — comment box", () => {
       string,
       api.MessageAudit,
     ];
-    expect(eventId).toBe(spec006BuildEvent().eventId);
+    expect(eventId).toBe(buildBlockedByEvent().eventId);
     expect(audit.comment).toBe("Waiting for the ERP team.");
     expect(audit.auditorName).toBeUndefined();
     expect(audit.auditTimestamp).toBeUndefined();

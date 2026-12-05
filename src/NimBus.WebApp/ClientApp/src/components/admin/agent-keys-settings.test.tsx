@@ -252,7 +252,7 @@ describe("Agent keys settings", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("Only site Owners");
   });
 
-  // ---- Spec 052: keys for MCP ------------------------------------------------------------------
+  // ---- Keys for MCP ------------------------------------------------------------------
 
   it("issues an MCP key with its grant and an expiry, and never offers Never", async () => {
     const issued = key({ keyId: "zyxwvutsrqpo", prefix: "nbak_zyxwvutsrqpo", agentId: "sre-agent", use: "mcp", mcp: { classify: false, annotate: false, resubmit: true, requestsPerWindow: null }, expiresAtUtc: "2099-01-01T00:00:00Z" });

@@ -8,7 +8,7 @@ public interface IOperatorClassificationSource
     /// <summary>Whether saved failure classifications can be read in this deployment (recordable or read-only mode).</summary>
     bool IsAvailable { get; }
 
-    /// <summary>Whether agents can read evidence and record classifications (Spec 044 §6.7: recordable mode).</summary>
+    /// <summary>Whether agents can read evidence and record classifications (recordable mode).</summary>
     bool CanRecord => false;
 
     /// <summary>
@@ -36,8 +36,8 @@ public interface IOperatorClassificationSource
 
 /// <summary>
 /// Reads through <see cref="FailureClassificationReader"/>, registered whenever classification
-/// storage is readable (spec 043 read-only mode included), and records through
-/// <see cref="FailureClassificationRecorder"/>, registered in recordable mode (Spec 044).
+/// storage is readable (read-only mode included), and records through
+/// <see cref="FailureClassificationRecorder"/>, registered in recordable mode.
 /// </summary>
 public sealed class OperatorClassificationSource : IOperatorClassificationSource
 {

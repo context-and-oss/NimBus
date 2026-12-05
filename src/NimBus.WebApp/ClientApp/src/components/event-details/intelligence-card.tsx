@@ -19,7 +19,7 @@ type Classification = {
   category: string; categoryConfidence: number; retryLikelihood: number; changeRequiredLikelihood: number;
   externalDependencyLikelihood: number; guidance: string; revision: number; provider?: string; model: string; createdAtUtc: string; requestedBy?: string;
   categoryProbabilities?: Record<string, number>; questionSetVersion?: number;
-  /** Spec 044: an agent's answers and provenance. Null on version 1 results (the built-in provider, before NimBus 5.0). */
+  /** An agent's answers and provenance. Null on version 1 results (the built-in provider, before NimBus 5.0). */
   faultOrigin?: string | null; faultOriginConfidence?: number | null; clientId?: string | null; rationale?: string | null;
 };
 const headers = { "api-version": "2" };
@@ -87,8 +87,8 @@ function OccurrenceCard(props: IntelligenceCardProps) {
         if (!response.ok) return;
         const capability = await response.json() as IntelligenceStatus;
         if (controller.signal.aborted) return;
-        // Agents record classifications over MCP (Spec 044); the card shows what they saved and
-        // never starts one. Read-only mode (spec 043): saved results stay readable, so the card
+        // Agents record classifications over MCP; the card shows what they saved and
+        // never starts one. Read-only mode: saved results stay readable, so the card
         // appears only when one exists.
         const readOnly = capability.status === "ReadOnly";
         if ((capability.status !== "Recordable" && !readOnly) || capability.contractVersion !== 1) return;
@@ -180,7 +180,7 @@ function OccurrenceCard(props: IntelligenceCardProps) {
                 : <div>Revision {classification.revision} · {classification.provider ? `${classification.provider} · ` : ""}{classification.model} · {recordedAt(classification.createdAtUtc)}
                   {classification.requestedBy ? ` · ${classification.requestedBy}` : ""}</div>}
               <div>Question set v{classification.questionSetVersion ?? "unknown"}</div>
-              {/* No saved result records the guidance thresholds it was made with (spec 043 §7). */}
+              {/* No saved result records the guidance thresholds it was made with. */}
               <div>Threshold settings not recorded</div>
               {status.status === "Recordable" && <div>Agents record classifications over MCP.</div>}
             </div>

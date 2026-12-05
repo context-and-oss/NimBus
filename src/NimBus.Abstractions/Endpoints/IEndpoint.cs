@@ -25,7 +25,7 @@ public interface IEndpoint
     IEnumerable<IRoleAssignment> RoleAssignments { get; }
 
     /// <summary>
-    /// The routing keys the endpoint takes <paramref name="eventType"/> for (Spec 045), in
+    /// The routing keys the endpoint takes <paramref name="eventType"/> for, in
     /// ordinal order. Empty means every key: an unkeyed consumer, as before routing keys.
     /// </summary>
     /// <param name="eventType">A consumed event type.</param>

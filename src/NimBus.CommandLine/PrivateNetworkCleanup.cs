@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace NimBus.CommandLine;
 
 /// <summary>
-/// Leaving private mode (spec 034 §5.13). Incremental deployments keep resources that drop
+/// Leaving private mode. Incremental deployments keep resources that drop
 /// out of the template, so after the public deployment has reopened access, nb removes the
 /// apps' VNet integration and deletes the network resources it owns: private endpoints and,
 /// with privateDnsMode 'create', the VNet links and zones it created. Ownership is the

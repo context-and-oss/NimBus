@@ -3,14 +3,14 @@ using System.Text.RegularExpressions;
 
 namespace NimBus.CommandLine;
 
-/// <summary>Network mode of a deployment (spec 034). Public is what NimBus always deployed.</summary>
+/// <summary>Network mode of a deployment. Public is what NimBus always deployed.</summary>
 internal enum NetworkModeChoice
 {
     Public,
     Private,
 }
 
-/// <summary>Who owns the privatelink DNS zones (spec 034 §5.3).</summary>
+/// <summary>Who owns the privatelink DNS zones.</summary>
 internal enum PrivateDnsModeChoice
 {
     /// <summary>NimBus creates the zones and links them to the given VNets.</summary>
@@ -40,7 +40,7 @@ internal enum SubnetRole
 }
 
 /// <summary>
-/// Private networking inputs (spec 034). Null members mean "not given on the command line".
+/// Private networking inputs. Null members mean "not given on the command line".
 /// </summary>
 internal sealed record NetworkOptions(
     NetworkModeChoice? Mode = null,
@@ -69,7 +69,7 @@ internal sealed record ExistingServiceBus(string Tier, int Capacity, string? Pub
 internal sealed record SubnetInfo(string Id, string Name, string VnetLocation, IReadOnlyList<string> Delegations);
 
 /// <summary>
-/// Pure rules for the private networking options (spec 034): what private mode requires,
+/// Pure rules for the private networking options: what private mode requires,
 /// which subnets qualify, and which Service Bus tier a deployment may use. Azure lookups
 /// live in <see cref="InfrastructureDeployer"/>; everything here is decided from values.
 /// </summary>
@@ -320,7 +320,7 @@ internal static class NetworkSelection
             throw new CommandException(
                 $"The Service Bus namespace '{namespaceName}' is on the Standard tier, which has no private endpoints, and Azure cannot convert it to Premium in place. " +
                 "Deploy a new Premium namespace next to it with --service-bus-namespace-name, drain the old one, and re-point your adapters " +
-                "(docs/spec/034-private-networking/spec.md §6 lists this and the other options).");
+                "(docs/private-networking.md has the steps, under Service Bus tier).");
         }
 
         if (existing is { IsPremium: true })

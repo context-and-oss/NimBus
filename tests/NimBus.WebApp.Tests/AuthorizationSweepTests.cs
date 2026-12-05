@@ -189,7 +189,7 @@ public class AuthorizationSweepTests
     [TestMethod]
     public void The_approval_requests_resolve_from_the_real_container()
     {
-        // Spec 051 §3: the inbox's API, the service behind it and the MCP tools are wired by two
+        // The inbox's API, the service behind it and the MCP tools are wired by two
         // registrations (the API and the MCP server); a missing dependency would only show on
         // the first signed-in call.
         using var scope = _host.Services.CreateScope();

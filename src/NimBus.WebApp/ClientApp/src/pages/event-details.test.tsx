@@ -5,7 +5,7 @@ import moment from "moment";
 import * as api from "api-client";
 import EventDetails, { enrichBlockedItems } from "./event-details";
 
-// Spec 005 (FR-042): histories must flow from EventDetails state into the
+// Histories must flow from EventDetails state into the
 // MessageListing `messages` prop. The captured-props mock asserts the
 // wiring directly without needing to render the full MessageListing tree.
 const capturedProps: { latest?: Record<string, unknown> } = {};
@@ -468,7 +468,7 @@ describe("EventDetails after an operator command", () => {
   });
 });
 
-describe("EventDetails -> MessageListing wiring (spec 005)", () => {
+describe("EventDetails -> MessageListing wiring", () => {
   it("forwards the fetched history into the MessageListing messages prop", async () => {
     render(
       <MemoryRouter initialEntries={["/Message/Index/ep-1/evt-1/0"]}>

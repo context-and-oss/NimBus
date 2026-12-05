@@ -13,7 +13,7 @@ namespace NimBus.WebApp.Tests;
 
 /// <summary>
 /// Journaled operator commands publish under the operation id so the WebApp can find the
-/// command and its response in the Resolver's history (Spec 044 Phase 2, decision D1).
+/// command and its response in the Resolver's history.
 /// </summary>
 [TestClass]
 public sealed class ManagerCommandClientTests

@@ -8,7 +8,7 @@ using NimBus.MessageStore.States;
 
 namespace NimBus.Alerts.Tests;
 
-/// <summary>Spec 053: alert rule notices by webhook and mail, and the words and links they carry.</summary>
+/// <summary>Alert rule notices by webhook and mail, and the words and links they carry.</summary>
 [TestClass]
 public class AlertRuleNoticeTests
 {

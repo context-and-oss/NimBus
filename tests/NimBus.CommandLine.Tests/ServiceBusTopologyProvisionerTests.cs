@@ -826,7 +826,7 @@ public sealed class ServiceBusTopologyProvisionerTests
             forwardDeadLetteredMessagesTo: string.Empty,
             userMetadata: userMetadata);
 
-    // ───────────────────────── Routing keys (Spec 045) ─────────────────────────
+    // ───────────────────────── Routing keys ─────────────────────────
 
     [RoutingKey(nameof(Instance))]
     [SessionKey(nameof(Instance))]
@@ -881,7 +881,7 @@ public sealed class ServiceBusTopologyProvisionerTests
     public async Task ApplyAsync_UnmatchedConsumerWithoutKeyedConsumers_KeepsThePlainFilter()
     {
         // Keyed events must keep flowing between "publishers stamp keys" and "the first
-        // instance endpoint exists" (Spec 045 §4, last row of the filter table).
+        // instance endpoint exists".
         var client = new RecordingAdministrationClient();
 
         await ApplyAsync(client, RoutedPlatform(new Dictionary<string, string[]>()));

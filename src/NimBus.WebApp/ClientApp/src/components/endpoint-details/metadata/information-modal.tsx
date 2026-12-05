@@ -94,20 +94,20 @@ export default function MetadataButton(props: IInformationButtonProps) {
       : "",
   );
 
-  // Spec 044 Phase 3: where agents file adapter defects and how tickets link.
+  // Where agents file adapter defects and how tickets link.
   const [sourceSystem, setSourceSystem] = useState(props.metaData?.sourceSystem ?? "");
   const [repositoryUrl, setRepositoryUrl] = useState(props.metaData?.repositoryUrl ?? "");
   const [ticketLinkTemplate, setTicketLinkTemplate] = useState(props.metaData?.ticketLinkTemplate ?? "");
   const codeLocationError =
     validateSourceSystem(sourceSystem) ?? validateRepositoryUrl(repositoryUrl) ?? validateTicketLinkTemplate(ticketLinkTemplate);
 
-  // Spec 051 §5–6: where an agent reads the adapter's records, and which records a message names.
+  // Where an agent reads the adapter's records, and which records a message names.
   const [adapterMcpUrl, setAdapterMcpUrl] = useState(props.metaData?.adapterMcpUrl ?? "");
   const [recordBindings, setRecordBindings] = useState<RecordBindingInput[]>(
     (props.metaData?.recordBindings ?? []).map((b) => ({ eventTypeId: b.eventTypeId, payloadPath: b.payloadPath, entity: b.entity })),
   );
   const adapterError = validateAdapterMcpUrl(adapterMcpUrl) ?? validateRecordBindings(recordBindings);
-  // A correctable field's evidence source follows its binding (Spec 051 §4).
+  // A correctable field's evidence source follows its binding.
   const updateBinding = (index: number, change: Partial<RecordBindingInput>) => {
     const after = { ...recordBindings[index], ...change };
     setCorrectionSettings((current) => followBindingChange(current, recordBindings[index], after));
@@ -118,7 +118,7 @@ export default function MetadataButton(props: IInformationButtonProps) {
     setRecordBindings(recordBindings.filter((_, i) => i !== index));
   };
 
-  // Spec 051 §4: which fields an approval request may name as wrong, and the evidence source of each.
+  // Which fields an approval request may name as wrong, and the evidence source of each.
   const [correctionSettings, setCorrectionSettings] = useState<CorrectionSettingInput[]>(
     (props.metaData?.correctionSettings ?? []).map((s) => ({
       eventTypeId: s.eventTypeId,
@@ -127,7 +127,7 @@ export default function MetadataButton(props: IInformationButtonProps) {
       evidenceField: s.evidenceField ?? "",
     })),
   );
-  // Spec 051 §3.6: how long an approval request on this endpoint waits for a decision.
+  // How long an approval request on this endpoint waits for a decision.
   const [approvalExpiryHours, setApprovalExpiryHours] = useState(
     props.metaData?.approvalExpiryHours != null ? String(props.metaData.approvalExpiryHours) : "",
   );

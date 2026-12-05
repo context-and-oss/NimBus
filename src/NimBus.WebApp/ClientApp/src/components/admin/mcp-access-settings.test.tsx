@@ -43,7 +43,7 @@ function mockFetch(...responses: Response[]) {
   return fetchMock;
 }
 
-// Spec 051 §3.7, §3.8: the Owner's switch for approval requests, and where people are told.
+// The Owner's switch for approval requests, and where people are told.
 describe("MCP access: approval requests", () => {
   it("is off by default, and turning it on widens access", async () => {
     mockFetch(Response.json(state()), Response.json(activity));
@@ -100,7 +100,7 @@ describe("MCP access: approval requests", () => {
   });
 });
 
-// Spec 052: the Owner's switch for agent API keys on /mcp.
+// The Owner's switch for agent API keys on /mcp.
 describe("MCP access: agent API keys", () => {
   it("offers the switch once the deployment accepts keys, and turning it on widens access", async () => {
     mockFetch(Response.json(state({ deployment: { ...deployment(), agentKeysEnabled: true } })), Response.json(activity));
@@ -156,7 +156,7 @@ describe("MCP access: agent API keys", () => {
   });
 });
 
-// Spec 038 slice 2: inside the Settings panel frame.
+// Inside the Settings panel frame.
 describe("MCP access settings in the Settings panel", () => {
   it("shows one tab at a time", async () => {
     mockFetch(Response.json(state()), Response.json(activity));
@@ -509,7 +509,7 @@ describe("MCP access model", () => {
   });
 
   it("lets a workload record classifications only when the switch is on", () => {
-    // Spec 044 §6.6: the Nimbus.Workload.Classify app role admits recording, nothing else.
+    // The Nimbus.Workload.Classify app role admits recording, nothing else.
     const s = { ...settings(), allowWorkloadClassification: true };
     const on = previewAccess(s, deployment(), "workload", true);
     const off = previewAccess({ ...s, allowWorkloadClassification: false }, deployment(), "workload", true);
@@ -522,7 +522,7 @@ describe("MCP access model", () => {
   });
 
   it("lets a workload resubmit, never skip, only when unattended resubmits are on", () => {
-    // Spec 044 Phase 2: the Nimbus.Workload.Resubmit app role admits resubmit within a budget; skip stays with a person.
+    // The Nimbus.Workload.Resubmit app role admits resubmit within a budget; skip stays with a person.
     const s = { ...settings(), allowWorkloadResubmit: true, capabilities: { ...settings().capabilities, skip: true } };
     const on = previewAccess(s, deployment(), "workload", true);
     const off = previewAccess({ ...s, allowWorkloadResubmit: false }, deployment(), "workload", true);
@@ -533,7 +533,7 @@ describe("MCP access model", () => {
     expect(describeChanges({ ...s, allowWorkloadResubmit: false }, s)).toEqual([{ text: "Let workloads resubmit failed messages unattended", widens: true }]);
   });
 
-  describe("recovery capabilities (Spec 035 Phase 3)", () => {
+  describe("recovery capabilities", () => {
     const recovery = { settleHandoffs: true, recoverDeferred: true, editPayloads: true };
     const withRecovery = (): McpSettings => ({ ...settings(), capabilities: { ...settings().capabilities, ...recovery } });
     const tools = ["nimbus_settle_handoff", "nimbus_reprocess_deferred", "nimbus_skip_deferred_tracking", "nimbus_resubmit_with_changes"];

@@ -18,7 +18,7 @@ using NimBus.Testing.Conformance;
 
 namespace NimBus.MessageStore.SqlServer.Tests;
 
-/// <summary>Spec 050 §5.4: the SQL Server retention cleanup and the periods it applies.</summary>
+/// <summary>The SQL Server retention cleanup and the periods it applies.</summary>
 [TestClass]
 public sealed class SqlServerRetentionTests
 {

@@ -6,7 +6,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
-// Spec 045 §10: `nb topology export` and `nb catalog export` show the routing-key property of
+// `nb topology export` and `nb catalog export` show the routing-key property of
 // an event type and the keys (or the unmatched role) each consumer declares.
 [TestClass]
 public sealed class RoutingKeyExportTests

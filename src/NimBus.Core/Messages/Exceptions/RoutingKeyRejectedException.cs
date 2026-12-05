@@ -4,8 +4,8 @@ namespace NimBus.Core.Messages.Exceptions;
 
 /// <summary>
 /// An endpoint received a message whose routing key it doesn't accept, or whose routing-key
-/// property disagrees with its payload (Spec 045 §5), or the unmatched consumer received a
-/// message no endpoint claims (§6). Raised inside a <see cref="PermanentFailureException"/>,
+/// property disagrees with its payload, or the unmatched consumer received a
+/// message no endpoint claims. Raised inside a <see cref="PermanentFailureException"/>,
 /// so the message is dead-lettered with this text as its reason and its session is not blocked.
 /// </summary>
 public sealed class RoutingKeyRejectedException : Exception

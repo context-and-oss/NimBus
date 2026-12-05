@@ -7,8 +7,7 @@ using NimBus.Extensions.IntegrationIntelligence.Evidence;
 namespace NimBus.WebApp.Services.Approvals;
 
 /// <summary>
-/// Free text and evidence values a caller sends with an approval request are untrusted (Spec 051
-/// §3.4). They are bounded, kept as plain text and scrubbed like a classification rationale: every
+/// Free text and evidence values a caller sends with an approval request are untrusted. They are bounded, kept as plain text and scrubbed like a classification rationale: every
 /// value the message's payload marks sensitive is replaced, then credential-shaped values are
 /// redacted. A text that holds control characters or a stack trace is refused.
 /// </summary>

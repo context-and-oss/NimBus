@@ -1,4 +1,4 @@
--- Approval requests (Spec 051 §3): one row per request. RequestId is derived from the caller,
+-- Approval requests: one row per request. RequestId is derived from the caller,
 -- its client and its idempotency key, so the primary key makes a repeat of the key find the same
 -- row. The filtered unique index lets a message hold one pending request. Version is the
 -- optimistic-concurrency token.
@@ -48,7 +48,7 @@ BEGIN
 END
 GO
 
--- The time an approval request on the endpoint waits for a decision, in hours (Spec 051 §3.6).
+-- The time an approval request on the endpoint waits for a decision, in hours.
 -- NULL is the default of three days.
 IF COL_LENGTH('[$schema$].[EndpointMetadata]', 'ApprovalExpiryHours') IS NULL
     ALTER TABLE [$schema$].[EndpointMetadata] ADD [ApprovalExpiryHours] INT NULL;

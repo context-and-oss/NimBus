@@ -15,7 +15,7 @@ public partial class EventImplementation
     public async Task<ActionResult<Message>> GetEventIdsAsync(string eventId, string messageId)
     {
         // Cross-endpoint message lookup (no endpoint scope on the route) —
-        // the read floor is a site role (spec 026 phase D).
+        // the read floor is a site role.
         if (!await authorizationService.HasRoleAsync(AccessRole.Reader))
             return new ForbidResult();
 
@@ -195,7 +195,7 @@ public partial class EventImplementation
     }
 
     // Every GetEventDetailsIdAsync return path funnels through here so no
-    // branch can leak a raw payload to a non-PiiReader (spec 026 phase D).
+    // branch can leak a raw payload to a non-PiiReader.
     private async Task<EventDetails> RedactDetailsForNonPiiReadersAsync(EventDetails details)
     {
         if (!await authorizationService.CanReadPiiAsync())

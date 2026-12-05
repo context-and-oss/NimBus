@@ -16,7 +16,7 @@ namespace NimBus.WebApp.Services;
 /// designed to pass <see cref="IEvent.TryValidate"/> — the same gate the
 /// Compose / Resubmit-with-changes submit path applies.
 ///
-/// Strategy (per spec 007):
+/// Strategy:
 ///   1. Seed from the authored static Example (deep-cloned through
 ///      JsonConvert so the static instance is never mutated).
 ///   2. If no example is authored, construct a fresh instance from the

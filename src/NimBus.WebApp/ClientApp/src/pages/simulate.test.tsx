@@ -73,7 +73,7 @@ describe("Simulate page", () => {
     }
   });
 
-  // Spec 038 §9.2: the simulator's settings are one click away.
+  // The simulator's settings are one click away.
   it("links to the simulation settings", async () => {
     renderPage();
 

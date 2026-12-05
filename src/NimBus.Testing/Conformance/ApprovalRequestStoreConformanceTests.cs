@@ -11,7 +11,7 @@ namespace NimBus.Testing.Conformance;
 
 /// <summary>
 /// Provider-agnostic conformance suite for <see cref="IApprovalRequestStore"/>, the approval
-/// requests of Spec 051 §3. Every test scopes its requests by unique ids and endpoints, so a
+/// requests. Every test scopes its requests by unique ids and endpoints, so a
 /// shared backend may hold other rows.
 /// </summary>
 [TestClass]

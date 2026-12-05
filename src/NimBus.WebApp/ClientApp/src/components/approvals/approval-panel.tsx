@@ -35,7 +35,7 @@ const kindOf = (field: api.ApprovalField): ValueKind =>
 const label = "font-mono text-[10.5px] uppercase tracking-[0.1em] text-muted-foreground";
 
 /**
- * One approval request (Spec 051 §3.5): the message, the caller and its summary, and for each
+ * One approval request: the message, the caller and its summary, and for each
  * suspect field the value in the message, the caller's evidence and an empty input. The person
  * types each value or copies the evidence into its input, one field at a time. Nothing here
  * accepts all the evidence at once, and a field whose input is left empty is not changed.

@@ -67,7 +67,7 @@ const NO_GRANT: Grant = { classify: false, annotate: false, resubmit: false };
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "Never");
 
 /**
- * Settings → Agent keys (Spec 039, Spec 052). A site Owner issues each agent its own key, for the
+ * Settings → Agent keys. A site Owner issues each agent its own key, for the
  * agent API (/api/agent/*) or for the operator MCP endpoint (/mcp, as an unattended workload),
  * sees when it was last used, and rotates, revokes or removes it. A key is shown once, when it is
  * issued; nimbus-ops keeps only its hash.

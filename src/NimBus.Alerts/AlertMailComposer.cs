@@ -67,8 +67,8 @@ public sealed class AlertMailComposer
     }
 
     /// <summary>
-    /// Composes the mail an alert rule's mail target gets when the rule opens or resolves
-    /// (Spec 053). It names the rule, the endpoint and the condition in words; it never carries
+    /// Composes the mail an alert rule's mail target gets when the rule opens or resolves.
+    /// It names the rule, the endpoint and the condition in words; it never carries
     /// error text or a payload.
     /// </summary>
     /// <param name="notice">The notice.</param>

@@ -21,7 +21,7 @@ using NimBus.WebApp.Mcp.Tools;
 
 namespace NimBus.WebApp.Tests.Mcp;
 
-/// <summary>Spec 040: the operator workflow prompts over the real MCP pipeline.</summary>
+/// <summary>The operator workflow prompts over the real MCP pipeline.</summary>
 [TestClass]
 public partial class OperatorPromptsTests
 {
@@ -241,7 +241,7 @@ public partial class OperatorPromptsTests
     [TestMethod]
     public void Triage_starts_from_the_worklist_and_offers_only_reads()
     {
-        // Spec 046 §4: one call in place of overview, metrics and per-endpoint searches.
+        // One call in place of overview, metrics and per-endpoint searches.
         var text = OperatorPrompts.Render("triage", new Dictionary<string, string?>());
 
         StringAssert.Contains(text, "2. Call nimbus_get_worklist", StringComparison.Ordinal);

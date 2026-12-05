@@ -31,7 +31,7 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
-// Spec 038 §9.3: what gets recorded is one click away for those who can change it.
+// What gets recorded is one click away for those who can change it.
 describe("Audit Log settings link", () => {
   it("links a site Owner to the audit logging settings", () => {
     mocks.access.current = { canManageAccessControl: true, endpointRoles: [] };

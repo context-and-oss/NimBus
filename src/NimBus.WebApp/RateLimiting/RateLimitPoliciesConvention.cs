@@ -96,7 +96,7 @@ internal sealed class RateLimitPoliciesConvention : IApplicationModelConvention
             return RateLimitPolicyNames.Search;
         }
 
-        // A rule preview reads a day of the endpoint's message history (Spec 053 Phase 3).
+        // A rule preview reads a day of the endpoint's message history.
         if (type == typeof(AlertRulesApiController)
             && action.ActionMethod.Name == nameof(AlertRulesApiController.PostEndpointAlertRulePreview))
         {

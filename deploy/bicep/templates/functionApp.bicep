@@ -17,7 +17,7 @@ param functionAppVersion string = '4'
 @minValue(0)
 param functionAppScaleLimit int = 0
 
-// Private networking (spec 034). Empty keeps the app off the VNet, as in public mode.
+// Private networking. Empty keeps the app off the VNet, as in public mode.
 param virtualNetworkSubnetId string = ''
 
 @allowed([

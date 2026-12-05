@@ -22,7 +22,7 @@ public enum ApprovalValueKind
 
 /// <summary>
 /// Reads the values an approval request names from a stored payload, and writes the values a
-/// person entered into it (Spec 051 §3.5, §3.6). A path is a plain dotted path to one value, as
+/// person entered into it. A path is a plain dotted path to one value, as
 /// the correction settings store it. Only the entered paths change: every other token of the
 /// payload is kept as it was stored.
 /// </summary>

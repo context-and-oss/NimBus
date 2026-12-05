@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
-    <Description>Reference runner for an unattended NimBus failure-handling agent (Spec 044 Phase 4): gets a workload token, checks capabilities, fetches the handle-failures prompt over MCP and runs a headless coding agent.</Description>
+    <Description>Reference runner for an unattended NimBus failure-handling agent: gets a workload token, checks capabilities, fetches the handle-failures prompt over MCP and runs a headless coding agent.</Description>
   </PropertyGroup>
 
   <ItemGroup>

@@ -160,7 +160,7 @@ public interface IMessage
     string? InboxMessageId => null;
 
     /// <summary>
-    /// The routing key the publisher took from the payload (Spec 045), stamped as the
+    /// The routing key the publisher took from the payload, stamped as the
     /// <c>RoutingKey</c> application property. Forward rules filter on it and the receiving
     /// endpoint checks it. Null when the message has no key, and on control messages such as a
     /// resubmission, which is addressed to the endpoint directly.

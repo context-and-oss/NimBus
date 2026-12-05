@@ -8,7 +8,7 @@ namespace NimBus.WebApp.Mcp.Operations;
 /// PiiReader, exactly as for the Web UI. An Entra caller must also hold the delegated
 /// <see cref="McpOperatorPermissions.PayloadReadScope"/>, so an agent only sees payloads when
 /// the user consented to it; workload tokens never qualify. Local development has no scopes.
-/// The site Owner's MCP access policy (Spec 037) can switch payloads off for every caller.
+/// The site Owner's MCP access policy can switch payloads off for every caller.
 /// </summary>
 public sealed class OperatorPayloadAccess
 {

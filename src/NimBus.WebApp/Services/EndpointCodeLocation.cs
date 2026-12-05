@@ -3,7 +3,7 @@ using System;
 namespace NimBus.WebApp.Services;
 
 /// <summary>
-/// Validates an endpoint's code location (Spec 044 Phase 3): the adapter's repository address and
+/// Validates an endpoint's code location: the adapter's repository address and
 /// the issue tracker's link template. Agents clone from and file issues against these, so only
 /// plain https addresses are accepted: no credentials, no query string and no fragment.
 /// </summary>
@@ -23,7 +23,7 @@ public static class EndpointCodeLocation
     public static string? ValidateRepositoryUrl(string? url)
         => string.IsNullOrWhiteSpace(url) ? null : ValidateHttps(url.Trim(), "The repository address");
 
-    /// <summary>Null when <paramref name="url"/> is empty or a valid adapter MCP address (Spec 051 §6); otherwise why not.</summary>
+    /// <summary>Null when <paramref name="url"/> is empty or a valid adapter MCP address; otherwise why not.</summary>
     /// <param name="url">The address.</param>
     public static string? ValidateAdapterMcpUrl(string? url)
         => string.IsNullOrWhiteSpace(url) ? null : ValidateHttps(url.Trim(), "The adapter MCP address");

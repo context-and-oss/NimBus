@@ -6,7 +6,7 @@ import {
 } from "models/manage-pages";
 import type { PaletteResult } from "./use-palette-search";
 
-// Command-palette entries for the Manage pages (Spec 038 §10): the pages and
+// Command-palette entries for the Manage pages: the pages and
 // Topology views, each bulk operation, and each Settings feature and tab. Built
 // from the static registries, so nothing is fetched. Site Owners only; the
 // caller decides.

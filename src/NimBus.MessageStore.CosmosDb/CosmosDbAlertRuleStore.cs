@@ -12,7 +12,7 @@ using System.Threading.Tasks;
 namespace NimBus.MessageStore;
 
 /// <summary>
-/// Cosmos DB implementation of <see cref="IAlertRuleStore"/> (Spec 053): one document per rule in
+/// Cosmos DB implementation of <see cref="IAlertRuleStore"/>: one document per rule in
 /// the <c>alertrules</c> container (id = rule id, partition key <c>/endpointId</c>), plus the
 /// evaluator lease as one document under a reserved partition that is never an endpoint id.
 /// </summary>

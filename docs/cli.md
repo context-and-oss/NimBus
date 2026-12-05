@@ -602,7 +602,7 @@ eventcatalog/
 └── channels/{EndpointId}.topic/index.mdx # Service Bus topic: address, amqp, at-least-once
 ```
 
-Mapping highlights: `[AsyncApiMessage]` `Version` drives the message version and every service pin; `Deprecated` renders EventCatalog's deprecation banner; `Owner`/`Team`/`Tags` surface as badges; `[SessionKey]` is documented in the message body; dynamically-typed events (spec 022 `DynamicForward`) appear under `events/` with a `Dynamic event` badge and no schema.
+Mapping highlights: `[AsyncApiMessage]` `Version` drives the message version and every service pin; `Deprecated` renders EventCatalog's deprecation banner; `Owner`/`Team`/`Tags` surface as badges; `[SessionKey]` is documented in the message body; dynamically-typed events (`DynamicForward`) appear under `events/` with a `Dynamic event` badge and no schema.
 
 > **Ownership rule.** The exporter fully owns the five generated directories `domains/`, `services/`, `events/`, `commands/`, `channels/` — they are **deleted and regenerated on every run** (removing resources for renamed/deleted endpoints and events). Everything else in the catalog directory — the scaffold files, `public/`, `teams/`, `users/`, custom pages, and any resources you add outside those five directories — is never touched. Scaffold files are created only when missing, so `eventcatalog.config.js` customizations (and its generated-once `cId`) survive re-export.
 
@@ -627,7 +627,7 @@ Generates an AsyncAPI 3.0 specification with:
 - **Channels** — one per endpoint **topic** (both producers and consumers, since a consumer's own topic carries the auto-forwarded copy), with `x-servicebus` topic bindings.
 - **Operations** — a `send` per producer and a `receive` per consumer. Each `receive` carries an `x-servicebus-delivery` extension documenting the **physical delivery path**: the consumer's own session subscription (`user.To = '<endpoint>'`) plus the forward subscription(s) on each producer topic (filter `user.EventTypeId = 'X' AND user.MessageType = 'EventRequest' AND user.From IS NULL`, the rewrite action, and `forwardTo`). The `MessageType` guard keeps the producer's own control traffic off the forwarder and `From IS NULL` keeps forwarded copies off it; see [Upgrading forwarder rules](asyncapi-mapping.md#upgrading-forwarder-rules).
 - **Messages** — event types with a shared `NimBusMessageHeaders` header schema (the `user.*` application properties), `x-servicebus` message settings (session requirement, dead-letter, `MessageId`/`CorrelationId` conventions), an example payload, and `[Description]`/`[AsyncApiMessage]` enrichment.
-- **Schemas** — JSON Schema from C# types (formats, required from `[Required]`/non-nullable, `[Range]`, enums, collections, and nested objects). Dynamically-typed events (spec 022 `DynamicForward`) appear as messages flagged `x-nimbus-dynamic`.
+- **Schemas** — JSON Schema from C# types (formats, required from `[Required]`/non-nullable, `[Range]`, enums, collections, and nested objects). Dynamically-typed events (`DynamicForward`) appear as messages flagged `x-nimbus-dynamic`.
 
 > **Mapping note.** Because there is no official AsyncAPI Service Bus binding, the document keeps portable **logical** channels/operations and carries Service Bus specifics via `x-servicebus*` / `x-nimbus*` specification extensions. See [`docs/asyncapi-mapping.md`](asyncapi-mapping.md) for the full NimBus → AsyncAPI concept mapping.
 

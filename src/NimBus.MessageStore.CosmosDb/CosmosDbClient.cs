@@ -72,11 +72,11 @@ public class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMessageSto
     private const string HeartbeatUptimeDaysContainer = "heartbeatuptimedays";
     private const string HeartbeatGapsContainer = "heartbeatgaps";
     private const string EndpointAcknowledgementsContainer = "endpointacknowledgements";
-    // Operator operation journal (Spec 044 Phase 2). TTL on; items carry a 30-day ttl.
+    // Operator operation journal. TTL on; items carry a 30-day ttl.
     private const string OperatorOperationsContainer = "operatoroperations";
-    // Alert rules and the evaluator lease (Spec 053), partitioned by endpoint. No TTL.
+    // Alert rules and the evaluator lease, partitioned by endpoint. No TTL.
     private const string AlertRulesContainer = "alertrules";
-    // Approval requests and the pending slot of each message (Spec 051 §3). TTL on; items carry their own ttl.
+    // Approval requests and the pending slot of each message. TTL on; items carry their own ttl.
     private const string ApprovalRequestsContainer = "approvalrequests";
     private const int HeartbeatHistoryTtlSeconds = 90 * 24 * 60 * 60;
 
@@ -286,7 +286,7 @@ public class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMessageSto
     private Task<ICosmosContainerAdapter> GetHeartbeatGapsContainer() =>
         GetCachedContainerAsync(HeartbeatGapsContainer, "/EndpointId", CosmosContainerDefaults.EndpointContainerDefaultTimeToLive);
 
-    // ── IAccessControlStore (spec 026) — implementation in CosmosDbAccessControlStore ──
+    // ── IAccessControlStore — implementation in CosmosDbAccessControlStore ──
 
     public Task<AccessControlList?> GetSiteAccessControl() => _accessControl.GetSiteAccessControl();
 

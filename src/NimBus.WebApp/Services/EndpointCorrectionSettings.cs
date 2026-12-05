@@ -8,7 +8,7 @@ using NimBus.MessageStore.States;
 namespace NimBus.WebApp.Services;
 
 /// <summary>
-/// Validates and normalises an endpoint's correction settings (Spec 051 §4): the payload paths an
+/// Validates and normalises an endpoint's correction settings: the payload paths an
 /// approval request may name as wrong, and the evidence source bound to each. A path names one
 /// value that is not sensitive, resolved against the event's class as the payload masker resolves
 /// it; a path this WebApp cannot resolve is refused, so a sensitive value is never made correctable

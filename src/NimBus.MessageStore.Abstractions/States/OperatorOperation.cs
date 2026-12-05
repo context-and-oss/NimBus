@@ -7,7 +7,7 @@ using Newtonsoft.Json.Converters;
 namespace NimBus.MessageStore.States;
 
 /// <summary>
-/// One journaled operator command (Spec 044 Phase 2, from Spec 035 Phase 2b): who asked for
+/// One journaled operator command: who asked for
 /// what, how far it got, and what the Resolver's history says happened. The operation id is
 /// derived from the tenant, the caller and the caller's idempotency key, so a retry with the
 /// same key finds the same operation.
@@ -129,7 +129,7 @@ public enum OperatorOperationAction
     /// <summary>Skip the message; later messages in its session may be released.</summary>
     Skip,
 
-    /// <summary>Replay the message to the endpoint with an edited payload (Spec 035 Phase 3).</summary>
+    /// <summary>Replay the message to the endpoint with an edited payload.</summary>
     ResubmitWithChanges,
 }
 

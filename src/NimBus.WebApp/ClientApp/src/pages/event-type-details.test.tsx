@@ -87,7 +87,7 @@ describe("EventTypeDetails", () => {
     expect(screen.queryByRole("link", { name: /view source/i })).toBeNull();
   });
 
-  it("shows the routing key and each consumer's keys in the topology (Spec 045)", async () => {
+  it("shows the routing key and each consumer's keys in the topology", async () => {
     mocks.getEventTypeDetails.mockResolvedValue(
       Object.assign(new api.EventTypeDetails(), {
         eventType: Object.assign(new api.EventType(), {

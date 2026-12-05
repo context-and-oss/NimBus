@@ -921,7 +921,7 @@ public partial class OutboxDispatcher
         // tagged even when payload deserialization fails on a malformed row.
         var endpoint = outboxMessage.To;
         ActivityLink? link = TryBuildLink(outboxMessage.TraceParent, outboxMessage.TraceState);
-        // FR-015: messaging spans use "{operation.type} {destination.name}".
+        // Messaging spans use "{operation.type} {destination.name}".
         var spanName = string.IsNullOrEmpty(endpoint) ? "publish" : $"publish {endpoint}";
         var activity = NimBusActivitySources.Outbox.StartActivity(
             spanName,
@@ -934,7 +934,7 @@ public partial class OutboxDispatcher
         {
             if (!link.HasValue)
                 activity.AddEvent(new ActivityEvent("nimbus.outbox.orphan_row"));
-            // FR-020: messaging spans MUST set messaging.system /
+            // Messaging spans MUST set messaging.system /
             // messaging.operation.type / messaging.destination.name.
             // System is unknown at this layer (NimBus.Core is transport-
             // agnostic) — set what we know; transport wrappers may add it.

@@ -6,7 +6,7 @@ using Newtonsoft.Json.Converters;
 namespace NimBus.MessageStore.States;
 
 /// <summary>
-/// The agent API keys a site Owner has issued (Spec 039). A single record: one row on SQL
+/// The agent API keys a site Owner has issued. A single record: one row on SQL
 /// Server, one document with a fixed id on Cosmos. A store that has never been written returns
 /// an empty list with a null <see cref="Revision"/>.
 /// </summary>
@@ -67,7 +67,7 @@ public class AgentApiKey
     public string? RevokedBy { get; set; }
 
     /// <summary>
-    /// Where the key authenticates, fixed when it is issued (Spec 052). A key stored before uses
+    /// Where the key authenticates, fixed when it is issued. A key stored before uses
     /// existed reads as <see cref="AgentApiKeyUse.AgentApi"/>.
     /// </summary>
     public AgentApiKeyUse Use { get; set; } = AgentApiKeyUse.AgentApi;
@@ -79,11 +79,11 @@ public class AgentApiKey
     public string? Replaces { get; set; }
 }
 
-/// <summary>Where an agent API key authenticates (Spec 052 §6.3).</summary>
+/// <summary>Where an agent API key authenticates.</summary>
 [JsonConverter(typeof(StringEnumConverter))]
 public enum AgentApiKeyUse
 {
-    /// <summary>The agent API, <c>/api/agent/*</c> (Spec 039). Every key issued before Spec 052.</summary>
+    /// <summary>The agent API, <c>/api/agent/*</c>. Every key stored without a use.</summary>
     AgentApi,
 
     /// <summary>The operator MCP endpoint, <c>/mcp</c>, as an unattended workload.</summary>
@@ -91,7 +91,7 @@ public enum AgentApiKeyUse
 }
 
 /// <summary>
-/// The most an MCP key may do (Spec 052 §6.3). Observe is implied. Each permission maps to a
+/// The most an MCP key may do. Observe is implied. Each permission maps to a
 /// workload app role and still needs the Owner's switch in the MCP access policy.
 /// </summary>
 public class AgentApiKeyMcpGrant

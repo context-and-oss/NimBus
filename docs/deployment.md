@@ -66,8 +66,7 @@ az servicebus topic show -g <rg> --namespace-name <ns> -n Resolver
 
 `requiresDuplicateDetection` must be `false` (some CLI versions nest the entity settings under
 `properties`, so read the field rather than relying on a `--query` path). Duplicate detection is create-time only, so turning it off means recreating
-the topic — see [Spec 030](spec/030-stale-pending-guard/spec.md) §5.7 for the alternative if you
-cannot.
+the topic.
 
 ## Path 1: One command
 

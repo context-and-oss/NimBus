@@ -1,7 +1,7 @@
 import type { ConsumerRouting, SubscriptionRuleRouting } from "api-client";
 
 /**
- * Spec 045: a short label for how a consumer takes an event type — its routing keys, or
+ * A short label for how a consumer takes an event type — its routing keys, or
  * "unmatched" for the consumer of keys nobody claims. Undefined for a consumer that takes
  * every key, which shows no label at all.
  */
@@ -27,7 +27,7 @@ export function routingLabels(
 }
 
 /**
- * Spec 045: a short label for the routing-key filter of a live forward rule — the keys a
+ * A short label for the routing-key filter of a live forward rule — the keys a
  * keyed rule takes, or the keys the unmatched rule excludes. Rules that take every key
  * carry no routing entry and show no label.
  */

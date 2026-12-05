@@ -8,7 +8,7 @@ using Microsoft.Extensions.Logging;
 namespace NimBus.WebApp.Services.Approvals;
 
 /// <summary>
-/// The background task of approval requests (Spec 051 §3.6): it carries out an approved request
+/// The background task of approval requests: it carries out an approved request
 /// whose own request stopped before the resubmit, expires requests nobody decided, marks a pending
 /// request Stale when its message moved on, and deletes requests whose message is gone. Every
 /// write is conditional, so several WebApp instances can run it at once.

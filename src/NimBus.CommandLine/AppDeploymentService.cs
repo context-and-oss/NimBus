@@ -40,7 +40,7 @@ internal sealed class AppDeploymentService
             cancellationToken).ConfigureAwait(false);
 
         // Deployments go through each app's Kudu/scm site, which a private deployment only
-        // exposes through the app's private endpoint (spec 034 §5.7).
+        // exposes through the app's private endpoint.
         var siteEndpoints = new List<string>();
         if (deployResolver) siteEndpoints.Add(PrivateEndpointNames.Site(names.ResolverFunctionAppName));
         if (deployWebApp) siteEndpoints.Add(PrivateEndpointNames.Site(names.WebAppName));

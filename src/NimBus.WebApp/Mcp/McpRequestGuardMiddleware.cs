@@ -10,7 +10,7 @@ namespace NimBus.WebApp.Mcp;
 /// rebinding. Requests without the header (non-browser clients) are unaffected.</item>
 /// <item>In local development, where nothing authenticates the caller, only loopback
 /// connections are accepted.</item>
-/// <item>The site Owner's MCP access policy (Spec 037) must be loaded and must have the
+/// <item>The site Owner's MCP access policy must be loaded and must have the
 /// endpoint switched on; otherwise every call gets 503.</item>
 /// </list>
 /// </summary>

@@ -35,7 +35,7 @@ public static class EndpointAlertWebhook
     /// <summary>Header: the signature, as returned by <see cref="Sign"/>.</summary>
     public const string SignatureHeader = "X-NimBus-Signature";
 
-    /// <summary>Header: an alert rule notice's id, the same on every retry of the notice (Spec 053).</summary>
+    /// <summary>Header: an alert rule notice's id, the same on every retry of the notice.</summary>
     public const string NoticeHeader = "X-NimBus-Notice";
 
     private const string SignatureVersion = "v1";
@@ -77,7 +77,7 @@ public static class EndpointAlertWebhook
     }
 
     /// <summary>
-    /// The secret an alert rule's webhook target is signed with (Spec 053):
+    /// The secret an alert rule's webhook target is signed with:
     /// <c>nbwh_</c> + base64url(HMAC-SHA256(<paramref name="signingKey"/>,
     /// "nimbus-alert-rule-webhook/v1/" + <paramref name="ruleId"/> + "/" + <paramref name="targetId"/>)).
     /// Its own label keeps a rule target's secret apart from every subscription's.

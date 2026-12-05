@@ -204,7 +204,7 @@ describe("featureStatus", () => {
       expect(status("agent-keys", { agentKeys: "error" })).toMatchObject({ label: "Unavailable" });
     });
 
-    // Spec 052 §9: active keys per use, and attention when an MCP key expires within 14 days.
+    // Active keys per use, and attention when an MCP key expires within 14 days.
     const withUse = (...items: { use: "agentApi" | "mcp"; expiresAtUtc?: string | null }[]) => ({
       csrfToken: "csrf",
       keys: items.map((k, i) => ({ keyId: `k${i}`, status: "active", expiresAtUtc: null, ...k }) as never),

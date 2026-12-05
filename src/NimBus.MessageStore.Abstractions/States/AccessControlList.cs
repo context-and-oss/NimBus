@@ -5,7 +5,7 @@ using System.Collections.Generic;
 namespace NimBus.MessageStore.States;
 
 /// <summary>
-/// One access-control document (spec 026): either the single site-wide ACL or one
+/// One access-control document: either the single site-wide ACL or one
 /// endpoint-scoped ACL. Role entries are opaque strings — each may be an email
 /// address or an Entra object id — persisted verbatim; normalization and matching
 /// are the consumer's concern (see the WebApp's authorization service).

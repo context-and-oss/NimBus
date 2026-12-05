@@ -109,7 +109,7 @@ public partial class EndpointAuthorizationService : IEndpointAuthorizationServic
             return new CurrentUserAccess();
         }
 
-        // Spec 052 §6.7: an MCP agent key is matched as its agent only, never as an Owner or
+        // An MCP agent key is matched as its agent only, never as an Owner or
         // PiiReader, and never through the compat admin marker or code-defined role assignments.
         if (AgentApiKeys.McpAgentKeyDefaults.Read(user) is { } key)
             return await ResolveAgentKeyAsync(key);
@@ -149,7 +149,7 @@ public partial class EndpointAuthorizationService : IEndpointAuthorizationServic
         }
 
         // PII reveal: store grant or an Entra-issued PiiReader app role. Never
-        // implied by Owner/compat (spec 021 — masked by default everywhere,
+        // implied by Owner/compat (masked by default everywhere,
         // including local dev). The explicit dev opt-in flag is safe to read
         // unconditionally: Startup fail-fasts when it is set outside Development.
         var isPiiReader = MatchesAny(snapshot.Site?.PiiReaders, identifiers)

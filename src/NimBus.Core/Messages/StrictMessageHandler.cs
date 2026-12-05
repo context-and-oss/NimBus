@@ -477,7 +477,7 @@ public partial class StrictMessageHandler : MessageHandler
 
     /// <summary>
     /// A ContinuationRequest was only ever produced by the legacy Service Bus defer drain,
-    /// which NimBus no longer runs (spec 027 §3). One still in flight from an older version
+    /// which NimBus no longer runs. One still in flight from an older version
     /// is logged and completed rather than dead-lettered.
     /// </summary>
     public override async Task HandleContinuationRequest(IMessageContext messageContext, CancellationToken cancellationToken = default)
