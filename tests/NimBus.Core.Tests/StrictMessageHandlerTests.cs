@@ -992,6 +992,33 @@ public partial class StrictMessageHandlerTests
     }
 
     [TestMethod]
+    [DataRow(int.MinValue)]
+    [DataRow(-1)]
+    public async Task HandleEventRequest_NegativeRetryCount_RetriesAsTheFirstAttempt(int retryCountOnTheWire)
+    {
+        // RetryCount is an application property the publisher sets and a forward rule passes on.
+        // A negative one stayed below MaxRetries for as long as it took to count up to zero, with
+        // no delay between attempts. It is read as "no retries yet".
+        var ctx = CreateContext(messageType: MessageType.EventRequest, eventTypeId: "OrderPlaced");
+        ctx.RetryCount = retryCountOnTheWire;
+        var handler = new FakeEventContextHandler { ThrowOnHandle = new InvalidOperationException("downstream failed") };
+        var sender = new InMemoryMessageBus();
+        var retryProvider = new FakeRetryPolicyProvider
+        {
+            PolicyToReturn = new RetryPolicy { MaxRetries = 2, Strategy = BackoffStrategy.Exponential, BaseDelay = TimeSpan.FromSeconds(60) },
+        };
+        var sut = new StrictMessageHandler(handler, new ResponseService(sender), NullLogger.Instance, retryProvider);
+        var before = DateTimeOffset.UtcNow;
+
+        await sut.Handle(ctx);
+
+        var scheduled = sender.ScheduledMessages.Single();
+        Assert.AreEqual(MessageType.RetryRequest, scheduled.Message.MessageType);
+        Assert.AreEqual(1, scheduled.Message.RetryCount, "The retry is attempt 1, so the policy's MaxRetries ends the chain");
+        Assert.IsTrue(scheduled.ScheduledTime >= before.AddSeconds(60), "The first attempt's delay applies");
+    }
+
+    [TestMethod]
     public async Task HandleEventRequest_RetryAfterHint_DoesNotRetryWhenThePolicyIsExhausted()
     {
         var ctx = CreateContext(messageType: MessageType.EventRequest, eventTypeId: "OrderPlaced");

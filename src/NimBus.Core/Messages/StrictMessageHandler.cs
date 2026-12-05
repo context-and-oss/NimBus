@@ -815,7 +815,10 @@ public partial class StrictMessageHandler : MessageHandler
         try
         {
             var eventTypeId = messageContext.EventTypeId;
-            var retryCount = messageContext.RetryCount ?? 0;
+            // RetryCount is an application property the publisher sets and the forward rules pass
+            // on. A negative one would stay below MaxRetries for as long as it took to count up
+            // to zero; it means no retries yet.
+            var retryCount = Math.Max(0, messageContext.RetryCount ?? 0);
 
             var policy = _retryPolicyProvider.GetRetryPolicy(eventTypeId, exception, messageContext.To);
             if (policy != null && retryCount < policy.MaxRetries)

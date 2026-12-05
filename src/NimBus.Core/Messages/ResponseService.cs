@@ -286,7 +286,9 @@ public class ResponseService : IResponseService
             EventId = messageContext.EventId,
             OriginatingMessageId = !messageContext.OriginatingMessageId!.Equals(Constants.Self, StringComparison.OrdinalIgnoreCase) ? messageContext.OriginatingMessageId : messageContext.MessageId,
             ParentMessageId = messageContext.MessageId,
-            RetryCount = messageContext.RetryCount.HasValue ? messageContext.RetryCount + 1 : 1,
+            // Never below 1: a negative count on the failed message (the publisher sets the
+            // property) must not make the chain of retries longer than the policy allows.
+            RetryCount = Math.Max(0, messageContext.RetryCount ?? 0) + 1,
             OriginatingFrom = GetOriginator(messageContext),
             EventTypeId = messageContext.EventTypeId,
             MessageType = MessageType.RetryRequest,
