@@ -6098,7 +6098,7 @@ components:
           description: >-
             Name of the platform catalog package that defines the endpoints and
             event types (the assembly name of the loaded IPlatform, e.g.
-            "EET.Platform"; "NimBus" for the bundled sample catalog). Populated
+            "Contoso.Platform"; "NimBus" for the bundled sample catalog). Populated
             only for authenticated callers; null or absent for anonymous callers.
         platformVersion:
           type: string

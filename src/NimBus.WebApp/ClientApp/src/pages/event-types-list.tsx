@@ -187,7 +187,7 @@ const EventTypesList: React.FC = () => {
 
   const eventTypeCount = eventTypes.length;
   const namespaceCount = namespaces.length;
-  // The catalog package these contracts come from (e.g. "EET.Platform 1.0.1").
+  // The catalog package these contracts come from (e.g. "Contoso.Platform 1.0.1").
   const platformPackage = usePlatformPackage();
 
   if (loading) {

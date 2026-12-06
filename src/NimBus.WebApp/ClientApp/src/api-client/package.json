@@ -1,5 +1,5 @@
 {
-  "name": "eet-dis-management-sdk",
+  "name": "nimbus-management-sdk",
   "version": "0.0.0",
   "description": "Webclient for integrating with the ESB Management API",
   "main": "index.js",

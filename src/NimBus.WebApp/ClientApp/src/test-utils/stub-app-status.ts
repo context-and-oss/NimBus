@@ -11,7 +11,7 @@ import { vi } from "vitest";
 export const FULL_STATUS = {
   env: "ProdCanary",
   nimbusVersion: "3.2.1",
-  platformName: "EET.Platform",
+  platformName: "Contoso.Platform",
   platformVersion: "1.4.2",
   storageProvider: "Cosmos DB",
   ticketLinkTemplate: "https://tickets.example.com/{ticket}",
