@@ -84,3 +84,26 @@ describe("Combobox onCommit", () => {
     expect(onCommit).toHaveBeenCalledWith(["B"]);
   });
 });
+
+describe("Combobox list placement", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("moves the list down when picked chips make the field taller", async () => {
+    const user = userEvent.setup();
+    // The field is the only element measured: one line of chips until a pick wraps them.
+    let bottom = 40;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 0, 320, bottom),
+    );
+    render(<Harness onCommit={vi.fn()} />);
+
+    await user.click(screen.getByPlaceholderText("Pick"));
+    const list = screen.getByText("A").parentElement!.parentElement!;
+    expect(list.style.top).toBe("44px");
+
+    bottom = 68;
+    await user.click(screen.getByText("A"));
+
+    expect(list.style.top).toBe("72px");
+  });
+});
