@@ -9,6 +9,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Referenced directly so AuthenticationFailedException resolves to one type: Azure.Identity 1.21 forwards it to Azure.Core, while the 1.18 that SqlClient brings in defines its own copy. -->
+    <PackageReference Include="Azure.Identity" Version="1.21.0" />
     <PackageReference Include="Dapper" Version="2.1.89" />
     <PackageReference Include="dbup-core" Version="6.1.1" />
     <PackageReference Include="dbup-sqlserver" Version="7.2.0" />
@@ -33,6 +35,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="NimBus.MessageStore.SqlServer.Tests" />
+    <!-- The Resolver regression tests pass native SQL failures through the real translation. -->
+    <InternalsVisibleTo Include="NimBus.Resolver.Tests" />
   </ItemGroup>
 
   <ItemGroup>
