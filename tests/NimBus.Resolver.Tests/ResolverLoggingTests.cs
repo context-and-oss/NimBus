@@ -75,7 +75,7 @@ public class ResolverLoggingTests
     }
 
     [TestMethod]
-    public async Task ExhaustedStoreRetries_AreLoggedAsAnError()
+    public async Task StoreRetriesPastTheBudget_AreLoggedAsStoreUnavailableWarning()
     {
         var logger = new RecordingLogger();
         var store = new FakeCosmosDbClient { StoreMessageException = new StorageProviderTransientException("sql failover") };
@@ -83,7 +83,8 @@ public class ResolverLoggingTests
 
         await service.Handle(CreateMessageContext(MessageType.EventRequest, to: Endpoint, throttleRetryCount: 9));
 
-        Assert.IsTrue(logger.Has(LogLevel.Error, "exhausted the delivery budget"));
+        Assert.IsTrue(logger.Has(LogLevel.Warning, "Store unavailable"));
+        Assert.IsFalse(logger.Has(LogLevel.Error, "exhausted the delivery budget"));
     }
 
     [TestMethod]

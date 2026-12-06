@@ -51,14 +51,15 @@ public class ResolverConsumerOutcomeTests
     }
 
     [TestMethod]
-    public async Task StoreFailure_BudgetExhausted_ReportsDeadLetteredWithStoreExceptionType()
+    public async Task StoreFailure_PastTheBudget_IsRescheduledAndReportsDeferredWithStoreExceptionType()
     {
         var store = new FakeCosmosDbClient { StoreMessageException = new StorageProviderTransientException("unavailable", retryAfter: null) };
 
         var result = await Run(store, throttleRetryCount: 9);
 
-        Assert.AreEqual(1, result.Message.DeadLetterCalls);
-        result.AssertOutcome(ConsumerOutcome.DeadLettered, ActivityStatusCode.Error, typeof(StorageProviderTransientException).FullName);
+        Assert.AreEqual(0, result.Message.DeadLetterCalls);
+        Assert.AreEqual(1, result.Message.ScheduleRedeliveryCalls);
+        result.AssertOutcome(ConsumerOutcome.Deferred, ActivityStatusCode.Error, typeof(StorageProviderTransientException).FullName);
     }
 
     [TestMethod]

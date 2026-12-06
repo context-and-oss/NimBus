@@ -13,8 +13,10 @@ full audit trail, a management WebApp (resubmit/skip), and declarative topology 
   [CONTRIBUTING.md](CONTRIBUTING.md).
 - Add regression tests for bug fixes and verify changed behavior before declaring work
   complete. Report the checks run and any skipped integration tests explicitly.
-- For PRs changing the WebApp's design or layout, or adding a WebApp feature, capture a
-  representative screenshot of the finished UI and include it in the PR description.
+- For PRs changing UI (anything a user sees or interacts with, such as the WebApp), capture a
+  representative screenshot of the finished UI and include it in the PR description. In this
+  repository a screenshot is enough: a screen recording is not required. Use neutral demo
+  data, never client names or real tickets.
 - For a review by the other model (Claude reviewing Codex's work or vice versa) against the
   originating spec or plan, use `/review-change` (Codex: `$review-change`). It runs only when
   invoked; don't start it yourself after implementing.

@@ -148,7 +148,8 @@ public class ResolverFailurePathTests
     {
         // The store-failure path logs identity too. A heartbeat answer never reads EventId
         // before its store write, so a throttle reaches HandleStoreFailure with the property
-        // absent; the final attempt must still dead-letter with the stable reason.
+        // absent; the final attempt must still reach its settlement, which for a heartbeat is
+        // the abandon (the broker's delivery count bounds it).
         var store = new FakeCosmosDbClient
         {
             SetHeartbeatException = new RequestLimitException(TimeSpan.FromSeconds(1)),
@@ -160,8 +161,8 @@ public class ResolverFailurePathTests
 
         await service.Handle(message);
 
-        Assert.AreEqual(1, message.DeadLetterCalls);
-        Assert.AreEqual("CosmosDbThrottled", message.LastDeadLetterReason);
+        Assert.AreEqual(1, message.AbandonCalls);
+        Assert.AreEqual(0, message.DeadLetterCalls);
         Assert.AreEqual(0, message.CompletedCalls);
     }
 
