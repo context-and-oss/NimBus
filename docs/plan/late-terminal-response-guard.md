@@ -68,7 +68,7 @@ alerting, the broker redelivery is refused as a duplicate and that failure does 
 | Provider | Where the list lives | Atomic with |
 |---|---|---|
 | Cosmos DB | new `appliedTerminalMessageIds` array on `EventDbo` (not inside `Event`) | point read + `IfMatchEtag` replace; terminal responses move to the guarded path (`UploadGuarded`), which costs one point read per terminal write |
-| SQL Server | new column `UnresolvedEvents.AppliedTerminalMessageIds NVARCHAR(MAX) NULL` (JSON array), migration `0036` | the `WHEN MATCHED` predicate of the `UnresolvedEvents` MERGE under `HOLDLOCK` (`OPENJSON`), and the same MERGE's `UPDATE SET` / `INSERT` |
+| SQL Server | new column `UnresolvedEvents.AppliedTerminalMessageIds NVARCHAR(MAX) NULL` (JSON array), migration `0037` | the `WHEN MATCHED` predicate of the `UnresolvedEvents` MERGE under `HOLDLOCK` (`OPENJSON`), and the same MERGE's `UPDATE SET` / `INSERT` |
 | In-memory | a side dictionary keyed like the rows | the `AddOrUpdate` call, with the status upsert serialised by a lock |
 
 Cosmos writes that rebuild the document (`UploadGuarded` for non-terminal writes,
@@ -84,7 +84,7 @@ dead-letter projections, not the Resolver's response path.
    (the existing overload delegates with no list), `RecordTerminalResponse`.
 2. `src/NimBus.MessageStore.CosmosDb/` — `EventDbo.AppliedTerminalMessageIds`; terminal responses
    through `UploadGuarded`; carry the list over on document rebuilds.
-3. `src/NimBus.MessageStore.SqlServer/Schema/0036_UnresolvedEventsAppliedTerminalIds.sql`;
+3. `src/NimBus.MessageStore.SqlServer/Schema/0037_UnresolvedEventsAppliedTerminalIds.sql`;
    `SqlServerMessageTrackingStore.Writes.cs` MERGE predicate, update and insert.
 4. `src/NimBus.Testing/Conformance/InMemoryMessageStore.cs`.
 5. `MessageTrackingStoreConformanceTests` — scenarios 1 to 3, the Pending case, and the bound.

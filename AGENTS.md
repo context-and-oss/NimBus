@@ -94,6 +94,10 @@ dotnet run --project src/NimBus.AppHost        # local Aspire stack
   Server, in-memory), covered by the conformance suite, and forwarded by
   `InstrumentingMessageTrackingStoreDecorator` (OpenTelemetry). An unforwarded default
   interface method silently bypasses the real store.
+- SQL Server schema scripts (`src/NimBus.MessageStore.SqlServer/Schema/NNNN_Name.sql`) run in
+  file-name order and are journaled by file name. Give a new script the next free number, and
+  check again after rebasing: a test fails when two scripts share one. Never rename a script a
+  release contains, or every database runs it again.
 - `EventTypeId` is the unqualified class name and is global to the Service Bus namespace:
   two event classes with the same name collide.
 - A new page under `docs/` must be added to `website/sidebars.js`, or to `unpublishedFiles` in

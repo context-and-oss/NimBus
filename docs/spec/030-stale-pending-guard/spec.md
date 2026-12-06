@@ -446,7 +446,7 @@ or `RetryCount`. Retries and resubmissions send what they sent before; the wire 
 | Provider | Where the ids live | Atomic with |
 |---|---|---|
 | Cosmos DB | `appliedTerminalMessageIds` on the document (outside `event`) | the point read + `IfMatchEtag` replace; terminal responses now take this path and pay one point read |
-| SQL Server | `UnresolvedEvents.AppliedTerminalMessageIds` (JSON array, migration `0036`) | the `UnresolvedEvents` MERGE under `HOLDLOCK`: `OPENJSON` in the `WHEN MATCHED` predicate, append and trim in `UPDATE SET` |
+| SQL Server | `UnresolvedEvents.AppliedTerminalMessageIds` (JSON array, migration `0037`) | the `UnresolvedEvents` MERGE under `HOLDLOCK`: `OPENJSON` in the `WHEN MATCHED` predicate, append and trim in `UPDATE SET` |
 | In-memory | a side dictionary keyed like the rows | `AddOrUpdate`, with status upserts serialised by a lock |
 
 Conformance: `MessageTrackingStoreConformanceTests.TerminalResponses.cs` (old error after a retried or
