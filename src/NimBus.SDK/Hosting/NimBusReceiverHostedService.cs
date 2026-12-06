@@ -2,6 +2,7 @@ using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NimBus.Core.CircuitBreaker;
+using NimBus.Core.CloudEvents;
 using NimBus.ServiceBus;
 using System;
 using System.Diagnostics.CodeAnalysis;
@@ -25,6 +26,8 @@ public partial class NimBusReceiverHostedService : BackgroundService
     private readonly NimBusReceiverOptions _options;
     private readonly ILogger<NimBusReceiverHostedService> _logger;
     private readonly IEndpointCircuitBreaker? _circuitBreaker;
+    private readonly ExternalIngressGuard? _ingressGuard;
+    private readonly string? _subscriberEndpoint;
     private readonly object _errorGate = new object();
     private ServiceBusSessionProcessor? _processor;
     private readonly TaskCompletionSource<bool> _startupCompletion =
@@ -40,17 +43,47 @@ public partial class NimBusReceiverHostedService : BackgroundService
         NimBusReceiverOptions options,
         ILogger<NimBusReceiverHostedService> logger,
         IEndpointCircuitBreaker? circuitBreaker = null)
+        : this(client, adapter, options, logger, circuitBreaker, cloudEventReadOptions: null, subscriberEndpoint: null)
+    {
+    }
+
+    /// <summary>
+    /// Creates the receiver with what <c>AddNimBusReceiver</c> knows about the subscriber it feeds.
+    /// </summary>
+    /// <param name="client">The Service Bus client.</param>
+    /// <param name="adapter">The subscriber pipeline messages are handed to.</param>
+    /// <param name="options">The receiver options.</param>
+    /// <param name="logger">The logger.</param>
+    /// <param name="circuitBreaker">The endpoint's circuit breaker, when one is configured.</param>
+    /// <param name="cloudEventReadOptions">The subscriber's CloudEvents consume options, so the
+    /// external-ingress guard reads a message exactly as the pipeline will. Without them the guard
+    /// refuses CloudEvents, which carry no native message type.</param>
+    /// <param name="subscriberEndpoint">The endpoint the subscriber serves, used to warn about a
+    /// receiver on another topic that has no external-ingress allow-list.</param>
+    internal NimBusReceiverHostedService(
+        ServiceBusClient client,
+        IServiceBusAdapter adapter,
+        NimBusReceiverOptions options,
+        ILogger<NimBusReceiverHostedService> logger,
+        IEndpointCircuitBreaker? circuitBreaker,
+        CloudEventReadOptions? cloudEventReadOptions,
+        string? subscriberEndpoint)
     {
         _client = client ?? throw new ArgumentNullException(nameof(client));
         _adapter = adapter ?? throw new ArgumentNullException(nameof(adapter));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _circuitBreaker = circuitBreaker;
+        _subscriberEndpoint = subscriberEndpoint;
         ValidateOptions(_options);
+        _ingressGuard = _options.ExternalIngress is null
+            ? null
+            : new ExternalIngressGuard(_options.ExternalIngress, cloudEventReadOptions);
     }
 
     public override async Task StartAsync(CancellationToken cancellationToken)
     {
+        WarnWhenAnotherTopicIsUnguarded();
         await base.StartAsync(cancellationToken).ConfigureAwait(false);
         await _startupCompletion.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -185,12 +218,30 @@ public partial class NimBusReceiverHostedService : BackgroundService
         }
     }
 
+    /// <summary>
+    /// Stops the receiver on host shutdown. The processor stops receiving, waits for the
+    /// in-flight handlers to return and settle, and is then disposed, all under
+    /// <paramref name="cancellationToken"/>, the host's shutdown deadline. When the deadline
+    /// passes first, the receiver stops waiting, logs a warning and returns; the stop and
+    /// disposal it started finish in the background.
+    /// </summary>
+    /// <param name="cancellationToken">The host's shutdown deadline.</param>
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
         LogStoppingNimBusReceiver(_logger, _options.TopicName, _options.SubscriptionName);
 
+        // Cancels the stopping token. The loop leaves the processor alone once that token is
+        // cancelled, so the stop below is the only one on host shutdown.
         await base.StopAsync(cancellationToken).ConfigureAwait(false);
-        await StopAndDisposeProcessorAsync(cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            await StopAndDisposeProcessorAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            LogShutdownDeadlineReachedWhileDraining(_logger, _options.TopicName, _options.SubscriptionName);
+        }
     }
 
     private ServiceBusSessionProcessor CreateProcessor(int maxConcurrentSessions)
@@ -284,16 +335,10 @@ public partial class NimBusReceiverHostedService : BackgroundService
     {
         if (stoppingToken.IsCancellationRequested)
         {
-            try
-            {
-                await StopAndDisposeProcessorAsync(stoppingToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                // The loop has already observed host shutdown. Cleanup was
-                // initiated and any incomplete task is observed in the background.
-            }
-
+            // Host shutdown: StopAsync stops and disposes the processor under the host's
+            // shutdown token. Stopping it here could only use the already-cancelled stopping
+            // token, which abandons the stop at once and lets the host exit while handlers
+            // are still running and settling.
             return;
         }
 
@@ -335,10 +380,43 @@ public partial class NimBusReceiverHostedService : BackgroundService
     protected virtual ValueTask DisposeProcessorAsync(ServiceBusSessionProcessor processor) =>
         processor.DisposeAsync();
 
-    private async Task OnMessageAsync(ProcessSessionMessageEventArgs args)
+    internal async Task OnMessageAsync(ProcessSessionMessageEventArgs args)
     {
+        if (_ingressGuard is not null && _ingressGuard.Evaluate(args) is { } rejection)
+        {
+            await RejectIngressMessageAsync(args, rejection).ConfigureAwait(false);
+            ResetRecoverableErrors();
+            return;
+        }
+
         await _adapter.Handle(args, args.CancellationToken).ConfigureAwait(false);
         ResetRecoverableErrors();
+    }
+
+    // Dead-lettered here, before the pipeline: no handler, pipeline behavior, inbox record or
+    // session state sees a message the allow-list turned away, and no response reaches the Resolver.
+    private async Task RejectIngressMessageAsync(ProcessSessionMessageEventArgs args, string rejection)
+    {
+        LogRejectedExternalIngressMessage(_logger, _options.TopicName, _options.SubscriptionName, args.Message.MessageId, args.Message.SessionId, rejection);
+
+        await args.DeadLetterMessageAsync(
+            args.Message,
+            ExternalIngressGuard.DeadLetterReason,
+            $"Refused on external ingress {_options.TopicName}/{_options.SubscriptionName}: {rejection}.",
+            args.CancellationToken).ConfigureAwait(false);
+    }
+
+    // The endpoint's own subscription only receives what the provisioned rules let through. A
+    // subscription on any other topic receives whatever its senders write, and without an
+    // allow-list all of it runs with the endpoint's authority.
+    private void WarnWhenAnotherTopicIsUnguarded()
+    {
+        if (_ingressGuard is null
+            && !string.IsNullOrEmpty(_subscriberEndpoint)
+            && !string.Equals(_options.TopicName, _subscriberEndpoint, StringComparison.OrdinalIgnoreCase))
+        {
+            LogReceiverOnAnotherTopicHasNoAllowList(_logger, _options.TopicName, _options.SubscriptionName, _subscriberEndpoint);
+        }
     }
 
     private Task OnErrorAsync(ProcessErrorEventArgs args) =>
@@ -470,6 +548,8 @@ public partial class NimBusReceiverHostedService : BackgroundService
     [SuppressMessage("Usage", "CA2208:Instantiate argument exceptions correctly", Justification = "ParamName names the invalid option property, which callers and tests rely on.")]
     private static void ValidateOptions(NimBusReceiverOptions options)
     {
+        options.ExternalIngress?.Validate();
+
         if (options.MaxConcurrentSessions <= 0)
         {
             throw new ArgumentOutOfRangeException(nameof(options.MaxConcurrentSessions), "MaxConcurrentSessions must be greater than zero.");
@@ -576,6 +656,9 @@ public partial class NimBusReceiverHostedService : BackgroundService
     [LoggerMessage(Level = LogLevel.Warning, Message = "Timed out after {Timeout} while stopping or disposing NimBus receiver for {Topic}/{Subscription}; continuing processor recovery")]
     private static partial void LogTimedOutAfterWhileStopping(ILogger logger, TimeSpan timeout, string topic, string subscription);
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Host shutdown deadline reached before NimBus receiver for {Topic}/{Subscription} finished draining in-flight handlers; stopping and disposing the processor continue in the background")]
+    private static partial void LogShutdownDeadlineReachedWhileDraining(ILogger logger, string topic, string subscription);
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "NimBus receiver stop completed with an error after recovery stopped waiting for {Topic}/{Subscription}")]
     private static partial void LogNimBusReceiverStopCompleted(ILogger logger, Exception exception, string topic, string subscription);
 
@@ -584,4 +667,10 @@ public partial class NimBusReceiverHostedService : BackgroundService
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Error processing message. Source: {ErrorSource}, Namespace: {Namespace}, EntityPath: {EntityPath}")]
     private static partial void LogErrorProcessingMessage(ILogger logger, Exception exception, ServiceBusErrorSource errorSource, string @namespace, string entityPath);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Dead-lettering a message from external ingress {Topic}/{Subscription} without processing it: {Rejection}. MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogRejectedExternalIngressMessage(ILogger logger, string topic, string subscription, string messageId, string sessionId, string rejection);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "NimBus receiver for {Topic}/{Subscription} reads a topic other than endpoint {Endpoint}'s own and has no ExternalIngress allow-list. Every message a sender puts on that topic runs through the endpoint's full pipeline, including operator commands such as resubmit and skip. Set NimBusReceiverOptions.ExternalIngress to the event types the topic may deliver.")]
+    private static partial void LogReceiverOnAnotherTopicHasNoAllowList(ILogger logger, string topic, string subscription, string endpoint);
 }

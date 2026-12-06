@@ -3,7 +3,7 @@ param location string = resourceGroup().location
 param dbname string
 param createIntelligenceContainer bool = false
 
-// 'Disabled' only in the private network state (spec 034 §5.13). Container management
+// 'Disabled' only in the private network state. Container management
 // goes through ARM, which data-plane network rules do not affect.
 @allowed([
   'Enabled'
@@ -130,15 +130,16 @@ resource intelligenceContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabas
 // enables it provisions its own container (docs/inbox-pattern.md).
 var sharedContainers = [
   { name: 'subscriptions', pk: '/id' }   // endpoint notification subscriptions
-  { name: 'eventschemas', pk: '/id' }    // agent-defined event schemas (spec 022)
+  { name: 'eventschemas', pk: '/id' }    // agent-defined event schemas
   { name: 'eventreports', pk: '/EndpointId' } // per-event reported markers
-  { name: 'accesscontrol', pk: '/id' }   // site + endpoint ACLs (spec 026)
+  { name: 'accesscontrol', pk: '/id' }   // site + endpoint ACLs
   { name: 'Metadata', pk: '/id' }        // endpoint metadata (owner, heartbeat opt-in)
   { name: 'settings', pk: '/id' }        // operator-tuned platform settings
   { name: 'servicehealth', pk: '/id' }   // Resolver liveness beats
   { name: 'endpointacknowledgements', pk: '/id' } // shared Monitor ACKs, one document per endpoint
-  { name: 'operatoroperations', pk: '/id', ttl: -1 } // operator operation journal (Spec 044); TTL on, items expire after 30 days
-  { name: 'alertrules', pk: '/endpointId' } // alert rules and the evaluator lease (Spec 053)
+  { name: 'operatoroperations', pk: '/id', ttl: -1 } // operator operation journal; TTL on, items expire after 30 days
+  { name: 'alertrules', pk: '/endpointId' } // alert rules and the evaluator lease
+  { name: 'approvalrequests', pk: '/id', ttl: -1 } // approval requests and each message's pending slot; TTL on, items decide expiry
   { name: 'heartbeatuptimedays', pk: '/EndpointId', ttl: -1 } // heartbeat uptime rollups; TTL on, items decide expiry
   { name: 'heartbeatgaps', pk: '/EndpointId', ttl: -1 }       // heartbeat silent periods; TTL on, items decide expiry
 ]

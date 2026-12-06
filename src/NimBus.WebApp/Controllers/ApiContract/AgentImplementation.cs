@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
@@ -27,7 +28,7 @@ namespace NimBus.WebApp.Controllers.ApiContract;
 
 /// <summary>
 /// The agent API (<c>/api/v1/agent/*</c>). An agent that authenticated with an agent API key
-/// (Spec 039) is identified by its key and is not role-checked. A signed-in person is held to
+/// is identified by its key and is not role-checked. A signed-in person is held to
 /// the roles that apply everywhere else: Reader on the Agent Zone endpoint to read, Contributor
 /// on it to change anything, PiiReader to see an unmasked payload. A person is always recorded
 /// under their own name; <c>X-Agent-Id</c> never names a person.
@@ -123,12 +124,17 @@ public partial class AgentImplementation : IAgentApiController
         if (string.IsNullOrWhiteSpace(body.JsonSchema))
             return new BadRequestObjectResult("jsonSchema is required.");
 
+        // Never let a schema point the WebApp at another document: an external $ref would
+        // make it fetch an arbitrary (possibly internal) URL now and on every publish.
+        if (AgentJsonSchemas.ContainsExternalReference(body.JsonSchema))
+            return new BadRequestObjectResult("jsonSchema must not contain external $ref values; only local references starting with '#' are allowed.");
+
         // Reject an unparseable JSON Schema at define time. Schemas are immutable (409 on
         // redefine), so a bad one stored here would break every subsequent publish and
         // mapping that references it, with no way to fix it — fail fast instead.
         try
         {
-            await NJsonSchema.JsonSchema.FromJsonAsync(body.JsonSchema);
+            await AgentJsonSchemas.ParseAsync(body.JsonSchema);
         }
         // NJsonSchema throws assorted undocumented exception types on bad schema JSON
         // (JsonReaderException, InvalidOperationException, etc.) — catch-all is intentional.
@@ -141,6 +147,10 @@ public partial class AgentImplementation : IAgentApiController
         // A declared sessionKeyPath must be a plausible JSONPath (starts with '$').
         if (!string.IsNullOrWhiteSpace(body.SessionKeyPath) && !body.SessionKeyPath.TrimStart().StartsWith('$'))
             return new BadRequestObjectResult("sessionKeyPath must be a JSONPath expression starting with '$'.");
+
+        // A regular-expression filter would run a caller-chosen pattern on every publish.
+        if (!string.IsNullOrWhiteSpace(body.SessionKeyPath) && UsesRegexFilter(body.SessionKeyPath))
+            return new BadRequestObjectResult("sessionKeyPath must not use the regular-expression operator '=~'.");
 
         var agentId = caller.Name;
         var schema = new EventSchema
@@ -200,8 +210,7 @@ public partial class AgentImplementation : IAgentApiController
     // type, or one agent polling twice before it settles) can be handed the same
     // event — delivery is at-least-once with possible duplicate processing. The
     // losing /settle then 400s on the Pending+Handoff status guard. This is
-    // acceptable for the v1 demo-grade flow; a claim/lease is flagged for the spec's
-    // deferred-recovery section.
+    // acceptable for the v1 demo-grade flow; a claim/lease would close the gap.
     //
     // After a settle, the row still reads Pending+Handoff until the Resolver projects
     // the settlement. Receive skips a row whose settlement this instance has in flight
@@ -217,7 +226,7 @@ public partial class AgentImplementation : IAgentApiController
             return denied;
 
         // A person sees the payload masked unless they hold PiiReader, as on every other
-        // payload-returning endpoint. An agent key reads it unmasked (Spec 039).
+        // payload-returning endpoint. An agent key reads it unmasked.
         var maskPayload = !caller.IsAgent && !await _authorization.CanReadPiiAsync();
 
         var zoneId = AgentZone.ResolveEndpointId(_config);
@@ -308,7 +317,7 @@ public partial class AgentImplementation : IAgentApiController
         NJsonSchema.JsonSchema jsonSchema;
         try
         {
-            jsonSchema = await NJsonSchema.JsonSchema.FromJsonAsync(schema.JsonSchema);
+            jsonSchema = await AgentJsonSchemas.ParseAsync(schema.JsonSchema);
         }
         // NJsonSchema throws assorted undocumented exception types on bad schema JSON
         // (JsonReaderException, InvalidOperationException, etc.) — catch-all is intentional.
@@ -321,7 +330,13 @@ public partial class AgentImplementation : IAgentApiController
         ICollection<NJsonSchema.Validation.ValidationError> errors;
         try
         {
-            errors = jsonSchema.Validate(body.Payload);
+            errors = AgentPayloadValidator.Validate(jsonSchema, body.Payload);
+        }
+        // The schema's own patterns ran out of time on this payload (AgentPayloadValidator).
+        catch (RegexMatchTimeoutException ex)
+        {
+            LogRejectedPayloadPatternTookTooLong(_logger, ex, body.EventTypeId);
+            return new BadRequestObjectResult($"Payload could not be validated: a pattern in the registered schema for '{body.EventTypeId}' took too long to evaluate.");
         }
         // NJsonSchema throws assorted undocumented exception types on unparseable payload
         // JSON (JsonReaderException, etc.) — catch-all is intentional.
@@ -443,15 +458,33 @@ public partial class AgentImplementation : IAgentApiController
         return Guid.NewGuid().ToString();
     }
 
+    // Newtonsoft's JSONPath has one regular-expression operator, spelled exactly "=~". The text
+    // test also matches a quoted name that contains it; such a path is refused too.
+    private static bool UsesRegexFilter(string jsonPath) => jsonPath.Contains("=~", StringComparison.Ordinal);
+
+    // No path that reaches SelectToken should hold a regular expression (UsesRegexFilter). The
+    // timeout is the backstop if the parser ever accepts one that the text test does not see.
+    private static readonly JsonSelectSettings SessionKeySelectSettings = new()
+    {
+        RegexMatchTimeout = TimeSpan.FromMilliseconds(100),
+    };
+
     // Evaluates the schema's JSONPath against the payload, returning the scalar value at
     // the path or null when there is none. A missing/null/object/array token or a
     // malformed path yields null so the caller can fall back to a random session — a bad
     // path must never surface as a 500.
     private string? TryDeriveSessionKey(string payload, string sessionKeyPath, string eventTypeId)
     {
+        // A path stored before regular-expression filters were refused at define time is not run.
+        if (UsesRegexFilter(sessionKeyPath))
+        {
+            LogSessionKeyPathUsesRegexFilter(_logger, sessionKeyPath, eventTypeId);
+            return null;
+        }
+
         try
         {
-            var token = JToken.Parse(payload).SelectToken(sessionKeyPath);
+            var token = JToken.Parse(payload).SelectToken(sessionKeyPath, SessionKeySelectSettings);
             if (token == null
                 || token.Type == JTokenType.Null
                 || token.Type == JTokenType.Object
@@ -473,7 +506,7 @@ public partial class AgentImplementation : IAgentApiController
     }
 
     // Who is calling, and whether they are an agent.
-    //   - An agent API key (Spec 039) is the key's agent. A mismatched X-Agent-Id never
+    //   - An agent API key is the key's agent. A mismatched X-Agent-Id never
     //     reaches here (AgentIdBindingFilter returns 403). Only the key scheme's own identity
     //     counts, so a sign-in token that happens to carry the claim is not an agent.
     //   - The local development bypass (Development only, where every caller is already an
@@ -502,7 +535,7 @@ public partial class AgentImplementation : IAgentApiController
     private static System.Security.Claims.ClaimsIdentity? FindIdentity(System.Security.Claims.ClaimsPrincipal? user, string scheme)
         => user?.Identities.FirstOrDefault(i => i.IsAuthenticated && string.Equals(i.AuthenticationType, scheme, StringComparison.Ordinal));
 
-    // Null when the caller may proceed. An agent always may (keys carry no roles; Spec 039); a
+    // Null when the caller may proceed. An agent always may (keys carry no roles); a
     // person needs the role on the Agent Zone endpoint, where a site-wide grant also counts.
     private async Task<ActionResult?> AuthorizeAsync(AgentCaller caller, AccessRole required)
     {
@@ -568,4 +601,10 @@ public partial class AgentImplementation : IAgentApiController
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Could not derive session key via '{Path}' for {EventTypeId}; using a random session")]
     private static partial void LogCouldNotDeriveSessionKey(ILogger logger, Exception exception, string path, string eventTypeId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Rejected publish of {EventTypeId}: a pattern in its registered schema took too long to evaluate on the payload")]
+    private static partial void LogRejectedPayloadPatternTookTooLong(ILogger logger, Exception exception, string eventTypeId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Session key path '{Path}' for {EventTypeId} uses a regular-expression filter and is not evaluated; using a random session")]
+    private static partial void LogSessionKeyPathUsesRegexFilter(ILogger logger, string path, string eventTypeId);
 }

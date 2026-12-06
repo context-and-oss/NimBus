@@ -62,7 +62,7 @@ public sealed class ServiceAndEvidenceTests
     [TestMethod]
     public async Task An_Allowed_Stack_Trace_Keeps_Frames_And_File_Names_And_Drops_Paths_And_Secrets()
     {
-        // Spec 044 Phase 3: frames are what the agent needs; build paths, sensitive values and
+        // Frames are what the agent needs; build paths, sensitive values and
         // credentials are not.
         var fixture = new ServiceFixture();
         fixture.Options.IncludeStackTrace = true;

@@ -81,6 +81,7 @@ public class SpaDeepLinkRoutingTests
     [DataRow("/Monitor")]
     [DataRow("/Insights")]
     [DataRow("/Audits")]
+    [DataRow("/Approvals")]
     [DataRow("/Operations")]
     [DataRow("/Topology")]
     [DataRow("/Settings")]

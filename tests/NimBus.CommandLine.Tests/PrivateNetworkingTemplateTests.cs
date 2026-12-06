@@ -6,7 +6,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace NimBus.CommandLine.Tests;
 
 /// <summary>
-/// Pins the private networking rules of spec 034 in the embedded Bicep templates. CI has
+/// Pins the private networking rules in the embedded Bicep templates. CI has
 /// no Bicep compiler, so these are text checks on the templates the CLI ships; compile
 /// them with `az bicep build` when changing them.
 /// </summary>
@@ -40,7 +40,7 @@ public class PrivateNetworkingTemplateTests
 
     /// <summary>
     /// Only the private state closes public access; public and private-transition keep it
-    /// open (spec 034 §5.13), so an existing deployment can add private paths first.
+    /// open, so an existing deployment can add private paths first.
     /// </summary>
     [TestMethod]
     public void Public_access_is_disabled_only_in_the_private_state()
@@ -66,9 +66,9 @@ public class PrivateNetworkingTemplateTests
     [TestMethod]
     public void Core_template_passes_the_network_state_to_every_data_service_and_the_resolver()
     {
-        // Service Bus, Cosmos, SQL, storage and both Resolver plan branches.
+        // Service Bus, Cosmos, SQL, storage, the Key Vault and both Resolver plan branches.
         var passes = Core.Split("publicNetworkAccess: publicAccess").Length - 1;
-        Assert.AreEqual(6, passes);
+        Assert.AreEqual(7, passes);
     }
 
     /// <summary>
@@ -86,13 +86,80 @@ public class PrivateNetworkingTemplateTests
         Assert.Contains("defaultAction: 'Allow'", storage, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The allow-all-Azure rule admitted every Azure tenant. No network
+    /// state declares it: public mode admits the apps' subnets through virtual network rules.
+    /// </summary>
     [TestMethod]
-    public void Sql_allow_all_azure_rule_exists_only_while_public_access_does()
+    public void Sql_template_declares_no_allow_all_azure_rule()
     {
-        Assert.Contains(
-            "resource allowAzureRule 'Microsoft.Sql/servers/firewallRules@2023-08-01-preview' = if (publicNetworkAccess == 'Enabled')",
-            Module("azureSql.bicep"),
-            StringComparison.Ordinal);
+        var sql = Module("azureSql.bicep");
+
+        Assert.DoesNotContain("AllowAllWindowsAzureIps", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("0.0.0.0", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("Microsoft.Sql/servers/firewallRules", sql, StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void Sql_template_admits_each_allowed_subnet_through_a_virtual_network_rule()
+    {
+        var sql = Module("azureSql.bicep");
+
+        Assert.Contains("'Microsoft.Sql/servers/virtualNetworkRules@2023-08-01-preview' = [for rule in virtualNetworkRules:", sql, StringComparison.Ordinal);
+        Assert.Contains("virtualNetworkSubnetId: rule.subnetId", sql, StringComparison.Ordinal);
+        Assert.Contains("ignoreMissingVnetServiceEndpoint: false", sql, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The Entra administrator sits in the server's administrators block, and the admin login
+    /// and password are set only while SQL authentication is on.
+    /// </summary>
+    [TestMethod]
+    public void Sql_template_declares_the_entra_administrator_and_the_login_only_while_sql_authentication_is_on()
+    {
+        var sql = Module("azureSql.bicep");
+
+        Assert.Contains("administrators: hasEntraAdministrator ? union({", sql, StringComparison.Ordinal);
+        Assert.Contains("azureADOnlyAuthentication: entraOnly", sql, StringComparison.Ordinal);
+        Assert.Contains("var sqlAuthenticationEnabled = !hasEntraAdministrator || !entraOnly", sql, StringComparison.Ordinal);
+        Assert.Contains("administratorLogin: sqlAuthenticationEnabled ? administratorLogin : null", sql, StringComparison.Ordinal);
+        Assert.Contains("administratorLoginPassword: sqlAuthenticationEnabled ? administratorPassword : null", sql, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Raw Bicep keeps the password path: managed identity needs the user step only nb runs,
+    /// and no administrators block is declared without an administrator id.
+    /// </summary>
+    [TestMethod]
+    public void Both_entry_templates_default_to_the_password_connection_string()
+    {
+        Assert.Contains("param sqlAppAuth string = 'password'", Core, StringComparison.Ordinal);
+        Assert.Contains("param sqlAppAuth string = 'password'", WebAppEntry, StringComparison.Ordinal);
+        Assert.Contains("param sqlEntraAdminObjectId string = ''", Core, StringComparison.Ordinal);
+        Assert.Contains("var hasEntraAdministrator = !empty(entraAdminObjectId)", Module("azureSql.bicep"), StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void Managed_identity_connection_string_carries_no_credentials()
+    {
+        const string managedIdentity = "? 'Server=tcp:${azureSql!.outputs.serverFqdn},1433;Initial Catalog=${sqlDbName};Authentication=Active Directory Managed Identity;Encrypt=true;'";
+        Assert.Contains(managedIdentity, Core, StringComparison.Ordinal);
+        Assert.Contains("sqlAppAuth == 'managed-identity'", Core, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Public provisioned SQL needs both app subnets: template validation fails without them,
+    /// and the Resolver joins its subnet only after the SQL module (and its rules) exists.
+    /// </summary>
+    [TestMethod]
+    public void Public_provisioned_sql_requires_both_app_subnets()
+    {
+        Assert.Contains("var publicSqlNetwork = !isPrivate && storageProvider == 'sqlserver' && sqlMode == 'provision'", Core, StringComparison.Ordinal);
+        Assert.Contains("fail('resolverSubnetId is required for a provisioned SQL server in public network mode", Core, StringComparison.Ordinal);
+        Assert.Contains("fail('managementSubnetId is required for a provisioned SQL server in public network mode", Core, StringComparison.Ordinal);
+        Assert.Contains("name: 'azureSqlDeploy${sqlNetworkValidation}'", Core, StringComparison.Ordinal);
+        Assert.Contains("virtualNetworkSubnetId: isPrivate || publicSqlNetwork ? resolverSubnetId : ''", Core, StringComparison.Ordinal);
+        Assert.Contains("virtualNetworkSubnetId: managementSubnetId", WebAppEntry, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -142,13 +209,13 @@ public class PrivateNetworkingTemplateTests
     public void Network_validation_is_evaluated_through_a_module_name()
     {
         Assert.Contains("name : 'ServicebusNamespaceDeploy${networkValidation}'", Core, StringComparison.Ordinal);
-        Assert.Contains("name: 'webAppDeploy${networkValidation}'", WebAppEntry, StringComparison.Ordinal);
+        Assert.Contains("name: 'webAppDeploy${networkValidation}${storageValidation}${sqlAuthValidation}'", WebAppEntry, StringComparison.Ordinal);
         Assert.Contains("fail('Private networking needs a Premium Service Bus namespace", Core, StringComparison.Ordinal);
     }
 
     /// <summary>
     /// The Resolver joins the VNet only after every data-service endpoint exists, so it never
-    /// starts in a network where its dependencies don't resolve (spec 034 §5.13).
+    /// starts in a network where its dependencies don't resolve.
     /// </summary>
     [TestMethod]
     public void Resolver_depends_on_every_data_service_private_endpoint()
@@ -159,6 +226,7 @@ public class PrivateNetworkingTemplateTests
                 peCosmos
                 peSql
                 peStorage
+                peKeyVault
               ]
             """;
         var normalizedCore = Core.Replace("\r\n", "\n", StringComparison.Ordinal);
@@ -176,7 +244,7 @@ public class PrivateNetworkingTemplateTests
         Assert.Contains("registrationEnabled: false", zones, StringComparison.Ordinal);
     }
 
-    /// <summary>The rollback cleanup deletes only resources carrying this tag (spec 034 §5.13).</summary>
+    /// <summary>The rollback cleanup deletes only resources carrying this tag.</summary>
     [TestMethod]
     public void Network_resources_carry_the_ownership_tag()
     {

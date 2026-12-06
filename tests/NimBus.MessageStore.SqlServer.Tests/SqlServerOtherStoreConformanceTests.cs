@@ -218,3 +218,18 @@ public sealed class SqlServerAlertSignalStoreTests : AlertSignalStoreConformance
     protected override IAlertSignalStore CreateStore()
         => (IAlertSignalStore)SqlServerStoreTestHarness.CreateStore(typeof(SqlServerAlertSignalStoreTests));
 }
+
+[TestClass]
+public sealed class SqlServerApprovalRequestStoreTests : ApprovalRequestStoreConformanceTests
+{
+    [ClassInitialize]
+    public static Task ClassInit(TestContext context)
+        => SqlServerStoreTestHarness.InitializeAsync(typeof(SqlServerApprovalRequestStoreTests));
+
+    [TestInitialize]
+    public Task ResetSchema()
+        => SqlServerStoreTestHarness.ResetAsync(typeof(SqlServerApprovalRequestStoreTests));
+
+    protected override IApprovalRequestStore CreateStore()
+        => (IApprovalRequestStore)SqlServerStoreTestHarness.CreateStore(typeof(SqlServerApprovalRequestStoreTests));
+}

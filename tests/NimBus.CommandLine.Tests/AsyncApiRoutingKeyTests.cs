@@ -9,7 +9,7 @@ using ServiceBusAsyncApiExporter = NimBus.ServiceBus.AsyncApi.AsyncApiExporter;
 
 namespace NimBus.CommandLine.Tests;
 
-// Spec 045 §10: the AsyncAPI export documents the routing-key filter each consumer actually
+// The AsyncAPI export documents the routing-key filter each consumer actually
 // gets, the routing shape of each receive operation, and the routing-key property of the message.
 [TestClass]
 public sealed class AsyncApiRoutingKeyTests

@@ -54,10 +54,12 @@ internal static class PrivateEndpointNames
     public static string ServiceBus(string namespaceName) => $"pe-{namespaceName}-namespace";
 
     public static string Site(string siteName) => $"pe-{siteName}-sites";
+
+    public static string SqlServer(string serverName) => $"pe-{serverName}-sqlserver";
 }
 
 /// <summary>
-/// The pre-flight DNS check (spec 034 §5.7). Before a step that needs the private network,
+/// The pre-flight DNS check. Before a step that needs the private network,
 /// the machine running nb must resolve each private endpoint's host names to the endpoint's
 /// own address. Records can arrive late (a customer's DeployIfNotExists policy, forwarders
 /// caching the old public answer), so the check retries with backoff until a deadline and
@@ -302,7 +304,7 @@ internal static class PrivateNetworkPreflight
 }
 
 /// <summary>
-/// A resource group's id and tags, where nb records the network setup (spec 034 §5.13), and its
+/// A resource group's id and tags, where nb records the network setup, and its
 /// region, where the templates place new resources unless --location says otherwise.
 /// </summary>
 internal sealed record ResourceGroupInfo(string Id, IReadOnlyDictionary<string, string> Tags, string? Location = null);

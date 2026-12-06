@@ -12,7 +12,7 @@ using NimBus.MessageStore.States;
 namespace NimBus.Testing.Conformance;
 
 /// <summary>
-/// Provider-agnostic conformance suite for <see cref="IAlertSignalStore"/> (Spec 053 Phase 2). The
+/// Provider-agnostic conformance suite for <see cref="IAlertSignalStore"/>. The
 /// store under test also implements <see cref="IMessageTrackingStore"/>, which writes the messages
 /// and events read back. Every test scopes its endpoints by a unique id, so a shared backend may
 /// hold other rows.

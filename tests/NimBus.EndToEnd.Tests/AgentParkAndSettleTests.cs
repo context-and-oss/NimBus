@@ -8,7 +8,7 @@ using System.Linq;
 namespace NimBus.EndToEnd.Tests;
 
 /// <summary>
-/// Spec 022 Phase 1 — the Agent Zone park path. Proves that a coded subscriber whose handler
+/// The Agent Zone park path. Proves that a coded subscriber whose handler
 /// parks a dynamically-typed agent event as Pending+Handoff (via <see cref="MarkPendingHandoffJsonHandler"/>)
 /// reuses the existing pending-handoff plumbing: it emits a PendingHandoffResponse, so an external
 /// agent can later pull the parked event over REST and settle it. No Service Bus lock is held.

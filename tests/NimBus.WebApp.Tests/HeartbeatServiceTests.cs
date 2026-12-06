@@ -496,11 +496,15 @@ public class HeartbeatServiceTests
 
         Assert.IsFalse(await service.RunScheduledTickAsync());
 
-        // The five observed minutes straddle UTC midnight when the test runs just after it,
-        // and are then split across two day rows, so assert on the endpoint's total.
-        var days = (await store.GetHeartbeatUptimeDays(start.Date)).Where(row => row.EndpointId == WorkerA).ToList();
-        Assert.AreEqual(1, days.Sum(day => day.Received));
-        Assert.AreEqual(300, days.Sum(day => day.ObservedSeconds));
+        // The fold credits a beat's interval to the beat's UTC day only up to midnight, without
+        // carrying the rest into the next day (HeartbeatHistoryFolderTests pins that cap). When
+        // the test runs in the first five minutes after midnight, the beat falls on the previous
+        // day and observes only the seconds left before midnight.
+        var expectedObservedSeconds = (int)Math.Min(300, (start.Date.AddDays(1) - start).TotalSeconds);
+        var day = (await store.GetHeartbeatUptimeDays(start.Date)).Single(row => row.EndpointId == WorkerA);
+        Assert.AreEqual(start.Date, day.DayUtc.Date);
+        Assert.AreEqual(1, day.Received);
+        Assert.AreEqual(expectedObservedSeconds, day.ObservedSeconds);
     }
 
     [TestMethod]

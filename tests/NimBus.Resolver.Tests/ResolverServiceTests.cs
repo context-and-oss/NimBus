@@ -129,7 +129,7 @@ public class ResolverServiceTests
     [TestMethod]
     public async Task Handle_DynamicallyTypedEvent_RecordsPendingThenCompleted_KeyedByEventTypeId()
     {
-        // Spec 022 Phase 0: the Resolver/audit trail must work for an event identified only by a
+        // The Resolver/audit trail must work for an event identified only by a
         // dynamic EventTypeId string (e.g. "crm.contact.enriched.v1") with no compiled C# IEvent.
         // The Resolver keys purely off strings, so the agent zone's dynamically-typed events are
         // first-class in the audit trail with no special casing.
@@ -340,7 +340,7 @@ public class ResolverServiceTests
     }
 
     [TestMethod]
-    public async Task Handle_RequestLimitException_DeadLettersWhenMaxRetriesReached()
+    public async Task Handle_RequestLimitException_KeepsReschedulingWhenMaxRetriesReached()
     {
         var cosmos = new FakeCosmosDbClient
         {
@@ -351,9 +351,10 @@ public class ResolverServiceTests
 
         await service.Handle(message);
 
-        Assert.AreEqual(0, message.ScheduleRedeliveryCalls);
-        Assert.AreEqual(1, message.DeadLetterCalls);
-        Assert.AreEqual("CosmosDbThrottled", message.LastDeadLetterReason);
+        Assert.AreEqual(1, message.ScheduleRedeliveryCalls);
+        Assert.AreEqual(TimeSpan.FromSeconds(300), message.LastScheduledDelay);
+        Assert.AreEqual(10, message.LastScheduledRetryCount);
+        Assert.AreEqual(0, message.DeadLetterCalls);
     }
 
     [TestMethod]
@@ -377,7 +378,7 @@ public class ResolverServiceTests
     }
 
     [TestMethod]
-    public async Task Handle_RequestLimitExceptionDuringEndpointProjection_UsesStableFinalReason()
+    public async Task Handle_RequestLimitExceptionDuringEndpointProjection_PastTheBudget_KeepsRescheduling()
     {
         var cosmos = new FakeCosmosDbClient
         {
@@ -391,9 +392,10 @@ public class ResolverServiceTests
 
         await service.Handle(message);
 
-        Assert.AreEqual(0, message.ScheduleRedeliveryCalls);
-        Assert.AreEqual(1, message.DeadLetterCalls);
-        Assert.AreEqual("CosmosDbThrottled", message.LastDeadLetterReason);
+        Assert.AreEqual(1, message.ScheduleRedeliveryCalls);
+        Assert.AreEqual(10, message.LastScheduledRetryCount);
+        Assert.AreEqual(0, message.DeadLetterCalls);
+        Assert.AreEqual(0, message.CompletedCalls);
     }
 
     [TestMethod]
@@ -790,7 +792,7 @@ public class ResolverServiceTests
     }
 
     [TestMethod]
-    public async Task Handle_RequestLimitException_OnFinalAttempt_CountsDeadLettered()
+    public async Task Handle_RequestLimitException_OnFinalAttempt_CountsRescheduledAtTheCap()
     {
         using var capture = ResolverTelemetryCapture.Start();
         var cosmos = new FakeCosmosDbClient
@@ -801,9 +803,9 @@ public class ResolverServiceTests
 
         await CreateService(cosmos).Handle(message);
 
-        Assert.AreEqual(1, message.DeadLetterCalls);
-        AssertStoreRetry(capture, StoreRetryReason.Throttled, RetryAction.DeadLettered);
-        Assert.AreEqual(0, capture.HistogramCount(RetryDelayInstrument), "No delay is applied when dead-lettering.");
+        Assert.AreEqual(0, message.DeadLetterCalls);
+        AssertStoreRetry(capture, StoreRetryReason.Throttled, RetryAction.Rescheduled);
+        AssertRetryDelay(capture, 300, DelaySource.Backoff);
     }
 
     [TestMethod]
@@ -826,8 +828,8 @@ public class ResolverServiceTests
     public async Task Handle_StorageProviderTransientException_SharesTheDeliveryBudgetWithBrokerDeliveries()
     {
         // Transient and throttled failures use one logical attempt count (scheduled re-sends
-        // plus broker deliveries), so the two reasons are comparable and neither can stack ten
-        // scheduled retries on top of ten broker deliveries.
+        // plus broker deliveries), so the two reasons are comparable: broker deliveries
+        // advance the backoff and the store-unavailable threshold like scheduled re-sends do.
         var cosmos = new FakeCosmosDbClient
         {
             StoreMessageException = new StorageProviderTransientException("temporarily unavailable", retryAfter: null),
@@ -836,9 +838,10 @@ public class ResolverServiceTests
 
         await CreateService(cosmos).Handle(message);
 
-        Assert.AreEqual(0, message.ScheduleRedeliveryCalls);
-        Assert.AreEqual(1, message.DeadLetterCalls);
-        Assert.AreEqual("Max throttle retries exceeded", message.LastDeadLetterReason);
+        Assert.AreEqual(1, message.ScheduleRedeliveryCalls);
+        Assert.AreEqual(10, message.LastScheduledRetryCount);
+        Assert.AreEqual(TimeSpan.FromSeconds(300), message.LastScheduledDelay);
+        Assert.AreEqual(0, message.DeadLetterCalls);
     }
 
     [TestMethod]
@@ -912,7 +915,7 @@ public class ResolverServiceTests
         public Exception? SetHeartbeatException { get; set; }
         public Exception? SetServiceHealthException { get; set; }
 
-        /// <summary>What <see cref="UploadPendingMessage"/> reports back (Spec 030): false stands
+        /// <summary>What <see cref="UploadPendingMessage"/> reports back: false stands
         /// for a write StaleWriteGuard refused because the row already holds a later outcome.</summary>
         public bool PendingUploadResult { get; set; } = true;
 

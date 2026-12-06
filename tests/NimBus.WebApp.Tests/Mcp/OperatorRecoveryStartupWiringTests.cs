@@ -12,7 +12,7 @@ using NimBus.WebApp.Services.Operations;
 namespace NimBus.WebApp.Tests.Mcp;
 
 /// <summary>
-/// Spec 035 Phase 3: the action tools take the recovery commands, so the WebApp's own
+/// The action tools take the recovery commands, so the WebApp's own
 /// registrations must be able to build them. A missing registration would break every tool that
 /// changes a message, not only the new ones.
 /// </summary>

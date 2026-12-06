@@ -18,6 +18,15 @@ public class NimBusReceiverOptions
     public string SubscriptionName { get; set; } = string.Empty;
 
     /// <summary>
+    /// Restricts this receiver to an allow-list of event types and refuses operator commands and
+    /// redelivery state. Set it on every receiver that reads a topic other than the endpoint's own,
+    /// where senders outside the platform decide what arrives. Default: <c>null</c>, which hands
+    /// every message to the subscriber pipeline as the endpoint's own subscription does.
+    /// </summary>
+    /// <remarks>See <see cref="ExternalIngressOptions"/> for what is accepted.</remarks>
+    public ExternalIngressOptions? ExternalIngress { get; set; }
+
+    /// <summary>
     /// Maximum number of concurrent sessions to process. Default: 8.
     /// </summary>
     public int MaxConcurrentSessions { get; set; } = 8;

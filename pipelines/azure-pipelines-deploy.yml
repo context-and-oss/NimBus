@@ -87,6 +87,46 @@ parameters:
     displayName: "Minutes to wait for the private endpoints to resolve (empty = 10)"
     type: string
     default: ""
+  - name: resolverAlwaysReady
+    displayName: "Flex Consumption Resolver instances kept warm, 0-1000 (empty = 0, scale to zero; billed while idle)"
+    type: string
+    default: ""
+  - name: monitorDiagnostics
+    displayName: "Diagnostic settings: off | audit | all (empty = audit; all can cost more than the resources)"
+    type: string
+    default: ""
+  - name: monitorRetentionDays
+    displayName: "Retention of the NimBus Log Analytics workspace, 30-730 days (empty = existing, else 30)"
+    type: string
+    default: ""
+  - name: monitorWorkspaceId
+    displayName: "Existing Log Analytics workspace resource id (empty = log-{solution}-{environment})"
+    type: string
+    default: ""
+  - name: monitorAlerts
+    displayName: "Azure Monitor platform alerts: on | off (empty = on unless dev)"
+    type: string
+    default: ""
+  - name: monitorActionGroup
+    displayName: "Action group resource id the platform alerts notify (empty = none)"
+    type: string
+    default: ""
+  - name: monitorAlertEmail
+    displayName: "Email for a simple platform-alert action group (empty = none; ignored with an action group)"
+    type: string
+    default: ""
+  - name: monitorAlertThresholds
+    displayName: "Platform alert threshold overrides, space-separated name=value pairs (docs/slos.md)"
+    type: string
+    default: ""
+  - name: keyVault
+    displayName: "Deployment secrets in Key Vault: create | none (empty = create)"
+    type: string
+    default: ""
+  - name: keyVaultId
+    displayName: "Existing Key Vault resource id for the deployment secrets (empty = kv-{solution}-{environment})"
+    type: string
+    default: ""
 
 pool:
   ${{ if eq(parameters.agentPool, '') }}:
@@ -111,7 +151,12 @@ steps:
 
   - task: AzureCLI@2
     displayName: "Deploy: infra → topology → apps"
+    # Every parameter reaches the script through env and is quoted there, never as a
+    # template expression in the script body, so a parameter value cannot inject shell code.
     env:
+      NB_SOLUTION_ID: ${{ parameters.solutionId }}
+      NB_ENVIRONMENT: ${{ parameters.environment }}
+      NB_RESOURCE_GROUP: ${{ parameters.resourceGroup }}
       NB_RESOLVER_PLAN: ${{ parameters.resolverPlan }}
       NB_RESOLVER_MAX_SESSIONS: ${{ parameters.resolverMaxSessions }}
       NB_RESOLVER_MAX_INSTANCES: ${{ parameters.resolverMaxInstances }}
@@ -129,6 +174,16 @@ steps:
       NB_SERVICE_BUS_CAPACITY: ${{ parameters.serviceBusCapacity }}
       NB_SERVICE_BUS_NAMESPACE_NAME: ${{ parameters.serviceBusNamespaceName }}
       NB_DNS_WAIT: ${{ parameters.dnsWait }}
+      NB_RESOLVER_ALWAYS_READY: ${{ parameters.resolverAlwaysReady }}
+      NB_MONITOR_DIAGNOSTICS: ${{ parameters.monitorDiagnostics }}
+      NB_MONITOR_RETENTION_DAYS: ${{ parameters.monitorRetentionDays }}
+      NB_MONITOR_WORKSPACE_ID: ${{ parameters.monitorWorkspaceId }}
+      NB_MONITOR_ALERTS: ${{ parameters.monitorAlerts }}
+      NB_MONITOR_ACTION_GROUP: ${{ parameters.monitorActionGroup }}
+      NB_MONITOR_ALERT_EMAIL: ${{ parameters.monitorAlertEmail }}
+      NB_MONITOR_ALERT_THRESHOLDS: ${{ parameters.monitorAlertThresholds }}
+      NB_KEY_VAULT: ${{ parameters.keyVault }}
+      NB_KEY_VAULT_ID: ${{ parameters.keyVaultId }}
     inputs:
       azureSubscription: ${{ parameters.azureServiceConnection }}
       scriptType: bash
@@ -152,9 +207,19 @@ steps:
         if [ -n "$NB_RESOLVER_MAX_INSTANCES" ]; then EXTRA_ARGS+=(--resolver-max-instances "$NB_RESOLVER_MAX_INSTANCES"); fi
         if [ -n "$NB_MANAGEMENT_PLAN_SKU" ]; then EXTRA_ARGS+=(--management-plan-sku "$NB_MANAGEMENT_PLAN_SKU"); fi
         if [ -n "$NB_LOCATION" ]; then EXTRA_ARGS+=(--location "$NB_LOCATION"); fi
+        if [ -n "$NB_RESOLVER_ALWAYS_READY" ]; then EXTRA_ARGS+=(--resolver-always-ready "$NB_RESOLVER_ALWAYS_READY"); fi
+        if [ -n "$NB_MONITOR_DIAGNOSTICS" ]; then EXTRA_ARGS+=(--monitor-diagnostics "$NB_MONITOR_DIAGNOSTICS"); fi
+        if [ -n "$NB_MONITOR_RETENTION_DAYS" ]; then EXTRA_ARGS+=(--monitor-retention-days "$NB_MONITOR_RETENTION_DAYS"); fi
+        if [ -n "$NB_MONITOR_WORKSPACE_ID" ]; then EXTRA_ARGS+=(--monitor-workspace-id "$NB_MONITOR_WORKSPACE_ID"); fi
+        if [ -n "$NB_MONITOR_ALERTS" ]; then EXTRA_ARGS+=(--monitor-alerts "$NB_MONITOR_ALERTS"); fi
+        if [ -n "$NB_MONITOR_ACTION_GROUP" ]; then EXTRA_ARGS+=(--monitor-action-group "$NB_MONITOR_ACTION_GROUP"); fi
+        if [ -n "$NB_MONITOR_ALERT_EMAIL" ]; then EXTRA_ARGS+=(--monitor-alert-email "$NB_MONITOR_ALERT_EMAIL"); fi
+        for VALUE in $NB_MONITOR_ALERT_THRESHOLDS; do EXTRA_ARGS+=(--monitor-alert-threshold "$VALUE"); done
+        if [ -n "$NB_KEY_VAULT" ]; then EXTRA_ARGS+=(--key-vault "$NB_KEY_VAULT"); fi
+        if [ -n "$NB_KEY_VAULT_ID" ]; then EXTRA_ARGS+=(--key-vault-id "$NB_KEY_VAULT_ID"); fi
         dotnet run --project src/NimBus.CommandLine --no-build -c Release -- \
           setup \
-          --solution-id "${{ parameters.solutionId }}" \
-          --environment "${{ parameters.environment }}" \
-          --resource-group "${{ parameters.resourceGroup }}" \
+          --solution-id "$NB_SOLUTION_ID" \
+          --environment "$NB_ENVIRONMENT" \
+          --resource-group "$NB_RESOURCE_GROUP" \
           "${EXTRA_ARGS[@]}"

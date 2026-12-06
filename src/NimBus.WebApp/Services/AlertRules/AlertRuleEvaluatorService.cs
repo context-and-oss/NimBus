@@ -1,7 +1,7 @@
 namespace NimBus.WebApp.Services.AlertRules;
 
 /// <summary>
-/// Drives the alert rule evaluator (Spec 053): every <see cref="AlertRuleEvaluator.Interval"/> it
+/// Drives the alert rule evaluator: every <see cref="AlertRuleEvaluator.Interval"/> it
 /// opens a scope and runs one tick. Scaled-out instances all tick; the store's lease lets one of
 /// them evaluate per interval. Modelled on <c>HeartbeatBackgroundService</c>.
 /// </summary>

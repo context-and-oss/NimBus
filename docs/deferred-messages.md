@@ -269,7 +269,7 @@ do not establish successful business processing. See [Service Bus message browsi
 Before the Deferred subscription existed, NimBus parked blocked messages with the Azure
 Service Bus defer API and recorded their sequence numbers in session state
 (`DeferredSequenceNumbers`), draining them one at a time with a `ContinuationRequest`
-chain. v4.0.0 removed that drain (spec 027 §3):
+chain. v4.0.0 removed that drain:
 
 - `SessionState.DeferredSequenceNumbers` is obsolete. It still round-trips, but it no
   longer blocks the session.

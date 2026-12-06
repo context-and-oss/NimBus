@@ -137,15 +137,17 @@ internal sealed class McpTestHost : IAsyncDisposable
                     services.AddSingleton(store);
                     services.AddSingleton<IMessageTrackingStore>(store);
                     services.AddSingleton<IEndpointMetadataStore>(store);
-                    // Spec 044 Phase 2: the operation journal, so the write tools run journaled.
+                    // The operation journal, so the write tools run journaled.
                     services.AddSingleton<IOperatorOperationStore>(store);
+                    // Approval requests.
+                    services.AddSingleton<IApprovalRequestStore>(store);
                     services.AddSingleton<RecordingManagerClient>();
                     services.AddSingleton<IManagerClient>(sp => sp.GetRequiredService<RecordingManagerClient>());
                     services.AddSingleton<RecordingAuditLog>();
                     services.AddSingleton<IAuditLogService>(sp => sp.GetRequiredService<RecordingAuditLog>());
                     services.AddScoped<IOperatorCommands, OperatorCommandCoordinator>();
 
-                    // Spec 035 Phase 3: the recovery commands, over recording handoff clients, a
+                    // The recovery commands, over recording handoff clients, a
                     // recording admin service and a fake broker that holds no messages.
                     services.AddSingleton<RecordingHandoffClients>();
                     services.AddSingleton<NimBus.SDK.IHandoffClientFactory>(sp => sp.GetRequiredService<RecordingHandoffClients>());
@@ -362,8 +364,12 @@ internal sealed class McpTestHost : IAsyncDisposable
     {
         private readonly System.Collections.Concurrent.ConcurrentQueue<string> _sent = new();
         private readonly System.Collections.Concurrent.ConcurrentQueue<string> _commandIds = new();
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> _payloads = new();
 
         public IReadOnlyList<string> Sent => _sent.ToList();
+
+        /// <summary>The payload of each resubmit, in order.</summary>
+        public IReadOnlyList<string> Payloads => _payloads.ToList();
 
         /// <summary>The message ids journaled commands were published under, in order.</summary>
         public IReadOnlyList<string> CommandIds => _commandIds.ToList();
@@ -397,6 +403,7 @@ internal sealed class McpTestHost : IAsyncDisposable
         public Task Resubmit(MessageEntity errorResponse, string endpoint, string eventTypeId, string eventJson)
         {
             _sent.Enqueue($"resubmit:{endpoint}:{errorResponse.EventId}");
+            _payloads.Enqueue(eventJson);
             return Task.CompletedTask;
         }
 
@@ -468,7 +475,11 @@ internal sealed class McpTestHost : IAsyncDisposable
     }
 
     /// <summary>One recorded audit row.</summary>
-    public sealed record AuditRow(MessageAuditType Type, bool Denied, string? Data, bool Required);
+    public sealed record AuditRow(MessageAuditType Type, bool Denied, string? Data, bool Required)
+    {
+        /// <summary>Who the row is recorded under: the override, else the request's principal.</summary>
+        public string? Auditor { get; init; }
+    }
 
     /// <summary>Records audit rows, marking the required ones.</summary>
     public sealed class RecordingAuditLog : IAuditLogService
@@ -481,15 +492,25 @@ internal sealed class McpTestHost : IAsyncDisposable
             string? eventId = null, string? endpointId = null, string? eventTypeId = null, string? auditorNameOverride = null,
             System.Threading.CancellationToken cancellationToken = default)
         {
-            _rows.Enqueue(new AuditRow(type, accessDenied, data, false));
+            _rows.Enqueue(new AuditRow(type, accessDenied, data, false) { Auditor = Auditor(context, auditorNameOverride) });
             return Task.CompletedTask;
         }
 
         public Task LogRequiredAuditAsync(MessageAuditType type, HttpContext context, string? data = null, string? eventId = null,
             string? endpointId = null, string? eventTypeId = null, System.Threading.CancellationToken cancellationToken = default)
         {
-            _rows.Enqueue(new AuditRow(type, false, data, true));
+            _rows.Enqueue(new AuditRow(type, false, data, true) { Auditor = Auditor(context, null) });
             return Task.CompletedTask;
         }
+
+        public Task LogRequiredAuditForAsync(string auditorName, MessageAuditType type, HttpContext context, string? data = null,
+            string? eventId = null, string? endpointId = null, string? eventTypeId = null, System.Threading.CancellationToken cancellationToken = default)
+        {
+            _rows.Enqueue(new AuditRow(type, false, data, true) { Auditor = auditorName });
+            return Task.CompletedTask;
+        }
+
+        private static string? Auditor(HttpContext? context, string? overrideName)
+            => string.IsNullOrWhiteSpace(overrideName) ? PrincipalNames.Resolve(context?.User) : overrideName;
     }
 }

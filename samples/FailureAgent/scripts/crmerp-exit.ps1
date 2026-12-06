@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Spec 044 Phase 4 exit run on CrmErpDemo: seed three failures with different causes, then let
+    The failure agent's exit run on CrmErpDemo: seed three failures with different causes, then let
     the failure agent handle them unattended.
 
 .DESCRIPTION
@@ -94,6 +94,8 @@ $env:FailureAgent__EndpointId = $endpoint
 $env:FailureAgent__Period = "1h"
 $env:FailureAgent__WorkingDirectory = $work
 $env:FailureAgent__MaxBudgetUsd = "$MaxBudgetUsd"
+# The agent inherits only an allowlisted environment; the dev certificate bundle must reach it.
+$env:FailureAgent__PassThroughEnvironment__0 = "NODE_EXTRA_CA_CERTS"
 $env:FailureAgent__AppendSystemPrompt = "Your issue tracker is the folder ./reports in your working directory. File each data-quality report or bug as a markdown file named REPORT-<n>.md and use REPORT-<n> as its ticket id. There is no adapter repository for this demo: hand adapter defects to a person."
 
 dotnet run --project $runner

@@ -40,7 +40,7 @@ public sealed record DeferredTrackingSkipOutcome(DeferredTrackingSkipStatus Stat
 /// <summary>
 /// Inspects a Deferred tracking row against the broker and, when it is stale, marks only the
 /// tracking row Skipped (see <c>docs/plan/deferred-message-recovery.md</c>). Shared by the REST
-/// API and the operator MCP tools (Spec 035 Phase 3) so both apply the same checks: the
+/// API and the operator MCP tools so both apply the same checks: the
 /// inspected row version, a repeated inspection on submission, and a conditional write. It
 /// publishes nothing, clears no session state and deletes no history. Callers check roles.
 /// </summary>

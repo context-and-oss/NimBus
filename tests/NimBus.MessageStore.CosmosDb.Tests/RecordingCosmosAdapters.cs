@@ -109,7 +109,7 @@ internal sealed class RecordingCosmosContainerAdapter : ICosmosContainerAdapter
     public List<QueryDefinition> Queries { get; } = new();
 
     /// <summary>Every created document, in order. Unlike the unconditional upsert path, the
-    /// guarded write (Spec 030) creates the first projection of an event.</summary>
+    /// guarded write creates the first projection of an event.</summary>
     public List<object?> CreatedItems { get; } = new();
 
     /// <summary>Scripted <see cref="ReadItemAsync{T}(string, PartitionKey)"/> results, consumed in
@@ -130,7 +130,8 @@ internal sealed class RecordingCosmosContainerAdapter : ICosmosContainerAdapter
     public int ReadCount { get; private set; }
 
     /// <summary>Scripts one read of the audit row as the store's own document shape.</summary>
-    public void EnqueueRead(string id, string status, UnresolvedEvent @event, string etag, bool deleted = false) =>
+    public void EnqueueRead(string id, string status, UnresolvedEvent @event, string etag, bool deleted = false,
+        string[]? appliedTerminalMessageIds = null) =>
         ScriptedReads.Enqueue((JObject.FromObject(new
         {
             id,
@@ -139,6 +140,7 @@ internal sealed class RecordingCosmosContainerAdapter : ICosmosContainerAdapter
             sessionId = @event?.SessionId,
             @event,
             deleted,
+            appliedTerminalMessageIds,
         }), etag));
 
     /// <summary>Scripts one read that returns a row whose status the store cannot parse.</summary>

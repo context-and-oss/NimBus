@@ -39,10 +39,10 @@ public partial class AdminService : IAdminService
     private readonly IStorageProviderCapabilities _capabilities;
     private readonly ServiceBusAdministrationClient _sbAdmin;
     private readonly ServiceBusClient _sbClient;
-    private readonly IManagerClient _managerClient;
     private readonly ISubscriptionAdminService _subscriptionAdmin;
-    // Bulk skip sends each skip through the operator-command path, the only one that tells the
-    // endpoint (and so unblocks the session). Null only for callers that never bulk-skip.
+    // Bulk resubmit and bulk skip send each command through the operator-command path so role
+    // checks, optimistic concurrency, payload resolution, and per-message audit rows match the
+    // single-message actions. Null only for callers that never run those bulk commands.
     private readonly IOperatorCommands? _operatorCommands;
     private readonly ILogger<AdminService> _logger;
     // The WebApp's singleton sender cache, so a scoped AdminService reuses one link per endpoint.
@@ -72,7 +72,8 @@ public partial class AdminService : IAdminService
         _rawCosmosClient = rawCosmosClient;
         _sbAdmin = sbAdmin;
         _sbClient = sbClient;
-        _managerClient = managerClient;
+        // Retained in the constructor for compatibility; resubmits route through IOperatorCommands.
+        _ = managerClient;
         _subscriptionAdmin = subscriptionAdmin;
         _operatorCommands = operatorCommands;
         _logger = logger;
@@ -92,7 +93,7 @@ public partial class AdminService : IAdminService
     /// <param name="subscriptionAdmin">The subscription administration service.</param>
     /// <param name="logger">The logger.</param>
     /// <param name="rawCosmosClient">The raw Cosmos client, when the Cosmos provider is active.</param>
-    /// <param name="operatorCommands">The operator-command path used by bulk skip.</param>
+    /// <param name="operatorCommands">The operator-command path used by bulk resubmit and bulk skip.</param>
     public AdminService(
         ServiceBusSenderCache senderCache,
         IPlatform platform,

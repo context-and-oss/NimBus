@@ -137,7 +137,7 @@ public sealed class EventCatalogExporterTests
         Assert.Contains("commands/DoWork/schema.json", files.Keys);
     }
 
-    // ---- Dynamic (spec 022) events ----
+    // ---- Dynamic events ----
 
     [TestMethod]
     public void Build_DynamicForward_EventWithDynamicBadge_NoSchema()

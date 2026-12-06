@@ -1,9 +1,11 @@
 # Spec 051 — Platform support for operations agents
 
-Status: revision 6 (2026-11-25). Revised three times after reviews of an agent design that builds on
-this spec, once when §2 was built and once when §5–7 were approved; the changes are listed in §13.
-§2 (the wake-up webhook) and §5–6 (record bindings and the adapter's MCP address) are built. §7 is
-approved. The other parts are not yet approved and not built.
+Status: revision 11 (2026-12-01). Revised three times after reviews of an agent design that builds
+on this spec, once when §2 was built, once when §5–7 were approved, once when §3–4 were approved,
+once when §8 was built, once when §9 was approved, once when §9 was built and once when §3 was built;
+the changes are listed in §13. §2 (the wake-up webhook), §3 (approval requests), §4 (correction
+settings), §5–7 (record bindings, the adapter's MCP address and the adapter MCP kit), §8 (paging for
+reports) and §9 (a report marker that does not overwrite) are built.
 Baseline: master `7122b1bd`; the latest release is v4.17.0.
 Builds on [Spec 035](../035-mcp-operator-access/spec.md),
 [Spec 037](../037-mcp-admin-access/spec.md),
@@ -82,7 +84,7 @@ evidence for the person to judge. NimBus never applies it on its own, and shows 
 
 | Tool | Does | Needs |
 |---|---|---|
-| `nimbus_request_approval` | Files a request: endpoint id, event id, the message version the caller read, a list of suspect fields, a summary and an idempotency key. Each suspect field has its JSON path, a reason and optional evidence: the value the caller read from the field's bound evidence source (§4), and when | `Nimbus.RequestApproval` for a workload, or, for a person's agent, the delegated scope for payload edits that Spec 035 Phase 3 introduces (`nimbus.edit` in #400); endpoint Contributor |
+| `nimbus_request_approval` | Files a request: endpoint id, event id, the id of the failed attempt the caller read (its message id), a list of suspect fields, a summary and an idempotency key. Each suspect field has its JSON path, a reason and optional evidence: the value the caller read from the field's bound evidence source (§4), and when | `Nimbus.Workload.RequestApproval` for a workload, or, for a person's agent, the delegated scope for payload edits that Spec 035 Phase 3 introduces (`nimbus.edit` in #400); endpoint Contributor |
 | `nimbus_get_approval` | Takes the request's id, or the idempotency key the caller filed the request with. Returns the request's state, its expiry, the reviewer's note and, once the resubmit has been started, the operation id | Endpoint Reader |
 
 - A request changes no message. It counts against the MCP request limit, not the change limit.
@@ -105,7 +107,7 @@ evidence for the person to judge. NimBus never applies it on its own, and shows 
 | A path that is not on the event type's list of correctable fields (§4), is marked sensitive, or names an object or an array and not a single value | `[ActionNotAllowed]` |
 | Evidence for a field that has no evidence source bound to it | `[ActionNotAllowed]` |
 | A message that already has a pending request | `[ActionNotAllowed]` |
-| A message that is no longer failed, or whose latest attempt is not the one the caller read | `[StaleMessage]` |
+| A message that is no longer Failed, DeadLettered or Unsupported, or whose latest attempt is not the one the caller read | `[StaleMessage]` |
 | A caller without the role, the switch or Contributor on the endpoint | `[PermissionDenied]` |
 | A malformed request, or an idempotency key reused with other content | `[InvalidArgument]` |
 
@@ -127,7 +129,8 @@ client that used it, so that a lookup by key finds only that client's request.
 Free text and evidence values from the caller are untrusted. They are bounded, scrubbed and stored
 as plain text, like a classification rationale, and are shown only to people who may act on the
 endpoint. A request is deleted with its message, and under the retention rules that apply to the
-message.
+message: a background task deletes it once neither the tracked row nor the failed attempt's history
+exists, and every request is purged 30 days after its expiry or decision.
 
 ### 3.5 Web UI
 
@@ -157,10 +160,13 @@ resubmit could not be made.
   The operation is keyed by the request, so it is made once.
 - **If NimBus stops between the decision and the resubmit**, a background task finds the approved
   request without an operation and runs it. Until then `nimbus_get_approval` returns Approved with
-  no operation id. A caller treats that as "under way" and does nothing to the message.
+  no operation id. A caller treats that as "under way" and does nothing to the message. An attempt
+  the journal records as never sent is made again under its own operation, at most three times; one
+  that may have been sent is never repeated.
 - If the message changed since the request, nothing is sent and the request becomes Stale.
-- A request that nobody decides before its expiry becomes Expired. An Owner sets the default
-  expiry.
+- A request that nobody decides before its expiry becomes Expired. The endpoint's Owner sets the
+  expiry on the endpoint's Ownership tab, next to its correction settings; without one it is three
+  days.
 - The request, the decision and the resubmit are audited. The resubmit names the person who
   approved and supplied the values, and the caller that asked.
 
@@ -171,9 +177,13 @@ webhook set in Settings. Mail to the endpoint's alert subscribers is the fallbac
 
 ### 3.8 Access
 
-- A new app role `Nimbus.RequestApproval` on the MCP resource registration.
+- A new app role `Nimbus.Workload.RequestApproval` on the MCP resource registration, named like the
+  other workload roles so that it never equals a scope.
 - A new Owner switch in **Settings → MCP access**, "Workloads may request approvals", off by default.
 - `nimbus_get_capabilities` reports whether the caller may request approvals.
+- As for recording a classification, the endpoint must not be hidden from agents and must be one
+  where agents may change messages, and the caller's client must be allowed to change.
+- An MCP agent key (Spec 052) cannot request approvals: no key grant stands for the role.
 
 ### 3.9 Acceptance
 
@@ -267,7 +277,12 @@ belongs with the adapter kit, not in the platform's core.
   page size stays at most 50.
 - `nimbus_prepare_action` by `ticketId` selects from the messages under the ticket that are still
   failed, not from the newest reports, and says how many failed messages remain under the ticket
-  after this batch.
+  after this batch (`remainingFailed`). One preview inspects at most the newest 500 reports under the
+  ticket, each a read of the message; past that, `remainingComplete` is false and the count is a
+  lower bound.
+- The store pages reports by keyset: the last row's report time and event id, in the order newest
+  report first, ties by event id compared ordinally. A report re-marked while a caller pages moves to
+  the front and is not seen again in that pass; no other report is repeated or skipped.
 - A batch by ticket still has no identity of its own: each message in it is its own operation, and a
   second preparation can select other messages. A caller that needs every message handled exactly
   once pages through the reports and prepares the messages one by one.
@@ -278,7 +293,16 @@ belongs with the adapter kit, not in the platform's core.
   carries the same ticket. With the option set, a message that carries another ticket is left as it
   is and reported back as such, per message.
 - Without the option the tool behaves as today.
-- A repeat of a call with the option set is harmless: it finds its own ticket and changes nothing.
+- A repeat of a call with the option set is harmless: it finds its own ticket and changes nothing,
+  not even the report time or author.
+- The option is `onlyIfUnmarked`, and only marks: with `reported: false` it is refused. Unmarked
+  means no marker or a cleared one. Tickets are compared ordinally, and a message reported without a
+  ticket counts as carrying another ticket, so a person's marker is kept.
+- The store checks and writes in one atomic step (`MarkEventReportedIfUnmarked`): of concurrent
+  callers exactly one marks. A kept marker comes back per message as `Conflict` with its ticket; for
+  a single message, as `[ActionNotAllowed]` naming it.
+- The audit row is written first, as for every marker write, and records `onlyIfUnmarked`, so it
+  records the request even when the store then changes nothing.
 
 ## 10. Delivery
 
@@ -376,6 +400,55 @@ belongs with the adapter kit, not in the platform's core.
 | A binding's path is a plain dotted path (`$.a.b`), with no wildcards, indexes or filters (§5) | A caller takes exactly one key from the redacted payload; a query could name many records |
 | Bindings and the address are stored with the endpoint's metadata (SQL migration 0032) and edited on the Ownership tab with the other ownership fields (§5, §6) | One Owner-only, audited write, as for the code location of Spec 044 |
 | §5–6 are built | Status |
+
+### 13.6 Revision 7
+
+| Change | Why |
+|---|---|
+| §3–4 approved | The ops agent's phase 4 files approval requests |
+| The role is `Nimbus.Workload.RequestApproval` (§3.2, §3.8) | Workload roles are named `Nimbus.Workload.*` since #407, so that a role's value never equals a scope ignoring case |
+| A request names the failed attempt the caller read by its message id; it is stale when the message is no longer failed or has a later attempt (§3.2, §3.3) | The full message version changes with every write to the message, a classification among them, and an agent classifies before it files |
+| The expiry is set per endpoint by its Owner, three days by default (§3.6) | The spec said only "an Owner". Expiry belongs with the endpoint's other approval settings |
+| A correctable path is resolved against the event's class through its JSON contract, so each segment is a name the payload carries, and stored in the payload's spelling; a path that cannot be resolved is refused, as is one under a sensitive property or class (§4) | A path NimBus cannot check could name a sensitive value |
+| An evidence source names a record binding of the same event type by its payload path, and a field of that record (§4) | A binding is identified by its event type and path |
+| §4 is built | Status |
+
+### 13.7 Revision 8
+
+| Change | Why |
+|---|---|
+| §8 approved and built, with `remainingFailed` and `remainingComplete` on a preview by ticket (§8) | The ops agent's phase 6 resubmits every failure linked to a ticket, past 50, by preparing again until none remain |
+| A preview by ticket inspects at most the newest 500 reports (§8) | Each inspected report costs a read of the message; the flag tells a caller when the count is a lower bound |
+| The store pages reports by keyset with a new member, `FindEventReportsPage`, beside `FindEventReports` (§8) | An offset would repeat or skip reports as markers change; the existing member stays for its callers and external providers |
+
+### 13.8 Revision 9
+
+| Change | Why |
+|---|---|
+| §9 approved (2026-12-01) | An agent that marks a failure reported must not replace a ticket another person or agent set, and a repeated or late write must be harmless (§1) |
+
+### 13.9 Revision 10
+
+| Change | Why |
+|---|---|
+| §9 built as `onlyIfUnmarked` on `nimbus_set_message_reported`, backed by the store member `MarkEventReportedIfUnmarked` (§9) | A read of the marker followed by a write is a race; only the store can check and write atomically |
+| A marker without a ticket counts as another ticket (§9) | It was set by a person on purpose; an agent's ticket must not replace it |
+| A kept marker is `Conflict` per message with its ticket, and `[ActionNotAllowed]` for a single message (§9) | The caller can link the failure to the existing ticket instead of filing a new one; refusals of a single message are tool errors |
+
+### 13.10 Revision 11
+
+| Change | Why |
+|---|---|
+| §3 is built | Status |
+| Requests are stored in a separate optional store, `IApprovalRequestStore`, on every provider (SQL migration 0035, the `approvalrequests` container on Cosmos DB) (§3.4) | ADR-018: a new capability is its own interface, so external providers keep compiling. "One pending request per message" is the store's rule: a filtered unique index, and on Cosmos DB a slot document per message |
+| The request id is derived from the tenant, caller, client and idempotency key (§3.2, §3.4) | A lookup by key is then a read by id that can only find the caller's own request |
+| A refusal's text holds its code and, for `[ActionNotAllowed]`, `reason=…;` with `path`, or `requestId`, `clientId` and `yours`, as `key=value;` pairs (§3.3) | Tool errors are text. A caller needs the reason and the pending request without parsing a sentence |
+| A request is deleted when its message's row and history are both gone, and purged 30 days after its expiry or decision (§3.4) | No store deletes a side record with its message; a classification follows its message the same way |
+| The corrected value is written as the JSON the field's type takes, and a value the type cannot read is refused before the decision is stored (§3.6) | The person types text; a number or boolean field must not receive a string |
+| The command runs for the person who decided, without a second role check, and is audited under that name (§3.6) | The role is checked when the person decides; the background task has no principal |
+| A resubmit attempt the journal records as never sent is retried under its own operation, up to three times (§3.6) | Approved must end in a resubmit or a stated failure also when the WebApp stops after the operation was created |
+| The Teams webhook address is stored with the MCP access settings; mail goes to the endpoint's mail subscribers through the WebApp's alert mail (§3.7) | "Set in Settings", with no new store member. The address is posted to like an alert webhook: HTTPS, public addresses, no redirects |
+| The endpoint and client rules of the access policy apply to a request, and an MCP agent key cannot file one (§3.8) | The same rules as for recording a classification; a key grant would be its own change to Spec 052 |
 
 ## 14. Out of scope
 

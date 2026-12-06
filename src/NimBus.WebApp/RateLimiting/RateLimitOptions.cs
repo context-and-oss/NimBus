@@ -42,10 +42,13 @@ public sealed class RateLimitOptions
     /// <summary>Fixed-window limits for the alert rule preview, per user. Default 10 per 60 seconds.</summary>
     public WindowLimits AlertRulePreview { get; set; } = new() { PermitLimit = 10, WindowSeconds = 60 };
 
-    /// <summary>Fixed-window limits for <c>POST /account/login</c>.</summary>
+    /// <summary>
+    /// Fixed-window limits shared by <c>POST /account/login</c>, <c>POST /account/forgot-password</c>
+    /// and <c>POST /account/reset-password</c>.
+    /// </summary>
     public LoginLimits Login { get; set; } = new();
 
-    /// <summary>Fixed-window limits for the operator MCP endpoint (Spec 035).</summary>
+    /// <summary>Fixed-window limits for the operator MCP endpoint.</summary>
     public WindowLimits Mcp { get; set; } = new() { PermitLimit = 60, WindowSeconds = 60 };
 
     /// <summary>

@@ -2,6 +2,7 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Newtonsoft.Json;
 using NimBus.Resolver.Services;
+using NimBus.Core.Diagnostics;
 using NimBus.Core.Messages;
 using NimBus.MessageStore;
 using NimBus.MessageStore.Abstractions;
@@ -153,6 +154,9 @@ public class ResolverHeartbeatTests
                 ForwardReceivedTime = receivedAt,
                 SdkVersion = "1.2.3",
             });
+        // The broker accepted the probe after the endpoint sent it; a send time later than the
+        // enqueued time would be clamped to it.
+        message.EnqueuedTimeUtc = sentAt.AddSeconds(1);
         var service = CreateService(store);
 
         await service.Handle(message);
@@ -220,8 +224,11 @@ public class ResolverHeartbeatTests
     }
 
     [TestMethod]
-    public async Task Handle_HeartbeatResponse_FinalCosmosThrottle_UsesStableDeadLetterReason()
+    [DataRow(9)]
+    [DataRow(0)]
+    public async Task Handle_HeartbeatResponse_CosmosThrottle_IsAbandonedAtEveryAttempt(int throttleRetryCount)
     {
+        using var capture = ResolverTelemetryCapture.Start();
         var store = new FakeCosmosDbClient
         {
             SetHeartbeatException = new RequestLimitException(TimeSpan.FromSeconds(1)),
@@ -230,15 +237,18 @@ public class ResolverHeartbeatTests
             MessageType.ResolutionResponse,
             to: Constants.ResolverId,
             from: "BillingEndpoint");
-        message.ThrottleRetryCount = 9;
+        message.ThrottleRetryCount = throttleRetryCount;
         var service = CreateService(store);
 
         await service.Handle(message);
 
         Assert.AreEqual(0, message.CompletedCalls);
         Assert.AreEqual(0, message.ScheduleRedeliveryCalls);
-        Assert.AreEqual(1, message.DeadLetterCalls);
-        Assert.AreEqual("CosmosDbThrottled", message.LastDeadLetterReason);
+        Assert.AreEqual(0, message.DeadLetterCalls);
+        Assert.AreEqual(1, message.AbandonCalls);
+        Assert.AreEqual(RetryAction.Abandoned,
+            capture.Measurements.Single(m => m.Name == "nimbus.resolver.store_retry").Tags[MessagingAttributes.NimBusRetryAction]);
+        ResolverStoreUnavailableTests.AssertNoStoreUnavailableSignal(capture);
     }
 
     [TestMethod]

@@ -3177,6 +3177,10 @@ export class Client extends ApiClientBase {
             result404 = ProblemDetails.fromJS(resultData404);
             return throwException("Not Found", status, _responseText, _headers, result404);
             });
+        } else if (status === 409) {
+            return response.text().then((_responseText) => {
+            return throwException("onlyIfUnmarked was set and the event is already reported under another ticket, or without a ticket; its marker was left as it is.", status, _responseText, _headers);
+            });
         } else if (status === 503) {
             return response.text().then((_responseText) => {
             let result503: any = null;
@@ -7786,7 +7790,7 @@ export class Client extends ApiClientBase {
     }
 
     /**
-     * Time-series buckets of published messages grouped by event type.
+     * Time-series buckets of published, handled and failed messages grouped by event type.
      * @param from (optional) Custom window start (inclusive). Used with `to` instead of `period`.
      * @param to (optional) Custom window end (exclusive). Used with `from` instead of `period`; the window may span at most 90 days.
      * @return OK
@@ -9307,6 +9311,260 @@ export class Client extends ApiClientBase {
             });
         }
         return Promise.resolve<SimulationStatus>(null as any);
+    }
+
+    /**
+     * List approval requests
+     * @param state (optional) 
+     * @return OK
+     */
+    getApprovals(state?: string | undefined): Promise<ApprovalList> {
+        let url_ = this.baseUrl + "/api/v1/approvals?";
+        if (state === null)
+            throw new globalThis.Error("The parameter 'state' cannot be null.");
+        else if (state !== undefined)
+            url_ += "state=" + encodeURIComponent("" + state) + "&";
+        url_ = url_.replace(/[?&]$/, "");
+
+        let options_: RequestInit = {
+            method: "GET",
+            headers: {
+                "Accept": "application/json"
+            }
+        };
+
+        return this.transformOptions(options_).then(transformedOptions_ => {
+            return this.http.fetch(url_, transformedOptions_);
+        }).then((_response: Response) => {
+            return this.processGetApprovals(_response);
+        });
+    }
+
+    protected processGetApprovals(response: Response): Promise<ApprovalList> {
+        const status = response.status;
+        let _headers: any = {}; if (response.headers && response.headers.forEach) { response.headers.forEach((v: any, k: any) => _headers[k] = v); };
+        if (status === 200) {
+            return response.text().then((_responseText) => {
+            let result200: any = null;
+            let resultData200 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result200 = ApprovalList.fromJS(resultData200);
+            return result200;
+            });
+        } else if (status === 501) {
+            return response.text().then((_responseText) => {
+            let result501: any = null;
+            let resultData501 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result501 = ProblemDetails.fromJS(resultData501);
+            return throwException("Not Implemented", status, _responseText, _headers, result501);
+            });
+        } else if (status !== 200 && status !== 204) {
+            return response.text().then((_responseText) => {
+            return throwException("An unexpected server error occurred.", status, _responseText, _headers);
+            });
+        }
+        return Promise.resolve<ApprovalList>(null as any);
+    }
+
+    /**
+     * Read an approval request
+     * @return OK
+     */
+    getApproval(requestId: string): Promise<ApprovalDetail> {
+        let url_ = this.baseUrl + "/api/v1/approvals/{requestId}";
+        if (requestId === undefined || requestId === null)
+            throw new globalThis.Error("The parameter 'requestId' must be defined.");
+        url_ = url_.replace("{requestId}", encodeURIComponent("" + requestId));
+        url_ = url_.replace(/[?&]$/, "");
+
+        let options_: RequestInit = {
+            method: "GET",
+            headers: {
+                "Accept": "application/json"
+            }
+        };
+
+        return this.transformOptions(options_).then(transformedOptions_ => {
+            return this.http.fetch(url_, transformedOptions_);
+        }).then((_response: Response) => {
+            return this.processGetApproval(_response);
+        });
+    }
+
+    protected processGetApproval(response: Response): Promise<ApprovalDetail> {
+        const status = response.status;
+        let _headers: any = {}; if (response.headers && response.headers.forEach) { response.headers.forEach((v: any, k: any) => _headers[k] = v); };
+        if (status === 200) {
+            return response.text().then((_responseText) => {
+            let result200: any = null;
+            let resultData200 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result200 = ApprovalDetail.fromJS(resultData200);
+            return result200;
+            });
+        } else if (status === 404) {
+            return response.text().then((_responseText) => {
+            let result404: any = null;
+            let resultData404 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result404 = ProblemDetails.fromJS(resultData404);
+            return throwException("Not Found", status, _responseText, _headers, result404);
+            });
+        } else if (status !== 200 && status !== 204) {
+            return response.text().then((_responseText) => {
+            return throwException("An unexpected server error occurred.", status, _responseText, _headers);
+            });
+        }
+        return Promise.resolve<ApprovalDetail>(null as any);
+    }
+
+    /**
+     * Approve an approval request
+     * @param body (optional) 
+     * @return OK
+     */
+    postApprovalApprove(requestId: string, body?: ApprovalDecision | undefined): Promise<ApprovalDetail> {
+        let url_ = this.baseUrl + "/api/v1/approvals/{requestId}/approve";
+        if (requestId === undefined || requestId === null)
+            throw new globalThis.Error("The parameter 'requestId' must be defined.");
+        url_ = url_.replace("{requestId}", encodeURIComponent("" + requestId));
+        url_ = url_.replace(/[?&]$/, "");
+
+        const content_ = JSON.stringify(body);
+
+        let options_: RequestInit = {
+            body: content_,
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "Accept": "application/json"
+            }
+        };
+
+        return this.transformOptions(options_).then(transformedOptions_ => {
+            return this.http.fetch(url_, transformedOptions_);
+        }).then((_response: Response) => {
+            return this.processPostApprovalApprove(_response);
+        });
+    }
+
+    protected processPostApprovalApprove(response: Response): Promise<ApprovalDetail> {
+        const status = response.status;
+        let _headers: any = {}; if (response.headers && response.headers.forEach) { response.headers.forEach((v: any, k: any) => _headers[k] = v); };
+        if (status === 200) {
+            return response.text().then((_responseText) => {
+            let result200: any = null;
+            let resultData200 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result200 = ApprovalDetail.fromJS(resultData200);
+            return result200;
+            });
+        } else if (status === 400) {
+            return response.text().then((_responseText) => {
+            let result400: any = null;
+            let resultData400 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result400 = ProblemDetails.fromJS(resultData400);
+            return throwException("Bad Request", status, _responseText, _headers, result400);
+            });
+        } else if (status === 403) {
+            return response.text().then((_responseText) => {
+            let result403: any = null;
+            let resultData403 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result403 = ProblemDetails.fromJS(resultData403);
+            return throwException("Forbidden", status, _responseText, _headers, result403);
+            });
+        } else if (status === 404) {
+            return response.text().then((_responseText) => {
+            let result404: any = null;
+            let resultData404 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result404 = ProblemDetails.fromJS(resultData404);
+            return throwException("Not Found", status, _responseText, _headers, result404);
+            });
+        } else if (status === 409) {
+            return response.text().then((_responseText) => {
+            let result409: any = null;
+            let resultData409 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result409 = ProblemDetails.fromJS(resultData409);
+            return throwException("Conflict", status, _responseText, _headers, result409);
+            });
+        } else if (status !== 200 && status !== 204) {
+            return response.text().then((_responseText) => {
+            return throwException("An unexpected server error occurred.", status, _responseText, _headers);
+            });
+        }
+        return Promise.resolve<ApprovalDetail>(null as any);
+    }
+
+    /**
+     * Reject an approval request
+     * @param body (optional) 
+     * @return OK
+     */
+    postApprovalReject(requestId: string, body?: ApprovalRejection | undefined): Promise<ApprovalDetail> {
+        let url_ = this.baseUrl + "/api/v1/approvals/{requestId}/reject";
+        if (requestId === undefined || requestId === null)
+            throw new globalThis.Error("The parameter 'requestId' must be defined.");
+        url_ = url_.replace("{requestId}", encodeURIComponent("" + requestId));
+        url_ = url_.replace(/[?&]$/, "");
+
+        const content_ = JSON.stringify(body);
+
+        let options_: RequestInit = {
+            body: content_,
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "Accept": "application/json"
+            }
+        };
+
+        return this.transformOptions(options_).then(transformedOptions_ => {
+            return this.http.fetch(url_, transformedOptions_);
+        }).then((_response: Response) => {
+            return this.processPostApprovalReject(_response);
+        });
+    }
+
+    protected processPostApprovalReject(response: Response): Promise<ApprovalDetail> {
+        const status = response.status;
+        let _headers: any = {}; if (response.headers && response.headers.forEach) { response.headers.forEach((v: any, k: any) => _headers[k] = v); };
+        if (status === 200) {
+            return response.text().then((_responseText) => {
+            let result200: any = null;
+            let resultData200 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result200 = ApprovalDetail.fromJS(resultData200);
+            return result200;
+            });
+        } else if (status === 400) {
+            return response.text().then((_responseText) => {
+            let result400: any = null;
+            let resultData400 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result400 = ProblemDetails.fromJS(resultData400);
+            return throwException("Bad Request", status, _responseText, _headers, result400);
+            });
+        } else if (status === 403) {
+            return response.text().then((_responseText) => {
+            let result403: any = null;
+            let resultData403 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result403 = ProblemDetails.fromJS(resultData403);
+            return throwException("Forbidden", status, _responseText, _headers, result403);
+            });
+        } else if (status === 404) {
+            return response.text().then((_responseText) => {
+            let result404: any = null;
+            let resultData404 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result404 = ProblemDetails.fromJS(resultData404);
+            return throwException("Not Found", status, _responseText, _headers, result404);
+            });
+        } else if (status === 409) {
+            return response.text().then((_responseText) => {
+            let result409: any = null;
+            let resultData409 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result409 = ProblemDetails.fromJS(resultData409);
+            return throwException("Conflict", status, _responseText, _headers, result409);
+            });
+        } else if (status !== 200 && status !== 204) {
+            return response.text().then((_responseText) => {
+            return throwException("An unexpected server error occurred.", status, _responseText, _headers);
+            });
+        }
+        return Promise.resolve<ApprovalDetail>(null as any);
     }
 }
 
@@ -10955,9 +11213,9 @@ export class EventType implements IEventType {
     consumers?: string[];
     /** The payload property named by the class's [SessionKey] attribute, whose value is the default session key. Null when the class has no attribute (it overrides GetSessionId, or each event gets its own session). */
     sessionKeyProperty?: string | undefined;
-    /** The payload property that holds the routing key (Spec 045), or null when the event type isn't routed by key. */
+    /** The payload property that holds the routing key, or null when the event type isn't routed by key. */
     routingKeyProperty?: string | undefined;
-    /** How each consumer takes the event type (Spec 045), one entry per consumer in the order of `consumers`. `consumers` is unchanged. */
+    /** How each consumer takes the event type, one entry per consumer in the order of `consumers`. `consumers` is unchanged. */
     consumerRouting?: ConsumerRouting[];
 
     [key: string]: any;
@@ -11076,9 +11334,9 @@ export interface IEventType {
     consumers?: string[];
     /** The payload property named by the class's [SessionKey] attribute, whose value is the default session key. Null when the class has no attribute (it overrides GetSessionId, or each event gets its own session). */
     sessionKeyProperty?: string | undefined;
-    /** The payload property that holds the routing key (Spec 045), or null when the event type isn't routed by key. */
+    /** The payload property that holds the routing key, or null when the event type isn't routed by key. */
     routingKeyProperty?: string | undefined;
-    /** How each consumer takes the event type (Spec 045), one entry per consumer in the order of `consumers`. `consumers` is unchanged. */
+    /** How each consumer takes the event type, one entry per consumer in the order of `consumers`. `consumers` is unchanged. */
     consumerRouting?: ConsumerRouting[];
 
     [key: string]: any;
@@ -11164,7 +11422,7 @@ export interface IConsumerRouting {
     [key: string]: any;
 }
 
-/** The routing-key filter of one forward rule on a subscription (Spec 045), read back from the rule's live SQL filter. */
+/** The routing-key filter of one forward rule on a subscription, read back from the rule's live SQL filter. */
 export class SubscriptionRuleRouting implements ISubscriptionRuleRouting {
     /** The rule's name, which is the event type it forwards. */
     ruleName!: string;
@@ -11238,7 +11496,7 @@ export class SubscriptionRuleRouting implements ISubscriptionRuleRouting {
     }
 }
 
-/** The routing-key filter of one forward rule on a subscription (Spec 045), read back from the rule's live SQL filter. */
+/** The routing-key filter of one forward rule on a subscription, read back from the rule's live SQL filter. */
 export interface ISubscriptionRuleRouting {
     /** The rule's name, which is the event type it forwards. */
     ruleName: string;
@@ -11328,7 +11586,7 @@ export class EventTypeDetails implements IEventTypeDetails {
     codeRepoLink?: string;
     producers?: string[];
     consumers?: string[];
-    /** How each consumer takes the event type (Spec 045); see EventType.consumerRouting. */
+    /** How each consumer takes the event type; see EventType.consumerRouting. */
     consumerRouting?: ConsumerRouting[];
 
     [key: string]: any;
@@ -11414,7 +11672,7 @@ export interface IEventTypeDetails {
     codeRepoLink?: string;
     producers?: string[];
     consumers?: string[];
-    /** How each consumer takes the event type (Spec 045); see EventType.consumerRouting. */
+    /** How each consumer takes the event type; see EventType.consumerRouting. */
     consumerRouting?: ConsumerRouting[];
 
     [key: string]: any;
@@ -12084,6 +12342,8 @@ export class ReportEventRequest implements IReportEventRequest {
     reported?: boolean | undefined;
     /** Optional external ticket reference (letters, digits, ".", "_", "-"; max 64 chars). Ignored when clearing the marker. */
     ticketId?: string | undefined;
+    /** True to mark the event only when it is unmarked or already carries this ticket. A marker under another ticket, or one without a ticket, is left as it is and the request returns 409 Conflict. Only with reported true. Omitted or false overwrites the marker. */
+    onlyIfUnmarked?: boolean | undefined;
 
     [key: string]: any;
 
@@ -12104,6 +12364,7 @@ export class ReportEventRequest implements IReportEventRequest {
             }
             this.reported = _data["reported"];
             this.ticketId = _data["ticketId"];
+            this.onlyIfUnmarked = _data["onlyIfUnmarked"];
         }
     }
 
@@ -12122,6 +12383,7 @@ export class ReportEventRequest implements IReportEventRequest {
         }
         data["reported"] = this.reported;
         data["ticketId"] = this.ticketId;
+        data["onlyIfUnmarked"] = this.onlyIfUnmarked;
         return data;
     }
 
@@ -12138,6 +12400,8 @@ export interface IReportEventRequest {
     reported?: boolean | undefined;
     /** Optional external ticket reference (letters, digits, ".", "_", "-"; max 64 chars). Ignored when clearing the marker. */
     ticketId?: string | undefined;
+    /** True to mark the event only when it is unmarked or already carries this ticket. A marker under another ticket, or one without a ticket, is left as it is and the request returns 409 Conflict. Only with reported true. Omitted or false overwrites the marker. */
+    onlyIfUnmarked?: boolean | undefined;
 
     [key: string]: any;
 }
@@ -12640,6 +12904,8 @@ export class AlertRuleRequest implements IAlertRuleRequest {
     name?: string;
     enabled?: boolean;
     condition?: AlertRuleCondition;
+    /** How long the condition must be true, continuously, before the rule fires. 0, or omitted, fires on the first evaluation that finds it true. */
+    fireAfterMinutes?: number;
     /** How long the condition must be false, continuously, before the rule resolves. */
     resolveAfterMinutes?: number;
     targets?: AlertRuleTargetModel[];
@@ -12664,6 +12930,7 @@ export class AlertRuleRequest implements IAlertRuleRequest {
             this.name = _data["name"];
             this.enabled = _data["enabled"];
             this.condition = _data["condition"] ? AlertRuleCondition.fromJS(_data["condition"]) : undefined as any;
+            this.fireAfterMinutes = _data["fireAfterMinutes"];
             this.resolveAfterMinutes = _data["resolveAfterMinutes"];
             if (Array.isArray(_data["targets"])) {
                 this.targets = [] as any;
@@ -12689,6 +12956,7 @@ export class AlertRuleRequest implements IAlertRuleRequest {
         data["name"] = this.name;
         data["enabled"] = this.enabled;
         data["condition"] = this.condition ? this.condition.toJSON() : undefined as any;
+        data["fireAfterMinutes"] = this.fireAfterMinutes;
         data["resolveAfterMinutes"] = this.resolveAfterMinutes;
         if (Array.isArray(this.targets)) {
             data["targets"] = [];
@@ -12710,6 +12978,8 @@ export interface IAlertRuleRequest {
     name?: string;
     enabled?: boolean;
     condition?: AlertRuleCondition;
+    /** How long the condition must be true, continuously, before the rule fires. 0, or omitted, fires on the first evaluation that finds it true. */
+    fireAfterMinutes?: number;
     /** How long the condition must be false, continuously, before the rule resolves. */
     resolveAfterMinutes?: number;
     targets?: AlertRuleTargetModel[];
@@ -12798,6 +13068,8 @@ export class AlertRuleStateModel implements IAlertRuleStateModel {
     sinceUtc?: moment.Moment | undefined;
     /** The last backlog read, capped at the threshold; equal to the threshold means at least that many. */
     lastValue?: number | undefined;
+    /** While Ok, since when the condition has been true; the rule fires once that is fireAfterMinutes ago. */
+    conditionTrueSinceUtc?: moment.Moment | undefined;
     conditionFalseSinceUtc?: moment.Moment | undefined;
     /** Notices saved with a transition and not delivered yet. */
     pendingNotices?: number;
@@ -12823,6 +13095,7 @@ export class AlertRuleStateModel implements IAlertRuleStateModel {
             this.status = _data["status"];
             this.sinceUtc = _data["sinceUtc"] ? moment(_data["sinceUtc"].toString()) : undefined as any;
             this.lastValue = _data["lastValue"];
+            this.conditionTrueSinceUtc = _data["conditionTrueSinceUtc"] ? moment(_data["conditionTrueSinceUtc"].toString()) : undefined as any;
             this.conditionFalseSinceUtc = _data["conditionFalseSinceUtc"] ? moment(_data["conditionFalseSinceUtc"].toString()) : undefined as any;
             this.pendingNotices = _data["pendingNotices"];
             if (Array.isArray(_data["transitions"])) {
@@ -12849,6 +13122,7 @@ export class AlertRuleStateModel implements IAlertRuleStateModel {
         data["status"] = this.status;
         data["sinceUtc"] = this.sinceUtc ? this.sinceUtc.toISOString() : undefined as any;
         data["lastValue"] = this.lastValue;
+        data["conditionTrueSinceUtc"] = this.conditionTrueSinceUtc ? this.conditionTrueSinceUtc.toISOString() : undefined as any;
         data["conditionFalseSinceUtc"] = this.conditionFalseSinceUtc ? this.conditionFalseSinceUtc.toISOString() : undefined as any;
         data["pendingNotices"] = this.pendingNotices;
         if (Array.isArray(this.transitions)) {
@@ -12873,6 +13147,8 @@ export interface IAlertRuleStateModel {
     sinceUtc?: moment.Moment | undefined;
     /** The last backlog read, capped at the threshold; equal to the threshold means at least that many. */
     lastValue?: number | undefined;
+    /** While Ok, since when the condition has been true; the rule fires once that is fireAfterMinutes ago. */
+    conditionTrueSinceUtc?: moment.Moment | undefined;
     conditionFalseSinceUtc?: moment.Moment | undefined;
     /** Notices saved with a transition and not delivered yet. */
     pendingNotices?: number;
@@ -12887,6 +13163,7 @@ export class AlertRuleModel implements IAlertRuleModel {
     name?: string;
     enabled?: boolean;
     condition?: AlertRuleCondition;
+    fireAfterMinutes?: number;
     resolveAfterMinutes?: number;
     targets?: AlertRuleTargetModel[];
     state?: AlertRuleStateModel;
@@ -12917,6 +13194,7 @@ export class AlertRuleModel implements IAlertRuleModel {
             this.name = _data["name"];
             this.enabled = _data["enabled"];
             this.condition = _data["condition"] ? AlertRuleCondition.fromJS(_data["condition"]) : undefined as any;
+            this.fireAfterMinutes = _data["fireAfterMinutes"];
             this.resolveAfterMinutes = _data["resolveAfterMinutes"];
             if (Array.isArray(_data["targets"])) {
                 this.targets = [] as any;
@@ -12949,6 +13227,7 @@ export class AlertRuleModel implements IAlertRuleModel {
         data["name"] = this.name;
         data["enabled"] = this.enabled;
         data["condition"] = this.condition ? this.condition.toJSON() : undefined as any;
+        data["fireAfterMinutes"] = this.fireAfterMinutes;
         data["resolveAfterMinutes"] = this.resolveAfterMinutes;
         if (Array.isArray(this.targets)) {
             data["targets"] = [];
@@ -12977,6 +13256,7 @@ export interface IAlertRuleModel {
     name?: string;
     enabled?: boolean;
     condition?: AlertRuleCondition;
+    fireAfterMinutes?: number;
     resolveAfterMinutes?: number;
     targets?: AlertRuleTargetModel[];
     state?: AlertRuleStateModel;
@@ -13111,6 +13391,7 @@ export interface IAlertRuleList {
 
 export class AlertRulePreviewRequest implements IAlertRulePreviewRequest {
     condition?: AlertRuleCondition;
+    fireAfterMinutes?: number;
     resolveAfterMinutes?: number;
 
     [key: string]: any;
@@ -13131,6 +13412,7 @@ export class AlertRulePreviewRequest implements IAlertRulePreviewRequest {
                     this[property] = _data[property];
             }
             this.condition = _data["condition"] ? AlertRuleCondition.fromJS(_data["condition"]) : undefined as any;
+            this.fireAfterMinutes = _data["fireAfterMinutes"];
             this.resolveAfterMinutes = _data["resolveAfterMinutes"];
         }
     }
@@ -13149,6 +13431,7 @@ export class AlertRulePreviewRequest implements IAlertRulePreviewRequest {
                 data[property] = this[property];
         }
         data["condition"] = this.condition ? this.condition.toJSON() : undefined as any;
+        data["fireAfterMinutes"] = this.fireAfterMinutes;
         data["resolveAfterMinutes"] = this.resolveAfterMinutes;
         return data;
     }
@@ -13163,6 +13446,7 @@ export class AlertRulePreviewRequest implements IAlertRulePreviewRequest {
 
 export interface IAlertRulePreviewRequest {
     condition?: AlertRuleCondition;
+    fireAfterMinutes?: number;
     resolveAfterMinutes?: number;
 
     [key: string]: any;
@@ -13171,7 +13455,7 @@ export interface IAlertRulePreviewRequest {
 export class AlertRulePreview implements IAlertRulePreview {
     /** The condition's value now (a count capped at the threshold, or minutes); null when it can't be read. */
     valueNow?: number | undefined;
-    /** Whether the rule would fire now; null when it can't be read. */
+    /** Whether the condition holds now; null when it can't be read. A rule with fireAfterMinutes fires once it has held that long. */
     holdsNow?: boolean | undefined;
     /** Why the value now can't be read (kind_unavailable, classification_unavailable, classification_scan_limit). */
     nowUnavailableReason?: string | undefined;
@@ -13236,7 +13520,7 @@ export class AlertRulePreview implements IAlertRulePreview {
 export interface IAlertRulePreview {
     /** The condition's value now (a count capped at the threshold, or minutes); null when it can't be read. */
     valueNow?: number | undefined;
-    /** Whether the rule would fire now; null when it can't be read. */
+    /** Whether the condition holds now; null when it can't be read. A rule with fireAfterMinutes fires once it has held that long. */
     holdsNow?: boolean | undefined;
     /** Why the value now can't be read (kind_unavailable, classification_unavailable, classification_scan_limit). */
     nowUnavailableReason?: string | undefined;
@@ -14506,16 +14790,20 @@ export class Metadata implements IMetadata {
     endpointOwnerEmail?: string;
     technicalContacts?: TechnicalContact[];
     subscriptionStatus?: string;
-    /** The business system the endpoint's adapter integrates, at most 200 characters (Spec 044 Phase 3). */
+    /** The business system the endpoint's adapter integrates, at most 200 characters. */
     sourceSystem?: string | undefined;
-    /** The https address of the adapter's repository, where agents file adapter defects (Spec 044 Phase 3). No credentials, query string or fragment. */
+    /** The https address of the adapter's repository, where agents file adapter defects. No credentials, query string or fragment. */
     repositoryUrl?: string | undefined;
-    /** The issue tracker as an https link template containing {ticketId}. Overrides the site's ticket link for this endpoint (Spec 044 Phase 3). */
+    /** The issue tracker as an https link template containing {ticketId}. Overrides the site's ticket link for this endpoint. */
     ticketLinkTemplate?: string | undefined;
-    /** The https address of the read-only MCP server the endpoint's adapter serves (Spec 051 §6). No credentials, query string or fragment. */
+    /** The https address of the read-only MCP server the endpoint's adapter serves. No credentials, query string or fragment. */
     adapterMcpUrl?: string | undefined;
-    /** Per event type, the payload path holding the key of an entity in this endpoint's adapter (Spec 051 §5). */
+    /** Per event type, the payload path holding the key of an entity in this endpoint's adapter. */
     recordBindings?: RecordBinding[];
+    /** Per event type, the payload paths an approval request may name as wrong, each with an optional evidence source. A body without the list stores none. */
+    correctionSettings?: CorrectionSetting[];
+    /** How long an approval request on this endpoint waits for a decision, in hours. Null or omitted is three days. */
+    approvalExpiryHours?: number | undefined;
 
     [key: string]: any;
 
@@ -14553,6 +14841,12 @@ export class Metadata implements IMetadata {
                 for (let item of _data["recordBindings"])
                     this.recordBindings!.push(RecordBinding.fromJS(item));
             }
+            if (Array.isArray(_data["correctionSettings"])) {
+                this.correctionSettings = [] as any;
+                for (let item of _data["correctionSettings"])
+                    this.correctionSettings!.push(CorrectionSetting.fromJS(item));
+            }
+            this.approvalExpiryHours = _data["approvalExpiryHours"];
         }
     }
 
@@ -14588,6 +14882,12 @@ export class Metadata implements IMetadata {
             for (let item of this.recordBindings)
                 data["recordBindings"].push(item ? item.toJSON() : undefined as any);
         }
+        if (Array.isArray(this.correctionSettings)) {
+            data["correctionSettings"] = [];
+            for (let item of this.correctionSettings)
+                data["correctionSettings"].push(item ? item.toJSON() : undefined as any);
+        }
+        data["approvalExpiryHours"] = this.approvalExpiryHours;
         return data;
     }
 
@@ -14606,16 +14906,20 @@ export interface IMetadata {
     endpointOwnerEmail?: string;
     technicalContacts?: TechnicalContact[];
     subscriptionStatus?: string;
-    /** The business system the endpoint's adapter integrates, at most 200 characters (Spec 044 Phase 3). */
+    /** The business system the endpoint's adapter integrates, at most 200 characters. */
     sourceSystem?: string | undefined;
-    /** The https address of the adapter's repository, where agents file adapter defects (Spec 044 Phase 3). No credentials, query string or fragment. */
+    /** The https address of the adapter's repository, where agents file adapter defects. No credentials, query string or fragment. */
     repositoryUrl?: string | undefined;
-    /** The issue tracker as an https link template containing {ticketId}. Overrides the site's ticket link for this endpoint (Spec 044 Phase 3). */
+    /** The issue tracker as an https link template containing {ticketId}. Overrides the site's ticket link for this endpoint. */
     ticketLinkTemplate?: string | undefined;
-    /** The https address of the read-only MCP server the endpoint's adapter serves (Spec 051 §6). No credentials, query string or fragment. */
+    /** The https address of the read-only MCP server the endpoint's adapter serves. No credentials, query string or fragment. */
     adapterMcpUrl?: string | undefined;
-    /** Per event type, the payload path holding the key of an entity in this endpoint's adapter (Spec 051 §5). */
+    /** Per event type, the payload path holding the key of an entity in this endpoint's adapter. */
     recordBindings?: RecordBinding[];
+    /** Per event type, the payload paths an approval request may name as wrong, each with an optional evidence source. A body without the list stores none. */
+    correctionSettings?: CorrectionSetting[];
+    /** How long an approval request on this endpoint waits for a decision, in hours. Null or omitted is three days. */
+    approvalExpiryHours?: number | undefined;
 
     [key: string]: any;
 }
@@ -14679,7 +14983,7 @@ export interface ITechnicalContact {
     [key: string]: any;
 }
 
-/** The value at payloadPath in messages of eventTypeId is the key of entity in this endpoint's adapter (Spec 051 §5). */
+/** The value at payloadPath in messages of eventTypeId is the key of entity in this endpoint's adapter. */
 export class RecordBinding implements IRecordBinding {
     eventTypeId?: string;
     /** A dotted JSON path such as $.AccountId. No wildcards, indexes or filters. */
@@ -14737,13 +15041,88 @@ export class RecordBinding implements IRecordBinding {
     }
 }
 
-/** The value at payloadPath in messages of eventTypeId is the key of entity in this endpoint's adapter (Spec 051 §5). */
+/** The value at payloadPath in messages of eventTypeId is the key of entity in this endpoint's adapter. */
 export interface IRecordBinding {
     eventTypeId?: string;
     /** A dotted JSON path such as $.AccountId. No wildcards, indexes or filters. */
     payloadPath?: string;
     /** The name the adapter serves the entity under, such as customer. */
     entity?: string;
+
+    [key: string]: any;
+}
+
+/** The value at payloadPath in messages of eventTypeId may be named as wrong in an approval request. The path names one value that is not sensitive. The evidence source, when set, is a field of the record that this event type's record binding at evidenceRecordPath identifies. */
+export class CorrectionSetting implements ICorrectionSetting {
+    eventTypeId?: string;
+    /** A dotted JSON path to one value, such as $.CountryCode. No wildcards, indexes or filters. */
+    payloadPath?: string;
+    /** The payloadPath of a record binding of the same event type. Set together with evidenceField, or not at all. */
+    evidenceRecordPath?: string | undefined;
+    /** The field of that record shown as evidence, such as country. */
+    evidenceField?: string | undefined;
+
+    [key: string]: any;
+
+    constructor(data?: ICorrectionSetting) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            this.eventTypeId = _data["eventTypeId"];
+            this.payloadPath = _data["payloadPath"];
+            this.evidenceRecordPath = _data["evidenceRecordPath"];
+            this.evidenceField = _data["evidenceField"];
+        }
+    }
+
+    static fromJS(data: any): CorrectionSetting {
+        data = typeof data === 'object' ? data : {};
+        let result = new CorrectionSetting();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        data["eventTypeId"] = this.eventTypeId;
+        data["payloadPath"] = this.payloadPath;
+        data["evidenceRecordPath"] = this.evidenceRecordPath;
+        data["evidenceField"] = this.evidenceField;
+        return data;
+    }
+
+    clone(): CorrectionSetting {
+        const json = this.toJSON();
+        let result = new CorrectionSetting();
+        result.init(json);
+        return result;
+    }
+}
+
+/** The value at payloadPath in messages of eventTypeId may be named as wrong in an approval request. The path names one value that is not sensitive. The evidence source, when set, is a field of the record that this event type's record binding at evidenceRecordPath identifies. */
+export interface ICorrectionSetting {
+    eventTypeId?: string;
+    /** A dotted JSON path to one value, such as $.CountryCode. No wildcards, indexes or filters. */
+    payloadPath?: string;
+    /** The payloadPath of a record binding of the same event type. Set together with evidenceField, or not at all. */
+    evidenceRecordPath?: string | undefined;
+    /** The field of that record shown as evidence, such as country. */
+    evidenceField?: string | undefined;
 
     [key: string]: any;
 }
@@ -15800,6 +16179,14 @@ export class FailedEventRef implements IFailedEventRef {
     guidance?: string | undefined;
     /** Saved fault origin. */
     faultOrigin?: string | undefined;
+    /** True when an operator has marked this failure as reported on its endpoint. */
+    isReported?: boolean;
+    /** Optional ticket reference attached to the report marker. */
+    ticketId?: string | undefined;
+    /** Operator who marked the failure as reported. */
+    reportedBy?: string | undefined;
+    /** UTC timestamp when the failure was marked as reported. */
+    reportedAtUtc?: moment.Moment | undefined;
 
     [key: string]: any;
 
@@ -15830,6 +16217,10 @@ export class FailedEventRef implements IFailedEventRef {
             this.category = _data["category"];
             this.guidance = _data["guidance"];
             this.faultOrigin = _data["faultOrigin"];
+            this.isReported = _data["isReported"];
+            this.ticketId = _data["ticketId"];
+            this.reportedBy = _data["reportedBy"];
+            this.reportedAtUtc = _data["reportedAtUtc"] ? moment(_data["reportedAtUtc"].toString()) : undefined as any;
         }
     }
 
@@ -15858,6 +16249,10 @@ export class FailedEventRef implements IFailedEventRef {
         data["category"] = this.category;
         data["guidance"] = this.guidance;
         data["faultOrigin"] = this.faultOrigin;
+        data["isReported"] = this.isReported;
+        data["ticketId"] = this.ticketId;
+        data["reportedBy"] = this.reportedBy;
+        data["reportedAtUtc"] = this.reportedAtUtc ? this.reportedAtUtc.toISOString() : undefined as any;
         return data;
     }
 
@@ -15885,6 +16280,14 @@ export interface IFailedEventRef {
     guidance?: string | undefined;
     /** Saved fault origin. */
     faultOrigin?: string | undefined;
+    /** True when an operator has marked this failure as reported on its endpoint. */
+    isReported?: boolean;
+    /** Optional ticket reference attached to the report marker. */
+    ticketId?: string | undefined;
+    /** Operator who marked the failure as reported. */
+    reportedBy?: string | undefined;
+    /** UTC timestamp when the failure was marked as reported. */
+    reportedAtUtc?: moment.Moment | undefined;
 
     [key: string]: any;
 }
@@ -16934,7 +17337,7 @@ export class ServiceBusSubscriptionInfo implements IServiceBusSubscriptionInfo {
     missingRuleNames?: string[];
     /** Rules the platform topology can put back, and therefore the only ones safe to offer as a reversible detach. */
     detachableRuleNames?: string[];
-    /** The routing-key filter (Spec 045) of each forward rule that has one, read back from the live rule. Rules that take every key are absent. */
+    /** The routing-key filter of each forward rule that has one, read back from the live rule. Rules that take every key are absent. */
     ruleRouting?: SubscriptionRuleRouting[];
     /** Whether the platform has a recipe to rebuild this subscription after deletion */
     canRecreate?: boolean;
@@ -17070,7 +17473,7 @@ export interface IServiceBusSubscriptionInfo {
     missingRuleNames?: string[];
     /** Rules the platform topology can put back, and therefore the only ones safe to offer as a reversible detach. */
     detachableRuleNames?: string[];
-    /** The routing-key filter (Spec 045) of each forward rule that has one, read back from the live rule. Rules that take every key are absent. */
+    /** The routing-key filter of each forward rule that has one, read back from the live rule. Rules that take every key are absent. */
     ruleRouting?: SubscriptionRuleRouting[];
     /** Whether the platform has a recipe to rebuild this subscription after deletion */
     canRecreate?: boolean;
@@ -18817,7 +19220,7 @@ export class FailedInsightsOverview implements IFailedInsightsOverview {
     causeGroups?: InsightGroup[] | undefined;
     /** Occurrences grouped by saved recovery guidance. Null unless enrichment is available. */
     guidanceGroups?: InsightGroup[] | undefined;
-    /** Occurrences grouped by the fault origin agents recorded (Spec 044 Phase 3) - source_data, adapter_code, target_system, configuration, platform, unknown - plus notAssessed (question set version 1), uncertain, notAnalyzed and notEligible. Null unless enrichment is available. */
+    /** Occurrences grouped by the fault origin agents recorded - source_data, adapter_code, target_system, configuration, platform, unknown - plus notAssessed (question set version 1), uncertain, notAnalyzed and notEligible. Null unless enrichment is available. */
     faultOriginGroups?: InsightGroup[] | undefined;
 
     [key: string]: any;
@@ -18952,7 +19355,7 @@ export interface IFailedInsightsOverview {
     causeGroups?: InsightGroup[] | undefined;
     /** Occurrences grouped by saved recovery guidance. Null unless enrichment is available. */
     guidanceGroups?: InsightGroup[] | undefined;
-    /** Occurrences grouped by the fault origin agents recorded (Spec 044 Phase 3) - source_data, adapter_code, target_system, configuration, platform, unknown - plus notAssessed (question set version 1), uncertain, notAnalyzed and notEligible. Null unless enrichment is available. */
+    /** Occurrences grouped by the fault origin agents recorded - source_data, adapter_code, target_system, configuration, platform, unknown - plus notAssessed (question set version 1), uncertain, notAnalyzed and notEligible. Null unless enrichment is available. */
     faultOriginGroups?: InsightGroup[] | undefined;
 
     [key: string]: any;
@@ -19059,7 +19462,7 @@ export class InsightGroup implements IInsightGroup {
     coverage?: InsightsCoverage | undefined;
     endpoints?: string[];
     eventTypes?: string[];
-    /** The publishing endpoints of the group's failures with their counts, most first (Spec 044 Phase 3) - the data-quality view for a source's owner. */
+    /** The publishing endpoints of the group's failures with their counts, most first - the data-quality view for a source's owner. */
     sources?: InsightSourceCount[] | undefined;
     latestOccurrence?: moment.Moment;
     /** The group's most frequent error patterns, at most the configured limit. */
@@ -19172,7 +19575,7 @@ export interface IInsightGroup {
     coverage?: InsightsCoverage | undefined;
     endpoints?: string[];
     eventTypes?: string[];
-    /** The publishing endpoints of the group's failures with their counts, most first (Spec 044 Phase 3) - the data-quality view for a source's owner. */
+    /** The publishing endpoints of the group's failures with their counts, most first - the data-quality view for a source's owner. */
     sources?: InsightSourceCount[] | undefined;
     latestOccurrence?: moment.Moment;
     /** The group's most frequent error patterns, at most the configured limit. */
@@ -19969,6 +20372,8 @@ export interface ITimeSeriesDataPoint {
 export class EventTypeSeriesPoint implements IEventTypeSeriesPoint {
     timestamp?: string;
     published?: number;
+    handled?: number;
+    failed?: number;
 
     [key: string]: any;
 
@@ -19989,6 +20394,8 @@ export class EventTypeSeriesPoint implements IEventTypeSeriesPoint {
             }
             this.timestamp = _data["timestamp"];
             this.published = _data["published"];
+            this.handled = _data["handled"];
+            this.failed = _data["failed"];
         }
     }
 
@@ -20007,6 +20414,8 @@ export class EventTypeSeriesPoint implements IEventTypeSeriesPoint {
         }
         data["timestamp"] = this.timestamp;
         data["published"] = this.published;
+        data["handled"] = this.handled;
+        data["failed"] = this.failed;
         return data;
     }
 
@@ -20021,12 +20430,15 @@ export class EventTypeSeriesPoint implements IEventTypeSeriesPoint {
 export interface IEventTypeSeriesPoint {
     timestamp?: string;
     published?: number;
+    handled?: number;
+    failed?: number;
 
     [key: string]: any;
 }
 
 export class EventTypeSeries implements IEventTypeSeries {
     eventTypeId?: string;
+    /** Published messages in the window (the sort key); 0 for a type with only handled or failed messages. */
     total?: number;
     dataPoints?: EventTypeSeriesPoint[];
 
@@ -20090,6 +20502,7 @@ export class EventTypeSeries implements IEventTypeSeries {
 
 export interface IEventTypeSeries {
     eventTypeId?: string;
+    /** Published messages in the window (the sort key); 0 for a type with only handled or failed messages. */
     total?: number;
     dataPoints?: EventTypeSeriesPoint[];
 
@@ -21730,7 +22143,7 @@ export interface IAccessControlSet {
 
 export class RoleEntry implements IRoleEntry {
     role!: RoleEntryRole;
-    /** An email address, an Entra object id, or agent:<agentId> for an MCP agent key's agent (Spec 052). An agent: entry is refused with 400 on the owner and piiReader lists. */
+    /** An email address, an Entra object id, or agent:<agentId> for an MCP agent key's agent. An agent: entry is refused with 400 on the owner and piiReader lists. */
     entry!: string;
     /** On a grant, an optional name for the entry, such as what an object id is for. Omit it to keep the current name; send an empty string to remove it. The name belongs to the entry in this scope, so it is shared by the entry's roles and dropped when its last role is revoked. Ignored on revoke. */
     label?: string | undefined;
@@ -21787,7 +22200,7 @@ export class RoleEntry implements IRoleEntry {
 
 export interface IRoleEntry {
     role: RoleEntryRole;
-    /** An email address, an Entra object id, or agent:<agentId> for an MCP agent key's agent (Spec 052). An agent: entry is refused with 400 on the owner and piiReader lists. */
+    /** An email address, an Entra object id, or agent:<agentId> for an MCP agent key's agent. An agent: entry is refused with 400 on the owner and piiReader lists. */
     entry: string;
     /** On a grant, an optional name for the entry, such as what an object id is for. Omit it to keep the current name; send an empty string to remove it. The name belongs to the entry in this scope, so it is shared by the entry's roles and dropped when its last role is revoked. Ignored on revoke. */
     label?: string | undefined;
@@ -22152,7 +22565,7 @@ export interface IAuditSettings {
     [key: string]: any;
 }
 
-/** The site Owner's MCP access policy (Spec 037). It can only narrow what the deployment, Entra scopes and NimBus roles allow. */
+/** The site Owner's MCP access policy. It can only narrow what the deployment, Entra scopes and NimBus roles allow. */
 export class McpAccessSettings implements IMcpAccessSettings {
     /** Read-only. Null when nothing was saved. */
     revision?: string | undefined;
@@ -22163,14 +22576,18 @@ export class McpAccessSettings implements IMcpAccessSettings {
     enabled?: boolean;
     capabilities?: McpCapabilities;
     allowWorkloads?: boolean;
-    /** Whether workloads with the Nimbus.Workload.Classify app role may record failure classifications (Spec 044). Effective only while allowWorkloads is on. Default false. */
+    /** Whether workloads with the Nimbus.Workload.Classify app role may record failure classifications. Effective only while allowWorkloads is on. Default false. */
     allowWorkloadClassification?: boolean;
-    /** Whether workloads with the Nimbus.Workload.Resubmit app role may resubmit failed messages unattended (Spec 044 Phase 2), within the budget and per-message cap. Effective only while allowWorkloads is on and the operation journal is available. There is no workload switch for skip. Default false. */
+    /** Whether workloads with the Nimbus.Workload.Resubmit app role may resubmit failed messages unattended, within the budget and per-message cap. Effective only while allowWorkloads is on and the operation journal is available. There is no workload switch for skip. Default false. */
     allowWorkloadResubmit?: boolean;
-    /** Whether workloads with the Nimbus.Workload.Annotate app role may mark messages reported with a ticket id (Spec 044 Phase 3). Changes nothing on the bus. Default false. */
+    /** Whether workloads with the Nimbus.Workload.Annotate app role may mark messages reported with a ticket id. Changes nothing on the bus. Default false. */
     allowWorkloadAnnotation?: boolean;
-    /** Whether agent API keys issued for MCP may connect as unattended workloads (Spec 052). Effective only while allowWorkloads is on and the deployment allows keys. Default false; an omitted value saves false. */
+    /** Whether agent API keys issued for MCP may connect as unattended workloads. Effective only while allowWorkloads is on and the deployment allows keys. Default false; an omitted value saves false. */
     allowAgentKeys?: boolean;
+    /** Whether workloads with the Nimbus.Workload.RequestApproval app role may file approval requests. A request changes no message; a person supplies the corrected values and decides. Effective only while allowWorkloads is on. Default false; an omitted value saves false. */
+    allowWorkloadApprovalRequests?: boolean;
+    /** The https address of a Teams webhook that is told when an approval request is filed. The message carries the endpoint, the event type and a link to the inbox, never a payload or evidence. Null or omitted sets none; the endpoint's mail subscribers are told instead. */
+    approvalWebhookUrl?: string | undefined;
     /** Resubmits each workload client may make in a rolling 24 hours, 0-500. Null on a save keeps the default (20). */
     workloadResubmitsPerDay?: number | undefined;
     /** Unsuccessful workload resubmits of one message, across agents, after which NimBus refuses another; 1-5. Null on a save keeps the default (2). */
@@ -22207,6 +22624,8 @@ export class McpAccessSettings implements IMcpAccessSettings {
             this.allowWorkloadResubmit = _data["allowWorkloadResubmit"];
             this.allowWorkloadAnnotation = _data["allowWorkloadAnnotation"];
             this.allowAgentKeys = _data["allowAgentKeys"];
+            this.allowWorkloadApprovalRequests = _data["allowWorkloadApprovalRequests"];
+            this.approvalWebhookUrl = _data["approvalWebhookUrl"];
             this.workloadResubmitsPerDay = _data["workloadResubmitsPerDay"];
             this.workloadResubmitsPerMessage = _data["workloadResubmitsPerMessage"];
             this.people = _data["people"] ? McpPeople.fromJS(_data["people"]) : undefined as any;
@@ -22239,6 +22658,8 @@ export class McpAccessSettings implements IMcpAccessSettings {
         data["allowWorkloadResubmit"] = this.allowWorkloadResubmit;
         data["allowWorkloadAnnotation"] = this.allowWorkloadAnnotation;
         data["allowAgentKeys"] = this.allowAgentKeys;
+        data["allowWorkloadApprovalRequests"] = this.allowWorkloadApprovalRequests;
+        data["approvalWebhookUrl"] = this.approvalWebhookUrl;
         data["workloadResubmitsPerDay"] = this.workloadResubmitsPerDay;
         data["workloadResubmitsPerMessage"] = this.workloadResubmitsPerMessage;
         data["people"] = this.people ? this.people.toJSON() : undefined as any;
@@ -22256,7 +22677,7 @@ export class McpAccessSettings implements IMcpAccessSettings {
     }
 }
 
-/** The site Owner's MCP access policy (Spec 037). It can only narrow what the deployment, Entra scopes and NimBus roles allow. */
+/** The site Owner's MCP access policy. It can only narrow what the deployment, Entra scopes and NimBus roles allow. */
 export interface IMcpAccessSettings {
     /** Read-only. Null when nothing was saved. */
     revision?: string | undefined;
@@ -22267,14 +22688,18 @@ export interface IMcpAccessSettings {
     enabled?: boolean;
     capabilities?: McpCapabilities;
     allowWorkloads?: boolean;
-    /** Whether workloads with the Nimbus.Workload.Classify app role may record failure classifications (Spec 044). Effective only while allowWorkloads is on. Default false. */
+    /** Whether workloads with the Nimbus.Workload.Classify app role may record failure classifications. Effective only while allowWorkloads is on. Default false. */
     allowWorkloadClassification?: boolean;
-    /** Whether workloads with the Nimbus.Workload.Resubmit app role may resubmit failed messages unattended (Spec 044 Phase 2), within the budget and per-message cap. Effective only while allowWorkloads is on and the operation journal is available. There is no workload switch for skip. Default false. */
+    /** Whether workloads with the Nimbus.Workload.Resubmit app role may resubmit failed messages unattended, within the budget and per-message cap. Effective only while allowWorkloads is on and the operation journal is available. There is no workload switch for skip. Default false. */
     allowWorkloadResubmit?: boolean;
-    /** Whether workloads with the Nimbus.Workload.Annotate app role may mark messages reported with a ticket id (Spec 044 Phase 3). Changes nothing on the bus. Default false. */
+    /** Whether workloads with the Nimbus.Workload.Annotate app role may mark messages reported with a ticket id. Changes nothing on the bus. Default false. */
     allowWorkloadAnnotation?: boolean;
-    /** Whether agent API keys issued for MCP may connect as unattended workloads (Spec 052). Effective only while allowWorkloads is on and the deployment allows keys. Default false; an omitted value saves false. */
+    /** Whether agent API keys issued for MCP may connect as unattended workloads. Effective only while allowWorkloads is on and the deployment allows keys. Default false; an omitted value saves false. */
     allowAgentKeys?: boolean;
+    /** Whether workloads with the Nimbus.Workload.RequestApproval app role may file approval requests. A request changes no message; a person supplies the corrected values and decides. Effective only while allowWorkloads is on. Default false; an omitted value saves false. */
+    allowWorkloadApprovalRequests?: boolean;
+    /** The https address of a Teams webhook that is told when an approval request is filed. The message carries the endpoint, the event type and a link to the inbox, never a payload or evidence. Null or omitted sets none; the endpoint's mail subscribers are told instead. */
+    approvalWebhookUrl?: string | undefined;
     /** Resubmits each workload client may make in a rolling 24 hours, 0-500. Null on a save keeps the default (20). */
     workloadResubmitsPerDay?: number | undefined;
     /** Unsuccessful workload resubmits of one message, across agents, after which NimBus refuses another; 1-5. Null on a save keeps the default (2). */
@@ -22293,11 +22718,11 @@ export class McpCapabilities implements IMcpCapabilities {
     classify?: boolean;
     resubmit?: boolean;
     skip?: boolean;
-    /** nimbus_settle_handoff (Spec 035 Phase 3). Off unless a site Owner turns it on; a missing value is off. */
+    /** nimbus_settle_handoff. Off unless a site Owner turns it on; a missing value is off. */
     settleHandoffs?: boolean;
-    /** nimbus_reprocess_deferred and nimbus_skip_deferred_tracking (Spec 035 Phase 3). Off unless a site Owner turns it on; a missing value is off. */
+    /** nimbus_reprocess_deferred and nimbus_skip_deferred_tracking. Off unless a site Owner turns it on; a missing value is off. */
     recoverDeferred?: boolean;
-    /** nimbus_resubmit_with_changes (Spec 035 Phase 3). Off unless a site Owner turns it on; a missing value is off. */
+    /** nimbus_resubmit_with_changes. Off unless a site Owner turns it on; a missing value is off. */
     editPayloads?: boolean;
 
     [key: string]: any;
@@ -22366,11 +22791,11 @@ export interface IMcpCapabilities {
     classify?: boolean;
     resubmit?: boolean;
     skip?: boolean;
-    /** nimbus_settle_handoff (Spec 035 Phase 3). Off unless a site Owner turns it on; a missing value is off. */
+    /** nimbus_settle_handoff. Off unless a site Owner turns it on; a missing value is off. */
     settleHandoffs?: boolean;
-    /** nimbus_reprocess_deferred and nimbus_skip_deferred_tracking (Spec 035 Phase 3). Off unless a site Owner turns it on; a missing value is off. */
+    /** nimbus_reprocess_deferred and nimbus_skip_deferred_tracking. Off unless a site Owner turns it on; a missing value is off. */
     recoverDeferred?: boolean;
-    /** nimbus_resubmit_with_changes (Spec 035 Phase 3). Off unless a site Owner turns it on; a missing value is off. */
+    /** nimbus_resubmit_with_changes. Off unless a site Owner turns it on; a missing value is off. */
     editPayloads?: boolean;
 
     [key: string]: any;
@@ -22877,7 +23302,7 @@ export class McpDeployment implements IMcpDeployment {
     authority?: string | undefined;
     allowedOrigins?: string[];
     rateLimitsEnabled?: boolean;
-    /** Whether the deployment accepts agent API keys on /mcp (NimBus__Mcp__AgentKeys__Enabled, Spec 052). Keys also need the Owner's switch. */
+    /** Whether the deployment accepts agent API keys on /mcp (NimBus__Mcp__AgentKeys__Enabled). Keys also need the Owner's switch. */
     agentKeysEnabled?: boolean;
     requestLimit?: McpWindowLimit;
     mutationLimit?: McpWindowLimit;
@@ -22984,7 +23409,7 @@ export interface IMcpDeployment {
     authority?: string | undefined;
     allowedOrigins?: string[];
     rateLimitsEnabled?: boolean;
-    /** Whether the deployment accepts agent API keys on /mcp (NimBus__Mcp__AgentKeys__Enabled, Spec 052). Keys also need the Owner's switch. */
+    /** Whether the deployment accepts agent API keys on /mcp (NimBus__Mcp__AgentKeys__Enabled). Keys also need the Owner's switch. */
     agentKeysEnabled?: boolean;
     requestLimit?: McpWindowLimit;
     mutationLimit?: McpWindowLimit;
@@ -23140,6 +23565,706 @@ export interface IMcpAccessUpdate {
     [key: string]: any;
 }
 
+export class ApprovalList implements IApprovalList {
+    items?: ApprovalSummary[];
+    /** The pending requests on the endpoints the caller may act on, whatever state was asked for. */
+    pending?: number;
+
+    [key: string]: any;
+
+    constructor(data?: IApprovalList) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            if (Array.isArray(_data["items"])) {
+                this.items = [] as any;
+                for (let item of _data["items"])
+                    this.items!.push(ApprovalSummary.fromJS(item));
+            }
+            this.pending = _data["pending"];
+        }
+    }
+
+    static fromJS(data: any): ApprovalList {
+        data = typeof data === 'object' ? data : {};
+        let result = new ApprovalList();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        if (Array.isArray(this.items)) {
+            data["items"] = [];
+            for (let item of this.items)
+                data["items"].push(item ? item.toJSON() : undefined as any);
+        }
+        data["pending"] = this.pending;
+        return data;
+    }
+
+    clone(): ApprovalList {
+        const json = this.toJSON();
+        let result = new ApprovalList();
+        result.init(json);
+        return result;
+    }
+}
+
+export interface IApprovalList {
+    items?: ApprovalSummary[];
+    /** The pending requests on the endpoints the caller may act on, whatever state was asked for. */
+    pending?: number;
+
+    [key: string]: any;
+}
+
+export class ApprovalSummary implements IApprovalSummary {
+    requestId?: string;
+    endpointId?: string;
+    eventId?: string;
+    eventTypeId?: string;
+    /** The failed attempt the request was filed against. */
+    messageId?: string;
+    /** Pending, Approved, Rejected, Expired, Stale or Failed. */
+    state?: string;
+    /** The caller's summary. Untrusted text. */
+    summary?: string;
+    /** The caller, as audited. */
+    requestedBy?: string | undefined;
+    /** The client application the caller filed the request through. */
+    clientId?: string | undefined;
+    /** Whether the caller was an unattended workload. */
+    isWorkload?: boolean;
+    fieldCount?: number;
+    createdAtUtc?: moment.Moment;
+    expiresAtUtc?: moment.Moment;
+    decidedBy?: string | undefined;
+    decidedAtUtc?: moment.Moment | undefined;
+
+    [key: string]: any;
+
+    constructor(data?: IApprovalSummary) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            this.requestId = _data["requestId"];
+            this.endpointId = _data["endpointId"];
+            this.eventId = _data["eventId"];
+            this.eventTypeId = _data["eventTypeId"];
+            this.messageId = _data["messageId"];
+            this.state = _data["state"];
+            this.summary = _data["summary"];
+            this.requestedBy = _data["requestedBy"];
+            this.clientId = _data["clientId"];
+            this.isWorkload = _data["isWorkload"];
+            this.fieldCount = _data["fieldCount"];
+            this.createdAtUtc = _data["createdAtUtc"] ? moment(_data["createdAtUtc"].toString()) : undefined as any;
+            this.expiresAtUtc = _data["expiresAtUtc"] ? moment(_data["expiresAtUtc"].toString()) : undefined as any;
+            this.decidedBy = _data["decidedBy"];
+            this.decidedAtUtc = _data["decidedAtUtc"] ? moment(_data["decidedAtUtc"].toString()) : undefined as any;
+        }
+    }
+
+    static fromJS(data: any): ApprovalSummary {
+        data = typeof data === 'object' ? data : {};
+        let result = new ApprovalSummary();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        data["requestId"] = this.requestId;
+        data["endpointId"] = this.endpointId;
+        data["eventId"] = this.eventId;
+        data["eventTypeId"] = this.eventTypeId;
+        data["messageId"] = this.messageId;
+        data["state"] = this.state;
+        data["summary"] = this.summary;
+        data["requestedBy"] = this.requestedBy;
+        data["clientId"] = this.clientId;
+        data["isWorkload"] = this.isWorkload;
+        data["fieldCount"] = this.fieldCount;
+        data["createdAtUtc"] = this.createdAtUtc ? this.createdAtUtc.toISOString() : undefined as any;
+        data["expiresAtUtc"] = this.expiresAtUtc ? this.expiresAtUtc.toISOString() : undefined as any;
+        data["decidedBy"] = this.decidedBy;
+        data["decidedAtUtc"] = this.decidedAtUtc ? this.decidedAtUtc.toISOString() : undefined as any;
+        return data;
+    }
+
+    clone(): ApprovalSummary {
+        const json = this.toJSON();
+        let result = new ApprovalSummary();
+        result.init(json);
+        return result;
+    }
+}
+
+export interface IApprovalSummary {
+    requestId?: string;
+    endpointId?: string;
+    eventId?: string;
+    eventTypeId?: string;
+    /** The failed attempt the request was filed against. */
+    messageId?: string;
+    /** Pending, Approved, Rejected, Expired, Stale or Failed. */
+    state?: string;
+    /** The caller's summary. Untrusted text. */
+    summary?: string;
+    /** The caller, as audited. */
+    requestedBy?: string | undefined;
+    /** The client application the caller filed the request through. */
+    clientId?: string | undefined;
+    /** Whether the caller was an unattended workload. */
+    isWorkload?: boolean;
+    fieldCount?: number;
+    createdAtUtc?: moment.Moment;
+    expiresAtUtc?: moment.Moment;
+    decidedBy?: string | undefined;
+    decidedAtUtc?: moment.Moment | undefined;
+
+    [key: string]: any;
+}
+
+/** An approval request with its suspect fields. It repeats the members of ApprovalSummary and does not derive from it: the generated client leaves an inherited date as text. */
+export class ApprovalDetail implements IApprovalDetail {
+    requestId?: string;
+    endpointId?: string;
+    eventId?: string;
+    eventTypeId?: string;
+    /** The failed attempt the request was filed against. */
+    messageId?: string;
+    /** Pending, Approved, Rejected, Expired, Stale or Failed. */
+    state?: string;
+    /** The caller's summary. Untrusted text. */
+    summary?: string;
+    /** The caller, as audited. */
+    requestedBy?: string | undefined;
+    /** The client application the caller filed the request through. */
+    clientId?: string | undefined;
+    /** Whether the caller was an unattended workload. */
+    isWorkload?: boolean;
+    fieldCount?: number;
+    createdAtUtc?: moment.Moment;
+    expiresAtUtc?: moment.Moment;
+    decidedBy?: string | undefined;
+    decidedAtUtc?: moment.Moment | undefined;
+    /** The reviewer's note. */
+    note?: string | undefined;
+    /** The journaled resubmit, once it was started. */
+    operationId?: string | undefined;
+    /** Why the request is Stale or Failed, or what happened to its resubmit. */
+    detail?: string | undefined;
+    /** Whether the message is still the failed attempt the request names. When false a pending request can only be rejected. */
+    messageAvailable?: boolean;
+    fields?: ApprovalField[];
+
+    [key: string]: any;
+
+    constructor(data?: IApprovalDetail) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            this.requestId = _data["requestId"];
+            this.endpointId = _data["endpointId"];
+            this.eventId = _data["eventId"];
+            this.eventTypeId = _data["eventTypeId"];
+            this.messageId = _data["messageId"];
+            this.state = _data["state"];
+            this.summary = _data["summary"];
+            this.requestedBy = _data["requestedBy"];
+            this.clientId = _data["clientId"];
+            this.isWorkload = _data["isWorkload"];
+            this.fieldCount = _data["fieldCount"];
+            this.createdAtUtc = _data["createdAtUtc"] ? moment(_data["createdAtUtc"].toString()) : undefined as any;
+            this.expiresAtUtc = _data["expiresAtUtc"] ? moment(_data["expiresAtUtc"].toString()) : undefined as any;
+            this.decidedBy = _data["decidedBy"];
+            this.decidedAtUtc = _data["decidedAtUtc"] ? moment(_data["decidedAtUtc"].toString()) : undefined as any;
+            this.note = _data["note"];
+            this.operationId = _data["operationId"];
+            this.detail = _data["detail"];
+            this.messageAvailable = _data["messageAvailable"];
+            if (Array.isArray(_data["fields"])) {
+                this.fields = [] as any;
+                for (let item of _data["fields"])
+                    this.fields!.push(ApprovalField.fromJS(item));
+            }
+        }
+    }
+
+    static fromJS(data: any): ApprovalDetail {
+        data = typeof data === 'object' ? data : {};
+        let result = new ApprovalDetail();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        data["requestId"] = this.requestId;
+        data["endpointId"] = this.endpointId;
+        data["eventId"] = this.eventId;
+        data["eventTypeId"] = this.eventTypeId;
+        data["messageId"] = this.messageId;
+        data["state"] = this.state;
+        data["summary"] = this.summary;
+        data["requestedBy"] = this.requestedBy;
+        data["clientId"] = this.clientId;
+        data["isWorkload"] = this.isWorkload;
+        data["fieldCount"] = this.fieldCount;
+        data["createdAtUtc"] = this.createdAtUtc ? this.createdAtUtc.toISOString() : undefined as any;
+        data["expiresAtUtc"] = this.expiresAtUtc ? this.expiresAtUtc.toISOString() : undefined as any;
+        data["decidedBy"] = this.decidedBy;
+        data["decidedAtUtc"] = this.decidedAtUtc ? this.decidedAtUtc.toISOString() : undefined as any;
+        data["note"] = this.note;
+        data["operationId"] = this.operationId;
+        data["detail"] = this.detail;
+        data["messageAvailable"] = this.messageAvailable;
+        if (Array.isArray(this.fields)) {
+            data["fields"] = [];
+            for (let item of this.fields)
+                data["fields"].push(item ? item.toJSON() : undefined as any);
+        }
+        return data;
+    }
+
+    clone(): ApprovalDetail {
+        const json = this.toJSON();
+        let result = new ApprovalDetail();
+        result.init(json);
+        return result;
+    }
+}
+
+/** An approval request with its suspect fields. It repeats the members of ApprovalSummary and does not derive from it: the generated client leaves an inherited date as text. */
+export interface IApprovalDetail {
+    requestId?: string;
+    endpointId?: string;
+    eventId?: string;
+    eventTypeId?: string;
+    /** The failed attempt the request was filed against. */
+    messageId?: string;
+    /** Pending, Approved, Rejected, Expired, Stale or Failed. */
+    state?: string;
+    /** The caller's summary. Untrusted text. */
+    summary?: string;
+    /** The caller, as audited. */
+    requestedBy?: string | undefined;
+    /** The client application the caller filed the request through. */
+    clientId?: string | undefined;
+    /** Whether the caller was an unattended workload. */
+    isWorkload?: boolean;
+    fieldCount?: number;
+    createdAtUtc?: moment.Moment;
+    expiresAtUtc?: moment.Moment;
+    decidedBy?: string | undefined;
+    decidedAtUtc?: moment.Moment | undefined;
+    /** The reviewer's note. */
+    note?: string | undefined;
+    /** The journaled resubmit, once it was started. */
+    operationId?: string | undefined;
+    /** Why the request is Stale or Failed, or what happened to its resubmit. */
+    detail?: string | undefined;
+    /** Whether the message is still the failed attempt the request names. When false a pending request can only be rejected. */
+    messageAvailable?: boolean;
+    fields?: ApprovalField[];
+
+    [key: string]: any;
+}
+
+export class ApprovalField implements IApprovalField {
+    /** The payload path of the suspect value, for example $.CountryCode. */
+    path?: string;
+    /** Why the caller believes it is wrong. Untrusted text. */
+    reason?: string;
+    /** The value in the message now, as text. Null when the payload holds none or the message is gone. */
+    currentValue?: string | undefined;
+    /** The kind of value the field takes - text, number or boolean. */
+    valueKind?: string;
+    evidence?: ApprovalEvidence | undefined;
+    /** The corrected value the approver entered, once the request was approved. */
+    enteredValue?: string | undefined;
+
+    [key: string]: any;
+
+    constructor(data?: IApprovalField) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            this.path = _data["path"];
+            this.reason = _data["reason"];
+            this.currentValue = _data["currentValue"];
+            this.valueKind = _data["valueKind"];
+            this.evidence = _data["evidence"] ? ApprovalEvidence.fromJS(_data["evidence"]) : undefined as any;
+            this.enteredValue = _data["enteredValue"];
+        }
+    }
+
+    static fromJS(data: any): ApprovalField {
+        data = typeof data === 'object' ? data : {};
+        let result = new ApprovalField();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        data["path"] = this.path;
+        data["reason"] = this.reason;
+        data["currentValue"] = this.currentValue;
+        data["valueKind"] = this.valueKind;
+        data["evidence"] = this.evidence ? this.evidence.toJSON() : undefined as any;
+        data["enteredValue"] = this.enteredValue;
+        return data;
+    }
+
+    clone(): ApprovalField {
+        const json = this.toJSON();
+        let result = new ApprovalField();
+        result.init(json);
+        return result;
+    }
+}
+
+export interface IApprovalField {
+    /** The payload path of the suspect value, for example $.CountryCode. */
+    path?: string;
+    /** Why the caller believes it is wrong. Untrusted text. */
+    reason?: string;
+    /** The value in the message now, as text. Null when the payload holds none or the message is gone. */
+    currentValue?: string | undefined;
+    /** The kind of value the field takes - text, number or boolean. */
+    valueKind?: string;
+    evidence?: ApprovalEvidence | undefined;
+    /** The corrected value the approver entered, once the request was approved. */
+    enteredValue?: string | undefined;
+
+    [key: string]: any;
+}
+
+/** What the caller says it read from the evidence source the endpoint's Owner bound to the field. Unverified - NimBus never applies it. */
+export class ApprovalEvidence implements IApprovalEvidence {
+    /** The adapter entity of the bound record. */
+    entity?: string;
+    /** The field of that record. */
+    field?: string;
+    /** The payload path that holds the record's key. */
+    recordPath?: string;
+    value?: string;
+    readAtUtc?: moment.Moment | undefined;
+
+    [key: string]: any;
+
+    constructor(data?: IApprovalEvidence) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            this.entity = _data["entity"];
+            this.field = _data["field"];
+            this.recordPath = _data["recordPath"];
+            this.value = _data["value"];
+            this.readAtUtc = _data["readAtUtc"] ? moment(_data["readAtUtc"].toString()) : undefined as any;
+        }
+    }
+
+    static fromJS(data: any): ApprovalEvidence {
+        data = typeof data === 'object' ? data : {};
+        let result = new ApprovalEvidence();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        data["entity"] = this.entity;
+        data["field"] = this.field;
+        data["recordPath"] = this.recordPath;
+        data["value"] = this.value;
+        data["readAtUtc"] = this.readAtUtc ? this.readAtUtc.toISOString() : undefined as any;
+        return data;
+    }
+
+    clone(): ApprovalEvidence {
+        const json = this.toJSON();
+        let result = new ApprovalEvidence();
+        result.init(json);
+        return result;
+    }
+}
+
+/** What the caller says it read from the evidence source the endpoint's Owner bound to the field. Unverified - NimBus never applies it. */
+export interface IApprovalEvidence {
+    /** The adapter entity of the bound record. */
+    entity?: string;
+    /** The field of that record. */
+    field?: string;
+    /** The payload path that holds the record's key. */
+    recordPath?: string;
+    value?: string;
+    readAtUtc?: moment.Moment | undefined;
+
+    [key: string]: any;
+}
+
+export class ApprovalValue implements IApprovalValue {
+    path?: string;
+    value?: string;
+
+    [key: string]: any;
+
+    constructor(data?: IApprovalValue) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            this.path = _data["path"];
+            this.value = _data["value"];
+        }
+    }
+
+    static fromJS(data: any): ApprovalValue {
+        data = typeof data === 'object' ? data : {};
+        let result = new ApprovalValue();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        data["path"] = this.path;
+        data["value"] = this.value;
+        return data;
+    }
+
+    clone(): ApprovalValue {
+        const json = this.toJSON();
+        let result = new ApprovalValue();
+        result.init(json);
+        return result;
+    }
+}
+
+export interface IApprovalValue {
+    path?: string;
+    value?: string;
+
+    [key: string]: any;
+}
+
+export class ApprovalDecision implements IApprovalDecision {
+    /** The corrected value of each field the person filled in. A field left out is not changed. */
+    values?: ApprovalValue[];
+    note?: string | undefined;
+
+    [key: string]: any;
+
+    constructor(data?: IApprovalDecision) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            if (Array.isArray(_data["values"])) {
+                this.values = [] as any;
+                for (let item of _data["values"])
+                    this.values!.push(ApprovalValue.fromJS(item));
+            }
+            this.note = _data["note"];
+        }
+    }
+
+    static fromJS(data: any): ApprovalDecision {
+        data = typeof data === 'object' ? data : {};
+        let result = new ApprovalDecision();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        if (Array.isArray(this.values)) {
+            data["values"] = [];
+            for (let item of this.values)
+                data["values"].push(item ? item.toJSON() : undefined as any);
+        }
+        data["note"] = this.note;
+        return data;
+    }
+
+    clone(): ApprovalDecision {
+        const json = this.toJSON();
+        let result = new ApprovalDecision();
+        result.init(json);
+        return result;
+    }
+}
+
+export interface IApprovalDecision {
+    /** The corrected value of each field the person filled in. A field left out is not changed. */
+    values?: ApprovalValue[];
+    note?: string | undefined;
+
+    [key: string]: any;
+}
+
+export class ApprovalRejection implements IApprovalRejection {
+    note?: string | undefined;
+
+    [key: string]: any;
+
+    constructor(data?: IApprovalRejection) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            this.note = _data["note"];
+        }
+    }
+
+    static fromJS(data: any): ApprovalRejection {
+        data = typeof data === 'object' ? data : {};
+        let result = new ApprovalRejection();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        data["note"] = this.note;
+        return data;
+    }
+
+    clone(): ApprovalRejection {
+        const json = this.toJSON();
+        let result = new ApprovalRejection();
+        result.init(json);
+        return result;
+    }
+}
+
+export interface IApprovalRejection {
+    note?: string | undefined;
+
+    [key: string]: any;
+}
+
 export class McpAccessChange implements IMcpAccessChange {
     text?: string;
     widens?: boolean;
@@ -23267,7 +24392,7 @@ export enum AgentApiKeyStatus {
     Expired = "expired",
 }
 
-/** An issued agent API key (Spec 039). Never carries the secret. */
+/** An issued agent API key. Never carries the secret. */
 export class AgentApiKeyInfo implements IAgentApiKeyInfo {
     keyId?: string;
     /** The non-secret start of the key, nbak_<keyId>, to recognise it. */
@@ -23360,7 +24485,7 @@ export class AgentApiKeyInfo implements IAgentApiKeyInfo {
     }
 }
 
-/** An issued agent API key (Spec 039). Never carries the secret. */
+/** An issued agent API key. Never carries the secret. */
 export interface IAgentApiKeyInfo {
     keyId?: string;
     /** The non-secret start of the key, nbak_<keyId>, to recognise it. */
@@ -23384,13 +24509,13 @@ export interface IAgentApiKeyInfo {
     [key: string]: any;
 }
 
-/** Where a key authenticates, fixed when it is issued (Spec 052). agentApi is /api/v1/agent/*; mcp is /mcp as an unattended workload. */
+/** Where a key authenticates, fixed when it is issued. agentApi is /api/v1/agent/*; mcp is /mcp as an unattended workload. */
 export enum AgentApiKeyUse {
     AgentApi = "agentApi",
     Mcp = "mcp",
 }
 
-/** The most an mcp key may do (Spec 052). Observe is implied. Each permission still needs its switch in the MCP access policy, and a key never skips, reads payloads or uses the delegated-only tools. */
+/** The most an mcp key may do. Observe is implied. Each permission still needs its switch in the MCP access policy, and a key never skips, reads payloads or uses the delegated-only tools. */
 export class AgentApiKeyMcpGrant implements IAgentApiKeyMcpGrant {
     /** Record failure classifications. */
     classify?: boolean;
@@ -23453,7 +24578,7 @@ export class AgentApiKeyMcpGrant implements IAgentApiKeyMcpGrant {
     }
 }
 
-/** The most an mcp key may do (Spec 052). Observe is implied. Each permission still needs its switch in the MCP access policy, and a key never skips, reads payloads or uses the delegated-only tools. */
+/** The most an mcp key may do. Observe is implied. Each permission still needs its switch in the MCP access policy, and a key never skips, reads payloads or uses the delegated-only tools. */
 export interface IAgentApiKeyMcpGrant {
     /** Record failure classifications. */
     classify?: boolean;
@@ -24142,7 +25267,7 @@ export class MonitorFeedEndpoint implements IMonitorFeedEndpoint {
     blockedSessionCount?: number | undefined;
     heartbeat?: MonitorFeedHeartbeat;
     acknowledgement?: MonitorAcknowledgement;
-    /** Whether an alert rule on the endpoint is firing (Spec 053 Phase 3). Never which rule. Null when the store has no alert rules or they couldn't be read. */
+    /** Whether an alert rule on the endpoint is firing. Never which rule. Null when the store has no alert rules or they couldn't be read. */
     alertRuleFiring?: boolean | undefined;
 
     [key: string]: any;
@@ -24205,7 +25330,7 @@ export interface IMonitorFeedEndpoint {
     blockedSessionCount?: number | undefined;
     heartbeat?: MonitorFeedHeartbeat;
     acknowledgement?: MonitorAcknowledgement;
-    /** Whether an alert rule on the endpoint is firing (Spec 053 Phase 3). Never which rule. Null when the store has no alert rules or they couldn't be read. */
+    /** Whether an alert rule on the endpoint is firing. Never which rule. Null when the store has no alert rules or they couldn't be read. */
     alertRuleFiring?: boolean | undefined;
 
     [key: string]: any;
@@ -24788,7 +25913,7 @@ export class McpActivityItem implements IMcpActivityItem {
     auditor?: string | undefined;
     /** The client application, or agent:<agentId> for an MCP agent key. */
     clientId?: string | undefined;
-    /** The MCP agent key the call came with (Spec 052); null for Entra callers. */
+    /** The MCP agent key the call came with; null for Entra callers. */
     agentKeyId?: string | undefined;
     /** The operator's reason, or the refusal reason. */
     reason?: string | undefined;
@@ -24869,7 +25994,7 @@ export interface IMcpActivityItem {
     auditor?: string | undefined;
     /** The client application, or agent:<agentId> for an MCP agent key. */
     clientId?: string | undefined;
-    /** The MCP agent key the call came with (Spec 052); null for Entra callers. */
+    /** The MCP agent key the call came with; null for Entra callers. */
     agentKeyId?: string | undefined;
     /** The operator's reason, or the refusal reason. */
     reason?: string | undefined;
@@ -25663,7 +26788,7 @@ export class AuditEntry implements IAuditEntry {
     comment?: string | undefined;
     /** True when the audited action was rejected by the authorization layer (the user attempted the action without permission). */
     accessDenied?: boolean;
-    /** Optional structured context for the action (search filter JSON, resubmit-with-changes body, report toggle, ...). */
+    /** Optional structured context for the action (search filter JSON, resubmit-with-changes body, report toggle, ...). Null for callers who are not Owner on the endpoint: an endpoint-scoped search returns it only to Owners of that endpoint (site Owners included), and the unscoped search is open to site Owners only. */
     data?: string | undefined;
     createdAt?: moment.Moment;
 
@@ -25741,7 +26866,7 @@ export interface IAuditEntry {
     comment?: string | undefined;
     /** True when the audited action was rejected by the authorization layer (the user attempted the action without permission). */
     accessDenied?: boolean;
-    /** Optional structured context for the action (search filter JSON, resubmit-with-changes body, report toggle, ...). */
+    /** Optional structured context for the action (search filter JSON, resubmit-with-changes body, report toggle, ...). Null for callers who are not Owner on the endpoint: an endpoint-scoped search returns it only to Owners of that endpoint (site Owners included), and the unscoped search is open to site Owners only. */
     data?: string | undefined;
     createdAt?: moment.Moment;
 
@@ -26528,6 +27653,8 @@ export enum MessageAuditAuditType {
     AlertRuleUpdated = "alertRuleUpdated",
     AlertRuleDeleted = "alertRuleDeleted",
     EraseEvent = "eraseEvent",
+    ApprovalRequested = "approvalRequested",
+    ApprovalDecided = "approvalDecided",
 }
 
 export class MessageContent implements IMessageContent {
@@ -26698,6 +27825,8 @@ export enum AuditSearchFilterAuditType {
     AlertRuleUpdated = "alertRuleUpdated",
     AlertRuleDeleted = "alertRuleDeleted",
     EraseEvent = "eraseEvent",
+    ApprovalRequested = "approvalRequested",
+    ApprovalDecided = "approvalDecided",
 }
 
 export enum StalePendingRowVerdict {
@@ -26791,6 +27920,8 @@ export enum AuditEntryAuditType {
     AlertRuleUpdated = "alertRuleUpdated",
     AlertRuleDeleted = "alertRuleDeleted",
     EraseEvent = "eraseEvent",
+    ApprovalRequested = "approvalRequested",
+    ApprovalDecided = "approvalDecided",
 }
 
 export enum AgentSettleRequestOutcome {

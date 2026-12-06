@@ -11,6 +11,7 @@ using System.Collections;
 using System.Collections.Generic;
 using TechnicalContact = NimBus.WebApp.ManagementApi.TechnicalContact;
 using RecordBinding = NimBus.WebApp.ManagementApi.RecordBinding;
+using CorrectionSetting = NimBus.WebApp.ManagementApi.CorrectionSetting;
 using ResolutionStatus = NimBus.MessageStore.ResolutionStatus;
 using HeartbeatSettings = NimBus.WebApp.ManagementApi.HeartbeatSettings;
 using StoreHeartbeatSettings = NimBus.MessageStore.States.HeartbeatSettings;
@@ -150,7 +151,7 @@ public static class Mapper
     }
 
     /// <summary>
-    /// How each consumer of <paramref name="eventType"/> takes it (Spec 045), in the order of
+    /// How each consumer of <paramref name="eventType"/> takes it, in the order of
     /// <see cref="IPlatform.GetConsumers"/>, so it lines up with the <c>consumers</c> names.
     /// </summary>
     public static List<ConsumerRouting> ConsumerRoutingFor(IPlatform platform, IEventType eventType) =>
@@ -278,7 +279,7 @@ public static class Mapper
 
     // Pending+Handoff entries (PendingSubStatus = "Handoff") roll into PendingCount
     // automatically because their ResolutionStatus is Pending — no change needed
-    // here for the FR-040 dashboard-count requirement.
+    // here for the dashboard counts.
     // FailedCount folds in DeadLettered and Unsupported: neither drains on its own,
     // so every failure view (Endpoints list, Monitor, Failed page) counts them.
     internal static EndpointStatusCount EndpointStatusCountFromEndpointStateCount(EndpointStateCount state)
@@ -437,6 +438,16 @@ public static class Mapper
             RecordBindings = (endpointMetadata.RecordBindings ?? [])
                 .Select(b => new RecordBinding { EventTypeId = b.EventTypeId, PayloadPath = b.PayloadPath, Entity = b.Entity })
                 .ToList(),
+            CorrectionSettings = (endpointMetadata.CorrectionSettings ?? [])
+                .Select(c => new CorrectionSetting
+                {
+                    EventTypeId = c.EventTypeId,
+                    PayloadPath = c.PayloadPath,
+                    EvidenceRecordPath = c.EvidenceRecordPath!,
+                    EvidenceField = c.EvidenceField!,
+                })
+                .ToList(),
+            ApprovalExpiryHours = endpointMetadata.ApprovalExpiryHours,
         };
     }
 

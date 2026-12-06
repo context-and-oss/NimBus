@@ -12,7 +12,7 @@ using NimBus.Testing.Conformance;
 namespace NimBus.MessageStore.InMemory.Tests;
 
 /// <summary>
-/// Spec 049 rules that the conformance suite can't reach on a healthy store: failed writes,
+/// Erasure rules that the conformance suite can't reach on a healthy store: failed writes,
 /// source retention, and the shared Compose matching rule.
 /// </summary>
 [TestClass]

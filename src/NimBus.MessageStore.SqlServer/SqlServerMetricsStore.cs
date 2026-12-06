@@ -52,6 +52,7 @@ SELECT
 FROM {T("Messages")}
 WHERE EnqueuedTimeUtc >= @From
   AND EnqueuedTimeUtc < @To
+  AND MessageType IN ('EventRequest', 'ResolutionResponse', 'ErrorResponse')
 GROUP BY
     CASE
         WHEN MessageType = 'EventRequest' AND NULLIF(FromAddress, '') IS NOT NULL THEN FromAddress
@@ -252,14 +253,14 @@ GROUP BY EndpointId, EventTypeId";
         var bucketExpr = $"DATEADD({bucketUnit}, DATEDIFF({bucketUnit}, 0, EnqueuedTimeUtc), 0)";
 
         await using var conn = await _ctx.Open();
-        var rows = await conn.QueryAsync<(string EventTypeId, DateTime Bucket, long Count)>(
-            $@"SELECT EventTypeId, {bucketExpr} AS Bucket, COUNT_BIG(*) AS [Count]
+        var rows = await conn.QueryAsync<(string EventTypeId, string MessageType, DateTime Bucket, long Count)>(
+            $@"SELECT EventTypeId, MessageType, {bucketExpr} AS Bucket, COUNT_BIG(*) AS [Count]
                FROM {T("Messages")}
                WHERE EnqueuedTimeUtc >= @From
                  AND EnqueuedTimeUtc < @To
-                 AND MessageType = 'EventRequest'
+                 AND MessageType IN ('EventRequest', 'ResolutionResponse', 'ErrorResponse')
                  AND EventTypeId IS NOT NULL
-               GROUP BY EventTypeId, {bucketExpr}",
+               GROUP BY EventTypeId, MessageType, {bucketExpr}",
             Window(from, to),
             commandTimeout: _ctx.CommandTimeout);
 
@@ -269,14 +270,17 @@ GROUP BY EndpointId, EventTypeId";
             .Select(g => new EventTypeSeriesEntry
             {
                 EventTypeId = g.Key,
-                Total = (int)g.Sum(r => r.Count),
+                Total = (int)g.Where(r => r.MessageType == "EventRequest").Sum(r => r.Count),
                 DataPoints = g
-                    .OrderBy(r => r.Bucket)
-                    .Select(r => new EventTypeSeriesBucket
+                    .GroupBy(r => r.Bucket)
+                    .OrderBy(b => b.Key)
+                    .Select(b => new EventTypeSeriesBucket
                     {
                         // Same truncated-ISO key contract as GetTimeSeriesMetrics.
-                        Timestamp = DateTime.SpecifyKind(r.Bucket, DateTimeKind.Utc).ToString("o")[..substringLength],
-                        Published = (int)r.Count,
+                        Timestamp = DateTime.SpecifyKind(b.Key, DateTimeKind.Utc).ToString("o")[..substringLength],
+                        Published = (int)b.Where(r => r.MessageType == "EventRequest").Sum(r => r.Count),
+                        Handled = (int)b.Where(r => r.MessageType == "ResolutionResponse").Sum(r => r.Count),
+                        Failed = (int)b.Where(r => r.MessageType == "ErrorResponse").Sum(r => r.Count),
                     })
                     .ToList(),
             })

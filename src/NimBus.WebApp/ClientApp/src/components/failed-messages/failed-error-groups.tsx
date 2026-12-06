@@ -11,6 +11,10 @@ import {
   enrichmentMessage,
   guidanceLabel,
 } from "components/insights/insights-labels";
+import { FailedActionConfirmModal } from "components/failed-messages/failed-action-modals";
+import { failureRouteOf } from "components/failed-messages/failed-item-list";
+import { isEndpointPaused } from "functions/failed-messages.functions";
+import { reportedCellState } from "functions/reported.functions";
 import { cn } from "lib/utils";
 
 /** What the top level of the grouping is. */
@@ -33,8 +37,8 @@ const GROUPING_HEADER: Record<FailedGrouping, string> = {
   origin: "Fault origin",
 };
 
-// Saved guidance is a record of the analysis, not a current instruction (spec 043 §6).
-const SAVED_RESULT_NOTE =
+// Saved guidance is a record of the analysis, not a current instruction.
+export const SAVED_RESULT_NOTE =
   "Saved results describe each failure when it was analyzed.";
 
 export interface FailedErrorGroupsProps {
@@ -44,6 +48,22 @@ export interface FailedErrorGroupsProps {
   grouping?: FailedGrouping;
   /** Resubmits or skips the given failures; resolves once the requests were sent. */
   onAct: (action: "Resubmit" | "Skip", events: api.FailedEventRef[]) => void;
+  /** Marks the given failures as reported. */
+  onReport?: (events: api.FailedEventRef[]) => void;
+  /** Opens a failure in the side panel on plain click. */
+  onOpen?: (ev: api.FailedEventRef) => void;
+  /** Currently open failure (`${endpointId}/${eventId}`), highlighted in expanded rows. */
+  openId?: string;
+  /** Event id to auto-expand on load (e.g. from "Show similar" in the detail panel). */
+  expandEventId?: string;
+  /** Lower-cased endpoint IDs whose receive subscription is disabled. */
+  pausedEndpoints?: ReadonlySet<string>;
+  /** Site-level ticket deep-link template (optional). */
+  ticketLinkTemplate?: string;
+  /** Whether the current user can run mutating actions on an endpoint. */
+  canAct?: (endpointId: string | undefined) => boolean;
+  /** Disables action triggers while a batch command is in flight. */
+  busy?: boolean;
 }
 
 const statusVariant = (status: string | undefined) =>
@@ -65,19 +85,32 @@ const chevron = (open: boolean) => (
 function Chips({
   values,
   variant,
+  pausedEndpoints,
 }: {
   values: string[] | undefined;
   variant: "default" | "info";
+  pausedEndpoints?: ReadonlySet<string>;
 }) {
   const list = values ?? [];
   const shown = list.slice(0, 2);
   return (
     <div className="flex flex-wrap gap-1">
-      {shown.map((v) => (
-        <Badge key={v} variant={variant} size="sm" withDot={variant === "info"}>
-          {v}
-        </Badge>
-      ))}
+      {shown.map((v) => {
+        const paused =
+          pausedEndpoints && isEndpointPaused(pausedEndpoints, v);
+        return (
+          <Badge
+            key={v}
+            variant={paused ? "warning" : variant}
+            size="sm"
+            withDot={variant === "info" && !paused}
+            title={paused ? `${v} (receive paused)` : undefined}
+          >
+            {v}
+            {paused ? " · paused" : ""}
+          </Badge>
+        );
+      })}
       {list.length > shown.length && (
         <span
           className="text-[11px] text-muted-foreground"
@@ -90,44 +123,78 @@ function Chips({
   );
 }
 
+interface PendingConfirm {
+  action: "Resubmit" | "Skip";
+  events: api.FailedEventRef[];
+  note?: string;
+}
+
 function GroupActions({
   events,
-  onAct,
-  note,
+  canAct,
+  busy,
+  onTrigger,
+  onReport,
 }: {
   events: api.FailedEventRef[];
-  onAct: FailedErrorGroupsProps["onAct"];
-  /** Added to the confirmation of an action on several failures. */
-  note?: string;
+  canAct: (endpointId: string | undefined) => boolean;
+  busy: boolean;
+  onTrigger: (action: "Resubmit" | "Skip", writable: api.FailedEventRef[], skippedCount: number) => void;
+  onReport?: (writable: api.FailedEventRef[]) => void;
 }) {
+  const writable = events.filter((ev) => canAct(ev.endpointId));
+  const skippedCount = events.length - writable.length;
+  const disabled = busy || writable.length === 0;
+  const disabledTitle =
+    writable.length === 0
+      ? "Requires Contributor access on these endpoints"
+      : undefined;
+
   const act = (action: "Resubmit" | "Skip") => (e: React.MouseEvent) => {
     e.stopPropagation();
-    const noun = events.length === 1 ? "failure" : "failures";
-    if (
-      events.length > 1 &&
-      !window.confirm(
-        `${action} ${events.length} ${noun}?${note ? `\n\n${note}` : ""}`,
-      )
-    )
-      return;
-    onAct(action, events);
+    if (disabled) return;
+    onTrigger(action, writable, skippedCount);
   };
+
   return (
     <div className="flex justify-end gap-1.5 whitespace-nowrap">
       <button
         type="button"
+        disabled={disabled}
+        title={disabledTitle}
         onClick={act("Resubmit")}
-        className="rounded-md border border-primary-100 bg-primary-50 px-2 py-1 text-[12px] font-semibold text-primary-700 hover:bg-primary-100"
+        className="rounded-md border border-primary-100 bg-primary-50 px-2 py-1 text-[12px] font-semibold text-primary-700 hover:bg-primary-100 disabled:cursor-not-allowed disabled:opacity-45"
       >
-        Resubmit{events.length > 1 ? ` ${events.length}` : ""}
+        Resubmit{writable.length > 1 ? ` ${writable.length}` : ""}
       </button>
       <button
         type="button"
+        disabled={disabled}
+        title={disabledTitle}
         onClick={act("Skip")}
-        className="rounded-md border border-border px-2 py-1 text-[12px] font-semibold text-muted-foreground hover:text-foreground"
+        className="rounded-md border border-border px-2 py-1 text-[12px] font-semibold text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
       >
         Skip
       </button>
+      {onReport && (
+        <button
+          type="button"
+          disabled={disabled}
+          title={
+            disabledTitle ??
+            (events.length === 1 && events[0].isReported
+              ? "Edit or clear reported ticket"
+              : "Mark as reported")
+          }
+          onClick={(e) => {
+            e.stopPropagation();
+            if (!disabled) onReport(writable);
+          }}
+          className="rounded-md border border-border px-2 py-1 text-[12px] font-semibold text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
+        >
+          {events.length === 1 && events[0].isReported ? "Reported…" : "Report"}
+        </button>
+      )}
     </div>
   );
 }
@@ -149,16 +216,28 @@ const FAILURES_PER_PAGE = 20;
 const allEvents = (group: api.FailedErrorGroup): api.FailedEventRef[] =>
   (group.subGroups ?? []).flatMap((s) => s.events ?? []);
 
+const isInteractive = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  !!target.closest('a, button, input, [role="button"]');
+
 /**
  * Failures grouped by error category or by their saved classification (likely cause, recovery
  * guidance, fault origin), then by normalized pattern, then the individual failures. Every
- * level can be expanded and resubmitted or skipped as a whole.
+ * level can be expanded and resubmitted, skipped, or reported as a whole.
  */
 export default function FailedErrorGroupsView({
   groups,
   isLoading,
   grouping: requested = "error",
   onAct,
+  onReport,
+  onOpen,
+  openId,
+  expandEventId,
+  pausedEndpoints,
+  ticketLinkTemplate,
+  canAct = () => true,
+  busy = false,
 }: FailedErrorGroupsProps) {
   const enriched =
     groups?.enrichment === api.InsightsEnrichmentStatus.Available;
@@ -179,6 +258,29 @@ export default function FailedErrorGroupsView({
   const [shownCounts, setShownCounts] = React.useState<Record<string, number>>(
     {},
   );
+  const [pendingConfirm, setPendingConfirm] = React.useState<PendingConfirm>();
+
+  // When navigated from "Show similar", automatically expand the group & pattern holding that
+  // failure — once, so a later reload of the groups doesn't reopen what the operator collapsed.
+  const expandedFor = React.useRef<string | undefined>(undefined);
+  React.useEffect(() => {
+    if (!expandEventId || !groups?.groups?.length) return;
+    if (expandedFor.current === expandEventId) return;
+    for (const g of groups.groups) {
+      const gKey = g.groupKey ?? g.errorCategory ?? "";
+      for (const sub of g.subGroups ?? []) {
+        if ((sub.events ?? []).some((ev) => ev.eventId === expandEventId)) {
+          expandedFor.current = expandEventId;
+          setOpenGroups((prev) => new Set(prev).add(gKey));
+          if ((g.subGroups?.length ?? 0) > 1) {
+            const pKey = `${gKey}\u0000${sub.normalizedPattern}`;
+            setOpenPatterns((prev) => new Set(prev).add(pKey));
+          }
+          return;
+        }
+      }
+    }
+  }, [expandEventId, groups]);
 
   const toggle = (
     setter: React.Dispatch<React.SetStateAction<Set<string>>>,
@@ -190,6 +292,27 @@ export default function FailedErrorGroupsView({
       else next.add(key);
       return next;
     });
+
+  const handleTrigger = (
+    action: "Resubmit" | "Skip",
+    writable: api.FailedEventRef[],
+    skippedCount: number,
+  ) => {
+    const notes: string[] = [];
+    if (note) notes.push(note);
+    if (skippedCount > 0) {
+      notes.push(
+        `${skippedCount} failure${skippedCount === 1 ? "" : "s"} on read-only endpoints will not be changed.`,
+      );
+    }
+    const combinedNote = notes.length > 0 ? notes.join(" ") : undefined;
+    // Always confirm Skip (destructive) or bulk Resubmit (>1); single Resubmit stays one-click.
+    if (action === "Skip" || writable.length > 1) {
+      setPendingConfirm({ action, events: writable, note: combinedNote });
+      return;
+    }
+    onAct(action, writable);
+  };
 
   if (isLoading && !groups) {
     return (
@@ -215,62 +338,145 @@ export default function FailedErrorGroupsView({
   }
 
   const cell = "px-3 py-2 align-top";
-  const eventRow = (ev: api.FailedEventRef, indent: string) => (
-    <tr
-      key={`${ev.endpointId}/${ev.eventId}`}
-      className="group border-b border-border bg-muted/30"
-    >
-      {/* Cells line up with the group columns: failure | – | endpoint | event type | updated | error */}
-      <td className={cn(cell, indent)}>
-        <span className="flex min-w-0 items-center gap-2">
-          <Link
-            to={`/Message/Index/${ev.endpointId}/${ev.eventId}/0`}
-            className="font-mono text-[12px] text-primary-700 hover:underline"
-          >
-            {(ev.eventId ?? "").slice(0, 8)}…
-          </Link>
-          <Badge variant={statusVariant(ev.resolutionStatus)} size="sm">
-            {ev.resolutionStatus}
-          </Badge>
-        </span>
-        {(ev.category || ev.guidance) && (
-          <div className="mt-1 truncate text-[11.5px] text-muted-foreground">
-            {[causeLabel(ev.category ?? undefined), guidanceLabel(ev.guidance ?? undefined)]
-              .filter(Boolean)
-              .join(" · ")}
-          </div>
-        )}
-      </td>
-      <td className={cell} />
-      <td className={cn(cell, "truncate")}>
-        <Link
-          to={`/Endpoints/Details/${ev.endpointId}`}
-          className="text-[13px] font-semibold hover:underline"
-        >
-          {ev.endpointId}
-        </Link>
-      </td>
-      <td className={cell}>
-        <div className="truncate text-[12px]">{ev.eventTypeId}</div>
-        <TruncatedGuid guid={ev.sessionId} />
-      </td>
-      <td className={cn(cell, "whitespace-nowrap font-mono text-[12px]")}>
-        {formatMoment(ev.updatedAt, true)}
-      </td>
-      <td
+  const eventRow = (ev: api.FailedEventRef, indent: string) => {
+    const rowId = `${ev.endpointId}/${ev.eventId}`;
+    const route = failureRouteOf(ev);
+    const isRowOpen = openId === rowId;
+    const reportState = reportedCellState({
+      isReported: ev.isReported,
+      ticketId: ev.ticketId ?? undefined,
+      reportedBy: ev.reportedBy ?? undefined,
+      reportedAtFormatted: ev.reportedAtUtc
+        ? formatMoment(ev.reportedAtUtc)
+        : undefined,
+      ticketLinkTemplate,
+    });
+    return (
+      <tr
+        key={rowId}
+        onClick={(e) => {
+          if (!onOpen || isInteractive(e.target)) return;
+          if (window.getSelection()?.toString()) return;
+          onOpen(ev);
+        }}
         className={cn(
-          cell,
-          "truncate font-mono text-[12px] text-status-danger-ink",
+          "group border-b border-border bg-muted/30",
+          onOpen && "cursor-pointer hover:bg-muted/60",
+          isRowOpen &&
+            "bg-primary-50 ring-2 ring-inset ring-primary dark:bg-primary-900/30",
         )}
-        title={ev.errorText ?? ""}
       >
-        {ev.errorText}
-      </td>
-      <td className={cell}>
-        <GroupActions events={[ev]} onAct={onAct} note={note} />
-      </td>
-    </tr>
-  );
+        {/* Cells line up with the group columns: failure | – | endpoint | event type | updated | error */}
+        <td className={cn(cell, indent)}>
+          <span className="flex min-w-0 flex-wrap items-center gap-2">
+            <Link
+              to={route}
+              onClick={(e) => {
+                if (
+                  !onOpen ||
+                  e.metaKey ||
+                  e.ctrlKey ||
+                  e.shiftKey ||
+                  e.button !== 0
+                )
+                  return;
+                e.preventDefault();
+                onOpen(ev);
+              }}
+              className="font-mono text-[12px] text-primary-700 hover:underline"
+            >
+              {(ev.eventId ?? "").slice(0, 8)}…
+            </Link>
+            <Badge variant={statusVariant(ev.resolutionStatus)} size="sm">
+              {ev.resolutionStatus}
+            </Badge>
+            {reportState.kind === "ticket" &&
+              (reportState.href ? (
+                <a
+                  href={reportState.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={`${reportState.tooltip} — open ${reportState.ticketId}`}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <Badge
+                    variant="info"
+                    size="sm"
+                    withDot={false}
+                    className="font-mono hover:underline"
+                  >
+                    {reportState.ticketId}
+                  </Badge>
+                </a>
+              ) : (
+                <Badge
+                  variant="info"
+                  size="sm"
+                  withDot={false}
+                  title={reportState.tooltip}
+                >
+                  {reportState.ticketId}
+                </Badge>
+              ))}
+            {reportState.kind === "done" && (
+              <Badge
+                variant="info"
+                size="sm"
+                withDot={false}
+                title={reportState.tooltip}
+              >
+                Reported
+              </Badge>
+            )}
+          </span>
+          {(ev.category || ev.guidance) && (
+            <div className="mt-1 truncate text-[11.5px] text-muted-foreground">
+              {[
+                causeLabel(ev.category ?? undefined),
+                guidanceLabel(ev.guidance ?? undefined),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </div>
+          )}
+        </td>
+        <td className={cell} />
+        <td className={cn(cell, "truncate")}>
+          <Link
+            to={`/Endpoints/Details/${ev.endpointId}`}
+            className="text-[13px] font-semibold hover:underline"
+          >
+            {ev.endpointId}
+          </Link>
+        </td>
+        <td className={cell}>
+          <div className="truncate text-[12px]">{ev.eventTypeId}</div>
+          <TruncatedGuid guid={ev.sessionId} />
+        </td>
+        <td className={cn(cell, "whitespace-nowrap font-mono text-[12px]")}>
+          {formatMoment(ev.updatedAt, true)}
+        </td>
+        <td
+          className={cn(
+            cell,
+            "truncate font-mono text-[12px] text-status-danger-ink",
+          )}
+          title={ev.errorText ?? ""}
+        >
+          {ev.errorText}
+        </td>
+        <td className={cell}>
+          <GroupActions
+            events={[ev]}
+            canAct={canAct}
+            busy={busy}
+            onTrigger={handleTrigger}
+            onReport={onReport}
+          />
+        </td>
+      </tr>
+    );
+  };
 
   // A pattern can hold hundreds of failures; show a page at a time.
   const eventRows = (
@@ -332,7 +538,7 @@ export default function FailedErrorGroupsView({
           <col className="w-[16%]" />
           <col className="w-[128px]" />
           <col />
-          <col className="w-[172px]" />
+          <col className="w-[220px]" />
         </colgroup>
         <thead>
           <tr className="border-b border-border bg-muted text-left font-mono text-[11px] uppercase tracking-wide text-muted-foreground">
@@ -393,7 +599,11 @@ export default function FailedErrorGroupsView({
                     </Badge>
                   </td>
                   <td className={cell}>
-                    <Chips values={group.endpoints} variant="default" />
+                    <Chips
+                      values={group.endpoints}
+                      variant="default"
+                      pausedEndpoints={pausedEndpoints}
+                    />
                   </td>
                   <td className={cell}>
                     <Chips values={group.eventTypes} variant="info" />
@@ -418,8 +628,10 @@ export default function FailedErrorGroupsView({
                   <td className={cell}>
                     <GroupActions
                       events={allEvents(group)}
-                      onAct={onAct}
-                      note={note}
+                      canAct={canAct}
+                      busy={busy}
+                      onTrigger={handleTrigger}
+                      onReport={onReport}
                     />
                   </td>
                 </tr>
@@ -455,7 +667,11 @@ export default function FailedErrorGroupsView({
                             </Badge>
                           </td>
                           <td className={cell}>
-                            <Chips values={sub.endpoints} variant="default" />
+                            <Chips
+                              values={sub.endpoints}
+                              variant="default"
+                              pausedEndpoints={pausedEndpoints}
+                            />
                           </td>
                           <td className={cell}>
                             <Chips values={sub.eventTypes} variant="info" />
@@ -480,8 +696,10 @@ export default function FailedErrorGroupsView({
                           <td className={cell}>
                             <GroupActions
                               events={sub.events ?? []}
-                              onAct={onAct}
-                              note={note}
+                              canAct={canAct}
+                              busy={busy}
+                              onTrigger={handleTrigger}
+                              onReport={onReport}
                             />
                           </td>
                         </tr>
@@ -495,6 +713,20 @@ export default function FailedErrorGroupsView({
           })}
         </tbody>
       </table>
+
+      <FailedActionConfirmModal
+        isOpen={!!pendingConfirm}
+        action={pendingConfirm?.action ?? "Resubmit"}
+        count={pendingConfirm?.events.length ?? 0}
+        note={pendingConfirm?.note}
+        onClose={() => setPendingConfirm(undefined)}
+        onConfirm={() => {
+          if (!pendingConfirm) return;
+          const { action, events } = pendingConfirm;
+          setPendingConfirm(undefined);
+          onAct(action, events);
+        }}
+      />
     </div>
   );
 }

@@ -8,7 +8,7 @@ using NimBus.Core.Messages;
 namespace NimBus.MessageStore.CosmosDb.Tests;
 
 /// <summary>
-/// Spec 032: the conditional terminal write. The conformance suite proves the outcomes against a
+/// The conditional terminal write. The conformance suite proves the outcomes against a
 /// live emulator; these tests prove the wire mechanics — the point read, the ETag precondition, the
 /// document the repair writes, and how 404 / 412 / a mismatched last message id are handled.
 /// </summary>

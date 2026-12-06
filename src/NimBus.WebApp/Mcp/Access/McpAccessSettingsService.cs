@@ -36,7 +36,7 @@ public sealed record McpAccessSaveResult(
     IReadOnlyList<string> Errors);
 
 /// <summary>
-/// Reads and saves the MCP access policy for the Admin API (Spec 037). A save on this instance
+/// Reads and saves the MCP access policy for the Admin API. A save on this instance
 /// replaces its enforced policy at once; other instances pick it up within the cache TTL.
 /// </summary>
 public sealed class McpAccessSettingsService

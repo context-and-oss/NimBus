@@ -226,7 +226,7 @@ public sealed class StoreResultCacheTests
         var b = await second.GetMetricsFailedInsightsAsync(Period._1d);
         await first.GetMetricsFailedInsightsAsync(Period._7d);
 
-        // Spec 043 §8.3: the normalized occurrences are cached per window, and the aggregate is
+        // The normalized occurrences are cached per window, and the aggregate is
         // rebuilt per request because its enrichment can differ (refresh, endpoint filter).
         Assert.AreEqual(2, store.Calls);
         Assert.AreEqual(a.Value!.TotalFailed, b.Value!.TotalFailed);

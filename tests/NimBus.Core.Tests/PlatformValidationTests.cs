@@ -178,6 +178,107 @@ public class PlatformValidationTests
     {
         Assert.ThrowsExactly<ArgumentNullException>(
             () => PlatformValidation.ValidateCommandConsumers(null!));
+        Assert.ThrowsExactly<ArgumentNullException>(
+            () => PlatformValidation.ValidateSessionKeys(null!));
+    }
+
+    // ── Session-key validation ──────────────────────────────────────────
+
+    [SessionKey(nameof(OrderId))]
+    private sealed class KeyedEvent : Event
+    {
+        public Guid OrderId { get; set; }
+    }
+
+    private sealed class OverrideSessionEvent : Event
+    {
+        public Guid OrderId { get; set; }
+        public override string GetSessionId() => OrderId.ToString();
+    }
+
+    [SessionKey("DoesNotExist")]
+    private sealed class BrokenSessionKeyEvent : Event
+    {
+        public Guid OrderId { get; set; }
+    }
+
+    private sealed class ValidSessionKeyProducer : Endpoint
+    {
+        public ValidSessionKeyProducer()
+        {
+            Produces<KeyedEvent>();
+            Produces<OverrideSessionEvent>();
+        }
+    }
+
+    private sealed class SessionKeyProducer<TEvent> : Endpoint where TEvent : IEvent
+    {
+        public SessionKeyProducer() => Produces<TEvent>();
+    }
+
+    private sealed class SessionKeyConsumer<TEvent> : Endpoint where TEvent : IEvent
+    {
+        public SessionKeyConsumer() => Consumes<TEvent>();
+    }
+
+    [TestMethod]
+    public void ValidateSessionKeys_ProducedEventWithAttributeOrOverride_NoErrors()
+    {
+        var platform = new TestPlatform(new ValidSessionKeyProducer());
+
+        var errors = PlatformValidation.ValidateSessionKeys(platform);
+
+        Assert.AreEqual(0, errors.Count, string.Join("; ", errors));
+        PlatformValidation.EnsureValid(platform);
+    }
+
+    [TestMethod]
+    public void ValidateSessionKeys_ProducedEventWithoutSessionKey_ReportsError()
+    {
+        var platform = new TestPlatform(new SessionKeyProducer<PlainEvent>());
+
+        var errors = PlatformValidation.ValidateSessionKeys(platform);
+
+        Assert.AreEqual(1, errors.Count);
+        StringAssert.Contains(errors[0], nameof(PlainEvent), StringComparison.Ordinal);
+        StringAssert.Contains(errors[0], "SessionKey", StringComparison.Ordinal);
+
+        var ex = Assert.ThrowsExactly<InvalidOperationException>(() => PlatformValidation.EnsureValid(platform));
+        StringAssert.Contains(ex.Message, nameof(PlainEvent), StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void ValidateSessionKeys_BrokenSessionKeyAttribute_ReportsErrorEvenWhenOnlyConsumed()
+    {
+        var platform = new TestPlatform(new SessionKeyConsumer<BrokenSessionKeyEvent>());
+
+        var errors = PlatformValidation.ValidateSessionKeys(platform);
+
+        Assert.AreEqual(1, errors.Count);
+        StringAssert.Contains(errors[0], "DoesNotExist", StringComparison.Ordinal);
+        StringAssert.Contains(errors[0], nameof(BrokenSessionKeyEvent), StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void ValidateSessionKeys_ConsumedOnlyEventWithoutSessionKey_IsAllowed()
+    {
+        var platform = new TestPlatform(new SessionKeyConsumer<PlainEvent>());
+
+        var errors = PlatformValidation.ValidateSessionKeys(platform);
+
+        Assert.AreEqual(0, errors.Count);
+    }
+
+    [TestMethod]
+    public void ValidateSessionKeys_HeartbeatAndClrLessEvents_AreSkipped()
+    {
+        var platform = new TestPlatform(
+            new SessionKeyProducer<Heartbeat>(),
+            new ClrLessEndpoint());
+
+        var errors = PlatformValidation.ValidateSessionKeys(platform);
+
+        Assert.AreEqual(0, errors.Count);
     }
 
     private sealed class ClrLessEndpoint : IEndpoint

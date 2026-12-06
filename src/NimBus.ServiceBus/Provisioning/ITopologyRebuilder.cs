@@ -15,7 +15,9 @@ public interface ITopologyRebuilder
 {
     /// <summary>
     /// Creates <paramref name="expected"/> on <paramref name="topicName"/>, or brings an
-    /// existing subscription up to it, including its rules.
+    /// existing subscription up to it, including its rules. Never deletes a subscription: an
+    /// existing one whose session flag differs from <paramref name="expected"/> cannot change
+    /// in place, so the call throws a <see cref="TopologySessionMismatchException"/> naming it.
     /// </summary>
     Task EnsureSubscriptionAsync(
         string topicName,
@@ -78,6 +80,6 @@ public sealed class ServiceBusTopologyRebuilder : ITopologyRebuilder
         ArgumentNullException.ThrowIfNull(expected);
 
         return ServiceBusTopologyProvisioner.EnsureSubscriptionAsync(
-            _client, topicName, expected, IsEmulator, _log, cancellationToken);
+            _client, topicName, expected, IsEmulator, recreatable: null, _log, cancellationToken);
     }
 }

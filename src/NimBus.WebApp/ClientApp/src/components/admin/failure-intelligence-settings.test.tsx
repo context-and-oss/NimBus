@@ -68,7 +68,7 @@ describe("Failure intelligence settings", () => {
     expect((history as HTMLInputElement).value).toBe("3");
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
   });
-  // Spec 038: the form now renders inside the Settings side panel, which owns
+  // The form now renders inside the Settings side panel, which owns
   // closing and full-screen phone layout, so it must not take over the viewport
   // itself or link back to the removed Admin page.
   it("leaves layout and navigation to the panel that hosts it", async () => {
@@ -87,7 +87,7 @@ describe("Failure intelligence settings", () => {
     expect((screen.getByRole("button", { name: "Review changes" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  // Spec 038 slice 2: inside the Settings panel frame.
+  // Inside the Settings panel frame.
   describe("in the Settings panel", () => {
     it("shows one tab at a time", async () => {
       globalThis.fetch = vi.fn().mockResolvedValue(Response.json(state)) as typeof fetch;

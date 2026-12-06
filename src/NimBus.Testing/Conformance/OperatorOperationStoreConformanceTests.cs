@@ -10,7 +10,7 @@ namespace NimBus.Testing.Conformance;
 
 /// <summary>
 /// Provider-agnostic conformance suite for <see cref="IOperatorOperationStore"/>, the operator
-/// operation journal (Spec 044 Phase 2). Every test scopes its operations by unique ids, so a
+/// operation journal. Every test scopes its operations by unique ids, so a
 /// shared backend may hold other rows.
 /// </summary>
 [TestClass]
@@ -55,7 +55,7 @@ public abstract class OperatorOperationStoreConformanceTests
     [TestMethod]
     public async Task An_edited_resubmit_round_trips_its_action()
     {
-        // Spec 035 Phase 3: the journaled action is stored by name, so a provider must take the new one.
+        // The journaled action is stored by name, so a provider must take the new one.
         var store = CreateStore();
         var operation = New("edit", o => o.Action = OperatorOperationAction.ResubmitWithChanges);
 

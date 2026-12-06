@@ -8,12 +8,14 @@ import { formatMoment } from "functions/endpoint.functions";
 import IntelligenceCard from "components/event-details/intelligence-card";
 import { Badge } from "components/ui/badge";
 import { Button } from "components/ui/button";
+import { Textarea } from "components/ui/textarea";
 import { TimingBar } from "components/ui/timing-bar";
 import FlowGantt from "components/failed-messages/flow-gantt";
 import type { FailureAction } from "components/failed-messages/failed-item-list";
 import {
   STATUS_COLORS,
   errorTextOf,
+  formatAge,
 } from "functions/failed-messages.functions";
 import {
   buildFlowRows,
@@ -21,6 +23,8 @@ import {
   type FlowRow,
 } from "functions/flow-gantt.functions";
 import { notifyError, notifySuccess } from "functions/notifications.functions";
+import { reportedCellState } from "functions/reported.functions";
+import { useEndpointTicketLinkTemplate } from "hooks/app-status";
 import { copyToClipboard } from "lib/clipboard";
 
 // Blocked siblings shown in the panel; Event Details pages through the rest.
@@ -29,12 +33,22 @@ const BLOCKED_PREVIEW = 5;
 export interface FailureDetailPanelProps {
   endpointId: string;
   eventId: string;
+  /** Whether the current user has Contributor access on this endpoint. */
+  canAct?: boolean;
+  /** Disables action triggers while a batch command is in flight on the parent page. */
+  busy?: boolean;
+  /** True when receive is paused on this endpoint. */
+  isEndpointPaused?: boolean;
   /** 1-based place of this failure in the loaded list, when it is in it. */
   position?: { index: number; total: number; more: boolean };
   onPrevious?: () => void;
   onNext?: () => void;
   onClose: () => void;
   onAct: (action: FailureAction, event: api.Event) => void;
+  /** Opens the ticket-report modal for this failure. */
+  onReport?: (event: api.Event) => void;
+  /** Notifies the parent list after an in-panel mutation (e.g. Resubmit with changes). */
+  onChanged?: () => void;
   /** Shows this failure's endpoint in the Group by error view. */
   onShowSimilar: (event: api.Event) => void;
 }
@@ -70,17 +84,22 @@ export function defaultFlowRow(rows: FlowRow[]): FlowRow | undefined {
 
 /**
  * One failure in place, after Application Insights' end-to-end transaction details: its
- * message flow on a time axis, the selected entry's exception, properties, blocked siblings
- * and payload, with Resubmit and Skip.
+ * message flow on a time axis, the selected entry's exception, failure intelligence,
+ * properties, blocked siblings, comment box and payload, with Resubmit, Skip and Report.
  */
 export default function FailureDetailPanel({
   endpointId,
   eventId,
+  canAct: hasWriteAccess = true,
+  busy = false,
+  isEndpointPaused = false,
   position,
   onPrevious,
   onNext,
   onClose,
   onAct,
+  onReport,
+  onChanged,
   onShowSimilar,
 }: FailureDetailPanelProps) {
   const routeGeneration = React.useRef(0);
@@ -90,6 +109,7 @@ export default function FailureDetailPanel({
   const [data, setData] = React.useState<PanelData>();
   const [loadError, setLoadError] = React.useState<string>();
   const [selectedKey, setSelectedKey] = React.useState<string>();
+  const ticketLinkTemplate = useEndpointTicketLinkTemplate(endpointId);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -163,9 +183,18 @@ export default function FailureDetailPanel({
     event?.messageContent?.eventContent?.eventJson;
   const payload = prettyJson(rawPayload);
   const canAct =
+    hasWriteAccess &&
+    !busy &&
     !!event?.lastMessageId &&
     isFailure(status) &&
     acceptedFor !== event.lastMessageId;
+  const actionDisabledHint = !hasWriteAccess
+    ? `Requires Contributor access on ${endpointId}`
+    : busy
+      ? "Another action is in progress"
+      : undefined;
+  const age = formatAge(event?.enqueuedTimeUtc);
+
   const resubmitWithChanges = async (body: api.ResubmitWithChanges) => {
     if (!event?.lastMessageId) return;
     const generation = routeGeneration.current;
@@ -177,7 +206,21 @@ export default function FailureDetailPanel({
     if (generation !== routeGeneration.current) return;
     setAcceptedFor(event.lastMessageId);
     setEditorOpen(false);
+    onChanged?.();
   };
+
+  const reloadAudits = React.useCallback(async () => {
+    const generation = routeGeneration.current;
+    try {
+      const audits = await new api.Client(
+        api.CookieAuth(),
+      ).getMessageAuditsEventId(eventId);
+      if (generation !== routeGeneration.current) return;
+      setData((prev) => (prev ? { ...prev, audits } : prev));
+    } catch {
+      // keep existing audits on transient failure
+    }
+  }, [eventId]);
 
   const navButton =
     "inline-flex h-8 w-8 items-center justify-center rounded-nb-sm border border-border-strong text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40";
@@ -198,13 +241,31 @@ export default function FailureDetailPanel({
               }}
             />
             <span className="truncate">
-              {event?.eventTypeId ?? "Loading…"}
+              {event?.eventTypeId ??
+                (loadError ? "Unable to load failure" : "Loading…")}
               {status && ` — ${status.toUpperCase()}`}
             </span>
           </h2>
-          <div className="text-[13px] text-muted-foreground">
-            Event <span className="font-mono text-foreground">{eventId}</span>{" "}
-            on <b className="text-foreground">{endpointId}</b>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-muted-foreground">
+            <span>
+              Event{" "}
+              <span className="font-mono text-foreground">{eventId}</span> on{" "}
+              <b className="text-foreground">{endpointId}</b>
+            </span>
+            {age && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span
+                  title={
+                    event?.enqueuedTimeUtc
+                      ? `First enqueued ${formatMoment(event.enqueuedTimeUtc)}`
+                      : undefined
+                  }
+                >
+                  Stuck <b className="text-foreground">{age}</b>
+                </span>
+              </>
+            )}
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -289,6 +350,7 @@ export default function FailureDetailPanel({
           size="sm"
           colorScheme="primary"
           disabled={!canAct}
+          title={actionDisabledHint}
           onClick={() => event && onAct("Resubmit", event)}
         >
           Resubmit
@@ -298,6 +360,7 @@ export default function FailureDetailPanel({
           variant="outline"
           colorScheme="gray"
           disabled={!canAct}
+          title={actionDisabledHint}
           onClick={() => setEditorOpen(true)}
         >
           Resubmit with changes…
@@ -307,11 +370,39 @@ export default function FailureDetailPanel({
           variant="outline"
           colorScheme="gray"
           disabled={!canAct}
+          title={actionDisabledHint}
           onClick={() => event && onAct("Skip", event)}
         >
           Skip
         </Button>
+        {onReport && (
+          <Button
+            size="sm"
+            variant="outline"
+            colorScheme="gray"
+            disabled={!event || !hasWriteAccess || busy}
+            title={
+              actionDisabledHint ??
+              (event?.isReported
+                ? "Edit or clear reported ticket"
+                : "Mark this failure as reported")
+            }
+            onClick={() => event && onReport(event)}
+          >
+            {event?.isReported ? "Reported…" : "Report"}
+          </Button>
+        )}
         <span className="flex-1" />
+        {isEndpointPaused && (
+          <Badge
+            variant="warning"
+            size="md"
+            withDot={false}
+            title="Receive is paused on this endpoint"
+          >
+            Endpoint paused
+          </Badge>
+        )}
         {blockedTotal > 0 && (
           <Badge variant="warning" size="md" withDot={false}>
             {blockedTotal} blocked in session
@@ -329,6 +420,16 @@ export default function FailureDetailPanel({
         )}
       </div>
 
+      {!hasWriteAccess && (
+        <p
+          role="status"
+          className="m-0 border-b border-border bg-muted/50 px-6 py-2 text-xs text-muted-foreground"
+        >
+          Read-only view — Contributor access on <b>{endpointId}</b> is required
+          to resubmit, skip, report or comment.
+        </p>
+      )}
+
       {editorOpen && (
         <ResubmitEditor
           payload={rawPayload}
@@ -340,8 +441,8 @@ export default function FailureDetailPanel({
       )}
       {acceptedFor && (
         <p role="status" className="px-6 py-3 text-sm">
-          Resubmission accepted. Processing continues in the background. Refresh
-          the list to see the latest attempt.
+          Resubmission accepted. Processing continues in the background.
+          {!onChanged && " Refresh the list to see the latest attempt."}
         </p>
       )}
       <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-6 pb-6 pt-4">
@@ -370,8 +471,20 @@ export default function FailureDetailPanel({
 
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
               <SelectedEntry row={selected} event={data.event} />
-              <Properties event={data.event} />
+              <Properties
+                event={data.event}
+                ticketLinkTemplate={ticketLinkTemplate}
+              />
             </div>
+
+            {data.event.lastMessageId && (
+              <IntelligenceCard
+                endpointId={data.event.endpointId ?? endpointId}
+                eventId={eventId}
+                messageId={data.event.lastMessageId}
+                resolutionStatus={status}
+              />
+            )}
 
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
               <section
@@ -381,14 +494,6 @@ export default function FailureDetailPanel({
                 <h3 className="m-0 text-[14.5px] font-bold">
                   Similar failures
                 </h3>
-                {data.event.lastMessageId && (
-                  <IntelligenceCard
-                    endpointId={data.event.endpointId ?? endpointId}
-                    eventId={eventId}
-                    messageId={data.event.lastMessageId}
-                    resolutionStatus={status}
-                  />
-                )}
                 <p className="m-0 text-[13px] text-muted-foreground">
                   Failures with the same error pattern are grouped together on
                   this page.
@@ -407,6 +512,13 @@ export default function FailureDetailPanel({
                 sessionId={data.event.sessionId}
               />
             </div>
+
+            <PanelCommentBox
+              eventId={eventId}
+              canComment={hasWriteAccess}
+              endpointId={endpointId}
+              onSaved={reloadAudits}
+            />
 
             <section
               aria-label="Payload"
@@ -444,6 +556,93 @@ export default function FailureDetailPanel({
         )}
       </div>
     </>
+  );
+}
+
+/** A toast-ready explanation of why saving a comment failed. */
+function describeCommentError(caught: unknown): string {
+  switch ((caught as { status?: number } | null)?.status) {
+    case 403:
+      return "You do not have permission to comment on this message.";
+    case 404:
+      return "The message was not found. Refresh and try again.";
+    default:
+      return "The comment could not be saved.";
+  }
+}
+
+function PanelCommentBox({
+  eventId,
+  endpointId,
+  canComment,
+  onSaved,
+}: {
+  eventId: string;
+  endpointId: string;
+  canComment: boolean;
+  onSaved: () => Promise<void>;
+}) {
+  const [comment, setComment] = React.useState("");
+  const [saving, setSaving] = React.useState(false);
+
+  const submit = async () => {
+    const trimmed = comment.trim();
+    if (!trimmed || !canComment) return;
+    setSaving(true);
+    try {
+      const audit = new api.MessageAudit();
+      audit.comment = trimmed;
+      await new api.Client(api.CookieAuth()).postMessageAudit(eventId, audit);
+      setComment("");
+      notifySuccess("Comment added to the audit trail.");
+      await onSaved();
+    } catch (caught) {
+      notifyError(describeCommentError(caught));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section
+      aria-label="Add comment"
+      className="flex flex-col gap-2 rounded-nb-md border border-border bg-background p-3.5"
+    >
+      <div className="flex items-baseline justify-between gap-2">
+        <label
+          htmlFor="panel-triage-comment"
+          className="text-[14.5px] font-bold text-foreground"
+        >
+          Comment
+        </label>
+        <span className="text-xs text-muted-foreground">
+          Saved to the audit trail
+        </span>
+      </div>
+      <Textarea
+        id="panel-triage-comment"
+        value={comment}
+        disabled={!canComment || saving}
+        onChange={(e) => setComment(e.target.value)}
+        placeholder={
+          canComment
+            ? "Add a triage note or handoff comment…"
+            : `Requires Contributor access on ${endpointId}`
+        }
+        rows={2}
+      />
+      <div className="flex justify-end">
+        <Button
+          size="xs"
+          variant="outline"
+          colorScheme="gray"
+          disabled={!canComment || saving || !comment.trim()}
+          onClick={() => void submit()}
+        >
+          {saving ? "Saving…" : "Add comment"}
+        </Button>
+      </div>
+    </section>
   );
 }
 
@@ -548,18 +747,139 @@ function SelectedEntry({
   );
 }
 
-function Properties({ event }: { event: api.Event }) {
-  const mono = "font-mono text-[11.5px] break-all";
-  const rows: [string, React.ReactNode, string?][] = [
-    ["Event ID", event.eventId, mono],
-    ["Last message ID", event.lastMessageId, mono],
-    ["Session ID", event.sessionId, mono],
-    ["Correlation ID", event.correlationId, mono],
+function CopyableId({
+  label,
+  value,
+}: {
+  label: string;
+  value: string | undefined;
+}) {
+  if (!value) return <>—</>;
+  return (
+    <span className="inline-flex items-start gap-1.5">
+      <span className="font-mono text-[11.5px] break-all">{value}</span>
+      <button
+        type="button"
+        aria-label={`Copy ${label.toLowerCase()}`}
+        title={`Copy ${label}`}
+        onClick={() =>
+          void copyToClipboard(value).then(
+            () => notifySuccess(`${label} copied.`),
+            () => notifyError("Clipboard access is not available."),
+          )
+        }
+        className="mt-0.5 shrink-0 cursor-pointer rounded-xs border-0 bg-transparent p-0.5 text-muted-foreground hover:text-foreground"
+      >
+        <svg
+          aria-hidden="true"
+          width="11"
+          height="11"
+          viewBox="0 0 16 16"
+          fill="none"
+        >
+          <rect
+            x="5"
+            y="5"
+            width="9"
+            height="9"
+            rx="1.5"
+            stroke="currentColor"
+            strokeWidth="1.4"
+          />
+          <path
+            d="M3 11V3.5C3 2.7 3.7 2 4.5 2H11"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+          />
+        </svg>
+      </button>
+    </span>
+  );
+}
+
+function Properties({
+  event,
+  ticketLinkTemplate,
+}: {
+  event: api.Event;
+  ticketLinkTemplate?: string;
+}) {
+  const reportState = reportedCellState({
+    isReported: event.isReported,
+    ticketId: event.ticketId,
+    reportedBy: event.reportedBy,
+    reportedAtFormatted: event.reportedAtUtc
+      ? formatMoment(event.reportedAtUtc)
+      : undefined,
+    ticketLinkTemplate,
+  });
+
+  const reportedNode: React.ReactNode =
+    reportState.kind === "ticket" ? (
+      <span className="inline-flex flex-wrap items-center gap-1.5">
+        {reportState.href ? (
+          <a
+            href={reportState.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-mono text-primary-700 hover:underline"
+          >
+            {reportState.ticketId}
+          </a>
+        ) : (
+          <span className="font-mono">{reportState.ticketId}</span>
+        )}
+        {event.reportedBy && (
+          <span className="font-normal text-muted-foreground">
+            by {event.reportedBy}
+          </span>
+        )}
+      </span>
+    ) : reportState.kind === "done" ? (
+      event.reportedBy ? (
+        `Reported by ${event.reportedBy}`
+      ) : (
+        "Reported"
+      )
+    ) : (
+      "Not reported"
+    );
+
+  const rows: [string, React.ReactNode][] = [
+    ["Event ID", <CopyableId key="eid" label="Event ID" value={event.eventId} />],
+    [
+      "Last message ID",
+      <CopyableId key="mid" label="Last message ID" value={event.lastMessageId} />,
+    ],
+    [
+      "Session ID",
+      <CopyableId key="sid" label="Session ID" value={event.sessionId} />,
+    ],
+    [
+      "Correlation ID",
+      <CopyableId key="cid" label="Correlation ID" value={event.correlationId} />,
+    ],
     ["Event type", event.eventTypeId],
     ["From", event.from || event.originatingFrom],
     ["To", event.to],
     ["Endpoint role", event.endpointRole],
     ["Status", event.resolutionStatus],
+    ...(event.deadLetterReason
+      ? ([["Dead-letter reason", event.deadLetterReason]] as [
+          string,
+          React.ReactNode,
+        ][])
+      : []),
+    ...(event.deadLetterErrorDescription
+      ? ([["Dead-letter detail", event.deadLetterErrorDescription]] as [
+          string,
+          React.ReactNode,
+        ][])
+      : []),
+    ...(event.reason
+      ? ([["Reason", event.reason]] as [string, React.ReactNode][])
+      : []),
     [
       "Retries",
       event.retryLimit
@@ -569,14 +889,7 @@ function Properties({ event }: { event: api.Event }) {
     ["Resubmits", String(event.resubmitCount ?? 0)],
     ["First enqueued", stamp(event.enqueuedTimeUtc)],
     ["Last updated", stamp(event.updatedAt)],
-    [
-      "Reported",
-      event.isReported
-        ? [event.ticketId, event.reportedBy && `by ${event.reportedBy}`]
-            .filter(Boolean)
-            .join(" ") || "Reported"
-        : "Not reported",
-    ],
+    ["Reported", reportedNode],
   ];
   return (
     <section
@@ -587,15 +900,13 @@ function Properties({ event }: { event: api.Event }) {
         Properties
       </h3>
       <dl className="m-0 px-3.5 py-1">
-        {rows.map(([name, value, cls]) => (
+        {rows.map(([name, value]) => (
           <div
             key={name}
             className="flex gap-3 border-b border-border/60 py-1.5 text-[12.5px] last:border-b-0"
           >
-            <dt className="w-[118px] shrink-0 text-muted-foreground">{name}</dt>
-            <dd
-              className={`m-0 min-w-0 font-semibold text-foreground ${cls ?? ""}`}
-            >
+            <dt className="w-[126px] shrink-0 text-muted-foreground">{name}</dt>
+            <dd className="m-0 min-w-0 font-semibold text-foreground wrap-break-word">
               {value || "—"}
             </dd>
           </div>

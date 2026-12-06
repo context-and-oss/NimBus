@@ -103,7 +103,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const listRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
 
-  // Operations and settings are site-Owner surfaces (Spec 038 §10); everyone
+  // Operations and settings are site-Owner surfaces; everyone
   // else keeps today's endpoint, event type, event and session results.
   const canManage = useAccess().access?.canManageAccessControl ?? false;
   const { results, catalogLoading, remoteSearching, remoteError } =

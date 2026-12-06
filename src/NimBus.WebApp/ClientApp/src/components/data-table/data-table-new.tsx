@@ -198,35 +198,51 @@ export function DataTable({
     if (rows.some((row) => row.bodyActions && row.bodyActions.length > 0)) {
       cols.push({
         id: "actions",
-        header: () =>
-          headActions && headActions.length > 0 ? (
+        header: () => {
+          if (!headActions || headActions.length === 0) return null;
+          const selectedRows = rows.filter((r) => rowSelection[r.id]);
+          return (
             <div className="flex justify-end gap-2">
-              {headActions.map((action, i) => (
-                <Button
-                  key={i}
-                  size="xs"
-                  variant="outline"
-                  disabled={!rows.some((r) => rowSelection[r.id])}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    // Selection is keyed by stable row id (getRowId below), so
-                    // filtering/reordering the rows prop can never redirect an
-                    // action to a different event. Hidden-but-selected rows are
-                    // excluded because they are absent from `rows`.
-                    const selectedRows = rows.filter((r) => rowSelection[r.id]);
-                    try {
-                      action.onClick(selectedRows);
-                    } finally {
-                      clearRowSelection();
-                    }
-                  }}
-                >
-                  {action.name}
-                </Button>
-              ))}
+              {headActions.map((action, i) => {
+                const reason =
+                  typeof action.disabledReason === "function"
+                    ? action.disabledReason(selectedRows)
+                    : action.disabledReason;
+                const actionDisabled =
+                  typeof action.disabled === "function"
+                    ? action.disabled(selectedRows)
+                    : Boolean(action.disabled);
+                const isDisabled =
+                  selectedRows.length === 0 || actionDisabled || Boolean(reason);
+                return (
+                  <Button
+                    key={i}
+                    size="xs"
+                    variant="outline"
+                    disabled={isDisabled}
+                    title={isDisabled ? reason : undefined}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (isDisabled) return;
+                      // Selection is keyed by stable row id (getRowId below), so
+                      // filtering/reordering the rows prop can never redirect an
+                      // action to a different event. Hidden-but-selected rows are
+                      // excluded because they are absent from `rows`.
+                      try {
+                        action.onClick(selectedRows);
+                      } finally {
+                        clearRowSelection();
+                      }
+                    }}
+                  >
+                    {action.name}
+                  </Button>
+                );
+              })}
             </div>
-          ) : null,
+          );
+        },
         cell: ({ row }) => {
           const actions = row.original.bodyActions;
           if (!actions || actions.length === 0) return null;
@@ -244,9 +260,12 @@ export function DataTable({
                   key={i}
                   size="xs"
                   variant="outline"
+                  disabled={action.disabled}
+                  title={action.description}
                   onClick={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
+                    if (action.disabled) return;
                     try {
                       action.onClick();
                     } finally {
@@ -528,7 +547,9 @@ function RowActionsMenu({
           <DropdownItem
             key={action.name}
             title={action.description}
+            disabled={action.disabled}
             onSelect={() => {
+              if (action.disabled) return;
               try {
                 action.onClick();
               } finally {
@@ -627,15 +648,21 @@ function TableRow({
 }) {
   const navigate = useNavigate();
 
+  const clickable = Boolean(rowData.onClick || rowData.route);
+
   const handleRowClick = (e: React.MouseEvent) => {
-    if (!rowData.route || isInteractiveTarget(e)) return;
+    if (!clickable || isInteractiveTarget(e)) return;
     // Ctrl (Win/Linux) or Cmd (macOS) click -> open in a new tab, like a
     // real link.
-    if (e.ctrlKey || e.metaKey) {
+    if ((e.ctrlKey || e.metaKey) && rowData.route) {
       openRowInNewTab(rowData.route);
       return;
     }
-    navigate(rowData.route);
+    if (rowData.onClick) {
+      rowData.onClick(rowData);
+      return;
+    }
+    if (rowData.route) navigate(rowData.route);
   };
 
   // Middle-click never fires onClick; handle it here. Guard button === 1 so a
@@ -652,9 +679,9 @@ function TableRow({
         "group hover:bg-primary-tint dark:hover:bg-primary/15 transition-colors",
         rowData.tone === "reported" && "bg-green-50/60 dark:bg-green-900/15",
         row.getIsSelected() && "bg-primary-50 dark:bg-primary/10",
-        rowData.route && "cursor-pointer",
+        clickable && "cursor-pointer",
       )}
-      onClick={rowData.route ? handleRowClick : undefined}
+      onClick={clickable ? handleRowClick : undefined}
       onAuxClick={rowData.route ? handleRowAuxClick : undefined}
       title={rowData.hoverText}
     >

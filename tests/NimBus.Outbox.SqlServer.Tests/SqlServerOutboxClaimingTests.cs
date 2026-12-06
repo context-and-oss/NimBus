@@ -244,6 +244,56 @@ public sealed class SqlServerOutboxClaimingTests
     }
 
     [TestMethod]
+    public async Task First_claim_upgrades_a_legacy_table_when_AutoCreateTable_is_on()
+    {
+        // A host that upgrades the package without calling EnsureTableExistsAsync: the dispatcher's
+        // first claim must not run against a table that lacks the claiming columns.
+        var options = CreateOptions();
+        await CreateLegacyTableAsync(options);
+        var outbox = new SqlServerOutbox(options);
+
+        var claimed = await outbox.ClaimPendingAsync(10, "upgraded", TimeSpan.FromMinutes(1));
+
+        CollectionAssert.AreEqual(new[] { "legacy-1", "legacy-2" }, claimed.Select(message => message.Id).ToArray());
+        foreach (var column in new[] { "AttemptCount", "NextAttemptAtUtc", "LastError", "ParkedAtUtc", "LeaseUntilUtc", "ClaimedBy" })
+        {
+            Assert.IsTrue(await ColumnIsNullableAsync(options, column), $"{column} must be added as a nullable column.");
+        }
+
+        CollectionAssert.AreEqual(
+            new[] { "IX_OutboxMessages_DispatchOrder", "IX_OutboxMessages_PendingSession" },
+            await GetNonclusteredIndexNamesAsync(options));
+    }
+
+    [TestMethod]
+    public async Task First_store_creates_the_table_when_AutoCreateTable_is_on()
+    {
+        var options = CreateOptions();
+        var outbox = new SqlServerOutbox(options);
+
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(index => Task.Run(() => outbox.StoreAsync(CreateRow($"first-{index}")))));
+
+        Assert.AreEqual(8L, await outbox.GetPendingCountAsync());
+        CollectionAssert.AreEqual(
+            new[] { "IX_OutboxMessages_DispatchOrder", "IX_OutboxMessages_PendingSession" },
+            await GetNonclusteredIndexNamesAsync(options));
+    }
+
+    [TestMethod]
+    public async Task AutoCreateTable_off_leaves_a_legacy_table_as_it_is()
+    {
+        var options = CreateOptions();
+        options.AutoCreateTable = false;
+        await CreateLegacyTableAsync(options);
+        var outbox = new SqlServerOutbox(options);
+
+        Assert.AreEqual(2L, await outbox.GetPendingCountAsync());
+
+        Assert.IsFalse(await ColumnIsNullableAsync(options, "ClaimedBy"), "AutoCreateTable = false must not migrate the table.");
+        CollectionAssert.AreEqual(new[] { "IX_OutboxMessages_DispatchOrder" }, await GetNonclusteredIndexNamesAsync(options));
+    }
+
+    [TestMethod]
     public async Task A_dispatcher_whose_lease_was_taken_over_mid_send_stops_and_leaves_the_session_to_the_new_owner()
     {
         var options = CreateOptions();

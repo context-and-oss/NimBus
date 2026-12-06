@@ -233,16 +233,17 @@ public static class ServiceCollectionExtensions
         }
 
         if (isFirstSubscriberRegistration)
-            services.AddSingleton(new SubscriberEndpointMarker(options.Endpoint));
+            services.AddSingleton(new SubscriberEndpointMarker(options.Endpoint, options));
 
         // Match the publisher path — consumer-side spans + meters depend on
         // the same OTel ActivitySource/Meter registrations.
         services.AddNimBusInstrumentation();
 
-        // Request handlers reply through this dispatcher. TryAdd so tests and
-        // custom hosts can substitute an in-memory implementation.
+        // Request handlers reply through this dispatcher, via this endpoint's own topic
+        // (each reply names the endpoint that took the request; this is the fallback). TryAdd
+        // so tests and custom hosts can substitute an in-memory implementation.
         services.TryAddSingleton<IReplyDispatcher>(sp =>
-            new ReplyDispatcher(sp.GetRequiredService<ServiceBusClient>()));
+            new ReplyDispatcher(sp.GetRequiredService<ServiceBusClient>(), options.Endpoint));
 
         if (isFirstSubscriberRegistration)
         {
@@ -269,8 +270,13 @@ public static class ServiceCollectionExtensions
         // TryAddSingleton preserves the ability to override (e.g., a custom subscription name).
         // The trigger-side BackgroundService is *not* auto-registered — see
         // AddNimBusDeferredProcessorHostedService for the explicit opt-in.
+        // The logger carries the Error written when a drain gives up on a session another
+        // receiver kept locked; it reaches both the Worker host and Functions triggers.
         services.TryAddSingleton<IDeferredMessageProcessor>(sp =>
-            new DeferredMessageProcessor(sp.GetRequiredService<ServiceBusClient>()));
+            new DeferredMessageProcessor(
+                sp.GetRequiredService<ServiceBusClient>(),
+                deferredSubscriptionName: null,
+                sp.GetService<ILoggerFactory>()?.CreateLogger<DeferredMessageProcessor>()));
 
         services.TryAddSingleton<ISubscriberClient>(sp =>
         {
@@ -304,7 +310,7 @@ public static class ServiceCollectionExtensions
             // enabled, wrap the handler provider in the validating decorator so an
             // invalid or unknown-type CloudEvent dead-letters with a clear reason.
             var cloudEventReadOptions = options.CloudEvents?.ToReadOptions();
-            // Spec 045 §5: the routing-key check sits next to the handlers, inside the
+            // The routing-key check sits next to the handlers, inside the
             // CloudEvents and inbox decorators, so only a message that would run is checked.
             var routedHandler = RoutingKeyGuardContextHandler.Decorate(eventHandlerProvider, builder, sp, options.Endpoint);
             Core.Messages.IEventContextHandler contextHandler = cloudEventReadOptions != null
@@ -390,6 +396,7 @@ public static class ServiceCollectionExtensions
             throw new ArgumentException("TopicName must be specified.", nameof(configure));
         if (string.IsNullOrEmpty(options.SubscriptionName))
             throw new ArgumentException("SubscriptionName must be specified.", nameof(configure));
+        options.ExternalIngress?.Validate();
 
         // NOT AddHostedService: that registers via TryAddEnumerable keyed on the
         // implementation type, so a SECOND AddNimBusReceiver call (e.g. one endpoint
@@ -402,7 +409,19 @@ public static class ServiceCollectionExtensions
             var logger = sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<NimBusReceiverHostedService>>();
             var circuitBreaker = sp.GetService<IEndpointCircuitBreaker>();
 
-            return new NimBusReceiverHostedService(client, subscriber, options, logger, circuitBreaker);
+            // The subscriber this receiver feeds: its CloudEvents options let the external-ingress
+            // guard read a message as the pipeline will, and its endpoint tells the receiver
+            // whether it reads the endpoint's own topic.
+            var subscriberRegistration = sp.GetService<SubscriberEndpointMarker>();
+
+            return new NimBusReceiverHostedService(
+                client,
+                subscriber,
+                options,
+                logger,
+                circuitBreaker,
+                subscriberRegistration?.Options.CloudEvents?.ToReadOptions(),
+                subscriberRegistration?.Endpoint);
         });
 
         return services;
@@ -683,7 +702,16 @@ public static class ServiceCollectionExtensions
     // silently keeping the first registration's handlers.
     private sealed class SubscriberEndpointMarker
     {
-        public SubscriberEndpointMarker(string endpoint) => Endpoint = endpoint;
+        public SubscriberEndpointMarker(string endpoint, NimBusSubscriberOptions options)
+        {
+            Endpoint = endpoint;
+            Options = options;
+        }
+
         public string Endpoint { get; }
+
+        // The options the subscriber factory composes from, so a receiver can read the same
+        // CloudEvents consume settings.
+        public NimBusSubscriberOptions Options { get; }
     }
 }

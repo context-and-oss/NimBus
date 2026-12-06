@@ -28,7 +28,9 @@ internal sealed class IdentityTestScope : IAsyncDisposable
         _connectionString = connectionString;
     }
 
-    public static IdentityTestScope Create(Action<NimBusIdentityOptions>? configure = null)
+    public static IdentityTestScope Create(
+        Action<NimBusIdentityOptions>? configure = null,
+        Action<IServiceCollection>? configureServices = null)
     {
         var connectionString = Environment.GetEnvironmentVariable("NIMBUS_SQL_TEST_CONNECTION");
         if (string.IsNullOrWhiteSpace(connectionString))
@@ -50,6 +52,7 @@ internal sealed class IdentityTestScope : IAsyncDisposable
             opts.RequireEmailConfirmation = false;
             configure?.Invoke(opts);
         });
+        configureServices?.Invoke(services);
 
         var sp = services.BuildServiceProvider();
         return new IdentityTestScope(sp, schema, connectionString!);

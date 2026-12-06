@@ -548,6 +548,25 @@ public sealed partial class FailedImplementationTests
         Assert.AreEqual(0, enrichment.Reads);
     }
 
+    [TestMethod]
+    public async Task ErrorGroups_attach_endpoint_scoped_report_metadata()
+    {
+        var harness = await CreateHarness(readable: new[] { "Crm", "Erp" });
+        await harness.Store.SetEventReport("Crm", "crm-1", isReported: true, reportedBy: "alice", ticketId: "OPS-77");
+
+        var result = (await harness.Controller.PostFailedErrorGroupsAsync(new FailedErrorGroupsRequest { Filter = new FailedSearchFilter() })).Value!;
+
+        var refs = result.Groups.SelectMany(g => g.SubGroups).SelectMany(s => s.Events).ToList();
+        var reported = refs.Single(r => r.EndpointId == "Crm" && r.EventId == "crm-1");
+        var unreported = refs.Single(r => r.EndpointId == "Crm" && r.EventId == "crm-2");
+        Assert.IsTrue(reported.IsReported);
+        Assert.AreEqual("OPS-77", reported.TicketId);
+        Assert.AreEqual("alice", reported.ReportedBy);
+        Assert.IsNotNull(reported.ReportedAtUtc);
+        Assert.IsFalse(unreported.IsReported);
+        Assert.IsNull(unreported.TicketId);
+    }
+
     private static NimBus.MessageStore.UnresolvedEvent Failure(string endpointId, string eventId, StoreResolutionStatus status, string? errorText, int minutesAgo) => new()
     {
         EndpointId = endpointId,

@@ -5,7 +5,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace NimBus.CommandLine.Tests;
 
 /// <summary>
-/// Leaving private mode (spec 034 §5.13): incremental deployments keep resources that drop
+/// Leaving private mode: incremental deployments keep resources that drop
 /// out of the template, so nb removes VNet integration and deletes the network resources it
 /// owns, and nothing else, after public access is back.
 /// </summary>

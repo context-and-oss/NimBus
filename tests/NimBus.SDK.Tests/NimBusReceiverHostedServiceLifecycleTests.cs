@@ -50,6 +50,143 @@ public partial class NimBusReceiverHostedServiceTests
     }
 
     [TestMethod]
+    public async Task StopAsync_WaitsForTheProcessorToDrainBeforeReturning()
+    {
+        // Regression: the loop stopped the processor with the already-cancelled stopping
+        // token, which abandoned the stop at once, so the host shut down while handlers were
+        // still running and settling. A blocked stop stands in for an in-flight handler.
+        var client = new RecordingServiceBusClient();
+        var service = CreateService(client, new NimBusReceiverOptions { TopicName = "orders", SubscriptionName = "orders" });
+        await service.StartAsync(CancellationToken.None);
+        client.Processors[0].BlockStop();
+
+        var stop = service.StopAsync(CancellationToken.None);
+        await WaitUntilAsync(() => client.Processors[0].StopCalls == 1, () => $"StopCalls={client.Processors[0].StopCalls}");
+
+        Assert.IsFalse(stop.IsCompleted, "StopAsync returned before the processor finished stopping.");
+        Assert.AreEqual(0, service.DisposeCalls, "The processor was disposed before it finished stopping.");
+
+        client.Processors[0].ReleaseStop();
+        await stop.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.AreEqual(1, client.Processors[0].StopCalls);
+        Assert.AreEqual(1, service.DisposeCalls);
+    }
+
+    [TestMethod]
+    public async Task StopAsync_StopsWaitingForTheDrainWhenTheHostShutdownTimeoutExpires()
+    {
+        // The host's shutdown token bounds the drain: a handler that never finishes must not
+        // hold the host open past its shutdown timeout. Reaching the deadline is a normal
+        // return, not a failed stop.
+        var client = new RecordingServiceBusClient();
+        var service = CreateService(client, new NimBusReceiverOptions { TopicName = "orders", SubscriptionName = "orders" });
+        await service.StartAsync(CancellationToken.None);
+        client.Processors[0].BlockStop();
+        using var shutdownTimeout = new CancellationTokenSource();
+
+        var stop = service.StopAsync(shutdownTimeout.Token);
+        await WaitUntilAsync(() => client.Processors[0].StopCalls == 1, () => $"StopCalls={client.Processors[0].StopCalls}");
+        await shutdownTimeout.CancelAsync();
+
+        await stop.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.AreEqual(1, service.DisposeCalls, "Disposal is still started when the drain is abandoned.");
+        client.Processors[0].ReleaseStop();
+    }
+
+    [TestMethod]
+    public async Task StopAsync_WaitsForAnInFlightHandlerBeforeStoppingAndDisposingOnce()
+    {
+        // A handler still running at host shutdown must return and settle before StopAsync
+        // returns; the processor is then stopped and disposed once, by StopAsync, in order.
+        var client = new RecordingServiceBusClient();
+        var adapter = new BlockingServiceBusAdapter();
+        var service = new TestableNimBusReceiverHostedService(
+            client,
+            adapter,
+            new NimBusReceiverOptions { TopicName = "orders", SubscriptionName = "orders-sub" },
+            NullLogger<NimBusReceiverHostedService>.Instance);
+        await service.StartAsync(CancellationToken.None);
+        var handler = client.Processors[0].RaiseMessageAsync();
+        await adapter.Entered.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var stop = service.StopAsync(CancellationToken.None);
+        await WaitUntilAsync(() => client.Processors[0].StopCalls == 1, () => $"StopCalls={client.Processors[0].StopCalls}");
+        await Task.Delay(50);
+
+        Assert.IsFalse(stop.IsCompleted, "StopAsync returned while a handler was still running.");
+        Assert.AreEqual(0, service.DisposeCalls, "The processor was disposed while a handler was still running.");
+
+        adapter.Release();
+        await handler.WaitAsync(TimeSpan.FromSeconds(5));
+        await stop.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var processor = client.Processors[0];
+        Assert.AreEqual(1, processor.StopCalls);
+        Assert.AreEqual(1, service.DisposeCalls);
+        Assert.IsTrue(service.DisposedAfterStopCompleted.Single(), "The processor was disposed before its stop completed.");
+        Assert.IsFalse(processor.StopTokenWasCancelled, "The stop must run under the host's shutdown token, not the cancelled stopping token.");
+    }
+
+    [TestMethod]
+    public async Task StopAsync_AtTheShutdownDeadline_ReturnsAndLogsOneWarningNamingTopicAndSubscription()
+    {
+        var client = new RecordingServiceBusClient();
+        var adapter = new BlockingServiceBusAdapter();
+        var logger = new RecordingLogger();
+        var service = new TestableNimBusReceiverHostedService(
+            client,
+            adapter,
+            new NimBusReceiverOptions { TopicName = "orders-topic", SubscriptionName = "billing-sub" },
+            logger);
+        await service.StartAsync(CancellationToken.None);
+        var handler = client.Processors[0].RaiseMessageAsync();
+        await adapter.Entered.WaitAsync(TimeSpan.FromSeconds(5));
+        using var shutdownTimeout = new CancellationTokenSource();
+
+        try
+        {
+            var stop = service.StopAsync(shutdownTimeout.Token);
+            await WaitUntilAsync(() => client.Processors[0].StopCalls == 1, () => $"StopCalls={client.Processors[0].StopCalls}");
+            await shutdownTimeout.CancelAsync();
+
+            await stop.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.IsFalse(handler.IsCompleted, "The handler is still blocked.");
+            var warnings = logger.WarningMessages.ToArray();
+            Assert.HasCount(1, warnings, string.Join(" | ", warnings));
+            StringAssert.Contains(warnings[0], "orders-topic");
+            StringAssert.Contains(warnings[0], "billing-sub");
+        }
+        finally
+        {
+            adapter.Release();
+            await handler.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [TestMethod]
+    public async Task CancelledStoppingTokenAlone_EndsTheLoopWithoutStoppingOrDisposingTheProcessor()
+    {
+        // Once the stopping token is cancelled the processor belongs to StopAsync: the loop
+        // must not stop or dispose it with the already-cancelled token.
+        var client = new RecordingServiceBusClient();
+        var service = CreateService(client, new NimBusReceiverOptions { TopicName = "orders", SubscriptionName = "orders" });
+        using var cts = new CancellationTokenSource();
+        var runTask = service.RunProcessorLoopAsync(cts.Token);
+        await WaitUntilAsync(() => client.Processors.Count == 1, () => $"ProcessorCount={client.Processors.Count}");
+
+        await StopServiceAsync(cts, runTask);
+
+        Assert.AreEqual(0, client.Processors[0].StopCalls);
+        Assert.AreEqual(0, service.DisposeCalls);
+
+        await service.StopAndDisposeProcessorAsync(CancellationToken.None);
+        Assert.AreEqual(1, client.Processors[0].StopCalls, "The processor is left for StopAsync to stop.");
+        Assert.AreEqual(1, service.DisposeCalls);
+    }
+
+    [TestMethod]
     public async Task ReceivedMessage_IsHandedToTheAdapter_AndResetsTheRecoverableErrorCount()
     {
         // A successfully handled message proves the connection works again, so an earlier
@@ -351,6 +488,31 @@ public partial class NimBusReceiverHostedServiceTests
         finally
         {
             await StopServiceAsync(cts, runTask);
+        }
+    }
+
+    private sealed class BlockingServiceBusAdapter : IServiceBusAdapter
+    {
+        private readonly TaskCompletionSource _entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Entered => _entered.Task;
+
+        public void Release() => _release.TrySetResult();
+
+        public Task Handle(ServiceBusReceivedMessage message, ServiceBusSessionMessageActions sessionActions, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task Handle(ServiceBusReceivedMessage message, ServiceBusMessageActions messageActions, ServiceBusSessionMessageActions sessionActions, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task Handle(ServiceBusReceivedMessage message, ServiceBusSessionReceiver sessionReceiver, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public async Task Handle(ProcessSessionMessageEventArgs args, CancellationToken cancellationToken = default)
+        {
+            _entered.TrySetResult();
+            await _release.Task.ConfigureAwait(false);
         }
     }
 

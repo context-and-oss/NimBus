@@ -18,7 +18,7 @@ public interface IAgentApiKeyProvider
 
     /// <summary>
     /// When the list was last read from the store or accepted from a save; null before the first.
-    /// A failed read does not move it, so MCP keys can refuse a list that is too old (Spec 052 §6.10).
+    /// A failed read does not move it, so MCP keys can refuse a list that is too old.
     /// </summary>
     DateTimeOffset? LastReadAtUtc { get; }
 }

@@ -65,6 +65,13 @@ public partial class AdminService
         };
     }
 
+    /// <summary>
+    /// The error a session purge or deferred reprocess reports when another receiver holds the
+    /// session lock, so the action changed nothing.
+    /// </summary>
+    private const string SessionBusyError =
+        "Session is busy: another receiver holds the session lock. Nothing was changed; try again shortly.";
+
     public async Task<SessionPurgeResult> PurgeSessionAsync(string endpointId, string sessionId)
     {
         var result = new SessionPurgeResult
@@ -78,10 +85,20 @@ public partial class AdminService
         {
             receiver = await _sbClient.AcceptSessionAsync(endpointId, endpointId, sessionId);
         }
+        catch (ServiceBusException ex) when (ex.Reason == ServiceBusFailureReason.SessionCannotBeLocked)
+        {
+            // Another receiver holds the session: its messages and state are out of reach, so
+            // removing the Deferred subscription's messages or the stored rows would leave the
+            // session blocked by an event the store no longer shows. Change nothing.
+            LogAcceptSessionFailed(ex, sessionId, endpointId);
+            result.Errors.Add(SessionBusyError);
+            return result;
+        }
         catch (Exception ex)
         {
             LogAcceptSessionFailed(ex, sessionId, endpointId);
             result.Errors.Add($"Could not accept session: {ex.Message}");
+            return result;
         }
 
         if (receiver != null)

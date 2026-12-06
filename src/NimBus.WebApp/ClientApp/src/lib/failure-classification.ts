@@ -18,7 +18,7 @@ export type GuidanceSignals = {
 /** The question set the deprecated provider (Jev) answers. */
 export const QUESTION_SET_VERSION = 1;
 
-/** The question set agents answer over MCP: version 1 plus the fault origin (Spec 044). */
+/** The question set agents answer over MCP: version 1 plus the fault origin. */
 export const AGENT_QUESTION_SET_VERSION = 2;
 
 /** Where the fault originates (question set v2). Mirrors FailureClassificationQuestionSet.FaultOrigins. */

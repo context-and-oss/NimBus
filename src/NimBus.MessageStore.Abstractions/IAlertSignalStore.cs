@@ -7,8 +7,7 @@ using NimBus.MessageStore.States;
 namespace NimBus.MessageStore.Abstractions;
 
 /// <summary>
-/// The narrow, capped reads alert rule conditions need beyond the failure backlog (Spec 053
-/// Phase 2): failed attempts in a window, the oldest event blocking a session, and whether an
+/// The narrow, capped reads alert rule conditions need beyond the failure backlog: failed attempts in a window, the oldest event blocking a session, and whether an
 /// endpoint completed anything recently. A separate optional capability (ADR-018): without it the
 /// WebApp offers only the failure-backlog condition.
 /// </summary>
@@ -54,8 +53,7 @@ public interface IAlertSignalStore
 
     /// <summary>
     /// Per-minute counts of the endpoint's stored messages of one type with <c>EnqueuedTimeUtc</c> in
-    /// [<paramref name="fromUtc"/>, <paramref name="toUtc"/>), for a rule preview's replay (Spec 053
-    /// Phase 3). Minutes with no message are left out; the result is ordered by minute.
+    /// [<paramref name="fromUtc"/>, <paramref name="toUtc"/>), for a rule preview's replay. Minutes with no message are left out; the result is ordered by minute.
     /// </summary>
     /// <param name="endpointId">The endpoint (exact match).</param>
     /// <param name="type">The message type to count, for example <see cref="MessageType.ErrorResponse"/>.</param>

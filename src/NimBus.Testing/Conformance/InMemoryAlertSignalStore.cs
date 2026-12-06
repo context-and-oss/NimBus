@@ -10,7 +10,7 @@ using NimBus.MessageStore.States;
 namespace NimBus.Testing.Conformance;
 
 /// <summary>
-/// In-memory implementation of <see cref="IAlertSignalStore"/> (Spec 053 Phases 2 and 3): LINQ over
+/// In-memory implementation of <see cref="IAlertSignalStore"/>: LINQ over
 /// the stored messages and live events of <see cref="InMemoryMessageStore"/>, which hands in its
 /// collections. Archived and removed events are not in the live collection.
 /// </summary>

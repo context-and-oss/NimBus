@@ -1,3 +1,4 @@
+using NimBus.Core.Diagnostics;
 using NimBus.Core.Events;
 using NimBus.Core.Extensions;
 using NimBus.Core.Inbox;
@@ -145,10 +146,10 @@ public partial class StrictMessageHandler : MessageHandler
             }
 
             // PendingHandoff branch — handler handed off to an external system.
-            // Send PendingHandoffResponse, block the session so siblings defer
-            // until the Manager settles via IHandoffClient CompleteAsync / FailAsync, and
-            // skip the usual ResolutionResponse. If HandleEventContent threw,
-            // execution never reaches here — the catch branches below own it.
+            // Block the session first so siblings defer and a fast external settlement
+            // can land, send PendingHandoffResponse, and skip the usual ResolutionResponse.
+            // If HandleEventContent threw, execution never reaches here — the catch
+            // branches below own it.
             if (messageContext.HandlerOutcome == HandlerOutcome.PendingHandoff)
             {
                 await ParkPendingHandoff(messageContext, requestName: null);
@@ -176,8 +177,22 @@ public partial class StrictMessageHandler : MessageHandler
         catch (EventContextHandlerException exception)
         {
             LogError(messageContext, "Failed to handle event", exception);
-            await SendErrorResponse(messageContext, exception);
+            // Block the session before publishing ErrorResponse so the broker session lock
+            // fences out stale/lock-lost workers and any immediate operator recovery sees
+            // the session already blocked. If SendErrorResponse fails, roll back the block
+            // best-effort so a transient abandon retries cleanly (instead of hitting
+            // CompleteRedeliveryOfBlockingEvent with no ErrorResponse and no retry) and a
+            // non-transient dead-letter does not leave the session permanently blocked.
             await BlockSession(messageContext);
+            try
+            {
+                await SendErrorResponse(messageContext, exception);
+            }
+            catch
+            {
+                await TryUnblockSession(messageContext);
+                throw;
+            }
             // The retry is scheduled before the delivery is completed: a completion that fails
             // (a lost lock) redelivers the event, and that redelivery finds the session blocked
             // by it and completes without scheduling a second retry. Completed first, a failed
@@ -283,6 +298,7 @@ public partial class StrictMessageHandler : MessageHandler
             // Settled here rather than rethrown: report the failure through the context so
             // pipeline behaviors (the circuit breaker recorder) do not see a success.
             messageContext.HandledFailure = exception;
+            RecordSettlement(messageContext, ConsumerOutcome.Failed, exception);
         }
     }
 
@@ -370,6 +386,7 @@ public partial class StrictMessageHandler : MessageHandler
             await CompleteMessage(messageContext);
             // Settled rather than rethrown, as in HandleRetryRequest.
             messageContext.HandledFailure = exception;
+            RecordSettlement(messageContext, ConsumerOutcome.Failed, exception);
         }
     }
 
@@ -463,7 +480,7 @@ public partial class StrictMessageHandler : MessageHandler
 
     /// <summary>
     /// A ContinuationRequest was only ever produced by the legacy Service Bus defer drain,
-    /// which NimBus no longer runs (spec 027 §3). One still in flight from an older version
+    /// which NimBus no longer runs. One still in flight from an older version
     /// is logged and completed rather than dead-lettered.
     /// </summary>
     public override async Task HandleContinuationRequest(IMessageContext messageContext, CancellationToken cancellationToken = default)
@@ -502,6 +519,7 @@ public partial class StrictMessageHandler : MessageHandler
     {
         await _responseService.SendDuplicateResponse(messageContext, SettlementToken);
         await CompleteMessage(messageContext);
+        RecordSettlement(messageContext, ConsumerOutcome.Duplicate, failure: null);
         LogInfo(messageContext, $"Successfully processed ({logSuffix})");
     }
 
@@ -509,8 +527,8 @@ public partial class StrictMessageHandler : MessageHandler
         !string.IsNullOrEmpty(blockedByEventId)
         && blockedByEventId.Equals(messageContext.GetEventIdOrDefault(), StringComparison.OrdinalIgnoreCase);
 
-    // The session is blocked by this very event: an earlier delivery of it sent its
-    // ErrorResponse or PendingHandoffResponse and blocked the session, but was never completed
+    // The session is blocked by this very event: an earlier delivery of it blocked the session
+    // and sent its ErrorResponse or PendingHandoffResponse, but was never completed
     // (the process stopped or the session lock was lost), or a second copy of the event
     // arrived. The outcome is recorded and the block keeps its own way out (an operator's
     // resubmit or skip, the Manager's handoff settlement), so the delivery is completed without
@@ -527,16 +545,20 @@ public partial class StrictMessageHandler : MessageHandler
     }
 
     // Shared parking sequence for a handler that signalled MarkPendingHandoff:
-    // emit the PendingHandoffResponse (projected to Pending+Handoff, shown as
-    // "Awaiting External"), block the session so FIFO siblings defer and the
-    // Manager's later settlement can land, then complete the inbound message.
+    // block the session first so FIFO siblings defer, a lock-lost worker fails before
+    // emitting PendingHandoffResponse, and the Manager's later settlement can land;
+    // then emit PendingHandoffResponse (projected to Pending+Handoff, shown as
+    // "Awaiting External") and complete the inbound message. The block is NOT rolled
+    // back if SendPendingHandoffResponse fails: the external job is already in flight
+    // (and Retry/Resubmission already owned the block), so keeping the block prevents
+    // sibling overtaking and duplicate external execution on redelivery.
     // Used by the EventRequest, RetryRequest and ResubmissionRequest paths —
     // the latter two must NOT fall through to SendResolutionResponse, which
     // would falsely flip the event to Completed.
     private async Task ParkPendingHandoff(IMessageContext messageContext, string? requestName)
     {
-        await _responseService.SendPendingHandoffResponse(messageContext, messageContext.HandoffMetadata!, SettlementToken);
         await BlockSession(messageContext);
+        await _responseService.SendPendingHandoffResponse(messageContext, messageContext.HandoffMetadata!, SettlementToken);
         await CompleteMessage(messageContext);
         LogInfo(messageContext, requestName == null
             ? "Successfully processed (PendingHandoff)"
@@ -583,6 +605,7 @@ public partial class StrictMessageHandler : MessageHandler
         }
 
         await CompleteMessage(messageContext);
+        RecordSettlement(messageContext, ConsumerOutcome.Deferred, failure: null);
         LogInfo(messageContext, "Successfully processed (parked behind messages awaiting replay)");
     }
 
@@ -638,11 +661,28 @@ public partial class StrictMessageHandler : MessageHandler
         }
     }
 
+    /// <inheritdoc />
+    /// <remarks>Releases the block as a permanent failure during a retry or resubmission does.</remarks>
+    private protected override Task ReleaseSessionBeforeTransientDeadLetter(IMessageContext messageContext, CancellationToken cancellationToken) =>
+        ReleaseSessionBeforeDeadLetter(messageContext, cancellationToken);
+
     private static Task BlockSession(IMessageContext messageContext) =>
         messageContext.BlockSession(SettlementToken);
 
     private static Task UnblockSession(IMessageContext messageContext) =>
         messageContext.UnblockSession(SettlementToken);
+
+    private async Task TryUnblockSession(IMessageContext messageContext)
+    {
+        try
+        {
+            await UnblockSession(messageContext);
+        }
+        catch (Exception rollbackFailure)
+        {
+            LogFailedToRollbackSessionBlock(_logger, rollbackFailure, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+        }
+    }
 
     private Task SendRetryResponse(IMessageContext messageContext, TimeSpan messageDelay) =>
         _responseService.SendRetryResponse(messageContext, messageDelay, SettlementToken);
@@ -740,15 +780,15 @@ public partial class StrictMessageHandler : MessageHandler
         // Settled rather than rethrown, as in HandleRetryRequest. The circuit breaker does not
         // count it: only the retry disposition does.
         messageContext.HandledFailure = discardedFailure.Exception;
+        RecordSettlement(messageContext, ConsumerOutcome.Failed, discardedFailure.Exception);
     }
 
     private async Task ContinueWithAnyDeferredMessages(IMessageContext messageContext)
     {
-        var deferredCount = await messageContext.GetDeferredCount(SettlementToken);
-        if (deferredCount > 0)
+        if (await messageContext.HasUnreplayedDeferredMessages(SettlementToken))
         {
             await _responseService.SendProcessDeferredRequest(messageContext, SettlementToken);
-            LogInfo(messageContext, $"Send ProcessDeferredRequest ({deferredCount} deferred messages)");
+            LogInfo(messageContext, "Send ProcessDeferredRequest (unreplayed deferred messages)");
         }
     }
 
@@ -786,7 +826,10 @@ public partial class StrictMessageHandler : MessageHandler
         try
         {
             var eventTypeId = messageContext.EventTypeId;
-            var retryCount = messageContext.RetryCount ?? 0;
+            // RetryCount is an application property the publisher sets and the forward rules pass
+            // on. A negative one would stay below MaxRetries for as long as it took to count up
+            // to zero; it means no retries yet.
+            var retryCount = Math.Max(0, messageContext.RetryCount ?? 0);
 
             var policy = _retryPolicyProvider.GetRetryPolicy(eventTypeId, exception, messageContext.To);
             if (policy != null && retryCount < policy.MaxRetries)
@@ -864,6 +907,9 @@ public partial class StrictMessageHandler : MessageHandler
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Failed to schedule the retry of a failed event; it stays failed and blocks its session until it is resubmitted or skipped. EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
     private static partial void LogFailedToScheduleRetry(ILogger logger, Exception exception, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to roll back session block after ErrorResponse send failure. EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogFailedToRollbackSessionBlock(ILogger logger, Exception exception, string eventTypeId, string? eventId, string? messageId, string? sessionId);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Prefix} EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
     private static partial void LogMessageInfo(ILogger logger, string prefix, string eventTypeId, string? eventId, string? messageId, string? sessionId);

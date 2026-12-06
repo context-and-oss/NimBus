@@ -302,9 +302,9 @@ public sealed class SenderCacheOwnerTests
             return sender;
         }
 
-        // No session to clear: AdminService treats this as already cleared.
+        // An idle session with no state, so AdminService clears it and sends the request.
         public override Task<ServiceBusSessionReceiver> AcceptSessionAsync(string topicName, string subscriptionName, string sessionId, ServiceBusSessionReceiverOptions? options = null, CancellationToken cancellationToken = default) =>
-            throw new ServiceBusException("no session", ServiceBusFailureReason.SessionCannotBeLocked);
+            Task.FromResult<ServiceBusSessionReceiver>(new StatelessSessionReceiver());
 
         [SuppressMessage("Usage", "CA2215:Dispose methods should call base class dispose", Justification = "Test double avoids disposing uninitialized SDK internals.")]
         public override ValueTask DisposeAsync()
@@ -312,6 +312,19 @@ public sealed class SenderCacheOwnerTests
             DisposeCount++;
             return ValueTask.CompletedTask;
         }
+    }
+
+    /// <summary>A locked session with no stored state.</summary>
+    [SuppressMessage("Usage", "CA2215:Dispose methods should call base class dispose", Justification = "Test double avoids disposing uninitialized SDK internals.")]
+    private sealed class StatelessSessionReceiver : ServiceBusSessionReceiver
+    {
+        public override Task<BinaryData> GetSessionStateAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<BinaryData>(null!);
+
+        public override Task SetSessionStateAsync(BinaryData sessionState, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public override ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     [SuppressMessage("Usage", "CA2215:Dispose methods should call base class dispose", Justification = "Test double avoids disposing uninitialized SDK internals.")]

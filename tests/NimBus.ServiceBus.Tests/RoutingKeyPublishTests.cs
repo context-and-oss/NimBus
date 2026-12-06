@@ -14,7 +14,7 @@ using NimBus.SDK.Extensions;
 namespace NimBus.ServiceBus.Tests;
 
 /// <summary>
-/// Spec 045 §2: every publish path stamps the payload's routing key as the <c>RoutingKey</c>
+/// Every publish path stamps the payload's routing key as the <c>RoutingKey</c>
 /// application property, a keyless message carries none, and the key survives the outbox and
 /// the deferred copy.
 /// </summary>

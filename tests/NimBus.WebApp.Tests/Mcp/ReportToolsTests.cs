@@ -17,7 +17,7 @@ using NimBus.Testing.Conformance;
 namespace NimBus.WebApp.Tests.Mcp;
 
 /// <summary>
-/// Spec 044 Phase 3, linking failures to a report: <c>nimbus_set_message_reported</c> marks a
+/// Linking failures to a report: <c>nimbus_set_message_reported</c> marks a
 /// batch under one ticket, <c>nimbus_find_reports</c> finds a ticket to reuse, and workloads with
 /// the <c>Nimbus.Workload.Annotate</c> app role may mark messages while an Owner allows it.
 /// </summary>
@@ -39,6 +39,66 @@ public class ReportToolsTests
         var reports = await host.Get<InMemoryMessageStore>().FindEventReports(Endpoint, "DQ-17", 50);
         CollectionAssert.AreEquivalent(new[] { "evt-1", "evt-2", "evt-3" }, reports.Select(r => r.EventId).ToArray());
         Assert.AreEqual(3, host.Get<McpTestHost.RecordingAuditLog>().Rows.Count(r => r.Type == MessageAuditType.ReportEvent && r.Required));
+    }
+
+    [TestMethod]
+    public async Task Only_if_unmarked_keeps_another_tickets_marker_and_reports_it_per_message()
+    {
+        await using var host = await StartAsync(new McpTestHost.StubAccess { Contributor = true });
+        var store = host.Get<InMemoryMessageStore>();
+        await store.SetEventReport(Endpoint, "evt-same", true, "agent", "DQ-30");
+        await store.SetEventReport(Endpoint, "evt-other", true, "person", "INC-7");
+        await using var client = await host.CreateClientAsync();
+
+        var arguments = Report(eventIds: ["evt-new", "evt-same", "evt-other"], ticketId: "DQ-30");
+        arguments["onlyIfUnmarked"] = true;
+        var result = await CallAsync(client, "nimbus_set_message_reported", arguments);
+
+        var items = result.GetProperty("items").EnumerateArray().ToDictionary(i => i.GetProperty("eventId").GetString()!);
+        Assert.AreEqual("Accepted", items["evt-new"].GetProperty("status").GetString());
+        Assert.AreEqual("Accepted", items["evt-same"].GetProperty("status").GetString());
+        Assert.AreEqual("Conflict", items["evt-other"].GetProperty("status").GetString());
+        Assert.AreEqual("INC-7", items["evt-other"].GetProperty("ticketId").GetString());
+        Assert.AreEqual("Partial", result.GetProperty("status").GetString());
+
+        var stored = await store.GetEventReports(Endpoint, ["evt-new", "evt-same", "evt-other"]);
+        Assert.AreEqual("DQ-30", stored["evt-new"].TicketId);
+        Assert.AreEqual("INC-7", stored["evt-other"].TicketId, "another ticket's marker is left as it is");
+        Assert.AreEqual("person", stored["evt-other"].ReportedBy);
+        var audits = host.Get<McpTestHost.RecordingAuditLog>().Rows.Where(r => r.Type == MessageAuditType.ReportEvent && r.Required).ToList();
+        Assert.HasCount(3, audits);
+        Assert.IsTrue(audits.All(a => a.Data!.Contains("\"onlyIfUnmarked\":true", StringComparison.Ordinal)), audits[0].Data);
+    }
+
+    [TestMethod]
+    public async Task Only_if_unmarked_on_one_message_under_another_ticket_is_refused()
+    {
+        await using var host = await StartAsync(new McpTestHost.StubAccess { Contributor = true });
+        var store = host.Get<InMemoryMessageStore>();
+        await store.SetEventReport(Endpoint, "evt-1", true, "person", "INC-8");
+        await using var client = await host.CreateClientAsync();
+
+        var arguments = Report(eventId: "evt-1", ticketId: "DQ-31");
+        arguments["onlyIfUnmarked"] = true;
+        var result = await client.CallToolAsync("nimbus_set_message_reported", arguments);
+
+        AssertError(result, "ActionNotAllowed");
+        StringAssert.Contains(ErrorText(result), "INC-8", StringComparison.Ordinal);
+        Assert.AreEqual("INC-8", (await store.GetEventReports(Endpoint, ["evt-1"]))["evt-1"].TicketId);
+    }
+
+    [TestMethod]
+    public async Task Only_if_unmarked_cannot_clear_a_marker()
+    {
+        await using var host = await StartAsync(new McpTestHost.StubAccess { Contributor = true });
+        await using var client = await host.CreateClientAsync();
+
+        var arguments = Report(eventId: "evt-1");
+        arguments["reported"] = false;
+        arguments["onlyIfUnmarked"] = true;
+        var result = await client.CallToolAsync("nimbus_set_message_reported", arguments);
+
+        AssertError(result, "InvalidArgument");
     }
 
     [TestMethod]
@@ -91,6 +151,84 @@ public class ReportToolsTests
         var patterns = all.GetProperty("reports").EnumerateArray().Select(r => r.GetProperty("errorPattern").GetString()).Distinct().ToList();
         Assert.AreEqual(1, patterns.Count, "Both failures share one normalized pattern, so the agent can reuse a ticket.");
         Assert.IsFalse(patterns[0]!.Contains("C-100245", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public async Task Reports_page_with_a_cursor_bound_to_the_ticket()
+    {
+        await using var host = await StartAsync(new McpTestHost.StubAccess { Contributor = true });
+        var store = host.Get<InMemoryMessageStore>();
+        for (var i = 0; i < 120; i++)
+            await store.SetEventReport(Endpoint, $"evt-{i:D3}", true, "agent", "DQ-8");
+        await using var client = await host.CreateClientAsync();
+
+        var seen = new List<string>();
+        var sizes = new List<int>();
+        string? cursor = null;
+        string? firstCursor = null;
+        do
+        {
+            var page = await CallAsync(client, "nimbus_find_reports", new() { ["endpointId"] = Endpoint, ["ticketId"] = "DQ-8", ["cursor"] = cursor });
+            var rows = page.GetProperty("reports").EnumerateArray().Select(r => r.GetProperty("eventId").GetString()!).ToList();
+            sizes.Add(rows.Count);
+            seen.AddRange(rows);
+            cursor = page.TryGetProperty("nextCursor", out var next) && next.ValueKind == JsonValueKind.String ? next.GetString() : null;
+            firstCursor ??= cursor;
+        }
+        while (cursor is not null && sizes.Count < 5);
+
+        CollectionAssert.AreEqual(new[] { 50, 50, 20 }, sizes);
+        Assert.HasCount(120, seen.Distinct().ToList(), "every report once");
+
+        var reused = await client.CallToolAsync("nimbus_find_reports", new Dictionary<string, object?> { ["endpointId"] = Endpoint, ["ticketId"] = "DQ-9", ["cursor"] = firstCursor });
+        AssertError(reused, "InvalidCursor");
+    }
+
+    [TestMethod]
+    public async Task Resubmit_by_ticket_selects_failed_messages_past_the_newest_reports_and_counts_the_rest()
+    {
+        await using var host = await StartAsync(new McpTestHost.StubAccess { Contributor = true });
+        var store = host.Get<InMemoryMessageStore>();
+        // 60 failures reported first, then 30 newer reports of messages no longer tracked.
+        for (var i = 0; i < 60; i++)
+        {
+            await SeedFailureAsync(store, $"evt-f{i:D2}", "Address was null");
+            await store.SetEventReport(Endpoint, $"evt-f{i:D2}", true, "agent", "BUG-20");
+        }
+        for (var i = 0; i < 30; i++)
+            await store.SetEventReport(Endpoint, $"evt-g{i:D2}", true, "agent", "BUG-20");
+        await using var client = await host.CreateClientAsync();
+
+        var prepared = await CallAsync(client, "nimbus_prepare_action", new() { ["action"] = "resubmit", ["endpointId"] = Endpoint, ["ticketId"] = "BUG-20" });
+
+        Assert.AreEqual(50, prepared.GetProperty("affectedMessages").GetInt32());
+        Assert.IsTrue(prepared.GetProperty("members").EnumerateArray().All(m => m.GetString()!.StartsWith("evt-f", StringComparison.Ordinal)));
+        Assert.AreEqual(10, prepared.GetProperty("remainingFailed").GetInt32());
+        Assert.IsTrue(prepared.GetProperty("remainingComplete").GetBoolean());
+    }
+
+    [TestMethod]
+    public async Task Resubmit_by_ticket_stops_counting_at_the_inspection_bound()
+    {
+        await using var host = await StartAsync(new McpTestHost.StubAccess { Contributor = true });
+        var store = host.Get<InMemoryMessageStore>();
+        for (var i = 0; i < 60; i++)
+        {
+            await SeedFailureAsync(store, $"evt-f{i:D2}", "Address was null");
+            await store.SetEventReport(Endpoint, $"evt-f{i:D2}", true, "agent", "BUG-21");
+        }
+        // Newer reports of untracked messages fill all but 40 of the reports one preview inspects.
+        var untracked = NimBus.WebApp.Mcp.Tools.OperatorActionTools.MaxTicketInspected - 40;
+        for (var i = 0; i < untracked; i++)
+            await store.SetEventReport(Endpoint, $"evt-g{i:D3}", true, "agent", "BUG-21");
+        await using var client = await host.CreateClientAsync();
+
+        var prepared = await CallAsync(client, "nimbus_prepare_action", new() { ["action"] = "resubmit", ["endpointId"] = Endpoint, ["ticketId"] = "BUG-21" });
+
+        Assert.AreEqual(40, prepared.GetProperty("affectedMessages").GetInt32());
+        Assert.AreEqual(0, prepared.GetProperty("remainingFailed").GetInt32());
+        Assert.IsFalse(prepared.GetProperty("remainingComplete").GetBoolean(), "20 failures lie past the bound, so the count is a lower bound");
+        Assert.IsTrue(prepared.GetProperty("notEligible").GetArrayLength() <= NimBus.WebApp.Mcp.Tools.OperatorActionTools.MaxReportBatch);
     }
 
     [TestMethod]

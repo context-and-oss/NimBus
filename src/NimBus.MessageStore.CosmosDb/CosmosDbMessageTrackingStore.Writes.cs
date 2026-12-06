@@ -15,7 +15,9 @@ internal sealed partial class CosmosDbMessageTrackingStore
 
     public Task<bool> UploadFailedMessage(string eventId, string sessionId, string endpointId,
         UnresolvedEvent content) =>
-        UploadMessage(eventId, sessionId, endpointId, content, FailedStatus);
+        StaleWriteGuard.IsTerminalResponse(ResolutionStatus.Failed, content)
+            ? UploadGuarded(eventId, sessionId, endpointId, content, FailedStatus)
+            : UploadMessage(eventId, sessionId, endpointId, content, FailedStatus);
 
     public Task<bool> UploadPendingMessage(string eventId, string sessionId, string endpointId,
         UnresolvedEvent content) =>
@@ -29,17 +31,21 @@ internal sealed partial class CosmosDbMessageTrackingStore
 
     public Task<bool> UploadUnsupportedMessage(string eventId, string sessionId, string endpointId,
         UnresolvedEvent content) =>
-        UploadMessage(eventId, sessionId, endpointId, content, UnsupportedStatus);
+        StaleWriteGuard.IsTerminalResponse(ResolutionStatus.Unsupported, content)
+            ? UploadGuarded(eventId, sessionId, endpointId, content, UnsupportedStatus)
+            : UploadMessage(eventId, sessionId, endpointId, content, UnsupportedStatus);
 
     public Task<bool> UploadSkippedMessage(string eventId, string sessionId, string endpointId,
         UnresolvedEvent content) =>
-        StaleWriteGuard.IsDuplicateSkip(content)
+        StaleWriteGuard.IsDuplicateSkip(content) || StaleWriteGuard.IsTerminalResponse(ResolutionStatus.Skipped, content)
             ? UploadGuarded(eventId, sessionId, endpointId, content, SkippedStatus, settled: true)
             : UploadCompletedMessage(eventId, sessionId, endpointId, content, SkippedStatus);
 
     public Task<bool> UploadCompletedMessage(string eventId, string sessionId, string endpointId,
         UnresolvedEvent content) =>
-        UploadCompletedMessage(eventId, sessionId, endpointId, content, CompletedStatus);
+        StaleWriteGuard.IsTerminalResponse(ResolutionStatus.Completed, content)
+            ? UploadGuarded(eventId, sessionId, endpointId, content, CompletedStatus, settled: true)
+            : UploadCompletedMessage(eventId, sessionId, endpointId, content, CompletedStatus);
 
     public async Task<bool> TrySkipDeferredMessage(string eventId, string sessionId, string endpointId,
         string? expectedLastMessageId, DateTime expectedUpdatedAt)
@@ -59,6 +65,7 @@ internal sealed partial class CosmosDbMessageTrackingStore
             current.Resource.Event!.ResolutionStatus = ResolutionStatus.Skipped;
             current.Resource.Event.UpdatedAt = DateTime.UtcNow;
             var replacement = CreateCompletedDbo(eventId, sessionId, current.Resource.Event, SkippedStatus);
+            replacement.AppliedTerminalMessageIds = current.Resource.AppliedTerminalMessageIds;
             await container.ReplaceItemAsync(replacement, id, new PartitionKey(id),
                 new ItemRequestOptions { IfMatchEtag = current.ETag, EnableContentResponseOnWrite = false });
             return true;
@@ -138,6 +145,7 @@ internal sealed partial class CosmosDbMessageTrackingStore
         }
 
         var completed = CreateCompletedDbo(eventId, sessionId, content, CompletedStatus);
+        completed.AppliedTerminalMessageIds = current.Resource.AppliedTerminalMessageIds;
         try
         {
             await container.UpsertItemAsync(
@@ -322,9 +330,12 @@ internal sealed partial class CosmosDbMessageTrackingStore
     }
 
     /// <summary>
-    /// Non-terminal write that <see cref="StaleWriteGuard"/> governs (Spec 030): read the row,
-    /// evaluate the rule against it, and replace it only under its ETag so a concurrent writer
-    /// cannot slip between the read and the write.
+    /// Write that <see cref="StaleWriteGuard"/> governs — every guarded non-terminal write, a
+    /// duplicate skip, and every terminal response: read the row, evaluate the rule against it
+    /// and its applied terminal-response ids, and replace it only under its ETag so a concurrent
+    /// writer cannot slip between the read and the write. The replacement carries the row's
+    /// applied terminal-response ids forward, with this write's id appended when it is a
+    /// terminal response.
     ///
     /// <para>Returns <see langword="true"/> when the row was created or replaced,
     /// <see langword="false"/> when the rule refused a stale copy. A lost compare-and-swap is a
@@ -339,9 +350,10 @@ internal sealed partial class CosmosDbMessageTrackingStore
     /// <para><strong>Cost.</strong> Every message type the Resolver projects as Pending or
     /// Deferred is guarded, so this is the path for all of its non-terminal writes: one extra
     /// point read each, and two round-trips (404 + create) for the first projection of an event.
-    /// The read returns the whole document, <c>MessageContent</c> included. Terminal writes are
-    /// unguarded and unaffected. Narrowing the read to the fields the rule needs would require
-    /// new adapter overloads (Spec 030 §11).</para>
+    /// The read returns the whole document, <c>MessageContent</c> included. Terminal responses
+    /// (<see cref="StaleWriteGuard.IsTerminalResponse"/>) take this path too, so they pay the same
+    /// read. Narrowing the read to the fields the rule needs would require
+    /// new adapter overloads.</para>
     /// </summary>
     private async Task<bool> UploadGuarded(string eventId, string sessionId, string endpointId,
         UnresolvedEvent content, string status, bool settled = false)
@@ -380,6 +392,7 @@ internal sealed partial class CosmosDbMessageTrackingStore
                     // First projection of this event. The adapter has no CreateItemAsync overload
                     // taking ItemRequestOptions, so this one write echoes the document body back
                     // (bandwidth only, RU unchanged).
+                    eventDbo.AppliedTerminalMessageIds = StaleWriteGuard.RecordTerminalResponse(incomingStatus, content, applied: null);
                     await container.CreateItemAsync(eventDbo, partitionKey);
                     return true;
                 }
@@ -391,22 +404,25 @@ internal sealed partial class CosmosDbMessageTrackingStore
             }
 
             var row = HydrateResolutionStatus(current.Resource);
+            var appliedIds = current.Resource?.AppliedTerminalMessageIds;
             if (row is null || !Enum.TryParse<ResolutionStatus>(current.Resource?.Status, out _))
             {
                 // Fail closed: never treat an unreadable row as still in flight. This is a
                 // refusal, not a failure, so the message is completed and the projection is
-                // dropped — deliberate (Spec 030 §5.1), because an unreadable row is the one
+                // dropped — deliberate, because an unreadable row is the one
                 // state where applying the write could silently undo a recorded outcome. The
                 // warning plus the Resolver's Comment audit are the operator's signal.
                 LogCosmosUpsertRefused(_logger, eventDbo.Id, current.Resource?.Status);
                 return false;
             }
 
-            if (!StaleWriteGuard.Allows(incomingStatus, content, row))
+            if (!StaleWriteGuard.Allows(incomingStatus, content, row, appliedIds))
             {
                 LogCosmosUpsertRefusedStaleRowAlready(_logger, content.MessageType, content.LastMessageId, eventDbo.Id, current.Resource.Status, row.MessageType, row.LastMessageId);
                 return false;
             }
+
+            eventDbo.AppliedTerminalMessageIds = StaleWriteGuard.RecordTerminalResponse(incomingStatus, content, appliedIds);
 
             try
             {

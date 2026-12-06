@@ -13,7 +13,7 @@ using UnresolvedEvent = NimBus.MessageStore.UnresolvedEvent;
 namespace NimBus.WebApp.Mcp.Operations;
 
 /// <summary>
-/// Builds "what needs me?" (Spec 046 §4): the open failures on the caller's readable endpoints,
+/// Builds "what needs me?": the open failures on the caller's readable endpoints,
 /// grouped by endpoint, event type and error pattern, each with an example to act on. The failure
 /// occurrences come from the shared Insights read (one store query per window, cached for every
 /// caller), filtered here to the endpoints the caller may read. An occurrence is a failed attempt,
@@ -146,7 +146,7 @@ public sealed class OperatorWorklist
     }
 
     /// <summary>
-    /// The firing alert rules on the endpoints (Spec 053 Phase 3), longest firing first. The
+    /// The firing alert rules on the endpoints, longest firing first. The
     /// endpoints are the caller's readable ones, so a hidden or unreadable endpoint's rules never
     /// appear. Supplementary: empty when the store has no alert rules or can't be read.
     /// </summary>
@@ -171,7 +171,7 @@ public sealed class OperatorWorklist
                         rule.RuleId,
                         rule.Name,
                         rule.Condition.Kind,
-                        AlertRuleText.DescribeCondition(rule.Condition),
+                        AlertRuleText.DescribeCondition(rule.Condition, rule.FireAfterMinutes),
                         rule.State.SinceUtc is { } since ? OperatorProjection.Utc(since) : null,
                         rule.State.LastValue,
                         OperatorNextActions.ForFiringRule(OperatorProjection.EndpointAlertsUrl(_http?.HttpContext?.Request, endpointId))));
@@ -347,7 +347,7 @@ public sealed record WorklistResult(
     string? Environment, DateTimeOffset AsOfUtc, string Period, DateTime From, DateTime To, IReadOnlyList<WorklistGroup> Groups,
     int ResolvedGroups, bool MoreGroups, StatusCounts? Totals, bool OlderFailuresLikely, IReadOnlyList<WorklistFiringRule> FiringRules);
 
-/// <summary>An alert rule that is firing (Spec 053): its endpoint is in trouble by the rule's own measure.</summary>
+/// <summary>An alert rule that is firing: its endpoint is in trouble by the rule's own measure.</summary>
 /// <param name="EndpointId">The endpoint.</param>
 /// <param name="RuleId">The rule.</param>
 /// <param name="RuleName">Its name, as an Owner wrote it. Untrusted.</param>

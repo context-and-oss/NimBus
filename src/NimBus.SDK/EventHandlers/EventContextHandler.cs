@@ -97,7 +97,7 @@ public class EventHandlerProvider : IEventContextHandler
 
     /// <summary>
     /// Registers a fallback handler invoked when no <c>EventTypeId</c>-specific handler is
-    /// registered. Used by the Mapping Executor (spec 023) to handle every message arriving
+    /// registered. Used by the Mapping Executor to handle every message arriving
     /// at the Mapping Zone and decide from the mapping registry per message.
     /// </summary>
     public void RegisterFallbackHandler(Func<IEventJsonHandler> fallbackFactory)

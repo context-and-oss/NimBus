@@ -11,7 +11,7 @@ using NimBus.WebApp.Services.Simulation;
 namespace NimBus.WebApp.Tests;
 
 /// <summary>
-/// Spec 045 §10 in the WebApp: the event-type API, the MCP endpoint list and the simulator know
+/// Routing keys in the WebApp: the event-type API, the MCP endpoint list and the simulator know
 /// which consumer takes which routing keys.
 /// </summary>
 [TestClass]

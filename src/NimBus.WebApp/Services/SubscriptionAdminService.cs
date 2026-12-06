@@ -188,7 +188,7 @@ public partial class SubscriptionAdminService : ISubscriptionAdminService
     }
 
     /// <summary>
-    /// The routing-key shape (Spec 045) of a forward rule, read back from its live SQL filter,
+    /// The routing-key shape of a forward rule, read back from its live SQL filter,
     /// or null for a rule that takes every key or isn't a NimBus forward rule. A forward rule
     /// is named after the event type it forwards, which is what the filter is checked against.
     /// </summary>

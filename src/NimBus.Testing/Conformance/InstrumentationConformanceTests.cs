@@ -8,7 +8,7 @@ using NimBus.Core.Messages;
 namespace NimBus.Testing.Conformance;
 
 /// <summary>
-/// Abstract conformance suite for FR-085 — every transport-and-storage
+/// Abstract conformance suite for instrumentation — every transport-and-storage
 /// combination NimBus supports MUST emit identical instrumentation surface.
 /// Concrete subclasses override <see cref="MessagingSystem"/> and the
 /// virtual <see cref="PublishAsync"/> hook to plug in their transport.

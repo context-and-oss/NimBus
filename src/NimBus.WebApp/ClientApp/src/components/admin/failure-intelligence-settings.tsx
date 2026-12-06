@@ -9,7 +9,7 @@ import { PanelFooter, PanelSection, useInPanel, usePanelDirty, usePanelReviewing
 
 type Settings = {
   enabled: boolean; includeEventPayload: boolean; includeRecentFailureHistory: boolean;
-  /** Spec 044 Phase 3: agents may read the scrubbed stack trace. Optional: older servers omit it. */
+  /** Agents may read the scrubbed stack trace. Optional: older servers omit it. */
   includeStackTrace?: boolean;
   maximumHistoryItems: number; additionalRedactedKeys: string[]; allowedEndpoints: string[];
   minimumCategoryConfidence: number; retryLikely: number; changeRequired: number;

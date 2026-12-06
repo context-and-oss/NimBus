@@ -25,7 +25,7 @@ using SessionStatus = NimBus.WebApp.ManagementApi.SessionStatus;
 namespace NimBus.WebApp.Tests.Mcp;
 
 /// <summary>
-/// Spec 044 Phase 2 over the real MCP pipeline: resubmit and skip are journaled operations, a
+/// The operation journal over the real MCP pipeline: resubmit and skip are journaled operations, a
 /// retry with the same idempotency key runs nothing again, <c>nimbus_get_operation</c> reads the
 /// outcome from the Resolver's history, and workloads with the <c>Nimbus.Workload.Resubmit</c> role
 /// resubmit unattended within a budget and a per-message cap.
@@ -311,7 +311,7 @@ public class OperationJournalToolsTests
         return operation;
     }
 
-    // ---- Spec 052: MCP agent keys resubmit as workloads, budgeted per agent ----------------------
+    // ---- MCP agent keys resubmit as workloads, budgeted per agent ----------------------
 
     [TestMethod]
     [DataRow(true, true, true, DisplayName = "grant and switch")]
@@ -342,7 +342,7 @@ public class OperationJournalToolsTests
         Assert.AreEqual("agent:sre-agent", operation.Caller);
         Assert.AreEqual(string.Empty, operation.TenantId);
 
-        // §6.9: the command's audit row names the key.
+        // The command's audit row names the key.
         var row = host.Get<McpTestHost.RecordingAuditLog>().Rows.Single(r => r.Type == NimBus.MessageStore.MessageAuditType.Resubmit);
         StringAssert.Contains(row.Data, $"\"agentKeyId\":\"{McpAgentKeyGovernanceTests.KeyIdOf(key)}\"", StringComparison.Ordinal);
         StringAssert.Contains(row.Data, "\"clientId\":\"agent:sre-agent\"", StringComparison.Ordinal);

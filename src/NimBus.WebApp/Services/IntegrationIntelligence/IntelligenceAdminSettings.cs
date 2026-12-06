@@ -17,7 +17,7 @@ public sealed class IntelligenceAdminSettings
     [JsonRequired]
     public bool IncludeEventPayload { get; set; }
     /// <summary>
-    /// Agents may read a failure's scrubbed stack trace (Spec 044 Phase 3). Optional on save, so
+    /// Agents may read a failure's scrubbed stack trace. Optional on save, so
     /// clients that predate it keep working; it defaults to off.
     /// </summary>
     public bool IncludeStackTrace { get; set; }

@@ -205,6 +205,42 @@ public class MessageContextTests
     }
 
     [TestMethod]
+    [DataRow("-1")]
+    [DataRow("-2147483648")]
+    public void RetryCount_Negative_ReturnsZero(string onTheWire)
+    {
+        // The sender sets this property. A negative count would never reach MaxRetries.
+        var ctx = CreateMessageContext();
+        ctx.SetUserProperty(UserPropertyName.RetryCount, onTheWire);
+        Assert.AreEqual(0, ctx.RetryCount);
+    }
+
+    [TestMethod]
+    [DataRow("99999999999")]
+    [DataRow("-99999999999")]
+    [DataRow("1e3")]
+    [DataRow("")]
+    public void RetryCount_OutOfRangeOrMalformed_ReturnsNull(string onTheWire)
+    {
+        // Int32.Parse throws OverflowException for the first two, which the getter did not catch.
+        var ctx = CreateMessageContext();
+        ctx.SetUserProperty(UserPropertyName.RetryCount, onTheWire);
+        Assert.IsNull(ctx.RetryCount);
+    }
+
+    [TestMethod]
+    [DataRow("99999999999")]
+    [DataRow("-1")]
+    [DataRow("abc")]
+    public void DeferralSequence_OutOfRangeNegativeOrMalformed_ReturnsNull(string onTheWire)
+    {
+        // Sequences are assigned from zero. Anything else is not a replay of a parked message.
+        var ctx = CreateMessageContext();
+        ctx.SetUserProperty(UserPropertyName.DeferralSequence, onTheWire);
+        Assert.IsNull(ctx.DeferralSequence);
+    }
+
+    [TestMethod]
     public void RetryCount_NonNumeric_ReturnsNull()
     {
         var ctx = CreateMessageContext();
@@ -723,16 +759,22 @@ public class MessageContextTests
         var session = new FakeServiceBusSession();
         var ctx = CreateMessageContext(session: session);
         await ctx.GetNextDeferralSequenceAndIncrement();
+        await ctx.IncrementDeferredCount();
         await ctx.GetNextDeferralSequenceAndIncrement();
+        await ctx.IncrementDeferredCount();
 
         await ctx.MarkDeferredMessageReplayed(0);
         Assert.IsTrue(await ctx.HasUnreplayedDeferredMessages());
+        Assert.AreEqual(2, session.State.DeferredCount, "DeferredCount stays nonzero while parked messages remain.");
 
         await ctx.MarkDeferredMessageReplayed(1);
         Assert.IsFalse(await ctx.HasUnreplayedDeferredMessages());
+        Assert.AreEqual(0, session.State.DeferredCount, "DeferredCount zeroes once every parked message is replayed.");
 
+        var writesAfterLastReplay = session.SetStateCalls;
         await ctx.MarkDeferredMessageReplayed(0);
         Assert.AreEqual(1, session.State.ReplayedThroughSequence, "A repeated, older replay must not move the position back.");
+        Assert.AreEqual(writesAfterLastReplay, session.SetStateCalls, "A repeated replay with nothing to change must not write state.");
     }
 
     [TestMethod]
@@ -1110,7 +1152,7 @@ public class MessageContextTests
         Assert.AreEqual(received.PartitionKey, scheduled.PartitionKey);
         Assert.AreEqual(received.TransactionPartitionKey, scheduled.TransactionPartitionKey);
         Assert.AreEqual(received.TimeToLive, scheduled.TimeToLive);
-        // Spec 030 §5.7: the copy must stay identifiable as the same message, or the store's
+        // The copy must stay identifiable as the same message, or the store's
         // stale-write guard cannot tell a rescheduled control request from a genuinely new one.
         Assert.AreEqual(received.MessageId, scheduled.MessageId);
     }

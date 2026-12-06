@@ -62,6 +62,8 @@ public class InMemoryMessageContext : IMessageContext
     public HandlerOutcome HandlerOutcome { get; set; }
     public HandoffMetadata? HandoffMetadata { get; set; }
     public Exception? HandledFailure { get; set; }
+    public string? SettledOutcome { get; set; }
+    public Exception? SettledFailure { get; set; }
     public System.Diagnostics.ActivityContext ParentTraceContext { get; set; }
 
     public Task Complete(CancellationToken cancellationToken = default)
@@ -131,7 +133,11 @@ public class InMemoryMessageContext : IMessageContext
     public Task MarkDeferredMessageReplayed(int deferralSequence, CancellationToken cancellationToken = default)
     {
         if (deferralSequence < _sessionState.NextDeferralSequence)
+        {
             _sessionState.ReplayedThroughSequence = Math.Max(_sessionState.ReplayedThroughSequence ?? deferralSequence, deferralSequence);
+            if ((_sessionState.ReplayedThroughSequence ?? -1) >= _sessionState.NextDeferralSequence - 1)
+                _sessionState.DeferredCount = 0;
+        }
         return Task.CompletedTask;
     }
 

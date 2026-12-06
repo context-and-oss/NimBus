@@ -29,6 +29,8 @@ import {
   FAILURE_STATUSES,
   KIND_LABELS,
   NAME_MAX,
+  FIRE_MAX,
+  FIRE_MIN,
   RESOLVE_MAX,
   RESOLVE_MIN,
   SILENCE_MAX,
@@ -305,6 +307,23 @@ export default function AlertRuleFormModal(props: AlertRuleFormModalProps) {
     (k) => availableKinds.includes(k) || (rule !== undefined && kindOf(rule.condition) === k),
   ).map((k) => ({ value: k, label: KIND_LABELS[k] }));
   const counted = draft.kind === "failure_backlog" || draft.kind === "failure_occurrences";
+  const fireField = (
+    <NumberField
+      id="alert-rule-fire"
+      label="Fire after (minutes)"
+      value={draft.fireAfterMinutes}
+      min={FIRE_MIN}
+      max={FIRE_MAX}
+      error={errors.fireAfterMinutes}
+      hint={
+        <>
+          How long the {counted ? "count must stay at or above the threshold" : "condition must hold"} before the rule
+          fires ({FIRE_MIN} to {FIRE_MAX}). 0 fires as soon as it is found.
+        </>
+      }
+      onChange={(fireAfterMinutes) => update({ fireAfterMinutes })}
+    />
+  );
   const resolveField = (
     <NumberField
       id="alert-rule-resolve"
@@ -329,8 +348,9 @@ export default function AlertRuleFormModal(props: AlertRuleFormModalProps) {
       <ModalBody>
         <form id={FORM_ID} noValidate onSubmit={(e) => void save(e)} className="space-y-4">
           <p className="m-0 text-sm text-muted-foreground">
-            The rule fires when its condition holds on {endpointId}, and resolves when the condition has stayed clear for
-            the resolve-after time. Each target gets one notice when the rule starts firing and one when it resolves.
+            The rule fires when its condition has held on {endpointId} for the fire-after time, and resolves when the
+            condition has stayed clear for the resolve-after time. Each target gets one notice when the rule starts
+            firing and one when it resolves.
           </p>
 
           <div>
@@ -454,6 +474,7 @@ export default function AlertRuleFormModal(props: AlertRuleFormModalProps) {
                 onChange={(silenceMinutes) => update({ silenceMinutes })}
               />
             )}
+            {fireField}
             {resolveField}
           </div>
           {draft.kind === "blocked_session" && <FieldError id="alert-rule-blocked-error" text={errors.blocked} />}

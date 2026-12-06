@@ -137,7 +137,7 @@ public class NimBusSubscriberBuilder
     /// Registers a handler for a dynamically-typed event keyed by its string EventTypeId
     /// (e.g. "crm.contact.enriched.v1") with no compiled IEvent class. The factory typically
     /// returns a DelegateEventJsonHandler reading context.MessageContent.EventContent.EventJson.
-    /// Spec 022 — the hosted-subscriber counterpart to AddHandler&lt;TEvent,THandler&gt;.
+    /// The hosted-subscriber counterpart to AddHandler&lt;TEvent,THandler&gt;.
     /// </summary>
     /// <param name="eventTypeId">The wire EventTypeId string (e.g. "crm.contact.enriched.v1"). Must not be null or whitespace.</param>
     /// <param name="handlerFactory">Factory invoked per message to create the handler. Must not be null.</param>
@@ -201,7 +201,7 @@ public class NimBusSubscriberBuilder
     /// Registers a single fallback handler invoked for any event type with no specific
     /// handler. The factory is called once when the <see cref="ISubscriberClient"/> singleton
     /// is resolved, so the same handler instance processes every unmatched message. The
-    /// Mapping Executor uses this to consult the mapping registry per message (spec 023).
+    /// Mapping Executor uses this to consult the mapping registry per message.
     /// Use <see cref="AddScopedDynamicFallbackHandler(Func{IServiceProvider, IEventJsonHandler})"/>
     /// when the handler requires scoped dependencies.
     /// </summary>
@@ -301,7 +301,7 @@ public class NimBusSubscriberBuilder
 
     /// <summary>
     /// Checks every received message against the routing keys <typeparamref name="TEndpoint"/>
-    /// declares (Spec 045 §5): a message whose payload key the endpoint doesn't take, or whose
+    /// declares: a message whose payload key the endpoint doesn't take, or whose
     /// <c>RoutingKey</c> property disagrees with its payload, is dead-lettered instead of handled.
     /// Without this call the check still runs when an <see cref="Core.IPlatform"/> is registered
     /// in the container and holds an endpoint whose id is the subscriber's endpoint.
@@ -319,7 +319,7 @@ public class NimBusSubscriberBuilder
 
     /// <summary>
     /// Checks every received message of an event type that provides a routing key against
-    /// <paramref name="routingKeys"/> (Spec 045 §5). Use when no endpoint class is at hand;
+    /// <paramref name="routingKeys"/>. Use when no endpoint class is at hand;
     /// <see cref="EnforceRoutingKeys{TEndpoint}"/> is preferred.
     /// </summary>
     /// <param name="routingKeys">The keys this subscriber accepts.</param>
@@ -339,8 +339,8 @@ public class NimBusSubscriberBuilder
     }
 
     /// <summary>
-    /// Registers the built-in handler of an unmatched consumer for <typeparamref name="TEvent"/>
-    /// (Spec 045 §6): every message it receives has a key no endpoint claims, or none, and is
+    /// Registers the built-in handler of an unmatched consumer for <typeparamref name="TEvent"/>:
+    /// every message it receives has a key no endpoint claims, or none, and is
     /// dead-lettered with a reason naming the key.
     /// </summary>
     /// <typeparam name="TEvent">The keyed event type.</typeparam>

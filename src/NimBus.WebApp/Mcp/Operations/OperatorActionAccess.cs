@@ -5,7 +5,7 @@ using NimBus.WebApp.Services.Operations;
 
 namespace NimBus.WebApp.Mcp.Operations;
 
-/// <summary>An action the operator MCP tools can take on a message (Spec 035 Phase 2a).</summary>
+/// <summary>An action the operator MCP tools can take on a message.</summary>
 public enum OperatorAction
 {
     /// <summary>Replay the message's latest payload.</summary>
@@ -20,28 +20,34 @@ public enum OperatorAction
     /// <summary>Request an AI classification of the failure.</summary>
     Classify,
 
-    /// <summary>Complete or fail a pending handoff (Spec 035 Phase 3).</summary>
+    /// <summary>Complete or fail a pending handoff.</summary>
     SettleHandoff,
 
-    /// <summary>Reset a session's deferred state and request a drain of its deferred messages (Spec 035 Phase 3).</summary>
+    /// <summary>Reset a session's deferred state and request a drain of its deferred messages.</summary>
     ReprocessDeferred,
 
-    /// <summary>Mark a stale Deferred tracking row Skipped; nothing is removed from the broker (Spec 035 Phase 3).</summary>
+    /// <summary>Mark a stale Deferred tracking row Skipped; nothing is removed from the broker.</summary>
     SkipDeferredTracking,
 
-    /// <summary>Replay the message with an edited payload (Spec 035 Phase 3).</summary>
+    /// <summary>Replay the message with an edited payload.</summary>
     ResubmitWithChanges,
+
+    /// <summary>
+    /// File an approval request: name the fields believed wrong and leave the values
+    /// and the decision to a person. It changes no message.
+    /// </summary>
+    RequestApproval,
 }
 
 /// <summary>
 /// Decides whether the current MCP caller may take an <see cref="OperatorAction"/>. An Entra
 /// caller needs the action's delegated scope; a workload token, which carries app roles and no
 /// <c>scp</c>, qualifies for <see cref="OperatorAction.Classify"/> (recording) with the
-/// <c>Nimbus.Workload.Classify</c> role and the Owner's workload-recording switch (Spec 044 §6.6), and for
+/// <c>Nimbus.Workload.Classify</c> role and the Owner's workload-recording switch, and for
 /// <see cref="OperatorAction.Resubmit"/> with the <c>Nimbus.Workload.Resubmit</c> role, the Owner's
-/// workload-resubmit switch and an available operation journal (Spec 044 Phase 2). Never for
+/// workload-resubmit switch and an available operation journal. Never for
 /// skip. Local development has no scopes. The site Owner's
-/// MCP access policy (Spec 037) must also allow the action, the caller's client and the
+/// MCP access policy must also allow the action, the caller's client and the
 /// endpoint. The endpoint role (Contributor) is checked separately, and again against fresh
 /// access-control lists when a command runs.
 /// </summary>
@@ -53,6 +59,7 @@ public sealed class OperatorActionAccess
     private readonly IMcpAccessPolicyProvider _policies;
     private readonly McpAccessRefusals _refusals;
     private readonly OperatorOperationJournal _journal;
+    private readonly bool _approvalStore;
 
     /// <summary>Creates the check for one request.</summary>
     public OperatorActionAccess(
@@ -61,9 +68,11 @@ public sealed class OperatorActionAccess
         McpOperatorRuntime runtime,
         IMcpAccessPolicyProvider policies,
         McpAccessRefusals refusals,
-        OperatorOperationJournal journal)
+        OperatorOperationJournal journal,
+        IEnumerable<NimBus.MessageStore.Abstractions.IApprovalRequestStore> approvals)
     {
         _journal = journal;
+        _approvalStore = approvals.Any();
         _authorization = authorization;
         _httpContextAccessor = httpContextAccessor;
         _runtime = runtime;
@@ -81,6 +90,8 @@ public sealed class OperatorActionAccess
         OperatorAction.SettleHandoff => McpOperatorPermissions.SettleScope,
         OperatorAction.ReprocessDeferred or OperatorAction.SkipDeferredTracking => McpOperatorPermissions.RecoverScope,
         OperatorAction.ResubmitWithChanges => McpOperatorPermissions.EditScope,
+        // A person's agent that may edit a payload may also ask another person to.
+        OperatorAction.RequestApproval => McpOperatorPermissions.EditScope,
         _ => throw new ArgumentOutOfRangeException(nameof(action), action, null),
     };
 
@@ -91,7 +102,7 @@ public sealed class OperatorActionAccess
         _ => action.ToString().ToLowerInvariant(),
     };
 
-    /// <summary>Whether <paramref name="action"/> is one of the Spec 035 Phase 3 recovery actions.</summary>
+    /// <summary>Whether <paramref name="action"/> is one of the recovery actions.</summary>
     public static bool IsRecovery(OperatorAction action)
         => action is OperatorAction.SettleHandoff or OperatorAction.ReprocessDeferred
             or OperatorAction.SkipDeferredTracking or OperatorAction.ResubmitWithChanges;
@@ -103,6 +114,7 @@ public sealed class OperatorActionAccess
         OperatorAction.ReprocessDeferred => "reprocess_deferred",
         OperatorAction.SkipDeferredTracking => "skip_deferred_tracking",
         OperatorAction.ResubmitWithChanges => "resubmit_with_changes",
+        OperatorAction.RequestApproval => "request_approval",
         _ => action.ToString().ToLowerInvariant(),
     };
 
@@ -133,6 +145,7 @@ public sealed class OperatorActionAccess
                 OperatorAction.Resubmit => $"resubmit requires the delegated {ScopeOf(action)} scope, or for a workload the {McpOperatorPermissions.ResubmitRole} app role with unattended resubmits allowed by an administrator.",
                 OperatorAction.Report => $"report requires the delegated {ScopeOf(action)} scope, or for a workload the {McpOperatorPermissions.AnnotateRole} app role with workload reporting allowed by an administrator.",
                 OperatorAction.Skip => $"skip requires the delegated {ScopeOf(action)} scope. Workload (app-only) tokens cannot skip messages.",
+                OperatorAction.RequestApproval => $"request_approval requires the delegated {ScopeOf(action)} scope, or for a workload the {McpOperatorPermissions.RequestApprovalRole} app role with approval requests allowed by an administrator.",
                 _ => $"{NameOf(action)} requires the delegated {ScopeOf(action)} scope. Workload (app-only) tokens cannot use it.",
             });
         }
@@ -145,14 +158,14 @@ public sealed class OperatorActionAccess
     public bool IsWorkloadFor(OperatorAction action) => !HoldsDelegatedScope(action) && HoldsScope(action);
 
     /// <summary>
-    /// True when the caller is an app-only workload token, so no person is present to say yes
-    /// (Spec 046 §3.3). Local development is always a person.
+    /// True when the caller is an app-only workload token, so no person is present to say yes.
+    /// Local development is always a person.
     /// </summary>
     public bool IsWorkloadCaller
         => _httpContextAccessor.HttpContext?.User is { } user && McpCaller.From(user, _runtime.Mode).IsWorkload;
 
     /// <summary>
-    /// The Owner's limits on unattended resubmits (Spec 044 Phase 2): resubmits per workload
+    /// The Owner's limits on unattended resubmits: resubmits per workload
     /// client in a rolling 24 hours, and unsuccessful workload resubmits per message.
     /// </summary>
     public (int PerDay, int PerMessage) WorkloadResubmitLimits()
@@ -161,6 +174,12 @@ public sealed class OperatorActionAccess
         return (settings?.WorkloadResubmitsPerDay ?? NimBus.MessageStore.States.McpAccessSettings.DefaultWorkloadResubmitsPerDay,
             settings?.WorkloadResubmitsPerMessage ?? NimBus.MessageStore.States.McpAccessSettings.DefaultWorkloadResubmitsPerMessage);
     }
+
+    /// <summary>
+    /// Whether this deployment can take approval requests: it has an approval store,
+    /// and the operation journal that carries an approved request out.
+    /// </summary>
+    public bool ApprovalsAvailable => _approvalStore && _journal.IsAvailable;
 
     /// <summary>True when the access policy allows changes on <paramref name="endpointId"/>.</summary>
     public bool MayChangeOn(string endpointId) => _policies.Current?.MayChangeOn(endpointId) == true;
@@ -192,7 +211,7 @@ public sealed class OperatorActionAccess
             if (HasScope(OperatorAction.Skip)) actions.Add(NameOf(OperatorAction.Skip));
         }
 
-        // Spec 035 Phase 3: recovery for the agent of a person. No workload role admits these.
+        // Recovery for the agent of a person. No workload role admits these.
         if (row.ResolutionStatus == ResolutionStatus.Deferred)
         {
             if (HasScope(OperatorAction.ReprocessDeferred)) actions.Add(NameOf(OperatorAction.ReprocessDeferred));
@@ -206,6 +225,11 @@ public sealed class OperatorActionAccess
         {
             actions.Add(NameOf(OperatorAction.ResubmitWithChanges));
         }
+
+        // On a failed message the caller may name the fields it believes are wrong.
+        // Whether a field is correctable is the endpoint Owner's setting, checked on the request.
+        if (ApprovalsAvailable && OperatorCommandCoordinator.IsActionable(row, OperatorChannel.Mcp) && HasScope(OperatorAction.RequestApproval))
+            actions.Add(NameOf(OperatorAction.RequestApproval));
 
         if (HasScope(OperatorAction.Report)) actions.Add(NameOf(OperatorAction.Report));
         if (classificationAvailable && HasScope(OperatorAction.Classify)
@@ -233,6 +257,7 @@ public sealed class OperatorActionAccess
             .Where(action => action != OperatorAction.Classify || classificationAvailable)
             // An edited payload also needs PiiReader.
             .Where(action => action != OperatorAction.ResubmitWithChanges || access.IsPiiReader)
+            .Where(action => action != OperatorAction.RequestApproval || ApprovalsAvailable)
             .Where(HasScope)
             .Select(NameOf)
             .ToList();
@@ -270,18 +295,21 @@ public sealed class OperatorActionAccess
 
         return action switch
         {
-            // Spec 044 §6.6: an unattended workload may record classifications when it holds the
+            // An unattended workload may record classifications when it holds the
             // Nimbus.Workload.Classify app role and the Owner allows workload recording. It changes no message.
             OperatorAction.Classify => _policies.Current?.AllowsWorkloadClassification == true
                 && McpOperatorPermissions.IsWorkloadWithRole(user, McpOperatorPermissions.ClassifyRole),
-            // Spec 044 Phase 2: an unattended workload may resubmit with the Nimbus.Workload.Resubmit app role
+            // An unattended workload may resubmit with the Nimbus.Workload.Resubmit app role
             // while the Owner allows it and the journal can record, budget and cap the command.
             OperatorAction.Resubmit => _policies.Current?.AllowsWorkloadResubmit == true
                 && _journal.IsAvailable
                 && McpOperatorPermissions.IsWorkloadWithRole(user, McpOperatorPermissions.ResubmitRole),
-            // Spec 044 Phase 3: marking reported changes nothing on the bus.
+            // Marking reported changes nothing on the bus.
             OperatorAction.Report => _policies.Current?.AllowsWorkloadAnnotation == true
                 && McpOperatorPermissions.IsWorkloadWithRole(user, McpOperatorPermissions.AnnotateRole),
+            // A request changes no message; a person decides.
+            OperatorAction.RequestApproval => _policies.Current?.AllowsWorkloadApprovalRequests == true
+                && McpOperatorPermissions.IsWorkloadWithRole(user, McpOperatorPermissions.RequestApprovalRole),
             _ => false,
         };
     }

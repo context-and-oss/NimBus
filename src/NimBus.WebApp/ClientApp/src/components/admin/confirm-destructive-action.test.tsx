@@ -45,7 +45,7 @@ describe("ConfirmDestructiveAction", () => {
     expect(screen.getByRole("button", { name: "Delete" }).className).toMatch(/red|danger/);
   });
 
-  // Spec 038 §6.4: Recovery operations replay messages; they are confirmed but not "destructive".
+  // Recovery operations replay messages; they are confirmed but not "destructive".
   it("uses a primary button and no undo warning for a recovery operation", () => {
     renderDialog({ confirmLabel: "Resubmit", tone: "primary" });
 

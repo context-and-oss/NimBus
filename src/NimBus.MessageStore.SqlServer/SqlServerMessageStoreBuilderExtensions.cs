@@ -82,6 +82,14 @@ public static class SqlServerMessageStoreBuilderExtensions
                 var upgradeTimeout = configuration.GetValue<int?>(SqlServerMessageStoreOptions.SchemaUpgradeTimeoutKey);
                 if (upgradeTimeout is not null)
                     options.SchemaUpgradeTimeoutSeconds = upgradeTimeout.Value;
+
+                var healthCacheDuration = configuration.GetValue<TimeSpan?>(SqlServerMessageStoreOptions.HealthCheckCacheDurationKey);
+                if (healthCacheDuration is not null)
+                    options.HealthCheckCacheDuration = healthCacheDuration.Value;
+
+                var healthTimeout = configuration.GetValue<TimeSpan?>(SqlServerMessageStoreOptions.HealthCheckTimeoutKey);
+                if (healthTimeout is not null)
+                    options.HealthCheckTimeout = healthTimeout.Value;
             })
             .Configure(configure)
             .Validate(o => !string.IsNullOrWhiteSpace(o.ConnectionString),
@@ -93,11 +101,15 @@ public static class SqlServerMessageStoreBuilderExtensions
                 $"SqlServerMessageStoreOptions.RetentionInterval ('{SqlServerMessageStoreOptions.RetentionIntervalKey}') must be greater than zero and at most 49 days.")
             .Validate(o => o.SchemaUpgradeTimeoutSeconds >= 0,
                 $"SqlServerMessageStoreOptions.SchemaUpgradeTimeoutSeconds ('{SqlServerMessageStoreOptions.SchemaUpgradeTimeoutKey}') must be zero (no limit) or a number of seconds.")
+            .Validate(o => o.HealthCheckCacheDuration >= TimeSpan.Zero,
+                $"SqlServerMessageStoreOptions.HealthCheckCacheDuration ('{SqlServerMessageStoreOptions.HealthCheckCacheDurationKey}') can't be negative.")
+            .Validate(o => o.HealthCheckTimeout > TimeSpan.Zero,
+                $"SqlServerMessageStoreOptions.HealthCheckTimeout ('{SqlServerMessageStoreOptions.HealthCheckTimeoutKey}') must be greater than zero.")
             .ValidateOnStart();
 
         services.TryAddSingleton<SqlServerSchemaReadiness>();
 
-        // Retention periods (Spec 050): SQL Server keeps everything unless a period is pinned in
+        // Retention periods: SQL Server keeps everything unless a period is pinned in
         // host configuration (NimBus:Retention:*). Read once; an invalid pin fails the host that
         // resolves it, which is the one running the cleanup.
         services.TryAddSingleton(sp =>
@@ -135,6 +147,8 @@ public static class SqlServerMessageStoreBuilderExtensions
             (IAlertRuleStore)sp.GetRequiredService<INimBusMessageStore>());
         services.AddSingleton<IAlertSignalStore>(sp =>
             (IAlertSignalStore)sp.GetRequiredService<INimBusMessageStore>());
+        services.AddSingleton<IApprovalRequestStore>(sp =>
+            (IApprovalRequestStore)sp.GetRequiredService<INimBusMessageStore>());
 
         services.AddSingleton<IStorageProviderRegistration>(_ => new SqlServerStorageProviderRegistration());
         services.AddSingleton<IStorageProviderCapabilities>(_ => new SqlServerStorageProviderCapabilities());
@@ -146,7 +160,7 @@ public static class SqlServerMessageStoreBuilderExtensions
     }
 
     /// <summary>
-    /// Registers the SQL Server retention cleanup (Spec 050): a hosted service that, once per
+    /// Registers the SQL Server retention cleanup: a hosted service that, once per
     /// <see cref="SqlServerMessageStoreOptions.RetentionInterval"/>, deletes the rows whose
     /// retention period ran out, with the periods of <see cref="RetentionPolicy"/>. On SQL Server
     /// every period is unlimited until it is pinned in <c>NimBus:Retention:*</c>, so by default

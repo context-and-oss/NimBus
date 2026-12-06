@@ -3,6 +3,12 @@ import { promisify } from "node:util";
 
 const execute = promisify(execFile);
 
+/**
+ * A store with claiming (the SQL Server outbox) logs "Outbox dispatch attempt {n} of {max} failed for
+ * message …"; a store without it logs "Outbox dispatch failed for message …". Either is a real failure.
+ */
+const outboxDispatchFailure = /Outbox dispatch (?:attempt \S+ of \S+ )?failed for message/;
+
 /** Read real dispatcher failures without changing the receiving application. */
 export async function outboxFailureLog(session: string): Promise<string | null> {
   const appHost = process.env.E2E_APPHOST;
@@ -10,7 +16,7 @@ export async function outboxFailureLog(session: string): Promise<string | null> 
   const { stdout } = await execute(process.platform === "win32" ? "aspire.exe" : "aspire",
     ["logs", "erp-api", "--apphost", appHost, "--search", session, "--format", "Json", "--non-interactive"],
     { timeout: 30_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
-  return stdout.includes("Outbox dispatch failed for message") && stdout.includes(session) ? stdout : null;
+  return outboxDispatchFailure.test(stdout) && stdout.includes(session) ? stdout : null;
 }
 
 /** Only the two demo adapters can be interrupted, and only with an explicit AppHost. */

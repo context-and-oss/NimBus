@@ -9,7 +9,7 @@ namespace NimBus.Extensions.Notifications.Tests;
 [TestClass]
 public class NotificationRegistrationTests
 {
-    // ── AC 8: the spec's literal snippet compiles and resolves channels + router ──
+    // ── AC 8: the documented snippet compiles and resolves channels + router ──
 
     [TestMethod]
     public void AddNimBusNotifications_SpecSnippet_ResolvesAllChannelsAndRouter()

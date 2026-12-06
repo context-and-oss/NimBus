@@ -35,6 +35,7 @@ public static class CosmosContainerDefaults
             "eventreports", "accesscontrol", "Metadata", "inbox",
             "settings", "servicehealth", "heartbeatuptimedays", "heartbeatgaps",
             "endpointacknowledgements", "operatoroperations", "alertrules",
+            "approvalrequests",
         };
 
     /// <summary>Throws when <paramref name="endpointId"/> is null, empty, or a reserved container id.</summary>

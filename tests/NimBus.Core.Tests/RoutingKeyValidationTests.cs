@@ -10,7 +10,7 @@ using NimBus.Core.Messages.PII;
 
 namespace NimBus.Core.Tests;
 
-/// <summary>Spec 045 §7 and §8: the routing-key rules of <see cref="PlatformValidation"/>.</summary>
+/// <summary>The routing-key rules of <see cref="PlatformValidation"/>.</summary>
 [TestClass]
 public class RoutingKeyValidationTests
 {
@@ -209,7 +209,7 @@ public class RoutingKeyValidationTests
         Assert.AreEqual(0, errors.Count, string.Join(System.Environment.NewLine, errors));
     }
 
-    // ── Commands (§7) ──────────────────────────────────────────────
+    // ── Commands ──────────────────────────────────────────────
 
     [TestMethod]
     public void AKeyedCommand_WithOneConsumerPerKeyAndOneUnmatched_IsValid()

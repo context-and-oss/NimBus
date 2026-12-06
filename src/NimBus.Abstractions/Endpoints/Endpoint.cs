@@ -53,7 +53,7 @@ public abstract class Endpoint : IEndpoint
 
     /// <summary>
     /// Register endpoint as consumer of <typeparamref name="TEvent"/> for the given routing keys
-    /// only (Spec 045). Messages whose key the endpoint doesn't claim are not forwarded to it.
+    /// only. Messages whose key the endpoint doesn't claim are not forwarded to it.
     /// </summary>
     /// <param name="routingKeys">One or more keys, each 1 to 64 characters from <c>[A-Za-z0-9_.-]</c>.</param>
     /// <exception cref="ArgumentException">No key is given, or a key is empty or malformed.</exception>
@@ -79,7 +79,7 @@ public abstract class Endpoint : IEndpoint
     }
 
     /// <summary>
-    /// Register endpoint as the unmatched consumer of <typeparamref name="TEvent"/> (Spec 045):
+    /// Register endpoint as the unmatched consumer of <typeparamref name="TEvent"/>:
     /// it receives the messages whose routing key no consumer claims, and those with no key.
     /// </summary>
     protected void ConsumesUnmatched<TEvent>()

@@ -5,7 +5,7 @@ using NimBus.MessageStore.States;
 namespace NimBus.Alerts;
 
 /// <summary>
-/// One notice of an alert rule's transition (Spec 053): the rule opened or resolved. The same
+/// One notice of an alert rule's transition: the rule opened or resolved. The same
 /// notice id is sent on every retry, so a receiver can drop a duplicate.
 /// </summary>
 /// <param name="NoticeId"><c>&lt;ruleId&gt;:&lt;transitionSeq&gt;:&lt;targetId&gt;</c>.</param>
@@ -18,6 +18,7 @@ namespace NimBus.Alerts;
 /// <param name="Condition">The rule's condition when the transition happened.</param>
 /// <param name="SinceUtc">When the announced status began.</param>
 /// <param name="WebUiUrl">The endpoint's failed messages in the WebApp, filtered like the rule, when the WebApp's URL is known.</param>
+/// <param name="FireAfterMinutes">How long the condition must hold before the rule fires; 0 when it fires at once.</param>
 public sealed record AlertRuleNotice(
     string NoticeId,
     string RuleId,
@@ -28,7 +29,8 @@ public sealed record AlertRuleNotice(
     int? Value,
     AlertRuleCondition Condition,
     DateTime SinceUtc,
-    string? WebUiUrl)
+    string? WebUiUrl,
+    int FireAfterMinutes = 0)
 {
     /// <summary>"Firing" or "Resolved", as the notice reports it.</summary>
     public string StatusName => Status == AlertRuleStatus.Firing ? "Firing" : "Resolved";
@@ -93,6 +95,18 @@ public static class AlertRuleText
                 AppendFilters(text, condition, statuses: true);
                 return text.ToString();
         }
+    }
+
+    /// <summary>
+    /// The condition in words with the time it must hold before the rule fires, for example
+    /// <c>5 or more failed events, held for 10 min</c>; just the condition when the rule fires at once.
+    /// </summary>
+    /// <param name="condition">The condition.</param>
+    /// <param name="fireAfterMinutes">The rule's fire-after time.</param>
+    public static string DescribeCondition(AlertRuleCondition condition, int fireAfterMinutes)
+    {
+        var text = DescribeCondition(condition);
+        return fireAfterMinutes > 0 ? $"{text}, held for {Duration(fireAfterMinutes)}" : text;
     }
 
     /// <summary>What a notice's value is: failed events, failures in the window, or minutes.</summary>

@@ -1,80 +1,60 @@
-using System.Diagnostics.CodeAnalysis;
 using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using NimBus.HealthChecks;
 
 namespace NimBus.MessageStore.HealthChecks;
 
 /// <summary>
 /// Readiness check for the Cosmos DB account. The account round-trip is cached
-/// (healthy and unhealthy alike) for 30 seconds so frequent <c>/ready</c> probes
-/// don't each pay a <see cref="CosmosClient.ReadAccountAsync"/> call. Requires a
-/// singleton registration (see <see cref="HealthCheckExtensions.AddCosmosDbHealthCheck"/>)
+/// (healthy and unhealthy alike) for <see cref="CosmosDbHealthCheckOptions.CacheDuration"/>
+/// (30 seconds by default) so frequent <c>/ready</c> probes don't each pay a
+/// <see cref="CosmosClient.ReadAccountAsync"/> call, and a read that runs past
+/// <see cref="CosmosDbHealthCheckOptions.Timeout"/> reports Unhealthy. Requires a
+/// singleton registration (see <see cref="HealthCheckExtensions.AddCosmosDbHealthCheck(Microsoft.Extensions.DependencyInjection.IHealthChecksBuilder)"/>)
 /// — a per-probe instance would defeat the cache.
 /// </summary>
-[SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "The SemaphoreSlim never allocates a wait handle (AvailableWaitHandle is unused), and the check is a process-lifetime singleton.")]
 public class CosmosDbHealthCheck : IHealthCheck
 {
-    private static readonly TimeSpan CacheDuration = TimeSpan.FromSeconds(30);
-
     private readonly CosmosClient _client;
-    private readonly TimeProvider _timeProvider;
-    private readonly SemaphoreSlim _refreshLock = new(1, 1);
-    private CachedResult? _cached;
+    private readonly CachedHealthProbe _cache;
 
+    /// <summary>Creates the check with the default options and the system clock.</summary>
+    /// <param name="client">The Cosmos DB client.</param>
     public CosmosDbHealthCheck(CosmosClient client)
         : this(client, TimeProvider.System)
     {
     }
 
+    /// <summary>Creates the check with the default options.</summary>
+    /// <param name="client">The Cosmos DB client.</param>
+    /// <param name="timeProvider">The clock for the cache and the timeout.</param>
     public CosmosDbHealthCheck(CosmosClient client, TimeProvider timeProvider)
+        : this(client, new CosmosDbHealthCheckOptions(), timeProvider)
+    {
+    }
+
+    /// <summary>Creates the check with the given options.</summary>
+    /// <param name="client">The Cosmos DB client.</param>
+    /// <param name="options">The cache duration and the timeout.</param>
+    /// <param name="timeProvider">The clock for the cache and the timeout.</param>
+    public CosmosDbHealthCheck(CosmosClient client, CosmosDbHealthCheckOptions options, TimeProvider timeProvider)
     {
         _client = client ?? throw new ArgumentNullException(nameof(client));
-        _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(timeProvider);
+        _cache = new CachedHealthProbe(options.CacheDuration, options.Timeout, timeProvider);
     }
 
-    public async Task<HealthCheckResult> CheckHealthAsync(
+    /// <inheritdoc />
+    public Task<HealthCheckResult> CheckHealthAsync(
         HealthCheckContext context,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        _cache.GetAsync(ReadAccountAsync, "Cosmos DB is not accessible.", cancellationToken);
+
+    // ReadAccountAsync takes no cancellation token; the cache stops waiting at the timeout.
+    private async Task<HealthCheckResult> ReadAccountAsync(CancellationToken cancellationToken)
     {
-        var cached = _cached;
-        if (cached is not null && !IsExpired(cached))
-        {
-            return cached.Result;
-        }
-
-        // Single-flight: concurrent probes wait for one refresh instead of each
-        // issuing their own account read.
-        await _refreshLock.WaitAsync(cancellationToken);
-        try
-        {
-            cached = _cached;
-            if (cached is not null && !IsExpired(cached))
-            {
-                return cached.Result;
-            }
-
-            HealthCheckResult result;
-            try
-            {
-                var response = await _client.ReadAccountAsync();
-                result = HealthCheckResult.Healthy($"Cosmos DB is accessible. Account: {response.Id}");
-            }
-            catch (Exception ex)
-            {
-                result = HealthCheckResult.Unhealthy("Cosmos DB is not accessible.", ex);
-            }
-
-            _cached = new CachedResult(result, _timeProvider.GetTimestamp());
-            return result;
-        }
-        finally
-        {
-            _refreshLock.Release();
-        }
+        var response = await _client.ReadAccountAsync();
+        return HealthCheckResult.Healthy($"Cosmos DB is accessible. Account: {response.Id}");
     }
-
-    private bool IsExpired(CachedResult cached) =>
-        _timeProvider.GetElapsedTime(cached.Timestamp) >= CacheDuration;
-
-    private sealed record CachedResult(HealthCheckResult Result, long Timestamp);
 }

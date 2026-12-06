@@ -45,6 +45,7 @@ internal sealed partial class SqlServerSchemaInitializer : IHostedService
         "OperatorOperations",
         "AlertRules",
         "AlertRuleEvaluator",
+        "ApprovalRequests",
     };
 
     private static readonly string[] RequiredViews =

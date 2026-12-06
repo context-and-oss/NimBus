@@ -8,7 +8,7 @@ afterEach(() => {
 });
 
 describe("TopologyMiniMap", () => {
-  it("shows a routing label under each consumer that has one (Spec 045)", () => {
+  it("shows a routing label under each consumer that has one", () => {
     render(
       <MemoryRouter>
         <TopologyMiniMap

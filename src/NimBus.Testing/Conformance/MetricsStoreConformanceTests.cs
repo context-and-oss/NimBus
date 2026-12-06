@@ -93,14 +93,14 @@ public abstract class MetricsStoreConformanceTests
         Assert.AreEqual(Id("msg-insight"), row.MessageId);
         // With EventId it forms the stored event id ({EventId}_{SessionId}) that GetEventsByIds needs.
         Assert.AreEqual("session-1", row.SessionId);
-        // Spec 044 Phase 3: the publisher, for grouping source-data failures by source.
+        // The publisher, for grouping source-data failures by source.
         Assert.AreEqual(Id("publisher"), row.OriginatingFrom);
     }
 
     [TestMethod]
     public async Task GetFailedMessageInsights_rows_resolve_their_current_event_through_the_stored_id()
     {
-        // Spec 043 §4.3: the drill-down reads current status with GetEventsByIds, which is only
+        // The drill-down reads current status with GetEventsByIds, which is only
         // guaranteed for stored ids ({EventId}_{SessionId}); a bare EventId finds nothing on Cosmos.
         var store = CreateStore();
         var from = DateTime.UtcNow.AddHours(-1);
@@ -120,7 +120,7 @@ public abstract class MetricsStoreConformanceTests
     [TestMethod]
     public async Task GetFailedMessageInsights_returns_one_row_per_failed_attempt_with_its_message_id()
     {
-        // Spec 043 §4.1: the counting unit is a failed attempt, identified by its exact MessageId,
+        // The counting unit is a failed attempt, identified by its exact MessageId,
         // so an event that failed twice yields two rows that classifications can join to.
         var store = CreateStore();
         var from = DateTime.UtcNow.AddHours(-1);
@@ -172,7 +172,7 @@ public abstract class MetricsStoreConformanceTests
     }
 
     [TestMethod]
-    public async Task GetEventTypeTimeSeriesMetrics_buckets_published_counts_by_event_type()
+    public async Task GetEventTypeTimeSeriesMetrics_buckets_message_type_counts_by_event_type()
     {
         var store = CreateStore();
         // +65min keeps this test's messages a full hour bucket away from
@@ -191,8 +191,9 @@ public abstract class MetricsStoreConformanceTests
 
         await store.StoreMessage(SampleMessage(Id("evt-et-1"), Id("msg-et-1"), MessageType.EventRequest, bucketTime, endpointId: receiver, fromAddress: publisher, eventTypeId: eventTypeId));
         await store.StoreMessage(SampleMessage(Id("evt-et-2"), Id("msg-et-2"), MessageType.EventRequest, bucketTime, endpointId: receiver, fromAddress: publisher, eventTypeId: eventTypeId));
-        // Non-published outcome in the same window must not count.
+        // Outcomes count as handled / failed, never toward the published total.
         await store.StoreMessage(SampleMessage(Id("evt-et-3"), Id("msg-et-3"), MessageType.ResolutionResponse, bucketTime, endpointId: receiver, fromAddress: publisher, eventTypeId: eventTypeId));
+        await store.StoreMessage(SampleMessage(Id("evt-et-4"), Id("msg-et-4"), MessageType.ErrorResponse, bucketTime, endpointId: receiver, fromAddress: publisher, eventTypeId: eventTypeId));
 
         var result = await store.GetEventTypeTimeSeriesMetrics(from, from.AddHours(2), substringLength: 13, bucketLabel: "hour");
         var entry = result.Series.Single(s => s.EventTypeId == eventTypeId);
@@ -201,6 +202,31 @@ public abstract class MetricsStoreConformanceTests
         Assert.AreEqual(2, entry.Total);
         var bucket = entry.DataPoints.Single(dp => dp.Timestamp == bucketKey);
         Assert.AreEqual(2, bucket.Published);
+        Assert.AreEqual(1, bucket.Handled);
+        Assert.AreEqual(1, bucket.Failed);
+    }
+
+    [TestMethod]
+    public async Task GetEventTypeTimeSeriesMetrics_includes_types_with_only_outcomes_in_the_window()
+    {
+        var store = CreateStore();
+        // Same hour-away offset as the bucket test above; this type was published before the window.
+        var from = DateTime.UtcNow.AddMinutes(65);
+        var bucketTime = from.AddMinutes(1);
+        var receiver = Id("receiver");
+        var eventTypeId = Id("OrderShipped");
+
+        await store.StoreMessage(SampleMessage(Id("evt-eto-1"), Id("msg-eto-1"), MessageType.EventRequest, from.AddMinutes(-30), endpointId: receiver, eventTypeId: eventTypeId));
+        await store.StoreMessage(SampleMessage(Id("evt-eto-2"), Id("msg-eto-2"), MessageType.ErrorResponse, bucketTime, endpointId: receiver, eventTypeId: eventTypeId));
+
+        var result = await store.GetEventTypeTimeSeriesMetrics(from, from.AddHours(2), substringLength: 13, bucketLabel: "hour");
+        var entry = result.Series.Single(s => s.EventTypeId == eventTypeId);
+
+        Assert.AreEqual(0, entry.Total);
+        var bucket = entry.DataPoints.Single();
+        Assert.AreEqual(0, bucket.Published);
+        Assert.AreEqual(0, bucket.Handled);
+        Assert.AreEqual(1, bucket.Failed);
     }
 
     [TestMethod]

@@ -3,9 +3,7 @@ import * as api from "api-client";
 import moment from "moment";
 import { Button } from "components/ui/button";
 import { Checkbox } from "components/ui/checkbox";
-import { type ComboboxOption } from "components/ui/combobox";
 import CustomRangeForm from "components/common/custom-range-form";
-import { Select } from "components/ui/select";
 import {
   AddFilterIcon,
   ChevronDown,
@@ -124,6 +122,8 @@ export interface FailedFilterPillsProps {
   value: FailedFilterValues;
   /** Per-status counts shown in the status pill. */
   statusCounts?: Partial<Record<string, number>>;
+  /** Shows the "View as" (items/table) pill. Only applies on the Failures tab. */
+  showViewAs?: boolean;
   /** Applies a change to the filter. */
   onApply: (patch: Partial<FailedFilterValues>) => void;
   onReset: () => void;
@@ -136,6 +136,7 @@ export interface FailedFilterPillsProps {
 export default function FailedFilterPills({
   value,
   statusCounts,
+  showViewAs = true,
   onApply,
   onReset,
 }: FailedFilterPillsProps) {
@@ -169,39 +170,41 @@ export default function FailedFilterPills({
         <ChevronDown />
       </PillPopover>
 
-      <PillPopover
-        label="View as"
-        content={(close) => (
-          <div className="flex min-w-[180px] flex-col">
-            {[
-              ["items", "Individual items"],
-              ["table", "Table"],
-            ].map(([key, text]) => (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={value.display === key}
-                onClick={() => {
-                  onApply({ display: key });
-                  close();
-                }}
-                className={cn(
-                  "rounded-nb-sm px-2.5 py-1.5 text-left hover:bg-muted",
-                  value.display === key && "font-bold text-primary-700",
-                )}
-              >
-                {text}
-              </button>
-            ))}
-          </div>
-        )}
-      >
-        View as:{" "}
-        <b className="font-bold">
-          {value.display === "table" ? "Table" : "Individual items"}
-        </b>
-        <ChevronDown />
-      </PillPopover>
+      {showViewAs && (
+        <PillPopover
+          label="View as"
+          content={(close) => (
+            <div className="flex min-w-[180px] flex-col">
+              {[
+                ["items", "Individual items"],
+                ["table", "Table"],
+              ].map(([key, text]) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={value.display === key}
+                  onClick={() => {
+                    onApply({ display: key });
+                    close();
+                  }}
+                  className={cn(
+                    "rounded-nb-sm px-2.5 py-1.5 text-left hover:bg-muted",
+                    value.display === key && "font-bold text-primary-700",
+                  )}
+                >
+                  {text}
+                </button>
+              ))}
+            </div>
+          )}
+        >
+          View as:{" "}
+          <b className="font-bold">
+            {value.display === "table" ? "Table" : "Individual items"}
+          </b>
+          <ChevronDown />
+        </PillPopover>
+      )}
 
       <PillPopover
         label="Status"
@@ -335,9 +338,15 @@ export function FailedSearchBox({ value, onApply }: FailedSearchBoxProps) {
   const [draft, setDraft] = React.useState(applied);
   React.useEffect(() => setDraft(applied), [applied]);
   const submit = (text: string) => onApply(parseSearchQuery(text));
+  const dirty = draft.trim() !== applied.trim();
 
   return (
-    <div className="flex h-10 items-center gap-2.5 rounded-nb-sm border border-border-strong bg-card px-3 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary-200">
+    <div
+      className={cn(
+        "flex h-10 items-center gap-2 rounded-nb-sm border bg-card pl-3 pr-1.5 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary-200",
+        dirty ? "border-primary" : "border-border-strong",
+      )}
+    >
       <svg
         width="16"
         height="16"
@@ -363,16 +372,28 @@ export function FailedSearchBox({ value, onApply }: FailedSearchBoxProps) {
         placeholder="Search error text, e.g. 503 or timeout, or event:… message:… session:… (a bare GUID finds an event)"
         className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground outline-hidden placeholder:text-muted-foreground"
       />
-      {applied && (
+      {(applied || draft) && (
         <button
           type="button"
           aria-label="Clear search"
-          onClick={() => submit("")}
-          className="text-[12.5px] font-semibold text-muted-foreground hover:text-foreground"
+          onClick={() => {
+            setDraft("");
+            submit("");
+          }}
+          className="px-1.5 text-[12.5px] font-semibold text-muted-foreground hover:text-foreground"
         >
           Clear
         </button>
       )}
+      <Button
+        size="xs"
+        variant={dirty ? "solid" : "outline"}
+        colorScheme={dirty ? "primary" : "gray"}
+        onClick={() => submit(draft)}
+        title={dirty ? "Apply search query" : "Re-run search"}
+      >
+        Search
+      </Button>
     </div>
   );
 }

@@ -30,7 +30,7 @@ using SearchResponse = NimBus.WebApp.ManagementApi.SearchResponse;
 namespace NimBus.WebApp.Tests.Mcp;
 
 /// <summary>
-/// Spec 044 Phase 1 over the real MCP pipeline: an agent reads the evidence, records its answers
+/// Classification over the real MCP pipeline: an agent reads the evidence, records its answers
 /// and finds what is classified, through the real recorder with no provider configured.
 /// </summary>
 [TestClass]
@@ -100,6 +100,36 @@ public class AgentClassificationToolsTests
         var evidence = await CallAsync(client, "nimbus_get_failure_evidence", new() { ["endpointId"] = Endpoint, ["eventId"] = EventId });
 
         Assert.AreEqual(0, evidence.GetProperty("recordBindings").GetArrayLength());
+        Assert.AreEqual(0, evidence.GetProperty("correctionSettings").GetArrayLength());
+    }
+
+    [TestMethod]
+    public async Task Evidence_returns_the_correction_settings_of_its_event_type_only_with_their_evidence_source()
+    {
+        await using var host = await StartAsync(new McpTestHost.StubAccess());
+        await SeedFailureAsync(host);
+        await host.Get<InMemoryMessageStore>().SetEndpointMetadata(new EndpointMetadata
+        {
+            EndpointId = Endpoint,
+            RecordBindings = [new RecordBinding { EventTypeId = "CustomerChanged", PayloadPath = "$.customerId", Entity = "customer" }],
+            CorrectionSettings =
+            [
+                new CorrectionSetting { EventTypeId = "CustomerChanged", PayloadPath = "$.countryCode", EvidenceRecordPath = "$.customerId", EvidenceField = "country" },
+                new CorrectionSetting { EventTypeId = "CustomerChanged", PayloadPath = "$.name" },
+                new CorrectionSetting { EventTypeId = "OrderPlaced", PayloadPath = "$.total" },
+            ],
+        });
+        await using var client = await host.CreateClientAsync();
+
+        var evidence = await CallAsync(client, "nimbus_get_failure_evidence", new() { ["endpointId"] = Endpoint, ["eventId"] = EventId });
+
+        var settings = evidence.GetProperty("correctionSettings").EnumerateArray().ToList();
+        Assert.AreEqual(2, settings.Count);
+        var country = settings.Single(s => s.GetProperty("payloadPath").GetString() == "$.countryCode");
+        Assert.AreEqual("customer", country.GetProperty("evidence").GetProperty("entity").GetString());
+        Assert.AreEqual("country", country.GetProperty("evidence").GetProperty("field").GetString());
+        var name = settings.Single(s => s.GetProperty("payloadPath").GetString() == "$.name");
+        Assert.IsFalse(name.TryGetProperty("evidence", out var none) && none.ValueKind != JsonValueKind.Null);
     }
 
     [TestMethod]

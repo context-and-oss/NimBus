@@ -47,7 +47,7 @@ Each endpoint topic carries:
   here as well as on the consumer;
 - **`Deferred`** (sessions on) and **`DeferredProcessor`** (sessions off);
 - **`AgentDyn-{target}`** forwarders for any dynamically-typed events declared as
-  `DynamicForward`s (spec 022).
+  `DynamicForward`s.
 
 So one bad publishing run on `CrmEndpoint` inflates the `ErpEndpoint`
 subscription on `CrmEndpoint` *and* the `Resolver` subscription on `CrmEndpoint`
@@ -81,7 +81,8 @@ To close it, Purge sets `UserMetadata` to the purge marker
 update that activates the paused subscription. `nb topology apply` leaves a
 forwarder that carries the marker and has its destination detached alone, as it
 does a paused forwarder: no update, delete or recreate, only its rules are
-re-ensured. A session-flag mismatch still recreates it. When the drain ends,
+re-ensured. A session-flag mismatch makes `nb topology apply` stop instead, unless
+the subscription is named with `--recreate-subscription`. When the drain ends,
 including when it fails, the same update that restores the paused status puts the
 original `UserMetadata` back, or empty if there was none or it was itself a
 leftover marker. A subscription that was already Active is not marked.
@@ -119,7 +120,7 @@ choices. If more messages exist, the dialog marks the snapshot as truncated;
 replay the snapshot and repeat the operation for the next batch. Each request has
 a 180-second server budget.
 
-Replay keeps the message ID (Spec 030 §5.7: the tracking store's stale-write guard
+Replay keeps the message ID (the tracking store's stale-write guard
 recognises a replayed copy that lands after its own outcome only by that id) and
 preserves the body, session, correlation, reply, content and ordinary application
 metadata. It removes the broker dead-letter fields and `ThrottleRetryCount`, so a

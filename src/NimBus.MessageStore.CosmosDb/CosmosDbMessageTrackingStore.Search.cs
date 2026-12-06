@@ -21,13 +21,12 @@ internal sealed partial class CosmosDbMessageTrackingStore
     public async Task<SearchResponse> GetEventsByFilter(EventFilter filter, string continuationToken,
         int maxSearchItemsCount)
     {
-        var container = await _getEndpointContainer(filter.EndPointId!);
-        var requestOptions = new QueryRequestOptions
-            { MaxItemCount = PaginationLimits.Resolve(maxSearchItemsCount) };
-        var queryable = container
-            .GetItemLinqQueryable<EventDbo>(true,
-                String.IsNullOrEmpty(continuationToken) ? null : continuationToken,
-                requestOptions);
+        var endpointId = filter.EndPointId!;
+        var container = await _getEndpointContainer(endpointId);
+        var pageSize = PaginationLimits.Resolve(maxSearchItemsCount);
+        var position = FilterPagePosition(continuationToken, endpointId);
+        var requestOptions = new QueryRequestOptions { MaxItemCount = pageSize };
+        var queryable = container.GetItemLinqQueryable<EventDbo>(true, position.Token, requestOptions);
         var query = ApplyEventFilter(queryable.Where(x => true), filter);
 
         if (filter.ResolutionStatus != null && filter.ResolutionStatus.Count != 0)
@@ -38,17 +37,34 @@ internal sealed partial class CosmosDbMessageTrackingStore
             .ToFeedIterator();
         result = CosmosExceptionTranslation.Wrap(result, _logger);
         var events = new List<UnresolvedEvent>();
+        var pageToken = position.Token;
         var token = "";
-        var effectiveLimit = PaginationLimits.Resolve(maxSearchItemsCount);
-        while (result.HasMoreResults && events.Count <= effectiveLimit)
+        var skip = position.Skip;
+        while (result.HasMoreResults)
         {
             var eventDbo = await result.ReadNextAsync();
             token = eventDbo.ContinuationToken;
+            var index = 0;
             foreach (var queryResult in eventDbo)
             {
-                if (WithinDateBounds(filter, queryResult.Event))
+                if (index >= skip && WithinDateBounds(filter, queryResult.Event))
+                {
+                    // MaxItemCount is only a hint: on Linux the SDK takes the query plan from the
+                    // gateway, and the Cosmos emulator then answers this ORDER BY query with every
+                    // row in one page. Stop at pageSize and resume inside this Cosmos page. A
+                    // page within MaxItemCount keeps Cosmos's own token, which (unlike a row
+                    // offset) still resumes correctly when the caller deletes the rows it was given.
+                    if (events.Count == pageSize)
+                        return new SearchResponse { Events = events, ContinuationToken = PositionInPage(endpointId, pageToken, index) };
+
                     events.Add(ToSearchResult(queryResult));
+                }
+
+                index++;
             }
+
+            skip = 0;
+            pageToken = token;
 
             // A page holding only rows just outside the date bounds leaves nothing to show yet.
             if (events.Count > 0)
@@ -58,6 +74,26 @@ internal sealed partial class CosmosDbMessageTrackingStore
         }
 
         return new SearchResponse { Events = events, ContinuationToken = token };
+    }
+
+    // Where a GetEventsByFilter page resumes: a raw Cosmos continuation token, or a position inside
+    // a Cosmos page that held more rows than were requested (see PositionInPage).
+    private static FailedEventPageCursor.SourcePosition FilterPagePosition(string? continuationToken, string endpointId)
+    {
+        if (string.IsNullOrEmpty(continuationToken))
+            return new FailedEventPageCursor.SourcePosition(null, 0, false);
+
+        var cursor = FailedEventPageCursor.Decode(continuationToken);
+        return cursor.Sources.Count == 0
+            ? new FailedEventPageCursor.SourcePosition(continuationToken, 0, false)
+            : cursor.PositionOf(endpointId);
+    }
+
+    private static string PositionInPage(string endpointId, string? pageToken, int skip)
+    {
+        var cursor = new FailedEventPageCursor();
+        cursor.Sources[endpointId] = new FailedEventPageCursor.SourcePosition(pageToken, skip, false);
+        return cursor.Encode();
     }
 
     public async Task<EventFilterCount> CountEventsByFilter(EventFilter filter, DateTime updatedBeforeUtc)
@@ -339,8 +375,17 @@ internal sealed partial class CosmosDbMessageTrackingStore
 
     // Shared by every event search so the filters cannot drift apart. The caller applies the
     // status predicate, which differs per search, and WithinDateBounds to the rows read.
-    private static IQueryable<EventDbo> ApplyEventFilter(IQueryable<EventDbo> query, EventFilter filter)
+    internal static IQueryable<EventDbo> ApplyEventFilter(IQueryable<EventDbo> query, EventFilter filter)
     {
+        // Completed and Skipped rows carry deleted=true by design (see CreateCompletedDbo) so
+        // endpoint active-state counts ignore them while they remain searchable for 30 days.
+        // A deleted row in any other status was archived or removed and must be excluded.
+        query = query.Where(x =>
+            x.Status == CompletedStatus
+            || x.Status == SkippedStatus
+            || !x.Deleted.HasValue
+            || !x.Deleted.Value);
+
         // Datetimes, widened to whole seconds: Cosmos compares them as strings (see CosmosDateBounds).
         if (filter.UpdatedAtFrom != null)
         {

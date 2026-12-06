@@ -1,4 +1,4 @@
--- Spec 039: agent API keys. The issued keys live in one row as JSON (secrets hashed),
+-- Agent API keys. The issued keys live in one row as JSON (secrets hashed),
 -- fenced by Revision so a stale editor cannot overwrite a newer save. Last-used times are
 -- a separate per-key table so recording use never contends with an Owner's edit.
 IF OBJECT_ID('[$schema$].[AgentApiKeys]', 'U') IS NULL

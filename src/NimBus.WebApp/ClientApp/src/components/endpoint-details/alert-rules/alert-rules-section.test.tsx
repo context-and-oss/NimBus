@@ -177,6 +177,43 @@ describe("AlertRulesSection table", () => {
     expect(apiMocks.getEndpointAlertRules).toHaveBeenCalledWith("ErpEndpoint");
   });
 
+  it("names a rule's fire-after time and shows a rule waiting it out as pending", async () => {
+    const trueSince = moment().startOf("day").add(2, "minutes").toISOString();
+    apiMocks.getEndpointAlertRules.mockResolvedValue(
+      list({
+        rules: [
+          ruleJson({
+            id: "p1",
+            name: "Sustained backlog",
+            fireAfterMinutes: 10,
+            state: { status: "Ok", conditionTrueSinceUtc: trueSince, lastValue: 5, pendingNotices: 0, transitions: [] },
+          }),
+          ruleJson({
+            id: "p2",
+            name: "Long silence",
+            fireAfterMinutes: 5,
+            condition: { kind: "silence", minutes: 60, threshold: 1, eventTypes: [], statuses: [] },
+            state: { status: "Ok", pendingNotices: 0, transitions: [] },
+          }),
+          ruleJson({ id: "p3", name: "At once", state: { status: "Ok", pendingNotices: 0, transitions: [] } }),
+        ],
+        availableKinds: ALL_KINDS,
+      }),
+    );
+    renderSection();
+
+    const pending = await rowOf("Sustained backlog");
+    expect(within(pending).getByText("Fires after 10 min at or above the threshold")).toBeTruthy();
+    expect(within(pending).getByText("Pending since 00:02").getAttribute("title")).toMatch(/held for 10 min/);
+
+    const quiet = await rowOf("Long silence");
+    expect(within(quiet).getByText("Fires after 5 min of the condition")).toBeTruthy();
+    expect(within(quiet).getByText("Ok")).toBeTruthy();
+
+    const atOnce = await rowOf("At once");
+    expect(within(atOnce).queryByText(/Fires after/)).toBeNull();
+  });
+
   it("describes and reads each condition kind in its own words", async () => {
     apiMocks.getEndpointAlertRules.mockResolvedValue(list({ rules: KIND_RULES, availableKinds: ALL_KINDS }));
     renderSection();
@@ -301,6 +338,9 @@ describe("AlertRulesSection form", () => {
     await user.click(within(dialog).getByLabelText("Failed"));
     await user.click(within(dialog).getByLabelText("Unsupported"));
     await user.type(within(dialog).getByLabelText("Error text contains"), "timeout");
+    expect((within(dialog).getByLabelText("Fire after (minutes)") as HTMLInputElement).value).toBe("0");
+    await user.clear(within(dialog).getByLabelText("Fire after (minutes)"));
+    await user.type(within(dialog).getByLabelText("Fire after (minutes)"), "10");
     await user.clear(within(dialog).getByLabelText("Resolve after (minutes)"));
     await user.type(within(dialog).getByLabelText("Resolve after (minutes)"), "15");
     await user.click(within(dialog).getByRole("button", { name: "Add mail" }));
@@ -327,6 +367,7 @@ describe("AlertRulesSection form", () => {
         categories: [],
         threshold: 10,
       },
+      fireAfterMinutes: 10,
       resolveAfterMinutes: 15,
       targets: [
         { type: "mail", address: "erp@example.com" },
@@ -804,6 +845,7 @@ describe("AlertRulesSection preview", () => {
     expect(endpointId).toBe("ErpEndpoint");
     expect(JSON.parse(JSON.stringify(body))).toEqual({
       condition: { kind: "failure_occurrences", eventTypes: [], categories: [], threshold: 3, windowMinutes: 15 },
+      fireAfterMinutes: 0,
       resolveAfterMinutes: 10,
     });
     expect(within(dialog).queryByText(/Enter a name/)).toBeNull();
@@ -843,6 +885,24 @@ describe("AlertRulesSection preview", () => {
       "since 11:02",
     ]);
     expect(within(panel).getByRole("button", { name: "Refresh" })).toBeTruthy();
+  });
+
+  it("says a condition that holds now still has its fire-after time to wait", async () => {
+    const user = userEvent.setup();
+    apiMocks.getEndpointAlertRules.mockResolvedValue(classified());
+    apiMocks.postEndpointAlertRulePreview.mockResolvedValue(previewJson());
+    renderSection();
+    const dialog = await openNewRule(user);
+    await user.selectOptions(within(dialog).getByLabelText("Condition"), "failure_occurrences");
+    await user.clear(within(dialog).getByLabelText("Fire after (minutes)"));
+    await user.type(within(dialog).getByLabelText("Fire after (minutes)"), "10");
+    await user.click(within(preview(dialog)).getByRole("button", { name: "Preview" }));
+
+    const panel = preview(dialog);
+    expect(await within(panel).findByText("Holds now; fires once it has held for 10 min")).toBeTruthy();
+    expect(within(panel).queryByText("Would fire now")).toBeNull();
+    const [, body] = apiMocks.postEndpointAlertRulePreview.mock.calls[0];
+    expect(JSON.parse(JSON.stringify(body)).fireAfterMinutes).toBe(10);
   });
 
   it("says when the rule would not have fired", async () => {

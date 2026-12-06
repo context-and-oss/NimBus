@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 /**
- * A page-header link to a feature's Settings panel (Spec 038 §9), e.g. the
+ * A page-header link to a feature's Settings panel, e.g. the
  * Heartbeat page's "Configure probing". Show it only to those who can change
  * the setting; the panel's API is site-Owner only.
  */

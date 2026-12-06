@@ -6,7 +6,7 @@ using NimBus.MessageStore.States;
 namespace NimBus.MessageStore.Abstractions;
 
 /// <summary>
-/// Alert rules (Spec 053): definitions an endpoint Owner manages, the state the WebApp's evaluator
+/// Alert rules: definitions an endpoint Owner manages, the state the WebApp's evaluator
 /// keeps, and the evaluator lease. A separate optional capability (ADR-018): without a registered
 /// implementation the WebApp offers no rules and runs no evaluator.
 /// </summary>

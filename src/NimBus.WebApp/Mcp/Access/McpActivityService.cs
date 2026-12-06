@@ -18,7 +18,7 @@ public sealed record McpActivityItem(
     DateTime AtUtc, string Kind, MessageAuditType Type, string? EndpointId, string? EventId,
     string? Auditor, string? ClientId, string? Reason, string? Detail)
 {
-    /// <summary>The MCP agent key the call came with (Spec 052 §6.9); null for Entra callers.</summary>
+    /// <summary>The MCP agent key the call came with; null for Entra callers.</summary>
     public string? AgentKeyId { get; init; }
 }
 
@@ -51,7 +51,7 @@ public sealed record McpActivity(int Hours, IReadOnlyList<McpActivityItem> Items
 }
 
 /// <summary>
-/// Builds the MCP access settings' activity summary from the audit log (Spec 037 §5.8): rows written
+/// Builds the MCP access settings' activity summary from the audit log: rows written
 /// with <c>channel: "Mcp"</c>, refusals and settings changes. Classification requests made over
 /// MCP are audited by the classification service without a channel, so they are not counted.
 /// </summary>

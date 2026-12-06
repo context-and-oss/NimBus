@@ -33,7 +33,7 @@ Entra OIDC flow.
 
 ## Agent API keys
 
-Agents built on `NimBus.Agents` call the agent API (`/api/v1/agent/*`) without a person signed in. A site Owner issues each agent its own key in **Settings → Agent keys**, or through the admin API below. The design is [Spec 039](spec/039-agent-api-keys/spec.md).
+Agents built on `NimBus.Agents` call the agent API (`/api/v1/agent/*`) without a person signed in. A site Owner issues each agent its own key in **Settings → Agent keys**, or through the admin API below.
 
 | Request | Does |
 |---|---|
@@ -65,11 +65,11 @@ The local Aspire AppHost's development sign-in bypass admits agents without a ke
 
 ### Two uses
 
-A key is issued for one use, fixed when it is issued ([Spec 052](spec/052-mcp-agent-api-keys/spec.md)):
+A key is issued for one use, fixed when it is issued:
 
 | Use | Authenticates on | Sent as |
 |---|---|---|
-| `agentApi` (the default, and every key issued before Spec 052) | `/api/v1/agent/*` | `X-NimBus-Agent-Key` |
+| `agentApi` (the default, and every key stored without a use) | `/api/v1/agent/*` | `X-NimBus-Agent-Key` |
 | `mcp` | `/mcp`, as an unattended workload | `Authorization: Bearer nbak_…` or `X-NimBus-Agent-Key` |
 
 Each scheme refuses a key of the other use. An MCP key needs an expiry at most 365 days ahead, carries
@@ -184,7 +184,8 @@ Idempotency means the bootstrap is fire-and-forget:
 | POST | `/account/login` | Submit credentials |
 | GET | `/account/register` | Self-registration form |
 | POST | `/account/register` | Create a user |
-| GET | `/account/forgot-password` | Password-reset request (sends mail when SMTP configured) |
+| GET | `/account/forgot-password` | Password-reset request form |
+| POST | `/account/forgot-password` | Send a reset link (needs SMTP and `PublicBaseUrl`) |
 | POST | `/account/reset-password` | Apply a reset token |
 | GET | `/account/confirm-email` | Email verification callback |
 | POST | `/account/logout` | Razor form-post logout |
@@ -217,7 +218,8 @@ Configured at `src/NimBus.Extensions.Identity/ServiceCollectionExtensions.cs:54�
 Enforced by `AddIdentity` at registration time
 (`ServiceCollectionExtensions.cs:39–50`):
 
-- 8 characters minimum
+- 12 characters minimum (existing accounts with a shorter password can
+  still sign in; the rule applies when a password is set)
 - one lowercase, one uppercase, one digit
 - non-alphanumeric not required
 - unique email required
@@ -226,6 +228,23 @@ Enforced by `AddIdentity` at registration time
 Password policies aren't configurable via `NimBusIdentityOptions`
 today. If you need to relax or tighten them, fork the registration
 call.
+
+### The `Host` header
+
+The confirm-email and password-reset links use `NimBusIdentity:PublicBaseUrl`, so a forged
+`Host` header can no longer send a genuine reset mail to another site. Other code may still read
+the request host, so a deployment should also accept only its real host names:
+
+| Hosting mode | Can an arbitrary `Host` reach the WebApp? |
+|---|---|
+| Azure App Service (the Bicep in `deploy/bicep/deploy.webapp.bicep`) | No. The App Service front end routes by host name and only forwards requests for the site's default or bound custom domains. |
+| Local Aspire stack (`src/NimBus.AppHost`) | Yes. Kestrel listens directly and `AllowedHosts` is `*`. |
+| Self-hosted Kestrel, containers, Kubernetes or a reverse proxy that passes `Host` through | Yes, unless the proxy or ingress rejects unknown hosts. |
+
+For self-hosted and proxied deployments, set `AllowedHosts` (for example
+`AllowedHosts=nimbus.example.com;www.nimbus.example.com`) or configure `HostFilteringOptions` to
+the real host names; the shipped `appsettings.json` allows every host. The WebApp does not call
+`UseForwardedHeaders`, so `X-Forwarded-Host` is ignored and only the `Host` header itself matters.
 
 ## Cross-site request forgery
 
@@ -262,6 +281,7 @@ separator, user-secrets, Azure App Service settings):
 | `NimBusIdentity:Schema` | `nimbus` | Schema for the eight `AspNet*` tables. Must be a SQL-safe identifier. |
 | `NimBusIdentity:RequireEmailConfirmation` | `true` | `false` lets the bootstrap admin sign in without SMTP. |
 | `NimBusIdentity:EnableEntraIdLogin` | `false` | Shows a *Sign in with Microsoft* button on `/account/login`. |
+| `NimBusIdentity:PublicBaseUrl` | (unset) | Public URL of the WebApp, such as `https://nimbus.example.com` or `https://example.com/nimbus`. Confirm-email and password-reset links are built only from it, never from the request's `Host` header. When unset, no confirmation or reset mail is sent, an error naming the key is logged, and the page answers as usual. Startup fails with `ArgumentException` when the value is not an absolute `http`/`https` URL or contains a query (`?`) or fragment (`#`). See [The `Host` header](#the-host-header). |
 | `NimBusIdentity:Bootstrap:Email` | (unset) | First-admin email — seeded once when the user store is empty. |
 | `NimBusIdentity:Bootstrap:Password` | (unset) | First-admin password. |
 | `NimBusIdentity:Bootstrap:DisplayName` | (unset) | Optional display name for the seeded admin. |
@@ -273,7 +293,7 @@ separator, user-secrets, Azure App Service settings):
 | `NimBusIdentity:Smtp:Password` | (unset) | Optional SMTP auth. |
 | `NimBusIdentity:Smtp:UseSsl` | `true` | |
 
-### Authorization: storage-backed roles (spec 026)
+### Authorization: storage-backed roles
 
 Authorization (as opposed to authentication) uses storage-backed
 access-control lists: **Reader < Contributor < Owner** site-wide and
@@ -283,6 +303,13 @@ the WebApp's **Access Control** page; entries are email addresses or
 Entra object IDs. Grants are stored in the message store (Cosmos
 container `accesscontrol` / SQL table `AccessControl`) and take effect
 immediately on the mutating instance (≤45s elsewhere).
+
+An email entry matches a user whose sign-in name or email is that
+address: the `email`, `upn`, `preferred_username` and `unique_name`
+claims of an Entra token, or the account's email for an Identity user.
+The display name (`name`) is never matched, because whoever creates or
+invites an account chooses it. An object ID entry matches the `oid`
+claim and is the most precise way to grant an Entra user or workload.
 
 **Bootstrap / compat.** The internal `EIP_Management` marker claim maps
 to site Owner, so the first Owner never locks themselves out of an
@@ -339,7 +366,7 @@ token from `DefaultAzureCredential` for the scope
 
 | Where the WebApp runs | Identity | Access it needs |
 |---|---|---|
-| App Service | The site's system-assigned managed identity | **Reader** on the Application Insights component. `deploy.webapp.bicep` grants it whenever `appInsightsAppId` is set, which `nb infra apply` always does |
+| App Service | The site's system-assigned managed identity | **Reader** on the Application Insights component. `deploy.webapp.bicep` grants it whenever `appInsightsAppId` is set, which `nb infra apply` always does. When the component is workspace-based and its workspace is in the deployment's resource group, the identity also gets **Log Analytics Reader** on the workspace; Microsoft documents Reader on the component as enough in resource-context access mode, which the NimBus workspace uses, so this is a safeguard until that is verified for this query path |
 | Locally | Your developer credential (Azure CLI, Visual Studio, …) | Reader, or any role with `Microsoft.Insights/components/query/read`, on the component |
 
 Reader is the role Microsoft documents for

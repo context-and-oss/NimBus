@@ -160,7 +160,7 @@ describe("Heartbeat page", () => {
       expect(mocks.getHeartbeatPage).toHaveBeenCalledTimes(2),
     );
   });
-  // Spec 038 §9.1: Platform services moved here from Admin → Health. Its API is
+  // Platform services moved here from Admin → Health. Its API is
   // site-Owner only, so everyone else sees the page as before.
   it("shows Platform services to a site Owner", async () => {
     mocks.access.current = { canManageAccessControl: true, endpointRoles: [] };
@@ -187,7 +187,7 @@ describe("Heartbeat page", () => {
     expect(screen.queryByRole("region", { name: "Platform services" })).toBeNull();
   });
 
-  // Spec 038 §9.1: the probing settings are one click away for those who can change them.
+  // The probing settings are one click away for those who can change them.
   it("links a site Owner to the probing settings", async () => {
     mocks.access.current = { canManageAccessControl: true, endpointRoles: [] };
 

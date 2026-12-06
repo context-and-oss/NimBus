@@ -1,3 +1,5 @@
+import { defaultMonitorAlertThresholds } from 'templates/monitorThresholds.bicep'
+
 param solutionId string
 param environment string = 'dev'
 // Region for new resources. Defaults to the resource group's region; existing resources
@@ -29,6 +31,8 @@ param funcStorageLocation string = ''
 param managementAppServicePlanLocation string = ''
 param coreAppServicePlanLocation string = ''
 param resolverFunctionAppLocation string = ''
+param logAnalyticsLocation string = ''
+param keyVaultLocation string = ''
 
 // Storage provider selection. 'cosmos' (default, backwards-compatible) provisions a
 // Cosmos DB account. 'sqlserver' skips Cosmos and may optionally provision Azure SQL
@@ -50,9 +54,31 @@ param integrationIntelligenceEnabled bool = false
 ])
 param sqlMode string = 'provision'
 
+// The SQL admin login and password: used only while the server accepts SQL logins. A server
+// created by nb has an Entra administrator and SQL authentication off, and needs neither.
 param sqlAdminLogin string = ''
 @secure()
 param sqlAdminPassword string = ''
+
+// How the apps sign in to a provisioned server.
+// 'managed-identity' needs a contained database user per app, which only the nb CLI creates
+// (docs/deployment.md has the T-SQL for other tooling), so raw Bicep defaults to 'password'.
+@allowed([
+  'password'
+  'managed-identity'
+])
+param sqlAppAuth string = 'password'
+
+// The server's Entra administrator: object id, display login, principal type (User, Group or
+// Application) and tenant. Empty declares no administrators block.
+param sqlEntraAdminObjectId string = ''
+param sqlEntraAdminLogin string = ''
+param sqlEntraAdminPrincipalType string = ''
+param sqlEntraAdminTenantId string = ''
+
+// Entra authentication only (no SQL logins). Applies at server creation; an existing server is
+// switched with 'az sql server ad-only-auth enable'. Ignored without an Entra administrator.
+param sqlEntraOnly bool = false
 
 // External SQL connection string (sqlMode == 'external'), set as the Resolver's SqlConnection.
 // Ignored otherwise: a provisioned server's connection string is built below.
@@ -103,8 +129,17 @@ param resolverMaxInstances int = 0
 @maxValue(1000)
 param resolverFlexMaximumInstanceCount int = 100
 
+// Flex Consumption always-ready instances for the Resolver's Service Bus trigger. 0 (default)
+// keeps scale-to-zero, so the first message after an idle period waits for a cold start; each
+// always-ready instance is billed while idle. Ignored on Elastic Premium, whose plan keeps at
+// least one instance warm. resolverFlexMaximumInstanceCount caps on-demand instances only, so
+// always-ready instances come on top of it and count against the regional core quota.
+@minValue(0)
+@maxValue(1000)
+param resolverAlwaysReady int = 0
+
 //##############################################
-// Private networking (spec 034). 'public' deploys what NimBus always deployed.
+// Private networking. 'public' deploys what NimBus always deployed.
 //##############################################
 
 @allowed([
@@ -114,7 +149,7 @@ param resolverFlexMaximumInstanceCount int = 100
 param networkMode string = 'public'
 
 // With networkMode 'private': add private endpoints, DNS and VNet integration but keep
-// every public path open (the private-transition state, spec 034 §5.13). Existing
+// every public path open (the private-transition state). Existing
 // deployments pass through this state so nothing is locked before the apps reach it
 // privately.
 param allowPublicAccess bool = false
@@ -124,6 +159,11 @@ param allowPublicAccess bool = false
 // Microsoft.App/environments; Elastic Premium: Microsoft.Web/serverFarms).
 param privateEndpointSubnetId string = ''
 param resolverSubnetId string = ''
+
+// The WebApp's integration subnet (delegated to Microsoft.Web/serverFarms). Read here only by a
+// provisioned SQL server in public mode, which admits this subnet and resolverSubnetId through
+// virtual network rules; both need the Microsoft.Sql service endpoint.
+param managementSubnetId string = ''
 
 // Region of the private-endpoint subnet's virtual network. Empty means locationParam.
 param privateEndpointLocation string = ''
@@ -161,7 +201,7 @@ param serviceBusSku string = ''
 param serviceBusCapacity int = 1
 
 // Override for the namespace name, e.g. a new Premium namespace next to the Standard
-// one it replaces (spec 034 §6, option A). Empty means sb-{solutionId}-{environment}.
+// one it replaces. Empty means sb-{solutionId}-{environment}.
 param serviceBusNamespaceName string = ''
 
 // Legacy pipeline compatibility: appended as '-<postfix>' to the names the legacy templates
@@ -209,6 +249,76 @@ param alertWebhookSigningKey string = ''
 param alertWebhookBearerTokens array = []
 
 //##############################################
+// Azure Monitor (production hardening part 1)
+//##############################################
+
+// How much each resource sends to the Log Analytics workspace through its diagnostic setting.
+// 'audit' (default): audit and operational logs plus metrics. 'all': every log category,
+// including Cosmos DB data-plane requests, which on a busy account can cost more than the
+// database itself. 'off': no diagnostic settings are created (existing ones are not deleted).
+@allowed([
+  'off'
+  'audit'
+  'all'
+])
+param monitorDiagnostics string = 'audit'
+
+// Retention of the workspace NimBus creates. The CLI passes an existing workspace's retention
+// when the option is not given, so a redeployment never shortens it.
+@minValue(4)
+@maxValue(730)
+param monitorRetentionDays int = 30
+
+// An existing Log Analytics workspace (resource id) to use instead of creating
+// log-{solutionId}-{environment}. NimBus then creates no workspace.
+param monitorWorkspaceId string = ''
+
+// The sku object of the existing NimBus workspace, passed by the CLI so a redeployment keeps a
+// commitment tier.
+param logAnalyticsSku object = {
+  name: 'PerGB2018'
+}
+
+// True when the Application Insights component already exists (the CLI passes this from its
+// resource discovery), with the workspace it already uses. An existing component keeps its
+// workspace, empty for a classic component, so telemetry never moves: attaching a workspace
+// cannot be undone. A new component uses the NimBus workspace.
+param appInsightsExists bool = false
+param appInsightsWorkspaceId string = ''
+
+// Platform alerts (production hardening part 2). 'on' creates the Azure Monitor alert rules;
+// empty means on unless the environment is dev or development. Rules notify
+// monitorActionGroupId, or a simple action group that mails monitorAlertEmail; with neither
+// they fire without notifying anyone. Thresholds default to defaultMonitorAlertThresholds
+// (templates/monitorThresholds.bicep, documented in docs/slos.md); monitorAlertThresholds
+// overrides any of them by name. Pass the same values to both templates.
+@allowed([
+  ''
+  'on'
+  'off'
+])
+param monitorAlerts string = ''
+param monitorActionGroupId string = ''
+param monitorAlertEmail string = ''
+param monitorAlertThresholds object = {}
+
+//##############################################
+// Key Vault for deployment secrets (production hardening part 3)
+//##############################################
+
+// 'create' (default): NimBus creates kv-{solutionId}-{environment}, writes the secrets it is
+// given (SQL connection string, SMTP password, webhook signing key) into it on every
+// deployment, and the Resolver's app settings become Key Vault references. 'none' keeps the
+// secrets as plain app settings. keyVaultId names a vault of your own instead and wins over
+// keyVault. Pass the same values to deploy.webapp.bicep, which uses the same vault.
+@allowed([
+  'create'
+  'none'
+])
+param keyVault string = 'create'
+param keyVaultId string = ''
+
+//##############################################
 // Define names Azure resource names
 //##############################################
 var location = locationParam
@@ -251,6 +361,46 @@ var effectiveFuncStorageAccountName = empty(funcStorageAccountName) ? 'st${toLow
 
 var appInsightsName = 'ai-${toLower(solutionId)}-${toLower(environment)}-global-tracelog'
 
+var logAnalyticsWorkspaceName = 'log-${toLower(solutionId)}-${toLower(environment)}${nameSuffix}'
+var createsWorkspace = empty(monitorWorkspaceId)
+var effectiveLogAnalyticsLocation = empty(logAnalyticsLocation) ? location : logAnalyticsLocation
+var effectiveWorkspaceId = createsWorkspace ? logAnalyticsWorkspace!.outputs.id : monitorWorkspaceId
+var componentWorkspaceId = appInsightsExists ? appInsightsWorkspaceId : effectiveWorkspaceId
+var diagnosticsWorkspaceId = monitorDiagnostics == 'off' ? '' : effectiveWorkspaceId
+var diagnosticsLevel = monitorDiagnostics == 'all' ? 'all' : 'audit'
+
+var usesCustomerVault = !empty(keyVaultId)
+var createsVault = !usesCustomerVault && keyVault == 'create'
+var usesKeyVault = usesCustomerVault || createsVault
+var keyVaultIdSegments = split(keyVaultId, '/')
+var keyVaultName = usesCustomerVault ? last(keyVaultIdSegments) : 'kv-${toLower(solutionId)}-${toLower(environment)}${nameSuffix}'
+// Ternaries, not &&: ARM evaluates only the taken branch, so a short id is never indexed.
+var keyVaultSubscriptionId = usesCustomerVault ? keyVaultIdSegments[2] : subscription().subscriptionId
+var keyVaultResourceGroup = usesCustomerVault ? keyVaultIdSegments[4] : resourceGroup().name
+var effectiveKeyVaultLocation = empty(keyVaultLocation) ? location : keyVaultLocation
+
+// Evaluated in the Key Vault module name, so invalid input fails at template validation.
+var keyVaultValidation = usesCustomerVault
+  ? (length(keyVaultIdSegments) != 9
+      ? fail('keyVaultId must be a Key Vault resource id: /subscriptions/<id>/resourceGroups/<name>/providers/Microsoft.KeyVault/vaults/<name>.')
+      : toLower('${keyVaultIdSegments[6]}/${keyVaultIdSegments[7]}') != 'microsoft.keyvault/vaults'
+          ? fail('keyVaultId must be a Key Vault resource id: /subscriptions/<id>/resourceGroups/<name>/providers/Microsoft.KeyVault/vaults/<name>.')
+          : '')
+  : createsVault && length(keyVaultName) > 24
+      ? fail('The Key Vault name ${keyVaultName} is longer than 24 characters. Shorten solutionId or environment, or pass keyVaultId.')
+      : ''
+
+var alertsEnabled = monitorAlerts == 'on' || (empty(monitorAlerts) && !isDevelopmentEnvironment)
+var alertNamePrefix = 'nimbus-${toLower(solutionId)}-${toLower(environment)}${nameSuffix}'
+var actionGroupName = 'ag-${toLower(solutionId)}-${toLower(environment)}${nameSuffix}'
+var unknownThresholds = filter(objectKeys(monitorAlertThresholds), key => !contains(defaultMonitorAlertThresholds, key))
+var alertThresholds = empty(unknownThresholds)
+  ? union(defaultMonitorAlertThresholds, monitorAlertThresholds)
+  : fail('Unknown monitorAlertThresholds key(s): ${join(unknownThresholds, ', ')}. See templates/monitorThresholds.bicep.')
+var alertActionGroupIds = !empty(monitorActionGroupId)
+  ? [monitorActionGroupId]
+  : empty(monitorAlertEmail) ? [] : [resourceId('Microsoft.Insights/actionGroups', actionGroupName)]
+
 var isDevelopmentEnvironment = contains([
   'dev'
   'development'
@@ -265,14 +415,14 @@ var effectiveManagementPlanSku = empty(managementPlanSku)
 //##############################################
 
 // public, private-transition (endpoints and VNet integration, public still open) or
-// private (public access off everywhere). Spec 034 §5.13 has the full state table.
+// private (public access off everywhere).
 var isPrivate = networkMode == 'private'
 var publicAccess = isPrivate && !allowPublicAccess ? 'Disabled' : 'Enabled'
 var effectiveServiceBusSku = serviceBusSku == 'Premium' || (empty(serviceBusSku) && isPrivate) ? 'Premium' : 'Standard'
 var effectivePrivateEndpointLocation = empty(privateEndpointLocation) ? location : privateEndpointLocation
 
 // Every network resource NimBus creates carries this tag; the rollback cleanup deletes
-// only resources that do (spec 034 §5.13).
+// only resources that do.
 var networkTags = {
   'nimbus-deployment': '${toLower(solutionId)}-${toLower(environment)}${nameSuffix}'
 }
@@ -290,6 +440,8 @@ var dnsZoneNames = {
   table: 'privatelink.table.${az.environment().suffixes.storage}'
   file: 'privatelink.file.${az.environment().suffixes.storage}'
   sites: 'privatelink.azurewebsites.net'
+  #disable-next-line no-hardcoded-env-urls
+  keyVault: 'privatelink.vaultcore.azure.net'
 }
 
 // Zones this deployment's endpoints need; the WebApp template reuses the sites zone.
@@ -303,7 +455,8 @@ var requiredDnsZoneNames = concat(
   ],
   storageProvider == 'cosmos' ? [dnsZoneNames.cosmos] : [],
   storageProvider == 'sqlserver' && sqlMode == 'provision' ? [dnsZoneNames.sql] : [],
-  resolverPlan == 'ElasticPremium' ? [dnsZoneNames.file] : [])
+  resolverPlan == 'ElasticPremium' ? [dnsZoneNames.file] : [],
+  createsVault ? [dnsZoneNames.keyVault] : [])
 
 // Evaluated in a module name below, so invalid input fails at template validation
 // instead of halfway through the deployment.
@@ -320,6 +473,17 @@ var networkValidation = !isPrivate
                   : effectiveServiceBusSku != 'Premium'
                       ? fail('Private networking needs a Premium Service Bus namespace; Standard has no private endpoints.')
                       : ''
+
+// A provisioned SQL server in public mode admits only the apps' subnets (security finding
+// M6): no allow-all-Azure rule, so both apps must join their subnets.
+var publicSqlNetwork = !isPrivate && storageProvider == 'sqlserver' && sqlMode == 'provision'
+var sqlNetworkValidation = !publicSqlNetwork
+  ? ''
+  : empty(resolverSubnetId)
+      ? fail('resolverSubnetId is required for a provisioned SQL server in public network mode: the server admits only the apps\' subnets. Use networkMode private otherwise.')
+      : empty(managementSubnetId)
+          ? fail('managementSubnetId is required for a provisioned SQL server in public network mode: the server admits only the apps\' subnets. Use networkMode private otherwise.')
+          : ''
 
 //##############################################
 //# Create Service Bus namespace
@@ -352,14 +516,25 @@ module privateDnsZones 'templates/privateDnsZones.bicep' = if (isPrivate && priv
 }
 
 //##############################################
-//# Create Application Insights (for global trace log)
+//# Log Analytics workspace and Application Insights
 //##############################################
+
+module logAnalyticsWorkspace 'templates/logAnalyticsWorkspace.bicep' = if (createsWorkspace) {
+  name: 'LogAnalyticsWorkspaceDeploy'
+  params: {
+    name: logAnalyticsWorkspaceName
+    location: effectiveLogAnalyticsLocation
+    retentionInDays: monitorRetentionDays
+    sku: logAnalyticsSku
+  }
+}
 
 module applicationinsights 'templates/applicationInsights.bicep' = {
   name: 'AppinsightsDeploy'
   params: {
     name: appInsightsName
     location: effectiveAppInsightsLocation
+    workspaceResourceId: componentWorkspaceId
   }
 }
 
@@ -383,14 +558,29 @@ module cosmosAccount 'templates/cosmosDB.bicep' = if (storageProvider == 'cosmos
 //##############################################
 
 module azureSql 'templates/azureSql.bicep' = if (storageProvider == 'sqlserver' && sqlMode == 'provision') {
-  name: 'azureSqlDeploy'
+  name: 'azureSqlDeploy${sqlNetworkValidation}'
   params: {
     serverName: effectiveSqlServerName
     databaseName: sqlDbName
     location: effectiveSqlLocation
     administratorLogin: sqlAdminLogin
     administratorPassword: sqlAdminPassword
+    entraAdminObjectId: sqlEntraAdminObjectId
+    entraAdminLogin: sqlEntraAdminLogin
+    entraAdminPrincipalType: sqlEntraAdminPrincipalType
+    entraAdminTenantId: sqlEntraAdminTenantId
+    entraOnly: sqlEntraOnly
     publicNetworkAccess: publicAccess
+    virtualNetworkRules: publicSqlNetwork ? [
+      {
+        name: 'nimbus-resolver'
+        subnetId: resolverSubnetId
+      }
+      {
+        name: 'nimbus-management'
+        subnetId: managementSubnetId
+      }
+    ] : []
   }
 }
 
@@ -478,7 +668,7 @@ var elasticPremiumExtraSettings = resolverPlan == 'ElasticPremium' ? [
 var cosmosResolverSetting = storageProvider == 'cosmos' ? [
   {
     name: 'CosmosAccountEndpoint'
-    value: cosmosAccount.outputs.accountEndpoint
+    value: cosmosAccount!.outputs.accountEndpoint
   }
 ] : []
 
@@ -535,7 +725,6 @@ var resolverappsettings = concat(sharedResolverSettings, elasticPremiumExtraSett
 // the ordinary settings array would retain their values in nested deployment
 // history even though sqlAdminPassword is a secure top-level parameter.
 var sharedResolverSecretSettings = {
-  GlobalTraceLogInstrKey: applicationinsights.outputs.instrumentationKey
   // NimBus.ServiceDefaults registers the Azure Monitor exporter only when
   // APPLICATIONINSIGHTS_CONNECTION_STRING is present, so both plan branches need
   // it. The Elastic Premium branch previously received only
@@ -548,30 +737,56 @@ var elasticPremiumSecretSettings = resolverPlan == 'ElasticPremium' ? {
   WEBSITE_CONTENTAZUREFILECONNECTIONSTRING: funcstorageaccount.outputs.connectionString
 } : {}
 
-var sqlResolverSecretSettings = storageProvider != 'sqlserver'
-  ? {}
+// The Resolver's secrets go through templates/appSecrets.bicep: with a vault they are written
+// there and the settings become Key Vault references. The two settings above stay plain: the
+// connection string is not a secret Microsoft asks to protect, and Microsoft documents extra
+// steps for a Key Vault reference in WEBSITE_CONTENTAZUREFILECONNECTIONSTRING that are not
+// verified for NimBus yet.
+var sqlResolverConnectionString = storageProvider != 'sqlserver'
+  ? ''
   : sqlMode == 'provision'
-      ? {
-          SqlConnection: 'Server=tcp:${azureSql.outputs.serverFqdn},1433;Initial Catalog=${sqlDbName};User ID=${sqlAdminLogin};Password=${sqlAdminPassword};Encrypt=true;'
-        }
-      : {
-          SqlConnection: sqlConnectionString
-        }
+      ? sqlAppAuth == 'managed-identity'
+          ? 'Server=tcp:${azureSql!.outputs.serverFqdn},1433;Initial Catalog=${sqlDbName};Authentication=Active Directory Managed Identity;Encrypt=true;'
+          : 'Server=tcp:${azureSql!.outputs.serverFqdn},1433;Initial Catalog=${sqlDbName};User ID=${sqlAdminLogin};Password=${sqlAdminPassword};Encrypt=true;'
+      : sqlConnectionString
 
-var alertMailResolverSecretSettings = alertMailEnabled && !empty(alertMailSmtpPassword) ? {
-  NimBus__Alerts__Mail__Smtp__Password: alertMailSmtpPassword
-} : {}
+var resolverSecretValues = union(
+  storageProvider == 'sqlserver' ? { 'resolver-sql-connection': sqlResolverConnectionString } : {},
+  alertMailEnabled && !empty(alertMailSmtpPassword) ? { 'resolver-alert-mail-smtp-password': alertMailSmtpPassword } : {},
+  alertWebhookEnabled ? { 'resolver-alert-webhook-signing-key': alertWebhookSigningKey } : {})
 
-var alertWebhookResolverSecretSettings = alertWebhookEnabled ? {
-  NimBus__Alerts__Webhook__SigningKey: alertWebhookSigningKey
-} : {}
+var resolverSecretSettingNames = union(
+  storageProvider == 'sqlserver' ? { SqlConnection: 'resolver-sql-connection' } : {},
+  alertMailEnabled && !empty(alertMailSmtpPassword) ? { NimBus__Alerts__Mail__Smtp__Password: 'resolver-alert-mail-smtp-password' } : {},
+  alertWebhookEnabled ? { NimBus__Alerts__Webhook__SigningKey: 'resolver-alert-webhook-signing-key' } : {})
+
+module keyVaultModule 'templates/keyVault.bicep' = if (createsVault) {
+  name: 'KeyVaultDeploy${keyVaultValidation}'
+  params: {
+    name: keyVaultName
+    location: effectiveKeyVaultLocation
+    publicNetworkAccess: publicAccess
+    tags: networkTags
+  }
+}
+
+module resolverSecrets 'templates/appSecrets.bicep' = {
+  name: 'ResolverSecretsDeploy${keyVaultValidation}'
+  scope: resourceGroup(keyVaultSubscriptionId, keyVaultResourceGroup)
+  params: {
+    vaultName: usesKeyVault ? keyVaultName : ''
+    secretValues: resolverSecretValues
+    settingSecretNames: resolverSecretSettingNames
+  }
+  dependsOn: [
+    keyVaultModule
+  ]
+}
 
 var resolverSecretSettings = union(
   sharedResolverSecretSettings,
   elasticPremiumSecretSettings,
-  sqlResolverSecretSettings,
-  alertWebhookResolverSecretSettings,
-  alertMailResolverSecretSettings)
+  resolverSecrets.outputs.settings)
 
 //##############################################
 //# Private endpoints for the data services (private mode only)
@@ -579,7 +794,7 @@ var resolverSecretSettings = union(
 
 // Created after the services and before the Resolver joins the VNet (the dependsOn on
 // both Resolver modules), so the app never starts in a network where its dependencies
-// don't resolve (spec 034 §5.13).
+// don't resolve.
 module peServiceBus 'templates/privateEndpoint.bicep' = if (isPrivate) {
   name: 'peServiceBusDeploy'
   params: {
@@ -629,6 +844,24 @@ module peSql 'templates/privateEndpoint.bicep' = if (isPrivate && storageProvide
   ]
 }
 
+// The vault's endpoint exists before the Resolver joins the VNet, so its Key Vault references
+// resolve from the start. A vault named by keyVaultId is the customer's; its endpoint is theirs.
+module peKeyVault 'templates/privateEndpoint.bicep' = if (isPrivate && createsVault) {
+  name: 'peKeyVaultDeploy'
+  params: {
+    name: 'pe-${keyVaultName}-vault'
+    location: effectivePrivateEndpointLocation
+    subnetId: privateEndpointSubnetId
+    privateLinkServiceId: keyVaultModule!.outputs.id
+    groupId: 'vault'
+    privateDnsZoneIds: registersDns ? ['${dnsZonePrefix}${dnsZoneNames.keyVault}'] : []
+    tags: networkTags
+  }
+  dependsOn: [
+    privateDnsZones
+  ]
+}
+
 // The Functions host uses blob, queue and table; Elastic Premium also mounts its
 // content share from Azure Files.
 var storageGroupIds = concat(['blob', 'queue', 'table'], resolverPlan == 'ElasticPremium' ? ['file'] : [])
@@ -667,14 +900,14 @@ module resolverFunctionElastic 'templates/functionApp.bicep' = if (resolverPlan 
   params: {
     appName: resolverFunctionAppName
     appInsightsInstrumentationKey: applicationinsights.outputs.instrumentationKey
-    appServicePlanId: functionappplanElastic.outputs.id
+    appServicePlanId: functionappplanElastic!.outputs.id
     functionAppVersion: '4'
     storageConnectionString: funcstorageaccount.outputs.connectionString
     location: effectiveResolverFunctionAppLocation
     settings: resolverappsettings
     secretSettings: resolverSecretSettings
     functionAppScaleLimit: resolverMaxInstances
-    virtualNetworkSubnetId: isPrivate ? resolverSubnetId : ''
+    virtualNetworkSubnetId: isPrivate || publicSqlNetwork ? resolverSubnetId : ''
     publicNetworkAccess: publicAccess
   }
   dependsOn: [
@@ -682,6 +915,7 @@ module resolverFunctionElastic 'templates/functionApp.bicep' = if (resolverPlan 
     peCosmos
     peSql
     peStorage
+    peKeyVault
   ]
 }
 
@@ -701,14 +935,15 @@ module resolverFunctionFlex 'templates/flexConsumptionFunctionApp.bicep' = if (r
   name: 'resolverFlexDeploy'
   params: {
     appName: resolverFunctionAppName
-    appServicePlanId: functionappplanFlex.outputs.id
+    appServicePlanId: functionappplanFlex!.outputs.id
     storageAccountName: funcstorageaccount.outputs.storageName
     deploymentStorageBlobUri: '${funcstorageaccount.outputs.blobEndpoint}app-package-resolver'
     location: effectiveResolverFunctionAppLocation
     settings: resolverappsettings
     secretSettings: resolverSecretSettings
     maximumInstanceCount: resolverFlexMaximumInstanceCount
-    virtualNetworkSubnetId: isPrivate ? resolverSubnetId : ''
+    alwaysReadyInstanceCount: resolverAlwaysReady
+    virtualNetworkSubnetId: isPrivate || publicSqlNetwork ? resolverSubnetId : ''
     publicNetworkAccess: publicAccess
   }
   dependsOn: [
@@ -716,13 +951,14 @@ module resolverFunctionFlex 'templates/flexConsumptionFunctionApp.bicep' = if (r
     peCosmos
     peSql
     peStorage
+    peKeyVault
   ]
 }
 
 // Branch-aware principal id; one of the two modules deploys, the other is skipped.
 var resolverPrincipalId = resolverPlan == 'FlexConsumption'
-  ? resolverFunctionFlex.outputs.principalId
-  : resolverFunctionElastic.outputs.principalId
+  ? resolverFunctionFlex!.outputs.principalId
+  : resolverFunctionElastic!.outputs.principalId
 
 var resolverSiteId = resolverPlan == 'FlexConsumption'
   ? resolverFunctionFlex!.outputs.id
@@ -767,3 +1003,160 @@ module resolverRoleAssignments 'templates/roleAssignments.bicep' = {
     grantFuncStorageBlobAccess: resolverPlan == 'FlexConsumption'
   }
 }
+
+//##############################################
+//# Diagnostic settings (production hardening part 1)
+//##############################################
+
+module serviceBusDiagnostics 'templates/diagnostics/serviceBusDiagnostics.bicep' = {
+  name: 'ServiceBusDiagnosticsDeploy'
+  params: {
+    namespaceName: sbNamespace
+    workspaceId: diagnosticsWorkspaceId
+    level: diagnosticsLevel
+    isPremium: effectiveServiceBusSku == 'Premium'
+  }
+  dependsOn: [
+    serviceBusNamespace
+  ]
+}
+
+module cosmosDiagnostics 'templates/diagnostics/cosmosDbDiagnostics.bicep' = if (storageProvider == 'cosmos') {
+  name: 'CosmosDiagnosticsDeploy'
+  params: {
+    accountName: cosmosAccountName
+    workspaceId: diagnosticsWorkspaceId
+    level: diagnosticsLevel
+  }
+  dependsOn: [
+    cosmosAccount
+  ]
+}
+
+module sqlDiagnostics 'templates/diagnostics/sqlDatabaseDiagnostics.bicep' = if (storageProvider == 'sqlserver' && sqlMode == 'provision') {
+  name: 'SqlDiagnosticsDeploy'
+  params: {
+    serverName: effectiveSqlServerName
+    databaseName: sqlDbName
+    workspaceId: diagnosticsWorkspaceId
+    level: diagnosticsLevel
+  }
+  dependsOn: [
+    azureSql
+  ]
+}
+
+module funcStorageDiagnostics 'templates/diagnostics/storageDiagnostics.bicep' = {
+  name: 'FuncStorageDiagnosticsDeploy'
+  params: {
+    accountName: effectiveFuncStorageAccountName
+    workspaceId: diagnosticsWorkspaceId
+    level: diagnosticsLevel
+  }
+  dependsOn: [
+    funcstorageaccount
+  ]
+}
+
+module resolverDiagnostics 'templates/diagnostics/siteDiagnostics.bicep' = {
+  name: 'ResolverDiagnosticsDeploy'
+  params: {
+    siteName: resolverFunctionAppName
+    kind: 'functionapp'
+    workspaceId: diagnosticsWorkspaceId
+    level: diagnosticsLevel
+  }
+  dependsOn: [
+    resolverFunctionElastic
+    resolverFunctionFlex
+  ]
+}
+
+output logAnalyticsWorkspaceId string = effectiveWorkspaceId
+output appInsightsWorkspaceId string = componentWorkspaceId
+
+//##############################################
+//# Platform alerts (production hardening part 2)
+//##############################################
+
+// The WebApp template references this group by name, so it is created here only.
+module alertActionGroup 'templates/actionGroup.bicep' = if (alertsEnabled && empty(monitorActionGroupId) && !empty(monitorAlertEmail)) {
+  name: 'AlertActionGroupDeploy'
+  params: {
+    name: actionGroupName
+    email: monitorAlertEmail
+  }
+}
+
+module platformAlerts 'templates/monitorAlerts.bicep' = if (alertsEnabled) {
+  name: 'PlatformAlertsDeploy'
+  params: {
+    namePrefix: alertNamePrefix
+    serviceBusNamespaceName: sbNamespace
+    resolverEntityName: resolverId
+    cosmosAccountName: storageProvider == 'cosmos' ? cosmosAccountName : ''
+    sqlServerName: storageProvider == 'sqlserver' && sqlMode == 'provision' ? effectiveSqlServerName : ''
+    sqlDatabaseName: sqlDbName
+    storageAccountName: effectiveFuncStorageAccountName
+    appInsightsName: appInsightsName
+    thresholds: alertThresholds
+    actionGroupIds: alertActionGroupIds
+  }
+  dependsOn: [
+    alertActionGroup
+    serviceBusNamespace
+    cosmosAccount
+    azureSql
+    funcstorageaccount
+    applicationinsights
+  ]
+}
+
+// Shared workbook on the Application Insights component. Free, so it is deployed whether or
+// not the alerts are on.
+module overviewWorkbook 'templates/workbook.bicep' = {
+  name: 'OverviewWorkbookDeploy'
+  params: {
+    name: guid(resourceGroup().id, 'nimbus-overview-workbook', alertNamePrefix)
+    displayName: 'NimBus overview (${toLower(solutionId)}-${toLower(environment)}${nameSuffix})'
+    location: effectiveAppInsightsLocation
+    appInsightsId: applicationinsights.outputs.id
+    serviceBusId: serviceBusNamespace.outputs.id
+    cosmosAccountId: storageProvider == 'cosmos' ? cosmosAccount!.outputs.id : ''
+    sqlDatabaseId: storageProvider == 'sqlserver' && sqlMode == 'provision' ? resourceId('Microsoft.Sql/servers/databases', effectiveSqlServerName, sqlDbName) : ''
+  }
+  dependsOn: [
+    azureSql
+  ]
+}
+
+//##############################################
+//# Key Vault access and diagnostics (production hardening part 3)
+//##############################################
+
+module resolverKeyVaultAccess 'templates/keyVaultAccess.bicep' = if (usesKeyVault) {
+  name: 'ResolverKeyVaultAccessDeploy'
+  scope: resourceGroup(keyVaultSubscriptionId, keyVaultResourceGroup)
+  params: {
+    vaultName: keyVaultName
+    principalId: resolverPrincipalId
+  }
+  dependsOn: [
+    keyVaultModule
+  ]
+}
+
+// Only on the vault NimBus creates; a vault of your own keeps its own diagnostic settings.
+module keyVaultDiagnostics 'templates/diagnostics/keyVaultDiagnostics.bicep' = if (createsVault) {
+  name: 'KeyVaultDiagnosticsDeploy'
+  params: {
+    vaultName: keyVaultName
+    workspaceId: diagnosticsWorkspaceId
+    level: diagnosticsLevel
+  }
+  dependsOn: [
+    keyVaultModule
+  ]
+}
+
+output keyVaultName string = usesKeyVault ? keyVaultName : ''

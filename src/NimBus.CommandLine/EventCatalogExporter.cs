@@ -193,7 +193,7 @@ public static class EventCatalogExporter
             new SingleEndpointPlatformView(platform, endpoint), CoreAsyncApiFormat.Yaml, enrichment);
     }
 
-    // Spec 045: which routing keys the endpoint takes each consumed event type for. Written as
+    // Which routing keys the endpoint takes each consumed event type for. Written as
     // body text, not frontmatter, so EventCatalog's schema for `receives` stays untouched.
     private static string RoutingSection(IEndpoint endpoint)
     {
@@ -286,7 +286,7 @@ public static class EventCatalogExporter
             ["id"] = eventTypeId,
             ["name"] = eventTypeId,
             ["version"] = DefaultVersion,
-            ["summary"] = "Dynamically-typed event (spec 022) with no compiled .NET contract; the payload schema is defined at runtime in the schema registry.",
+            ["summary"] = "Dynamically-typed event with no compiled .NET contract; the payload schema is defined at runtime in the schema registry.",
             ["badges"] = new List<object>
             {
                 new Map { ["content"] = "Dynamic event", ["backgroundColor"] = "purple", ["textColor"] = "purple" },

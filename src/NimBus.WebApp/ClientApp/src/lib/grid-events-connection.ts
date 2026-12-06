@@ -1,7 +1,7 @@
 import * as signalR from "@microsoft/signalr";
 
-// Shared GridEventsHub subscription (spec 020, FR-003). First client-side
-// consumer of the hub the server has broadcast on since spec 010 — kept as a
+// Shared GridEventsHub subscription. First client-side
+// consumer of the hub the server broadcasts on — kept as a
 // plain TS module (no React) so future pages can reuse the same connection
 // management without inheriting a hook's lifecycle. The hub URL and event
 // name mirror the server-side constants in Constants.cs

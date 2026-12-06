@@ -68,8 +68,8 @@ public interface IEventErasureSteps
 
 /// <summary>
 /// Runs <see cref="IMessageTrackingStore.EraseEventCopyAsync"/> over a provider's
-/// <see cref="IEventErasureSteps"/>, so every provider applies the same rules (Spec 049
-/// Decision 4): the blocking-row guard, the order (audits, history, report marker, tracking rows
+/// <see cref="IEventErasureSteps"/>, so every provider applies the same rules:
+/// the blocking-row guard, the order (audits, history, report marker, tracking rows
 /// last), source retention, and the mapping of provider errors to outstanding places.
 /// </summary>
 public static class EventErasureRunner

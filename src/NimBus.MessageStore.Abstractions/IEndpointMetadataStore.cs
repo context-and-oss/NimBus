@@ -96,7 +96,7 @@ public interface IEndpointMetadataStore
     Task<bool> SetAuditSettings(AuditSettings settings);
 
     /// <summary>
-    /// The site Owner's MCP access policy (Spec 037), or the defaults with a null
+    /// The site Owner's MCP access policy, or the defaults with a null
     /// <see cref="McpAccessSettings.Revision"/> when none was saved.
     /// </summary>
     Task<McpAccessSettings> GetMcpAccessSettings();
@@ -112,7 +112,7 @@ public interface IEndpointMetadataStore
     Task<bool> TrySetMcpAccessSettings(McpAccessSettings settings, string? expectedRevision);
 
     /// <summary>
-    /// The issued agent API keys (Spec 039), or an empty list with a null
+    /// The issued agent API keys, or an empty list with a null
     /// <see cref="AgentApiKeySettings.Revision"/> when none was saved.
     /// </summary>
     Task<AgentApiKeySettings> GetAgentApiKeySettings();

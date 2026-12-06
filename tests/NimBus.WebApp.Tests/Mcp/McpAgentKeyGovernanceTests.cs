@@ -22,7 +22,7 @@ using NimBus.WebApp.Services.AgentApiKeys;
 namespace NimBus.WebApp.Tests.Mcp;
 
 /// <summary>
-/// Spec 052 §6.1 and §6.5 to §6.9: an MCP agent key is governed exactly like an app-only token,
+/// An MCP agent key is governed exactly like an app-only token,
 /// behind its own Owner switch, and never skips, reads payloads or uses the delegated-only tools.
 /// </summary>
 [TestClass]
@@ -169,7 +169,12 @@ public sealed class McpAgentKeyGovernanceTests
         var full = KeyPrincipal("sre-agent", "abcdefghijkl", "observe", "classify", "annotate", "resubmit");
         var observe = KeyPrincipal("sre-agent", "abcdefghijkl", "observe");
 
-        foreach (var role in McpOperatorPermissions.AllRoles)
+        // Requesting approvals takes an app role only: no key grant stands for requesting approvals.
+        var grantable = McpOperatorPermissions.AllRoles.Where(role => role != McpOperatorPermissions.RequestApprovalRole).ToList();
+        Assert.AreEqual(McpOperatorPermissions.AllRoles.Count - 1, grantable.Count);
+        Assert.IsFalse(McpOperatorPermissions.IsWorkloadWithRole(full, McpOperatorPermissions.RequestApprovalRole));
+
+        foreach (var role in grantable)
         {
             Assert.IsTrue(McpOperatorPermissions.IsWorkloadWithRole(full, role), role);
             Assert.AreEqual(role == McpOperatorPermissions.ObserveRole, McpOperatorPermissions.IsWorkloadWithRole(observe, role), role);

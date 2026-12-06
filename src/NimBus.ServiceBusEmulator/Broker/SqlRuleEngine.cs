@@ -103,7 +103,7 @@ internal static partial class SqlRuleEngine
                 string.Equals(Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture), expected, StringComparison.Ordinal);
         }
 
-        // Spec 045: `user.X IN ('a', 'b')` and `user.X NOT IN (...)`. NOT IN on a missing
+        // Routing keys: `user.X IN ('a', 'b')` and `user.X NOT IN (...)`. NOT IN on a missing
         // property is false, as SQL-92 defines it; NimBus pairs it with an IS NULL branch.
         var inList = Regex.Match(
             expression,
@@ -126,7 +126,7 @@ internal static partial class SqlRuleEngine
             };
         }
 
-        // Spec 045: one parenthesised group of predicates joined by OR.
+        // One parenthesised group of predicates joined by OR.
         if (expression.Length > 2 && expression[0] == '(' && expression[^1] == ')')
         {
             var alternatives = SplitOutsideStrings(expression[1..^1], " OR ").Select(ParsePredicate).ToArray();
@@ -188,6 +188,18 @@ internal static partial class SqlRuleEngine
             var key = stringAction.Groups[1].Value;
             var value = stringAction.Groups[2].Value.Replace("''", "'", StringComparison.Ordinal);
             return properties => properties[key] = value;
+        }
+
+        // Removing a user property that is not there is not an error, as on Azure Service Bus.
+        var removeAction = Regex.Match(
+            expression,
+            "^REMOVE\\s+user\\.([A-Za-z_][A-Za-z0-9_]*)$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+            RegexTimeout);
+        if (removeAction.Success)
+        {
+            var key = removeAction.Groups[1].Value;
+            return properties => properties.Remove(key);
         }
 
         throw new FormatException($"Unsupported SQL rule action '{expression}'.");

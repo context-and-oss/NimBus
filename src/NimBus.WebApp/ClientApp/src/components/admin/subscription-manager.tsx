@@ -1376,7 +1376,7 @@ function SubscriptionInspector({
       <InspectorBlock label={`Rules · ${rules.length}`}>
         <div className="flex flex-wrap gap-1.5">
           {rules.map((rule) => {
-            // Spec 045: a keyed forward rule is named after its event type
+            // A keyed forward rule is named after its event type
             // like any other, so its keys sit beside it.
             const routing = sub.ruleRouting?.find((entry) => entry.ruleName === rule);
             return (

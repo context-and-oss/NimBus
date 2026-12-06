@@ -56,7 +56,7 @@ public partial class Startup
         // adapter.
         services.AddNimBusIntegrationIntelligence(Configuration);
         AddApiControllers(services);
-        // Spec 035: opt-in operator MCP endpoint. After the authentication stack so the
+        // Opt-in operator MCP endpoint. After the authentication stack so the
         // local-dev scheme it reuses under Aspire is already registered.
         services.AddNimBusOperatorMcp(Configuration, Env);
     }

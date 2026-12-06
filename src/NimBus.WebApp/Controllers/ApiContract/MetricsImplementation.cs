@@ -22,10 +22,18 @@ public class MetricsImplementation : IMetricsApiController
     private readonly IFailedInsightsQuery _failedInsights;
     private readonly IHttpContextAccessor? _httpContextAccessor;
 
-    // Metrics aggregates are period-keyed and carry no per-user data, so a 30s
-    // TTL bounds the (RU-expensive) cross-partition aggregate queries to at
-    // most one run per period per window regardless of how many dashboards poll.
-    private static readonly TimeSpan MetricsTtl = TimeSpan.FromSeconds(30);
+    // Metrics aggregates are period-keyed and carry no per-user data, so caching
+    // bounds the cross-window aggregate queries to at most one run per window
+    // regardless of how many dashboards poll. Longer multi-day windows are almost
+    // entirely immutable history and use a proportionally longer TTL.
+    internal static TimeSpan CacheTtlFor(MetricsWindow window)
+    {
+        var span = window.To - window.From;
+        if (span <= TimeSpan.FromHours(2)) return TimeSpan.FromSeconds(30);
+        if (span <= TimeSpan.FromDays(1)) return TimeSpan.FromSeconds(60);
+        if (span <= TimeSpan.FromDays(7)) return TimeSpan.FromMinutes(2);
+        return TimeSpan.FromMinutes(5);
+    }
 
     /// <summary>Longest custom metrics window; mirrors <see cref="FailedImplementation.MaxWindow"/>.</summary>
     internal static readonly TimeSpan MaxWindow = FailedImplementation.MaxWindow;
@@ -50,8 +58,7 @@ public class MetricsImplementation : IMetricsApiController
     /// <summary>The request's abort token, so a client that leaves stops the insights reads it waits on.</summary>
     private CancellationToken RequestAborted => _httpContextAccessor?.HttpContext?.RequestAborted ?? CancellationToken.None;
 
-    // Metrics are cross-endpoint aggregates, so the read floor is a site role
-    // (spec 026 phase D).
+    // Metrics are cross-endpoint aggregates, so the read floor is a site role.
     private Task<bool> IsSiteReaderAsync() => _authorizationService.HasRoleAsync(AccessRole.Reader);
 
     public async Task<ActionResult<MetricsOverview>> GetMetricsOverviewAsync(Period period, DateTime? from = null, DateTime? to = null)
@@ -63,7 +70,7 @@ public class MetricsImplementation : IMetricsApiController
 
         var result = await _storeResultCache.GetOrCreateAsync(
             $"metrics:overview:{window.CacheKey}",
-            MetricsTtl,
+            CacheTtlFor(window),
             () => _metricsStore.GetEndpointMetrics(window.From, window.To));
 
         return new MetricsOverview
@@ -105,7 +112,7 @@ public class MetricsImplementation : IMetricsApiController
         // histograms (nimbus.message.queue_wait, nimbus.pipeline.duration).
         var result = await _storeResultCache.GetOrCreateAsync(
             $"metrics:latency:{window.CacheKey}",
-            MetricsTtl,
+            CacheTtlFor(window),
             () => _metricsStore.GetEndpointLatencyMetrics(window.From, window.To));
 
         return new LatencyOverview
@@ -136,7 +143,7 @@ public class MetricsImplementation : IMetricsApiController
     public async Task<ActionResult<FailedInsightsOverview>> GetMetricsFailedInsightsAsync(Period period, DateTime? from = null, DateTime? to = null,
         string? endpointId = null, bool? refresh = null)
     {
-        // Spec 043: the service authorizes outside its caches, resolves and caches the window, and
+        // The service authorizes outside its caches, resolves and caches the window, and
         // enriches error patterns with saved classifications.
         var result = await _failedInsights.GetOverviewAsync(new FailedInsightsRequest(period, from, to, endpointId, Enrich: true, Refresh: refresh == true), RequestAborted);
         return result.Status switch
@@ -172,7 +179,7 @@ public class MetricsImplementation : IMetricsApiController
 
         var result = await _storeResultCache.GetOrCreateAsync(
             $"metrics:timeseries:{window.CacheKey}",
-            MetricsTtl,
+            CacheTtlFor(window),
             () => _metricsStore.GetTimeSeriesMetrics(window.From, window.To, window.SubstringLength, window.BucketLabel));
 
         return new TimeSeriesOverview
@@ -197,7 +204,7 @@ public class MetricsImplementation : IMetricsApiController
 
         var result = await _storeResultCache.GetOrCreateAsync(
             $"metrics:timeseries-by-eventtype:{window.CacheKey}",
-            MetricsTtl,
+            CacheTtlFor(window),
             () => _metricsStore.GetEventTypeTimeSeriesMetrics(window.From, window.To, window.SubstringLength, window.BucketLabel));
 
         return new EventTypeTimeSeriesOverview
@@ -211,6 +218,8 @@ public class MetricsImplementation : IMetricsApiController
                 {
                     Timestamp = p.Timestamp,
                     Published = p.Published,
+                    Handled = p.Handled,
+                    Failed = p.Failed,
                 }).ToList(),
             }).ToList(),
         };

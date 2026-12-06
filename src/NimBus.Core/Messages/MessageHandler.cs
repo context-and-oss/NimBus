@@ -1,3 +1,4 @@
+using NimBus.Core.Diagnostics;
 using NimBus.Core.Extensions;
 using NimBus.Core.Messages.Exceptions;
 using NimBus.Core.Pipeline;
@@ -76,9 +77,16 @@ public partial class MessageHandler : IMessageHandler
                 await _lifecycleNotifier.NotifyFailed(messageContext, transientException, cancellationToken);
             }
 
+            if (IsLastDelivery(messageContext))
+            {
+                await DeadLetterExhaustedTransientRetries(messageContext, transientException, cancellationToken);
+                return;
+            }
+
             try
             {
                 await messageContext.Abandon(transientException);
+                RecordSettlement(messageContext, ConsumerOutcome.Abandoned, transientException);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -86,11 +94,15 @@ public partial class MessageHandler : IMessageHandler
             }
             catch (Exception ex)
             {
+                RecordSettlement(messageContext, ConsumerOutcome.Failed, transientException);
                 LogFailedToAbandonMessage(_logger, ex, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
             }
         }
         catch (SessionBlockedException sessionBlocked)
         {
+            // Parked behind the blocking event: a deferral, not a failure of this message.
+            RecordSettlement(messageContext, ConsumerOutcome.Deferred, failure: null);
+
             // The session is blocked by an earlier failed event; this message has been
             // deferred (StrictMessageHandler) and is swallowed here so it is not retried.
             // Surface the block as a lifecycle signal so observers (e.g. notifications)
@@ -102,6 +114,8 @@ public partial class MessageHandler : IMessageHandler
         }
         catch (EventContextHandlerException handlerFailure)
         {
+            RecordSettlement(messageContext, ConsumerOutcome.Failed, handlerFailure);
+
             // Strict handling has already recorded the error and settled the delivery.
             // Observers still need the original failure, without settling it again.
             if (_lifecycleNotifier?.HasObservers == true)
@@ -129,6 +143,7 @@ public partial class MessageHandler : IMessageHandler
                     : $"Permanent failure: {inner.GetType().Name}: {inner.Message}";
                 await NotifyResolverOfDeadLetter(messageContext, reason, permanentFailure.InnerException, cancellationToken);
                 await messageContext!.DeadLetter(reason, permanentFailure.InnerException, cancellationToken);
+                RecordSettlement(messageContext, ConsumerOutcome.DeadLettered, permanentFailure);
 
                 if (_lifecycleNotifier?.HasObservers == true)
                 {
@@ -141,6 +156,7 @@ public partial class MessageHandler : IMessageHandler
             }
             catch (Exception ex)
             {
+                RecordSettlement(messageContext, ConsumerOutcome.Failed, permanentFailure);
                 LogFailedToDeadLetterPermanentFailure(_logger, ex, messageContext?.EventId);
             }
         }
@@ -150,6 +166,7 @@ public partial class MessageHandler : IMessageHandler
             // Fire lifecycle notifications without attempting to dead-letter again.
             LogMessageAlreadyDeadLetteredByMiddleware(_logger, messageContext?.EventId, alreadyDeadLettered.Message);
 
+            RecordSettlement(messageContext, ConsumerOutcome.DeadLettered, alreadyDeadLettered);
             await NotifyResolverOfDeadLetter(messageContext, alreadyDeadLettered.Message, alreadyDeadLettered, cancellationToken);
 
             if (_lifecycleNotifier?.HasObservers == true)
@@ -170,6 +187,7 @@ public partial class MessageHandler : IMessageHandler
                 LogUnexpectedError(_logger, unexpectedException, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
                 await NotifyResolverOfDeadLetter(messageContext, "Failed to handle message.", unexpectedException, cancellationToken);
                 await messageContext.DeadLetter("Failed to handle message.", unexpectedException, cancellationToken);
+                RecordSettlement(messageContext, ConsumerOutcome.DeadLettered, unexpectedException);
 
                 if (_lifecycleNotifier?.HasObservers == true)
                 {
@@ -182,9 +200,93 @@ public partial class MessageHandler : IMessageHandler
             }
             catch (Exception ex)
             {
+                RecordSettlement(messageContext, ConsumerOutcome.Failed, unexpectedException);
                 LogFailedToDeadletterMessage(_logger, ex, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
             }
         }
+    }
+
+    /// <summary>
+    /// The dead-letter reason NimBus uses when a message has failed with
+    /// <see cref="TransientException"/> on every delivery the subscription allows.
+    /// </summary>
+    public const string TransientRetriesExhaustedReason = "TransientRetriesExhausted";
+
+    /// <summary>
+    /// Whether this is the last delivery the subscription allows
+    /// (<see cref="Constants.ServiceBusMaxDeliveryCount"/>). A context that exposes no delivery
+    /// count is never treated as the last delivery.
+    /// </summary>
+    private static bool IsLastDelivery(IMessageContext messageContext) =>
+        messageContext is IMessageDeliveryContext { DeliveryCount: var deliveryCount }
+        && deliveryCount >= Constants.ServiceBusMaxDeliveryCount;
+
+    /// <summary>
+    /// Settles the last delivery of a message that failed transiently on every delivery: releases
+    /// a session block the event holds, notifies the Resolver, and dead-letters the message
+    /// itself, instead of abandoning it into a broker <c>MaxDeliveryCountExceeded</c> dead-letter
+    /// that the Resolver never hears of.
+    /// </summary>
+    private async Task DeadLetterExhaustedTransientRetries(IMessageContext messageContext, TransientException transientException, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await ReleaseSessionBeforeTransientDeadLetter(messageContext, cancellationToken);
+
+            if (_responseService != null)
+            {
+                try
+                {
+                    await _responseService.SendDeadLetterResponse(messageContext, TransientRetriesExhaustedReason, transientException, cancellationToken);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception sendException)
+                {
+                    // The message is still dead-lettered: the DLQ stays the source of truth.
+                    LogFailedToNotifyTransientRetriesExhausted(_logger, sendException, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+                }
+            }
+
+            await messageContext.DeadLetter(TransientRetriesExhaustedReason, transientException, cancellationToken);
+            RecordSettlement(messageContext, ConsumerOutcome.DeadLettered, transientException);
+
+            if (_lifecycleNotifier?.HasObservers == true)
+            {
+                await _lifecycleNotifier.NotifyDeadLettered(messageContext, TransientRetriesExhaustedReason, transientException, cancellationToken);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            RecordSettlement(messageContext, ConsumerOutcome.Failed, transientException);
+            LogFailedToDeadletterMessage(_logger, ex, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+        }
+    }
+
+    /// <summary>
+    /// Called on the last delivery of a message that failed transiently, before it is
+    /// dead-lettered. A handler that blocks sessions releases a block the event holds here, so
+    /// the session does not stay blocked behind a dead-lettered event. Does nothing by default.
+    /// </summary>
+    private protected virtual Task ReleaseSessionBeforeTransientDeadLetter(IMessageContext messageContext, CancellationToken cancellationToken) =>
+        Task.CompletedTask;
+
+    /// <summary>
+    /// Records how the delivery was settled for the consumer instrumentation
+    /// (<see cref="IMessageContext.SettledOutcome"/> and <see cref="IMessageContext.SettledFailure"/>).
+    /// Called after the settlement call succeeded.
+    /// </summary>
+    private protected static void RecordSettlement(IMessageContext? messageContext, string outcome, Exception? failure)
+    {
+        if (messageContext is null) return;
+        messageContext.SettledOutcome = outcome;
+        messageContext.SettledFailure = failure;
     }
 
     private async Task NotifyResolverOfDeadLetter(IMessageContext? messageContext, string reason, Exception? exception, CancellationToken cancellationToken)
@@ -306,6 +408,9 @@ public partial class MessageHandler : IMessageHandler
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Failed to deadletter message. EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
     private static partial void LogFailedToDeadletterMessage(ILogger logger, Exception exception, string? eventId, string? messageId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Transient retries exhausted; failed to publish dead-letter notification to Resolver. The message is dead-lettered anyway. EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogFailedToNotifyTransientRetriesExhausted(ILogger logger, Exception exception, string? eventId, string? messageId, string? sessionId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to publish dead-letter notification to Resolver. EventId:{EventId}, MessageId:{MessageId}")]
     private static partial void LogFailedToPublishDeadLetterNotification(ILogger logger, Exception exception, string? eventId, string? messageId);

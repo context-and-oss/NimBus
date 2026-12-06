@@ -181,7 +181,7 @@ describe("Settings → Simulation", () => {
     });
   });
 
-  // Spec 038 slice 2: inside the Settings panel frame.
+  // Inside the Settings panel frame.
   describe("in the Settings panel", () => {
     it("shows one tab at a time", async () => {
       renderInPanel(<SimulationSettings />, "simulation", "endpoints");

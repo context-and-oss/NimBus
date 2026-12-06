@@ -13,6 +13,7 @@
   <ItemGroup>
     <PackageReference Include="Aspire.Hosting.Testing" Version="17.0.0" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="10.0.14" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="9.0.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.11.0" />
     <PackageReference Include="ModelContextProtocol" Version="2.3.1" />
     <PackageReference Include="MSTest.TestAdapter" Version="4.5.2" />
@@ -24,6 +25,7 @@
     <ProjectReference Include="..\..\samples\CrmErpDemo\CrmErpDemo.Contracts\CrmErpDemo.Contracts.csproj" />
     <ProjectReference Include="..\..\samples\CrmErpDemo\PartnerPortal\PartnerPortal.csproj" />
     <ProjectReference Include="..\..\samples\CrmErpDemo\Crm.Api\Crm.Api.csproj" Aliases="CrmApi" />
+    <ProjectReference Include="..\..\samples\CrmErpDemo\Crm.Adapter\Crm.Adapter.csproj" Aliases="CrmAdapter" />
     <ProjectReference Include="..\..\samples\CrmErpDemo\Erp.Api\Erp.Api.csproj" Aliases="ErpApi" />
     <ProjectReference Include="..\..\samples\CrmErpDemo\Erp.Adapter.Functions\Erp.Adapter.Functions.csproj" Aliases="ErpAdapter" />
     <ProjectReference Include="..\..\src\NimBus.Extensions.Identity\NimBus.Extensions.Identity.csproj" />

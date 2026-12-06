@@ -16,6 +16,21 @@ on:
   workflow_dispatch:
 
 jobs:
+  # Compiles and lints the deployment templates (deploy/bicep) and the sample .bicepparam
+  # files. bicepconfig.json sets the linter rules to error and the script fails on compiler
+  # warnings too, so a template change that would only fail at deployment time fails here.
+  # The Bicep version is pinned so a new linter rule cannot turn a green branch red; move
+  # it forward deliberately. Not part of the required "ci" check until the ruleset lists it.
+  bicep:
+    name: bicep
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install the Bicep CLI
+      run: az bicep install --version v0.49.2
+    - name: Build and lint the templates and parameter files
+      run: .github/scripts/validate-bicep.sh "$HOME/.azure/bin/bicep"
+
   build:
     # The context-and-oss org ruleset requires a status check named exactly "ci".
     name: ci
@@ -78,11 +93,38 @@ jobs:
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
-        dotnet-version: 10.0.x
+        # Install from global.json (10.0.4xx, latestPatch), not 10.0.x: 10.0.x would pick up a
+        # newer feature band once one ships, which global.json then rejects, and the release
+        # workflow (nuget-publish.yml) builds with this same pin.
+        global-json-file: global.json
     - name: Setup Node.js
       uses: actions/setup-node@v4
       with:
         node-version: 22
+        cache: npm
+        cache-dependency-path: src/NimBus.WebApp/ClientApp/package-lock.json
+    - name: WebApp client tests
+      id: frontend-test
+      # The ClientApp's Vitest suite. It runs in this job, not its own, so the required "ci"
+      # check covers it, and before the .NET build so a frontend failure shows up in minutes.
+      # The generated API client (src/api-client/index.ts) is committed, so the tests do not
+      # need the NSwag step of the build. The .NET build's own npm install then finds the
+      # clean npm ci tree already in place. test:ci writes only a junit file, so the default
+      # reporter is added to print the results, and any failure, in the job log.
+      run: |
+        npm --prefix src/NimBus.WebApp/ClientApp ci
+        npm --prefix src/NimBus.WebApp/ClientApp run test:ci -- --reporter=default
+    - name: Frontend test summary
+      # Writes the Vitest JUnit counts and each failed test's name to the job summary page.
+      if: ${{ !cancelled() && (steps.frontend-test.outcome == 'success' || steps.frontend-test.outcome == 'failure') }}
+      run: python3 .github/scripts/junit-summary.py "Frontend tests (Vitest)" src/NimBus.WebApp/ClientApp/test-results.xml >> "$GITHUB_STEP_SUMMARY"
+    - name: Upload frontend test results
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: frontend-test-results
+        path: src/NimBus.WebApp/ClientApp/test-results.xml
+        if-no-files-found: ignore
     - name: Restore dependencies
       # Restore in Release: NuGet audit findings (NU1901-NU1904) are raised during
       # restore and are only promoted to errors under Release's TreatWarningsAsErrors.
@@ -95,7 +137,6 @@ jobs:
       # that. Keep the version in step with the Aspire.Hosting.AppHost package.
       run: dotnet dnx --yes aspire.cli@17.0.0 -- setup --install-path "$HOME/.aspire"
     - name: Build
-      id: build
       run: dotnet build src/NimBus.slnx --no-restore --configuration Release
     - name: Wait for Cosmos DB emulator
       # The gateway on 8081 answers almost immediately, so it is not a readiness signal;
@@ -155,7 +196,7 @@ jobs:
           exit 1
         fi
     - name: SQL Server conformance must not skip
-      # Same evidence gate for the SQL providers. The Spec 030 stale-write guard lives in the
+      # Same evidence gate for the SQL providers. The stale-write guard lives in the
       # UnresolvedEvents MERGE predicate, and the outbox's claim fencing and 100-id checkpoint
       # chunking live in its SQL, so a suite that skipped itself would let a wrong predicate
       # pass CI by being inconclusive rather than by conforming. Both the message store and the
@@ -180,27 +221,36 @@ jobs:
           fi
         done
         exit $failed
-    # Frontend (ClientApp) Vitest suite. It runs after Build, so NSwag has regenerated
-    # src/api-client/index.ts from api-spec.yaml and the tests see the client this PR ships.
-    # It runs whenever Build succeeded, even if a .NET step above failed, so one failing
-    # suite does not hide the other's results; either failure still fails "ci".
-    - name: Install frontend dependencies
-      id: frontend-install
-      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      run: npm --prefix src/NimBus.WebApp/ClientApp ci
-    - name: Frontend tests
-      id: frontend-test
-      if: ${{ !cancelled() && steps.frontend-install.outcome == 'success' }}
-      run: npm --prefix src/NimBus.WebApp/ClientApp run test:ci
-    - name: Frontend test summary
-      # test:ci uses only the JUnit reporter, so the log does not list tests; the job page
-      # shows the counts and names each failed test instead.
-      if: ${{ always() && steps.build.outcome == 'success' }}
-      run: python3 .github/scripts/junit-summary.py "Frontend tests (Vitest)" src/NimBus.WebApp/ClientApp/test-results.xml >> "$GITHUB_STEP_SUMMARY"
-    - name: Upload frontend test results
+    - name: Live Inbox (SQL Server, Azure Tables) and IntegrationIntelligence suites must not skip
+      # The same evidence gate for the other live suites (the SQL Server outbox is gated in
+      # the step above). Each one skips itself with Assert.Inconclusive when its store is not
+      # configured: NIMBUS_SQL_TEST_CONNECTION for the SQL Server inbox and IntegrationIntelligence
+      # (NIMBUS_COSMOS_TEST_CONNECTION for its cosmos DataRow), and NIMBUS_TABLE_TEST_CONNECTION
+      # (the Azurite service) for the Azure Tables inbox. A skipped suite would report green
+      # without touching SQL Server, Cosmos or Table storage. The job supplies all three, so
+      # every test in these assemblies must execute; the gate is assembly-wide. Like the gates
+      # above it reads the trx files of the Test step and checks each assembly on its own,
+      # reporting every failing assembly before it fails the step.
       if: always()
-      uses: actions/upload-artifact@v4
-      with:
-        name: frontend-test-results
-        path: src/NimBus.WebApp/ClientApp/test-results.xml
-        if-no-files-found: ignore
+      run: |
+        failed=0
+        for suite in \
+          NimBus.Inbox.SqlServer.Tests \
+          NimBus.Inbox.AzureTables.Tests \
+          NimBus.Extensions.IntegrationIntelligence.Tests; do
+          dll=$(echo "$suite" | tr '[:upper:]' '[:lower:]').dll
+          trx=$(grep -ril --include='*.trx' "$dll" TestResults | head -1)
+          if [ -z "$trx" ]; then
+            echo "::error::No trx found for $suite; the suite did not run at all."
+            failed=1
+            continue
+          fi
+          skipped=$(grep -o 'outcome="\(NotExecuted\|Inconclusive\|Skipped\)"' "$trx" | wc -l)
+          echo "$suite results file: $trx"
+          echo "$suite tests not executed: $skipped"
+          if [ "$skipped" != "0" ]; then
+            echo "::error::$skipped $suite test(s) did not execute; the live suite must run in CI."
+            failed=1
+          fi
+        done
+        exit $failed

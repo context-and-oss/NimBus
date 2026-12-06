@@ -5,7 +5,7 @@ using Microsoft.Extensions.Primitives;
 namespace NimBus.WebApp.Services.AgentApiKeys;
 
 /// <summary>
-/// Names and helpers for agent API keys issued for the operator MCP endpoint (Spec 052). An MCP
+/// Names and helpers for agent API keys issued for the operator MCP endpoint. An MCP
 /// key acts as an unattended workload; its identity is read only through <see cref="Read"/>.
 /// </summary>
 public static class McpAgentKeyDefaults
@@ -35,8 +35,8 @@ public static class McpAgentKeyDefaults
     public const string ResubmitPermission = "resubmit";
 
     /// <summary>
-    /// How old the last successful read of the key list may be before every MCP key is refused
-    /// (Spec 052 §6.10). A revocation saved on one instance then reaches every instance that can
+    /// How old the last successful read of the key list may be before every MCP key is refused.
+    /// A revocation saved on one instance then reaches every instance that can
     /// still authenticate a key.
     /// </summary>
     public static readonly TimeSpan StalenessBound = TimeSpan.FromMinutes(5);

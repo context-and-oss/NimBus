@@ -128,13 +128,40 @@ probes every endpoint.
 
 ### Identity instead of keys
 
-Give the app a user-assigned managed identity with these roles:
+Give the app a user-assigned managed identity with these roles, scoped to the
+endpoint's own entities. `{endpoint}` is the endpoint the Worker hosts.
 
 | Role | Scope | Why |
 | --- | --- | --- |
-| Azure Service Bus Data Receiver | Service Bus namespace | Receive and settle messages |
-| Azure Service Bus Data Sender | Service Bus namespace | Send responses, retries and deferrals; publish events |
+| Azure Service Bus Data Sender | The endpoint's own topic, `{endpoint}`, and no other entity | Publish events; send responses, retries, deferrals and request/reply replies |
+| Azure Service Bus Data Receiver | Subscription `{endpoint}` on topic `{endpoint}` | Receive and settle the endpoint's messages |
+| Azure Service Bus Data Receiver | Subscription `{endpoint}-reply` on topic `{endpoint}` | Receive replies to requests the endpoint sends |
+| Azure Service Bus Data Receiver | Subscriptions `Deferred` and `DeferredProcessor` on topic `{endpoint}` | Park and replay messages behind a blocked session |
 | AcrPull | Container registry | Pull the image |
+
+Everything a Worker sends goes to its own topic, and the topology forwards it on:
+events to their consumers, responses to the Resolver, and replies to the requester
+through the `{requester}-reply` forwarder on the Worker's topic. The Resolver
+fan-out stamps each message with the topic it was sent to, and the Resolver
+refuses one that claims another endpoint, so a Worker holding only these roles can
+neither report outcomes for another endpoint nor send it a Manager command.
+
+Don't grant the Service Bus roles at namespace scope. A namespace-scoped role lets
+a Worker send Manager commands (skip, resubmit, handoff settlement) to any other
+endpoint's topic, send straight to the Resolver topic, and receive and settle
+other endpoints' messages.
+
+Data Sender on an endpoint's topic is full authority over that endpoint: the
+holder can publish as it, report outcomes for it and send it Manager commands.
+Grant it only to that endpoint's own Worker and to the platform identities (the
+Resolver and the WebApp). A separate process that settles another endpoint's
+handoffs, such as one using `AddNimBusHandoffClient("OtherEndpoint")`, needs that
+grant and holds that authority.
+
+Apply the topology with `nb topology apply` and upgrade the Resolver and the
+Workers before you narrow the roles: a Worker on an older SDK sends replies
+straight to the requester's topic and keeps working only while it holds Send
+there.
 
 Then point the client at the namespace by host name, with no key:
 
@@ -206,6 +233,13 @@ over. The host then stops the receiver:
 - A handler that honours its cancellation token stops without settling, and the
   message is redelivered.
 - The processor waits for in-flight handlers before it closes.
+
+The receiver's `StopAsync` does the waiting. It stops the Service Bus session
+processor and then disposes it, once, under the host's shutdown token, and returns
+only when in-flight handlers have returned and their settlement has finished. If the
+host's shutdown deadline passes first, the receiver stops waiting, logs a Warning
+that names the topic and the subscription, and returns; the stop and disposal it
+started finish in the background.
 
 [Settlement and receiver shutdown](message-flows.md#settlement-and-receiver-shutdown)
 covers the mechanics. Both the .NET host's `ShutdownTimeout` and the Container

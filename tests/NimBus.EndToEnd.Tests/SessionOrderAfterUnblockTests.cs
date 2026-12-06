@@ -377,6 +377,44 @@ public class SessionOrderAfterUnblockTests
             handler.ReceivedEvents.Select(order => order.OrderId).ToArray());
     }
 
+    [TestMethod]
+    public async Task LaterFailureWithNoNewDeferredMessages_DoesNotEmitSpuriousDrainAfterEarlierReplay()
+    {
+        // Regression test: once all parked messages from an earlier block have been replayed,
+        // a later failure and unblock on the same session with zero newly parked messages must
+        // not emit a spurious ProcessDeferredRequest drain.
+        const string sessionId = "session-no-spurious-drain";
+        var failing = new HashSet<string>(StringComparer.Ordinal) { "ORD-FAIL-1", "ORD-FAIL-2" };
+        var fixture = new EndToEndFixture();
+        var handler = new RecordingOrderPlacedHandler
+        {
+            ExceptionFactory = order => order.OrderId is { } id && failing.Contains(id) ? new InvalidOperationException("fails") : null,
+        };
+        fixture.RegisterHandler(() => handler);
+
+        // First incident: ORD-FAIL-1 blocks and ORD-PARKED parks behind it.
+        await fixture.Publisher.Publish(new OrderPlaced(sessionId) { OrderId = "ORD-FAIL-1" });
+        await fixture.Publisher.Publish(new OrderPlaced(sessionId) { OrderId = "ORD-PARKED" });
+        await fixture.DeliverAll();
+        await fixture.PublishBus.Send(CreateSkipRequest(sessionId, ErrorEventId(fixture, "ORD-FAIL-1")));
+        await fixture.DeliverAll();
+        Assert.AreEqual(1, CountDrainRequests(fixture));
+
+        // Replay finishes — nothing remains unreplayed and DeferredCount resets to 0.
+        await ReplayParked(fixture, ParkedCopies(fixture));
+        Assert.AreEqual(0, fixture.PublishBus.GetSession(sessionId).State.DeferredCount);
+        Assert.IsFalse(fixture.PublishBus.GetSession(sessionId).State.HasUnreplayedMessages());
+
+        // Second incident on the same session, with NO messages deferred behind it.
+        await fixture.Publisher.Publish(new OrderPlaced(sessionId) { OrderId = "ORD-FAIL-2" });
+        await fixture.DeliverAll();
+        await fixture.PublishBus.Send(CreateSkipRequest(sessionId, ErrorEventId(fixture, "ORD-FAIL-2")));
+        await fixture.DeliverAll();
+
+        Assert.AreEqual(1, CountDrainRequests(fixture),
+            "Unblocking a session whose earlier parked messages were already replayed must not emit a spurious drain.");
+    }
+
     // ORD-FAIL blocks the session, ORD-PARKED parks behind it, and the operator skips ORD-FAIL.
     private static async Task<(EndToEndFixture Fixture, RecordingOrderPlacedHandler Handler)> ParkBehindASkippedFailure(string sessionId)
     {

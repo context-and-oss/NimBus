@@ -82,7 +82,7 @@ public static class NimBusMeters
     public static readonly Counter<long> ResolverOutcomeWritten = Resolver.CreateCounter<long>(
         "nimbus.resolver.outcome_written", "{records}", "Outcome rows written by the resolver.");
 
-    // Spec 030: a non-terminal write the store refused because the row already held a later
+    // A non-terminal write the store refused because the row already held a later
     // outcome. Together with outcome_written this is one per handled message, so a dashboard
     // that used outcome_written as throughput should sum the two.
     public static readonly Counter<long> ResolverOutcomeIgnored = Resolver.CreateCounter<long>(
@@ -98,11 +98,23 @@ public static class NimBusMeters
     /// One event per message the Resolver could not persist on this attempt, tagged with
     /// <see cref="MessagingAttributes.NimBusEndpoint"/>, <see cref="MessagingAttributes.NimBusStoreReason"/>
     /// (<see cref="StoreRetryReason"/>) and <see cref="MessagingAttributes.NimBusRetryAction"/>
-    /// (<see cref="RetryAction"/>). Recorded after the settlement call succeeded. A sustained
+    /// (<see cref="RetryAction"/>: <see cref="RetryAction.Rescheduled"/> or <see cref="RetryAction.Abandoned"/>;
+    /// the Resolver never dead-letters a message because the store could not persist it).
+    /// Recorded after the settlement call succeeded. A sustained
     /// <see cref="StoreRetryReason.Throttled"/> rate is the direct signal that the store is pushing back.
     /// </summary>
     public static readonly Counter<long> ResolverStoreRetry = Resolver.CreateCounter<long>(
-        "nimbus.resolver.store_retry", "{events}", "Resolver messages rescheduled, dead-lettered or abandoned because the store could not persist them.");
+        "nimbus.resolver.store_retry", "{events}", "Resolver messages rescheduled or abandoned because the store could not persist them.");
+
+    /// <summary>
+    /// One event per failing attempt, from the tenth logical attempt on, of a non-heartbeat message
+    /// the Resolver could not persist, tagged with <see cref="MessagingAttributes.NimBusEndpoint"/> and
+    /// <see cref="MessagingAttributes.NimBusStoreReason"/> (<see cref="StoreRetryReason"/>). The message
+    /// keeps being rescheduled rather than dead-lettered, so this is the signal to alert on: the store
+    /// has been unavailable for about 20 minutes and audit traffic is being held.
+    /// </summary>
+    public static readonly Counter<long> ResolverStoreUnavailable = Resolver.CreateCounter<long>(
+        "nimbus.resolver.store_unavailable", "{events}", "Resolver attempts past the retry budget that failed because the store was unavailable.");
 
     /// <summary>
     /// The delay the Resolver actually applied when it rescheduled a message, tagged with
@@ -122,7 +134,7 @@ public static class NimBusMeters
         "nimbus.store.operation.failed", "{ops}", "Message-store operations that threw.");
 
     /// <summary>
-    /// Rows the message store deleted because their retention period ran out (Spec 050), tagged with
+    /// Rows the message store deleted because their retention period ran out, tagged with
     /// <c>nimbus.retention.period</c>: <c>open_events</c>, <c>resolved_events</c>, <c>message_history</c> or
     /// <c>audit_trail</c>. Recorded by the SQL Server cleanup; Cosmos DB expires data by TTL and records nothing.
     /// </summary>

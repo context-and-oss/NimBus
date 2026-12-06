@@ -1,4 +1,5 @@
 import { apiFetch } from './auth';
+import type { TrafficSettings, TrafficStatus } from './traffic';
 import type { Page } from './usePagedList';
 
 export interface Account {
@@ -164,6 +165,15 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ enabled }),
     }).then(json<ModeState>),
+
+  // Simulated traffic: crm-api generates it from a usage pattern (see traffic.ts).
+  getTraffic: () => apiFetch('/api/admin/traffic').then(json<TrafficStatus>),
+  setTraffic: (update: { running: boolean; settings: TrafficSettings }) =>
+    apiFetch('/api/admin/traffic', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(update),
+    }).then(json<TrafficStatus>),
 
   // Routing-keys showcase: which regional hub takes which countries.
   getRegionalHubs: () => apiFetch('/api/regional-hubs').then(json<RegionalHub[]>),

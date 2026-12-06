@@ -185,6 +185,7 @@ public class ResolverResponseContractTests
         private readonly StrictMessageHandler _subscriber;
         private readonly ResolverService _resolver;
         private readonly Dictionary<string, RecordingSession> _subscriberSessions = new();
+        private readonly Dictionary<IServiceBusMessage, IServiceBusMessage> _resolverCopies = new();
 
         public Pipeline(Func<ContractOrderPlaced, IEventHandlerContext, Task>? handler)
         {
@@ -220,12 +221,21 @@ public class ResolverResponseContractTests
 
             // Forward rule on the consumer subscription:
             // SET user.From = '<producer>'; SET user.EventId = newid(); SET user.To = '<consumer>'
-            return ToWire(published, new Dictionary<string, object>
+            var forwarded = new Dictionary<string, object>
             {
                 ["From"] = Publisher,
                 ["EventId"] = Guid.NewGuid().ToString(),
                 ["To"] = Subscriber,
+            };
+            var consumerCopy = ToWire(published, forwarded);
+
+            // The Resolver's copy passes the to-{consumer} fan-out rule on the consumer's topic,
+            // which stamps SET user.NimBusSource = '<consumer>'.
+            _resolverCopies[consumerCopy] = ToWire(published, new Dictionary<string, object>(forwarded)
+            {
+                [nameof(UserPropertyName.NimBusSource)] = Subscriber,
             });
+            return consumerCopy;
         }
 
         /// <summary>
@@ -249,15 +259,19 @@ public class ResolverResponseContractTests
 
             foreach (var response in _subscriberBus.Sent.Skip(alreadySent).Where(m => m.To == Constants.ResolverId))
             {
-                // Fan-out rule from-{endpoint}: SET user.From = '<endpoint>'.
-                await Resolve(ToWire(response, new Dictionary<string, object> { ["From"] = Subscriber }));
+                // Fan-out rule from-{endpoint}: SET user.From = '<endpoint>'; SET user.NimBusSource = '<endpoint>'.
+                await Resolve(ToWire(response, new Dictionary<string, object>
+                {
+                    ["From"] = Subscriber,
+                    [nameof(UserPropertyName.NimBusSource)] = Subscriber,
+                }));
             }
 
             return request.GetUserProperty(UserPropertyName.EventId)!;
         }
 
         public Task Resolve(IServiceBusMessage wireMessage) =>
-            _resolver.Handle(new MessageContext(wireMessage, ResolverSettlement));
+            _resolver.Handle(new MessageContext(_resolverCopies.GetValueOrDefault(wireMessage, wireMessage), ResolverSettlement));
 
         public async Task<MessageType[]> HistoryTypes(string eventId) =>
             (await Store.GetEventHistory(eventId)).Select(m => m.MessageType).ToArray();

@@ -6,8 +6,8 @@ using NimBus.Core.Messages;
 namespace NimBus.MessageStore;
 
 /// <summary>
-/// Why a Pending audit row was, or was not, selected for repair (Spec 032 §4.2, from Spec 030 §9
-/// step 2). The order is the order the ladder tests them in: the first match wins.
+/// Why a Pending audit row was, or was not, selected for repair.
+/// The order is the order the ladder tests them in: the first match wins.
 /// </summary>
 public enum StalePendingVerdict
 {
@@ -72,7 +72,7 @@ public sealed record StalePendingClassification(
 
 /// <summary>
 /// Decides which stale Pending rows can be repaired from the outcome the Resolver already stored, and
-/// rebuilds the Completed projection it would have written (Spec 032).
+/// rebuilds the Completed projection it would have written.
 ///
 /// <para>Pure and provider-neutral: it reads an audit row plus that event's per-message history and
 /// returns a verdict. The store primitive that applies the result is
@@ -87,7 +87,7 @@ public static class StalePendingReconciler
     /// <summary>
     /// Row message types the preview selects. Control-request rows are included because a rescheduled
     /// control copy corrupts a row the same way an <see cref="MessageType.EventRequest"/> copy does
-    /// (Spec 030 §9 step 1) — they are listed for the operator, never repaired automatically.
+    /// — they are listed for the operator, never repaired automatically.
     /// </summary>
     public static readonly IReadOnlyList<MessageType> CandidateRowTypes = new[]
     {
@@ -119,7 +119,7 @@ public static class StalePendingReconciler
     }
 
     /// <summary>
-    /// Spec 030 §9 step 2. Only messages in the row's session that concern the endpoint count (plus
+    /// Only messages in the row's session that concern the endpoint count (plus
     /// any <see cref="MessageType.SkipResponse"/>). The latest terminal response from the endpoint
     /// decides: it must be a <see cref="MessageType.ResolutionResponse"/> enqueued before the request
     /// copy that wrote the row, and nothing but request copies may follow it. Every other shape is
@@ -210,7 +210,7 @@ public static class StalePendingReconciler
         }
 
         // Keyed on time alone, deliberately. The reference tool also required a different MessageId,
-        // but Spec 030 §5.7 made ScheduleRedelivery keep the original id, so a stored copy may share
+        // but ScheduleRedelivery keeps the original id, so a stored copy may share
         // the row's LastMessageId — comparing ids would miss exactly the copies 3.7.0 produces.
         var unprojectedCopy = afterResponse.FirstOrDefault(m => m.EnqueuedTimeUtc > row.EnqueuedTimeUtc);
         if (unprojectedCopy is not null)
@@ -226,8 +226,7 @@ public static class StalePendingReconciler
 
     /// <summary>
     /// Rebuilds the <see cref="UnresolvedEvent"/> field for field as <c>ResolverService.CreateUnresolvedEvent</c>
-    /// would have built it from the stored <see cref="MessageEntity"/> of the ResolutionResponse
-    /// (Spec 030 §9 step 3).
+    /// would have built it from the stored <see cref="MessageEntity"/> of the ResolutionResponse.
     /// </summary>
     /// <param name="response">The response the row should have reflected.</param>
     /// <param name="history">Every stored message for the event, used only for the handoff wall clock.</param>
@@ -255,7 +254,7 @@ public static class StalePendingReconciler
         // ResolverService.ComputeHandoffWallClockMsIfTerminal: for an event that went through async
         // handoff the terminal row carries the wall-clock span since the original EventRequest. The
         // Resolver measures it at write time, which a repair cannot reproduce; the response's enqueue
-        // time is the deterministic stand-in (Spec 032 §4.2).
+        // time is the deterministic stand-in.
         long? processingTimeOverride = null;
         if (history.Any(m => m.MessageType == MessageType.PendingHandoffResponse))
         {

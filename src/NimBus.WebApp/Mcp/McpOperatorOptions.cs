@@ -1,8 +1,8 @@
 namespace NimBus.WebApp.Mcp;
 
 /// <summary>
-/// Operator MCP endpoint settings, bound from the <c>NimBus:Mcp</c> configuration section
-/// (Spec 035). The endpoint is off unless <see cref="Enabled"/> is set.
+/// Operator MCP endpoint settings, bound from the <c>NimBus:Mcp</c> configuration section.
+/// The endpoint is off unless <see cref="Enabled"/> is set.
 /// </summary>
 public sealed class McpOperatorOptions
 {
@@ -32,19 +32,19 @@ public sealed class McpOperatorOptions
     /// <summary>The MCP resource's own Entra app registration.</summary>
     public McpEntraOptions Entra { get; set; } = new();
 
-    /// <summary>Agent API keys on <c>/mcp</c> (Spec 052).</summary>
+    /// <summary>Agent API keys on <c>/mcp</c>.</summary>
     public McpAgentKeyOptions AgentKeys { get; set; } = new();
 
     /// <summary>
     /// The most deferred messages one <c>nimbus_reprocess_deferred</c> may ask an endpoint to
-    /// process again (Spec 035 Phase 3). A session with more is refused, not partly reprocessed:
+    /// process again. A session with more is refused, not partly reprocessed:
     /// a person reprocesses it from the Web UI. Default 200.
     /// </summary>
     public int MaxDeferredReprocess { get; set; } = 200;
 }
 
 /// <summary>
-/// The deployment's ceiling for agent API keys on <c>/mcp</c> (Spec 052 §6.5), bound from
+/// The deployment's ceiling for agent API keys on <c>/mcp</c>, bound from
 /// <c>NimBus:Mcp:AgentKeys</c>. A key is a credential NimBus mints itself, so accepting one on the
 /// operator tools is a deployment decision; a site Owner then turns keys on in Settings → MCP access.
 /// </summary>

@@ -98,6 +98,13 @@ public static class AccountEndpoints
             return Results.Ok(existing);
         });
 
+        // Lookup by ERP customer id, deleted accounts too: the record the CRM adapter's MCP
+        // server serves as "account", so an agent sees what CRM holds for an ERP customer.
+        group.MapGet("/external/{externalId:guid}", async (Guid externalId, CrmDbContext db) =>
+            await db.Accounts.FirstOrDefaultAsync(a => a.ErpCustomerId == externalId) is { } a
+                ? Results.Ok(a)
+                : Results.NotFound());
+
         // Adapter-side propagation of an ErpCustomerDeleted event.
         // Marks the matching CRM account (by ErpCustomerId) as deleted; does NOT
         // re-publish (no event emitted from this endpoint).

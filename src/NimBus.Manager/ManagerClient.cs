@@ -31,7 +31,7 @@ public interface IManagerClient
 
 /// <summary>
 /// Sends Manager commands under a message id the caller chooses, so the caller can find the
-/// command and its response in the Resolver's history afterwards (Spec 044 Phase 2). A
+/// command and its response in the Resolver's history afterwards. A
 /// separate interface, so that existing <see cref="IManagerClient"/> implementations keep
 /// compiling; <see cref="ManagerClient"/> implements both.
 /// </summary>

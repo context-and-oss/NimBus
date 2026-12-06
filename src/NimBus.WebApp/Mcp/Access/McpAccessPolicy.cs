@@ -25,12 +25,12 @@ public enum McpRefusalReason
     /// <summary>The caller's token lacks the delegated scope.</summary>
     Scope,
 
-    /// <summary>An MCP agent key, while the Owner has not allowed keys or workloads (Spec 052 §6.5).</summary>
+    /// <summary>An MCP agent key, while the Owner has not allowed keys or workloads.</summary>
     Key,
 }
 
 /// <summary>
-/// The MCP access policy one instance enforces (Spec 037): the site Owner's saved settings,
+/// The MCP access policy one instance enforces: the site Owner's saved settings,
 /// narrowed by the deployment. Immutable; the provider swaps whole snapshots.
 /// </summary>
 public sealed class McpAccessPolicy
@@ -72,26 +72,32 @@ public sealed class McpAccessPolicy
 
     /// <summary>
     /// Whether workloads with the <c>Nimbus.Workload.Classify</c> app role may record classifications: the
-    /// Owner allowed it and workload tokens are accepted (Spec 044 §6.6).
+    /// Owner allowed it and workload tokens are accepted.
     /// </summary>
     public bool AllowsWorkloadClassification => Settings.AllowWorkloads && Settings.AllowWorkloadClassification;
 
     /// <summary>
     /// Whether workloads with the <c>Nimbus.Workload.Resubmit</c> app role may resubmit: the Owner allowed
-    /// it and workload tokens are accepted (Spec 044 Phase 2). The journal must also be available;
+    /// it and workload tokens are accepted. The journal must also be available;
     /// <c>OperatorActionAccess</c> checks that.
     /// </summary>
     public bool AllowsWorkloadResubmit => Settings.AllowWorkloads && Settings.AllowWorkloadResubmit;
 
     /// <summary>
     /// Whether workloads with the <c>Nimbus.Workload.Annotate</c> app role may mark messages reported: the
-    /// Owner allowed it and workload tokens are accepted (Spec 044 Phase 3).
+    /// Owner allowed it and workload tokens are accepted.
     /// </summary>
     public bool AllowsWorkloadAnnotation => Settings.AllowWorkloads && Settings.AllowWorkloadAnnotation;
 
     /// <summary>
-    /// Whether MCP agent keys are admitted: the Owner allowed them and workloads are accepted
-    /// (Spec 052 §6.5). The deployment's ceiling is checked before a key even authenticates.
+    /// Whether workloads with the <c>Nimbus.Workload.RequestApproval</c> app role may file approval
+    /// requests: the Owner allowed it and workload tokens are accepted.
+    /// </summary>
+    public bool AllowsWorkloadApprovalRequests => Settings.AllowWorkloads && Settings.AllowWorkloadApprovalRequests;
+
+    /// <summary>
+    /// Whether MCP agent keys are admitted: the Owner allowed them and workloads are accepted.
+    /// The deployment's ceiling is checked before a key even authenticates.
     /// </summary>
     public bool AllowsAgentKeys => Settings.AllowWorkloads && Settings.AllowAgentKeys;
 
@@ -124,6 +130,8 @@ public sealed class McpAccessPolicy
         OperatorAction.SettleHandoff => Settings.Capabilities.SettleHandoffs,
         OperatorAction.ReprocessDeferred or OperatorAction.SkipDeferredTracking => Settings.Capabilities.RecoverDeferred,
         OperatorAction.ResubmitWithChanges => Settings.Capabilities.EditPayloads,
+        // No capability switch: for a workload the Owner's own switch decides.
+        OperatorAction.RequestApproval => true,
         _ => false,
     };
 
@@ -138,7 +146,7 @@ public sealed class McpAccessPolicy
             return null;
 
         // A key has no Entra client and no person: the Owner approved it by issuing it, and its
-        // grant says what it may change (Spec 052 §6.5).
+        // grant says what it may change.
         if (caller.IsAgentKey)
             return AllowsAgentKeys ? null : McpRefusalReason.Key;
 

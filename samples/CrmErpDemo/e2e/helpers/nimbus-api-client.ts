@@ -79,7 +79,7 @@ export interface AlertSubscriptionCreated {
   signingSecret?: string | null;
 }
 
-/** An alert rule request (Spec 053): the failure backlog on the endpoint reaching a threshold. */
+/** An alert rule request: the failure backlog on the endpoint reaching a threshold. */
 export interface AlertRuleRequest {
   name: string;
   enabled: boolean;
@@ -88,6 +88,8 @@ export interface AlertRuleRequest {
     threshold?: number; eventTypes?: string[]; statuses?: string[]; errorTextContains?: string | null;
     windowMinutes?: number; minutes?: number; deferredThreshold?: number;
   };
+  /** Minutes the condition must hold before the rule fires; omitted or 0 fires at once. */
+  fireAfterMinutes?: number;
   resolveAfterMinutes: number;
   targets: Array<{ id?: string; type: "mail" | "webhook"; address?: string; url?: string }>;
 }
@@ -176,7 +178,7 @@ export class NimBusApiClient {
     return (await res.json()) as AlertSubscriptionCreated;
   }
 
-  /** Create an alert rule on the endpoint (Spec 053). Returns the rule and each new webhook target's secret. */
+  /** Create an alert rule on the endpoint. Returns the rule and each new webhook target's secret. */
   async createAlertRule(endpointId: string, rule: AlertRuleRequest): Promise<AlertRuleSaved> {
     const res = await this.api.post(`/api/v1/endpoint/${endpointId}/alert-rules`, { data: rule });
     if (!res.ok()) throw new Error(`NimBus create alert rule → ${await describeFailure(res)}`);
@@ -184,7 +186,7 @@ export class NimBusApiClient {
   }
 
   /** Preview a draft alert rule: its value now and, for occurrences and silence, a 24 h replay. */
-  async previewAlertRule(endpointId: string, draft: { condition: AlertRuleRequest["condition"]; resolveAfterMinutes: number }): Promise<AlertRulePreview> {
+  async previewAlertRule(endpointId: string, draft: { condition: AlertRuleRequest["condition"]; fireAfterMinutes?: number; resolveAfterMinutes: number }): Promise<AlertRulePreview> {
     const res = await this.api.post(`/api/v1/endpoint/${endpointId}/alert-rules/preview`, { data: draft });
     if (!res.ok()) throw new Error(`NimBus preview alert rule → ${await describeFailure(res)}`);
     return (await res.json()) as AlertRulePreview;

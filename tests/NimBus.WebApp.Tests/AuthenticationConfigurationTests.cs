@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -66,6 +67,19 @@ public sealed class AuthenticationConfigurationTests
         }
 
         using var host = BuildHost(method == "local" ? "Development" : "Production", settings);
+    }
+
+    [TestMethod]
+    public void Identity_public_base_url_is_bound_from_configuration()
+    {
+        using var host = BuildHost("Production", new()
+        {
+            ["NimBusIdentity:ConnectionString"] = "Server=localhost;Database=unused;Integrated Security=true",
+            ["NimBusIdentity:PublicBaseUrl"] = "https://nimbus.example.com/ops",
+        });
+
+        var options = host.Services.GetRequiredService<NimBus.Extensions.Identity.NimBusIdentityOptions>();
+        Assert.AreEqual("https://nimbus.example.com/ops", options.PublicBaseUrl);
     }
 
     private static IHost BuildHost(string environment, Dictionary<string, string?> authSettings)

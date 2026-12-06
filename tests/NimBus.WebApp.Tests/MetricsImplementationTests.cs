@@ -1,6 +1,7 @@
 #pragma warning disable CA1707, CA2007
 
 using System;
+using System.Linq;
 using System.Net;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
@@ -43,6 +44,20 @@ public sealed class MetricsImplementationTests
         Assert.AreEqual(substringLength, window.SubstringLength);
         Assert.AreEqual(bucketLabel, window.BucketLabel);
         Assert.AreEqual(period.ToString(), window.CacheKey, "Preset cache keys stay as they were.");
+    }
+
+    [TestMethod]
+    [DataRow(Period._1h, 30)]
+    [DataRow(Period._12h, 60)]
+    [DataRow(Period._1d, 60)]
+    [DataRow(Period._3d, 120)]
+    [DataRow(Period._7d, 120)]
+    [DataRow(Period._30d, 300)]
+    public void CacheTtlFor_scales_with_window_span(Period period, int expectedSeconds)
+    {
+        var window = MetricsImplementation.ResolveWindow(period, null, null, Now)!.Value;
+
+        Assert.AreEqual(TimeSpan.FromSeconds(expectedSeconds), MetricsImplementation.CacheTtlFor(window));
     }
 
     [TestMethod]
@@ -122,6 +137,35 @@ public sealed class MetricsImplementationTests
     }
 
     [TestMethod]
+    public async Task The_event_type_series_carries_handled_and_failed_per_bucket()
+    {
+        var store = new RecordingStore
+        {
+            EventTypeSeries = new EventTypeTimeSeriesResult
+            {
+                BucketSize = "hour",
+                Series =
+                {
+                    new EventTypeSeriesEntry
+                    {
+                        EventTypeId = "OrderPlaced",
+                        Total = 5,
+                        DataPoints = { new EventTypeSeriesBucket { Timestamp = "2026-09-25T09", Published = 5, Handled = 3, Failed = 1 } },
+                    },
+                },
+            },
+        };
+        var sut = FailedInsightsServiceTests.Metrics(store, NewCache(), new AllowAllAuthorizationService());
+
+        var result = await sut.GetMetricsTimeseriesByEventtypeAsync(Period._1d);
+
+        var point = result.Value!.Series.Single().DataPoints.Single();
+        Assert.AreEqual(5, point.Published);
+        Assert.AreEqual(3, point.Handled);
+        Assert.AreEqual(1, point.Failed);
+    }
+
+    [TestMethod]
     public async Task The_query_string_binds_iso_utc_bounds_to_the_same_instants()
     {
         var store = new RecordingStore();
@@ -168,6 +212,13 @@ public sealed class MetricsImplementationTests
     private sealed class RecordingStore : InMemoryMessageStore
     {
         public (DateTime From, DateTime To, int SubstringLength)? TimeSeriesCall { get; private set; }
+
+        public EventTypeTimeSeriesResult? EventTypeSeries { get; init; }
+
+        public override Task<EventTypeTimeSeriesResult> GetEventTypeTimeSeriesMetrics(DateTime from, DateTime to, int substringLength, string bucketLabel)
+            => EventTypeSeries is { } result
+                ? Task.FromResult(result)
+                : base.GetEventTypeTimeSeriesMetrics(from, to, substringLength, bucketLabel);
 
         public override Task<TimeSeriesResult> GetTimeSeriesMetrics(DateTime from, DateTime to, int substringLength, string bucketLabel)
         {

@@ -10,7 +10,7 @@ using NimBus.MessageStore.States;
 namespace NimBus.Testing.Conformance;
 
 /// <summary>
-/// Provider-agnostic conformance suite for <see cref="IAccessControlStore"/> (spec 026).
+/// Provider-agnostic conformance suite for <see cref="IAccessControlStore"/>.
 /// Entries are opaque strings (emails or object ids) and must round-trip verbatim —
 /// normalization is the WebApp's concern, never the store's.
 /// </summary>

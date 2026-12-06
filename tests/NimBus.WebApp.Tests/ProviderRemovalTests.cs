@@ -14,7 +14,7 @@ using NimBus.WebApp.Services.IntegrationIntelligence;
 
 namespace NimBus.WebApp.Tests;
 
-/// <summary>v5.0.0 removes the built-in provider (Spec 044 §6.10) from the WebApp, its settings and MCP.</summary>
+/// <summary>v5.0.0 removes the built-in provider from the WebApp, its settings and MCP.</summary>
 [TestClass]
 public sealed class ProviderRemovalTests
 {

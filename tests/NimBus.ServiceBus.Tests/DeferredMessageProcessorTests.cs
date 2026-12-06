@@ -1,5 +1,6 @@
 #pragma warning disable CA1707, CA2007
 using Azure.Messaging.ServiceBus;
+using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NimBus.Core.Diagnostics;
 using NimBus.Core.Messages;
@@ -73,19 +74,139 @@ public class DeferredMessageProcessorTests
             () => sut.ProcessDeferredMessagesAsync("session-1", ""));
     }
 
-    // ── SessionCannotBeLocked ───────────────────────────────────────────
+    // ── SessionCannotBeLocked: another receiver holds the session ───────
 
     [TestMethod]
-    public async Task ProcessDeferredMessagesAsync_SessionCannotBeLocked_ReturnsGracefully()
+    public async Task ProcessDeferredMessagesAsync_SessionCannotBeLocked_SchedulesARetryTriggerAndReturns()
     {
         var client = new RecordingServiceBusClient
         {
-            AcceptSessionException = new ServiceBusException("no session", ServiceBusFailureReason.SessionCannotBeLocked)
+            AcceptSessionException = new ServiceBusException("locked", ServiceBusFailureReason.SessionCannotBeLocked)
         };
         var sut = new DeferredMessageProcessor(client);
 
-        // Should not throw
+        // A caller of the three-argument method gets a normal return, not an exception.
         await sut.ProcessDeferredMessagesAsync("session-1", "my-topic");
+
+        Assert.AreEqual(0, client.Sender.SentMessages.Count, "Nothing is replayed while the session is held elsewhere.");
+        AssertRetryTrigger(client, "session-1", expectedRetry: 1);
+    }
+
+    [TestMethod]
+    [DataRow(0, 1)]
+    [DataRow(7, 8)]
+    [DataRow(DeferredDrainRetry.MaxRetries - 1, DeferredDrainRetry.MaxRetries)]
+    public async Task DrainDeferredSessionAsync_SessionCannotBeLocked_BelowTheBound_SchedulesTheNextRetry(int carried, int expectedRetry)
+    {
+        var client = new RecordingServiceBusClient
+        {
+            AcceptSessionException = new ServiceBusException("locked", ServiceBusFailureReason.SessionCannotBeLocked)
+        };
+        var logger = new CapturingLogger();
+        var sut = new DeferredMessageProcessor(client, null, logger);
+
+        var outcome = await sut.DrainDeferredSessionAsync("session-1", "my-topic", carried);
+
+        Assert.AreEqual(DeferredDrainOutcome.RetryScheduled, outcome);
+        Assert.AreEqual(0, client.Sender.SentMessages.Count);
+        AssertRetryTrigger(client, "session-1", expectedRetry);
+        Assert.AreEqual(0, logger.Entries.Count(e => e.Level >= LogLevel.Warning));
+    }
+
+    [TestMethod]
+    [DataRow(DeferredDrainRetry.MaxRetries)]
+    [DataRow(DeferredDrainRetry.MaxRetries + 5)]
+    public async Task DrainDeferredSessionAsync_SessionCannotBeLocked_AtTheBound_SchedulesNothingAndLogsOneError(int carried)
+    {
+        var client = new RecordingServiceBusClient
+        {
+            AcceptSessionException = new ServiceBusException("locked", ServiceBusFailureReason.SessionCannotBeLocked)
+        };
+        var logger = new CapturingLogger();
+        var sut = new DeferredMessageProcessor(client, null, logger);
+
+        var outcome = await sut.DrainDeferredSessionAsync("session-1", "my-topic", carried);
+
+        Assert.AreEqual(DeferredDrainOutcome.SessionBusy, outcome);
+        Assert.AreEqual(0, client.Sender.ScheduledMessages.Count, "The bound is reached: no further trigger.");
+        Assert.AreEqual(0, client.Sender.SentMessages.Count);
+        var error = logger.Entries.Single(e => e.Level >= LogLevel.Warning);
+        Assert.AreEqual(LogLevel.Error, error.Level);
+        StringAssert.Contains(error.Message, "my-topic");
+        StringAssert.Contains(error.Message, "session-1");
+    }
+
+    [TestMethod]
+    public async Task DrainDeferredSessionAsync_SchedulingTheRetryFails_Throws()
+    {
+        // The trigger must not be completed when its retry could not be scheduled: the
+        // exception reaches the host, which abandons the trigger for redelivery.
+        var client = new RecordingServiceBusClient
+        {
+            AcceptSessionException = new ServiceBusException("locked", ServiceBusFailureReason.SessionCannotBeLocked)
+        };
+        client.Sender.ScheduleFailure = new InvalidOperationException("schedule failed");
+        var sut = new DeferredMessageProcessor(client);
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => sut.DrainDeferredSessionAsync("session-1", "my-topic", 0));
+    }
+
+    [TestMethod]
+    public async Task DrainDeferredSessionAsync_AcceptedEmptySession_ReturnsDrainedAndSchedulesNothing()
+    {
+        var client = new RecordingServiceBusClient();
+        var logger = new CapturingLogger();
+        var sut = new DeferredMessageProcessor(client, null, logger);
+
+        var outcome = await sut.DrainDeferredSessionAsync("session-1", "my-topic", 3);
+
+        Assert.AreEqual(DeferredDrainOutcome.Drained, outcome);
+        Assert.AreEqual(0, client.Sender.ScheduledMessages.Count);
+        Assert.AreEqual(0, client.Sender.SentMessages.Count);
+        Assert.AreEqual(0, logger.Entries.Count(e => e.Level >= LogLevel.Warning));
+    }
+
+    [TestMethod]
+    public async Task DrainDeferredSessionAsync_OtherAcceptFailure_PropagatesWithoutScheduling()
+    {
+        var client = new RecordingServiceBusClient
+        {
+            AcceptSessionException = new ServiceBusException("gone", ServiceBusFailureReason.MessagingEntityNotFound)
+        };
+        var sut = new DeferredMessageProcessor(client);
+
+        await Assert.ThrowsExactlyAsync<ServiceBusException>(
+            () => sut.DrainDeferredSessionAsync("session-1", "my-topic", 0));
+        Assert.AreEqual(0, client.Sender.ScheduledMessages.Count);
+    }
+
+    private static void AssertRetryTrigger(RecordingServiceBusClient client, string sessionId, int expectedRetry)
+    {
+        var (trigger, enqueueAt) = client.Sender.ScheduledMessages.Single();
+        Assert.AreEqual("my-topic", client.LastSenderEntityPath, "The retry goes to the endpoint topic.");
+        Assert.AreEqual(sessionId, trigger.SessionId);
+        Assert.AreEqual(Constants.DeferredProcessorId, trigger.ApplicationProperties[UserPropertyName.To.ToString()]);
+        Assert.AreEqual(nameof(MessageType.ProcessDeferredRequest), trigger.ApplicationProperties[UserPropertyName.MessageType.ToString()]);
+        Assert.AreEqual(expectedRetry, trigger.ApplicationProperties[DeferredDrainRetry.RetryCountPropertyName]);
+        var ahead = enqueueAt - DateTimeOffset.UtcNow;
+        Assert.IsTrue(ahead > TimeSpan.FromSeconds(5) && ahead <= TimeSpan.FromSeconds(15), $"Retry enqueued {ahead} ahead.");
+    }
+
+    private sealed record LogEntry(LogLevel Level, string Message);
+
+    private sealed class CapturingLogger : ILogger
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<LogEntry> _entries = new();
+
+        public IReadOnlyList<LogEntry> Entries => _entries.ToList();
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            _entries.Enqueue(new LogEntry(logLevel, formatter(state, exception)));
     }
 
     // ── Empty batch ─────────────────────────────────────────────────────
@@ -618,7 +739,7 @@ public class DeferredMessageProcessorTests
         Assert.AreEqual("{\"orderId\":42}", republished.Body.ToString());
     }
 
-    // ── Replay instrumentation (Phase 4.2 §2) ───────────────────────────
+    // ── Replay instrumentation ───────────────────────────
 
     [TestMethod]
     public async Task ProcessDeferredMessagesAsync_emits_replay_span_and_increments_counter()
@@ -664,12 +785,12 @@ public class DeferredMessageProcessorTests
     }
 
     [TestMethod]
-    public async Task ProcessDeferredMessagesAsync_session_cannot_be_locked_records_zero_batch_size()
+    public async Task ProcessDeferredMessagesAsync_session_cannot_be_locked_records_zero_batch_size_and_schedules_a_retry()
     {
         using var capture = ReplayTelemetryCapture.Start();
         var client = new RecordingServiceBusClient
         {
-            AcceptSessionException = new ServiceBusException("no session", ServiceBusFailureReason.SessionCannotBeLocked)
+            AcceptSessionException = new ServiceBusException("locked", ServiceBusFailureReason.SessionCannotBeLocked)
         };
         var sut = new DeferredMessageProcessor(client);
 
@@ -678,7 +799,8 @@ public class DeferredMessageProcessorTests
         var span = capture.Activities.Single(a => a.OperationName == "NimBus.DeferredProcessor.Replay");
         Assert.AreEqual(0, span.GetTagItem(MessagingAttributes.NimBusDeferredBatchSize));
         Assert.AreEqual(ActivityStatusCode.Ok, span.Status,
-            "SessionCannotBeLocked is a graceful 'nothing to do' — span must end as Ok");
+            "SessionCannotBeLocked means another receiver holds the session; a scheduled retry is not a failure.");
+        Assert.AreEqual(1, client.Sender.ScheduledMessages.Count);
     }
 
     [TestMethod]

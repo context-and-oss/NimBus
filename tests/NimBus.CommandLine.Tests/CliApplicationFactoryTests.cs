@@ -47,6 +47,18 @@ public class CliApplicationFactoryTests
     }
 
     [TestMethod]
+    public void Topology_apply_help_lists_the_repeatable_recreate_subscription_option()
+    {
+        using var app = CliApplicationFactory.Create();
+        var apply = app.Commands.Single(c => c.Name == "topology").Commands.Single(c => c.Name == "apply");
+
+        var option = apply.Options.Single(o => o.LongName == "recreate-subscription");
+
+        Assert.AreEqual(CommandOptionType.MultipleValue, option.OptionType);
+        Assert.StartsWith("--recreate-subscription <TOPIC>/<SUBSCRIPTION>", ColoredHelpTextGenerator.FormatOptionLabel(option), StringComparison.Ordinal);
+    }
+
+    [TestMethod]
     public async Task No_subcommand_shows_help_and_returns_1()
     {
         using var app = CliApplicationFactory.Create();
@@ -113,16 +125,16 @@ public class CliApplicationFactoryTests
         "nb deploy:",
         "nb deploy apps: --configuration --dns-wait --environment! --from-source --only --platform --platform-feed --platform-package --repo-root --resource-group! --resource-name-postfix --solution-id!",
         "nb endpoint:",
-        "nb endpoint purge: <endpoint-name!> --before --sb-connection-string --state --subscription",
+        "nb endpoint purge: <endpoint-name!> --before --sb-connection-string --state --subscription --yes",
         "nb endpoint session:",
         "nb endpoint session delete: <endpoint-name!> <session!> --db-connection-string --sb-connection-string",
         "nb endpoint topics:",
-        "nb endpoint topics removeDeprecated: <endpoint-name!> --sb-connection-string",
+        "nb endpoint topics removeDeprecated: <endpoint-name!> --sb-connection-string --yes",
         "nb infra:",
-        "nb infra apply: --alert-mail-from --alert-mail-smtp-host --alert-mail-smtp-port --alert-mail-smtp-use-ssl --alert-mail-smtp-username --alert-mail-webapp-url --alert-webhook-token --allow-public-access --dns-wait --environment! --func-storage-account-name --location --management-plan-sku --monitor-private-link --network-mode --private-dns --private-dns-link-vnet-id --private-dns-zone-scope --private-endpoint-subnet-id --repo-root --resolver-max-instances --resolver-max-sessions --resolver-plan --resolver-subnet-id --resource-group! --resource-name-postfix --service-bus-capacity --service-bus-namespace-name --skip-transition --solution-id! --sql-admin-login --sql-mode --sql-server-name --storage-provider --webapp-subnet-id --webapp-version",
-        "nb setup: --alert-mail-from --alert-mail-smtp-host --alert-mail-smtp-port --alert-mail-smtp-use-ssl --alert-mail-smtp-username --alert-mail-webapp-url --alert-webhook-token --allow-public-access --assembly --configuration --dns-wait --environment! --from-source --func-storage-account-name --identity-admin-email --location --management-plan-sku --monitor-private-link --network-mode --platform --platform-feed --platform-package --private-dns --private-dns-link-vnet-id --private-dns-zone-scope --private-endpoint-subnet-id --repo-root --resolver-max-instances --resolver-max-sessions --resolver-plan --resolver-subnet-id --resource-group! --resource-name-postfix --service-bus-capacity --service-bus-namespace-name --skip-transition --solution-id! --sql-admin-login --sql-mode --sql-server-name --storage-provider --webapp-subnet-id --webapp-version",
+        "nb infra apply: --alert-mail-from --alert-mail-smtp-host --alert-mail-smtp-port --alert-mail-smtp-use-ssl --alert-mail-smtp-username --alert-mail-webapp-url --alert-webhook-token --allow-public-access --dns-wait --environment! --func-storage-account-name --key-vault --key-vault-id --location --management-plan-sku --monitor-action-group --monitor-alert-email --monitor-alert-threshold --monitor-alerts --monitor-diagnostics --monitor-private-link --monitor-retention-days --monitor-workspace-id --network-mode --private-dns --private-dns-link-vnet-id --private-dns-zone-scope --private-endpoint-subnet-id --repo-root --resolver-always-ready --resolver-max-instances --resolver-max-sessions --resolver-plan --resolver-subnet-id --resource-group! --resource-name-postfix --service-bus-capacity --service-bus-namespace-name --skip-transition --solution-id! --sql-admin-login --sql-entra-admin --sql-entra-only --sql-mode --sql-server-name --storage-provider --webapp-subnet-id --webapp-version",
+        "nb setup: --alert-mail-from --alert-mail-smtp-host --alert-mail-smtp-port --alert-mail-smtp-use-ssl --alert-mail-smtp-username --alert-mail-webapp-url --alert-webhook-token --allow-public-access --assembly --configuration --dns-wait --environment! --from-source --func-storage-account-name --identity-admin-email --key-vault --key-vault-id --location --management-plan-sku --monitor-action-group --monitor-alert-email --monitor-alert-threshold --monitor-alerts --monitor-diagnostics --monitor-private-link --monitor-retention-days --monitor-workspace-id --network-mode --platform --platform-feed --platform-package --private-dns --private-dns-link-vnet-id --private-dns-zone-scope --private-endpoint-subnet-id --repo-root --resolver-always-ready --resolver-max-instances --resolver-max-sessions --resolver-plan --resolver-subnet-id --resource-group! --resource-name-postfix --service-bus-capacity --service-bus-namespace-name --skip-transition --solution-id! --sql-admin-login --sql-entra-admin --sql-entra-only --sql-mode --sql-server-name --storage-provider --webapp-subnet-id --webapp-version",
         "nb topology:",
-        "nb topology apply: --assembly --dns-wait --environment --platform --platform-feed --platform-package --resource-group --resource-name-postfix --sb-connection-string --service-bus-namespace-name --solution-id --storage-provider",
+        "nb topology apply: --assembly --dns-wait --environment --platform --platform-feed --platform-package --recreate-subscription --resource-group --resource-name-postfix --sb-connection-string --service-bus-namespace-name --solution-id --storage-provider",
         "nb topology export: --assembly --output --platform --platform-feed --platform-package",
     ];
 }

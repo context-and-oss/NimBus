@@ -43,10 +43,8 @@ internal static class ContainerCommands
                     var endpointName = deleteEventCommand.Argument("endpoint-name", "Name of endpoint (required)").IsRequired();
                     var eventId = deleteEventCommand.Argument("event-id", "Id of event (required)").IsRequired();
 
-                    deleteEventCommand.OnExecuteAsync(async ct =>
-                    {
-                        await CommandRunner.Run(dbConnectionString, (dbClient) => Container.DeleteDocument(dbClient, endpointName, eventId));
-                    });
+                    deleteEventCommand.OnExecuteAsync(ct =>
+                        CommandRunner.Run(dbConnectionString, (dbClient) => Container.DeleteDocument(dbClient, endpointName, eventId)));
                 });
             });
 
@@ -76,8 +74,7 @@ internal static class ContainerCommands
                         }
 
                         using var cosmosClient = CommandRunner.CreateCosmosClient(connStr);
-                        await Container.DeleteMessages(cosmosClient, toArg.Value!);
-                        return 0;
+                        return await Container.DeleteMessages(cosmosClient, toArg.Value!);
                     });
                 });
             });
@@ -110,26 +107,22 @@ internal static class ContainerCommands
                         statuses.Add(ResolutionStatus.DeadLettered.ToString());
                     }
 
-                    await CommandRunner.Run(dbConnectionString, (dbClient) => Container.DeleteDocuments(dbClient, endpointName, statuses));
-                    return 0;
+                    return await CommandRunner.Run(dbConnectionString, (dbClient) => Container.DeleteDocuments(dbClient, endpointName, statuses));
                 });
             });
 
             containerCommand.Command("resubmit", resubmitCommand =>
             {
-                resubmitCommand.Description = "Updates messages in Cosmos DB and resubmit messages";
+                resubmitCommand.Description = "Resubmits failed messages older than 10 minutes and archives their tracking rows";
 
                 var endpointName = resubmitCommand.Argument("endpoint-name", "Name of endpoint (required)").IsRequired();
                 resubmitCommand.AddOption(sbConnectionString);
                 resubmitCommand.AddOption(dbConnectionString);
-                // Resubmission rewrites the tracking document, so it is the one command that
-                // would otherwise reset a bounded retention back to unlimited.
+                // Kept on resubmit for backward compatibility with scripts that pass it.
                 resubmitCommand.AddOption(unresolvedRetentionDays);
 
-                resubmitCommand.OnExecuteAsync(async ct =>
-                {
-                    await CommandRunner.Run(sbConnectionString, dbConnectionString, (sbClient, dbClient) => Container.ResubmitMessages(sbClient, dbClient, endpointName), unresolvedRetentionDays);
-                });
+                resubmitCommand.OnExecuteAsync(ct =>
+                    CommandRunner.Run(sbConnectionString, dbConnectionString, (sbClient, dbClient) => Container.ResubmitMessages(sbClient, dbClient, endpointName), unresolvedRetentionDays));
             });
 
             containerCommand.Command("copy", copyCommand =>
@@ -200,9 +193,8 @@ internal static class ContainerCommands
                         batchSize = parsedBatch;
                     }
 
-                    await CommandRunner.Run(dbConnectionString, targetDbConnectionString, (sourceClient, targetClient) =>
+                    return await CommandRunner.Run(dbConnectionString, targetDbConnectionString, (sourceClient, targetClient) =>
                         Container.CopyEndpointData(sourceClient, targetClient, endpointName, from, to, statuses, batchSize));
-                    return 0;
                 });
             });
 
@@ -247,9 +239,8 @@ internal static class ContainerCommands
                         before = parsedDate;
                     }
 
-                    await CommandRunner.Run(sbConnectionString, dbConnectionString, (sbClient, dbClient) =>
+                    return await CommandRunner.Run(sbConnectionString, dbConnectionString, (sbClient, dbClient) =>
                         Container.SkipMessages(sbClient, dbClient, endpointName, parsed, before));
-                    return 0;
                 });
             });
         });

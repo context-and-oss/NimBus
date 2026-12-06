@@ -1,5 +1,6 @@
 using Azure.Messaging.ServiceBus.Administration;
 using NimBus.Core;
+using NimBus.ServiceBus.Provisioning;
 using CoreProvisioner = NimBus.ServiceBus.Provisioning.ServiceBusTopologyProvisioner;
 
 namespace NimBus.CommandLine;
@@ -54,6 +55,9 @@ internal sealed class ServiceBusTopologyProvisioner
 
     internal async Task ApplyAsync(TopologyOptions options, CancellationToken cancellationToken)
     {
+        // A malformed value fails before the namespace is contacted.
+        ValidateRecreateSubscriptions(options.RecreateSubscriptions);
+
         var connectionString = await _connectionStringProvider(options, cancellationToken).ConfigureAwait(false);
 
         var core = new CoreProvisioner(
@@ -62,7 +66,30 @@ internal sealed class ServiceBusTopologyProvisioner
             CoreProvisioner.IsEmulator(connectionString),
             CliOutput.WriteLine);
 
-        await core.ApplyAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await core.ApplyAsync(options.RecreateSubscriptions ?? Array.Empty<string>(), cancellationToken).ConfigureAwait(false);
+        }
+        catch (TopologySessionMismatchException exception)
+        {
+            throw new CommandException(exception.Message);
+        }
+    }
+
+    /// <summary>
+    /// Fails unless every <c>--recreate-subscription</c> value is one topic name and one
+    /// subscription name separated by a single <c>/</c>.
+    /// </summary>
+    internal static void ValidateRecreateSubscriptions(IEnumerable<string>? values)
+    {
+        try
+        {
+            _ = CoreProvisioner.ParseRecreateSubscriptions(values);
+        }
+        catch (ArgumentException exception)
+        {
+            throw new CommandException(exception.Message.Split(" (Parameter", 2)[0]);
+        }
     }
 
     private static async Task<string> ReadConnectionStringAsync(AzureCliRunner az, TopologyOptions options, CancellationToken cancellationToken)
@@ -72,7 +99,7 @@ internal sealed class ServiceBusTopologyProvisioner
         var names = await ResolveNamesAsync(az, options, cancellationToken).ConfigureAwait(false);
 
         // Topology goes through the Service Bus data plane, which a private deployment only
-        // exposes through its private endpoint (spec 034 §5.7).
+        // exposes through its private endpoint.
         await PrivateNetworkPreflight.RunIfPrivateAsync(
             az,
             new PrivateEndpointDnsCheck(az),
@@ -98,7 +125,7 @@ internal sealed class ServiceBusTopologyProvisioner
 
     /// <summary>
     /// Without --service-bus-namespace-name or --resource-name-postfix, follows the values
-    /// 'nb infra apply' recorded on the resource group (spec 034 §5.13), so both commands
+    /// 'nb infra apply' recorded on the resource group, so both commands
     /// address the same namespace.
     /// </summary>
     internal static Task<DeploymentNames> ResolveNamesAsync(IAzureCliRunner az, TopologyOptions options, CancellationToken cancellationToken) =>

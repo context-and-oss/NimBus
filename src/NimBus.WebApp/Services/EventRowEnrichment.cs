@@ -68,6 +68,36 @@ public static partial class EventRowEnrichment
         }
     }
 
+    /// <summary>Fills each grouped failure reference's "reported" marker from the report store.</summary>
+    public static async Task AttachReportFlagsAsync(IMessageTrackingStore store, ILogger logger, string endpointId, List<FailedEventRef> events)
+    {
+        var eventIds = events
+            .Select(e => e.EventId)
+            .Where(id => !string.IsNullOrEmpty(id))
+            .Distinct()
+            .ToList()!;
+        if (eventIds.Count == 0) return;
+
+        try
+        {
+            var reports = await store.GetEventReports(endpointId, eventIds);
+            foreach (var ev in events)
+            {
+                if (ev.EventId != null && reports.TryGetValue(ev.EventId, out var report))
+                {
+                    ev.IsReported = report.IsReported;
+                    ev.ReportedBy = report.ReportedBy;
+                    ev.ReportedAtUtc = report.ReportedAtUtc;
+                    ev.TicketId = report.TicketId;
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            LogAttachReportFlagsFailedForEndpoint(logger, endpointId, e.Message);
+        }
+    }
+
     private static List<string> DistinctEventIds(List<Event> events) =>
         events
             .Select(e => e.EventId)

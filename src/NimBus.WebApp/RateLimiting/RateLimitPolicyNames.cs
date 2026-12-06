@@ -18,7 +18,7 @@ public static class RateLimitPolicyNames
     public const string Search = "nimbus-search";
 
     /// <summary>
-    /// Fixed-window limiter guarding the alert rule preview (Spec 053 Phase 3), which reads a day of
+    /// Fixed-window limiter guarding the alert rule preview, which reads a day of
     /// an endpoint's message history: about 170–310 RU on Cosmos DB per preview.
     /// </summary>
     public const string AlertRulePreview = "nimbus-alert-rule-preview";

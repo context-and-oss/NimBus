@@ -4,19 +4,27 @@ import * as api from "api-client";
 import {
   EMPTY_FAILED_FILTER,
   barEnd,
+  canContributeEndpoint,
   customRange,
   deferredCountsBySession,
+  distinctErrorTypeOf,
   errorTextOf,
+  formatAge,
   formatBucket,
+  isEndpointPaused,
   parseSearchQuery,
+  pausedEndpointSet,
   rangeParams,
   rangeWindow,
   resolveWindow,
+  runWithConcurrency,
   searchQueryOf,
   selectedWindow,
+  summarizeCommandErrors,
   toFailedSearchFilter,
   toggleStatus,
   windowParams,
+  windowTotalsOf,
 } from "./failed-messages.functions";
 
 // The chart's bars follow the browser's wall clock, so pin the zone: UTC unless a block
@@ -405,5 +413,157 @@ describe("deferredCountsBySession", () => {
     expect(
       deferredCountsBySession(["e1_s1", "e2_s1", "e3_s2", "broken"]),
     ).toEqual({ s1: 2, s2: 1 });
+  });
+});
+
+describe("pausedEndpointSet & isEndpointPaused", () => {
+  it("tracks endpoints with disabled subscriptions case-insensitively", () => {
+    const paused = pausedEndpointSet([
+      new api.EndpointStatusCount({ endpointId: "Crm", subscriptionStatus: "disabled" }),
+      new api.EndpointStatusCount({ endpointId: "Erp", subscriptionStatus: "active" }),
+    ]);
+    expect(isEndpointPaused(paused, "Crm")).toBe(true);
+    expect(isEndpointPaused(paused, "crm")).toBe(true);
+    expect(isEndpointPaused(paused, "Erp")).toBe(false);
+    expect(isEndpointPaused(paused, undefined)).toBe(false);
+  });
+});
+
+describe("canContributeEndpoint", () => {
+  it("fails soft while access info is null, and checks roles once loaded", () => {
+    expect(canContributeEndpoint(null, "Crm")).toBe(true);
+    const reader = new api.CurrentUserAccessInfo({
+      siteRole: api.CurrentUserAccessInfoSiteRole.Reader,
+      endpointRoles: [
+        new api.EndpointRoleInfo({
+          endpointId: "Erp",
+          role: api.EndpointRoleInfoRole.Contributor,
+        }),
+      ],
+    });
+    expect(canContributeEndpoint(reader, "Crm")).toBe(false);
+    expect(canContributeEndpoint(reader, "Erp")).toBe(true);
+  });
+});
+
+describe("distinctErrorTypeOf", () => {
+  it("returns short error type only when not already prefixing the error text", () => {
+    const ev = (errorType?: string, errorText?: string) =>
+      new api.Event({
+        messageContent: new api.MessageContent({
+          errorContent: new api.ErrorContent({ errorType, errorText }),
+        }),
+      });
+    expect(
+      distinctErrorTypeOf(
+        ev("System.Net.Http.HttpRequestException", "Connection refused"),
+        "Connection refused",
+      ),
+    ).toBe("HttpRequestException");
+    expect(
+      distinctErrorTypeOf(
+        ev("System.Net.Http.HttpRequestException", "HttpRequestException: 503"),
+        "HttpRequestException: 503",
+      ),
+    ).toBeUndefined();
+  });
+});
+
+describe("formatAge", () => {
+  it("formats compact durations", () => {
+    const now = new Date("2026-09-25T12:00:00Z");
+    expect(formatAge(new Date("2026-09-25T11:59:45Z"), now)).toBe("<1m");
+    expect(formatAge(new Date("2026-09-25T11:46:00Z"), now)).toBe("14m");
+    expect(formatAge(new Date("2026-09-25T08:40:00Z"), now)).toBe("3h 20m");
+    expect(formatAge(new Date("2026-09-23T07:00:00Z"), now)).toBe("2d 5h");
+    expect(formatAge(undefined, now)).toBeUndefined();
+  });
+});
+
+describe("windowTotalsOf", () => {
+  it("folds totals and endpoint counts for buckets inside the selected window", () => {
+    const h = new api.FailedHistogram({
+      buckets: [
+        new api.FailedHistogramBucket({
+          start: moment("2026-09-25T05:00:00Z"),
+          failed: 10,
+          deadLettered: 0,
+          unsupported: 0,
+          byEndpoint: { Crm: 10 },
+        }),
+        new api.FailedHistogramBucket({
+          start: moment("2026-09-25T06:00:00Z"),
+          failed: 2,
+          deadLettered: 1,
+          unsupported: 0,
+          byEndpoint: { Crm: 2, Erp: 1 },
+        }),
+        new api.FailedHistogramBucket({
+          start: moment("2026-09-25T07:00:00Z"),
+          failed: 0,
+          deadLettered: 0,
+          unsupported: 1,
+          byEndpoint: { Erp: 1 },
+        }),
+      ],
+    });
+    const totals = windowTotalsOf(h, {
+      from: new Date("2026-09-25T06:00:00Z"),
+      to: new Date("2026-09-25T08:00:00Z"),
+    });
+    expect(totals).toEqual({
+      failed: 2,
+      deadLettered: 1,
+      unsupported: 1,
+      total: 4,
+      byEndpoint: [
+        { endpointId: "Crm", total: 2 },
+        { endpointId: "Erp", total: 2 },
+      ],
+    });
+  });
+});
+
+describe("runWithConcurrency", () => {
+  it("bounds in-flight workers, preserves result order, and reports progress", async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const progress: number[] = [];
+    const results = await runWithConcurrency(
+      [1, 2, 3, 4, 5],
+      2,
+      async (n) => {
+        inFlight++;
+        peak = Math.max(peak, inFlight);
+        await new Promise((r) => setTimeout(r, 5));
+        inFlight--;
+        if (n === 3) throw { status: 403 };
+        return n * 10;
+      },
+      (completed) => progress.push(completed),
+    );
+    expect(peak).toBeLessThanOrEqual(2);
+    expect(progress).toEqual([1, 2, 3, 4, 5]);
+    expect(results[0]).toEqual({ status: "fulfilled", value: 10 });
+    expect(results[2].status).toBe("rejected");
+    expect(results[4]).toEqual({ status: "fulfilled", value: 50 });
+  });
+});
+
+describe("summarizeCommandErrors", () => {
+  it("buckets 409, 403, 503 and other failures", () => {
+    const rejected: PromiseRejectedResult[] = [
+      { status: "rejected", reason: { status: 409 } },
+      { status: "rejected", reason: { status: 403 } },
+      { status: "rejected", reason: { status: 403 } },
+      { status: "rejected", reason: { status: 503 } },
+      { status: "rejected", reason: new Error("boom") },
+    ];
+    expect(summarizeCommandErrors(rejected)).toEqual({
+      stale: 1,
+      forbidden: 2,
+      auditUnavailable: 1,
+      other: 1,
+    });
   });
 });

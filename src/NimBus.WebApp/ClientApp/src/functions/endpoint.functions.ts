@@ -70,7 +70,7 @@ export const formatResolutionStatus = (
     ? "Skipped (duplicate)"
     : resolutionStatus;
 
-// Spec 006: parse the blocking event GUID out of a StrictMessageHandler-formatted
+// Parse the blocking event GUID out of a StrictMessageHandler-formatted
 // deferral error text ("Session {sessionId} is blocked by {eventId}"). Anchored
 // on the `is blocked by` phrase (case-insensitive) so wrapping prefixes/suffixes
 // in future error-text rewrites still match as long as the canonical substring

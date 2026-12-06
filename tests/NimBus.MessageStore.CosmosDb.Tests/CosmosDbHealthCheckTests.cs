@@ -3,7 +3,9 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Azure.Cosmos;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Time.Testing;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Newtonsoft.Json;
 using NimBus.MessageStore.HealthChecks;
@@ -82,6 +84,61 @@ public sealed class CosmosDbHealthCheckTests
         Assert.AreEqual(2, client.ReadAccountCalls);
     }
 
+    // ReadAccountAsync takes no cancellation token, so the check must stop waiting on its own.
+    [TestMethod]
+    public async Task Account_read_that_does_not_respond_within_the_timeout_is_unhealthy()
+    {
+        var hang = new TaskCompletionSource<AccountProperties>();
+        var client = new CountingCosmosClient { Pending = hang.Task };
+        var time = new FakeTimeProvider();
+        var check = new CosmosDbHealthCheck(client, new CosmosDbHealthCheckOptions { Timeout = TimeSpan.FromSeconds(2) }, time);
+
+        var pending = check.CheckHealthAsync(new HealthCheckContext());
+        Assert.IsFalse(pending.IsCompleted);
+        time.Advance(TimeSpan.FromSeconds(2));
+        var result = await pending;
+
+        Assert.AreEqual(HealthStatus.Unhealthy, result.Status);
+        StringAssert.Contains(result.Description, "did not respond within 2 s", StringComparison.Ordinal);
+
+        // The timeout is cached like any other result.
+        await check.CheckHealthAsync(new HealthCheckContext());
+        Assert.AreEqual(1, client.ReadAccountCalls);
+        hang.SetException(new InvalidOperationException("late failure is observed, not unobserved"));
+    }
+
+    [TestMethod]
+    public async Task Configured_cache_duration_applies()
+    {
+        var client = new CountingCosmosClient();
+        var time = new FakeTimeProvider();
+        var check = new CosmosDbHealthCheck(client, new CosmosDbHealthCheckOptions { CacheDuration = TimeSpan.FromSeconds(5) }, time);
+
+        await check.CheckHealthAsync(new HealthCheckContext());
+        time.Advance(TimeSpan.FromSeconds(5));
+        await check.CheckHealthAsync(new HealthCheckContext());
+
+        Assert.AreEqual(2, client.ReadAccountCalls);
+    }
+
+    [TestMethod]
+    public async Task Extension_with_options_registers_a_singleton()
+    {
+        var client = new CountingCosmosClient();
+        var time = new FakeTimeProvider();
+        var services = new ServiceCollection();
+        services.AddSingleton<CosmosClient>(client);
+        services.AddSingleton<TimeProvider>(time);
+        services.AddHealthChecks().AddCosmosDbHealthCheck(o => o.CacheDuration = TimeSpan.FromMinutes(1));
+        await using var provider = services.BuildServiceProvider();
+
+        await provider.GetRequiredService<CosmosDbHealthCheck>().CheckHealthAsync(new HealthCheckContext());
+        time.Advance(TimeSpan.FromSeconds(45));
+        await provider.GetRequiredService<CosmosDbHealthCheck>().CheckHealthAsync(new HealthCheckContext());
+
+        Assert.AreEqual(1, client.ReadAccountCalls);
+    }
+
     /// <summary>
     /// Uses the SDK's protected mocking constructor; ReadAccountAsync is virtual.
     /// AccountProperties has no public constructor, so it is materialized via
@@ -93,6 +150,8 @@ public sealed class CosmosDbHealthCheckTests
 
         public Exception? Failure { get; set; }
 
+        public Task<AccountProperties>? Pending { get; set; }
+
         public int ReadAccountCalls => Volatile.Read(ref _readAccountCalls);
 
         public override Task<AccountProperties> ReadAccountAsync()
@@ -101,6 +160,11 @@ public sealed class CosmosDbHealthCheckTests
             if (Failure is not null)
             {
                 throw Failure;
+            }
+
+            if (Pending is not null)
+            {
+                return Pending;
             }
 
             var account = JsonConvert.DeserializeObject<AccountProperties>(

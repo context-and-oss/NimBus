@@ -405,4 +405,20 @@ public class RetryPolicyTests
             return _value;
         }
     }
+
+    [TestMethod]
+    [DataRow(BackoffStrategy.Fixed)]
+    [DataRow(BackoffStrategy.Linear)]
+    [DataRow(BackoffStrategy.Exponential)]
+    public void GetDelay_NegativeAttempt_IsTheDelayOfTheFirstAttempt(BackoffStrategy strategy)
+    {
+        // The attempt number comes off the wire. A negative one used to give a zero delay
+        // (exponential: base * 2^-n) or a negative one (linear: base * (n + 1)).
+        var policy = new RetryPolicy { Strategy = strategy, BaseDelay = TimeSpan.FromSeconds(10), MaxRetries = 3 };
+
+        foreach (var attempt in new[] { -1, -5, int.MinValue })
+        {
+            Assert.AreEqual(TimeSpan.FromSeconds(10), policy.GetDelay(attempt), $"attempt {attempt}");
+        }
+    }
 }

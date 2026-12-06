@@ -5,6 +5,8 @@ using NimBus.WebApp.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Azure.Cosmos;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using NimBus.WebApp.Mcp.Operations;
 using System.Net;
 
 namespace NimBus.WebApp.Controllers.ApiContract;
@@ -24,10 +26,12 @@ public partial class EventImplementation
         // regardless of the casing the request arrived with.
         endpointId = CanonicalEndpointId(endpointId);
 
-        // Spec 008 FR-032: pass the search filter (serialized) as Data so
+        // Pass the search filter (serialized) as Data so
         // operators answering "what searches has user X run?" see the
-        // query parameters, not just the bare action.
-        var searchDataJson = JsonConvert.SerializeObject(body);
+        // query parameters, not just the bare action. The payload term itself is
+        // replaced by its hash: endpoint Readers can read this row through the
+        // scoped audit search, and the term can be a sensitive value.
+        var searchDataJson = SearchAuditData(body);
 
         if (!await authorizationService.HasRoleAsync(AccessRole.Reader, endpointId))
         {
@@ -92,5 +96,24 @@ public partial class EventImplementation
         {
             return new NotFoundObjectResult($"Endpoint container '{endpointId}' not found in database");
         }
+    }
+
+    /// <summary>
+    /// The SearchEvents audit Data: the serialized request with the payload search term
+    /// replaced by <c>payloadHash</c>, its SHA-256 (absent for a blank term). Serializes a
+    /// copy, so the request used for the search is left untouched.
+    /// </summary>
+    internal static string SearchAuditData(SearchRequest body)
+    {
+        var data = JObject.FromObject(body);
+        if (data["eventFilter"] is JObject eventFilter)
+        {
+            eventFilter.Remove("payload");
+            var payload = body.EventFilter?.Payload;
+            if (!string.IsNullOrWhiteSpace(payload))
+                eventFilter["payloadHash"] = OperatorPayloadEdit.Hash(payload);
+        }
+
+        return data.ToString(Formatting.None);
     }
 }

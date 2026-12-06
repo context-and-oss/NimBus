@@ -5,7 +5,7 @@ using NimBus.MessageStore.States;
 namespace NimBus.MessageStore.Abstractions;
 
 /// <summary>
-/// Registry of agent-defined event-type schemas (spec 022). Schemas are immutable in v1.
+/// Registry of agent-defined event-type schemas. Schemas are immutable in v1.
 /// </summary>
 public interface IEventSchemaStore
 {

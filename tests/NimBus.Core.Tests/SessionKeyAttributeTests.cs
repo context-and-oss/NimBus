@@ -41,6 +41,12 @@ public class SessionKeyAttributeTests
         public string? NullableField { get; set; }
     }
 
+    [SessionKey(nameof(OrderId))]
+    private sealed class OrderWithNullableGuid : Event
+    {
+        public Guid? OrderId { get; set; }
+    }
+
     [SessionKey(nameof(CustomerId))]
     private sealed class DerivedOrder : OrderWithAttribute
     {
@@ -134,5 +140,45 @@ public class SessionKeyAttributeTests
     {
         var eventType = new EventType(typeof(OrderWithNoSessionKey));
         Assert.IsNull(eventType.SessionKeyProperty);
+    }
+
+    [TestMethod]
+    public void GetSessionId_AttributeGuidPropertyIsEmpty_Throws()
+    {
+        var evt = new OrderWithAttribute { OrderId = Guid.Empty };
+
+        var ex = Assert.ThrowsExactly<InvalidOperationException>(() => evt.GetSessionId());
+        StringAssert.Contains(ex.Message, nameof(OrderWithAttribute.OrderId), StringComparison.Ordinal);
+        StringAssert.Contains(ex.Message, Guid.Empty.ToString(), StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void GetSessionId_AttributeNullableGuidPropertyIsEmpty_Throws()
+    {
+        var evt = new OrderWithNullableGuid { OrderId = Guid.Empty };
+
+        Assert.ThrowsExactly<InvalidOperationException>(() => evt.GetSessionId());
+    }
+
+    [TestMethod]
+    public void GetSessionId_AttributeNullableGuidPropertyIsNull_FallsBackToRandomGuid()
+    {
+        var evt = new OrderWithNullableGuid { OrderId = null };
+        var sessionId = evt.GetSessionId();
+
+        Assert.IsTrue(Guid.TryParse(sessionId, out var parsed));
+        Assert.AreNotEqual(Guid.Empty, parsed);
+    }
+
+    [TestMethod]
+    [DataRow("")]
+    [DataRow("   ")]
+    [DataRow("00000000-0000-0000-0000-000000000000")]
+    [DataRow("00000000000000000000000000000000")]
+    public void GetSessionId_AttributeStringPropertyIsBlankOrEmptyGuid_Throws(string value)
+    {
+        var evt = new OrderWithNullableField { NullableField = value };
+
+        Assert.ThrowsExactly<InvalidOperationException>(() => evt.GetSessionId());
     }
 }

@@ -17,7 +17,7 @@ using NimBus.WebApp.Services;
 namespace NimBus.WebApp.Tests;
 
 /// <summary>
-/// Spec 008 FR-051 — integration coverage of three migrated privileged-action
+/// Integration coverage of three migrated privileged-action
 /// paths: Resubmit, Skip, PurgeMessages. Each test exercises both the success
 /// and the access-denied branches and asserts that exactly one audit row is
 /// written to the message store, with the expected AccessDenied flag, audit
@@ -136,7 +136,7 @@ public sealed class PrivilegedActionAuditIntegrationTests
     [TestMethod]
     public async Task Repeated_calls_produce_one_row_per_invocation()
     {
-        // Spec 008 Acceptance Scenario 3: two successive calls produce two rows.
+        // Two successive calls produce two rows.
         var store = new InMemoryMessageStore();
         var sut = new AuditLogService(NullLogger<AuditLogService>.Instance, store);
         var ctx = MakeContext("alice@example.com");

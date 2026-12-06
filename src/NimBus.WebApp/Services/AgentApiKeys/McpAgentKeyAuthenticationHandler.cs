@@ -8,7 +8,7 @@ using NimBus.MessageStore.States;
 namespace NimBus.WebApp.Services.AgentApiKeys;
 
 /// <summary>
-/// Authenticates an agent API key issued for MCP (Spec 052 §6.4), sent as
+/// Authenticates an agent API key issued for MCP, sent as
 /// <c>Authorization: Bearer nbak_…</c> or in <see cref="AgentApiKeyDefaults.HeaderName"/>. Only the
 /// MCP policy scheme forwards here, and only when the deployment allows keys. The principal is a
 /// workload: it names the agent and the key's grant and carries no <c>scp</c>, <c>roles</c>,
@@ -43,7 +43,7 @@ public sealed partial class McpAgentKeyAuthenticationHandler : AuthenticationHan
         string? presented;
         if (headers.Count > 0)
         {
-            // One credential per request (§6.2): never merge a key with a token or a second key.
+            // One credential per request: never merge a key with a token or a second key.
             if (headers.Count > 1 || authorization.Count > 0)
                 return Refuse("more than one credential", keyId: null);
             presented = headers[0];

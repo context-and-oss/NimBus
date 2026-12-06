@@ -11,7 +11,7 @@ using NimBus.MessageStore.Abstractions;
 
 namespace NimBus.Testing.Conformance;
 
-// Spec 049 (erase one event copy) and Spec 050 (delete expired data), pinned for every provider.
+// Erasing one event copy and deleting expired data, pinned for every provider.
 public abstract partial class MessageTrackingStoreConformanceTests
 {
     /// <summary>
@@ -432,7 +432,7 @@ public abstract partial class MessageTrackingStoreConformanceTests
         AssertEveryPlace(verify, ErasurePlaceState.AlreadyAbsent);
     }
 
-    // ───────── Spec 050: PurgeExpiredData ─────────
+    // ───────── PurgeExpiredData ─────────
 
     private static readonly RetentionPeriods ThirtyDays = new(30, 30, 30, 30);
 

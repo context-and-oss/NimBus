@@ -11,8 +11,7 @@ namespace NimBus.WebApp.Tests;
 
 /// <summary>
 /// Seeds the tracked row an operator command acts on. Resubmit and skip run only while the
-/// endpoint's row is visible and its latest message is the one the caller loaded (Spec 035
-/// Phase 2a), so tests that drive those paths need the row as well as the message history.
+/// endpoint's row is visible and its latest message is the one the caller loaded, so tests that drive those paths need the row as well as the message history.
 /// </summary>
 internal static class OperatorCommandTestRows
 {

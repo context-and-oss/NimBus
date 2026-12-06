@@ -18,6 +18,16 @@ public interface IReceivedMessage : IMessage
     new string? HandoffReason { get; }
     new string? ExternalJobId { get; }
     new DateTime? ExpectedBy { get; }
+
+    /// <summary>
+    /// Gets the endpoint whose topic the message was sent to, as stamped by the Resolver
+    /// fan-out rules (<see cref="UserPropertyName.NimBusSource"/>), or <see langword="null"/>
+    /// when the message carries no stamp (sent directly to the Resolver topic, in flight
+    /// before the topology was migrated, or a transport that does not stamp). The broker
+    /// overwrites any value the sender set, so a non-empty stamp is authoritative.
+    /// The default implementation returns <see langword="null"/>.
+    /// </summary>
+    string? NimBusSource => null;
 }
 
 public interface IMessageContext : IReceivedMessage
@@ -135,7 +145,7 @@ public interface IMessageContext : IReceivedMessage
     /// Used for exponential backoff when Cosmos DB is throttled.
     /// <para>The copy keeps the original <c>MessageId</c>: it can arrive after the outcome it
     /// belongs to, and the tracking store's stale-write guard recognises an already-answered
-    /// message by that id (Spec 030). Implementations must not mint a fresh one, and the
+    /// message by that id. Implementations must not mint a fresh one, and the
     /// receiving entity must not have duplicate detection enabled.</para>
     /// </summary>
     /// <param name="delay">The delay before the message is redelivered.</param>
@@ -206,6 +216,32 @@ public interface IMessageContext : IReceivedMessage
     /// circuit breaker as a success.
     /// </remarks>
     Exception? HandledFailure { get => null; set { } }
+
+    /// <summary>
+    /// How the message handler settled the delivery, as one of the
+    /// <see cref="Diagnostics.ConsumerOutcome"/> values. Recorded by <c>MessageHandler</c>,
+    /// <c>StrictMessageHandler</c> and the Resolver at each settlement branch, after the
+    /// settlement call succeeded; <see langword="null"/> when the delivery completed normally.
+    /// The consumer instrumentation reads it after the handler returns and reports it as
+    /// <c>nimbus.outcome</c>; it reports <c>completed</c> when no value was recorded.
+    /// </summary>
+    /// <remarks>
+    /// The default implementation discards the value so existing implementers stay
+    /// source-compatible; a context that does not store it reports every delivery that returns
+    /// normally as <c>completed</c>.
+    /// </remarks>
+    string? SettledOutcome { get => null; set { } }
+
+    /// <summary>
+    /// The failure behind <see cref="SettledOutcome"/>: recorded with every <c>failed</c>,
+    /// <c>dead_lettered</c> and <c>abandoned</c> outcome, and with a <c>deferred</c> outcome
+    /// only when a failure caused the deferral (a Resolver store failure). The consumer
+    /// instrumentation sets the span to Error and reports its type as <c>error.type</c>.
+    /// </summary>
+    /// <remarks>
+    /// The default implementation discards the value, as for <see cref="SettledOutcome"/>.
+    /// </remarks>
+    Exception? SettledFailure { get => null; set { } }
 
     /// <summary>
     /// W3C trace context extracted from the inbound message's <c>traceparent</c> /

@@ -19,7 +19,7 @@ namespace NimBus.WebApp.Services;
 /// </summary>
 public sealed partial class AuditLogService : IAuditLogService
 {
-    /// <summary>4 KB cap on the <c>Data</c> field per NFR-004.</summary>
+    /// <summary>4 KB cap on the <c>Data</c> field.</summary>
     internal const int DataTruncationLimit = 4096;
     // Shared with ErasureRules, which recognises truncated Compose entries when it erases an event.
     internal const string TruncationSuffix = ErasureRules.AuditTruncationSuffix;
@@ -66,7 +66,7 @@ public sealed partial class AuditLogService : IAuditLogService
         var entity = CreateEntity(type, context, accessDenied, data, eventId, endpointId, auditorNameOverride);
 
         // (1) Durable sink: message store. Catch and log so a transient store
-        //     failure cannot fail the user action — see User Story 5.
+        //     failure cannot fail the user action.
         try
         {
             await _messageStore.StoreMessageAudit(eventId ?? string.Empty, entity, endpointId, eventTypeId)
@@ -81,7 +81,7 @@ public sealed partial class AuditLogService : IAuditLogService
     }
 
     /// <inheritdoc/>
-    public async Task LogRequiredAuditAsync(
+    public Task LogRequiredAuditAsync(
         MessageAuditType type,
         HttpContext context,
         string? data = null,
@@ -89,9 +89,25 @@ public sealed partial class AuditLogService : IAuditLogService
         string? endpointId = null,
         string? eventTypeId = null,
         CancellationToken cancellationToken = default)
+        => LogRequiredAsync(auditorName: null, type, context, data, eventId, endpointId, eventTypeId);
+
+    /// <inheritdoc/>
+    public Task LogRequiredAuditForAsync(
+        string auditorName,
+        MessageAuditType type,
+        HttpContext context,
+        string? data = null,
+        string? eventId = null,
+        string? endpointId = null,
+        string? eventTypeId = null,
+        CancellationToken cancellationToken = default)
+        => LogRequiredAsync(auditorName, type, context, data, eventId, endpointId, eventTypeId);
+
+    private async Task LogRequiredAsync(string? auditorName, MessageAuditType type, HttpContext context, string? data,
+        string? eventId, string? endpointId, string? eventTypeId)
     {
         // No audit-logging selection check: a command recorded here may only run once its row exists.
-        var entity = CreateEntity(type, context, accessDenied: false, data, eventId, endpointId, auditorNameOverride: null);
+        var entity = CreateEntity(type, context, accessDenied: false, data, eventId, endpointId, auditorName);
         try
         {
             await _messageStore.StoreMessageAudit(eventId ?? string.Empty, entity, endpointId, eventTypeId)
@@ -186,9 +202,9 @@ public sealed partial class AuditLogService : IAuditLogService
             return AnonymousAuditorName;
         }
 
-        // Per spec FR-020: name claim → ClaimTypes.Name → preferred_username → "anonymous".
+        // Name claim → ClaimTypes.Name → preferred_username → "anonymous".
         // An app-only (workload) token carries no name claim, so it is named after its client
-        // application (Spec 044) instead of "anonymous".
+        // application instead of "anonymous".
         return PrincipalNames.Resolve(user) ?? AnonymousAuditorName;
     }
 

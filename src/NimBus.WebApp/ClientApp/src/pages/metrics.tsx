@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -10,27 +10,37 @@ import {
 } from "recharts";
 import moment from "moment";
 import * as api from "api-client";
-import ByEventTypeTab, {
+import {
+  EventTypesTable,
+  PublishedByEventTypeChart,
   buildBucketGrid,
   spansMoreThanOneDay,
-} from "components/metrics/by-event-type-tab";
+  sumSeriesByBucket,
+} from "components/metrics/event-types";
 import CustomRangePopover, {
   formatRange,
 } from "components/metrics/custom-range-popover";
 import Page from "components/page";
+import type { ComboboxOption } from "components/ui/combobox";
+import {
+  ChevronDown,
+  MultiSelectContent,
+  PillPopover,
+  ResetFiltersButton,
+  summary,
+} from "components/ui/filter-pills";
 import { Spinner } from "components/ui/spinner";
 import { EmptyState } from "components/ui/empty-state";
 import { StatRow, StatTile, type StatTileTone } from "components/ui/stat-tile";
-import { Tab, TabList, TabPanel, TabPanels, Tabs } from "components/ui/tabs";
 import { useUrlFilters } from "hooks/use-url-filters";
 import type { TimeRange } from "functions/time-range.functions";
 import { cn } from "lib/utils";
 
-// Tab + event-type filter state lives in the URL (`?tab=by-event-type&types=X`)
-// so views are linkable and browser Back restores them. Stable module-level
-// defaults per the use-url-filters contract.
-const TAB_NAMES = ["overview", "by-event-type"] as const;
-const FILTER_DEFAULTS = { tab: "overview", types: [] as string[] };
+// The event-type filter lives in the URL (`?types=A&types=B`) so views are
+// linkable and browser Back restores them. Links from the former "By event
+// type" tab (`?tab=by-event-type&types=X`) land here with the filter applied.
+// Stable module-level defaults per the use-url-filters contract.
+const FILTER_DEFAULTS = { types: [] as string[] };
 
 const PERIODS: { label: string; value: api.Period; hours: number }[] = [
   { label: "1h", value: api.Period._1h, hours: 1 },
@@ -54,6 +64,7 @@ const segmentClass = (active: boolean) =>
 // agree on the same cut-offs.
 const SLOW_MS = 500;
 const OUTLIER_MS = 1000;
+const TOP_LATENCY_ROUTES = 10;
 
 // Design palette aligned with the Tailwind theme. Inlined as hex because
 // SVG fills don't resolve Tailwind CSS variables at parse time.
@@ -116,87 +127,172 @@ export default function Metrics() {
   const [byEventType, setByEventType] =
     useState<api.EventTypeTimeSeriesOverview | null>(null);
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [period, setPeriod] = useState<api.Period>(api.Period._1d);
   // A custom range replaces the period preset until a preset is picked again.
   const [range, setRange] = useState<TimeRange>();
+  const requestSeq = useRef(0);
 
   const { applied, applyFilters } = useUrlFilters(FILTER_DEFAULTS);
-  const tabIndex = Math.max(
-    0,
-    (TAB_NAMES as readonly string[]).indexOf(applied.tab),
-  );
+  const selectedTypes = applied.types;
+  const filtered = selectedTypes.length > 0;
 
-  const fetchAll = useCallback(async (p: api.Period, r?: TimeRange) => {
+  useEffect(() => {
+    const requestId = ++requestSeq.current;
+    const controller = new AbortController();
+    const isStale = () =>
+      requestId !== requestSeq.current || controller.signal.aborted;
+
     setLoading(true);
-    try {
-      const client = new api.Client(api.CookieAuth());
-      const from = r ? moment(r.from) : undefined;
-      const to = r ? moment(r.to) : undefined;
+    setLoadError(null);
+
+    const http = {
+      fetch: (url: RequestInfo, init?: RequestInit) =>
+        window.fetch(url, { ...init, signal: controller.signal }),
+    };
+    const client = new api.Client(api.CookieAuth(), undefined, http);
+    const from = range ? moment(range.from) : undefined;
+    const to = range ? moment(range.to) : undefined;
+
+    void (async () => {
+      let overviewFailed = false;
       const [o, l, t, e] = await Promise.all([
-        client.getMetricsOverview(p, from, to),
-        client.getMetricsLatency(p, from, to).catch(() => null),
-        client.getMetricsTimeseries(p, from, to).catch(() => null),
-        client.getMetricsTimeseriesByEventtype(p, from, to).catch(() => null),
+        client.getMetricsOverview(period, from, to).catch((err) => {
+          if (!isStale()) {
+            overviewFailed = true;
+            console.error("Failed to load metrics overview", err);
+          }
+          return null;
+        }),
+        client.getMetricsLatency(period, from, to).catch(() => null),
+        client.getMetricsTimeseries(period, from, to).catch(() => null),
+        client
+          .getMetricsTimeseriesByEventtype(period, from, to)
+          .catch(() => null),
       ]);
-      setOverview(o);
+
+      if (isStale()) return;
+      if (o !== null) setOverview(o);
       setLatency(l);
       setTimeseries(t);
       setByEventType(e);
-    } catch (err) {
-      console.error("Failed to load metrics", err);
-    } finally {
+      if (overviewFailed) {
+        setLoadError("Could not load metrics overview for this time window.");
+      }
+      setHasLoaded(true);
       setLoading(false);
-    }
-  }, []);
+    })();
 
-  useEffect(() => {
-    void fetchAll(period, range);
-  }, [period, range, fetchAll]);
+    return () => {
+      controller.abort();
+    };
+  }, [period, range]);
 
   const preset = PERIODS.find((p) => p.value === period);
   const periodLabel = range ? formatRange(range) : (preset?.label ?? "");
+  // Card captions name the event-type scope while a filter is active.
+  const scopeLabel = filtered
+    ? `${selectedTypes.length} event type${selectedTypes.length === 1 ? "" : "s"} · ${periodLabel}`
+    : periodLabel;
+
+  // ---- Event-type filter -------------------------------------------------
+  // Every overview and latency row carries its event type, so the filter
+  // applies in the browser. The activity chart switches from the bus-wide
+  // series to per-bucket sums of the selected types' series.
+  const isInScope = useCallback(
+    (eventTypeId: string | undefined) =>
+      !filtered || selectedTypes.includes(eventTypeId ?? ""),
+    [filtered, selectedTypes],
+  );
+  const scoped = useMemo(
+    () => ({
+      published: (overview?.published ?? []).filter((x) =>
+        isInScope(x.eventTypeId),
+      ),
+      handled: (overview?.handled ?? []).filter((x) =>
+        isInScope(x.eventTypeId),
+      ),
+      failed: (overview?.failed ?? []).filter((x) => isInScope(x.eventTypeId)),
+    }),
+    [overview, isInScope],
+  );
+
+  const eventTypeOptions: ComboboxOption[] = useMemo(() => {
+    const options = (byEventType?.series ?? [])
+      .filter((s) => s.eventTypeId)
+      .map((s) => ({
+        value: s.eventTypeId ?? "",
+        label: `${s.eventTypeId} (${(s.total ?? 0).toLocaleString()})`,
+      }));
+    // Keep a selected type without traffic in this window removable.
+    for (const type of selectedTypes) {
+      if (!options.some((o) => o.value === type)) {
+        options.push({ value: type, label: `${type} (0)` });
+      }
+    }
+    return options;
+  }, [byEventType, selectedTypes]);
+
+  const activity = useMemo(() => {
+    if (!filtered) {
+      return {
+        dataPoints: timeseries?.dataPoints ?? [],
+        bucketSize: timeseries?.bucketSize,
+      };
+    }
+    return {
+      dataPoints: sumSeriesByBucket(
+        byEventType?.series ?? [],
+        selectedTypes,
+        (timeseries?.dataPoints ?? []).map((p) => p.timestamp),
+      ),
+      bucketSize: byEventType?.bucketSize ?? timeseries?.bucketSize,
+    };
+  }, [filtered, timeseries, byEventType, selectedTypes]);
 
   // ---- Derived totals ----------------------------------------------------
   const totals = useMemo(() => {
-    const handled = (overview?.handled ?? []).reduce(
-      (s, x) => s + (x.count ?? 0),
-      0,
-    );
-    const failed = (overview?.failed ?? []).reduce(
-      (s, x) => s + (x.count ?? 0),
-      0,
-    );
-    const published = (overview?.published ?? []).reduce(
-      (s, x) => s + (x.count ?? 0),
-      0,
-    );
+    const handled = scoped.handled.reduce((s, x) => s + (x.count ?? 0), 0);
+    const failed = scoped.failed.reduce((s, x) => s + (x.count ?? 0), 0);
+    const published = scoped.published.reduce((s, x) => s + (x.count ?? 0), 0);
     const total = handled + failed;
     const failureRate = total > 0 ? (failed / total) * 100 : 0;
     return { handled, failed, published, total, failureRate };
-  }, [overview]);
+  }, [scoped]);
 
   // ---- Latency rollup ----------------------------------------------------
   // Single source of truth for everything downstream — KPI cards, the health
   // strip, and the latency table all pull from these per-route summaries.
   const latRows: LatRow[] = useMemo(() => {
-    return (latency?.latencies ?? []).map((l) => {
-      const queueAvg = l.queue?.avgMs ?? 0;
-      const procAvg = l.processing?.avgMs ?? 0;
-      const procMax = l.processing?.maxMs ?? 0;
-      const totalAvg = queueAvg + procAvg;
-      const queueRatio = totalAvg > 0 ? queueAvg / totalAvg : 0;
-      return {
-        endpointId: l.endpointId ?? "",
-        eventTypeId: l.eventTypeId ?? "",
-        count: l.processing?.count ?? l.queue?.count ?? 0,
-        queueAvg,
-        procAvg,
-        procMax,
-        totalAvg,
-        queueRatio,
-      };
-    });
-  }, [latency]);
+    return (latency?.latencies ?? [])
+      .filter((l) => isInScope(l.eventTypeId))
+      .map((l) => {
+        const queueAvg = l.queue?.avgMs ?? 0;
+        const procAvg = l.processing?.avgMs ?? 0;
+        const procMax = l.processing?.maxMs ?? 0;
+        const totalAvg = queueAvg + procAvg;
+        const queueRatio = totalAvg > 0 ? queueAvg / totalAvg : 0;
+        return {
+          endpointId: l.endpointId ?? "",
+          eventTypeId: l.eventTypeId ?? "",
+          count: l.processing?.count ?? l.queue?.count ?? 0,
+          queueAvg,
+          procAvg,
+          procMax,
+          totalAvg,
+          queueRatio,
+        };
+      });
+  }, [latency, isInScope]);
+
+  const topLatRows: LatRow[] = useMemo(
+    () =>
+      [...latRows]
+        .sort((a, b) => b.procMax - a.procMax || b.totalAvg - a.totalAvg)
+        .slice(0, TOP_LATENCY_ROUTES),
+    [latRows],
+  );
 
   const latencyKpis = useMemo(() => {
     if (latRows.length === 0) {
@@ -226,12 +322,12 @@ export default function Metrics() {
 
   // ---- Per-endpoint roll-ups for the published / consumed cards ----------
   const publishedByEndpoint = useMemo(
-    () => rollupByEndpoint(overview?.published ?? []),
-    [overview?.published],
+    () => rollupByEndpoint(scoped.published),
+    [scoped.published],
   );
   const consumedByEndpoint = useMemo(
-    () => rollupByEndpoint(overview?.handled ?? []),
-    [overview?.handled],
+    () => rollupByEndpoint(scoped.handled),
+    [scoped.handled],
   );
 
   // ---- Tone heuristics --------------------------------------------------
@@ -255,7 +351,11 @@ export default function Metrics() {
   return (
     <Page
       title="Metrics"
-      subtitle="Bus-wide throughput, latency, and failure rates"
+      subtitle={
+        filtered
+          ? "Throughput, latency, and failure rates for the selected event types"
+          : "Bus-wide throughput, latency, and failure rates"
+      }
       actions={
         <>
           <div className="inline-flex items-center bg-card border border-border rounded-nb-md p-[3px] gap-[2px]">
@@ -286,186 +386,226 @@ export default function Metrics() {
         </>
       }
     >
-      <Tabs
-        index={tabIndex}
-        onTabChange={(i) =>
-          applyFilters({ ...applied, tab: TAB_NAMES[i] ?? "overview" })
-        }
-        className="w-full"
-      >
-        <TabList className="mb-4">
-          <Tab index={0}>Overview</Tab>
-          <Tab index={1}>By event type</Tab>
-        </TabList>
-        <TabPanels>
-          <TabPanel index={0} isLazy={false}>
-            <div className="flex flex-col w-full gap-4 pb-8">
-              {/* KPI strip — 5 hero numbers. Latency is hoisted out of the bottom
+      <div className="flex flex-col w-full gap-4 pb-8">
+        {/* Event-type filter — narrows every card below. */}
+        <div className="flex flex-wrap items-center gap-2">
+          <PillPopover
+            label="Event type"
+            active={filtered}
+            content={(close) => (
+              <MultiSelectContent
+                options={eventTypeOptions}
+                value={selectedTypes}
+                placeholder="All event types"
+                onApply={(types) => applyFilters({ ...applied, types })}
+                close={close}
+              />
+            )}
+          >
+            Event type = <b className="font-bold">{summary(selectedTypes)}</b>
+            <ChevronDown />
+          </PillPopover>
+          {filtered && (
+            <ResetFiltersButton
+              onClick={() => applyFilters({ ...applied, types: [] })}
+            />
+          )}
+          {loading && hasLoaded && (
+            <span
+              className="inline-flex items-center gap-1.5 text-xs text-muted-foreground ml-auto"
+              role="status"
+              aria-live="polite"
+            >
+              <Spinner size="sm" />
+              Updating…
+            </span>
+          )}
+        </div>
+
+        {loadError && (
+          <div
+            role="alert"
+            className="rounded-nb-md border border-status-danger/30 bg-status-danger-50 px-3 py-2 text-xs text-status-danger-ink"
+          >
+            {loadError}
+          </div>
+        )}
+
+        {/* KPI strip — 5 hero numbers. Latency is hoisted out of the bottom
             table and into the headline so the question "is anything slow?"
             answers itself on page load (design §03 · pin 1). */}
-              <StatRow columns={5}>
-                <StatTile
-                  label="Total Messages"
-                  value={loading ? "—" : formatNumber(totals.total)}
-                  delta={
-                    loading
-                      ? undefined
-                      : totals.total === 0
-                        ? "no traffic yet"
-                        : `${formatNumber(totals.handled)} handled · ${formatNumber(totals.failed)} failed`
-                  }
-                  tone="muted"
-                />
-                <StatTile
-                  label="Failure Rate"
-                  value={loading ? "—" : `${totals.failureRate.toFixed(2)}%`}
-                  delta={
-                    loading
-                      ? undefined
-                      : totals.failed === 0
-                        ? `all clear · ${periodLabel}`
-                        : `${formatNumber(totals.failed)} of ${formatNumber(totals.total)} · ${periodLabel}`
-                  }
-                  tone={failureRateTone}
-                />
-                <StatTile
-                  label="Avg Latency"
-                  value={loading ? "—" : formatMs(latencyKpis.avgProc)}
-                  delta={
-                    loading
-                      ? undefined
-                      : latencyKpis.totalRoutes === 0
-                        ? "no samples"
-                        : `processing · ${latencyKpis.totalRoutes} route${latencyKpis.totalRoutes === 1 ? "" : "s"}`
-                  }
-                  tone={avgLatencyTone}
-                />
-                <StatTile
-                  label="Max Latency"
-                  value={loading ? "—" : formatMs(latencyKpis.maxProc)}
-                  delta={
-                    loading
-                      ? undefined
-                      : latencyKpis.maxProc === 0
-                        ? "no samples"
-                        : latencyKpis.outliers > 0
-                          ? `${latencyKpis.outliers} outlier route${latencyKpis.outliers === 1 ? "" : "s"}`
-                          : "within budget"
-                  }
-                  tone={maxLatencyTone}
-                />
-                <StatTile
-                  label="Outliers"
-                  value={
-                    loading
-                      ? "—"
-                      : latencyKpis.outliers === 0
-                        ? "0"
-                        : formatNumber(latencyKpis.outliers)
-                  }
-                  delta={
-                    loading
-                      ? undefined
-                      : latencyKpis.outliers === 0
-                        ? `under ${formatMs(OUTLIER_MS)} · ${periodLabel}`
-                        : `route${latencyKpis.outliers === 1 ? "" : "s"} over ${formatMs(OUTLIER_MS)}`
-                  }
-                  tone={outliersTone}
-                />
-              </StatRow>
+        <StatRow columns={5}>
+          <StatTile
+            label="Total Messages"
+            value={!hasLoaded && loading ? "—" : formatNumber(totals.total)}
+            delta={
+              !hasLoaded && loading
+                ? undefined
+                : totals.total === 0
+                  ? "no traffic yet"
+                  : `${formatNumber(totals.handled)} handled · ${formatNumber(totals.failed)} failed`
+            }
+            tone="muted"
+          />
+          <StatTile
+            label="Failure Rate"
+            value={
+              !hasLoaded && loading ? "—" : `${totals.failureRate.toFixed(2)}%`
+            }
+            delta={
+              !hasLoaded && loading
+                ? undefined
+                : totals.failed === 0
+                  ? `all clear · ${periodLabel}`
+                  : `${formatNumber(totals.failed)} of ${formatNumber(totals.total)} · ${periodLabel}`
+            }
+            tone={failureRateTone}
+          />
+          <StatTile
+            label="Avg Latency"
+            value={
+              !hasLoaded && loading ? "—" : formatMs(latencyKpis.avgProc)
+            }
+            delta={
+              !hasLoaded && loading
+                ? undefined
+                : latencyKpis.totalRoutes === 0
+                  ? "no samples"
+                  : `processing · ${latencyKpis.totalRoutes} route${latencyKpis.totalRoutes === 1 ? "" : "s"}`
+            }
+            tone={avgLatencyTone}
+          />
+          <StatTile
+            label="Max Latency"
+            value={
+              !hasLoaded && loading ? "—" : formatMs(latencyKpis.maxProc)
+            }
+            delta={
+              !hasLoaded && loading
+                ? undefined
+                : latencyKpis.maxProc === 0
+                  ? "no samples"
+                  : latencyKpis.outliers > 0
+                    ? `${latencyKpis.outliers} outlier route${latencyKpis.outliers === 1 ? "" : "s"}`
+                    : "within budget"
+            }
+            tone={maxLatencyTone}
+          />
+          <StatTile
+            label="Outliers"
+            value={
+              !hasLoaded && loading
+                ? "—"
+                : latencyKpis.outliers === 0
+                  ? "0"
+                  : formatNumber(latencyKpis.outliers)
+            }
+            delta={
+              !hasLoaded && loading
+                ? undefined
+                : latencyKpis.outliers === 0
+                  ? `under ${formatMs(OUTLIER_MS)} · ${periodLabel}`
+                  : `route${latencyKpis.outliers === 1 ? "" : "s"} over ${formatMs(OUTLIER_MS)}`
+            }
+            tone={outliersTone}
+          />
+        </StatRow>
 
-              {loading ? (
-                <div className="flex justify-center items-center py-20">
-                  <Spinner size="lg" />
-                </div>
-              ) : (
-                <>
-                  {/* Activity chart — Published next to Handled + Failed per
+        {!hasLoaded && loading ? (
+          <div className="flex justify-center items-center py-20">
+            <Spinner size="lg" />
+          </div>
+        ) : (
+          <div
+            className={cn(
+              "flex flex-col w-full gap-4 transition-opacity",
+              loading && "opacity-65",
+            )}
+          >
+            {/* Activity chart — Published next to Handled + Failed per
                 bucket, on a shared axis (design §03 · pin 2). */}
-                  <ChartCard
-                    title="Activity & failures"
-                    meta={`shared time axis · ${periodLabel}`}
-                    legend={
-                      <>
-                        <LegendSwatch color={PALETTE.published}>
-                          Published
-                        </LegendSwatch>
-                        <LegendSwatch color={PALETTE.handled}>
-                          Handled
-                        </LegendSwatch>
-                        <LegendSwatch color={PALETTE.failed}>
-                          Failed
-                        </LegendSwatch>
-                      </>
-                    }
-                  >
-                    <ActivityChart
-                      dataPoints={timeseries?.dataPoints ?? []}
-                      bucketSize={timeseries?.bucketSize}
-                    />
-                  </ChartCard>
+            <ChartCard
+              title="Activity & failures"
+              meta={`shared time axis · ${scopeLabel}`}
+              legend={
+                <>
+                  <LegendSwatch color={PALETTE.published}>
+                    Published
+                  </LegendSwatch>
+                  <LegendSwatch color={PALETTE.handled}>Handled</LegendSwatch>
+                  <LegendSwatch color={PALETTE.failed}>Failed</LegendSwatch>
+                </>
+              }
+            >
+              <ActivityChart
+                dataPoints={activity.dataPoints}
+                bucketSize={activity.bucketSize}
+              />
+            </ChartCard>
 
-                  {/* Published × Consumed — symmetric small-multiples instead of a
+            <PublishedByEventTypeChart
+              data={byEventType}
+              periodLabel={periodLabel}
+              selectedTypes={selectedTypes}
+            />
+
+            {/* Published × Consumed — symmetric small-multiples instead of a
                 stacked horizontal bar that mixes "who publishes most" with
                 "what's the type split" (design §03 · pin 4). */}
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                    <ChartCard
-                      title="Published by endpoint"
-                      meta={`top 5 · ${periodLabel}`}
-                    >
-                      <BarList
-                        rows={publishedByEndpoint.slice(0, 5)}
-                        color={PALETTE.published}
-                        emptyLabel="No published messages in this window."
-                      />
-                    </ChartCard>
-                    <ChartCard
-                      title="Consumed by endpoint"
-                      meta={`top 5 · ${periodLabel}`}
-                    >
-                      <BarList
-                        rows={consumedByEndpoint.slice(0, 5)}
-                        color={PALETTE.handled}
-                        emptyLabel="No handled messages in this window."
-                      />
-                    </ChartCard>
-                  </div>
-
-                  {/* Latency by route — single row per route with a queue/processing
-                ratio bar so the operator can tell "scale subscribers" from
-                "profile the handler" at a glance (design §03 · pin 5). */}
-                  <ChartCard
-                    title="Latency by route"
-                    meta="queue + processing · sorted by max desc"
-                  >
-                    {latRows.length === 0 ? (
-                      <EmptyState
-                        icon="—"
-                        title="No latency samples in this window"
-                        description="Latency is recorded when handlers complete. Try a wider time range."
-                      />
-                    ) : (
-                      <LatencyTable rows={latRows} />
-                    )}
-                  </ChartCard>
-                </>
-              )}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              <ChartCard
+                title="Published by endpoint"
+                meta={`top 5 · ${scopeLabel}`}
+              >
+                <BarList
+                  rows={publishedByEndpoint.slice(0, 5)}
+                  color={PALETTE.published}
+                  emptyLabel="No published messages in this window."
+                />
+              </ChartCard>
+              <ChartCard
+                title="Consumed by endpoint"
+                meta={`top 5 · ${scopeLabel}`}
+              >
+                <BarList
+                  rows={consumedByEndpoint.slice(0, 5)}
+                  color={PALETTE.handled}
+                  emptyLabel="No handled messages in this window."
+                />
+              </ChartCard>
             </div>
-          </TabPanel>
-          <TabPanel index={1} isLazy={false}>
-            <ByEventTypeTab
+
+            {/* Latency by route — top 10 routes with a queue/processing ratio
+                bar so the operator can tell "scale subscribers" from "profile
+                the handler" at a glance (design §03 · pin 5). */}
+            <ChartCard
+              title="Latency by route"
+              meta={
+                latRows.length > TOP_LATENCY_ROUTES
+                  ? `top ${TOP_LATENCY_ROUTES} of ${formatNumber(latRows.length)} · queue + processing · sorted by max desc`
+                  : `top ${TOP_LATENCY_ROUTES} · queue + processing · sorted by max desc`
+              }
+            >
+              {topLatRows.length === 0 ? (
+                <EmptyState
+                  icon="—"
+                  title="No latency samples in this window"
+                  description="Latency is recorded when handlers complete. Try a wider time range."
+                />
+              ) : (
+                <LatencyTable rows={topLatRows} />
+              )}
+            </ChartCard>
+
+            <EventTypesTable
               data={byEventType}
               overview={overview}
               periodLabel={periodLabel}
-              loading={loading}
-              selectedTypes={applied.types}
-              onSelectedTypesChange={(types) =>
-                applyFilters({ ...applied, types })
-              }
+              selectedTypes={selectedTypes}
             />
-          </TabPanel>
-        </TabPanels>
-      </Tabs>
+          </div>
+        )}
+      </div>
     </Page>
   );
 }
@@ -528,7 +668,7 @@ const LegendSwatch: React.FC<{ color: string; children: React.ReactNode }> = ({
 // scale as the traffic.
 // -------------------------------------------------------------------------
 interface ActivityChartProps {
-  dataPoints: api.TimeSeriesDataPoint[];
+  dataPoints: api.ITimeSeriesDataPoint[];
   bucketSize?: string;
 }
 
@@ -767,12 +907,6 @@ interface LatRow {
 }
 
 const LatencyTable: React.FC<{ rows: LatRow[] }> = ({ rows }) => {
-  // Sort by max desc by default — the worst route should sit on top so a
-  // glance answers "is there an outlier?".
-  const sorted = useMemo(
-    () => [...rows].sort((a, b) => b.procMax - a.procMax),
-    [rows],
-  );
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-[12.5px] tabular-nums border-collapse">
@@ -799,7 +933,7 @@ const LatencyTable: React.FC<{ rows: LatRow[] }> = ({ rows }) => {
           </tr>
         </thead>
         <tbody>
-          {sorted.map((r, i) => {
+          {rows.map((r, i) => {
             const isOutlier = r.procMax >= OUTLIER_MS;
             const isSlow = !isOutlier && r.procAvg >= SLOW_MS;
             return (

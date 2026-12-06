@@ -1,6 +1,7 @@
 #pragma warning disable CA1707, CA1515, CA2007
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NimBus.Resolver.Services;
+using NimBus.Core.Diagnostics;
 using NimBus.Core.Messages;
 using NimBus.MessageStore;
 using NimBus.MessageStore.Abstractions;
@@ -108,22 +109,28 @@ public class ResolverLivenessProbeTests
     }
 
     [TestMethod]
-    public async Task Handle_SelfProbe_FinalCosmosThrottle_UsesStableDeadLetterReason()
+    [DataRow(9)]
+    [DataRow(0)]
+    public async Task Handle_SelfProbe_CosmosThrottle_IsAbandonedAtEveryAttempt(int throttleRetryCount)
     {
+        using var capture = ResolverTelemetryCapture.Start();
         var store = new FakeCosmosDbClient
         {
             SetServiceHealthException = new RequestLimitException(TimeSpan.FromSeconds(1)),
         };
         var service = CreateService(store);
         var message = CreateProbeContext(Constants.ResolverId, DateTime.UtcNow);
-        message.ThrottleRetryCount = 9;
+        message.ThrottleRetryCount = throttleRetryCount;
 
         await service.Handle(message);
 
         Assert.AreEqual(0, message.CompletedCalls);
         Assert.AreEqual(0, message.ScheduleRedeliveryCalls);
-        Assert.AreEqual(1, message.DeadLetterCalls);
-        Assert.AreEqual("CosmosDbThrottled", message.LastDeadLetterReason);
+        Assert.AreEqual(0, message.DeadLetterCalls);
+        Assert.AreEqual(1, message.AbandonCalls);
+        Assert.AreEqual(RetryAction.Abandoned,
+            capture.Measurements.Single(m => m.Name == "nimbus.resolver.store_retry").Tags[MessagingAttributes.NimBusRetryAction]);
+        ResolverStoreUnavailableTests.AssertNoStoreUnavailableSignal(capture);
     }
 
     [TestMethod]

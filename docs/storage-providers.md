@@ -89,16 +89,18 @@ Choose **SQL Server** when:
 - your organization already runs Azure SQL or SQL Server, or doesn't allow Cosmos DB;
 - you want to bring your own database (`--sql-mode external`). Cosmos DB has no equivalent.
 
-**Plan for SQL storage growth.** The SQL provider never deletes old data. Watch the database's
-used space, and delete old rows yourself before it reaches the tier's limit: Completed and Skipped
-rows in `UnresolvedEvents`, old `Messages` and old `MessageAudits`. Automatic cleanup is planned.
+**Plan for SQL storage growth.** The SQL provider deletes nothing by default. The WebApp's
+cleanup job deletes old `UnresolvedEvents`, `Messages` and `MessageAudits` rows only once you set
+retention periods for it ([Retention](#retention)). Until then, watch the database's used space
+before it reaches the tier's limit.
 
 Choose **Cosmos DB** when:
 
 - the load is high or very bursty and you would rather raise throughput per container than size
   and change a database tier;
-- you need a data path with no secrets today. The provisioned SQL path puts the SQL admin password
-  in an app setting;
+- you cannot give a provisioned SQL server's apps two subnets with the `Microsoft.Sql` service
+  endpoint, or private mode: in public mode the server admits only those subnets
+  ([details](deployment.md#provisioned-azure-sql-identity-and-network));
 - your operators depend on the [Cosmos-only tools](#operator-tools-that-are-cosmos-only-in-v1);
 - you deploy through the `deploy.yml` workflow or the Azure Pipelines template, which support only
   Cosmos so far. SQL deployments run `nb` directly, passing `--storage-provider sqlserver` to
@@ -119,12 +121,12 @@ means something:
   store is never reported as a refusal.
 
 The rule lives in one place, `NimBus.MessageStore.StaleWriteGuard`, and every
-provider applies it *inside* its non-terminal status write, atomically against the
+provider applies it *inside* its guarded status writes, atomically against the
 row it is about to replace — Cosmos with a point read plus an `IfMatchEtag`
 replace, SQL Server as a `WHEN MATCHED` predicate on the `UnresolvedEvents` MERGE
 under `HOLDLOCK`, the in-memory store inside its `AddOrUpdate`. It decides from
-three fields every provider already persists: the row's `ResolutionStatus`, the
-`MessageType` that last wrote it, and its `ParentMessageId`.
+the row's `ResolutionStatus`, the `MessageType` that last wrote it, its
+`ParentMessageId`, and the ids of the terminal responses applied to it.
 
 What it refuses:
 
@@ -134,14 +136,25 @@ What it refuses:
 | `PendingHandoffResponse` (a handoff park) | `Completed` or `Skipped` |
 | `ResubmissionRequest`, `SkipRequest`, `RetryRequest`, `ContinuationRequest`, `HandoffCompletedRequest`, `HandoffFailedRequest` (control requests) | one whose `ParentMessageId` is this message's own id — the row already holds this message's outcome |
 
-Terminal writes (`Failed`, `DeadLettered`, `Unsupported`, `Skipped`, `Completed`)
-and content carrying `MessageType.Unknown` — CLI and test seeds — are unguarded and
-always apply. Terminal-over-terminal reorders stay last-writer-wins.
+A terminal response — an `ErrorResponse`, `ResolutionResponse`, `SkipResponse` or
+`UnsupportedResponse` that leaves the row terminal — is refused when the row has
+already applied a terminal response with the same `MessageId`. Every row remembers
+the ids of the latest 32 terminal responses applied to it (Cosmos: the document's
+`appliedTerminalMessageIds`; SQL Server: the `AppliedTerminalMessageIds` column,
+migration `0036`). A late copy of an older attempt's response, which keeps its
+original id, therefore cannot overwrite a newer attempt's outcome, and a duplicate
+delivery changes nothing; a response to a newer attempt has a new id and applies.
+The rule compares no timestamps. Spec 030 §5.8 has the details and the residual
+case it does not cover.
+
+Other terminal writes (a `DeadLettered` projection, or any status written with
+`MessageType.Unknown` by the CLI and test seeds) are unguarded and always apply,
+except a duplicate skip, which never rewrites a settled row.
 
 Why: a copy of a message can reach the Resolver after the outcome it belongs to,
 through auto-forward lag, a `ScheduleRedelivery` re-send, a dead-letter replay or a
 double deferred drain. Without the guard its `Pending` projection replaced the
-settled row; see [Spec 030](spec/030-stale-pending-guard/spec.md) for the incident.
+settled row.
 
 **If you are writing a provider**, the guard is not optional — the shared
 conformance suite fails you until you apply it, and a refusal must be the only
@@ -158,8 +171,8 @@ compare-and-swap. There is no retry: a lost race means someone else decided, and
 re-reads. Provider failures throw.
 
 It exists for one caller, the operator reconcile of rows corrupted before the guard shipped
-([Spec 032](spec/032-stale-pending-reconcile/spec.md), driven from the Operations page). Every other
-terminal write stays unguarded and unconditional.
+(driven from the Operations page). Every other
+terminal write is subject only to the guard above, with no expected version.
 
 The interface ships a **default implementation** — read the row, compare, then
 `UploadCompletedMessage` — so an external provider keeps compiling. That fallback is *not* atomic
@@ -398,10 +411,20 @@ Startup holds until the upgrade (or the wait for it) completes. A platform start
 gives up sooner restarts the instance mid-upgrade; give it at least this long, or run the
 upgrade from the deployment pipeline and use `VerifyOnly`.
 
+### Health check
+
+`AddSqlServerMessageStore()` registers `SqlServerMessageStoreHealthCheck`, which the WebApp
+adds to `/health` and `/ready` as `sqlserver-messagestore`. It opens a connection and checks
+that the schema's DbUp journal exists. The result, healthy or not, is reused for
+`NimBus:SqlServer:HealthCheckCacheDuration` (default `00:00:30`; `00:00:00` checks on every
+probe), and a check that takes longer than `NimBus:SqlServer:HealthCheckTimeout` (default
+`00:00:05`) reports Unhealthy. The environment forms are
+`NimBus__SqlServer__HealthCheckCacheDuration` and `NimBus__SqlServer__HealthCheckTimeout`.
+
 ### Retention
 
 SQL Server has no TTL, so the WebApp runs a cleanup job that deletes rows whose
-retention period ran out (Spec 050). In 4.x every period is **unlimited by default**:
+retention period ran out. In 4.x every period is **unlimited by default**:
 an upgraded SQL Server deployment deletes nothing until you pin a period in host
 configuration on the WebApp.
 
@@ -430,7 +453,7 @@ and the audit trail to 365.
   `IX_UnresolvedEvents_Deleted_UpdatedAtUtc` so each batch seeks.
 
 Settings → Retention (setting the periods from the WebApp) and pinning them through
-`nb infra apply` are later phases of Spec 050.
+`nb infra apply` come in later phases.
 
 ### Schema layout
 
@@ -450,16 +473,22 @@ To deploy NimBus without Cosmos DB at all (no Cosmos resources provisioned, no
 Cosmos secrets required, no Cosmos packages referenced):
 
 ```bash
-export NIMBUS_SQL_ADMIN_PASSWORD='<strong-password>'
 nb infra apply \
   --solution-id mybus \
   --environment prod \
   --resource-group rg-mybus-prod \
   --storage-provider sqlserver \
   --sql-mode provision \
-  --sql-admin-login dbadmin
-unset NIMBUS_SQL_ADMIN_PASSWORD
+  --resolver-subnet-id <resolver subnet id> \
+  --webapp-subnet-id <webapp subnet id>
 ```
+
+The apps sign in with their managed identities and no app setting holds a SQL password. The
+identity running `nb` becomes (or must already be) the server's Entra administrator, and the
+server admits only the two app subnets, each with the `Microsoft.Sql` service endpoint (or use
+`--network-mode private`). A server created by an earlier `nb` still needs `--sql-admin-login`
+and `NIMBUS_SQL_ADMIN_PASSWORD` until `--sql-entra-only` turns SQL authentication off. See
+[Provisioned Azure SQL: identity and network](deployment.md#provisioned-azure-sql-identity-and-network).
 
 Or to use an externally-provisioned SQL Server:
 

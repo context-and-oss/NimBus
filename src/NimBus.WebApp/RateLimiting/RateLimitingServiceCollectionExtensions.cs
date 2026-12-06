@@ -44,7 +44,7 @@ public static partial class RateLimitingServiceCollectionExtensions
         // convention, which then attaches no metadata to any endpoint.
         services.AddRateLimiter(limiter =>
         {
-            // The framework default is 503, which would fail AC-4/6/7/8.
+            // The framework default is 503; a limited request must get 429.
             limiter.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
             limiter.OnRejected = OnRejectedAsync;
 
@@ -83,7 +83,7 @@ public static partial class RateLimitingServiceCollectionExtensions
             // Tenant and client application are part of the key, so one agent client
             // cannot exhaust the same operator's budget in another client. Attached to
             // /mcp by MapNimBusOperatorMcp, not by the MVC convention. A site Owner can
-            // lower the limit live (Spec 037); the limit is part of the key, so a changed
+            // lower the limit live; the limit is part of the key, so a changed
             // limit gets a new window instead of the cached limiter.
             limiter.AddPolicy(RateLimitPolicyNames.Mcp, context =>
             {
@@ -96,7 +96,7 @@ public static partial class RateLimitingServiceCollectionExtensions
             // A per-caller ceiling over every /api request, so no route is unthrottled. It runs
             // ahead of the named policies above, which stay tighter on their routes. Everything
             // outside /api — the SignalR hub, health probes, static files, the SPA, /mcp (which
-            // has its own policy) — gets no limiter (AC-10). The kill switch removes it too.
+            // has its own policy) — gets no limiter. The kill switch removes it too.
             if (options.Enabled)
             {
                 limiter.GlobalLimiter = new GlobalApiRateLimiter(PartitionedRateLimiter.Create<HttpContext, string>(context =>
@@ -129,7 +129,7 @@ public static partial class RateLimitingServiceCollectionExtensions
 
     // The site Owner's lowered MCP limit, or the deployment's. The policy is loaded by the
     // MCP request guard, which runs before the rate limiter.
-    // An MCP agent key may carry a lower limit of its own (Spec 052 §6.8).
+    // An MCP agent key may carry a lower limit of its own.
     internal static int EffectiveMcpLimit(HttpContext context, RateLimitOptions options)
     {
         var limit = context.RequestServices.GetService<NimBus.WebApp.Mcp.Access.IMcpAccessPolicyProvider>()?.Current?.RequestLimit

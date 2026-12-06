@@ -11,7 +11,7 @@ using Microsoft.Extensions.Options;
 namespace NimBus.Extensions.IntegrationIntelligence.Tests;
 
 /// <summary>
-/// v5.0.0 removes the built-in provider (Spec 044 §6.10). A deployment that still carries its
+/// v5.0.0 removes the built-in provider. A deployment that still carries its
 /// settings starts in Recordable mode, serves no analyze route and is told the keys are ignored.
 /// </summary>
 [TestClass]

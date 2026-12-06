@@ -67,6 +67,7 @@ graph TB
 - **Session-based ordering** — `[SessionKey(nameof(AccountId))]` keeps the round-trip `CrmAccountCreated → ErpCustomerCreated → link-erp` ordered for each account.
 - **[A retry rule on ERP](#a-failure-nimbus-retries-by-itself-retry-rule-showcase)** — `Erp.Adapter.Functions` retries one kind of failure, a rate-limited call, three times before the message is recorded as Failed; every other failure waits for an operator on its first attempt.
 - **Operator surface** — reuses the existing `NimBus.WebApp` + Resolver from the main repo for full audit trail and resubmit/skip.
+- **[Simulated traffic](#showcase-simulated-traffic-usage-patterns)** — crm-api and erp-api each play simulated users following a usage pattern (business day, bursts or batch import), set independently from each web app, with no browser needed.
 - **Inbox deduplication on CRM** — `Crm.Adapter` opts into platform-level dedup (`UseInbox`, SQL store in the crm DB); redelivery of the same broker `MessageId` is skipped as `DuplicateDetected`, contrasting with ERP's application-level idempotent upserts. Operator resubmit uses a new message identity.
 - **[Azure Table Storage inbox on DataPlatform](#showcase-azure-table-storage-inbox-dataplatformendpoint)** — the Functions adapter keeps receipts in its host storage account. The duplicate-delivery scenario checks handler logs, Resolver history and both table rows.
 - **Request/reply (synchronous credit check)** — CRM asks ERP for a customer's credit standing via `PublisherClient.Request` and gets a typed answer back over the `CrmEndpoint-reply` session subscription.
@@ -312,6 +313,7 @@ samples/CrmErpDemo/
   Erp.Adapter.Functions/     Azure Functions isolated worker
   Erp.Web/                   React + Vite + TS + Tailwind SPA
   RegionalHub/               Worker run once per regional hub endpoint (routing keys)
+  CrmErpDemo.LoadTest/       Load-test tool (docs/load-testing.md)
 ```
 
 ### The two web apps
@@ -391,6 +393,28 @@ aspire run --apphost samples/CrmErpDemo/CrmErpDemo.AppHost/CrmErpDemo.AppHost.cs
 
 In Cosmos mode Aspire skips provisioning the `nimbus` SQL database; the Resolver and WebApp call `AddCosmosDbMessageStore()` instead.
 
+## Load testing
+
+`CrmErpDemo.LoadTest` puts the demo under load at a scheduled rate. It reports the highest rate
+sustained, latency percentiles, the first queue to grow, and whether anything was lost, duplicated,
+reordered or dead-lettered. It drives one of two paths: the round trip (account creations through
+crm-api, ERP and back), or the pipeline, where the tool publishes and handles a message of its own
+and so measures NimBus without the demo's APIs and databases. Start the AppHost with
+`NIMBUS_LOADTEST=true`, which applies a preset of receiver settings, maps the load-test routes and
+adds the pipeline path's two endpoints (without it nothing changes), then run a scenario:
+
+```bash
+NIMBUS_LOADTEST=true aspire run --apphost samples/CrmErpDemo/CrmErpDemo.AppHost/CrmErpDemo.AppHost.csproj
+dotnet run --project samples/CrmErpDemo/CrmErpDemo.LoadTest -c Release -- run --scenario smoke
+dotnet run --project samples/CrmErpDemo/CrmErpDemo.LoadTest -c Release -- run --path pipeline --scenario ramp
+```
+
+Besides `smoke`, `steady`, `ramp` and `burst` there are stress scenarios: `soak`, `hot-session`,
+`slow-consumer`, `payload`, `failure-storm` and `data-volume`.
+
+See [docs/load-testing.md](docs/load-testing.md) for the scenarios, the presets, and how to read a
+report, and [docs/load-test-results.md](docs/load-test-results.md) for recorded baselines.
+
 ## Deploy to Azure
 
 `aspire deploy` publishes the demo to Azure Container Apps in a resource group of its own. The AppHost's publish mode replaces the local-only pieces. Running it locally is unchanged.
@@ -404,9 +428,10 @@ In Cosmos mode Aspire skips provisioning the `nimbus` SQL database; the Resolver
 | Mailpit catches the Resolver's endpoint alert mail | No Mailpit; endpoint alert mail is off |
 | crm-web and erp-web are anonymous | crm-web and erp-web require sign-in with the nimbus-ops accounts; the adapters present a generated service key |
 | Provisioner runs before the subscribers | Provisioner is a manually started Container Apps job |
-| enrichment-agent signs in through the local-dev bypass | enrichment-agent signs in with an agent API key issued in nimbus-ops (Spec 039) |
+| enrichment-agent signs in through the local-dev bypass | enrichment-agent signs in with an agent API key issued in nimbus-ops |
+| Logs, traces and metrics in the Aspire dashboard | Every .NET service except partner-portal and the provisioner exports to one Application Insights resource; nimbus-ops reads an event's log entries from it with its managed identity (Reader on the component) |
 
-Only `crm-api`, `erp-api`, `nimbus-ops` and `erp-adapter` (for its [adapter MCP server](#showcase-adapter-mcp-server-an-agent-looks-into-erp) at `/api/mcp`, which accepts Entra tokens only) are public. Everything else is internal to the Container Apps environment. The Aspire dashboard URL is printed at the end of the deploy.
+Only `crm-api`, `erp-api`, `nimbus-ops`, `erp-adapter` and `crm-adapter` (for their [adapter MCP servers](#showcase-adapter-mcp-servers-an-agent-looks-into-erp-and-crm) at `/api/mcp` and `/mcp`, which accept Entra tokens only) are public. Everything else is internal to the Container Apps environment. The Azure deployment has no Aspire dashboard; logs, traces and metrics are in the Application Insights resource in the same resource group.
 
 CRM and ERP use the nimbus-ops user store, so the same email and password work on all three apps. Users are managed in nimbus-ops, and any signed-in user gets in; there are no roles inside CRM and ERP. Each app is on its own `*.azurecontainerapps.io` host and that domain is a public suffix, so the apps can't share a cookie: you sign in to each once. The health probes (`/health`, `/alive`, `/ready`) and the static UI bundles stay public.
 
@@ -428,6 +453,8 @@ Azure__SubscriptionId=<subscription-id> Azure__Location=swedencentral Azure__Res
 ```
 
 The nimbus-ops footer shows the NimBus version the images were built from: the AppHost stamps them with what `git describe --tags` reports for the checkout, such as `4.13.0` on a release tag or `4.13.0-2-gabc1234` two commits after it. The demo's own catalog assembly (`CrmErpDemo.Contracts`, the footer's "Config" version) is built before the AppHost starts and stays at `0.0.0`. To version it too, or to choose the version yourself, add `NIMBUS_BUILD_VERSION=4.13.0` to the command.
+
+To measure NimBus on Azure Service Bus, deploy a separate load-test deployment instead of using this one: [Load testing on Azure](docs/load-testing.md#load-testing-on-azure).
 
 If your account can see more than one tenant, also set `Azure__TenantId`. The first deploy takes about 20 minutes. `flow-webhook-key` (the shared key for the Resolver's realtime Flow updates) and `demo-service-key` (the adapters' key for the CRM and ERP APIs) are generated and kept in the deployment state. Redeploying the same command updates the apps in place.
 
@@ -512,6 +539,43 @@ The databases don't use the serverless free offer, which is Aspire's default for
 6. From **nimbus-ops**, resubmit the failed message → flow completes; the link-erp callback updates the account.
 
 For the full classification of error types in an adapter (transient redelivery, retry, immediate dead-letter, validation rejection) and how each path is recorded by the Resolver, see [`docs/error-handling.md`](../../docs/error-handling.md).
+
+## Showcase: Simulated traffic (usage patterns)
+
+crm-api and erp-api can each play simulated users, so the demo has traffic without anyone
+clicking: create, edit and delete accounts and contacts on CRM, customers and contacts on ERP.
+The users call the API's own routes over loopback (`CrmErpDemo.Contracts/Demo/Traffic/`), so every
+action publishes its event exactly as one made in the web app does: CRM directly, ERP through the
+outbox. Each simulated call is also a request in the Aspire dashboard or, in Azure, in Application
+Insights. The traffic runs in the API, not the browser, so it keeps going when the browser closes;
+it is held in memory, so an API restart stops it.
+
+The **Simulated traffic** section of each app's **Demo controls** pane starts and stops it and
+picks the pattern. The two apps are set independently, so CRM can run a business day while ERP
+runs nightly imports.
+
+| Pattern | Shape | Settings |
+|---|---|---|
+| **Business day** | A working day compressed into a short cycle: quiet night (5% of the peak), morning ramp, peak by 10:00, lunch dip to 50%, afternoon at 90%, evening ramp down | Peak rate, how long one day lasts (2–60 min) |
+| **Bursts** | A background rate, then the peak rate for a while at the start of every cycle | Peak rate, burst every 1–15 min, burst length, rate between bursts (0–50% of the peak) |
+| **Batch import** | A batch of creates at the peak rate at the start of every cycle, then nothing | Peak rate, records per import, import every 1–30 min |
+
+The panel draws the pattern over one cycle with a marker at now, and shows the current phase
+(such as `10:24 Morning peak` or `Importing 23/50`), the rate, and how many actions the
+simulated users did or had rejected. The peak rate goes from 10 to 300 actions a minute; every
+action is a real round-trip and SQL write, so the Azure demo's Basic databases set the ceiling.
+crm-web keeps **Sloppy data entry** (see [Failures that come from the data](#failures-that-come-from-the-data)).
+`GET` and `PUT /api/admin/traffic` on each API do the same as the panel.
+
+### Manual smoke flow
+
+1. In **crm-web**, set *Business day*, peak 120/min, one day lasts 2 min, and **Start traffic**.
+2. In **erp-web**, set *Batch import*, 20 records, every 2 min, and **Start traffic**.
+3. Watch the phases change in both panels: CRM runs through its day every two minutes, and ERP
+   imports 20 customers and contacts, then waits.
+4. Open **nimbus-ops** → Monitor or Flow: `CrmAccount*`/`CrmContact*` traffic rises and falls with
+   the day, and `ErpCustomerCreated`/`ErpContactCreated` arrive in batches.
+5. Close both browsers and open them again: the traffic is still running.
 
 ## Showcase: PendingHandoff (async ERP imports)
 
@@ -697,7 +761,7 @@ evidence and the payload agree.
 
 **A country ERP does not accept.** ERP takes a customer from CRM only with an ISO 3166-1 alpha-2
 country (`Erp.Api/Validation/CountryCodes.cs`); CRM does not check. Type `UK` as an account's
-country in crm-web, or switch **Sloppy data entry** on under *Simulated activity* so about one in
+country in crm-web, or switch **Sloppy data entry** on under *Simulated traffic* so about one in
 five simulated accounts gets it. CRM saves and publishes the account as typed, ERP answers 422, and
 the message fails on ErpEndpoint with `CountryCode 'UK' is not an ISO 3166-1 alpha-2 country code`.
 Error mode stays off for this. The way out is the one a real integration has: correct the country
@@ -777,7 +841,7 @@ crm-web ("CRM API outage" toggle)
 ### Manual smoke flow
 
 1. AppHost up → open **crm-web** → the Circuit breaker section of Demo controls reads **Circuit closed**.
-2. Switch on **Simulate** (or create accounts by hand) to drive steady CRM → ERP → CRM traffic.
+2. Start **Simulated traffic** (or create accounts by hand) to drive CRM → ERP → CRM traffic.
 3. Flip **CRM API outage: ON**. Handlers fail; within ~15–30 s the panel flips to **Open** —
    crm-adapter's log shows "Pausing NimBus receiver …", and **nimbus-ops** shows the few failed
    sessions from before the pause (no flood: the receiver stopped consuming).
@@ -822,6 +886,13 @@ Key mechanics on display:
   so no subscriber configuration is needed.
 - **Alternate prefix** — the partner uses `ce-*` properties (not NimBus's own `cloudEvents:*`)
   to prove the reader's `AcceptedPrefixes` handle non-Microsoft producers.
+- **Allow-list on the ingress receiver** — the partner decides what it puts on `PartnerInbound`,
+  and the second receiver shares crm-adapter's whole pipeline. It is therefore registered with
+  `ExternalIngress = new ExternalIngressOptions().Allow<PartnerLeadSubmitted>()`: a CloudEvent of
+  any other type (say `x.ErpCustomerDeleted`, which would otherwise run the ERP delete handler),
+  a native operator command, or a message carrying retry or deferral state is dead-lettered with
+  the reason `ExternalIngressRejected` before any handler runs. See
+  [AddNimBusReceiver](../../docs/sdk-api-reference.md#receivers-on-a-topic-other-than-the-endpoints-own).
 - **AutoDetect** — crm-adapter and dataplatform-adapter handle native and CloudEvents traffic
   on the same subscription; native messages are processed byte-identically.
 - **Outbox survival** — ERP events flow business-transactionally through
@@ -1010,7 +1081,7 @@ credit check returning **On hold**, which is also how the two showcases prove ea
 ## Showcase: Routing keys (regional hubs)
 
 By default an event goes to every endpoint that consumes its type. A
-[routing key](../../docs/routing-keys.md) (Spec 045, preview) routes by data as well: one
+[routing key](../../docs/routing-keys.md) (preview) routes by data as well: one
 source, several targets of the same kind, each receiving only its own share.
 
 Here the key is the account's country. `CrmAccountCreated` and `CrmAccountUpdated` name it, and
@@ -1052,7 +1123,7 @@ the Nordic hub never receives a German account.
 
 **crm-web** shows the routing under the **Country code** field while you type, from
 `GET /api/regional-hubs`, which reads the hub list from the same endpoint declarations.
-**Generate fake data** and the simulator only produce hub countries, so the unrouted
+**Generate fake data** and simulated CRM traffic only produce hub countries, so the unrouted
 dead-letter happens when you ask for it.
 
 ### Manual smoke flow
@@ -1077,12 +1148,14 @@ validation, each hub's keys, and the forward rules the provisioner writes on the
 topic) and `tests/NimBus.ServiceBusEmulator.Tests/RoutingKeyForwardingTests.cs` (core: the
 rules send each key to exactly one consumer on the in-process broker).
 
-## Showcase: Adapter MCP server (an agent looks into ERP)
+## Showcase: Adapter MCP servers (an agent looks into ERP and CRM)
 
-`erp-adapter` serves a read-only MCP server at `/api/mcp` with
-[NimBus.Adapter.Mcp](../../docs/adapter-mcp.md) (Spec 051 §7). An operations agent working on a
-failed message connects to it directly, with its own Entra token, and asks the adapter what ERP
-holds. NimBus forwards nothing.
+Both adapters serve a read-only MCP server with [NimBus.Adapter.Mcp](../../docs/adapter-mcp.md):
+`erp-adapter` at `/api/mcp`, `crm-adapter` at `/mcp`. An operations agent working on
+a failed message connects to the adapter of the message's endpoint directly, with its own Entra
+token, and asks what that system holds. NimBus forwards nothing.
+
+### ERP
 
 | Tool | What the ERP adapter answers |
 |---|---|
@@ -1094,6 +1167,18 @@ holds. NimBus forwards nothing.
 It is served by an HTTP trigger (`Functions/AdapterMcpFunction.cs`) that hands the request's
 `HttpContext` to `AdapterMcpHandler`; the wiring is in `AdapterMcp/ErpAdapterMcp.cs`.
 
+### CRM
+
+| Tool | What the CRM adapter answers |
+|---|---|
+| `adapter_get_record` | Entity `account`, keyed by the ERP customer id: the CRM account linked to that customer, deleted or not (`GET /api/accounts/external/{id}`), with `taxId` masked as on the ERP events (last four characters). Entity `contact`, keyed by the contact id: the CRM contact (`GET /api/contacts/{id}`), with `email` hashed and `phone` showing its last three characters |
+| `adapter_get_mapping` | For each event type the adapter handles (`ErpCustomer*`, `ErpContact*`, `PartnerLeadSubmitted`), which payload field goes to which CRM field, and the rules it runs with: the upserts, the inbox, the circuit breaker, the outage simulation |
+| `adapter_get_last_call` | What crm-api answered to this adapter instance's most recent call for that account or contact, the outage simulation's 503s included. A CRM-originated `ErpCustomerCreated` links the account by its CRM id (`link-erp`), so that call is not in the `account` log |
+| `adapter_get_health` | Unreachable while the CRM outage simulation is on or crm-api does not answer, with the reason; the commit the adapter was built from |
+
+`crm-adapter` is a web host for this, with its subscribers running as before; the wiring is in
+`AdapterMcp/CrmAdapterMcp.cs`.
+
 ### Turning it on
 
 The server accepts only tokens for the deployment's Entra adapter registration carrying the
@@ -1104,9 +1189,9 @@ the registration to `aspire deploy`:
 Parameters__adapter_tenant_id=<tenant id> Parameters__adapter_audience=<client id of the adapter registration> aspire deploy …
 ```
 
-Add `Parameters__adapter_app_id_uri` only when the registration's App ID URI is not
-`api://<client id>`. Pass them on every later deploy too. Without them, as in a local run,
-`erp-adapter` serves no MCP server and `/api/mcp` answers 404.
+Both adapters use the same registration. Add `Parameters__adapter_app_id_uri` only when the
+registration's App ID URI is not `api://<client id>`. Pass them on every later deploy too. Without
+them, as in a local run, neither adapter serves an MCP server: `/api/mcp` and `/mcp` answer 404.
 
 ### Telling NimBus where it is
 
@@ -1125,11 +1210,24 @@ An agent reading a failed `CrmAccountCreated` through `nimbus_get_failure_eviden
 binding, takes the account id from the payload, and calls `adapter_get_record` with entity
 `customer` and that key.
 
+On **CrmEndpoint → Ownership**:
+
+- **Adapter MCP address:** `https://<crm-adapter fqdn>/mcp`.
+- **Record bindings:**
+  - `ErpCustomerCreated`, `ErpCustomerUpdated` and `ErpCustomerDeleted`: payload path
+    `$.ErpCustomerId`, entity `account`.
+  - `ErpContactCreated`, `ErpContactUpdated` and `ErpContactDeleted`: payload path `$.ContactId`,
+    entity `contact`.
+  - `PartnerLeadSubmitted`: payload path `$.LeadId`, entity `contact`. The lead becomes the contact
+    with that id.
+
 ### Automated coverage
 
 `tests/CrmErpDemo.AppHost.Tests/ErpAdapterMcpTests.cs` (the ERP view, the call-log key, the
-trigger driven by the official MCP client) and `ErpAdapterMcpAppHostTests.cs` (the public
-endpoint and the optional parameters).
+trigger driven by the official MCP client), `CrmAdapterMcpTests.cs` (the same for CRM, and the call
+log outside the outage simulation), `AccountByErpCustomerTests.cs` (crm-api's read by ERP customer
+id, against SQL Server) and `AdapterMcpAppHostTests.cs` (each adapter's public endpoint and the
+optional parameters).
 
 ## Demo video
 

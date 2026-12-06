@@ -2,7 +2,7 @@ using System.Diagnostics.Metrics;
 
 namespace NimBus.WebApp.Services.AlertRules;
 
-/// <summary>The alert rule evaluator's meters (Spec 053).</summary>
+/// <summary>The alert rule evaluator's meters.</summary>
 public static class AlertRuleTelemetry
 {
     /// <summary>Meter name.</summary>

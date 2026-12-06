@@ -116,7 +116,7 @@ interface RuleNoticeBody {
 }
 
 /**
- * Alert rules end to end (Spec 053): a rule on the failure backlog opens when an event fails and
+ * Alert rules end to end: a rule on the failure backlog opens when an event fails and
  * resolves once it is skipped, telling its webhook and mail targets once each time. The WebApp's
  * evaluator runs every minute, so this test takes a few minutes.
  */
@@ -192,7 +192,7 @@ async function ruleNotices(erp: APIRequestContext, ruleId: string, status: RuleN
 }
 
 /**
- * Spec 053 Phase 2: a failure-occurrences rule counts failed attempts from the message history,
+ * A failure-occurrences rule counts failed attempts from the message history,
  * so an event that fails, is resubmitted and fails again counts twice. Other scenarios' failures
  * on the endpoint in the same five minutes count too; the rule only has to reach two.
  */
@@ -226,7 +226,7 @@ test("a failure-occurrences rule opens when attempts fail in its window", async 
     expect(opened.body).toMatchObject({ version: 2, conditionKind: "failure_occurrences", endpointId: flow.endpoint, value: 2, threshold: 2 });
     expect(signatureMatches(secret!, opened.received)).toBe(true);
 
-    // Spec 053 Phase 3: the Monitor feed marks the endpoint, and a preview replays the failures from
+    // The Monitor feed marks the endpoint, and a preview replays the failures from
     // history into a firing period that is still open. Its window is wider than the rule's, so the
     // first failure can't age out between the notice and the preview.
     const feed = await harness.nimbus.monitorFeedStatus();
@@ -247,7 +247,7 @@ test("a failure-occurrences rule opens when attempts fail in its window", async 
 });
 
 /**
- * Spec 053 Phase 2: a blocked-session rule on the deferred count opens while a failed event holds
+ * A blocked-session rule on the deferred count opens while a failed event holds
  * two updates behind it, and resolves once skipping the failure releases them.
  */
 test("a blocked-session rule opens on deferred events and resolves when they drain", async ({ harness }) => {

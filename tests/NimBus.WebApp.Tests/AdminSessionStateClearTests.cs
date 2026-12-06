@@ -13,7 +13,7 @@ namespace NimBus.WebApp.Tests;
 
 /// <summary>
 /// Reprocess and purge rewrite the session state instead of wiping it, so the endpoint's
-/// replay guard keeps its position (Spec 041 §2.7, bug 1).
+/// replay guard keeps its position.
 /// </summary>
 [TestClass]
 public class AdminSessionStateClearTests

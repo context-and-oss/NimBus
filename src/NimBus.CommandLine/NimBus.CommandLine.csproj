@@ -29,6 +29,10 @@
     <EmbeddedResource Include="../../deploy/bicep/**/*.bicep">
       <LogicalName>deploy/bicep/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
+    <!-- templates/workbook.bicep loads the workbook body with loadTextContent at compile time. -->
+    <EmbeddedResource Include="../../deploy/workbooks/**/*.json">
+      <LogicalName>deploy/workbooks/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
 
   <ItemGroup>
@@ -39,6 +43,9 @@
     <PackageReference Include="Azure.Identity" Version="1.21.0" />
     <PackageReference Include="Azure.Messaging.ServiceBus" Version="7.21.0" />
     <PackageReference Include="McMaster.Extensions.CommandLineUtils" Version="5.1.0" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="7.1.1" />
+    <!-- Lifts Microsoft.Data.SqlClient's vulnerable transitive Pkcs, as the SQL packages do. -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.14" />
     <PackageReference Include="Spectre.Console" Version="0.57.2" />
     <PackageReference Include="YamlDotNet" Version="18.1.0" />
   </ItemGroup>

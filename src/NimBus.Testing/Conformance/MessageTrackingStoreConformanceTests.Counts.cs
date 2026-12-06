@@ -191,6 +191,67 @@ public abstract partial class MessageTrackingStoreConformanceTests
         Assert.AreEqual(0, noEvents.UpdatedBefore);
     }
 
+    [TestMethod]
+    public async Task GetEventsByFilter_and_CountEventsByFilter_exclude_archived_failed_events()
+    {
+        var store = CreateStore();
+        var endpointId = Id("arch-f");
+        var activeIds = new List<string>();
+        var archivedIds = new List<string>();
+
+        for (var i = 0; i < 5; i++)
+        {
+            var eventId = Id($"af{i}");
+            var sessionId = $"s{i}";
+            await store.UploadFailedMessage(eventId, sessionId, endpointId, FailureEvent(endpointId, eventId, sessionId));
+            if (i < 2)
+                archivedIds.Add(eventId);
+            else
+                activeIds.Add(eventId);
+        }
+
+        for (var i = 0; i < archivedIds.Count; i++)
+            await store.ArchiveFailedEvent(archivedIds[i], $"s{i}", endpointId);
+
+        var filter = new EventFilter { EndPointId = endpointId, ResolutionStatus = FailedOnly };
+        var drained = await DrainEventsByFilter(store, filter, pageSize: 10);
+        var count = await store.CountEventsByFilter(filter, DateTime.UtcNow.AddMinutes(1));
+
+        CollectionAssert.AreEquivalent(activeIds, drained.Select(e => e.EventId).ToList(),
+            "Archived Failed rows must be excluded from GetEventsByFilter.");
+        Assert.AreEqual(activeIds.Count, count.Total,
+            "Archived Failed rows must be excluded from CountEventsByFilter.Total.");
+        Assert.AreEqual(activeIds.Count, count.UpdatedBefore,
+            "Archived Failed rows must be excluded from CountEventsByFilter.UpdatedBefore.");
+    }
+
+    [TestMethod]
+    public async Task GetEventsByFilter_and_CountEventsByFilter_include_completed_and_skipped_events()
+    {
+        var store = CreateStore();
+        var endpointId = Id("term-s");
+        var completedId = Id("comp-1");
+        var skippedId = Id("skip-1");
+
+        await store.UploadCompletedMessage(completedId, "s-comp", endpointId, SampleEvent(endpointId, completedId, "s-comp"));
+        await store.UploadSkippedMessage(skippedId, "s-skip", endpointId, SampleEvent(endpointId, skippedId, "s-skip"));
+
+        var terminalFilter = new EventFilter
+        {
+            EndPointId = endpointId,
+            ResolutionStatus = new List<string> { nameof(ResolutionStatus.Completed), nameof(ResolutionStatus.Skipped) },
+        };
+        var drained = await DrainEventsByFilter(store, terminalFilter, pageSize: 10);
+        var count = await store.CountEventsByFilter(terminalFilter, DateTime.UtcNow.AddMinutes(1));
+
+        CollectionAssert.AreEquivalent(
+            new[] { completedId, skippedId },
+            drained.Select(e => e.EventId).ToList(),
+            "Completed and Skipped rows must remain searchable in GetEventsByFilter.");
+        Assert.AreEqual(2, count.Total, "Completed and Skipped rows must remain countable in CountEventsByFilter.");
+        Assert.AreEqual(2, count.UpdatedBefore);
+    }
+
     // 25 Failed events on one endpoint (sessions "sess-a…"/"sess-b…", types TypeX/TypeY), other
     // statuses on that endpoint, and Failed events on a prefix-sibling endpoint. Returns the
     // stored UpdatedAt of each of the 25 Failed events, keyed by seed index.
