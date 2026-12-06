@@ -17,6 +17,9 @@ public class ErpDeferredProcessorFunction(IDeferredMessageProcessor processor)
         ServiceBusReceivedMessage message,
         ServiceBusMessageActions messageActions)
     {
+        // The dispatcher and the registered DeferredMessageProcessor own every decision,
+        // including the retry when another receiver holds the Deferred session and the
+        // DeferredSessionBusy dead-letter once those retries run out; this shell only settles.
         var outcome = await DeferredMessageDispatcher.ProcessAsync(message, processor, "ErpEndpoint");
 
         if (outcome.Action == DeferredMessageDispatchAction.DeadLetter)
