@@ -3,6 +3,7 @@
 
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
@@ -29,14 +30,8 @@ public sealed class ProcessRunnerTests
                 echoStandardOutput: false,
                 cancellation.Token);
 
-            await WaitForFileAsync(parentPidFile);
-            await WaitForFileAsync(descendantPidFile);
-            parentProcessId = int.Parse(
-                await File.ReadAllTextAsync(parentPidFile),
-                System.Globalization.CultureInfo.InvariantCulture);
-            descendantProcessId = int.Parse(
-                await File.ReadAllTextAsync(descendantPidFile),
-                System.Globalization.CultureInfo.InvariantCulture);
+            parentProcessId = await ReadProcessIdAsync(parentPidFile);
+            descendantProcessId = await ReadProcessIdAsync(descendantPidFile);
             cancellation.Cancel();
 
             await Assert.ThrowsAsync<OperationCanceledException>(() => run);
@@ -76,10 +71,7 @@ public sealed class ProcessRunnerTests
                 echoStandardOutput: false,
                 cancellation.Token);
 
-            await WaitForFileAsync(pidFile);
-            processId = int.Parse(
-                await File.ReadAllTextAsync(pidFile),
-                System.Globalization.CultureInfo.InvariantCulture);
+            processId = await ReadProcessIdAsync(pidFile);
             cancellation.Cancel();
 
             // The child sleeps for 30 seconds, so completing within 20 still proves the runner
@@ -157,13 +149,23 @@ public sealed class ProcessRunnerTests
         return ("/bin/sh", new[] { "-c", $"echo $$ > '{shellPath}'; sleep 30" });
     }
 
-    private static async Task WaitForFileAsync(string path)
+    // The child creates the file before it writes its id, so a file that exists can still be
+    // empty or, on Windows, open for writing. Wait for a complete line rather than for the file.
+    private static async Task<int> ReadProcessIdAsync(string path)
     {
         for (var attempt = 0; attempt < 250; attempt++)
         {
-            if (File.Exists(path))
+            try
             {
-                return;
+                var text = await File.ReadAllTextAsync(path);
+                if (text.EndsWith('\n') &&
+                    int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var processId))
+                {
+                    return processId;
+                }
+            }
+            catch (IOException)
+            {
             }
 
             await Task.Delay(20);
