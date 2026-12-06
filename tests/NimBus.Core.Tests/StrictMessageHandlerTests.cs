@@ -1312,6 +1312,7 @@ public partial class StrictMessageHandlerTests
         await sut.Handle(ctx);
 
         Assert.AreEqual(0, ctx.UnblockSessionCalls);
+        Assert.AreEqual(0, response.ProcessDeferredCalls);
         Assert.AreEqual(1, ctx.DeadLetterCalls);
     }
 
@@ -1334,6 +1335,156 @@ public partial class StrictMessageHandlerTests
         Assert.AreEqual(1, ctx.UnblockSessionCalls);
         Assert.AreEqual(1, response.ProcessDeferredCalls);
         Assert.AreEqual(1, ctx.DeadLetterCalls);
+    }
+
+    // ── Permanent failure: dead-letter first, release after ──
+
+    // The event must be durably dead-lettered before its session block is released. Released
+    // first, a dead-letter that fails leaves the delivery unsettled; its redelivery then finds
+    // the session unblocked and a RetryRequest is answered as resolved without running the
+    // handler, recording a permanently failed event as Completed with its siblings drained.
+
+    private static FakeMessageContext CreatePermanentFailureContext(MessageType messageType, OperationTrace trace)
+    {
+        var ctx = CreateContext(
+            messageType: messageType,
+            from: messageType == MessageType.ResubmissionRequest ? "Manager" : "StorefrontEndpoint");
+        ctx.Trace = trace;
+        ctx.TraceName = "event";
+        ctx.IsSessionBlockedByThisResult = true;
+        ctx.UnblockReleasesOwnership = true;
+        ctx.DeferredCountResult = 2;
+        ctx.HasUnreplayedResult = true;
+        return ctx;
+    }
+
+    private static FakeEventContextHandler CreatePermanentlyFailingHandler(OperationTrace trace) =>
+        new(trace) { ThrowOnHandle = new PermanentFailureException(new FormatException("Malformed payload.")) };
+
+    [TestMethod]
+    [DataRow(MessageType.RetryRequest)]
+    [DataRow(MessageType.ResubmissionRequest)]
+    public async Task PermanentFailure_WhileBlockedByThis_DeadLettersBeforeReleasingTheSession(MessageType messageType)
+    {
+        var trace = new OperationTrace();
+        var ctx = CreatePermanentFailureContext(messageType, trace);
+        var response = new FakeResponseService(trace);
+        var sut = CreateHandler(CreatePermanentlyFailingHandler(trace), response);
+
+        await sut.Handle(ctx);
+
+        trace.AssertInOrder(
+            "event.handler",
+            "event.response-dead-letter",
+            "event.dead-letter",
+            "event.verify-owner",
+            "event.unblock",
+            "event.response-process-deferred");
+        Assert.IsTrue(trace.IndexOf("event.unblock") > trace.IndexOf("event.dead-letter"));
+        Assert.IsTrue(trace.IndexOf("event.response-process-deferred") > trace.IndexOf("event.dead-letter"));
+        Assert.AreEqual(1, ctx.DeadLetterCalls);
+        Assert.AreEqual(1, ctx.UnblockSessionCalls);
+        Assert.AreEqual(1, response.ProcessDeferredCalls);
+        Assert.AreEqual(1, response.DeadLetterCalls);
+        Assert.AreEqual(0, response.ResolutionCalls);
+        Assert.AreEqual(0, ctx.CompletedCalls);
+        Assert.AreEqual(0, ctx.AbandonCalls);
+    }
+
+    [TestMethod]
+    [DataRow(MessageType.RetryRequest)]
+    [DataRow(MessageType.ResubmissionRequest)]
+    public async Task PermanentFailure_DeadLetterFails_AbandonsAndKeepsTheSessionBlocked(MessageType messageType)
+    {
+        var trace = new OperationTrace();
+        var ctx = CreatePermanentFailureContext(messageType, trace);
+        ctx.FailDeadLetterTimes = 1;
+        var response = new FakeResponseService(trace);
+        var sut = CreateHandler(CreatePermanentlyFailingHandler(trace), response);
+
+        await sut.Handle(ctx);
+
+        trace.AssertInOrder("event.response-dead-letter", "event.dead-letter-failed", "event.abandon");
+        Assert.AreEqual(1, ctx.AbandonCalls);
+        Assert.AreEqual(0, ctx.DeadLetterCalls);
+        Assert.AreEqual(0, ctx.UnblockSessionCalls);
+        Assert.AreEqual(0, response.ProcessDeferredCalls);
+        Assert.AreEqual(0, response.ResolutionCalls);
+        Assert.AreEqual(0, ctx.CompletedCalls);
+        Assert.IsTrue(ctx.IsSessionBlockedByThisResult);
+    }
+
+    [TestMethod]
+    [DataRow(MessageType.RetryRequest)]
+    [DataRow(MessageType.ResubmissionRequest)]
+    public async Task PermanentFailure_DeadLetterFailsOnce_RedeliveryDeadLettersAndThenReleases(MessageType messageType)
+    {
+        var trace = new OperationTrace();
+        var ctx = CreatePermanentFailureContext(messageType, trace);
+        ctx.FailDeadLetterTimes = 1;
+        var handler = CreatePermanentlyFailingHandler(trace);
+        var response = new FakeResponseService(trace);
+        var sut = CreateHandler(handler, response);
+
+        await sut.Handle(ctx);
+        await sut.Handle(ctx);
+
+        Assert.AreEqual(2, handler.HandleCalls, "The redelivery must run the handler again, not answer it as resolved.");
+        Assert.AreEqual(0, response.ResolutionCalls);
+        Assert.AreEqual(0, ctx.CompletedCalls);
+        Assert.IsTrue(response.DeadLetterCalls >= 1);
+        Assert.AreEqual(1, ctx.DeadLetterCalls);
+        Assert.AreEqual(1, ctx.AbandonCalls);
+        Assert.AreEqual(1, ctx.UnblockSessionCalls);
+        Assert.AreEqual(1, response.ProcessDeferredCalls);
+        var deadLettered = trace.IndexOf("event.dead-letter");
+        Assert.IsTrue(trace.IndexOf("event.dead-letter-failed") < deadLettered);
+        Assert.IsTrue(trace.IndexOf("event.unblock") > deadLettered);
+        Assert.IsTrue(trace.IndexOf("event.response-process-deferred") > deadLettered);
+    }
+
+    [TestMethod]
+    [DataRow(MessageType.RetryRequest)]
+    [DataRow(MessageType.ResubmissionRequest)]
+    public async Task PermanentFailure_DeadLettersAndReleasesOnTheSettlementToken(MessageType messageType)
+    {
+        var trace = new OperationTrace();
+        var ctx = CreatePermanentFailureContext(messageType, trace);
+        var response = new FakeResponseService(trace);
+        var sut = CreateHandler(CreatePermanentlyFailingHandler(trace), response);
+        using var callerToken = new CancellationTokenSource();
+
+        await sut.Handle(ctx, callerToken.Token);
+
+        var deadLettered = trace.IndexOf("event.dead-letter");
+        Assert.IsTrue(deadLettered >= 0);
+        foreach (var operation in new[] { "event.dead-letter", "event.verify-owner", "event.unblock", "event.response-process-deferred" })
+        {
+            var index = trace.LastIndexOf(operation);
+            Assert.IsTrue(index >= deadLettered, $"'{operation}' must follow the dead-letter.");
+            Assert.IsFalse(trace.Cancelable[index], $"'{operation}' must use the settlement token.");
+        }
+    }
+
+    [TestMethod]
+    [DataRow(MessageType.RetryRequest)]
+    [DataRow(MessageType.ResubmissionRequest)]
+    public async Task PermanentFailure_ReleaseFailsAfterDeadLetter_DoesNotAbandonOrDeadLetterAgain(MessageType messageType)
+    {
+        var trace = new OperationTrace();
+        var ctx = CreatePermanentFailureContext(messageType, trace);
+        ctx.ThrowOnUnblockSession = new InvalidOperationException("Session state store unavailable.");
+        var response = new FakeResponseService(trace);
+        var sut = CreateHandler(CreatePermanentlyFailingHandler(trace), response);
+
+        await sut.Handle(ctx);
+
+        Assert.AreEqual(1, ctx.DeadLetterCalls);
+        Assert.AreEqual(1, response.DeadLetterCalls);
+        Assert.AreEqual(1, ctx.UnblockSessionCalls);
+        Assert.AreEqual(0, ctx.AbandonCalls);
+        Assert.AreEqual(0, response.ResolutionCalls);
+        Assert.AreEqual(0, ctx.CompletedCalls);
     }
 
     // ── HandleResubmissionRequest ───────────────────────────────────────
@@ -2529,6 +2680,17 @@ public partial class StrictMessageHandlerTests
     {
         private readonly List<string> _entries = [];
         private string? _stopProcessorAfter;
+
+        // Whether the token passed with each recorded operation could be cancelled, by index.
+        public List<bool> Cancelable { get; } = [];
+
+        public IReadOnlyList<string> Entries => _entries;
+
+        public int Count(string operation) => _entries.Count(entry => entry == operation);
+
+        public int IndexOf(string operation) => _entries.IndexOf(operation);
+
+        public int LastIndexOf(string operation) => _entries.LastIndexOf(operation);
         private CancellationTokenSource? _processorStop;
 
         // Simulates the receiver stopping its processor mid-sequence, as it does when the
@@ -2549,6 +2711,7 @@ public partial class StrictMessageHandlerTests
                 cancellationToken.ThrowIfCancellationRequested();
 
             _entries.Add(operation);
+            Cancelable.Add(cancellationToken.CanBeCanceled);
 
             if (operation == _stopProcessorAfter)
                 _processorStop!.Cancel();
@@ -2828,6 +2991,10 @@ public partial class StrictMessageHandlerTests
         public DeferredDrainRequest? DrainRequest { get; set; }
         public Exception? ThrowOnBlockSession { get; set; }
         public Exception? ThrowOnUnblockSession { get; set; }
+        // How many DeadLetter calls fail (with a non-cancellation exception) before one succeeds.
+        public int FailDeadLetterTimes { get; set; }
+        // When set, a successful UnblockSession clears IsSessionBlockedByThisResult, as the store does.
+        public bool UnblockReleasesOwnership { get; set; }
         public Exception? ThrowOnDeadLetter { get; set; }
 
         // Call counters
@@ -2843,9 +3010,31 @@ public partial class StrictMessageHandlerTests
 
         public Task Complete(CancellationToken ct = default) { Trace?.Record($"{TraceName}.complete", ct); CompletedCalls++; return Task.CompletedTask; }
         public Task Abandon(TransientException ex) { Trace?.Record($"{TraceName}.abandon"); AbandonCalls++; LastAbandonException = ex; return Task.CompletedTask; }
-        public Task DeadLetter(string reason, Exception? ex = null, CancellationToken ct = default) { Trace?.Record($"{TraceName}.dead-letter", ct); DeadLetterCalls++; LastDeadLetterReason = reason; LastDeadLetterException = ex; return ThrowOnDeadLetter is not null ? Task.FromException(ThrowOnDeadLetter) : Task.CompletedTask; }
+        public Task DeadLetter(string reason, Exception? ex = null, CancellationToken ct = default)
+        {
+            if (FailDeadLetterTimes > 0)
+            {
+                FailDeadLetterTimes--;
+                Trace?.Record($"{TraceName}.dead-letter-failed", ct);
+                return Task.FromException(new InvalidOperationException("The lock supplied is invalid."));
+            }
+            Trace?.Record($"{TraceName}.dead-letter", ct);
+            DeadLetterCalls++;
+            LastDeadLetterReason = reason;
+            LastDeadLetterException = ex;
+            return ThrowOnDeadLetter is not null ? Task.FromException(ThrowOnDeadLetter) : Task.CompletedTask;
+        }
         public Task BlockSession(CancellationToken ct = default) { Trace?.Record($"{TraceName}.block", ct); BlockSessionCalls++; return ThrowOnBlockSession is not null ? Task.FromException(ThrowOnBlockSession) : Task.CompletedTask; }
-        public Task UnblockSession(CancellationToken ct = default) { Trace?.Record($"{TraceName}.unblock", ct); UnblockSessionCalls++; return ThrowOnUnblockSession is not null ? Task.FromException(ThrowOnUnblockSession) : Task.CompletedTask; }
+        public Task UnblockSession(CancellationToken ct = default)
+        {
+            Trace?.Record($"{TraceName}.unblock", ct);
+            UnblockSessionCalls++;
+            if (ThrowOnUnblockSession is not null)
+                return Task.FromException(ThrowOnUnblockSession);
+            if (UnblockReleasesOwnership)
+                IsSessionBlockedByThisResult = false;
+            return Task.CompletedTask;
+        }
         public Task<bool> IsSessionBlocked(CancellationToken ct = default) => Task.FromResult(!string.IsNullOrEmpty(BlockedByEventId));
         public Task<bool> IsSessionBlockedByThis(CancellationToken ct = default) { Trace?.Record($"{TraceName}.verify-owner", ct); return Task.FromResult(IsSessionBlockedByThisResult); }
         public Task<bool> IsSessionBlockedByEventId(CancellationToken ct = default) => Task.FromResult(!string.IsNullOrEmpty(BlockedByEventId));

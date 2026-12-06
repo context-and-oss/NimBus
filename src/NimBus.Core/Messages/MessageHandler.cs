@@ -132,32 +132,60 @@ public partial class MessageHandler : IMessageHandler
                 await _lifecycleNotifier.NotifyFailed(messageContext!, permanentFailure.InnerException ?? permanentFailure, cancellationToken);
             }
 
+            // Include the inner exception message so a specific, inspectable
+            // reason (e.g. "CloudEvents message missing required attribute
+            // 'source'") lands in the DLQ reason field, not just the type name.
+            var inner = permanentFailure.InnerException;
+            var reason = inner is null
+                ? "Permanent failure"
+                : $"Permanent failure: {inner.GetType().Name}: {inner.Message}";
+
+            // Caller cancellation before the dead-letter leaves the delivery unsettled, as before.
+            await NotifyResolverOfDeadLetter(messageContext, reason, inner, cancellationToken);
+
             try
             {
-                // Include the inner exception message so a specific, inspectable
-                // reason (e.g. "CloudEvents message missing required attribute
-                // 'source'") lands in the DLQ reason field, not just the type name.
-                var inner = permanentFailure.InnerException;
-                var reason = inner is null
-                    ? "Permanent failure"
-                    : $"Permanent failure: {inner.GetType().Name}: {inner.Message}";
-                await NotifyResolverOfDeadLetter(messageContext, reason, permanentFailure.InnerException, cancellationToken);
-                await messageContext!.DeadLetter(reason, permanentFailure.InnerException, cancellationToken);
+                // Settlement runs to the end once begun: a shutdown must not cut it off.
+                await messageContext!.DeadLetter(reason, inner, CancellationToken.None);
                 RecordSettlement(messageContext, ConsumerOutcome.DeadLettered, permanentFailure);
+            }
+            catch (Exception deadLetterFailure)
+            {
+                // Swallowing the failure would leave the delivery unsettled until its lock
+                // expires. Abandon it so the redelivery comes promptly; any session block the
+                // event holds is still in place, so the redelivery is handled as the original.
+                LogFailedToDeadLetterPermanentFailure(_logger, deadLetterFailure, messageContext?.EventId);
+                await TryAbandon(
+                    messageContext!,
+                    new TransientException("Dead-lettering a permanent failure failed; abandoned for redelivery.", deadLetterFailure),
+                    permanentFailure);
+                return;
+            }
 
-                if (_lifecycleNotifier?.HasObservers == true)
+            try
+            {
+                await OnPermanentFailureDeadLettered(messageContext, CancellationToken.None);
+            }
+            catch (Exception releaseFailure)
+            {
+                // The message is settled: it must not be abandoned or dead-lettered again.
+                LogFailedAfterPermanentFailureDeadLettered(_logger, releaseFailure, messageContext.GetEventIdOrDefault(), messageContext.GetSessionIdOrDefault());
+            }
+
+            if (_lifecycleNotifier?.HasObservers == true)
+            {
+                try
                 {
-                    await _lifecycleNotifier.NotifyDeadLettered(messageContext, reason, permanentFailure.InnerException, cancellationToken);
+                    await _lifecycleNotifier.NotifyDeadLettered(messageContext, reason, inner, cancellationToken);
                 }
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                RecordSettlement(messageContext, ConsumerOutcome.Failed, permanentFailure);
-                LogFailedToDeadLetterPermanentFailure(_logger, ex, messageContext?.EventId);
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception notifyFailure)
+                {
+                    LogFailedToDeadLetterPermanentFailure(_logger, notifyFailure, messageContext.EventId);
+                }
             }
         }
         catch (MessageAlreadyDeadLetteredException alreadyDeadLettered)
@@ -203,6 +231,33 @@ public partial class MessageHandler : IMessageHandler
                 RecordSettlement(messageContext, ConsumerOutcome.Failed, unexpectedException);
                 LogFailedToDeadletterMessage(_logger, ex, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
             }
+        }
+    }
+
+    /// <summary>
+    /// Runs after a message that failed permanently has been dead-lettered successfully, and
+    /// never when the dead-letter fails (the delivery is abandoned instead). Derived handlers
+    /// release state the event held, such as a session block, here: releasing it before the
+    /// dead-letter is durable would let a redelivery find the state already released.
+    /// An exception is logged and does not settle the message again.
+    /// </summary>
+    /// <param name="messageContext">The dead-lettered message.</param>
+    /// <param name="cancellationToken">The settlement token; not the caller's token.</param>
+    /// <returns>A task that completes when the release is done.</returns>
+    protected virtual Task OnPermanentFailureDeadLettered(IMessageContext messageContext, CancellationToken cancellationToken) =>
+        Task.CompletedTask;
+
+    private async Task TryAbandon(IMessageContext messageContext, TransientException exception, Exception failure)
+    {
+        try
+        {
+            await messageContext.Abandon(exception);
+            RecordSettlement(messageContext, ConsumerOutcome.Abandoned, failure);
+        }
+        catch (Exception ex)
+        {
+            RecordSettlement(messageContext, ConsumerOutcome.Failed, failure);
+            LogFailedToAbandonMessage(_logger, ex, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
         }
     }
 
@@ -399,6 +454,9 @@ public partial class MessageHandler : IMessageHandler
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Failed to dead-letter permanent failure message. EventId:{EventId}")]
     private static partial void LogFailedToDeadLetterPermanentFailure(ILogger logger, Exception exception, string? eventId);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Dead-lettered permanent failure, but releasing what the event held failed. EventId:{EventId}, SessionId:{SessionId}")]
+    private static partial void LogFailedAfterPermanentFailureDeadLettered(ILogger logger, Exception exception, string? eventId, string? sessionId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Message already dead-lettered by middleware. EventId:{EventId}, Reason:{Reason}")]
     private static partial void LogMessageAlreadyDeadLetteredByMiddleware(ILogger logger, string? eventId, string reason);
