@@ -36,7 +36,6 @@ public partial class NimBusReceiverHostedService : BackgroundService
         new TaskCompletionSource<ProcessorRecoveryRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _recoverableErrorCount;
     private DateTimeOffset _firstRecoverableErrorAt;
-    private volatile bool _hostStopRequested;
 
     public NimBusReceiverHostedService(
         ServiceBusClient client,
@@ -219,18 +218,30 @@ public partial class NimBusReceiverHostedService : BackgroundService
         }
     }
 
+    /// <summary>
+    /// Stops the receiver on host shutdown. The processor stops receiving, waits for the
+    /// in-flight handlers to return and settle, and is then disposed, all under
+    /// <paramref name="cancellationToken"/>, the host's shutdown deadline. When the deadline
+    /// passes first, the receiver stops waiting, logs a warning and returns; the stop and
+    /// disposal it started finish in the background.
+    /// </summary>
+    /// <param name="cancellationToken">The host's shutdown deadline.</param>
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
         LogStoppingNimBusReceiver(_logger, _options.TopicName, _options.SubscriptionName);
 
-        // Set before base.StopAsync cancels the stopping token, so the loop sees it when it
-        // unwinds and leaves the processor for the stop below.
-        _hostStopRequested = true;
+        // Cancels the stopping token. The loop leaves the processor alone once that token is
+        // cancelled, so the stop below is the only one on host shutdown.
         await base.StopAsync(cancellationToken).ConfigureAwait(false);
 
-        // The host's shutdown token bounds the drain: the processor stops receiving and
-        // in-flight handlers get until the host's shutdown timeout to finish and settle.
-        await StopAndDisposeProcessorAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await StopAndDisposeProcessorAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            LogShutdownDeadlineReachedWhileDraining(_logger, _options.TopicName, _options.SubscriptionName);
+        }
     }
 
     private ServiceBusSessionProcessor CreateProcessor(int maxConcurrentSessions)
@@ -324,25 +335,10 @@ public partial class NimBusReceiverHostedService : BackgroundService
     {
         if (stoppingToken.IsCancellationRequested)
         {
-            if (_hostStopRequested)
-            {
-                // Host shutdown: StopAsync stops the processor under the host's shutdown
-                // token once this loop has returned. Stopping it here could only use the
-                // already-cancelled stopping token, which abandons the stop at once and
-                // lets the host exit while handlers are still running and settling.
-                return;
-            }
-
-            try
-            {
-                await StopAndDisposeProcessorAsync(stoppingToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                // The loop has already observed host shutdown. Cleanup was
-                // initiated and any incomplete task is observed in the background.
-            }
-
+            // Host shutdown: StopAsync stops and disposes the processor under the host's
+            // shutdown token. Stopping it here could only use the already-cancelled stopping
+            // token, which abandons the stop at once and lets the host exit while handlers
+            // are still running and settling.
             return;
         }
 
@@ -659,6 +655,9 @@ public partial class NimBusReceiverHostedService : BackgroundService
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Timed out after {Timeout} while stopping or disposing NimBus receiver for {Topic}/{Subscription}; continuing processor recovery")]
     private static partial void LogTimedOutAfterWhileStopping(ILogger logger, TimeSpan timeout, string topic, string subscription);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Host shutdown deadline reached before NimBus receiver for {Topic}/{Subscription} finished draining in-flight handlers; stopping and disposing the processor continue in the background")]
+    private static partial void LogShutdownDeadlineReachedWhileDraining(ILogger logger, string topic, string subscription);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "NimBus receiver stop completed with an error after recovery stopped waiting for {Topic}/{Subscription}")]
     private static partial void LogNimBusReceiverStopCompleted(ILogger logger, Exception exception, string topic, string subscription);

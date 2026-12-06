@@ -29,10 +29,8 @@ public partial class ResolverService : IMessageHandler
     private readonly IServiceHealthStore? _serviceHealthStore;
     private readonly IEndpointAlertNotifier _alertNotifier;
 
-    private const string CosmosThrottleDeadLetterReason = "CosmosDbThrottled";
     private const int BaseDelaySeconds = 5;
     private const int MaxDelaySeconds = 300; // 5 minutes
-    private const string TransientDeadLetterReason = "Max throttle retries exceeded";
 
     /// <summary>
     /// Dead-letter reason for a message whose stamped source
@@ -213,23 +211,26 @@ public partial class ResolverService : IMessageHandler
         IMessageContext messageContext,
         RequestLimitException exception,
         CancellationToken cancellationToken) =>
-        HandleStoreFailure(messageContext, exception, exception.RetryAfter, StoreRetryReason.Throttled, CosmosThrottleDeadLetterReason, cancellationToken);
+        HandleStoreFailure(messageContext, exception, exception.RetryAfter, StoreRetryReason.Throttled, cancellationToken);
 
     private Task HandleThrottling(IMessageContext messageContext, StorageProviderTransientException exception, CancellationToken cancellationToken) =>
-        HandleStoreFailure(messageContext, exception, exception.RetryAfter, StoreRetryReason.Transient, TransientDeadLetterReason, cancellationToken);
+        HandleStoreFailure(messageContext, exception, exception.RetryAfter, StoreRetryReason.Transient, cancellationToken);
 
     // One settlement path for every message the store could not persist, whether Cosmos
-    // rate-limited it (throttled) or the provider failed transiently. The logical attempt
-    // counts scheduled re-sends plus broker deliveries, so both reasons share one delivery
-    // budget; the delay is the larger of the exponential backoff and the store's RetryAfter
-    // hint. Each outcome is counted once, after its settlement call succeeded, so a failed
-    // settlement is never reported as done.
+    // rate-limited it (throttled) or the provider failed transiently. The Resolver never
+    // dead-letters a message because the store is unavailable: it keeps rescheduling for as
+    // long as the store call fails. The logical attempt counts scheduled re-sends plus broker
+    // deliveries, so both reasons share one attempt count; the delay is the larger of the
+    // exponential backoff (capped at 5 minutes) and the store's RetryAfter hint. From
+    // Constants.ServiceBusMaxDeliveryCount on, every attempt raises the store-unavailable
+    // signal (a Warning and nimbus.resolver.store_unavailable) instead. Each outcome is
+    // counted once, after its settlement call succeeded, so a failed settlement is never
+    // reported as done.
     private async Task HandleStoreFailure(
         IMessageContext messageContext,
         Exception exception,
         TimeSpan? retryAfter,
         string reason,
-        string deadLetterReason,
         CancellationToken cancellationToken)
     {
         var deliveryCount = messageContext is IMessageDeliveryContext deliveryContext
@@ -243,19 +244,11 @@ public partial class ResolverService : IMessageHandler
 
         LogResolverStoreWriteFailed(_logger, exception, reason, eventId, sessionId, logicalAttempt, Constants.ServiceBusMaxDeliveryCount, deliveryCount);
 
-        if (logicalAttempt >= Constants.ServiceBusMaxDeliveryCount)
-        {
-            LogResolverStoreFailures(_logger, reason, Constants.ServiceBusMaxDeliveryCount, eventId, sessionId);
-            await messageContext.DeadLetter(deadLetterReason, null, cancellationToken);
-            RecordStoreRetry(endpointId, reason, RetryAction.DeadLettered);
-            RecordSettlement(messageContext, ConsumerOutcome.DeadLettered, exception);
-            return;
-        }
-
         // Heartbeats retry in place, like their transient failures do: a rescheduled copy lands
         // minutes later and would overwrite a newer heartbeat (or report the backoff as a probe's
         // round trip), and the next heartbeat supersedes this one anyway. Abandon leaves the
-        // message unsettled, so the session redelivers it and DeliveryCount carries the budget.
+        // message unsettled at every attempt, so the session redelivers it and the broker's
+        // delivery count bounds it. Heartbeats raise no store-unavailable signal.
         if (IsHeartbeat(messageContext))
         {
             LogResolverHeartbeatStoreWriteFailed(_logger, exception, reason, eventId, sessionId);
@@ -271,6 +264,15 @@ public partial class ResolverService : IMessageHandler
         var backoff = StoreBackoff.GetDelay(logicalAttempt - 1);
         var useProviderRetryAfter = retryAfter.HasValue && retryAfter.Value > backoff;
         var delay = useProviderRetryAfter ? retryAfter.GetValueOrDefault() : backoff;
+
+        // Past the attempt budget the message is still rescheduled (at the backoff cap), but
+        // the store has now been failing for about 20 minutes: that is the signal to alert on.
+        // Raised before the settlement so the abandon fallback signals too.
+        if (logicalAttempt >= Constants.ServiceBusMaxDeliveryCount)
+        {
+            LogResolverStoreUnavailable(_logger, exception, reason, endpointId, eventId, sessionId, logicalAttempt);
+            RecordStoreUnavailable(endpointId, reason);
+        }
 
         LogResolverStoreWriteFailedSchedulingRedelivery(_logger, reason, delay.TotalSeconds, useProviderRetryAfter ? DelaySource.Provider : DelaySource.Backoff, eventId, sessionId, logicalAttempt, Constants.ServiceBusMaxDeliveryCount);
 
@@ -423,6 +425,10 @@ public partial class ResolverService : IMessageHandler
             new KeyValuePair<string, object?>(MessagingAttributes.NimBusStoreReason, reason),
             new KeyValuePair<string, object?>(MessagingAttributes.NimBusRetryAction, action)));
 
+    private static void RecordStoreUnavailable(string? endpoint, string reason) =>
+        NimBusMeters.ResolverStoreUnavailable.Add(1, BuildRetryTags(endpoint,
+            new KeyValuePair<string, object?>(MessagingAttributes.NimBusStoreReason, reason)));
+
     // The delay that was actually applied (max of the Resolver's backoff and the store's
     // RetryAfter hint), i.e. how far the copy was pushed behind its session.
     private static void RecordRetryDelay(string? endpoint, TimeSpan delay, bool fromProvider) =>
@@ -450,8 +456,9 @@ public partial class ResolverService : IMessageHandler
     /// <remarks>
     /// Generic transient storage failures remain unsettled and may eventually be
     /// broker-dead-lettered as MaxDeliveryCountExceeded. Cosmos DB throttling is also
-    /// retried in place (never rescheduled: a late copy could overwrite a newer heartbeat),
-    /// within the delivery budget, then dead-lettered with the stable CosmosDbThrottled reason.
+    /// retried in place (never rescheduled: a late copy could overwrite a newer heartbeat):
+    /// the Resolver abandons it at every attempt and never dead-letters it itself, so the
+    /// broker's delivery count bounds it.
     /// </remarks>
     private async Task HandleHeartbeatMessage(IMessageContext messageContext, CancellationToken cancellationToken)
     {
@@ -1045,8 +1052,8 @@ public partial class ResolverService : IMessageHandler
     [LoggerMessage(Level = LogLevel.Warning, Message = "Resolver: Store write failed ({Reason}). EventId:{EventId}, SessionId:{SessionId}, LogicalAttempt:{LogicalAttempt}/{MaxAttempts}, DeliveryCount:{DeliveryCount}")]
     private static partial void LogResolverStoreWriteFailed(ILogger logger, Exception? exception, string reason, string? eventId, string? sessionId, int logicalAttempt, int maxAttempts, int deliveryCount);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Resolver: Store failures ({Reason}) exhausted the delivery budget ({MaxAttempts}). Dead-lettering. EventId:{EventId}, SessionId:{SessionId}")]
-    private static partial void LogResolverStoreFailures(ILogger logger, string reason, int maxAttempts, string? eventId, string? sessionId);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Resolver: Store unavailable ({Reason}); still rescheduling, never dead-lettering. EndpointId:{EndpointId}, EventId:{EventId}, SessionId:{SessionId}, LogicalAttempt:{LogicalAttempt}")]
+    private static partial void LogResolverStoreUnavailable(ILogger logger, Exception? exception, string reason, string? endpointId, string? eventId, string? sessionId, int logicalAttempt);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Resolver: Heartbeat store write failed ({Reason}); leaving it for the session to redeliver. EventId:{EventId}, SessionId:{SessionId}")]
     private static partial void LogResolverHeartbeatStoreWriteFailed(ILogger logger, Exception? exception, string reason, string? eventId, string? sessionId);

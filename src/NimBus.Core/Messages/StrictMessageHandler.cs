@@ -653,7 +653,17 @@ public partial class StrictMessageHandler : MessageHandler
         if (messageContext.MessageType is not (MessageType.RetryRequest or MessageType.ResubmissionRequest))
             return;
 
-        if (await messageContext.IsSessionBlockedByThis(SettlementToken))
+        await ReleaseSessionIfBlockedByThis(messageContext, SettlementToken);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>Releases a block the event holds and drains its deferred siblings.</remarks>
+    private protected override Task ReleaseSessionBeforeTransientDeadLetter(IMessageContext messageContext, CancellationToken cancellationToken) =>
+        ReleaseSessionIfBlockedByThis(messageContext, cancellationToken);
+
+    private async Task ReleaseSessionIfBlockedByThis(IMessageContext messageContext, CancellationToken cancellationToken)
+    {
+        if (await messageContext.IsSessionBlockedByThis(cancellationToken))
         {
             await UnblockSession(messageContext);
             await ContinueWithAnyDeferredMessages(messageContext);

@@ -118,4 +118,73 @@ describe("Metrics page time range", () => {
     );
     expect(screen.getByRole("button", { name: "Custom…" })).toBeTruthy();
   });
+
+  it("caps Latency by route to the top 10 slowest routes while KPIs cover every route", async () => {
+    mocks.overview.mockResolvedValue(new api.MetricsOverview());
+    mocks.timeseries.mockResolvedValue(null);
+    mocks.byEventType.mockResolvedValue(null);
+    mocks.latency.mockResolvedValue({
+      latencies: Array.from({ length: 12 }, (_, idx) => ({
+        endpointId: `ep-${String(idx + 1).padStart(2, "0")}`,
+        eventTypeId: `Event${idx + 1}`,
+        queue: { avgMs: 10, count: 5 },
+        processing: { avgMs: 100 + idx * 10, maxMs: 200 + idx * 100, count: 5 },
+      })),
+    } as unknown as api.LatencyOverview);
+
+    render(
+      <MemoryRouter>
+        <Metrics />
+      </MemoryRouter>,
+    );
+
+    await screen.findByText(/top 10 of 12/i);
+    // Hero KPI still reports all 12 routes in scope.
+    expect(screen.getByText("processing · 12 routes")).toBeTruthy();
+    // Highest maxMs routes (ep-12 down to ep-03) are rendered; slowest two (ep-01, ep-02) are omitted.
+    expect(screen.getByText("ep-12")).toBeTruthy();
+    expect(screen.getByText("ep-03")).toBeTruthy();
+    expect(screen.queryByText("ep-02")).toBeNull();
+    expect(screen.queryByText("ep-01")).toBeNull();
+  });
+
+  it("ignores stale responses when switching intervals before an earlier request settles", async () => {
+    let resolveSlowOverview!: (v: api.MetricsOverview) => void;
+    const slowOverview = new Promise<api.MetricsOverview>((resolve) => {
+      resolveSlowOverview = resolve;
+    });
+
+    mocks.overview
+      .mockReturnValueOnce(slowOverview)
+      .mockResolvedValueOnce({
+        published: [],
+        handled: [{ endpointId: "fast-ep", eventTypeId: "FastEvt", count: 7 }],
+        failed: [],
+      } as unknown as api.MetricsOverview);
+    mocks.latency.mockResolvedValue(null);
+    mocks.timeseries.mockResolvedValue(null);
+    mocks.byEventType.mockResolvedValue(null);
+
+    render(
+      <MemoryRouter>
+        <Metrics />
+      </MemoryRouter>,
+    );
+
+    // Switch to 1h before the initial 1d request finishes.
+    fireEvent.click(screen.getByRole("button", { name: "1h" }));
+    await screen.findByText("7 handled · 0 failed");
+
+    // Now the earlier 1d request resolves late; it must not overwrite the 1h view.
+    resolveSlowOverview({
+      published: [],
+      handled: [{ endpointId: "stale-ep", eventTypeId: "StaleEvt", count: 999 }],
+      failed: [],
+    } as unknown as api.MetricsOverview);
+
+    await waitFor(() => {
+      expect(screen.getByText("7 handled · 0 failed")).toBeTruthy();
+    });
+    expect(screen.queryByText("999 handled · 0 failed")).toBeNull();
+  });
 });
