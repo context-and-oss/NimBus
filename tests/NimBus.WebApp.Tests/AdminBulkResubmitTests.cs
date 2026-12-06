@@ -157,13 +157,27 @@ public sealed class AdminBulkResubmitTests
         {
             if (eventId == "evt-resolved-mid-run")
             {
+                // The success is a new response with its own id, recorded in history first.
+                await harness.Store.StoreMessage(new MessageEntity
+                {
+                    EventId = "evt-resolved-mid-run",
+                    MessageId = "rsp-evt-resolved-mid-run",
+                    SessionId = "sess-evt-resolved-mid-run",
+                    MessageType = MessageType.ResolutionResponse,
+                    EnqueuedTimeUtc = DateTime.UtcNow,
+                    EventTypeId = "Demo.Type",
+                    From = Endpoint,
+                    To = "Resolver",
+                    OriginatingMessageId = "req-evt-resolved-mid-run",
+                    MessageContent = new MessageContent(),
+                });
                 await OperatorCommandTestRows.SeedFailedRowAsync(
                     harness.Store, Endpoint, "evt-resolved-mid-run", "sess-evt-resolved-mid-run",
-                    "term-evt-resolved-mid-run", ResolutionStatus.Completed);
+                    "rsp-evt-resolved-mid-run", ResolutionStatus.Completed);
             }
             else if (eventId == "evt-retried-mid-run")
             {
-                await harness.SeedFailedAsync("evt-retried-mid-run", updatedAt: DateTime.UtcNow);
+                await harness.SeedFailedAsync("evt-retried-mid-run", updatedAt: DateTime.UtcNow, messageId: "term-evt-retried-mid-run-2");
             }
         };
 
@@ -294,9 +308,11 @@ internal sealed class BulkResubmitHarness
         string eventId,
         DateTime updatedAt,
         string payload = "{\"ok\":true}",
-        string eventTypeId = "Demo.Type")
+        string eventTypeId = "Demo.Type",
+        string? messageId = null)
     {
-        var messageId = "term-" + eventId;
+        // A later failure of the same event is a new ErrorResponse with its own id.
+        messageId ??= "term-" + eventId;
         var sessionId = "sess-" + eventId;
         await Store.StoreMessage(new MessageEntity
         {

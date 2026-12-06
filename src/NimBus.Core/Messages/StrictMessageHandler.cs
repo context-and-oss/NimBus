@@ -661,6 +661,11 @@ public partial class StrictMessageHandler : MessageHandler
         }
     }
 
+    /// <inheritdoc />
+    /// <remarks>Releases the block as a permanent failure during a retry or resubmission does.</remarks>
+    private protected override Task ReleaseSessionBeforeTransientDeadLetter(IMessageContext messageContext, CancellationToken cancellationToken) =>
+        ReleaseSessionBeforeDeadLetter(messageContext, cancellationToken);
+
     private static Task BlockSession(IMessageContext messageContext) =>
         messageContext.BlockSession(SettlementToken);
 

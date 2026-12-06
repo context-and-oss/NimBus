@@ -65,7 +65,8 @@ public sealed class OperatorCommandCoordinatorTests
         // The stored message the row points at was recorded under another endpoint (a Cosmos
         // upsert lets a later message with the same ids replace it). The lookup by endpoint falls
         // back to the row, as it does when the message has expired.
-        var harness = await Harness.CreateAsync();
+        // The harness row is replaced below by the row the Resolver writes for TerminalMessageId.
+        var harness = await Harness.CreateAsync(rowLastMessageId: "seed-row");
         // The row as the Resolver writes it, with the sender fields of its latest message.
         await harness.Store.UploadFailedMessage(EventId, Session, Endpoint, new UnresolvedEvent
         {

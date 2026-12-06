@@ -1,6 +1,7 @@
 #pragma warning disable CA1707
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Azure.Messaging.ServiceBus;
@@ -683,6 +684,9 @@ public partial class NimBusReceiverHostedServiceTests
 
         public int DisposeCalls { get; private set; }
 
+        /// <summary>Whether each disposal began after the processor's stop task had completed.</summary>
+        public List<bool> DisposedAfterStopCompleted { get; } = new List<bool>();
+
         public void BlockDisposal()
         {
             _disposeCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -701,6 +705,7 @@ public partial class NimBusReceiverHostedServiceTests
         protected override ValueTask DisposeProcessorAsync(ServiceBusSessionProcessor processor)
         {
             DisposeCalls++;
+            DisposedAfterStopCompleted.Add(processor is RecordingServiceBusSessionProcessor { StopTask.IsCompleted: true });
             var disposalFailure = Interlocked.Exchange(ref _disposeFailure, null);
             if (disposalFailure is not null)
             {
@@ -760,6 +765,7 @@ public partial class NimBusReceiverHostedServiceTests
         public int WarningCalls => Volatile.Read(ref _warningCalls);
         public Exception? LastWarningException { get; private set; }
         public System.Collections.Concurrent.ConcurrentQueue<Exception?> WarningExceptions { get; } = new();
+        public System.Collections.Concurrent.ConcurrentQueue<string> WarningMessages { get; } = new();
 
         public IDisposable? BeginScope<TState>(TState state)
             where TState : notnull => null;
@@ -780,6 +786,7 @@ public partial class NimBusReceiverHostedServiceTests
 
             LastWarningException = exception;
             WarningExceptions.Enqueue(exception);
+            WarningMessages.Enqueue(formatter(state, exception));
             Interlocked.Increment(ref _warningCalls);
         }
     }
@@ -803,12 +810,34 @@ public partial class NimBusReceiverHostedServiceTests
         public Exception? StartException { get; set; }
         public Exception? StopException { get; set; }
 
-        /// <summary>Drives the processor's real message callback, as a received message would.</summary>
-        public Task RaiseMessageAsync() =>
-            OnProcessSessionMessageAsync(new ProcessSessionMessageEventArgs(
+        /// <summary>The task the last <see cref="StopProcessingAsync"/> call returned.</summary>
+        public Task? StopTask { get; private set; }
+
+        /// <summary>Whether the token handed to the last stop was already cancelled when it was called.</summary>
+        public bool StopTokenWasCancelled { get; private set; }
+
+        /// <summary>
+        /// Drives the processor's real message callback, as a received message would. Like the
+        /// real processor, a stop does not complete until the callbacks raised here have returned.
+        /// </summary>
+        public async Task RaiseMessageAsync()
+        {
+            var callback = OnProcessSessionMessageAsync(new ProcessSessionMessageEventArgs(
                 ServiceBusModelFactory.ServiceBusReceivedMessage(sessionId: "session-1"),
                 receiver: null!,
                 CancellationToken.None));
+            _inFlightCallbacks.TryAdd(callback, 0);
+            try
+            {
+                await callback;
+            }
+            finally
+            {
+                _inFlightCallbacks.TryRemove(callback, out _);
+            }
+        }
+
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<Task, byte> _inFlightCallbacks = new();
 
         public void BlockStop()
         {
@@ -829,6 +858,13 @@ public partial class NimBusReceiverHostedServiceTests
         public override Task StopProcessingAsync(CancellationToken cancellationToken = default)
         {
             StopCalls++;
+            StopTokenWasCancelled = cancellationToken.IsCancellationRequested;
+            StopTask = StopProcessingCoreAsync(cancellationToken);
+            return StopTask;
+        }
+
+        private Task StopProcessingCoreAsync(CancellationToken cancellationToken)
+        {
             if (StopException is not null)
             {
                 return Task.FromException(StopException);
@@ -839,7 +875,21 @@ public partial class NimBusReceiverHostedServiceTests
                 return Task.FromCanceled(cancellationToken);
             }
 
-            return _stopCompletion?.Task ?? Task.CompletedTask;
+            var inFlight = _inFlightCallbacks.Keys.ToArray();
+            if (inFlight.Length == 0)
+            {
+                return _stopCompletion?.Task ?? Task.CompletedTask;
+            }
+
+            return DrainAsync(_stopCompletion?.Task ?? Task.CompletedTask, inFlight);
+
+            static async Task DrainAsync(Task stopCompletion, Task[] callbacks)
+            {
+                await stopCompletion;
+
+                // The handler's own outcome is reported through the error callback, not the stop.
+                await Task.WhenAll(callbacks).ContinueWith(_ => { }, TaskScheduler.Default);
+            }
         }
 
     }

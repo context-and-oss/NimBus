@@ -2648,13 +2648,15 @@ public partial class StrictMessageHandlerTests
             return Task.CompletedTask;
         }
         public Task SendErrorResponse(IMessageContext mc, Exception ex, CancellationToken ct = default) { _trace?.Record($"{GetTraceName(mc)}.response-error", ct); ErrorCalls++; LastErrorException = ex; return Task.CompletedTask; }
+        public Exception? ThrowOnDeadLetter { get; set; }
+
         public Task SendDeadLetterResponse(IMessageContext mc, string reason, Exception? ex, CancellationToken ct = default)
         {
             _trace?.Record($"{GetTraceName(mc)}.response-dead-letter", ct);
             DeadLetterCalls++;
             LastDeadLetterReason = reason;
             LastDeadLetterException = ex;
-            return Task.CompletedTask;
+            return ThrowOnDeadLetter is not null ? Task.FromException(ThrowOnDeadLetter) : Task.CompletedTask;
         }
         public Task SendDeferralResponse(IMessageContext mc, SessionBlockedException ex, CancellationToken ct = default) { _trace?.Record($"{GetTraceName(mc)}.response-deferral", ct); DeferralCalls++; return Task.CompletedTask; }
         public Task SendRetryResponse(IMessageContext mc, int delay, CancellationToken ct = default) { _trace?.Record($"{GetTraceName(mc)}.response-retry", ct); RetryCalls++; LastRetryDelayMinutes = delay; return Task.CompletedTask; }
@@ -2731,6 +2733,17 @@ public partial class StrictMessageHandlerTests
         public int CompletedCalls { get; private set; }
         public int FailedCalls { get; private set; }
         public Exception? LastFailure { get; private set; }
+        public int DeadLetteredCalls { get; private set; }
+        public string? LastDeadLetterReason { get; private set; }
+        public Exception? LastDeadLetterException { get; private set; }
+
+        public Task OnMessageDeadLettered(MessageLifecycleContext context, string reason, Exception? exception = null, CancellationToken cancellationToken = default)
+        {
+            DeadLetteredCalls++;
+            LastDeadLetterReason = reason;
+            LastDeadLetterException = exception;
+            return Task.CompletedTask;
+        }
 
         public Task OnMessageReceived(MessageLifecycleContext context, CancellationToken cancellationToken = default)
         {
@@ -2767,8 +2780,13 @@ public partial class StrictMessageHandlerTests
         }
     }
 
-    private sealed class FakeMessageContext : IMessageContext
+    private sealed class FakeMessageContext : IMessageContext, IMessageDeliveryContext
     {
+        // The first delivery unless a test says otherwise.
+        public int DeliveryCount { get; set; } = 1;
+        public string? LastDeadLetterReason { get; private set; }
+        public Exception? LastDeadLetterException { get; private set; }
+        public Exception? LastAbandonException { get; private set; }
         public OperationTrace? Trace { get; set; }
         public string TraceName { get; set; } = string.Empty;
         public string EventId { get; set; } = string.Empty;
@@ -2810,6 +2828,7 @@ public partial class StrictMessageHandlerTests
         public DeferredDrainRequest? DrainRequest { get; set; }
         public Exception? ThrowOnBlockSession { get; set; }
         public Exception? ThrowOnUnblockSession { get; set; }
+        public Exception? ThrowOnDeadLetter { get; set; }
 
         // Call counters
         public int CompletedCalls { get; private set; }
@@ -2823,8 +2842,8 @@ public partial class StrictMessageHandlerTests
         public List<DeferredDrainRequest?> DrainRequestWrites { get; } = [];
 
         public Task Complete(CancellationToken ct = default) { Trace?.Record($"{TraceName}.complete", ct); CompletedCalls++; return Task.CompletedTask; }
-        public Task Abandon(TransientException ex) { Trace?.Record($"{TraceName}.abandon"); AbandonCalls++; return Task.CompletedTask; }
-        public Task DeadLetter(string reason, Exception? ex = null, CancellationToken ct = default) { Trace?.Record($"{TraceName}.dead-letter", ct); DeadLetterCalls++; return Task.CompletedTask; }
+        public Task Abandon(TransientException ex) { Trace?.Record($"{TraceName}.abandon"); AbandonCalls++; LastAbandonException = ex; return Task.CompletedTask; }
+        public Task DeadLetter(string reason, Exception? ex = null, CancellationToken ct = default) { Trace?.Record($"{TraceName}.dead-letter", ct); DeadLetterCalls++; LastDeadLetterReason = reason; LastDeadLetterException = ex; return ThrowOnDeadLetter is not null ? Task.FromException(ThrowOnDeadLetter) : Task.CompletedTask; }
         public Task BlockSession(CancellationToken ct = default) { Trace?.Record($"{TraceName}.block", ct); BlockSessionCalls++; return ThrowOnBlockSession is not null ? Task.FromException(ThrowOnBlockSession) : Task.CompletedTask; }
         public Task UnblockSession(CancellationToken ct = default) { Trace?.Record($"{TraceName}.unblock", ct); UnblockSessionCalls++; return ThrowOnUnblockSession is not null ? Task.FromException(ThrowOnUnblockSession) : Task.CompletedTask; }
         public Task<bool> IsSessionBlocked(CancellationToken ct = default) => Task.FromResult(!string.IsNullOrEmpty(BlockedByEventId));

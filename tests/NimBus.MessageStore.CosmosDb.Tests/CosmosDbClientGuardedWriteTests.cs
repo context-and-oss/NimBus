@@ -142,7 +142,7 @@ public sealed class CosmosDbClientGuardedWriteTests
     [TestMethod]
     public async Task An_unguarded_write_still_upserts_without_reading()
     {
-        // CLI and test seeds carry MessageType.Unknown; terminal writes are unguarded too.
+        // CLI and test seeds carry MessageType.Unknown.
         var adapter = new RecordingCosmosClientAdapter();
         var container = adapter.Container(EndpointId);
         var client = new CosmosDbClient(adapter);
@@ -167,6 +167,76 @@ public sealed class CosmosDbClientGuardedWriteTests
         Assert.IsFalse(applied);
         Assert.AreEqual(1, container.ReadCount);
         Assert.AreEqual(0, container.UpsertedItems.Count);
+    }
+
+    [TestMethod]
+    public async Task A_repeated_terminal_response_is_refused_without_writing()
+    {
+        var adapter = new RecordingCosmosClientAdapter();
+        var container = adapter.Container(EndpointId);
+        container.EnqueueRead(RowId, "Completed", Row(MessageType.ResolutionResponse, "rsp-2", parentMessageId: "retry-2"), "etag-1",
+            deleted: true, appliedTerminalMessageIds: ["err-1", "rsp-2"]);
+        var client = new CosmosDbClient(adapter);
+
+        var applied = await client.UploadFailedMessage(EventId, SessionId, EndpointId,
+            Row(MessageType.ErrorResponse, "err-1", parentMessageId: "req-1"));
+
+        Assert.IsFalse(applied, "a late copy of an applied ErrorResponse must be refused");
+        Assert.AreEqual(1, container.ReadCount);
+        Assert.AreEqual(0, container.UpsertedItems.Count, "a refused write must not touch the row");
+    }
+
+    [TestMethod]
+    public async Task A_terminal_response_replace_carries_the_ETag_and_appends_its_id()
+    {
+        var adapter = new RecordingCosmosClientAdapter();
+        var container = adapter.Container(EndpointId);
+        container.EnqueueRead(RowId, "Failed", Row(MessageType.ErrorResponse, "err-1", parentMessageId: "req-1"), "etag-3",
+            appliedTerminalMessageIds: ["err-1"]);
+        var client = new CosmosDbClient(adapter);
+
+        var applied = await client.UploadCompletedMessage(EventId, SessionId, EndpointId,
+            Row(MessageType.ResolutionResponse, "rsp-2", parentMessageId: "retry-2"));
+
+        Assert.IsTrue(applied);
+        Assert.AreEqual("etag-3", container.CapturedRequestOptions.Single()!.IfMatchEtag);
+        var document = container.SingleUpsertedDocument();
+        CollectionAssert.AreEqual(new[] { "err-1", "rsp-2" },
+            document["appliedTerminalMessageIds"]!.ToObject<string[]>());
+        Assert.AreEqual(true, document["deleted"]!.ToObject<bool>(), "a Completed row keeps the settled shape");
+    }
+
+    [TestMethod]
+    public async Task A_first_terminal_response_is_created_with_its_id()
+    {
+        var adapter = new RecordingCosmosClientAdapter();
+        var container = adapter.Container(EndpointId);
+        container.EnqueueReadFailure(RecordingCosmosContainerAdapter.NotFound());
+        var client = new CosmosDbClient(adapter);
+
+        var applied = await client.UploadFailedMessage(EventId, SessionId, EndpointId,
+            Row(MessageType.ErrorResponse, "err-1", parentMessageId: "req-1"));
+
+        Assert.IsTrue(applied);
+        var created = Newtonsoft.Json.Linq.JObject.Parse(Newtonsoft.Json.JsonConvert.SerializeObject(container.CreatedItems.Single()));
+        CollectionAssert.AreEqual(new[] { "err-1" }, created["appliedTerminalMessageIds"]!.ToObject<string[]>());
+    }
+
+    [TestMethod]
+    public async Task A_guarded_non_terminal_write_keeps_the_applied_ids()
+    {
+        var adapter = new RecordingCosmosClientAdapter();
+        var container = adapter.Container(EndpointId);
+        container.EnqueueRead(RowId, "Failed", Row(MessageType.ErrorResponse, "err-1", parentMessageId: "req-1"), "etag-1",
+            appliedTerminalMessageIds: ["err-1"]);
+        var client = new CosmosDbClient(adapter);
+
+        var applied = await client.UploadPendingMessage(EventId, SessionId, EndpointId,
+            Row(MessageType.ResubmissionRequest, "rs-2", parentMessageId: "err-1"));
+
+        Assert.IsTrue(applied);
+        CollectionAssert.AreEqual(new[] { "err-1" },
+            container.SingleUpsertedDocument()["appliedTerminalMessageIds"]!.ToObject<string[]>());
     }
 
     private static UnresolvedEvent Row(MessageType messageType, string lastMessageId, string? parentMessageId = null) => new()

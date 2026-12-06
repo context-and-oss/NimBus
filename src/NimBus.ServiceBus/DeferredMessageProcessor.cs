@@ -1,4 +1,6 @@
 using Azure.Messaging.ServiceBus;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NimBus.Core.Diagnostics;
 using NimBus.Core.Messages;
 using System;
@@ -21,6 +23,7 @@ public class DeferredMessageProcessor : IDeferredMessageProcessor, IAsyncDisposa
     private readonly ServiceBusSenderCache _senders;
     private volatile bool _disposed;
     private readonly string _deferredSubscriptionName;
+    private readonly ILogger _logger;
     private const int BatchSize = 100;
 
     // A session receiver, unlike a session processor, never renews its session lock, and the
@@ -28,11 +31,29 @@ public class DeferredMessageProcessor : IDeferredMessageProcessor, IAsyncDisposa
     // left, which covers the 5 s receive wait and a replay's send and completion.
     private static readonly TimeSpan SessionLockRenewalMargin = TimeSpan.FromSeconds(10);
 
+    /// <summary>
+    /// Creates a processor that writes no logs.
+    /// </summary>
+    /// <param name="serviceBusClient">Client that accepts the deferred session and republishes replays; not disposed by the processor.</param>
+    /// <param name="deferredSubscriptionName">The session-enabled parking subscription; defaults to <c>Deferred</c> (<see cref="NimBus.Core.Messages.Constants.DeferredSubscriptionName"/>).</param>
     public DeferredMessageProcessor(ServiceBusClient serviceBusClient, string? deferredSubscriptionName = null)
+        : this(serviceBusClient, deferredSubscriptionName, null)
+    {
+    }
+
+    /// <summary>
+    /// Creates a processor that logs to <paramref name="logger"/>, such as the Error written
+    /// when a session stays locked by another receiver through every drain retry.
+    /// </summary>
+    /// <param name="serviceBusClient">Client that accepts the deferred session and republishes replays; not disposed by the processor.</param>
+    /// <param name="deferredSubscriptionName">The session-enabled parking subscription; defaults to <c>Deferred</c> (<see cref="NimBus.Core.Messages.Constants.DeferredSubscriptionName"/>).</param>
+    /// <param name="logger">Logger; <see langword="null"/> writes no logs.</param>
+    public DeferredMessageProcessor(ServiceBusClient serviceBusClient, string? deferredSubscriptionName, ILogger? logger)
     {
         _serviceBusClient = serviceBusClient ?? throw new ArgumentNullException(nameof(serviceBusClient));
         _senders = new ServiceBusSenderCache(_serviceBusClient);
         _deferredSubscriptionName = deferredSubscriptionName ?? Constants.DeferredSubscriptionName;
+        _logger = logger ?? NullLogger.Instance;
     }
 
     /// <summary>
@@ -66,8 +87,34 @@ public class DeferredMessageProcessor : IDeferredMessageProcessor, IAsyncDisposa
     /// The drain stops early when the endpoint parks one of its replays again, because the
     /// session is blocked again; that copy and everything after it stay parked for the next
     /// unblock.
+    /// <para>When another receiver holds the session, nothing is replayed: a retry trigger is
+    /// scheduled as for <see cref="DrainDeferredSessionAsync"/> with no retries carried, and the
+    /// method returns normally.</para>
     /// </summary>
-    public async Task ProcessDeferredMessagesAsync(string sessionId, string topicName, CancellationToken cancellationToken = default)
+    public Task ProcessDeferredMessagesAsync(string sessionId, string topicName, CancellationToken cancellationToken = default) =>
+        DrainDeferredSessionAsync(sessionId, topicName, 0, cancellationToken);
+
+    /// <summary>
+    /// Drains the session like <see cref="ProcessDeferredMessagesAsync"/>. When another receiver
+    /// holds the session (<see cref="ServiceBusFailureReason.SessionCannotBeLocked"/>), nothing
+    /// is replayed: below <see cref="DeferredDrainRetry.MaxRetries"/> a new drain trigger for
+    /// the session is scheduled on <paramref name="topicName"/>
+    /// <see cref="DeferredDrainRetry.RetryDelay"/> later, carrying
+    /// <paramref name="contendedRetries"/> + 1, and <see cref="DeferredDrainOutcome.RetryScheduled"/>
+    /// is returned; at the bound one Error is logged and <see cref="DeferredDrainOutcome.SessionBusy"/>
+    /// is returned. If scheduling the retry fails, the exception propagates so the current
+    /// trigger is redelivered rather than completed.
+    /// </summary>
+    /// <param name="sessionId">The session ID to process deferred messages for.</param>
+    /// <param name="topicName">The endpoint topic to re-publish messages to.</param>
+    /// <param name="contendedRetries">Retries the current trigger already carries; 0 for a first attempt.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Whether the session was drained, a retry was scheduled, or the retries ran out.</returns>
+    public async Task<DeferredDrainOutcome> DrainDeferredSessionAsync(
+        string sessionId,
+        string topicName,
+        int contendedRetries,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrEmpty(sessionId))
             throw new ArgumentException("Session ID is required", nameof(sessionId));
@@ -94,10 +141,18 @@ public class DeferredMessageProcessor : IDeferredMessageProcessor, IAsyncDisposa
             }
             catch (ServiceBusException ex) when (ex.Reason == ServiceBusFailureReason.SessionCannotBeLocked)
             {
-                // No messages for this session - nothing to process. Graceful no-op:
-                // the span ends as Ok with batch_size=0 in the finally block below.
-                replaySpan?.SetStatus(ActivityStatusCode.Ok);
-                return;
+                // Another receiver holds the session lock (an empty session can be accepted, so
+                // this does not mean nothing is parked): typically a drain on another replica
+                // that is finishing. A message parked after its last receive would stay parked,
+                // so the drain is retried by a scheduled trigger rather than waited for here,
+                // which would hold the trigger processor's only slot.
+                var outcome = await HandleSessionHeldElsewhereAsync(sessionId, topicName, contendedRetries, cancellationToken)
+                    .ConfigureAwait(false);
+                if (outcome == DeferredDrainOutcome.RetryScheduled)
+                    replaySpan?.SetStatus(ActivityStatusCode.Ok);
+                else
+                    replaySpan?.SetStatus(ActivityStatusCode.Error, DeferredDrainRetry.SessionBusyReason);
+                return outcome;
             }
 
             await using (receiver)
@@ -175,6 +230,7 @@ public class DeferredMessageProcessor : IDeferredMessageProcessor, IAsyncDisposa
             }
 
             replaySpan?.SetStatus(ActivityStatusCode.Ok);
+            return DeferredDrainOutcome.Drained;
         }
         catch (Exception ex) when (replaySpan is not null)
         {
@@ -187,6 +243,40 @@ public class DeferredMessageProcessor : IDeferredMessageProcessor, IAsyncDisposa
             replaySpan?.SetTag(MessagingAttributes.NimBusDeferredBatchSize, totalReplayed);
         }
     }
+
+    private async Task<DeferredDrainOutcome> HandleSessionHeldElsewhereAsync(
+        string sessionId, string topicName, int contendedRetries, CancellationToken cancellationToken)
+    {
+        var retries = Math.Max(contendedRetries, 0);
+        if (retries >= DeferredDrainRetry.MaxRetries)
+        {
+            LogDeferredSessionBusy(_logger, topicName, sessionId, retries, null);
+            return DeferredDrainOutcome.SessionBusy;
+        }
+
+        // Scheduled before the current trigger is settled: if this throws, the trigger is
+        // abandoned and redelivered, so a drain may repeat but is never lost.
+        var retry = MessageHelper.ToServiceBusMessage(new Message
+        {
+            To = Constants.DeferredProcessorId,
+            SessionId = sessionId,
+            MessageType = MessageType.ProcessDeferredRequest,
+            MessageContent = new MessageContent(),
+            CorrelationId = Guid.NewGuid().ToString(),
+        });
+        retry.ApplicationProperties[DeferredDrainRetry.RetryCountPropertyName] = retries + 1;
+        await _senders.GetSender(topicName)
+            .ScheduleMessageAsync(retry, DateTimeOffset.UtcNow + DeferredDrainRetry.RetryDelay, cancellationToken)
+            .ConfigureAwait(false);
+        return DeferredDrainOutcome.RetryScheduled;
+    }
+
+    private static readonly Action<ILogger, string, string, int, Exception?> LogDeferredSessionBusy =
+        LoggerMessage.Define<string, string, int>(
+            LogLevel.Error,
+            new EventId(1, "DeferredSessionBusy"),
+            "Deferred drain for endpoint {Endpoint}, session {SessionId} gave up after {Retries} retries: another receiver held the Deferred session throughout. " +
+            "The trigger is dead-lettered as DeferredSessionBusy; messages parked for the session stay parked until the next drain.");
 
     // Without renewal a drain that outlasts the lock fails partway with SessionLockLost, and a
     // lock lost between a replay's send and its completion gets that message replayed twice.

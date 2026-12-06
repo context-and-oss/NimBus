@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -64,6 +64,7 @@ const segmentClass = (active: boolean) =>
 // agree on the same cut-offs.
 const SLOW_MS = 500;
 const OUTLIER_MS = 1000;
+const TOP_LATENCY_ROUTES = 10;
 
 // Design palette aligned with the Tailwind theme. Inlined as hex because
 // SVG fills don't resolve Tailwind CSS variables at parse time.
@@ -126,40 +127,67 @@ export default function Metrics() {
   const [byEventType, setByEventType] =
     useState<api.EventTypeTimeSeriesOverview | null>(null);
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [period, setPeriod] = useState<api.Period>(api.Period._1d);
   // A custom range replaces the period preset until a preset is picked again.
   const [range, setRange] = useState<TimeRange>();
+  const requestSeq = useRef(0);
 
   const { applied, applyFilters } = useUrlFilters(FILTER_DEFAULTS);
   const selectedTypes = applied.types;
   const filtered = selectedTypes.length > 0;
 
-  const fetchAll = useCallback(async (p: api.Period, r?: TimeRange) => {
+  useEffect(() => {
+    const requestId = ++requestSeq.current;
+    const controller = new AbortController();
+    const isStale = () =>
+      requestId !== requestSeq.current || controller.signal.aborted;
+
     setLoading(true);
-    try {
-      const client = new api.Client(api.CookieAuth());
-      const from = r ? moment(r.from) : undefined;
-      const to = r ? moment(r.to) : undefined;
+    setLoadError(null);
+
+    const http = {
+      fetch: (url: RequestInfo, init?: RequestInit) =>
+        window.fetch(url, { ...init, signal: controller.signal }),
+    };
+    const client = new api.Client(api.CookieAuth(), undefined, http);
+    const from = range ? moment(range.from) : undefined;
+    const to = range ? moment(range.to) : undefined;
+
+    void (async () => {
+      let overviewFailed = false;
       const [o, l, t, e] = await Promise.all([
-        client.getMetricsOverview(p, from, to),
-        client.getMetricsLatency(p, from, to).catch(() => null),
-        client.getMetricsTimeseries(p, from, to).catch(() => null),
-        client.getMetricsTimeseriesByEventtype(p, from, to).catch(() => null),
+        client.getMetricsOverview(period, from, to).catch((err) => {
+          if (!isStale()) {
+            overviewFailed = true;
+            console.error("Failed to load metrics overview", err);
+          }
+          return null;
+        }),
+        client.getMetricsLatency(period, from, to).catch(() => null),
+        client.getMetricsTimeseries(period, from, to).catch(() => null),
+        client
+          .getMetricsTimeseriesByEventtype(period, from, to)
+          .catch(() => null),
       ]);
-      setOverview(o);
+
+      if (isStale()) return;
+      if (o !== null) setOverview(o);
       setLatency(l);
       setTimeseries(t);
       setByEventType(e);
-    } catch (err) {
-      console.error("Failed to load metrics", err);
-    } finally {
+      if (overviewFailed) {
+        setLoadError("Could not load metrics overview for this time window.");
+      }
+      setHasLoaded(true);
       setLoading(false);
-    }
-  }, []);
+    })();
 
-  useEffect(() => {
-    void fetchAll(period, range);
-  }, [period, range, fetchAll]);
+    return () => {
+      controller.abort();
+    };
+  }, [period, range]);
 
   const preset = PERIODS.find((p) => p.value === period);
   const periodLabel = range ? formatRange(range) : (preset?.label ?? "");
@@ -257,6 +285,14 @@ export default function Metrics() {
         };
       });
   }, [latency, isInScope]);
+
+  const topLatRows: LatRow[] = useMemo(
+    () =>
+      [...latRows]
+        .sort((a, b) => b.procMax - a.procMax || b.totalAvg - a.totalAvg)
+        .slice(0, TOP_LATENCY_ROUTES),
+    [latRows],
+  );
 
   const latencyKpis = useMemo(() => {
     if (latRows.length === 0) {
@@ -374,7 +410,26 @@ export default function Metrics() {
               onClick={() => applyFilters({ ...applied, types: [] })}
             />
           )}
+          {loading && hasLoaded && (
+            <span
+              className="inline-flex items-center gap-1.5 text-xs text-muted-foreground ml-auto"
+              role="status"
+              aria-live="polite"
+            >
+              <Spinner size="sm" />
+              Updating…
+            </span>
+          )}
         </div>
+
+        {loadError && (
+          <div
+            role="alert"
+            className="rounded-nb-md border border-status-danger/30 bg-status-danger-50 px-3 py-2 text-xs text-status-danger-ink"
+          >
+            {loadError}
+          </div>
+        )}
 
         {/* KPI strip — 5 hero numbers. Latency is hoisted out of the bottom
             table and into the headline so the question "is anything slow?"
@@ -382,9 +437,9 @@ export default function Metrics() {
         <StatRow columns={5}>
           <StatTile
             label="Total Messages"
-            value={loading ? "—" : formatNumber(totals.total)}
+            value={!hasLoaded && loading ? "—" : formatNumber(totals.total)}
             delta={
-              loading
+              !hasLoaded && loading
                 ? undefined
                 : totals.total === 0
                   ? "no traffic yet"
@@ -394,9 +449,11 @@ export default function Metrics() {
           />
           <StatTile
             label="Failure Rate"
-            value={loading ? "—" : `${totals.failureRate.toFixed(2)}%`}
+            value={
+              !hasLoaded && loading ? "—" : `${totals.failureRate.toFixed(2)}%`
+            }
             delta={
-              loading
+              !hasLoaded && loading
                 ? undefined
                 : totals.failed === 0
                   ? `all clear · ${periodLabel}`
@@ -406,9 +463,11 @@ export default function Metrics() {
           />
           <StatTile
             label="Avg Latency"
-            value={loading ? "—" : formatMs(latencyKpis.avgProc)}
+            value={
+              !hasLoaded && loading ? "—" : formatMs(latencyKpis.avgProc)
+            }
             delta={
-              loading
+              !hasLoaded && loading
                 ? undefined
                 : latencyKpis.totalRoutes === 0
                   ? "no samples"
@@ -418,9 +477,11 @@ export default function Metrics() {
           />
           <StatTile
             label="Max Latency"
-            value={loading ? "—" : formatMs(latencyKpis.maxProc)}
+            value={
+              !hasLoaded && loading ? "—" : formatMs(latencyKpis.maxProc)
+            }
             delta={
-              loading
+              !hasLoaded && loading
                 ? undefined
                 : latencyKpis.maxProc === 0
                   ? "no samples"
@@ -433,14 +494,14 @@ export default function Metrics() {
           <StatTile
             label="Outliers"
             value={
-              loading
+              !hasLoaded && loading
                 ? "—"
                 : latencyKpis.outliers === 0
                   ? "0"
                   : formatNumber(latencyKpis.outliers)
             }
             delta={
-              loading
+              !hasLoaded && loading
                 ? undefined
                 : latencyKpis.outliers === 0
                   ? `under ${formatMs(OUTLIER_MS)} · ${periodLabel}`
@@ -450,12 +511,17 @@ export default function Metrics() {
           />
         </StatRow>
 
-        {loading ? (
+        {!hasLoaded && loading ? (
           <div className="flex justify-center items-center py-20">
             <Spinner size="lg" />
           </div>
         ) : (
-          <>
+          <div
+            className={cn(
+              "flex flex-col w-full gap-4 transition-opacity",
+              loading && "opacity-65",
+            )}
+          >
             {/* Activity chart — Published next to Handled + Failed per
                 bucket, on a shared axis (design §03 · pin 2). */}
             <ChartCard
@@ -509,21 +575,25 @@ export default function Metrics() {
               </ChartCard>
             </div>
 
-            {/* Latency by route — single row per route with a queue/processing
-                ratio bar so the operator can tell "scale subscribers" from
-                "profile the handler" at a glance (design §03 · pin 5). */}
+            {/* Latency by route — top 10 routes with a queue/processing ratio
+                bar so the operator can tell "scale subscribers" from "profile
+                the handler" at a glance (design §03 · pin 5). */}
             <ChartCard
               title="Latency by route"
-              meta="queue + processing · sorted by max desc"
+              meta={
+                latRows.length > TOP_LATENCY_ROUTES
+                  ? `top ${TOP_LATENCY_ROUTES} of ${formatNumber(latRows.length)} · queue + processing · sorted by max desc`
+                  : `top ${TOP_LATENCY_ROUTES} · queue + processing · sorted by max desc`
+              }
             >
-              {latRows.length === 0 ? (
+              {topLatRows.length === 0 ? (
                 <EmptyState
                   icon="—"
                   title="No latency samples in this window"
                   description="Latency is recorded when handlers complete. Try a wider time range."
                 />
               ) : (
-                <LatencyTable rows={latRows} />
+                <LatencyTable rows={topLatRows} />
               )}
             </ChartCard>
 
@@ -533,7 +603,7 @@ export default function Metrics() {
               periodLabel={periodLabel}
               selectedTypes={selectedTypes}
             />
-          </>
+          </div>
         )}
       </div>
     </Page>
@@ -837,12 +907,6 @@ interface LatRow {
 }
 
 const LatencyTable: React.FC<{ rows: LatRow[] }> = ({ rows }) => {
-  // Sort by max desc by default — the worst route should sit on top so a
-  // glance answers "is there an outlier?".
-  const sorted = useMemo(
-    () => [...rows].sort((a, b) => b.procMax - a.procMax),
-    [rows],
-  );
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-[12.5px] tabular-nums border-collapse">
@@ -869,7 +933,7 @@ const LatencyTable: React.FC<{ rows: LatRow[] }> = ({ rows }) => {
           </tr>
         </thead>
         <tbody>
-          {sorted.map((r, i) => {
+          {rows.map((r, i) => {
             const isOutlier = r.procMax >= OUTLIER_MS;
             const isSlow = !isOutlier && r.procAvg >= SLOW_MS;
             return (

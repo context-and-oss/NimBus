@@ -34,7 +34,7 @@ item lists where the problem is, what goes wrong, and the suggested fix.
 |----|----------|---------|-------|---------------|
 | R1 | Medium | The inbox purge removes at most 1,000 rows per hourly tick. An endpoint receiving more than about 0.28 msg/s grows without bound. | `src/NimBus.SDK/Hosting/InboxPurgeHostedService.cs:63`, `SqlServerInbox.cs:147`, `AzureTableInbox.cs:10` | Keep purging while a call returns a full batch, within a time budget, until cancelled. |
 | R2 | Low | The retry delay `BaseDelay.Ticks * (long)Math.Pow(2, n)` is unchecked. A large `MaxRetries` wraps it negative, which skips the `MaxDelay` clamp. | `src/NimBus.Core/Messages/RetryPolicy.cs:61` | Use a saturating multiply, or clamp the exponent. |
-| R3 | Low | When two drains run at once, the second treats `SessionCannotBeLocked` as "nothing to drain". This is already known. | `DeferredMessageDispatcher.cs:89` | Tracked in `2026-10-21-session-order-after-unblock.md` §Costs. |
+| R3 | Low | **Resolved** (AF-265, Maturity 4b). When two drains ran at once, the second treated `SessionCannotBeLocked` as "nothing to drain". `SessionCannotBeLocked` means another receiver holds the session (an empty session can be accepted), so `DeferredMessageProcessor` now schedules a retry trigger 10 s later, carrying a retry count, and the trigger is dead-lettered as `DeferredSessionBusy` with one Error after 30 retries (5 minutes). | `DeferredMessageProcessor.cs`, `DeferredMessageDispatcher.cs` | Resolved: retry on contention via `IDeferredMessageProcessor.DrainDeferredSessionAsync`; covered by unit tests and the emulator test `DeferredDrainContentionTests`. |
 
 ## Performance
 

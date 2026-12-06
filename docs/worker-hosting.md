@@ -234,6 +234,13 @@ over. The host then stops the receiver:
   message is redelivered.
 - The processor waits for in-flight handlers before it closes.
 
+The receiver's `StopAsync` does the waiting. It stops the Service Bus session
+processor and then disposes it, once, under the host's shutdown token, and returns
+only when in-flight handlers have returned and their settlement has finished. If the
+host's shutdown deadline passes first, the receiver stops waiting, logs a Warning
+that names the topic and the subscription, and returns; the stop and disposal it
+started finish in the background.
+
 [Settlement and receiver shutdown](message-flows.md#settlement-and-receiver-shutdown)
 covers the mechanics. Both the .NET host's `ShutdownTimeout` and the Container
 App's termination grace period default to 30 seconds. Raise both when a handler

@@ -32,6 +32,10 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
     private readonly InMemoryAlertRuleStore _alertRules = new();
 
     private readonly ConcurrentDictionary<(string Endpoint, string EventId, string Session), UnresolvedEvent> _events = new();
+    // StaleWriteGuard's applied terminal-response ids per row. Read and written only by Upsert,
+    // under _statusWriteLock, so the decision and the list stay one step.
+    private readonly Dictionary<(string Endpoint, string EventId, string Session), IReadOnlyList<string>> _appliedTerminalIds = new();
+    private readonly object _statusWriteLock = new();
     // Rows archived by TryArchiveUnresolvedEvent, kept so TryRestoreArchivedEvent can put them back.
     private readonly ConcurrentDictionary<(string Endpoint, string EventId, string Session), UnresolvedEvent> _archived = new();
     private readonly ConcurrentDictionary<(string EventId, string MessageId), MessageEntity> _messages = new();
@@ -85,7 +89,9 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
         // invocation's value is committed — so both branches assign the flag unconditionally and
         // the winning call is the one that decides. Setting it only on the applied branch would
         // report a refusal as applied after a lost CAS.
+        var key = Key(endpointId, eventId, sessionId);
         var applied = false;
+        IReadOnlyList<string>? basis = null;
 
         UnresolvedEvent Stamp()
         {
@@ -98,19 +104,40 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
             return content;
         }
 
-        _events.AddOrUpdate(
-            Key(endpointId, eventId, sessionId),
-            _ => Stamp(),
-            (_, existing) =>
-            {
-                if (StaleWriteGuard.Allows(status, content, existing))
+        lock (_statusWriteLock)
+        {
+            _events.AddOrUpdate(
+                key,
+                _ =>
                 {
+                    basis = null;
                     return Stamp();
-                }
+                },
+                (_, existing) =>
+                {
+                    basis = _appliedTerminalIds.GetValueOrDefault(key);
+                    if (StaleWriteGuard.Allows(status, content, existing, basis))
+                    {
+                        return Stamp();
+                    }
 
-                applied = false;
-                return existing;
-            });
+                    applied = false;
+                    return existing;
+                });
+
+            if (applied)
+            {
+                var recorded = StaleWriteGuard.RecordTerminalResponse(status, content, basis);
+                if (recorded is null)
+                {
+                    _appliedTerminalIds.Remove(key);
+                }
+                else
+                {
+                    _appliedTerminalIds[key] = recorded;
+                }
+            }
+        }
 
         return Task.FromResult(applied);
     }
