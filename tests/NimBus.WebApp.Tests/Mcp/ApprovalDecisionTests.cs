@@ -447,6 +447,9 @@ public class ApprovalDecisionTests
         await using var _ = host;
         var store = host.Get<InMemoryMessageStore>();
         var row = (await store.GetEvent(Crm, "evt-1"))!;
+        // A later attempt's response: its own message id, as the Resolver would record it.
+        row.MessageType = NimBus.Core.Messages.MessageType.ResolutionResponse;
+        row.LastMessageId = "rsp-evt-1";
         await store.UploadCompletedMessage("evt-1", row.SessionId!, Crm, row);
 
         await RunWorkerAsync(host, checkMessages: false);
