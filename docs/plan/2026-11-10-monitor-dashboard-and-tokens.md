@@ -34,7 +34,7 @@ deleting tokens that are already revoked or expired (so the list does not grow f
 | Counts per minute and per hour | `IMetricsStore.GetTimeSeriesMetrics(from, to, substringLength, bucketLabel)`: 16 = minute, 13 = hour. Fleet-wide only. "Failed" here counts `ErrorResponse` messages, i.e. failed attempts, not the unresolved state |
 | Per-endpoint published, handled, failed | `IMetricsStore.GetEndpointMetrics(from, to)`. Published is keyed by the sender (`FromAddress`), handled and failed by the receiving endpoint (`SqlServerMetricsStore.cs:44-61`) |
 | Per-endpoint queue and processing time | `IMetricsStore.GetEndpointLatencyMetrics(from, to)`: count, average, min, max for each, counted independently. Percentiles are deliberately absent (`MetricsImplementation.cs:91-97`) |
-| Latency per time bucket | **Missing.** DIS branch `origin/alh/live-monitor` (in `c:\git\kl\DIS`) has `GetLatencyTimeSeriesMetrics` for Cosmos and SQL |
+| Latency per time bucket | **Missing.** DIS branch `origin/alh/live-monitor` has `GetLatencyTimeSeriesMetrics` for Cosmos and SQL |
 | Blocked sessions | **Missing.** The authoritative block is Service Bus session state (`src/NimBus.ServiceBus/SessionState.cs`). See decision 7 for what the store can and cannot tell |
 | Last heartbeat per endpoint | `IHeartbeatService.GetOverviewAsync()` returns it. The reader-level `/api/heartbeat/page` adds two history queries per call and is uncached |
 | Optional store capabilities | `ISubscriptionNotificationStore` and `IHeartbeatHistoryStore`: separate interfaces implemented by the provider aggregates and registered by casting the aggregate (`CosmosDbMessageStoreBuilderExtensions.cs:142-143`). Third-party providers that lack them keep compiling |

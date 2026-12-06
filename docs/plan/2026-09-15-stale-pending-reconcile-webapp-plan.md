@@ -3,8 +3,8 @@
 Date: 2026-09-15
 Spec: `docs/spec/032-stale-pending-reconcile/spec.md` — does not exist yet; step 0 writes it from the
 Design summary below. Parent: Spec 030 §9 (the repair procedure) and §12 item 2 (packaging, still open).
-Reference implementation: `C:\Git\EET\EET.Deploy\ops\stale-pending-repair\` (EET.Deploy branch
-`ops/stale-pending-repair`, commit f9aaee9) — a Cosmos-only console tool that implements §9 exactly,
+Reference implementation: the console tool written for the affected deployment, kept in that
+customer's deployment repository — a Cosmos-only console tool that implements §9 exactly,
 with 24 xunit tests and an emulator run. Its `RepairRules.cs` is the rule to port; its
 `CosmosRepairStore.ApplyAsync` is the Cosmos write to port.
 Branch: `feat/stale-pending-reconcile` off `feat/stale-write-guard` (needs `StaleWriteGuard`, the
@@ -157,7 +157,7 @@ preview refreshes. No per-row action on the endpoint page in v1 (Admin is the si
 
 ### 0. Spec 032
 - `docs/spec/032-stale-pending-reconcile/spec.md`, header per 030/031 (Status: proposed; Trigger: Spec 030
-  §9/§12 item 2 and the EET Nav09Endpoint incident; Baseline: `feat/stale-write-guard` head;
+  §9/§12 item 2 and the ErpEndpoint production incident; Baseline: `feat/stale-write-guard` head;
   Review status), sections: Incident recap (one paragraph, link 030 §1–2), Goals, Non-goals (no
   resubmit/skip, no free-form "mark Completed", no terminal-over-terminal repair, no SignalR push),
   Design (the four blocks above, verbatim), Interactions that must keep working (guard refusals after
@@ -359,8 +359,8 @@ preview refreshes. No per-row action on the endpoint page in v1 (Admin is the si
 - A per-row "Reconcile" action on the endpoint page and any Contributor-level access: v1 is a
   site-Owner Admin card like every other store-mutating operation.
 - Terminal-over-terminal repairs (Spec 030 §4) and rows whose history was purged.
-- The EET Nav09Endpoint production repair itself: prod runs 3.5.1/3.6.1 without this API, so the
-  EET.Deploy console tool remains the immediate path; the WebApp action covers everything from 3.7.0 on.
+- The ErpEndpoint production repair itself: prod runs 3.5.1/3.6.1 without this API, so the
+  customer's console tool remains the immediate path; the WebApp action covers everything from 3.7.0 on.
 
 ## Open decisions for the repo owner
 1. Verdict exposure: PascalCase enum names on the wire (as `ResolutionStatus`) vs camelCase (as the

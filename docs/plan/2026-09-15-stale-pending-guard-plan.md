@@ -149,6 +149,6 @@ only. Use `cd C:\Git\NimBus && dotnet …`.
 5. `docs: stale-write guard contract and flows` (7)
 
 ## Out of scope
-The production repair of the Nav09Endpoint rows (Spec 030 §9) runs after deployment, not from
+The production repair of the ErpEndpoint rows (Spec 030 §9) runs after deployment, not from
 this branch; the `nb container reconcile-stale-pending` verb is a separate decision. The
 capacity library / API / banner (Spec 031 §3.4) and bounded DLQ replay are separate follow-ups.
