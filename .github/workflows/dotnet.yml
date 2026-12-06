@@ -104,6 +104,7 @@ jobs:
         cache: npm
         cache-dependency-path: src/NimBus.WebApp/ClientApp/package-lock.json
     - name: WebApp client tests
+      id: frontend-test
       # The ClientApp's Vitest suite. It runs in this job, not its own, so the required "ci"
       # check covers it, and before the .NET build so a frontend failure shows up in minutes.
       # The generated API client (src/api-client/index.ts) is committed, so the tests do not
@@ -113,6 +114,17 @@ jobs:
       run: |
         npm --prefix src/NimBus.WebApp/ClientApp ci
         npm --prefix src/NimBus.WebApp/ClientApp run test:ci -- --reporter=default
+    - name: Frontend test summary
+      # Writes the Vitest JUnit counts and each failed test's name to the job summary page.
+      if: ${{ !cancelled() && (steps.frontend-test.outcome == 'success' || steps.frontend-test.outcome == 'failure') }}
+      run: python3 .github/scripts/junit-summary.py "Frontend tests (Vitest)" src/NimBus.WebApp/ClientApp/test-results.xml >> "$GITHUB_STEP_SUMMARY"
+    - name: Upload frontend test results
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: frontend-test-results
+        path: src/NimBus.WebApp/ClientApp/test-results.xml
+        if-no-files-found: ignore
     - name: Restore dependencies
       # Restore in Release: NuGet audit findings (NU1901-NU1904) are raised during
       # restore and are only promoted to errors under Release's TreatWarningsAsErrors.
