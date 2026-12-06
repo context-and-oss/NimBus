@@ -52,8 +52,9 @@ param identityAdminEmail string = ''
 param identityAdminPassword string = ''
 
 // Endpoint alert webhooks: the key each webhook subscription's signing secret is derived
-// from. Pass the same value as to deploy.core.bicep, on every deploy. Empty leaves alert
-// webhooks off: the WebApp then refuses webhook subscriptions.
+// from. Pass the same value as to deploy.core.bicep, on every deploy. Empty sets nothing: on
+// a first deployment alert webhooks stay off (the WebApp then refuses webhook subscriptions);
+// on a redeploy (webAppExists) the WebApp keeps its existing NimBus__Alerts__* settings.
 @secure()
 param alertWebhookSigningKey string = ''
 // Alert rules: the WebApp evaluates rules and calls their webhook targets, so it
@@ -62,8 +63,9 @@ param alertWebhookSigningKey string = ''
 param alertWebhookBearerTokens array = []
 
 // Alert rules mail their targets from the WebApp: the same SMTP settings as
-// deploy.core.bicep gives the Resolver. Off unless both alertMailSmtpHost and alertMailFrom
-// are set. Pass them on every deploy, like the Resolver's.
+// deploy.core.bicep gives the Resolver. Set only when both alertMailSmtpHost and alertMailFrom
+// are set; otherwise a redeploy (webAppExists) keeps the WebApp's existing values. Pass them
+// on every deploy, like the Resolver's, which loses them otherwise.
 param alertMailSmtpHost string = ''
 @minValue(1)
 @maxValue(65535)
@@ -436,9 +438,21 @@ module webAppSecrets 'templates/appSecrets.bicep' = {
 // would wipe them and take authentication down. They flow through the secure
 // settings object because AzureAd__ClientSecret must stay out of deployment
 // history; template-managed settings win on any future key collision.
+// NimBusIdentity__* and NimBus__* are carried forward the same way, whatever this
+// deployment's identity, alert or storage parameters: a redeploy without identity options
+// must keep NimBusIdentity__ConnectionString (the WebApp does not start without a sign-in
+// method), and NimBus__Retention__* is the only switch for SQL Server cleanup. They may hold
+// secrets (the identity connection string and bootstrap password, alert signing key and SMTP
+// password, operator-set SMTP passwords), so they also travel in the secure object. A key the
+// template sets in this deployment is left out here and takes the template's value: plain keys
+// through templateManagedKeys, secure keys because they follow preservedExistingSettings in
+// the union below. NimBus__Mcp__* stays on its plain path (preservedOperatorAppSettings), so
+// it is excluded here to keep every key single.
 var existingAppSettings = webAppExists ? list(resourceId('Microsoft.Web/sites/config', managementWebAppName, 'appsettings'), '2022-03-01').properties : {}
 var preservedExistingSettings = toObject(
-  filter(items(existingAppSettings), s => startsWith(s.key, 'AzureAd__') || startsWith(s.key, 'ServiceBusManagement__') || startsWith(s.key, 'Authorization__')),
+  filter(
+    items(existingAppSettings),
+    s => startsWith(s.key, 'AzureAd__') || startsWith(s.key, 'ServiceBusManagement__') || startsWith(s.key, 'Authorization__') || ((startsWith(s.key, 'NimBusIdentity__') || startsWith(s.key, 'NimBus__')) && !startsWith(s.key, 'NimBus__Mcp__') && !contains(templateManagedKeys, s.key))),
   s => s.key,
   s => s.value)
 
