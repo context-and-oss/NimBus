@@ -10,12 +10,12 @@ namespace NimBus.MessageStore.InMemory.Tests;
 /// <summary>
 /// The classification and projection rules, exercised on
 /// the incident shape of 2026-09-14 and on every neighbouring shape that must NOT be repaired.
-/// Ported from the EET.Deploy reference tool's RepairRulesTests.
+/// Ported from the RepairRulesTests of the console tool that repaired the affected deployment.
 /// </summary>
 [TestClass]
 public class StalePendingReconcilerTests
 {
-    private const string Endpoint = "Nav09Endpoint";
+    private const string Endpoint = "ErpEndpoint";
     private const string Producer = "CrmEndpoint";
     private const string ResolverId = "Resolver";
     private const string EventId = "0b89d545-0000-0000-0000-000000000001";
@@ -354,7 +354,7 @@ public class StalePendingReconcilerTests
     [TestMethod]
     public void EndpointComparison_IsCaseInsensitive()
     {
-        var response = Response("ok-1", ResponseAt, from: "nav09endpoint");
+        var response = Response("ok-1", ResponseAt, from: "erpendpoint");
         var staleCopy = Request("copy-1", StaleCopyAt);
         var row = RowWrittenBy(staleCopy);
 

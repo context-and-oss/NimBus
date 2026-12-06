@@ -60,7 +60,7 @@ public class ServiceBusSessionTests
         "Azure.Messaging.ServiceBus.ServiceBusException: The session lock was lost. Request a new session receiver. (SessionLockLost). " +
         "For troubleshooting information, see https://aka.ms/azsdk/net/servicebus/exceptions/troubleshoot. " +
         "---> Azure.Messaging.ServiceBus.ServiceBusException: The connection was inactive for more than the allowed 60000 milliseconds " +
-        "and is closed by container 'amqps://sb-eetdis-prod.servicebus.windows.net/-a7e5a1b8'. (GeneralError). " +
+        "and is closed by container 'amqps://sb-contoso-prod.servicebus.windows.net/-a7e5a1b8'. (GeneralError). " +
         "For troubleshooting information, see https://aka.ms/azsdk/net/servicebus/exceptions/troubleshoot. " +
         "--- End of inner exception stack trace --- at Azure.Messaging.ServiceBus.Amqp.AmqpReceiver.ExecuteRequest(TimeSpan timeout, AmqpRequestMessage amqpRequestMessage)";
 

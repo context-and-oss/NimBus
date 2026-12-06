@@ -103,7 +103,7 @@ public class ResolverStaleCopyTests
     [TestMethod]
     public async Task The_incident_order_leaves_the_row_Completed()
     {
-        // Nav09Endpoint, 2026-09-14: the Resolver handled the terminal response first and the
+        // The production incident of 2026-09-14: the Resolver handled the terminal response first and the
         // request copy — rescheduled five times by the Cosmos throttle path — second.
         var store = new InMemoryMessageStore();
         var service = new ResolverService(store, new RecordingNotifier());
