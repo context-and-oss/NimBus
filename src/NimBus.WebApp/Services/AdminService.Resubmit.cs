@@ -42,30 +42,36 @@ public partial class AdminService
     private static readonly OperatorCommandContext BulkResubmitCommand =
         new(OperatorChannel.WebApp, Reason: "Bulk resubmit from Operations");
 
-    public async Task<BulkOperationResult> BulkResubmitFailedAsync(string endpointId)
+    private const string ChangedSinceSelection = "changed since selection";
+
+    public async Task<BulkOperationResult> BulkResubmitFailedAsync(string endpointId, CancellationToken cancellationToken = default)
     {
         var operatorCommands = _operatorCommands
             ?? throw new InvalidOperationException($"Bulk resubmit needs an {nameof(IOperatorCommands)}.");
 
         var cutoff = DateTime.UtcNow.AddMinutes(-AgeThresholdMinutes);
 
-        // Collect every eligible event before mutating any row: archiving shifts offset-paged
-        // stores, which would skip rows past the first page (P7a).
-        var eventIds = new List<string>();
-        string? continuationToken = string.Empty;
+        // Select every eligible row, with the version it has now, before resubmitting any:
+        // archiving shifts offset-paged stores, which would skip rows past the first page (P7a).
+        // GetFailedEventsAcrossEndpoints leaves out archived rows on every provider, which the
+        // Cosmos DB filter search does not (P7b): an archived row would read as changed below.
+        var selected = new List<(string EventId, OperatorMessageVersion Version)>();
+        string? continuationToken = null;
         do
         {
-            var response = await _messageStore.GetEventsByFilter(
+            if (cancellationToken.IsCancellationRequested)
+                return new BulkOperationResult { Processed = 0, Succeeded = 0, Failed = 0, Errors = new List<string>() };
+
+            var response = await _messageStore.GetFailedEventsAcrossEndpoints(
                 new MessageStore.EventFilter
                 {
-                    EndPointId = endpointId,
                     ResolutionStatus = new List<string> { MessageStore.ResolutionStatus.Failed.ToString() }
                 },
-                continuationToken, PageSize);
+                new[] { endpointId }, continuationToken, PageSize);
 
-            eventIds.AddRange(response.Events
+            selected.AddRange(response.Events
                 .Where(ev => ev.UpdatedAt < cutoff)
-                .Select(ev => ev.EventId));
+                .Select(ev => (ev.EventId, OperatorMessageVersion.From(ev))));
 
             continuationToken = response.ContinuationToken;
         }
@@ -76,21 +82,27 @@ public partial class AdminService
         int stopRecorded = 0;
         var errors = new ConcurrentBag<string>();
 
-        // Per-event work (FindCurrentAsync + ResubmitAsync) is independent across distinct
-        // EventIds. Parallelize with a small concurrency cap so storage + Service Bus don't
-        // see a thundering herd, and cancel scheduling on a fatal refusal.
+        // Per-event work is independent across distinct EventIds. Parallelize with a small
+        // concurrency cap so storage + Service Bus don't see a thundering herd. The request token
+        // and a fatal refusal stop rows from starting; once a row starts, nothing cancels it, so
+        // a started row always ends with its audit row and its count.
         const int ResubmitConcurrency = 5;
         using var gate = new SemaphoreSlim(ResubmitConcurrency);
         using var stopCts = new CancellationTokenSource();
+        using var startCts = CancellationTokenSource.CreateLinkedTokenSource(stopCts.Token, cancellationToken);
 
-        await Task.WhenAll(eventIds.Select(async eventId =>
+        void Fail(string eventId, string detail)
         {
-            if (stopCts.IsCancellationRequested)
-                return;
+            Interlocked.Increment(ref failed);
+            errors.Add($"{eventId}: {detail}");
+        }
 
+        await Task.WhenAll(selected.Select(async row =>
+        {
+            var eventId = row.EventId;
             try
             {
-                await gate.WaitAsync(stopCts.Token);
+                await gate.WaitAsync(startCts.Token);
             }
             catch (OperationCanceledException)
             {
@@ -99,63 +111,63 @@ public partial class AdminService
 
             try
             {
-                if (stopCts.IsCancellationRequested)
+                if (startCts.IsCancellationRequested)
                     return;
 
+                // The row has started: from here on it runs to the end and is counted.
                 var lookup = await operatorCommands.FindCurrentAsync(endpointId, eventId);
-                var target = lookup.Target;
 
-                // Resolved, archived, or removed since it was collected: nothing left to do.
-                if (lookup.Status == OperatorCommandStatus.NotFound)
-                    return;
-
-                if (target == null)
+                // Gone, resolved, retried or otherwise moved on since selection: not this run's
+                // to resubmit, and not to be archived over its newer state.
+                if (lookup.Status is OperatorCommandStatus.NotFound or OperatorCommandStatus.Stale
+                    || (lookup.Target is { } current && !current.Version.Equals(row.Version)))
                 {
-                    Interlocked.Increment(ref failed);
-                    errors.Add($"{eventId}: {lookup.Status}");
+                    Fail(eventId, ChangedSinceSelection);
                     return;
                 }
 
-                // A row that moved on since it was read (another status, or a newer attempt inside
-                // the age threshold) is no longer eligible for this bulk resubmit.
-                if (target.Row.ResolutionStatus != MessageStore.ResolutionStatus.Failed
-                    || target.Row.UpdatedAt >= cutoff)
+                if (lookup.Target is not { } target)
                 {
+                    Fail(eventId, lookup.Status.ToString());
                     return;
                 }
 
-                if (stopCts.IsCancellationRequested)
+                if (!await HasReplayablePayloadAsync(target))
+                {
+                    Fail(eventId, "no event content");
                     return;
+                }
 
                 var result = await operatorCommands.ResubmitAsync(target, BulkResubmitCommand);
 
-                if (result.Status == OperatorCommandStatus.Accepted)
+                switch (result.Status)
                 {
-                    Interlocked.Increment(ref succeeded);
-                    return;
-                }
+                    case OperatorCommandStatus.Accepted:
+                        Interlocked.Increment(ref succeeded);
+                        return;
 
-                // These refuse every row alike, so stop instead of repeating the refusal per row.
-                if (result.Status is OperatorCommandStatus.AuditUnavailable or OperatorCommandStatus.Forbidden)
-                {
-                    await stopCts.CancelAsync();
-                    if (Interlocked.Exchange(ref stopRecorded, 1) == 0)
-                    {
+                    // Changed between the lookup and the coordinator's guarded claim.
+                    case OperatorCommandStatus.Stale:
+                        Fail(eventId, ChangedSinceSelection);
+                        return;
+
+                    // These refuse every row alike, so stop instead of repeating the refusal per row.
+                    case OperatorCommandStatus.AuditUnavailable or OperatorCommandStatus.Forbidden:
+                        await stopCts.CancelAsync();
                         Interlocked.Increment(ref failed);
-                        errors.Add($"Stopped after {Volatile.Read(ref succeeded)} of {eventIds.Count} events: {DescribeResubmitRefusal(result)}");
-                    }
+                        if (Interlocked.Exchange(ref stopRecorded, 1) == 0)
+                            errors.Add($"Stopped after {Volatile.Read(ref succeeded)} of {selected.Count} events: {DescribeResubmitRefusal(result)}");
+                        return;
 
-                    return;
+                    default:
+                        Fail(eventId, DescribeResubmitRefusal(result));
+                        return;
                 }
-
-                Interlocked.Increment(ref failed);
-                errors.Add($"{eventId}: {DescribeResubmitRefusal(result)}");
             }
             catch (Exception ex)
             {
                 LogResubmitFailed(ex, eventId);
-                Interlocked.Increment(ref failed);
-                errors.Add($"{eventId}: {ex.Message}");
+                Fail(eventId, ex.Message);
             }
             finally
             {
@@ -172,9 +184,22 @@ public partial class AdminService
         };
     }
 
+    // Whether ResubmitAsync has a payload to replay for the target: the latest request message
+    // with event JSON, otherwise the latest PendingHandoffResponse with event JSON, otherwise the
+    // target message's own. Only messages recorded under the target endpoint count.
+    private async Task<bool> HasReplayablePayloadAsync(OperatorCommandTarget target)
+    {
+        if (!string.IsNullOrEmpty(await OperatorCommandCoordinator.StoredPayloadAsync(_messageStore, target)))
+            return true;
+
+        var history = await _messageStore.GetEventHistory(target.EventId);
+        return history.Any(m => OperatorCommandCoordinator.IsRecordedUnder(m, target.EndpointId)
+            && m.MessageType == NimBus.Core.Messages.MessageType.PendingHandoffResponse
+            && !string.IsNullOrEmpty(m.MessageContent?.EventContent?.EventJson));
+    }
+
     private static string DescribeResubmitRefusal(OperatorCommandResult result) => result.Detail ?? result.Status switch
     {
-        OperatorCommandStatus.Stale => "changed while the resubmit ran, so it was not resubmitted",
         OperatorCommandStatus.Forbidden => "resubmitting needs the Contributor role on this endpoint",
         _ => result.Status.ToString(),
     };

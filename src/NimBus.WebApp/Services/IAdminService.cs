@@ -11,7 +11,16 @@ public interface IAdminService
     Task<TopologyAuditResult> AuditTopologyAsync(string endpointName);
     Task<TopologyCleanupResult> RemoveDeprecatedTopologyAsync(string endpointName);
     Task<BulkResubmitPreview> PreviewFailedMessagesAsync(string endpointId);
-    Task<BulkOperationResult> BulkResubmitFailedAsync(string endpointId);
+    /// <summary>
+    /// Resubmits the endpoint's eligible Failed rows through the operator command coordinator.
+    /// Each row is resubmitted only while it still has the version read when the run selected it.
+    /// </summary>
+    /// <param name="endpointId">The endpoint whose Failed rows to resubmit.</param>
+    /// <param name="cancellationToken">
+    /// Stops the run from starting further rows; rows already started finish, and the partial
+    /// counts are returned rather than an exception thrown.
+    /// </param>
+    Task<BulkOperationResult> BulkResubmitFailedAsync(string endpointId, System.Threading.CancellationToken cancellationToken = default);
     Task<int> GetDeadLetteredCountAsync(string endpointId);
     /// <summary>
     /// What the dead-letter queue of the endpoint's own subscription holds, or null when Service Bus

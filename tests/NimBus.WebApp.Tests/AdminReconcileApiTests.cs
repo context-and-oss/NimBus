@@ -185,7 +185,7 @@ public sealed class AdminReconcileApiTests
         public Task<TopologyAuditResult> AuditTopologyAsync(string endpointName) => Unexpected<TopologyAuditResult>();
         public Task<TopologyCleanupResult> RemoveDeprecatedTopologyAsync(string endpointName) => Unexpected<TopologyCleanupResult>();
         public Task<BulkResubmitPreview> PreviewFailedMessagesAsync(string endpointId) => Unexpected<BulkResubmitPreview>();
-        public Task<BulkOperationResult> BulkResubmitFailedAsync(string endpointId) => Unexpected<BulkOperationResult>();
+        public Task<BulkOperationResult> BulkResubmitFailedAsync(string endpointId, System.Threading.CancellationToken cancellationToken) => Unexpected<BulkOperationResult>();
         public Task<int> GetDeadLetteredCountAsync(string endpointId) => Unexpected<int>();
         public Task<DeadLetterQueueCounts?> GetDeadLetterQueueCountsAsync(string endpointId) => Unexpected<DeadLetterQueueCounts?>();
         public Task<BulkOperationResult> DeleteDeadLetteredAsync(string endpointId) => Unexpected<BulkOperationResult>();

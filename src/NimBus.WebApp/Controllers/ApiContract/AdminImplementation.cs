@@ -36,6 +36,7 @@ public partial class AdminImplementation : IAdminApiController
     private readonly ICosmosContainerAdmin? _containerAdmin;
     private readonly IAuditSettingsProvider? _auditSettings;
     private readonly ISessionStateService? _sessionStates;
+    private readonly BulkResubmitGuard _bulkResubmitGuard;
 
     public AdminImplementation(
         IHttpContextAccessor contextAccessor,
@@ -49,7 +50,8 @@ public partial class AdminImplementation : IAdminApiController
         ILogger<AdminImplementation>? logger = null,
         ICosmosContainerAdmin? containerAdmin = null,
         IAuditSettingsProvider? auditSettings = null,
-        ISessionStateService? sessionStates = null)
+        ISessionStateService? sessionStates = null,
+        BulkResubmitGuard? bulkResubmitGuard = null)
     {
         _adminService = adminService;
         _subscriptionAdminService = subscriptionAdminService;
@@ -63,6 +65,7 @@ public partial class AdminImplementation : IAdminApiController
         _containerAdmin = containerAdmin;
         _auditSettings = auditSettings;
         _sessionStates = sessionStates;
+        _bulkResubmitGuard = bulkResubmitGuard ?? BulkResubmitGuard.Shared;
     }
 
     public async Task<ActionResult<PlatformConfig>> GetAdminPlatformConfigAsync()
@@ -157,7 +160,26 @@ public partial class AdminImplementation : IAdminApiController
         if (!EndpointVerificationService.EndpointExists(_platform, endpointId))
             return new NotFoundObjectResult("Endpoint not found");
 
-        var result = await _adminService.BulkResubmitFailedAsync(endpointId);
+        // One run per endpoint at a time: an overlapping run would publish the same resubmissions
+        // twice. The lease covers the run's in-flight rows and its summary audit row.
+        using var lease = _bulkResubmitGuard.TryEnter(endpointId);
+        if (lease == null)
+        {
+            return new ObjectResult(new ManagementApi.ProblemDetails
+            {
+                Status = StatusCodes.Status409Conflict,
+                Title = "Conflict",
+                Detail = $"A bulk resubmit for {endpointId} is already running. Try again when it has finished.",
+            })
+            {
+                StatusCode = StatusCodes.Status409Conflict,
+                ContentTypes = { "application/problem+json" },
+            };
+        }
+
+        // A cancelled request stops the run from starting further rows and returns its partial
+        // counts; the summary audit row is written regardless, so it takes no request token.
+        var result = await _adminService.BulkResubmitFailedAsync(endpointId, _context.RequestAborted);
         await _auditLogService.LogAuditAsync(MessageAuditType.Resubmit, _context,
             endpointId: endpointId,
             data: JsonConvert.SerializeObject(new

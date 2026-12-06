@@ -3272,6 +3272,14 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
+        '409':
+          description: >-
+            A bulk resubmit for this endpoint is already running in this WebApp
+            instance. Nothing was processed.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
   '/api/v1/admin/endpoint/{endpointId}/deadlettered-preview':
     parameters:
       - schema:
