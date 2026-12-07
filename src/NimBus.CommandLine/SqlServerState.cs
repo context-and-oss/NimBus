@@ -60,7 +60,7 @@ internal sealed record SqlServerState(
             {
                 "sql", "server", "list",
                 "--resource-group", resourceGroupName,
-                "--query", $"[?name=='{serverName}'].{{name:name, location:location}}",
+                "--query", $"[?name=='{serverName}'].{{name:name, location:location, entraOnly:administrators.azureAdOnlyAuthentication}}",
                 "--output", "json",
             },
             $"Could not read the SQL server '{serverName}'",
@@ -80,20 +80,20 @@ internal sealed record SqlServerState(
             ? locationElement.GetString()
             : null;
 
-        using var adOnly = await ReadJsonAsync(
-            az,
-            new[] { "sql", "server", "ad-only-auth", "get", "--resource-group", resourceGroupName, "--name", serverName, "--output", "json" },
-            $"Could not read whether the SQL server '{serverName}' accepts SQL logins",
-            cancellationToken).ConfigureAwait(false);
-        var adOnlyElement = adOnly.RootElement.ValueKind == JsonValueKind.Array && adOnly.RootElement.GetArrayLength() > 0
-            ? adOnly.RootElement[0]
-            : adOnly.RootElement;
-        if (adOnlyElement.ValueKind != JsonValueKind.Object
-            || !adOnlyElement.TryGetProperty("azureAdOnlyAuthentication", out var adOnlyValue)
-            || adOnlyValue.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+        // The server's administrators block says whether it refuses SQL logins. A server that
+        // never had an Entra administrator has no block, which the query answers with null, and
+        // accepts SQL logins: that is every server deployed with the admin login and password,
+        // until its first run that adds the administrator. 'az sql server ad-only-auth get' cannot
+        // be asked instead, because it fails on such a server with ResourceNotFound. Null is safe
+        // to read as "accepts SQL logins": Azure reports true on every server that refuses them.
+        var entraOnly = server.ValueKind == JsonValueKind.Object && server.TryGetProperty("entraOnly", out var entraOnlyValue)
+            ? entraOnlyValue.ValueKind
+            : JsonValueKind.Null;
+        if (server.ValueKind != JsonValueKind.Object
+            || entraOnly is not (JsonValueKind.True or JsonValueKind.False or JsonValueKind.Null))
         {
             throw new CommandException(
-                $"Could not read whether the SQL server '{serverName}' accepts SQL logins: 'az sql server ad-only-auth get' returned an unexpected answer. Nothing was deployed.");
+                $"Could not read whether the SQL server '{serverName}' accepts SQL logins: 'az sql server list' returned an unexpected answer. Nothing was deployed.");
         }
 
         using var admins = await ReadJsonAsync(
@@ -112,7 +112,7 @@ internal sealed record SqlServerState(
             }
         }
 
-        return new SqlServerState(true, !adOnlyValue.GetBoolean(), location, existingAdmin, tagged);
+        return new SqlServerState(true, entraOnly != JsonValueKind.True, location, existingAdmin, tagged);
     }
 
     private static async Task<JsonDocument> ReadJsonAsync(IAzureCliRunner az, IReadOnlyList<string> arguments, string failure, CancellationToken cancellationToken)

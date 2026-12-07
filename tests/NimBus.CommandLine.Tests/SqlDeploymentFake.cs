@@ -31,12 +31,20 @@ internal sealed class SqlDeploymentFake
     public static readonly Guid CallerObjectId = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
     public static readonly Guid TenantId = Guid.Parse("12345678-1234-1234-1234-123456789012");
 
+    /// <summary>
+    /// What 'az sql server ad-only-auth get' answers, with a non-zero exit code, for a server that
+    /// has no Entra administrator: the setting does not exist until an administrator does.
+    /// </summary>
+    public const string EntraOnlyNotFoundError =
+        "ERROR: (ResourceNotFound) The requested resource of type 'Microsoft.Sql/servers/azureADOnlyAuthentication' with name 'Default' was not found.";
+
     public SqlDeploymentFake()
     {
         Cli = new RecordingAzureCliRunner
         {
             Responder = Respond,
-            FailWhen = arguments => FailWhen?.Invoke(arguments) == true,
+            FailWhen = arguments => FailWhen?.Invoke(arguments) == true || ReadsEntraOnlyWithoutAdministrator(arguments),
+            ErrorFor = arguments => ReadsEntraOnlyWithoutAdministrator(arguments) ? EntraOnlyNotFoundError : null,
             OnCommand = Apply,
         };
         AccessToken = UserToken(CallerObjectId, "operator@contoso.example");
@@ -100,6 +108,18 @@ internal sealed class SqlDeploymentFake
         return this;
     }
 
+    /// <summary>
+    /// A server that accepts Entra authentication only, with the operator as its administrator:
+    /// Azure does not turn SQL authentication off on a server without one.
+    /// </summary>
+    public SqlDeploymentFake WithEntraOnlyServer()
+    {
+        ServerExists = true;
+        EntraOnly = true;
+        Administrators.Add((CallerObjectId.ToString(), "operator@contoso.example"));
+        return this;
+    }
+
     public SqlDeploymentFake WithPublicSubnetsRecorded()
     {
         Tags["nimbus-network-mode"] = "public";
@@ -151,6 +171,9 @@ internal sealed class SqlDeploymentFake
 
     public static string? Parameter(RecordedDeployment deployment, string name) =>
         deployment.Arguments.FirstOrDefault(a => a.StartsWith(name + "=", StringComparison.Ordinal))?[(name.Length + 1)..];
+
+    private bool ReadsEntraOnlyWithoutAdministrator(IReadOnlyList<string> arguments) =>
+        Has(arguments, "ad-only-auth", "get") && Administrators.Count == 0;
 
     private static bool Has(IReadOnlyList<string> arguments, params string[] words) =>
         words.All(word => arguments.Contains(word, StringComparer.Ordinal));
@@ -270,8 +293,10 @@ internal sealed class SqlDeploymentFake
 
         if (arguments.Count > 2 && arguments[0] == "sql" && arguments[1] == "server" && arguments[2] == "list")
         {
+            // The answer to the state query. The administrators block, and with it the Entra-only
+            // value, exists only on a server that has an Entra administrator.
             return ServerExists
-                ? JsonSerializer.Serialize(new[] { new { name = ServerName, location = ServerLocation } })
+                ? JsonSerializer.Serialize(new[] { new { name = ServerName, location = ServerLocation, entraOnly = Administrators.Count == 0 ? (bool?)null : EntraOnly } })
                 : "[]";
         }
 
