@@ -43,6 +43,35 @@ public sealed class SqlServerSchemaInitializerTests
     }
 
     [TestMethod]
+    public async Task AutoApply_on_a_database_that_ran_the_applied_terminal_ids_script_as_0036_changes_nothing()
+    {
+        // Builds between two releases named this script 0036_, a number it shared with the
+        // metrics index. DbUp journals by name, so a database from such a build sees the
+        // renumbered script as new and runs it once more: its column guard has to make that
+        // run a no-op.
+        const string resourcePrefix = "NimBus.MessageStore.SqlServer.Schema.";
+        var schema = NewSchemaName();
+        await CreateInitializer(schema, SchemaProvisioningMode.AutoApply).StartAsync(CancellationToken.None);
+
+        await using (var conn = new SqlConnection(SqlServerStoreTestHarness.GetConnectionString()))
+        {
+            await conn.OpenAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"UPDATE [{schema}].[DbUpJournal] SET ScriptName = @Former WHERE ScriptName = @Current";
+            cmd.Parameters.AddWithValue("@Former", resourcePrefix + "0036_UnresolvedEventsAppliedTerminalIds.sql");
+            cmd.Parameters.AddWithValue("@Current", resourcePrefix + "0037_UnresolvedEventsAppliedTerminalIds.sql");
+            Assert.AreEqual(1, await cmd.ExecuteNonQueryAsync(), "The script should be journaled under its current name.");
+        }
+
+        await CreateInitializer(schema, SchemaProvisioningMode.AutoApply).StartAsync(CancellationToken.None);
+        await CreateInitializer(schema, SchemaProvisioningMode.VerifyOnly).StartAsync(CancellationToken.None);
+
+        Assert.IsTrue(
+            await ColumnExists(schema, "UnresolvedEvents", "AppliedTerminalMessageIds", nullable: true),
+            "UnresolvedEvents.AppliedTerminalMessageIds should still be there, nullable.");
+    }
+
+    [TestMethod]
     public async Task AutoApply_creates_date_leading_search_sort_indexes()
     {
         var schema = NewSchemaName();

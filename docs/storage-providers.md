@@ -141,7 +141,7 @@ A terminal response — an `ErrorResponse`, `ResolutionResponse`, `SkipResponse`
 already applied a terminal response with the same `MessageId`. Every row remembers
 the ids of the latest 32 terminal responses applied to it (Cosmos: the document's
 `appliedTerminalMessageIds`; SQL Server: the `AppliedTerminalMessageIds` column,
-migration `0036`). A late copy of an older attempt's response, which keeps its
+migration `0037`). A late copy of an older attempt's response, which keeps its
 original id, therefore cannot overwrite a newer attempt's outcome, and a duplicate
 delivery changes nothing; a response to a newer attempt has a new id and applies.
 The rule compares no timestamps. Spec 030 §5.8 has the details and the residual

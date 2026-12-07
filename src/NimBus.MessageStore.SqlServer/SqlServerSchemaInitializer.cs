@@ -176,9 +176,7 @@ internal sealed partial class SqlServerSchemaInitializer : IHostedService
     private DbUp.Engine.UpgradeEngine BuildUpgrader(System.Reflection.Assembly assembly) =>
         DeployChanges.To
             .SqlDatabase(_options.ConnectionString)
-            .WithScriptsEmbeddedInAssembly(
-                assembly,
-                name => name.Contains(".Schema.", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".sql", StringComparison.OrdinalIgnoreCase))
+            .WithScriptsEmbeddedInAssembly(assembly, IsSchemaScript)
             .WithScripts(_additionalScripts)
             .WithVariable("schema", _options.Schema)
             .JournalToSqlTable(_options.Schema, "DbUpJournal")
@@ -190,6 +188,14 @@ internal sealed partial class SqlServerSchemaInitializer : IHostedService
             .Build();
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>
+    /// Whether an embedded resource is a schema script. DbUp runs the scripts in ordinal order of
+    /// their resource names and journals each under that name, so a script's file name is both its
+    /// place in the order and its identity: a renamed script runs again.
+    /// </summary>
+    internal static bool IsSchemaScript(string resourceName) =>
+        resourceName.Contains(".Schema.", StringComparison.OrdinalIgnoreCase) && resourceName.EndsWith(".sql", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// How long a second instance waits for the schema-upgrade lock, in milliseconds; -1 waits
