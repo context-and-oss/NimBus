@@ -27,7 +27,7 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-const endpoints = [{ value: "Nav09Endpoint", label: "Nav09Endpoint" }];
+const endpoints = [{ value: "ErpEndpoint", label: "ErpEndpoint" }];
 
 async function renderCard() {
   render(
@@ -36,12 +36,12 @@ async function renderCard() {
     </ToastProvider>,
   );
   await userEvent.click(screen.getByPlaceholderText("Select endpoint..."));
-  await userEvent.click(screen.getByText("Nav09Endpoint"));
+  await userEvent.click(screen.getByText("ErpEndpoint"));
 }
 
 function previewWith(verdicts: string[], truncated = false) {
   return {
-    endpointId: "Nav09Endpoint",
+    endpointId: "ErpEndpoint",
     scanned: verdicts.length,
     candidates: verdicts.length,
     repairable: verdicts.filter((v) => v === "Repairable").length,
@@ -117,7 +117,7 @@ describe("StalePendingReconcileCard", () => {
       await screen.findByRole("button", { name: "Repair all repairable rows" }),
     );
     const dialog = within(screen.getByRole("dialog"));
-    await userEvent.type(dialog.getByPlaceholderText("Nav09Endpoint"), "Nav09Endpoint");
+    await userEvent.type(dialog.getByPlaceholderText("ErpEndpoint"), "ErpEndpoint");
     await userEvent.click(dialog.getByRole("button", { name: "Repair all repairable rows" }));
 
     await waitFor(() => expect(reconcileMock).toHaveBeenCalledTimes(2));
@@ -149,7 +149,7 @@ describe("StalePendingReconcileCard", () => {
       await screen.findByRole("button", { name: "Repair all repairable rows" }),
     );
     const dialog = within(screen.getByRole("dialog"));
-    await userEvent.type(dialog.getByPlaceholderText("Nav09Endpoint"), "Nav09Endpoint");
+    await userEvent.type(dialog.getByPlaceholderText("ErpEndpoint"), "ErpEndpoint");
     await userEvent.click(dialog.getByRole("button", { name: "Repair all repairable rows" }));
 
     await waitFor(() => expect(previewMock).toHaveBeenCalledTimes(2));
@@ -186,11 +186,11 @@ describe("StalePendingReconcileCard", () => {
     await userEvent.click(screen.getByRole("button", { name: "Preview" }));
     await userEvent.click(await screen.findByRole("button", { name: "Repair 1 rows" }));
     const dialog = within(screen.getByRole("dialog"));
-    await userEvent.type(dialog.getByPlaceholderText("Nav09Endpoint"), "Nav09Endpoint");
+    await userEvent.type(dialog.getByPlaceholderText("ErpEndpoint"), "ErpEndpoint");
     await userEvent.click(dialog.getByRole("button", { name: "Repair 1 rows" }));
 
     await waitFor(() => expect(reconcileMock).toHaveBeenCalledTimes(1));
-    expect(reconcileMock.mock.calls[0][0]).toBe("Nav09Endpoint");
+    expect(reconcileMock.mock.calls[0][0]).toBe("ErpEndpoint");
     expect(reconcileMock.mock.calls[0][1].enqueuedBefore).toBeInstanceOf(Date);
     expect(await screen.findByText("succeeded")).toBeTruthy();
     // The card re-reads the preview, which now has nothing left.

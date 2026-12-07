@@ -92,7 +92,7 @@ export const useNimBusVersion = () => {
 
 /**
  * The platform catalog package that defines the endpoints and event types, as
- * "<name> <version>" (e.g. "EET.Platform 1.0.1"); undefined until the status has
+ * "<name> <version>" (e.g. "Contoso.Platform 1.0.1"); undefined until the status has
  * loaded or for an anonymous caller.
  */
 export const usePlatformPackage = () => {

@@ -258,7 +258,7 @@ public static class Mapper
                 : "Mismatching nuget versions. Subscriber does not have the event created from the Publisher",
             ExceptionStackTrace = !string.IsNullOrEmpty(message.DeadLetterReason)
                 ? message.DeadLetterReason
-                : "In order to fix this issue: upgrade EET.EIP nuget, to the same version as the Publisher"
+                : "In order to fix this issue: upgrade the event contracts NuGet package to the same version as the Publisher"
         };
     }
 

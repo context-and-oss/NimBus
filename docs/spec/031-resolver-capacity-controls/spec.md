@@ -6,7 +6,7 @@ and the bounded DLQ replay remain follow-ups.
 Companion to: Spec 030 (stale copies must not reopen a settled audit row). 030 makes the
 throttle-induced reorder harmless; this spec reduces how often the Resolver is throttled and
 makes throttling visible to operators.
-Source: DIS `C:\git\kl\DIS` at `38b1329d`, commits `84c962aa` (feat: add Resolver capacity
+Source: DIS at `38b1329d`, commits `84c962aa` (feat: add Resolver capacity
 visibility and EP1 controls) and `7c229af4` (fix: harden Resolver capacity reporting and API
 routes), implementing Phase 1 of `docs/plan/2026-09-14-resolver-ep1-capacity-visibility.md`.
 DIS status: "Phase 1 code implemented; deployment and UAT evidence remain required".
@@ -31,11 +31,11 @@ The larger DIS proposal (`docs/superpowers/specs/2026-09-14-resolver-cosmos-thro
 a dedicated worker with an admission gate, retry ledger and deferred-head recovery) is a draft,
 not implemented in DIS, and is not proposed for NimBus.
 
-## 2. Why this matters for the Nav09Endpoint incident
+## 2. Why this matters for the ErpEndpoint incident
 
 Spec 030 §2 establishes that the incident's late request copy was a `ScheduleRedelivery` copy
 after five Cosmos-throttle rounds. The throttling itself came from the Resolver's consumer
-shape: 200 concurrent sessions per instance, up to ten instances on the EP1 plan (Resolver-only in NimBus's template; in EET's brownfield
+shape: 200 concurrent sessions per instance, up to ten instances on the EP1 plan (Resolver-only in NimBus's template; in the customer's brownfield
 namespace the same plan name may still host DIS-era apps, §4 step 1), all
 writing to one Cosmos container with a fixed RU budget. Every burst on the CRM side becomes a
 429 storm on the Resolver, which then reschedules, reorders and, under a long enough storm,
@@ -144,8 +144,8 @@ so the overrides must live in Bicep, exactly as DIS did.
 an existing deployment: sessions per instance drop from 200 to 16 through the template-owned
 override. The 1 s idle timeout, prefetch 0 and disabled dynamic concurrency arrive with the new
 Resolver binary's `host.json`. No instance cap is applied unless `--resolver-max-instances` is
-passed, and passing `0` on Elastic Premium clears a cap set earlier. EET's
-`deploy-stage-template.yml` passes nothing today, so the pipeline change that pins
+passed, and passing `0` on Elastic Premium clears a cap set earlier. The customer's
+deployment pipeline passes nothing today, so the pipeline change that pins
 per-environment values must land in the same PR as the version bump. Sessions and the instance
 cap roll back with another `nb setup`; the `host.json` bounds need a Resolver redeploy (which is
 why Spec 030 may ship separately, §6).
@@ -155,7 +155,7 @@ why Spec 030 may ship separately, §6).
 **Precondition found during review.** `AddServiceDefaults` registers the Azure Monitor exporter
 only when `APPLICATIONINSIGHTS_CONNECTION_STRING` is present (`NimBus.ServiceDefaults/Extensions.cs:79`),
 and `deploy.core.bicep` sets that key only on the Flex Consumption branch; the Elastic Premium
-branch, which EET deploys, receives `APPINSIGHTS_INSTRUMENTATIONKEY` only. Unless the Functions
+branch, which the customer deploys, receives `APPINSIGHTS_INSTRUMENTATIONKEY` only. Unless the Functions
 host forwards worker-side OpenTelemetry meters on its own (platform fact, §7), the existing
 `outcome_written` counters have never reached Application Insights on EP1. The one-line Bicep
 move in §3.2 fixes the export path; §5 adds the check that proves it.
@@ -238,7 +238,7 @@ Port `BH.DIS.Capacity` as `src/NimBus.Capacity` with NimBus adjustments:
   subscription-manager component tests.
 - Size, from the DIS commits: about 800 lines of product code and 500 lines of tests.
 
-Decision for the owner: port now, or after §3.2 has been measured in EET dev. Recommendation:
+Decision for the owner: port now, or after §3.2 has been measured in the customer's dev environment. Recommendation:
 after, because §3.1–3.3 are small and remove the cause, while §3.4 is a medium port that only
 reports on it.
 
@@ -285,7 +285,7 @@ the settlement but keep `PendingSubStatus = "Handoff"`, and exclude settled rows
 receive query by `MessageType`) is possible later at the cost of a query change in all three
 providers.
 
-## 4. Rollout for EET
+## 4. Rollout for the affected deployment
 
 1. Capture the baseline on the prod Resolver before changing anything: effective app settings
    (including whether `APPLICATIONINSIGHTS_CONNECTION_STRING` is present out-of-band),
@@ -293,13 +293,13 @@ providers.
    every site hosted on `asp-{solution}-{env}-core` (the name is shared with DIS, so DIS-era apps
    may still sit on it), instance count over a day, **peak incoming messages per second on the
    Resolver subscription** (two per event; this number sizes §3.1), median Resolver handler
-   time, Cosmos 429 count and normalized RU on the `Nav09Endpoint` container over the incident
+   time, Cosmos 429 count and normalized RU on the `ErpEndpoint` container over the incident
    window, and Resolver-subscription active message count and age. Once the exporter is live,
    `outcome_written{error.type = RequestLimitException}` gives the throttle baseline without
    waiting for the new counter.
 2. Ship NimBus 3.7.0 with Spec 030 and §3.1–3.3 (or Spec 030 alone first as 3.6.2, §6). In the
    same PR, add `--resolver-max-sessions` and `--resolver-max-instances` to
-   `EET.Deploy/pipelines/deploy-stage-template.yml`, fed from the `DIS-{env}` variable groups,
+   the customer's deployment pipeline, fed from its per-environment variable groups,
    sized from step 1 with the ceiling formula in §3.1. Start dev at 16 sessions with no instance
    cap unless the measured peak says otherwise. After the first deploy per environment, read
    back `functionAppScaleLimit` and the `maxConcurrentSessions` app setting.
@@ -315,7 +315,7 @@ providers.
    Until the bounded-replay port lands, replay the Resolver DLQ in small batches; one unbounded
    replay recreates the burst this spec is trying to prevent.
 
-The Cosmos RU allocation of the `Nav09Endpoint` container is the other lever and is outside
+The Cosmos RU allocation of the `ErpEndpoint` container is the other lever and is outside
 NimBus; the container is partitioned by `/id`, so a hot partition is unlikely and RU is the
 budget to check.
 
@@ -395,7 +395,7 @@ budget to check.
   trigger.
 - **Making the ceilings mandatory pipeline inputs as in DIS.** `nb` is also used interactively
   and from the GitHub workflow; optional options with Bicep defaults keep every entry point
-  working and still let EET pin values per environment.
+  working and still let a deployment pin values per environment.
 
 ## 9. Review trail
 

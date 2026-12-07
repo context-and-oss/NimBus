@@ -58,7 +58,7 @@ public class ApplicationImplementation : IApplicationApiController
 
         // The catalog package is whatever assembly the injected IPlatform came from:
         // the customer's package shipped by `nb deploy apps --platform-package`
-        // (e.g. EET.Platform 1.0.1), or NimBus's own bundled sample catalog.
+        // (e.g. Contoso.Platform 1.0.1), or NimBus's own bundled sample catalog.
         var platformAssembly = _platform.GetType().Assembly;
         var nimbusAssembly = typeof(IPlatform).Assembly;
 

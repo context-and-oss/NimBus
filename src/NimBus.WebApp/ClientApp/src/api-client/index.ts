@@ -11810,7 +11810,7 @@ export class ApplicationStatus implements IApplicationStatus {
     env?: string | undefined;
     /** NimBus product version the WebApp runs on (e.g. "3.2.1"). Populated only for authenticated callers; null or absent for anonymous callers. */
     nimbusVersion?: string | undefined;
-    /** Name of the platform catalog package that defines the endpoints and event types (the assembly name of the loaded IPlatform, e.g. "EET.Platform"; "NimBus" for the bundled sample catalog). Populated only for authenticated callers; null or absent for anonymous callers. */
+    /** Name of the platform catalog package that defines the endpoints and event types (the assembly name of the loaded IPlatform, e.g. "Contoso.Platform"; "NimBus" for the bundled sample catalog). Populated only for authenticated callers; null or absent for anonymous callers. */
     platformName?: string | undefined;
     /** Version of the platform catalog package named by platformName (e.g. "1.0.1"), without any "+<sha>" build suffix. Populated only for authenticated callers; null or absent for anonymous callers. */
     platformVersion?: string | undefined;
@@ -11881,7 +11881,7 @@ export interface IApplicationStatus {
     env?: string | undefined;
     /** NimBus product version the WebApp runs on (e.g. "3.2.1"). Populated only for authenticated callers; null or absent for anonymous callers. */
     nimbusVersion?: string | undefined;
-    /** Name of the platform catalog package that defines the endpoints and event types (the assembly name of the loaded IPlatform, e.g. "EET.Platform"; "NimBus" for the bundled sample catalog). Populated only for authenticated callers; null or absent for anonymous callers. */
+    /** Name of the platform catalog package that defines the endpoints and event types (the assembly name of the loaded IPlatform, e.g. "Contoso.Platform"; "NimBus" for the bundled sample catalog). Populated only for authenticated callers; null or absent for anonymous callers. */
     platformName?: string | undefined;
     /** Version of the platform catalog package named by platformName (e.g. "1.0.1"), without any "+<sha>" build suffix. Populated only for authenticated callers; null or absent for anonymous callers. */
     platformVersion?: string | undefined;

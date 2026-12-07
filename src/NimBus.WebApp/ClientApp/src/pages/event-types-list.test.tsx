@@ -36,7 +36,7 @@ beforeEach(() => {
     Object.assign(new api.ApplicationStatus(), {
       env: "dev",
       nimbusVersion: "3.2.1",
-      platformName: "EET.Platform",
+      platformName: "Contoso.Platform",
       platformVersion: "1.0.1",
     }),
   );
@@ -119,7 +119,7 @@ describe("EventTypesList", () => {
 
     await waitFor(() =>
       expect(
-        screen.getByText("1 contract across 1 namespace · EET.Platform 1.0.1"),
+        screen.getByText("1 contract across 1 namespace · Contoso.Platform 1.0.1"),
       ).toBeDefined(),
     );
   });

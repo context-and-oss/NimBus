@@ -19,7 +19,7 @@ never reads subscriptions.
 
 ### What DIS does
 
-`BH.DIS.Notifications` (in `c:\git\kl\DIS\src`) has the missing consumer:
+`BH.DIS.Notifications` has the missing consumer:
 
 - `ResolverService.Handle` calls `NotifyObserversAsync(messageEntity, status)` after
   `UpdateState`, before `Complete()`. It swallows observer exceptions.

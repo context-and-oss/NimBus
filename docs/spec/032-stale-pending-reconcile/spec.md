@@ -2,11 +2,11 @@
 
 Status: implemented (2026-09-17, branch `feat/stale-pending-reconcile`).
 Trigger: Spec 030 §9 (the repair procedure) and §12 item 2 (packaging, left open). The rows the
-EET `Nav09Endpoint` incident corrupted on 2026-09-14 still read `Pending`; Spec 030 stops new ones
+`ErpEndpoint` production incident corrupted on 2026-09-14 still read `Pending`; Spec 030 stops new ones
 appearing but repairs none.
 Baseline: branch `feat/stale-write-guard` (Spec 030 implemented, NimBus 3.7.0 line).
-Reference implementation: `C:\Git\EET\EET.Deploy\ops\stale-pending-repair\` (branch
-`ops/stale-pending-repair`, commit `f9aaee9`) — a Cosmos-only console tool implementing §9 exactly,
+Reference implementation: the console tool written for the affected deployment, kept in that
+customer's deployment repository — a Cosmos-only console tool implementing §9 exactly,
 with 24 tests and an emulator run. Its `RepairRules.cs` is the rule this spec ports into the
 product; its `CosmosRepairStore.ApplyAsync` is the Cosmos write.
 Companion: Spec 030 (the guard). The guard keeps a repaired row repaired — once the row is
@@ -16,8 +16,8 @@ Completed it already refuses the late request copies that corrupted it.
 
 Spec 030 §1–§2 has the detail. In short: every status write was last-writer-wins, and a request
 copy delayed behind its own outcome — by auto-forward lag or by a `ScheduleRedelivery` re-send —
-replaced the settled row with `Pending`. About 100 `AccountUpdated` events on `Nav09Endpoint` show
-`ResolutionStatus = Pending` although the NAV adapter completed them and the Resolver recorded the
+replaced the settled row with `Pending`. About 100 `AccountUpdated` events on `ErpEndpoint` show
+`ResolutionStatus = Pending` although the ERP adapter completed them and the Resolver recorded the
 `ResolutionResponse` in the per-message history.
 
 The outcome is therefore not lost. It is in the messages container, one document per message, and

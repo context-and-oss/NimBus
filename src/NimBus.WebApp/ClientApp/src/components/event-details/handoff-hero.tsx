@@ -7,7 +7,7 @@ import { formatMoment } from "functions/endpoint.functions";
 // card (rather than as a separate left column), surfacing the handoff state up
 // front with the operator actions one click away. Three states share one
 // component: pending (amber, actionable), settled (green), failed (red).
-// Mirrors the K&L "Event Details (Variant B)" handoff design.
+// Mirrors the "Event Details (Variant B)" handoff design.
 
 export type HandoffState = "pending" | "settled" | "failed";
 

@@ -701,7 +701,7 @@ public partial class EndpointImplementation : IEndpointApiController
         if (principals.Count > 0)
         {
             await using Stream? stream = Assembly.GetExecutingAssembly()
-                .GetManifestResourceStream("EET.EIP.WebApp.Resources.EndpointRoleAssignment.ps1");
+                .GetManifestResourceStream("NimBus.WebApp.Resources.EndpointRoleAssignment.ps1");
             if (stream != null)
             {
                 using var reader = new StreamReader(stream);

@@ -6,7 +6,7 @@ packaged by **Spec 032** (`docs/spec/032-stale-pending-reconcile/spec.md`) as a 
 the `nb container reconcile-stale-pending` verb is dropped there (§10). DIS's history-only handoff settlement projection was evaluated for this spec on 2026-09-15
 and not adopted (Spec 031 §3.6); the rule below keeps the settlement requests in its
 control-request set.
-Trigger: production incident on EET `Nav09Endpoint`, 2026-09-14, NimBus 3.5.1, Cosmos DB store
+Trigger: production incident at a customer deployment on 2026-09-14 (the affected endpoint is called `ErpEndpoint` here), NimBus 3.5.1, Cosmos DB store
 Baseline: master `84e63e6` (v3.6.1). Every file named below is byte-identical to the deployed v3.5.1.
 Review status: design reviewed adversarially (three independent passes); §13 lists what changed.
 Companion: Spec 031 (Resolver capacity controls and Cosmos capacity visibility, ported from DIS)
@@ -15,14 +15,14 @@ reorder harmless. Ship both.
 
 ## 1. Incident
 
-About 100 `AccountUpdated` events on `Nav09Endpoint` show `ResolutionStatus = Pending` although the
-NAV adapter completed them. The Flow tab of event `0b89d545` (timestamps are `EnqueuedTimeUtc` on
+About 100 `AccountUpdated` events on `ErpEndpoint` show `ResolutionStatus = Pending` although the
+ERP adapter completed them. The Flow tab of event `0b89d545` (timestamps are `EnqueuedTimeUtc` on
 the Resolver topic, UTC):
 
 | Message on the Resolver topic | Enqueued | Resolver wrote |
 |---|---|---|
-| `ResolutionResponse` Nav09Endpoint -> Resolver (`906c2b00…`) | 23:49:02.631 | Completed |
-| `EventRequest` CrmEndpoint -> Nav09Endpoint (`9ada4185…`) | 23:51:38.679 | Pending at 23:53:19.011 |
+| `ResolutionResponse` ErpEndpoint -> Resolver (`906c2b00…`) | 23:49:02.631 | Completed |
+| `EventRequest` CrmEndpoint -> ErpEndpoint (`9ada4185…`) | 23:51:38.679 | Pending at 23:53:19.011 |
 
 The Resolver processed the terminal response first and the request copy second. The request's
 Pending write replaced the Completed row.
@@ -33,12 +33,12 @@ Three facts combine.
 
 1. **Two copies of every event reach the Resolver, and nothing orders them by causality.** The
    publisher sends the original to the CrmEndpoint topic with `To = <eventTypeId>`. The
-   `Nav09Endpoint` forwarder subscription on that topic rewrites it (`SET user.From = 'CrmEndpoint';
-   SET user.EventId = newid(); SET user.To = 'Nav09Endpoint'`, `TopologyDescriptor.cs:110`) and
-   forwards it into the Nav09Endpoint topic. There, the consumer subscription delivers it to the NAV
-   adapter, and the session-less `Resolver` fan-out subscription (rules `to-Nav09Endpoint` and
-   `from-Nav09Endpoint`, `TopologyDescriptor.ResolverFanoutSubscription`) auto-forwards a copy to the
-   Resolver topic. The subscriber's `ResolutionResponse` is sent on the same Nav09Endpoint topic and
+   `ErpEndpoint` forwarder subscription on that topic rewrites it (`SET user.From = 'CrmEndpoint';
+   SET user.EventId = newid(); SET user.To = 'ErpEndpoint'`, `TopologyDescriptor.cs:110`) and
+   forwards it into the ErpEndpoint topic. There, the consumer subscription delivers it to the ERP
+   adapter, and the session-less `Resolver` fan-out subscription (rules `to-ErpEndpoint` and
+   `from-ErpEndpoint`, `TopologyDescriptor.ResolverFanoutSubscription`) auto-forwards a copy to the
+   Resolver topic. The subscriber's `ResolutionResponse` is sent on the same ErpEndpoint topic and
    forwarded by the same fan-out. The Resolver subscription is session-enabled, so it is FIFO per
    session **by enqueue order on the Resolver topic**. Auto-forwarding is a broker-side background
    job with no documented ordering guarantee, so a request copy can in principle be overtaken by the
@@ -408,7 +408,7 @@ throttle chain now leaves one history document instead of one per round; the del
 **Precondition:** the Resolver topic must not have `RequiresDuplicateDetection` enabled, otherwise
 the broker silently drops the same-id copy inside the detection window and the audit update is
 lost. The provisioner never enables it (`ServiceBusTopologyProvisioner.cs` sets only the window
-value), but the EET namespace is brownfield: verify the live topic before deploying. If it is
+value), but the affected namespace is brownfield: verify the live topic before deploying. If it is
 enabled, use the alternative instead: stamp a `RedeliveryOfMessageId` application property in
 `ScheduleRedelivery`, expose it on `MessageEntity`/`UnresolvedEvent`, and extend the ancestor check
 to also compare it.
@@ -575,17 +575,17 @@ inconclusive.
   cases until they adopt the rule. Release notes plus a minor version bump (3.7.0) are recommended.
 - Write the implementation plan in `docs/plan/` once this design is accepted.
 
-## 9. Repairing the corrupted production rows (Cosmos, `Nav09Endpoint`)
+## 9. Repairing the corrupted production rows (Cosmos, `ErpEndpoint`)
 
 Run only after the new Resolver is live, so an in-flight stale copy cannot re-corrupt a repaired row.
-The NAV adapter did complete the work, so Resubmit is wrong (it would re-run the handler and insert
+The ERP adapter did complete the work, so Resubmit is wrong (it would re-run the handler and insert
 a duplicate change-feed row) and bulk Skip is wrong (it would record Skipped).
 
-1. **Identify.** On the `Nav09Endpoint` container:
+1. **Identify.** On the `ErpEndpoint` container:
    `SELECT c.id, c.event.EventId, c.event.SessionId, c.event.MessageType, c.event.LastMessageId, c.event.EnqueuedTimeUtc, c.event.UpdatedAt FROM c WHERE c.status = 'Pending' AND c.event.MessageType IN ('EventRequest','ResubmissionRequest','SkipRequest','HandoffCompletedRequest','HandoffFailedRequest') AND (NOT IS_DEFINED(c.deleted) OR c.deleted != true)`.
    Control-request rows are included because a rescheduled control copy corrupts a row the same way.
 2. **Classify per row** from the messages container (`GetEventHistory(eventId)`): take the latest
-   `ResolutionResponse` with `From == 'Nav09Endpoint'` and the row's `SessionId`. Repairable when
+   `ResolutionResponse` with `From == 'ErpEndpoint'` and the row's `SessionId`. Repairable when
    that response's `EnqueuedTimeUtc` precedes the row's `EnqueuedTimeUtc` (the incident signature)
    and no `ResubmissionRequest`, `SkipRequest`, `Handoff*Request` or `PendingHandoffResponse` is
    enqueued after it. Rows whose latest terminal is an `ErrorResponse`, or with no terminal at all,
@@ -596,7 +596,7 @@ a duplicate change-feed row) and bulk Skip is wrong (it would record Skipped).
    Rebuild the `UnresolvedEvent` as `ResolverService.CreateUnresolvedEvent` would from the stored
    `ResolutionResponse` (`ResolutionStatus = Completed`, `MessageType = ResolutionResponse`,
    `LastMessageId = response.MessageId`, ids, addresses, content and timings from the response,
-   `UpdatedAt = now`) and call `CosmosDbClient.UploadCompletedMessage(eventId, sessionId, "Nav09Endpoint", projection)`,
+   `UpdatedAt = now`) and call `CosmosDbClient.UploadCompletedMessage(eventId, sessionId, "ErpEndpoint", projection)`,
    which produces exactly the document the Resolver would have left (`status = Completed`,
    `deleted = true`, 30-day TTL). Then `StoreMessageAudit` with a Comment entry so the WebApp audit
    listing shows the repair. History documents are untouched.
@@ -606,7 +606,7 @@ a duplicate change-feed row) and bulk Skip is wrong (it would record Skipped).
 Packaging is settled (§12 item 2): from 3.7.0 this procedure ships as the **Reconcile Stale
 Pending** action in the WebApp Admin → Operations tab — `StalePendingReconciler` is the rule above,
 `IMessageTrackingStore.TryCompletePendingMessage` the conditional write, site-Owner gated and
-audited per repaired event. See Spec 032 and `docs/stale-pending-reconcile.md`. The EET.Deploy
+audited per repaired event. See Spec 032 and `docs/stale-pending-reconcile.md`. The customer's
 console tool remains the path for deployments older than 3.7.0, which have no such API.
 
 Incident confirmation outside the repo: search Resolver logs for "Cosmos DB throttled. Scheduling
@@ -665,7 +665,7 @@ depend on the answer.
 1. Version framing: 3.7.0 (conformance contract tightened) or 3.6.2 (suite treated as internal).
 2. ~~Repair packaging: throwaway script or `nb container reconcile-stale-pending` verb.~~ **Resolved**
    2026-09-15: a WebApp Admin → Operations action, specified in Spec 032. The CLI verb is dropped (it is
-   Cosmos-only and writes no audit row); the EET.Deploy console tool remains the path for pre-3.7.0
+   Cosmos-only and writes no audit row); the customer's console tool remains the path for pre-3.7.0
    production, which has no such API.
 3. Whether §5.7 ships in the same PR (recommended, after the duplicate-detection check) or as its own.
 4. Whether the `outcome_ignored` counter and the SQL must-not-skip CI gate go in the same PR.
@@ -705,7 +705,7 @@ race instead of returning `false`; SQL gains `HOLDLOCK`, binary collation and `N
 ancestor compare, and an explicit `@@ROWCOUNT`; the in-memory store decides before stamping; refused
 writes leave a Comment audit; test shape follows the file's `[TestMethod]`/`[DataRow]` and
 one-container conventions, and the Resolver test helpers are hoisted first. A final reconciliation
-pass corrected the topology description (both copies share the Nav09Endpoint fan-out, and the late
+pass corrected the topology description (both copies share the ErpEndpoint fan-out, and the late
 copy's dashed-GUID id identifies the reschedule path), widened the handoff-park rule to refuse only
 Completed and Skipped, extended the same-id change to the DLQ replay, dropped the archive-then-copy
 conformance case, and deferred the Cosmos create overload.

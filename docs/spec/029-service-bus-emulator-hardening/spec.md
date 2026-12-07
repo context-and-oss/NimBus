@@ -2,7 +2,7 @@
 
 Status: implemented. Merged as `c0ae474b` and shipped in v3.5.0.
 Depends on: Spec 027 (NimBus Service Bus Emulator)
-Port baseline: DIS commit `98895809` (`fix: harden service bus emulator fidelity`) in `C:\Git\KL\DIS`
+Port baseline: DIS commit `98895809` (`fix: harden service bus emulator fidelity`)
 Review status: implementation and local verification complete; protected
 real-Azure CommonFidelity verification remains pending because
 `NIMBUS_SBEMULATOR_TEST_CS` was unavailable during implementation.
@@ -472,7 +472,7 @@ Commit: `docs(emulator): record fidelity invariants from the hardening pass`
 
 ## 8. Follow-ups (separate change, DIS first)
 
-Fix in `c:\Git\KL\DIS`, verify, then mirror here:
+Fix in DIS, verify, then mirror here:
 1. `Hosting/TcpMultiplexer.cs` — track proxy tasks and await them in
    `DisposeAsync`.
 2. `Admin/AdminXml.cs` — reject unknown entity statuses with `400` instead of

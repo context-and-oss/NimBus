@@ -7566,7 +7566,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// Name of the platform catalog package that defines the endpoints and event types (the assembly name of the loaded IPlatform, e.g. "EET.Platform"; "NimBus" for the bundled sample catalog). Populated only for authenticated callers; null or absent for anonymous callers.
+        /// Name of the platform catalog package that defines the endpoints and event types (the assembly name of the loaded IPlatform, e.g. "Contoso.Platform"; "NimBus" for the bundled sample catalog). Populated only for authenticated callers; null or absent for anonymous callers.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("platformName", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string PlatformName    {

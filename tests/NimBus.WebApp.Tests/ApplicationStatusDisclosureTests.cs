@@ -159,7 +159,7 @@ public class ApplicationStatusDisclosureTests
             string.IsNullOrWhiteSpace((string?)json["nimbusVersion"]),
             "Authenticated /api/app/stats must report the NimBus version.");
         // The bundled sample catalog lives in the NimBus assembly; a customer
-        // package (e.g. EET.Platform) reports its own assembly name here.
+        // package (e.g. Contoso.Platform) reports its own assembly name here.
         Assert.AreEqual(typeof(PlatformConfiguration).Assembly.GetName().Name, (string?)json["platformName"]);
         Assert.IsFalse(
             ((string?)json["platformVersion"] ?? string.Empty).Contains('+', StringComparison.Ordinal),
