@@ -1466,6 +1466,13 @@ internal sealed class InfrastructureDeployer
     /// The account's networkAcls with the default action and bypass of a public deployment;
     /// IP, VNet and resource access rules stay as they are.
     /// </summary>
+    /// <summary>
+    /// A value az returned, as JSON on one line for a deployment parameter. az prints JSON over
+    /// several lines, and on Windows it runs through cmd.exe, which ends the command at the first
+    /// line break: the text az printed must never be passed back as it came.
+    /// </summary>
+    internal static string SingleLineJson(JsonElement element) => JsonSerializer.Serialize(element);
+
     internal static string ReopenNetworkAcls(string networkAclsJson)
     {
         var acls = JsonNode.Parse(networkAclsJson) as JsonObject
@@ -1577,7 +1584,7 @@ internal sealed class InfrastructureDeployer
                 sku = root.TryGetProperty("sku", out var skuElement) && skuElement.ValueKind == JsonValueKind.String ? skuElement.GetString() : null;
                 kind = root.TryGetProperty("kind", out var kindElement) && kindElement.ValueKind == JsonValueKind.String ? kindElement.GetString() : null;
                 networkAcls = root.TryGetProperty("networkAcls", out var aclElement) && aclElement.ValueKind == JsonValueKind.Object
-                    ? aclElement.GetRawText()
+                    ? SingleLineJson(aclElement)
                     : null;
             }
         }
@@ -1774,7 +1781,7 @@ internal sealed class InfrastructureDeployer
                         ? retentionElement.GetInt32()
                         : null;
                     var sku = root.TryGetProperty("sku", out var skuElement) && skuElement.ValueKind == JsonValueKind.Object
-                        ? skuElement.GetRawText()
+                        ? SingleLineJson(skuElement)
                         : null;
                     CliOutput.WriteLine($"Keeping the Log Analytics workspace '{workspaceName}' ({(retention is { } days ? FormattableString.Invariant($"{days} days retention") : "retention unknown")}).");
                     return new ExistingLogAnalyticsWorkspace(retention, sku);
