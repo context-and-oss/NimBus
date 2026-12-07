@@ -60,7 +60,7 @@ internal sealed record SqlServerState(
             {
                 "sql", "server", "list",
                 "--resource-group", resourceGroupName,
-                "--query", $"[?name=='{serverName}'].{{name:name, location:location, entraOnly:administrators.azureAdOnlyAuthentication}}",
+                "--query", $"[?name=='{serverName}'].{{name:name, location:location, entraOnly:administrators.azureAdOnlyAuthentication, principalType:administrators.principalType}}",
                 "--output", "json",
             },
             $"Could not read the SQL server '{serverName}'",
@@ -108,7 +108,15 @@ internal sealed record SqlServerState(
             var sid = StringOf(admin, "sid");
             if (!string.IsNullOrWhiteSpace(sid))
             {
-                existingAdmin = new SqlEntraAdmin(sid, StringOf(admin, "login") ?? sid, null, StringOf(admin, "tenantId"));
+                // 'ad-admin list' does not answer the principal type; the server's administrators
+                // block does. A deployment that names none makes Azure store "Group", so the type
+                // the server has is passed back. One the template does not accept is left out.
+                var principalType = StringOf(server, "principalType");
+                existingAdmin = new SqlEntraAdmin(
+                    sid,
+                    StringOf(admin, "login") ?? sid,
+                    principalType is "User" or "Group" or "Application" ? principalType : null,
+                    StringOf(admin, "tenantId"));
             }
         }
 

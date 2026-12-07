@@ -120,10 +120,26 @@ public class PrivateNetworkingTemplateTests
         var sql = Module("azureSql.bicep");
 
         Assert.Contains("administrators: hasEntraAdministrator ? union({", sql, StringComparison.Ordinal);
-        Assert.Contains("azureADOnlyAuthentication: entraOnly", sql, StringComparison.Ordinal);
         Assert.Contains("var sqlAuthenticationEnabled = !hasEntraAdministrator || !entraOnly", sql, StringComparison.Ordinal);
         Assert.Contains("administratorLogin: sqlAuthenticationEnabled ? administratorLogin : null", sql, StringComparison.Ordinal);
         Assert.Contains("administratorLoginPassword: sqlAuthenticationEnabled ? administratorPassword : null", sql, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Regression: Azure refuses an update of an existing server whose administrators block names
+    /// the Entra-only value false ("Invalid value given for parameter AzureADOnlyAuthentication"),
+    /// so no existing password server could be given its administrator. The value is declared
+    /// only when it is true; left out, a server keeps accepting SQL logins.
+    /// </summary>
+    [TestMethod]
+    public void Sql_template_declares_the_entra_only_value_only_when_it_is_true()
+    {
+        var sql = Module("azureSql.bicep");
+
+        Assert.Contains("}, entraOnly ? {", sql, StringComparison.Ordinal);
+        Assert.Contains("azureADOnlyAuthentication: true", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("azureADOnlyAuthentication: entraOnly", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("azureADOnlyAuthentication: false", sql, StringComparison.Ordinal);
     }
 
     /// <summary>
