@@ -18,6 +18,10 @@ public partial class LocalDevAuthHandler : AuthenticationHandler<AuthenticationS
     /// <summary>The authentication scheme name this handler is registered under.</summary>
     public const string SchemeName = "LocalDev";
 
+    private static int _bypassWarningLogged;
+
+    internal static void ResetBypassWarningForTests() => Interlocked.Exchange(ref _bypassWarningLogged, 0);
+
     private readonly IConfiguration _configuration;
     private readonly IWebHostEnvironment _environment;
     private readonly ILogger<LocalDevAuthHandler> _authLogger;
@@ -53,7 +57,10 @@ public partial class LocalDevAuthHandler : AuthenticationHandler<AuthenticationS
             return Task.FromResult(AuthenticateResult.Fail("Local development authentication is not enabled. Set EnableLocalDevAuthentication=true in configuration to enable."));
         }
 
-        LogSecurityWarningLocalDevelopmentAuthenticationBypass(_authLogger);
+        if (Interlocked.Exchange(ref _bypassWarningLogged, 1) == 0)
+        {
+            LogSecurityWarningLocalDevelopmentAuthenticationBypass(_authLogger);
+        }
 
         var claims = new[]
         {
