@@ -98,26 +98,12 @@ _[Ss]cripts
 *.snupkg
 *.ncrunchsolution
 *.dot[Cc]over
-/src/Proxy/IP.Proxy.API/**/*.txt
 
-IP.Proxy.lutconfig
 *.idea**
 *.idea/**/
-/src/Proxy/IP.ProxyWorkflow.API/logs/
-src/Workflow/IP.Workflow.Api/Logs/
-src/Web/IP.Workflow.Web/Logs/
 
 *.lutconfig
-/doc/drawings/.$WorkflowProxy.drawio.bkp
-/doc/drawings/.$WorkflowProxy.drawio.dtmp
 
-src/Workflow/IP.Workflow.Web/.idea/.idea.IP.Workflow.dir/.idea/
-
-
-# Ignore logs
-/src/Workflow/IP.Workflow.Manager/Logs/*
-/src/Workflow/IP.Workflow.Manager/soap-messages
-/src/Workflow/IP.Workflow.Api/soap-messages
 /.claude/settings.local.json
 /GitReset.bat
 /nul
