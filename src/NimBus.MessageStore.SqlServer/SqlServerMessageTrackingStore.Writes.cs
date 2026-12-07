@@ -149,8 +149,11 @@ SELECT @@ROWCOUNT;";
 
     /// <summary>
     /// Writes one status transition. The MATCHED branch carries the stale-write guard,
-    /// transliterated from <see cref="StaleWriteGuard.Allows"/>: keep the two in step — the
+    /// transliterated from <see cref="StaleWriteGuard.Allows(ResolutionStatus, UnresolvedEvent, UnresolvedEvent?, System.Collections.Generic.IReadOnlyCollection{string}?)"/>: keep the two in step — the
     /// conformance suite runs the same cases against this provider and against the rule.
+    /// <para>The row's <c>AppliedTerminalMessageIds</c> (a JSON array) is read, checked and
+    /// extended in the same statement: a terminal response whose id is listed is refused, and an
+    /// applied one is appended, trimmed to <see cref="StaleWriteGuard.MaxRecordedTerminalResponses"/>.</para>
     /// <para>HOLDLOCK (a serializable range lock) makes the write serializable per key. It is the
     /// hint the EventReports MERGE below already uses, and it also closes the pre-existing
     /// first-insert race where two concurrent first writes both miss MATCHED and collide on the
@@ -171,8 +174,13 @@ WHEN MATCHED AND NOT (
     AND COALESCE(@Reason, N'') COLLATE Latin1_General_BIN2 = N'{InboxMiddleware.DuplicateReason}'
     AND DATALENGTH(COALESCE(@Reason, N'')) = DATALENGTH(N'{InboxMiddleware.DuplicateReason}')        -- = ignores trailing spaces; IsDuplicateSkip is ordinal
     AND target.Status IN ('Completed','Skipped','Failed','DeadLettered','Unsupported')               -- a duplicate skip never rewrites a settled row (StaleWriteGuard.IsDuplicateSkip)
+) AND NOT (
+        @IsTerminalResponse = 1                                                                      -- a terminal response the row already applied (StaleWriteGuard.IsTerminalResponse)
+    AND EXISTS (SELECT 1 FROM OPENJSON(COALESCE(target.AppliedTerminalMessageIds, N'[]')) AS applied
+                WHERE applied.[value] COLLATE Latin1_General_BIN2 = @LastMessageId COLLATE Latin1_General_BIN2
+                  AND DATALENGTH(applied.[value]) = DATALENGTH(@LastMessageId))                      -- = ignores trailing spaces; the rule is ordinal
 ) AND (
-        @Status IN ('Completed','Skipped','Failed','DeadLettered','Unsupported')                     -- other terminal writes are unguarded
+        @Status IN ('Completed','Skipped','Failed','DeadLettered','Unsupported')                     -- other terminal writes pass the status rules
      OR @MessageType NOT IN ('EventRequest','DeferralResponse','PendingHandoffResponse',
                              'ResubmissionRequest','SkipRequest','RetryRequest','ContinuationRequest',
                              'HandoffCompletedRequest','HandoffFailedRequest')                       -- so are unguarded message types
@@ -194,7 +202,18 @@ WHEN MATCHED AND NOT (
             END = 1
         )
 ) THEN UPDATE SET
-{StatusUpdateSet}
+{StatusUpdateSet},
+    AppliedTerminalMessageIds = CASE WHEN @IsTerminalResponse = 1 THEN (
+        -- StaleWriteGuard.RecordTerminalResponse: append the id, keep the latest @MaxTerminalIds.
+        SELECT N'[' + STRING_AGG(CAST(N'""' + STRING_ESCAPE(kept.v, 'json') + N'""' AS NVARCHAR(MAX)), N',')
+                      WITHIN GROUP (ORDER BY kept.k) + N']'
+        FROM (SELECT TOP (@MaxTerminalIds) ids.k, ids.v
+              FROM (SELECT CAST(applied.[key] AS INT) AS k, applied.[value] AS v
+                    FROM OPENJSON(COALESCE(target.AppliedTerminalMessageIds, N'[]')) AS applied
+                    UNION ALL
+                    SELECT 2147483647, @LastMessageId) AS ids
+              ORDER BY ids.k DESC) AS kept)
+    ELSE target.AppliedTerminalMessageIds END
 WHEN NOT MATCHED THEN INSERT (
     EventId, SessionId, EndpointId, Status, UpdatedAtUtc, EnqueuedTimeUtc, CorrelationId, EndpointRole,
     MessageType, RetryCount, RetryLimit, LastMessageId, OriginatingMessageId, ParentMessageId,
@@ -202,7 +221,7 @@ WHEN NOT MATCHED THEN INSERT (
     ToAddress, FromAddress, QueueTimeMs, ProcessingTimeMs,
     CloudEventId, CloudEventSource, CloudEventType, CloudEventSubject,
     PendingSubStatus, HandoffReason, ExternalJobId, ExpectedBy,
-    MessageContentJson)
+    MessageContentJson, AppliedTerminalMessageIds)
 VALUES (
     @EventId, @SessionId, @EndpointId, @Status, @UpdatedAt, @EnqueuedTimeUtc, @CorrelationId, @EndpointRole,
     @MessageType, @RetryCount, @RetryLimit, @LastMessageId, @OriginatingMessageId, @ParentMessageId,
@@ -210,14 +229,18 @@ VALUES (
     @ToAddress, @FromAddress, @QueueTimeMs, @ProcessingTimeMs,
     @CloudEventId, @CloudEventSource, @CloudEventType, @CloudEventSubject,
     @PendingSubStatus, @HandoffReason, @ExternalJobId, @ExpectedBy,
-    @MessageContentJson);
+    @MessageContentJson, @InitialTerminalIds);
 SELECT @@ROWCOUNT;";
 
+        var parameters = StatusParameters(eventId, sessionId, endpointId, status, content, expectedLastMessageId: null);
+        var resolutionStatus = Enum.Parse<ResolutionStatus>(status);
+        var initialTerminalIds = StaleWriteGuard.RecordTerminalResponse(resolutionStatus, content, applied: null);
+        parameters.Add("IsTerminalResponse", StaleWriteGuard.IsTerminalResponse(resolutionStatus, content));
+        parameters.Add("MaxTerminalIds", StaleWriteGuard.MaxRecordedTerminalResponses);
+        parameters.Add("InitialTerminalIds", initialTerminalIds is null ? null : JsonConvert.SerializeObject(initialTerminalIds));
+
         await using var conn = await OpenAsync();
-        var rows = await conn.QuerySingleAsync<int>(
-            sql,
-            StatusParameters(eventId, sessionId, endpointId, status, content, expectedLastMessageId: null),
-            commandTimeout: _context.CommandTimeout);
+        var rows = await conn.QuerySingleAsync<int>(sql, parameters, commandTimeout: _context.CommandTimeout);
 
         return rows > 0;
     }

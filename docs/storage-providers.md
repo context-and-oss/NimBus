@@ -121,12 +121,12 @@ means something:
   store is never reported as a refusal.
 
 The rule lives in one place, `NimBus.MessageStore.StaleWriteGuard`, and every
-provider applies it *inside* its non-terminal status write, atomically against the
+provider applies it *inside* its guarded status writes, atomically against the
 row it is about to replace — Cosmos with a point read plus an `IfMatchEtag`
 replace, SQL Server as a `WHEN MATCHED` predicate on the `UnresolvedEvents` MERGE
 under `HOLDLOCK`, the in-memory store inside its `AddOrUpdate`. It decides from
-three fields every provider already persists: the row's `ResolutionStatus`, the
-`MessageType` that last wrote it, and its `ParentMessageId`.
+the row's `ResolutionStatus`, the `MessageType` that last wrote it, its
+`ParentMessageId`, and the ids of the terminal responses applied to it.
 
 What it refuses:
 
@@ -136,9 +136,20 @@ What it refuses:
 | `PendingHandoffResponse` (a handoff park) | `Completed` or `Skipped` |
 | `ResubmissionRequest`, `SkipRequest`, `RetryRequest`, `ContinuationRequest`, `HandoffCompletedRequest`, `HandoffFailedRequest` (control requests) | one whose `ParentMessageId` is this message's own id — the row already holds this message's outcome |
 
-Terminal writes (`Failed`, `DeadLettered`, `Unsupported`, `Skipped`, `Completed`)
-and content carrying `MessageType.Unknown` — CLI and test seeds — are unguarded and
-always apply. Terminal-over-terminal reorders stay last-writer-wins.
+A terminal response — an `ErrorResponse`, `ResolutionResponse`, `SkipResponse` or
+`UnsupportedResponse` that leaves the row terminal — is refused when the row has
+already applied a terminal response with the same `MessageId`. Every row remembers
+the ids of the latest 32 terminal responses applied to it (Cosmos: the document's
+`appliedTerminalMessageIds`; SQL Server: the `AppliedTerminalMessageIds` column,
+migration `0037`). A late copy of an older attempt's response, which keeps its
+original id, therefore cannot overwrite a newer attempt's outcome, and a duplicate
+delivery changes nothing; a response to a newer attempt has a new id and applies.
+The rule compares no timestamps. Spec 030 §5.8 has the details and the residual
+case it does not cover.
+
+Other terminal writes (a `DeadLettered` projection, or any status written with
+`MessageType.Unknown` by the CLI and test seeds) are unguarded and always apply,
+except a duplicate skip, which never rewrites a settled row.
 
 Why: a copy of a message can reach the Resolver after the outcome it belongs to,
 through auto-forward lag, a `ScheduleRedelivery` re-send, a dead-letter replay or a
@@ -161,7 +172,7 @@ re-reads. Provider failures throw.
 
 It exists for one caller, the operator reconcile of rows corrupted before the guard shipped
 (driven from the Operations page). Every other
-terminal write stays unguarded and unconditional.
+terminal write is subject only to the guard above, with no expected version.
 
 The interface ships a **default implementation** — read the row, compare, then
 `UploadCompletedMessage` — so an external provider keeps compiling. That fallback is *not* atomic

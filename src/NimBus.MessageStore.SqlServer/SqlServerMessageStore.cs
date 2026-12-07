@@ -6,6 +6,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Dapper;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Newtonsoft.Json;
 using NimBus.Core.Messages;
@@ -47,9 +49,28 @@ public sealed class SqlServerMessageStore : INimBusMessageStore, IHeartbeatHisto
     private readonly SqlServerAlertRuleStore _alertRules;
     private readonly SqlServerAlertSignalStore _alertSignals;
     private readonly SqlServerApprovalRequestStore _approvals;
+    private readonly ILogger _logger;
 
+    /// <summary>
+    /// Creates a store that does not log the transient failures it translates.
+    /// </summary>
+    /// <param name="options">The store options.</param>
     public SqlServerMessageStore(IOptions<SqlServerMessageStoreOptions> options)
+        : this(options, NullLogger<SqlServerMessageStore>.Instance)
     {
+    }
+
+    /// <summary>
+    /// Creates a store that logs each transient failure it translates (the SQL error number,
+    /// or the type of an authentication failure; never the native message) to <paramref name="logger"/>.
+    /// </summary>
+    /// <param name="options">The store options.</param>
+    /// <param name="logger">The logger for translated failures.</param>
+    public SqlServerMessageStore(IOptions<SqlServerMessageStoreOptions> options, ILogger<SqlServerMessageStore> logger)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(logger);
+        _logger = logger;
         _options = options.Value;
         _schema = _options.Schema;
         _commandTimeout = _options.CommandTimeoutSeconds;
@@ -78,9 +99,10 @@ public sealed class SqlServerMessageStore : INimBusMessageStore, IHeartbeatHisto
     private async Task<SqlConnection> OpenAsync()
     {
         var conn = new SqlConnection(_options.ConnectionString);
+        SqlServerExceptionTranslation.AssociateLogger(conn, _logger);
         try
         {
-            await SqlServerExceptionTranslation.TranslateAsync(() => conn.OpenAsync()).ConfigureAwait(false);
+            await SqlServerExceptionTranslation.TranslateAsync(() => conn.OpenAsync(), _logger).ConfigureAwait(false);
             return conn;
         }
         catch

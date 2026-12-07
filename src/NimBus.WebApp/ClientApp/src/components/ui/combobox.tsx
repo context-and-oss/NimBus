@@ -97,7 +97,8 @@ const Combobox = ({
   // container's overflow clips it and it never makes the page longer. It opens below
   // the field, or above it when there is more room there, and takes at most the room
   // left in the window, scrolling inside when the options need more. It follows the
-  // field as the page scrolls or the window resizes.
+  // field as the page scrolls, the window resizes, or the selection changes: chips that
+  // wrap onto another line make the field taller.
   useLayoutEffect(() => {
     if (!isOpen) {
       setPlacement(null);
@@ -129,7 +130,7 @@ const Combobox = ({
       window.removeEventListener("scroll", place, true);
       window.removeEventListener("resize", place);
     };
-  }, [isOpen]);
+  }, [isOpen, valueKey]);
 
   const filteredOptions = options.filter((option) =>
     option.label.toLowerCase().includes(search.toLowerCase()),

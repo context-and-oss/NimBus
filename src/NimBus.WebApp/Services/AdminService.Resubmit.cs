@@ -374,7 +374,20 @@ public partial class AdminService
         // Step 1: Clear session state
         try
         {
-            var receiver = await _sbClient.AcceptSessionAsync(endpointId, endpointId, sessionId);
+            ServiceBusSessionReceiver receiver;
+            try
+            {
+                receiver = await _sbClient.AcceptSessionAsync(endpointId, endpointId, sessionId);
+            }
+            catch (ServiceBusException ex) when (ex.Reason == ServiceBusFailureReason.SessionCannotBeLocked)
+            {
+                // Another receiver holds the session, so its state was not cleared; a drain
+                // requested now would replay behind a block that is still in place.
+                LogClearSessionStateFailedForEndpoint(ex, sessionId, endpointId);
+                result.Errors.Add(SessionBusyError);
+                return result;
+            }
+
             await using (receiver)
             {
                 // Reset the block, keeping the replay position: events that arrive before
@@ -382,10 +395,6 @@ public partial class AdminService
                 await ClearSessionState(receiver, state => state.ClearForReprocess());
                 result.SessionStateCleared = true;
             }
-        }
-        catch (ServiceBusException ex) when (ex.Reason == ServiceBusFailureReason.SessionCannotBeLocked)
-        {
-            result.SessionStateCleared = true; // No active session is fine
         }
         catch (Exception ex)
         {

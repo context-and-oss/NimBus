@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import * as React from "react";
 import * as api from "api-client";
 import {
   IdSearchBox,
+  MultiSelectContent,
   PillPopover,
   SingleSelectContent,
   TimePill,
@@ -110,6 +112,67 @@ describe("SingleSelectContent", () => {
 
     expect(onApply).toHaveBeenCalledWith("errorResponse");
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("MultiSelectContent", () => {
+  const OPTIONS = [
+    { value: "OrderPlaced", label: "OrderPlaced (30)" },
+    { value: "OrderShipped", label: "OrderShipped (28)" },
+  ];
+
+  function EventTypePill({ onApply }: { onApply: (v: string[]) => void }) {
+    const [value, setValue] = React.useState<string[]>([]);
+    return (
+      <PillPopover
+        label="Event type"
+        content={(close) => (
+          <MultiSelectContent
+            options={OPTIONS}
+            value={value}
+            placeholder="All event types"
+            onApply={(next) => {
+              setValue(next);
+              onApply(next);
+            }}
+            close={close}
+          />
+        )}
+      >
+        Event type
+      </PillPopover>
+    );
+  }
+
+  // The options list is rendered in a portal on the body, outside the pill's own element.
+  const pick = (name: string) => {
+    const option = screen.getByRole("checkbox", { name });
+    fireEvent.mouseDown(option);
+    fireEvent.click(option);
+  };
+
+  it("picks several options from the list without closing the popover", () => {
+    const onApply = vi.fn();
+    render(<EventTypePill onApply={onApply} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Event type" }));
+    fireEvent.click(screen.getByPlaceholderText("All event types"));
+    pick("OrderPlaced (30)");
+    pick("OrderShipped (28)");
+
+    expect(onApply).toHaveBeenLastCalledWith(["OrderPlaced", "OrderShipped"]);
+    expect(screen.getByRole("dialog", { name: "Event type" })).toBeTruthy();
+  });
+
+  it("still closes the popover on a press outside it", () => {
+    render(<EventTypePill onApply={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Event type" }));
+    fireEvent.click(screen.getByPlaceholderText("All event types"));
+    pick("OrderPlaced (30)");
+    fireEvent.mouseDown(document.body);
+
+    expect(screen.queryByRole("dialog", { name: "Event type" })).toBeNull();
   });
 });
 

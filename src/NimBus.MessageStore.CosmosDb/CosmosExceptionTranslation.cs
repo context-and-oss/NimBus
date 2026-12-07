@@ -3,6 +3,7 @@ using System.Net;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Azure.Identity;
 using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -21,6 +22,10 @@ internal static partial class CosmosExceptionTranslation
 
     internal static bool IsTransient(CosmosException exception) => exception.StatusCode switch
     {
+        // A rotated key, an expired token or a removed role assignment: retry under the
+        // caller's attempt budget rather than dead-letter on the first delivery.
+        HttpStatusCode.Unauthorized => true,
+        HttpStatusCode.Forbidden => true,
         HttpStatusCode.RequestTimeout => true,
         HttpStatusCode.Gone => true,
         HttpStatusCode.TooManyRequests => true,
@@ -77,6 +82,10 @@ internal static partial class CosmosExceptionTranslation
             ThrowIfTransient(ex, logger, operation);
             throw;
         }
+        catch (AuthenticationFailedException ex)
+        {
+            throw TranslateAuthenticationFailure(ex, logger, operation);
+        }
     }
 
     public static async Task<T> TranslateTransientAsync<T>(
@@ -93,6 +102,10 @@ internal static partial class CosmosExceptionTranslation
             ThrowIfTransient(ex, logger, operation);
             throw;
         }
+        catch (AuthenticationFailedException ex)
+        {
+            throw TranslateAuthenticationFailure(ex, logger, operation);
+        }
     }
 
     public static async Task TranslateTransientAsync(
@@ -108,6 +121,10 @@ internal static partial class CosmosExceptionTranslation
         {
             ThrowIfTransient(ex, logger, operation);
             throw;
+        }
+        catch (AuthenticationFailedException ex)
+        {
+            throw TranslateAuthenticationFailure(ex, logger, operation);
         }
     }
 
@@ -165,6 +182,10 @@ internal static partial class CosmosExceptionTranslation
             ThrowIfTransient(ex, logger, operation);
             throw;
         }
+        catch (AuthenticationFailedException ex)
+        {
+            throw TranslateAuthenticationFailure(ex, logger, operation);
+        }
     }
 
     public static async Task TranslateAsync(
@@ -186,7 +207,25 @@ internal static partial class CosmosExceptionTranslation
             ThrowIfTransient(ex, logger, operation);
             throw;
         }
+        catch (AuthenticationFailedException ex)
+        {
+            throw TranslateAuthenticationFailure(ex, logger, operation);
+        }
     }
+
+    // Azure.Identity messages carry authority hosts and tenant ids, so only the type name is
+    // logged and the native exception is neither attached to the entry nor to the result.
+    private static StorageProviderTransientException TranslateAuthenticationFailure(
+        AuthenticationFailedException exception,
+        ILogger? logger,
+        string operation)
+    {
+        LogCosmosAuthenticationFailure(logger ?? NullLogger.Instance, operation, exception.GetType().Name);
+        return new StorageProviderTransientException(TransientFailureMessage, retryAfter: null);
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "COSMOS TRANSIENT: Operation: {Operation}, ExceptionType: {ExceptionType}")]
+    private static partial void LogCosmosAuthenticationFailure(ILogger logger, string operation, string exceptionType);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "COSMOS TRANSIENT: Operation: {Operation}, HttpStatusCode: {StatusCode}, RetryAfter: {RetryAfter}")]
     private static partial void LogCosmosTransientOperation(ILogger logger, string operation, int statusCode, TimeSpan? retryAfter);

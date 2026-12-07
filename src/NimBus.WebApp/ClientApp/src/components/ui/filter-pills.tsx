@@ -86,7 +86,10 @@ export function PillPopover({
   className,
 }: PillPopoverProps) {
   const [open, setOpen] = React.useState(false);
-  const ref = React.useRef<HTMLSpanElement>(null);
+  // The last press that started inside the pill or its popover. React hands a press to
+  // the pill even when it lands in content rendered in a portal (a combobox's options
+  // list on the body), which the pill's own element does not contain.
+  const pressInside = React.useRef<Event | null>(null);
   const trigger = React.useRef<HTMLButtonElement>(null);
   const close = React.useCallback(() => {
     setOpen(false);
@@ -96,7 +99,7 @@ export function PillPopover({
   React.useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+      if (pressInside.current !== e) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
@@ -110,7 +113,12 @@ export function PillPopover({
   }, [open, close]);
 
   return (
-    <span ref={ref} className="relative inline-flex">
+    <span
+      className="relative inline-flex"
+      onMouseDownCapture={(e) => {
+        pressInside.current = e.nativeEvent;
+      }}
+    >
       <span className={cn(pillClass(active), onRemove && "pr-1", className)}>
         <button
           ref={trigger}
