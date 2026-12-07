@@ -120,7 +120,7 @@ public sealed class SqlManagedIdentityDeployerTests
     [TestMethod]
     public async Task A_server_with_sql_authentication_off_needs_no_credentials()
     {
-        var fake = new SqlDeploymentFake { ServerExists = true, EntraOnly = true };
+        var fake = new SqlDeploymentFake().WithEntraOnlyServer();
 
         await fake.Deployer().ApplyAsync(SqlDeploymentFake.Options(), CancellationToken.None);
 
@@ -291,7 +291,7 @@ public sealed class SqlManagedIdentityDeployerTests
     [TestMethod]
     public async Task A_server_with_sql_authentication_off_writes_a_missing_tag()
     {
-        var fake = new SqlDeploymentFake { ServerExists = true, EntraOnly = true };
+        var fake = new SqlDeploymentFake().WithEntraOnlyServer();
 
         await fake.Deployer().ApplyAsync(SqlDeploymentFake.Options(), CancellationToken.None);
 
@@ -302,7 +302,7 @@ public sealed class SqlManagedIdentityDeployerTests
     [TestMethod]
     public async Task A_present_tag_is_not_written_again()
     {
-        var fake = new SqlDeploymentFake { ServerExists = true, EntraOnly = true };
+        var fake = new SqlDeploymentFake().WithEntraOnlyServer();
         fake.Tags[SqlDeploymentFake.SqlAuthTag] = "managed-identity";
 
         await fake.Deployer().ApplyAsync(SqlDeploymentFake.Options(), CancellationToken.None);
@@ -323,7 +323,6 @@ public sealed class SqlManagedIdentityDeployerTests
 
     [TestMethod]
     [DataRow("list")]
-    [DataRow("ad-only-auth")]
     [DataRow("ad-admin")]
     public async Task A_failed_state_read_stops_before_any_deployment(string failing)
     {
@@ -336,6 +335,62 @@ public sealed class SqlManagedIdentityDeployerTests
         Assert.DoesNotContain(command => command.Contains("deployment"), fake.Commands);
         Assert.DoesNotContain(command => command.Contains("tag") && command.Contains("update"), fake.Commands);
     }
+
+    /// <summary>
+    /// Regression: a server deployed with the admin login and password has no Entra administrator,
+    /// and 'az sql server ad-only-auth get' fails on it with ResourceNotFound. The state read asked
+    /// that command, so no such server could start the move to managed identity.
+    /// </summary>
+    [TestMethod]
+    public async Task A_server_that_never_had_an_entra_administrator_is_read_as_accepting_sql_logins()
+    {
+        var fake = new SqlDeploymentFake().WithPasswordServer();
+
+        var state = await SqlServerState.ReadAsync(fake.Cli, SqlDeploymentFake.ResourceGroup, SqlDeploymentFake.ServerName, fake.Tags, CancellationToken.None);
+
+        Assert.IsTrue(state.Exists);
+        Assert.IsTrue(state.AcceptsSqlLogins);
+        Assert.IsTrue(state.NeedsPasswordPass);
+        Assert.IsNull(state.ExistingAdmin);
+        Assert.DoesNotContain(command => command.Contains("ad-only-auth"), fake.Commands);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task A_server_with_an_entra_administrator_is_read_from_its_administrators_block(bool entraOnly)
+    {
+        var fake = new SqlDeploymentFake { ServerExists = true, EntraOnly = entraOnly };
+        fake.Administrators.Add(("99999999-9999-9999-9999-999999999999", "sql-admins"));
+
+        var state = await SqlServerState.ReadAsync(fake.Cli, SqlDeploymentFake.ResourceGroup, SqlDeploymentFake.ServerName, fake.Tags, CancellationToken.None);
+
+        Assert.AreEqual(!entraOnly, state.AcceptsSqlLogins);
+        Assert.AreEqual("99999999-9999-9999-9999-999999999999", state.ExistingAdmin?.ObjectId);
+        Assert.DoesNotContain(command => command.Contains("ad-only-auth"), fake.Commands);
+
+        // The fake answers the query without evaluating it, so the property name az uses is pinned here.
+        var list = fake.Commands.Single(IsServerList).ToList();
+        Assert.Contains("entraOnly:administrators.azureAdOnlyAuthentication", list[list.IndexOf("--query") + 1], StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task An_unreadable_entra_only_value_stops_before_any_deployment()
+    {
+        var fake = new SqlDeploymentFake().WithPasswordServer();
+        var respond = fake.Cli.Responder!;
+        fake.Cli.Responder = command => IsServerList(command)
+            ? """[{"name":"sql-nimbus-dev","location":"westeurope","entraOnly":"unknown"}]"""
+            : respond(command);
+
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() => fake.Deployer().ApplyAsync(SqlDeploymentFake.PasswordOptions(), CancellationToken.None));
+
+        Assert.Contains("'az sql server list' returned an unexpected answer", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(command => command.Contains("deployment"), fake.Commands);
+    }
+
+    private static bool IsServerList(IReadOnlyList<string> command) =>
+        command.Count > 2 && command[0] == "sql" && command[1] == "server" && command[2] == "list";
 
     [TestMethod]
     public async Task A_failed_tag_read_stops_before_any_deployment()

@@ -146,7 +146,7 @@ public sealed class SqlUserStepTests
     [TestMethod]
     public async Task Rules_left_by_a_dead_run_more_than_an_hour_ago_are_deleted_at_the_start()
     {
-        var fake = new SqlDeploymentFake { ServerExists = true, EntraOnly = true };
+        var fake = new SqlDeploymentFake().WithEntraOnlyServer();
         fake.FirewallRules["nimbus-nb-20261130100000"] = "198.51.100.1";
         fake.FirewallRules["nimbus-nb-20261130114500"] = "198.51.100.2";
         fake.FirewallRules["office"] = "192.0.2.10";

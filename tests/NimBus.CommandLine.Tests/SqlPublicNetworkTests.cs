@@ -81,7 +81,7 @@ public sealed class SqlPublicNetworkTests
     [TestMethod]
     public async Task A_subnet_outside_the_sql_servers_region_is_refused_naming_it()
     {
-        var fake = new SqlDeploymentFake { ServerExists = true, EntraOnly = true, ServerLocation = "northeurope" };
+        var fake = new SqlDeploymentFake { ServerLocation = "northeurope" }.WithEntraOnlyServer();
 
         var error = await Assert.ThrowsExactlyAsync<CommandException>(() => fake.Deployer().ApplyAsync(SqlDeploymentFake.Options(), CancellationToken.None));
 
@@ -231,7 +231,7 @@ public sealed class SqlPublicNetworkTests
     [TestMethod]
     public async Task Leaving_private_mode_keeps_the_apps_vnet_integration()
     {
-        var fake = new SqlDeploymentFake { ServerExists = true, EntraOnly = true };
+        var fake = new SqlDeploymentFake().WithEntraOnlyServer();
         fake.Tags[SqlDeploymentFake.SqlAuthTag] = "managed-identity";
         fake.Tags["nimbus-network-mode"] = "private";
         fake.Tags["nimbus-network-pe-subnet"] = SqlDeploymentFake.PeSubnet;
