@@ -39,11 +39,9 @@ public class ApplicationInsightsService : IApplicationInsightsService
                 " | where itemType == 'trace' " +
                 (filter.Before == null ? "" : $"and timestamp <= datetime({filter.Before.Value.ToString("u")}) ") +
                 (filter.After == null ? "" : $"and timestamp >= datetime({filter.After.Value.ToString("u")}) ") +
-                //(filter.LogSource == null ? "" : $"and tostring(customDimensions['LogSource']) == '{filter.LogSource}' ") +
                 //(filter.EventType == null ? "" : $"and tostring(customDimensions['EventType']) == '{filter.EventType}' ") +
                 //(filter.CorrelationId == null ? "" : $"and tostring(customDimensions['CorrelationId']) == '{filter.CorrelationId}' ") +
                 (string.IsNullOrEmpty(filter.EventId) ? "" : $"and tostring(customDimensions['NimBus.EventId']) == {KqlStringLiteral.Format(filter.EventId)} ") +
-                //(filter.PublishedBy == null ? "" : $"and tostring(customDimensions['PublishedBy']) == '{filter.PublishedBy.ToString()}' ") +
                 (filter.MinimumLogLevel == null ? "" : $"and severityLevel >= {(int)filter.MinimumLogLevel} ") +
                 " | top 1000 by timestamp desc";
         var req = $"query?query={HttpUtility.UrlEncode(query)}";
