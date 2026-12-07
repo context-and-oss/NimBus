@@ -123,6 +123,7 @@ public static class NimBusHostingExtensions
             .WithHttpsEndpoint(port: httpsPort, name: "https", env: "ASPNETCORE_HTTPS_PORTS")
             .WithHttpEndpoint(port: httpPort, name: "http", env: "ASPNETCORE_HTTP_PORTS")
             .WithExternalHttpEndpoints()
+            .WithHttpHealthCheck("/health")
             .WithEnvironment("ASPNETCORE_ENVIRONMENT", "Development")
             // Local sign-in bypass; the WebApp refuses it outside Development.
             .WithEnvironment("EnableLocalDevAuthentication", "true")

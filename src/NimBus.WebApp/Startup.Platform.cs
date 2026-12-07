@@ -130,6 +130,15 @@ public partial class Startup
         }
         else
         {
+            if (string.IsNullOrWhiteSpace(serviceBusConnection))
+            {
+                throw new InvalidOperationException(
+                    "No Service Bus connection is configured for the NimBus WebApp. Set " +
+                    "ConnectionStrings:servicebus (or AzureWebJobsServiceBus), or set " +
+                    "AzureWebJobsServiceBus:fullyQualifiedNamespace / ServiceBusNamespace for managed identity. " +
+                    "For local Aspire runs, keep UseEmulator=true (the default) or set NIMBUS_SB_EMULATOR=true.");
+            }
+
             services.AddSingleton(new ServiceBusAdministrationClient(serviceBusConnection));
             services.AddSingleton(new ServiceBusClient(serviceBusConnection));
             services.AddSingleton<IResolverDeadLetterClient>(sp => new ResolverDeadLetterClient(

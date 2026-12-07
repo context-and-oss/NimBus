@@ -7,6 +7,9 @@ This guide walks you through creating your first publisher and subscriber, runni
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
 - Node.js 22+ for the management frontend
 - A running Docker-compatible container runtime for SQL Server and local storage resources
+- [Aspire CLI](https://aspire.dev/get-started/install-cli/) matching the AppHost's Aspire version (`dotnet tool install -g Aspire.Cli --version 17.0.0`)
+- Azure Functions Core Tools v4 (`func`) for the local Functions-hosted Resolver
+- Trusted local HTTPS development certificate (`dotnet dev-certs https --trust`)
 - Optional: an Azure Service Bus namespace (Standard or Premium) instead of the local emulator; Cosmos DB instead of SQL Server
 
 For a ready-to-run integration, start with the [CRM/ERP sample](../samples/CrmErpDemo/README.md#running-locally--sql-server-default).
@@ -205,13 +208,15 @@ With Aspire, the provisioner runs automatically as part of the AppHost.
 
 ### Start locally with the emulator and SQL Server
 
-From the repository root, enable the emulator (the main AppHost requires this opt-in; the CRM/ERP sample enables it by default):
+From the repository root, start the stack (both the NimBus Service Bus emulator and the local SQL Server container are enabled by default in `src/NimBus.AppHost/appsettings.json`):
 
 ```bash
-dotnet run --project src/NimBus.AppHost -- --UseEmulator true
+aspire run
+# Or directly with dotnet:
+dotnet run --project src/NimBus.AppHost
 ```
 
-SQL Server runs in a local container by default. To use Azure Service Bus instead, omit `--UseEmulator true` and set `ConnectionStrings:servicebus` with `dotnet user-secrets --project src/NimBus.AppHost set`. To select Cosmos DB, configure `ConnectionStrings:cosmos` and pass `--NIMBUS_STORAGE_PROVIDER cosmos`. Environment variables of the same names take precedence over arguments.
+To use a real Azure Service Bus namespace instead of the emulator, disable the emulator (`--UseEmulator false` or `NIMBUS_SB_EMULATOR=false`) and set `ConnectionStrings:servicebus` with `dotnet user-secrets --project src/NimBus.AppHost set`. To select Cosmos DB, configure `ConnectionStrings:cosmos` and pass `--NIMBUS_STORAGE_PROVIDER cosmos`. Environment variables of the same names take precedence over arguments.
 
 This launches:
 - **Aspire Dashboard** — Logs, traces, metrics at `https://localhost:17xxx`

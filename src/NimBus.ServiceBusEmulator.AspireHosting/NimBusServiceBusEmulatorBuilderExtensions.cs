@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Aspire.Hosting.ApplicationModel;
 using Microsoft.Extensions.DependencyInjection;
 using NimBus.ServiceBusEmulator.AspireHosting;
@@ -127,7 +129,7 @@ public static class NimBusServiceBusEmulatorBuilderExtensions
                 env: "NIMBUS_SBEMULATOR_PORT",
                 isExternal: false,
                 isProxied: true)
-            .WithEnvironment("NIMBUS_SBEMULATOR_RESOURCE_NAME", name);
+            .WithEnvironment("NIMBUS_SBEMULATOR_RESOURCE_NAME", ScopedResourceName(builder.AppHostDirectory, name));
 
         var endpoint = emulator.GetEndpoint("tcp");
         var connectionString = builder.AddConnectionString(
@@ -144,5 +146,28 @@ public static class NimBusServiceBusEmulatorBuilderExtensions
         emulator.WithHealthCheck(healthCheckName);
 
         return (emulator, connectionString);
+    }
+
+    /// <summary>
+    /// Scopes the default topology-journal resource name to the AppHost directory so two AppHosts
+    /// (or two checkouts/worktrees) naming their resource <c>servicebus</c> do not replay or
+    /// overwrite each other's journal.
+    /// </summary>
+    internal static string ScopedResourceName(string? appHostDirectory, string resourceName)
+    {
+        if (string.IsNullOrWhiteSpace(appHostDirectory))
+        {
+            return resourceName;
+        }
+
+        var normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(appHostDirectory));
+        if (OperatingSystem.IsWindows())
+        {
+            normalized = normalized.ToUpperInvariant();
+        }
+
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(normalized));
+        var suffix = Convert.ToHexStringLower(hash.AsSpan(0, 6));
+        return $"{resourceName}-{suffix}";
     }
 }

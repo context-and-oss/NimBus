@@ -31,6 +31,45 @@ public sealed class AspireHostingTests
             "Consumers wait on the connection string, which waits for the emulator to be ready.");
     }
 
+    [TestMethod]
+    public void ScopedResourceName_separates_distinct_AppHost_directories_and_is_deterministic()
+    {
+        var first = NimBusServiceBusEmulatorBuilderExtensions.ScopedResourceName(
+            Path.Combine(Path.GetTempPath(), "apphost-a"),
+            "servicebus");
+        var firstAgain = NimBusServiceBusEmulatorBuilderExtensions.ScopedResourceName(
+            Path.Combine(Path.GetTempPath(), "apphost-a") + Path.DirectorySeparatorChar,
+            "servicebus");
+        var second = NimBusServiceBusEmulatorBuilderExtensions.ScopedResourceName(
+            Path.Combine(Path.GetTempPath(), "apphost-b"),
+            "servicebus");
+
+        Assert.AreEqual(first, firstAgain);
+        Assert.AreNotEqual(first, second);
+        Assert.IsTrue(first.StartsWith("servicebus-", StringComparison.Ordinal));
+        Assert.AreEqual("servicebus", NimBusServiceBusEmulatorBuilderExtensions.ScopedResourceName(null, "servicebus"));
+    }
+
+    [TestMethod]
+    public async Task Add_emulator_project_scopes_the_topology_journal_resource_name_to_the_AppHost_directory()
+    {
+        var builder = DistributedApplication.CreateBuilder([]);
+
+        var emulator = builder.AddNimBusServiceBusEmulatorProject("servicebus", FakeProject.FindProject());
+
+        var values = new Dictionary<string, object>();
+        var context = new EnvironmentCallbackContext(builder.ExecutionContext, emulator.Project.Resource, values);
+        foreach (var annotation in emulator.Project.Resource.Annotations.OfType<EnvironmentCallbackAnnotation>())
+        {
+            await annotation.Callback(context);
+        }
+
+        Assert.IsTrue(values.TryGetValue("NIMBUS_SBEMULATOR_RESOURCE_NAME", out var resourceName));
+        var expected = NimBusServiceBusEmulatorBuilderExtensions.ScopedResourceName(builder.AppHostDirectory, "servicebus");
+        Assert.AreEqual(expected, resourceName);
+        Assert.AreNotEqual("servicebus", resourceName);
+    }
+
     // The two overloads below are obsolete since the move to Aspire 17. They stay until the next
     // major, so these tests pin that they still work.
 #pragma warning disable CS0618

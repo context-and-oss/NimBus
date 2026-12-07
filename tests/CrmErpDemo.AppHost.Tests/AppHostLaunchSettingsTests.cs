@@ -23,4 +23,39 @@ public sealed class AppHostLaunchSettingsTests
 
         Assert.AreNotEqual(22080, port, "Port 22080 collides with a common Windows Hyper-V exclusion range.");
     }
+
+    [TestMethod]
+    public void Http_profiles_allow_unsecured_transport_for_both_AppHosts()
+    {
+        var demoLaunchSettings = Path.Combine(AppContext.BaseDirectory, "AppHost.launchSettings.json");
+        var mainLaunchSettings = Path.Combine(RepoRoot(), "src", "NimBus.AppHost", "Properties", "launchSettings.json");
+
+        foreach (var path in new[] { demoLaunchSettings, mainLaunchSettings })
+        {
+            Assert.IsTrue(File.Exists(path), path);
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            var environment = document.RootElement
+                .GetProperty("profiles")
+                .GetProperty("http")
+                .GetProperty("environmentVariables");
+
+            Assert.AreEqual(
+                "true",
+                environment.GetProperty("ASPIRE_ALLOW_UNSECURED_TRANSPORT").GetString(),
+                $"HTTP launch profile in '{path}' must set ASPIRE_ALLOW_UNSECURED_TRANSPORT=true.");
+        }
+    }
+
+    private static string RepoRoot()
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            if (File.Exists(Path.Combine(directory.FullName, "src", "NimBus.slnx")))
+            {
+                return directory.FullName;
+            }
+        }
+
+        throw new InvalidOperationException("Repository root not found above " + AppContext.BaseDirectory);
+    }
 }

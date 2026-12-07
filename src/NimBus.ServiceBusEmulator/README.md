@@ -16,7 +16,7 @@ The process binds loopback only. `GET /health` is unauthenticated; administratio
 
 ## Aspire
 
-Set `NIMBUS_SB_EMULATOR=true` when running `src/NimBus.AppHost`. The AppHost creates the emulator project, injects `ConnectionStrings__servicebus`, waits for readiness, and runs the normal topology provisioner.
+The emulator is enabled by default in `src/NimBus.AppHost` (`appsettings.json` sets `"UseEmulator": true`) and in `samples/CrmErpDemo/CrmErpDemo.AppHost`. The AppHost creates the emulator project, injects `ConnectionStrings__servicebus`, waits for readiness, and runs the normal topology provisioner. Set `NIMBUS_SB_EMULATOR=false` (or pass `--UseEmulator false`) to target a real Azure Service Bus namespace instead.
 
 The Aspire integration is also available directly:
 
@@ -42,7 +42,7 @@ removed in the next major version.
 
 ## Storage and limits
 
-Messages, locks, and session state are in memory and are lost on restart. Topology is replayed from an atomically written JSON journal before health becomes ready. Override its location with `NIMBUS_SBEMULATOR_TOPOLOGY_PATH`; Aspire assigns a resource-specific default beneath the operating-system temporary directory.
+Messages, locks, and session state are in memory and are lost on restart. Topology is replayed from an atomically written JSON journal before health becomes ready. Override its location with `NIMBUS_SBEMULATOR_TOPOLOGY_PATH`; Aspire scopes the default path by AppHost directory and resource name beneath the operating-system temporary directory so separate AppHosts and worktrees do not share a journal.
 
 The broker memory budget defaults to 512 MiB and can be set with `NIMBUS_SBEMULATOR_MAX_STORED_BYTES`. The per-message limit defaults to 256 KiB and can be raised, up to 1 MiB, with `NIMBUS_SBEMULATOR_MAX_MESSAGE_SIZE`. Invalid or incompatible topology journals are renamed with a `.corrupt-{timestamp}` suffix and the broker starts empty so the provisioner can recover it.
 

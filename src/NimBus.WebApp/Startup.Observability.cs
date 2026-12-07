@@ -16,6 +16,7 @@ namespace NimBus.WebApp;
 
 public partial class Startup
 {
+    private static readonly string[] LiveHealthCheckTags = ["live"];
     private static readonly string[] ReadyHealthCheckTags = ["ready"];
 
     private void AddObservability(IServiceCollection services, string storageProvider)
@@ -80,6 +81,7 @@ public partial class Startup
         }
 
         var healthChecks = services.AddHealthChecks()
+            .AddCheck("self", () => HealthCheckResult.Healthy(), LiveHealthCheckTags)
             .AddServiceBusHealthCheck();
         if (string.Equals(storageProvider, "sqlserver", StringComparison.OrdinalIgnoreCase))
         {

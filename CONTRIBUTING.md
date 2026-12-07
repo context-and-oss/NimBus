@@ -20,9 +20,13 @@ NimBus is MIT-licensed. By submitting a contribution you agree to license it und
 
 ## Development setup
 
-Requirements: **.NET 10 SDK**, **Azure Functions Core Tools** and **Node.js 22** (for the WebApp client).
+Requirements: **.NET 10 SDK**, **Node.js 22+** (for the WebApp client), a running **Docker-compatible container runtime** (for local SQL Server), **Aspire CLI** matching the AppHost's Aspire package version (`dotnet tool install -g Aspire.Cli --version 17.0.0`), and **Azure Functions Core Tools v4** (`func`, for the local Functions-hosted Resolver and sample adapters). Trust the local HTTPS dev certificate once with `dotnet dev-certs https --trust`.
 
 ```bash
+# On a fresh machine without ~/.aspire populated, initialize the Aspire CLI bundle once
+# so parallel solution builds of both AppHosts do not race (ASPIRE009)
+dotnet dnx --yes aspire.cli@17.0.0 -- setup --install-path "$HOME/.aspire"
+
 # From the repository root: build the whole solution
 dotnet build src/NimBus.slnx
 
@@ -33,8 +37,10 @@ dotnet test src/NimBus.slnx
 npm --prefix src/NimBus.WebApp/ClientApp install
 npm --prefix src/NimBus.WebApp/ClientApp run build
 
-# Local end-to-end via Aspire
-dotnet run --project src/NimBus.AppHost -- --UseEmulator true
+# Local end-to-end via Aspire (Service Bus emulator and SQL Server are on by default)
+aspire run
+# Or without the Aspire CLI:
+dotnet run --project src/NimBus.AppHost
 ```
 
 CI (`.github/workflows/dotnet.yml`) runs `restore` → `build --configuration Release` → `test` on every PR to `master`, including the SQL Server message-store conformance suite in a service container. **Reproduce failures locally by building Release**, since that's where compiler warnings become errors:

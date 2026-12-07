@@ -32,7 +32,11 @@ public partial class Startup
         // authentication so their responses are covered; inside the developer exception page.
         app.UseNimBusApiProblemDetails();
 
-        app.UseHttpsRedirection();
+        // Health probes (/health, /alive, /ready) are polled over HTTP by Aspire and container
+        // orchestrators; keep them from 307-redirecting to HTTPS while every other route redirects.
+        app.UseWhen(
+            ctx => !IsHealthProbePath(ctx.Request.Path),
+            branch => branch.UseHttpsRedirection());
 
         // Response compression MUST run before UseStaticFiles and UseRouting.
         // The static-file middleware short-circuits the request and writes
@@ -196,4 +200,9 @@ public partial class Startup
             endpoints.MapFallbackToFile("index.html", fallbackOptions);
         });
     }
+
+    internal static bool IsHealthProbePath(PathString path) =>
+        path.Equals("/health", StringComparison.OrdinalIgnoreCase)
+        || path.Equals("/alive", StringComparison.OrdinalIgnoreCase)
+        || path.Equals("/ready", StringComparison.OrdinalIgnoreCase);
 }

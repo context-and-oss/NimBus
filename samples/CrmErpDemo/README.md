@@ -344,7 +344,10 @@ end-to-end helpers use to search it.
 
 - .NET 10 SDK
 - Node.js 22+ (for the SPAs)
-- Docker (for the Aspire-managed SQL Server container)
+- Docker (for the Aspire-managed SQL Server container and Azurite)
+- [Aspire CLI](https://aspire.dev/get-started/install-cli/) matching the AppHost's Aspire version (`dotnet tool install -g Aspire.Cli --version 17.0.0`)
+- Azure Functions Core Tools v4 (`func`, required for `resolver`, `erp-adapter`, and `dataplatform-adapter`)
+- Trusted local HTTPS development certificate (`dotnet dev-certs https --trust`)
 - The NimBus Service Bus emulator is enabled by default; no Azure account is required. For a real namespace, set `NIMBUS_SB_EMULATOR=false` and supply `ConnectionStrings:servicebus` in this AppHost's user secrets.
 - Azure Cosmos DB connection string only when running with `--StorageProvider cosmos` (default is SQL Server, no Cosmos required)
 
@@ -360,11 +363,7 @@ The CRM and ERP business databases are always SQL Server regardless of the messa
 
 ```bash
 # From the repository root; requires a running container runtime.
-# Install SPA dependencies (first run only)
-npm --prefix samples/CrmErpDemo/Crm.Web install
-npm --prefix samples/CrmErpDemo/Erp.Web install
-
-# Run the demo (emulator and SQL Server are the defaults)
+# Aspire installs SPA npm dependencies automatically and defaults to the emulator and SQL Server.
 aspire run --apphost samples/CrmErpDemo/CrmErpDemo.AppHost/CrmErpDemo.AppHost.csproj
 ```
 

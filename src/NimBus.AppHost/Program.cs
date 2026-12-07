@@ -99,17 +99,26 @@ var resolver = builder.AddAzureFunctionsProject<Projects.NimBus_Resolver>("resol
     .WithReference(servicebus)
     .WithEnvironment("ResolverId", "Resolver")
     .WithEnvironment("AzureWebJobsServiceBus", servicebus.Resource.ConnectionStringExpression)
+    .WithEnvironment("AzureFunctionsJobHost__logging__logLevel__Function", "Warning")
     .WaitForCompletion(provisioner);
 
 // WebApp (Management UI)
 var webapp = builder.AddDotnetProject("webapp", "../NimBus.WebApp/NimBus.WebApp.csproj")
     .WithReference(servicebus)
     .WithExternalHttpEndpoints()
+    .WithHttpHealthCheck("/health")
     // Operator MCP endpoint at <webapp>/mcp. The WebApp maps it only when its
     // local-dev bypass is on (set below unless Identity sign-in is enabled), so no
     // sign-in is needed; otherwise it stays off.
     .WithEnvironment("NimBus__Mcp__EnableForLocalDevelopment", "true")
+    // The WebApp's appsettings.json logs at Debug; keep local Aspire logs readable
+    // (matches CrmErpDemo.AppHost).
+    .WithEnvironment("Logging__LogLevel__Default", "Information")
+    .WithEnvironment("Logging__LogLevel__ModelContextProtocol", "Warning")
     .WaitForCompletion(provisioner);
+
+WithQuietLogging(webapp);
+WithQuietLogging(resolver);
 
 // Live Flow / Monitor realtime push. Point the Resolver's
 // write-path notifier at the WebApp's storage-hook webhook so endpointupdate
@@ -226,6 +235,7 @@ else
     builder.AddDotnetProject("publisher", "../../samples/AspirePubSub/AspirePubSub.Publisher/AspirePubSub.Publisher.csproj")
         .WithReference(servicebus)
         .WithExternalHttpEndpoints()
+        .WithHttpHealthCheck("/health")
         .WaitForCompletion(provisioner);
 
     // Sample Subscriber (handles events + separated DeferredProcessor)
@@ -244,3 +254,13 @@ else
 }
 
 builder.Build().Run();
+
+// Keep the per-poll Azure SDK, HttpClient and Polly chatter out of local Aspire logs
+// (matches CrmErpDemo.AppHost).
+static void WithQuietLogging<T>(IResourceBuilder<T> resource) where T : IResourceWithEnvironment
+{
+    foreach (var category in new[] { "Azure", "System.Net.Http.HttpClient", "Polly" })
+    {
+        resource.WithEnvironment($"Logging__LogLevel__{category}", "Warning");
+    }
+}
