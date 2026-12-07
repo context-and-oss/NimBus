@@ -434,7 +434,7 @@ public sealed class AdminCleanupAuditTests
 
         public int ActionCalls { get; private set; }
 
-        public Task<BulkOperationResult> BulkResubmitFailedAsync(string endpointId) => Act(Result);
+        public Task<BulkOperationResult> BulkResubmitFailedAsync(string endpointId, CancellationToken cancellationToken) => Act(Result);
 
         public Task<bool> DeleteEventAsync(string endpointId, string eventId)
         {
