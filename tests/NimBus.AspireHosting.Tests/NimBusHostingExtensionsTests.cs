@@ -119,6 +119,9 @@ public sealed class NimBusHostingExtensionsTests
         Assert.IsTrue(https.IsExternal);
         var http = webApp.Resource.Annotations.OfType<EndpointAnnotation>().Single(e => e.Name == "http");
         Assert.AreEqual(18280, http.Port);
+        Assert.IsTrue(
+            webApp.Resource.Annotations.OfType<HealthCheckAnnotation>().Any(),
+            "AddNimBusWebApp should wire an HTTP health check so Aspire and WaitFor reflect real readiness.");
     }
 
     [TestMethod]

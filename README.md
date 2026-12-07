@@ -23,9 +23,9 @@ Deploy the platform into your own environment and integrate applications through
 
 ## Try locally
 
-Start with the [CRM/ERP sample](samples/CrmErpDemo/README.md#running-locally--sql-server-default). It runs the emulator and SQL Server locally, without an Azure account.
+Start with the [CRM/ERP sample](samples/CrmErpDemo/README.md#running-locally--sql-server-default) (full showcase) or the slim [Getting Started](docs/getting-started.md#7-run-with-aspire) stack. Both run the NimBus Service Bus emulator and SQL Server locally by default, without an Azure account.
 
-You need the .NET 10 SDK, Node.js 22+, and a running Docker-compatible container runtime. The sample guide includes dependency installation and startup commands.
+You need the .NET 10 SDK, Node.js 22+, a running Docker-compatible container runtime, the [Aspire CLI](https://aspire.dev/get-started/install-cli/) (matching the AppHost's Aspire version), and Azure Functions Core Tools v4 (for the local Functions-hosted Resolver and ERP adapter). Trust the ASP.NET Core dev certificate once with `dotnet dev-certs https --trust`. The sample guide includes the startup commands.
 
 Create an account in CRM, follow it into ERP, then explore its message history in the management WebApp. The demo video shows the failure and recovery workflow.
 

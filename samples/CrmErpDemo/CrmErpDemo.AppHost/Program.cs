@@ -280,7 +280,8 @@ else
 {
     nimbusOps
         .WithEndpoint("http", e => e.Port = 18080)
-        .WithEndpoint("https", e => e.Port = 18443);
+        .WithEndpoint("https", e => e.Port = 18443)
+        .WithHttpHealthCheck("/health");
 }
 
 // The WebApp's appsettings.json logs at Debug, so each agent poll logs its sign-in. The sample
@@ -437,6 +438,7 @@ var crmAdapter = builder.AddDotnetProject("crm-adapter", "../Crm.Adapter/Crm.Ada
     .WithExternalHttpEndpoints();
 
 var crmWeb = builder.AddViteApp("crm-web", "../Crm.Web")
+    .WithNpm()
     .WithReference(crmApi)
     .WaitFor(crmApi);
 
@@ -480,6 +482,7 @@ if (HasParameter("adapter-tenant-id") && HasParameter("adapter-audience"))
 }
 
 var erpWeb = builder.AddViteApp("erp-web", "../Erp.Web")
+    .WithNpm()
     .WithReference(erpApi)
     .WaitFor(erpApi);
 
@@ -518,8 +521,10 @@ if (isPublish)
 }
 else
 {
-    crmApi.WithEndpoint("http", e => e.Port = 5080);
-    erpApi.WithEndpoint("http", e => e.Port = 5090);
+    crmApi.WithEndpoint("http", e => e.Port = 5080)
+          .WithHttpHealthCheck("/health");
+    erpApi.WithEndpoint("http", e => e.Port = 5090)
+          .WithHttpHealthCheck("/health");
     crmWeb.WithExternalHttpEndpoints();
     erpWeb.WithExternalHttpEndpoints();
 }
