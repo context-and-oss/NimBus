@@ -76,27 +76,6 @@ public class LogTraceCollection : List<LogTrace>
     }
 }
 
-public enum Source
-{
-    Other = 0,
-    IntegrationService,
-    ErrorService,
-    NavisionPublisher,
-    NavisionSubscriber,
-    FieldServicePublisher,
-    FieldServiceSubscriber,
-    TestPublisher,
-    TestSubscriber,
-    MigrationFieldServicePublisher,
-    TricomPublisher,
-    TricomSubscriber,
-    TracetoolPublisher,
-    TracetoolSubscriber,
-    AdPublisher,
-    FieldServiceAdSubscriber,
-    PSAAdSubscriber,
-}
-
 public class LogTrace
 {
     public DateTime Timestamp { get; set; }
