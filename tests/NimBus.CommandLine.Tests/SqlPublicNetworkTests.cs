@@ -143,6 +143,23 @@ public sealed class SqlPublicNetworkTests
         Assert.IsTrue(fake.FirewallRules.ContainsKey("office"));
     }
 
+    /// <summary>
+    /// Regression: az answers 'functionapp show' for a Flex Consumption app with the site's fields
+    /// under 'properties'. The check read the top level only, took the Resolver for not
+    /// integrated, kept the allow-all rule and failed every run.
+    /// </summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task The_allow_all_rule_is_deleted_whichever_way_az_reports_the_resolvers_subnet(bool flexConsumption)
+    {
+        var fake = new SqlDeploymentFake { ResolverOnFlexConsumption = flexConsumption }.WithPasswordServer();
+
+        await fake.Deployer().ApplyAsync(SqlDeploymentFake.PasswordOptions(), CancellationToken.None);
+
+        Assert.IsFalse(fake.FirewallRules.ContainsKey("AllowAllWindowsAzureIps"));
+    }
+
     [TestMethod]
     public async Task The_allow_all_rule_stays_while_a_virtual_network_rule_is_not_ready()
     {

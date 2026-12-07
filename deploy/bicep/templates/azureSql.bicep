@@ -27,7 +27,10 @@ param entraAdminTenantId string = ''
 
 // Entra authentication only. A new server takes it at creation; an existing server is
 // switched by 'az sql server ad-only-auth enable' (nb --sql-entra-only), and nb then passes
-// the state it read so the template never changes it.
+// the state it read so the template never changes it. The administrators block names the
+// value only when it is true: Azure refuses an update of an existing server that names it
+// false ("Invalid value given for parameter AzureADOnlyAuthentication"), and a server whose
+// block leaves it out keeps accepting SQL logins.
 param entraOnly bool = false
 
 @allowed([
@@ -63,8 +66,9 @@ resource sqlServer 'Microsoft.Sql/servers@2023-08-01-preview' = {
       administratorType: 'ActiveDirectory'
       login: empty(entraAdminLogin) ? entraAdminObjectId : entraAdminLogin
       sid: entraAdminObjectId
-      azureADOnlyAuthentication: entraOnly
-    }, empty(entraAdminPrincipalType) ? {} : {
+    }, entraOnly ? {
+      azureADOnlyAuthentication: true
+    } : {}, empty(entraAdminPrincipalType) ? {} : {
       principalType: entraAdminPrincipalType
     }, empty(entraAdminTenantId) ? {} : {
       tenantId: entraAdminTenantId

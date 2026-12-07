@@ -67,6 +67,19 @@ internal sealed class SqlDeploymentFake
 
     public List<(string Sid, string Login)> Administrators { get; } = new();
 
+    /// <summary>
+    /// The principal type Azure holds for the Entra administrator. A deployment that names none
+    /// makes Azure store "Group", whatever the principal is.
+    /// </summary>
+    public string AdministratorPrincipalType { get; set; } = "User";
+
+    /// <summary>
+    /// True when the Resolver runs on Flex Consumption. az then answers 'functionapp show' with
+    /// the site as ARM returns it, its fields under 'properties'. Otherwise the fields are at the
+    /// top level, as they always are for 'webapp show'.
+    /// </summary>
+    public bool ResolverOnFlexConsumption { get; set; } = true;
+
     public Dictionary<string, string> Tags { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Firewall rules by name, with their single start address.</summary>
@@ -207,6 +220,7 @@ internal sealed class SqlDeploymentFake
                 {
                     Administrators.Clear();
                     Administrators.Add((admin, Param("sqlEntraAdminLogin") ?? admin));
+                    AdministratorPrincipalType = Param("sqlEntraAdminPrincipalType") is { Length: > 0 } principalType ? principalType : "Group";
                 }
 
                 var isPrivate = Param("networkMode") == "private";
@@ -293,10 +307,23 @@ internal sealed class SqlDeploymentFake
 
         if (arguments.Count > 2 && arguments[0] == "sql" && arguments[1] == "server" && arguments[2] == "list")
         {
-            // The answer to the state query. The administrators block, and with it the Entra-only
-            // value, exists only on a server that has an Entra administrator.
+            // The answer to the state query. The administrators block exists only on a server that
+            // has an Entra administrator, and az reports its Entra-only value as true or not at all:
+            // a server with an administrator that still accepts SQL logins answers null, not false.
+            // The principal type is answered only to a query that asks for it.
+            var hasAdministrator = Administrators.Count > 0;
+            var asksForPrincipalType = ValueOf(arguments, "--query")?.Contains("principalType:administrators.principalType", StringComparison.Ordinal) == true;
             return ServerExists
-                ? JsonSerializer.Serialize(new[] { new { name = ServerName, location = ServerLocation, entraOnly = Administrators.Count == 0 ? (bool?)null : EntraOnly } })
+                ? JsonSerializer.Serialize(new[]
+                {
+                    new
+                    {
+                        name = ServerName,
+                        location = ServerLocation,
+                        entraOnly = hasAdministrator && EntraOnly ? true : (bool?)null,
+                        principalType = hasAdministrator && asksForPrincipalType ? AdministratorPrincipalType : null,
+                    },
+                })
                 : "[]";
         }
 
@@ -326,9 +353,18 @@ internal sealed class SqlDeploymentFake
             return JsonSerializer.Serialize(VnetRules.Select(rule => new { subnet = rule.SubnetId, state = rule.State }));
         }
 
-        if ((Has(arguments, "functionapp", "show") || Has(arguments, "webapp", "show")) && ValueOf(arguments, "--query") == "virtualNetworkSubnetId")
+        if ((Has(arguments, "functionapp", "show") || Has(arguments, "webapp", "show"))
+            && ValueOf(arguments, "--query") is { } siteQuery && siteQuery.Contains("virtualNetworkSubnetId", StringComparison.Ordinal))
         {
-            return SiteSubnets.TryGetValue(ValueOf(arguments, "--name")!, out var subnet) ? subnet : string.Empty;
+            // The subnet is at one path only, depending on the shape az answers with; a query for
+            // the other path gets nothing. A query may name alternatives with '||'.
+            var path = Has(arguments, "functionapp", "show") && ResolverOnFlexConsumption
+                ? "properties.virtualNetworkSubnetId"
+                : "virtualNetworkSubnetId";
+            return siteQuery.Split("||", StringSplitOptions.TrimEntries).Contains(path, StringComparer.Ordinal)
+                && SiteSubnets.TryGetValue(ValueOf(arguments, "--name")!, out var subnet)
+                    ? subnet
+                    : string.Empty;
         }
 
         if (Has(arguments, "resource", "show") && ValueOf(arguments, "--ids") is { } identityId

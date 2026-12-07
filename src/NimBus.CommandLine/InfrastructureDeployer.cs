@@ -574,8 +574,10 @@ internal sealed class InfrastructureDeployer
 
     private async Task CheckSiteSubnetAsync(string appKind, string resourceGroupName, string appName, string expectedSubnetId, List<string> missing, CancellationToken cancellationToken)
     {
+        // az answers 'functionapp show' for a Flex Consumption app with the site as ARM returns it,
+        // its fields under 'properties'; for other apps the fields are at the top level.
         var result = await _az.TryRunAsync(
-            new[] { appKind, "show", "--resource-group", resourceGroupName, "--name", appName, "--query", "virtualNetworkSubnetId", "--output", "tsv" },
+            new[] { appKind, "show", "--resource-group", resourceGroupName, "--name", appName, "--query", "properties.virtualNetworkSubnetId || virtualNetworkSubnetId", "--output", "tsv" },
             cancellationToken).ConfigureAwait(false);
         var actual = result.Succeeded ? result.StandardOutput.Trim() : string.Empty;
         if (!string.Equals(actual, expectedSubnetId, StringComparison.OrdinalIgnoreCase))

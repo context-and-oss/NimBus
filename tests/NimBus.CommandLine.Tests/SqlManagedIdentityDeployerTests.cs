@@ -374,6 +374,40 @@ public sealed class SqlManagedIdentityDeployerTests
         Assert.Contains("entraOnly:administrators.azureAdOnlyAuthentication", list[list.IndexOf("--query") + 1], StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Regression: a rerun keeps the server's administrator but did not read its principal type,
+    /// so the deployment named none and Azure stored "Group" for a user.
+    /// </summary>
+    [TestMethod]
+    public async Task A_rerun_keeps_the_principal_type_of_the_existing_administrator()
+    {
+        var fake = new SqlDeploymentFake().WithPasswordServer();
+
+        // The move: the administrator is the signed-in user.
+        await fake.Deployer().ApplyAsync(SqlDeploymentFake.PasswordOptions(), CancellationToken.None);
+        Assert.AreEqual("User", fake.AdministratorPrincipalType);
+
+        await fake.Deployer().ApplyAsync(SqlDeploymentFake.PasswordOptions(), CancellationToken.None);
+
+        Assert.AreEqual("User", fake.AdministratorPrincipalType);
+        Assert.IsTrue(fake.CoreDeployments.All(deployment => SqlDeploymentFake.Parameter(deployment, "sqlEntraAdminPrincipalType") == "User"));
+    }
+
+    [TestMethod]
+    [DataRow("User", "User")]
+    [DataRow("Group", "Group")]
+    [DataRow("Application", "Application")]
+    [DataRow("SomethingNew", null)]
+    public async Task The_existing_administrators_principal_type_is_read_when_the_template_accepts_it(string reported, string? expected)
+    {
+        var fake = new SqlDeploymentFake { ServerExists = true, AdministratorPrincipalType = reported };
+        fake.Administrators.Add(("99999999-9999-9999-9999-999999999999", "sql-admins"));
+
+        var state = await SqlServerState.ReadAsync(fake.Cli, SqlDeploymentFake.ResourceGroup, SqlDeploymentFake.ServerName, fake.Tags, CancellationToken.None);
+
+        Assert.AreEqual(expected, state.ExistingAdmin?.PrincipalType);
+    }
+
     [TestMethod]
     public async Task An_unreadable_entra_only_value_stops_before_any_deployment()
     {
