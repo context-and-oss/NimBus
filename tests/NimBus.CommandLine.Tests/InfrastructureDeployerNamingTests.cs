@@ -161,6 +161,39 @@ public sealed class InfrastructureDeployerNamingTests
     }
 
     /// <summary>
+    /// Regression: az prints JSON over several lines, and the rules went to the deployment as az
+    /// printed them. On Windows az runs through cmd.exe, which ends the command at the first line
+    /// break.
+    /// </summary>
+    [TestMethod]
+    public async Task ApplyAsync_PassesNetworkRulesPrintedOverSeveralLinesOnOne()
+    {
+        const string asAzPrintsIt = """
+            {
+              "sku": "Standard_LRS",
+              "kind": "StorageV2",
+              "networkAcls": {
+                "defaultAction": "Deny",
+                "bypass": "AzureServices",
+                "ipRules": [
+                  {
+                    "value": "203.0.113.10",
+                    "action": "Allow"
+                  }
+                ]
+              }
+            }
+            """;
+        var azureCli = ExistingStorageAccount(asAzPrintsIt);
+
+        await Deployer(azureCli).ApplyAsync(Options(funcStorage: "stdisdevmsgstoreavk"), CancellationToken.None);
+
+        var core = azureCli.Deployments[0].Arguments;
+        Assert.Contains("""funcStorageNetworkAcls={"defaultAction":"Deny","bypass":"AzureServices","ipRules":[{"value":"203.0.113.10","action":"Allow"}]}""", core);
+        Assert.DoesNotContain(argument => argument.Contains('\n', StringComparison.Ordinal) || argument.Contains('\r', StringComparison.Ordinal), core);
+    }
+
+    /// <summary>
     /// Regression: private mode leaves a reused account at Deny with no bypass. Keeping that on the
     /// way back to public, while the cleanup removes the private endpoints and VNet integration,
     /// cut the Resolver off from its storage.

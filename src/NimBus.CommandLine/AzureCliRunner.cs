@@ -157,8 +157,43 @@ internal sealed class AzureCliRunner : IAzureCliRunner
         return ("az", allArguments);
     }
 
-    private static string BuildWindowsCommand(IReadOnlyList<string> arguments) =>
-        $"az.cmd {string.Join(" ", arguments.Select(QuoteWindowsCommandArgument))}";
+    internal static string BuildWindowsCommand(IReadOnlyList<string> arguments)
+    {
+        // cmd.exe ends a command at a line break, quoted or not: az would get the argument cut
+        // short and fail on something unrelated, or run without the arguments after it.
+        for (var index = 0; index < arguments.Count; index++)
+        {
+            if (arguments[index].AsSpan().IndexOfAny('\r', '\n') >= 0)
+            {
+                throw new CommandException(
+                    $"Cannot run 'az {string.Join(' ', arguments.Take(3).TakeWhile(IsCommandWord))}': {DescribeArgument(arguments, index)} contains a line break, " +
+                    "and on Windows the command line ends at one. Nothing was run. Remove the line break if the value is one you passed; otherwise this is a defect in nb.");
+            }
+        }
+
+        return $"az.cmd {string.Join(" ", arguments.Select(QuoteWindowsCommandArgument))}";
+    }
+
+    private static bool IsCommandWord(string argument) =>
+        argument.Length > 0 && argument.All(static ch => char.IsAsciiLetterOrDigit(ch) || ch == '-') && !argument.StartsWith('-');
+
+    private static bool IsParameterName(string name) =>
+        name.All(static ch => char.IsAsciiLetterOrDigit(ch) || ch is '_' or '-' or '.');
+
+    // Names the argument without its value, which may be a secret.
+    private static string DescribeArgument(IReadOnlyList<string> arguments, int index)
+    {
+        var argument = arguments[index];
+        var separator = argument.IndexOf('=', StringComparison.Ordinal);
+        if (separator > 0 && IsParameterName(argument[..separator]))
+        {
+            return $"the value of '{argument[..separator]}'";
+        }
+
+        return index > 0 && arguments[index - 1].StartsWith('-')
+            ? $"the value of '{arguments[index - 1]}'"
+            : FormattableString.Invariant($"argument {index + 1}");
+    }
 
     private static string QuoteWindowsCommandArgument(string argument)
     {

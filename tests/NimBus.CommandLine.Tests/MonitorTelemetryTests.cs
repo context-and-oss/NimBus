@@ -157,6 +157,32 @@ public sealed class MonitorTelemetryTests
         Assert.Contains("logAnalyticsLocation=westeurope", core);
     }
 
+    /// <summary>
+    /// Regression: az prints JSON over several lines, and the sku went to the deployment as az
+    /// printed it. On Windows az runs through cmd.exe, which ends the command at the first line
+    /// break, so every run on an existing deployment failed with "Failed to parse string as JSON".
+    /// </summary>
+    [TestMethod]
+    public async Task ExistingWorkspace_SkuPrintedOverSeveralLinesIsPassedOnOne()
+    {
+        const string asAzPrintsIt = """
+            {
+              "retentionInDays": 30,
+              "sku": {
+                "lastSkuUpdate": "2026-12-07T08:06:37.3102979Z",
+                "name": "PerGB2018"
+              }
+            }
+            """;
+        var azureCli = Existing(workspace: asAzPrintsIt);
+
+        await Deployer(azureCli).ApplyAsync(Options(), CancellationToken.None);
+
+        var core = azureCli.Deployments[0].Arguments;
+        Assert.Contains("""logAnalyticsSku={"lastSkuUpdate":"2026-12-07T08:06:37.3102979Z","name":"PerGB2018"}""", core);
+        Assert.DoesNotContain(argument => argument.Contains('\n', StringComparison.Ordinal) || argument.Contains('\r', StringComparison.Ordinal), core);
+    }
+
     [TestMethod]
     public async Task ExistingWorkspace_TakesAnExplicitRetention()
     {
