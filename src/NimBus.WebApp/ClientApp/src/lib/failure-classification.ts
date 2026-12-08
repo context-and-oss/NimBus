@@ -68,6 +68,47 @@ export const GUIDANCE_BADGE: Record<FailureGuidance, "secondary" | "success" | "
 
 export const isFailureGuidance = (value: string): value is FailureGuidance => Object.prototype.hasOwnProperty.call(GUIDANCE_MEANING, value);
 
+/** A likelihood at or above this reads as likely in the assessment's wording; below its complement, as unlikely. */
+const LIKELY = 0.7;
+
+/** The default minimum category confidence (IntegrationIntelligenceOptions); a confidence below it reads as low. */
+const LOW_CONFIDENCE = 0.6;
+
+/**
+ * The assessment's lead sentence. Once the cause is identified the guidance's own text says what to do.
+ * When it is uncertain, the retry and change signals may still point one way, so the sentence says that.
+ */
+export function assessmentHeadline(result: { guidance?: string; retryLikelihood: number; changeRequiredLikelihood: number }): string | undefined {
+  const guidance = result.guidance;
+  if (!guidance || !isFailureGuidance(guidance)) return undefined;
+  if (guidance !== "Uncertain") return GUIDANCE_MEANING[guidance];
+  const retry = result.retryLikelihood >= LIKELY ? "Sending it again unchanged will probably work."
+    : result.retryLikelihood < 1 - LIKELY ? "Sending it again unchanged will probably fail." : undefined;
+  const change = result.changeRequiredLikelihood >= LIKELY ? "Something likely has to change first"
+    : result.changeRequiredLikelihood < 1 - LIKELY ? "Nothing obvious has to change first" : undefined;
+  if (change) return `${retry ? `${retry} ` : ""}${change}, but the cause is not clear.`;
+  if (retry) return `${retry} The cause is not clear.`;
+  return GUIDANCE_MEANING.Uncertain;
+}
+
+const verdict = (value: number, words: [string, string, string, string, string]) =>
+  value < 0.15 ? words[0] : value < 0.4 ? words[1] : value < 0.6 ? words[2] : value < 0.85 ? words[3] : words[4];
+
+/** How likely resubmitting unchanged is to help, in words. */
+export const retryVerdict = (value: number) =>
+  verdict(value, ["Very unlikely to help", "Unlikely to help", "Might help", "Likely to help", "Very likely to help"]);
+
+/** How likely a change is needed before resubmitting, in words. */
+export const changeVerdict = (value: number) =>
+  verdict(value, ["Very unlikely", "Unlikely", "Possibly", "Likely", "Very likely"]);
+
+/** A confidence as a percentage and a word; low is below the default minimum category confidence. */
+export function confidenceLabel(value: number): { text: string; low: boolean } {
+  const low = value < LOW_CONFIDENCE;
+  const word = low ? "low" : value < 0.8 ? "moderate" : "high";
+  return { text: `${Math.round(value * 100)}% · ${word} confidence`, low };
+}
+
 type Rule = {
   field: Exclude<keyof GuidanceSignals, "category">; comparison: "lt" | "gte";
   threshold: keyof GuidanceThresholds; category?: string; guidance: FailureGuidance;

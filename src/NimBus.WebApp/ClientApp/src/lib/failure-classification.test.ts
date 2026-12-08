@@ -1,5 +1,41 @@
 import { describe, expect, it } from "vitest";
-import { composeGuidance, FAILURE_CATEGORIES, SAMPLE_FAILURES } from "./failure-classification";
+import {
+  assessmentHeadline, changeVerdict, composeGuidance, confidenceLabel, FAILURE_CATEGORIES, GUIDANCE_MEANING, retryVerdict, SAMPLE_FAILURES,
+} from "./failure-classification";
+
+describe("assessment wording", () => {
+  it("says what the signals mean when the category is uncertain", () => {
+    expect(assessmentHeadline({ guidance: "Uncertain", retryLikelihood: 0.05, changeRequiredLikelihood: 0.9 }))
+      .toBe("Sending it again unchanged will probably fail. Something likely has to change first, but the cause is not clear.");
+    expect(assessmentHeadline({ guidance: "Uncertain", retryLikelihood: 0.8, changeRequiredLikelihood: 0.5 }))
+      .toBe("Sending it again unchanged will probably work. The cause is not clear.");
+  });
+
+  it("keeps the uncertain guidance's own text when the signals say nothing either way", () => {
+    expect(assessmentHeadline({ guidance: "Uncertain", retryLikelihood: 0.5, changeRequiredLikelihood: 0.5 }))
+      .toBe(GUIDANCE_MEANING.Uncertain);
+  });
+
+  it("uses the guidance's own text once the cause is identified", () => {
+    expect(assessmentHeadline({ guidance: "RetryMayHelp", retryLikelihood: 0.9, changeRequiredLikelihood: 0.1 }))
+      .toBe(GUIDANCE_MEANING.RetryMayHelp);
+    expect(assessmentHeadline({ guidance: "SomethingNew", retryLikelihood: 0.9, changeRequiredLikelihood: 0.1 })).toBeUndefined();
+  });
+
+  it("puts likelihoods into words", () => {
+    expect(retryVerdict(0.05)).toBe("Very unlikely to help");
+    expect(retryVerdict(0.5)).toBe("Might help");
+    expect(retryVerdict(0.9)).toBe("Very likely to help");
+    expect(changeVerdict(0.9)).toBe("Very likely");
+    expect(changeVerdict(0.3)).toBe("Unlikely");
+  });
+
+  it("calls a confidence below the default minimum low", () => {
+    expect(confidenceLabel(0.5)).toEqual({ text: "50% · low confidence", low: true });
+    expect(confidenceLabel(0.6)).toEqual({ text: "60% · moderate confidence", low: false });
+    expect(confidenceLabel(0.85)).toEqual({ text: "85% · high confidence", low: false });
+  });
+});
 
 const defaults = { minimumCategoryConfidence: 0.6, retryLikely: 0.75, changeRequired: 0.75 };
 const signals = { category: "transient_dependency", categoryConfidence: 0.9, retryLikelihood: 0.9, changeRequiredLikelihood: 0.9 };

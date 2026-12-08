@@ -34,6 +34,7 @@ import {
   isFailedStatus,
   isPendingHandoff,
 } from "functions/event-details.functions";
+import { summarizeFailure } from "lib/failure-summary";
 import { Link, useSearchParams } from "react-router-dom";
 import { useEffect, useMemo, useState } from "react";
 
@@ -469,6 +470,16 @@ export default function MessageListing(props: IMessageListingProps) {
 
   const errorContent = props.eventDetails?.messageContent?.errorContent;
   const stackTrace = errorContent?.exceptionStackTrace?.trim();
+  const failure = summarizeFailure({
+    status: props.eventDetails?.resolutionStatus,
+    errorText: errorContent?.errorText,
+    errorType: errorContent?.errorType,
+    deadLetterReason: props.eventDetails?.deadLetterReason,
+    deadLetterErrorDescription: props.eventDetails?.deadLetterErrorDescription,
+  });
+  // The headline is the error's first line; the whole text stays under Technical details.
+  const fullErrorText = errorContent?.errorText?.trim();
+  const errorTextHasMore = !!fullErrorText && fullErrorText !== failure.headline;
   const blockedCount = props.blockedCount ?? 0;
 
   return (
@@ -500,71 +511,97 @@ export default function MessageListing(props: IMessageListingProps) {
         <div className="flex-[999_1_520px] min-w-0 flex flex-col gap-4">
           {isFailed && (
             <section
-              aria-label="Error"
+              aria-label="Why it failed"
               className="bg-card border border-border rounded-nb-md overflow-hidden"
             >
-              <div className="flex items-baseline justify-between gap-3 px-4 py-3 border-b border-border">
-                <h2 className="m-0 text-[13px] font-bold">Error</h2>
-                {props.eventDetails?.updatedAt && (
-                  <span className="font-mono text-[11px] text-muted-foreground">
-                    {formatMoment(props.eventDetails.updatedAt)}
-                  </span>
-                )}
-              </div>
-              <div className="p-4 flex flex-col gap-3">
-                {status === "deadlettered" ? (
-                  <dl className="m-0 flex flex-col gap-2 text-sm">
-                    <div>
-                      <dt className="font-semibold text-muted-foreground text-[12px]">
-                        DeadLetter Reason
-                      </dt>
-                      <dd className="m-0 wrap-break-word">
-                        {props.eventDetails?.deadLetterReason || "—"}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="font-semibold text-muted-foreground text-[12px]">
-                        DeadLetter Error Description
-                      </dt>
-                      <dd className="m-0 wrap-break-word">
-                        {props.eventDetails?.deadLetterErrorDescription || "—"}
-                      </dd>
-                    </div>
-                  </dl>
-                ) : errorContent?.errorText ? (
-                  <div className="flex items-start gap-2.5 rounded-nb-md bg-status-danger-50 text-status-danger-ink dark:bg-red-950/40 dark:text-red-200 px-3.5 py-3">
-                    <svg
-                      aria-hidden="true"
-                      className="w-4 h-4 mt-0.5 shrink-0"
-                      viewBox="0 0 16 16"
-                      fill="none"
-                    >
-                      <path
-                        d="M8 2.5 14 13H2L8 2.5zM8 6.5v3M8 11.2v.3"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                    <p className="m-0 text-sm font-semibold wrap-break-word">
-                      {errorContent.errorText}
-                    </p>
-                  </div>
+              <div className="p-5 flex flex-col gap-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                  <h2 className="m-0 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-status-danger-ink dark:text-red-300">
+                    Why it failed
+                  </h2>
+                  {props.eventDetails?.updatedAt && (
+                    <span className="font-mono text-[11px] text-muted-foreground">
+                      {formatMoment(props.eventDetails.updatedAt)}
+                    </span>
+                  )}
+                </div>
+                {failure.headline ? (
+                  <p className="m-0 text-xl font-bold leading-snug wrap-break-word">
+                    {failure.headline}
+                  </p>
                 ) : (
                   <p className="m-0 text-sm text-muted-foreground">
                     No error details were recorded for this attempt.
                   </p>
                 )}
-                {status !== "deadlettered" && stackTrace && (
-                  <div className="flex flex-col gap-1.5">
-                    <span className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-muted-foreground">
-                      Exception
-                    </span>
-                    <pre className="m-0 max-h-64 overflow-auto rounded-nb-sm bg-muted px-3.5 py-3 font-mono text-[11.5px] leading-[1.65] text-muted-foreground whitespace-pre-wrap break-all">
-                      {errorContent?.exceptionStackTrace}
-                    </pre>
+                <p className="m-0 text-[15px] text-muted-foreground">
+                  {failure.explanation}
+                </p>
+                {(failure.permanent || failure.exceptionType) && (
+                  <div className="flex flex-wrap gap-2">
+                    {failure.permanent && (
+                      <span className="rounded-nb-sm bg-muted px-2.5 py-1 text-[13px]">
+                        Permanent failure
+                      </span>
+                    )}
+                    {failure.exceptionType && (
+                      <span className="rounded-nb-sm bg-muted px-2.5 py-1 font-mono text-[12.5px] break-all">
+                        {failure.exceptionType}
+                      </span>
+                    )}
                   </div>
+                )}
+                {(status === "deadlettered" || stackTrace || errorTextHasMore) && (
+                  <details className="border-t border-border pt-3">
+                    <summary className="cursor-pointer py-1 text-sm font-semibold text-muted-foreground">
+                      Technical details
+                    </summary>
+                    <div className="mt-2 flex flex-col gap-3 text-[13px]">
+                      {status === "deadlettered" ? (
+                        <dl className="m-0 flex flex-col gap-3">
+                          <div>
+                            <dt className="font-semibold text-muted-foreground">
+                              DeadLetter Reason
+                            </dt>
+                            <dd className="m-0 font-mono text-[12px] wrap-break-word">
+                              {props.eventDetails?.deadLetterReason || "—"}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="font-semibold text-muted-foreground">
+                              DeadLetter Error Description
+                            </dt>
+                            <dd className="m-0 max-h-64 overflow-auto font-mono text-[12px] whitespace-pre-wrap wrap-break-word">
+                              {props.eventDetails?.deadLetterErrorDescription || "—"}
+                            </dd>
+                          </div>
+                        </dl>
+                      ) : (
+                        <>
+                          {errorTextHasMore && (
+                            <div className="flex flex-col gap-1.5">
+                              <span className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-muted-foreground">
+                                Error text
+                              </span>
+                              <p className="m-0 max-h-64 overflow-auto font-mono text-[12px] whitespace-pre-wrap wrap-break-word">
+                                {fullErrorText}
+                              </p>
+                            </div>
+                          )}
+                          {stackTrace && (
+                            <div className="flex flex-col gap-1.5">
+                              <span className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-muted-foreground">
+                                Exception
+                              </span>
+                              <pre className="m-0 max-h-64 overflow-auto rounded-nb-sm bg-muted px-3.5 py-3 font-mono text-[11.5px] leading-[1.65] text-muted-foreground whitespace-pre-wrap break-all">
+                                {errorContent?.exceptionStackTrace}
+                              </pre>
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </details>
                 )}
               </div>
               {blockedCount > 0 && (
@@ -599,7 +636,11 @@ export default function MessageListing(props: IMessageListingProps) {
                   eventId={occurrence.eventId}
                   messageId={occurrence.messageId}
                   resolutionStatus={props.eventDetails?.resolutionStatus}
-                  occurrenceLabel={`occurrence ${index + 1}`}
+                  occurrenceLabel={
+                    failureOccurrences.length > 1
+                      ? `occurrence ${index + 1}`
+                      : undefined
+                  }
                   highlighted={linkedMessageId === occurrence.messageId}
                 />
               ))}

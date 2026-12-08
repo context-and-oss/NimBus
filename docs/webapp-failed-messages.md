@@ -69,10 +69,11 @@ to that endpoint. Filters live in the URL, so a view can be shared or bookmarked
     clickable deep-links in the list, table, grouped rows, and side panel.
 - **Transaction details side panel**
   - Shows the end-to-end message flow Gantt, selected attempt's exception and call stack,
-    copyable IDs and dead-letter metadata in **Properties**, the **Failure intelligence**
-    card (when a classification exists), **Similar failures** (jumping to **Group by error**
-    with the matching group expanded), **Blocked in session** siblings, an inline **Comment**
-    box that writes to the audit trail and refreshes the flow, and the event **Payload**.
+    copyable IDs and dead-letter metadata in **Properties**, the advisory **Assessment**
+    card from failure intelligence (when a classification exists), **Similar failures**
+    (jumping to **Group by error** with the matching group expanded), **Blocked in session**
+    siblings, an inline **Comment** box that writes to the audit trail and refreshes the flow,
+    and the event **Payload**.
   - **Resubmit with changes…** edits and resubmits the payload in place and refreshes the
     backing list.
 
@@ -93,8 +94,8 @@ groups unresolved failures by each of them:
 
 Each group expands to its error patterns and then to its failures, and every level can be
 resubmitted, skipped, or reported as a whole, as in **Group by error**. A failure row shows
-its saved cause, guidance, and reported ticket, and opening it shows the Failure intelligence
-card with the rationale.
+its saved cause, guidance, and reported ticket, and opening it shows the **Assessment** card
+with the agent's reasoning.
 
 A failure is matched to the classification of its **latest** failed attempt. An event that was
 resubmitted and failed again is *Not analyzed* until the new attempt is classified.
