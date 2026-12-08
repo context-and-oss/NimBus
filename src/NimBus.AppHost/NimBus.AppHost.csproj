@@ -13,15 +13,12 @@
     <PackageReference Include="Aspire.Hosting.AppHost" Version="17.0.0" />
     <PackageReference Include="Aspire.Hosting.Dotnet" Version="17.0.0" />
     <PackageReference Include="Aspire.Hosting.SqlServer" Version="17.0.0" />
-    <PackageReference Include="Aspire.Hosting.Azure.Functions" Version="17.0.0" />
     <PackageReference Include="CommunityToolkit.Aspire.Hosting.DbGate" Version="17.0.0" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Program.cs adds every other project by path (AddDotnetProject), which needs no reference
-         here. The Resolver is a Functions project: AddAzureFunctionsProject takes the generated
-         Projects.NimBus_Resolver type, so its reference is marked as an Aspire resource. -->
-    <ProjectReference Include="..\NimBus.Resolver\NimBus.Resolver.csproj" IsAspireProjectResource="true" ReferenceOutputAssembly="false" />
+    <!-- Program.cs adds every project (including NimBus.Resolver.Host) by path via AddDotnetProject,
+         so only the emulator hosting extension needs a direct project reference here. -->
     <ProjectReference Include="..\NimBus.ServiceBusEmulator.AspireHosting\NimBus.ServiceBusEmulator.AspireHosting.csproj" />
   </ItemGroup>
 

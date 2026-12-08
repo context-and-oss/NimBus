@@ -119,16 +119,45 @@
     </Content>
   </ItemGroup>
 
+  <PropertyGroup>
+    <!-- Keep local Debug builds incremental (skip NSwag, npm install, and Vite when inputs
+         are unchanged), while Release, CI, and dotnet publish builds always produce fresh
+         generated contracts and client assets. -->
+    <ForceSpaBuild Condition="'$(ForceSpaBuild)' == '' and ('$(Configuration)' == 'Release' or '$(CI)' == 'true' or '$(GITHUB_ACTIONS)' == 'true' or '$(TF_BUILD)' == 'true' or '$(ContinuousIntegrationBuild)' == 'true' or '$(_IsPublishing)' == 'true' or '$(DeployOnBuild)' == 'true')">true</ForceSpaBuild>
+    <_ForceSpaBuildSentinel Condition="'$(ForceSpaBuild)' == 'true'">$(BaseIntermediateOutputPath)_force_spa_build.never</_ForceSpaBuildSentinel>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <NSwagInput Include="api-spec.yaml;api-gen.nswag;$(SpaRoot)src\api-client\index.extensions.ts" />
+    <NSwagOutput Include="Controllers\ApiContract.g.cs;$(SpaRoot)src\api-client\index.ts" />
+
+    <NpmInstallInput Include="$(SpaRoot)package.json;$(SpaRoot)package-lock.json" />
+    <NpmInstallOutput Include="$(SpaRoot)node_modules\.package-lock.json" />
+
+    <SpaBuildInput Include="$(SpaRoot)src\**;$(SpaRoot)public\**;$(SpaRoot)index.html;$(SpaRoot)package.json;$(SpaRoot)package-lock.json;$(SpaRoot)vite.config.ts;$(SpaRoot)tsconfig.json;$(SpaRoot)tsconfig.node.json" />
+    <SpaBuildInput Include="$(SpaRoot)src\api-client\index.ts" Condition="!Exists('$(SpaRoot)src\api-client\index.ts')" />
+    <SpaBuildOutput Include="$(SpaRoot)build\public\index.html" />
+  </ItemGroup>
+
   <!-- Place the api specs in the static folder so that we can display them via swagger ui -->
   <Target Name="CopyApiSpecs" AfterTargets="BeforeBuild">
-    <Copy SourceFiles="@(OAS3)" DestinationFolder="$(ProjectDir)/wwwroot" />
+    <Copy SourceFiles="@(OAS3)" DestinationFolder="$(ProjectDir)/wwwroot" SkipUnchangedFiles="true" />
   </Target>
 
-  <Target Name="NSwag" BeforeTargets="PreBuildEvent" Condition="'$(SkipSpaBuild)' != 'true'">
-	  <Exec WorkingDirectory="$(ProjectDir)" EnvironmentVariables="ASPNETCORE_ENVIRONMENT=Development" Command="$(NSwagExe_Net100) run api-gen.nswag" />
+  <Target Name="NSwag"
+          BeforeTargets="PreBuildEvent"
+          Condition="'$(SkipSpaBuild)' != 'true'"
+          Inputs="@(NSwagInput)"
+          Outputs="@(NSwagOutput);$(_ForceSpaBuildSentinel)">
+    <Exec WorkingDirectory="$(ProjectDir)" EnvironmentVariables="ASPNETCORE_ENVIRONMENT=Development" Command="$(NSwagExe_Net100) run api-gen.nswag" />
+    <Touch Files="@(NSwagOutput)" />
   </Target>
 
-  <Target Name="NpmInstall" BeforeTargets="Build" Condition="'$(SkipSpaBuild)' != 'true'">
+  <Target Name="NpmInstall"
+          BeforeTargets="Build"
+          Condition="'$(SkipSpaBuild)' != 'true'"
+          Inputs="@(NpmInstallInput)"
+          Outputs="@(NpmInstallOutput)">
     <!-- Ensure Node.js is installed -->
     <Exec Command="node --version" ContinueOnError="true">
       <Output TaskParameter="ExitCode" PropertyName="ErrorCode" />
@@ -136,9 +165,15 @@
     <Error Condition="'$(ErrorCode)' != '0'" Text="Node.js is required to build and run this project. To continue, please install Node.js from https://nodejs.org/, and then restart your command prompt or IDE." />
     <Message Importance="high" Text="Restoring dependencies using 'npm'. This may take several minutes..." />
     <Exec WorkingDirectory="$(SpaRoot)" Command="npm install" />
+    <Touch Files="@(NpmInstallOutput)" Condition="Exists('$(SpaRoot)node_modules\.package-lock.json')" />
   </Target>
 
-  <Target Name="RebuildClientAssets" BeforeTargets="build" Condition="'$(SkipSpaBuild)' != 'true'">
+  <Target Name="RebuildClientAssets"
+          BeforeTargets="Build"
+          DependsOnTargets="NSwag;NpmInstall"
+          Condition="'$(SkipSpaBuild)' != 'true'"
+          Inputs="@(SpaBuildInput)"
+          Outputs="@(SpaBuildOutput);$(_ForceSpaBuildSentinel)">
     <Exec WorkingDirectory="$(SpaRoot)" Command="npm run build" />
   </Target>
 

@@ -90,12 +90,10 @@ if (serviceBusEmulatorProject is not null)
     provisioner.WaitFor(serviceBusEmulatorProject);
 }
 
-// Resolver Function App. AddAzureFunctionsProject (not AddProject) so Aspire
-// allocates the Functions host port and passes it through: as a plain project
-// the host falls back to its hardcoded 7071 and refuses to start whenever
-// anything else on the machine already holds it — a second AppHost, or a
-// previous run's resolver that has not exited yet. Matches CrmErpDemo.AppHost.
-var resolver = builder.AddAzureFunctionsProject<Projects.NimBus_Resolver>("resolver")
+// Resolver worker (NimBus.Resolver.Host): plain .NET Worker instead of the Functions host,
+// so the slim stack needs neither Azure Functions Core Tools (func) nor Azurite.
+// samples/CrmErpDemo/CrmErpDemo.AppHost continues to exercise the Functions-hosted resolver.
+var resolver = builder.AddDotnetProject("resolver", "../NimBus.Resolver.Host/NimBus.Resolver.Host.csproj")
     .WithReference(servicebus)
     .WithEnvironment("ResolverId", "Resolver")
     .WithEnvironment("AzureWebJobsServiceBus", servicebus.Resource.ConnectionStringExpression)

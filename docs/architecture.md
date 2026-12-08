@@ -285,7 +285,7 @@ This project bridges source-of-truth topology from `NimBus` into Azure infrastru
 From `src/NimBus.AppHost/Program.cs`, it:
 
 - reads Cosmos and Service Bus connection strings
-- starts the resolver function app with the required references/environment variables
+- starts the resolver worker (`NimBus.Resolver.Host`) with the required references/environment variables
 - starts the web app with the same backing dependencies
 - exposes the web app externally for local access
 
