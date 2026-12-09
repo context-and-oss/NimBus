@@ -391,6 +391,123 @@ public sealed class NimBusBuilderExtensionsTests
     }
 
     [TestMethod]
+    public async Task WithTopology_AdoptsAProvisioner_AndEverythingWaitsForIt()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var nimbus = AddStack(builder);
+        var endpoint = builder.AddExecutable("billing", "dotnet", ".").WithReference(nimbus);
+        var provisioner = builder.AddExecutable("provisioner", "dotnet", ".");
+
+        nimbus.WithTopology(provisioner);
+
+        Assert.IsFalse(builder.Resources.Any(r => r.Name == "nimbus-topology"), "The tool it replaces is removed.");
+        Assert.AreSame(provisioner.Resource, nimbus.Resource.Topology.Resource);
+        Assert.IsTrue(IsChildOf(provisioner.Resource, nimbus.Resource));
+        Assert.IsTrue(AppModel.WaitsFor(provisioner.Resource, "nimbus-servicebus"));
+        foreach (var waiter in new[] { nimbus.Resource.WebApp.Resource, nimbus.Resource.Resolver.Resource, endpoint.Resource })
+        {
+            Assert.IsTrue(WaitsForCompletion(waiter, "provisioner"), $"{waiter.Name} should wait for the provisioner.");
+            Assert.IsFalse(AppModel.WaitsFor(waiter, "nimbus-topology"));
+        }
+
+        var environment = await AppModel.EnvironmentOf(provisioner.Resource);
+        Assert.AreEqual("{nimbus-servicebus.connectionString}", environment["ConnectionStrings__servicebus"]);
+        Assert.AreEqual("{nimbus-servicebus.connectionString}", environment["AzureServiceBus_ConnectionString"]);
+    }
+
+    [TestMethod]
+    public async Task WithResolver_AdoptsAProject_KeepingItsName()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var nimbus = AddStack(builder);
+        // A ProjectResource, like the Azure Functions Resolver, is not an executable.
+        var resolver = builder.AddResource(new ProjectResource("resolver"));
+
+        nimbus.WithResolver(resolver);
+
+        Assert.IsFalse(builder.Resources.Any(r => r.Name == "nimbus-resolver"));
+        Assert.IsTrue(IsChildOf(resolver.Resource, nimbus.Resource));
+        Assert.IsTrue(AppModel.WaitsFor(resolver.Resource, "nimbus-servicebus"));
+        Assert.IsTrue(AppModel.WaitsFor(resolver.Resource, "nimbus-db"));
+        Assert.IsTrue(WaitsForCompletion(resolver.Resource, "nimbus-topology"));
+
+        var environment = await AppModel.EnvironmentOf(resolver.Resource);
+        Assert.AreEqual("{nimbus-servicebus.connectionString}", environment["AzureWebJobsServiceBus"]);
+        Assert.AreEqual("{nimbus-db.connectionString}", environment["ConnectionStrings__sqlserver"]);
+        Assert.AreEqual("{nimbus-webapp.bindings.http.url}", environment["NimBus__Flow__WebAppUrl"]);
+    }
+
+    [TestMethod]
+    public async Task WithWebApp_AdoptsAProject_AndTheResolverAndMcpFollowIt()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var webApp = builder.AddResource(new ProjectResource("nimbus-ops"))
+            .WithHttpsEndpoint(name: "https")
+            .WithHttpEndpoint(name: "http");
+
+        var nimbus = AddStack(builder).WithMcp().WithWebApp(webApp).WithWebAppPorts(httpsPort: 18443, httpPort: 18080);
+
+        Assert.IsFalse(builder.Resources.Any(r => r.Name == "nimbus-webapp"));
+        Assert.IsTrue(IsChildOf(webApp.Resource, nimbus.Resource));
+        Assert.IsTrue(WaitsForCompletion(webApp.Resource, "nimbus-topology"));
+        Assert.AreEqual(18443, webApp.Resource.Annotations.OfType<EndpointAnnotation>().Single(e => e.Name == "https").Port);
+
+        var environment = await AppModel.EnvironmentOf(webApp.Resource);
+        Assert.AreEqual(PlatformType, environment["NimBus__PlatformType"]);
+        Assert.AreEqual("true", environment["NimBus__Mcp__EnableForLocalDevelopment"]);
+        Assert.AreEqual("true", environment["EnableLocalDevAuthentication"]);
+        var resolver = await AppModel.EnvironmentOf(nimbus.Resource.Resolver.Resource);
+        Assert.AreEqual("{nimbus-ops.bindings.http.url}", resolver["NimBus__Flow__WebAppUrl"]);
+
+        var urls = await UrlsOf(webApp.Resource, httpsPort: 18443);
+        Assert.IsTrue(urls.Any(url => url.DisplayText == "MCP" && url.Url == "https://localhost:18443/mcp"));
+    }
+
+    [TestMethod]
+    public void WithWebApp_NeedsHttpsAndHttpEndpoints()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var nimbus = AddStack(builder);
+        var webApp = builder.AddExecutable("nimbus-ops", "dotnet", ".").WithHttpEndpoint(name: "http");
+
+        Assert.ThrowsExactly<InvalidOperationException>(() => nimbus.WithWebApp(webApp));
+
+        Assert.IsTrue(builder.Resources.Any(r => r.Name == "nimbus-webapp"), "A rejected WebApp changes nothing.");
+        Assert.IsFalse(IsChildOf(webApp.Resource, nimbus.Resource));
+    }
+
+    [TestMethod]
+    public void ReplacingAnAdoptedChild_TakesTheStackOffIt_AndKeepsIt()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var nimbus = AddStack(builder);
+        var first = builder.AddExecutable("resolver-a", "dotnet", ".");
+        var annotationsBefore = first.Resource.Annotations.Count;
+        var second = builder.AddExecutable("resolver-b", "dotnet", ".");
+
+        nimbus.WithResolver(first).WithResolver(second);
+
+        Assert.IsTrue(builder.Resources.Contains(first.Resource), "A resource the developer added is never removed.");
+        Assert.AreEqual(annotationsBefore, first.Resource.Annotations.Count, "Everything the stack added to it is gone.");
+        Assert.IsTrue(IsChildOf(second.Resource, nimbus.Resource));
+    }
+
+    [TestMethod]
+    public void AnAdoptedWebApp_WaitsForIdentitysDatabase()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var password = builder.AddParameter("admin-password", secret: true);
+        var identityDb = builder.AddConnectionString("identity-db");
+        var webApp = builder.AddResource(new ProjectResource("nimbus-ops"))
+            .WithHttpsEndpoint(name: "https")
+            .WithHttpEndpoint(name: "http");
+
+        AddStack(builder).WithIdentity("admin@local", password, identityDb).WithWebApp(webApp);
+
+        Assert.IsTrue(AppModel.WaitsFor(webApp.Resource, "identity-db"));
+    }
+
+    [TestMethod]
     public async Task WithReference_GivesAnEndpointTheServiceBus_AndWaitsForTopology()
     {
         var builder = AppModel.CreateBuilder("5.9.0");

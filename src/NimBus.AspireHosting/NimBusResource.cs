@@ -55,14 +55,20 @@ public sealed class NimBusResource : Resource
     /// <summary>Which provider <see cref="Store"/> is.</summary>
     public NimBusStoreProvider StoreProvider { get; internal set; }
 
-    /// <summary>Topology provisioning (<c>nb topology apply</c>), which runs once and exits.</summary>
-    public IResourceBuilder<ExecutableResource> Topology { get; internal set; } = null!;
+    /// <summary>
+    /// Topology provisioning, which runs once and exits: <c>nb topology apply</c>, or the resource
+    /// given to <c>WithTopology</c>.
+    /// </summary>
+    public IResourceBuilder<IResourceWithEnvironment> Topology { get; internal set; } = null!;
 
-    /// <summary>The Resolver.</summary>
-    public IResourceBuilder<ExecutableResource> Resolver { get; internal set; } = null!;
+    /// <summary>The Resolver: the tool, or the resource given to <c>WithResolver</c>.</summary>
+    public IResourceBuilder<IResourceWithEnvironment> Resolver { get; internal set; } = null!;
 
-    /// <summary>The WebApp, with external <c>https</c> (the UI) and <c>http</c> endpoints.</summary>
-    public IResourceBuilder<ExecutableResource> WebApp { get; internal set; } = null!;
+    /// <summary>
+    /// The WebApp, with <c>https</c> (the UI) and <c>http</c> endpoints: the tool, or the resource
+    /// given to <c>WithWebApp</c>.
+    /// </summary>
+    public IResourceBuilder<IResourceWithEnvironment> WebApp { get; internal set; } = null!;
 
     internal IDistributedApplicationBuilder Builder { get; }
 
@@ -82,6 +88,15 @@ public sealed class NimBusResource : Resource
     /// <c>WithSqlServerStore()</c> makes it the store again instead of adding a second one.
     /// </summary>
     internal (IResourceBuilder<IResourceWithConnectionString> Store, List<IResource> Created)? RetainedStore { get; set; }
+
+    /// <summary>The tool children <c>AddNimBus</c> created; a child given with <c>With…(resource)</c> is not one.</summary>
+    internal HashSet<IResource> OwnedChildren { get; } = [];
+
+    /// <summary>
+    /// What the stack added to each child the developer gave it, so a later swap can take it off
+    /// again instead of removing the developer's resource.
+    /// </summary>
+    internal Dictionary<IResource, List<IResourceAnnotation>> AttachedAnnotations { get; } = [];
 
     /// <summary>The children and endpoints whose waits follow a swapped Service Bus or store.</summary>
     internal HashSet<IResource> Dependents { get; } = [];
@@ -130,7 +145,7 @@ public sealed class NimBusResource : Resource
         context.EnvironmentVariables["NimBus__Alerts__Mail__Smtp__Port"] = smtp.Property(EndpointProperty.Port);
         context.EnvironmentVariables["NimBus__Alerts__Mail__Smtp__UseSsl"] = "false";
         context.EnvironmentVariables["NimBus__Alerts__Mail__From"] = "nimbus-alerts@nimbus.example";
-        context.EnvironmentVariables["NimBus__Alerts__Mail__WebAppUrl"] = WebApp.GetEndpoint("https");
+        context.EnvironmentVariables["NimBus__Alerts__Mail__WebAppUrl"] = WebAppEndpoint("https");
     }
 
     internal void WriteResolverEnvironment(EnvironmentCallbackContext context)
@@ -139,8 +154,32 @@ public sealed class NimBusResource : Resource
         WriteStore(context);
         WriteAlertMail(context);
         // Live pages update through the WebApp's storage hook, for stores without a change feed.
-        context.EnvironmentVariables["NimBus__Flow__WebAppUrl"] = WebApp.GetEndpoint("http");
+        context.EnvironmentVariables["NimBus__Flow__WebAppUrl"] = WebAppEndpoint("http");
     }
+
+    internal void WriteTopologyEnvironment(EnvironmentCallbackContext context)
+    {
+        // nb topology apply reads AzureServiceBus_ConnectionString; a provisioner of the developer's
+        // own usually reads the servicebus connection string.
+        WriteServiceBus(context);
+        context.EnvironmentVariables["AzureServiceBus_ConnectionString"] = ServiceBus.Resource;
+    }
+
+    /// <summary>Makes <paramref name="webApp"/> wait for the database Identity was given, if any.</summary>
+    internal void WaitForIdentityDatabase(IResource webApp)
+    {
+        if (Identity?.Database is not { } database)
+            return;
+
+        var alreadyWaits = webApp.Annotations.OfType<WaitAnnotation>()
+            .Any(wait => ReferenceEquals(wait.Resource, database.Resource));
+        if (!alreadyWaits)
+            webApp.Annotations.Add(new WaitAnnotation(database.Resource, WaitType.WaitUntilHealthy));
+    }
+
+    /// <summary>An endpoint of the current WebApp.</summary>
+    internal EndpointReference WebAppEndpoint(string name) =>
+        new((IResourceWithEndpoints)WebApp.Resource, name);
 
     internal void WriteWebAppEnvironment(EnvironmentCallbackContext context)
     {
@@ -210,6 +249,25 @@ public sealed class NimBusResource : Resource
         Store = replacement;
         StoreProvider = provider;
         DefaultStoreResources = replacementDefaults;
+    }
+
+    /// <summary>
+    /// Makes <paramref name="replacement"/> a child in place of <paramref name="current"/>: removes
+    /// <paramref name="current"/> when <c>AddNimBus</c> created it, or takes off what the stack added
+    /// to it when the developer gave it, and points every wait on it at the replacement.
+    /// </summary>
+    internal void SwapChild(IResource current, IResource replacement)
+    {
+        var owned = OwnedChildren.Remove(current);
+        if (!owned && AttachedAnnotations.Remove(current, out var attached))
+        {
+            foreach (var annotation in attached)
+                current.Annotations.Remove(annotation);
+        }
+
+        Dependents.Remove(current);
+        Dependents.Add(replacement);
+        Swap(current, owned ? [current] : [], replacement);
     }
 
     /// <summary>

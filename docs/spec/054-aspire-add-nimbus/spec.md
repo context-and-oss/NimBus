@@ -144,7 +144,9 @@ are fixed when the child is added.
 | `.WithWebAppPorts(int? httpsPort, int? httpPort = null)` | Fixed WebApp ports (stable MCP client URLs, bookmarks) |
 | `.WithIdentity(string adminEmail, IResourceBuilder<ParameterResource> adminPassword, IResourceBuilder<IResourceWithConnectionString>? database = null)` | NimBus Identity sign-in instead of the bypass; uses the SQL store's database unless given one. Given the default store's database explicitly, Identity keeps it through a later `WithCosmosStore` |
 | `.WithAlertMail()` | Adds Mailpit and points the Resolver's and WebApp's alert mail at it |
-| `.WithWebApp(Action<IResourceBuilder<ExecutableResource>>)` / `.WithResolver(...)` | Escape hatch for anything else on a child, for example an extra environment variable |
+| `.WithTopology(IResourceBuilder<T> topology)` | A provisioner of the AppHost's own instead of `nb topology apply` (addendum, 2026-12-09) |
+| `.WithResolver(IResourceBuilder<T> resolver)` / `.WithWebApp(IResourceBuilder<T> webApp)` | A Resolver or WebApp resource of the AppHost's own instead of the tool, for example run from source (addendum, 2026-12-09) |
+| `.WithWebApp(Action<IResourceBuilder<IResourceWithEnvironment>>)` / `.WithResolver(...)` | Escape hatch for anything else on a child, for example an extra environment variable |
 
 The two swaps (`WithServiceBus`, `WithCosmosStore` or `WithSqlServerStore(database)`) replace a
 default resource `AddNimBus` already added. `NimBusResource` records which resources it created,
@@ -294,6 +296,12 @@ with the logged command, and calls `nimbus_get_capabilities`.
    run the Resolver and the WebApp from source, not tool packages. A `.FromSource(repoRoot)` option
    could make them use `AddNimBus` too, which dogfoods the API and shrinks `src/NimBus.AppHost` from
    about 280 lines. Recommendation: a follow-up, once the package path ships.
+   **Addendum (2026-12-09): resolved by adopting resources** instead of `FromSource`:
+   `WithTopology`, `WithResolver` and `WithWebApp` take a resource the AppHost added itself, which
+   keeps the demo's names, its Functions-hosted Resolver and its own provisioner. The CrmErpDemo
+   AppHost uses them in a local run; its Azure deployment keeps its explicit wiring. Plan:
+   [docs/plan/2026-12-09-spec-054-source-mode-crmerp.md](../../plan/2026-12-09-spec-054-source-mode-crmerp.md).
+   `src/NimBus.AppHost` can follow the same way.
 2. **Write the MCP client configuration.** `WithMcp(o => o.WriteClientConfig(".mcp.json"))` could
    write or update the repository's `.mcp.json`. Convenient, but an AppHost writing into the
    developer's repository is surprising. Recommendation: not in v1; the logged command covers it.
