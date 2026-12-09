@@ -273,4 +273,53 @@ describe("IntelligenceCard", () => {
     expect(screen.getByText(rationale).className).not.toMatch(/line-clamp/);
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   });
+
+  const agentResult = (rationale: string) => new Response(JSON.stringify({
+    category: "authentication_configuration", categoryConfidence: 0.95, retryLikelihood: 0.02, changeRequiredLikelihood: 0.98,
+    externalDependencyLikelihood: 0.1, guidance: "ChangeLikelyRequired", revision: 1, provider: "Agent", model: "agent-model",
+    createdAtUtc: "2026-12-09T18:55:10Z", questionSetVersion: 2, faultOrigin: "configuration", faultOriginConfidence: 0.9, rationale,
+  }));
+  const renderRationale = async (rationale: string) => {
+    globalThis.fetch = vi.fn().mockResolvedValueOnce(recordable()).mockResolvedValueOnce(agentResult(rationale)) as typeof fetch;
+    render(<IntelligenceCard endpointId="erp" eventId="event-1" messageId="message-1" resolutionStatus="Failed" />);
+    await screen.findByText(/The agent's reasoning/);
+  };
+
+  it("shows bulleted reasoning as a list, without the dashes and without interpreting markup", async () => {
+    await renderRationale("- The ERP API answered 401 invalid_token.\n- The client secret expired on 2026-09-01.\n- Resubmitting sends the same secret. <img src=x onerror=alert(1)>");
+
+    const items = screen.getAllByRole("listitem").map(item => item.textContent);
+    expect(items).toEqual([
+      "The ERP API answered 401 invalid_token.",
+      "The client secret expired on 2026-09-01.",
+      "Resubmitting sends the same secret. <img src=x onerror=alert(1)>",
+    ]);
+    expect(document.querySelector("img")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  });
+
+  it("keeps an introducing line as a paragraph before the bullets, and CRLF line ends do not matter", async () => {
+    await renderRationale("Credentials, not data:\r\n- 401 invalid_token from the ERP API.\r\n- -5 is not a bullet marker here.");
+
+    expect(screen.getByText("Credentials, not data:").tagName).toBe("P");
+    expect(screen.getAllByRole("listitem").map(item => item.textContent))
+      .toEqual(["401 invalid_token from the ERP API.", "-5 is not a bullet marker here."]);
+  });
+
+  it("leaves a dash that does not start a bullet in the paragraph", async () => {
+    await renderRationale("Retry count -1 means unlimited.\nNo list here.");
+
+    expect(screen.queryByRole("list")).toBeNull();
+    expect(screen.getByText(/Retry count -1 means unlimited\.\s+No list here\./).tagName).toBe("P");
+  });
+
+  it("collapses a long bulleted reasoning behind Show more", async () => {
+    await renderRationale(Array.from({ length: 10 }, (_, index) => `- Finding ${index + 1}.`).join("\n"));
+
+    const list = screen.getByRole("list");
+    expect(list.closest("[data-collapsed]")?.getAttribute("data-collapsed")).toBe("true");
+    await userEvent.click(screen.getByRole("button", { name: "Show more" }));
+    expect(list.closest("[data-collapsed]")?.getAttribute("data-collapsed")).toBe("false");
+    expect(screen.getAllByRole("listitem")).toHaveLength(10);
+  });
 });
