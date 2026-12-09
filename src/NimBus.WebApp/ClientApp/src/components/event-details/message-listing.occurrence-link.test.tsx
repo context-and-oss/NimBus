@@ -29,13 +29,16 @@ vi.mock("components/event-details/intelligence-card", () => ({
   default: ({
     messageId,
     highlighted,
+    occurrenceLabel,
   }: {
     messageId: string;
     highlighted?: boolean;
+    occurrenceLabel?: string;
   }) => (
     <div
       data-testid={`card-${messageId}`}
       data-highlighted={String(Boolean(highlighted))}
+      data-label={occurrenceLabel ?? ""}
     />
   ),
 }));
@@ -64,12 +67,12 @@ const failures = [
   },
 ] as unknown as api.Message[];
 
-function renderAt(url: string) {
+function renderAt(url: string, messages: api.Message[] = failures) {
   return render(
     <MemoryRouter initialEntries={[url]}>
       <MessageListing
         eventDetails={event}
-        messages={failures}
+        messages={messages}
       />
     </MemoryRouter>,
   );
@@ -96,5 +99,15 @@ describe("MessageListing failure occurrence link", () => {
     expect(screen.getByTestId("card-failure-2").dataset.highlighted).toBe(
       "false",
     );
+  });
+
+  it("numbers the assessments only when the event failed more than once", () => {
+    renderAt("/Message/Index/orders/event-1/0");
+    expect(screen.getByTestId("card-failure-1").dataset.label).toBe("occurrence 1");
+    expect(screen.getByTestId("card-failure-2").dataset.label).toBe("occurrence 2");
+    cleanup();
+
+    renderAt("/Message/Index/orders/event-1/0", [failures[1]]);
+    expect(screen.getByTestId("card-failure-2").dataset.label).toBe("");
   });
 });

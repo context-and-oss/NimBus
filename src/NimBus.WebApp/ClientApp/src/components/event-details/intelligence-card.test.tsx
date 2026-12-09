@@ -37,7 +37,7 @@ describe("IntelligenceCard", () => {
     globalThis.fetch = fetchMock as typeof fetch;
     render(<IntelligenceCard endpointId="orders" eventId="event-1" messageId="message-1" resolutionStatus="Failed" />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
-    expect(screen.queryByText(/Failure intelligence/)).toBeNull();
+    expect(screen.queryByRole("heading", { name: /Assessment/ })).toBeNull();
   });
 
   it("polls while a classification is being stored and shows it once saved", async () => {
@@ -80,7 +80,7 @@ describe("IntelligenceCard", () => {
     globalThis.fetch = fetchMock as typeof fetch;
     render(<IntelligenceCard endpointId="orders" eventId="event-1" messageId="message-1" resolutionStatus="Failed" />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
-    expect(screen.queryByText("Failure intelligence")).toBeNull();
+    expect(screen.queryByRole("heading", { name: /Assessment/ })).toBeNull();
   });
 
   it("clears a previous occurrence when navigating", async () => {
@@ -143,7 +143,7 @@ describe("IntelligenceCard", () => {
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     await act(async () => { await Promise.resolve(); });
-    expect(screen.queryByText(/Failure intelligence/)).toBeNull();
+    expect(screen.queryByRole("heading", { name: /Assessment/ })).toBeNull();
   });
 
   it("marks a version 1 result's fault origin as not assessed", async () => {
@@ -165,7 +165,7 @@ describe("IntelligenceCard", () => {
     globalThis.fetch = fetchMock as typeof fetch;
     render(<IntelligenceCard endpointId="orders" eventId="event-1" messageId="message-1" resolutionStatus="Failed" />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-    expect(screen.queryByText(/Failure intelligence/)).toBeNull();
+    expect(screen.queryByRole("heading", { name: /Assessment/ })).toBeNull();
   });
 
   it("stays hidden in read-only mode when the saved result is not readable yet", async () => {
@@ -175,7 +175,7 @@ describe("IntelligenceCard", () => {
     globalThis.fetch = fetchMock as typeof fetch;
     render(<IntelligenceCard endpointId="orders" eventId="event-1" messageId="message-1" resolutionStatus="Failed" />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-    expect(screen.queryByText(/Failure intelligence/)).toBeNull();
+    expect(screen.queryByRole("heading", { name: /Assessment/ })).toBeNull();
   });
 
   it("shows expandable classification details", async () => {
@@ -188,7 +188,7 @@ describe("IntelligenceCard", () => {
       }))) as typeof fetch;
     render(<IntelligenceCard endpointId="orders" eventId="event-1" messageId="message-1" resolutionStatus="Failed" />);
     await screen.findByText("Business rule");
-    await userEvent.click(screen.getByText("Details"));
+    await userEvent.click(screen.getByText("How this was assessed"));
     expect(screen.getByText("Unknown: 20%")).toBeTruthy();
     expect(screen.getByText("Transient dependency: 10%")).toBeTruthy();
     expect(screen.getByText("Question set v1")).toBeTruthy();
@@ -211,7 +211,7 @@ describe("IntelligenceCard", () => {
       await screen.findByText("Business rule");
       expect(screen.getByText(/Revision 2 · TypeSafe · test/)).toBeTruthy();
       expect(screen.getByText(/built-in provider \(before NimBus 5\.0\)/)).toBeTruthy();
-      await userEvent.click(screen.getByText("Details"));
+      await userEvent.click(screen.getByText("How this was assessed"));
       expect(screen.getByText("Threshold settings not recorded")).toBeTruthy();
       expect(view.container.querySelector('[aria-current="true"]')).toBeTruthy();
       expect(scrollIntoView).toHaveBeenCalledTimes(1);
@@ -225,7 +225,7 @@ describe("IntelligenceCard", () => {
 
     render(<IntelligenceCard endpointId="orders" eventId="event-1" messageId="message-1" resolutionStatus="Failed" />);
 
-    await waitFor(() => expect(screen.queryByText("Failure intelligence")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("heading", { name: /Assessment/ })).toBeNull());
   });
 
   it("reads the exact failure message occurrence", async () => {
@@ -244,5 +244,31 @@ describe("IntelligenceCard", () => {
     expect(screen.getByText(/A manual resubmit is reasonable once the dependency is healthy/)).toBeTruthy();
     expect(screen.getByText(/A temporary downstream or infrastructure condition/)).toBeTruthy();
     expect(fetchMock.mock.calls[1][0]).toContain("/failures/event-1/failure-message-7/classification");
+  });
+
+  it("says what an uncertain result's signals mean, in words, and shows the full reasoning", async () => {
+    const rationale = "The hub dead-lettered the event on its first attempt. ".repeat(5).trim();
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(recordable())
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        category: "messaging_platform", categoryConfidence: 0.5, retryLikelihood: 0.05, changeRequiredLikelihood: 0.9,
+        externalDependencyLikelihood: 0.1, guidance: "Uncertain", revision: 1, provider: "Agent", model: "agent-model",
+        createdAtUtc: "2026-11-26T11:46:10Z", questionSetVersion: 2, faultOrigin: "source_data", faultOriginConfidence: 0.5,
+        rationale,
+      }))) as typeof fetch;
+
+    render(<IntelligenceCard endpointId="hub" eventId="event-1" messageId="message-1" resolutionStatus="DeadLettered" occurrenceLabel="occurrence 2" />);
+
+    expect(await screen.findByRole("heading", { name: "Assessment · occurrence 2 · advisory" })).toBeTruthy();
+    expect(screen.getByText("Cause uncertain")).toBeTruthy();
+    expect(screen.getByText("Sending it again unchanged will probably fail. Something likely has to change first, but the cause is not clear.")).toBeTruthy();
+    expect(screen.getByText("Very unlikely to help")).toBeTruthy();
+    expect(screen.getByText("Very likely")).toBeTruthy();
+    expect(screen.getByText("Messaging platform")).toBeTruthy();
+    expect(screen.getAllByText("50% · low confidence")).toHaveLength(2);
+    expect(screen.getByRole("meter", { name: "Retry likely" }).getAttribute("aria-valuenow")).toBe("5");
+    expect(screen.getByRole("meter", { name: "Change required" }).getAttribute("aria-valuenow")).toBe("90");
+    expect(screen.getByText(rationale).className).not.toMatch(/line-clamp/);
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   });
 });

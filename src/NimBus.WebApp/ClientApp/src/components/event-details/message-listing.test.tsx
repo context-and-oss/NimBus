@@ -935,10 +935,71 @@ describe("MessageListing error card", () => {
     show();
     expect(screen.queryByText("Exception")).toBeNull();
   });
-  it("keeps an available stack trace", () => {
+  it("keeps an available stack trace under the technical details", () => {
     show("at OrderHandler.Handle()");
+    expect(screen.getByText("Technical details")).toBeTruthy();
     expect(screen.getByText("Exception")).toBeTruthy();
     expect(screen.getByText("at OrderHandler.Handle()")).toBeTruthy();
+  });
+  it("keeps the rest of a multi-line error text under the technical details", () => {
+    render(
+      <MemoryRouter>
+        <MessageListing
+          eventDetails={
+            new api.Event({
+              eventId: "multi-event",
+              resolutionStatus: api.ResolutionStatus.Failed,
+              messageContent: new api.MessageContent({
+                errorContent: new api.ErrorContent({
+                  errorText: "Validation failed.\nTotal must be positive.",
+                }),
+              }),
+            })
+          }
+          messages={[]}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("Validation failed.", { selector: "p" })).toBeTruthy();
+    expect(screen.getByText("Error text")).toBeTruthy();
+    expect(screen.getByText(/Total must be positive\./)).toBeTruthy();
+  });
+  it("leads a failed event with its error and says it holds up its session", () => {
+    show();
+    expect(screen.getByRole("region", { name: "Why it failed" })).toBeTruthy();
+    expect(screen.getByText("failure")).toBeTruthy();
+    expect(screen.getByText(/holds up later events in its session/)).toBeTruthy();
+  });
+  it("leads a dead-lettered event with the exception's message and keeps the raw fields", () => {
+    const message = "No endpoint consumes Order with routing key 'UK'.";
+    render(
+      <MemoryRouter>
+        <MessageListing
+          eventDetails={
+            new api.Event({
+              eventId: "dl-event",
+              sessionId: "dl-session",
+              lastMessageId: "dl-message",
+              eventTypeId: "Order",
+              resolutionStatus: api.ResolutionStatus.DeadLettered,
+              deadLetterReason: `Permanent failure: RoutingKeyRejectedException: ${message}`,
+              deadLetterErrorDescription: `NimBus.Core.Messages.Exceptions.RoutingKeyRejectedException: ${message}`,
+            })
+          }
+          messages={[]}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByText(message, { selector: "p" })).toBeTruthy();
+    expect(screen.getByText("Permanent failure")).toBeTruthy();
+    expect(screen.getByText("RoutingKeyRejectedException")).toBeTruthy();
+    expect(screen.getByText(/not retried on its own/)).toBeTruthy();
+    expect(screen.getByText("Technical details")).toBeTruthy();
+    expect(screen.getByText("DeadLetter Reason")).toBeTruthy();
+    expect(
+      screen.getByText(`NimBus.Core.Messages.Exceptions.RoutingKeyRejectedException: ${message}`),
+    ).toBeTruthy();
   });
 });
 

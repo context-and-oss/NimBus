@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import moment from "moment";
 import { Badge } from "components/ui/badge";
 import { causeLabel, guidanceLabel } from "components/insights/insights-labels";
 import { formatMoment } from "functions/endpoint.functions";
 import {
-  AGENT_PROVIDER, FAILURE_CATEGORIES, GUIDANCE_BADGE, GUIDANCE_MEANING, faultOriginLabel, isFailureGuidance,
+  AGENT_PROVIDER, FAILURE_CATEGORIES, GUIDANCE_BADGE, assessmentHeadline, changeVerdict, confidenceLabel, faultOriginLabel,
+  isFailureGuidance, retryVerdict,
 } from "lib/failure-classification";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "components/ui/card";
 
 type IntelligenceCardProps = {
   endpointId: string; eventId: string; messageId: string; resolutionStatus?: string; occurrenceLabel?: string;
@@ -24,41 +24,60 @@ type Classification = {
 };
 const headers = { "api-version": "2" };
 const percent = (value: number) => `${Math.round(value * 100)}%`;
-/** A rationale longer than this starts clamped to two lines. */
-const LONG_RATIONALE = 200;
+/** A rationale longer than this, or with more lines, starts clamped to six lines. */
+const LONG_RATIONALE = 1200;
+const LONG_RATIONALE_LINES = 8;
+/** The badge says what is uncertain; elsewhere (Insights) the guidance keeps its short name. */
+const BADGE_LABEL: Record<string, string> = { Uncertain: "Cause uncertain" };
 /** The saved UTC time in the reader's local time; the stored text when it can't be parsed. */
 const recordedAt = (utc: string) => {
   const at = moment(utc);
   return at.isValid() ? formatMoment(at, true) : utc;
 };
 
-/** One likelihood as a short bar and a percentage. */
-function Signal({ label, value }: { label: string; value: number }) {
-  const now = Math.round(value * 100);
+/** One signal: what it asks, the answer in words, and the figure behind it. */
+function Tile({ label, value, children }: { label: string; value: ReactNode; children?: ReactNode }) {
   return (
-    <div>
-      <div className="text-muted-foreground">{label}</div>
-      <div className="flex items-center gap-2">
-        <div role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={now}
-          className="h-1.5 w-20 overflow-hidden rounded-full bg-muted">
-          <div className="h-full rounded-full bg-foreground/60" style={{ width: `${now}%` }} />
-        </div>
-        <strong>{now}%</strong>
-      </div>
+    <div className="min-w-0 rounded-nb-md bg-muted px-3.5 py-3">
+      <div className="text-[13px] text-muted-foreground">{label}</div>
+      <strong className="block text-[15px] wrap-break-word">{value}</strong>
+      {children}
     </div>
   );
 }
 
-/** The agent's own explanation: untrusted plain text, clamped to two lines when long. */
+/** A likelihood as a short bar and a percentage. */
+function Meter({ label, value }: { label: string; value: number }) {
+  const now = Math.round(value * 100);
+  return (
+    <div className="mt-1.5 flex items-center gap-2">
+      <div role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={now}
+        className="h-1.5 flex-1 overflow-hidden rounded-full bg-foreground/15">
+        <div className="h-full rounded-full bg-foreground/70" style={{ width: `${now}%` }} />
+      </div>
+      <span className="font-mono text-[12.5px] font-semibold">{now}%</span>
+    </div>
+  );
+}
+
+/** A confidence in words; low confidence stands out. */
+function Confidence({ value }: { value: number }) {
+  const { text, low } = confidenceLabel(value);
+  return <div className={`mt-1 text-[13px] font-semibold ${low ? "text-status-warning-ink dark:text-yellow-300" : "text-muted-foreground"}`}>{text}</div>;
+}
+
+/** The agent's own explanation: untrusted plain text, shown whole unless it is very long. */
 function Rationale({ text }: { text: string }) {
   const [expanded, setExpanded] = useState(false);
-  const long = text.length > LONG_RATIONALE || text.split("\n").length > 2;
+  const long = text.length > LONG_RATIONALE || text.split("\n").length > LONG_RATIONALE_LINES;
   return (
-    <div>
-      <div className="text-muted-foreground">Agent's reasoning (unverified)</div>
-      <p className={`whitespace-pre-wrap break-words ${long && !expanded ? "line-clamp-2" : ""}`}>{text}</p>
+    <div className="flex flex-col gap-1.5">
+      <div className="text-[13px] font-bold text-muted-foreground">
+        The agent's reasoning <span className="font-medium">· not verified by NimBus</span>
+      </div>
+      <p className={`m-0 text-[15px] whitespace-pre-wrap break-words ${long && !expanded ? "line-clamp-6" : ""}`}>{text}</p>
       {long && <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}
-        className="mt-1 text-primary underline-offset-2 hover:underline">{expanded ? "Show less" : "Show more"}</button>}
+        className="self-start text-primary underline-offset-2 hover:underline">{expanded ? "Show less" : "Show more"}</button>}
     </div>
   );
 }
@@ -75,6 +94,7 @@ function OccurrenceCard(props: IntelligenceCardProps) {
   const [pollVersion, setPollVersion] = useState(0);
   const pollAttempt = useRef(0);
   const scrolled = useRef(false);
+  const headingId = useId();
   const eligible = ["failed", "deadlettered"].includes((props.resolutionStatus ?? "").toLowerCase());
   const baseUrl = `/api/v1/integration-intelligence/failures/${encodeURIComponent(props.eventId)}/${encodeURIComponent(props.messageId)}/classification`;
 
@@ -124,7 +144,7 @@ function OccurrenceCard(props: IntelligenceCardProps) {
     .sort(([, left], [, right]) => right - left)
     .slice(0, 2);
   const guidance = classification?.guidance;
-  const guidanceMeaning = guidance && isFailureGuidance(guidance) ? GUIDANCE_MEANING[guidance] : undefined;
+  const headline = classification ? assessmentHeadline(classification) : undefined;
   const categoryMeaning = FAILURE_CATEGORIES.find(item => item.id === classification?.category)?.meaning;
   const byAgent = classification?.provider === AGENT_PROVIDER;
   const scrollOnce = (node: HTMLDivElement | null) => {
@@ -134,61 +154,61 @@ function OccurrenceCard(props: IntelligenceCardProps) {
   };
   return (
     <div ref={scrollOnce} aria-current={props.highlighted ? "true" : undefined}>
-    <Card className={`mb-4 ${props.highlighted ? "border-primary ring-2 ring-primary/40" : "border-primary/30"}`}>
-      <CardHeader>
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <CardTitle className="text-base">Failure intelligence{props.occurrenceLabel ? ` · ${props.occurrenceLabel}` : ""}</CardTitle>
-          {guidance && <Badge variant={isFailureGuidance(guidance) ? GUIDANCE_BADGE[guidance] : "secondary"}>{guidanceLabel(guidance)}</Badge>}
+    <section aria-labelledby={headingId}
+      className={`@container mb-4 flex flex-col gap-4 rounded-nb-md border bg-card p-5 text-sm ${props.highlighted ? "border-primary ring-2 ring-primary/40" : "border-border"}`}>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+        <h2 id={headingId} className="m-0 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+          {`Assessment${props.occurrenceLabel ? ` · ${props.occurrenceLabel}` : ""} · advisory`}
+        </h2>
+        {guidance && <Badge variant={isFailureGuidance(guidance) ? GUIDANCE_BADGE[guidance] : "secondary"}>{BADGE_LABEL[guidance] ?? guidanceLabel(guidance)}</Badge>}
+      </div>
+      {error && <p role="status" className="m-0 text-status-danger">{error}</p>}
+      {status.status === "ReadOnly" &&
+        <p className="m-0 text-muted-foreground">Agents can't record new classifications in this deployment; saved results are shown.</p>}
+      {classification && <>
+        {/* What to do comes first; the signals behind it follow. */}
+        {headline && <p className="m-0 text-lg font-bold leading-snug">{headline}</p>}
+        {/* One, two or four columns by the card's own width, never three and one. */}
+        <div className="grid grid-cols-1 gap-3 @xs:grid-cols-2 @2xl:grid-cols-4">
+          <Tile label="Resubmit as it is" value={retryVerdict(classification.retryLikelihood)}>
+            <Meter label="Retry likely" value={classification.retryLikelihood} />
+          </Tile>
+          <Tile label="Change needed first" value={changeVerdict(classification.changeRequiredLikelihood)}>
+            <Meter label="Change required" value={classification.changeRequiredLikelihood} />
+          </Tile>
+          <Tile label="Likely cause" value={causeLabel(classification.category)}>
+            <Confidence value={classification.categoryConfidence} />
+          </Tile>
+          <Tile label="Where the fault is" value={faultOriginLabel(classification.faultOrigin)}>
+            {classification.faultOrigin && classification.faultOriginConfidence != null &&
+              <Confidence value={classification.faultOriginConfidence} />}
+          </Tile>
         </div>
-        <CardDescription>Advisory only. It never retries or changes the message.</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4 text-sm">
-        {error && <p role="status" className="text-status-danger">{error}</p>}
-        {status.status === "ReadOnly" &&
-          <p className="text-muted-foreground">Agents can't record new classifications in this deployment; saved results are shown.</p>}
-        {classification && <>
-          {/* What to do comes first; the numbers behind it follow. */}
-          {guidanceMeaning && <p className="text-base">{guidanceMeaning}</p>}
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr]">
-            <div>
-              <div className="text-muted-foreground">Likely cause</div>
-              <strong>{causeLabel(classification.category)}</strong>
-              <div className="text-muted-foreground">{percent(classification.categoryConfidence)} confident</div>
-              {categoryMeaning && <p className="mt-1 text-muted-foreground">{categoryMeaning}</p>}
-            </div>
-            <div>
-              <div className="text-muted-foreground">Fault origin</div>
-              <strong>{faultOriginLabel(classification.faultOrigin)}</strong>
-              {classification.faultOrigin && classification.faultOriginConfidence != null &&
-                <div className="text-muted-foreground">{percent(classification.faultOriginConfidence)} confident</div>}
-            </div>
-            <Signal label="Retry likely" value={classification.retryLikelihood} />
-            <Signal label="Change required" value={classification.changeRequiredLikelihood} />
+        {byAgent && classification.rationale && <Rationale text={classification.rationale} />}
+        <details className="border-t border-border pt-3">
+          <summary className="cursor-pointer py-1 font-semibold text-muted-foreground">How this was assessed</summary>
+          <div className="mt-2 flex flex-col gap-1 text-[13px] text-muted-foreground">
+            <div>Category: <span className="font-mono">{classification.category}</span></div>
+            {categoryMeaning && <div>{categoryMeaning}</div>}
+            {probabilities.length > 0 && <div>Other candidates: {probabilities.map(([category, probability], index) =>
+              <span key={category}>{index > 0 ? ", " : ""}<span>{causeLabel(category)}: {percent(probability)}</span></span>)}</div>}
+            <div>External dependency: {percent(classification.externalDependencyLikelihood)}</div>
+            {byAgent
+              ? <div>Recorded by an agent · Revision {classification.revision} · Model {classification.model} (as declared)
+                {classification.clientId ? ` · Client ${classification.clientId}` : ""} · {recordedAt(classification.createdAtUtc)}
+                {classification.requestedBy ? ` · ${classification.requestedBy}` : ""}</div>
+              : <div>Revision {classification.revision} · {classification.provider ? `${classification.provider} · ` : ""}{classification.model} · {recordedAt(classification.createdAtUtc)}
+                {classification.requestedBy ? ` · ${classification.requestedBy}` : ""}</div>}
+            <div>Question set v{classification.questionSetVersion ?? "unknown"}</div>
+            {/* No saved result records the guidance thresholds it was made with. */}
+            <div>Threshold settings not recorded</div>
+            {status.status === "Recordable" && <div>Agents record classifications over MCP.</div>}
+            <div>{byAgent ? "Assessment recorded by an agent; NimBus composed the guidance." : "AI-assisted assessment by the built-in provider (before NimBus 5.0)."}</div>
+            <div>Advisory only. It never retries or changes the message.</div>
           </div>
-          {byAgent && classification.rationale && <Rationale text={classification.rationale} />}
-          <details>
-            <summary className="cursor-pointer text-muted-foreground">Details</summary>
-            <div className="mt-2 space-y-1 text-muted-foreground">
-              <div>Category: <span className="font-mono">{classification.category}</span></div>
-              {probabilities.length > 0 && <div>Other candidates: {probabilities.map(([category, probability], index) =>
-                <span key={category}>{index > 0 ? ", " : ""}<span>{causeLabel(category)}: {percent(probability)}</span></span>)}</div>}
-              <div>External dependency: {percent(classification.externalDependencyLikelihood)}</div>
-              {byAgent
-                ? <div>Recorded by an agent · Revision {classification.revision} · Model {classification.model} (as declared)
-                  {classification.clientId ? ` · Client ${classification.clientId}` : ""} · {recordedAt(classification.createdAtUtc)}
-                  {classification.requestedBy ? ` · ${classification.requestedBy}` : ""}</div>
-                : <div>Revision {classification.revision} · {classification.provider ? `${classification.provider} · ` : ""}{classification.model} · {recordedAt(classification.createdAtUtc)}
-                  {classification.requestedBy ? ` · ${classification.requestedBy}` : ""}</div>}
-              <div>Question set v{classification.questionSetVersion ?? "unknown"}</div>
-              {/* No saved result records the guidance thresholds it was made with. */}
-              <div>Threshold settings not recorded</div>
-              {status.status === "Recordable" && <div>Agents record classifications over MCP.</div>}
-            </div>
-          </details>
-        </>}
-        <p className="text-xs text-muted-foreground">{byAgent ? "Assessment recorded by an agent; NimBus composed the guidance." : "AI-assisted assessment by the built-in provider (before NimBus 5.0)."}</p>
-      </CardContent>
-    </Card>
+        </details>
+      </>}
+    </section>
     </div>
   );
 }
