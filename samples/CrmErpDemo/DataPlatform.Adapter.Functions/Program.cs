@@ -63,6 +63,9 @@ builder.Services.AddNimBusSubscriber(
     configure: options =>
     {
         options.Endpoint = "DataPlatformEndpoint";
+        // Demo: store the failing handler's stack trace so the WebApp's "Technical details"
+        // shows it. Off by default in the SDK; a production adapter decides this deliberately.
+        options.IncludeStackTraceInErrorResponses = true;
         options.UseCloudEvents(ce => ce.Mode = CompatibilityMode.AutoDetect);
     },
     configureBuilder: sub =>
