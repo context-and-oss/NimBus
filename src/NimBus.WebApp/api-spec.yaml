@@ -4526,11 +4526,12 @@ paths:
         - name: windowDays
           in: query
           required: false
+          description: History window in UTC days. Values outside 1-30 are clamped to that range.
           schema:
             type: integer
             default: 30
             minimum: 1
-            maximum: 90
+            maximum: 30
       responses:
         '200':
           description: Fleet heartbeat page

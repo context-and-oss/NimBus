@@ -57,7 +57,8 @@ public sealed class HeartbeatPageApiTests
         var page = response.Value;
 
         Assert.IsNotNull(page);
-        Assert.AreEqual(90, page.WindowDays);
+        Assert.AreEqual(30, page.WindowDays);
+        Assert.AreEqual(30, page.Adapters.Single(row => row.EndpointId == "alive").Days.Count);
         Assert.AreEqual(2, page.AdaptersTotal);
         Assert.AreEqual(1, page.AdaptersReporting);
         Assert.AreEqual(0.75, page.FleetUptime!.Value, 0.001);

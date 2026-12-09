@@ -14,6 +14,9 @@ namespace NimBus.WebApp.Controllers.ApiContract;
 /// <summary>Reader-authorized fleet heartbeat history projection.</summary>
 public sealed class HeartbeatImplementation : IHeartbeatApiController
 {
+    // The longest window the Heartbeat page offers. Stored history is kept longer than this.
+    private const int MaxWindowDays = 30;
+
     private readonly IHeartbeatService _heartbeatService;
     private readonly IHeartbeatHistoryStore? _historyStore;
     private readonly IEndpointAuthorizationService _authorizationService;
@@ -38,7 +41,7 @@ public sealed class HeartbeatImplementation : IHeartbeatApiController
             return new ForbidResult();
         }
 
-        windowDays = Math.Clamp(windowDays, 1, 90);
+        windowDays = Math.Clamp(windowDays, 1, MaxWindowDays);
         var now = _timeProvider.GetUtcNow().UtcDateTime;
         var fromDayUtc = now.Date.AddDays(-(windowDays - 1));
         var overview = (await _heartbeatService.GetOverviewAsync())

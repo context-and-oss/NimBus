@@ -169,8 +169,8 @@ behaves like a disabled-but-healthy one instead of erroring.
 
 The top-level **Heartbeat** page is available to site Readers and above. It
 shows current fleet reachability, weighted uptime, UTC-day history cells, SDK
-versions, and recent or ongoing gaps. Use the 7, 30, or 90 day controls to
-change the history window. **Settings → Heartbeat probing** is the place to change
+versions, and recent or ongoing gaps. Use the 7 or 30 day controls to change
+the history window; `GET /api/v1/heartbeat/page` clamps `windowDays` to 1–30. **Settings → Heartbeat probing** is the place to change
 the schedule, send a probe immediately, or opt an endpoint out.
 
 History is folded from the retained per-probe rows after every timeout sweep.

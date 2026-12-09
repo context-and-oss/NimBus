@@ -26,7 +26,7 @@ import { useAccess } from "hooks/use-access";
 import PlatformServicesCard from "components/admin/platform-services-card";
 import { SettingsLink } from "components/settings/settings-link";
 
-const WINDOWS = [7, 30, 90] as const;
+const WINDOWS = [7, 30] as const;
 
 // Colours the daily strip and the legend above it. Kept in one place so the
 // legend says exactly what the cells mean.
