@@ -15,6 +15,7 @@ namespace NimBus.WebApp.RateLimiting;
 public static class RateLimitCallers
 {
     private static readonly object CallerKey = new();
+    private static readonly object AgentIdKey = new();
 
     private static readonly (string Header, string Scheme, string Claim, string Prefix)[] Credentials =
     [
@@ -43,7 +44,15 @@ public static class RateLimitCallers
 
                     var result = await context.AuthenticateAsync(scheme).ConfigureAwait(false);
                     if (result.Succeeded && result.Principal.FindFirstValue(claim) is { Length: > 0 } id)
+                    {
                         context.Items[CallerKey] = prefix + id;
+                        if (string.Equals(scheme, AgentApiKeyDefaults.SchemeName, StringComparison.Ordinal)
+                            && result.Principal.FindFirstValue(AgentApiKeyDefaults.AgentIdClaim) is { Length: > 0 } agentId)
+                        {
+                            context.Items[AgentIdKey] = agentId;
+                        }
+                    }
+
                     break;
                 }
             }
@@ -54,4 +63,7 @@ public static class RateLimitCallers
 
     /// <summary>The verified key or token caller recorded for this request, if any.</summary>
     internal static string? Resolve(HttpContext context) => context.Items.TryGetValue(CallerKey, out var caller) ? caller as string : null;
+
+    /// <summary>The verified agent id recorded for this request, if an agent API key authenticated.</summary>
+    internal static string? ResolveAgentId(HttpContext context) => context.Items.TryGetValue(AgentIdKey, out var agentId) ? agentId as string : null;
 }

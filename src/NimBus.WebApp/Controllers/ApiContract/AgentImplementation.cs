@@ -51,6 +51,7 @@ public partial class AgentImplementation : IAgentApiController
     private readonly IEventJsonMasker _masker;
     private readonly IAuditLogService _audit;
     private readonly ILogger<AgentImplementation> _logger;
+    private readonly IAgentApiAnomalyTracker? _anomalies;
 
     /// <summary>Creates the agent API implementation.</summary>
     public AgentImplementation(
@@ -66,7 +67,8 @@ public partial class AgentImplementation : IAgentApiController
         IEndpointAuthorizationService authorization,
         IEventJsonMasker masker,
         IAuditLogService audit,
-        ILogger<AgentImplementation> logger)
+        ILogger<AgentImplementation> logger,
+        IAgentApiAnomalyTracker? anomalies = null)
     {
         _schemas = schemas;
         _platform = platform;
@@ -81,6 +83,7 @@ public partial class AgentImplementation : IAgentApiController
         _masker = masker;
         _audit = audit;
         _logger = logger;
+        _anomalies = anomalies;
     }
 
     // ── GET /api/agent/catalog ────────────────────────────────────────────
@@ -292,6 +295,12 @@ public partial class AgentImplementation : IAgentApiController
             }
         }
         while (DateTime.UtcNow < deadline && !ct.IsCancellationRequested);
+
+        if (!ct.IsCancellationRequested && caller.IsAgent)
+        {
+            var keyId = AgentApiKeyDefaults.FindKeyId(_httpContextAccessor?.HttpContext?.User);
+            _anomalies?.RecordEmptyReceive(keyId, caller.Name, wait);
+        }
 
         return new NoContentResult();
     }

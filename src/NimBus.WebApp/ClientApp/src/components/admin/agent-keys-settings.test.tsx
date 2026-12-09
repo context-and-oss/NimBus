@@ -344,4 +344,60 @@ describe("Agent keys settings", () => {
 
     expect(onDirtyChange).toHaveBeenLastCalledWith(1);
   });
+
+  it("shows anomaly banner, row badge, unknown-key storm, and inspector anomaly details", async () => {
+    mockFetch(Response.json(state([key()])));
+    const user = userEvent.setup();
+    render(
+      <AgentKeysSettings
+        anomalies={{
+          windowMinutes: 5,
+          hasCritical: true,
+          anomalies: [
+            {
+              id: "abcdefghijkl:agent_id_mismatch",
+              keyId: "abcdefghijkl",
+              agentId: "enrichment-agent",
+              claimedAgentId: "wrong-agent",
+              reason: "agent_id_mismatch",
+              httpStatus: 403,
+              severity: "critical",
+              countInWindow: 298,
+              ratePerMinute: 59.6,
+              firstSeenUtc: "2026-10-11T11:55:00Z",
+              lastSeenUtc: "2026-10-11T12:00:00Z",
+            },
+            {
+              id: "anonymous:unknown_key",
+              keyId: null,
+              agentId: null,
+              claimedAgentId: null,
+              reason: "unknown_key",
+              httpStatus: 401,
+              severity: "warning",
+              countInWindow: 25,
+              ratePerMinute: 5.0,
+              firstSeenUtc: "2026-10-11T11:56:00Z",
+              lastSeenUtc: "2026-10-11T12:00:00Z",
+            },
+          ],
+        }}
+      />,
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("last 5 min · this instance");
+    expect(alert.textContent).toContain("enrichment-agent");
+    expect(alert.textContent).toContain("wrong-agent");
+    expect(alert.textContent).toContain("unauthenticated/unknown keys");
+
+    // Affected key row displays anomaly badge.
+    expect(within(table()).getByText("403 · ~60/min")).toBeTruthy();
+
+    // Clicking Inspect opens the Inspector drawer with anomaly details and Revoke button.
+    await user.click(within(alert).getByRole("button", { name: "Inspect" }));
+    expect(within(inspector()).getByText("Agent ID mismatch (HTTP 403)")).toBeTruthy();
+    expect(within(inspector()).getByText("wrong-agent")).toBeTruthy();
+    expect(within(inspector()).getByRole("button", { name: "Revoke key for enrichment-agent" })).toBeTruthy();
+  });
 });

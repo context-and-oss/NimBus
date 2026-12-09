@@ -2260,6 +2260,29 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/AgentApiKeyProblem'
+  /api/v1/admin/agent-keys/anomalies:
+    get:
+      summary: List active agent API traffic anomalies
+      description: >-
+        Site Owner only. Active agent API anomalies observed in the sliding window on this
+        WebApp instance (auth failures, X-Agent-Id mismatches, rate-limit rejections, and
+        rapid empty-poll loops). Never returns raw API key secrets or hashes.
+      operationId: get-admin-agent-key-anomalies
+      tags:
+        - AgentKeys
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentApiAnomalyReport'
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
   /api/v1/admin/agent-keys/{keyId}/revoke:
     post:
       summary: Revoke an agent API key
@@ -9668,6 +9691,61 @@ components:
         RevisionConflict or InvalidAntiforgeryToken.
       allOf:
         - $ref: '#/components/schemas/ProblemDetails'
+    AgentApiAnomalySeverity:
+      title: AgentApiAnomalySeverity
+      type: string
+      enum:
+        - warning
+        - critical
+    AgentApiAnomaly:
+      title: AgentApiAnomaly
+      type: object
+      description: An active agent API traffic anomaly over the sliding window on this instance.
+      properties:
+        id:
+          type: string
+        keyId:
+          type: string
+          nullable: true
+        agentId:
+          type: string
+          nullable: true
+        claimedAgentId:
+          type: string
+          nullable: true
+        reason:
+          type: string
+        httpStatus:
+          type: integer
+          format: int32
+        severity:
+          $ref: '#/components/schemas/AgentApiAnomalySeverity'
+        countInWindow:
+          type: integer
+          format: int32
+        ratePerMinute:
+          type: number
+          format: double
+        firstSeenUtc:
+          type: string
+          format: date-time
+        lastSeenUtc:
+          type: string
+          format: date-time
+    AgentApiAnomalyReport:
+      title: AgentApiAnomalyReport
+      type: object
+      description: Active agent API traffic anomalies observed on this WebApp instance.
+      properties:
+        windowMinutes:
+          type: integer
+          format: int32
+        hasCritical:
+          type: boolean
+        anomalies:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentApiAnomaly'
     DashboardTokenStatus:
       title: DashboardTokenStatus
       type: string

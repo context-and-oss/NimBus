@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace NimBus.WebApp.Services.AgentApiKeys;
 
@@ -23,6 +24,16 @@ internal sealed class AgentIdBindingFilter : IAsyncActionFilter
         var header = context.HttpContext.Request.Headers[HeaderName].ToString().Trim();
         if (!string.IsNullOrEmpty(keyAgent) && header.Length > 0 && !string.Equals(header, keyAgent, StringComparison.Ordinal))
         {
+            var keyId = AgentApiKeyDefaults.FindKeyId(context.HttpContext.User);
+            context.HttpContext.RequestServices?
+                .GetService<IAgentApiAnomalyTracker>()?
+                .Record(
+                    keyId,
+                    keyAgent,
+                    claimedAgentId: header,
+                    AgentApiAnomalyReasons.AgentIdMismatch,
+                    StatusCodes.Status403Forbidden);
+
             context.Result = new ObjectResult(new ProblemDetails
             {
                 Status = StatusCodes.Status403Forbidden,

@@ -16,6 +16,7 @@ public sealed partial class AgentApiKeyAuthenticationHandler : AuthenticationHan
     private readonly IAgentApiKeyProvider _keys;
     private readonly IAgentApiKeyUsageRecorder _usage;
     private readonly TimeProvider _time;
+    private readonly IAgentApiAnomalyTracker? _anomalies;
 
     /// <summary>Creates the handler.</summary>
     public AgentApiKeyAuthenticationHandler(
@@ -24,12 +25,14 @@ public sealed partial class AgentApiKeyAuthenticationHandler : AuthenticationHan
         UrlEncoder encoder,
         IAgentApiKeyProvider keys,
         IAgentApiKeyUsageRecorder usage,
-        TimeProvider time)
+        TimeProvider time,
+        IAgentApiAnomalyTracker? anomalies = null)
         : base(options, logger, encoder)
     {
         _keys = keys;
         _usage = usage;
         _time = time;
+        _anomalies = anomalies;
     }
 
     /// <inheritdoc/>
@@ -40,7 +43,7 @@ public sealed partial class AgentApiKeyAuthenticationHandler : AuthenticationHan
             return AuthenticateResult.NoResult();
 
         if (!AgentApiKeyFormat.TryParse(presented, out var keyId, out var secret))
-            return Refuse("malformed", keyId: null);
+            return Refuse("malformed", keyId: null, anomalyReason: AgentApiAnomalyReasons.MalformedKey);
 
         var settings = await _keys.GetAsync().ConfigureAwait(false);
         if (settings is null)
@@ -48,12 +51,14 @@ public sealed partial class AgentApiKeyAuthenticationHandler : AuthenticationHan
 
         // A key issued for MCP is refused like an unknown key: it opens /mcp only.
         var key = settings.Keys.FirstOrDefault(k => string.Equals(k.KeyId, keyId, StringComparison.Ordinal));
-        if (key is null || key.Use != NimBus.MessageStore.States.AgentApiKeyUse.AgentApi || !AgentApiKeyFormat.SecretMatches(secret, key.SecretHash))
-            return Refuse("unknown key", keyId);
+        if (key is null)
+            return Refuse("unknown key", keyId, anomalyReason: AgentApiAnomalyReasons.UnknownKey, trackKeyId: false);
+        if (key.Use != NimBus.MessageStore.States.AgentApiKeyUse.AgentApi || !AgentApiKeyFormat.SecretMatches(secret, key.SecretHash))
+            return Refuse("unknown key", key.KeyId, agentId: key.AgentId, anomalyReason: AgentApiAnomalyReasons.UnknownKey);
         if (key.RevokedAtUtc is not null)
-            return Refuse("revoked", keyId);
+            return Refuse("revoked", key.KeyId, agentId: key.AgentId, anomalyReason: AgentApiAnomalyReasons.RevokedKey);
         if (key.ExpiresAtUtc is { } expires && _time.GetUtcNow().UtcDateTime >= expires)
-            return Refuse("expired", keyId);
+            return Refuse("expired", key.KeyId, agentId: key.AgentId, anomalyReason: AgentApiAnomalyReasons.ExpiredKey);
 
         var principalName = "agent:" + key.AgentId;
         var identity = new ClaimsIdentity(
@@ -70,10 +75,25 @@ public sealed partial class AgentApiKeyAuthenticationHandler : AuthenticationHan
         return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), AgentApiKeyDefaults.SchemeName));
     }
 
-    private AuthenticateResult Refuse(string reason, string? keyId)
+    private AuthenticateResult Refuse(
+        string reason,
+        string? keyId,
+        string? agentId = null,
+        string? anomalyReason = null,
+        bool trackKeyId = true)
     {
         // Never log the presented value: it may be a real key sent to the wrong place.
         LogAgentApiKeyRefused(Logger, reason, keyId ?? "-", Context.Connection.RemoteIpAddress?.ToString() ?? "-");
+        if (anomalyReason is not null)
+        {
+            _anomalies?.Record(
+                trackKeyId ? keyId : null,
+                agentId,
+                claimedAgentId: null,
+                anomalyReason,
+                StatusCodes.Status401Unauthorized);
+        }
+
         // The failure message stays server-side; the client only sees 401.
         return AuthenticateResult.Fail("Agent API key refused: " + reason + ".");
     }

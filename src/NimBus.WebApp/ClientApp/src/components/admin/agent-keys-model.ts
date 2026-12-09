@@ -93,6 +93,87 @@ export interface AgentKeyIssued {
 }
 
 export const AGENT_KEYS_URL = "/api/v1/admin/agent-keys";
+export const AGENT_KEY_ANOMALIES_URL = "/api/v1/admin/agent-keys/anomalies";
+
+export type AgentApiAnomalySeverity = "warning" | "critical";
+
+/** One active agent API traffic anomaly reported by the server over the sliding window. */
+export interface AgentApiAnomalyItem {
+  id: string;
+  keyId: string | null;
+  agentId: string | null;
+  claimedAgentId: string | null;
+  reason: string;
+  httpStatus: number;
+  severity: AgentApiAnomalySeverity;
+  countInWindow: number;
+  ratePerMinute: number;
+  firstSeenUtc: string;
+  lastSeenUtc: string;
+}
+
+/** Response shape of GET /api/v1/admin/agent-keys/anomalies. */
+export interface AgentApiAnomalyReportData {
+  windowMinutes: number;
+  hasCritical: boolean;
+  anomalies: AgentApiAnomalyItem[];
+}
+
+const ANOMALY_REASON_LABELS: Record<string, string> = {
+  agent_id_mismatch: "Agent ID mismatch",
+  unknown_key: "Unknown or invalid key",
+  malformed_key: "Malformed key",
+  revoked_key: "Revoked key",
+  expired_key: "Expired key",
+  rate_limited: "Rate limited",
+  rapid_empty_polls: "Rapid empty polls",
+};
+
+/** Human-readable label for a canonical anomaly reason code. */
+export function anomalyReasonLabel(reason: string): string {
+  return ANOMALY_REASON_LABELS[reason] ?? reason;
+}
+
+/** Formats an anomaly rate per minute for concise display (e.g. "~60/min" or "~3.4/min"). */
+export function formatAnomalyRate(ratePerMinute: number): string {
+  if (!Number.isFinite(ratePerMinute) || ratePerMinute <= 0) return "~0/min";
+  return ratePerMinute >= 10 ? `~${Math.round(ratePerMinute)}/min` : `~${ratePerMinute.toFixed(1)}/min`;
+}
+
+/** Short label naming the key or unauthenticated source behind an anomaly. */
+export function anomalyActorLabel(anomaly: Pick<AgentApiAnomalyItem, "agentId" | "keyId">): string {
+  if (anomaly.agentId) return anomaly.agentId;
+  if (anomaly.keyId) return `nbak_${anomaly.keyId}`;
+  return "unauthenticated/unknown keys";
+}
+
+/** One-sentence description of an anomaly suitable for banners and summaries. */
+export function formatAnomalySentence(anomaly: AgentApiAnomalyItem, windowMinutes: number): string {
+  const actor = anomaly.agentId || anomaly.keyId ? `key ${anomalyActorLabel(anomaly)}` : "unauthenticated/unknown keys";
+  const reason = anomalyReasonLabel(anomaly.reason);
+  const claimed = anomaly.claimedAgentId ? ` (sent X-Agent-Id: ${anomaly.claimedAgentId})` : "";
+  return `${actor} hit ${anomaly.countInWindow.toLocaleString()} × ${anomaly.httpStatus} ${reason}${claimed} in the last ${windowMinutes} min (${formatAnomalyRate(anomaly.ratePerMinute)}).`;
+}
+
+/** Concise one-line summary for the Settings overview chip. */
+export function formatAnomalyChipSummary(report: AgentApiAnomalyReportData): string {
+  const worst = report.anomalies[0];
+  if (!worst) return "";
+  const base = `${anomalyActorLabel(worst)}: ${worst.countInWindow.toLocaleString()} × ${worst.httpStatus} ${anomalyReasonLabel(worst.reason)} (${formatAnomalyRate(worst.ratePerMinute)})`;
+  return report.anomalies.length === 1 ? base : `${report.anomalies.length} anomalies in last ${report.windowMinutes} min · ${base}`;
+}
+
+/**
+ * Stable signature for dismiss-state tracking. Changes only when the set of active anomalies
+ * changes or an anomaly escalates in severity, so routine count ticks do not re-open a
+ * dismissed banner while new or escalated anomalies do.
+ */
+export function anomalyFingerprint(report: AgentApiAnomalyReportData): string {
+  const parts = report.anomalies
+    .map((a) => `${a.id}:${a.severity}`)
+    .sort();
+  return `${report.hasCritical ? "C" : "W"}|${parts.join(",")}`;
+}
 
 const AGENT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 

@@ -26,6 +26,7 @@ public static class AgentApiKeyServiceCollectionExtensions
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<IAgentApiKeyProvider, AgentApiKeyProvider>();
         services.TryAddSingleton<IAgentApiKeyUsageRecorder, AgentApiKeyUsageRecorder>();
+        services.TryAddSingleton<IAgentApiAnomalyTracker, AgentApiAnomalyTracker>();
 
         services.AddAuthentication()
             .AddScheme<AuthenticationSchemeOptions, AgentApiKeyAuthenticationHandler>(AgentApiKeyDefaults.SchemeName, null);

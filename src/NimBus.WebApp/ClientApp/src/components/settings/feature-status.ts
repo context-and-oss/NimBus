@@ -4,7 +4,14 @@ import {
   type McpActivity,
   type McpState,
 } from "components/admin/mcp-access-model";
-import { activeKeyCount, activeKeysByUse, expiresSoon, type AgentKeysState } from "components/admin/agent-keys-model";
+import {
+  activeKeyCount,
+  activeKeysByUse,
+  expiresSoon,
+  formatAnomalyChipSummary,
+  type AgentApiAnomalyReportData,
+  type AgentKeysState,
+} from "components/admin/agent-keys-model";
 import { activeTokenCount, type DashboardTokensState } from "components/admin/dashboard-tokens-model";
 
 // Status, summary, call to action and quick action for each row of the Settings list.
@@ -54,6 +61,7 @@ export interface SettingsSnapshot {
   audit?: api.AuditSettings | "error";
   heartbeat?: { settings: api.HeartbeatSettings; overview: api.HeartbeatOverviewRow[] } | "error";
   agentKeys?: AgentKeysState | "error";
+  agentKeyAnomalies?: AgentApiAnomalyReportData | "error";
   dashboardTokens?: DashboardTokensState | "error";
 }
 
@@ -162,10 +170,30 @@ function heartbeat(data: NonNullable<SettingsSnapshot["heartbeat"]>): FeatureSta
   };
 }
 
-function agentKeys(state: NonNullable<SettingsSnapshot["agentKeys"]>): FeatureStatus {
+function agentKeys(
+  state: NonNullable<SettingsSnapshot["agentKeys"]>,
+  anomalies?: SettingsSnapshot["agentKeyAnomalies"],
+): FeatureStatus {
   if (state === "error") return UNAVAILABLE;
   const active = activeKeyCount(state);
   const byUse = activeKeysByUse(state);
+  if (anomalies && anomalies !== "error" && anomalies.anomalies.length > 0) {
+    return anomalies.hasCritical
+      ? {
+          tone: "danger",
+          label: "Error spike",
+          summary: formatAnomalyChipSummary(anomalies),
+          on: active > 0,
+          cta: { label: "Inspect keys", tab: "keys" },
+        }
+      : {
+          tone: "warn",
+          label: "Needs attention",
+          summary: formatAnomalyChipSummary(anomalies),
+          on: active > 0,
+          cta: { label: "Inspect keys", tab: "keys" },
+        };
+  }
   // An MCP key that expires within 14 days needs rotating before its agent stops.
   if (state.keys.some((k) => expiresSoon(k)))
     return { tone: "warn", label: "Needs attention", summary: "An MCP key expires within 14 days: rotate it", on: true, cta: { label: "Review keys", tab: "keys" } };
@@ -213,7 +241,7 @@ export function featureStatus(featureId: string, snapshot: SettingsSnapshot): Fe
     case "heartbeat":
       return snapshot.heartbeat && heartbeat(snapshot.heartbeat);
     case "agent-keys":
-      return snapshot.agentKeys && agentKeys(snapshot.agentKeys);
+      return snapshot.agentKeys && agentKeys(snapshot.agentKeys, snapshot.agentKeyAnomalies);
     case "dashboard-tokens":
       return snapshot.dashboardTokens && dashboardTokens(snapshot.dashboardTokens);
     default:

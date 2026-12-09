@@ -82,7 +82,8 @@ public partial class Startup
 
                 metrics.AddNimBusInstrumentation()
                     .AddMeter(NimBusIntelligenceTelemetry.Name)
-                    .AddMeter(Services.AlertRules.AlertRuleTelemetry.Name);
+                    .AddMeter(Services.AlertRules.AlertRuleTelemetry.Name)
+                    .AddMeter(Services.AgentApiKeys.AgentApiAnomalyTelemetry.Name);
             })
             .WithTracing(tracing =>
             {
