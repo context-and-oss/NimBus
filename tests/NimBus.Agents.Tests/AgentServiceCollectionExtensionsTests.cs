@@ -49,6 +49,42 @@ public class AgentServiceCollectionExtensionsTests
     }
 
     [TestMethod]
+    public void AddNimBusAgent_NegativeBackoffs_Throw()
+    {
+        Assert.ThrowsExactly<ArgumentException>(() =>
+            new ServiceCollection().AddNimBusAgent<TestHandler, Ping>(o =>
+            {
+                o.AgentId = "a";
+                o.Subscribe("Ping");
+                o.ErrorBackoff = TimeSpan.FromSeconds(-1);
+            }));
+
+        Assert.ThrowsExactly<ArgumentException>(() =>
+            new ServiceCollection().AddNimBusAgent<TestHandler, Ping>(o =>
+            {
+                o.AgentId = "a";
+                o.Subscribe("Ping");
+                o.MaxErrorBackoff = TimeSpan.FromSeconds(-1);
+            }));
+
+        Assert.ThrowsExactly<ArgumentException>(() =>
+            new ServiceCollection().AddNimBusAgent<TestHandler, Ping>(o =>
+            {
+                o.AgentId = "a";
+                o.Subscribe("Ping");
+                o.AuthErrorBackoff = TimeSpan.FromSeconds(-1);
+            }));
+
+        Assert.ThrowsExactly<ArgumentException>(() =>
+            new ServiceCollection().AddNimBusAgent<TestHandler, Ping>(o =>
+            {
+                o.AgentId = "a";
+                o.Subscribe("Ping");
+                o.IdleBackoff = TimeSpan.FromSeconds(-1);
+            }));
+    }
+
+    [TestMethod]
     public void AddNimBusAgent_Valid_RegistersHandlerGatewayAndHostedService()
     {
         var services = new ServiceCollection();

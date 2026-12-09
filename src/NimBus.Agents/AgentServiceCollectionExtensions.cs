@@ -39,6 +39,14 @@ public static class AgentServiceCollectionExtensions
             throw new ArgumentException("AgentOptions.Subscribe(eventTypeId) must be called with a source event type.", nameof(configure));
         if (options.ReceiveWaitSeconds is < 0 or > 60)
             throw new ArgumentException("AgentOptions.ReceiveWaitSeconds must be between 0 and 60.", nameof(configure));
+        if (options.ErrorBackoff < TimeSpan.Zero)
+            throw new ArgumentException("AgentOptions.ErrorBackoff must be non-negative.", nameof(configure));
+        if (options.MaxErrorBackoff < TimeSpan.Zero)
+            throw new ArgumentException("AgentOptions.MaxErrorBackoff must be non-negative.", nameof(configure));
+        if (options.AuthErrorBackoff < TimeSpan.Zero)
+            throw new ArgumentException("AgentOptions.AuthErrorBackoff must be non-negative.", nameof(configure));
+        if (options.IdleBackoff < TimeSpan.Zero)
+            throw new ArgumentException("AgentOptions.IdleBackoff must be non-negative.", nameof(configure));
 
         // One-agent-per-process guard. AgentOptions and the IAgentBusGateway HttpClient are
         // non-keyed singletons: a second call would leave the last-registered options winning for
