@@ -12,8 +12,8 @@ import { isDashboardTokenMode } from "lib/monitor-access";
 
 // Pages are route-level code-split: the initial bundle carries only the shell
 // (sidebar/topbar/footer) and whichever route the user lands on. Each page —
-// and its heavy, page-specific deps (recharts on Metrics, react-d3-tree on
-// event details) — is fetched on demand when its route is first visited.
+// and its heavy, page-specific deps (such as recharts on Failed and Metrics) —
+// is fetched on demand when its route is first visited.
 const EndpointDetails = lazy(() => import("pages/endpoint-details"));
 const EventDetails = lazy(() => import("pages/event-details"));
 const EndpointsList = lazy(() => import("pages/endpoints-list"));

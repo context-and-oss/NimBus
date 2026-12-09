@@ -12,7 +12,6 @@ using NimBus.WebApp.Models;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Newtonsoft.Json;
-using NimBus.WebApp.Actions;
 using NimBus.WebApp.ManagementApi;
 
 namespace NimBus.WebApp.Controllers;

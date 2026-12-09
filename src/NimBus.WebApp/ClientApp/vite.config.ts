@@ -36,14 +36,13 @@ export default defineConfig({
   ],
   resolve: {
     alias: {
-      'api-client': path.resolve(__dirname, './src/api-client'),
-      components: path.resolve(__dirname, './src/components'),
-      pages: path.resolve(__dirname, './src/pages'),
-      hooks: path.resolve(__dirname, './src/hooks'),
-      functions: path.resolve(__dirname, './src/functions'),
-      lib: path.resolve(__dirname, './src/lib'),
-      models: path.resolve(__dirname, './src/models'),
-      'shared-styles': path.resolve(__dirname, './src/shared-styles'),
+      'api-client': path.resolve(import.meta.dirname, './src/api-client'),
+      components: path.resolve(import.meta.dirname, './src/components'),
+      pages: path.resolve(import.meta.dirname, './src/pages'),
+      hooks: path.resolve(import.meta.dirname, './src/hooks'),
+      functions: path.resolve(import.meta.dirname, './src/functions'),
+      lib: path.resolve(import.meta.dirname, './src/lib'),
+      models: path.resolve(import.meta.dirname, './src/models'),
     },
   },
   server: {
@@ -92,12 +91,9 @@ export default defineConfig({
             return 'api';
           }
           // Keep page-specific heavy libs out of the eager vendor/main chunk so
-          // they only load with the route that uses them (Insights / Topology).
+          // they only load with the route that uses them (Failed / Metrics).
           if (/node_modules[\\/]recharts[\\/]/.test(id)) {
             return 'charts';
-          }
-          if (/node_modules[\\/](react-d3-tree|d3-[^\\/]+|d3)[\\/]/.test(id)) {
-            return 'tree';
           }
         },
       },
