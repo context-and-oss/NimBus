@@ -107,24 +107,32 @@ builder.Services.AddNimBus(n =>
 // The deferred-processor BackgroundService is intentionally NOT registered here —
 // ErpDeferredProcessorFunction's [ServiceBusTrigger] owns the trigger subscription
 // directly. The shared dispatch body lives in NimBus.SDK.Hosting.DeferredMessageDispatcher.
-builder.Services.AddNimBusSubscriber("ErpEndpoint", sub =>
-{
-    sub.AddHandlersFromAssemblyContaining<CrmAccountCreatedHandler>();
-
-    // Request/reply responder — request handlers are registered explicitly
-    // (not assembly-scanned); the reply travels back on CrmEndpoint-reply.
-    sub.AddRequestHandler<ErpCreditCheckRequested, ErpCreditCheckResult, ErpCreditCheckRequestedHandler>();
-
-    // Retry showcase: a rate-limited call (the "Rate limited" error-mode reason) is retried by
-    // NimBus; every other failure is recorded as Failed on its first attempt. Policies configured
-    // here replace a provider registered in DI, so the E2E profile's scripted rule is added to
-    // the same provider instead of relying on the one AddE2eExecution registers.
-    sub.ConfigureRetryPolicies(policies =>
+builder.Services.AddNimBusSubscriber(
+    configure: options =>
     {
-        ErpResilience.ConfigureRetries(policies);
-        if (E2eSettings.IsEnabled(builder.Configuration, builder.Environment)) policies.AddE2eRetryRule();
+        options.Endpoint = "ErpEndpoint";
+        // Demo: store the failing handler's stack trace so the WebApp's "Technical details"
+        // shows it. Off by default in the SDK; a production adapter decides this deliberately.
+        options.IncludeStackTraceInErrorResponses = true;
+    },
+    configureBuilder: sub =>
+    {
+        sub.AddHandlersFromAssemblyContaining<CrmAccountCreatedHandler>();
+
+        // Request/reply responder — request handlers are registered explicitly
+        // (not assembly-scanned); the reply travels back on CrmEndpoint-reply.
+        sub.AddRequestHandler<ErpCreditCheckRequested, ErpCreditCheckResult, ErpCreditCheckRequestedHandler>();
+
+        // Retry showcase: a rate-limited call (the "Rate limited" error-mode reason) is retried by
+        // NimBus; every other failure is recorded as Failed on its first attempt. Policies configured
+        // here replace a provider registered in DI, so the E2E profile's scripted rule is added to
+        // the same provider instead of relying on the one AddE2eExecution registers.
+        sub.ConfigureRetryPolicies(policies =>
+        {
+            ErpResilience.ConfigureRetries(policies);
+            if (E2eSettings.IsEnabled(builder.Configuration, builder.Environment)) policies.AddE2eRetryRule();
+        });
     });
-});
 
 // Demo notifications: when an inbound ERP message fails, dead-letters, or blocks its session,
 // NimBus fires a webhook to the ERP API, which surfaces it as a live operator alert in Erp.Web.
