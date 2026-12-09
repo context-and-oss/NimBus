@@ -26,6 +26,8 @@
     <!-- The catalog: Program.cs names its platform type and passes its assembly to the WebApp. -->
     <ProjectReference Include="..\CrmErpDemo.Contracts\CrmErpDemo.Contracts.csproj" />
     <ProjectReference Include="..\..\..\src\NimBus.ServiceBusEmulator.AspireHosting\NimBus.ServiceBusEmulator.AspireHosting.csproj" />
+    <!-- AddNimBus: a local run wires the Resolver, nimbus-ops and the provisioner through it. -->
+    <ProjectReference Include="..\..\..\src\NimBus.AspireHosting\NimBus.AspireHosting.csproj" />
     <!-- Program.cs adds every other project by path (AddDotnetProject), which needs no reference
          here. The three Functions projects are different: AddAzureFunctionsProject takes the
          generated Projects.* type, so their references are marked as Aspire resources. -->
