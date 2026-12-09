@@ -35,35 +35,38 @@ const recordedAt = (utc: string) => {
   return at.isValid() ? formatMoment(at, true) : utc;
 };
 
-/** One signal: what it asks, the answer in words, and the figure behind it. */
+/** One signal: what it asks, the answer in words, and the figure behind it, kept level across tiles. */
 function Tile({ label, value, children }: { label: string; value: ReactNode; children?: ReactNode }) {
   return (
-    <div className="min-w-0 rounded-nb-md bg-muted px-3.5 py-3">
+    <div className="flex min-w-0 flex-col rounded-nb-md bg-muted px-3.5 py-3">
       <div className="text-[13px] text-muted-foreground">{label}</div>
       <strong className="block text-[15px] wrap-break-word">{value}</strong>
-      {children}
+      {children && <div className="mt-auto">{children}</div>}
     </div>
   );
 }
 
-/** A likelihood as a short bar and a percentage. */
-function Meter({ label, value }: { label: string; value: number }) {
+/** A figure from 0 to 1 as a short bar and a percentage. */
+function Meter({ label, value, warn = false }: { label: string; value: number; warn?: boolean }) {
   const now = Math.round(value * 100);
   return (
     <div className="mt-1.5 flex items-center gap-2">
       <div role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={now}
         className="h-1.5 flex-1 overflow-hidden rounded-full bg-foreground/15">
-        <div className="h-full rounded-full bg-foreground/70" style={{ width: `${now}%` }} />
+        <div className={`h-full rounded-full ${warn ? "bg-status-warning-ink dark:bg-yellow-300" : "bg-foreground/70"}`} style={{ width: `${now}%` }} />
       </div>
       <span className="font-mono text-[12.5px] font-semibold">{now}%</span>
     </div>
   );
 }
 
-/** A confidence in words; low confidence stands out. */
-function Confidence({ value }: { value: number }) {
+/** A confidence as a bar like the likelihoods, and in words; low confidence stands out. */
+function Confidence({ label, value }: { label: string; value: number }) {
   const { text, low } = confidenceLabel(value);
-  return <div className={`mt-1 text-[13px] font-semibold ${low ? "text-status-warning-ink dark:text-yellow-300" : "text-muted-foreground"}`}>{text}</div>;
+  return <>
+    <Meter label={label} value={value} warn={low} />
+    <div className={`mt-1 text-[13px] font-semibold ${low ? "text-status-warning-ink dark:text-yellow-300" : "text-muted-foreground"}`}>{text}</div>
+  </>;
 }
 
 /** The agent's own explanation: untrusted plain text, shown whole unless it is very long. */
@@ -177,11 +180,11 @@ function OccurrenceCard(props: IntelligenceCardProps) {
             <Meter label="Change required" value={classification.changeRequiredLikelihood} />
           </Tile>
           <Tile label="Likely cause" value={causeLabel(classification.category)}>
-            <Confidence value={classification.categoryConfidence} />
+            <Confidence label="Cause confidence" value={classification.categoryConfidence} />
           </Tile>
           <Tile label="Where the fault is" value={faultOriginLabel(classification.faultOrigin)}>
             {classification.faultOrigin && classification.faultOriginConfidence != null &&
-              <Confidence value={classification.faultOriginConfidence} />}
+              <Confidence label="Fault location confidence" value={classification.faultOriginConfidence} />}
           </Tile>
         </div>
         {byAgent && classification.rationale && <Rationale text={classification.rationale} />}

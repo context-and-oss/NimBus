@@ -102,11 +102,11 @@ export const retryVerdict = (value: number) =>
 export const changeVerdict = (value: number) =>
   verdict(value, ["Very unlikely", "Unlikely", "Possibly", "Likely", "Very likely"]);
 
-/** A confidence as a percentage and a word; low is below the default minimum category confidence. */
+/** A confidence in words (the percentage shows beside its bar); low is below the default minimum category confidence. */
 export function confidenceLabel(value: number): { text: string; low: boolean } {
   const low = value < LOW_CONFIDENCE;
-  const word = low ? "low" : value < 0.8 ? "moderate" : "high";
-  return { text: `${Math.round(value * 100)}% · ${word} confidence`, low };
+  const word = low ? "Low" : value < 0.8 ? "Moderate" : "High";
+  return { text: `${word} confidence`, low };
 }
 
 type Rule = {

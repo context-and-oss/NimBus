@@ -526,7 +526,7 @@ export default function MessageListing(props: IMessageListingProps) {
                   )}
                 </div>
                 {failure.headline ? (
-                  <p className="m-0 text-xl font-bold leading-snug wrap-break-word">
+                  <p className="m-0 text-lg font-bold leading-snug wrap-break-word">
                     {failure.headline}
                   </p>
                 ) : (

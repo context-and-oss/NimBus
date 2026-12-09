@@ -31,9 +31,9 @@ describe("assessment wording", () => {
   });
 
   it("calls a confidence below the default minimum low", () => {
-    expect(confidenceLabel(0.5)).toEqual({ text: "50% · low confidence", low: true });
-    expect(confidenceLabel(0.6)).toEqual({ text: "60% · moderate confidence", low: false });
-    expect(confidenceLabel(0.85)).toEqual({ text: "85% · high confidence", low: false });
+    expect(confidenceLabel(0.5)).toEqual({ text: "Low confidence", low: true });
+    expect(confidenceLabel(0.6)).toEqual({ text: "Moderate confidence", low: false });
+    expect(confidenceLabel(0.85)).toEqual({ text: "High confidence", low: false });
   });
 });
 

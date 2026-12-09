@@ -265,9 +265,11 @@ describe("IntelligenceCard", () => {
     expect(screen.getByText("Very unlikely to help")).toBeTruthy();
     expect(screen.getByText("Very likely")).toBeTruthy();
     expect(screen.getByText("Messaging platform")).toBeTruthy();
-    expect(screen.getAllByText("50% · low confidence")).toHaveLength(2);
+    expect(screen.getAllByText("Low confidence")).toHaveLength(2);
     expect(screen.getByRole("meter", { name: "Retry likely" }).getAttribute("aria-valuenow")).toBe("5");
     expect(screen.getByRole("meter", { name: "Change required" }).getAttribute("aria-valuenow")).toBe("90");
+    expect(screen.getByRole("meter", { name: "Cause confidence" }).getAttribute("aria-valuenow")).toBe("50");
+    expect(screen.getByRole("meter", { name: "Fault location confidence" }).getAttribute("aria-valuenow")).toBe("50");
     expect(screen.getByText(rationale).className).not.toMatch(/line-clamp/);
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   });
