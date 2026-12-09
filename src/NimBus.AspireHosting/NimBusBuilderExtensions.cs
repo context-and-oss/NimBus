@@ -1,0 +1,538 @@
+using Aspire.Hosting.ApplicationModel;
+using Aspire.Hosting.Dotnet;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using NimBus.AspireHosting;
+
+namespace Aspire.Hosting;
+
+/// <summary>
+/// Adds a complete local NimBus stack to an AppHost with one call, and connects endpoints to it.
+/// </summary>
+/// <example>
+/// <code>
+/// var nimbus = builder.AddNimBus&lt;AcmePlatform&gt;("nimbus")
+///     .WithMcp();
+///
+/// nimbus.AddEndpoint("billing", "../Acme.Billing/Acme.Billing.csproj");
+/// </code>
+/// </example>
+/// <remarks>
+/// The stack runs from the NimBus tool packages, like the lower-level methods in
+/// <see cref="NimBusHostingExtensions"/> it is built from. Defaults: the Service Bus emulator and a
+/// SQL Server container; each can be replaced with <see cref="WithServiceBus"/>,
+/// <see cref="WithSqlServerStore"/> or <see cref="WithCosmosStore"/>. The operator MCP endpoint is off
+/// until <see cref="WithMcp"/>.
+/// </remarks>
+public static partial class NimBusBuilderExtensions
+{
+    /// <summary>The Mailpit image <see cref="WithAlertMail"/> runs.</summary>
+    internal const string MailpitImage = "axllent/mailpit";
+
+    /// <summary>The Mailpit image tag.</summary>
+    internal const string MailpitTag = "v1.33.0";
+
+    /// <summary>
+    /// Adds a local NimBus stack for the platform catalog <typeparamref name="TPlatform"/>: the Service
+    /// Bus emulator, a SQL Server store, topology provisioning, the Resolver and the WebApp, wired to
+    /// each other.
+    /// </summary>
+    /// <typeparam name="TPlatform">The platform catalog type, from a contracts project the AppHost references.</typeparam>
+    /// <param name="builder">The distributed application builder.</param>
+    /// <param name="name">The stack's name; its children are named <c>{name}-webapp</c>, <c>{name}-resolver</c>, and so on.</param>
+    /// <param name="version">
+    /// The NimBus tool version for every child. Defaults to the <c>NIMBUS_TOOL_VERSION</c> configuration
+    /// value, then to this package's own version.
+    /// </param>
+    /// <returns>The stack resource.</returns>
+    public static IResourceBuilder<NimBusResource> AddNimBus<TPlatform>(
+        this IDistributedApplicationBuilder builder,
+        string name = "nimbus",
+        string? version = null)
+        where TPlatform : class
+    {
+        var platform = typeof(TPlatform);
+        return builder.AddNimBus(name, platform.Assembly.Location, platform.FullName!, version);
+    }
+
+    /// <summary>
+    /// Adds a local NimBus stack for the platform catalog in <paramref name="platformAssemblyPath"/>.
+    /// See <see cref="AddNimBus{TPlatform}"/>.
+    /// </summary>
+    /// <param name="builder">The distributed application builder.</param>
+    /// <param name="name">The stack's name.</param>
+    /// <param name="platformAssemblyPath">The absolute path of the assembly that contains the platform catalog.</param>
+    /// <param name="platformType">The full name of the catalog type.</param>
+    /// <param name="version">The NimBus tool version for every child; see <see cref="AddNimBus{TPlatform}"/>.</param>
+    /// <returns>The stack resource.</returns>
+    public static IResourceBuilder<NimBusResource> AddNimBus(
+        this IDistributedApplicationBuilder builder,
+        string name,
+        string platformAssemblyPath,
+        string platformType,
+        string? version = null)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentException.ThrowIfNullOrWhiteSpace(platformAssemblyPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(platformType);
+
+        var resource = new NimBusResource(name, builder, platformAssemblyPath, platformType, version);
+        var nimbus = builder.AddResource(resource)
+            .WithInitialState(new CustomResourceSnapshot
+            {
+                ResourceType = "NimBus",
+                State = KnownResourceStates.NotStarted,
+                Properties = [],
+            })
+            .ExcludeFromManifest();
+
+        var (emulator, serviceBus, serviceBusDefaults) = AddDefaultEmulator(nimbus, port: null);
+        resource.Emulator = emulator;
+        resource.ServiceBus = serviceBus;
+        resource.DefaultServiceBusResources = serviceBusDefaults;
+
+        var (store, storeDefaults) = AddDefaultSqlStore(nimbus);
+        resource.Store = store;
+        resource.StoreProvider = NimBusStoreProvider.SqlServer;
+        resource.DefaultStoreResources = storeDefaults;
+
+        resource.Topology = NimBusHostingExtensions
+            .AddTopologyTool(builder, $"{name}-topology", platformAssemblyPath, platformType, version)
+            .WithParentRelationship(nimbus)
+            .WithEnvironment(context => context.EnvironmentVariables["AzureServiceBus_ConnectionString"] =
+                resource.ServiceBus.Resource)
+            .WaitFor(serviceBus);
+        resource.Dependents.Add(resource.Topology.Resource);
+
+        resource.WebApp = NimBusHostingExtensions
+            .AddWebAppTool(builder, $"{name}-webapp", httpsPort: null, httpPort: null, version)
+            .WithParentRelationship(nimbus)
+            .WithEnvironment(resource.WriteWebAppEnvironment)
+            .WithUrls(context => AddMcpUrl(resource, context))
+            .WaitFor(serviceBus)
+            .WaitFor(store)
+            .WaitForCompletion(resource.Topology)
+            .OnResourceReady((_, readyEvent, _) => LogMcpHint(resource, readyEvent.Services));
+        resource.Dependents.Add(resource.WebApp.Resource);
+
+        resource.Resolver = NimBusHostingExtensions
+            .AddResolverTool(builder, $"{name}-resolver", version)
+            .WithParentRelationship(nimbus)
+            .WithEnvironment(resource.WriteResolverEnvironment)
+            .WaitFor(serviceBus)
+            .WaitFor(store)
+            .WaitForCompletion(resource.Topology);
+        resource.Dependents.Add(resource.Resolver.Resource);
+
+        nimbus.OnInitializeResource((_, initializeEvent, _) =>
+        {
+            var stopping = initializeEvent.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
+            _ = FollowChildrenAsync(resource, initializeEvent.Notifications, stopping);
+            return Task.CompletedTask;
+        });
+
+        return nimbus;
+    }
+
+    /// <summary>
+    /// Serves the operator MCP endpoint at <c>/mcp</c> on the WebApp, shows its URL in the dashboard
+    /// as <c>MCP</c>, and logs the command that connects Claude Code once the WebApp is ready.
+    /// </summary>
+    /// <param name="nimbus">The NimBus stack.</param>
+    /// <param name="configure">
+    /// Optional settings. Without them the endpoint runs in local-development mode: no sign-in, every
+    /// call runs as the local developer, loopback callers only.
+    /// </param>
+    /// <returns>The stack, for chaining.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The settings cannot work with the rest of the stack: local mode with <see cref="WithIdentity"/>,
+    /// Entra mode without it, or agent keys without Entra.
+    /// </exception>
+    public static IResourceBuilder<NimBusResource> WithMcp(
+        this IResourceBuilder<NimBusResource> nimbus,
+        Action<NimBusMcpOptions>? configure = null)
+    {
+        ArgumentNullException.ThrowIfNull(nimbus);
+
+        var options = new NimBusMcpOptions();
+        configure?.Invoke(options);
+        nimbus.Resource.Mcp = options;
+        nimbus.Resource.Validate();
+        return nimbus;
+    }
+
+    /// <summary>Uses this Service Bus instead of the emulator, which is removed from the app model.</summary>
+    /// <param name="nimbus">The NimBus stack.</param>
+    /// <param name="serviceBus">A Service Bus connection string, such as <c>builder.AddConnectionString("servicebus")</c>.</param>
+    /// <returns>The stack, for chaining.</returns>
+    public static IResourceBuilder<NimBusResource> WithServiceBus(
+        this IResourceBuilder<NimBusResource> nimbus,
+        IResourceBuilder<IResourceWithConnectionString> serviceBus)
+    {
+        ArgumentNullException.ThrowIfNull(nimbus);
+        ArgumentNullException.ThrowIfNull(serviceBus);
+
+        nimbus.Resource.SwapServiceBus(serviceBus, replacementDefaults: [], emulator: null);
+        return nimbus;
+    }
+
+    /// <summary>
+    /// Uses the Service Bus emulator (the default) and pins its port. Brings the emulator back after
+    /// <see cref="WithServiceBus"/>.
+    /// </summary>
+    /// <param name="nimbus">The NimBus stack.</param>
+    /// <param name="port">A fixed host port, or <c>null</c> for a dynamic one.</param>
+    /// <returns>The stack, for chaining.</returns>
+    public static IResourceBuilder<NimBusResource> WithServiceBusEmulator(
+        this IResourceBuilder<NimBusResource> nimbus,
+        int? port = null)
+    {
+        ArgumentNullException.ThrowIfNull(nimbus);
+
+        var resource = nimbus.Resource;
+        if (resource.Emulator is { } emulator)
+        {
+            emulator.Resource.Annotations.OfType<EndpointAnnotation>().Single(e => e.Name == "tcp").Port = port;
+            return nimbus;
+        }
+
+        var (added, serviceBus, defaults) = AddDefaultEmulator(nimbus, port);
+        resource.SwapServiceBus(serviceBus, defaults, added);
+        return nimbus;
+    }
+
+    /// <summary>
+    /// Uses SQL Server as the message store: <paramref name="database"/>, or a SQL Server container
+    /// (the default) when it is <c>null</c>.
+    /// </summary>
+    /// <param name="nimbus">The NimBus stack.</param>
+    /// <param name="database">The NimBus database, or <c>null</c> for the default container.</param>
+    /// <returns>The stack, for chaining.</returns>
+    public static IResourceBuilder<NimBusResource> WithSqlServerStore(
+        this IResourceBuilder<NimBusResource> nimbus,
+        IResourceBuilder<IResourceWithConnectionString>? database = null)
+    {
+        ArgumentNullException.ThrowIfNull(nimbus);
+
+        var resource = nimbus.Resource;
+        if (database is not null)
+        {
+            resource.SwapStore(database, NimBusStoreProvider.SqlServer, replacementDefaults: []);
+        }
+        else if (resource.StoreProvider != NimBusStoreProvider.SqlServer || resource.DefaultStoreResources.Count == 0)
+        {
+            var (store, defaults) = AddDefaultSqlStore(nimbus);
+            resource.SwapStore(store, NimBusStoreProvider.SqlServer, defaults);
+        }
+
+        resource.Validate();
+        return nimbus;
+    }
+
+    /// <summary>Uses Cosmos DB as the message store instead of SQL Server; the SQL Server container is removed.</summary>
+    /// <param name="nimbus">The NimBus stack.</param>
+    /// <param name="cosmos">The Cosmos DB connection string.</param>
+    /// <returns>The stack, for chaining.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// An endpoint references the NimBus database, or Identity uses the store's database.
+    /// </exception>
+    public static IResourceBuilder<NimBusResource> WithCosmosStore(
+        this IResourceBuilder<NimBusResource> nimbus,
+        IResourceBuilder<IResourceWithConnectionString> cosmos)
+    {
+        ArgumentNullException.ThrowIfNull(nimbus);
+        ArgumentNullException.ThrowIfNull(cosmos);
+
+        nimbus.Resource.SwapStore(cosmos, NimBusStoreProvider.CosmosDb, replacementDefaults: []);
+        nimbus.Resource.Validate();
+        return nimbus;
+    }
+
+    /// <summary>
+    /// Gives the WebApp fixed host ports, so bookmarks and MCP client configuration survive a restart.
+    /// </summary>
+    /// <param name="nimbus">The NimBus stack.</param>
+    /// <param name="httpsPort">The UI (and <c>/mcp</c>) port, or <c>null</c> for a dynamic one.</param>
+    /// <param name="httpPort">The plain-HTTP port, or <c>null</c> for a dynamic one.</param>
+    /// <returns>The stack, for chaining.</returns>
+    public static IResourceBuilder<NimBusResource> WithWebAppPorts(
+        this IResourceBuilder<NimBusResource> nimbus,
+        int? httpsPort,
+        int? httpPort = null)
+    {
+        ArgumentNullException.ThrowIfNull(nimbus);
+
+        var endpoints = nimbus.Resource.WebApp.Resource.Annotations.OfType<EndpointAnnotation>().ToList();
+        endpoints.Single(e => e.Name == "https").Port = httpsPort;
+        endpoints.Single(e => e.Name == "http").Port = httpPort;
+        return nimbus;
+    }
+
+    /// <summary>
+    /// Signs in to the WebApp with NimBus Identity instead of the local sign-in bypass, bootstrapping
+    /// an administrator.
+    /// </summary>
+    /// <param name="nimbus">The NimBus stack.</param>
+    /// <param name="adminEmail">The bootstrapped administrator's email address.</param>
+    /// <param name="adminPassword">The administrator's password, as a secret parameter.</param>
+    /// <param name="database">
+    /// The SQL Server database Identity keeps its users in, or <c>null</c> for the stack's own SQL
+    /// Server store.
+    /// </param>
+    /// <returns>The stack, for chaining.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// No database is given and the store is Cosmos DB, or MCP runs in local-development mode.
+    /// </exception>
+    public static IResourceBuilder<NimBusResource> WithIdentity(
+        this IResourceBuilder<NimBusResource> nimbus,
+        string adminEmail,
+        IResourceBuilder<ParameterResource> adminPassword,
+        IResourceBuilder<IResourceWithConnectionString>? database = null)
+    {
+        ArgumentNullException.ThrowIfNull(nimbus);
+        ArgumentException.ThrowIfNullOrWhiteSpace(adminEmail);
+        ArgumentNullException.ThrowIfNull(adminPassword);
+
+        nimbus.Resource.Identity = new NimBusIdentitySettings(adminEmail, adminPassword, database);
+        if (database is not null)
+            nimbus.Resource.WebApp.WaitFor(database);
+
+        nimbus.Resource.Validate();
+        return nimbus;
+    }
+
+    /// <summary>
+    /// Adds Mailpit, which catches every mail, and sends the Resolver's and WebApp's alert mail to it.
+    /// Its web UI shows what was sent.
+    /// </summary>
+    /// <param name="nimbus">The NimBus stack.</param>
+    /// <returns>The stack, for chaining.</returns>
+    public static IResourceBuilder<NimBusResource> WithAlertMail(this IResourceBuilder<NimBusResource> nimbus)
+    {
+        ArgumentNullException.ThrowIfNull(nimbus);
+
+        var resource = nimbus.Resource;
+        resource.Mailpit ??= nimbus.ApplicationBuilder
+            .AddContainer($"{resource.Name}-mailpit", MailpitImage, MailpitTag)
+            .WithHttpEndpoint(targetPort: 8025, name: "http")
+            .WithEndpoint(targetPort: 1025, name: "smtp", scheme: "tcp")
+            .WithParentRelationship(nimbus);
+        return nimbus;
+    }
+
+    /// <summary>Configures the WebApp further, for anything the stack has no method for.</summary>
+    /// <param name="nimbus">The NimBus stack.</param>
+    /// <param name="configure">Changes to the WebApp resource.</param>
+    /// <returns>The stack, for chaining.</returns>
+    public static IResourceBuilder<NimBusResource> WithWebApp(
+        this IResourceBuilder<NimBusResource> nimbus,
+        Action<IResourceBuilder<ExecutableResource>> configure)
+    {
+        ArgumentNullException.ThrowIfNull(nimbus);
+        ArgumentNullException.ThrowIfNull(configure);
+
+        configure(nimbus.Resource.WebApp);
+        return nimbus;
+    }
+
+    /// <summary>Configures the Resolver further, for anything the stack has no method for.</summary>
+    /// <param name="nimbus">The NimBus stack.</param>
+    /// <param name="configure">Changes to the Resolver resource.</param>
+    /// <returns>The stack, for chaining.</returns>
+    public static IResourceBuilder<NimBusResource> WithResolver(
+        this IResourceBuilder<NimBusResource> nimbus,
+        Action<IResourceBuilder<ExecutableResource>> configure)
+    {
+        ArgumentNullException.ThrowIfNull(nimbus);
+        ArgumentNullException.ThrowIfNull(configure);
+
+        configure(nimbus.Resource.Resolver);
+        return nimbus;
+    }
+
+    /// <summary>
+    /// Adds an endpoint project (a worker or web app that publishes or subscribes) and connects it to
+    /// the stack with <see cref="WithReference{T}(IResourceBuilder{T}, IResourceBuilder{NimBusResource}, Action{NimBusReferenceOptions}?)"/>.
+    /// </summary>
+    /// <param name="nimbus">The NimBus stack.</param>
+    /// <param name="name">The resource name.</param>
+    /// <param name="projectPath">The project file, absolute or relative to the AppHost directory.</param>
+    /// <param name="configure">Optional extras, such as <see cref="NimBusReferenceOptions.Database"/>.</param>
+    /// <returns>The endpoint project.</returns>
+    public static IResourceBuilder<DotnetProjectResource> AddEndpoint(
+        this IResourceBuilder<NimBusResource> nimbus,
+        string name,
+        string projectPath,
+        Action<NimBusReferenceOptions>? configure = null)
+    {
+        ArgumentNullException.ThrowIfNull(nimbus);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentException.ThrowIfNullOrWhiteSpace(projectPath);
+
+        return nimbus.ApplicationBuilder.AddDotnetProject(name, projectPath).WithReference(nimbus, configure);
+    }
+
+    /// <summary>
+    /// Connects an endpoint to the stack: passes the Service Bus as the <c>servicebus</c> connection
+    /// string (read by <c>AddAzureServiceBusClient("servicebus")</c> and the SDK) and as
+    /// <c>AzureWebJobsServiceBus</c> (read by <c>[ServiceBusTrigger]</c> functions), and waits until the
+    /// topology is provisioned.
+    /// </summary>
+    /// <typeparam name="T">The endpoint's resource type: a project, Functions project, container or executable.</typeparam>
+    /// <param name="builder">The endpoint.</param>
+    /// <param name="nimbus">The NimBus stack.</param>
+    /// <param name="configure">Optional extras, such as <see cref="NimBusReferenceOptions.Database"/>.</param>
+    /// <returns>The endpoint, for chaining.</returns>
+    /// <exception cref="InvalidOperationException">The endpoint asks for the database and the store is Cosmos DB.</exception>
+    public static IResourceBuilder<T> WithReference<T>(
+        this IResourceBuilder<T> builder,
+        IResourceBuilder<NimBusResource> nimbus,
+        Action<NimBusReferenceOptions>? configure = null)
+        where T : IResourceWithEnvironment, IResourceWithWaitSupport
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(nimbus);
+
+        var options = new NimBusReferenceOptions();
+        configure?.Invoke(options);
+        var resource = nimbus.Resource;
+
+        builder
+            .WithEnvironment(context =>
+            {
+                resource.WriteServiceBus(context);
+                if (options.IncludesDatabase)
+                    context.EnvironmentVariables["ConnectionStrings__nimbus"] = resource.Store.Resource;
+            })
+            .WithReferenceRelationship(resource)
+            .WaitForCompletion(resource.Topology);
+        resource.Dependents.Add(builder.Resource);
+
+        if (options.IncludesDatabase)
+        {
+            builder.WaitFor(resource.Store);
+            resource.DatabaseConsumers++;
+            resource.Validate();
+        }
+
+        return builder;
+    }
+
+    /// <summary>The parent's dashboard state, from the Resolver's and the WebApp's.</summary>
+    internal static ResourceStateSnapshot ParentState(string? resolverState, string? webAppState)
+    {
+        static bool Failed(string? state) =>
+            state == KnownResourceStates.FailedToStart
+            || state == KnownResourceStates.Exited
+            || state == KnownResourceStates.Finished
+            || state == KnownResourceStates.RuntimeUnhealthy;
+
+        if (Failed(resolverState) || Failed(webAppState))
+            return new ResourceStateSnapshot("Failed", KnownResourceStateStyles.Error);
+
+        if (resolverState == KnownResourceStates.Running && webAppState == KnownResourceStates.Running)
+            return new ResourceStateSnapshot(KnownResourceStates.Running, KnownResourceStateStyles.Success);
+
+        return new ResourceStateSnapshot(KnownResourceStates.Starting, KnownResourceStateStyles.Info);
+    }
+
+    /// <summary>The console line <see cref="WithMcp"/> logs once the WebApp is ready.</summary>
+    internal static string McpHint(string mcpUrl, bool fixedPort)
+    {
+        var hint = $"NimBus MCP: claude mcp add --transport http nimbus {mcpUrl}";
+        return fixedPort
+            ? hint
+            : hint + " (the port changes every run; give the WebApp a fixed one with WithWebAppPorts(httpsPort: …) to keep this URL)";
+    }
+
+    private static void AddMcpUrl(NimBusResource resource, ResourceUrlsCallbackContext context)
+    {
+        if (resource.Mcp is null || context.GetEndpoint("https") is not { } https)
+            return;
+
+        context.Urls.Add(new ResourceUrlAnnotation { Url = $"{https.Url}/mcp", DisplayText = "MCP", Endpoint = https });
+    }
+
+    private static Task LogMcpHint(NimBusResource resource, IServiceProvider services)
+    {
+        if (resource.Mcp is null)
+            return Task.CompletedTask;
+
+        var https = resource.WebApp.GetEndpoint("https");
+        var fixedPort = resource.WebApp.Resource.Annotations.OfType<EndpointAnnotation>()
+            .Single(e => e.Name == "https").Port is not null;
+        var hint = McpHint($"{https.Url}/mcp", fixedPort);
+
+        var dashboardLog = services.GetRequiredService<ResourceLoggerService>().GetLogger(resource);
+        var appHostLog = services.GetRequiredService<ILoggerFactory>().CreateLogger("NimBus.AspireHosting");
+        LogHint(dashboardLog, hint);
+        LogHint(appHostLog, hint);
+        return Task.CompletedTask;
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "{McpHint}")]
+    private static partial void LogHint(ILogger logger, string mcpHint);
+
+    private static async Task FollowChildrenAsync(
+        NimBusResource resource,
+        ResourceNotificationService notifications,
+        CancellationToken cancellationToken)
+    {
+        string? resolverState = null;
+        string? webAppState = null;
+        try
+        {
+            await notifications.PublishUpdateAsync(resource, s => s with { State = ParentState(null, null) }).ConfigureAwait(false);
+            await foreach (var update in notifications.WatchAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (ReferenceEquals(update.Resource, resource.Resolver.Resource))
+                    resolverState = update.Snapshot.State?.Text;
+                else if (ReferenceEquals(update.Resource, resource.WebApp.Resource))
+                    webAppState = update.Snapshot.State?.Text;
+                else
+                    continue;
+
+                var state = ParentState(resolverState, webAppState);
+                await notifications.PublishUpdateAsync(resource, s => s with { State = state }).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The AppHost is stopping.
+        }
+    }
+
+    private static (IResourceBuilder<ExecutableResource> Emulator, IResourceBuilder<IResourceWithConnectionString> ConnectionString, List<IResource> Created)
+        AddDefaultEmulator(IResourceBuilder<NimBusResource> nimbus, int? port)
+    {
+        var resource = nimbus.Resource;
+        var created = Capture(resource.Builder, () =>
+            resource.Builder.AddNimBusServiceBusEmulator($"{resource.Name}-servicebus", port, resource.Version),
+            out var emulator);
+        emulator.Emulator.WithParentRelationship(nimbus);
+        emulator.ConnectionString.WithParentRelationship(nimbus);
+        return (emulator.Emulator, emulator.ConnectionString, created);
+    }
+
+    private static (IResourceBuilder<IResourceWithConnectionString> Database, List<IResource> Created)
+        AddDefaultSqlStore(IResourceBuilder<NimBusResource> nimbus)
+    {
+        var resource = nimbus.Resource;
+        var created = Capture(resource.Builder, () =>
+        {
+            var server = resource.Builder.AddSqlServer($"{resource.Name}-sql").WithParentRelationship(nimbus);
+            return server.AddDatabase($"{resource.Name}-db", databaseName: "nimbus");
+        }, out var database);
+        return (database, created);
+    }
+
+    /// <summary>Runs <paramref name="add"/> and returns every resource it added to the model.</summary>
+    private static List<IResource> Capture<TResult>(IDistributedApplicationBuilder builder, Func<TResult> add, out TResult result)
+    {
+        var before = builder.Resources.ToHashSet();
+        result = add();
+        return builder.Resources.Where(resource => !before.Contains(resource)).ToList();
+    }
+}

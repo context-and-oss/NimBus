@@ -20,6 +20,14 @@ public sealed class NimBusHostingExtensionsTests
     private const string PlatformAssembly = @"C:\repo\Contracts\bin\Debug\net10.0\Acme.Contracts.dll";
     private const string PlatformType = "Acme.Contracts.AcmePlatform";
 
+    private static IDistributedApplicationBuilder CreateBuilder(string toolVersion) => AppModel.CreateBuilder(toolVersion);
+
+    private static Task<string[]> ArgsOf(IResource resource) => AppModel.ArgsOf(resource);
+
+    private static Task<Dictionary<string, string>> EnvironmentOf(IResource resource) => AppModel.EnvironmentOf(resource);
+
+    private static bool WaitsFor(IResource resource, string dependency) => AppModel.WaitsFor(resource, dependency);
+
     [TestMethod]
     public async Task Emulator_RunsTheEmulatorTool_AndExposesTheConnectionString()
     {
@@ -157,49 +165,4 @@ public sealed class NimBusHostingExtensionsTests
     {
         Assert.AreEqual(expected, NimBusTools.ResolveVersion(explicitVersion, configured, hosting));
     }
-
-    private static IDistributedApplicationBuilder CreateBuilder(string toolVersion)
-    {
-        var builder = DistributedApplication.CreateBuilder(["--operation", "publish", "--publisher", "manifest", "--output-path", "unused"]);
-        builder.Configuration[NimBusTools.VersionOverrideKey] = toolVersion;
-        return builder;
-    }
-
-    // Run the resource's argument and environment callbacks, rendering references as manifest
-    // expressions ({servicebus.connectionString}) so nothing has to be allocated or started.
-    private static async Task<string[]> ArgsOf(IResource resource)
-    {
-        var args = new List<object>();
-        var context = new CommandLineArgsCallbackContext(args);
-        foreach (var annotation in resource.Annotations.OfType<CommandLineArgsCallbackAnnotation>())
-        {
-            await annotation.Callback(context);
-        }
-
-        return args.Select(Render).ToArray();
-    }
-
-    private static async Task<Dictionary<string, string>> EnvironmentOf(IResource resource)
-    {
-        var values = new Dictionary<string, object>();
-        var context = new EnvironmentCallbackContext(
-            new DistributedApplicationExecutionContext(DistributedApplicationOperation.Publish),
-            values);
-        foreach (var annotation in resource.Annotations.OfType<EnvironmentCallbackAnnotation>())
-        {
-            await annotation.Callback(context);
-        }
-
-        return values.ToDictionary(pair => pair.Key, pair => Render(pair.Value));
-    }
-
-    private static string Render(object value) => value switch
-    {
-        string text => text,
-        IManifestExpressionProvider expression => expression.ValueExpression,
-        _ => value.ToString() ?? string.Empty,
-    };
-
-    private static bool WaitsFor(IResource resource, string dependency) =>
-        resource.Annotations.OfType<WaitAnnotation>().Any(w => w.Resource.Name == dependency);
 }

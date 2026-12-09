@@ -3,7 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <IsPackable>true</IsPackable>
-    <Description>Aspire hosting for a local NimBus stack from NuGet packages: the Resolver, the WebApp and topology provisioning, run as dotnet tools, alongside the Service Bus emulator.</Description>
+    <Description>Aspire hosting for a local NimBus stack from NuGet packages: AddNimBus() adds the Service Bus emulator, a SQL Server store, topology provisioning, the Resolver and the WebApp (with the operator MCP server through WithMcp()), and connects endpoints in one call.</Description>
   </PropertyGroup>
 
   <ItemGroup>
@@ -16,6 +16,8 @@
 
   <ItemGroup>
     <PackageReference Include="Aspire.Hosting" Version="17.0.0" />
+    <PackageReference Include="Aspire.Hosting.Dotnet" Version="17.0.0" />
+    <PackageReference Include="Aspire.Hosting.SqlServer" Version="17.0.0" />
   </ItemGroup>
 
   <ItemGroup>

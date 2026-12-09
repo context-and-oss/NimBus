@@ -990,9 +990,9 @@ session settings, retry counts, and routing rules.
 An adapter repository can run the Service Bus emulator, topology provisioning,
 the Resolver and the WebApp from NuGet packages, without a NimBus source
 checkout. The AppHost is an ordinary `Microsoft.NET.Sdk` project on Aspire 17.
-Add `Akaule.NimBus.AspireHosting` and `Aspire.Hosting.SqlServer` next to Aspire's
-own `Aspire.Hosting.AppHost` and `Aspire.Hosting.Dotnet`, and reference the
-contracts project that holds your `IPlatform`:
+Add `Akaule.NimBus.AspireHosting` next to Aspire's own `Aspire.Hosting.AppHost`
+and `Aspire.Hosting.Dotnet`, and reference the contracts project that holds your
+`IPlatform`:
 
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
@@ -1004,7 +1004,6 @@ contracts project that holds your `IPlatform`:
   <ItemGroup>
     <PackageReference Include="Aspire.Hosting.AppHost" Version="17.0.0" />
     <PackageReference Include="Aspire.Hosting.Dotnet" Version="17.0.0" />
-    <PackageReference Include="Aspire.Hosting.SqlServer" Version="17.0.0" />
     <PackageReference Include="Akaule.NimBus.AspireHosting" Version="$(NimBusVersion)" />
   </ItemGroup>
   <ItemGroup>
@@ -1023,6 +1022,97 @@ The AppHost:
 ```csharp
 var builder = DistributedApplication.CreateBuilder(args);
 
+var nimbus = builder.AddNimBus<AcmePlatform>("nimbus")
+    .WithMcp(); // optional: the operator MCP server at <webapp>/mcp
+
+nimbus.AddEndpoint("acme-adapter", "../Acme.Adapter/Acme.Adapter.csproj");
+
+builder.Build().Run();
+```
+
+`AddNimBus` adds one **nimbus** resource that groups the whole stack in the
+dashboard:
+
+| Child | Runs |
+| --- | --- |
+| `nimbus-servicebus` | The Service Bus emulator, and its connection string |
+| `nimbus-sql`, `nimbus-db` | A SQL Server container with the NimBus database (needs Docker) |
+| `nimbus-topology` | `nb topology apply` for the platform, once; everything else waits for it |
+| `nimbus-resolver` | The Resolver |
+| `nimbus-webapp` | The WebApp, in Development with the local sign-in bypass |
+
+The Resolver and the WebApp get the same Service Bus and store, and the Resolver
+notifies the WebApp so its live pages update on SQL Server, which has no change
+feed. The **nimbus** resource shows Running once both run, and Failed when either
+stops.
+
+### Connect endpoints
+
+`nimbus.AddEndpoint(name, projectPath)` adds a project and connects it. For a
+resource you add yourself, such as a Functions project, a container or an
+executable, call `WithReference(nimbus)`:
+
+```csharp
+builder.AddAzureFunctionsProject("erp-adapter", "../Erp.Adapter.Functions/Erp.Adapter.Functions.csproj")
+    .WithReference(nimbus, o => o.Database());
+```
+
+Either way the endpoint gets the Service Bus as the `servicebus` connection
+string, which `AddAzureServiceBusClient("servicebus")` and the SDK read, and as
+`AzureWebJobsServiceBus` for `[ServiceBusTrigger]` functions. It starts only once
+the topology is provisioned. `o => o.Database()` also passes the NimBus SQL
+Server database as the `nimbus` connection string, for an inbox or outbox kept
+there. It is not available with a Cosmos DB store.
+
+### Change the defaults
+
+| Method | Effect |
+| --- | --- |
+| `.WithMcp()` | Serves the operator MCP endpoint; see [mcp-server.md](mcp-server.md#local-development-aspire) |
+| `.WithServiceBus(serviceBus)` | A real Service Bus namespace instead of the emulator |
+| `.WithServiceBusEmulator(port)` | Keeps the emulator on a fixed port |
+| `.WithSqlServerStore(database)` | An existing SQL Server database instead of the container |
+| `.WithCosmosStore(cosmos)` | Cosmos DB instead of SQL Server |
+| `.WithWebAppPorts(httpsPort, httpPort)` | Fixed WebApp ports, for bookmarks and MCP clients |
+| `.WithIdentity(email, password, database?)` | NimBus Identity sign-in instead of the bypass |
+| `.WithAlertMail()` | Mailpit, which catches the Resolver's and WebApp's alert mail |
+| `.WithWebApp(...)`, `.WithResolver(...)` | Anything else on those resources |
+
+A replaced default is removed from the app model, so nothing waits on it.
+Combinations that cannot work throw at the call that makes them: `WithMcp()`
+with `WithIdentity(...)`, for example, since local-development MCP needs the
+sign-in bypass.
+
+### What runs
+
+Each NimBus resource is a dotnet tool, run with `dotnet tool exec` in the
+AppHost directory, so the AppHost's `nuget.config` decides where packages come
+from. Nothing is installed globally.
+
+| Package | Command | Runs |
+| --- | --- | --- |
+| `Akaule.NimBus.ServiceBusEmulator` | `nimbus-sb-emulator` | The Service Bus emulator |
+| `Akaule.NimBus.CommandLine` | `nb` | Topology provisioning |
+| `Akaule.NimBus.Resolver.Host` | `nimbus-resolver` | The Resolver, as a plain worker |
+| `Akaule.NimBus.WebApp` | `nimbus-webapp` | The WebApp |
+
+The tool version defaults to the version of the hosting package, so the tools
+match the NimBus packages the AppHost references. Set `NIMBUS_TOOL_VERSION` in
+the AppHost's configuration, or pass `version:` to `AddNimBus`, to override it.
+
+Open the WebApp on its `https` endpoint. Its UI calls the API over HTTPS with
+the ASP.NET Core development certificate, which `aspire run` trusts. The WebApp
+runs in Development with the local sign-in bypass
+(`EnableLocalDevAuthentication`) unless you add `WithIdentity`, so use it for
+local work only.
+
+### Wire the stack yourself
+
+`AddNimBus` is built from lower-level methods you can use directly, for a
+layout it does not cover. They are unchanged, and `AddNimBusWebApp` always
+serves `/mcp` in local development.
+
+```csharp
 var servicebus = builder.AddNimBusServiceBusEmulator("servicebus").ConnectionString;
 var nimbusDb = builder.AddSqlServer("sql").AddDatabase("nimbus");
 
@@ -1041,41 +1131,11 @@ builder.AddNimBusResolver()
     .WithNimBusSqlServerStore(nimbusDb)
     .WithNimBusWebAppNotifications(webApp)
     .WaitForCompletion(topology);
-
-builder.AddDotnetProject("acme-adapter", "../Acme.Adapter/Acme.Adapter.csproj")
-    .WithReference(servicebus)
-    .WithReference(nimbusDb) // the adapter's inbox table
-    .WaitForCompletion(topology);
-
-builder.Build().Run();
 ```
 
-`AddNimBusTopology` runs `nb topology apply` once and exits; everything else
-waits for it. `WithNimBusWebAppNotifications` lets the WebApp's live pages
-update on SQL Server, which has no change feed. Use `WithNimBusCosmosStore` for
-a Cosmos DB store.
-
-Each resource is a dotnet tool, run with `dotnet tool exec` in the AppHost
-directory, so the AppHost's `nuget.config` decides where packages come from.
-Nothing is installed globally.
-
-| Package | Command | Runs |
-| --- | --- | --- |
-| `Akaule.NimBus.ServiceBusEmulator` | `nimbus-sb-emulator` | The Service Bus emulator |
-| `Akaule.NimBus.CommandLine` | `nb` | Topology provisioning |
-| `Akaule.NimBus.Resolver.Host` | `nimbus-resolver` | The Resolver, as a plain worker |
-| `Akaule.NimBus.WebApp` | `nimbus-webapp` | The WebApp |
-
-The tool version defaults to the version of the hosting package, so the tools
-match the NimBus packages the AppHost references. Set `NIMBUS_TOOL_VERSION` in
-the AppHost's configuration, or pass `version:` to an `Add...` method, to
-override it.
-
-Open the WebApp on its `https` endpoint. Its UI calls the API over HTTPS with
-the ASP.NET Core development certificate, which `aspire run` trusts. Pass
-`httpsPort:` or `httpPort:` to `AddNimBusWebApp` for fixed ports. The WebApp
-runs in Development with the local sign-in bypass
-(`EnableLocalDevAuthentication`), so use it for local work only.
+The Resolver and the WebApp must get the same store, and every endpoint must
+`WaitForCompletion(topology)`. Use `WithNimBusCosmosStore` for a Cosmos DB
+store, and `httpsPort:` or `httpPort:` on `AddNimBusWebApp` for fixed ports.
 
 Azure deployment does not change: `nb deploy apps` still deploys the
 Functions-hosted Resolver and the WebApp from `Akaule.NimBus.Deploy`. See
