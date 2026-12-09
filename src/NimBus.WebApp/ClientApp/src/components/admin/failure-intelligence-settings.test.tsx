@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import FailureIntelligenceSettings from "./failure-intelligence-settings";
 import { renderInPanel } from "../../test-utils/render-in-panel";
@@ -60,8 +60,9 @@ describe("Failure intelligence settings", () => {
     globalThis.fetch = fetchMock as typeof fetch;
     render(<FailureIntelligenceSettings />);
     const history = await screen.findByLabelText("Maximum history items");
-    await userEvent.clear(history);
-    await userEvent.type(history, "3");
+    // Set the controlled number input directly: clearing to "" coerces to 0 in
+    // onChange, so typing "3" afterwards yields "03" under jsdom 31 / user-event 14.6.14.
+    fireEvent.change(history, { target: { value: "3" } });
     await userEvent.click(screen.getByRole("button", { name: "Review changes" }));
     await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await screen.findByText(/Another administrator/);

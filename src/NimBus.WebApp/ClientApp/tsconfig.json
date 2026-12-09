@@ -30,15 +30,11 @@
       "hooks/*": ["hooks/*"],
       "functions/*": ["functions/*"],
       "lib/*": ["lib/*"],
-      "models/*": ["models/*"],
-      "shared-styles/*": ["shared-styles/*"]
+      "models/*": ["models/*"]
     }
   },
   "include": ["src"],
   "exclude": [
-    "src/server.tsx",
-    "src/client.tsx",
-    "src/ssr_client.tsx",
     "src/**/*.test.tsx",
     "src/**/*.test.ts"
   ],

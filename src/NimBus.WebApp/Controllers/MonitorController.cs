@@ -2,7 +2,6 @@
 using NimBus.Core.Endpoints;
 using NimBus.Core.Events;
 using NimBus.MessageStore;
-using NimBus.WebApp.Actions;
 using NimBus.WebApp.ManagementApi;
 using NimBus.WebApp.Models;
 using Microsoft.AspNetCore.Mvc;

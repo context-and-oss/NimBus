@@ -3,12 +3,17 @@ import { cleanup, render, waitFor, act, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import * as React from "react";
 import * as api from "api-client";
-import EndpointsList from "./endpoints-list";
+import EndpointsList, { mapMomentInEndpointStatus } from "./endpoints-list";
 import moment from "moment";
 
-it("hydrates ISO timestamps from server-rendered endpoint state", () => {
-  const raw = { eventTime: "2026-09-29T20:53:00Z", oldestFailureAt: "2026-09-28T19:00:00Z" } as unknown as api.EndpointStatusCount;
-  const mapped = new EndpointsList({}).mapMomentInEndpointStatus(raw);
+const FILTER_STORAGE_KEY = "endpointFilters";
+
+it("hydrates ISO timestamps from endpoint state", () => {
+  const raw = {
+    eventTime: "2026-09-29T20:53:00Z",
+    oldestFailureAt: "2026-09-28T19:00:00Z",
+  } as unknown as api.EndpointStatusCount;
+  const mapped = mapMomentInEndpointStatus(raw);
   expect(moment.isMoment(mapped.eventTime)).toBe(true);
   expect(mapped.eventTime?.toISOString()).toBe("2026-09-29T20:53:00.000Z");
   expect(mapped.oldestFailureAt?.toISOString()).toBe("2026-09-28T19:00:00.000Z");
@@ -20,7 +25,7 @@ it("does not reparse hydrated endpoint dates through Moment's string fallback", 
   });
   const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
   try {
-    const mapped = new EndpointsList({}).mapMomentInEndpointStatus(endpoint);
+    const mapped = mapMomentInEndpointStatus(endpoint);
     expect(mapped.eventTime?.valueOf()).toBe(endpoint.eventTime?.valueOf());
     expect(warning).not.toHaveBeenCalled();
   } finally {
@@ -28,44 +33,39 @@ it("does not reparse hydrated endpoint dates through Moment's string fallback", 
   }
 });
 
-// Shared fakes for the two api-client calls the endpoints list makes while
+// Shared fakes for the api-client calls the endpoints list makes while
 // resolving which statuses to show. Declared via vi.hoisted so the hoisted
 // vi.mock factory below can close over them and the test can assert on them.
 const mocks = vi.hoisted(() => ({
   getEndpointsAll: vi.fn(),
   postApiEndpointStatusCount: vi.fn(),
   getAlertRulesFiring: vi.fn(),
-  cookieGet: vi.fn(() => "ep1" as string | undefined),
-  cookieSet: vi.fn(),
-  cookieRemove: vi.fn(),
-}));
-
-// The cookie seeds the initial "checked" filter. Returning a single id means
-// mount fetches only ep1, so checking ep2/ep3 later exercises the "fetch only
-// the ids we don't already hold" path.
-vi.mock("js-cookie", () => ({
-  default: {
-    get: mocks.cookieGet,
-    set: mocks.cookieSet,
-    remove: mocks.cookieRemove,
-  },
 }));
 
 // Capture the DataTable props instead of rendering the full TanStack table —
-// the rows array and checkedEndpointIds are all we need to assert what the
-// user would see for a given checkbox state.
+// the rows array, loading flag, checkedEndpointIds, and checked callback are
+// all we need to assert what the user would see for a given checkbox state.
 type CapturedRow = {
   id: string;
   data: Map<string, { value: React.ReactNode }>;
 };
-const captured: { rows?: CapturedRow[]; checked?: string[] } = {};
+const captured: {
+  rows?: CapturedRow[];
+  checked?: string[];
+  isLoading?: boolean;
+  onCheck?: (endpointId: string, newState: boolean) => Promise<void> | void;
+} = {};
 vi.mock("components/data-table", () => ({
   default: (props: {
     rows: CapturedRow[];
     checkedEndpointIds?: string[];
+    isLoading?: boolean;
+    checked?: (endpointId: string, newState: boolean) => Promise<void> | void;
   }) => {
     captured.rows = props.rows;
     captured.checked = props.checkedEndpointIds;
+    captured.isLoading = props.isLoading;
+    captured.onCheck = props.checked;
     return <div data-testid="data-table-stub" />;
   },
 }));
@@ -86,12 +86,25 @@ vi.mock("api-client", async () => {
 
 const rowIds = () => (captured.rows ?? []).map((r) => r.id).sort();
 
+const mount = async () => {
+  render(
+    <MemoryRouter>
+      <EndpointsList />
+    </MemoryRouter>,
+  );
+  await waitFor(() => expect(captured.isLoading).toBe(false));
+};
+
 beforeEach(() => {
   captured.rows = undefined;
   captured.checked = undefined;
-  mocks.cookieGet.mockReset().mockReturnValue("ep1");
-  mocks.cookieSet.mockReset();
-  mocks.cookieRemove.mockReset();
+  captured.isLoading = undefined;
+  captured.onCheck = undefined;
+  window.localStorage.clear();
+  document.cookie = `${FILTER_STORAGE_KEY}=; path=/; max-age=0`;
+  // Seed the initial "checked" filter with a single id so mount fetches only
+  // ep1 and checking ep2/ep3 exercises the "fetch only missing ids" path.
+  window.localStorage.setItem(FILTER_STORAGE_KEY, "ep1");
   mocks.getEndpointsAll.mockReset().mockResolvedValue(["ep1", "ep2", "ep3"]);
   mocks.getAlertRulesFiring.mockReset().mockResolvedValue([]);
   mocks.postApiEndpointStatusCount
@@ -114,40 +127,35 @@ afterEach(() => {
 
 describe("EndpointsList handleCheck (wave3)", () => {
   it("fetches only missing statuses on check, never refetches on uncheck, and never mutates state in place", async () => {
-    const ref = React.createRef<InstanceType<typeof EndpointsList>>();
+    await mount();
 
-    render(
-      <MemoryRouter>
-        <EndpointsList ref={ref} />
-      </MemoryRouter>,
-    );
-
-    // Mount fetches only the cookie-filtered id (ep1) into the status cache and
-    // shows it; the checkbox list still spans every endpoint.
-    await waitFor(() => expect(ref.current?.state.loading).toBe(false));
+    // Mount fetches only the persisted filter id (ep1) into the status cache
+    // and shows it; the checkbox list still spans every endpoint.
     expect(mocks.postApiEndpointStatusCount).toHaveBeenCalledTimes(1);
     expect(mocks.postApiEndpointStatusCount).toHaveBeenLastCalledWith(["ep1"]);
     expect(rowIds()).toEqual(["ep1"]);
     expect(captured.checked).toEqual(["ep1"]);
 
     // Check ep2: its status is fetched exactly once (ep1 is not refetched) and
-    // it appears alongside ep1. The checked array is a brand-new reference.
-    const checkedBeforeCheck = ref.current!.state.checked;
-    const statusBeforeCheck = ref.current!.state.statusById;
+    // it appears alongside ep1. Both the checked list and rows array are
+    // brand-new references and the prior snapshots are untouched.
+    const checkedBeforeCheck = captured.checked;
+    const rowsBeforeCheck = captured.rows;
     await act(async () => {
-      await ref.current!.handleCheck("ep2", true);
+      await captured.onCheck!("ep2", true);
     });
     expect(mocks.postApiEndpointStatusCount).toHaveBeenCalledTimes(2);
     expect(mocks.postApiEndpointStatusCount).toHaveBeenLastCalledWith(["ep2"]);
     expect(rowIds()).toEqual(["ep1", "ep2"]);
-    expect(ref.current!.state.checked).not.toBe(checkedBeforeCheck);
-    expect(ref.current!.state.statusById).not.toBe(statusBeforeCheck);
-    // The prior snapshot was not mutated in place.
+    expect(captured.checked).not.toBe(checkedBeforeCheck);
+    expect(captured.rows).not.toBe(rowsBeforeCheck);
+    // The prior snapshots were not mutated in place.
     expect(checkedBeforeCheck).toEqual(["ep1"]);
+    expect((rowsBeforeCheck ?? []).map((r) => r.id)).toEqual(["ep1"]);
 
     // Check ep3: again only the newly-checked id is fetched.
     await act(async () => {
-      await ref.current!.handleCheck("ep3", true);
+      await captured.onCheck!("ep3", true);
     });
     expect(mocks.postApiEndpointStatusCount).toHaveBeenCalledTimes(3);
     expect(mocks.postApiEndpointStatusCount).toHaveBeenLastCalledWith(["ep3"]);
@@ -155,57 +163,42 @@ describe("EndpointsList handleCheck (wave3)", () => {
 
     // Uncheck ep3: no refetch at all — the remaining rows come straight from
     // the cached statuses — and the checked set is a new array.
-    const checkedBeforeUncheck = ref.current!.state.checked;
+    const checkedBeforeUncheck = captured.checked;
     await act(async () => {
-      await ref.current!.handleCheck("ep3", false);
+      await captured.onCheck!("ep3", false);
     });
     expect(mocks.postApiEndpointStatusCount).toHaveBeenCalledTimes(3);
     expect(rowIds()).toEqual(["ep1", "ep2"]);
     expect(captured.checked).toEqual(["ep1", "ep2"]);
-    expect(ref.current!.state.checked).not.toBe(checkedBeforeUncheck);
+    expect(captured.checked).not.toBe(checkedBeforeUncheck);
     expect(checkedBeforeUncheck).toEqual(["ep1", "ep2", "ep3"]);
   });
 });
 
 describe("EndpointsList filter persistence", () => {
-  const mount = async () => {
-    const ref = React.createRef<InstanceType<typeof EndpointsList>>();
-    render(
-      <MemoryRouter>
-        <EndpointsList ref={ref} />
-      </MemoryRouter>,
-    );
-    await waitFor(() => expect(ref.current?.state.loading).toBe(false));
-    return ref;
-  };
-
-  it("writes the ticked ids to the cookie so the filter survives navigation", async () => {
-    const ref = await mount();
+  it("writes the ticked ids to localStorage so the filter survives navigation", async () => {
+    await mount();
 
     await act(async () => {
-      await ref.current!.handleCheck("ep2", true);
+      await captured.onCheck!("ep2", true);
     });
 
-    expect(mocks.cookieSet).toHaveBeenLastCalledWith(
-      "endpointFilters",
-      "ep1,ep2",
-      expect.objectContaining({ sameSite: "lax" }),
-    );
+    expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep1,ep2");
   });
 
-  it("clears the cookie when the last box is unticked (show all)", async () => {
-    const ref = await mount();
+  it("clears the persisted filter when the last box is unticked (show all)", async () => {
+    await mount();
 
     await act(async () => {
-      await ref.current!.handleCheck("ep1", false);
+      await captured.onCheck!("ep1", false);
     });
 
-    expect(mocks.cookieRemove).toHaveBeenCalledWith("endpointFilters");
+    expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBeNull();
     expect(rowIds()).toEqual(["ep1", "ep2", "ep3"]);
   });
 
   it("restores the persisted filter on a fresh mount", async () => {
-    mocks.cookieGet.mockReturnValue("ep2,ep3");
+    window.localStorage.setItem(FILTER_STORAGE_KEY, "ep2,ep3");
 
     await mount();
 
@@ -217,18 +210,48 @@ describe("EndpointsList filter persistence", () => {
     expect(rowIds()).toEqual(["ep2", "ep3"]);
   });
 
-  it("drops persisted ids the catalog no longer knows about", async () => {
-    mocks.cookieGet.mockReturnValue("ep1,gone");
+  it("migrates a legacy endpointFilters cookie to localStorage on read", async () => {
+    window.localStorage.clear();
+    document.cookie = `${FILTER_STORAGE_KEY}=ep2,ep3; path=/`;
 
-    const ref = await mount();
+    await mount();
+
+    expect(captured.checked).toEqual(["ep2", "ep3"]);
+    expect(rowIds()).toEqual(["ep2", "ep3"]);
+    expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep2,ep3");
+    expect(document.cookie).not.toContain("ep2,ep3");
+  });
+
+  it("keeps the legacy cookie intact when localStorage writes throw", async () => {
+    window.localStorage.clear();
+    document.cookie = `${FILTER_STORAGE_KEY}=ep1; path=/`;
+    const setItemSpy = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new Error("storage disabled");
+      });
+
+    try {
+      await mount();
+      await act(async () => {
+        await captured.onCheck!("ep2", true);
+      });
+
+      expect(captured.checked).toEqual(["ep1", "ep2"]);
+      expect(document.cookie).toContain(`${FILTER_STORAGE_KEY}=ep1`);
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
+
+  it("drops persisted ids the catalog no longer knows about", async () => {
+    window.localStorage.setItem(FILTER_STORAGE_KEY, "ep1,gone");
+
+    await mount();
 
     expect(mocks.postApiEndpointStatusCount).toHaveBeenLastCalledWith(["ep1"]);
-    expect(ref.current!.state.checked).toEqual(["ep1"]);
-    expect(mocks.cookieSet).toHaveBeenLastCalledWith(
-      "endpointFilters",
-      "ep1",
-      expect.objectContaining({ sameSite: "lax" }),
-    );
+    expect(captured.checked).toEqual(["ep1"]);
+    expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep1");
   });
 });
 
@@ -236,39 +259,33 @@ describe("EndpointsList firing alert rules", () => {
   // The name cell of a row, rendered on its own.
   const nameCell = (id: string) => {
     const row = (captured.rows ?? []).find((r) => r.id === id);
-    const { container } = render(<MemoryRouter>{row?.data.get("name")?.value}</MemoryRouter>);
+    const { container } = render(
+      <MemoryRouter>{row?.data.get("name")?.value}</MemoryRouter>,
+    );
     return within(container);
   };
 
-  const mount = async () => {
-    mocks.cookieGet.mockReturnValue(undefined);
-    const ref = React.createRef<InstanceType<typeof EndpointsList>>();
-    render(
-      <MemoryRouter>
-        <EndpointsList ref={ref} />
-      </MemoryRouter>,
-    );
-    await waitFor(() => expect(ref.current?.state.loading).toBe(false));
-    return ref;
-  };
-
   it("marks the endpoints that have a firing rule", async () => {
+    window.localStorage.clear();
     mocks.getAlertRulesFiring.mockResolvedValue(["ep2"]);
-    const ref = await mount();
-    await waitFor(() => expect(ref.current?.state.firing).toEqual(["ep2"]));
+    await mount();
+    await waitFor(() =>
+      expect(nameCell("ep2").queryByText("Firing")).toBeTruthy(),
+    );
 
-    expect(nameCell("ep2").getByText("Firing")).toBeTruthy();
     expect(nameCell("ep1").queryByText("Firing")).toBeNull();
     expect(nameCell("ep3").queryByText("Firing")).toBeNull();
   });
 
   it("shows the list without markers when the firing lookup fails", async () => {
+    window.localStorage.clear();
     mocks.getAlertRulesFiring.mockRejectedValue(new Error("boom"));
-    const ref = await mount();
-    await waitFor(() => expect(mocks.getAlertRulesFiring).toHaveBeenCalledTimes(1));
+    await mount();
+    await waitFor(() =>
+      expect(mocks.getAlertRulesFiring).toHaveBeenCalledTimes(1),
+    );
 
     expect(rowIds()).toEqual(["ep1", "ep2", "ep3"]);
-    expect(ref.current!.state.firing).toEqual([]);
     for (const id of ["ep1", "ep2", "ep3"]) {
       const cell = nameCell(id);
       expect(cell.getByText(id)).toBeTruthy();
