@@ -22,6 +22,7 @@ public class AgentKeysImplementation : Api.IAgentKeysApiController
     private readonly IAuditLogService _audit;
     private readonly IAntiforgery _antiforgery;
     private readonly AgentApiKeyService _keys;
+    private readonly IAgentApiAnomalyTracker? _anomalies;
 
     /// <summary>Creates the controller implementation.</summary>
     public AgentKeysImplementation(
@@ -29,7 +30,8 @@ public class AgentKeysImplementation : Api.IAgentKeysApiController
         IEndpointAuthorizationService authorization,
         IAuditLogService audit,
         IAntiforgery antiforgery,
-        AgentApiKeyService keys)
+        AgentApiKeyService keys,
+        IAgentApiAnomalyTracker? anomalies = null)
     {
         ArgumentNullException.ThrowIfNull(contextAccessor);
         _context = contextAccessor.HttpContext!;
@@ -37,6 +39,7 @@ public class AgentKeysImplementation : Api.IAgentKeysApiController
         _audit = audit;
         _antiforgery = antiforgery;
         _keys = keys;
+        _anomalies = anomalies;
     }
 
     /// <inheritdoc />
@@ -46,6 +49,36 @@ public class AgentKeysImplementation : Api.IAgentKeysApiController
             return new ForbidResult();
 
         return new OkObjectResult(await StateAsync());
+    }
+
+    /// <inheritdoc />
+    public async Task<ActionResult<Api.AgentApiAnomalyReport>> GetAdminAgentKeyAnomaliesAsync()
+    {
+        if (!await IsSiteOwnerAsync())
+            return new ForbidResult();
+
+        var snapshot = _anomalies?.GetSnapshot() ?? new AgentApiAnomalySnapshot(5, false, []);
+        return new OkObjectResult(new Api.AgentApiAnomalyReport
+        {
+            WindowMinutes = snapshot.WindowMinutes,
+            HasCritical = snapshot.HasCritical,
+            Anomalies = snapshot.Anomalies.Select(a => new Api.AgentApiAnomaly
+            {
+                Id = a.Id,
+                KeyId = a.KeyId,
+                AgentId = a.AgentId,
+                ClaimedAgentId = a.ClaimedAgentId,
+                Reason = a.Reason,
+                HttpStatus = a.HttpStatus,
+                Severity = a.Severity == AgentApiAnomalySeverity.Critical
+                    ? Api.AgentApiAnomalySeverity.Critical
+                    : Api.AgentApiAnomalySeverity.Warning,
+                CountInWindow = a.CountInWindow,
+                RatePerMinute = a.RatePerMinute,
+                FirstSeenUtc = a.FirstSeenUtc.UtcDateTime,
+                LastSeenUtc = a.LastSeenUtc.UtcDateTime,
+            }).ToList(),
+        });
     }
 
     /// <inheritdoc />

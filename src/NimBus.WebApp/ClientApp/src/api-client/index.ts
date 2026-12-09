@@ -4154,6 +4154,53 @@ export class Client extends ApiClientBase {
     }
 
     /**
+     * List active agent API traffic anomalies
+     * @return OK
+     */
+    getAdminAgentKeyAnomalies(): Promise<AgentApiAnomalyReport> {
+        let url_ = this.baseUrl + "/api/v1/admin/agent-keys/anomalies";
+        url_ = url_.replace(/[?&]$/, "");
+
+        let options_: RequestInit = {
+            method: "GET",
+            headers: {
+                "Accept": "application/json"
+            }
+        };
+
+        return this.transformOptions(options_).then(transformedOptions_ => {
+            return this.http.fetch(url_, transformedOptions_);
+        }).then((_response: Response) => {
+            return this.processGetAdminAgentKeyAnomalies(_response);
+        });
+    }
+
+    protected processGetAdminAgentKeyAnomalies(response: Response): Promise<AgentApiAnomalyReport> {
+        const status = response.status;
+        let _headers: any = {}; if (response.headers && response.headers.forEach) { response.headers.forEach((v: any, k: any) => _headers[k] = v); };
+        if (status === 200) {
+            return response.text().then((_responseText) => {
+            let result200: any = null;
+            let resultData200 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result200 = AgentApiAnomalyReport.fromJS(resultData200);
+            return result200;
+            });
+        } else if (status === 403) {
+            return response.text().then((_responseText) => {
+            let result403: any = null;
+            let resultData403 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result403 = ProblemDetails.fromJS(resultData403);
+            return throwException("Forbidden", status, _responseText, _headers, result403);
+            });
+        } else if (status !== 200 && status !== 204) {
+            return response.text().then((_responseText) => {
+            return throwException("An unexpected server error occurred.", status, _responseText, _headers);
+            });
+        }
+        return Promise.resolve<AgentApiAnomalyReport>(null as any);
+    }
+
+    /**
      * Revoke an agent API key
      * @return OK
      */
@@ -24871,6 +24918,181 @@ export interface IAgentApiKeyIssued {
     key?: string;
     issued?: AgentApiKeyInfo;
     state?: AgentApiKeyState;
+
+    [key: string]: any;
+}
+
+export enum AgentApiAnomalySeverity {
+    Warning = "warning",
+    Critical = "critical",
+}
+
+/** An active agent API traffic anomaly over the sliding window on this instance. */
+export class AgentApiAnomaly implements IAgentApiAnomaly {
+    id?: string;
+    keyId?: string | undefined;
+    agentId?: string | undefined;
+    claimedAgentId?: string | undefined;
+    reason?: string;
+    httpStatus?: number;
+    severity?: AgentApiAnomalySeverity;
+    countInWindow?: number;
+    ratePerMinute?: number;
+    firstSeenUtc?: moment.Moment;
+    lastSeenUtc?: moment.Moment;
+
+    [key: string]: any;
+
+    constructor(data?: IAgentApiAnomaly) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            this.id = _data["id"];
+            this.keyId = _data["keyId"];
+            this.agentId = _data["agentId"];
+            this.claimedAgentId = _data["claimedAgentId"];
+            this.reason = _data["reason"];
+            this.httpStatus = _data["httpStatus"];
+            this.severity = _data["severity"];
+            this.countInWindow = _data["countInWindow"];
+            this.ratePerMinute = _data["ratePerMinute"];
+            this.firstSeenUtc = _data["firstSeenUtc"] ? moment(_data["firstSeenUtc"].toString()) : undefined as any;
+            this.lastSeenUtc = _data["lastSeenUtc"] ? moment(_data["lastSeenUtc"].toString()) : undefined as any;
+        }
+    }
+
+    static fromJS(data: any): AgentApiAnomaly {
+        data = typeof data === 'object' ? data : {};
+        let result = new AgentApiAnomaly();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        data["id"] = this.id;
+        data["keyId"] = this.keyId;
+        data["agentId"] = this.agentId;
+        data["claimedAgentId"] = this.claimedAgentId;
+        data["reason"] = this.reason;
+        data["httpStatus"] = this.httpStatus;
+        data["severity"] = this.severity;
+        data["countInWindow"] = this.countInWindow;
+        data["ratePerMinute"] = this.ratePerMinute;
+        data["firstSeenUtc"] = this.firstSeenUtc ? this.firstSeenUtc.toISOString() : undefined as any;
+        data["lastSeenUtc"] = this.lastSeenUtc ? this.lastSeenUtc.toISOString() : undefined as any;
+        return data;
+    }
+
+    clone(): AgentApiAnomaly {
+        const json = this.toJSON();
+        let result = new AgentApiAnomaly();
+        result.init(json);
+        return result;
+    }
+}
+
+/** An active agent API traffic anomaly over the sliding window on this instance. */
+export interface IAgentApiAnomaly {
+    id?: string;
+    keyId?: string | undefined;
+    agentId?: string | undefined;
+    claimedAgentId?: string | undefined;
+    reason?: string;
+    httpStatus?: number;
+    severity?: AgentApiAnomalySeverity;
+    countInWindow?: number;
+    ratePerMinute?: number;
+    firstSeenUtc?: moment.Moment;
+    lastSeenUtc?: moment.Moment;
+
+    [key: string]: any;
+}
+
+/** Active agent API traffic anomalies observed on this WebApp instance. */
+export class AgentApiAnomalyReport implements IAgentApiAnomalyReport {
+    windowMinutes?: number;
+    hasCritical?: boolean;
+    anomalies?: AgentApiAnomaly[];
+
+    [key: string]: any;
+
+    constructor(data?: IAgentApiAnomalyReport) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            this.windowMinutes = _data["windowMinutes"];
+            this.hasCritical = _data["hasCritical"];
+            if (Array.isArray(_data["anomalies"])) {
+                this.anomalies = [] as any;
+                for (let item of _data["anomalies"])
+                    this.anomalies!.push(AgentApiAnomaly.fromJS(item));
+            }
+        }
+    }
+
+    static fromJS(data: any): AgentApiAnomalyReport {
+        data = typeof data === 'object' ? data : {};
+        let result = new AgentApiAnomalyReport();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        data["windowMinutes"] = this.windowMinutes;
+        data["hasCritical"] = this.hasCritical;
+        if (Array.isArray(this.anomalies)) {
+            data["anomalies"] = [];
+            for (let item of this.anomalies)
+                data["anomalies"].push(item ? item.toJSON() : undefined as any);
+        }
+        return data;
+    }
+
+    clone(): AgentApiAnomalyReport {
+        const json = this.toJSON();
+        let result = new AgentApiAnomalyReport();
+        result.init(json);
+        return result;
+    }
+}
+
+/** Active agent API traffic anomalies observed on this WebApp instance. */
+export interface IAgentApiAnomalyReport {
+    windowMinutes?: number;
+    hasCritical?: boolean;
+    anomalies?: AgentApiAnomaly[];
 
     [key: string]: any;
 }

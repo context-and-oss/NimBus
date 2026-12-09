@@ -346,6 +346,42 @@ public class AgentKeysApiTests
         Assert.AreEqual("RevisionConflict", JsonNode.Parse(await response.Content.ReadAsStringAsync())!["code"]!.GetValue<string>());
     }
 
+    [TestMethod]
+    public async Task A_non_owner_cannot_read_anomalies()
+    {
+        await using var api = await Api.StartAsync(owner: false);
+
+        using var response = await api.Client.GetAsync("/api/v1/admin/agent-keys/anomalies");
+
+        Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task Site_owner_reads_active_anomalies_report()
+    {
+        await using var api = await Api.StartAsync(owner: true);
+        var tracker = api.Services.GetRequiredService<IAgentApiAnomalyTracker>();
+        for (int i = 0; i < 15; i++)
+            tracker.Record("abcdefghijkl", "enrichment-agent", "wrong-agent", AgentApiAnomalyReasons.AgentIdMismatch, 403);
+
+        using var response = await api.Client.GetAsync("/api/v1/admin/agent-keys/anomalies");
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
+        var report = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        Assert.AreEqual(5, report["windowMinutes"]!.GetValue<int>());
+        Assert.IsTrue(report["hasCritical"]!.GetValue<bool>());
+        var anomaly = report["anomalies"]!.AsArray().Single()!;
+        Assert.AreEqual("abcdefghijkl:agent_id_mismatch", anomaly["id"]!.GetValue<string>());
+        Assert.AreEqual("abcdefghijkl", anomaly["keyId"]!.GetValue<string>());
+        Assert.AreEqual("enrichment-agent", anomaly["agentId"]!.GetValue<string>());
+        Assert.AreEqual("wrong-agent", anomaly["claimedAgentId"]!.GetValue<string>());
+        Assert.AreEqual("agent_id_mismatch", anomaly["reason"]!.GetValue<string>());
+        Assert.AreEqual(403, anomaly["httpStatus"]!.GetValue<int>());
+        Assert.AreEqual("critical", anomaly["severity"]!.GetValue<string>());
+        Assert.AreEqual(15, anomaly["countInWindow"]!.GetValue<int>());
+        Assert.AreEqual(3.0, anomaly["ratePerMinute"]!.GetValue<double>());
+    }
+
     private sealed class Api : IAsyncDisposable
     {
         private readonly IHost _host;
@@ -383,6 +419,7 @@ public class AgentKeysApiTests
                 services.AddSingleton<IAuditLogService>(audit);
                 services.AddSingleton<IEndpointAuthorizationService>(new OwnerAuthorization(owner));
                 services.AddSingleton<IAgentApiKeyProvider, AgentApiKeyProvider>();
+                services.AddSingleton<IAgentApiAnomalyTracker, AgentApiAnomalyTracker>();
                 services.AddScoped<AgentApiKeyService>();
                 services.AddTransient<NimBus.WebApp.ManagementApi.IAgentKeysApiController, AgentKeysImplementation>();
                 services.AddControllersWithViews()

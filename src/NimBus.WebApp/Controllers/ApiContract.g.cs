@@ -2668,6 +2668,18 @@ namespace NimBus.WebApp.ManagementApi
         System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<AgentApiKeyIssued>> PostAdminAgentKeysAsync(AgentApiKeyCreate body);
 
         /// <summary>
+        /// List active agent API traffic anomalies
+        /// </summary>
+
+        /// <remarks>
+        /// Site Owner only. Active agent API anomalies observed in the sliding window on this WebApp instance (auth failures, X-Agent-Id mismatches, rate-limit rejections, and rapid empty-poll loops). Never returns raw API key secrets or hashes.
+        /// </remarks>
+
+        /// <returns>OK</returns>
+
+        System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<AgentApiAnomalyReport>> GetAdminAgentKeyAnomaliesAsync();
+
+        /// <summary>
         /// Revoke an agent API key
         /// </summary>
 
@@ -2743,6 +2755,20 @@ namespace NimBus.WebApp.ManagementApi
         {
 
             return _implementation.PostAdminAgentKeysAsync(body);
+        }
+
+        /// <summary>
+        /// List active agent API traffic anomalies
+        /// </summary>
+        /// <remarks>
+        /// Site Owner only. Active agent API anomalies observed in the sliding window on this WebApp instance (auth failures, X-Agent-Id mismatches, rate-limit rejections, and rapid empty-poll loops). Never returns raw API key secrets or hashes.
+        /// </remarks>
+        /// <returns>OK</returns>
+        [Microsoft.AspNetCore.Mvc.HttpGet, Microsoft.AspNetCore.Mvc.Route("api/v1/admin/agent-keys/anomalies")]
+        public System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<AgentApiAnomalyReport>> GetAdminAgentKeyAnomalies()
+        {
+
+            return _implementation.GetAdminAgentKeyAnomaliesAsync();
         }
 
         /// <summary>
@@ -25782,6 +25808,291 @@ namespace NimBus.WebApp.ManagementApi
         {
 
             return Newtonsoft.Json.JsonConvert.DeserializeObject<AgentApiKeyIssued>(data, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+
+        protected virtual void RaisePropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string propertyName = null)
+        {
+            var handler = PropertyChanged;
+            if (handler != null)
+                handler(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
+        }
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum AgentApiAnomalySeverity
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"warning")]
+        Warning = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"critical")]
+        Critical = 1,
+
+    }
+
+    /// <summary>
+    /// An active agent API traffic anomaly over the sliding window on this instance.
+    /// </summary>
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class AgentApiAnomaly : System.ComponentModel.INotifyPropertyChanged
+    {
+        private string _id;
+        private string _keyId;
+        private string _agentId;
+        private string _claimedAgentId;
+        private string _reason;
+        private int _httpStatus;
+        private AgentApiAnomalySeverity _severity;
+        private int _countInWindow;
+        private double _ratePerMinute;
+        private System.DateTime _firstSeenUtc;
+        private System.DateTime _lastSeenUtc;
+
+        [Newtonsoft.Json.JsonProperty("id", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string Id    {
+            get { return _id; }
+            set
+            {
+                if (_id != value)
+                {
+                    _id = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("keyId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string KeyId    {
+            get { return _keyId; }
+            set
+            {
+                if (_keyId != value)
+                {
+                    _keyId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("agentId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string AgentId    {
+            get { return _agentId; }
+            set
+            {
+                if (_agentId != value)
+                {
+                    _agentId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("claimedAgentId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string ClaimedAgentId    {
+            get { return _claimedAgentId; }
+            set
+            {
+                if (_claimedAgentId != value)
+                {
+                    _claimedAgentId = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("reason", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string Reason    {
+            get { return _reason; }
+            set
+            {
+                if (_reason != value)
+                {
+                    _reason = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("httpStatus", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public int HttpStatus    {
+            get { return _httpStatus; }
+            set
+            {
+                if (_httpStatus != value)
+                {
+                    _httpStatus = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("severity", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public AgentApiAnomalySeverity Severity    {
+            get { return _severity; }
+            set
+            {
+                if (_severity != value)
+                {
+                    _severity = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("countInWindow", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public int CountInWindow    {
+            get { return _countInWindow; }
+            set
+            {
+                if (_countInWindow != value)
+                {
+                    _countInWindow = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("ratePerMinute", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public double RatePerMinute    {
+            get { return _ratePerMinute; }
+            set
+            {
+                if (_ratePerMinute != value)
+                {
+                    _ratePerMinute = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("firstSeenUtc", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTime FirstSeenUtc    {
+            get { return _firstSeenUtc; }
+            set
+            {
+                if (_firstSeenUtc != value)
+                {
+                    _firstSeenUtc = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("lastSeenUtc", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTime LastSeenUtc    {
+            get { return _lastSeenUtc; }
+            set
+            {
+                if (_lastSeenUtc != value)
+                {
+                    _lastSeenUtc = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        private System.Collections.Generic.IDictionary<string, object> _additionalProperties;
+
+        [Newtonsoft.Json.JsonExtensionData]
+        public System.Collections.Generic.IDictionary<string, object> AdditionalProperties
+        {
+            get { return _additionalProperties ?? (_additionalProperties = new System.Collections.Generic.Dictionary<string, object>()); }
+            set { _additionalProperties = value; }
+        }
+
+        public string ToJson()
+        {
+
+            return Newtonsoft.Json.JsonConvert.SerializeObject(this, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public static AgentApiAnomaly FromJson(string data)
+        {
+
+            return Newtonsoft.Json.JsonConvert.DeserializeObject<AgentApiAnomaly>(data, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+
+        protected virtual void RaisePropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string propertyName = null)
+        {
+            var handler = PropertyChanged;
+            if (handler != null)
+                handler(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
+        }
+    }
+
+    /// <summary>
+    /// Active agent API traffic anomalies observed on this WebApp instance.
+    /// </summary>
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class AgentApiAnomalyReport : System.ComponentModel.INotifyPropertyChanged
+    {
+        private int _windowMinutes;
+        private bool _hasCritical;
+        private System.Collections.Generic.List<AgentApiAnomaly> _anomalies;
+
+        [Newtonsoft.Json.JsonProperty("windowMinutes", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public int WindowMinutes    {
+            get { return _windowMinutes; }
+            set
+            {
+                if (_windowMinutes != value)
+                {
+                    _windowMinutes = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("hasCritical", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool HasCritical    {
+            get { return _hasCritical; }
+            set
+            {
+                if (_hasCritical != value)
+                {
+                    _hasCritical = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("anomalies", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.Collections.Generic.List<AgentApiAnomaly> Anomalies    {
+            get { return _anomalies; }
+            set
+            {
+                if (_anomalies != value)
+                {
+                    _anomalies = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        private System.Collections.Generic.IDictionary<string, object> _additionalProperties;
+
+        [Newtonsoft.Json.JsonExtensionData]
+        public System.Collections.Generic.IDictionary<string, object> AdditionalProperties
+        {
+            get { return _additionalProperties ?? (_additionalProperties = new System.Collections.Generic.Dictionary<string, object>()); }
+            set { _additionalProperties = value; }
+        }
+
+        public string ToJson()
+        {
+
+            return Newtonsoft.Json.JsonConvert.SerializeObject(this, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public static AgentApiAnomalyReport FromJson(string data)
+        {
+
+            return Newtonsoft.Json.JsonConvert.DeserializeObject<AgentApiAnomalyReport>(data, new Newtonsoft.Json.JsonSerializerSettings());
 
         }
         public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
