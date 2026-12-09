@@ -60,12 +60,12 @@ function Meter({ label, value, warn = false }: { label: string; value: number; w
   );
 }
 
-/** A confidence as a bar like the likelihoods, and in words; low confidence stands out. */
+/** A confidence in words over a bar like the likelihoods', so all four bars stay level; low confidence stands out. */
 function Confidence({ label, value }: { label: string; value: number }) {
   const { text, low } = confidenceLabel(value);
   return <>
-    <Meter label={label} value={value} warn={low} />
     <div className={`mt-1 text-[13px] font-semibold ${low ? "text-status-warning-ink dark:text-yellow-300" : "text-muted-foreground"}`}>{text}</div>
+    <Meter label={label} value={value} warn={low} />
   </>;
 }
 
