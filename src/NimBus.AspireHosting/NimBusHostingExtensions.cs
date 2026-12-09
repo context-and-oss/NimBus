@@ -54,15 +54,26 @@ public static class NimBusHostingExtensions
         ArgumentNullException.ThrowIfNull(serviceBus);
         ArgumentException.ThrowIfNullOrWhiteSpace(platformAssemblyPath);
 
+        // The connection string goes through the environment, not the command line, so it never
+        // shows up in the dashboard's argument list.
+        return AddTopologyTool(builder, name, platformAssemblyPath, platformType, version)
+            .WithEnvironment("AzureServiceBus_ConnectionString", serviceBus.Resource.ConnectionStringExpression)
+            .WaitFor(serviceBus);
+    }
+
+    /// <summary>The topology tool without its Service Bus connection.</summary>
+    internal static IResourceBuilder<ExecutableResource> AddTopologyTool(
+        IDistributedApplicationBuilder builder,
+        string name,
+        string platformAssemblyPath,
+        string? platformType,
+        string? version)
+    {
         string[] args = string.IsNullOrWhiteSpace(platformType)
             ? ["topology", "apply", "--assembly", platformAssemblyPath]
             : ["topology", "apply", "--assembly", platformAssemblyPath, "--platform", platformType];
 
-        // The connection string goes through the environment, not the command line, so it never
-        // shows up in the dashboard's argument list.
-        return NimBusTools.AddTool(builder, name, CommandLineToolPackageId, version, args)
-            .WithEnvironment("AzureServiceBus_ConnectionString", serviceBus.Resource.ConnectionStringExpression)
-            .WaitFor(serviceBus);
+        return NimBusTools.AddTool(builder, name, CommandLineToolPackageId, version, args);
     }
 
     /// <summary>
@@ -81,10 +92,17 @@ public static class NimBusHostingExtensions
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
 
-        return NimBusTools.AddTool(builder, name, ResolverToolPackageId, version)
+        return AddResolverTool(builder, name, version);
+    }
+
+    /// <summary>The Resolver tool, in Development, without a Service Bus or store.</summary>
+    internal static IResourceBuilder<ExecutableResource> AddResolverTool(
+        IDistributedApplicationBuilder builder,
+        string name,
+        string? version) =>
+        NimBusTools.AddTool(builder, name, ResolverToolPackageId, version)
             .WithEnvironment("DOTNET_ENVIRONMENT", "Development")
             .WithEnvironment("ResolverId", "Resolver");
-    }
 
     /// <summary>
     /// Adds the NimBus WebApp, run from its NuGet tool package in Development with the local sign-in
@@ -119,18 +137,30 @@ public static class NimBusHostingExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(platformAssemblyPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(platformType);
 
-        return NimBusTools.AddTool(builder, name, WebAppToolPackageId, version)
-            .WithHttpsEndpoint(port: httpsPort, name: "https", env: "ASPNETCORE_HTTPS_PORTS")
-            .WithHttpEndpoint(port: httpPort, name: "http", env: "ASPNETCORE_HTTP_PORTS")
-            .WithExternalHttpEndpoints()
-            .WithHttpHealthCheck("/health")
-            .WithEnvironment("ASPNETCORE_ENVIRONMENT", "Development")
+        return AddWebAppTool(builder, name, httpsPort, httpPort, version)
             // Local sign-in bypass; the WebApp refuses it outside Development.
             .WithEnvironment("EnableLocalDevAuthentication", "true")
             .WithEnvironment("NimBus__Mcp__EnableForLocalDevelopment", "true")
             .WithEnvironment("NimBus__PlatformType", platformType)
             .WithEnvironment("NimBus__PlatformAssembly", platformAssemblyPath);
     }
+
+    /// <summary>
+    /// The WebApp tool in Development with its endpoints and health check, without sign-in,
+    /// platform, Service Bus or store settings.
+    /// </summary>
+    internal static IResourceBuilder<ExecutableResource> AddWebAppTool(
+        IDistributedApplicationBuilder builder,
+        string name,
+        int? httpsPort,
+        int? httpPort,
+        string? version) =>
+        NimBusTools.AddTool(builder, name, WebAppToolPackageId, version)
+            .WithHttpsEndpoint(port: httpsPort, name: "https", env: "ASPNETCORE_HTTPS_PORTS")
+            .WithHttpEndpoint(port: httpPort, name: "http", env: "ASPNETCORE_HTTP_PORTS")
+            .WithExternalHttpEndpoints()
+            .WithHttpHealthCheck("/health")
+            .WithEnvironment("ASPNETCORE_ENVIRONMENT", "Development");
 
     /// <summary>
     /// Points a NimBus Resolver or WebApp at a Service Bus (or emulator) connection string, under the

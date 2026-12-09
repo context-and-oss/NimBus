@@ -1,0 +1,461 @@
+#pragma warning disable CA1707, CA2007
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using Aspire.Hosting;
+using Aspire.Hosting.ApplicationModel;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace NimBus.AspireHosting.Tests;
+
+/// <summary>
+/// The app model <c>AddNimBus</c> builds: the children it adds, how they are wired, what
+/// <c>WithMcp</c> and the other options change, and what an endpoint gets from it.
+/// </summary>
+[TestClass]
+public sealed class NimBusBuilderExtensionsTests
+{
+    private const string PlatformAssembly = @"C:\repo\Contracts\bin\Debug\net10.0\Acme.Contracts.dll";
+    private const string PlatformType = "Acme.Contracts.AcmePlatform";
+
+    [TestMethod]
+    public void AddNimBus_AddsTheStackAsChildrenOfOneParent()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+
+        var nimbus = AddStack(builder);
+
+        var names = builder.Resources.Select(r => r.Name).ToHashSet();
+        foreach (var expected in new[]
+                 {
+                     "nimbus", "nimbus-servicebus", "nimbus-servicebus-emulator", "nimbus-sql", "nimbus-db",
+                     "nimbus-topology", "nimbus-resolver", "nimbus-webapp",
+                 })
+        {
+            Assert.Contains(expected, names);
+        }
+
+        foreach (var child in new[] { "nimbus-servicebus-emulator", "nimbus-sql", "nimbus-topology", "nimbus-resolver", "nimbus-webapp" })
+        {
+            Assert.IsTrue(IsChildOf(Resource(builder, child), nimbus.Resource), $"{child} should be grouped under nimbus.");
+        }
+
+        Assert.IsTrue(
+            nimbus.Resource.Annotations.OfType<ManifestPublishingCallbackAnnotation>().Any(),
+            "The parent runs nothing and must stay out of the manifest.");
+    }
+
+    [TestMethod]
+    public async Task AddNimBus_GivesTheResolverAndWebAppTheSameServiceBusAndStore()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+
+        var nimbus = AddStack(builder);
+
+        foreach (var runtime in new[] { nimbus.Resource.Resolver.Resource, nimbus.Resource.WebApp.Resource })
+        {
+            var environment = await AppModel.EnvironmentOf(runtime);
+            Assert.AreEqual("{nimbus-servicebus.connectionString}", environment["ConnectionStrings__servicebus"]);
+            Assert.AreEqual("sqlserver", environment["NimBus__StorageProvider"]);
+            Assert.AreEqual("{nimbus-db.connectionString}", environment["ConnectionStrings__sqlserver"]);
+            Assert.IsTrue(AppModel.WaitsFor(runtime, "nimbus-servicebus"));
+            Assert.IsTrue(AppModel.WaitsFor(runtime, "nimbus-db"));
+            Assert.IsTrue(WaitsForCompletion(runtime, "nimbus-topology"));
+        }
+
+        var resolver = await AppModel.EnvironmentOf(nimbus.Resource.Resolver.Resource);
+        Assert.AreEqual("{nimbus-webapp.bindings.http.url}", resolver["NimBus__Flow__WebAppUrl"]);
+
+        var webApp = await AppModel.EnvironmentOf(nimbus.Resource.WebApp.Resource);
+        Assert.AreEqual(PlatformType, webApp["NimBus__PlatformType"]);
+        Assert.AreEqual(PlatformAssembly, webApp["NimBus__PlatformAssembly"]);
+        Assert.AreEqual("true", webApp["EnableLocalDevAuthentication"]);
+    }
+
+    [TestMethod]
+    public async Task AddNimBus_RunsEveryToolAtTheGivenVersion_AndProvisionsThePlatform()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+
+        var nimbus = builder.AddNimBus("nimbus", PlatformAssembly, PlatformType, version: "6.0.0-preview.1");
+
+        CollectionAssert.Contains(await AppModel.ArgsOf(nimbus.Resource.WebApp.Resource), "Akaule.NimBus.WebApp@6.0.0-preview.1");
+        CollectionAssert.Contains(await AppModel.ArgsOf(nimbus.Resource.Resolver.Resource), "Akaule.NimBus.Resolver.Host@6.0.0-preview.1");
+        CollectionAssert.Contains(await AppModel.ArgsOf(Resource(builder, "nimbus-servicebus-emulator")), "Akaule.NimBus.ServiceBusEmulator@6.0.0-preview.1");
+        CollectionAssert.AreEqual(
+            new[] { "tool", "exec", "Akaule.NimBus.CommandLine@6.0.0-preview.1", "--", "topology", "apply", "--assembly", PlatformAssembly, "--platform", PlatformType },
+            await AppModel.ArgsOf(nimbus.Resource.Topology.Resource));
+        var topology = await AppModel.EnvironmentOf(nimbus.Resource.Topology.Resource);
+        Assert.AreEqual("{nimbus-servicebus.connectionString}", topology["AzureServiceBus_ConnectionString"]);
+    }
+
+    [TestMethod]
+    public void AddNimBus_OfAPlatformType_ReadsItsAssemblyAndName()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+
+        var nimbus = builder.AddNimBus<SamplePlatform>();
+
+        Assert.AreEqual("nimbus", nimbus.Resource.Name);
+        Assert.AreEqual(typeof(SamplePlatform).FullName, nimbus.Resource.PlatformType);
+        Assert.AreEqual(typeof(SamplePlatform).Assembly.Location, nimbus.Resource.PlatformAssemblyPath);
+    }
+
+    [TestMethod]
+    public async Task WithoutWithMcp_TheWebAppHasNoMcpSettings()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+
+        var nimbus = AddStack(builder);
+
+        var environment = await AppModel.EnvironmentOf(nimbus.Resource.WebApp.Resource);
+        Assert.IsFalse(environment.Keys.Any(key => key.StartsWith("NimBus__Mcp__", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    public async Task WithMcp_TurnsOnLocalDevelopmentMcp_AndShowsItsUrl()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+
+        var nimbus = AddStack(builder).WithMcp();
+
+        var environment = await AppModel.EnvironmentOf(nimbus.Resource.WebApp.Resource);
+        Assert.AreEqual("true", environment["NimBus__Mcp__EnableForLocalDevelopment"]);
+        Assert.IsFalse(environment.ContainsKey("NimBus__Mcp__Enabled"));
+        Assert.AreEqual("true", environment["EnableLocalDevAuthentication"]);
+
+        var urls = await UrlsOf(nimbus.Resource.WebApp.Resource, httpsPort: 18443);
+        var mcp = urls.Single(url => url.DisplayText == "MCP");
+        Assert.AreEqual("https://localhost:18443/mcp", mcp.Url);
+    }
+
+    [TestMethod]
+    public async Task WithoutWithMcp_TheDashboardShowsNoMcpUrl()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+
+        var nimbus = AddStack(builder);
+
+        var urls = await UrlsOf(nimbus.Resource.WebApp.Resource, httpsPort: 18443);
+        Assert.IsFalse(urls.Any(url => url.DisplayText == "MCP"));
+    }
+
+    [TestMethod]
+    public async Task WithMcpEntra_UnderIdentity_ConfiguresEntraInsteadOfLocalMode()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var password = builder.AddParameter("admin-password", secret: true);
+        var tenant = builder.AddParameter("mcp-tenant");
+        var client = builder.AddParameter("mcp-client");
+
+        var nimbus = AddStack(builder)
+            .WithIdentity("admin@local", password)
+            .WithMcp(o => o.Entra(tenant, client).Scopes("nimbus.observe").AllowAgentKeys().AllowedOrigins("https://agents.example"));
+
+        var environment = await AppModel.EnvironmentOf(nimbus.Resource.WebApp.Resource);
+        Assert.AreEqual("true", environment["NimBus__Mcp__Enabled"]);
+        Assert.AreEqual("{mcp-tenant.value}", environment["NimBus__Mcp__Entra__TenantId"]);
+        Assert.AreEqual("{mcp-client.value}", environment["NimBus__Mcp__Entra__ClientId"]);
+        Assert.AreEqual("nimbus.observe", environment["NimBus__Mcp__Entra__Scopes__0"]);
+        Assert.AreEqual("true", environment["NimBus__Mcp__AgentKeys__Enabled"]);
+        Assert.AreEqual("https://agents.example", environment["NimBus__Mcp__AllowedOrigins__0"]);
+        Assert.IsFalse(environment.ContainsKey("NimBus__Mcp__EnableForLocalDevelopment"));
+
+        // Identity replaces the sign-in bypass and keeps its users in the stack's SQL database.
+        Assert.IsFalse(environment.ContainsKey("EnableLocalDevAuthentication"));
+        Assert.AreEqual("{nimbus-db.connectionString}", environment["NimBusIdentity__ConnectionString"]);
+        Assert.AreEqual("admin@local", environment["NimBusIdentity__Bootstrap__Email"]);
+        Assert.AreEqual("{admin-password.value}", environment["NimBusIdentity__Bootstrap__Password"]);
+    }
+
+    [TestMethod]
+    public void LocalMcp_AndIdentity_CannotBeCombined_InEitherOrder()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var password = builder.AddParameter("admin-password", secret: true);
+
+        var mcpFirst = builder.AddNimBus("first", PlatformAssembly, PlatformType).WithMcp();
+        Assert.ThrowsExactly<InvalidOperationException>(() => mcpFirst.WithIdentity("admin@local", password));
+
+        var identityFirst = builder.AddNimBus("second", PlatformAssembly, PlatformType).WithIdentity("admin@local", password);
+        Assert.ThrowsExactly<InvalidOperationException>(() => identityFirst.WithMcp());
+    }
+
+    [TestMethod]
+    public void EntraMcp_NeedsIdentity_AndAgentKeysNeedEntra()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var tenant = builder.AddParameter("mcp-tenant");
+        var client = builder.AddParameter("mcp-client");
+        var nimbus = AddStack(builder);
+
+        Assert.ThrowsExactly<InvalidOperationException>(() => nimbus.WithMcp(o => o.Entra(tenant, client)));
+        Assert.ThrowsExactly<InvalidOperationException>(() => nimbus.WithMcp(o => o.AllowAgentKeys()));
+    }
+
+    [TestMethod]
+    public async Task WithServiceBus_ReplacesTheEmulator_AndNothingWaitsForIt()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var serviceBus = builder.AddConnectionString("servicebus");
+
+        var nimbus = AddStack(builder).WithServiceBus(serviceBus);
+
+        Assert.IsFalse(builder.Resources.Any(r => r.Name is "nimbus-servicebus" or "nimbus-servicebus-emulator"));
+        Assert.IsFalse(builder.Resources.Any(r => r.Annotations.OfType<WaitAnnotation>().Any(w => w.Resource.Name.StartsWith("nimbus-servicebus", StringComparison.Ordinal))));
+        foreach (var child in new[] { nimbus.Resource.Topology.Resource, nimbus.Resource.Resolver.Resource, nimbus.Resource.WebApp.Resource })
+        {
+            Assert.IsTrue(AppModel.WaitsFor(child, "servicebus"), $"{child.Name} should wait for the replacement.");
+        }
+
+        var topology = await AppModel.EnvironmentOf(nimbus.Resource.Topology.Resource);
+        Assert.AreEqual("{servicebus.connectionString}", topology["AzureServiceBus_ConnectionString"]);
+        var resolver = await AppModel.EnvironmentOf(nimbus.Resource.Resolver.Resource);
+        Assert.AreEqual("{servicebus.connectionString}", resolver["ConnectionStrings__servicebus"]);
+    }
+
+    [TestMethod]
+    public void WithServiceBusEmulator_BringsTheEmulatorBack_WithAFixedPort()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var serviceBus = builder.AddConnectionString("servicebus");
+
+        var nimbus = AddStack(builder).WithServiceBus(serviceBus).WithServiceBusEmulator(port: 5672);
+
+        var emulator = Resource(builder, "nimbus-servicebus-emulator");
+        Assert.AreEqual(5672, emulator.Annotations.OfType<EndpointAnnotation>().Single(e => e.Name == "tcp").Port);
+        Assert.IsTrue(AppModel.WaitsFor(nimbus.Resource.Resolver.Resource, "nimbus-servicebus"));
+        Assert.IsFalse(AppModel.WaitsFor(nimbus.Resource.Resolver.Resource, "servicebus"));
+        Assert.IsTrue(builder.Resources.Any(r => r.Name == "servicebus"), "A resource the developer added is never removed.");
+    }
+
+    [TestMethod]
+    public async Task WithCosmosStore_RemovesTheSqlContainer_AndSwitchesBothRuntimes()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var cosmos = builder.AddConnectionString("cosmos");
+
+        var nimbus = AddStack(builder).WithCosmosStore(cosmos);
+
+        Assert.IsFalse(builder.Resources.Any(r => r.Name.StartsWith("nimbus-sql", StringComparison.Ordinal) || r.Name == "nimbus-db"));
+        Assert.AreEqual(NimBusStoreProvider.CosmosDb, nimbus.Resource.StoreProvider);
+        foreach (var runtime in new[] { nimbus.Resource.Resolver.Resource, nimbus.Resource.WebApp.Resource })
+        {
+            var environment = await AppModel.EnvironmentOf(runtime);
+            Assert.AreEqual("cosmos", environment["NimBus__StorageProvider"]);
+            Assert.AreEqual("{cosmos.connectionString}", environment["ConnectionStrings__cosmos"]);
+            Assert.IsFalse(environment.ContainsKey("ConnectionStrings__sqlserver"));
+            Assert.IsTrue(AppModel.WaitsFor(runtime, "cosmos"));
+            Assert.IsFalse(AppModel.WaitsFor(runtime, "nimbus-db"));
+        }
+    }
+
+    [TestMethod]
+    public void WithSqlServerStore_OfAnExistingDatabase_KeepsTheCosmosResourceItReplaces()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var cosmos = builder.AddConnectionString("cosmos");
+        var database = builder.AddConnectionString("shared-db");
+
+        var nimbus = AddStack(builder).WithCosmosStore(cosmos).WithSqlServerStore(database);
+
+        Assert.IsTrue(builder.Resources.Any(r => r.Name == "cosmos"));
+        Assert.AreEqual(NimBusStoreProvider.SqlServer, nimbus.Resource.StoreProvider);
+        Assert.IsTrue(AppModel.WaitsFor(nimbus.Resource.WebApp.Resource, "shared-db"));
+        Assert.IsFalse(AppModel.WaitsFor(nimbus.Resource.WebApp.Resource, "cosmos"));
+    }
+
+    [TestMethod]
+    public async Task WithReference_GivesAnEndpointTheServiceBus_AndWaitsForTopology()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var nimbus = AddStack(builder);
+
+        var endpoint = builder.AddExecutable("erp-adapter", "func", ".").WithReference(nimbus);
+
+        var environment = await AppModel.EnvironmentOf(endpoint.Resource);
+        Assert.AreEqual("{nimbus-servicebus.connectionString}", environment["ConnectionStrings__servicebus"]);
+        Assert.AreEqual("{nimbus-servicebus.connectionString}", environment["AzureWebJobsServiceBus"]);
+        Assert.IsFalse(environment.ContainsKey("ConnectionStrings__nimbus"));
+        Assert.IsTrue(WaitsForCompletion(endpoint.Resource, "nimbus-topology"));
+    }
+
+    [TestMethod]
+    public async Task WithReferenceDatabase_PassesTheNimBusDatabase_AndFollowsAStoreSwap()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var nimbus = AddStack(builder);
+        var endpoint = builder.AddExecutable("billing", "dotnet", ".").WithReference(nimbus, o => o.Database());
+
+        Assert.AreEqual("{nimbus-db.connectionString}", (await AppModel.EnvironmentOf(endpoint.Resource))["ConnectionStrings__nimbus"]);
+        Assert.IsTrue(AppModel.WaitsFor(endpoint.Resource, "nimbus-db"));
+
+        var database = builder.AddConnectionString("shared-db");
+        nimbus.WithSqlServerStore(database);
+
+        Assert.AreEqual("{shared-db.connectionString}", (await AppModel.EnvironmentOf(endpoint.Resource))["ConnectionStrings__nimbus"]);
+        Assert.IsTrue(AppModel.WaitsFor(endpoint.Resource, "shared-db"));
+        Assert.IsFalse(AppModel.WaitsFor(endpoint.Resource, "nimbus-db"));
+    }
+
+    [TestMethod]
+    public void TheNimBusDatabase_IsNotAvailableWithACosmosStore_InEitherOrder()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var cosmos = builder.AddConnectionString("cosmos");
+
+        var cosmosFirst = builder.AddNimBus("first", PlatformAssembly, PlatformType).WithCosmosStore(cosmos);
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
+            builder.AddExecutable("a", "dotnet", ".").WithReference(cosmosFirst, o => o.Database()));
+
+        var endpointFirst = builder.AddNimBus("second", PlatformAssembly, PlatformType);
+        builder.AddExecutable("b", "dotnet", ".").WithReference(endpointFirst, o => o.Database());
+        Assert.ThrowsExactly<InvalidOperationException>(() => endpointFirst.WithCosmosStore(cosmos));
+    }
+
+    [TestMethod]
+    public async Task AddEndpoint_AddsTheProject_AndConnectsIt()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var nimbus = AddStack(builder);
+        var project = Path.Combine(Path.GetTempPath(), $"nimbus-endpoint-{Guid.NewGuid():N}", "Billing.csproj");
+        Directory.CreateDirectory(Path.GetDirectoryName(project)!);
+        await File.WriteAllTextAsync(project, "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+
+        try
+        {
+            var endpoint = nimbus.AddEndpoint("billing", project);
+
+            Assert.AreEqual("billing", endpoint.Resource.Name);
+            var environment = await AppModel.EnvironmentOf(endpoint.Resource);
+            Assert.AreEqual("{nimbus-servicebus.connectionString}", environment["ConnectionStrings__servicebus"]);
+            Assert.IsTrue(WaitsForCompletion(endpoint.Resource, "nimbus-topology"));
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(project)!, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task WithAlertMail_AddsMailpit_AndPointsBothRuntimesAtIt()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+
+        var nimbus = AddStack(builder).WithAlertMail().WithAlertMail();
+
+        var mailpit = builder.Resources.Single(r => r.Name == "nimbus-mailpit");
+        Assert.IsTrue(IsChildOf(mailpit, nimbus.Resource));
+        foreach (var runtime in new[] { nimbus.Resource.Resolver.Resource, nimbus.Resource.WebApp.Resource })
+        {
+            var environment = await AppModel.EnvironmentOf(runtime);
+            Assert.AreEqual("{nimbus-mailpit.bindings.smtp.host}", environment["NimBus__Alerts__Mail__Smtp__Host"]);
+            Assert.AreEqual("{nimbus-mailpit.bindings.smtp.port}", environment["NimBus__Alerts__Mail__Smtp__Port"]);
+            Assert.AreEqual("false", environment["NimBus__Alerts__Mail__Smtp__UseSsl"]);
+        }
+    }
+
+    [TestMethod]
+    public void WithWebAppPorts_PinsBothEndpoints()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+
+        var nimbus = AddStack(builder).WithWebAppPorts(httpsPort: 18443, httpPort: 18080);
+
+        var endpoints = nimbus.Resource.WebApp.Resource.Annotations.OfType<EndpointAnnotation>().ToList();
+        Assert.AreEqual(18443, endpoints.Single(e => e.Name == "https").Port);
+        Assert.AreEqual(18080, endpoints.Single(e => e.Name == "http").Port);
+    }
+
+    [TestMethod]
+    public async Task AddNimBusWebApp_StillServesMcp_ForExistingAppHosts()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+
+        var webApp = builder.AddNimBusWebApp("nimbus-ops", PlatformAssembly, PlatformType);
+
+        Assert.AreEqual("true", (await AppModel.EnvironmentOf(webApp.Resource))["NimBus__Mcp__EnableForLocalDevelopment"]);
+    }
+
+    [TestMethod]
+    public async Task AFullyConfiguredStack_BuildsInRunMode()
+    {
+        var builder = DistributedApplication.CreateBuilder();
+        var password = builder.AddParameter("admin-password", "Local!Admin123", secret: true);
+        var cosmos = builder.AddConnectionString("cosmos", ReferenceExpression.Create($"AccountEndpoint=https://localhost:8081/;AccountKey=a2V5"));
+        var identityDb = builder.AddConnectionString("identity", ReferenceExpression.Create($"Server=localhost;Database=identity"));
+
+        var nimbus = builder.AddNimBus("nimbus", PlatformAssembly, PlatformType)
+            .WithServiceBusEmulator(port: 15672)
+            .WithCosmosStore(cosmos)
+            .WithWebAppPorts(httpsPort: 18443, httpPort: 18080)
+            .WithAlertMail()
+            .WithIdentity("admin@local", password, identityDb);
+        builder.AddExecutable("billing", "dotnet", ".").WithReference(nimbus);
+
+        await using var app = builder.Build();
+
+        Assert.IsNotNull(app.Services);
+    }
+
+    [TestMethod]
+    [DataRow(null, null, "Starting", DisplayName = "Nothing reported yet")]
+    [DataRow("Running", "Starting", "Starting", DisplayName = "WebApp still starting")]
+    [DataRow("Running", "Running", "Running", DisplayName = "Both running")]
+    [DataRow("Running", "FailedToStart", "Failed", DisplayName = "WebApp failed to start")]
+    [DataRow("Exited", "Running", "Failed", DisplayName = "Resolver exited")]
+    [DataRow("Running", "RuntimeUnhealthy", "Failed", DisplayName = "Runtime unhealthy")]
+    public void ParentState_FollowsTheResolverAndTheWebApp(string? resolver, string? webApp, string expected)
+    {
+        Assert.AreEqual(expected, NimBusBuilderExtensions.ParentState(resolver, webApp).Text);
+    }
+
+    [TestMethod]
+    public void McpHint_GivesTheClaudeCodeCommand_AndWarnsAboutADynamicPort()
+    {
+        const string url = "https://localhost:18443/mcp";
+
+        Assert.AreEqual(
+            "NimBus MCP: claude mcp add --transport http nimbus https://localhost:18443/mcp",
+            NimBusBuilderExtensions.McpHint(url, fixedPort: true));
+        StringAssert.Contains(NimBusBuilderExtensions.McpHint(url, fixedPort: false), "WithWebAppPorts", StringComparison.Ordinal);
+    }
+
+    private static IResourceBuilder<NimBusResource> AddStack(IDistributedApplicationBuilder builder) =>
+        builder.AddNimBus("nimbus", PlatformAssembly, PlatformType);
+
+    private static IResource Resource(IDistributedApplicationBuilder builder, string name) =>
+        builder.Resources.Single(r => r.Name == name);
+
+    private static bool IsChildOf(IResource child, IResource parent) =>
+        child.Annotations.OfType<ResourceRelationshipAnnotation>()
+            .Any(r => r.Type == "Parent" && ReferenceEquals(r.Resource, parent));
+
+    private static bool WaitsForCompletion(IResource resource, string dependency) =>
+        resource.Annotations.OfType<WaitAnnotation>()
+            .Any(w => w.Resource.Name == dependency && w.WaitType == WaitType.WaitForCompletion);
+
+    // Runs the resource's URL callbacks with its https endpoint allocated on localhost.
+    private static async Task<List<ResourceUrlAnnotation>> UrlsOf(IResource resource, int httpsPort)
+    {
+        var https = resource.Annotations.OfType<EndpointAnnotation>().Single(e => e.Name == "https");
+        https.AllocatedEndpoint = new AllocatedEndpoint(https, "localhost", httpsPort);
+
+        var urls = new List<ResourceUrlAnnotation>();
+        var context = new ResourceUrlsCallbackContext(
+            new DistributedApplicationExecutionContext(DistributedApplicationOperation.Run),
+            resource,
+            urls);
+        foreach (var annotation in resource.Annotations.OfType<ResourceUrlsCallbackAnnotation>())
+        {
+            await annotation.Callback(context);
+        }
+
+        return urls;
+    }
+
+    /// <summary>A stand-in platform catalog type.</summary>
+    private sealed class SamplePlatform;
+}

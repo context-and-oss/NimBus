@@ -616,6 +616,33 @@ Point the client at the WebApp's HTTPS URL from the Aspire dashboard (by default
 In this mode the endpoint accepts loopback connections only, and refuses browser requests whose
 `Origin` is not a localhost address. This protects against DNS rebinding.
 
+### In an adapter repository's AppHost
+
+An AppHost that adds NimBus with `AddNimBus` (see
+[building-adapters.md](building-adapters.md#run-a-local-stack-from-packages)) serves `/mcp` only
+when asked:
+
+```csharp
+var nimbus = builder.AddNimBus<AcmePlatform>("nimbus")
+    .WithWebAppPorts(httpsPort: 18443)
+    .WithMcp();
+```
+
+`WithMcp()` sets `NimBus__Mcp__EnableForLocalDevelopment=true` on the WebApp, adds an **MCP** link
+to the WebApp in the Aspire dashboard, and logs the command that connects Claude Code once the
+WebApp is ready:
+
+```text
+NimBus MCP: claude mcp add --transport http nimbus https://localhost:18443/mcp
+```
+
+Without `WithWebAppPorts` the port changes on every run, and a client that saved the URL stops
+connecting. `WithMcp()` cannot be combined with `WithIdentity(...)`, which turns off the bypass
+this mode needs. To try Entra mode locally, combine `WithIdentity(...)` with
+`WithMcp(o => o.Entra(tenantId, clientId))`; `o.Scopes(...)`, `o.AllowAgentKeys()` and
+`o.AllowedOrigins(...)` set the matching `NimBus:Mcp` settings. The lower-level `AddNimBusWebApp`
+always serves `/mcp` in local development.
+
 ## Azure (Entra ID)
 
 In Azure the endpoint requires an Entra access token issued for its own app registration. It does

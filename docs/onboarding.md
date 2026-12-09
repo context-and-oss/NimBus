@@ -408,7 +408,8 @@ simulator.
 
 **A full NimBus stack from packages**, to see the audit trail, failures and resubmits in the WebApp:
 an AppHost that references `Akaule.NimBus.AspireHosting` and starts the Service Bus emulator, the
-topology, the Resolver, the WebApp and your adapters. The complete AppHost is in
+topology, the Resolver and the WebApp with `builder.AddNimBus<YourPlatform>()`, and each adapter with
+`nimbus.AddEndpoint(...)`. The complete AppHost is in
 [building-adapters.md](building-adapters.md#run-a-local-stack-from-packages).
 
 Develop against the simulator first, then against a CRM and BC sandbox. Most production issues
