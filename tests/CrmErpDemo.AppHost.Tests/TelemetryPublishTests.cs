@@ -82,6 +82,65 @@ public sealed class TelemetryPublishTests
     }
 
     [TestMethod]
+    public async Task Publish_caps_daily_ingestion_on_both_Log_Analytics_workspaces()
+    {
+        await using var builder = await DistributedApplicationTestingBuilder.CreateAsync<AppHost::Projects.CrmErpDemo_AppHost>(
+            ["--operation", "publish"]);
+
+        var acaBicep = builder.Resources.OfType<AzureContainerAppEnvironmentResource>().Single().GetBicepTemplateString();
+        var appInsightsBicep = builder.Resources.OfType<AzureApplicationInsightsResource>().Single().GetBicepTemplateString();
+
+        Assert.Contains("workspaceCapping:", acaBicep);
+        Assert.Contains("dailyQuotaGb: json('0.1')", acaBicep);
+        Assert.Contains("workspaceCapping:", appInsightsBicep);
+        Assert.Contains("dailyQuotaGb: json('0.25')", appInsightsBicep);
+    }
+
+    [TestMethod]
+    public async Task Publish_allows_overriding_Log_Analytics_daily_ingestion_caps()
+    {
+        await using var builder = await DistributedApplicationTestingBuilder.CreateAsync<AppHost::Projects.CrmErpDemo_AppHost>(
+            [
+                "--operation", "publish",
+                "--Telemetry:AcaLogsDailyCapGb=0.5",
+                "--Telemetry:AppInsightsDailyCapGb=1.5",
+            ]);
+
+        var acaBicep = builder.Resources.OfType<AzureContainerAppEnvironmentResource>().Single().GetBicepTemplateString();
+        var appInsightsBicep = builder.Resources.OfType<AzureApplicationInsightsResource>().Single().GetBicepTemplateString();
+
+        Assert.Contains("dailyQuotaGb: json('0.5')", acaBicep);
+        Assert.Contains("dailyQuotaGb: json('1.5')", appInsightsBicep);
+    }
+
+    [TestMethod]
+    [DataRow("Telemetry:AcaLogsDailyCapGb", "0")]
+    [DataRow("Telemetry:AcaLogsDailyCapGb", "-1")]
+    [DataRow("Telemetry:AcaLogsDailyCapGb", "lots")]
+    [DataRow("Telemetry:AppInsightsDailyCapGb", "0")]
+    [DataRow("Telemetry:AppInsightsDailyCapGb", "NaN")]
+    [DataRow("Telemetry:AppInsightsDailyCapGb", "Infinity")]
+    public async Task Publish_rejects_invalid_Log_Analytics_daily_ingestion_cap(string key, string value)
+    {
+        Exception? caught = null;
+        try
+        {
+            await using var _ = await DistributedApplicationTestingBuilder.CreateAsync<AppHost::Projects.CrmErpDemo_AppHost>(
+                ["--operation", "publish", $"--{key}={value}"]);
+        }
+        catch (Exception ex)
+        {
+            caught = ex;
+        }
+
+        Assert.IsNotNull(caught, $"Expected publish to reject {key}={value}.");
+        var messages = new List<string>();
+        for (var current = caught; current is not null; current = current.InnerException)
+            messages.Add(current.Message);
+        StringAssert.Contains(string.Join(" -> ", messages), key, StringComparison.Ordinal);
+    }
+
+    [TestMethod]
     public async Task A_local_run_provisions_no_Application_Insights()
     {
         await using var builder = await DistributedApplicationTestingBuilder.CreateAsync<AppHost::Projects.CrmErpDemo_AppHost>();

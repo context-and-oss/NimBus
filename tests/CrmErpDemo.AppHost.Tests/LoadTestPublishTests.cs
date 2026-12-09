@@ -43,7 +43,8 @@ public sealed class LoadTestPublishTests
         var serviceBus = published.Bicep<AzureServiceBusResource>();
         Assert.Contains("param sku string = 'Standard'", serviceBus);
         Assert.DoesNotContain("capacity", serviceBus);
-        Assert.DoesNotContain("workspaceCapping", published.Bicep<AzureApplicationInsightsResource>());
+        Assert.Contains("dailyQuotaGb: json('0.25')", published.Bicep<AzureApplicationInsightsResource>());
+        Assert.Contains("dailyQuotaGb: json('0.1')", published.Template("aca"));
         Assert.AreEqual(3, CountOf(published.Bicep<AzureSqlServerResource>(), "name: 'Basic'"));
 
         foreach (var app in PinnedApps)
