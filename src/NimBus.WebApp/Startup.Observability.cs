@@ -1,13 +1,16 @@
-using NimBus.WebApp.Services.ApplicationInsights;
-using NimBus.OpenTelemetry;
-using NimBus.Extensions.IntegrationIntelligence;
-using NimBus.MessageStore.SqlServer;
-using Microsoft.Extensions.Diagnostics.HealthChecks;
-using Azure.Identity;
-using NimBus.ServiceBus.HealthChecks;
-using NimBus.MessageStore.HealthChecks;
+using System.Globalization;
 using Azure.Core;
+using Azure.Identity;
+using Azure.Monitor.OpenTelemetry.Exporter;
+using Microsoft.ApplicationInsights.AspNetCore.Extensions;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using NimBus.Extensions.IntegrationIntelligence;
+using NimBus.MessageStore.HealthChecks;
+using NimBus.MessageStore.SqlServer;
+using NimBus.OpenTelemetry;
+using NimBus.ServiceBus.HealthChecks;
+using NimBus.WebApp.Services.ApplicationInsights;
 using OpenTelemetry;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
@@ -16,6 +19,7 @@ namespace NimBus.WebApp;
 
 public partial class Startup
 {
+    private const float DefaultTelemetrySamplingRatio = 0.2f;
     private static readonly string[] LiveHealthCheckTags = ["live"];
     private static readonly string[] ReadyHealthCheckTags = ["ready"];
 
@@ -47,26 +51,45 @@ public partial class Startup
         // down at startup. Gate on the same variable ServiceDefaults uses for
         // Azure Monitor, and that deploy.webapp.bicep sets, so a configured
         // environment is unaffected and an unconfigured one still boots.
-        if (!string.IsNullOrWhiteSpace(Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"])
-            || !string.IsNullOrWhiteSpace(Configuration["ApplicationInsights:ConnectionString"]))
+        var hasAzureMonitor = !string.IsNullOrWhiteSpace(Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"])
+            || !string.IsNullOrWhiteSpace(Configuration["ApplicationInsights:ConnectionString"]);
+
+        if (hasAzureMonitor)
         {
-            services.AddApplicationInsightsTelemetry();
+            services.AddApplicationInsightsTelemetry(options =>
+                ApplyApplicationInsightsOptions(options, Configuration));
+            // ApplicationInsights.AspNetCore 3.x wraps Azure.Monitor.OpenTelemetry.Exporter,
+            // but does not forward every option (e.g. EnablePerformanceCounterCollectionModule
+            // -> AzureMonitorExporterOptions.EnablePerformanceCounters) to the underlying
+            // exporter options. Configure AzureMonitorExporterOptions directly as well so the
+            // exporter actually honors them.
+            services.Configure<AzureMonitorExporterOptions>(options =>
+                ApplyAzureMonitorExporterOptions(options, Configuration));
         }
+
+        var exportInfrastructureMetrics = ShouldExportInfrastructureMetrics(Configuration, hasAzureMonitor);
 
         services.AddNimBusInstrumentation();
         services.AddOpenTelemetry()
             .WithMetrics(metrics =>
             {
-                metrics.AddAspNetCoreInstrumentation()
-                    .AddHttpClientInstrumentation()
-                    .AddRuntimeInstrumentation()
-                    .AddNimBusInstrumentation()
+                if (exportInfrastructureMetrics)
+                {
+                    metrics.AddAspNetCoreInstrumentation()
+                        .AddHttpClientInstrumentation()
+                        .AddRuntimeInstrumentation();
+                }
+
+                metrics.AddNimBusInstrumentation()
                     .AddMeter(NimBusIntelligenceTelemetry.Name)
                     .AddMeter(Services.AlertRules.AlertRuleTelemetry.Name);
             })
             .WithTracing(tracing =>
             {
-                tracing.AddAspNetCoreInstrumentation()
+                tracing.AddAspNetCoreInstrumentation(aspNetCore =>
+                    {
+                        aspNetCore.Filter = static httpContext => !IsHealthProbePath(httpContext.Request.Path);
+                    })
                     .AddHttpClientInstrumentation()
                     .AddSource("Azure.Cosmos.Operation")
                     .AddSource("Azure.Messaging.ServiceBus")
@@ -95,4 +118,77 @@ public partial class Startup
             healthChecks.AddCosmosDbHealthCheck();
         }
     }
+
+    internal static bool ShouldExportInfrastructureMetrics(IConfiguration configuration, bool hasAzureMonitor) =>
+        ReadTelemetryBool(configuration, "NimBus:Telemetry:ExportInfrastructureMetrics")
+        ?? ReadTelemetryBool(configuration, "NimBus:Telemetry:ExportRuntimeMetrics")
+        ?? !hasAzureMonitor;
+
+    internal static void ApplyApplicationInsightsOptions(
+        ApplicationInsightsServiceOptions options,
+        IConfiguration configuration)
+    {
+        options.EnableQuickPulseMetricStream =
+            ReadTelemetryBool(configuration, "NimBus:Telemetry:EnableLiveMetrics") ?? false;
+        options.EnablePerformanceCounterCollectionModule =
+            ReadTelemetryBool(configuration, "NimBus:Telemetry:EnablePerformanceCounters") ?? false;
+        // Keep AppTraces (including NimBus.EventId audit/event logs queried by the WebApp)
+        // unsampled by default while distributed trace spans are sampled.
+        options.EnableTraceBasedLogsSampler =
+            ReadTelemetryBool(configuration, "NimBus:Telemetry:EnableTraceBasedLogsSampler") ?? false;
+
+        var tracesPerSecond = ReadTelemetryDouble(configuration, "NimBus:Telemetry:TracesPerSecond");
+        if (tracesPerSecond is >= 0)
+        {
+            options.TracesPerSecond = tracesPerSecond;
+            options.SamplingRatio = null;
+        }
+        else
+        {
+            var samplingRatio = ReadTelemetryFloat(configuration, "NimBus:Telemetry:SamplingRatio")
+                ?? DefaultTelemetrySamplingRatio;
+            options.TracesPerSecond = null;
+            options.SamplingRatio = Math.Clamp(samplingRatio, 0.0f, 1.0f);
+        }
+    }
+
+    internal static void ApplyAzureMonitorExporterOptions(
+        AzureMonitorExporterOptions options,
+        IConfiguration configuration)
+    {
+        options.EnableLiveMetrics =
+            ReadTelemetryBool(configuration, "NimBus:Telemetry:EnableLiveMetrics") ?? false;
+        options.EnablePerformanceCounters =
+            ReadTelemetryBool(configuration, "NimBus:Telemetry:EnablePerformanceCounters") ?? false;
+        options.EnableTraceBasedLogsSampler =
+            ReadTelemetryBool(configuration, "NimBus:Telemetry:EnableTraceBasedLogsSampler") ?? false;
+
+        var tracesPerSecond = ReadTelemetryDouble(configuration, "NimBus:Telemetry:TracesPerSecond");
+        if (tracesPerSecond is >= 0)
+        {
+            options.TracesPerSecond = tracesPerSecond;
+        }
+        else
+        {
+            var samplingRatio = ReadTelemetryFloat(configuration, "NimBus:Telemetry:SamplingRatio")
+                ?? DefaultTelemetrySamplingRatio;
+            options.TracesPerSecond = null;
+            options.SamplingRatio = Math.Clamp(samplingRatio, 0.0f, 1.0f);
+        }
+    }
+
+    private static bool? ReadTelemetryBool(IConfiguration configuration, string key) =>
+        bool.TryParse(configuration[key], out var parsed) ? parsed : null;
+
+    private static float? ReadTelemetryFloat(IConfiguration configuration, string key) =>
+        float.TryParse(configuration[key], NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+            && !float.IsNaN(parsed)
+            ? parsed
+            : null;
+
+    private static double? ReadTelemetryDouble(IConfiguration configuration, string key) =>
+        double.TryParse(configuration[key], NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+            && !double.IsNaN(parsed)
+            ? parsed
+            : null;
 }
