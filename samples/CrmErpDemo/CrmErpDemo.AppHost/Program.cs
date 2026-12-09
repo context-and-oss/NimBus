@@ -78,10 +78,33 @@ var identityEnabled = isPublish || string.Equals(
 IResourceBuilder<AzureApplicationInsightsResource>? appInsights = null;
 if (isPublish)
 {
+    // Cap daily ingestion on both Log Analytics workspaces so a log loop or misconfigured agent
+    // cannot run up unbounded Pay-As-You-Go charges. Past the cap the workspace drops telemetry
+    // until the next day; no Service Bus message is lost. A load-test deployment raises the
+    // Application Insights cap via LoadTest:Telemetry:DailyCapGb.
+    var acaLogsDailyCapGb = ReadDailyCapGb("Telemetry:AcaLogsDailyCapGb", 0.1);
+    var appInsightsDailyCapGb = loadTestAzure?.TelemetryDailyCapGb
+        ?? ReadDailyCapGb("Telemetry:AppInsightsDailyCapGb", 0.25);
+
     // Provisions the Container Apps environment, a container registry and the managed
     // identities. No Aspire dashboard: it is a development tool, nothing exports OTLP to it
     // in Azure, and Application Insights below holds the deployed telemetry.
-    builder.AddAzureContainerAppEnvironment("aca").WithDashboard(false);
+    //
+    // Note on ACA log table plan (Basic vs Analytics): Aspire links ACA via
+    // appLogsConfiguration.destination = 'log-analytics', where ACA creates
+    // ContainerAppConsoleLogs_CL and ContainerAppSystemLogs_CL lazily on first log write.
+    // Declaring OperationalInsightsTable with Plan = Basic in aca.bicep fails on a fresh
+    // workspace (PUT without schema is rejected for non-existent custom _CL tables, while
+    // supplying a schema creates an incompatible DCR-based table). Switch those tables to
+    // Basic post-deploy with `az monitor log-analytics workspace table update --plan Basic`
+    // once the apps have emitted initial logs.
+    builder.AddAzureContainerAppEnvironment("aca")
+        .WithDashboard(false)
+        .ConfigureInfrastructure(infra =>
+        {
+            var workspace = infra.GetProvisionableResources().OfType<OperationalInsightsWorkspace>().Single();
+            workspace.WorkspaceCapping = new OperationalInsightsWorkspaceCapping { DailyQuotaInGB = acaLogsDailyCapGb };
+        });
 
     appInsights = builder.AddAzureApplicationInsights("appinsights")
         // The WebApp's query API takes the component's application ID (AppInsights:ApplicationId).
@@ -90,13 +113,8 @@ if (isPublish)
             var component = infra.GetProvisionableResources().OfType<ApplicationInsightsComponent>().Single();
             infra.Add(new ProvisioningOutput("appId", typeof(string)) { Value = component.AppId });
 
-            // A load test writes far more telemetry than a demo. Past the cap the workspace drops
-            // telemetry until the next day; no message is lost and no report depends on it.
-            if (loadTestAzure is not null)
-            {
-                var workspace = infra.GetProvisionableResources().OfType<OperationalInsightsWorkspace>().Single();
-                workspace.WorkspaceCapping = new OperationalInsightsWorkspaceCapping { DailyQuotaInGB = loadTestAzure.TelemetryDailyCapGb };
-            }
+            var workspace = infra.GetProvisionableResources().OfType<OperationalInsightsWorkspace>().Single();
+            workspace.WorkspaceCapping = new OperationalInsightsWorkspaceCapping { DailyQuotaInGB = appInsightsDailyCapGb };
         });
 }
 
@@ -761,6 +779,25 @@ void WithOptionalSecret<T>(IResourceBuilder<T> resource, string parameterName, s
 bool HasParameter(string parameterName) =>
     !string.IsNullOrEmpty(builder.Configuration[$"Parameters:{parameterName}"]
         ?? builder.Configuration[$"Parameters:{parameterName.Replace('-', '_')}"]);
+
+// Reads a positive daily ingestion cap (in GB) from configuration, falling back to defaultGb.
+double ReadDailyCapGb(string key, double defaultGb)
+{
+    var raw = builder.Configuration[key];
+    if (string.IsNullOrEmpty(raw))
+        return defaultGb;
+
+    if (!double.TryParse(
+            raw,
+            System.Globalization.NumberStyles.AllowDecimalPoint,
+            System.Globalization.CultureInfo.InvariantCulture,
+            out var cap) || !double.IsFinite(cap) || cap <= 0)
+    {
+        throw new InvalidOperationException($"{key} '{raw}' is not a positive number of gigabytes.");
+    }
+
+    return cap;
+}
 
 // One replica. A load-test deployment can give the app another size, and the apps that keep no
 // state in memory more replicas (LoadTest:<App>:Cpu and LoadTest:<App>:Replicas).
