@@ -7906,7 +7906,7 @@ export class Client extends ApiClientBase {
 
     /**
      * Get fleet heartbeat history and current liveness
-     * @param windowDays (optional) 
+     * @param windowDays (optional) History window in UTC days. Values outside 1-30 are clamped to that range.
      * @return Fleet heartbeat page
      */
     getHeartbeatPage(windowDays?: number | undefined): Promise<HeartbeatPage> {

@@ -3353,6 +3353,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Get fleet heartbeat history and current liveness
         /// </summary>
 
+        /// <param name="windowDays">History window in UTC days. Values outside 1-30 are clamped to that range.</param>
 
         /// <returns>Fleet heartbeat page</returns>
 
@@ -3373,6 +3374,7 @@ namespace NimBus.WebApp.ManagementApi
         /// <summary>
         /// Get fleet heartbeat history and current liveness
         /// </summary>
+        /// <param name="windowDays">History window in UTC days. Values outside 1-30 are clamped to that range.</param>
         /// <returns>Fleet heartbeat page</returns>
         [Microsoft.AspNetCore.Mvc.HttpGet, Microsoft.AspNetCore.Mvc.Route("api/v1/heartbeat/page")]
         public System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<HeartbeatPage>> GetHeartbeatPage([Microsoft.AspNetCore.Mvc.FromQuery] int? windowDays)
