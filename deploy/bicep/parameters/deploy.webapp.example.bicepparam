@@ -28,3 +28,6 @@ param serviceBusFullyQualifiedNamespace = 'sb-nimbus-dev.servicebus.windows.net'
 // locationParam only affects net-new resources; the WebApp must live in the
 // same region as the management plan created by deploy.core.bicep.
 param locationParam = 'westeurope'
+
+// Default ASP.NET Core log level (overrides appsettings.json Debug default).
+// param defaultLogLevel = 'Information'

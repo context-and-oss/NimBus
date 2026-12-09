@@ -94,6 +94,21 @@ param managementAppServicePlanLocation string = ''
 // false when the management plan runs on a Free/Shared SKU (F1/D1).
 param alwaysOnEnabled bool = true
 
+// Default ASP.NET Core log level for the WebApp. src/NimBus.WebApp/appsettings.json sets
+// "Logging:LogLevel:Default": "Debug" for local development; setting this explicitly in Azure
+// prevents Bicep-deployed WebApps from flooding Log Analytics with Debug logs.
+@description('Default ASP.NET Core log level for the WebApp (overrides the appsettings.json Debug default).')
+@allowed([
+  'Trace'
+  'Debug'
+  'Information'
+  'Warning'
+  'Error'
+  'Critical'
+  'None'
+])
+param defaultLogLevel string = 'Information'
+
 // True when the WebApp already exists in the resource group (the CLI passes this
 // from its resource discovery). Gates the list() call below, which fails against
 // a site that has not been created yet.
@@ -306,6 +321,24 @@ var coreWebAppSettings = [
     // Aspire runs keep the safe 'false' default. See docs/rate-limiting.md.
     name: 'RateLimiting__TrustForwardedForHeader'
     value: 'true'
+  }
+  {
+    // src/NimBus.WebApp/appsettings.json ships with Default=Debug for local development.
+    // Override explicitly in Azure so deployed WebApps do not flood Log Analytics.
+    name: 'Logging__LogLevel__Default'
+    value: defaultLogLevel
+  }
+  {
+    name: 'Logging__LogLevel__Azure'
+    value: 'Warning'
+  }
+  {
+    name: 'Logging__LogLevel__System.Net.Http.HttpClient'
+    value: 'Warning'
+  }
+  {
+    name: 'Logging__LogLevel__Polly'
+    value: 'Warning'
   }
 ]
 
