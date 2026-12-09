@@ -243,6 +243,45 @@ public sealed class MonitorTelemetryTests
         Assert.Contains("toLower(componentWorkspaceSegments[4]) == toLower(resourceGroup().name)", webApp, StringComparison.Ordinal);
     }
 
+    [TestMethod]
+    public void Workspace_supports_optional_fractional_daily_quota_without_overwriting_existing_caps()
+    {
+        var workspace = SiteHardeningTests.Template("templates", "logAnalyticsWorkspace.bicep");
+        var core = SiteHardeningTests.Template("deploy.core.bicep");
+
+        Assert.Contains("param dailyQuotaGb string = ''", workspace, StringComparison.Ordinal);
+        Assert.Contains("var workspaceCappingProperties = empty(dailyQuotaGb) ? {} : {", workspace, StringComparison.Ordinal);
+        Assert.Contains("dailyQuotaGb: json(dailyQuotaGb)", workspace, StringComparison.Ordinal);
+        Assert.Contains("param monitorDailyQuotaGb string = ''", core, StringComparison.Ordinal);
+        Assert.Contains("dailyQuotaGb: monitorDailyQuotaGb", core, StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void Component_supports_optional_ingestion_sampling_percentage()
+    {
+        var component = SiteHardeningTests.Template("templates", "applicationInsights.bicep");
+        var core = SiteHardeningTests.Template("deploy.core.bicep");
+
+        Assert.Contains("param samplingPercentage int = -1", component, StringComparison.Ordinal);
+        Assert.Contains("var samplingProperties = samplingPercentage < 0 ? {} : {", component, StringComparison.Ordinal);
+        Assert.Contains("SamplingPercentage: samplingPercentage", component, StringComparison.Ordinal);
+        Assert.Contains("param monitorSamplingPercentage int = -1", core, StringComparison.Ordinal);
+        Assert.Contains("samplingPercentage: monitorSamplingPercentage", core, StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void WebApp_overrides_appsettings_Debug_log_level_and_quiets_noisy_categories()
+    {
+        var webApp = SiteHardeningTests.Template("deploy.webapp.bicep");
+
+        Assert.Contains("param defaultLogLevel string = 'Information'", webApp, StringComparison.Ordinal);
+        Assert.Contains("name: 'Logging__LogLevel__Default'", webApp, StringComparison.Ordinal);
+        Assert.Contains("value: defaultLogLevel", webApp, StringComparison.Ordinal);
+        Assert.Contains("name: 'Logging__LogLevel__Azure'", webApp, StringComparison.Ordinal);
+        Assert.Contains("name: 'Logging__LogLevel__System.Net.Http.HttpClient'", webApp, StringComparison.Ordinal);
+        Assert.Contains("name: 'Logging__LogLevel__Polly'", webApp, StringComparison.Ordinal);
+    }
+
     private static InfrastructureDeployer Deployer(RecordingAzureCliRunner azureCli) =>
         new(new CommandContext(Path.GetTempPath()), azureCli);
 

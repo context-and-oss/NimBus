@@ -269,6 +269,21 @@ param monitorDiagnostics string = 'audit'
 @maxValue(730)
 param monitorRetentionDays int = 30
 
+// Optional daily ingestion cap in GB for the Log Analytics workspace NimBus creates (for
+// example '0.25' or '0.5' for dev/demo, '1' or higher for production, or '-1' for unlimited).
+// Empty (default) omits workspaceCapping so existing workspaces keep their configured cap and
+// new workspaces use the Azure default (unlimited).
+@description('Optional daily ingestion cap in GB for the Log Analytics workspace NimBus creates (e.g. "0.25", "0.5", "1", or "-1" for unlimited). Leave empty to keep the existing or default setting.')
+param monitorDailyQuotaGb string = ''
+
+// Optional ingestion sampling percentage (0-100) for Application Insights. -1 (default) leaves
+// SamplingPercentage unset so existing components keep their current setting and new components
+// use the Azure default (100%).
+@description('Optional Application Insights ingestion sampling percentage (0-100). Use -1 to leave unchanged or use the Azure default (100%).')
+@minValue(-1)
+@maxValue(100)
+param monitorSamplingPercentage int = -1
+
 // An existing Log Analytics workspace (resource id) to use instead of creating
 // log-{solutionId}-{environment}. NimBus then creates no workspace.
 param monitorWorkspaceId string = ''
@@ -525,6 +540,7 @@ module logAnalyticsWorkspace 'templates/logAnalyticsWorkspace.bicep' = if (creat
     name: logAnalyticsWorkspaceName
     location: effectiveLogAnalyticsLocation
     retentionInDays: monitorRetentionDays
+    dailyQuotaGb: monitorDailyQuotaGb
     sku: logAnalyticsSku
   }
 }
@@ -535,6 +551,7 @@ module applicationinsights 'templates/applicationInsights.bicep' = {
     name: appInsightsName
     location: effectiveAppInsightsLocation
     workspaceResourceId: componentWorkspaceId
+    samplingPercentage: monitorSamplingPercentage
   }
 }
 

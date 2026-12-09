@@ -43,6 +43,8 @@ param resolverFlexMaximumInstanceCount = 100 // FlexConsumption: 1-1000
 // deploy.webapp.bicep.
 // param monitorDiagnostics = 'audit'                  // off | audit | all
 // param monitorRetentionDays = 30
+// param monitorDailyQuotaGb = '5'                     // daily ingestion cap in GB (e.g. '0.25'-'0.5' dev/demo, '1'+ prod, '-1' unlimited; '' = keep existing)
+// param monitorSamplingPercentage = 100               // 0-100 Application Insights ingestion sampling (-1 = keep existing/100%)
 // param monitorAlertEmail = 'platform-ops@example.com'
 // param monitorAlertThresholds = { resolverBacklog: 5000 }
 // param keyVault = 'create'                           // or 'none'; keyVaultId for your own vault

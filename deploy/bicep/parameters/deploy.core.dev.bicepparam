@@ -36,3 +36,8 @@ param locationParam = 'westeurope'
 //   resolverMaxConcurrentSessions    = 16   (1-200 Service Bus sessions per instance; template-owned host override)
 //   resolverMaxInstances             = 0    (ElasticPremium only; 0 = no per-app cap, max 10)
 //   resolverFlexMaximumInstanceCount = 100  (FlexConsumption only; 1-1000)
+
+// Azure Monitor cost guardrails (see docs/deployment.md#azure-monitor):
+//   monitorDailyQuotaGb       = '0.5'  (recommended dev/demo cap: '0.25'-'0.5' GB/day; '' = unchanged, '-1' = unlimited)
+//   monitorSamplingPercentage = -1     (0-100 Application Insights ingestion sampling; -1 = unchanged/100%)
+param monitorDailyQuotaGb = '0.5'

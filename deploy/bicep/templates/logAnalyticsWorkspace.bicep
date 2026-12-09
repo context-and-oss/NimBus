@@ -16,13 +16,27 @@ param sku object = {
   name: 'PerGB2018'
 }
 
+// Optional daily ingestion cap in GB (for example '0.25' or '0.5' for dev/demo, '1' or higher
+// for production, or '-1' for unlimited). Typed as string because Bicep has no float parameter
+// type and fractional GB caps are valid in Azure Monitor (minimum 0.023 GB/day on PerGB2018).
+// Empty omits workspaceCapping so existing workspaces keep their configured cap and new
+// workspaces use the Azure default (unlimited).
+@description('Optional daily ingestion cap in GB (e.g. "0.25", "0.5", "1", or "-1" for unlimited). Leave empty to keep the existing or default setting.')
+param dailyQuotaGb string = ''
+
 param tags object = {}
+
+var workspaceCappingProperties = empty(dailyQuotaGb) ? {} : {
+  workspaceCapping: {
+    dailyQuotaGb: json(dailyQuotaGb)
+  }
+}
 
 resource workspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
   name: name
   location: location
   tags: tags
-  properties: {
+  properties: union({
     sku: sku
     retentionInDays: retentionInDays
     features: {
@@ -30,7 +44,7 @@ resource workspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
       // Insights component) can query that resource's rows without workspace access.
       enableLogAccessUsingOnlyResourcePermissions: true
     }
-  }
+  }, workspaceCappingProperties)
 }
 
 output id string = workspace.id
