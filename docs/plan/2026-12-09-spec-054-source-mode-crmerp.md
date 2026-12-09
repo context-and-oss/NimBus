@@ -88,3 +88,25 @@ Core Tools, which agentvm01 lacks; the PR says so.
   nothing in `src` reads it.
 - `NimBusResource` is in `NimBus.AspireHosting`; an AppHost that names the type (the demo's
   nullable `nimbus` variable) needs `using NimBus.AspireHosting;`.
+
+## Review follow-up (Antigravity, 2026-12-09)
+
+Antigravity reviewed `7a07d966..6b1a5c23` with builds and tests. Fixed, each with a regression test
+that fails without the fix:
+
+- The live E2E runner (`e2e/scripts/run-live.ts`) waited for `mailpit`; it now uses
+  `nimbus-mailpit`, and a demo AppHost test checks every resource the runner names exists.
+- Bringing a default back (`WithServiceBus(sb).WithServiceBusEmulator()`,
+  `WithCosmosStore(c).WithSqlServerStore()`) registered its health checks twice, which fails at
+  startup. A swap now unregisters the removed resources' health checks.
+- `WithWebAppPorts` is kept on the stack and applied to a WebApp given later; a replaced WebApp
+  gets its own ports back. (Also raised by Codex.)
+- The MCP hint handler stays subscribed on a replaced WebApp; it now logs only for the current one.
+- Waits the stack moves or adds after adopting a child (a Service Bus or store swap, Identity) are
+  recorded, so replacing the child takes them off too. (Also raised by Codex.)
+- The demo AppHost tests share one environment helper instead of five copies.
+
+Codex's other findings on `ef3bb3f7..6b1a5c23` (a provisioner adopted after `WithReference(nimbus)`
+waiting on itself, wait-type deduplication, waits of non-NimBus resources on a replaced adopted
+provisioner, two SQL/Identity sequences, and the demo helper skipping `InvalidOperationException`)
+are still open.

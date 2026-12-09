@@ -23,8 +23,8 @@ public sealed class AlertWebhookTests
     {
         await using var builder = await DistributedApplicationTestingBuilder.CreateAsync<AppHost::Projects.CrmErpDemo_AppHost>();
 
-        var resolver = await EnvironmentOf(builder, "resolver");
-        var webApp = await EnvironmentOf(builder, "nimbus-ops");
+        var resolver = await AppHostEnvironment.Of(builder, "resolver");
+        var webApp = await AppHostEnvironment.Of(builder, "nimbus-ops");
 
         var key = (string)resolver[SigningKey];
         Assert.IsTrue(key.Length >= 32, "The Resolver rejects a signing key shorter than 32 characters.");
@@ -36,8 +36,8 @@ public sealed class AlertWebhookTests
     {
         await using var builder = await DistributedApplicationTestingBuilder.CreateAsync<AppHost::Projects.CrmErpDemo_AppHost>();
 
-        var resolver = await EnvironmentOf(builder, "resolver");
-        var webApp = await EnvironmentOf(builder, "nimbus-ops");
+        var resolver = await AppHostEnvironment.Of(builder, "resolver");
+        var webApp = await AppHostEnvironment.Of(builder, "nimbus-ops");
 
         Assert.AreEqual("true", resolver["NimBus__Alerts__Webhook__AllowInsecureHttp"]);
         Assert.AreEqual("true", resolver["NimBus__Alerts__Webhook__AllowPrivateNetworks"]);
@@ -53,32 +53,10 @@ public sealed class AlertWebhookTests
 
         foreach (var name in new[] { "resolver", "nimbus-ops" })
         {
-            var environment = await EnvironmentOf(builder, name);
+            var environment = await AppHostEnvironment.Of(builder, name);
             Assert.IsFalse(
                 environment.Keys.Any(k => k.StartsWith("NimBus__Alerts__Webhook__", StringComparison.Ordinal)),
                 $"{name} must not get the development key in Azure.");
         }
-    }
-
-    // Runs only the plain environment callbacks: endpoint references stay unresolved objects,
-    // so the model can be inspected without starting anything.
-    private static async Task<Dictionary<string, object>> EnvironmentOf(IDistributedApplicationTestingBuilder builder, string resourceName)
-    {
-        var resource = builder.Resources.OfType<IResourceWithEnvironment>().Single(r => r.Name == resourceName);
-        var context = new EnvironmentCallbackContext(builder.ExecutionContext, resource);
-        foreach (var annotation in resource.Annotations.OfType<EnvironmentCallbackAnnotation>())
-        {
-            try
-            {
-                await annotation.Callback(context);
-            }
-            catch (InvalidOperationException)
-            {
-                // Callbacks that need a running app (service discovery, connection strings)
-                // are irrelevant here.
-            }
-        }
-
-        return context.EnvironmentVariables;
     }
 }

@@ -1,5 +1,7 @@
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 namespace NimBus.AspireHosting;
 
@@ -98,6 +100,12 @@ public sealed class NimBusResource : Resource
     /// </summary>
     internal Dictionary<IResource, List<IResourceAnnotation>> AttachedAnnotations { get; } = [];
 
+    /// <summary>The WebApp's fixed ports from <c>WithWebAppPorts</c>; <c>null</c> until it is called.</summary>
+    internal (int? Https, int? Http)? WebAppPorts { get; set; }
+
+    /// <summary>The ports a WebApp the developer gave had before the stack fixed them, to give back on a swap.</summary>
+    internal Dictionary<EndpointAnnotation, int?> OriginalWebAppPorts { get; } = new(ReferenceEqualityComparer.Instance);
+
     /// <summary>The children and endpoints whose waits follow a swapped Service Bus or store.</summary>
     internal HashSet<IResource> Dependents { get; } = [];
 
@@ -174,7 +182,33 @@ public sealed class NimBusResource : Resource
         var alreadyWaits = webApp.Annotations.OfType<WaitAnnotation>()
             .Any(wait => ReferenceEquals(wait.Resource, database.Resource));
         if (!alreadyWaits)
-            webApp.Annotations.Add(new WaitAnnotation(database.Resource, WaitType.WaitUntilHealthy));
+            AddStackAnnotation(webApp, new WaitAnnotation(database.Resource, WaitType.WaitUntilHealthy));
+    }
+
+    /// <summary>Gives <paramref name="webApp"/> the ports <c>WithWebAppPorts</c> fixed, if it was called.</summary>
+    internal void ApplyWebAppPorts(IResource webApp)
+    {
+        if (WebAppPorts is not { } ports)
+            return;
+
+        foreach (var (name, port) in new[] { ("https", ports.Https), ("http", ports.Http) })
+        {
+            var endpoint = webApp.Annotations.OfType<EndpointAnnotation>().Single(e => e.Name == name);
+            if (AttachedAnnotations.ContainsKey(webApp))
+                OriginalWebAppPorts.TryAdd(endpoint, endpoint.Port);
+            endpoint.Port = port;
+        }
+    }
+
+    /// <summary>
+    /// Adds an annotation the stack owns; on a child the developer gave, it is recorded so a later
+    /// swap takes it off again.
+    /// </summary>
+    private void AddStackAnnotation(IResource resource, IResourceAnnotation annotation)
+    {
+        resource.Annotations.Add(annotation);
+        if (AttachedAnnotations.TryGetValue(resource, out var attached))
+            attached.Add(annotation);
     }
 
     /// <summary>An endpoint of the current WebApp.</summary>
@@ -263,6 +297,12 @@ public sealed class NimBusResource : Resource
         {
             foreach (var annotation in attached)
                 current.Annotations.Remove(annotation);
+
+            foreach (var endpoint in current.Annotations.OfType<EndpointAnnotation>())
+            {
+                if (OriginalWebAppPorts.Remove(endpoint, out var port))
+                    endpoint.Port = port;
+            }
         }
 
         Dependents.Remove(current);
@@ -297,22 +337,56 @@ public sealed class NimBusResource : Resource
             var waits = resource.Annotations.OfType<WaitAnnotation>()
                 .Where(wait => removed.Contains(wait.Resource) || (follows && ReferenceEquals(wait.Resource, current)))
                 .ToList();
+            AttachedAnnotations.TryGetValue(resource, out var attached);
             foreach (var wait in waits)
             {
+                // A wait the stack added to a child the developer gave stays the stack's after the move.
+                var stackOwned = attached?.Contains(wait) == true;
                 if (!(keepsCurrentWait && ReferenceEquals(wait.Resource, current)))
+                {
                     resource.Annotations.Remove(wait);
+                    attached?.Remove(wait);
+                }
 
                 var alreadyWaits = resource.Annotations.OfType<WaitAnnotation>()
                     .Any(existing => ReferenceEquals(existing.Resource, replacement));
-                if (!alreadyWaits)
-                    resource.Annotations.Add(new WaitAnnotation(replacement, wait.WaitType, wait.ExitCode));
+                if (alreadyWaits)
+                    continue;
+
+                var moved = new WaitAnnotation(replacement, wait.WaitType, wait.ExitCode);
+                if (stackOwned)
+                    AddStackAnnotation(resource, moved);
+                else
+                    resource.Annotations.Add(moved);
             }
         }
 
         foreach (var resource in removed)
             Builder.Resources.Remove(resource);
+        UnregisterHealthChecks(removed);
 
         return keepsDefaults;
+    }
+
+    /// <summary>
+    /// Removes the health checks of resources taken out of the model, so bringing a default back
+    /// (which registers the same names again) does not fail with duplicate registrations.
+    /// </summary>
+    private void UnregisterHealthChecks(HashSet<IResource> removed)
+    {
+        var names = removed.SelectMany(resource => resource.Annotations.OfType<HealthCheckAnnotation>())
+            .Select(check => check.Key)
+            .ToHashSet(StringComparer.Ordinal);
+        if (names.Count == 0)
+            return;
+
+        // Options callbacks run in registration order: after the checks being removed, before any
+        // registered again later.
+        Builder.Services.Configure<HealthCheckServiceOptions>(options =>
+        {
+            foreach (var registration in options.Registrations.Where(r => names.Contains(r.Name)).ToList())
+                options.Registrations.Remove(registration);
+        });
     }
 
     /// <summary>

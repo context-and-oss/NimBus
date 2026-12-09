@@ -3,6 +3,7 @@ extern alias AppHost;
 
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
+using System.Text.RegularExpressions;
 using Aspire.Hosting.Testing;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -50,12 +51,18 @@ public sealed class NimBusStackTests
         }
 
         // MCP under the sign-in bypass, on the SQL store.
-        var webApp = await EnvironmentOf(builder, "nimbus-ops");
+        var webApp = await AppHostEnvironment.Of(builder, "nimbus-ops");
         Assert.AreEqual("true", webApp["EnableLocalDevAuthentication"]);
         Assert.AreEqual("true", webApp["NimBus__Mcp__EnableForLocalDevelopment"]);
         Assert.AreEqual("sqlserver", webApp["NimBus__StorageProvider"]);
         Assert.AreEqual("nimbus-store", ((IResource)webApp["ConnectionStrings__sqlserver"]).Name);
         Assert.AreEqual(typeof(CrmErpDemo.Contracts.CrmErpPlatformConfiguration).FullName, webApp["NimBus__PlatformType"]);
+
+        // The live E2E runner waits for these resources by name, so a rename must reach it too.
+        foreach (var name in LiveRunnerResources())
+        {
+            Assert.IsTrue(builder.Resources.Any(r => r.Name == name), $"e2e/scripts/run-live.ts waits for '{name}', which a local run does not add.");
+        }
     }
 
     [TestMethod]
@@ -64,7 +71,7 @@ public sealed class NimBusStackTests
         await using var builder = await DistributedApplicationTestingBuilder.CreateAsync<AppHost::Projects.CrmErpDemo_AppHost>(
             ["--NIMBUS_IDENTITY", "true"]);
 
-        var webApp = await EnvironmentOf(builder, "nimbus-ops");
+        var webApp = await AppHostEnvironment.Of(builder, "nimbus-ops");
 
         Assert.AreEqual("false", webApp["EnableLocalDevAuthentication"]);
         Assert.IsFalse(webApp.ContainsKey("NimBus__Mcp__EnableForLocalDevelopment"));
@@ -86,31 +93,32 @@ public sealed class NimBusStackTests
         }
     }
 
+    // The quoted names in run-live.ts's `aspire wait` list and its URL lookups.
+    private static IEnumerable<string> LiveRunnerResources()
+    {
+        var script = File.ReadAllText(Path.Combine(RepoRoot(), "samples", "CrmErpDemo", "e2e", "scripts", "run-live.ts"));
+        var waited = Regex.Match(script, @"for \(const resource of \[(?<names>[^\]]*)\]", RegexOptions.Singleline).Groups["names"].Value;
+        var looked = Regex.Matches(script, @"\[""(?<name>[a-z-]+)"", ""[A-Z_]+_URL""\]").Select(m => m.Groups["name"].Value);
+        var names = Regex.Matches(waited, @"""(?<name>[a-z-]+)""").Select(m => m.Groups["name"].Value).Concat(looked).Distinct().ToList();
+        Assert.IsNotEmpty(names, "run-live.ts no longer matches the pattern this test reads.");
+        return names;
+    }
+
+    private static string RepoRoot()
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            if (File.Exists(Path.Combine(directory.FullName, "src", "NimBus.slnx")))
+                return directory.FullName;
+        }
+
+        throw new InvalidOperationException("Repository root not found above " + AppContext.BaseDirectory);
+    }
+
     private static IResource Resource(IDistributedApplicationTestingBuilder builder, string name) =>
         builder.Resources.Single(r => r.Name == name);
 
     private static bool IsChildOf(IResource child, IResource parent) =>
         child.Annotations.OfType<ResourceRelationshipAnnotation>()
             .Any(r => r.Type == "Parent" && ReferenceEquals(r.Resource, parent));
-
-    // Runs only the plain environment callbacks, without starting anything.
-    private static async Task<Dictionary<string, object>> EnvironmentOf(IDistributedApplicationTestingBuilder builder, string resourceName)
-    {
-        var resource = builder.Resources.OfType<IResourceWithEnvironment>().Single(r => r.Name == resourceName);
-        var context = new EnvironmentCallbackContext(builder.ExecutionContext, resource);
-        foreach (var annotation in resource.Annotations.OfType<EnvironmentCallbackAnnotation>())
-        {
-            try
-            {
-                await annotation.Callback(context);
-            }
-            catch (InvalidOperationException)
-            {
-                // Callbacks that need a running app (service discovery, connection strings)
-                // are irrelevant here.
-            }
-        }
-
-        return context.EnvironmentVariables;
-    }
 }

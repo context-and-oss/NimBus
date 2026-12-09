@@ -259,9 +259,9 @@ public static partial class NimBusBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(nimbus);
 
-        var endpoints = nimbus.Resource.WebApp.Resource.Annotations.OfType<EndpointAnnotation>().ToList();
-        endpoints.Single(e => e.Name == "https").Port = httpsPort;
-        endpoints.Single(e => e.Name == "http").Port = httpPort;
+        // Kept on the stack, so a WebApp given later with WithWebApp(resource) gets them too.
+        nimbus.Resource.WebAppPorts = (httpsPort, httpPort);
+        nimbus.Resource.ApplyWebAppPorts(nimbus.Resource.WebApp.Resource);
         return nimbus;
     }
 
@@ -418,6 +418,7 @@ public static partial class NimBusBuilderExtensions
         var current = resource.WebApp.Resource;
         resource.WebApp = Adopt(resource, webApp, () => AttachWebApp(nimbus, webApp));
         resource.SwapChild(current, webApp.Resource);
+        resource.ApplyWebAppPorts(webApp.Resource);
         return nimbus;
     }
 
@@ -568,11 +569,14 @@ public static partial class NimBusBuilderExtensions
         context.Urls.Add(new ResourceUrlAnnotation { Url = $"{https.Url}/mcp", DisplayText = "MCP", Endpoint = https });
     }
 
-    private static Task LogMcpHint(NimBusResource resource, IServiceProvider services)
+    private static Task LogMcpHint(NimBusResource resource, ResourceReadyEvent readyEvent)
     {
-        if (resource.Mcp is null)
+        // The handler stays subscribed after WithWebApp(resource) replaces this WebApp; only the
+        // current WebApp's readiness logs the hint.
+        if (resource.Mcp is null || !ReferenceEquals(readyEvent.Resource, resource.WebApp.Resource))
             return Task.CompletedTask;
 
+        var services = readyEvent.Services;
         var https = resource.WebAppEndpoint("https");
         var fixedPort = resource.WebApp.Resource.Annotations.OfType<EndpointAnnotation>()
             .Single(e => e.Name == "https").Port is not null;
@@ -650,7 +654,7 @@ public static partial class NimBusBuilderExtensions
             .WaitFor(resource.ServiceBus)
             .WaitFor(resource.Store)
             .WaitForCompletion(resource.Topology)
-            .OnResourceReady((_, readyEvent, _) => LogMcpHint(resource, readyEvent.Services));
+            .OnResourceReady((_, readyEvent, _) => LogMcpHint(resource, readyEvent));
         // Identity's own database, when WithIdentity came first.
         resource.WaitForIdentityDatabase(webApp.Resource);
         return attached;

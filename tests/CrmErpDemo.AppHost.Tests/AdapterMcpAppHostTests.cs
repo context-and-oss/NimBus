@@ -39,7 +39,7 @@ public sealed class AdapterMcpAppHostTests
         await using var builder = await DistributedApplicationTestingBuilder.CreateAsync<AppHost::Projects.CrmErpDemo_AppHost>(
             ["--operation", "publish"]);
 
-        var environment = await EnvironmentOf(builder, adapterName);
+        var environment = await AppHostEnvironment.Of(builder, adapterName);
 
         Assert.IsFalse(environment.Keys.Any(k => k.StartsWith("AdapterMcp__", StringComparison.Ordinal)));
     }
@@ -52,29 +52,10 @@ public sealed class AdapterMcpAppHostTests
         await using var builder = await DistributedApplicationTestingBuilder.CreateAsync<AppHost::Projects.CrmErpDemo_AppHost>(
             ["--operation", "publish", "--Parameters:adapter-tenant-id=tenant", "--Parameters:adapter-audience=audience"]);
 
-        var environment = await EnvironmentOf(builder, adapterName);
+        var environment = await AppHostEnvironment.Of(builder, adapterName);
 
         Assert.IsInstanceOfType<ParameterResource>(environment["AdapterMcp__TenantId"]);
         Assert.AreEqual("adapter-tenant-id", ((ParameterResource)environment["AdapterMcp__TenantId"]).Name);
         Assert.AreEqual("adapter-audience", ((ParameterResource)environment["AdapterMcp__Audience"]).Name);
-    }
-
-    private static async Task<Dictionary<string, object>> EnvironmentOf(IDistributedApplicationTestingBuilder builder, string resourceName)
-    {
-        var resource = builder.Resources.OfType<IResourceWithEnvironment>().Single(r => r.Name == resourceName);
-        var context = new EnvironmentCallbackContext(builder.ExecutionContext, resource);
-        foreach (var annotation in resource.Annotations.OfType<EnvironmentCallbackAnnotation>())
-        {
-            try
-            {
-                await annotation.Callback(context);
-            }
-            catch (InvalidOperationException)
-            {
-                // Callbacks that need a running app are irrelevant here.
-            }
-        }
-
-        return context.EnvironmentVariables;
     }
 }

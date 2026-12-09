@@ -6,6 +6,9 @@ using System.Linq;
 using System.Threading.Tasks;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Options;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.AspireHosting.Tests;
@@ -508,6 +511,79 @@ public sealed class NimBusBuilderExtensionsTests
     }
 
     [TestMethod]
+    public void BringingBackTheDefaults_RegistersEachHealthCheckOnce()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var serviceBus = builder.AddConnectionString("servicebus");
+        var cosmos = builder.AddConnectionString("cosmos");
+
+        AddStack(builder)
+            .WithServiceBus(serviceBus).WithServiceBusEmulator(port: 5672)
+            .WithCosmosStore(cosmos).WithSqlServerStore();
+
+        using var app = builder.Build();
+        // Resolving the service builds its options, which throws on duplicate names.
+        _ = app.Services.GetRequiredService<HealthCheckService>();
+        var names = app.Services.GetRequiredService<IOptions<HealthCheckServiceOptions>>().Value.Registrations.Select(r => r.Name).ToList();
+        foreach (var check in new[] { "nimbus-servicebus-emulator-readiness", "nimbus-sql_check", "nimbus-db_check" })
+        {
+            Assert.AreEqual(1, names.Count(name => name == check), $"{check} should be registered once.");
+        }
+    }
+
+    [TestMethod]
+    public void WithWebAppPorts_FollowsTheWebApp_WhicheverComesFirst()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var first = builder.AddResource(new ProjectResource("ops-a")).WithHttpsEndpoint(name: "https", port: 7001).WithHttpEndpoint(name: "http");
+        var second = builder.AddResource(new ProjectResource("ops-b")).WithHttpsEndpoint(name: "https").WithHttpEndpoint(name: "http");
+
+        AddStack(builder).WithWebAppPorts(httpsPort: 18443, httpPort: 18080).WithWebApp(first).WithWebApp(second);
+
+        Assert.AreEqual(18443, Endpoint(second.Resource, "https").Port);
+        Assert.AreEqual(18080, Endpoint(second.Resource, "http").Port);
+        Assert.AreEqual(7001, Endpoint(first.Resource, "https").Port, "A replaced WebApp gets its own port back.");
+        Assert.IsNull(Endpoint(first.Resource, "http").Port);
+    }
+
+    [TestMethod]
+    public async Task AReplacedWebApp_NoLongerLogsTheMcpHint()
+    {
+        var builder = DistributedApplication.CreateBuilder();
+        var first = builder.AddResource(new ProjectResource("ops-a")).WithHttpsEndpoint(name: "https").WithHttpEndpoint(name: "http");
+        var second = builder.AddResource(new ProjectResource("ops-b")).WithHttpsEndpoint(name: "https").WithHttpEndpoint(name: "http");
+        builder.AddNimBus("nimbus", PlatformAssembly, PlatformType).WithMcp().WithWebApp(first).WithWebApp(second);
+        using var app = builder.Build();
+
+        // ops-b's endpoints are not allocated: a hint for it would throw. ops-a is no longer the WebApp.
+        await builder.Eventing.PublishAsync(new ResourceReadyEvent(first.Resource, app.Services));
+    }
+
+    [TestMethod]
+    public void ReplacingAnAdoptedChild_TakesOffTheWaitsTheStackAddedLater()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var password = builder.AddParameter("admin-password", secret: true);
+        var serviceBus = builder.AddConnectionString("servicebus");
+        var identityDb = builder.AddConnectionString("identity-db");
+        var resolver = builder.AddExecutable("resolver-a", "dotnet", ".");
+        var webApp = builder.AddExecutable("ops-a", "dotnet", ".").WithHttpsEndpoint(name: "https").WithHttpEndpoint(name: "http");
+        var ownWait = builder.AddConnectionString("own-dependency");
+        resolver.WaitFor(ownWait);
+
+        var nimbus = AddStack(builder).WithResolver(resolver).WithWebApp(webApp)
+            .WithServiceBus(serviceBus)                          // rewrites the stack's waits on both
+            .WithIdentity("admin@local", password, identityDb);  // adds one to the WebApp
+        nimbus.WithResolver(builder.AddExecutable("resolver-b", "dotnet", "."))
+            .WithWebApp(builder.AddExecutable("ops-b", "dotnet", ".").WithHttpsEndpoint(name: "https").WithHttpEndpoint(name: "http"));
+
+        Assert.IsFalse(resolver.Resource.Annotations.OfType<WaitAnnotation>().Any(w => w.Resource.Name != "own-dependency"),
+            "Only the developer's own wait stays on the replaced Resolver.");
+        Assert.IsTrue(AppModel.WaitsFor(resolver.Resource, "own-dependency"));
+        Assert.IsFalse(webApp.Resource.Annotations.OfType<WaitAnnotation>().Any(), "No stack wait stays on the replaced WebApp.");
+    }
+
+    [TestMethod]
     public async Task WithReference_GivesAnEndpointTheServiceBus_AndWaitsForTopology()
     {
         var builder = AppModel.CreateBuilder("5.9.0");
@@ -665,6 +741,9 @@ public sealed class NimBusBuilderExtensionsTests
 
     private static IResourceBuilder<NimBusResource> AddStack(IDistributedApplicationBuilder builder) =>
         builder.AddNimBus("nimbus", PlatformAssembly, PlatformType);
+
+    private static EndpointAnnotation Endpoint(IResource resource, string name) =>
+        resource.Annotations.OfType<EndpointAnnotation>().Single(e => e.Name == name);
 
     private static IResource Resource(IDistributedApplicationBuilder builder, string name) =>
         builder.Resources.Single(r => r.Name == name);

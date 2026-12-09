@@ -42,7 +42,7 @@ public sealed class TelemetryPublishTests
 
         foreach (var service in Services)
         {
-            var environment = await EnvironmentOf(builder, service);
+            var environment = await AppHostEnvironment.Of(builder, service);
             Assert.IsTrue(
                 environment.TryGetValue("APPLICATIONINSIGHTS_CONNECTION_STRING", out var connectionString),
                 $"{service} has no Application Insights connection string.");
@@ -57,7 +57,7 @@ public sealed class TelemetryPublishTests
             ["--operation", "publish"]);
         var appInsights = builder.Resources.OfType<AzureApplicationInsightsResource>().Single();
 
-        var environment = await EnvironmentOf(builder, "nimbus-ops");
+        var environment = await AppHostEnvironment.Of(builder, "nimbus-ops");
 
         var applicationId = (BicepOutputReference)environment["AppInsights__ApplicationId"];
         Assert.AreSame(appInsights, applicationId.Resource);
@@ -156,7 +156,7 @@ public sealed class TelemetryPublishTests
         await using var builder = await DistributedApplicationTestingBuilder.CreateAsync<AppHost::Projects.CrmErpDemo_AppHost>(
             ["--operation", "publish"]);
 
-        var environment = await EnvironmentOf(builder, service);
+        var environment = await AppHostEnvironment.Of(builder, service);
 
         foreach (var category in NoisyCategories)
         {
@@ -170,7 +170,7 @@ public sealed class TelemetryPublishTests
         await using var builder = await DistributedApplicationTestingBuilder.CreateAsync<AppHost::Projects.CrmErpDemo_AppHost>(
             ["--operation", "publish"]);
 
-        var environment = await EnvironmentOf(builder, "nimbus-ops");
+        var environment = await AppHostEnvironment.Of(builder, "nimbus-ops");
 
         // The WebApp's appsettings.json defaults to Debug: every agent poll then logs its sign-in.
         Assert.AreEqual("Information", environment["Logging__LogLevel__Default"]);
@@ -183,7 +183,7 @@ public sealed class TelemetryPublishTests
         await using var builder = await DistributedApplicationTestingBuilder.CreateAsync<AppHost::Projects.CrmErpDemo_AppHost>(
             ["--operation", "publish"]);
 
-        var environment = await EnvironmentOf(builder, "nimbus-ops");
+        var environment = await AppHostEnvironment.Of(builder, "nimbus-ops");
 
         Assert.AreEqual("nimbus-ops", environment["OTEL_SERVICE_NAME"]);
     }
@@ -194,7 +194,7 @@ public sealed class TelemetryPublishTests
         await using var builder = await DistributedApplicationTestingBuilder.CreateAsync<AppHost::Projects.CrmErpDemo_AppHost>(
             ["--operation", "publish"]);
 
-        var environment = await EnvironmentOf(builder, "erp-api");
+        var environment = await AppHostEnvironment.Of(builder, "erp-api");
 
         Assert.AreEqual("00:00:10", environment["Outbox__PollingInterval"]);
     }
@@ -208,7 +208,7 @@ public sealed class TelemetryPublishTests
         await using var builder = await DistributedApplicationTestingBuilder.CreateAsync<AppHost::Projects.CrmErpDemo_AppHost>(
             ["--operation", "publish"]);
 
-        var environment = await EnvironmentOf(builder, service);
+        var environment = await AppHostEnvironment.Of(builder, service);
 
         Assert.AreEqual("Warning", environment["AzureFunctionsJobHost__logging__logLevel__Function"]);
     }
@@ -243,24 +243,5 @@ public sealed class TelemetryPublishTests
         }
 
         throw new InvalidOperationException("samples/CrmErpDemo not found above " + AppContext.BaseDirectory);
-    }
-
-    private static async Task<Dictionary<string, object>> EnvironmentOf(IDistributedApplicationTestingBuilder builder, string resourceName)
-    {
-        var resource = builder.Resources.OfType<IResourceWithEnvironment>().Single(r => r.Name == resourceName);
-        var context = new EnvironmentCallbackContext(builder.ExecutionContext, resource);
-        foreach (var annotation in resource.Annotations.OfType<EnvironmentCallbackAnnotation>())
-        {
-            try
-            {
-                await annotation.Callback(context);
-            }
-            catch (InvalidOperationException)
-            {
-                // Callbacks that need a running app are irrelevant here.
-            }
-        }
-
-        return context.EnvironmentVariables;
     }
 }
