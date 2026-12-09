@@ -122,6 +122,21 @@ public sealed class PartnerLeadSwitchTests
         Assert.IsTrue(changed.ChangedAt >= startedAt);
     }
 
+    [TestMethod]
+    [DataRow(null, 45, 30)]
+    [DataRow("", 45, 30)]
+    [DataRow("invalid", 45, 30)]
+    [DataRow("0", 45, 30)]
+    [DataRow("-5", 45, 30)]
+    [DataRow(null, 10, 10)]
+    [DataRow("60", 45, 60)]
+    [DataRow("15", 45, 15)]
+    public void ResolveIdlePollIntervalSeconds_DefaultsTo30OrShorterLeadInterval_AndHonorsOverride(
+        string? configured, int leadIntervalSeconds, int expected)
+    {
+        Assert.AreEqual(expected, Program.ResolveIdlePollIntervalSeconds(configured, leadIntervalSeconds));
+    }
+
     private sealed class StubHandler : HttpMessageHandler
     {
         private HttpStatusCode _status = HttpStatusCode.OK;

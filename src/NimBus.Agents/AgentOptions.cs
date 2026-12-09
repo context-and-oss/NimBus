@@ -31,15 +31,31 @@ public sealed class AgentOptions
     /// </summary>
     public int ReceiveWaitSeconds { get; set; } = 5;
 
-    /// <summary>Delay after a failed loop iteration before retrying. Defaults to 1 second.</summary>
+    /// <summary>
+    /// Initial delay after a failed loop iteration before retrying. Consecutive errors double this
+    /// delay up to <see cref="MaxErrorBackoff"/>. Defaults to 1 second.
+    /// </summary>
     public TimeSpan ErrorBackoff { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// Upper bound for exponential backoff after consecutive failed loop iterations. Defaults to
+    /// 60 seconds.
+    /// </summary>
+    public TimeSpan MaxErrorBackoff { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// Backoff delay after an authentication or authorization failure (HTTP 401 Unauthorized or
+    /// 403 Forbidden) from the agent REST API, avoiding rapid retry storms while credentials are
+    /// provisioned or rotated. Defaults to 5 minutes.
+    /// </summary>
+    public TimeSpan AuthErrorBackoff { get; set; } = TimeSpan.FromMinutes(5);
 
     /// <summary>
     /// Delay after a receive that returned nothing before polling again, so an idle agent doesn't
     /// hammer the receive endpoint back-to-back. Successful receives loop immediately. Defaults to
-    /// 2 seconds.
+    /// 5 seconds.
     /// </summary>
-    public TimeSpan IdleBackoff { get; set; } = TimeSpan.FromSeconds(2);
+    public TimeSpan IdleBackoff { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <summary>The source event type the agent subscribes to and receives. Set via <see cref="Subscribe"/>.</summary>
     public string? SourceEventTypeId { get; private set; }

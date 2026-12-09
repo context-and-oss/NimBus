@@ -103,6 +103,32 @@ public class RestAgentBusGatewayTests
     }
 
     [TestMethod]
+    [DataRow(HttpStatusCode.Unauthorized)]
+    [DataRow(HttpStatusCode.Forbidden)]
+    public async Task ReceiveAsync_AuthFailure_ThrowsHttpRequestExceptionWithStatusCode(HttpStatusCode statusCode)
+    {
+        var (gw, _) = NewGateway(Resp(statusCode, "{\"detail\":\"invalid agent key\"}"));
+
+        var ex = await Assert.ThrowsExactlyAsync<HttpRequestException>(
+            () => gw.ReceiveAsync("CrmContactCreated", 5, CancellationToken.None));
+
+        Assert.AreEqual(statusCode, ex.StatusCode);
+    }
+
+    [TestMethod]
+    [DataRow(HttpStatusCode.Unauthorized)]
+    [DataRow(HttpStatusCode.Forbidden)]
+    public async Task SubscribeAsync_AuthFailure_ThrowsHttpRequestExceptionWithStatusCode(HttpStatusCode statusCode)
+    {
+        var (gw, _) = NewGateway(Resp(statusCode));
+
+        var ex = await Assert.ThrowsExactlyAsync<HttpRequestException>(
+            () => gw.SubscribeAsync("CrmContactCreated", CancellationToken.None));
+
+        Assert.AreEqual(statusCode, ex.StatusCode);
+    }
+
+    [TestMethod]
     public async Task PublishAsync_PostsCamelCaseBody()
     {
         var (gw, h) = NewGateway(Resp(HttpStatusCode.OK));

@@ -4,7 +4,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Threading.Tasks;
+using Azure.Monitor.OpenTelemetry.AspNetCore;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -12,6 +14,7 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using OpenTelemetry.Instrumentation.AspNetCore;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
 
@@ -91,7 +94,126 @@ public class ServiceDefaultsExtensionsTests
     {
         Assert.ThrowsExactly<ArgumentNullException>(() => ServiceDefaultsExtensions.AddServiceDefaults(null!));
         Assert.ThrowsExactly<ArgumentNullException>(() => ServiceDefaultsExtensions.ConfigureOpenTelemetry(null!));
+        Assert.ThrowsExactly<ArgumentNullException>(() => ServiceDefaultsExtensions.ConfigureOpenTelemetry(null!, _ => { }));
+        Assert.ThrowsExactly<ArgumentNullException>(() => CreateWebBuilder().ConfigureOpenTelemetry(null!));
         Assert.ThrowsExactly<ArgumentNullException>(() => ServiceDefaultsExtensions.AddDefaultHealthChecks(null!));
+    }
+
+    [TestMethod]
+    [DataRow("/health", false)]
+    [DataRow("/alive", false)]
+    [DataRow("/ready", false)]
+    [DataRow("/HEALTH", false)]
+    [DataRow("/Ready", false)]
+    [DataRow("/", true)]
+    [DataRow("/api/orders", true)]
+    [DataRow("/api/v1/admin/health/services", true)]
+    [DataRow("/healthcare", true)]
+    public async Task Tracing_filter_excludes_health_probes_and_keeps_application_routes(string path, bool expectedSampled)
+    {
+        var builder = CreateWebBuilder();
+        builder.AddServiceDefaults();
+        await using var app = builder.Build();
+
+        var traceOptions = app.Services.GetRequiredService<IOptions<AspNetCoreTraceInstrumentationOptions>>().Value;
+        Assert.IsNotNull(traceOptions.Filter, "AspNetCore trace filter should be configured.");
+
+        var httpContext = new DefaultHttpContext();
+        httpContext.Request.Path = new PathString(path);
+        Assert.AreEqual(expectedSampled, traceOptions.Filter(httpContext), $"Unexpected filter outcome for '{path}'.");
+    }
+
+    [TestMethod]
+    public void ShouldExportInfrastructureMetrics_defaults_off_for_Azure_Monitor_and_on_for_local_OTLP()
+    {
+        var emptyConfig = new ConfigurationBuilder().Build();
+        var defaults = new NimBusServiceDefaultsOptions();
+
+        Assert.IsTrue(ServiceDefaultsExtensions.ShouldExportInfrastructureMetrics(emptyConfig, defaults, hasAzureMonitor: false));
+        Assert.IsFalse(ServiceDefaultsExtensions.ShouldExportInfrastructureMetrics(emptyConfig, defaults, hasAzureMonitor: true));
+    }
+
+    [TestMethod]
+    public void ShouldExportInfrastructureMetrics_honors_configuration_and_programmatic_override()
+    {
+        var configInfraTrue = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["NimBus:Telemetry:ExportInfrastructureMetrics"] = "true" })
+            .Build();
+        var configRuntimeAlias = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["NimBus:Telemetry:ExportRuntimeMetrics"] = "true" })
+            .Build();
+
+        Assert.IsTrue(ServiceDefaultsExtensions.ShouldExportInfrastructureMetrics(configInfraTrue, new NimBusServiceDefaultsOptions(), hasAzureMonitor: true));
+        Assert.IsTrue(ServiceDefaultsExtensions.ShouldExportInfrastructureMetrics(configRuntimeAlias, new NimBusServiceDefaultsOptions(), hasAzureMonitor: true));
+
+        // Explicit programmatic option overrides configuration.
+        var explicitFalse = new NimBusServiceDefaultsOptions { ExportInfrastructureMetrics = false };
+        Assert.IsFalse(ServiceDefaultsExtensions.ShouldExportInfrastructureMetrics(configInfraTrue, explicitFalse, hasAzureMonitor: false));
+    }
+
+    [TestMethod]
+    public async Task Azure_Monitor_defaults_disable_live_metrics_perf_counters_and_log_sampling_and_use_ratio_sampling()
+    {
+        var builder = CreateWebBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["APPLICATIONINSIGHTS_CONNECTION_STRING"] = "InstrumentationKey=00000000-0000-0000-0000-000000000000",
+        });
+
+        builder.AddServiceDefaults();
+        await using var app = builder.Build();
+
+        var azureMonitor = app.Services.GetRequiredService<IOptions<AzureMonitorOptions>>().Value;
+        Assert.IsFalse(azureMonitor.EnableLiveMetrics, "Live Metrics should be off by default.");
+        Assert.IsFalse(azureMonitor.EnablePerformanceCounters, "Performance Counters should be off by default.");
+        Assert.IsFalse(azureMonitor.EnableTraceBasedLogsSampler, "Trace-based log sampling must be off by default so AppTraces are preserved.");
+        Assert.IsNull(azureMonitor.TracesPerSecond, "TracesPerSecond must be cleared so SamplingRatio takes effect.");
+        Assert.AreEqual(ServiceDefaultsExtensions.DefaultAzureMonitorSamplingRatio, azureMonitor.SamplingRatio, 0.0001f);
+    }
+
+    [TestMethod]
+    public async Task Azure_Monitor_options_honor_configuration_and_programmatic_overrides()
+    {
+        var builder = CreateWebBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["APPLICATIONINSIGHTS_CONNECTION_STRING"] = "InstrumentationKey=00000000-0000-0000-0000-000000000000",
+            ["NimBus:Telemetry:EnableLiveMetrics"] = "true",
+            ["NimBus:Telemetry:EnablePerformanceCounters"] = "true",
+            ["NimBus:Telemetry:EnableTraceBasedLogsSampler"] = "true",
+            ["NimBus:Telemetry:TracesPerSecond"] = "2.5",
+        });
+
+        builder.AddServiceDefaults();
+        await using var app = builder.Build();
+
+        var azureMonitor = app.Services.GetRequiredService<IOptions<AzureMonitorOptions>>().Value;
+        Assert.IsTrue(azureMonitor.EnableLiveMetrics);
+        Assert.IsTrue(azureMonitor.EnablePerformanceCounters);
+        Assert.IsTrue(azureMonitor.EnableTraceBasedLogsSampler);
+        Assert.AreEqual(2.5, azureMonitor.TracesPerSecond);
+    }
+
+    [TestMethod]
+    public async Task ConfigureOpenTelemetry_overload_applies_programmatic_Azure_Monitor_options()
+    {
+        var builder = CreateWebBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["APPLICATIONINSIGHTS_CONNECTION_STRING"] = "InstrumentationKey=00000000-0000-0000-0000-000000000000",
+        });
+
+        builder.ConfigureOpenTelemetry(o =>
+        {
+            o.AzureMonitorSamplingRatio = 0.75f;
+            o.EnableLiveMetrics = true;
+        });
+        await using var app = builder.Build();
+
+        var azureMonitor = app.Services.GetRequiredService<IOptions<AzureMonitorOptions>>().Value;
+        Assert.IsTrue(azureMonitor.EnableLiveMetrics);
+        Assert.IsNull(azureMonitor.TracesPerSecond);
+        Assert.AreEqual(0.75f, azureMonitor.SamplingRatio, 0.0001f);
     }
 
     // The endpoints are mapped in every environment (Production here), not only in Development.

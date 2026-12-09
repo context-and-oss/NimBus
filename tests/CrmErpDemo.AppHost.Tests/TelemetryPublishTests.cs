@@ -178,6 +178,28 @@ public sealed class TelemetryPublishTests
     }
 
     [TestMethod]
+    public async Task Publish_sets_OTEL_SERVICE_NAME_on_nimbus_ops()
+    {
+        await using var builder = await DistributedApplicationTestingBuilder.CreateAsync<AppHost::Projects.CrmErpDemo_AppHost>(
+            ["--operation", "publish"]);
+
+        var environment = await EnvironmentOf(builder, "nimbus-ops");
+
+        Assert.AreEqual("nimbus-ops", environment["OTEL_SERVICE_NAME"]);
+    }
+
+    [TestMethod]
+    public async Task Publish_slows_erp_api_outbox_polling_in_demo_mode()
+    {
+        await using var builder = await DistributedApplicationTestingBuilder.CreateAsync<AppHost::Projects.CrmErpDemo_AppHost>(
+            ["--operation", "publish"]);
+
+        var environment = await EnvironmentOf(builder, "erp-api");
+
+        Assert.AreEqual("00:00:10", environment["Outbox__PollingInterval"]);
+    }
+
+    [TestMethod]
     [DataRow("resolver")]
     [DataRow("erp-adapter")]
     [DataRow("dataplatform-adapter")]

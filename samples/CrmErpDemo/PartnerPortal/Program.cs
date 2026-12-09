@@ -34,6 +34,9 @@ var serviceBus = Environment.GetEnvironmentVariable("ConnectionStrings__serviceb
         "or the namespace endpoint URL to authenticate with a managed identity.");
 
 var leadIntervalSeconds = int.TryParse(Environment.GetEnvironmentVariable("PARTNER_LEAD_INTERVAL_SECONDS"), out var s) && s > 0 ? s : 45;
+var idlePollIntervalSeconds = Program.ResolveIdlePollIntervalSeconds(
+    Environment.GetEnvironmentVariable("PARTNER_IDLE_POLL_SECONDS"),
+    leadIntervalSeconds);
 var sendInvalid = string.Equals(Environment.GetEnvironmentVariable("PARTNER_SEND_INVALID"), "true", StringComparison.OrdinalIgnoreCase);
 // PARTNER_PUBLISH_LEADS=false stops the recurring leads; the ERP listener keeps running.
 var publishLeads = Program.IsLeadPublishingEnabled(Environment.GetEnvironmentVariable("PARTNER_PUBLISH_LEADS"));
@@ -133,8 +136,9 @@ async Task PublishLeadsAsync(CancellationToken cancellationToken)
 
         if (!enabled)
         {
-            // Off: look again soon, so switching the leads on in crm-web takes effect within seconds.
-            await Task.Delay(TimeSpan.FromSeconds(Math.Min(leadIntervalSeconds, 5)), cancellationToken);
+            // Off: poll at a slower idle cadence so disabled leads don't generate constant
+            // crm-api traffic while still picking up switch flips in crm-web.
+            await Task.Delay(TimeSpan.FromSeconds(idlePollIntervalSeconds), cancellationToken);
             continue;
         }
 
@@ -248,6 +252,16 @@ internal partial class Program
     /// </summary>
     internal static bool IsLeadPublishingEnabled(string? value) =>
         !bool.TryParse(value, out var enabled) || enabled;
+
+    /// <summary>
+    /// Idle poll interval (seconds) for <c>/api/admin/partner-leads</c> while lead publishing is
+    /// disabled. Uses <c>PARTNER_IDLE_POLL_SECONDS</c> when set to a positive integer, otherwise
+    /// defaults to 30 seconds (capped to <paramref name="leadIntervalSeconds"/> when shorter).
+    /// </summary>
+    internal static int ResolveIdlePollIntervalSeconds(string? value, int leadIntervalSeconds) =>
+        int.TryParse(value, out var configured) && configured > 0
+            ? configured
+            : Math.Min(Math.Max(leadIntervalSeconds, 1), 30);
 
     /// <summary>
     /// Runs the loops side by side and stops both when either ends. A null

@@ -1,6 +1,7 @@
 #pragma warning disable CA1707, CA2007
 
 using System.Net;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NimBus.Agents;
@@ -177,6 +178,188 @@ public class AgentLoopWorkerTests
 
         Assert.AreSame(bus.SignalReached, winner,
             "Both queued handoffs must settle without waiting IdleBackoff between successful receives.");
+    }
+
+    [TestMethod]
+    public void AgentOptions_Defaults_PreventTightRetryAndIdleStorms()
+    {
+        var defaults = new AgentOptions();
+
+        Assert.AreEqual(TimeSpan.FromSeconds(1), defaults.ErrorBackoff);
+        Assert.AreEqual(TimeSpan.FromSeconds(60), defaults.MaxErrorBackoff);
+        Assert.AreEqual(TimeSpan.FromMinutes(5), defaults.AuthErrorBackoff);
+        Assert.AreEqual(TimeSpan.FromSeconds(5), defaults.IdleBackoff);
+    }
+
+    [TestMethod]
+    public void ComputeErrorBackoff_DoublesUpToMaxAndCapsWithoutOverflow()
+    {
+        var baseBackoff = TimeSpan.FromSeconds(1);
+        var maxBackoff = TimeSpan.FromSeconds(60);
+
+        Assert.AreEqual(TimeSpan.FromSeconds(1), AgentLoopWorker<Ping>.ComputeErrorBackoff(1, baseBackoff, maxBackoff));
+        Assert.AreEqual(TimeSpan.FromSeconds(2), AgentLoopWorker<Ping>.ComputeErrorBackoff(2, baseBackoff, maxBackoff));
+        Assert.AreEqual(TimeSpan.FromSeconds(4), AgentLoopWorker<Ping>.ComputeErrorBackoff(3, baseBackoff, maxBackoff));
+        Assert.AreEqual(TimeSpan.FromSeconds(8), AgentLoopWorker<Ping>.ComputeErrorBackoff(4, baseBackoff, maxBackoff));
+        Assert.AreEqual(TimeSpan.FromSeconds(16), AgentLoopWorker<Ping>.ComputeErrorBackoff(5, baseBackoff, maxBackoff));
+        Assert.AreEqual(TimeSpan.FromSeconds(32), AgentLoopWorker<Ping>.ComputeErrorBackoff(6, baseBackoff, maxBackoff));
+        Assert.AreEqual(TimeSpan.FromSeconds(60), AgentLoopWorker<Ping>.ComputeErrorBackoff(7, baseBackoff, maxBackoff));
+        Assert.AreEqual(TimeSpan.FromSeconds(60), AgentLoopWorker<Ping>.ComputeErrorBackoff(1000, baseBackoff, maxBackoff));
+    }
+
+    [TestMethod]
+    public async Task ExecuteAsync_ConsecutiveTransientErrors_BacksOffExponentiallyAndResetsAfterSuccess()
+    {
+        // Sequence: fail x4 (1s, 2s, 4s, 5s-cap) -> succeed empty (idle 5s) -> fail (resets to 1s).
+        var bus = new ScriptedReceiveGateway(
+            () => throw new HttpRequestException("service unavailable", null, HttpStatusCode.ServiceUnavailable),
+            () => throw new HttpRequestException("service unavailable", null, HttpStatusCode.ServiceUnavailable),
+            () => throw new HttpRequestException("service unavailable", null, HttpStatusCode.ServiceUnavailable),
+            () => throw new HttpRequestException("service unavailable", null, HttpStatusCode.ServiceUnavailable),
+            () => null,
+            () => throw new HttpRequestException("service unavailable", null, HttpStatusCode.ServiceUnavailable));
+
+        var recordedDelays = new List<TimeSpan>();
+        var sixDelaysRecorded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var options = Options();
+        options.ErrorBackoff = TimeSpan.FromSeconds(1);
+        options.MaxErrorBackoff = TimeSpan.FromSeconds(5);
+        options.IdleBackoff = TimeSpan.FromSeconds(7);
+
+        var worker = new AgentLoopWorker<Ping>(
+            bus,
+            new DelegateHandler(_ => AgentResult.Done()),
+            options,
+            NullLogger<AgentLoopWorker<Ping>>.Instance,
+            delayAsync: (delay, ct) =>
+            {
+                recordedDelays.Add(delay);
+                if (recordedDelays.Count >= 6)
+                {
+                    sixDelaysRecorded.TrySetResult();
+                    return Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                }
+
+                return Task.CompletedTask;
+            });
+
+        await worker.StartAsync(CancellationToken.None);
+        var winner = await Task.WhenAny(sixDelaysRecorded.Task, Task.Delay(TimeSpan.FromSeconds(5)));
+        await worker.StopAsync(CancellationToken.None);
+
+        Assert.AreSame(sixDelaysRecorded.Task, winner, "Expected six loop delays to be recorded.");
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                TimeSpan.FromSeconds(1),
+                TimeSpan.FromSeconds(2),
+                TimeSpan.FromSeconds(4),
+                TimeSpan.FromSeconds(5),
+                TimeSpan.FromSeconds(7),
+                TimeSpan.FromSeconds(1),
+            },
+            recordedDelays);
+    }
+
+    [TestMethod]
+    [DataRow(HttpStatusCode.Unauthorized)]
+    [DataRow(HttpStatusCode.Forbidden)]
+    public async Task ExecuteAsync_AuthFailure_UsesAuthErrorBackoff_LogsErrorOnceThenWarning_AndResetsAfterSuccess(HttpStatusCode authStatus)
+    {
+        // Sequence: auth fail #1 (Error) -> auth fail #2 (Warning) -> success (resets) -> auth fail #3 (Error again).
+        var bus = new ScriptedReceiveGateway(
+            () => throw new HttpRequestException("auth denied", null, authStatus),
+            () => throw new HttpRequestException("auth denied", null, authStatus),
+            () => null,
+            () => throw new HttpRequestException("auth denied", null, authStatus));
+
+        var recordedDelays = new List<TimeSpan>();
+        var fourDelaysRecorded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var logger = new RecordingLogger<AgentLoopWorker<Ping>>();
+
+        var options = Options();
+        options.AuthErrorBackoff = TimeSpan.FromMinutes(5);
+        options.IdleBackoff = TimeSpan.FromSeconds(5);
+
+        var worker = new AgentLoopWorker<Ping>(
+            bus,
+            new DelegateHandler(_ => AgentResult.Done()),
+            options,
+            logger,
+            delayAsync: (delay, ct) =>
+            {
+                recordedDelays.Add(delay);
+                if (recordedDelays.Count >= 4)
+                {
+                    fourDelaysRecorded.TrySetResult();
+                    return Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                }
+
+                return Task.CompletedTask;
+            });
+
+        await worker.StartAsync(CancellationToken.None);
+        var winner = await Task.WhenAny(fourDelaysRecorded.Task, Task.Delay(TimeSpan.FromSeconds(5)));
+        await worker.StopAsync(CancellationToken.None);
+
+        Assert.AreSame(fourDelaysRecorded.Task, winner, "Expected four loop delays to be recorded.");
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                TimeSpan.FromMinutes(5),
+                TimeSpan.FromMinutes(5),
+                TimeSpan.FromSeconds(5),
+                TimeSpan.FromMinutes(5),
+            },
+            recordedDelays);
+
+        var authLogs = logger.Entries
+            .Where(e => e.Level is LogLevel.Error or LogLevel.Warning)
+            .ToList();
+        Assert.HasCount(3, authLogs, "Expected 3 auth failure logs across 3 auth failures.");
+        Assert.AreEqual(LogLevel.Error, authLogs[0].Level, "First auth failure must log at Error.");
+        Assert.IsNotNull(authLogs[0].Exception, "First auth failure should include the exception.");
+        Assert.AreEqual(LogLevel.Warning, authLogs[1].Level, "Consecutive identical auth failure should log at Warning.");
+        Assert.IsNull(authLogs[1].Exception, "Repeated consecutive auth failure should not repeat the stack trace.");
+        Assert.AreEqual(LogLevel.Error, authLogs[2].Level, "Auth failure after a successful poll must log at Error again.");
+    }
+
+    private sealed class ScriptedReceiveGateway : IAgentBusGateway
+    {
+        private readonly Queue<Func<AgentReceivedMessage?>> _steps;
+
+        public ScriptedReceiveGateway(params Func<AgentReceivedMessage?>[] steps) =>
+            _steps = new Queue<Func<AgentReceivedMessage?>>(steps);
+
+        public Task SubscribeAsync(string eventTypeId, CancellationToken ct) => Task.CompletedTask;
+        public Task DefineEventTypeAsync(string eventTypeId, string jsonSchema, string? name, string? description, string? sessionKeyPath, CancellationToken ct) => Task.CompletedTask;
+        public Task PublishAsync(string eventTypeId, string payloadJson, string? sessionId, CancellationToken ct) => Task.CompletedTask;
+        public Task SettleAsync(HandoffCoordinates coordinates, bool success, string? result, string? errorText, string? errorType, CancellationToken ct) => Task.CompletedTask;
+
+        public Task<AgentReceivedMessage?> ReceiveAsync(string? eventTypeId, int waitSeconds, CancellationToken ct)
+        {
+            var next = _steps.Count > 0 ? _steps.Dequeue() : () => null;
+            return Task.FromResult(next());
+        }
+    }
+
+    private sealed class RecordingLogger<T> : ILogger<T>
+    {
+        public List<(LogLevel Level, Exception? Exception, string Message)> Entries { get; } = new();
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            Entries.Add((logLevel, exception, formatter(state, exception)));
+        }
     }
 
     private sealed class DelegateHandler : IAgentHandler<Ping>

@@ -17,16 +17,28 @@ internal sealed partial class AgentLoopWorker<TInput> : BackgroundService
     private readonly IAgentHandler<TInput> _handler;
     private readonly AgentOptions _options;
     private readonly ILogger<AgentLoopWorker<TInput>> _logger;
+    private readonly Func<TimeSpan, CancellationToken, Task> _delayAsync;
 
     // Guards DefineEventTypeAsync so the (idempotent) output schema definitions are attempted once.
     private bool _outputsDefined;
 
     public AgentLoopWorker(IAgentBusGateway bus, IAgentHandler<TInput> handler, AgentOptions options, ILogger<AgentLoopWorker<TInput>> logger)
+        : this(bus, handler, options, logger, delayAsync: null)
+    {
+    }
+
+    internal AgentLoopWorker(
+        IAgentBusGateway bus,
+        IAgentHandler<TInput> handler,
+        AgentOptions options,
+        ILogger<AgentLoopWorker<TInput>> logger,
+        Func<TimeSpan, CancellationToken, Task>? delayAsync)
     {
         _bus = bus;
         _handler = handler;
         _options = options;
         _logger = logger;
+        _delayAsync = delayAsync ?? (static (delay, ct) => Task.Delay(delay, ct));
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -40,7 +52,7 @@ internal sealed partial class AgentLoopWorker<TInput> : BackgroundService
             await _bus.SubscribeAsync(source, stoppingToken).ConfigureAwait(false);
             LogSubscribedTo(_logger, source);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
             return;
         }
@@ -49,29 +61,84 @@ internal sealed partial class AgentLoopWorker<TInput> : BackgroundService
             LogSubscribeToFailed(_logger, ex, source);
         }
 
+        var consecutiveErrors = 0;
+        HttpStatusCode? lastAuthFailureStatus = null;
+
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
                 var processed = await ProcessNextAsync(stoppingToken).ConfigureAwait(false);
+                consecutiveErrors = 0;
+                lastAuthFailureStatus = null;
                 if (!processed)
                 {
                     // Nothing parked: back off briefly so an idle agent doesn't poll the receive
                     // endpoint back-to-back. A successful receive skips this and loops immediately.
-                    await Task.Delay(_options.IdleBackoff, stoppingToken).ConfigureAwait(false);
+                    await _delayAsync(_options.IdleBackoff, stoppingToken).ConfigureAwait(false);
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
                 break;
             }
             catch (Exception ex)
             {
-                LogAgentLoopIterationFailed(_logger, ex);
-                try { await Task.Delay(_options.ErrorBackoff, stoppingToken).ConfigureAwait(false); }
-                catch (OperationCanceledException) { break; }
+                TimeSpan delay;
+                if (IsAuthFailure(ex, out var authStatus))
+                {
+                    delay = _options.AuthErrorBackoff > TimeSpan.Zero ? _options.AuthErrorBackoff : TimeSpan.Zero;
+                    if (lastAuthFailureStatus != authStatus)
+                    {
+                        LogAgentAuthFailed(_logger, ex, (int)authStatus, delay);
+                        lastAuthFailureStatus = authStatus;
+                    }
+                    else
+                    {
+                        LogAgentAuthStillFailing(_logger, (int)authStatus, delay);
+                    }
+                }
+                else
+                {
+                    lastAuthFailureStatus = null;
+                    consecutiveErrors++;
+                    delay = ComputeErrorBackoff(consecutiveErrors, _options.ErrorBackoff, _options.MaxErrorBackoff);
+                    LogAgentLoopIterationFailed(_logger, ex, consecutiveErrors, delay);
+                }
+
+                try { await _delayAsync(delay, stoppingToken).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             }
         }
+    }
+
+    internal static bool IsAuthFailure(Exception exception, out HttpStatusCode statusCode)
+    {
+        if (exception is HttpRequestException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden } httpEx)
+        {
+            statusCode = httpEx.StatusCode.Value;
+            return true;
+        }
+
+        statusCode = default;
+        return false;
+    }
+
+    internal static TimeSpan ComputeErrorBackoff(int consecutiveErrors, TimeSpan baseBackoff, TimeSpan maxBackoff)
+    {
+        if (baseBackoff <= TimeSpan.Zero)
+            return TimeSpan.Zero;
+
+        var effectiveMax = maxBackoff >= baseBackoff ? maxBackoff : baseBackoff;
+        if (consecutiveErrors <= 1)
+            return baseBackoff;
+
+        var exponent = Math.Min(consecutiveErrors - 1, 30);
+        var scaledMs = baseBackoff.TotalMilliseconds * Math.Pow(2, exponent);
+        if (scaledMs >= effectiveMax.TotalMilliseconds || double.IsInfinity(scaledMs) || double.IsNaN(scaledMs))
+            return effectiveMax;
+
+        return TimeSpan.FromMilliseconds(scaledMs);
     }
 
     /// <summary>
@@ -164,8 +231,14 @@ internal sealed partial class AgentLoopWorker<TInput> : BackgroundService
     [LoggerMessage(Level = LogLevel.Warning, Message = "Subscribe to {EventTypeId} failed; continuing with explicit-type receive.")]
     private static partial void LogSubscribeToFailed(ILogger logger, Exception exception, string eventTypeId);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Agent loop iteration failed; backing off before retry.")]
-    private static partial void LogAgentLoopIterationFailed(ILogger logger, Exception exception);
+    [LoggerMessage(Level = LogLevel.Error, Message = "Agent loop iteration failed (consecutive errors: {ConsecutiveErrors}); backing off for {Backoff} before retry.")]
+    private static partial void LogAgentLoopIterationFailed(ILogger logger, Exception exception, int consecutiveErrors, TimeSpan backoff);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Agent authentication/authorization failed (HTTP {StatusCode}); backing off for {Backoff} before retry.")]
+    private static partial void LogAgentAuthFailed(ILogger logger, Exception exception, int statusCode, TimeSpan backoff);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Agent authentication/authorization still failing (HTTP {StatusCode}); backing off for {Backoff} before retry.")]
+    private static partial void LogAgentAuthStillFailing(ILogger logger, int statusCode, TimeSpan backoff);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Received {EventTypeId} event {EventId} on session {SessionId}.")]
     private static partial void LogReceivedEventOnSession(ILogger logger, string eventTypeId, string eventId, string sessionId);
