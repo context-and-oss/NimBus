@@ -414,8 +414,9 @@ alert mail off; they never stop the Resolver.
 
 **Locally**, both Aspire AppHosts (`src/NimBus.AppHost` and the CRM/ERP demo) start a
 [Mailpit](https://mailpit.axllent.org/) container and point the Resolver and the WebApp at it. Mailpit accepts
-every message, so any address works; open the `mailpit` resource's URL in the Aspire dashboard to
-read the mail.
+every message, so any address works; open the Mailpit resource's URL in the Aspire dashboard
+(`mailpit` in `src/NimBus.AppHost`, `nimbus-mailpit` in the demo, which adds it with
+`AddNimBus(...).WithAlertMail()`) to read the mail.
 
 **In Azure**, pass the alert mail options to `nb setup` or `nb infra apply`, with the SMTP
 password in `NIMBUS_ALERT_MAIL_SMTP_PASSWORD`:

@@ -64,3 +64,25 @@ Baseline: master `7a07d966`. Branch: `feat/aspire-add-nimbus`.
 - The app-model tests cover the spec's §4 list. A live `aspire run` against packed packages needs
   the tool packages on a feed; if it cannot run on agentvm01, the PR says so.
 - `npm --prefix website run build` for the docs changes.
+
+## Review follow-up (Codex `$review-change`, 2026-12-09)
+
+Codex reviewed `ef3bb3f7` statically (its sandbox cannot start on agentvm01). Fixed, each with a
+regression test that fails on `ef3bb3f7`:
+
+- Identity given the default store's database explicitly lost it on `WithCosmosStore`. The swap
+  now keeps those resources and the WebApp's wait on them; `WithSqlServerStore()` reuses them.
+- Validation ran after the change, so a rejected call (`WithCosmosStore`, `WithIdentity`,
+  `WithMcp`, `WithReference(o => o.Database())`, `AddEndpoint`) left the model half-changed.
+  `NimBusResource.EnsureValid` now checks the proposed settings first.
+- Passing the current Service Bus or store again dropped ownership of the defaults; it is now a
+  no-op.
+- A wait on a removed default other than the connection string (for example `nimbus-sql`) was
+  dropped; it now moves to the replacement with its wait type.
+- Identity now sets `EnableLocalDevAuthentication=false` explicitly.
+- The spec's full example used `WithWebAppPorts(https:, http:)`; the spec now uses the shipped
+  `httpsPort`/`httpPort` names, and a test compiles the example.
+
+Not changed: `nimbus-db` stays under `nimbus-sql` (Aspire's hierarchy, now recorded in §3.1); the
+`Aspire.Hosting` namespace matches the existing hosting extensions; the test-helper wrappers keep
+the existing tests unchanged.

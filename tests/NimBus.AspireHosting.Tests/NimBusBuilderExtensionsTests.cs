@@ -6,6 +6,9 @@ using System.Linq;
 using System.Threading.Tasks;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Options;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.AspireHosting.Tests;
@@ -163,8 +166,9 @@ public sealed class NimBusBuilderExtensionsTests
         Assert.AreEqual("https://agents.example", environment["NimBus__Mcp__AllowedOrigins__0"]);
         Assert.IsFalse(environment.ContainsKey("NimBus__Mcp__EnableForLocalDevelopment"));
 
-        // Identity replaces the sign-in bypass and keeps its users in the stack's SQL database.
-        Assert.IsFalse(environment.ContainsKey("EnableLocalDevAuthentication"));
+        // Identity switches the sign-in bypass off explicitly, so no other setting can leave it on, and
+        // keeps its users in the stack's SQL database.
+        Assert.AreEqual("false", environment["EnableLocalDevAuthentication"]);
         Assert.AreEqual("{nimbus-db.connectionString}", environment["NimBusIdentity__ConnectionString"]);
         Assert.AreEqual("admin@local", environment["NimBusIdentity__Bootstrap__Email"]);
         Assert.AreEqual("{admin-password.value}", environment["NimBusIdentity__Bootstrap__Password"]);
@@ -265,6 +269,318 @@ public sealed class NimBusBuilderExtensionsTests
         Assert.AreEqual(NimBusStoreProvider.SqlServer, nimbus.Resource.StoreProvider);
         Assert.IsTrue(AppModel.WaitsFor(nimbus.Resource.WebApp.Resource, "shared-db"));
         Assert.IsFalse(AppModel.WaitsFor(nimbus.Resource.WebApp.Resource, "cosmos"));
+    }
+
+    [TestMethod]
+    public async Task IdentityOnTheDefaultDatabase_KeepsIt_WhenTheStoreMovesToCosmos()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var password = builder.AddParameter("admin-password", secret: true);
+        var cosmos = builder.AddConnectionString("cosmos");
+        var nimbus = AddStack(builder);
+
+        nimbus.WithIdentity("admin@local", password, nimbus.Resource.Store).WithCosmosStore(cosmos);
+
+        Assert.IsTrue(builder.Resources.Any(r => r.Name == "nimbus-sql"), "Identity's SQL Server stays.");
+        Assert.IsTrue(builder.Resources.Any(r => r.Name == "nimbus-db"), "Identity's database stays.");
+        var webApp = await AppModel.EnvironmentOf(nimbus.Resource.WebApp.Resource);
+        Assert.AreEqual("cosmos", webApp["NimBus__StorageProvider"]);
+        Assert.AreEqual("{nimbus-db.connectionString}", webApp["NimBusIdentity__ConnectionString"]);
+        Assert.IsTrue(AppModel.WaitsFor(nimbus.Resource.WebApp.Resource, "nimbus-db"), "The WebApp still waits for Identity's database.");
+        Assert.IsTrue(AppModel.WaitsFor(nimbus.Resource.WebApp.Resource, "cosmos"));
+        Assert.IsFalse(AppModel.WaitsFor(nimbus.Resource.Resolver.Resource, "nimbus-db"), "The Resolver only needs the store.");
+
+        // Back to the default SQL store: the kept container becomes the store again, not a second one.
+        nimbus.WithSqlServerStore();
+
+        Assert.AreEqual(1, builder.Resources.Count(r => r.Name == "nimbus-sql"));
+        Assert.AreEqual(NimBusStoreProvider.SqlServer, nimbus.Resource.StoreProvider);
+        Assert.IsTrue(AppModel.WaitsFor(nimbus.Resource.Resolver.Resource, "nimbus-db"));
+        Assert.IsFalse(AppModel.WaitsFor(nimbus.Resource.Resolver.Resource, "cosmos"));
+    }
+
+    [TestMethod]
+    public async Task ARejectedCall_LeavesTheStackAsItWas()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var password = builder.AddParameter("admin-password", secret: true);
+        var tenant = builder.AddParameter("mcp-tenant");
+        var client = builder.AddParameter("mcp-client");
+        var cosmos = builder.AddConnectionString("cosmos");
+        var nimbus = AddStack(builder).WithMcp();
+        builder.AddExecutable("billing", "dotnet", ".").WithReference(nimbus, o => o.Database());
+
+        Assert.ThrowsExactly<InvalidOperationException>(() => nimbus.WithCosmosStore(cosmos));
+        Assert.ThrowsExactly<InvalidOperationException>(() => nimbus.WithIdentity("admin@local", password));
+        Assert.ThrowsExactly<InvalidOperationException>(() => nimbus.WithMcp(o => o.Entra(tenant, client)));
+
+        Assert.AreEqual(NimBusStoreProvider.SqlServer, nimbus.Resource.StoreProvider);
+        Assert.IsTrue(builder.Resources.Any(r => r.Name == "nimbus-db"), "The SQL store was not removed.");
+        Assert.IsTrue(AppModel.WaitsFor(nimbus.Resource.Resolver.Resource, "nimbus-db"));
+        Assert.IsFalse(AppModel.WaitsFor(nimbus.Resource.Resolver.Resource, "cosmos"));
+        var webApp = await AppModel.EnvironmentOf(nimbus.Resource.WebApp.Resource);
+        Assert.AreEqual("true", webApp["EnableLocalDevAuthentication"], "Identity was not applied.");
+        Assert.AreEqual("true", webApp["NimBus__Mcp__EnableForLocalDevelopment"], "Local MCP was kept.");
+        Assert.IsFalse(webApp.ContainsKey("NimBus__Mcp__Entra__TenantId"));
+    }
+
+    [TestMethod]
+    public void ARejectedEndpoint_IsNotAddedOrConnected()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var cosmos = builder.AddConnectionString("cosmos");
+        var nimbus = AddStack(builder).WithCosmosStore(cosmos);
+        var executable = builder.AddExecutable("reporting", "dotnet", ".");
+
+        Assert.ThrowsExactly<InvalidOperationException>(() => nimbus.AddEndpoint("billing", "../Billing/Billing.csproj", o => o.Database()));
+        Assert.ThrowsExactly<InvalidOperationException>(() => executable.WithReference(nimbus, o => o.Database()));
+
+        Assert.IsFalse(builder.Resources.Any(r => r.Name == "billing"));
+        Assert.IsFalse(executable.Resource.Annotations.OfType<WaitAnnotation>().Any());
+        Assert.IsFalse(executable.Resource.Annotations.OfType<EnvironmentCallbackAnnotation>().Any());
+        Assert.AreEqual(0, nimbus.Resource.DatabaseConsumers);
+    }
+
+    [TestMethod]
+    public void ReapplyingTheCurrentServiceBusOrStore_KeepsTheDefaults()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var cosmos = builder.AddConnectionString("cosmos");
+        var nimbus = AddStack(builder);
+
+        nimbus.WithServiceBus(nimbus.Resource.ServiceBus).WithServiceBusEmulator(port: 5672);
+        nimbus.WithSqlServerStore(nimbus.Resource.Store).WithCosmosStore(cosmos);
+
+        var emulator = builder.Resources.Single(r => r.Name == "nimbus-servicebus-emulator");
+        Assert.AreEqual(5672, emulator.Annotations.OfType<EndpointAnnotation>().Single(e => e.Name == "tcp").Port);
+        Assert.IsFalse(
+            builder.Resources.Any(r => r.Name is "nimbus-sql" or "nimbus-db"),
+            "The default SQL Server still belonged to the stack, so the Cosmos swap removed it.");
+    }
+
+    [TestMethod]
+    public void ASwap_MovesAWaitOnTheDefaultServer_ToTheReplacement()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var nimbus = AddStack(builder);
+        var server = builder.CreateResourceBuilder(Resource(builder, "nimbus-sql"));
+        var reporting = builder.AddExecutable("reporting", "dotnet", ".").WaitForCompletion(server);
+        var database = builder.AddConnectionString("shared-db");
+
+        nimbus.WithSqlServerStore(database);
+
+        Assert.IsFalse(AppModel.WaitsFor(reporting.Resource, "nimbus-sql"));
+        Assert.IsTrue(WaitsForCompletion(reporting.Resource, "shared-db"), "The wait moves with its wait type.");
+    }
+
+    [TestMethod]
+    public void TheSpecsFullExample_Builds()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var sbConnection = builder.AddConnectionString("servicebus");
+        var cosmos = builder.AddConnectionString("cosmos");
+
+        var nimbus = builder.AddNimBus<SamplePlatform>("nimbus")
+            .WithServiceBus(sbConnection)
+            .WithCosmosStore(cosmos)
+            .WithWebAppPorts(httpsPort: 18443, httpPort: 18080)
+            .WithAlertMail()
+            .WithMcp();
+
+        var adapter = builder.AddExecutable("erp-adapter", "func", ".").WithReference(nimbus);
+
+        Assert.IsTrue(WaitsForCompletion(adapter.Resource, "nimbus-topology"));
+        Assert.IsFalse(builder.Resources.Any(r => r.Name is "nimbus-servicebus" or "nimbus-sql" or "nimbus-db"));
+    }
+
+    [TestMethod]
+    public async Task WithTopology_AdoptsAProvisioner_AndEverythingWaitsForIt()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var nimbus = AddStack(builder);
+        var endpoint = builder.AddExecutable("billing", "dotnet", ".").WithReference(nimbus);
+        var provisioner = builder.AddExecutable("provisioner", "dotnet", ".");
+
+        nimbus.WithTopology(provisioner);
+
+        Assert.IsFalse(builder.Resources.Any(r => r.Name == "nimbus-topology"), "The tool it replaces is removed.");
+        Assert.AreSame(provisioner.Resource, nimbus.Resource.Topology.Resource);
+        Assert.IsTrue(IsChildOf(provisioner.Resource, nimbus.Resource));
+        Assert.IsTrue(AppModel.WaitsFor(provisioner.Resource, "nimbus-servicebus"));
+        foreach (var waiter in new[] { nimbus.Resource.WebApp.Resource, nimbus.Resource.Resolver.Resource, endpoint.Resource })
+        {
+            Assert.IsTrue(WaitsForCompletion(waiter, "provisioner"), $"{waiter.Name} should wait for the provisioner.");
+            Assert.IsFalse(AppModel.WaitsFor(waiter, "nimbus-topology"));
+        }
+
+        var environment = await AppModel.EnvironmentOf(provisioner.Resource);
+        Assert.AreEqual("{nimbus-servicebus.connectionString}", environment["ConnectionStrings__servicebus"]);
+        Assert.AreEqual("{nimbus-servicebus.connectionString}", environment["AzureServiceBus_ConnectionString"]);
+    }
+
+    [TestMethod]
+    public async Task WithResolver_AdoptsAProject_KeepingItsName()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var nimbus = AddStack(builder);
+        // A ProjectResource, like the Azure Functions Resolver, is not an executable.
+        var resolver = builder.AddResource(new ProjectResource("resolver"));
+
+        nimbus.WithResolver(resolver);
+
+        Assert.IsFalse(builder.Resources.Any(r => r.Name == "nimbus-resolver"));
+        Assert.IsTrue(IsChildOf(resolver.Resource, nimbus.Resource));
+        Assert.IsTrue(AppModel.WaitsFor(resolver.Resource, "nimbus-servicebus"));
+        Assert.IsTrue(AppModel.WaitsFor(resolver.Resource, "nimbus-db"));
+        Assert.IsTrue(WaitsForCompletion(resolver.Resource, "nimbus-topology"));
+
+        var environment = await AppModel.EnvironmentOf(resolver.Resource);
+        Assert.AreEqual("{nimbus-servicebus.connectionString}", environment["AzureWebJobsServiceBus"]);
+        Assert.AreEqual("{nimbus-db.connectionString}", environment["ConnectionStrings__sqlserver"]);
+        Assert.AreEqual("{nimbus-webapp.bindings.http.url}", environment["NimBus__Flow__WebAppUrl"]);
+    }
+
+    [TestMethod]
+    public async Task WithWebApp_AdoptsAProject_AndTheResolverAndMcpFollowIt()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var webApp = builder.AddResource(new ProjectResource("nimbus-ops"))
+            .WithHttpsEndpoint(name: "https")
+            .WithHttpEndpoint(name: "http");
+
+        var nimbus = AddStack(builder).WithMcp().WithWebApp(webApp).WithWebAppPorts(httpsPort: 18443, httpPort: 18080);
+
+        Assert.IsFalse(builder.Resources.Any(r => r.Name == "nimbus-webapp"));
+        Assert.IsTrue(IsChildOf(webApp.Resource, nimbus.Resource));
+        Assert.IsTrue(WaitsForCompletion(webApp.Resource, "nimbus-topology"));
+        Assert.AreEqual(18443, webApp.Resource.Annotations.OfType<EndpointAnnotation>().Single(e => e.Name == "https").Port);
+
+        var environment = await AppModel.EnvironmentOf(webApp.Resource);
+        Assert.AreEqual(PlatformType, environment["NimBus__PlatformType"]);
+        Assert.AreEqual("true", environment["NimBus__Mcp__EnableForLocalDevelopment"]);
+        Assert.AreEqual("true", environment["EnableLocalDevAuthentication"]);
+        var resolver = await AppModel.EnvironmentOf(nimbus.Resource.Resolver.Resource);
+        Assert.AreEqual("{nimbus-ops.bindings.http.url}", resolver["NimBus__Flow__WebAppUrl"]);
+
+        var urls = await UrlsOf(webApp.Resource, httpsPort: 18443);
+        Assert.IsTrue(urls.Any(url => url.DisplayText == "MCP" && url.Url == "https://localhost:18443/mcp"));
+    }
+
+    [TestMethod]
+    public void WithWebApp_NeedsHttpsAndHttpEndpoints()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var nimbus = AddStack(builder);
+        var webApp = builder.AddExecutable("nimbus-ops", "dotnet", ".").WithHttpEndpoint(name: "http");
+
+        Assert.ThrowsExactly<InvalidOperationException>(() => nimbus.WithWebApp(webApp));
+
+        Assert.IsTrue(builder.Resources.Any(r => r.Name == "nimbus-webapp"), "A rejected WebApp changes nothing.");
+        Assert.IsFalse(IsChildOf(webApp.Resource, nimbus.Resource));
+    }
+
+    [TestMethod]
+    public void ReplacingAnAdoptedChild_TakesTheStackOffIt_AndKeepsIt()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var nimbus = AddStack(builder);
+        var first = builder.AddExecutable("resolver-a", "dotnet", ".");
+        var annotationsBefore = first.Resource.Annotations.Count;
+        var second = builder.AddExecutable("resolver-b", "dotnet", ".");
+
+        nimbus.WithResolver(first).WithResolver(second);
+
+        Assert.IsTrue(builder.Resources.Contains(first.Resource), "A resource the developer added is never removed.");
+        Assert.AreEqual(annotationsBefore, first.Resource.Annotations.Count, "Everything the stack added to it is gone.");
+        Assert.IsTrue(IsChildOf(second.Resource, nimbus.Resource));
+    }
+
+    [TestMethod]
+    public void AnAdoptedWebApp_WaitsForIdentitysDatabase()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var password = builder.AddParameter("admin-password", secret: true);
+        var identityDb = builder.AddConnectionString("identity-db");
+        var webApp = builder.AddResource(new ProjectResource("nimbus-ops"))
+            .WithHttpsEndpoint(name: "https")
+            .WithHttpEndpoint(name: "http");
+
+        AddStack(builder).WithIdentity("admin@local", password, identityDb).WithWebApp(webApp);
+
+        Assert.IsTrue(AppModel.WaitsFor(webApp.Resource, "identity-db"));
+    }
+
+    [TestMethod]
+    public void BringingBackTheDefaults_RegistersEachHealthCheckOnce()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var serviceBus = builder.AddConnectionString("servicebus");
+        var cosmos = builder.AddConnectionString("cosmos");
+
+        AddStack(builder)
+            .WithServiceBus(serviceBus).WithServiceBusEmulator(port: 5672)
+            .WithCosmosStore(cosmos).WithSqlServerStore();
+
+        using var app = builder.Build();
+        // Resolving the service builds its options, which throws on duplicate names.
+        _ = app.Services.GetRequiredService<HealthCheckService>();
+        var names = app.Services.GetRequiredService<IOptions<HealthCheckServiceOptions>>().Value.Registrations.Select(r => r.Name).ToList();
+        foreach (var check in new[] { "nimbus-servicebus-emulator-readiness", "nimbus-sql_check", "nimbus-db_check" })
+        {
+            Assert.AreEqual(1, names.Count(name => name == check), $"{check} should be registered once.");
+        }
+    }
+
+    [TestMethod]
+    public void WithWebAppPorts_FollowsTheWebApp_WhicheverComesFirst()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var first = builder.AddResource(new ProjectResource("ops-a")).WithHttpsEndpoint(name: "https", port: 7001).WithHttpEndpoint(name: "http");
+        var second = builder.AddResource(new ProjectResource("ops-b")).WithHttpsEndpoint(name: "https").WithHttpEndpoint(name: "http");
+
+        AddStack(builder).WithWebAppPorts(httpsPort: 18443, httpPort: 18080).WithWebApp(first).WithWebApp(second);
+
+        Assert.AreEqual(18443, Endpoint(second.Resource, "https").Port);
+        Assert.AreEqual(18080, Endpoint(second.Resource, "http").Port);
+        Assert.AreEqual(7001, Endpoint(first.Resource, "https").Port, "A replaced WebApp gets its own port back.");
+        Assert.IsNull(Endpoint(first.Resource, "http").Port);
+    }
+
+    [TestMethod]
+    public async Task AReplacedWebApp_NoLongerLogsTheMcpHint()
+    {
+        var builder = DistributedApplication.CreateBuilder();
+        var first = builder.AddResource(new ProjectResource("ops-a")).WithHttpsEndpoint(name: "https").WithHttpEndpoint(name: "http");
+        var second = builder.AddResource(new ProjectResource("ops-b")).WithHttpsEndpoint(name: "https").WithHttpEndpoint(name: "http");
+        builder.AddNimBus("nimbus", PlatformAssembly, PlatformType).WithMcp().WithWebApp(first).WithWebApp(second);
+        using var app = builder.Build();
+
+        // ops-b's endpoints are not allocated: a hint for it would throw. ops-a is no longer the WebApp.
+        await builder.Eventing.PublishAsync(new ResourceReadyEvent(first.Resource, app.Services));
+    }
+
+    [TestMethod]
+    public void ReplacingAnAdoptedChild_TakesOffTheWaitsTheStackAddedLater()
+    {
+        var builder = AppModel.CreateBuilder("5.9.0");
+        var password = builder.AddParameter("admin-password", secret: true);
+        var serviceBus = builder.AddConnectionString("servicebus");
+        var identityDb = builder.AddConnectionString("identity-db");
+        var resolver = builder.AddExecutable("resolver-a", "dotnet", ".");
+        var webApp = builder.AddExecutable("ops-a", "dotnet", ".").WithHttpsEndpoint(name: "https").WithHttpEndpoint(name: "http");
+        var ownWait = builder.AddConnectionString("own-dependency");
+        resolver.WaitFor(ownWait);
+
+        var nimbus = AddStack(builder).WithResolver(resolver).WithWebApp(webApp)
+            .WithServiceBus(serviceBus)                          // rewrites the stack's waits on both
+            .WithIdentity("admin@local", password, identityDb);  // adds one to the WebApp
+        nimbus.WithResolver(builder.AddExecutable("resolver-b", "dotnet", "."))
+            .WithWebApp(builder.AddExecutable("ops-b", "dotnet", ".").WithHttpsEndpoint(name: "https").WithHttpEndpoint(name: "http"));
+
+        Assert.IsFalse(resolver.Resource.Annotations.OfType<WaitAnnotation>().Any(w => w.Resource.Name != "own-dependency"),
+            "Only the developer's own wait stays on the replaced Resolver.");
+        Assert.IsTrue(AppModel.WaitsFor(resolver.Resource, "own-dependency"));
+        Assert.IsFalse(webApp.Resource.Annotations.OfType<WaitAnnotation>().Any(), "No stack wait stays on the replaced WebApp.");
     }
 
     [TestMethod]
@@ -425,6 +741,9 @@ public sealed class NimBusBuilderExtensionsTests
 
     private static IResourceBuilder<NimBusResource> AddStack(IDistributedApplicationBuilder builder) =>
         builder.AddNimBus("nimbus", PlatformAssembly, PlatformType);
+
+    private static EndpointAnnotation Endpoint(IResource resource, string name) =>
+        resource.Annotations.OfType<EndpointAnnotation>().Single(e => e.Name == name);
 
     private static IResource Resource(IDistributedApplicationBuilder builder, string name) =>
         builder.Resources.Single(r => r.Name == name);

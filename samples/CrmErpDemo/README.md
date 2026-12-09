@@ -372,7 +372,10 @@ Alternatively, run `aspire run` from `samples/CrmErpDemo`. The local
 AppHost. Its HTTPS dashboard is at `https://localhost:17080`; use the login link
 printed by Aspire, which includes the token for the current run.
 
-The Aspire dashboard opens automatically. Wait for `provisioner` to complete, then everything else turns green. On first start the SQL Server provider's DbUp migrations create the `nimbus` schema (`Messages`, `UnresolvedEvents`, `MessageAudits`, `EndpointSubscriptions`, `EndpointMetadata`, `Heartbeats`, `BlockedMessages`, `InvalidMessages` + metrics views). DbGate is on the dashboard if you want to browse them.
+The Aspire dashboard opens automatically. The NimBus resources (`nimbus-ops`, `resolver`, `provisioner` and
+`nimbus-mailpit`) are grouped under **nimbus**: the AppHost wires them with
+[`AddNimBus`](../../docs/building-adapters.md#run-a-local-stack-from-packages), handing the stack its own
+projects, and connects every endpoint with `WithReference(nimbus)`. Wait for `provisioner` to complete, then everything else turns green. On first start the SQL Server provider's DbUp migrations create the `nimbus` schema (`Messages`, `UnresolvedEvents`, `MessageAudits`, `EndpointSubscriptions`, `EndpointMetadata`, `Heartbeats`, `BlockedMessages`, `InvalidMessages` + metrics views). DbGate is on the dashboard if you want to browse them.
 
 To be explicit about the provider:
 
@@ -650,12 +653,12 @@ erp-web (Error mode / Service mode toggle)
 
 The Resolver also mails the people who subscribe on an endpoint's **Alerts** tab in nimbus-ops
 ([how it works](../../docs/notifications.md#endpoint-alerts-alerts-tab)). Locally it sends to the
-**mailpit** container, which catches every message, so any address works.
+**nimbus-mailpit** container, which catches every message, so any address works.
 
 1. In **nimbus-ops**, open **Endpoints → ErpEndpoint → Alerts** and subscribe an address
    (type *Mail*, frequency *Hourly*).
 2. Flip **Error mode** ON in **erp-web** and create an account in **crm-web**.
-3. Open **mailpit** from the Aspire dashboard: one mail arrives, `[NimBus] ErpEndpoint: … failed`,
+3. Open **nimbus-mailpit** from the Aspire dashboard: one mail arrives, `[NimBus] ErpEndpoint: … failed`,
    with links back to the event and the endpoint. Further failures within the hour send nothing.
 
 The Azure deployment has no Mailpit and leaves alert mail off.

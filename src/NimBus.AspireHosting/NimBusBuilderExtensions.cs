@@ -98,33 +98,18 @@ public static partial class NimBusBuilderExtensions
         resource.StoreProvider = NimBusStoreProvider.SqlServer;
         resource.DefaultStoreResources = storeDefaults;
 
-        resource.Topology = NimBusHostingExtensions
-            .AddTopologyTool(builder, $"{name}-topology", platformAssemblyPath, platformType, version)
-            .WithParentRelationship(nimbus)
-            .WithEnvironment(context => context.EnvironmentVariables["AzureServiceBus_ConnectionString"] =
-                resource.ServiceBus.Resource)
-            .WaitFor(serviceBus);
-        resource.Dependents.Add(resource.Topology.Resource);
-
-        resource.WebApp = NimBusHostingExtensions
-            .AddWebAppTool(builder, $"{name}-webapp", httpsPort: null, httpPort: null, version)
-            .WithParentRelationship(nimbus)
-            .WithEnvironment(resource.WriteWebAppEnvironment)
-            .WithUrls(context => AddMcpUrl(resource, context))
-            .WaitFor(serviceBus)
-            .WaitFor(store)
-            .WaitForCompletion(resource.Topology)
-            .OnResourceReady((_, readyEvent, _) => LogMcpHint(resource, readyEvent.Services));
-        resource.Dependents.Add(resource.WebApp.Resource);
-
-        resource.Resolver = NimBusHostingExtensions
-            .AddResolverTool(builder, $"{name}-resolver", version)
-            .WithParentRelationship(nimbus)
-            .WithEnvironment(resource.WriteResolverEnvironment)
-            .WaitFor(serviceBus)
-            .WaitFor(store)
-            .WaitForCompletion(resource.Topology);
-        resource.Dependents.Add(resource.Resolver.Resource);
+        // Topology first: the WebApp and the Resolver wait for it to complete.
+        resource.Topology = AttachTopology(nimbus, NimBusHostingExtensions
+            .AddTopologyTool(builder, $"{name}-topology", platformAssemblyPath, platformType, version));
+        resource.WebApp = AttachWebApp(nimbus, NimBusHostingExtensions
+            .AddWebAppTool(builder, $"{name}-webapp", httpsPort: null, httpPort: null, version));
+        resource.Resolver = AttachResolver(nimbus, NimBusHostingExtensions
+            .AddResolverTool(builder, $"{name}-resolver", version));
+        foreach (var child in new IResource[] { resource.Topology.Resource, resource.WebApp.Resource, resource.Resolver.Resource })
+        {
+            resource.OwnedChildren.Add(child);
+            resource.Dependents.Add(child);
+        }
 
         nimbus.OnInitializeResource((_, initializeEvent, _) =>
         {
@@ -158,8 +143,8 @@ public static partial class NimBusBuilderExtensions
 
         var options = new NimBusMcpOptions();
         configure?.Invoke(options);
+        nimbus.Resource.EnsureValid(mcp: options);
         nimbus.Resource.Mcp = options;
-        nimbus.Resource.Validate();
         return nimbus;
     }
 
@@ -217,9 +202,16 @@ public static partial class NimBusBuilderExtensions
         ArgumentNullException.ThrowIfNull(nimbus);
 
         var resource = nimbus.Resource;
+        resource.EnsureValid(storeProvider: NimBusStoreProvider.SqlServer);
         if (database is not null)
         {
             resource.SwapStore(database, NimBusStoreProvider.SqlServer, replacementDefaults: []);
+        }
+        else if (resource.RetainedStore is { } retained)
+        {
+            // The default store a swap kept for Identity becomes the store again.
+            resource.RetainedStore = null;
+            resource.SwapStore(retained.Store, NimBusStoreProvider.SqlServer, retained.Created);
         }
         else if (resource.StoreProvider != NimBusStoreProvider.SqlServer || resource.DefaultStoreResources.Count == 0)
         {
@@ -227,16 +219,19 @@ public static partial class NimBusBuilderExtensions
             resource.SwapStore(store, NimBusStoreProvider.SqlServer, defaults);
         }
 
-        resource.Validate();
         return nimbus;
     }
 
-    /// <summary>Uses Cosmos DB as the message store instead of SQL Server; the SQL Server container is removed.</summary>
+    /// <summary>
+    /// Uses Cosmos DB as the message store instead of SQL Server. The SQL Server container is removed,
+    /// unless Identity keeps its users in it.
+    /// </summary>
     /// <param name="nimbus">The NimBus stack.</param>
     /// <param name="cosmos">The Cosmos DB connection string.</param>
     /// <returns>The stack, for chaining.</returns>
     /// <exception cref="InvalidOperationException">
-    /// An endpoint references the NimBus database, or Identity uses the store's database.
+    /// An endpoint references the NimBus database, or Identity uses the store's database without
+    /// having been given it explicitly.
     /// </exception>
     public static IResourceBuilder<NimBusResource> WithCosmosStore(
         this IResourceBuilder<NimBusResource> nimbus,
@@ -245,8 +240,8 @@ public static partial class NimBusBuilderExtensions
         ArgumentNullException.ThrowIfNull(nimbus);
         ArgumentNullException.ThrowIfNull(cosmos);
 
+        nimbus.Resource.EnsureValid(storeProvider: NimBusStoreProvider.CosmosDb);
         nimbus.Resource.SwapStore(cosmos, NimBusStoreProvider.CosmosDb, replacementDefaults: []);
-        nimbus.Resource.Validate();
         return nimbus;
     }
 
@@ -264,9 +259,9 @@ public static partial class NimBusBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(nimbus);
 
-        var endpoints = nimbus.Resource.WebApp.Resource.Annotations.OfType<EndpointAnnotation>().ToList();
-        endpoints.Single(e => e.Name == "https").Port = httpsPort;
-        endpoints.Single(e => e.Name == "http").Port = httpPort;
+        // Kept on the stack, so a WebApp given later with WithWebApp(resource) gets them too.
+        nimbus.Resource.WebAppPorts = (httpsPort, httpPort);
+        nimbus.Resource.ApplyWebAppPorts(nimbus.Resource.WebApp.Resource);
         return nimbus;
     }
 
@@ -278,8 +273,9 @@ public static partial class NimBusBuilderExtensions
     /// <param name="adminEmail">The bootstrapped administrator's email address.</param>
     /// <param name="adminPassword">The administrator's password, as a secret parameter.</param>
     /// <param name="database">
-    /// The SQL Server database Identity keeps its users in, or <c>null</c> for the stack's own SQL
-    /// Server store.
+    /// The SQL Server database Identity keeps its users in, or <c>null</c> for whichever SQL Server
+    /// database is the store. Pass <c>nimbus.Resource.Store</c> to keep the current store's database
+    /// for Identity even after a later <see cref="WithCosmosStore"/>.
     /// </param>
     /// <returns>The stack, for chaining.</returns>
     /// <exception cref="InvalidOperationException">
@@ -295,11 +291,11 @@ public static partial class NimBusBuilderExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(adminEmail);
         ArgumentNullException.ThrowIfNull(adminPassword);
 
-        nimbus.Resource.Identity = new NimBusIdentitySettings(adminEmail, adminPassword, database);
-        if (database is not null)
-            nimbus.Resource.WebApp.WaitFor(database);
+        var identity = new NimBusIdentitySettings(adminEmail, adminPassword, database);
+        nimbus.Resource.EnsureValid(identity: identity);
+        nimbus.Resource.Identity = identity;
+        nimbus.Resource.WaitForIdentityDatabase(nimbus.Resource.WebApp.Resource);
 
-        nimbus.Resource.Validate();
         return nimbus;
     }
 
@@ -322,13 +318,117 @@ public static partial class NimBusBuilderExtensions
         return nimbus;
     }
 
+    /// <summary>
+    /// Uses <paramref name="topology"/> to provision the topology instead of <c>nb topology apply</c>,
+    /// for example a provisioner of your own that also creates entities outside the platform
+    /// catalog. The WebApp, the Resolver and every endpoint wait for it to complete.
+    /// </summary>
+    /// <typeparam name="T">The provisioner's resource type, such as a project.</typeparam>
+    /// <param name="nimbus">The NimBus stack.</param>
+    /// <param name="topology">A resource that provisions the topology, then exits.</param>
+    /// <returns>The stack, for chaining.</returns>
+    /// <remarks>
+    /// The stack groups it under itself, waits it for the Service Bus, and gives it the Service Bus as
+    /// <c>ConnectionStrings__servicebus</c>, <c>AzureWebJobsServiceBus</c> and
+    /// <c>AzureServiceBus_ConnectionString</c>. Its name and everything else stay yours.
+    /// </remarks>
+    public static IResourceBuilder<NimBusResource> WithTopology<T>(
+        this IResourceBuilder<NimBusResource> nimbus,
+        IResourceBuilder<T> topology)
+        where T : IResourceWithEnvironment, IResourceWithWaitSupport
+    {
+        ArgumentNullException.ThrowIfNull(nimbus);
+        ArgumentNullException.ThrowIfNull(topology);
+
+        var resource = nimbus.Resource;
+        if (ReferenceEquals(resource.Topology.Resource, topology.Resource))
+            return nimbus;
+
+        var current = resource.Topology.Resource;
+        resource.Topology = Adopt(resource, topology, () => AttachTopology(nimbus, topology));
+        resource.SwapChild(current, topology.Resource);
+        return nimbus;
+    }
+
+    /// <summary>
+    /// Uses <paramref name="resolver"/> as the Resolver instead of the tool, for example the Resolver
+    /// project run from source, or its Azure Functions host.
+    /// </summary>
+    /// <typeparam name="T">The Resolver's resource type, such as a project or an Azure Functions project.</typeparam>
+    /// <param name="nimbus">The NimBus stack.</param>
+    /// <param name="resolver">The Resolver resource.</param>
+    /// <returns>The stack, for chaining.</returns>
+    /// <remarks>
+    /// The stack groups it under itself, waits it for the Service Bus, the store and the topology,
+    /// and writes the same settings the tool gets: the Service Bus, the store, alert mail and the
+    /// WebApp's URL. Its name, its <c>ResolverId</c> and everything else stay yours.
+    /// </remarks>
+    public static IResourceBuilder<NimBusResource> WithResolver<T>(
+        this IResourceBuilder<NimBusResource> nimbus,
+        IResourceBuilder<T> resolver)
+        where T : IResourceWithEnvironment, IResourceWithWaitSupport
+    {
+        ArgumentNullException.ThrowIfNull(nimbus);
+        ArgumentNullException.ThrowIfNull(resolver);
+
+        var resource = nimbus.Resource;
+        if (ReferenceEquals(resource.Resolver.Resource, resolver.Resource))
+            return nimbus;
+
+        var current = resource.Resolver.Resource;
+        resource.Resolver = Adopt(resource, resolver, () => AttachResolver(nimbus, resolver));
+        resource.SwapChild(current, resolver.Resource);
+        return nimbus;
+    }
+
+    /// <summary>
+    /// Uses <paramref name="webApp"/> as the WebApp instead of the tool, for example the WebApp
+    /// project run from source.
+    /// </summary>
+    /// <typeparam name="T">The WebApp's resource type, such as a project.</typeparam>
+    /// <param name="nimbus">The NimBus stack.</param>
+    /// <param name="webApp">The WebApp resource. It needs endpoints named <c>https</c> and <c>http</c>.</param>
+    /// <returns>The stack, for chaining.</returns>
+    /// <exception cref="InvalidOperationException"><paramref name="webApp"/> has no <c>https</c> or no <c>http</c> endpoint.</exception>
+    /// <remarks>
+    /// The stack groups it under itself, waits it for the Service Bus, the store and the topology,
+    /// and writes the same settings the tool gets: the platform, the Service Bus, the store, the
+    /// sign-in mode, MCP and alert mail. Its name and everything else stay yours.
+    /// </remarks>
+    public static IResourceBuilder<NimBusResource> WithWebApp<T>(
+        this IResourceBuilder<NimBusResource> nimbus,
+        IResourceBuilder<T> webApp)
+        where T : IResourceWithEnvironment, IResourceWithEndpoints, IResourceWithWaitSupport
+    {
+        ArgumentNullException.ThrowIfNull(nimbus);
+        ArgumentNullException.ThrowIfNull(webApp);
+
+        var resource = nimbus.Resource;
+        if (ReferenceEquals(resource.WebApp.Resource, webApp.Resource))
+            return nimbus;
+
+        var endpoints = webApp.Resource.Annotations.OfType<EndpointAnnotation>().Select(e => e.Name).ToHashSet();
+        if (!endpoints.Contains("https") || !endpoints.Contains("http"))
+        {
+            throw new InvalidOperationException(
+                $"The WebApp '{webApp.Resource.Name}' needs endpoints named 'https' and 'http' (the UI and /mcp, and the " +
+                "Resolver's live-update calls). Add them with WithHttpsEndpoint(name: \"https\") and WithHttpEndpoint(name: \"http\").");
+        }
+
+        var current = resource.WebApp.Resource;
+        resource.WebApp = Adopt(resource, webApp, () => AttachWebApp(nimbus, webApp));
+        resource.SwapChild(current, webApp.Resource);
+        resource.ApplyWebAppPorts(webApp.Resource);
+        return nimbus;
+    }
+
     /// <summary>Configures the WebApp further, for anything the stack has no method for.</summary>
     /// <param name="nimbus">The NimBus stack.</param>
     /// <param name="configure">Changes to the WebApp resource.</param>
     /// <returns>The stack, for chaining.</returns>
     public static IResourceBuilder<NimBusResource> WithWebApp(
         this IResourceBuilder<NimBusResource> nimbus,
-        Action<IResourceBuilder<ExecutableResource>> configure)
+        Action<IResourceBuilder<IResourceWithEnvironment>> configure)
     {
         ArgumentNullException.ThrowIfNull(nimbus);
         ArgumentNullException.ThrowIfNull(configure);
@@ -343,7 +443,7 @@ public static partial class NimBusBuilderExtensions
     /// <returns>The stack, for chaining.</returns>
     public static IResourceBuilder<NimBusResource> WithResolver(
         this IResourceBuilder<NimBusResource> nimbus,
-        Action<IResourceBuilder<ExecutableResource>> configure)
+        Action<IResourceBuilder<IResourceWithEnvironment>> configure)
     {
         ArgumentNullException.ThrowIfNull(nimbus);
         ArgumentNullException.ThrowIfNull(configure);
@@ -371,7 +471,9 @@ public static partial class NimBusBuilderExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentException.ThrowIfNullOrWhiteSpace(projectPath);
 
-        return nimbus.ApplicationBuilder.AddDotnetProject(name, projectPath).WithReference(nimbus, configure);
+        // Check before the project is added, so a rejected endpoint leaves nothing behind.
+        var options = ReferenceOptions(nimbus.Resource, configure);
+        return Connect(nimbus.ApplicationBuilder.AddDotnetProject(name, projectPath), nimbus.Resource, options);
     }
 
     /// <summary>
@@ -395,10 +497,23 @@ public static partial class NimBusBuilderExtensions
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(nimbus);
 
+        return Connect(builder, nimbus.Resource, ReferenceOptions(nimbus.Resource, configure));
+    }
+
+    /// <summary>Builds an endpoint's options and checks the stack can give it what they ask for.</summary>
+    private static NimBusReferenceOptions ReferenceOptions(NimBusResource resource, Action<NimBusReferenceOptions>? configure)
+    {
         var options = new NimBusReferenceOptions();
         configure?.Invoke(options);
-        var resource = nimbus.Resource;
+        if (options.IncludesDatabase)
+            resource.EnsureValid(databaseConsumers: resource.DatabaseConsumers + 1);
 
+        return options;
+    }
+
+    private static IResourceBuilder<T> Connect<T>(IResourceBuilder<T> builder, NimBusResource resource, NimBusReferenceOptions options)
+        where T : IResourceWithEnvironment, IResourceWithWaitSupport
+    {
         builder
             .WithEnvironment(context =>
             {
@@ -414,7 +529,6 @@ public static partial class NimBusBuilderExtensions
         {
             builder.WaitFor(resource.Store);
             resource.DatabaseConsumers++;
-            resource.Validate();
         }
 
         return builder;
@@ -455,12 +569,15 @@ public static partial class NimBusBuilderExtensions
         context.Urls.Add(new ResourceUrlAnnotation { Url = $"{https.Url}/mcp", DisplayText = "MCP", Endpoint = https });
     }
 
-    private static Task LogMcpHint(NimBusResource resource, IServiceProvider services)
+    private static Task LogMcpHint(NimBusResource resource, ResourceReadyEvent readyEvent)
     {
-        if (resource.Mcp is null)
+        // The handler stays subscribed after WithWebApp(resource) replaces this WebApp; only the
+        // current WebApp's readiness logs the hint.
+        if (resource.Mcp is null || !ReferenceEquals(readyEvent.Resource, resource.WebApp.Resource))
             return Task.CompletedTask;
 
-        var https = resource.WebApp.GetEndpoint("https");
+        var services = readyEvent.Services;
+        var https = resource.WebAppEndpoint("https");
         var fixedPort = resource.WebApp.Resource.Annotations.OfType<EndpointAnnotation>()
             .Single(e => e.Name == "https").Port is not null;
         var hint = McpHint($"{https.Url}/mcp", fixedPort);
@@ -502,6 +619,60 @@ public static partial class NimBusBuilderExtensions
         {
             // The AppHost is stopping.
         }
+    }
+
+    private static IResourceBuilder<T> AttachTopology<T>(IResourceBuilder<NimBusResource> nimbus, IResourceBuilder<T> topology)
+        where T : IResourceWithEnvironment, IResourceWithWaitSupport
+    {
+        var resource = nimbus.Resource;
+        return topology
+            .WithParentRelationship(nimbus)
+            .WithEnvironment(resource.WriteTopologyEnvironment)
+            .WaitFor(resource.ServiceBus);
+    }
+
+    private static IResourceBuilder<T> AttachResolver<T>(IResourceBuilder<NimBusResource> nimbus, IResourceBuilder<T> resolver)
+        where T : IResourceWithEnvironment, IResourceWithWaitSupport
+    {
+        var resource = nimbus.Resource;
+        return resolver
+            .WithParentRelationship(nimbus)
+            .WithEnvironment(resource.WriteResolverEnvironment)
+            .WaitFor(resource.ServiceBus)
+            .WaitFor(resource.Store)
+            .WaitForCompletion(resource.Topology);
+    }
+
+    private static IResourceBuilder<T> AttachWebApp<T>(IResourceBuilder<NimBusResource> nimbus, IResourceBuilder<T> webApp)
+        where T : IResourceWithEnvironment, IResourceWithEndpoints, IResourceWithWaitSupport
+    {
+        var resource = nimbus.Resource;
+        var attached = webApp
+            .WithParentRelationship(nimbus)
+            .WithEnvironment(resource.WriteWebAppEnvironment)
+            .WithUrls(context => AddMcpUrl(resource, context))
+            .WaitFor(resource.ServiceBus)
+            .WaitFor(resource.Store)
+            .WaitForCompletion(resource.Topology)
+            .OnResourceReady((_, readyEvent, _) => LogMcpHint(resource, readyEvent));
+        // Identity's own database, when WithIdentity came first.
+        resource.WaitForIdentityDatabase(webApp.Resource);
+        return attached;
+    }
+
+    /// <summary>Attaches a child the developer gave, recording what the stack added to it.</summary>
+    private static IResourceBuilder<IResourceWithEnvironment> Adopt<T>(
+        NimBusResource resource,
+        IResourceBuilder<T> child,
+        Func<IResourceBuilder<T>> attach)
+        where T : IResourceWithEnvironment
+    {
+        var before = child.Resource.Annotations.ToHashSet(ReferenceEqualityComparer.Instance);
+        // Resources are classes, so the builder converts to the common child type.
+        var attached = (IResourceBuilder<IResourceWithEnvironment>)attach();
+        resource.AttachedAnnotations[child.Resource] =
+            child.Resource.Annotations.Where(annotation => !before.Contains(annotation)).ToList();
+        return attached;
     }
 
     private static (IResourceBuilder<ExecutableResource> Emulator, IResourceBuilder<IResourceWithConnectionString> ConnectionString, List<IResource> Created)

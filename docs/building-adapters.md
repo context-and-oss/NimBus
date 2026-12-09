@@ -1076,12 +1076,44 @@ there. It is not available with a Cosmos DB store.
 | `.WithWebAppPorts(httpsPort, httpPort)` | Fixed WebApp ports, for bookmarks and MCP clients |
 | `.WithIdentity(email, password, database?)` | NimBus Identity sign-in instead of the bypass |
 | `.WithAlertMail()` | Mailpit, which catches the Resolver's and WebApp's alert mail |
-| `.WithWebApp(...)`, `.WithResolver(...)` | Anything else on those resources |
+| `.WithTopology(resource)` | Your own provisioner instead of `nb topology apply` |
+| `.WithResolver(resource)`, `.WithWebApp(resource)` | Your own Resolver or WebApp resource instead of the tool, for example run from source |
+| `.WithWebApp(w => ...)`, `.WithResolver(r => ...)` | Anything else on those resources |
 
-A replaced default is removed from the app model, so nothing waits on it.
-Combinations that cannot work throw at the call that makes them: `WithMcp()`
-with `WithIdentity(...)`, for example, since local-development MCP needs the
-sign-in bypass.
+A replaced default is removed from the app model, and anything that waited on
+it waits on its replacement instead. The one exception is the SQL Server
+container when you gave Identity its database explicitly
+(`WithIdentity(email, password, nimbus.Resource.Store)`): it stays for
+Identity when the store moves to Cosmos DB.
+Combinations that cannot work throw at the call that makes them, and leave the
+stack as it was: `WithMcp()` with `WithIdentity(...)`, for example, since
+local-development MCP needs the sign-in bypass.
+
+`AddNimBus("nimbus")` creates its defaults before you replace them, so it
+reserves `nimbus-servicebus`, `nimbus-sql`, `nimbus-db`, `nimbus-topology`,
+`nimbus-resolver` and `nimbus-webapp`; give your own resources other names.
+
+### Bring your own NimBus resources
+
+`WithTopology`, `WithResolver` and `WithWebApp` hand the stack a resource you
+added yourself. The stack removes the tool it replaces, groups your resource
+under itself, waits it for what it needs, and writes the same settings the
+tool gets; the name and everything else stay yours. A WebApp needs endpoints
+named `https` and `http`. The CRM/ERP demo runs NimBus from this repository's
+source this way, with the Functions-hosted Resolver and its own provisioner
+([`Program.cs`](../samples/CrmErpDemo/CrmErpDemo.AppHost/Program.cs)):
+
+```csharp
+var nimbus = builder.AddNimBus<CrmErpPlatformConfiguration>("nimbus")
+    .WithServiceBus(servicebus)
+    .WithSqlServerStore(nimbusDb)
+    .WithTopology(provisioner)
+    .WithResolver(builder.AddAzureFunctionsProject<Projects.NimBus_Resolver>("resolver"))
+    .WithWebApp(builder.AddDotnetProject("nimbus-ops", "../../../src/NimBus.WebApp/NimBus.WebApp.csproj"))
+    .WithWebAppPorts(httpsPort: 18443, httpPort: 18080)
+    .WithAlertMail()
+    .WithMcp();
+```
 
 ### What runs
 

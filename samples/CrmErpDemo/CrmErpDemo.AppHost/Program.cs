@@ -7,6 +7,7 @@ using Azure.Provisioning.OperationalInsights;
 using Azure.Provisioning.Sql;
 using CrmErpDemo.AppHost;
 using Microsoft.Extensions.Configuration;
+using NimBus.AspireHosting;
 
 var builder = DistributedApplication.CreateBuilder(args);
 
@@ -204,7 +205,9 @@ else
     // needs it. Identity always requires SQL even if the message store is Cosmos.
     if (storageProvider == "sqlserver" || identityEnabled)
     {
-        nimbusDb = sql.AddDatabase("nimbus");
+        // "nimbus" names the NimBus stack below, which also reserves nimbus-db and nimbus-sql for
+        // the defaults it replaces with this database; the database in the container is still "nimbus".
+        nimbusDb = sql.AddDatabase("nimbus-store", databaseName: "nimbus");
     }
 
     // DbGate — web SQL UI for browsing the Aspire-managed SQL Server, including
@@ -241,16 +244,15 @@ if (isPublish)
     provisioner.PublishAsAzureContainerAppJob();
 }
 
-// Reused operator surface — the same Resolver + WebApp used in the main NimBus.AppHost.
+// Reused operator surface — the same Resolver + WebApp used in the main NimBus.AppHost, run from
+// this repository's source. The demo keeps the Functions-hosted Resolver on purpose.
 //
 // Endpoint ports for crm-api / erp-api / nimbus-ops are pinned locally to the values
 // in each project's launchSettings.json so the e2e Playwright suite (under
 // samples/CrmErpDemo/e2e/) can target deterministic URLs without scraping the
 // Aspire dashboard for DCP-assigned ports.
 var resolver = builder.AddAzureFunctionsProject<Projects.NimBus_Resolver>("resolver")
-    .WithReference(servicebus)
     .WithEnvironment("ResolverId", "Resolver");
-WithFunctionsServiceBus(resolver);
 
 // Point nimbus-ops at the CRM/ERP platform catalog instead of the default
 // Storefront/Billing/Warehouse one, so Endpoints/EventTypes show Crm & Erp.
@@ -260,30 +262,37 @@ WithFunctionsServiceBus(resolver);
 // --platform-package` uses.
 var crmErpContractsPath = typeof(CrmErpDemo.Contracts.CrmErpPlatformConfiguration).Assembly.Location;
 var nimbusOps = builder.AddDotnetProject("nimbus-ops", "../../../src/NimBus.WebApp/NimBus.WebApp.csproj")
-    .WithReference(servicebus)
-    .WithEnvironment("NimBus__PlatformType", typeof(CrmErpDemo.Contracts.CrmErpPlatformConfiguration).FullName!)
-    .WithEnvironment("NimBus__PlatformAssembly", isPublish ? Path.GetFileName(crmErpContractsPath) : crmErpContractsPath)
     // Failure classification by agents: an agent connected to /mcp reads a
     // failure's evidence and records its classification. NimBus calls no model.
     // Classifications are stored with the message store (SQL).
     .WithEnvironment("NimBus__IntegrationIntelligence__Enabled", "true")
     .WithEnvironment("NimBus__IntegrationIntelligence__FailureClassification__Enabled", "true")
-    // The operator MCP endpoint (/mcp). Mapped only while the local-dev sign-in bypass is on,
-    // so it is a no-op with NIMBUS_IDENTITY and in Azure.
-    .WithEnvironment("NimBus__Mcp__EnableForLocalDevelopment", "true")
     // Ensure Application Insights attributes WebApp telemetry to nimbus-ops instead of
     // unknown_service:dotnet when the Aspire dashboard/OTLP env is absent in Azure.
     .WithEnvironment("OTEL_SERVICE_NAME", "nimbus-ops")
     .WithExternalHttpEndpoints();
 
+// A local run hands the NimBus stack to AddNimBus (docs/building-adapters.md): it wires the
+// Service Bus, the store, the sign-in mode, the operator MCP endpoint, alert mail and the
+// Resolver's live-update URL into the demo's own resolver, nimbus-ops and provisioner, groups them
+// under "nimbus" in the dashboard, and connects every endpoint with WithReference(nimbus).
+// The Azure deployment keeps its explicit wiring below: managed identities instead of
+// connection strings, and Identity sign-in always on.
+IResourceBuilder<NimBusResource>? nimbus = null;
 if (isPublish)
 {
+    resolver.WithReference(servicebus);
+    WithFunctionsServiceBus(resolver);
+
     // Read by NimBus.WebApp.csproj when the container image is built: copies the catalog
     // assembly into the publish output. Container builds run as child processes of this
     // AppHost and MSBuild picks environment variables up as properties.
     Environment.SetEnvironmentVariable("NimBusPlatformAssemblyPath", crmErpContractsPath);
 
     nimbusOps
+        .WithReference(servicebus)
+        .WithEnvironment("NimBus__PlatformType", typeof(CrmErpDemo.Contracts.CrmErpPlatformConfiguration).FullName!)
+        .WithEnvironment("NimBus__PlatformAssembly", Path.GetFileName(crmErpContractsPath))
         // The WebApp keeps SignalR connections, simulation state and the agent registry
         // in memory, so it must not scale out.
         .PublishAsAzureContainerApp((_, app) => PinToOneReplica(app, LoadTestProfile.NimbusOps))
@@ -296,13 +305,98 @@ if (isPublish)
             appInsights.Resource,
             new HashSet<RoleDefinition> { new("acdd72a7-3385-48ef-bd42-f606fba81ae7", "Reader") }));
     WithFunctionsServiceBus(nimbusOps);
+
+    // NimBus Identity sign-in, always on in Azure, where the LocalDev bypass refuses to start.
+    // Deploy-time inputs (Parameters__ops_admin_email / Parameters__ops_admin_password).
+    // The bootstrap admin is created on the first start against an empty user store.
+    nimbusOps
+        .WithReference(nimbusDb!)
+        .WithEnvironment("NimBusIdentity__ConnectionString", nimbusDb!.Resource.ConnectionStringExpression)
+        .WithEnvironment("NimBusIdentity__RequireEmailConfirmation", "false")
+        .WithEnvironment("NimBusIdentity__Bootstrap__Email", builder.AddParameter("ops-admin-email"))
+        .WithEnvironment("NimBusIdentity__Bootstrap__Password", builder.AddParameter("ops-admin-password", secret: true))
+        .WaitFor(nimbusDb);
+
+    // The message store: Azure SQL. NimBus__StorageProvider is set explicitly so it wins over the
+    // runtime's auto-detect fallback, and the SQL Server provider reads ConnectionStrings:sqlserver.
+    foreach (var runtime in new IResourceBuilder<IResourceWithEnvironment>[] { resolver, nimbusOps })
+    {
+        runtime.WithReference(nimbusDb!)
+               .WithEnvironment("NimBus__StorageProvider", "sqlserver")
+               .WithEnvironment("ConnectionStrings__sqlserver", nimbusDb!.Resource.ConnectionStringExpression);
+    }
+    resolver.WaitFor(nimbusDb);
+
+    // Live Flow / Monitor realtime push. SQL storage has no Cosmos Change Feed, so point the
+    // Resolver's write-path notifier at the WebApp's storage-hook webhook. Outside Development the
+    // WebApp only accepts storage-hook calls that carry the shared webhook key, generated on the
+    // first deploy and kept in the deployment state.
+    var flowWebhookKey = builder.AddParameter(
+        "flow-webhook-key",
+        new GenerateParameterDefault { MinLength = 32, Special = false },
+        secret: true,
+        persist: true);
+    resolver
+        .WithEnvironment("NimBus__Flow__WebAppUrl", nimbusOps.GetEndpoint("http"))
+        .WithEnvironment("EventGrid__WebhookKey", flowWebhookKey);
+    nimbusOps.WithEnvironment("EventGrid__WebhookKey", flowWebhookKey);
 }
 else
 {
-    nimbusOps
-        .WithEndpoint("http", e => e.Port = 18080)
-        .WithEndpoint("https", e => e.Port = 18443)
-        .WithHttpHealthCheck("/health");
+    nimbusOps.WithHttpHealthCheck("/health");
+
+    // Alert mail goes to Mailpit (nimbus-mailpit), which catches every message and shows it in its
+    // web UI, so subscribing any address works without a real mail server.
+    nimbus = builder.AddNimBus<CrmErpDemo.Contracts.CrmErpPlatformConfiguration>("nimbus")
+        .WithServiceBus(servicebus)
+        .WithTopology(provisioner)
+        .WithResolver(resolver)
+        .WithWebApp(nimbusOps)
+        .WithWebAppPorts(httpsPort: 18443, httpPort: 18080)
+        .WithAlertMail();
+
+    // The message store. Cosmos takes its connection string from the AppHost user-secret
+    // ConnectionStrings:cosmos.
+    if (storageProvider == "sqlserver")
+        nimbus.WithSqlServerStore(nimbusDb!);
+    else
+        nimbus.WithCosmosStore(builder.AddConnectionString("cosmos"));
+
+    if (identityEnabled)
+    {
+        // NIMBUS_IDENTITY: username/password sign-in on nimbus-ops, in the nimbus database even
+        // with a Cosmos message store. It turns the sign-in bypass off, and with it the local
+        // operator MCP endpoint.
+        var adminEmail = Environment.GetEnvironmentVariable("NIMBUS_IDENTITY_ADMIN_EMAIL")
+            ?? builder.Configuration["NIMBUS_IDENTITY_ADMIN_EMAIL"]
+            ?? "admin@local";
+        var adminPassword = Environment.GetEnvironmentVariable("NIMBUS_IDENTITY_ADMIN_PASSWORD")
+            ?? builder.Configuration["NIMBUS_IDENTITY_ADMIN_PASSWORD"]
+            ?? "Local!Admin123";
+        nimbus.WithIdentity(adminEmail, builder.AddParameter("nimbus-admin-password", adminPassword, secret: true), nimbusDb);
+
+        Console.WriteLine(
+            $"Local Identity: enabled. Sign in at /account/login as {adminEmail} " +
+            "(override with NIMBUS_IDENTITY_ADMIN_EMAIL / NIMBUS_IDENTITY_ADMIN_PASSWORD).");
+    }
+    else
+    {
+        // The local-dev sign-in bypass (the e2e Playwright suite relies on it) and the operator MCP
+        // endpoint at nimbus-ops /mcp, which agents use to classify failures.
+        nimbus.WithMcp();
+    }
+
+    // Endpoint alert webhooks (a webhook subscription on the same Alerts tab). A local run
+    // switches them on with a key that is only good for development, and lets the Resolver
+    // call an http receiver on this machine. The Azure deployment leaves alert webhooks off.
+    const string localAlertWebhookSigningKey = "nimbus-local-development-only-signing-key";
+    foreach (var runtime in new IResourceBuilder<IResourceWithEnvironment>[] { resolver, nimbusOps })
+    {
+        runtime
+            .WithEnvironment("NimBus__Alerts__Webhook__SigningKey", localAlertWebhookSigningKey)
+            .WithEnvironment("NimBus__Alerts__Webhook__AllowInsecureHttp", "true")
+            .WithEnvironment("NimBus__Alerts__Webhook__AllowPrivateNetworks", "true");
+    }
 }
 
 // The WebApp's appsettings.json logs at Debug, so each agent poll logs its sign-in. The sample
@@ -313,147 +407,19 @@ nimbusOps
 WithQuietLogging(nimbusOps);
 WithQuietLogging(resolver);
 
-if (identityEnabled)
-{
-    nimbusOps
-        .WithReference(nimbusDb!)
-        .WithEnvironment("NimBusIdentity__ConnectionString", nimbusDb!.Resource.ConnectionStringExpression)
-        .WithEnvironment("NimBusIdentity__RequireEmailConfirmation", "false")
-        .WaitFor(nimbusDb);
-
-    if (isPublish)
-    {
-        // Deploy-time inputs (Parameters__ops_admin_email / Parameters__ops_admin_password).
-        // The bootstrap admin is created on the first start against an empty user store.
-        nimbusOps
-            .WithEnvironment("NimBusIdentity__Bootstrap__Email", builder.AddParameter("ops-admin-email"))
-            .WithEnvironment("NimBusIdentity__Bootstrap__Password", builder.AddParameter("ops-admin-password", secret: true));
-    }
-    else
-    {
-        var adminEmail = Environment.GetEnvironmentVariable("NIMBUS_IDENTITY_ADMIN_EMAIL")
-            ?? builder.Configuration["NIMBUS_IDENTITY_ADMIN_EMAIL"]
-            ?? "admin@local";
-        var adminPassword = Environment.GetEnvironmentVariable("NIMBUS_IDENTITY_ADMIN_PASSWORD")
-            ?? builder.Configuration["NIMBUS_IDENTITY_ADMIN_PASSWORD"]
-            ?? "Local!Admin123";
-
-        nimbusOps
-            .WithEnvironment("NimBusIdentity__Bootstrap__Email", adminEmail)
-            .WithEnvironment("NimBusIdentity__Bootstrap__Password", adminPassword);
-
-        Console.WriteLine(
-            $"Local Identity: enabled. Sign in at /account/login as {adminEmail} " +
-            "(override with NIMBUS_IDENTITY_ADMIN_EMAIL / NIMBUS_IDENTITY_ADMIN_PASSWORD).");
-    }
-}
-else
-{
-    // Local-dev auth bypass — required so the e2e Playwright suite (and a
-    // human operator browsing the dashboard) can hit the API without an
-    // Azure AD ClientId. Aspire defaults ASPNETCORE_ENVIRONMENT to Development
-    // for child projects, which is the gate Startup.cs checks before honoring
-    // this flag.
-    nimbusOps.WithEnvironment("EnableLocalDevAuthentication", "true");
-}
-
-// Live Flow / Monitor realtime push. SQL storage has no Cosmos
-// Change Feed, so point the Resolver's write-path notifier at the WebApp's
-// storage-hook webhook; the WebApp downloads the counts and broadcasts the
-// endpointupdate that the Flow page animates. Best-effort — failures are
-// swallowed and the pages reconcile via polling.
-resolver.WithEnvironment("NimBus__Flow__WebAppUrl", nimbusOps.GetEndpoint("http"));
-if (isPublish)
-{
-    // Outside Development the WebApp only accepts storage-hook calls that carry the
-    // shared webhook key. Generated on the first deploy and kept in the deployment state.
-    var flowWebhookKey = builder.AddParameter(
-        "flow-webhook-key",
-        new GenerateParameterDefault { MinLength = 32, Special = false },
-        secret: true,
-        persist: true);
-    resolver.WithEnvironment("EventGrid__WebhookKey", flowWebhookKey);
-    nimbusOps.WithEnvironment("EventGrid__WebhookKey", flowWebhookKey);
-}
-else
-{
-    // Endpoint alert mail (the Alerts tab on an endpoint). Locally the Resolver sends it to
-    // Mailpit, which catches every message and shows it in its web UI, so subscribing any
-    // address works without a real mail server. The Azure deployment leaves alert mail off.
-    var mailpit = builder.AddContainer("mailpit", "axllent/mailpit", "v1.33.0")
-        .WithHttpEndpoint(targetPort: 8025, name: "http")
-        .WithEndpoint(targetPort: 1025, name: "smtp", scheme: "tcp");
-    var smtp = mailpit.GetEndpoint("smtp");
-    resolver
-        .WithEnvironment("NimBus__Alerts__Mail__Smtp__Host", smtp.Property(EndpointProperty.Host))
-        .WithEnvironment("NimBus__Alerts__Mail__Smtp__Port", smtp.Property(EndpointProperty.Port))
-        .WithEnvironment("NimBus__Alerts__Mail__Smtp__UseSsl", "false")
-        .WithEnvironment("NimBus__Alerts__Mail__From", "nimbus-alerts@crmerp-demo.example")
-        .WithEnvironment("NimBus__Alerts__Mail__WebAppUrl", nimbusOps.GetEndpoint("https"));
-    // Alert rules mail their targets from the WebApp, through the same Mailpit.
-    nimbusOps
-        .WithEnvironment("NimBus__Alerts__Mail__Smtp__Host", smtp.Property(EndpointProperty.Host))
-        .WithEnvironment("NimBus__Alerts__Mail__Smtp__Port", smtp.Property(EndpointProperty.Port))
-        .WithEnvironment("NimBus__Alerts__Mail__Smtp__UseSsl", "false")
-        .WithEnvironment("NimBus__Alerts__Mail__From", "nimbus-alerts@crmerp-demo.example")
-        .WithEnvironment("NimBus__Alerts__Mail__WebAppUrl", nimbusOps.GetEndpoint("https"));
-
-    // Endpoint alert webhooks (a webhook subscription on the same Alerts tab). A local run
-    // switches them on with a key that is only good for development, and lets the Resolver
-    // call an http receiver on this machine. The Azure deployment leaves alert webhooks off.
-    const string localAlertWebhookSigningKey = "nimbus-local-development-only-signing-key";
-    resolver
-        .WithEnvironment("NimBus__Alerts__Webhook__SigningKey", localAlertWebhookSigningKey)
-        .WithEnvironment("NimBus__Alerts__Webhook__AllowInsecureHttp", "true")
-        .WithEnvironment("NimBus__Alerts__Webhook__AllowPrivateNetworks", "true");
-    nimbusOps
-        .WithEnvironment("NimBus__Alerts__Webhook__SigningKey", localAlertWebhookSigningKey)
-        .WithEnvironment("NimBus__Alerts__Webhook__AllowInsecureHttp", "true")
-        .WithEnvironment("NimBus__Alerts__Webhook__AllowPrivateNetworks", "true");
-}
-
-// Provider-specific wiring. The WebApp/Resolver pick their backend off NimBus__StorageProvider;
-// we set it explicitly so the AppHost CLI flag wins over the runtime auto-detect fallback.
-if (storageProvider == "sqlserver")
-{
-    // Aspire's WithReference(<database>) exposes the connection under ConnectionStrings:<dbname>.
-    // The SQL Server provider looks up SqlConnection / ConnectionStrings:sqlserver / SqlServerConnection,
-    // so bridge nimbusDb's connection string into ConnectionStrings__sqlserver.
-    resolver.WithReference(nimbusDb!)
-            .WithEnvironment("NimBus__StorageProvider", "sqlserver")
-            .WithEnvironment("ConnectionStrings__sqlserver", nimbusDb!.Resource.ConnectionStringExpression)
-            .WaitFor(nimbusDb);
-    nimbusOps.WithReference(nimbusDb!)
-             .WithEnvironment("NimBus__StorageProvider", "sqlserver")
-             .WithEnvironment("ConnectionStrings__sqlserver", nimbusDb!.Resource.ConnectionStringExpression)
-             .WaitFor(nimbusDb);
-}
-else // cosmos — connection string is supplied via the AppHost user-secret ConnectionStrings:cosmos.
-{
-    var cosmos = builder.AddConnectionString("cosmos");
-    resolver.WithReference(cosmos)
-            .WithEnvironment("NimBus__StorageProvider", "cosmos");
-    nimbusOps.WithReference(cosmos)
-             .WithEnvironment("NimBus__StorageProvider", "cosmos");
-}
-
 // CRM side.
-var crmApi = builder.AddDotnetProject("crm-api", "../Crm.Api/Crm.Api.csproj")
-    .WithReference(servicebus)
+var crmApi = ConnectToNimBus(builder.AddDotnetProject("crm-api", "../Crm.Api/Crm.Api.csproj"))
     .WithReference(crmDb)
     .WithExternalHttpEndpoints()
-    .WaitFor(crmDb)
-    .WaitForCompletion(provisioner);
+    .WaitFor(crmDb);
 
-var crmAdapter = builder.AddDotnetProject("crm-adapter", "../Crm.Adapter/Crm.Adapter.csproj")
-    .WithReference(servicebus)
+var crmAdapter = ConnectToNimBus(builder.AddDotnetProject("crm-adapter", "../Crm.Adapter/Crm.Adapter.csproj"))
     .WithReference(crmApi)
     // The crm business DB doubles as the inbox deduplication store
     // ([nimbus].[InboxMessages]) — see the inbox showcase in the README.
     .WithReference(crmDb)
     .WaitFor(crmDb)
     .WaitFor(crmApi)
-    .WaitForCompletion(provisioner)
     // Operations agents connect to the adapter's read-only MCP server at /mcp directly.
     .WithHttpEndpoint(name: "http")
     .WithExternalHttpEndpoints();
@@ -464,20 +430,16 @@ var crmWeb = builder.AddViteApp("crm-web", "../Crm.Web")
     .WaitFor(crmApi);
 
 // ERP side.
-var erpApi = builder.AddDotnetProject("erp-api", "../Erp.Api/Erp.Api.csproj")
-    .WithReference(servicebus)
+var erpApi = ConnectToNimBus(builder.AddDotnetProject("erp-api", "../Erp.Api/Erp.Api.csproj"))
     .WithReference(erpDb)
     .WithExternalHttpEndpoints()
-    .WaitFor(erpDb)
-    .WaitForCompletion(provisioner);
+    .WaitFor(erpDb);
 
-var erpAdapter = builder.AddAzureFunctionsProject<Projects.Erp_Adapter_Functions>("erp-adapter")
-    .WithReference(servicebus)
+var erpAdapter = ConnectToNimBus(builder.AddAzureFunctionsProject<Projects.Erp_Adapter_Functions>("erp-adapter"))
     .WithReference(erpApi)
     .WithEnvironment("TopicName", "ErpEndpoint")
     .WithEnvironment("SubscriptionName", "ErpEndpoint")
     .WaitFor(erpApi)
-    .WaitForCompletion(provisioner)
     // Operations agents connect to the adapter's read-only MCP server at /api/mcp directly.
     .WithExternalHttpEndpoints();
 WithFunctionsServiceBus(erpAdapter);
@@ -561,12 +523,10 @@ else
 // mirrors the Erp adapter's Functions hosting model. No Api / Web companion
 // projects (the handler logs the inbound event; a real sink would write to
 // a lake / warehouse here).
-var dataPlatformAdapter = builder
-    .AddAzureFunctionsProject<Projects.DataPlatform_Adapter_Functions>("dataplatform-adapter")
-    .WithReference(servicebus)
+var dataPlatformAdapter = ConnectToNimBus(builder
+    .AddAzureFunctionsProject<Projects.DataPlatform_Adapter_Functions>("dataplatform-adapter"))
     .WithEnvironment("TopicName", "DataPlatformEndpoint")
-    .WithEnvironment("SubscriptionName", "DataPlatformEndpoint")
-    .WaitForCompletion(provisioner);
+    .WithEnvironment("SubscriptionName", "DataPlatformEndpoint");
 WithFunctionsServiceBus(dataPlatformAdapter);
 
 // PartnerPortal — simulated EXTERNAL partner for the CloudEvents interop showcase.
@@ -599,12 +559,10 @@ if (isPublish)
 
 // Agent Zone. The park host subscribes to AgentZoneEndpoint and parks
 // every inbound CrmContactCreated as Pending+Handoff. Wired exactly like the
-// Crm.Adapter worker subscriber (WithReference(servicebus) + gate on the
+// Crm.Adapter worker subscriber (ConnectToNimBus: the Service Bus + gate on the
 // provisioner): the AgentZoneEndpoint topology is created by the provisioner —
 // the same topology gate the other subscribers rely on.
-var agentZone = builder.AddDotnetProject("agent-zone", "../CrmErpDemo.AgentZone/CrmErpDemo.AgentZone.csproj")
-    .WithReference(servicebus)
-    .WaitForCompletion(provisioner);
+var agentZone = ConnectToNimBus(builder.AddDotnetProject("agent-zone", "../CrmErpDemo.AgentZone/CrmErpDemo.AgentZone.csproj"));
 
 // EnrichmentAgent. Runs the receive->classify->define->publish->settle
 // loop against the agent REST API on nimbus-ops. nimbus-ops is registered
@@ -625,10 +583,8 @@ var regionalHubs = new[]
     (Name: "hub-dach", Endpoint: nameof(CrmErpDemo.Contracts.Endpoints.DachHubEndpoint)),
     (Name: "hub-unrouted", Endpoint: nameof(CrmErpDemo.Contracts.Endpoints.UnroutedHubEndpoint)),
 }
-.Select(hub => builder.AddDotnetProject(hub.Name, "../RegionalHub/RegionalHub.csproj")
-    .WithReference(servicebus)
-    .WithEnvironment("RegionalHub__Endpoint", hub.Endpoint)
-    .WaitForCompletion(provisioner))
+.Select(hub => ConnectToNimBus(builder.AddDotnetProject(hub.Name, "../RegionalHub/RegionalHub.csproj"))
+    .WithEnvironment("RegionalHub__Endpoint", hub.Endpoint))
 .ToList();
 
 if (isPublish)
@@ -757,17 +713,21 @@ static void WithQuietLogging<T>(IResourceBuilder<T> resource) where T : IResourc
     }
 }
 
-// Functions triggers bind Connection = "AzureWebJobsServiceBus", and the Resolver and
-// WebApp switch to managed identity when AzureWebJobsServiceBus__fullyQualifiedNamespace
-// is set. Locally the setting carries the connection string instead. Bound from the
-// resource's runtime expression so both AddConnectionString (string in user-secrets)
-// and the emulator (string materialised at start) flow through the same path.
+// An endpoint's Service Bus connection, and its wait for the topology. Locally WithReference(nimbus)
+// gives it the connection string as ConnectionStrings__servicebus and AzureWebJobsServiceBus (what
+// Functions triggers bind) and waits for the provisioner. The Azure deployment references the
+// namespace instead; its Functions apps also call WithFunctionsServiceBus.
+IResourceBuilder<T> ConnectToNimBus<T>(IResourceBuilder<T> endpoint) where T : IResourceWithEnvironment, IResourceWithWaitSupport =>
+    nimbus is not null
+        ? endpoint.WithReference(nimbus)
+        : endpoint.WithReference(servicebus).WaitForCompletion(provisioner);
+
+// Azure deployment: Functions triggers bind Connection = "AzureWebJobsServiceBus", and the Resolver
+// and WebApp switch to managed identity when AzureWebJobsServiceBus__fullyQualifiedNamespace is set.
 void WithFunctionsServiceBus<T>(IResourceBuilder<T> resource) where T : IResourceWithEnvironment
 {
     if (serviceBusNamespace is not null)
         resource.WithEnvironment("AzureWebJobsServiceBus__fullyQualifiedNamespace", serviceBusNamespace);
-    else
-        resource.WithEnvironment("AzureWebJobsServiceBus", servicebus.Resource.ConnectionStringExpression);
 }
 
 static void WithEnvironment<T>(IResourceBuilder<T> resource, IReadOnlyDictionary<string, string> environment) where T : IResourceWithEnvironment

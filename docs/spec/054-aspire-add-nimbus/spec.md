@@ -88,7 +88,9 @@ Non-goals:
 
 `AddNimBus` returns `IResourceBuilder<NimBusResource>`. `NimBusResource` is a logical parent: it
 runs nothing itself and holds the child resources it created. Each child gets
-`WithParentRelationship(nimbus)`, so the dashboard shows one collapsible **nimbus** group:
+`WithParentRelationship(nimbus)`, so the dashboard shows one collapsible **nimbus** group. The
+SQL database keeps Aspire's own hierarchy: `nimbus-db` sits under `nimbus-sql`, which sits under
+`nimbus`.
 
 | Child | Default | Created by today's method |
 | --- | --- | --- |
@@ -139,16 +141,25 @@ are fixed when the child is added.
 | `.WithServiceBusEmulator(int? port = null)` | Keep the emulator and pin its port |
 | `.WithSqlServerStore(IResourceBuilder<IResourceWithConnectionString>? database = null)` | SQL Server store; with an argument, that database instead of the default container |
 | `.WithCosmosStore(IResourceBuilder<IResourceWithConnectionString> cosmos)` | Cosmos DB store instead of SQL Server |
-| `.WithWebAppPorts(int? https, int? http)` | Fixed WebApp ports (stable MCP client URLs, bookmarks) |
-| `.WithIdentity(string adminEmail, IResourceBuilder<ParameterResource> adminPassword, IResourceBuilder<IResourceWithConnectionString>? database = null)` | NimBus Identity sign-in instead of the bypass; uses the SQL store's database unless given one |
+| `.WithWebAppPorts(int? httpsPort, int? httpPort = null)` | Fixed WebApp ports (stable MCP client URLs, bookmarks) |
+| `.WithIdentity(string adminEmail, IResourceBuilder<ParameterResource> adminPassword, IResourceBuilder<IResourceWithConnectionString>? database = null)` | NimBus Identity sign-in instead of the bypass; uses the SQL store's database unless given one. Given the default store's database explicitly, Identity keeps it through a later `WithCosmosStore` |
 | `.WithAlertMail()` | Adds Mailpit and points the Resolver's and WebApp's alert mail at it |
-| `.WithWebApp(Action<IResourceBuilder<ExecutableResource>>)` / `.WithResolver(...)` | Escape hatch for anything else on a child, for example an extra environment variable |
+| `.WithTopology(IResourceBuilder<T> topology)` | A provisioner of the AppHost's own instead of `nb topology apply` (addendum, 2026-12-09) |
+| `.WithResolver(IResourceBuilder<T> resolver)` / `.WithWebApp(IResourceBuilder<T> webApp)` | A Resolver or WebApp resource of the AppHost's own instead of the tool, for example run from source (addendum, 2026-12-09) |
+| `.WithWebApp(Action<IResourceBuilder<IResourceWithEnvironment>>)` / `.WithResolver(...)` | Escape hatch for anything else on a child, for example an extra environment variable |
 
 The two swaps (`WithServiceBus`, `WithCosmosStore` or `WithSqlServerStore(database)`) replace a
 default resource `AddNimBus` already added. `NimBusResource` records which resources it created,
-removes only those from `builder.Resources`, drops the wait annotations that pointed at them, and
-rewires the children. The resources the developer passed in are never removed. §5 compares this
-with the alternative.
+removes only those from `builder.Resources`, points every wait annotation that targeted them (or
+the swapped connection string) at the replacement with the same wait type, and rewires the
+children. The resources the developer passed in are never removed. Passing the current resource
+again changes nothing. When Identity was given the default store's database explicitly, a swap
+keeps that container for Identity, the WebApp keeps waiting for it, and a later
+`WithSqlServerStore()` makes it the store again instead of adding a second one.
+
+Every `With…` method, `WithReference` and `AddEndpoint` validates the proposed configuration
+before changing anything, so a call that throws leaves the stack as it was. §5 compares
+swap-by-removal with the alternative.
 
 ### 3.4 `WithMcp()`
 
@@ -231,7 +242,7 @@ var cosmos = builder.AddConnectionString("cosmos");
 var nimbus = builder.AddNimBus<AcmePlatform>("nimbus")
     .WithServiceBus(sbConnection)
     .WithCosmosStore(cosmos)
-    .WithWebAppPorts(https: 18443, http: 18080)
+    .WithWebAppPorts(httpsPort: 18443, httpPort: 18080)
     .WithAlertMail()
     .WithMcp();
 
@@ -285,6 +296,12 @@ with the logged command, and calls `nimbus_get_capabilities`.
    run the Resolver and the WebApp from source, not tool packages. A `.FromSource(repoRoot)` option
    could make them use `AddNimBus` too, which dogfoods the API and shrinks `src/NimBus.AppHost` from
    about 280 lines. Recommendation: a follow-up, once the package path ships.
+   **Addendum (2026-12-09): resolved by adopting resources** instead of `FromSource`:
+   `WithTopology`, `WithResolver` and `WithWebApp` take a resource the AppHost added itself, which
+   keeps the demo's names, its Functions-hosted Resolver and its own provisioner. The CrmErpDemo
+   AppHost uses them in a local run; its Azure deployment keeps its explicit wiring. Plan:
+   [docs/plan/2026-12-09-spec-054-source-mode-crmerp.md](../../plan/2026-12-09-spec-054-source-mode-crmerp.md).
+   `src/NimBus.AppHost` can follow the same way.
 2. **Write the MCP client configuration.** `WithMcp(o => o.WriteClientConfig(".mcp.json"))` could
    write or update the repository's `.mcp.json`. Convenient, but an AppHost writing into the
    developer's repository is surprising. Recommendation: not in v1; the logged command covers it.

@@ -28,7 +28,7 @@ public sealed class LoadTestSwitchTests
 
         foreach (var resource in builder.Resources.OfType<IResourceWithEnvironment>())
         {
-            var environment = await EnvironmentOf(builder, resource.Name);
+            var environment = await AppHostEnvironment.Of(builder, resource.Name);
             var offending = environment.Keys.Where(key =>
                 key.StartsWith("LoadTest__", StringComparison.Ordinal) ||
                 key.StartsWith("Receiver__", StringComparison.Ordinal) ||
@@ -39,7 +39,7 @@ public sealed class LoadTestSwitchTests
         }
 
         Assert.IsNull(EmulatorPort(builder), "The emulator keeps its dynamic port.");
-        Assert.IsFalse((await EnvironmentOf(builder, "partner-portal")).ContainsKey("PARTNER_PUBLISH_LEADS"));
+        Assert.IsFalse((await AppHostEnvironment.Of(builder, "partner-portal")).ContainsKey("PARTNER_PUBLISH_LEADS"));
     }
 
     [TestMethod]
@@ -49,7 +49,7 @@ public sealed class LoadTestSwitchTests
 
         foreach (var host in FunctionsHosts)
         {
-            var environment = await EnvironmentOf(builder, host);
+            var environment = await AppHostEnvironment.Of(builder, host);
             Assert.AreEqual("64", environment[FunctionsPrefix + "maxConcurrentSessions"], host);
             Assert.AreEqual("00:00:01", environment[FunctionsPrefix + "sessionIdleTimeout"], host);
             Assert.AreEqual("0", environment[FunctionsPrefix + "prefetchCount"], host);
@@ -57,13 +57,13 @@ public sealed class LoadTestSwitchTests
 
         foreach (var host in WorkerHosts)
         {
-            var environment = await EnvironmentOf(builder, host);
+            var environment = await AppHostEnvironment.Of(builder, host);
             Assert.AreEqual("64", environment["Receiver__MaxConcurrentSessions"], host);
             Assert.AreEqual("00:00:01", environment["Receiver__SessionIdleTimeout"], host);
             Assert.AreEqual("0", environment["Receiver__PrefetchCount"], host);
         }
 
-        var erpApi = await EnvironmentOf(builder, "erp-api");
+        var erpApi = await AppHostEnvironment.Of(builder, "erp-api");
         Assert.AreEqual("250", erpApi["Outbox__BatchSize"]);
         Assert.IsFalse(erpApi.ContainsKey("Outbox__PollingInterval"), "The preset keeps the 1 s poll.");
         Assert.AreEqual("tuned", erpApi["LoadTest__Preset"]);
@@ -76,7 +76,7 @@ public sealed class LoadTestSwitchTests
 
         foreach (var host in FunctionsHosts.Concat(WorkerHosts).Append("erp-api"))
         {
-            var environment = await EnvironmentOf(builder, host);
+            var environment = await AppHostEnvironment.Of(builder, host);
             Assert.IsFalse(
                 environment.Keys.Any(key => key.StartsWith(FunctionsPrefix, StringComparison.Ordinal) ||
                     key.StartsWith("Receiver__", StringComparison.Ordinal) ||
@@ -86,7 +86,7 @@ public sealed class LoadTestSwitchTests
 
         foreach (var api in new[] { "crm-api", "erp-api" })
         {
-            var environment = await EnvironmentOf(builder, api);
+            var environment = await AppHostEnvironment.Of(builder, api);
             Assert.AreEqual("true", environment["LoadTest__Enabled"], api);
             Assert.AreEqual("shipped", environment["LoadTest__Preset"], api);
             Assert.AreEqual("emulator", environment["LoadTest__Broker"], api);
@@ -102,12 +102,12 @@ public sealed class LoadTestSwitchTests
     {
         await using var builder = await CreateAsync("--NIMBUS_LOADTEST=true", $"--NIMBUS_LOADTEST_PRESET={preset}");
 
-        Assert.AreEqual("false", (await EnvironmentOf(builder, "partner-portal"))["PARTNER_PUBLISH_LEADS"]);
-        Assert.AreEqual("false", (await EnvironmentOf(builder, "crm-api"))["PARTNER_PUBLISH_LEADS"]);
+        Assert.AreEqual("false", (await AppHostEnvironment.Of(builder, "partner-portal"))["PARTNER_PUBLISH_LEADS"]);
+        Assert.AreEqual("false", (await AppHostEnvironment.Of(builder, "crm-api"))["PARTNER_PUBLISH_LEADS"]);
         Assert.AreEqual(LoadTestProfile.DefaultEmulatorPort, EmulatorPort(builder));
         Assert.AreEqual(
             LoadTestProfile.EmulatorMaxStoredBytes.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            (await EnvironmentOf(builder, "servicebus-emulator"))["NIMBUS_SBEMULATOR_MAX_STORED_BYTES"]);
+            (await AppHostEnvironment.Of(builder, "servicebus-emulator"))["NIMBUS_SBEMULATOR_MAX_STORED_BYTES"]);
     }
 
     [TestMethod]
@@ -117,10 +117,10 @@ public sealed class LoadTestSwitchTests
     {
         await using var builder = await CreateAsync("--NIMBUS_LOADTEST=true", $"--NIMBUS_LOADTEST_PRESET={preset}");
 
-        Assert.AreEqual("true", (await EnvironmentOf(builder, "provisioner"))["LoadTest__Enabled"]);
+        Assert.AreEqual("true", (await AppHostEnvironment.Of(builder, "provisioner"))["LoadTest__Enabled"]);
         Assert.AreEqual(
             typeof(global::CrmErpDemo.Contracts.LoadTest.CrmErpLoadTestPlatformConfiguration).FullName,
-            (await EnvironmentOf(builder, "nimbus-ops"))["NimBus__PlatformType"]);
+            (await AppHostEnvironment.Of(builder, "nimbus-ops"))["NimBus__PlatformType"]);
     }
 
     [TestMethod]
@@ -130,7 +130,7 @@ public sealed class LoadTestSwitchTests
 
         Assert.AreEqual(
             typeof(global::CrmErpDemo.Contracts.CrmErpPlatformConfiguration).FullName,
-            (await EnvironmentOf(builder, "nimbus-ops"))["NimBus__PlatformType"]);
+            (await AppHostEnvironment.Of(builder, "nimbus-ops"))["NimBus__PlatformType"]);
     }
 
     [TestMethod]
@@ -143,18 +143,18 @@ public sealed class LoadTestSwitchTests
             "--LoadTest:Hubs:SessionIdleTimeout=00:00:02",
             "--LoadTest:Outbox:PollingInterval=00:00:00.250");
 
-        var resolver = await EnvironmentOf(builder, "resolver");
+        var resolver = await AppHostEnvironment.Of(builder, "resolver");
         Assert.AreEqual("128", resolver[FunctionsPrefix + "maxConcurrentSessions"]);
         Assert.AreEqual("20", resolver[FunctionsPrefix + "prefetchCount"]);
 
-        var erpAdapter = await EnvironmentOf(builder, "erp-adapter");
+        var erpAdapter = await AppHostEnvironment.Of(builder, "erp-adapter");
         Assert.AreEqual("64", erpAdapter[FunctionsPrefix + "maxConcurrentSessions"]);
         Assert.AreEqual("20", erpAdapter[FunctionsPrefix + "prefetchCount"]);
 
-        Assert.AreEqual("00:00:02", (await EnvironmentOf(builder, "hub-dach"))["Receiver__SessionIdleTimeout"]);
-        Assert.AreEqual("00:00:01", (await EnvironmentOf(builder, "crm-adapter"))["Receiver__SessionIdleTimeout"]);
+        Assert.AreEqual("00:00:02", (await AppHostEnvironment.Of(builder, "hub-dach"))["Receiver__SessionIdleTimeout"]);
+        Assert.AreEqual("00:00:01", (await AppHostEnvironment.Of(builder, "crm-adapter"))["Receiver__SessionIdleTimeout"]);
 
-        var erpApi = await EnvironmentOf(builder, "erp-api");
+        var erpApi = await AppHostEnvironment.Of(builder, "erp-api");
         Assert.AreEqual("00:00:00.2500000", erpApi["Outbox__PollingInterval"]);
         Assert.AreEqual("250", erpApi["Outbox__BatchSize"]);
     }
@@ -174,10 +174,10 @@ public sealed class LoadTestSwitchTests
         await using var builder = await CreateAsync(
             "--NIMBUS_LOADTEST=true", "--LoadTest:Sql:Sku=S3", "--LoadTest:Resolver:Replicas=4", "--LoadTest:Apps:Cpu=1");
 
-        var crmApi = await EnvironmentOf(builder, "crm-api");
+        var crmApi = await AppHostEnvironment.Of(builder, "crm-api");
         Assert.AreEqual("emulator", crmApi["LoadTest__Broker"]);
         Assert.DoesNotContain("Databases:", (string)crmApi["LoadTest__Settings"]);
-        Assert.IsFalse((await EnvironmentOf(builder, "nimbus-ops")).ContainsKey("Environment"));
+        Assert.IsFalse((await AppHostEnvironment.Of(builder, "nimbus-ops")).ContainsKey("Environment"));
     }
 
     [TestMethod]
@@ -247,24 +247,5 @@ public sealed class LoadTestSwitchTests
         for (Exception? current = exception; current is not null; current = current.InnerException)
             messages.Add(current.Message);
         return string.Join(" | ", messages);
-    }
-
-    private static async Task<Dictionary<string, object>> EnvironmentOf(IDistributedApplicationTestingBuilder builder, string resourceName)
-    {
-        var resource = builder.Resources.OfType<IResourceWithEnvironment>().Single(r => r.Name == resourceName);
-        var context = new EnvironmentCallbackContext(builder.ExecutionContext, resource);
-        foreach (var annotation in resource.Annotations.OfType<EnvironmentCallbackAnnotation>())
-        {
-            try
-            {
-                await annotation.Callback(context);
-            }
-            catch (InvalidOperationException)
-            {
-                // Callbacks that need a running app are irrelevant here.
-            }
-        }
-
-        return context.EnvironmentVariables;
     }
 }

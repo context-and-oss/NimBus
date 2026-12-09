@@ -29,7 +29,7 @@ public sealed class AlertMailTests
     {
         await using var builder = await DistributedApplicationTestingBuilder.CreateAsync<AppHost::Projects.CrmErpDemo_AppHost>();
 
-        var mailpit = builder.Resources.OfType<ContainerResource>().Single(r => r.Name == "mailpit");
+        var mailpit = builder.Resources.OfType<ContainerResource>().Single(r => r.Name == "nimbus-mailpit");
 
         var image = mailpit.Annotations.OfType<ContainerImageAnnotation>().Single();
         Assert.AreEqual("axllent/mailpit", image.Image);
@@ -77,7 +77,7 @@ public sealed class AlertMailTests
             ["--operation", "publish"]);
         var resolver = builder.Resources.OfType<IResourceWithEnvironment>().Single(r => r.Name == "resolver");
 
-        Assert.IsFalse(builder.Resources.Any(r => r.Name == "mailpit"));
+        Assert.IsFalse(builder.Resources.Any(r => r.Name == "nimbus-mailpit"));
         var environment = await EnvironmentOf(resolver, builder.ExecutionContext);
         Assert.IsFalse(environment.Keys.Any(k => k.StartsWith("NimBus__Alerts__", StringComparison.Ordinal)));
     }
