@@ -26,8 +26,7 @@ public static partial class ServiceExtensions
     /// </summary>
     public static IServiceCollection AddResolver(this IServiceCollection services)
     {
-        // Serilog stays a host concern (Program.cs AddSerilog registers it
-        // as an MEL provider, per ADR-006); ResolverService itself takes MEL.
+        // ResolverService uses Microsoft.Extensions.Logging (ADR-006).
         // The heartbeat stores are resolved with GetService, not GetRequiredService:
         // a provider registered without the platform-heartbeat surface still yields a
         // working Resolver, it just completes heartbeat traffic without recording it.

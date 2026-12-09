@@ -1,4 +1,3 @@
-using System.Globalization;
 using NimBus.Resolver;
 using NimBus.Core.Extensions;
 using NimBus.MessageStore;
@@ -8,8 +7,7 @@ using Microsoft.Azure.Functions.Worker.OpenTelemetry;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Serilog;
-using Serilog.Events;
+using Microsoft.Extensions.Logging;
 
 var builder = FunctionsApplication.CreateBuilder(args);
 
@@ -22,14 +20,15 @@ builder.Services
     .AddOpenTelemetry()
     .UseFunctionsWorkerDefaults();
 
-// Configure Serilog for structured logging (console output)
-Log.Logger = new LoggerConfiguration()
-    .WriteTo.Console(LogEventLevel.Information, formatProvider: CultureInfo.InvariantCulture)
-    .MinimumLevel.Information()
-    .Enrich.FromLogContext()
-    .CreateLogger();
-
-builder.Services.AddLogging(loggingBuilder => loggingBuilder.AddSerilog(dispose: true));
+// Suppress noisy framework/SDK categories by default, then apply Logging:LogLevel:*
+// configuration so deployments can override any category via environment variables.
+// Structured logs flow through Microsoft.Extensions.Logging + OpenTelemetry (ADR-006),
+// avoiding duplicate console-sink ingestion into Log Analytics.
+builder.Logging.AddFilter("Azure", LogLevel.Warning);
+builder.Logging.AddFilter("Microsoft.Identity", LogLevel.Warning);
+builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.Warning);
+builder.Logging.AddFilter("Polly", LogLevel.Warning);
+builder.Logging.AddConfiguration(builder.Configuration.GetSection("Logging"));
 
 var storageProvider = ResolverStorageProvider.Select(builder.Configuration);
 
