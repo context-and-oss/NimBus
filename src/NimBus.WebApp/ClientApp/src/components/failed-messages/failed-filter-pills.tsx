@@ -1,9 +1,10 @@
 import * as React from "react";
 import * as api from "api-client";
-import moment from "moment";
 import { Button } from "components/ui/button";
 import { Checkbox } from "components/ui/checkbox";
-import CustomRangeForm from "components/common/custom-range-form";
+import PeriodRangePill, {
+  periodRangeLabel,
+} from "components/common/period-range-pill";
 import {
   AddFilterIcon,
   ChevronDown,
@@ -15,14 +16,11 @@ import {
   summary,
   useFilterOptions,
 } from "components/ui/filter-pills";
-import { periodLabel } from "functions/filter-pills.functions";
 import {
   FAILED_STATUSES,
-  PERIOD_OPTIONS,
   STATUS_COLORS,
   customRange,
   parseSearchQuery,
-  periodOption,
   rangeParams,
   rangeWindow,
   searchQueryOf,
@@ -35,86 +33,11 @@ import { cn } from "lib/utils";
 export { periodLabel } from "functions/filter-pills.functions";
 export { PillPopover } from "components/ui/filter-pills";
 
-const CUSTOM = "custom";
-
 /** The time pill's label for the applied range: the preset, or the custom start–end. */
 export function rangeLabel(
   value: Pick<FailedFilterValues, "period" | "rangeStart" | "rangeEnd">,
 ): string {
-  const custom = customRange(value);
-  if (!custom) return periodLabel(periodOption(value.period).label);
-  const fmt = (d: Date) => moment(d).format("DD/MM/YYYY HH:mm");
-  return `${fmt(custom.from)} – ${fmt(custom.to)}`;
-}
-
-/**
- * The time range picker, after Application Insights': a preset applies on click; Custom opens
- * local start and end fields, applied together and starting from the range on screen.
- */
-function TimeRangeContent({
-  value,
-  onApply,
-  close,
-}: {
-  value: FailedFilterValues;
-  onApply: (patch: Partial<FailedFilterValues>) => void;
-  close: () => void;
-}) {
-  const applied = customRange(value);
-  const shown = applied ?? rangeWindow(value, new Date());
-  const current = applied ? CUSTOM : periodOption(value.period).value;
-  const [editing, setEditing] = React.useState(!!applied);
-  const pick = (period: string) => {
-    onApply({ period, ...rangeParams(undefined), ...windowParams(undefined) });
-    close();
-  };
-  const option = (selected: boolean) =>
-    cn(
-      "rounded-nb-sm px-2.5 py-1.5 text-left hover:bg-muted",
-      selected && "font-bold text-primary-700",
-    );
-
-  return (
-    <div className="flex w-[330px] flex-col gap-2">
-      <div className="px-2.5 text-xs font-medium text-muted-foreground">
-        Time range
-      </div>
-      <div className="grid grid-flow-col grid-cols-2 grid-rows-4 gap-x-2">
-        {PERIOD_OPTIONS.map((p) => (
-          <button
-            key={p.value}
-            type="button"
-            aria-pressed={current === p.value}
-            onClick={() => pick(p.value)}
-            className={option(current === p.value)}
-          >
-            {periodLabel(p.label)}
-          </button>
-        ))}
-        <button
-          type="button"
-          aria-pressed={current === CUSTOM}
-          aria-expanded={editing}
-          onClick={() => setEditing((on) => !on)}
-          className={option(current === CUSTOM || editing)}
-        >
-          Custom…
-        </button>
-      </div>
-      {editing && (
-        <CustomRangeForm
-          label="Custom range"
-          initial={shown}
-          onApply={(range) => {
-            onApply({ ...rangeParams(range), ...windowParams(undefined) });
-            close();
-          }}
-          onCancel={close}
-          className="border-t border-border px-1 pt-3"
-        />
-      )}
-    </div>
-  );
+  return periodRangeLabel(value.period, customRange(value));
 }
 
 export interface FailedFilterPillsProps {
@@ -159,16 +82,21 @@ export default function FailedFilterPills({
       role="group"
       aria-label="Filters"
     >
-      <PillPopover
-        label="Time range"
-        active={custom}
-        content={(close) => (
-          <TimeRangeContent value={value} onApply={onApply} close={close} />
-        )}
-      >
-        Local time: <b className="font-bold">{rangeLabel(value)}</b>
-        <ChevronDown />
-      </PillPopover>
+      <PeriodRangePill
+        period={value.period}
+        range={customRange(value)}
+        shown={rangeWindow(value, new Date())}
+        onPeriod={(period) =>
+          onApply({
+            period,
+            ...rangeParams(undefined),
+            ...windowParams(undefined),
+          })
+        }
+        onRange={(range) =>
+          onApply({ ...rangeParams(range), ...windowParams(undefined) })
+        }
+      />
 
       {showViewAs && (
         <PillPopover

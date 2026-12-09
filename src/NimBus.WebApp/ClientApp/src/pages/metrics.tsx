@@ -17,9 +17,7 @@ import {
   spansMoreThanOneDay,
   sumSeriesByBucket,
 } from "components/metrics/event-types";
-import CustomRangePopover, {
-  formatRange,
-} from "components/metrics/custom-range-popover";
+import PeriodRangePill from "components/common/period-range-pill";
 import Page from "components/page";
 import type { ComboboxOption } from "components/ui/combobox";
 import {
@@ -33,31 +31,32 @@ import { Spinner } from "components/ui/spinner";
 import { EmptyState } from "components/ui/empty-state";
 import { StatRow, StatTile, type StatTileTone } from "components/ui/stat-tile";
 import { useUrlFilters } from "hooks/use-url-filters";
+import {
+  customRange,
+  periodOption,
+  rangeParams,
+  resolveWindow,
+} from "functions/failed-messages.functions";
 import type { TimeRange } from "functions/time-range.functions";
 import { cn } from "lib/utils";
 
-// The event-type filter lives in the URL (`?types=A&types=B`) so views are
-// linkable and browser Back restores them. Links from the former "By event
-// type" tab (`?tab=by-event-type&types=X`) land here with the filter applied.
-// Stable module-level defaults per the use-url-filters contract.
-const FILTER_DEFAULTS = { types: [] as string[] };
+// The time range and event-type filter live in the URL (`?period=7d`,
+// `?rangeStart=…&rangeEnd=…`, `?types=A&types=B`) so views are linkable and
+// browser Back restores them, as on the Failed page. Links from the former
+// "By event type" tab (`?tab=by-event-type&types=X`) land here with the
+// filter applied. Stable module-level defaults per the use-url-filters contract.
+const FILTER_DEFAULTS = {
+  types: [] as string[],
+  period: api.Period._1d as string,
+  rangeStart: "",
+  rangeEnd: "",
+};
 
-const PERIODS: { label: string; value: api.Period; hours: number }[] = [
-  { label: "1h", value: api.Period._1h, hours: 1 },
-  { label: "12h", value: api.Period._12h, hours: 12 },
-  { label: "1d", value: api.Period._1d, hours: 24 },
-  { label: "3d", value: api.Period._3d, hours: 72 },
-  { label: "7d", value: api.Period._7d, hours: 168 },
-  { label: "30d", value: api.Period._30d, hours: 720 },
-];
-
-const segmentClass = (active: boolean) =>
-  cn(
-    "px-3 py-1.5 rounded-md text-xs font-semibold transition-colors",
-    active
-      ? "bg-primary text-white"
-      : "text-muted-foreground hover:text-foreground",
-  );
+/** A custom range as compact local text for card captions, e.g. "20/09 08:00–21/09 17:30". */
+function formatRange(range: TimeRange): string {
+  const fmt = (d: Date) => moment(d).format("DD/MM HH:mm");
+  return `${fmt(range.from)}–${fmt(range.to)}`;
+}
 
 // Latency thresholds — what counts as "slow" (warn) vs an outlier (danger).
 // Pulled out so KPI tones, the health strip, and the latency-row badges all
@@ -129,14 +128,20 @@ export default function Metrics() {
   const [loading, setLoading] = useState(true);
   const [hasLoaded, setHasLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [period, setPeriod] = useState<api.Period>(api.Period._1d);
-  // A custom range replaces the period preset until a preset is picked again.
-  const [range, setRange] = useState<TimeRange>();
   const requestSeq = useRef(0);
 
   const { applied, applyFilters } = useUrlFilters(FILTER_DEFAULTS);
   const selectedTypes = applied.types;
   const filtered = selectedTypes.length > 0;
+  const preset = periodOption(applied.period);
+  const period = preset.value as api.Period;
+  // A custom range replaces the period preset until a preset is picked again.
+  // Memoised on the URL strings so the fetch effect runs only when they change.
+  const { rangeStart, rangeEnd } = applied;
+  const range = useMemo(
+    () => customRange({ rangeStart, rangeEnd }),
+    [rangeStart, rangeEnd],
+  );
 
   useEffect(() => {
     const requestId = ++requestSeq.current;
@@ -189,8 +194,7 @@ export default function Metrics() {
     };
   }, [period, range]);
 
-  const preset = PERIODS.find((p) => p.value === period);
-  const periodLabel = range ? formatRange(range) : (preset?.label ?? "");
+  const periodLabel = range ? formatRange(range) : preset.label;
   // Card captions name the event-type scope while a filter is active.
   const scopeLabel = filtered
     ? `${selectedTypes.length} event type${selectedTypes.length === 1 ? "" : "s"} · ${periodLabel}`
@@ -356,39 +360,19 @@ export default function Metrics() {
           ? "Throughput, latency, and failure rates for the selected event types"
           : "Bus-wide throughput, latency, and failure rates"
       }
-      actions={
-        <>
-          <div className="inline-flex items-center bg-card border border-border rounded-nb-md p-[3px] gap-[2px]">
-            {PERIODS.map((p) => (
-              <button
-                key={p.value}
-                type="button"
-                aria-pressed={!range && period === p.value}
-                onClick={() => {
-                  setPeriod(p.value);
-                  setRange(undefined);
-                }}
-                className={segmentClass(!range && period === p.value)}
-              >
-                {p.label}
-              </button>
-            ))}
-            <CustomRangePopover
-              range={range}
-              shown={{
-                from: new Date(Date.now() - (preset?.hours ?? 24) * 3_600_000),
-                to: new Date(),
-              }}
-              onApply={setRange}
-              className={segmentClass(!!range)}
-            />
-          </div>
-        </>
-      }
     >
       <div className="flex flex-col w-full gap-4 pb-8">
-        {/* Event-type filter — narrows every card below. */}
+        {/* Time range and event-type filter — they narrow every card below. */}
         <div className="flex flex-wrap items-center gap-2">
+          <PeriodRangePill
+            period={period}
+            range={range}
+            shown={resolveWindow(period, new Date())}
+            onPeriod={(p) =>
+              applyFilters({ ...applied, period: p, ...rangeParams(undefined) })
+            }
+            onRange={(r) => applyFilters({ ...applied, ...rangeParams(r) })}
+          />
           <PillPopover
             label="Event type"
             active={filtered}
@@ -405,9 +389,15 @@ export default function Metrics() {
             Event type = <b className="font-bold">{summary(selectedTypes)}</b>
             <ChevronDown />
           </PillPopover>
-          {filtered && (
+          {(filtered || range) && (
             <ResetFiltersButton
-              onClick={() => applyFilters({ ...applied, types: [] })}
+              onClick={() =>
+                applyFilters({
+                  ...applied,
+                  types: [],
+                  ...rangeParams(undefined),
+                })
+              }
             />
           )}
           {loading && hasLoaded && (

@@ -71,7 +71,31 @@ function resolveAll() {
 
 const iso = (m: Moment | undefined) => m?.toISOString();
 
+const openTimePill = () =>
+  fireEvent.click(screen.getByRole("button", { name: "Time range" }));
+
 describe("Metrics page time range", () => {
+  it("picks the range from the Failed page's time pill, not a segmented control", async () => {
+    resolveAll();
+    render(
+      <MemoryRouter>
+        <Metrics />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(mocks.overview).toHaveBeenCalledTimes(1));
+
+    expect(screen.queryByRole("button", { name: "7d" })).toBeNull();
+    const pill = screen.getByRole("button", { name: "Time range" });
+    expect(pill.textContent).toContain("Last 24 hours");
+    openTimePill();
+    expect(
+      screen
+        .getByRole("button", { name: "Last 24 hours" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(screen.getByRole("button", { name: "Custom…" })).toBeTruthy();
+  });
+
   it("loads every card for a custom range, and a preset returns to the period", async () => {
     resolveAll();
     render(
@@ -86,6 +110,7 @@ describe("Metrics page time range", () => {
       undefined,
     );
 
+    openTimePill();
     fireEvent.click(screen.getByRole("button", { name: "Custom…" }));
     fireEvent.change(screen.getByLabelText("Start time (local)"), {
       target: { value: "2026-09-20T08:00" },
@@ -107,16 +132,52 @@ describe("Metrics page time range", () => {
       const [, f, t] = call.mock.lastCall as [api.Period, Moment, Moment];
       expect([iso(f), iso(t)]).toEqual([from, to]);
     }
-    expect(screen.getByText("20/09 08:00–21/09 17:30")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Time range" }).textContent,
+    ).toContain("20/09/2026 08:00 – 21/09/2026 17:30");
 
-    fireEvent.click(screen.getByRole("button", { name: "7d" }));
+    openTimePill();
+    fireEvent.click(screen.getByRole("button", { name: "Last 7 days" }));
     await waitFor(() => expect(mocks.overview).toHaveBeenCalledTimes(3));
     expect(mocks.overview).toHaveBeenLastCalledWith(
       api.Period._7d,
       undefined,
       undefined,
     );
-    expect(screen.getByRole("button", { name: "Custom…" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Time range" }).textContent,
+    ).toContain("Last 7 days");
+  });
+
+  it("restores the range from the URL, and Reset filters drops a custom range", async () => {
+    resolveAll();
+    const from = new Date(2026, 8, 20, 8, 0).toISOString();
+    const to = new Date(2026, 8, 21, 17, 30).toISOString();
+    render(
+      <MemoryRouter
+        initialEntries={[
+          `/metrics?period=7d&rangeStart=${encodeURIComponent(from)}&rangeEnd=${encodeURIComponent(to)}`,
+        ]}
+      >
+        <Metrics />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(mocks.overview).toHaveBeenCalledTimes(1));
+    const [, f, t] = mocks.overview.mock.lastCall as [
+      api.Period,
+      Moment,
+      Moment,
+    ];
+    expect([iso(f), iso(t)]).toEqual([from, to]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
+    await waitFor(() => expect(mocks.overview).toHaveBeenCalledTimes(2));
+    expect(mocks.overview).toHaveBeenLastCalledWith(
+      api.Period._7d,
+      undefined,
+      undefined,
+    );
+    expect(screen.queryByRole("button", { name: "Reset filters" })).toBeNull();
   });
 
   it("caps Latency by route to the top 10 slowest routes while KPIs cover every route", async () => {
@@ -172,7 +233,8 @@ describe("Metrics page time range", () => {
     );
 
     // Switch to 1h before the initial 1d request finishes.
-    fireEvent.click(screen.getByRole("button", { name: "1h" }));
+    openTimePill();
+    fireEvent.click(screen.getByRole("button", { name: "Last hour" }));
     await screen.findByText("7 handled · 0 failed");
 
     // Now the earlier 1d request resolves late; it must not overwrite the 1h view.
