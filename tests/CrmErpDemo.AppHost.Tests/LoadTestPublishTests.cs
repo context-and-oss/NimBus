@@ -34,11 +34,14 @@ public sealed class LoadTestPublishTests
             var offending = environment.Keys.Where(key =>
                 key.StartsWith("LoadTest__", StringComparison.Ordinal) ||
                 key.StartsWith("Receiver__", StringComparison.Ordinal) ||
-                key.StartsWith("Outbox__", StringComparison.Ordinal) ||
+                (key.StartsWith("Outbox__", StringComparison.Ordinal)
+                    && !(resource.Name == "erp-api" && key == "Outbox__PollingInterval")) ||
                 key.StartsWith(FunctionsPrefix, StringComparison.Ordinal) ||
                 key == "Environment").ToList();
             Assert.IsEmpty(offending, $"{resource.Name}: {string.Join(", ", offending)}");
         }
+
+        Assert.AreEqual("00:00:10", (await EnvironmentOf(published, "erp-api"))["Outbox__PollingInterval"]);
 
         var serviceBus = published.Bicep<AzureServiceBusResource>();
         Assert.Contains("param sku string = 'Standard'", serviceBus);

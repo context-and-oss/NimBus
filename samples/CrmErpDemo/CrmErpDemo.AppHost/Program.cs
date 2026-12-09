@@ -253,6 +253,9 @@ var nimbusOps = builder.AddDotnetProject("nimbus-ops", "../../../src/NimBus.WebA
     // The operator MCP endpoint (/mcp). Mapped only while the local-dev sign-in bypass is on,
     // so it is a no-op with NIMBUS_IDENTITY and in Azure.
     .WithEnvironment("NimBus__Mcp__EnableForLocalDevelopment", "true")
+    // Ensure Application Insights attributes WebApp telemetry to nimbus-ops instead of
+    // unknown_service:dotnet when the Aspire dashboard/OTLP env is absent in Azure.
+    .WithEnvironment("OTEL_SERVICE_NAME", "nimbus-ops")
     .WithExternalHttpEndpoints();
 
 if (isPublish)
@@ -518,6 +521,13 @@ if (isPublish)
     }
     crmAdapter.WithEnvironment("Demo__ServiceKey", demoServiceKey);
     erpAdapter.WithEnvironment("Demo__ServiceKey", demoServiceKey);
+
+    if (loadTest is null)
+    {
+        // Slow down idle SQL outbox polling in the Azure demo (1 s default -> 10 s) to cut
+        // Azure SQL and dependency telemetry volume; load tests keep their own outbox settings.
+        erpApi.WithEnvironment("Outbox__PollingInterval", "00:00:10");
+    }
 }
 else
 {
