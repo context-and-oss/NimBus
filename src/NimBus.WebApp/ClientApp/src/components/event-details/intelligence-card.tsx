@@ -69,16 +69,53 @@ function Confidence({ label, value }: { label: string; value: number }) {
   </>;
 }
 
-/** The agent's own explanation: untrusted plain text, shown whole unless it is very long. */
+/** A line that starts with "- " is a bullet; the marker is dropped from its text. */
+const BULLET = /^\s*-\s+/;
+type RationaleBlock = { kind: "text"; text: string } | { kind: "list"; items: string[] };
+
+/** Splits plain text into paragraphs and runs of "- " bullets. A blank line ends a paragraph or a list. */
+function rationaleBlocks(text: string): RationaleBlock[] {
+  const blocks: RationaleBlock[] = [];
+  let open: RationaleBlock | undefined;
+  for (const line of text.replace(/\r\n?/g, "\n").split("\n")) {
+    if (!line.trim()) { open = undefined; continue; }
+    if (BULLET.test(line)) {
+      const item = line.replace(BULLET, "");
+      if (open?.kind === "list") open.items.push(item);
+      else blocks.push(open = { kind: "list", items: [item] });
+    } else if (open?.kind === "text") {
+      open.text += `\n${line}`;
+    } else {
+      blocks.push(open = { kind: "text", text: line });
+    }
+  }
+  return blocks;
+}
+
+/**
+ * The agent's own explanation: untrusted plain text, shown whole unless it is very long. Agents
+ * write it as short "- " bullets, shown as a list; any other text keeps its line breaks.
+ * React renders every part as text, so nothing in it is interpreted as markup.
+ */
 function Rationale({ text }: { text: string }) {
   const [expanded, setExpanded] = useState(false);
   const long = text.length > LONG_RATIONALE || text.split("\n").length > LONG_RATIONALE_LINES;
+  const collapsed = long && !expanded;
+  const blocks = rationaleBlocks(text);
   return (
     <div className="flex flex-col gap-1.5">
       <div className="text-[13px] font-bold text-muted-foreground">
         The agent's reasoning <span className="font-medium">· not verified by NimBus</span>
       </div>
-      <p className={`m-0 text-[15px] whitespace-pre-wrap break-words ${long && !expanded ? "line-clamp-6" : ""}`}>{text}</p>
+      {blocks.some(block => block.kind === "list")
+        ? <div data-collapsed={collapsed} className={`flex flex-col gap-1.5 text-[15px] ${collapsed ? "max-h-36 overflow-hidden" : ""}`}>
+          {blocks.map((block, index) => block.kind === "list"
+            ? <ul key={index} className="m-0 flex list-disc flex-col gap-1 pl-5 marker:text-muted-foreground">
+              {block.items.map((item, itemIndex) => <li key={itemIndex} className="pl-0.5 break-words">{item}</li>)}
+            </ul>
+            : <p key={index} className="m-0 whitespace-pre-wrap break-words">{block.text}</p>)}
+        </div>
+        : <p className={`m-0 text-[15px] whitespace-pre-wrap break-words ${collapsed ? "line-clamp-6" : ""}`}>{text}</p>}
       {long && <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}
         className="self-start text-primary underline-offset-2 hover:underline">{expanded ? "Show less" : "Show more"}</button>}
     </div>
