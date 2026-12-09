@@ -5,6 +5,7 @@ import { cn } from "lib/utils";
 import { failureBacklog } from "functions/failed-messages.functions";
 import { useEnv } from "hooks/app-status";
 import { useAccess } from "hooks/use-access";
+import { useAgentAnomalies } from "hooks/use-agent-anomalies";
 import SidebarUserFooter from "components/sidebar-user-footer";
 import { useSimulationStatus } from "components/simulate/simulation-utils";
 
@@ -22,6 +23,8 @@ interface NavItem {
   paused?: number;
   /** Approval requests waiting for this person — rendered as a status-warning pill when above zero. */
   waiting?: number;
+  /** Active agent API traffic anomalies — rendered as a danger/warning pill on Settings. */
+  anomalies?: { count: number; critical: boolean };
 }
 
 interface NavGroup {
@@ -512,6 +515,11 @@ const Sidebar = () => {
   const env = useEnv();
   const backlog = useFailedBacklog();
   const waiting = useWaitingApprovals();
+  const { report: anomalyReport } = useAgentAnomalies();
+  const anomalies =
+    anomalyReport && anomalyReport.anomalies.length > 0
+      ? { count: anomalyReport.anomalies.length, critical: anomalyReport.hasCritical }
+      : undefined;
   const [collapsed, toggleCollapsed] = useCollapsed();
   const nav = useVisibleNav().map((group) => ({
     ...group,
@@ -522,7 +530,9 @@ const Sidebar = () => {
           ? { ...item, paused: backlog.paused }
           : item.path === "/Approvals"
             ? { ...item, waiting }
-            : item,
+            : item.path === "/Settings"
+              ? { ...item, anomalies }
+              : item,
     ),
   }));
 
@@ -634,6 +644,20 @@ const Sidebar = () => {
                     aria-label={`${item.paused} ${item.paused === 1 ? "endpoint" : "endpoints"} paused`}
                   >
                     {!collapsed && `${item.paused!.toLocaleString()} paused`}
+                  </span>
+                )}
+                {item.anomalies && item.anomalies.count > 0 && (
+                  <span
+                    className={cn(
+                      "font-mono text-[10px] px-1.5 py-px rounded-full font-bold",
+                      item.anomalies.critical
+                        ? "bg-status-danger text-white"
+                        : "bg-status-warning-50 text-status-warning-ink",
+                      collapsed ? "absolute -top-1 right-0 px-1 text-[9px]" : "ml-auto",
+                    )}
+                    aria-label={`${item.anomalies.count} agent traffic ${item.anomalies.count === 1 ? "anomaly" : "anomalies"}`}
+                  >
+                    {item.anomalies.count.toLocaleString()}
                   </span>
                 )}
                 {item.badge && (

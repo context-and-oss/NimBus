@@ -14,6 +14,7 @@ import AuditSettings from "components/admin/audit-settings";
 import AgentKeysSettings from "components/admin/agent-keys-settings";
 import DashboardTokensSettings from "components/admin/dashboard-tokens-settings";
 import { useSettingsStatus } from "hooks/use-settings-status";
+import { useAgentAnomaliesOptional } from "hooks/use-agent-anomalies";
 import { notifyError, notifySuccess } from "functions/notifications.functions";
 import { SETTINGS_FEATURES, type SettingsFeature } from "models/manage-pages";
 
@@ -53,6 +54,10 @@ export default function Settings() {
   const navigate = useNavigate();
   const location = useLocation();
   const { snapshot, reload, sendHeartbeat } = useSettingsStatus();
+  const liveAnomalies = useAgentAnomaliesOptional()?.report;
+  const effectiveSnapshot = liveAnomalies
+    ? { ...snapshot, agentKeyAnomalies: liveAnomalies }
+    : snapshot;
   const [dirty, setDirty] = useState(0);
   // The feature to open once the unsaved edits are discarded.
   const [confirmDiscard, setConfirmDiscard] = useState<string | null>(null);
@@ -140,8 +145,8 @@ export default function Settings() {
     }
   };
 
-  const openStatus = featureStatus(open.id, snapshot);
-  const mcpActivity = open.id === "mcp" && snapshot.mcp && snapshot.mcp !== "error" ? snapshot.mcp.activity : undefined;
+  const openStatus = featureStatus(open.id, effectiveSnapshot);
+  const mcpActivity = open.id === "mcp" && effectiveSnapshot.mcp && effectiveSnapshot.mcp !== "error" ? effectiveSnapshot.mcp.activity : undefined;
 
   return (
     <>
@@ -156,7 +161,7 @@ export default function Settings() {
         }
         status={<StatusBadge status={openStatus} />}
         chips={SETTINGS_FEATURES.map((f) => {
-          const status = featureStatus(f.id, snapshot);
+          const status = featureStatus(f.id, effectiveSnapshot);
           const current = f.id === open.id;
           return (
             <WorkspaceChip

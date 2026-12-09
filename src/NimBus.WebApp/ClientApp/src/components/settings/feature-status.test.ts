@@ -224,6 +224,66 @@ describe("featureStatus", () => {
       expect(s).toMatchObject({ tone: "warn", label: "Needs attention", on: true });
       expect(s?.summary).toContain("expires within 14 days");
     });
+
+    it("surfaces a danger Error spike status when critical agent anomalies are active", () => {
+      const s = status("agent-keys", {
+        agentKeys: keys("active"),
+        agentKeyAnomalies: {
+          windowMinutes: 5,
+          hasCritical: true,
+          anomalies: [
+            {
+              id: "k0:agent_id_mismatch",
+              keyId: "k0",
+              agentId: "enrichment-agent",
+              claimedAgentId: "wrong-agent",
+              reason: "agent_id_mismatch",
+              httpStatus: 403,
+              severity: "critical",
+              countInWindow: 298,
+              ratePerMinute: 59.6,
+              firstSeenUtc: "2026-10-11T11:55:00Z",
+              lastSeenUtc: "2026-10-11T12:00:00Z",
+            },
+          ],
+        },
+      });
+      expect(s).toMatchObject({
+        tone: "danger",
+        label: "Error spike",
+        on: true,
+        cta: { label: "Inspect keys", tab: "keys" },
+      });
+      expect(s?.summary).toContain("enrichment-agent");
+      expect(s?.summary).toContain("403 Agent ID mismatch");
+    });
+
+    it("surfaces a warning Needs attention status when warning-only anomalies are active", () => {
+      const s = status("agent-keys", {
+        agentKeys: keys("active"),
+        agentKeyAnomalies: {
+          windowMinutes: 5,
+          hasCritical: false,
+          anomalies: [
+            {
+              id: "anonymous:unknown_key",
+              keyId: null,
+              agentId: null,
+              claimedAgentId: null,
+              reason: "unknown_key",
+              httpStatus: 401,
+              severity: "warning",
+              countInWindow: 15,
+              ratePerMinute: 3,
+              firstSeenUtc: "2026-10-11T11:55:00Z",
+              lastSeenUtc: "2026-10-11T12:00:00Z",
+            },
+          ],
+        },
+      });
+      expect(s).toMatchObject({ tone: "warn", label: "Needs attention", on: true });
+      expect(s?.summary).toContain("401 Unknown or invalid key");
+    });
   });
 
   describe("Dashboard tokens", () => {

@@ -2,7 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import * as api from "api-client";
 import type { McpActivity, McpState } from "components/admin/mcp-access-model";
 import type { FiSummary, SettingsSnapshot } from "components/settings/feature-status";
-import { AGENT_KEYS_URL, type AgentKeysState } from "components/admin/agent-keys-model";
+import {
+  AGENT_KEY_ANOMALIES_URL,
+  AGENT_KEYS_URL,
+  type AgentKeysState,
+} from "components/admin/agent-keys-model";
+import { parseAnomalyReport } from "hooks/use-agent-anomalies";
 import { DASHBOARD_TOKENS_URL, type DashboardTokensState } from "components/admin/dashboard-tokens-model";
 
 // Loads what the Settings list shows for each feature, from the
@@ -46,6 +51,13 @@ export function useSettingsStatus() {
     });
     void load("fi", () => json<FiSummary>(FAILURE_INTELLIGENCE, signal));
     void load("agentKeys", () => json<AgentKeysState>(AGENT_KEYS_URL, signal));
+    // Anomalies are best effort, like MCP activity: a failure never hides the keys list.
+    void json<unknown>(AGENT_KEY_ANOMALIES_URL, signal)
+      .then((data) => {
+        const parsed = parseAnomalyReport(data);
+        if (parsed) set("agentKeyAnomalies", parsed);
+      })
+      .catch(() => undefined);
     void load("dashboardTokens", () => json<DashboardTokensState>(DASHBOARD_TOKENS_URL, signal));
     void load("simulation", () => client.getAdminSimulation());
     void load("audit", () => client.getAdminAuditSettings());

@@ -21,6 +21,7 @@ import {
 import { Inspector, InspectorTiles, useInspectorDrawer, WorkspaceSection } from "components/workspace/workspace";
 import { copyToClipboard } from "lib/clipboard";
 import { cn } from "lib/utils";
+import { useAgentAnomaliesOptional } from "hooks/use-agent-anomalies";
 import {
   AGENT_KEYS_URL,
   EXPIRY_OPTIONS,
@@ -29,12 +30,17 @@ import {
   MCP_PERMISSIONS,
   MCP_SETTINGS_URL,
   NAME_MAX,
+  anomalyActorLabel,
+  anomalyReasonLabel,
   expiresSoon,
   expiryFrom,
+  formatAnomalyRate,
   grantSummary,
   mcpKeyBlocker,
   problemMessage,
   validateAgentId,
+  type AgentApiAnomalyItem,
+  type AgentApiAnomalyReportData,
   type AgentKeyInfo,
   type AgentKeyIssued,
   type AgentKeyMcpGrant,
@@ -72,7 +78,13 @@ const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "Ne
  * sees when it was last used, and rotates, revokes or removes it. A key is shown once, when it is
  * issued; nimbus-ops keeps only its hash.
  */
-export default function AgentKeysSettings() {
+export default function AgentKeysSettings({
+  anomalies: anomaliesProp,
+}: {
+  anomalies?: AgentApiAnomalyReportData;
+} = {}) {
+  const anomaliesCtx = useAgentAnomaliesOptional();
+  const anomalyReport = anomaliesProp ?? anomaliesCtx?.report;
   const [state, setState] = useState<AgentKeysState>();
   const [error, setError] = useState<string>();
   const [message, setMessage] = useState<string>();
@@ -237,6 +249,7 @@ export default function AgentKeysSettings() {
     const response = await send(url, kind === "revoke" ? "POST" : "DELETE");
     if (!response || !alive.current) return;
     setState((await response.json()) as AgentKeysState);
+    if (kind === "revoke") anomaliesCtx?.refresh();
     setMessage(
       kind === "revoke"
         ? `The key for ${key.agentId} is revoked. Every instance refuses it within 30 seconds.`
@@ -264,6 +277,16 @@ export default function AgentKeysSettings() {
 
   // Looked up on every render, so a key that is removed gives the inspector back to the form.
   const selected = state.keys.find((k) => k.keyId === selectedId);
+  const activeAnomalies = anomalyReport?.anomalies ?? [];
+  const anomaliesByKeyId = new Map<string, AgentApiAnomalyItem[]>();
+  for (const anomaly of activeAnomalies) {
+    if (!anomaly.keyId) continue;
+    const list = anomaliesByKeyId.get(anomaly.keyId) ?? [];
+    list.push(anomaly);
+    anomaliesByKeyId.set(anomaly.keyId, list);
+  }
+  const selectedAnomalies = selected ? (anomaliesByKeyId.get(selected.keyId) ?? []) : [];
+  const windowMinutes = anomalyReport?.windowMinutes ?? 5;
   // A key's ⋯ menu: the inspector's actions.
   const keyActions = (k: AgentKeyInfo): RowAction[] =>
     k.status === "active"
@@ -312,6 +335,71 @@ export default function AgentKeysSettings() {
           <p role="status" className="text-sm text-muted-foreground">
             {message}
           </p>
+        )}
+
+        {activeAnomalies.length > 0 && (
+          <div
+            role="alert"
+            className={cn(
+              "rounded-md border px-4 py-3 text-sm",
+              anomalyReport?.hasCritical
+                ? "border-status-danger/30 bg-status-danger-50 text-status-danger-ink dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200"
+                : "border-status-warning/30 bg-status-warning-50 text-status-warning-ink dark:border-yellow-900/60 dark:bg-yellow-950/40 dark:text-yellow-200",
+            )}
+          >
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <strong className="font-semibold">
+                {anomalyReport?.hasCritical ? "Agent traffic error spike" : "Unusual agent traffic"}
+              </strong>
+              <span className="font-mono text-xs opacity-80">
+                last {windowMinutes} min · this instance
+              </span>
+            </div>
+            <ul className="mt-2 space-y-1.5 list-none p-0 m-0">
+              {activeAnomalies.map((anomaly) => {
+                const matchingKey = anomaly.keyId
+                  ? state.keys.find((k) => k.keyId === anomaly.keyId)
+                  : undefined;
+                return (
+                  <li
+                    key={anomaly.id}
+                    className="flex flex-wrap items-center justify-between gap-2 text-[13px]"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                      <Badge
+                        size="sm"
+                        variant={anomaly.severity === "critical" ? "error" : "warning"}
+                      >
+                        {anomaly.httpStatus} · {formatAnomalyRate(anomaly.ratePerMinute)}
+                      </Badge>
+                      <span className="font-mono font-medium">
+                        {anomalyActorLabel(anomaly)}
+                      </span>
+                      <span>
+                        — {anomaly.countInWindow.toLocaleString()} × {anomalyReasonLabel(anomaly.reason)}
+                        {anomaly.claimedAgentId && (
+                          <>
+                            {" "}
+                            (sent <code className="font-mono">X-Agent-Id: {anomaly.claimedAgentId}</code>)
+                          </>
+                        )}
+                      </span>
+                    </div>
+                    {matchingKey && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setSelectedId(matchingKey.keyId)}
+                      >
+                        Inspect
+                      </Button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
         )}
 
         <WorkspaceTableFrame>
@@ -365,6 +453,15 @@ export default function AgentKeysSettings() {
                       <div className="flex flex-wrap gap-1">
                         <Badge variant={STATUS[k.status].variant}>{STATUS[k.status].label}</Badge>
                         {expiresSoon(k) && <Badge variant="warning">Expires soon</Badge>}
+                        {(anomaliesByKeyId.get(k.keyId) ?? []).map((anomaly) => (
+                          <Badge
+                            key={anomaly.id}
+                            variant={anomaly.severity === "critical" ? "error" : "warning"}
+                            title={`${anomaly.countInWindow.toLocaleString()} × ${anomaly.httpStatus} ${anomalyReasonLabel(anomaly.reason)} in last ${windowMinutes} min`}
+                          >
+                            {anomaly.httpStatus} · {formatAnomalyRate(anomaly.ratePerMinute)}
+                          </Badge>
+                        ))}
                       </div>
                     </td>
                     <td className="px-4 py-2.5">
@@ -412,6 +509,54 @@ export default function AgentKeysSettings() {
               <p className="m-0 rounded-md bg-status-warning-50 p-2.5 text-[12.5px] text-status-warning-ink">
                 Won't work yet: {blocker}
               </p>
+            )}
+            {selectedAnomalies.length > 0 && (
+              <div className="space-y-2">
+                {selectedAnomalies.map((anomaly) => (
+                  <div
+                    key={anomaly.id}
+                    className={cn(
+                      "rounded-md border p-3 text-[12.5px] space-y-1.5",
+                      anomaly.severity === "critical"
+                        ? "border-status-danger/30 bg-status-danger-50 text-status-danger-ink dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200"
+                        : "border-status-warning/30 bg-status-warning-50 text-status-warning-ink dark:border-yellow-900/60 dark:bg-yellow-950/40 dark:text-yellow-200",
+                    )}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="font-semibold">
+                        {anomalyReasonLabel(anomaly.reason)} (HTTP {anomaly.httpStatus})
+                      </span>
+                      <Badge
+                        size="sm"
+                        variant={anomaly.severity === "critical" ? "error" : "warning"}
+                      >
+                        {anomaly.severity === "critical" ? "Critical" : "Warning"}
+                      </Badge>
+                    </div>
+                    <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+                      <dt className="opacity-80">Volume</dt>
+                      <dd className="m-0 font-mono">
+                        {anomaly.countInWindow.toLocaleString()} in last {windowMinutes} min ({formatAnomalyRate(anomaly.ratePerMinute)})
+                      </dd>
+                      {anomaly.claimedAgentId && (
+                        <>
+                          <dt className="opacity-80">Expected agent</dt>
+                          <dd className="m-0 font-mono">{selected.agentId}</dd>
+                          <dt className="opacity-80">Claimed X-Agent-Id</dt>
+                          <dd className="m-0 font-mono">{anomaly.claimedAgentId}</dd>
+                        </>
+                      )}
+                      <dt className="opacity-80">First seen</dt>
+                      <dd className="m-0">{when(anomaly.firstSeenUtc)}</dd>
+                      <dt className="opacity-80">Last seen</dt>
+                      <dd className="m-0">{when(anomaly.lastSeenUtc)}</dd>
+                    </dl>
+                    <p className="m-0 font-mono text-[11px] opacity-75">
+                      last {windowMinutes} min · this instance
+                    </p>
+                  </div>
+                ))}
+              </div>
             )}
             <div className="flex flex-wrap gap-2">
               {selected.status === "active" ? (

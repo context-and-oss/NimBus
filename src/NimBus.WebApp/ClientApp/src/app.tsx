@@ -3,11 +3,13 @@ import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import Sidebar from "components/sidebar";
 import Topbar from "components/topbar";
 import Footer from "components/footer";
+import AgentAnomalyBanner from "components/agent-anomaly-banner";
 import Loading from "components/loading/loading";
 import { Navigation } from "models/navigation";
 import { ToastProvider } from "components/ui/toast";
 import { CommandPaletteProvider } from "components/command-palette";
 import { ThemeProvider } from "hooks/use-theme";
+import { AgentAnomaliesProvider } from "hooks/use-agent-anomalies";
 import { isDashboardTokenMode } from "lib/monitor-access";
 
 // Pages are route-level code-split: the initial bundle carries only the shell
@@ -227,14 +229,17 @@ function AppShell() {
   }
 
   return (
-    <div className="flex min-h-screen bg-background">
-      <Sidebar />
-      <div className="flex flex-col flex-1 min-w-0">
-        <Topbar />
-        <main className="flex-1 flex flex-col min-w-0">{routes}</main>
-        <Footer />
+    <AgentAnomaliesProvider>
+      <div className="flex min-h-screen bg-background">
+        <Sidebar />
+        <div className="flex flex-col flex-1 min-w-0">
+          <Topbar />
+          <AgentAnomalyBanner />
+          <main className="flex-1 flex flex-col min-w-0">{routes}</main>
+          <Footer />
+        </div>
       </div>
-    </div>
+    </AgentAnomaliesProvider>
   );
 }
 
