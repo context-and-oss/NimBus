@@ -175,6 +175,8 @@ public static partial class RateLimitingServiceCollectionExtensions
             .GetRequiredService<ILoggerFactory>()
             .CreateLogger(typeof(RateLimitingServiceCollectionExtensions).FullName!), policy, http.Request.Path, retryAfter ?? "n/a");
 
+        RecordAgentRateLimitAnomaly(http, policy);
+
         // The REST API answers with the same problem schema as every other /api error.
         if (NimBus.WebApp.Problems.ApiProblems.IsApiPath(http.Request.Path))
         {
@@ -195,6 +197,36 @@ public static partial class RateLimitingServiceCollectionExtensions
             : $"Too many requests ({policy}). Please retry in {retryAfter} seconds.";
 
         return new ValueTask(http.Response.WriteAsync(body, cancellationToken));
+    }
+
+    private static void RecordAgentRateLimitAnomaly(HttpContext http, string policy)
+    {
+        var tracker = http.RequestServices.GetService<NimBus.WebApp.Services.AgentApiKeys.IAgentApiAnomalyTracker>();
+        if (tracker is null)
+            return;
+
+        var rateLimitCaller = RateLimitCallers.Resolve(http);
+        string? keyId = rateLimitCaller is not null && rateLimitCaller.StartsWith("agent-key:", StringComparison.Ordinal)
+            ? rateLimitCaller["agent-key:".Length..]
+            : NimBus.WebApp.Services.AgentApiKeys.AgentApiKeyDefaults.FindKeyId(http.User);
+        string? agentId = RateLimitCallers.ResolveAgentId(http)
+            ?? NimBus.WebApp.Services.AgentApiKeys.AgentApiKeyDefaults.FindAgentId(http.User);
+
+        if (keyId is null && NimBus.WebApp.Services.AgentApiKeys.McpAgentKeyDefaults.Read(http.User) is { } mcpKey)
+        {
+            keyId = mcpKey.KeyId;
+            agentId ??= mcpKey.AgentId;
+        }
+
+        if (keyId is not null || string.Equals(policy, RateLimitPolicyNames.AgentReceive, StringComparison.Ordinal))
+        {
+            tracker.Record(
+                keyId,
+                agentId,
+                claimedAgentId: null,
+                NimBus.WebApp.Services.AgentApiKeys.AgentApiAnomalyReasons.RateLimited,
+                StatusCodes.Status429TooManyRequests);
+        }
     }
 
     /// <summary>

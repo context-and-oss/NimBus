@@ -36,4 +36,16 @@ public static class AgentApiKeyDefaults
         var agentId = identity?.FindFirst(AgentIdClaim)?.Value;
         return string.IsNullOrEmpty(agentId) ? null : agentId;
     }
+
+    /// <summary>
+    /// The public key id behind <paramref name="user"/>, or null unless one of its identities was
+    /// authenticated by <see cref="SchemeName"/>.
+    /// </summary>
+    public static string? FindKeyId(ClaimsPrincipal? user)
+    {
+        var identity = user?.Identities.FirstOrDefault(i =>
+            i.IsAuthenticated && string.Equals(i.AuthenticationType, SchemeName, StringComparison.Ordinal));
+        var keyId = identity?.FindFirst(KeyIdClaim)?.Value;
+        return string.IsNullOrEmpty(keyId) ? null : keyId;
+    }
 }
