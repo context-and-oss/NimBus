@@ -1078,10 +1078,14 @@ there. It is not available with a Cosmos DB store.
 | `.WithAlertMail()` | Mailpit, which catches the Resolver's and WebApp's alert mail |
 | `.WithWebApp(...)`, `.WithResolver(...)` | Anything else on those resources |
 
-A replaced default is removed from the app model, so nothing waits on it.
-Combinations that cannot work throw at the call that makes them: `WithMcp()`
-with `WithIdentity(...)`, for example, since local-development MCP needs the
-sign-in bypass.
+A replaced default is removed from the app model, and anything that waited on
+it waits on its replacement instead. The one exception is the SQL Server
+container when you gave Identity its database explicitly
+(`WithIdentity(email, password, nimbus.Resource.Store)`): it stays for
+Identity when the store moves to Cosmos DB.
+Combinations that cannot work throw at the call that makes them, and leave the
+stack as it was: `WithMcp()` with `WithIdentity(...)`, for example, since
+local-development MCP needs the sign-in bypass.
 
 ### What runs
 

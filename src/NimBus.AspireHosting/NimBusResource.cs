@@ -77,6 +77,12 @@ public sealed class NimBusResource : Resource
     /// <summary>The resources <c>AddNimBus</c> created for the current store; empty when the developer supplied it.</summary>
     internal List<IResource> DefaultStoreResources { get; set; } = [];
 
+    /// <summary>
+    /// The default SQL Server store a swap kept because Identity keeps its users in it;
+    /// <c>WithSqlServerStore()</c> makes it the store again instead of adding a second one.
+    /// </summary>
+    internal (IResourceBuilder<IResourceWithConnectionString> Store, List<IResource> Created)? RetainedStore { get; set; }
+
     /// <summary>The children and endpoints whose waits follow a swapped Service Bus or store.</summary>
     internal HashSet<IResource> Dependents { get; } = [];
 
@@ -151,6 +157,8 @@ public sealed class NimBusResource : Resource
             context.EnvironmentVariables["NimBusIdentity__RequireEmailConfirmation"] = "false";
             context.EnvironmentVariables["NimBusIdentity__Bootstrap__Email"] = identity.AdminEmail;
             context.EnvironmentVariables["NimBusIdentity__Bootstrap__Password"] = identity.AdminPassword.Resource;
+            // Explicitly off: a bypass left on by other configuration would win over Identity and Entra MCP.
+            context.EnvironmentVariables["EnableLocalDevAuthentication"] = "false";
         }
         else
         {
@@ -170,6 +178,10 @@ public sealed class NimBusResource : Resource
         List<IResource> replacementDefaults,
         IResourceBuilder<ExecutableResource>? emulator)
     {
+        // Already the Service Bus: keep the resources AddNimBus owns for it.
+        if (ReferenceEquals(ServiceBus.Resource, replacement.Resource))
+            return;
+
         Swap(ServiceBus.Resource, DefaultServiceBusResources, replacement.Resource);
         ServiceBus = replacement;
         DefaultServiceBusResources = replacementDefaults;
@@ -185,18 +197,35 @@ public sealed class NimBusResource : Resource
         NimBusStoreProvider provider,
         List<IResource> replacementDefaults)
     {
-        Swap(Store.Resource, DefaultStoreResources, replacement.Resource);
+        if (ReferenceEquals(Store.Resource, replacement.Resource))
+        {
+            // Already the store: keep the resources AddNimBus owns for it.
+            StoreProvider = provider;
+            return;
+        }
+
+        if (Swap(Store.Resource, DefaultStoreResources, replacement.Resource))
+            RetainedStore = (Store, DefaultStoreResources);
+
         Store = replacement;
         StoreProvider = provider;
         DefaultStoreResources = replacementDefaults;
     }
 
-    private void Swap(IResource current, List<IResource> currentDefaults, IResource replacement)
+    /// <summary>
+    /// Points every wait on <paramref name="current"/> (and on the defaults it removes) at
+    /// <paramref name="replacement"/>, and removes the defaults <c>AddNimBus</c> created for
+    /// <paramref name="current"/>.
+    /// </summary>
+    /// <returns><c>true</c> when the defaults stay because Identity keeps its users in them.</returns>
+    private bool Swap(IResource current, List<IResource> currentDefaults, IResource replacement)
     {
-        if (ReferenceEquals(current, replacement))
-            return;
+        var identityDatabase = Identity?.Database?.Resource;
+        var keepsDefaults = identityDatabase is not null && currentDefaults.Contains(identityDatabase);
+        HashSet<IResource> removed = keepsDefaults
+            ? []
+            : currentDefaults.Where(resource => !ReferenceEquals(resource, replacement)).ToHashSet();
 
-        var removed = currentDefaults.Where(resource => !ReferenceEquals(resource, replacement)).ToHashSet();
         foreach (var resource in Builder.Resources)
         {
             if (removed.Contains(resource))
@@ -205,51 +234,80 @@ public sealed class NimBusResource : Resource
             // A NimBus child or endpoint follows the swap. Any other resource that waited on a default
             // being removed follows it too, rather than waiting on a resource that no longer exists.
             var follows = Dependents.Contains(resource) || removed.Contains(current);
+            // The WebApp still needs the database Identity keeps its users in, alongside the new store.
+            var keepsCurrentWait = ReferenceEquals(resource, WebApp.Resource) && ReferenceEquals(identityDatabase, current);
             var waits = resource.Annotations.OfType<WaitAnnotation>()
                 .Where(wait => removed.Contains(wait.Resource) || (follows && ReferenceEquals(wait.Resource, current)))
                 .ToList();
             foreach (var wait in waits)
             {
-                resource.Annotations.Remove(wait);
-                var movesToReplacement = ReferenceEquals(wait.Resource, current);
+                if (!(keepsCurrentWait && ReferenceEquals(wait.Resource, current)))
+                    resource.Annotations.Remove(wait);
+
                 var alreadyWaits = resource.Annotations.OfType<WaitAnnotation>()
                     .Any(existing => ReferenceEquals(existing.Resource, replacement));
-                if (movesToReplacement && !alreadyWaits)
+                if (!alreadyWaits)
                     resource.Annotations.Add(new WaitAnnotation(replacement, wait.WaitType, wait.ExitCode));
             }
         }
 
         foreach (var resource in removed)
             Builder.Resources.Remove(resource);
+
+        return keepsDefaults;
     }
 
-    /// <summary>Throws when the stack's settings cannot work together.</summary>
-    internal void Validate()
+    /// <summary>
+    /// Throws when the stack's settings, with the proposed changes, cannot work together. The
+    /// <c>With…</c> methods call it before changing anything, so a rejected call leaves the stack as
+    /// it was.
+    /// </summary>
+    /// <param name="storeProvider">The proposed store provider, or <c>null</c> for the current one.</param>
+    /// <param name="databaseConsumers">The proposed number of <c>Database()</c> endpoints, or <c>null</c> for the current one.</param>
+    /// <param name="mcp">The proposed MCP settings, or <c>null</c> for the current ones.</param>
+    /// <param name="identity">The proposed Identity settings, or <c>null</c> for the current ones.</param>
+    internal void EnsureValid(
+        NimBusStoreProvider? storeProvider = null,
+        int? databaseConsumers = null,
+        NimBusMcpOptions? mcp = null,
+        NimBusIdentitySettings? identity = null)
     {
-        if (DatabaseConsumers > 0 && StoreProvider == NimBusStoreProvider.CosmosDb)
+        var provider = storeProvider ?? StoreProvider;
+        var consumers = databaseConsumers ?? DatabaseConsumers;
+        mcp ??= Mcp;
+        identity ??= Identity;
+
+        if (consumers > 0 && provider == NimBusStoreProvider.CosmosDb)
         {
             throw new InvalidOperationException(
                 $"An endpoint references the NimBus database of '{Name}' (WithReference(nimbus, o => o.Database())), " +
                 "but its store is Cosmos DB. Give that endpoint its own SQL Server database instead.");
         }
 
-        if (Identity is { Database: null } && StoreProvider == NimBusStoreProvider.CosmosDb)
+        if (identity is { Database: null } && provider == NimBusStoreProvider.CosmosDb)
         {
             throw new InvalidOperationException(
                 $"NimBus Identity on '{Name}' needs a SQL Server database, and its store is Cosmos DB. " +
                 "Pass one: WithIdentity(adminEmail, adminPassword, database).");
         }
 
-        if (Mcp is { } mcp)
+        if (identity is { Database: { } database } && !Builder.Resources.Contains(database.Resource))
         {
-            if (!mcp.UsesEntra && Identity is not null)
+            throw new InvalidOperationException(
+                $"The Identity database '{database.Resource.Name}' of '{Name}' is no longer in the app model; " +
+                "a store swap removed it. Call WithIdentity(...) before swapping the store, or pass a database you added yourself.");
+        }
+
+        if (mcp is not null)
+        {
+            if (!mcp.UsesEntra && identity is not null)
             {
                 throw new InvalidOperationException(
                     $"WithMcp() on '{Name}' uses the local sign-in bypass, which WithIdentity() turns off, so the WebApp " +
                     "would start without /mcp. Use WithMcp(o => o.Entra(tenantId, clientId)) with Identity, or drop WithIdentity().");
             }
 
-            if (mcp.UsesEntra && Identity is null)
+            if (mcp.UsesEntra && identity is null)
             {
                 throw new InvalidOperationException(
                     $"WithMcp(o => o.Entra(...)) on '{Name}' has no effect under the local sign-in bypass, which the WebApp " +

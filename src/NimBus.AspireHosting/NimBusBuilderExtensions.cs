@@ -158,8 +158,8 @@ public static partial class NimBusBuilderExtensions
 
         var options = new NimBusMcpOptions();
         configure?.Invoke(options);
+        nimbus.Resource.EnsureValid(mcp: options);
         nimbus.Resource.Mcp = options;
-        nimbus.Resource.Validate();
         return nimbus;
     }
 
@@ -217,9 +217,16 @@ public static partial class NimBusBuilderExtensions
         ArgumentNullException.ThrowIfNull(nimbus);
 
         var resource = nimbus.Resource;
+        resource.EnsureValid(storeProvider: NimBusStoreProvider.SqlServer);
         if (database is not null)
         {
             resource.SwapStore(database, NimBusStoreProvider.SqlServer, replacementDefaults: []);
+        }
+        else if (resource.RetainedStore is { } retained)
+        {
+            // The default store a swap kept for Identity becomes the store again.
+            resource.RetainedStore = null;
+            resource.SwapStore(retained.Store, NimBusStoreProvider.SqlServer, retained.Created);
         }
         else if (resource.StoreProvider != NimBusStoreProvider.SqlServer || resource.DefaultStoreResources.Count == 0)
         {
@@ -227,16 +234,19 @@ public static partial class NimBusBuilderExtensions
             resource.SwapStore(store, NimBusStoreProvider.SqlServer, defaults);
         }
 
-        resource.Validate();
         return nimbus;
     }
 
-    /// <summary>Uses Cosmos DB as the message store instead of SQL Server; the SQL Server container is removed.</summary>
+    /// <summary>
+    /// Uses Cosmos DB as the message store instead of SQL Server. The SQL Server container is removed,
+    /// unless Identity keeps its users in it.
+    /// </summary>
     /// <param name="nimbus">The NimBus stack.</param>
     /// <param name="cosmos">The Cosmos DB connection string.</param>
     /// <returns>The stack, for chaining.</returns>
     /// <exception cref="InvalidOperationException">
-    /// An endpoint references the NimBus database, or Identity uses the store's database.
+    /// An endpoint references the NimBus database, or Identity uses the store's database without
+    /// having been given it explicitly.
     /// </exception>
     public static IResourceBuilder<NimBusResource> WithCosmosStore(
         this IResourceBuilder<NimBusResource> nimbus,
@@ -245,8 +255,8 @@ public static partial class NimBusBuilderExtensions
         ArgumentNullException.ThrowIfNull(nimbus);
         ArgumentNullException.ThrowIfNull(cosmos);
 
+        nimbus.Resource.EnsureValid(storeProvider: NimBusStoreProvider.CosmosDb);
         nimbus.Resource.SwapStore(cosmos, NimBusStoreProvider.CosmosDb, replacementDefaults: []);
-        nimbus.Resource.Validate();
         return nimbus;
     }
 
@@ -278,8 +288,9 @@ public static partial class NimBusBuilderExtensions
     /// <param name="adminEmail">The bootstrapped administrator's email address.</param>
     /// <param name="adminPassword">The administrator's password, as a secret parameter.</param>
     /// <param name="database">
-    /// The SQL Server database Identity keeps its users in, or <c>null</c> for the stack's own SQL
-    /// Server store.
+    /// The SQL Server database Identity keeps its users in, or <c>null</c> for whichever SQL Server
+    /// database is the store. Pass <c>nimbus.Resource.Store</c> to keep the current store's database
+    /// for Identity even after a later <see cref="WithCosmosStore"/>.
     /// </param>
     /// <returns>The stack, for chaining.</returns>
     /// <exception cref="InvalidOperationException">
@@ -295,11 +306,12 @@ public static partial class NimBusBuilderExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(adminEmail);
         ArgumentNullException.ThrowIfNull(adminPassword);
 
-        nimbus.Resource.Identity = new NimBusIdentitySettings(adminEmail, adminPassword, database);
+        var identity = new NimBusIdentitySettings(adminEmail, adminPassword, database);
+        nimbus.Resource.EnsureValid(identity: identity);
+        nimbus.Resource.Identity = identity;
         if (database is not null)
             nimbus.Resource.WebApp.WaitFor(database);
 
-        nimbus.Resource.Validate();
         return nimbus;
     }
 
@@ -371,7 +383,9 @@ public static partial class NimBusBuilderExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentException.ThrowIfNullOrWhiteSpace(projectPath);
 
-        return nimbus.ApplicationBuilder.AddDotnetProject(name, projectPath).WithReference(nimbus, configure);
+        // Check before the project is added, so a rejected endpoint leaves nothing behind.
+        var options = ReferenceOptions(nimbus.Resource, configure);
+        return Connect(nimbus.ApplicationBuilder.AddDotnetProject(name, projectPath), nimbus.Resource, options);
     }
 
     /// <summary>
@@ -395,10 +409,23 @@ public static partial class NimBusBuilderExtensions
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(nimbus);
 
+        return Connect(builder, nimbus.Resource, ReferenceOptions(nimbus.Resource, configure));
+    }
+
+    /// <summary>Builds an endpoint's options and checks the stack can give it what they ask for.</summary>
+    private static NimBusReferenceOptions ReferenceOptions(NimBusResource resource, Action<NimBusReferenceOptions>? configure)
+    {
         var options = new NimBusReferenceOptions();
         configure?.Invoke(options);
-        var resource = nimbus.Resource;
+        if (options.IncludesDatabase)
+            resource.EnsureValid(databaseConsumers: resource.DatabaseConsumers + 1);
 
+        return options;
+    }
+
+    private static IResourceBuilder<T> Connect<T>(IResourceBuilder<T> builder, NimBusResource resource, NimBusReferenceOptions options)
+        where T : IResourceWithEnvironment, IResourceWithWaitSupport
+    {
         builder
             .WithEnvironment(context =>
             {
@@ -414,7 +441,6 @@ public static partial class NimBusBuilderExtensions
         {
             builder.WaitFor(resource.Store);
             resource.DatabaseConsumers++;
-            resource.Validate();
         }
 
         return builder;
