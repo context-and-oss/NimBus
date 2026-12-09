@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import moment from "moment";
@@ -129,6 +130,20 @@ describe("Heartbeat page", () => {
     await waitFor(() =>
       expect(mocks.getHeartbeatPage).toHaveBeenLastCalledWith(7),
     );
+  });
+
+  it("offers only the 7 and 30 day history windows", async () => {
+    render(
+      <MemoryRouter>
+        <Heartbeat />
+      </MemoryRouter>,
+    );
+
+    await screen.findByText("1/2");
+    const windows = within(
+      screen.getByLabelText("Heartbeat history window"),
+    ).getAllByRole("button");
+    expect(windows.map((button) => button.textContent)).toEqual(["7d", "30d"]);
   });
 
   it("surfaces load failures", async () => {
