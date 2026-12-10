@@ -19,7 +19,7 @@ namespace NimBus.ServiceBus.Tests;
 public class ServiceBusAdapterTests
 {
     private const string ExpectedDeprecationMessage =
-        "ServiceBusSessionMessageActions cannot complete or dead-letter messages. Bind ServiceBusMessageActions in the trigger and call Handle(message, messageActions, sessionActions, cancellationToken). This overload will be removed in v5.";
+        "ServiceBusSessionMessageActions cannot complete or dead-letter messages. Bind ServiceBusMessageActions in the trigger and call Handle(message, messageActions, sessionActions, cancellationToken). This overload will be removed in v6.";
 
     [TestMethod]
     public void TwoArgumentHandle_IsObsoleteWithReplacementGuidance()

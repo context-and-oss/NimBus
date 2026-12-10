@@ -321,7 +321,7 @@ public interface ISubscriberClient
 }
 ```
 
-`Handle(message, sessionActions, ct)` is obsolete and will be removed in v5: `ServiceBusSessionMessageActions` cannot complete or dead-letter messages. Bind `ServiceBusMessageActions` in the trigger and call `Handle(message, messageActions, sessionActions, ct)` instead — see [Azure Functions hosting](azure-functions-hosting.md#4-create-the-function) for the trigger binding.
+`Handle(message, sessionActions, ct)` is obsolete and will be removed in v6: `ServiceBusSessionMessageActions` cannot complete or dead-letter messages. Bind `ServiceBusMessageActions` in the trigger and call `Handle(message, messageActions, sessionActions, ct)` instead — see [Azure Functions hosting](azure-functions-hosting.md#4-create-the-function) for the trigger binding.
 
 Typically not used directly — `AddNimBusSubscriber` + `AddNimBusReceiver` handle registration and hosting.
 
