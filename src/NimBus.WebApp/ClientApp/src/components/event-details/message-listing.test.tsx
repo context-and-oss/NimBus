@@ -249,8 +249,9 @@ describe("MessageListing timing bar", () => {
     ];
     renderListing(eventFixture({}), deferredHistory);
 
-    expect(screen.getByText(/30\.05s/)).toBeTruthy();
-    expect(screen.getByText(/30\.09s/)).toBeTruthy();
+    // Queue is the 30 045 ms history value, not the row's 12 ms; total adds 45 ms processing.
+    expect(screen.getByText(/Queue\s+30\.0 s/)).toBeTruthy();
+    expect(screen.getByText(/^30\.1 s ·/)).toBeTruthy();
   });
 
   it("uses the row-level queueTimeMs for a non-deferred lifecycle", () => {
@@ -261,13 +262,13 @@ describe("MessageListing timing bar", () => {
     ];
     renderListing(eventFixture({}), linearHistory);
 
-    expect(screen.getByText(/Queue\s+12ms/)).toBeTruthy();
+    expect(screen.getByText(/Queue\s+12 ms/)).toBeTruthy();
   });
 
   it("preserves a measured zero in queueTimeMs (?? not || for the fallback chain)", () => {
     stubMe();
     renderListing(eventFixture({ queueTimeMs: 0 }), []);
-    expect(screen.getByText(/Queue\s+0ms/)).toBeTruthy();
+    expect(screen.getByText(/Queue\s+0 ms/)).toBeTruthy();
   });
 
   it("labels an exact duplicate skip in the timing summary", () => {

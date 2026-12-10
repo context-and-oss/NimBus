@@ -47,15 +47,6 @@ export function averageMs(stats: api.LatencyStats | undefined): number | undefin
   return stats && (stats.count ?? 0) > 0 ? (stats.avgMs ?? 0) : undefined;
 }
 
-/** "850 ms", "1.3 s", "4.1 min", "2.0 h"; "–" for undefined. */
-export function formatMs(ms: number | undefined): string {
-  if (ms === undefined || !Number.isFinite(ms)) return "–";
-  if (ms < 1_000) return `${Math.round(ms)} ms`;
-  if (ms < 60_000) return `${(ms / 1_000).toFixed(1)} s`;
-  if (ms < 3_600_000) return `${(ms / 60_000).toFixed(1)} min`;
-  return `${(ms / 3_600_000).toFixed(1)} h`;
-}
-
 /** "90.5%"; "–" for undefined. One decimal under 99.95 %, so 99.96 % does not read as 100 %. */
 export function formatPercent(fraction: number | undefined): string {
   if (fraction === undefined || !Number.isFinite(fraction)) return "–";

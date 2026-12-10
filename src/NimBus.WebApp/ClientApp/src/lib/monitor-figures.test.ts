@@ -3,7 +3,6 @@ import type * as api from "api-client";
 import {
   bucketStart,
   failRate,
-  formatMs,
   formatPercent,
   lastCompleteMinute,
   successRate,
@@ -54,14 +53,6 @@ describe("timeToHandleMs", () => {
 });
 
 describe("formatting", () => {
-  it("formats durations across units", () => {
-    expect(formatMs(850)).toBe("850 ms");
-    expect(formatMs(1300)).toBe("1.3 s");
-    expect(formatMs(246_000)).toBe("4.1 min");
-    expect(formatMs(7_200_000)).toBe("2.0 h");
-    expect(formatMs(undefined)).toBe("–");
-  });
-
   it("formats percentages without rounding to a misleading 0 or 100", () => {
     expect(formatPercent(0.905)).toBe("90.5%");
     expect(formatPercent(1)).toBe("100%");
