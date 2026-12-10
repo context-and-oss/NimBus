@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import Simulate from "./simulate";
-import { simulationStatus } from "components/simulate/simulation-fixtures";
+import { simulationStatus } from "../test-utils/simulation-fixtures";
 
 const mocks = vi.hoisted(() => ({
   access: { current: { canManageAccessControl: true } as { canManageAccessControl: boolean } | null },

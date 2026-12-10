@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import * as api from "api-client";
 import Sidebar from "./sidebar";
-import { simulationStatus } from "components/simulate/simulation-fixtures";
+import { simulationStatus } from "../test-utils/simulation-fixtures";
 
 const mocks = vi.hoisted(() => ({
   access: { current: null as Record<string, unknown> | null },
