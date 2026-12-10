@@ -97,6 +97,9 @@ public sealed partial class AgentApiKeyService
     public async Task<AgentApiKeyChange> CreateAsync(
         string? agentId, string? name, DateTime? expiresAtUtc, string? createdBy, AgentApiKeyUse use, AgentApiKeyMcpGrant? mcp)
     {
+        // Trimmed as the Settings form does: an id read from a file or variable often ends in a
+        // newline, and a key stored with one can never match the X-Agent-Id its agent sends.
+        agentId = agentId?.Trim();
         var now = _time.GetUtcNow().UtcDateTime;
         var errors = Validate(agentId, name, expiresAtUtc, use, mcp, now);
         if (errors.Count > 0)
@@ -278,7 +281,8 @@ public sealed partial class AgentApiKeyService
     private static AgentApiKey? Find(AgentApiKeySettings settings, string keyId)
         => settings.Keys.FirstOrDefault(k => string.Equals(k.KeyId, keyId, StringComparison.Ordinal));
 
-    [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")]
+    // \z, not $: in .NET, $ also matches before a final newline, which let "agent\n" through.
+    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z")]
     private static partial Regex AgentIdPattern();
 }
 

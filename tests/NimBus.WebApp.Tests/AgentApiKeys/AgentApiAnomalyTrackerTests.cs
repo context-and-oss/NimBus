@@ -171,7 +171,36 @@ public class AgentApiAnomalyTrackerTests
         Assert.IsFalse(entry.ClaimedAgentId.Contains('\n', StringComparison.Ordinal));
         Assert.IsFalse(entry.ClaimedAgentId.Contains('\t', StringComparison.Ordinal));
         Assert.AreEqual(64, entry.ClaimedAgentId.Length);
-        StringAssert.StartsWith(entry.ClaimedAgentId, "evilagent", StringComparison.Ordinal);
+        StringAssert.StartsWith(entry.ClaimedAgentId, @"evil\u000D\u000Aagent\u0009aaa", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void A_trailing_newline_in_an_agent_id_stays_visible()
+    {
+        // Regression: a key stored as "enrichment-agent\n" was refused for X-Agent-Id
+        // "enrichment-agent", and stripping the newline showed the mismatch as "x ≠ x".
+        var time = new FakeTimeProvider(Start);
+        var tracker = new AgentApiAnomalyTracker(time, NullLogger<AgentApiAnomalyTracker>.Instance);
+
+        for (int i = 0; i < 3; i++)
+            tracker.Record("k1", "enrichment-agent\n", "enrichment-agent", AgentApiAnomalyReasons.AgentIdMismatch, 403);
+
+        var entry = tracker.GetSnapshot().Anomalies.Single();
+        Assert.AreEqual(@"enrichment-agent\u000A", entry.AgentId);
+        Assert.AreEqual("enrichment-agent", entry.ClaimedAgentId);
+    }
+
+    [TestMethod]
+    public void Truncation_never_splits_an_escape()
+    {
+        var time = new FakeTimeProvider(Start);
+        var opts = Options.Create(new AgentApiAnomalyOptions { MaxClaimedAgentIdLength = 10 });
+        var tracker = new AgentApiAnomalyTracker(time, NullLogger<AgentApiAnomalyTracker>.Instance, opts);
+
+        for (int i = 0; i < 3; i++)
+            tracker.Record("k1", "enrichment-agent", "abcdef\nxyz", AgentApiAnomalyReasons.AgentIdMismatch, 403);
+
+        Assert.AreEqual("abcdef", tracker.GetSnapshot().Anomalies.Single().ClaimedAgentId);
     }
 
     [TestMethod]

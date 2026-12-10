@@ -400,4 +400,38 @@ describe("Agent keys settings", () => {
     expect(within(inspector()).getByText("wrong-agent")).toBeTruthy();
     expect(within(inspector()).getByRole("button", { name: "Revoke key for enrichment-agent" })).toBeTruthy();
   });
+
+  it("shows the server's escaped agent id as the expected agent, so a hidden newline is visible", async () => {
+    // Regression: a key stored as "enrichment-agent\n" rendered as "enrichment-agent", so the
+    // inspector showed the same id as expected and claimed.
+    mockFetch(Response.json(state([key({ agentId: "enrichment-agent\n" })])));
+    const user = userEvent.setup();
+    render(
+      <AgentKeysSettings
+        anomalies={{
+          windowMinutes: 5,
+          hasCritical: true,
+          anomalies: [
+            {
+              id: "abcdefghijkl:agent_id_mismatch",
+              keyId: "abcdefghijkl",
+              agentId: "enrichment-agent\\u000A",
+              claimedAgentId: "enrichment-agent",
+              reason: "agent_id_mismatch",
+              httpStatus: 403,
+              severity: "critical",
+              countInWindow: 277,
+              ratePerMinute: 55.4,
+              firstSeenUtc: "2026-10-11T11:55:00Z",
+              lastSeenUtc: "2026-10-11T12:00:00Z",
+            },
+          ],
+        }}
+      />,
+    );
+
+    const alert = await screen.findByRole("alert");
+    await user.click(within(alert).getByRole("button", { name: "Inspect" }));
+    expect(within(inspector()).getByText("enrichment-agent\\u000A")).toBeTruthy();
+  });
 });
