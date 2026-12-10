@@ -19,19 +19,19 @@ namespace NimBus.MessageStore.Abstractions;
 public interface IMetricsStore
 {
     /// <summary>Published, handled and failed counts per endpoint and event type since <paramref name="from"/>.</summary>
-    [Obsolete("Use GetEndpointMetrics(from, to). This overload will be removed in v5.")]
+    [Obsolete("Use GetEndpointMetrics(from, to). This overload will be removed in v6.")]
     Task<EndpointMetricsResult> GetEndpointMetrics(DateTime from);
 
     /// <summary>Queue and processing latency aggregates per endpoint and event type since <paramref name="from"/>.</summary>
-    [Obsolete("Use GetEndpointLatencyMetrics(from, to). This overload will be removed in v5.")]
+    [Obsolete("Use GetEndpointLatencyMetrics(from, to). This overload will be removed in v6.")]
     Task<EndpointLatencyMetricsResult> GetEndpointLatencyMetrics(DateTime from);
 
     /// <summary>Error details of the failed messages since <paramref name="from"/>.</summary>
-    [Obsolete("Use GetFailedMessageInsights(from, to). This overload will be removed in v5.")]
+    [Obsolete("Use GetFailedMessageInsights(from, to). This overload will be removed in v6.")]
     Task<List<FailedMessageInfo>> GetFailedMessageInsights(DateTime from);
 
     /// <summary>Published, handled and failed counts per time bucket, zero-filled from <paramref name="from"/> to now.</summary>
-    [Obsolete("Use GetTimeSeriesMetrics(from, to, substringLength, bucketLabel). This overload will be removed in v5.")]
+    [Obsolete("Use GetTimeSeriesMetrics(from, to, substringLength, bucketLabel). This overload will be removed in v6.")]
     Task<TimeSeriesResult> GetTimeSeriesMetrics(DateTime from, int substringLength, string bucketLabel);
 
     /// <summary>
@@ -39,7 +39,7 @@ public interface IMetricsStore
     /// type. Series are sorted by total desc; buckets are sparse (no zero-fill)
     /// and sorted ascending. Bucket key contract matches GetTimeSeriesMetrics.
     /// </summary>
-    [Obsolete("Use GetEventTypeTimeSeriesMetrics(from, to, substringLength, bucketLabel). This overload will be removed in v5.")]
+    [Obsolete("Use GetEventTypeTimeSeriesMetrics(from, to, substringLength, bucketLabel). This overload will be removed in v6.")]
     Task<EventTypeTimeSeriesResult> GetEventTypeTimeSeriesMetrics(DateTime from, int substringLength, string bucketLabel);
 
 #pragma warning disable CS0618 // The defaults bridge to the obsolete overloads until v5.

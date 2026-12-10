@@ -27,7 +27,7 @@ public interface IServiceBusAdapter
     /// <param name="message">The received message.</param>
     /// <param name="sessionActions">The session actions used for session state.</param>
     /// <param name="cancellationToken">A token to cancel the operation.</param>
-    [Obsolete("ServiceBusSessionMessageActions cannot complete or dead-letter messages. Bind ServiceBusMessageActions in the trigger and call Handle(message, messageActions, sessionActions, cancellationToken). This overload will be removed in v5.")]
+    [Obsolete("ServiceBusSessionMessageActions cannot complete or dead-letter messages. Bind ServiceBusMessageActions in the trigger and call Handle(message, messageActions, sessionActions, cancellationToken). This overload will be removed in v6.")]
     Task Handle(ServiceBusReceivedMessage message, ServiceBusSessionMessageActions sessionActions, CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -100,7 +100,7 @@ public class ServiceBusAdapter : IServiceBusAdapter, IAsyncDisposable, IDisposab
     }
 
     /// <inheritdoc />
-    [Obsolete("ServiceBusSessionMessageActions cannot complete or dead-letter messages. Bind ServiceBusMessageActions in the trigger and call Handle(message, messageActions, sessionActions, cancellationToken). This overload will be removed in v5.")]
+    [Obsolete("ServiceBusSessionMessageActions cannot complete or dead-letter messages. Bind ServiceBusMessageActions in the trigger and call Handle(message, messageActions, sessionActions, cancellationToken). This overload will be removed in v6.")]
     public async Task Handle(ServiceBusReceivedMessage message, ServiceBusSessionMessageActions sessionActions, CancellationToken cancellationToken = default)
     {
         var messageWrapper = new ServiceBusMessage(message);
