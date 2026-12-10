@@ -35,6 +35,7 @@ import {
   isFailedStatus,
   isPendingHandoff,
 } from "functions/event-details.functions";
+import { formatLatencyMs } from "lib/format-duration";
 import { summarizeFailure } from "lib/failure-summary";
 import { Link, useSearchParams } from "react-router-dom";
 import { useEffect, useMemo, useState } from "react";
@@ -231,14 +232,6 @@ export function getHandoffResult(messages?: api.Message[]): string | undefined {
         (b.enqueuedTimeUtc?.valueOf() ?? 0) -
         (a.enqueuedTimeUtc?.valueOf() ?? 0),
     )[0]?.eventContent;
-}
-
-// Format a millisecond duration for display: "—" when null, "Xms" under 1s,
-// "X.Ys" otherwise. Used for Queue Time / Processing Time on the detail page.
-function formatDurationMs(ms: number | null | undefined): string {
-  if (ms === null || ms === undefined) return "—";
-  if (ms < 1000) return `${ms}ms`;
-  return `${(ms / 1000).toFixed(2)}s`;
 }
 
 interface IMessageListingProps {
@@ -739,13 +732,13 @@ export default function MessageListing(props: IMessageListingProps) {
                   segments={[
                     {
                       label: "Queue",
-                      display: formatDurationMs(queueMs),
+                      display: formatLatencyMs(queueMs),
                       weight: Math.max(queueMs ?? 0, 0),
                       colorClass: "bg-[#BFD8F2]",
                     },
                     {
                       label: "Processing",
-                      display: formatDurationMs(processingMs),
+                      display: formatLatencyMs(processingMs),
                       weight: Math.max(processingMs ?? 0, 0),
                       colorClass: "bg-status-warning",
                     },
@@ -759,7 +752,7 @@ export default function MessageListing(props: IMessageListingProps) {
                   ]}
                   total={
                     <span>
-                      {formatDurationMs(totalMs)} ·{" "}
+                      {formatLatencyMs(totalMs)} ·{" "}
                       <span
                         className={
                           isFailed ? "text-status-danger" : "text-status-success"

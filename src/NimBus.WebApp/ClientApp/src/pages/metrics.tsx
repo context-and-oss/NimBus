@@ -38,6 +38,7 @@ import {
   resolveWindow,
 } from "functions/failed-messages.functions";
 import type { TimeRange } from "functions/time-range.functions";
+import { formatLatencyMs } from "lib/format-duration";
 import { cn } from "lib/utils";
 
 // The time range and event-type filter live in the URL (`?period=7d`,
@@ -76,15 +77,6 @@ const PALETTE = {
   grid: "#E5DFCE",
   ink3: "#8A8473",
 } as const;
-
-function formatMs(ms: number | undefined): string {
-  if (ms == null) return "—";
-  if (ms >= 1000) {
-    const s = ms / 1000;
-    return s >= 10 ? `${s.toFixed(0)} s` : `${s.toFixed(1)} s`;
-  }
-  return `${Math.round(ms)} ms`;
-}
 
 function formatNumber(n: number): string {
   return n.toLocaleString();
@@ -454,7 +446,7 @@ export default function Metrics() {
           <StatTile
             label="Avg Latency"
             value={
-              !hasLoaded && loading ? "—" : formatMs(latencyKpis.avgProc)
+              !hasLoaded && loading ? "—" : formatLatencyMs(latencyKpis.avgProc)
             }
             delta={
               !hasLoaded && loading
@@ -468,7 +460,7 @@ export default function Metrics() {
           <StatTile
             label="Max Latency"
             value={
-              !hasLoaded && loading ? "—" : formatMs(latencyKpis.maxProc)
+              !hasLoaded && loading ? "—" : formatLatencyMs(latencyKpis.maxProc)
             }
             delta={
               !hasLoaded && loading
@@ -494,8 +486,8 @@ export default function Metrics() {
               !hasLoaded && loading
                 ? undefined
                 : latencyKpis.outliers === 0
-                  ? `under ${formatMs(OUTLIER_MS)} · ${periodLabel}`
-                  : `route${latencyKpis.outliers === 1 ? "" : "s"} over ${formatMs(OUTLIER_MS)}`
+                  ? `under ${formatLatencyMs(OUTLIER_MS)} · ${periodLabel}`
+                  : `route${latencyKpis.outliers === 1 ? "" : "s"} over ${formatLatencyMs(OUTLIER_MS)}`
             }
             tone={outliersTone}
           />
@@ -970,7 +962,7 @@ const LatencyTable: React.FC<{ rows: LatRow[] }> = ({ rows }) => {
                     isSlow && "text-status-warning font-bold",
                   )}
                 >
-                  {formatMs(r.procAvg + r.queueAvg)}
+                  {formatLatencyMs(r.procAvg + r.queueAvg)}
                 </td>
                 <td
                   className={cn(
@@ -978,7 +970,7 @@ const LatencyTable: React.FC<{ rows: LatRow[] }> = ({ rows }) => {
                     isOutlier && "text-status-danger font-bold",
                   )}
                 >
-                  {formatMs(r.procMax)}
+                  {formatLatencyMs(r.procMax)}
                   {isOutlier && (
                     <span className="ml-1.5 inline-block bg-status-danger-50 text-status-danger-ink text-[10px] font-bold px-1.5 py-0.5 rounded-full align-middle">
                       outlier

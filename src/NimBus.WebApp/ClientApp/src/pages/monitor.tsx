@@ -16,12 +16,12 @@ import {
   averageMs,
   bucketStart,
   failRate,
-  formatMs,
   formatPercent,
   lastCompleteMinute,
   successRate,
   timeToHandleMs,
 } from "lib/monitor-figures";
+import { formatElapsed, formatLatencyMs } from "lib/format-duration";
 import { ChartLegend, SeriesChart, type ChartSeries } from "components/monitor/series-chart";
 
 /* Theme-aware status tints, shared with the rest of the app: a dark "ink" hue on the cream
@@ -244,7 +244,7 @@ const Hero = ({ feed, clock, unackedFresh, openSince, actionError, className }: 
             openSince ? ON_INK_DANGER : ON_INK_SUCCESS,
           )}
         >
-          {openSince ? formatElapsed(clock.getTime() - openSince) : "--:--:--"}
+          {openSince ? formatElapsedClock(clock.getTime() - openSince) : "--:--:--"}
         </div>
       </div>
       <div className={cn("pl-[1.6em] border-l text-right", ON_INK_RULE)}>
@@ -402,8 +402,8 @@ const SummaryRow = ({
       <Tile
         label="Time to handle · last hour"
         tone="neutral"
-        value={formatMs(handleMs)}
-        sub={`queue ${formatMs(averageMs(fleet?.queue))} · processing ${formatMs(averageMs(fleet?.processing))}`}
+        value={formatLatencyMs(handleMs)}
+        sub={`queue ${formatLatencyMs(averageMs(fleet?.queue))} · processing ${formatLatencyMs(averageMs(fleet?.processing))}`}
       />
     </section>
   );
@@ -772,11 +772,11 @@ const EndpointRow = ({
           {state === "acked" && endpoint.ack && (
             <span className={cn("font-sans text-[0.8em]", muted)} title={endpoint.ack.reason || undefined}>
               {endpoint.ack.acknowledgedBy ? `${shortName(endpoint.ack.acknowledgedBy)} · ` : ""}
-              {formatDuration(now - endpoint.ack.ackedAt)} ago
+              {formatElapsed(now - endpoint.ack.ackedAt)} ago
             </span>
           )}
           {state === "nogo" && endpoint.firstFailureAt && (
-            <span className={cn("font-sans text-[0.8em]", DANGER_TEXT)}>for {formatDuration(now - endpoint.firstFailureAt)}</span>
+            <span className={cn("font-sans text-[0.8em]", DANGER_TEXT)}>for {formatElapsed(now - endpoint.firstFailureAt)}</span>
           )}
           {endpoint.alertRuleFiring === true && <RuleFiringBadge />}
         </span>
@@ -796,7 +796,7 @@ const EndpointRow = ({
           <span className={muted}>–</span>
         ) : (
           <>
-            <span className={slowerBy !== undefined ? cn("font-bold", WARNING_TEXT) : undefined}>{formatMs(processing)}</span>
+            <span className={slowerBy !== undefined ? cn("font-bold", WARNING_TEXT) : undefined}>{formatLatencyMs(processing)}</span>
             {slowerBy !== undefined && <span className={muted}>{` · ${slowerBy.toFixed(1)}× usual`}</span>}
           </>
         )}
@@ -810,7 +810,7 @@ const EndpointRow = ({
 
 const HeartbeatCell = ({ heartbeat, now }: { heartbeat?: api.MonitorFeedHeartbeat; now: number }) => {
   if (!heartbeat) return <span className="text-muted-foreground">–</span>;
-  const ago = heartbeat.lastAnsweredUtc ? `${formatDuration(now - heartbeat.lastAnsweredUtc.valueOf())} ago` : "never answered";
+  const ago = heartbeat.lastAnsweredUtc ? `${formatElapsed(now - heartbeat.lastAnsweredUtc.valueOf())} ago` : "never answered";
   switch (heartbeat.liveness) {
     case "alive":
       // An answering endpoint needs no ticking age on the wall; hovering still gives it.
@@ -1202,7 +1202,7 @@ function formatClock(d: Date): string {
 }
 
 /** HH:MM:SS elapsed, for the T+ clock. */
-export function formatElapsed(ms: number): string {
+export function formatElapsedClock(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
   const clock = [Math.floor((s % 86_400) / 3600), Math.floor((s % 3600) / 60), s % 60]
     .map((part) => part.toString().padStart(2, "0"))
@@ -1210,17 +1210,6 @@ export function formatElapsed(ms: number): string {
   // The clock counts from the oldest open failure on the server, which can be days old.
   const days = Math.floor(s / 86_400);
   return days > 0 ? `${days}d ${clock}` : clock;
-}
-
-/** Compact duration: "16s", "52m 52s", "2h 04m". */
-function formatDuration(ms: number): string {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ${(s % 60).toString().padStart(2, "0")}s`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ${(m % 60).toString().padStart(2, "0")}m`;
-  return `${Math.floor(h / 24)}d ${(h % 24).toString().padStart(2, "0")}h`;
 }
 
 /** "alice@example.com" → "alice"; display names pass through. */

@@ -9,7 +9,7 @@ import Monitor, {
   endpointState,
   failedPerMinuteSeries,
   firstOpenFailureAt,
-  formatElapsed,
+  formatElapsedClock,
   sortForTable,
 } from "./monitor";
 import type {
@@ -246,10 +246,10 @@ describe("firstOpenFailureAt", () => {
   });
 });
 
-describe("formatElapsed", () => {
+describe("formatElapsedClock", () => {
   it("adds a day count once a failure is older than 24 hours", () => {
-    expect(formatElapsed((6 * 3600 + 24 * 60 + 23) * 1000)).toBe("06:24:23");
-    expect(formatElapsed(((64 * 24 + 6) * 3600 + 24 * 60 + 23) * 1000)).toBe("64d 06:24:23");
+    expect(formatElapsedClock((6 * 3600 + 24 * 60 + 23) * 1000)).toBe("06:24:23");
+    expect(formatElapsedClock(((64 * 24 + 6) * 3600 + 24 * 60 + 23) * 1000)).toBe("64d 06:24:23");
   });
 });
 
