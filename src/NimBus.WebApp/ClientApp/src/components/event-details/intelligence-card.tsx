@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import moment from "moment";
 import { Badge } from "components/ui/badge";
+import { PropertyList, PropertyRow, PropertySection } from "components/ui/property-list";
 import { causeLabel, guidanceLabel } from "components/insights/insights-labels";
 import { formatMoment } from "functions/endpoint.functions";
 import {
@@ -27,6 +28,8 @@ const percent = (value: number) => `${Math.round(value * 100)}%`;
 /** A rationale longer than this, or with more lines, starts clamped to six lines. */
 const LONG_RATIONALE = 1200;
 const LONG_RATIONALE_LINES = 8;
+/** Detail rows: a narrow label column, as on the event page's side rail, so ids get the width. */
+const ROW = "grid-cols-[140px_minmax(0,1fr)] gap-3 px-4 py-2";
 /** The badge says what is uncertain; elsewhere (Insights) the guidance keeps its short name. */
 const BADGE_LABEL: Record<string, string> = { Uncertain: "Cause uncertain" };
 /** The saved UTC time in the reader's local time; the stored text when it can't be parsed. */
@@ -227,24 +230,40 @@ function OccurrenceCard(props: IntelligenceCardProps) {
         {byAgent && classification.rationale && <Rationale text={classification.rationale} />}
         <details className="border-t border-border pt-3">
           <summary className="cursor-pointer py-1 font-semibold text-muted-foreground">How this was assessed</summary>
-          <div className="mt-2 flex flex-col gap-1 text-[13px] text-muted-foreground">
-            <div>Category: <span className="font-mono">{classification.category}</span></div>
-            {categoryMeaning && <div>{categoryMeaning}</div>}
-            {probabilities.length > 0 && <div>Other candidates: {probabilities.map(([category, probability], index) =>
-              <span key={category}>{index > 0 ? ", " : ""}<span>{causeLabel(category)}: {percent(probability)}</span></span>)}</div>}
-            <div>External dependency: {percent(classification.externalDependencyLikelihood)}</div>
-            {byAgent
-              ? <div>Recorded by an agent · Revision {classification.revision} · Model {classification.model} (as declared)
-                {classification.clientId ? ` · Client ${classification.clientId}` : ""} · {recordedAt(classification.createdAtUtc)}
-                {classification.requestedBy ? ` · ${classification.requestedBy}` : ""}</div>
-              : <div>Revision {classification.revision} · {classification.provider ? `${classification.provider} · ` : ""}{classification.model} · {recordedAt(classification.createdAtUtc)}
-                {classification.requestedBy ? ` · ${classification.requestedBy}` : ""}</div>}
-            <div>Question set v{classification.questionSetVersion ?? "unknown"}</div>
-            {/* No saved result records the guidance thresholds it was made with. */}
-            <div>Threshold settings not recorded</div>
-            {status.status === "Recordable" && <div>Agents record classifications over MCP.</div>}
-            <div>{byAgent ? "Assessment recorded by an agent; NimBus composed the guidance." : "AI-assisted assessment by the built-in provider (before NimBus 5.0)."}</div>
-            <div>Advisory only. It never retries or changes the message.</div>
+          {/* Side by side when the card is wide, stacked when it is narrow. */}
+          <div className="mt-3 grid grid-cols-1 items-start gap-3 @4xl:grid-cols-2">
+            <PropertyList>
+              <PropertySection title="Classification">
+                <PropertyRow className={ROW} label="Category" value={<>
+                  <span className="font-mono text-[12px] break-all">{classification.category}</span>
+                  {categoryMeaning && <span className="mt-0.5 block text-muted-foreground">{categoryMeaning}</span>}
+                </>} />
+                {probabilities.length > 0 && <PropertyRow className={ROW} label="Other candidates" value={
+                  probabilities.map(([category, probability]) =>
+                    <span key={category} className="block">{causeLabel(category)}: {percent(probability)}</span>)} />}
+                <PropertyRow className={ROW} label="External dependency" value={percent(classification.externalDependencyLikelihood)} mono />
+              </PropertySection>
+            </PropertyList>
+            <PropertyList>
+              <PropertySection title="Provenance">
+                <PropertyRow className={ROW} label="Recorded by" value={byAgent ? "An agent" : "Built-in provider"} />
+                {!byAgent && classification.provider && <PropertyRow className={ROW} label="Provider" value={classification.provider} />}
+                <PropertyRow className={ROW} label="Model" value={byAgent ? `${classification.model} (as declared)` : classification.model} mono />
+                {byAgent && classification.clientId && <PropertyRow className={ROW} label="Client" value={classification.clientId} mono />}
+                {classification.requestedBy && <PropertyRow className={ROW} label="Requested by" value={classification.requestedBy} mono />}
+                <PropertyRow className={ROW} label="Recorded" value={recordedAt(classification.createdAtUtc)} mono />
+                <PropertyRow className={ROW} label="Revision" value={classification.revision} mono />
+                <PropertyRow className={ROW} label="Question set" value={`v${classification.questionSetVersion ?? "unknown"}`} mono />
+                {/* No saved result records the guidance thresholds it was made with. */}
+                <PropertyRow className={ROW} label="Thresholds" value="Not recorded" />
+              </PropertySection>
+            </PropertyList>
+          </div>
+          {/* Plain lines, not a list: the reasoning above owns the card's lists. */}
+          <div className="mt-3 flex flex-col gap-0.5 text-[13px] text-muted-foreground">
+            {status.status === "Recordable" && <p className="m-0">Agents record classifications over MCP.</p>}
+            <p className="m-0">{byAgent ? "Assessment recorded by an agent; NimBus composed the guidance." : "AI-assisted assessment by the built-in provider (before NimBus 5.0)."}</p>
+            <p className="m-0">Advisory only. It never retries or changes the message.</p>
           </div>
         </details>
       </>}
