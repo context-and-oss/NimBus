@@ -541,7 +541,8 @@ export default function AgentKeysSettings({
                       {anomaly.claimedAgentId && (
                         <>
                           <dt className="opacity-80">Expected agent</dt>
-                          <dd className="m-0 font-mono">{selected.agentId}</dd>
+                          {/* The server's escaped copy, so a hidden character in the key's id shows. */}
+                          <dd className="m-0 font-mono">{anomaly.agentId ?? selected.agentId}</dd>
                           <dt className="opacity-80">Claimed X-Agent-Id</dt>
                           <dd className="m-0 font-mono">{anomaly.claimedAgentId}</dd>
                         </>

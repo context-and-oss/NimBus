@@ -114,10 +114,27 @@ public class AgentKeysApiTests
     }
 
     [TestMethod]
+    [DataRow("enrichment-agent\n")]
+    [DataRow(" enrichment-agent\r\n")]
+    public async Task An_agent_id_is_stored_trimmed(string agentId)
+    {
+        // Regression: .NET's $ matched before a final newline, so "enrichment-agent\n" was stored
+        // and every request with X-Agent-Id: enrichment-agent was refused as a mismatch.
+        await using var api = await Api.StartAsync(owner: true);
+        var state = await api.GetStateAsync();
+
+        using var response = await api.SendAsync(HttpMethod.Post, "/api/admin/agent-keys", state.Token, new { agentId });
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
+        Assert.AreEqual("enrichment-agent", (await api.Store.GetAgentApiKeySettings()).Keys.Single().AgentId);
+    }
+
+    [TestMethod]
     [DataRow("")]
     [DataRow("-starts-with-a-dash")]
     [DataRow("has space")]
     [DataRow("an-agent-id-that-is-far-too-long-to-be-accepted-by-the-validation-rule-x")]
+    [DataRow("enrichment\nagent")]
     public async Task An_invalid_agent_id_is_refused(string agentId)
     {
         await using var api = await Api.StartAsync(owner: true);

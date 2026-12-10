@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
@@ -321,29 +322,43 @@ public sealed partial class AgentApiAnomalyTracker : IAgentApiAnomalyTracker
     }
 
     /// <summary>
-    /// Strips control characters (including CR/LF), trims whitespace, and truncates to
-    /// <paramref name="maxLength"/>. Never accepts or returns secrets.
+    /// Escapes control characters (including CR/LF) as <c>\uXXXX</c>, trims surrounding spaces,
+    /// and truncates to <paramref name="maxLength"/> without splitting an escape. Escaping rather
+    /// than stripping keeps an invisible difference visible: an agent id with a trailing newline
+    /// reads as <c>enrichment-agent\u000A</c>, so a mismatch never looks like "x ≠ x". The output
+    /// never contains a line break, so it is safe in logs. Never accepts or returns secrets.
     /// </summary>
     internal static string? Sanitize(string? value, int maxLength)
     {
         if (string.IsNullOrWhiteSpace(value))
             return null;
 
-        var limit = Math.Max(1, maxLength);
-        var trimmed = value.Trim();
-        var sb = new StringBuilder(Math.Min(trimmed.Length, limit));
-        foreach (var ch in trimmed)
-        {
-            if (char.IsControl(ch))
-                continue;
+        // Trim only whitespace that renders, such as spaces; control characters are kept for escaping.
+        int start = 0, end = value.Length;
+        while (start < end && char.IsWhiteSpace(value[start]) && !char.IsControl(value[start]))
+            start++;
+        while (end > start && char.IsWhiteSpace(value[end - 1]) && !char.IsControl(value[end - 1]))
+            end--;
 
-            sb.Append(ch);
-            if (sb.Length >= limit)
+        var limit = Math.Max(1, maxLength);
+        var sb = new StringBuilder(Math.Min(end - start, limit));
+        for (var i = start; i < end; i++)
+        {
+            var ch = value[i];
+            var piece = char.IsControl(ch)
+                ? "\\u" + ((int)ch).ToString("X4", CultureInfo.InvariantCulture)
+                : null;
+            var length = piece?.Length ?? 1;
+            if (sb.Length + length > limit)
                 break;
+
+            if (piece is null)
+                sb.Append(ch);
+            else
+                sb.Append(piece);
         }
 
-        var result = sb.ToString().Trim();
-        return result.Length == 0 ? null : result;
+        return sb.Length == 0 ? null : sb.ToString();
     }
 
     private readonly record struct EntryKey(string KeyId, string Reason);
