@@ -30,11 +30,6 @@ export interface BlockedEvent {
   status: string;
 }
 
-export interface PendingEvent {
-  message: api.Message;
-  status: string;
-}
-
 type EventDetailsProps = {
   backIndex?: number;
 };

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import SimulationSettings from "./simulation-settings";
-import { simulationStatus } from "components/simulate/simulation-fixtures";
+import { simulationStatus } from "../../test-utils/simulation-fixtures";
 import { renderInPanel } from "../../test-utils/render-in-panel";
 
 const mocks = vi.hoisted(() => ({
