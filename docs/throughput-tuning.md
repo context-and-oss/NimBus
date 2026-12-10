@@ -97,8 +97,8 @@ non-session, so single concurrency is its only ordering mechanism.
 | Topic | `EnableBatchedOperations` | `true` |
 | Topic | `MaxSizeInMegabytes` | `5120` (omitted on the emulator) |
 | Topic | `DuplicateDetectionHistoryTimeWindow` | `10 min` — **inert**: `RequiresDuplicateDetection` is never set, so duplicate detection is off. No write-path cost, and no dedup either. Idempotent handlers or the [inbox pattern](inbox-pattern.md) remain your dedup story. **Leave it off.** Since 3.7.0 a rescheduled or replayed copy keeps its original `MessageId` so the tracking store can recognise it as already answered; with duplicate detection enabled the broker would silently drop that copy inside the detection window and the audit update would be lost. Brownfield namespaces must be checked before deploying. |
-| Subscription | `MaxDeliveryCount` | `10` |
-| Subscription | `LockDuration` | `30 s` |
+| Subscription | `MaxDeliveryCount` | `10` — keep it: NimBus counts transient retries against its own fixed limit of 10 ([Lock duration and max delivery count](#lock-duration-and-max-delivery-count)) |
+| Subscription | `LockDuration` | `30 s` — no NimBus option; change it on the subscription ([Lock duration and max delivery count](#lock-duration-and-max-delivery-count)) |
 | Subscription | `EnableBatchedOperations` | `true` |
 | Subscription | `EnableDeadLetteringOnFilterEvaluationExceptions` | `true` |
 | Subscription | `RequiresSession` | Per endpoint definition |
@@ -176,6 +176,17 @@ Not a throughput dial — it prevents lock loss from causing redelivery. Set abo
 your p99 handler duration (including retries within the handler). Too low and
 slow messages get reprocessed, which costs throughput indirectly.
 
+This, not `LockDuration`, is the setting for slow handlers: the receiver renews
+the lock while the handler runs, for up to this long.
+
+| p99 handler time | `MaxAutoLockRenewalDuration` |
+| --- | --- |
+| Under 1 min | `5 min` (default) |
+| 1–5 min | `10 min` |
+| Longer | Don't hold a session lock that long: hand the work off with [`MarkPendingHandoff`](adr/012-pending-handoff.md) and settle it when the external system finishes |
+
+On Azure Functions the same setting is `maxAutoLockRenewalDuration` in `host.json`.
+
 ### Prefetch
 
 Prefetch pulls messages into memory ahead of processing, removing a broker
@@ -200,8 +211,8 @@ builder.Services.AddNimBusReceiver(opts =>
   and get redelivered — prefetch makes throughput *worse*.
 - Set 0 when messages are large; prefetch multiplies memory.
 
-Because prefetch interacts with lock expiry, raise it and
-`MaxAutoLockRenewalDuration`/`LockDuration` together, and watch redelivery
+Because prefetch interacts with lock expiry, raise `MaxAutoLockRenewalDuration`
+with it, and watch redelivery
 (`nimbus.message.received` climbing faster than `nimbus.message.processed`)
 after the change. The effective value is logged at receiver startup.
 
@@ -252,13 +263,85 @@ constructing several multiplies connections without adding throughput.
 
 | Parameter | Effect | Guidance |
 | --- | --- | --- |
-| `LockDuration` (30 s) | Too short → locks expire mid-handler → redelivery storms that eat throughput | Raise toward 5 min for slow handlers, or rely on auto lock renewal. Max 5 min. |
-| `MaxDeliveryCount` (10) | Poison messages retry 10× before DLQ, burning capacity | Lower to 3–5 for endpoints with a strong permanent-failure classification ([error-handling.md](error-handling.md)). |
+| `LockDuration` (30 s) | Too short and renewals can't keep up → locks expire mid-handler → redelivery. Too long and a crashed receiver's sessions stay locked until it expires. | Keep 30 s; slow handlers need `MaxAutoLockRenewalDuration`, not a longer lock. See [below](#lock-duration-and-max-delivery-count). |
+| `MaxDeliveryCount` (10) | Every abandoned or lock-expired delivery spends one; at the limit the message is dead-lettered | Keep 10. NimBus's own retry handling assumes it. See [below](#lock-duration-and-max-delivery-count). |
 | Filter type | SQL filters are evaluated per message per subscription and cost real CPU | Prefer correlation filters where the routing is an equality match — dramatically cheaper at high volume. |
 | `EnablePartitioning` | Spreads one entity across brokers — the main way to lift a *single topic's* ceiling | Create-time only, and not set by the NimBus provisioner. On Premium, use namespace partitions instead. |
 | `RequiresDuplicateDetection` | A write-path index on every send | Off today. Leave it off; dedup on the consumer side with the [inbox](inbox-pattern.md). |
 | `ForwardTo` (auto-forward) | Each hop adds latency and an operation | Fine for the NimBus handoff paths; avoid deep chains on hot paths. |
 | Subscription count per topic | Every subscription gets a copy — throughput cost is per subscription | Fan-out multiplies broker work; watch it when adding subscribers to a hot topic. |
+
+### Lock duration and max delivery count
+
+Both are properties of the subscription. NimBus creates every subscription with
+a `LockDuration` of 30 s and a `MaxDeliveryCount` of 10, and has no option for
+either.
+
+#### `LockDuration`
+
+When a receiver accepts a session, Service Bus locks it to that receiver for the
+lock duration, so no other receiver gets the session's messages. That is what
+keeps them in order. On a non-session subscription, such as the deferred
+processor's, each message is locked on its own. The receiver renews the lock
+while the handler runs, up to `MaxAutoLockRenewalDuration`, so the lock duration
+only has to cover the gap between renewals, not the whole handler.
+
+A longer lock has a cost. When a receiver dies (a crash, a scale-in, a
+deployment that doesn't shut down cleanly), its sessions stay locked until the
+lock expires, and every event queued behind them waits. With 30 s another
+receiver takes over quickly; with 5 min the session stalls for up to 5 minutes.
+
+| Situation | `LockDuration` |
+| --- | --- |
+| Normal adapters, fast or slow handlers | `30 s` (default) |
+| Redeliveries with no handler error, on a host whose renewals fail (unreliable network, long GC or CPU stalls) | `1–2 min` |
+| A handler that blocks its thread for minutes, so renewals can't run | Up to `5 min`, the Service Bus maximum, while you fix the handler |
+
+#### `MaxDeliveryCount`
+
+Service Bus counts every delivery that isn't settled: an abandon after a
+`TransientException`, and an expired lock. At the limit it dead-letters the
+message with the reason `MaxDeliveryCountExceeded`. An ordinary handler
+exception does not spend deliveries: NimBus completes the message, records it as
+`Failed` and schedules a `RetryRequest` if a retry policy matches
+([error-handling.md](error-handling.md)).
+
+**Keep it at 10.** NimBus recognises a message's last delivery by comparing its
+delivery count with its own fixed limit, `Constants.ServiceBusMaxDeliveryCount`
+(10). On that delivery it settles the message itself: it releases a session
+block the event holds, notifies the Resolver and dead-letters with the reason
+`TransientRetriesExhausted` ([message-flows.md](message-flows.md#11-transient-failure--abandon--redeliver)).
+The Resolver uses the same limit for its own subscriptions.
+
+- **Lower** (say 3–5): Service Bus dead-letters with `MaxDeliveryCountExceeded`
+  before NimBus reaches its last delivery. The Resolver is never told, so the
+  event stays `Pending`, and a session block the event holds is never released.
+- **Higher**: no effect. NimBus dead-letters on delivery 10 anyway.
+
+To stop a poison message from spending all 10 deliveries, don't throw
+`TransientException` for it: let it fail as an ordinary exception, or classify
+it as `DeadLetter` or `Discard` with an `IFailureDispositionClassifier`.
+
+#### Changing them
+
+Change `LockDuration` on the subscription itself, in the Azure portal or with
+the Azure CLI:
+
+```bash
+az servicebus topic subscription update \
+  --resource-group <resource-group> --namespace-name <namespace> \
+  --topic-name <endpoint> --name <subscription> \
+  --lock-duration PT1M
+```
+
+`nb topology apply` leaves the lock duration and max delivery count of an
+existing subscription alone, so the change survives later applies. It does not
+survive anything that deletes and recreates the subscription, which creates it
+with 30 s and 10 again:
+
+- the WebApp endpoint purge (`POST /api/v1/endpoint/{endpointName}/purge`);
+- `nb topology apply --recreate-subscription`, when it recreates a subscription
+  to change its session setting.
 
 ---
 
@@ -297,7 +380,7 @@ high session cardinality.
 | `SessionIdleTimeout` | 5–10 s |
 | `LockDuration` | 30 s (default) |
 | `MaxAutoLockRenewalDuration` | 1–2 min |
-| `MaxDeliveryCount` | 3–5 |
+| `MaxDeliveryCount` | 10 (default) — classify poison data as permanent instead of lowering it |
 | Session key | Per entity — cardinality in the thousands |
 | Tier | Premium; partition the topic if a single topic saturates |
 | Scale | 3+ replicas, then widen concurrency |
@@ -312,7 +395,7 @@ customer/order.
 | `MaxConcurrentSessions` | 16–32 |
 | `PrefetchCount` | 0–50 |
 | `SessionIdleTimeout` | 30 s (default) |
-| `LockDuration` | 30 s–1 min |
+| `LockDuration` | 30 s (default) |
 | `MaxAutoLockRenewalDuration` | 5 min (default) |
 | `MaxDeliveryCount` | 10 (default) |
 | Session key | Per aggregate |
@@ -332,9 +415,9 @@ downstream has its own quota.
 | `MaxConcurrentSessions` | 4–16 — **match the upstream's concurrency budget, not the bus's** |
 | `PrefetchCount` | **0** — prefetched locks would expire while queued |
 | `SessionIdleTimeout` | 30–60 s |
-| `LockDuration` | 5 min, or rely on lock renewal |
+| `LockDuration` | 30 s (default) — lock renewal covers the slow handler |
 | `MaxAutoLockRenewalDuration` | 10+ min (above p99 handler time) |
-| `MaxDeliveryCount` | 3–5, with permanent-failure classification |
+| `MaxDeliveryCount` | 10 (default) — classify permanent failures instead of lowering it |
 | Tier | Not the bottleneck — do not upgrade for this |
 | Scale | Do not scale out past the upstream's limit; queue depth is the buffer, that is the point |
 
@@ -445,11 +528,12 @@ Alongside them, from Azure Monitor on the namespace: **active message count**
 | --- | --- | --- |
 | Backlog grows, host CPU low, downstream idle | Session cardinality too low, or a hot session | Re-key sessions to a narrower scope |
 | Backlog grows, `MaxConcurrentSessions` already high | Handler is slow, or upstream throttles | Profile the handler; do not raise concurrency |
-| Messages redelivered without handler errors | Lock expiry — slow handlers, or prefetch holding locks | Raise `LockDuration` / lock renewal; drop prefetch to 0 |
+| Messages redelivered without handler errors | Lock expiry — slow handlers, or prefetch holding locks | Raise `MaxAutoLockRenewalDuration` above p99 handler time; drop prefetch to 0; raise `LockDuration` only if renewals themselves fail |
 | `ServiceBusBusy` / 503 on send | Standard tier throttling | Batch sends; move to Premium |
 | Throughput does not improve after scaling out | Session pool exhausted, or downstream is the limit | Check distinct active sessions; check downstream p95 |
 | Worker "processes one message at a time" | `MaxConcurrentSessions = 1`, or a single session ID | Both are worth checking — the second is more common |
-| DLQ fills during a load spike | `MaxDeliveryCount` exhausted by lock expiry, not by real failures | Fix lock duration first; do not raise `MaxDeliveryCount` |
+| DLQ fills during a load spike | `MaxDeliveryCount` exhausted by lock expiry, not by real failures | Fix the lock expiry first (renewal, prefetch); keep `MaxDeliveryCount` at 10 |
+| Sessions stall for minutes after a crash, scale-in or deployment | A long `LockDuration`: the dead receiver's sessions stay locked until it expires | Bring `LockDuration` back toward 30 s |
 | Latency fine at low volume, terrible at high | Prefetch 0 with small fast messages, or SQL filters at volume | Add prefetch; convert filters to correlation |
 
 ---
@@ -467,8 +551,8 @@ Alongside them, from Azure Monitor on the namespace: **active message count**
 | Batch send | `ISender.Send(IEnumerable<>)` | — | Available, unchunked | **High** on send-heavy paths |
 | `TransportType` | `ServiceBusClientOptions` | AmqpTcp | Host's choice | Medium — keep AmqpTcp |
 | `RetryOptions.TryTimeout` | `ServiceBusClientOptions` | 60 s | Host's choice | Medium — tail latency |
-| `LockDuration` | Subscription | 30 s (NimBus) | Provisioner | Indirect — redelivery |
-| `MaxDeliveryCount` | Subscription | 10 (NimBus) | Provisioner | Indirect — wasted capacity |
+| `LockDuration` | Subscription | 30 s (NimBus) | Set at creation; change on the subscription | Indirect — redelivery |
+| `MaxDeliveryCount` | Subscription | 10 (NimBus) | Keep at 10 — must match `Constants.ServiceBusMaxDeliveryCount` | Indirect — wasted capacity |
 | Filter type | Subscription rules | SQL | Platform definition | Medium at volume |
 | `EnablePartitioning` | Topic (create-time) | off | Not set | **High** for a single hot topic |
 | `RequiresDuplicateDetection` | Topic (create-time) | off | Not set | Negative if enabled |

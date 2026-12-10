@@ -107,7 +107,12 @@ events would overtake it. See
 for the details.
 
 Every attempt counts toward the subscription's max delivery count (10), which
-runs out about 2.5 minutes after the first failure. The Resolver hears nothing
+runs out about 2.5 minutes after the first failure. NimBus recognises the last
+delivery by its own fixed limit of 10, so leave the subscription's value at 10:
+a lower one lets Service Bus dead-letter the message first, and the Resolver
+never hears of it (see
+[Lock duration and max delivery count](throughput-tuning.md#lock-duration-and-max-delivery-count)).
+The Resolver hears nothing
 of the earlier attempts. On the last delivery NimBus does not abandon the
 message; it settles it itself, in this order:
 
