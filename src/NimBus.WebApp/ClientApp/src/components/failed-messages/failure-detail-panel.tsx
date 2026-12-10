@@ -9,6 +9,7 @@ import IntelligenceCard from "components/event-details/intelligence-card";
 import { Badge } from "components/ui/badge";
 import { Button } from "components/ui/button";
 import { Textarea } from "components/ui/textarea";
+import { prettyJson } from "lib/format-json";
 import { TimingBar } from "components/ui/timing-bar";
 import FlowGantt from "components/failed-messages/flow-gantt";
 import type { FailureAction } from "components/failed-messages/failed-item-list";
@@ -62,15 +63,6 @@ interface PanelData {
 
 const stamp = (m: moment.Moment | undefined, withMs = false) =>
   m ? formatMoment(m, !withMs) : "—";
-
-const prettyJson = (raw: string | undefined) => {
-  if (!raw) return undefined;
-  try {
-    return JSON.stringify(JSON.parse(raw), null, 2);
-  } catch {
-    return raw;
-  }
-};
 
 const isFailure = (status: string | undefined) =>
   ["failed", "deadlettered", "unsupported"].includes(
@@ -181,7 +173,7 @@ export default function FailureDetailPanel({
   const rawPayload =
     getResubmitPayload(data?.history) ??
     event?.messageContent?.eventContent?.eventJson;
-  const payload = prettyJson(rawPayload);
+  const payload = rawPayload ? prettyJson(rawPayload) : undefined;
   const canAct =
     hasWriteAccess &&
     !busy &&
