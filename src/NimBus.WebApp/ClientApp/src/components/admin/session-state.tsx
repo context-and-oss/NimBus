@@ -6,6 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "compo
 import { Combobox } from "components/ui/combobox";
 import { Input } from "components/ui/input";
 import { Textarea } from "components/ui/textarea";
+import { prettyJson } from "lib/format-json";
 import ConfirmDestructiveAction from "./confirm-destructive-action";
 import OperationErrorAlert from "./operation-error-alert";
 import { describeOperationError } from "./operation-error";
@@ -44,16 +45,6 @@ const ACTION_COPY: Record<Action, { title: string; label: string; description: s
     description: "Writes the edited JSON as the session state, after the server validates it.",
   },
 };
-
-/** Pretty-prints stored state for the editor; unreadable text is shown as is. */
-function pretty(json: string | undefined): string {
-  if (!json) return "{}";
-  try {
-    return JSON.stringify(JSON.parse(json), null, 2);
-  } catch {
-    return json;
-  }
-}
 
 /**
  * Operations → Session state: look up one session's Service Bus session state on an endpoint,
@@ -242,7 +233,7 @@ export function SessionStateCard({ endpoints, initialEndpoint }: { endpoints: En
 
                 {!view.locked && view.stateJson && !editing && (
                   <pre aria-label="Stored session state" className="m-0 max-h-64 overflow-auto rounded-md bg-muted p-3 font-mono text-xs">
-                    {pretty(view.stateJson)}
+                    {view.stateJson ? prettyJson(view.stateJson) : "{}"}
                   </pre>
                 )}
 
@@ -277,7 +268,7 @@ export function SessionStateCard({ endpoints, initialEndpoint }: { endpoints: En
                         size="sm"
                         variant="ghost"
                         onClick={() => {
-                          setDraft(pretty(view.stateJson));
+                          setDraft(view.stateJson ? prettyJson(view.stateJson) : "{}");
                           setEditing(true);
                         }}
                         disabled={!canAct}

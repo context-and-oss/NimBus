@@ -3,6 +3,7 @@ import moment from "moment";
 import { messageTypeKey } from "functions/message-type.functions";
 import * as api from "api-client";
 import { formatMoment } from "functions/endpoint.functions";
+import { prettyJson } from "lib/format-json";
 
 interface FlowTimelineProps {
   messages: api.Message[];
@@ -43,15 +44,6 @@ const MESSAGE_COLORS: Record<string, { bg: string; border: string; dot: string; 
 };
 
 const AUDIT_COLOR = { bg: "bg-sky-50 dark:bg-sky-950/30", border: "border-sky-200 dark:border-sky-900/60", dot: "bg-sky-400" };
-
-function formatJson(raw: string | undefined): string {
-  if (!raw) return "";
-  try {
-    return JSON.stringify(JSON.parse(raw), null, 2);
-  } catch {
-    return raw;
-  }
-}
 
 function getMessageColor(messageType: string | undefined) {
   return MESSAGE_COLORS[messageTypeKey(messageType ?? "")] ?? { bg: "bg-gray-50 dark:bg-zinc-900/40", border: "border-gray-200 dark:border-zinc-700", dot: "bg-gray-400", label: messageType ?? "Unknown" };
@@ -169,7 +161,7 @@ export default function FlowTimeline({ messages, audits }: FlowTimelineProps) {
                 <details className="mt-2">
                   <summary className="text-[10px] text-muted-foreground cursor-pointer hover:underline">Payload</summary>
                   <pre className="text-[10px] mt-1 bg-muted rounded-sm px-2 py-1 overflow-x-auto max-h-48 whitespace-pre-wrap">
-                    {formatJson(entry.eventContent)}
+                    {prettyJson(entry.eventContent)}
                   </pre>
                 </details>
               )}

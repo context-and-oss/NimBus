@@ -13,15 +13,7 @@ import {
   describeCommandError,
   isStaleCommand,
 } from "functions/operator-command.functions";
-
-export function prettyPayload(raw: string | undefined): string {
-  if (!raw) return "";
-  try {
-    return JSON.stringify(JSON.parse(raw), null, 2);
-  } catch {
-    return raw;
-  }
-}
+import { prettyJson } from "lib/format-json";
 
 interface ResubmitEditorProps {
   payload?: string;
@@ -39,7 +31,7 @@ export default function ResubmitEditor({
   onClose,
   onSubmit,
 }: ResubmitEditorProps) {
-  const original = useMemo(() => prettyPayload(payload), [payload]);
+  const original = useMemo(() => prettyJson(payload), [payload]);
   const edited = useRef(false);
   const [content, setContent] = useState(original);
   useEffect(() => {

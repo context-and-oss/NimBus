@@ -13,6 +13,7 @@ import {
   ModalFooter,
 } from "components/ui/modal";
 import { Textarea } from "components/ui/textarea";
+import { prettyJson } from "lib/format-json";
 import { CodeBlock } from "components/ui/code-block";
 import { CopyButton } from "components/common/copy-button";
 import { TimingBar } from "components/ui/timing-bar";
@@ -240,16 +241,6 @@ function formatDurationMs(ms: number | null | undefined): string {
   return `${(ms / 1000).toFixed(2)}s`;
 }
 
-// Pretty-print JSON when valid; pass through verbatim otherwise so we never
-// hide bad payloads from operators.
-function safeFormatJson(raw: string): string {
-  try {
-    return JSON.stringify(JSON.parse(raw), null, 2);
-  } catch {
-    return raw;
-  }
-}
-
 interface IMessageListingProps {
   eventDetails: api.Event | undefined;
   /**
@@ -460,11 +451,11 @@ export default function MessageListing(props: IMessageListingProps) {
   // in the subtree doesn't re-run JSON.parse/JSON.stringify over the full
   // payload on every render.
   const formattedPayload = useMemo(
-    () => (resubmitPayload ? safeFormatJson(resubmitPayload) : ""),
+    () => prettyJson(resubmitPayload),
     [resubmitPayload],
   );
   const formattedHandoffResult = useMemo(
-    () => (handoffResult ? safeFormatJson(handoffResult) : ""),
+    () => prettyJson(handoffResult),
     [handoffResult],
   );
 
