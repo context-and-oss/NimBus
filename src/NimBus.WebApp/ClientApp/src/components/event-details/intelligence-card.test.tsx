@@ -123,9 +123,10 @@ describe("IntelligenceCard", () => {
     render(<IntelligenceCard endpointId="orders" eventId="event-1" messageId="message-1" resolutionStatus="Failed" />);
 
     await screen.findByText("Missing reference data");
-    expect(screen.getByText(/Recorded by an agent/)).toBeTruthy();
-    expect(screen.getByText(/Model claude-opus-5-5 \(as declared\)/)).toBeTruthy();
-    expect(screen.getByText(/Client 44444444-4444-4444-4444-444444444444/)).toBeTruthy();
+    expect(screen.getByText("An agent")).toBeTruthy();
+    expect(screen.getByText("claude-opus-5-5 (as declared)")).toBeTruthy();
+    expect(screen.getByText("44444444-4444-4444-4444-444444444444")).toBeTruthy();
+    expect(screen.getByText("ops@example.com")).toBeTruthy();
     expect(screen.getByText("Source data")).toBeTruthy();
     expect(screen.getByText("Field customerId is empty. <script>alert(1)</script>")).toBeTruthy();
     expect(document.querySelector("script")).toBeNull();
@@ -155,7 +156,7 @@ describe("IntelligenceCard", () => {
 
     await screen.findByText("Business rule");
     expect(screen.getByText("Not assessed")).toBeTruthy();
-    expect(screen.queryByText(/Recorded by an agent/)).toBeNull();
+    expect(screen.queryByText("An agent")).toBeNull();
   });
 
   it("stays hidden in read-only mode when nothing was saved", async () => {
@@ -191,7 +192,7 @@ describe("IntelligenceCard", () => {
     await userEvent.click(screen.getByText("How this was assessed"));
     expect(screen.getByText("Unknown: 20%")).toBeTruthy();
     expect(screen.getByText("Transient dependency: 10%")).toBeTruthy();
-    expect(screen.getByText("Question set v1")).toBeTruthy();
+    expect(screen.getByText("v1")).toBeTruthy();
   });
 
   it("names the provider of a pre-5.0 result, says threshold settings were not recorded, and marks the linked occurrence", async () => {
@@ -209,10 +210,12 @@ describe("IntelligenceCard", () => {
       const view = render(<IntelligenceCard endpointId="orders" eventId="event-1" messageId="message-1" resolutionStatus="Failed" highlighted />);
 
       await screen.findByText("Business rule");
-      expect(screen.getByText(/Revision 2 · TypeSafe · test/)).toBeTruthy();
+      expect(screen.getByText("Built-in provider")).toBeTruthy();
       expect(screen.getByText(/built-in provider \(before NimBus 5\.0\)/)).toBeTruthy();
+      expect(screen.getByText("TypeSafe")).toBeTruthy();
+      expect(screen.getByText("2")).toBeTruthy();
       await userEvent.click(screen.getByText("How this was assessed"));
-      expect(screen.getByText("Threshold settings not recorded")).toBeTruthy();
+      expect(screen.getByText("Not recorded")).toBeTruthy();
       expect(view.container.querySelector('[aria-current="true"]')).toBeTruthy();
       expect(scrollIntoView).toHaveBeenCalledTimes(1);
     } finally {
