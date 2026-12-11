@@ -1107,6 +1107,10 @@ internal sealed class InfrastructureDeployer
         AddResourceNamePostfixParameter(arguments, names);
         AddWebAppMonitorParameters(arguments, monitor);
         AddKeyVaultParameters(arguments, options.KeyVault);
+        if (options.CostVisibility is { } costVisibility)
+        {
+            arguments.Add($"costVisibility={CostVisibilitySelection.ToParameterValue(costVisibility)}");
+        }
 
         if (privateNetwork is not null)
         {
@@ -1159,6 +1163,48 @@ internal sealed class InfrastructureDeployer
             _context.DeployDirectory,
             cancellationToken,
             "Web app infrastructure deployment failed.").ConfigureAwait(false);
+
+        if (options.CostVisibility == false)
+        {
+            await RemoveCostManagementReaderRoleAsync(options.ResourceGroupName, names.WebAppName, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task RemoveCostManagementReaderRoleAsync(string resourceGroupName, string webAppName, CancellationToken cancellationToken)
+    {
+        // Incremental Bicep deployments do not delete omitted role assignments; explicitly remove
+        // Cost Management Reader on the resource group when the operator passes --cost-visibility off.
+        var identity = await _az.TryRunAsync(
+            new[]
+            {
+                "webapp", "identity", "show",
+                "--resource-group", resourceGroupName,
+                "--name", webAppName,
+                "--query", "principalId",
+                "--output", "tsv",
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        var principalId = identity.Succeeded ? identity.StandardOutput.Trim() : string.Empty;
+        if (string.IsNullOrWhiteSpace(principalId))
+        {
+            return;
+        }
+
+        var delete = await _az.TryRunAsync(
+            new[]
+            {
+                "role", "assignment", "delete",
+                "--assignee-object-id", principalId,
+                "--role", CostVisibilitySelection.CostManagementReaderRoleId,
+                "--resource-group", resourceGroupName,
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        if (delete.Succeeded)
+        {
+            CliOutput.WriteLine($"Removed Cost Management Reader role assignment for '{webAppName}' on '{resourceGroupName}'.");
+        }
     }
 
     private Task<string> GetCosmosAccountEndpointAsync(string resourceGroupName, string cosmosAccountName, CancellationToken cancellationToken) =>

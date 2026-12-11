@@ -78,7 +78,7 @@ the store and storage the moment they join the VNet:
 | Destination | Caller | Why |
 |---|---|---|
 | Microsoft Entra ID (service tag `AzureActiveDirectory`) | Both apps | Managed-identity tokens; WebApp sign-in |
-| Azure Resource Manager (`AzureResourceManager`) | WebApp (Cosmos) | Container administration |
+| Azure Resource Manager (`AzureResourceManager`) | WebApp (Cosmos, or any deployment with `--cost-visibility on`) | Container administration and optional Azure Cost Management queries (also applies in public mode when SQL is provisioned, since the WebApp still uses all-traffic VNet routing) |
 | Azure Monitor (`AzureMonitor`) | Both apps | Telemetry, with `--monitor-private-link none` |
 
 ### Where `nb` runs

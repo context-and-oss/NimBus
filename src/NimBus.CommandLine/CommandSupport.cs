@@ -228,7 +228,8 @@ internal sealed record InfrastructureOptions(
     MonitorDeployment? Monitor = null,
     KeyVaultDeployment? KeyVault = null,
     string? SqlEntraAdmin = null,
-    bool SqlEntraOnly = false);
+    bool SqlEntraOnly = false,
+    bool? CostVisibility = null);
 
 internal enum StorageProviderChoice
 {

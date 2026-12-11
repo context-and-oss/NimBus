@@ -191,6 +191,18 @@ param monitorAlertThresholds object = {}
 param keyVault string = 'create'
 param keyVaultId string = ''
 
+// Optional Azure Cost Management visibility in the WebApp (Spec 055). Site Owner only.
+// Tri-state matching monitorAlerts: '' leaves existing out-of-band NimBus__AzureCost__*
+// settings untouched (new deployments default to disabled); 'on' writes the settings and
+// grants resource-group-scoped Cost Management Reader; 'off' explicitly sets Enabled=false
+// (the CLI also deletes the role assignment).
+@allowed([
+  ''
+  'on'
+  'off'
+])
+param costVisibility string = ''
+
 //##############################################
 // Define names Azure resource names
 //##############################################
@@ -414,7 +426,27 @@ var alertWebhookTokenSettings = empty(alertWebhookSigningKey) ? [] : flatten(map
   }
 ]))
 
-var baseWebAppSettings = concat(coreWebAppSettings, cosmosSetting, identitySettings, alertMailSettings, alertWebhookTokenSettings)
+var costVisibilitySettings = costVisibility == 'on' ? [
+  {
+    name: 'NimBus__AzureCost__Enabled'
+    value: 'true'
+  }
+  {
+    name: 'NimBus__AzureCost__SubscriptionId'
+    value: subscription().subscriptionId
+  }
+  {
+    name: 'NimBus__AzureCost__ResourceGroupName'
+    value: resourceGroup().name
+  }
+] : costVisibility == 'off' ? [
+  {
+    name: 'NimBus__AzureCost__Enabled'
+    value: 'false'
+  }
+] : []
+
+var baseWebAppSettings = concat(coreWebAppSettings, cosmosSetting, identitySettings, alertMailSettings, alertWebhookTokenSettings, costVisibilitySettings)
 
 // Secret settings cross the nested-deployment boundary as a secure object. If
 // they were folded into the ordinary settings array, Azure deployment history
@@ -587,6 +619,7 @@ module webAppRoleAssignments 'templates/roleAssignments.bicep' = {
     // mode. Log Analytics Reader on the workspace is added as well until that is confirmed
     // for the WebApp's query path (docs/azure-requirements.md).
     logAnalyticsWorkspaceName: grantsWorkspaceReader && !empty(appInsightsAppId) ? last(componentWorkspaceSegments) : ''
+    grantCostManagementReader: costVisibility == 'on'
   }
 }
 

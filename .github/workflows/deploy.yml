@@ -105,6 +105,11 @@ on:
         required: false
         type: string
         default: ""
+      cost-visibility:
+        description: "Optional Azure cost visibility in the WebApp (Site Owner only): on | off (empty = keep existing / off)"
+        required: false
+        type: string
+        default: ""
 
 # Private networking (docs/private-networking.md) is configured per GitHub environment
 # with these variables, all optional: NB_NETWORK_MODE, NB_PRIVATE_ENDPOINT_SUBNET_ID,
@@ -177,6 +182,7 @@ jobs:
           NB_MONITOR_ALERT_THRESHOLDS: ${{ inputs.monitor-alert-thresholds }}
           NB_KEY_VAULT: ${{ inputs.key-vault }}
           NB_KEY_VAULT_ID: ${{ inputs.key-vault-id }}
+          NB_COST_VISIBILITY: ${{ inputs.cost-visibility }}
           NB_DNS_WAIT: ${{ vars.NB_DNS_WAIT }}
         run: |
           EXTRA_ARGS=()
@@ -208,6 +214,7 @@ jobs:
           for VALUE in $NB_MONITOR_ALERT_THRESHOLDS; do EXTRA_ARGS+=(--monitor-alert-threshold "$VALUE"); done
           if [ -n "$NB_KEY_VAULT" ]; then EXTRA_ARGS+=(--key-vault "$NB_KEY_VAULT"); fi
           if [ -n "$NB_KEY_VAULT_ID" ]; then EXTRA_ARGS+=(--key-vault-id "$NB_KEY_VAULT_ID"); fi
+          if [ -n "$NB_COST_VISIBILITY" ]; then EXTRA_ARGS+=(--cost-visibility "$NB_COST_VISIBILITY"); fi
           dotnet run --project src/NimBus.CommandLine --no-build -c Release -- \
             infra apply \
             --solution-id "$NB_SOLUTION_ID" \
