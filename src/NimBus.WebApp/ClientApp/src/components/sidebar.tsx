@@ -6,6 +6,7 @@ import { failureBacklog } from "functions/failed-messages.functions";
 import { useEnv } from "hooks/app-status";
 import { useAccess } from "hooks/use-access";
 import { useAgentAnomalies } from "hooks/use-agent-anomalies";
+import { useCostStatus } from "hooks/use-cost-status";
 import SidebarUserFooter from "components/sidebar-user-footer";
 import { useSimulationStatus } from "components/simulate/simulation-utils";
 
@@ -229,6 +230,23 @@ const Icon = {
       />
     </svg>
   ),
+  cost: (
+    <svg className="w-4 h-4" viewBox="0 0 16 16" fill="none">
+      <circle
+        cx="8"
+        cy="8"
+        r="6"
+        stroke="currentColor"
+        strokeWidth="1.4"
+      />
+      <path
+        d="M8 4.4v7.2M9.9 6.2c0-.8-.85-1.3-1.9-1.3s-1.9.5-1.9 1.3c0 1.6 3.8 1 3.8 2.6 0 .8-.85 1.3-1.9 1.3s-1.9-.5-1.9-1.3"
+        stroke="currentColor"
+        strokeWidth="1.25"
+        strokeLinecap="round"
+      />
+    </svg>
+  ),
   access: (
     <svg className="w-4 h-4" viewBox="0 0 16 16" fill="none">
       <rect
@@ -326,6 +344,7 @@ const NAV: NavGroup[] = [
         icon: Icon.settings,
       },
       { name: "Simulate", path: "/Simulate", icon: Icon.simulate },
+      { name: "Cost", path: "/Cost", icon: Icon.cost },
       { name: "Access Control", path: "/AccessControl", icon: Icon.access },
     ],
   },
@@ -353,6 +372,11 @@ const useVisibleNav = (): NavGroup[] => {
   const showSimulate =
     canManageSite && !!simulation?.allowed && !!simulation?.enabled;
 
+  // Azure cost status is fetched once for site Owners (no polling); everyone
+  // else never calls /api/v1/admin/cost/status.
+  const { status: costStatus } = useCostStatus(canManageSite);
+  const showCost = canManageSite && !!costStatus?.enabled;
+
   return NAV.map((group) => {
     if (group.label !== "Manage") return group;
     return {
@@ -361,6 +385,7 @@ const useVisibleNav = (): NavGroup[] => {
         .filter((item) => {
           if (SITE_OWNER_PAGES.includes(item.path)) return canManageSite;
           if (item.path === "/Simulate") return showSimulate;
+          if (item.path === "/Cost") return showCost;
           return canManageSite || ownsEndpoint;
         })
         .map((item) =>

@@ -9620,6 +9620,154 @@ export class Client extends ApiClientBase {
         }
         return Promise.resolve<ApprovalDetail>(null as any);
     }
+
+    /**
+     * Azure cost visibility configuration status
+     * @return OK
+     */
+    getAdminCostStatus(): Promise<AzureCostFeatureStatus> {
+        let url_ = this.baseUrl + "/api/v1/admin/cost/status";
+        url_ = url_.replace(/[?&]$/, "");
+
+        let options_: RequestInit = {
+            method: "GET",
+            headers: {
+                "Accept": "application/json"
+            }
+        };
+
+        return this.transformOptions(options_).then(transformedOptions_ => {
+            return this.http.fetch(url_, transformedOptions_);
+        }).then((_response: Response) => {
+            return this.processGetAdminCostStatus(_response);
+        });
+    }
+
+    protected processGetAdminCostStatus(response: Response): Promise<AzureCostFeatureStatus> {
+        const status = response.status;
+        let _headers: any = {}; if (response.headers && response.headers.forEach) { response.headers.forEach((v: any, k: any) => _headers[k] = v); };
+        if (status === 200) {
+            return response.text().then((_responseText) => {
+            let result200: any = null;
+            let resultData200 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result200 = AzureCostFeatureStatus.fromJS(resultData200);
+            return result200;
+            });
+        } else if (status === 403) {
+            return response.text().then((_responseText) => {
+            let result403: any = null;
+            let resultData403 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result403 = ProblemDetails.fromJS(resultData403);
+            return throwException("Forbidden", status, _responseText, _headers, result403);
+            });
+        } else if (status !== 200 && status !== 204) {
+            return response.text().then((_responseText) => {
+            return throwException("An unexpected server error occurred.", status, _responseText, _headers);
+            });
+        }
+        return Promise.resolve<AzureCostFeatureStatus>(null as any);
+    }
+
+    /**
+     * Cached Azure cost summary for this NimBus resource group
+     * @return OK
+     */
+    getAdminCostSummary(): Promise<AzureCostSummary> {
+        let url_ = this.baseUrl + "/api/v1/admin/cost/summary";
+        url_ = url_.replace(/[?&]$/, "");
+
+        let options_: RequestInit = {
+            method: "GET",
+            headers: {
+                "Accept": "application/json"
+            }
+        };
+
+        return this.transformOptions(options_).then(transformedOptions_ => {
+            return this.http.fetch(url_, transformedOptions_);
+        }).then((_response: Response) => {
+            return this.processGetAdminCostSummary(_response);
+        });
+    }
+
+    protected processGetAdminCostSummary(response: Response): Promise<AzureCostSummary> {
+        const status = response.status;
+        let _headers: any = {}; if (response.headers && response.headers.forEach) { response.headers.forEach((v: any, k: any) => _headers[k] = v); };
+        if (status === 200) {
+            return response.text().then((_responseText) => {
+            let result200: any = null;
+            let resultData200 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result200 = AzureCostSummary.fromJS(resultData200);
+            return result200;
+            });
+        } else if (status === 403) {
+            return response.text().then((_responseText) => {
+            let result403: any = null;
+            let resultData403 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result403 = ProblemDetails.fromJS(resultData403);
+            return throwException("Forbidden", status, _responseText, _headers, result403);
+            });
+        } else if (status !== 200 && status !== 204) {
+            return response.text().then((_responseText) => {
+            return throwException("An unexpected server error occurred.", status, _responseText, _headers);
+            });
+        }
+        return Promise.resolve<AzureCostSummary>(null as any);
+    }
+
+    /**
+     * Force an Azure cost snapshot refresh
+     * @return OK
+     */
+    postAdminCostRefresh(): Promise<AzureCostSummary> {
+        let url_ = this.baseUrl + "/api/v1/admin/cost/refresh";
+        url_ = url_.replace(/[?&]$/, "");
+
+        let options_: RequestInit = {
+            method: "POST",
+            headers: {
+                "Accept": "application/json"
+            }
+        };
+
+        return this.transformOptions(options_).then(transformedOptions_ => {
+            return this.http.fetch(url_, transformedOptions_);
+        }).then((_response: Response) => {
+            return this.processPostAdminCostRefresh(_response);
+        });
+    }
+
+    protected processPostAdminCostRefresh(response: Response): Promise<AzureCostSummary> {
+        const status = response.status;
+        let _headers: any = {}; if (response.headers && response.headers.forEach) { response.headers.forEach((v: any, k: any) => _headers[k] = v); };
+        if (status === 200) {
+            return response.text().then((_responseText) => {
+            let result200: any = null;
+            let resultData200 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result200 = AzureCostSummary.fromJS(resultData200);
+            return result200;
+            });
+        } else if (status === 403) {
+            return response.text().then((_responseText) => {
+            let result403: any = null;
+            let resultData403 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result403 = ProblemDetails.fromJS(resultData403);
+            return throwException("Forbidden", status, _responseText, _headers, result403);
+            });
+        } else if (status === 409) {
+            return response.text().then((_responseText) => {
+            let result409: any = null;
+            let resultData409 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result409 = AzureCostRefreshConflict.fromJS(resultData409);
+            return throwException("Conflict \u2014 refresh cooldown or Azure throttle backoff is active", status, _responseText, _headers, result409);
+            });
+        } else if (status !== 200 && status !== 204) {
+            return response.text().then((_responseText) => {
+            return throwException("An unexpected server error occurred.", status, _responseText, _headers);
+            });
+        }
+        return Promise.resolve<AzureCostSummary>(null as any);
+    }
 }
 
 /** RFC 7807 problem returned by every error response (media type application/problem+json). Branch on status and, where an operation documents one, on code. Further members may appear; ignore the ones you don't know. */
@@ -27641,6 +27789,581 @@ export interface IAgentSettleRequest {
     result?: string;
     errorText?: string;
     errorType?: string;
+
+    [key: string]: any;
+}
+
+export class AzureCostFeatureStatus implements IAzureCostFeatureStatus {
+    enabled?: boolean;
+    configured?: boolean;
+    cacheTtlHours?: number;
+    resourceGroupName?: string | undefined;
+
+    [key: string]: any;
+
+    constructor(data?: IAzureCostFeatureStatus) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            this.enabled = _data["enabled"];
+            this.configured = _data["configured"];
+            this.cacheTtlHours = _data["cacheTtlHours"];
+            this.resourceGroupName = _data["resourceGroupName"];
+        }
+    }
+
+    static fromJS(data: any): AzureCostFeatureStatus {
+        data = typeof data === 'object' ? data : {};
+        let result = new AzureCostFeatureStatus();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        data["enabled"] = this.enabled;
+        data["configured"] = this.configured;
+        data["cacheTtlHours"] = this.cacheTtlHours;
+        data["resourceGroupName"] = this.resourceGroupName;
+        return data;
+    }
+
+    clone(): AzureCostFeatureStatus {
+        const json = this.toJSON();
+        let result = new AzureCostFeatureStatus();
+        result.init(json);
+        return result;
+    }
+}
+
+export interface IAzureCostFeatureStatus {
+    enabled?: boolean;
+    configured?: boolean;
+    cacheTtlHours?: number;
+    resourceGroupName?: string | undefined;
+
+    [key: string]: any;
+}
+
+export class AzureCostScope implements IAzureCostScope {
+    subscriptionId?: string;
+    resourceGroupName?: string;
+
+    [key: string]: any;
+
+    constructor(data?: IAzureCostScope) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            this.subscriptionId = _data["subscriptionId"];
+            this.resourceGroupName = _data["resourceGroupName"];
+        }
+    }
+
+    static fromJS(data: any): AzureCostScope {
+        data = typeof data === 'object' ? data : {};
+        let result = new AzureCostScope();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        data["subscriptionId"] = this.subscriptionId;
+        data["resourceGroupName"] = this.resourceGroupName;
+        return data;
+    }
+
+    clone(): AzureCostScope {
+        const json = this.toJSON();
+        let result = new AzureCostScope();
+        result.init(json);
+        return result;
+    }
+}
+
+export interface IAzureCostScope {
+    subscriptionId?: string;
+    resourceGroupName?: string;
+
+    [key: string]: any;
+}
+
+export class AzureCostDailyPoint implements IAzureCostDailyPoint {
+    date?: string;
+    total?: number;
+    byCategory?: { [key: string]: number; };
+
+    [key: string]: any;
+
+    constructor(data?: IAzureCostDailyPoint) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            this.date = _data["date"];
+            this.total = _data["total"];
+            if (_data["byCategory"]) {
+                this.byCategory = {} as any;
+                for (let key in _data["byCategory"]) {
+                    if (_data["byCategory"].hasOwnProperty(key))
+                        (this.byCategory as any)![key] = _data["byCategory"][key];
+                }
+            }
+        }
+    }
+
+    static fromJS(data: any): AzureCostDailyPoint {
+        data = typeof data === 'object' ? data : {};
+        let result = new AzureCostDailyPoint();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        data["date"] = this.date;
+        data["total"] = this.total;
+        if (this.byCategory) {
+            data["byCategory"] = {};
+            for (let key in this.byCategory) {
+                if (this.byCategory.hasOwnProperty(key))
+                    (data["byCategory"] as any)[key] = (this.byCategory as any)[key];
+            }
+        }
+        return data;
+    }
+
+    clone(): AzureCostDailyPoint {
+        const json = this.toJSON();
+        let result = new AzureCostDailyPoint();
+        result.init(json);
+        return result;
+    }
+}
+
+export interface IAzureCostDailyPoint {
+    date?: string;
+    total?: number;
+    byCategory?: { [key: string]: number; };
+
+    [key: string]: any;
+}
+
+export class AzureCostServiceItem implements IAzureCostServiceItem {
+    serviceName?: string;
+    category?: string;
+    monthToDate?: number;
+    last30Days?: number;
+
+    [key: string]: any;
+
+    constructor(data?: IAzureCostServiceItem) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            this.serviceName = _data["serviceName"];
+            this.category = _data["category"];
+            this.monthToDate = _data["monthToDate"];
+            this.last30Days = _data["last30Days"];
+        }
+    }
+
+    static fromJS(data: any): AzureCostServiceItem {
+        data = typeof data === 'object' ? data : {};
+        let result = new AzureCostServiceItem();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        data["serviceName"] = this.serviceName;
+        data["category"] = this.category;
+        data["monthToDate"] = this.monthToDate;
+        data["last30Days"] = this.last30Days;
+        return data;
+    }
+
+    clone(): AzureCostServiceItem {
+        const json = this.toJSON();
+        let result = new AzureCostServiceItem();
+        result.init(json);
+        return result;
+    }
+}
+
+export interface IAzureCostServiceItem {
+    serviceName?: string;
+    category?: string;
+    monthToDate?: number;
+    last30Days?: number;
+
+    [key: string]: any;
+}
+
+export class AzureCostResourceItem implements IAzureCostResourceItem {
+    resourceId?: string;
+    resourceName?: string;
+    resourceType?: string;
+    serviceName?: string;
+    category?: string;
+    last30Days?: number;
+
+    [key: string]: any;
+
+    constructor(data?: IAzureCostResourceItem) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            this.resourceId = _data["resourceId"];
+            this.resourceName = _data["resourceName"];
+            this.resourceType = _data["resourceType"];
+            this.serviceName = _data["serviceName"];
+            this.category = _data["category"];
+            this.last30Days = _data["last30Days"];
+        }
+    }
+
+    static fromJS(data: any): AzureCostResourceItem {
+        data = typeof data === 'object' ? data : {};
+        let result = new AzureCostResourceItem();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        data["resourceId"] = this.resourceId;
+        data["resourceName"] = this.resourceName;
+        data["resourceType"] = this.resourceType;
+        data["serviceName"] = this.serviceName;
+        data["category"] = this.category;
+        data["last30Days"] = this.last30Days;
+        return data;
+    }
+
+    clone(): AzureCostResourceItem {
+        const json = this.toJSON();
+        let result = new AzureCostResourceItem();
+        result.init(json);
+        return result;
+    }
+}
+
+export interface IAzureCostResourceItem {
+    resourceId?: string;
+    resourceName?: string;
+    resourceType?: string;
+    serviceName?: string;
+    category?: string;
+    last30Days?: number;
+
+    [key: string]: any;
+}
+
+export class AzureCostSummary implements IAzureCostSummary {
+    /** One of ok, disabled, not_configured, forbidden, cost_disabled, provider_not_registered, throttled, or error. */
+    status?: string;
+    message?: string | undefined;
+    hasData?: boolean;
+    truncated?: boolean;
+    currency?: string | undefined;
+    costType?: string;
+    scope?: AzureCostScope | undefined;
+    fetchedAtUtc?: moment.Moment | undefined;
+    expiresAtUtc?: moment.Moment | undefined;
+    nextRefreshAllowedAtUtc?: moment.Moment | undefined;
+    stale?: boolean;
+    staleReason?: string | undefined;
+    monthToDate?: number;
+    forecastMonthEnd?: number | undefined;
+    last30DaysTotal?: number;
+    settledWindowDays?: number;
+    handledMessagesSettledWindow?: number | undefined;
+    costPerMillionMessages?: number | undefined;
+    unitCostUnavailableReason?: string | undefined;
+    dailySeries?: AzureCostDailyPoint[];
+    byService?: AzureCostServiceItem[];
+    byResource?: AzureCostResourceItem[];
+
+    [key: string]: any;
+
+    constructor(data?: IAzureCostSummary) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            this.status = _data["status"];
+            this.message = _data["message"];
+            this.hasData = _data["hasData"];
+            this.truncated = _data["truncated"];
+            this.currency = _data["currency"];
+            this.costType = _data["costType"];
+            this.scope = _data["scope"] ? AzureCostScope.fromJS(_data["scope"]) : undefined as any;
+            this.fetchedAtUtc = _data["fetchedAtUtc"] ? moment(_data["fetchedAtUtc"].toString()) : undefined as any;
+            this.expiresAtUtc = _data["expiresAtUtc"] ? moment(_data["expiresAtUtc"].toString()) : undefined as any;
+            this.nextRefreshAllowedAtUtc = _data["nextRefreshAllowedAtUtc"] ? moment(_data["nextRefreshAllowedAtUtc"].toString()) : undefined as any;
+            this.stale = _data["stale"];
+            this.staleReason = _data["staleReason"];
+            this.monthToDate = _data["monthToDate"];
+            this.forecastMonthEnd = _data["forecastMonthEnd"];
+            this.last30DaysTotal = _data["last30DaysTotal"];
+            this.settledWindowDays = _data["settledWindowDays"];
+            this.handledMessagesSettledWindow = _data["handledMessagesSettledWindow"];
+            this.costPerMillionMessages = _data["costPerMillionMessages"];
+            this.unitCostUnavailableReason = _data["unitCostUnavailableReason"];
+            if (Array.isArray(_data["dailySeries"])) {
+                this.dailySeries = [] as any;
+                for (let item of _data["dailySeries"])
+                    this.dailySeries!.push(AzureCostDailyPoint.fromJS(item));
+            }
+            if (Array.isArray(_data["byService"])) {
+                this.byService = [] as any;
+                for (let item of _data["byService"])
+                    this.byService!.push(AzureCostServiceItem.fromJS(item));
+            }
+            if (Array.isArray(_data["byResource"])) {
+                this.byResource = [] as any;
+                for (let item of _data["byResource"])
+                    this.byResource!.push(AzureCostResourceItem.fromJS(item));
+            }
+        }
+    }
+
+    static fromJS(data: any): AzureCostSummary {
+        data = typeof data === 'object' ? data : {};
+        let result = new AzureCostSummary();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        data["status"] = this.status;
+        data["message"] = this.message;
+        data["hasData"] = this.hasData;
+        data["truncated"] = this.truncated;
+        data["currency"] = this.currency;
+        data["costType"] = this.costType;
+        data["scope"] = this.scope ? this.scope.toJSON() : undefined as any;
+        data["fetchedAtUtc"] = this.fetchedAtUtc ? this.fetchedAtUtc.toISOString() : undefined as any;
+        data["expiresAtUtc"] = this.expiresAtUtc ? this.expiresAtUtc.toISOString() : undefined as any;
+        data["nextRefreshAllowedAtUtc"] = this.nextRefreshAllowedAtUtc ? this.nextRefreshAllowedAtUtc.toISOString() : undefined as any;
+        data["stale"] = this.stale;
+        data["staleReason"] = this.staleReason;
+        data["monthToDate"] = this.monthToDate;
+        data["forecastMonthEnd"] = this.forecastMonthEnd;
+        data["last30DaysTotal"] = this.last30DaysTotal;
+        data["settledWindowDays"] = this.settledWindowDays;
+        data["handledMessagesSettledWindow"] = this.handledMessagesSettledWindow;
+        data["costPerMillionMessages"] = this.costPerMillionMessages;
+        data["unitCostUnavailableReason"] = this.unitCostUnavailableReason;
+        if (Array.isArray(this.dailySeries)) {
+            data["dailySeries"] = [];
+            for (let item of this.dailySeries)
+                data["dailySeries"].push(item ? item.toJSON() : undefined as any);
+        }
+        if (Array.isArray(this.byService)) {
+            data["byService"] = [];
+            for (let item of this.byService)
+                data["byService"].push(item ? item.toJSON() : undefined as any);
+        }
+        if (Array.isArray(this.byResource)) {
+            data["byResource"] = [];
+            for (let item of this.byResource)
+                data["byResource"].push(item ? item.toJSON() : undefined as any);
+        }
+        return data;
+    }
+
+    clone(): AzureCostSummary {
+        const json = this.toJSON();
+        let result = new AzureCostSummary();
+        result.init(json);
+        return result;
+    }
+}
+
+export interface IAzureCostSummary {
+    /** One of ok, disabled, not_configured, forbidden, cost_disabled, provider_not_registered, throttled, or error. */
+    status?: string;
+    message?: string | undefined;
+    hasData?: boolean;
+    truncated?: boolean;
+    currency?: string | undefined;
+    costType?: string;
+    scope?: AzureCostScope | undefined;
+    fetchedAtUtc?: moment.Moment | undefined;
+    expiresAtUtc?: moment.Moment | undefined;
+    nextRefreshAllowedAtUtc?: moment.Moment | undefined;
+    stale?: boolean;
+    staleReason?: string | undefined;
+    monthToDate?: number;
+    forecastMonthEnd?: number | undefined;
+    last30DaysTotal?: number;
+    settledWindowDays?: number;
+    handledMessagesSettledWindow?: number | undefined;
+    costPerMillionMessages?: number | undefined;
+    unitCostUnavailableReason?: string | undefined;
+    dailySeries?: AzureCostDailyPoint[];
+    byService?: AzureCostServiceItem[];
+    byResource?: AzureCostResourceItem[];
+
+    [key: string]: any;
+}
+
+export class AzureCostRefreshConflict implements IAzureCostRefreshConflict {
+    title?: string;
+    status?: number;
+    detail?: string | undefined;
+    nextRefreshAllowedAtUtc?: moment.Moment | undefined;
+
+    [key: string]: any;
+
+    constructor(data?: IAzureCostRefreshConflict) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            this.title = _data["title"];
+            this.status = _data["status"];
+            this.detail = _data["detail"];
+            this.nextRefreshAllowedAtUtc = _data["nextRefreshAllowedAtUtc"] ? moment(_data["nextRefreshAllowedAtUtc"].toString()) : undefined as any;
+        }
+    }
+
+    static fromJS(data: any): AzureCostRefreshConflict {
+        data = typeof data === 'object' ? data : {};
+        let result = new AzureCostRefreshConflict();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        data["title"] = this.title;
+        data["status"] = this.status;
+        data["detail"] = this.detail;
+        data["nextRefreshAllowedAtUtc"] = this.nextRefreshAllowedAtUtc ? this.nextRefreshAllowedAtUtc.toISOString() : undefined as any;
+        return data;
+    }
+
+    clone(): AzureCostRefreshConflict {
+        const json = this.toJSON();
+        let result = new AzureCostRefreshConflict();
+        result.init(json);
+        return result;
+    }
+}
+
+export interface IAzureCostRefreshConflict {
+    title?: string;
+    status?: number;
+    detail?: string | undefined;
+    nextRefreshAllowedAtUtc?: moment.Moment | undefined;
 
     [key: string]: any;
 }

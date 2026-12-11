@@ -19,11 +19,14 @@ interface Candidate extends PaletteResult {
 }
 
 // The Topology views depend on the storage provider, the same as on the Topology page.
-const pages = (storageProvider: string | undefined): Candidate[] =>
+const pages = (storageProvider: string | undefined, costEnabled = false): Candidate[] =>
   [
     { key: "page::operations", kind: "page" as const, title: "Operations", subtitle: "Endpoints and bulk operations", route: "/Operations" },
     { key: "page::topology", kind: "page" as const, title: "Topology", subtitle: "Service Bus and storage", route: "/Topology" },
     { key: "page::settings", kind: "page" as const, title: "Settings", subtitle: "Opt-in capabilities", route: "/Settings" },
+    ...(costEnabled
+      ? [{ key: "page::cost", kind: "page" as const, title: "Azure Cost", subtitle: "Pre-tax Azure spend and breakdown", route: "/Cost" }]
+      : []),
     ...availableTopologyViews(storageProvider).map((v) => ({
       key: `page::topology::${v.id}`,
       kind: "page" as const,
@@ -71,8 +74,8 @@ const pick = (candidates: Candidate[], query: string): PaletteResult[] =>
     .map(({ match: _match, ...result }) => result);
 
 /** Matching Manage entries, pages first, then operations, then settings. */
-export function manageResults(query: string, storageProvider?: string): PaletteResult[] {
+export function manageResults(query: string, storageProvider?: string, costEnabled = false): PaletteResult[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
-  return [...pick(pages(storageProvider), q), ...pick(OPERATION_ENTRIES, q), ...pick(SETTING_ENTRIES, q)];
+  return [...pick(pages(storageProvider, costEnabled), q), ...pick(OPERATION_ENTRIES, q), ...pick(SETTING_ENTRIES, q)];
 }
