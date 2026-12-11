@@ -21,10 +21,15 @@ public class AzureCostClientTests
     private static readonly DateTimeOffset MidMonthNow = new(2026, 12, 11, 10, 0, 0, TimeSpan.Zero);
 
     [TestMethod]
-    public async Task FetchResourceGroupCostAsync_ParsesDailyServiceResourceAndForecast()
+    public async Task FetchResourceGroupCostAsync_ParsesSingleCombinedUsageQueryAndForecastAndSetsClientType()
     {
+        var queryCalls = 0;
+        var clientTypeHeaders = new List<string?>();
+
         var handler = new StubHttpHandler((req, _) =>
         {
+            clientTypeHeaders.Add(req.Headers.TryGetValues("ClientType", out var vals) ? vals.FirstOrDefault() : null);
+
             var url = req.RequestUri!.ToString();
             if (url.Contains("/forecast?", StringComparison.Ordinal))
             {
@@ -45,41 +50,27 @@ public class AzureCostClientTests
                 """);
             }
 
+            queryCalls++;
             var body = req.Content!.ReadAsStringAsync(CancellationToken.None).Result;
-            if (body.Contains("\"granularity\":\"Daily\"", StringComparison.Ordinal))
-            {
-                // One row in settled window (2026-11-20), one in MTD+settled (2026-12-05), one in lag window (2026-12-11)
-                return JsonResponse(HttpStatusCode.OK, """
-                {
-                  "properties": {
-                    "columns": [
-                      { "name": "PreTaxCost" },
-                      { "name": "UsageDate" },
-                      { "name": "ServiceName" },
-                      { "name": "Currency" }
-                    ],
-                    "rows": [
-                      [50.00, 20261120, "Service Bus", "USD"],
-                      [30.00, 20261205, "SQL Database", "USD"],
-                      [10.00, 20261211, "Service Bus", "USD"]
-                    ]
-                  }
-                }
-                """);
-            }
+            Assert.IsTrue(body.Contains("\"granularity\":\"Daily\"", StringComparison.Ordinal));
+            Assert.IsTrue(body.Contains("\"name\":\"ResourceId\"", StringComparison.Ordinal));
+            Assert.IsTrue(body.Contains("\"name\":\"ServiceName\"", StringComparison.Ordinal));
 
+            // One row in settled window (2026-11-20), one in MTD+settled (2026-12-05), one in lag window (2026-12-11)
             return JsonResponse(HttpStatusCode.OK, """
             {
               "properties": {
                 "columns": [
                   { "name": "PreTaxCost" },
+                  { "name": "UsageDate" },
                   { "name": "ResourceId" },
                   { "name": "ServiceName" },
                   { "name": "Currency" }
                 ],
                 "rows": [
-                  [60.00, "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-nimbus-prod/providers/Microsoft.ServiceBus/namespaces/sb-nimbus-prod", "Service Bus", "USD"],
-                  [30.00, "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-nimbus-prod/providers/Microsoft.Sql/servers/sql-nimbus/databases/MessageDatabase", "SQL Database", "USD"]
+                  [50.00, 20261120, "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-nimbus-prod/providers/Microsoft.ServiceBus/namespaces/sb-nimbus-prod", "Service Bus", "USD"],
+                  [30.00, 20261205, "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-nimbus-prod/providers/Microsoft.Sql/servers/sql-nimbus/databases/MessageDatabase", "SQL Database", "USD"],
+                  [10.00, 20261211, "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-nimbus-prod/providers/Microsoft.ServiceBus/namespaces/sb-nimbus-prod", "Service Bus", "USD"]
                 ]
               }
             }
@@ -89,6 +80,8 @@ public class AzureCostClientTests
         var client = CreateClient(handler);
         var result = await client.FetchResourceGroupCostAsync(SubId, RgName, "ActualCost", MidMonthNow, CancellationToken.None);
 
+        Assert.AreEqual(1, queryCalls, "Usage should be fetched in a single combined query.");
+        Assert.IsTrue(clientTypeHeaders.Count == 2 && clientTypeHeaders.All(h => h == AzureCostClient.ClientTypeHeaderValue));
         Assert.AreEqual(AzureCostStatusKind.Ok, result.Status);
         Assert.IsTrue(result.HasData);
         Assert.IsFalse(result.Truncated);
@@ -105,8 +98,10 @@ public class AzureCostClientTests
         Assert.AreEqual(2, result.ByResource.Count);
         Assert.AreEqual("sb-nimbus-prod", result.ByResource[0].ResourceName);
         Assert.AreEqual("Microsoft.ServiceBus/namespaces", result.ByResource[0].ResourceType);
+        Assert.AreEqual(60.00m, result.ByResource[0].Last30Days);
         Assert.AreEqual("MessageDatabase", result.ByResource[1].ResourceName);
         Assert.AreEqual("Microsoft.Sql/servers/databases", result.ByResource[1].ResourceType);
+        Assert.AreEqual(30.00m, result.ByResource[1].Last30Days);
     }
 
     [TestMethod]
@@ -305,13 +300,13 @@ public class AzureCostClientTests
     }
 
     [TestMethod]
-    public async Task FetchResourceGroupCostAsync_ReadsCostManagementQpuRetryAfterHeaders()
+    public async Task FetchResourceGroupCostAsync_ReadsCostManagementQpuAndClientTypeRetryAfterHeaders()
     {
         var handler = new StubHttpHandler((_, _) =>
         {
             var resp = JsonResponse(HttpStatusCode.TooManyRequests, """{"error":{"code":"429"}}""");
             resp.Headers.TryAddWithoutValidation("x-ms-ratelimit-microsoft.costmanagement-entity-retry-after", "600");
-            resp.Headers.TryAddWithoutValidation("x-ms-ratelimit-microsoft.costmanagement-tenant-retry-after", "2100");
+            resp.Headers.TryAddWithoutValidation("x-ms-ratelimit-microsoft.costmanagement-clienttype-retry-after", "2100");
             resp.Headers.TryAddWithoutValidation("Retry-After", "120");
             return resp;
         });
@@ -320,6 +315,18 @@ public class AzureCostClientTests
 
         Assert.AreEqual(AzureCostStatusKind.Throttled, result.Status);
         Assert.AreEqual(TimeSpan.FromSeconds(2100), result.RetryAfter);
+    }
+
+    [TestMethod]
+    [DataRow("Azure Container Apps", AzureCostCategories.Compute)]
+    [DataRow("Container Registry", AzureCostCategories.Storage)]
+    [DataRow("Service Bus", AzureCostCategories.ServiceBus)]
+    [DataRow("SQL Database", AzureCostCategories.Database)]
+    [DataRow("Log Analytics", AzureCostCategories.Observability)]
+    [DataRow("Unmapped Service", AzureCostCategories.Other)]
+    public void MapService_CategorizesContainerAppsAndCoreAzureServices(string serviceName, string expectedCategory)
+    {
+        Assert.AreEqual(expectedCategory, AzureCostCategories.MapService(serviceName));
     }
 
     private static AzureCostClient CreateClient(HttpMessageHandler handler) =>

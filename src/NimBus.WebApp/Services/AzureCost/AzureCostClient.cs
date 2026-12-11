@@ -19,6 +19,7 @@ namespace NimBus.WebApp.Services.AzureCost;
 internal sealed class AzureCostClient : IAzureCostClient
 {
     internal const string ApiVersion = "2023-11-01";
+    internal const string ClientTypeHeaderValue = "NimBus-WebApp";
     internal const int MaxPages = 5;
     internal static readonly TimeSpan PerRequestTimeout = TimeSpan.FromSeconds(15);
 
@@ -26,6 +27,7 @@ internal sealed class AzureCostClient : IAzureCostClient
     [
         "x-ms-ratelimit-microsoft.costmanagement-entity-retry-after",
         "x-ms-ratelimit-microsoft.costmanagement-tenant-retry-after",
+        "x-ms-ratelimit-microsoft.costmanagement-clienttype-retry-after",
         "x-ms-ratelimit-microsoft.costmanagement-client-retry-after",
     ];
 
@@ -58,39 +60,36 @@ internal sealed class AzureCostClient : IAzureCostClient
         var queryUrl = $"{scopeBase}/query?api-version={ApiVersion}";
         var forecastUrl = $"{scopeBase}/forecast?api-version={ApiVersion}";
 
-        // Query 1: Daily × ServiceName (bounded ~150-450 rows).
-        var dailyPayload = BuildUsagePayload(costType, dailyQueryStart, utcToday, granularity: "Daily", ["ServiceName"]);
-        var dailyResp = await ExecutePagedQueryAsync(queryUrl, dailyPayload, costType, cancellationToken).ConfigureAwait(false);
-        if (dailyResp.Failure is not null)
-            return dailyResp.Failure;
-
-        // Query 2: None × ResourceId + ServiceName over trailing 30 days (bounded ~15-60 rows).
-        var resourcePayload = BuildUsagePayload(costType, thirtyDaysStart, utcToday, granularity: "None", ["ResourceId", "ServiceName"]);
-        var resourceResp = await ExecutePagedQueryAsync(queryUrl, resourcePayload, costType, cancellationToken).ConfigureAwait(false);
-        if (resourceResp.Failure is not null)
-            return resourceResp.Failure;
+        // Single usage query: Daily × ResourceId + ServiceName (fits in one 5,000-row page for
+        // typical resource groups and halves Microsoft.CostManagement/query QPU/entity quota usage).
+        var usagePayload = BuildUsagePayload(costType, dailyQueryStart, utcToday, granularity: "Daily", ["ResourceId", "ServiceName"]);
+        var usageResp = await ExecutePagedQueryAsync(queryUrl, usagePayload, costType, isBestEffort: false, cancellationToken).ConfigureAwait(false);
+        if (usageResp.Failure is not null)
+            return usageResp.Failure;
 
         var currency = new CurrencyTracker();
         var hasData = false;
-        var truncated = dailyResp.Truncated || resourceResp.Truncated;
+        var truncated = usageResp.Truncated;
 
-        // Roll up Query 1 (Daily × ServiceName)
+        // Roll up daily series, service breakdown, and trailing-30-day resource breakdown in one pass.
         var dailyTotals = new SortedDictionary<DateOnly, Dictionary<string, decimal>>();
         var serviceTotals = new Dictionary<string, (decimal Mtd, decimal Last30)>(StringComparer.OrdinalIgnoreCase);
+        var resourceTotals = new Dictionary<string, (string ServiceName, decimal Amount)>(StringComparer.OrdinalIgnoreCase);
         decimal monthToDate = 0m;
         decimal last30DaysTotal = 0m;
         decimal settledWindowCost = 0m;
 
-        foreach (var page in dailyResp.Pages)
+        foreach (var page in usageResp.Pages)
         {
             var costIdx = FindColumnIndex(page.Columns, "PreTaxCost", "Cost");
             var dateIdx = FindColumnIndex(page.Columns, "UsageDate");
             var serviceIdx = FindColumnIndex(page.Columns, "ServiceName");
+            var resourceIdx = FindColumnIndex(page.Columns, "ResourceId");
             var currencyIdx = FindColumnIndex(page.Columns, "Currency");
 
             if (costIdx < 0 || dateIdx < 0 || serviceIdx < 0)
             {
-                _logger.LogWarning("Azure Cost Management daily query response is missing expected columns.");
+                _logger.LogWarning("Azure Cost Management usage query response is missing expected columns.");
                 return AzureCostFetchResult.Failure(AzureCostStatusKind.Error, costType);
             }
 
@@ -114,11 +113,13 @@ internal sealed class AzureCostClient : IAzureCostClient
                     serviceName = "Other";
 
                 var category = AzureCostCategories.MapService(serviceName);
+                var inMtd = date >= firstOfMonth && date <= utcToday;
+                var inLast30 = date >= thirtyDaysStart && date <= utcToday;
 
-                if (date >= firstOfMonth && date <= utcToday)
+                if (inMtd)
                     monthToDate += amount;
 
-                if (date >= thirtyDaysStart && date <= utcToday)
+                if (inLast30)
                 {
                     last30DaysTotal += amount;
 
@@ -128,59 +129,28 @@ internal sealed class AzureCostClient : IAzureCostClient
                         dailyTotals[date] = dayBuckets;
                     }
                     dayBuckets[category] = dayBuckets.TryGetValue(category, out var existing) ? existing + amount : amount;
+
+                    if (resourceIdx >= 0)
+                    {
+                        var resourceId = ReadString(row, resourceIdx) ?? string.Empty;
+                        if (resourceTotals.TryGetValue(resourceId, out var existingResource))
+                        {
+                            resourceTotals[resourceId] = (existingResource.ServiceName, existingResource.Amount + amount);
+                        }
+                        else
+                        {
+                            resourceTotals[resourceId] = (serviceName, amount);
+                        }
+                    }
                 }
 
                 if (date >= settledStart && date <= settledEndInclusive)
                     settledWindowCost += amount;
 
                 var prev = serviceTotals.TryGetValue(serviceName, out var st) ? st : (0m, 0m);
-                var nextMtd = prev.Item1 + (date >= firstOfMonth && date <= utcToday ? amount : 0m);
-                var next30 = prev.Item2 + (date >= thirtyDaysStart && date <= utcToday ? amount : 0m);
+                var nextMtd = prev.Item1 + (inMtd ? amount : 0m);
+                var next30 = prev.Item2 + (inLast30 ? amount : 0m);
                 serviceTotals[serviceName] = (nextMtd, next30);
-            }
-        }
-
-        // Roll up Query 2 (None × ResourceId + ServiceName)
-        var resourceTotals = new Dictionary<string, (string ServiceName, decimal Amount)>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var page in resourceResp.Pages)
-        {
-            var costIdx = FindColumnIndex(page.Columns, "PreTaxCost", "Cost");
-            var resourceIdx = FindColumnIndex(page.Columns, "ResourceId");
-            var serviceIdx = FindColumnIndex(page.Columns, "ServiceName");
-            var currencyIdx = FindColumnIndex(page.Columns, "Currency");
-
-            if (costIdx < 0 || resourceIdx < 0)
-            {
-                _logger.LogWarning("Azure Cost Management resource query response is missing expected columns.");
-                return AzureCostFetchResult.Failure(AzureCostStatusKind.Error, costType);
-            }
-
-            foreach (var row in page.Rows)
-            {
-                if (!TryReadDecimal(row, costIdx, out var amount))
-                    continue;
-
-                if (currencyIdx >= 0 && !currency.TryAccept(ReadString(row, currencyIdx)))
-                {
-                    _logger.LogWarning("Azure Cost Management returned multiple currencies in resource breakdown for {ResourceGroup}.", resourceGroupName);
-                    return AzureCostFetchResult.Failure(AzureCostStatusKind.Error, costType);
-                }
-
-                hasData = true;
-                var resourceId = ReadString(row, resourceIdx) ?? string.Empty;
-                var serviceName = serviceIdx >= 0 ? ReadString(row, serviceIdx) : null;
-                if (string.IsNullOrWhiteSpace(serviceName))
-                    serviceName = "Other";
-
-                if (resourceTotals.TryGetValue(resourceId, out var existing))
-                {
-                    resourceTotals[resourceId] = (existing.ServiceName, existing.Amount + amount);
-                }
-                else
-                {
-                    resourceTotals[resourceId] = (serviceName, amount);
-                }
             }
         }
 
@@ -271,7 +241,7 @@ internal sealed class AzureCostClient : IAzureCostClient
         try
         {
             var payload = BuildForecastPayload(costType, firstOfMonth, lastOfMonth);
-            var response = await ExecutePagedQueryAsync(forecastUrl, payload, costType, cancellationToken).ConfigureAwait(false);
+            var response = await ExecutePagedQueryAsync(forecastUrl, payload, costType, isBestEffort: true, cancellationToken).ConfigureAwait(false);
             if (response.Failure is not null)
             {
                 _logger.LogDebug("Azure Cost Management forecast returned non-OK status {Status}; continuing without forecast.", response.Failure.Status);
@@ -318,6 +288,7 @@ internal sealed class AzureCostClient : IAzureCostClient
         string initialUrl,
         string jsonPayload,
         string costType,
+        bool isBestEffort,
         CancellationToken cancellationToken)
     {
         var pages = new List<ParsedTablePage>();
@@ -335,6 +306,9 @@ internal sealed class AzureCostClient : IAzureCostClient
                 {
                     Content = new StringContent(jsonPayload, Encoding.UTF8, "application/json"),
                 };
+                // Azure Cost Management places requests without a ClientType header in a tiny
+                // shared default bucket (~1-2 reqs) that throttles immediately on back-to-back calls.
+                request.Headers.TryAddWithoutValidation("ClientType", ClientTypeHeaderValue);
                 response = await _http.SendAsync(request, perRequestCts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -354,6 +328,14 @@ internal sealed class AzureCostClient : IAzureCostClient
                 if (!response.IsSuccessStatusCode)
                 {
                     var mapped = MapErrorResponse(response, body, costType);
+                    if (!isBestEffort)
+                    {
+                        _logger.LogWarning(
+                            "Azure Cost Management query returned HTTP {StatusCode} (status={MappedStatus}, retryAfterSeconds={RetryAfterSeconds}).",
+                            (int)response.StatusCode,
+                            mapped.Status,
+                            mapped.RetryAfter?.TotalSeconds);
+                    }
                     return PagedQueryOutcome.Failed(mapped);
                 }
 

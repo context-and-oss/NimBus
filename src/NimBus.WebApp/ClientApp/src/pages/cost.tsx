@@ -305,24 +305,26 @@ function CostDashboard({
       subtitle={subtitleParts.join(" · ")}
       actions={headerActions}
     >
-      {loadError && (
-        <div
-          role="alert"
-          className="mb-4 rounded-nb-md border border-status-danger/30 bg-status-danger-50 px-4 py-3 text-sm text-status-danger-ink"
-        >
-          {loadError}
-        </div>
-      )}
+      <div className="flex w-full flex-col gap-4">
+        {loadError && (
+          <div
+            role="alert"
+            className="rounded-nb-md border border-status-danger/30 bg-status-danger-50 px-4 py-3 text-sm text-status-danger-ink"
+          >
+            {loadError}
+          </div>
+        )}
 
-      {summary && summary.status !== "ok" ? (
-        <NonOkState summary={summary} rgName={rgName} onRetry={handleRefresh} canRetry={canRefresh} />
-      ) : summary && !summary.hasData ? (
-        <EmptyState
-          title="No Azure cost data yet"
-          description={`Azure Cost Management returned no billed usage rows for ${rgName ?? "this resource group"} over the last 30 days. Newly provisioned resource groups typically appear after 24–48 hours.`}
-        />
-      ) : summary ? (
-        <div className="w-full space-y-5">
+        {summary && summary.status !== "ok" ? (
+          <NonOkState summary={summary} rgName={rgName} onRetry={handleRefresh} canRetry={canRefresh} />
+        ) : summary && !summary.hasData ? (
+          <EmptyState
+            className="w-full"
+            title="No Azure cost data yet"
+            description={`Azure Cost Management returned no billed usage rows for ${rgName ?? "this resource group"} over the last 30 days. Newly provisioned resource groups typically appear after 24–48 hours.`}
+          />
+        ) : summary ? (
+          <div className="w-full space-y-5">
           {summary.stale && (
             <div
               role="status"
@@ -507,8 +509,9 @@ function CostDashboard({
               />
             )}
           </section>
-        </div>
-      ) : null}
+          </div>
+        ) : null}
+      </div>
     </Page>
   );
 }
@@ -680,6 +683,7 @@ function NonOkState({
     case "cost_disabled":
       return (
         <EmptyState
+          className="w-full"
           title="Cost data is not exposed for this subscription"
           description={
             summary.message ??
@@ -705,6 +709,7 @@ function NonOkState({
     case "not_configured":
       return (
         <EmptyState
+          className="w-full"
           title="Azure cost visibility is not fully configured"
           description={
             summary.message ??
@@ -715,6 +720,7 @@ function NonOkState({
     case "throttled":
       return (
         <EmptyState
+          className="w-full"
           title="Azure Cost Management is throttling requests"
           description={
             summary.message ??
@@ -736,6 +742,7 @@ function NonOkState({
     default:
       return (
         <EmptyState
+          className="w-full"
           title="Azure cost data is temporarily unavailable"
           description={
             summary.message ??
