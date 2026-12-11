@@ -127,6 +127,10 @@ parameters:
     displayName: "Existing Key Vault resource id for the deployment secrets (empty = kv-{solution}-{environment})"
     type: string
     default: ""
+  - name: costVisibility
+    displayName: "Optional Azure cost visibility in the WebApp (Site Owner only): on | off (empty = keep existing / off)"
+    type: string
+    default: ""
 
 pool:
   ${{ if eq(parameters.agentPool, '') }}:
@@ -184,6 +188,7 @@ steps:
       NB_MONITOR_ALERT_THRESHOLDS: ${{ parameters.monitorAlertThresholds }}
       NB_KEY_VAULT: ${{ parameters.keyVault }}
       NB_KEY_VAULT_ID: ${{ parameters.keyVaultId }}
+      NB_COST_VISIBILITY: ${{ parameters.costVisibility }}
     inputs:
       azureSubscription: ${{ parameters.azureServiceConnection }}
       scriptType: bash
@@ -217,6 +222,7 @@ steps:
         for VALUE in $NB_MONITOR_ALERT_THRESHOLDS; do EXTRA_ARGS+=(--monitor-alert-threshold "$VALUE"); done
         if [ -n "$NB_KEY_VAULT" ]; then EXTRA_ARGS+=(--key-vault "$NB_KEY_VAULT"); fi
         if [ -n "$NB_KEY_VAULT_ID" ]; then EXTRA_ARGS+=(--key-vault-id "$NB_KEY_VAULT_ID"); fi
+        if [ -n "$NB_COST_VISIBILITY" ]; then EXTRA_ARGS+=(--cost-visibility "$NB_COST_VISIBILITY"); fi
         dotnet run --project src/NimBus.CommandLine --no-build -c Release -- \
           setup \
           --solution-id "$NB_SOLUTION_ID" \

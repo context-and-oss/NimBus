@@ -291,6 +291,7 @@ lists what each one adds to the subscription.
 | `monitorAlertThresholds` | core and WebApp | `--monitor-alert-threshold` | `{}` (defaults in [SLOs](slos.md#platform-alert-rules)) |
 | `keyVault` | core and WebApp | `--key-vault` | `create` |
 | `keyVaultId` | core and WebApp | `--key-vault-id` | empty |
+| `costVisibility` | WebApp | `--cost-visibility` | empty (off on new deployments; `on` enables & grants RG Cost Management Reader; `off` disables & `nb` deletes the role) |
 
 Raw-Bicep upgrades of an existing deployment must also pass what `nb` discovers by itself, as
 they already pass `webAppExists` and the `*Location` pins: `appInsightsExists=true` with

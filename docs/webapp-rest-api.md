@@ -353,6 +353,16 @@ Site Owner only, under the `nimbus-admin` rate limit; the writes require the `X-
 that `GET` returns. 501 when the storage provider cannot store tokens. See
 [Authentication → Dashboard tokens](authentication.md#dashboard-tokens).
 
+### Cost
+
+Manage → Cost (opt-in, off by default): `GET /api/v1/admin/cost/status`,
+`GET /api/v1/admin/cost/summary` and `POST /api/v1/admin/cost/refresh`. Site Owner only
+(`AccessRole.Owner`), under the `nimbus-admin` rate limit; `POST /refresh` requires the
+`X-NimBus-CSRF` token for cookie sessions and returns `409 Conflict` with
+`nextRefreshAllowedAtUtc` while the 15-minute cooldown or an Azure throttle backoff is active.
+Results are pre-tax estimates cached per WebApp instance for 6 hours by default
+(`NimBus:AzureCost:CacheTtlHours`, 1–24).
+
 ### MonitorFeed
 
 The Monitor wall's read API, for a site Reader or a dashboard token (`X-NimBus-Dashboard-Token`).

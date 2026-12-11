@@ -97,6 +97,7 @@ For governance review — the Bicep grants the two system-assigned managed ident
 | Reader | `acdd72a7-3385-48ef-bd42-f606fba81ae7` | Application Insights component | WebApp identity | When `appInsightsAppId` is set (always through `nb`); the event logs endpoint queries Application Insights with Microsoft Entra ([details](authentication.md#application-insights-log-queries)) |
 | Key Vault Secrets User | `4633458b-17de-408a-b874-0445c86b69e6` | The Key Vault (NimBus's or `--key-vault-id`) | Resolver + WebApp identities | Unless `--key-vault none`; App Service resolves the apps' Key Vault references with it |
 | Log Analytics Reader | `73c42c96-874c-492b-b04d-ab87d138a893` | The component's Log Analytics workspace | WebApp identity | When the component is workspace-based and its workspace is in the deployment's resource group (a new deployment's `log-{solutionId}-{environment}`). A safeguard for the query path above |
+| Cost Management Reader *(also includes `Microsoft.Support/*`)* | `72fafb9e-0641-4937-9268-a91bfd8191a3` | Deployment resource group | WebApp identity | Opt-in only (`--cost-visibility on` / `costVisibility='on'`); lets Site Owners view pre-tax resource-group spend in the WebApp (6h cache). Removed by `nb` when `--cost-visibility off` is passed |
 
 No store secrets are distributed to the apps on the Cosmos path — everything is managed identity. The SQL path, the SMTP password, the identity bootstrap password and the webhook signing key are secrets: with the default Key Vault they live in the vault and the app settings hold Key Vault references; with `--key-vault none` they are plain app settings. The Functions host's storage connection strings (`AzureWebJobsStorage` and, on Elastic Premium, `WEBSITE_CONTENTAZUREFILECONNECTIONSTRING`) stay plain app settings in both cases.
 
@@ -109,7 +110,7 @@ The identity running `nb infra apply` / the pipelines needs, **on the target res
 
 Why Contributor alone is not enough: the table above is written as `Microsoft.Authorization/roleAssignments`, and Contributor's `NotActions` explicitly exclude `Microsoft.Authorization/*/Write`. The Cosmos entries are the exception — they are `Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments` resources and **are** covered by Contributor.
 
-Hardening the RBAC Administrator grant with an [ABAC condition](https://learn.microsoft.com/azure/role-based-access-control/delegate-role-assignments-overview) restricting assignable roles to the IDs the deployment needs. A condition written before a grant was added lacks that role; add it, or the deployment fails when it assigns the role. Reader, Log Analytics Reader and Key Vault Secrets User are the most recent:
+Hardening the RBAC Administrator grant with an [ABAC condition](https://learn.microsoft.com/azure/role-based-access-control/delegate-role-assignments-overview) restricting assignable roles to the IDs the deployment needs. A condition written before a grant was added lacks that role; add it, or the deployment fails when it assigns the role. Reader, Log Analytics Reader, Key Vault Secrets User and optional Cost Management Reader (`72fafb9e-0641-4937-9268-a91bfd8191a3`, only needed with `--cost-visibility on`) are the most recent:
 
 ```bash
 az role assignment create \

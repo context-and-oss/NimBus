@@ -35,6 +35,7 @@ const Monitor = lazy(() => import("pages/monitor"));
 const AuditsList = lazy(() => import("pages/audits-list"));
 const Approvals = lazy(() => import("pages/approvals"));
 const Simulate = lazy(() => import("pages/simulate"));
+const Cost = lazy(() => import("pages/cost"));
 
 const navigation: Navigation = [
   {
@@ -159,6 +160,12 @@ const navigation: Navigation = [
     path: "/Simulate",
     header: true,
     render: () => <Simulate />,
+  },
+  {
+    name: "Cost",
+    path: "/Cost",
+    header: true,
+    render: () => <Cost />,
   },
   {
     name: "Access Control",

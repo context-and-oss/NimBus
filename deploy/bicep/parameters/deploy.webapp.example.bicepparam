@@ -31,3 +31,6 @@ param locationParam = 'westeurope'
 
 // Default ASP.NET Core log level (overrides appsettings.json Debug default).
 // param defaultLogLevel = 'Information'
+
+// Optional Azure Cost Management visibility in the WebApp (Site Owner only): 'on' | 'off' | ''.
+// param costVisibility = 'on'

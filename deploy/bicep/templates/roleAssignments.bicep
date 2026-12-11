@@ -25,6 +25,10 @@ param grantCosmosControlPlaneAccess bool = false
 param appInsightsName string = ''
 param grantAppInsightsQueryAccess bool = false
 
+// Optional Azure Cost Management visibility (Spec 055). Only enabled for the management
+// WebApp when the operator opts in with costVisibility='on'. Scoped to the resource group.
+param grantCostManagementReader bool = false
+
 // ----------------------------------------------------------------------------
 // Service Bus Data Owner — required regardless of storage provider so the
 // resolver identity can receive and complete messages via managed identity.
@@ -156,6 +160,24 @@ resource logAnalyticsReaderRoleAssignment 'Microsoft.Authorization/roleAssignmen
   scope: logAnalyticsWorkspace
   properties: {
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', logAnalyticsReaderRoleId)
+    principalId: principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+// ----------------------------------------------------------------------------
+// Cost Management Reader on this resource group — opt-in only for the management
+// WebApp (Spec 055). Note that Microsoft's built-in Cost Management Reader role
+// also includes Microsoft.Support/*; scoped to the resource group so the WebApp
+// cannot query costs across the subscription.
+// ----------------------------------------------------------------------------
+
+var costManagementReaderRoleId = '72fafb9e-0641-4937-9268-a91bfd8191a3'
+
+resource costManagementReaderRoleAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (grantCostManagementReader) {
+  name: guid(resourceGroup().id, principalId, costManagementReaderRoleId)
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', costManagementReaderRoleId)
     principalId: principalId
     principalType: 'ServicePrincipal'
   }

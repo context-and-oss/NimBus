@@ -92,6 +92,8 @@ function useBreadcrumbs(): Crumb[] {
         ? [{ label: "Settings", to: "/Settings" }, { label: feature.name }]
         : [{ label: "Settings" }];
     }
+    case "Cost":
+      return [{ label: "Azure Cost" }];
     default:
       return [{ label: top }];
   }

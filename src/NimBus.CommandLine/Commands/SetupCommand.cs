@@ -57,6 +57,9 @@ internal static class SetupCommand
             var setupAlertWebhookOptions = AlertWebhookCommandOptions.Register(setupCommand);
             var setupMonitorOptions = MonitorCommandOptions.Register(setupCommand);
             var setupKeyVaultOptions = KeyVaultCommandOptions.Register(setupCommand);
+            var setupCostVisibility = setupCommand.Option($"{CostVisibilitySelection.Option} <MODE>",
+                "on | off. Optional Azure Cost Management visibility in the WebApp (Site Owner only, 6h cache). 'on' enables it and grants resource-group Cost Management Reader; 'off' disables it and removes the role assignment. Omitting keeps existing settings (off on new deployments).",
+                CommandOptionType.SingleValue);
 
             setupCommand.OnExecuteAsync(async cancellationToken =>
             {
@@ -78,6 +81,7 @@ internal static class SetupCommand
                 var setupAlertWebhook = setupAlertWebhookOptions.Build(setupDeploymentSecrets);
                 var setupMonitor = setupMonitorOptions.Build();
                 var setupKeyVault = setupKeyVaultOptions.Build();
+                var setupCostVisibilityValue = CostVisibilitySelection.Parse(setupCostVisibility.Value());
                 var setupPlatformPackage = setupPackage.HasValue()
                     ? await PlatformPackage.ResolveAsync(PlatformHttpClient, setupPackage.Value()!, setupFeed.Value(), setupPlatform.Value(), cancellationToken).ConfigureAwait(false)
                     : null;
@@ -140,7 +144,8 @@ internal static class SetupCommand
                     Monitor: setupMonitor,
                     KeyVault: setupKeyVault,
                     SqlEntraAdmin: setupSqlEntraAdmin.Value(),
-                    SqlEntraOnly: setupSqlEntraOnly.HasValue());
+                    SqlEntraOnly: setupSqlEntraOnly.HasValue(),
+                    CostVisibility: setupCostVisibilityValue);
 
                 var topologyOptions = new TopologyOptions(solutionId.Value()!, environment.Value()!, resourceGroup.Value()!, setupNetworkOptions.ServiceBusNamespaceName, setupDnsWait, resourceNamePostfix.Value());
                 var appOptions = new AppDeploymentOptions(

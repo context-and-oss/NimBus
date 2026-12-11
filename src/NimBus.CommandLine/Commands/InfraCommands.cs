@@ -47,6 +47,9 @@ internal static class InfraCommands
                 var alertWebhookOptions = AlertWebhookCommandOptions.Register(applyCommand);
                 var monitorOptions = MonitorCommandOptions.Register(applyCommand);
                 var keyVaultOptions = KeyVaultCommandOptions.Register(applyCommand);
+                var costVisibility = applyCommand.Option($"{CostVisibilitySelection.Option} <MODE>",
+                    "on | off. Optional Azure Cost Management visibility in the WebApp (Site Owner only, 6h cache). 'on' enables it and grants resource-group Cost Management Reader; 'off' disables it and removes the role assignment. Omitting keeps existing settings (off on new deployments).",
+                    CommandOptionType.SingleValue);
 
                 applyCommand.OnExecuteAsync(async cancellationToken =>
                 {
@@ -67,6 +70,7 @@ internal static class InfraCommands
                     var alertWebhook = alertWebhookOptions.Build(secrets);
                     var monitor = monitorOptions.Build();
                     var keyVault = keyVaultOptions.Build();
+                    var costVisibilityValue = CostVisibilitySelection.Parse(costVisibility.Value());
 
                     if (providerChoice == StorageProviderChoice.SqlServer)
                     {
@@ -105,7 +109,8 @@ internal static class InfraCommands
                         Monitor: monitor,
                         KeyVault: keyVault,
                         SqlEntraAdmin: sqlEntraAdmin.Value(),
-                        SqlEntraOnly: sqlEntraOnly.HasValue());
+                        SqlEntraOnly: sqlEntraOnly.HasValue(),
+                        CostVisibility: costVisibilityValue);
 
                     await deployer.ApplyAsync(options, cancellationToken).ConfigureAwait(false);
                     return 0;

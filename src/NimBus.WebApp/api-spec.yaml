@@ -5431,6 +5431,79 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
+  /api/v1/admin/cost/status:
+    get:
+      summary: Azure cost visibility configuration status
+      description: >-
+        Lightweight configuration check for optional Azure Cost Management visibility.
+        Site Owner only. Does not call Azure Resource Manager.
+      operationId: get-admin-cost-status
+      tags:
+        - Cost
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AzureCostFeatureStatus'
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+  /api/v1/admin/cost/summary:
+    get:
+      summary: Cached Azure cost summary for this NimBus resource group
+      description: >-
+        Returns pre-tax Azure Cost Management totals, daily breakdown, resource breakdown,
+        best-effort month-end forecast, and settled unit cost per 1M handled messages from
+        the 6-hour single-flight cache. Site Owner only.
+      operationId: get-admin-cost-summary
+      tags:
+        - Cost
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AzureCostSummary'
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+  /api/v1/admin/cost/refresh:
+    post:
+      summary: Force an Azure cost snapshot refresh
+      description: >-
+        Bypasses the 6-hour cache TTL if outside the 15-minute manual refresh cooldown and
+        any active Azure throttle backoff window. Site Owner only; CSRF-protected.
+      operationId: post-admin-cost-refresh
+      tags:
+        - Cost
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AzureCostSummary'
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '409':
+          description: Conflict — refresh cooldown or Azure throttle backoff is active
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/AzureCostRefreshConflict'
 components:
   schemas:
     ProblemDetails:
@@ -10439,6 +10512,163 @@ components:
           type: string
         errorType:
           type: string
+    AzureCostFeatureStatus:
+      title: AzureCostFeatureStatus
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        configured:
+          type: boolean
+        cacheTtlHours:
+          type: integer
+        resourceGroupName:
+          type: string
+          nullable: true
+    AzureCostScope:
+      title: AzureCostScope
+      type: object
+      properties:
+        subscriptionId:
+          type: string
+        resourceGroupName:
+          type: string
+    AzureCostDailyPoint:
+      title: AzureCostDailyPoint
+      type: object
+      properties:
+        date:
+          type: string
+        total:
+          type: number
+          format: double
+        byCategory:
+          type: object
+          additionalProperties:
+            type: number
+            format: double
+    AzureCostServiceItem:
+      title: AzureCostServiceItem
+      type: object
+      properties:
+        serviceName:
+          type: string
+        category:
+          type: string
+        monthToDate:
+          type: number
+          format: double
+        last30Days:
+          type: number
+          format: double
+    AzureCostResourceItem:
+      title: AzureCostResourceItem
+      type: object
+      properties:
+        resourceId:
+          type: string
+        resourceName:
+          type: string
+        resourceType:
+          type: string
+        serviceName:
+          type: string
+        category:
+          type: string
+        last30Days:
+          type: number
+          format: double
+    AzureCostSummary:
+      title: AzureCostSummary
+      type: object
+      properties:
+        status:
+          type: string
+          description: >-
+            One of ok, disabled, not_configured, forbidden, cost_disabled,
+            provider_not_registered, throttled, or error.
+        message:
+          type: string
+          nullable: true
+        hasData:
+          type: boolean
+        truncated:
+          type: boolean
+        currency:
+          type: string
+          nullable: true
+        costType:
+          type: string
+        scope:
+          $ref: '#/components/schemas/AzureCostScope'
+          nullable: true
+        fetchedAtUtc:
+          type: string
+          format: date-time
+          nullable: true
+        expiresAtUtc:
+          type: string
+          format: date-time
+          nullable: true
+        nextRefreshAllowedAtUtc:
+          type: string
+          format: date-time
+          nullable: true
+        stale:
+          type: boolean
+        staleReason:
+          type: string
+          nullable: true
+        monthToDate:
+          type: number
+          format: double
+        forecastMonthEnd:
+          type: number
+          format: double
+          nullable: true
+        last30DaysTotal:
+          type: number
+          format: double
+        settledWindowDays:
+          type: integer
+        handledMessagesSettledWindow:
+          type: integer
+          format: int64
+          nullable: true
+        costPerMillionMessages:
+          type: number
+          format: double
+          nullable: true
+        unitCostUnavailableReason:
+          type: string
+          nullable: true
+        dailySeries:
+          type: array
+          items:
+            $ref: '#/components/schemas/AzureCostDailyPoint'
+        byService:
+          type: array
+          items:
+            $ref: '#/components/schemas/AzureCostServiceItem'
+        byResource:
+          type: array
+          items:
+            $ref: '#/components/schemas/AzureCostResourceItem'
+    AzureCostRefreshConflict:
+      title: AzureCostRefreshConflict
+      type: object
+      properties:
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+          nullable: true
+        nextRefreshAllowedAtUtc:
+          type: string
+          format: date-time
+          nullable: true
 tags:
   - name: AccessControl
   - name: Failed
@@ -10458,3 +10688,4 @@ tags:
   - name: AgentKeys
   - name: AlertRules
   - name: Approvals
+  - name: Cost

@@ -11,6 +11,7 @@ using NimBus.MessageStore.SqlServer;
 using NimBus.OpenTelemetry;
 using NimBus.ServiceBus.HealthChecks;
 using NimBus.WebApp.Services.ApplicationInsights;
+using NimBus.WebApp.Services.AzureCost;
 using OpenTelemetry;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
@@ -43,6 +44,9 @@ public partial class Startup
             }
         })
         .AddHttpMessageHandler(sp => new ApplicationInsightsAuthenticationHandler(sp.GetRequiredService<TokenCredential>()));
+
+        // Optional Azure Cost Management visibility (Spec 055): off by default, Site Owner only.
+        services.AddNimBusAzureCostVisibility(Configuration);
 
         // Telemetry is optional and always has been: the app runs locally and in
         // any environment that simply doesn't configure it. Application Insights

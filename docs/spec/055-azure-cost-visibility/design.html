@@ -1,0 +1,1599 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>NimBus · Spec 055 — Azure Cost Visibility (Interactive Design Review)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #F4F2EA;
+      --fg: #1A1814;
+      --card: #FAF8F2;
+      --surface: #FFFFFF;
+      --muted: #ECE7DA;
+      --muted-fg: #544F44;
+      --faint: #847E6F;
+      --border: #E2DAC7;
+      --border-strong: #C9C0AA;
+      --primary: #E8743C;
+      --primary-tint: #FCEEDD;
+      --primary-ink: #A34517;
+      --ok: #2E8F5E;
+      --ok-50: #DCEFE4;
+      --ok-ink: #1D6340;
+      --warn: #C98A1B;
+      --warn-50: #F6E7C7;
+      --warn-ink: #7F530B;
+      --bad: #C2412E;
+      --bad-50: #F5DBD6;
+      --bad-ink: #8E2C1F;
+      --info: #3A6FB0;
+      --info-50: #DCE7F5;
+      --info-ink: #224B7D;
+      --purple: #6B4FA0;
+      --purple-50: #E9E2F5;
+      --teal: #1D7E84;
+      --slate: #7A7568;
+      --side: #14120F;
+      --side-fg: #D6D0C2;
+      --side-dim: #7C7669;
+      --side-active: #2B1B12;
+      --code-bg: #1A1814;
+      --code-fg: #EFE7D3;
+      --sans: "Manrope", "Segoe UI", system-ui, -apple-system, sans-serif;
+      --mono: "JetBrains Mono", Consolas, ui-monospace, monospace;
+    }
+    :root[data-theme="dark"] {
+      --bg: #0F0E0B;
+      --fg: #F4F2EA;
+      --card: #1A1814;
+      --surface: #211E19;
+      --muted: #29251F;
+      --muted-fg: #B0A99A;
+      --faint: #807A6C;
+      --border: #2C2821;
+      --border-strong: #433D33;
+      --primary-tint: #392114;
+      --primary-ink: #F5B88E;
+      --ok-50: #163021;
+      --ok-ink: #9DD9B7;
+      --warn-50: #33260C;
+      --warn-ink: #F0CF8A;
+      --bad-50: #3A1712;
+      --bad-ink: #F2B2A6;
+      --info-50: #17273F;
+      --info-ink: #A9C6EC;
+      --purple-50: #271E3A;
+      --side: #090806;
+      --code-bg: #0A0907;
+      --code-fg: #EAE1CA;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; scroll-padding-top: 76px; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--sans);
+      font-size: 15px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    a { color: var(--primary-ink); text-underline-offset: 3px; }
+    code, .mono { font-family: var(--mono); }
+    code {
+      font-size: 0.85em;
+      background: var(--muted);
+      padding: 1px 5px;
+      border-radius: 5px;
+      overflow-wrap: anywhere;
+    }
+    h1, h2, h3, h4, p { margin: 0; }
+    h1 { font-size: clamp(32px, 4.4vw, 52px); line-height: 1.08; letter-spacing: -0.03em; font-weight: 800; }
+    h2 { font-size: 26px; line-height: 1.2; letter-spacing: -0.02em; font-weight: 700; }
+    h3 { font-size: 17px; line-height: 1.3; font-weight: 700; }
+    p + p { margin-top: 10px; }
+
+    /* Top masthead */
+    .masthead {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: color-mix(in srgb, var(--bg) 92%, transparent);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+    .masthead-inner {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 14px 32px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand { font-size: 19px; font-weight: 800; letter-spacing: -0.03em; display: flex; align-items: baseline; gap: 6px; }
+    .brand .dot { color: var(--primary); }
+    .brand small { font-weight: 500; font-size: 13px; color: var(--faint); margin-left: 4px; }
+    .stamp { font-family: var(--mono); font-size: 11.5px; color: var(--faint); margin-left: auto; }
+    .theme-btn {
+      border: 1px solid var(--border-strong);
+      background: var(--card);
+      border-radius: 8px;
+      padding: 5px 11px;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .theme-btn:hover { border-color: var(--primary); }
+
+    main { max-width: 1240px; margin: 0 auto; padding: 0 32px 72px; }
+
+    /* Hero */
+    .hero { padding: 48px 0 32px; }
+    .eyebrow {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.14em;
+      color: var(--primary-ink);
+    }
+    .hero h1 { margin: 12px 0 18px; max-width: 820px; }
+    .lede { font-size: 18px; color: var(--muted-fg); max-width: 800px; }
+    .pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+    .pill {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--card);
+      color: var(--muted-fg);
+    }
+    .pill.good { background: var(--ok-50); border-color: color-mix(in srgb, var(--ok) 35%, transparent); color: var(--ok-ink); }
+    .pill.accent { background: var(--primary-tint); border-color: color-mix(in srgb, var(--primary) 35%, transparent); color: var(--primary-ink); }
+    .pill.info { background: var(--info-50); border-color: color-mix(in srgb, var(--info) 35%, transparent); color: var(--info-ink); }
+
+    /* Jump nav */
+    .jump-nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 22px;
+      padding: 15px 0;
+      border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+    }
+    .jump-nav a {
+      text-decoration: none;
+      color: var(--fg);
+      font-size: 13.5px;
+      font-weight: 600;
+    }
+    .jump-nav a:hover { color: var(--primary-ink); text-decoration: underline; }
+
+    /* Sections */
+    .section { padding: 48px 0; border-bottom: 1px solid var(--border); }
+    .section:last-of-type { border-bottom: 0; }
+    .section-head { display: grid; grid-template-columns: 56px 1fr; gap: 12px; margin-bottom: 24px; }
+    .num { font-family: var(--mono); font-size: 13px; font-weight: 600; color: var(--primary); padding-top: 6px; }
+    .sub { color: var(--muted-fg); max-width: 820px; margin-top: 8px; font-size: 15px; }
+
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px 22px;
+    }
+    .card p { color: var(--muted-fg); font-size: 14px; margin-top: 8px; }
+    .card .label {
+      display: block;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+      color: var(--primary-ink);
+      margin-bottom: 6px;
+    }
+    .callout {
+      padding: 16px 20px;
+      border-radius: 10px;
+      border-left: 3px solid var(--ok);
+      background: var(--ok-50);
+      color: var(--ok-ink);
+      font-size: 14px;
+      margin-top: 18px;
+    }
+    .callout.warn { border-color: var(--warn); background: var(--warn-50); color: var(--warn-ink); }
+    .callout.info { border-color: var(--info); background: var(--info-50); color: var(--info-ink); }
+
+    /* 01 Architecture interactive diagram */
+    .arch-grid {
+      display: grid;
+      grid-template-columns: 1fr 38px 1.45fr 38px 1.05fr;
+      align-items: stretch;
+      gap: 0;
+    }
+    .lane { display: flex; flex-direction: column; gap: 12px; }
+    .lane.boundary {
+      border: 1.5px dashed var(--border-strong);
+      border-radius: 14px;
+      padding: 14px;
+      background: color-mix(in srgb, var(--card) 55%, transparent);
+    }
+    .lane-title {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--faint);
+      margin-bottom: 2px;
+    }
+    .arch-node {
+      width: 100%;
+      text-align: left;
+      padding: 14px 16px;
+      border-radius: 10px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      transition: border-color 120ms, transform 120ms;
+    }
+    .arch-node:hover { border-color: var(--primary); }
+    .arch-node.highlight { border: 2px solid var(--primary); }
+    .arch-node strong { display: block; font-size: 14.5px; font-weight: 700; }
+    .arch-node span { display: block; font-size: 12.5px; color: var(--muted-fg); margin-top: 4px; }
+    .arch-node[aria-pressed="true"] {
+      background: var(--fg);
+      color: var(--bg);
+      border-color: var(--fg);
+    }
+    .arch-node[aria-pressed="true"] span { color: color-mix(in srgb, var(--bg) 75%, transparent); }
+    .arch-arrow {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--primary);
+      font-size: 22px;
+      font-weight: 700;
+      user-select: none;
+    }
+    .detail-box {
+      margin-top: 16px;
+      border-radius: 12px;
+      padding: 18px 22px;
+      background: var(--info-50);
+      border: 1px solid color-mix(in srgb, var(--info) 30%, transparent);
+    }
+    .detail-box h3 { color: var(--info-ink); }
+    .detail-box p { font-size: 14px; color: var(--fg); margin-top: 6px; }
+    .detail-meta {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+    }
+    .detail-meta span {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 2px 8px;
+      border-radius: 6px;
+      color: var(--muted-fg);
+    }
+
+    /* 02 Interactive WebApp Mockup */
+    .state-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .state-toolbar .lbl {
+      font-family: var(--mono);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--faint);
+      margin-right: 4px;
+    }
+    .seg-btn {
+      border: 1px solid var(--border-strong);
+      background: var(--card);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .seg-btn[aria-pressed="true"] {
+      background: var(--fg);
+      color: var(--bg);
+      border-color: var(--fg);
+    }
+
+    .browser-frame {
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      overflow: hidden;
+      background: var(--bg);
+      box-shadow: 0 12px 32px rgba(26, 24, 20, 0.09);
+    }
+    .browser-bar {
+      background: var(--muted);
+      border-bottom: 1px solid var(--border);
+      padding: 8px 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--muted-fg);
+    }
+    .dots { display: flex; gap: 5px; }
+    .dots i { width: 9px; height: 9px; border-radius: 50%; background: var(--border-strong); display: block; }
+    .url-pill {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 2px 10px;
+      flex: 1;
+      max-width: 440px;
+      color: var(--fg);
+    }
+    .role-badge {
+      margin-left: auto;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .role-badge.owner { background: var(--primary-tint); color: var(--primary-ink); }
+    .role-badge.reader { background: var(--muted); color: var(--muted-fg); border: 1px solid var(--border-strong); }
+
+    .mock-shell { display: grid; grid-template-columns: 205px 1fr; min-height: 540px; }
+    .mock-side {
+      background: var(--side);
+      color: var(--side-fg);
+      padding: 16px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      border-right: 1px solid #2A2620;
+    }
+    .mock-brand {
+      font-weight: 800;
+      font-size: 17px;
+      color: #F4F2EA;
+      padding: 0 8px 10px;
+      border-bottom: 1px solid #2A2620;
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .mock-brand .env {
+      font-family: var(--mono);
+      font-size: 9px;
+      text-transform: uppercase;
+      background: #3A2216;
+      color: #F5B88E;
+      padding: 1px 6px;
+      border-radius: 4px;
+      margin-left: auto;
+    }
+    .mock-grp {
+      font-family: var(--mono);
+      font-size: 9.5px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--side-dim);
+      padding: 10px 8px 4px;
+    }
+    .mock-nav-item {
+      padding: 6px 9px;
+      border-radius: 7px;
+      font-size: 12.5px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--side-fg);
+    }
+    .mock-nav-item.active {
+      background: rgba(232, 116, 60, 0.18);
+      color: #F28B57;
+      font-weight: 600;
+    }
+    .mock-nav-item.dim { opacity: 0.72; }
+    .mock-nav-item .new-tag {
+      margin-left: auto;
+      font-family: var(--mono);
+      font-size: 9px;
+      background: rgba(232, 116, 60, 0.25);
+      color: #F5B88E;
+      padding: 1px 5px;
+      border-radius: 999px;
+    }
+
+    .mock-main { padding: 22px 26px; background: var(--bg); min-width: 0; }
+    .mock-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+    .mock-head h3 { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
+    .mock-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-top: 5px;
+      font-size: 12px;
+      color: var(--muted-fg);
+    }
+    .rg-chip {
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--card);
+      border: 1px solid var(--border-strong);
+      color: var(--fg);
+    }
+    .refresh-btn {
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      border-radius: 8px;
+      padding: 7px 13px;
+      font-size: 12.5px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .refresh-btn:hover:not(:disabled) { border-color: var(--primary); color: var(--primary-ink); }
+    .refresh-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .banner {
+      padding: 11px 14px;
+      border-radius: 9px;
+      font-size: 12.5px;
+      margin-bottom: 14px;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+    }
+    .banner.warn { background: var(--warn-50); color: var(--warn-ink); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); }
+
+    .stat-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+    .stat-tile {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 13px 15px;
+    }
+    .stat-tile .k { font-size: 11.5px; font-weight: 600; color: var(--muted-fg); }
+    .stat-tile .v { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .stat-tile .s { font-size: 11px; color: var(--faint); margin-top: 3px; }
+    .stat-tile.warn-val .v { color: var(--warn-ink); }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 15px 17px;
+      margin-bottom: 14px;
+    }
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .panel-head h4 { font-size: 13.5px; font-weight: 700; }
+    .legend-row { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11.5px; color: var(--muted-fg); }
+    .legend-item { display: inline-flex; align-items: center; gap: 5px; }
+    .swatch { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+
+    .chart-wrap { position: relative; }
+    .chart-svg { width: 100%; height: 175px; display: block; }
+    .chart-tip {
+      margin-top: 6px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--muted-fg);
+      min-height: 18px;
+    }
+
+    .mini-tabs { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 8px; overflow: hidden; }
+    .mini-tabs button {
+      border: 0;
+      background: var(--card);
+      padding: 4px 11px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .mini-tabs button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+
+    .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+    table { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; }
+    th {
+      background: var(--card);
+      font-family: var(--mono);
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted-fg);
+      padding: 10px 13px;
+      border-bottom: 1px solid var(--border);
+    }
+    td { padding: 10px 13px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    tr:last-child td { border-bottom: 0; }
+    .num-col { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .bar-track { width: 90px; height: 7px; border-radius: 999px; background: var(--muted); overflow: hidden; display: inline-block; vertical-align: middle; margin-right: 7px; }
+    .bar-fill { height: 100%; border-radius: 999px; }
+
+    .empty-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 36px 28px;
+      text-align: center;
+      max-width: 560px;
+      margin: 28px auto;
+    }
+    .empty-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 10px;
+      margin: 0 auto 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 18px;
+    }
+    .empty-icon.bad { background: var(--bad-50); color: var(--bad-ink); }
+    .empty-icon.warn { background: var(--warn-50); color: var(--warn-ink); }
+    .empty-icon.neutral { background: var(--muted); color: var(--muted-fg); }
+    .empty-card p { font-size: 13.5px; color: var(--muted-fg); margin-top: 8px; }
+    .code-snippet {
+      margin-top: 14px;
+      text-align: left;
+      background: var(--code-bg);
+      color: var(--code-fg);
+      padding: 12px 14px;
+      border-radius: 8px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      overflow-x: auto;
+    }
+
+    /* 03 Cache simulator */
+    .sim-grid { display: grid; grid-template-columns: 310px 1fr; gap: 18px; align-items: start; }
+    .scenario-list { display: flex; flex-direction: column; gap: 8px; }
+    .scenario-btn {
+      text-align: left;
+      padding: 11px 13px;
+      border-radius: 10px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+    }
+    .scenario-btn strong { display: block; font-size: 13.5px; }
+    .scenario-btn span { display: block; font-size: 12px; color: var(--muted-fg); margin-top: 2px; }
+    .scenario-btn[aria-pressed="true"] {
+      background: var(--fg);
+      color: var(--bg);
+      border-color: var(--fg);
+    }
+    .scenario-btn[aria-pressed="true"] span { color: color-mix(in srgb, var(--bg) 74%, transparent); }
+
+    .sim-output {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+    }
+    .kv-strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 14px 0; }
+    .kv-box { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+    .kv-box small { display: block; font-family: var(--mono); font-size: 10.5px; color: var(--faint); text-transform: uppercase; }
+    .kv-box strong { display: block; font-size: 13.5px; margin-top: 3px; }
+    pre {
+      background: var(--code-bg);
+      color: var(--code-fg);
+      padding: 14px 16px;
+      border-radius: 9px;
+      font: 12px/1.6 var(--mono);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      margin: 0;
+    }
+
+    /* 04 Settled window timeline */
+    .timeline-box {
+      margin-top: 18px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+    }
+    .timeline-bar {
+      display: grid;
+      grid-template-columns: 28fr 2fr;
+      gap: 6px;
+      margin: 12px 0 8px;
+    }
+    .tl-seg {
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+    .tl-settled { background: var(--ok-50); color: var(--ok-ink); border: 1px solid color-mix(in srgb, var(--ok) 35%, transparent); }
+    .tl-lag { background: var(--warn-50); color: var(--warn-ink); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); text-align: center; white-space: nowrap; }
+
+    /* 05 Tri-state Bicep selector */
+    .tri-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+    .tri-panel {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 14px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .badge.ok { background: var(--ok-50); color: var(--ok-ink); }
+    .badge.bad { background: var(--bad-50); color: var(--bad-ink); }
+    .badge.warn { background: var(--warn-50); color: var(--warn-ink); }
+    .badge.info { background: var(--info-50); color: var(--info-ink); }
+
+    /* 06 Decisions */
+    .decision-row {
+      display: grid;
+      grid-template-columns: 38px 1fr;
+      gap: 12px;
+      padding: 14px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .decision-row:last-child { border-bottom: 0; }
+    .d-num { font-family: var(--mono); font-weight: 700; color: var(--primary); font-size: 13px; padding-top: 2px; }
+    .decision-row p { font-size: 14px; color: var(--muted-fg); margin-top: 4px; }
+
+    footer {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 24px 32px 44px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 12.5px;
+      color: var(--faint);
+    }
+
+    @media (max-width: 960px) {
+      .arch-grid { grid-template-columns: 1fr; }
+      .arch-arrow { transform: rotate(90deg); height: 32px; }
+      .mock-shell { grid-template-columns: 1fr; }
+      .mock-side { flex-direction: row; flex-wrap: wrap; gap: 6px; padding: 10px; }
+      .mock-brand { width: 100%; margin-bottom: 2px; }
+      .mock-grp { display: none; }
+      .stat-row { grid-template-columns: repeat(2, 1fr); }
+      .sim-grid, .grid-2, .grid-3, .tri-panel { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 560px) {
+      main, .masthead-inner, footer { padding-left: 16px; padding-right: 16px; }
+      .section-head { grid-template-columns: 1fr; gap: 4px; }
+      .stat-row, .kv-strip { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <div class="brand">NimBus<span class="dot">.</span> <small>Spec 055 · Visual Review</small></div>
+      <div class="stamp">SPEC 055 · REV 2 · 2026-12-11 · BASELINE 7a07d966</div>
+      <button type="button" class="theme-btn" id="themeToggle" aria-label="Toggle light or dark theme">Dark mode</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="eyebrow">Azure Cost Visibility in NimBus WebApp</div>
+      <h1>See what NimBus costs.<br>Only if you opt in. Only for Site Owners.</h1>
+      <p class="lede">
+        Optional, reversible pre-tax Azure cost reporting inside <code>NimBus.WebApp</code>—powered by the
+        WebApp's existing Managed Identity, protected by a dedicated 6-hour single-flight cache, and paired
+        with settled message volume to surface cost per 1M handled messages.
+      </p>
+      <div class="pills">
+        <span class="pill accent">Site Owner only (AccessRole.Owner)</span>
+        <span class="pill good">Opt-in &amp; reversible (tri-state Bicep)</span>
+        <span class="pill info">6-hour TTL · dedicated snapshot service</span>
+        <span class="pill">Zero SQL / Cosmos schema changes</span>
+        <span class="pill">Claude Rev-2 feedback incorporated</span>
+      </div>
+    </section>
+
+    <nav class="jump-nav" aria-label="Specification sections">
+      <a href="#architecture">01 Architecture</a>
+      <a href="#mockup">02 Interactive /Cost UI</a>
+      <a href="#cache">03 Cache &amp; Backoff Simulator</a>
+      <a href="#queries">04 ARM Queries &amp; Unit Cost</a>
+      <a href="#deployment">05 Tri-State Bicep &amp; CLI</a>
+      <a href="#security">06 Security &amp; Decisions</a>
+    </nav>
+
+    <!-- 01 ARCHITECTURE -->
+    <section class="section" id="architecture">
+      <div class="section-head">
+        <span class="num">01 /</span>
+        <div>
+          <h2>Architecture &amp; trust boundary</h2>
+          <p class="sub">
+            Reuses the WebApp's System-Assigned Managed Identity and singleton <code>TokenCredential</code>
+            (same pattern as Application Insights). Select any component below to inspect its contract and guardrails.
+          </p>
+        </div>
+      </div>
+
+      <div class="arch-grid" role="group" aria-label="Interactive architecture diagram">
+        <div class="lane">
+          <div class="lane-title">Callers</div>
+          <button type="button" class="arch-node" data-arch="owner" aria-pressed="false">
+            <strong>Site Owner (Web UI)</strong>
+            <span>Entra ID / Identity cookie · Manage → Cost</span>
+          </button>
+          <button type="button" class="arch-node" data-arch="nonowner" aria-pressed="false">
+            <strong>Non-owners / Tokens</strong>
+            <span>Site Readers, Endpoint Owners, Agent keys, Monitor tokens</span>
+          </button>
+        </div>
+
+        <div class="arch-arrow" aria-hidden="true">→</div>
+
+        <div class="lane boundary">
+          <div class="lane-title">NimBus.WebApp · App Service (Managed Identity)</div>
+          <button type="button" class="arch-node highlight" data-arch="controller" aria-pressed="true">
+            <strong>CostApiController (<code>/api/v1/admin/cost/*</code>)</strong>
+            <span>IsSiteOwnerAsync() · Admin rate limit · CSRF on POST</span>
+          </button>
+          <button type="button" class="arch-node highlight" data-arch="snapshot" aria-pressed="false">
+            <strong>AzureCostSnapshotService (Singleton)</strong>
+            <span>6h TTL · TimeProvider · single-flight · 48h stale fallback · 15m refresh cooldown</span>
+          </button>
+          <button type="button" class="arch-node highlight" data-arch="client" aria-pressed="false">
+            <strong>AzureCostClient + ArmAuthenticationHandler</strong>
+            <span>Fixed management.azure.com · Entra token · bounded queries · error-code mapper</span>
+          </button>
+        </div>
+
+        <div class="arch-arrow" aria-hidden="true">→</div>
+
+        <div class="lane">
+          <div class="lane-title">Downstream data</div>
+          <button type="button" class="arch-node" data-arch="arm" aria-pressed="false">
+            <strong>Azure Cost Management API</strong>
+            <span>RG-scoped Cost Management Reader · Query + Forecast</span>
+          </button>
+          <button type="button" class="arch-node" data-arch="metrics" aria-pressed="false">
+            <strong>IMetricsStore (Existing)</strong>
+            <span>28-day settled Handled count (summed as long)</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="detail-box" id="archDetail" aria-live="polite">
+        <h3 id="archTitle">CostApiController · new OpenAPI tag "Cost"</h3>
+        <p id="archDesc">
+          Exposes <code>GET /status</code>, <code>GET /summary</code>, and <code>POST /refresh</code> under <code>/api/v1/admin/cost</code>.
+          Every action begins with <code>IsSiteOwnerAsync()</code> (returning 403 otherwise), runs under
+          <code>RateLimitPolicyNames.Admin</code> in <code>RateLimitPoliciesConvention.cs</code>, and gets automatic cookie CSRF protection
+          on <code>POST /refresh</code> via <code>CookieAntiforgeryConvention</code>. Never forwards raw ARM error payloads.
+        </p>
+        <div class="detail-meta" id="archMeta">
+          <span>api-spec.yaml (tag: Cost)</span>
+          <span>RateLimitPoliciesConvention.cs</span>
+          <span>Zero new MessageAuditType</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 02 INTERACTIVE /COST UI MOCKUP -->
+    <section class="section" id="mockup">
+      <div class="section-head">
+        <span class="num">02 /</span>
+        <div>
+          <h2>Interactive <code>/Cost</code> UI mockup</h2>
+          <p class="sub">
+            Switch between states below to review every UX path: happy path (with live <strong>By service / By resource</strong>
+            toggle and simulated <strong>Refresh + 15m cooldown</strong>), stale fallback, RBAC missing, CSP/EA disabled,
+            low-volume suppression, and non-owner 404. All numbers are synthetic demo data.
+          </p>
+        </div>
+      </div>
+
+      <div class="state-toolbar" role="group" aria-label="Mockup UI state">
+        <span class="lbl">Preview state:</span>
+        <button type="button" class="seg-btn" data-uistate="healthy" aria-pressed="true">Healthy (Site Owner)</button>
+        <button type="button" class="seg-btn" data-uistate="stale" aria-pressed="false">Stale fallback</button>
+        <button type="button" class="seg-btn" data-uistate="lowvol" aria-pressed="false">Low volume (&lt; 50k)</button>
+        <button type="button" class="seg-btn" data-uistate="forbidden" aria-pressed="false">Forbidden (RBAC)</button>
+        <button type="button" class="seg-btn" data-uistate="disabled_offer" aria-pressed="false">Cost disabled (CSP/EA)</button>
+        <button type="button" class="seg-btn" data-uistate="nonowner" aria-pressed="false">Non-owner / Off (404)</button>
+      </div>
+
+      <div class="browser-frame">
+        <div class="browser-bar">
+          <span class="dots"><i></i><i></i><i></i></span>
+          <span class="url-pill">https://webapp-contoso-prod-management.azurewebsites.net/Cost</span>
+          <span class="role-badge owner" id="mockRoleBadge">Signed in · Site Owner</span>
+        </div>
+
+        <div class="mock-shell">
+          <aside class="mock-side" aria-label="Mockup sidebar">
+            <div class="mock-brand">NimBus<span style="color:var(--primary)">.</span> <span class="env">prod</span></div>
+            <div class="mock-grp">Observe</div>
+            <div class="mock-nav-item dim">Endpoints</div>
+            <div class="mock-nav-item dim">Failed</div>
+            <div class="mock-nav-item dim">Metrics</div>
+            <div class="mock-nav-item dim">Monitor</div>
+            <div class="mock-grp" id="mockManageGrp">Manage</div>
+            <div class="mock-nav-item dim" data-owner-nav>Operations</div>
+            <div class="mock-nav-item dim" data-owner-nav>Topology</div>
+            <div class="mock-nav-item dim" data-owner-nav>Settings</div>
+            <div class="mock-nav-item active" id="mockCostNav" data-owner-nav>Cost <span class="new-tag">new</span></div>
+            <div class="mock-nav-item dim" data-owner-nav>Access Control</div>
+          </aside>
+
+          <div class="mock-main" id="mockMain">
+            <!-- Populated by JS -->
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 03 CACHE & BACKOFF SIMULATOR -->
+    <section class="section" id="cache">
+      <div class="section-head">
+        <span class="num">03 /</span>
+        <div>
+          <h2>Dedicated 6-hour snapshot service &amp; backoff</h2>
+          <p class="sub">
+            Replaces <code>IStoreResultCache</code> (Rev 1 blocking finding B1) with a dedicated singleton
+            <code>AzureCostSnapshotService</code> backed by <code>TimeProvider</code>, an atomic single-flight lock,
+            internal timeout CTS (immune to caller disconnect), and bounded 48-hour stale fallback.
+          </p>
+        </div>
+      </div>
+
+      <div class="sim-grid">
+        <div class="scenario-list" role="group" aria-label="Cache scenarios">
+          <button type="button" class="scenario-btn" data-sim="ok" aria-pressed="true">
+            <strong>200 OK · Fresh fetch</strong>
+            <span>Cache miss or TTL elapsed</span>
+          </button>
+          <button type="button" class="scenario-btn" data-sim="hit" aria-pressed="false">
+            <strong>Cache hit (&lt; 6h)</strong>
+            <span>Concurrent Owners share 1 flight</span>
+          </button>
+          <button type="button" class="scenario-btn" data-sim="cooldown" aria-pressed="false">
+            <strong>POST /refresh during cooldown</strong>
+            <span>Within 15m of last upstream attempt</span>
+          </button>
+          <button type="button" class="scenario-btn" data-sim="throttled_stale" aria-pressed="false">
+            <strong>429 Throttled (snapshot &lt; 48h)</strong>
+            <span>QPU retry-after header = 35 min</span>
+          </button>
+          <button type="button" class="scenario-btn" data-sim="transient_expired" aria-pressed="false">
+            <strong>503 Error (snapshot &gt; 48h)</strong>
+            <span>Stale age limit exceeded</span>
+          </button>
+          <button type="button" class="scenario-btn" data-sim="forbidden" aria-pressed="false">
+            <strong>401 RBACAccessDenied / 403</strong>
+            <span>Missing Cost Management Reader</span>
+          </button>
+          <button type="button" class="scenario-btn" data-sim="cost_disabled" aria-pressed="false">
+            <strong>CSP / AccountCostDisabled</strong>
+            <span>Subscription policy blocks cost view</span>
+          </button>
+        </div>
+
+        <div class="sim-output" id="simOutput" aria-live="polite">
+          <!-- Populated by JS -->
+        </div>
+      </div>
+    </section>
+
+    <!-- 04 BOUNDED QUERIES & SETTLED WINDOW -->
+    <section class="section" id="queries">
+      <div class="section-head">
+        <span class="num">04 /</span>
+        <div>
+          <h2>Bounded ARM queries &amp; settled unit cost</h2>
+          <p class="sub">
+            Splitting high-cardinality <code>Daily × ResourceId</code> into two bounded single-page queries eliminates
+            silent truncation. Pairing cost with handled messages over complete settled UTC days removes 24–48h lag bias.
+          </p>
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <article class="card">
+          <span class="label">Query 1 · Required</span>
+          <h3>Daily × ServiceName</h3>
+          <p>
+            <code>PreTaxCost</code> summed by <code>ServiceName</code>, <code>Daily</code> granularity over
+            <code>min(monthStart, today - 29d) 00:00Z</code> to <code>today 23:59:59Z</code> (30–31 days).
+          </p>
+          <p><strong>~150–450 rows</strong> (1 page). Drives MTD, 30-day total, stacked chart, and settled cost numerator.</p>
+        </article>
+        <article class="card">
+          <span class="label">Query 2 · Required</span>
+          <h3>None × ResourceId</h3>
+          <p>
+            <code>PreTaxCost</code> summed by <code>ResourceId</code> + <code>ServiceName</code> with
+            <code>granularity: None</code> over trailing 30 days.
+          </p>
+          <p><strong>~15–60 rows</strong> (1 page). Includes private endpoints, DNS zones &amp; alert rules. Caps <code>nextLink</code> at 5 same-host HTTPS pages and sets <code>truncated: true</code> if exceeded.</p>
+        </article>
+        <article class="card">
+          <span class="label">Query 3 · Best-effort</span>
+          <h3>Month-end Forecast</h3>
+          <p>
+            <code>POST .../forecast</code> with <code>Daily</code> granularity summed client-side; skipped on the last UTC day
+            of the month (forecast = MTD).
+          </p>
+          <p><strong>Non-fatal:</strong> any 4xx/5xx logs at Debug/Info and returns <code>forecastMonthEnd: null</code>.</p>
+        </article>
+      </div>
+
+      <div class="timeline-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+          <h3>Why "Cost / 1M handled messages" uses a 28-day settled window (§5.4)</h3>
+          <span class="badge ok">Min floor: 50,000 handled · Summed as long</span>
+        </div>
+        <div class="timeline-bar" aria-label="30-day window split into 28 settled days and 2 excluded lag days">
+          <div class="tl-seg tl-settled">Days T-30 → T-3 · 28 complete settled UTC days (both cost &amp; handled count finalized)</div>
+          <div class="tl-seg tl-lag">T-2..Today<br><span style="font-weight:500;font-size:11px">Excluded (lag)</span></div>
+        </div>
+        <p style="font-size:13.5px;color:var(--muted-fg)">
+          Azure billing lags 8–24h while <code>IMetricsStore</code> counts messages in real time. Excluding the last 2 UTC days
+          prevents systematically understating unit cost. Also suppressed if SQL retention (<code>NimBus:Retention</code>) is
+          shorter than 30 days (<code>retention_shorter_than_window</code>) or handled volume is below 50,000
+          (<code>below_volume_floor</code>).
+        </p>
+      </div>
+    </section>
+
+    <!-- 05 TRI-STATE BICEP & CLI -->
+    <section class="section" id="deployment">
+      <div class="section-head">
+        <span class="num">05 /</span>
+        <div>
+          <h2>Opt-in &amp; reversible deployment (tri-state)</h2>
+          <p class="sub">
+            Fixes Rev 1 blocking finding B2: mirrors <code>monitorAlerts</code> in <code>deploy.webapp.bicep:157-162</code>
+            so operators can turn cost visibility on, leave it untouched across redeploys, or cleanly turn it back off
+            and remove the RBAC assignment.
+          </p>
+        </div>
+      </div>
+
+      <div class="tri-tabs" role="group" aria-label="costVisibility parameter values">
+        <button type="button" class="seg-btn" data-tri="empty" aria-pressed="true"><code>costVisibility = ''</code> (default)</button>
+        <button type="button" class="seg-btn" data-tri="on" aria-pressed="false"><code>costVisibility = 'on'</code></button>
+        <button type="button" class="seg-btn" data-tri="off" aria-pressed="false"><code>costVisibility = 'off'</code></button>
+      </div>
+
+      <div class="tri-panel" id="triPanel" aria-live="polite">
+        <!-- Populated by JS -->
+      </div>
+
+      <div class="callout info">
+        <strong>Outbound VNet egress (§6):</strong> The WebApp uses <code>outboundVnetRouting.allTraffic = true</code> in
+        both <code>networkMode == 'private'</code> <em>and</em> public mode when a provisioned Azure SQL server is used
+        (<code>deploy.webapp.bicep:113-116</code>). Enabling cost visibility requires firewall egress (TCP 443) to the
+        <code>AzureResourceManager</code> service tag (<code>docs/private-networking.md:78-82</code>).
+      </div>
+    </section>
+
+    <!-- 06 SECURITY & DECISIONS -->
+    <section class="section" id="security">
+      <div class="section-head">
+        <span class="num">06 /</span>
+        <div>
+          <h2>Security matrix &amp; open decisions (§12)</h2>
+          <p class="sub">
+            Server-side enforcement is authoritative on every route. Below is the access matrix, accepted privilege boundary,
+            and the five decisions proposed in §12 for sign-off before writing the implementation plan.
+          </p>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Caller</th>
+                <th><code>/api/v1/admin/cost/*</code></th>
+                <th><code>/Cost</code> UI</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>Site Owner</strong> (<code>AccessRole.Owner</code>)</td><td><span class="badge ok">200 / 409</span></td><td>Shown when enabled</td></tr>
+              <tr><td>Site Contributor / Reader</td><td><span class="badge bad">403 Forbidden</span></td><td>Hidden · 404 on direct URL</td></tr>
+              <tr><td>Endpoint-only Owner</td><td><span class="badge bad">403 Forbidden</span></td><td>Hidden · 404 on direct URL</td></tr>
+              <tr><td>Agent API key (capped &lt; Owner)</td><td><span class="badge bad">403 Forbidden</span></td><td>N/A</td></tr>
+              <tr><td>Dashboard token (Monitor only)</td><td><span class="badge bad">401 / 403</span></td><td>N/A</td></tr>
+              <tr><td>Anonymous</td><td><span class="badge bad">401 Unauthorized</span></td><td>Redirect to sign-in</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="card">
+          <span class="label">Guardrails &amp; accepted risk</span>
+          <h3>Hardening baked into Rev 2</h3>
+          <ul style="margin:10px 0 0;padding-left:18px;font-size:13.5px;color:var(--muted-fg)">
+            <li><strong>Fixed ARM host:</strong> hardcoded <code>https://management.azure.com</code> (no configurable <code>ArmBaseUrl</code>).</li>
+            <li><strong>Strict input validation:</strong> GUID check + RG regex + <code>Uri.EscapeDataString</code>; off-host <code>nextLink</code> rejected.</li>
+            <li><strong>Fixed error messages:</strong> never return raw ARM error payloads (which contain tenant/object IDs and scopes).</li>
+            <li><strong>Rate limiting &amp; CSRF:</strong> <code>CostApiController</code> registered in <code>RateLimitPoliciesConvention.cs</code> under <code>Admin</code>; cookie CSRF automatic on <code>POST /refresh</code>.</li>
+            <li><strong>Shared-RG privilege bridge:</strong> Site Owner is a NimBus role, so opting in shows all resource IDs &amp; pre-tax costs in the RG even to Owners without Azure RBAC.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:18px">
+        <span class="label">§12 · Decisions proposed for sign-off</span>
+        <div class="decision-row">
+          <span class="d-num">D1</span>
+          <div><strong>Dedicated <code>/Cost</code> page under Manage</strong><p>Gated like <code>/Simulate</code>, status fetched once on mount (no polling), rather than a conditional section inside <code>/Metrics</code>.</p></div>
+        </div>
+        <div class="decision-row">
+          <span class="d-num">D2</span>
+          <div><strong>Opt-in tri-state Bicep (<code>''</code> | <code>'on'</code> | <code>'off'</code>)</strong><p>Mirrors <code>monitorAlerts</code>; <code>nb infra apply --cost-visibility off</code> disables the setting and deletes the RG role assignment.</p></div>
+        </div>
+        <div class="decision-row">
+          <span class="d-num">D3</span>
+          <div><strong>6-hour TTL singleton service + 48h stale fallback + fixed 15m refresh cooldown</strong><p>Returns <code>409 Conflict</code> during cooldown (distinct from Admin rate-limit <code>429</code>) and respects any longer active 429 backoff.</p></div>
+        </div>
+        <div class="decision-row">
+          <span class="d-num">D4</span>
+          <div><strong><code>Handled</code> deliveries over 28 settled days as unit-cost denominator</strong><p>Summed as <code>long</code>, suppressed below 50,000 handled messages or when SQL retention is &lt; 30 days. Alternative: <code>Published</code>.</p></div>
+        </div>
+        <div class="decision-row">
+          <span class="d-num">D5</span>
+          <div><strong>Defer uniform tagging &amp; <code>TagFilter*</code> to Phase 2</strong><p>Avoids partial tag data on existing deployments (today <code>nimbus-deployment</code> is only on private endpoints, DNS zones, and Key Vault).</p></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span>Companion visual for <code>docs/spec/055-azure-cost-visibility/spec.md</code> (Revision 2)</span>
+    <span>Neutral synthetic data only · Self-contained HTML (no external scripts)</span>
+  </footer>
+
+  <script>
+    (() => {
+      // Theme toggle
+      const root = document.documentElement;
+      const themeBtn = document.getElementById("themeToggle");
+      const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+      let dark = prefersDark;
+      function applyTheme() {
+        root.setAttribute("data-theme", dark ? "dark" : "light");
+        themeBtn.textContent = dark ? "Light mode" : "Dark mode";
+      }
+      applyTheme();
+      themeBtn.addEventListener("click", () => { dark = !dark; applyTheme(); });
+
+      // 01 Architecture interactive nodes
+      const ARCH = {
+        owner: {
+          title: "Site Owner (Web UI)",
+          desc: "Signed-in user holding AccessRole.Owner on the site scope. On mount, the sidebar checks GET /api/v1/admin/cost/status once (no polling) and reveals Manage → Cost only when enabled is true.",
+          meta: ["AccessRole.Owner", "sidebar.tsx", "app.tsx + command palette"]
+        },
+        nonowner: {
+          title: "Non-owners, Agent Keys & Dashboard Tokens",
+          desc: "Site Readers, Site Contributors, Endpoint-only Owners, Agent API keys (capped below Owner in EndpointAuthorizationService.cs:196), Monitor dashboard tokens, and anonymous callers never see the Cost nav item, get 403/401 from every /api/v1/admin/cost/* endpoint, and see NotFoundPage on direct /Cost navigation.",
+          meta: ["403 Forbidden", "NotFoundPage on /Cost", "Zero status calls"]
+        },
+        controller: {
+          title: "CostApiController · new OpenAPI tag \"Cost\"",
+          desc: "Exposes GET /status, GET /summary, and POST /refresh under /api/v1/admin/cost. Every action checks IsSiteOwnerAsync(), runs under RateLimitPolicyNames.Admin in RateLimitPoliciesConvention.cs, and gets automatic cookie CSRF protection on POST /refresh via CookieAntiforgeryConvention. Never forwards raw ARM error payloads.",
+          meta: ["api-spec.yaml (tag: Cost)", "RateLimitPoliciesConvention.cs", "Zero new MessageAuditType"]
+        },
+        snapshot: {
+          title: "AzureCostSnapshotService (Singleton)",
+          desc: "Dedicated singleton replacing IStoreResultCache. Uses injectable TimeProvider, a single in-flight Task with an internal 45s timeout CTS (immune to first caller disconnecting), variable TTL/backoff per outcome (6h ok / 15m forbidden / 60m cost_disabled / Retry-After on 429), bounded 48h stale fallback, and atomic 15m manual-refresh cooldown returning 409 Conflict.",
+          meta: ["6h default TTL (1–24h)", "TimeProvider testable", "48h max stale age"]
+        },
+        client: {
+          title: "AzureCostClient + ArmAuthenticationHandler",
+          desc: "Typed HttpClient targeting hardcoded https://management.azure.com with Entra tokens for https://management.azure.com/.default from the existing singleton TokenCredential. Runs two bounded usage queries + one best-effort forecast, validates nextLink (HTTPS + same host, max 5 pages), and maps ARM error.code values to fixed safe states.",
+          meta: ["Hardcoded management.azure.com", "15s per-call timeout", "PreTaxCost + single currency check"]
+        },
+        arm: {
+          title: "Azure Cost Management API (RG-scoped)",
+          desc: "Resource-group scope granted opt-in Cost Management Reader (72fafb9e-0641-4937-9268-a91bfd8191a3) via roleAssignments.bicep when costVisibility='on', and removed by nb on costVisibility='off'. Requires outbound TCP 443 to AzureResourceManager in VNet-integrated deployments.",
+          meta: ["api-version=2023-11-01", "RG-scoped RBAC only", "AzureResourceManager service tag"]
+        },
+        metrics: {
+          title: "IMetricsStore (Existing SQL / Cosmos / InMemory)",
+          desc: "Reads ResolutionResponse (Handled) counts over the 28-day settled UTC window [T-30d, T-2d) summed as long. Suppressed if volume < 50,000 or SQL retention < 30 days. Failure leaves costPerMillionMessages null without failing the cost summary.",
+          meta: ["Zero schema changes", "28d settled window", "Summed as long"]
+        }
+      };
+      const archButtons = document.querySelectorAll("[data-arch]");
+      const archTitle = document.getElementById("archTitle");
+      const archDesc = document.getElementById("archDesc");
+      const archMeta = document.getElementById("archMeta");
+      archButtons.forEach(btn => {
+        btn.addEventListener("click", () => {
+          archButtons.forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+          const d = ARCH[btn.dataset.arch];
+          archTitle.textContent = d.title;
+          archDesc.textContent = d.desc;
+          archMeta.innerHTML = d.meta.map(m => `<span>${m}</span>`).join("");
+        });
+      });
+
+      // 02 Interactive /Cost UI Mockup
+      const CAT_COLORS = {
+        service_bus: { label: "Service Bus", color: "#3A6FB0" },
+        database: { label: "Database", color: "#E8743C" },
+        compute: { label: "Compute", color: "#2E8F5E" },
+        observability: { label: "Observability", color: "#6B4FA0" },
+        networking_security: { label: "Networking & Security", color: "#C98A1B" },
+        storage: { label: "Storage", color: "#1D7E84" }
+      };
+
+      // Deterministic 30-day synthetic dataset (neutral Contoso/rg-nimbus-prod)
+      const DAYS = Array.from({ length: 30 }, (_, i) => {
+        const dayNum = i + 1;
+        const d = new Date(Date.UTC(2026, 10, 12 + i));
+        const label = `${String(d.getUTCDate()).padStart(2, "0")}/${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+        const wave = Math.sin(i * 0.65) * 0.5 + (i % 7 === 5 || i % 7 === 6 ? -1.4 : 0.7);
+        const sb = +(4.2 + wave * 0.35).toFixed(2);
+        const db = +(3.6 + wave * 0.25 + (i === 18 ? 1.8 : 0)).toFixed(2);
+        const comp = +(2.6 + (i % 7 < 5 ? 0.5 : 0.1)).toFixed(2);
+        const obs = +(1.7 + (i === 18 ? 2.1 : 0.25 * (i % 4))).toFixed(2);
+        const net = +(0.65).toFixed(2);
+        const total = +(sb + db + comp + obs + net).toFixed(2);
+        return { label, sb, db, comp, obs, net, total };
+      });
+
+      const SERVICES = [
+        { name: "Service Bus", cat: "service_bus", mtd: 46.20, d30: 126.40 },
+        { name: "SQL Database", cat: "database", mtd: 40.85, d30: 112.10 },
+        { name: "Azure App Service & Functions", cat: "compute", mtd: 29.40, d30: 81.90 },
+        { name: "Log Analytics & App Insights", cat: "observability", mtd: 21.15, d30: 56.30 },
+        { name: "Private Link & Key Vault", cat: "networking_security", mtd: 7.15, d30: 19.50 }
+      ];
+
+      const RESOURCES = [
+        { name: "sb-contoso-prod", type: "Microsoft.ServiceBus/namespaces", cat: "service_bus", d30: 126.40 },
+        { name: "sql-contoso-prod / MessageDatabase", type: "Microsoft.Sql/servers/databases", cat: "database", d30: 112.10 },
+        { name: "asp-contoso-prod-management (S1)", type: "Microsoft.Web/serverfarms", cat: "compute", d30: 69.20 },
+        { name: "log-contoso-prod", type: "Microsoft.OperationalInsights/workspaces", cat: "observability", d30: 44.80 },
+        { name: "pe-contoso-prod-* (3 endpoints)", type: "Microsoft.Network/privateEndpoints", cat: "networking_security", d30: 18.60 },
+        { name: "func-contoso-prod-resolver (FC1)", type: "Microsoft.Web/sites", cat: "compute", d30: 12.70 },
+        { name: "ai-contoso-prod-global-tracelog", type: "Microsoft.Insights/components", cat: "observability", d30: 11.50 },
+        { name: "kv-contoso-prod", type: "Microsoft.KeyVault/vaults", cat: "networking_security", d30: 0.90 }
+      ];
+
+      let uiState = "healthy";
+      let breakdownTab = "service";
+      let refreshCooldown = false;
+
+      const mockMain = document.getElementById("mockMain");
+      const mockRoleBadge = document.getElementById("mockRoleBadge");
+      const mockCostNav = document.getElementById("mockCostNav");
+      const mockManageGrp = document.getElementById("mockManageGrp");
+      const ownerNavItems = document.querySelectorAll("[data-owner-nav]");
+
+      function renderChart() {
+        const maxVal = Math.max(...DAYS.map(d => d.total)) * 1.12;
+        const w = 780, h = 165, padL = 36, padB = 22, padT = 8, plotW = w - padL - 8, plotH = h - padB - padT;
+        const barW = (plotW / DAYS.length) * 0.68;
+        const step = plotW / DAYS.length;
+
+        const gridLines = [0, 0.5, 1].map(f => {
+          const y = padT + plotH * (1 - f);
+          const val = (maxVal * f).toFixed(0);
+          return `<line x1="${padL}" y1="${y}" x2="${w - 8}" y2="${y}" stroke="var(--border)" stroke-dasharray="3 3"/>
+                  <text x="${padL - 6}" y="${y + 4}" text-anchor="end" font-size="10" fill="var(--faint)" font-family="var(--mono)">$${val}</text>`;
+        }).join("");
+
+        const bars = DAYS.map((d, i) => {
+          const x = padL + i * step + (step - barW) / 2;
+          const segs = [
+            { k: "service_bus", v: d.sb },
+            { k: "database", v: d.db },
+            { k: "compute", v: d.comp },
+            { k: "observability", v: d.obs },
+            { k: "networking_security", v: d.net }
+          ];
+          let yCursor = padT + plotH;
+          const rects = segs.map(s => {
+            const sh = (s.v / maxVal) * plotH;
+            yCursor -= sh;
+            return `<rect x="${x.toFixed(1)}" y="${yCursor.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(0.5, sh).toFixed(1)}" fill="${CAT_COLORS[s.k].color}"/>`;
+          }).join("");
+          const xLab = (i % 5 === 0 || i === DAYS.length - 1)
+            ? `<text x="${(x + barW / 2).toFixed(1)}" y="${h - 4}" text-anchor="middle" font-size="10" fill="var(--faint)" font-family="var(--mono)">${d.label}</text>`
+            : "";
+          return `<g class="day-bar" data-day-idx="${i}" style="cursor:pointer">${rects}<rect x="${x.toFixed(1)}" y="${padT}" width="${barW.toFixed(1)}" height="${plotH}" fill="transparent"/>${xLab}</g>`;
+        }).join("");
+
+        return `<svg class="chart-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="Daily pre-tax spend stacked bar chart over 30 days">${gridLines}${bars}</svg>`;
+      }
+
+      function renderBreakdownTable() {
+        const total30 = 396.20;
+        if (breakdownTab === "service") {
+          const rows = SERVICES.map(s => {
+            const pct = (s.d30 / total30) * 100;
+            const c = CAT_COLORS[s.cat].color;
+            return `<tr>
+              <td><span class="swatch" style="background:${c};margin-right:7px"></span><strong>${s.name}</strong></td>
+              <td class="num-col">$${s.mtd.toFixed(2)}</td>
+              <td class="num-col">$${s.d30.toFixed(2)}</td>
+              <td class="num-col"><span class="bar-track"><span class="bar-fill" style="width:${pct.toFixed(0)}%;background:${c}"></span></span>${pct.toFixed(1)}%</td>
+            </tr>`;
+          }).join("");
+          return `<div class="table-wrap"><table><thead><tr><th>Azure service</th><th class="num-col">Month-to-date</th><th class="num-col">Last 30 days</th><th class="num-col">Share (30d)</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+        } else {
+          const rows = RESOURCES.map(r => {
+            const pct = (r.d30 / total30) * 100;
+            const c = CAT_COLORS[r.cat].color;
+            return `<tr>
+              <td><strong>${r.name}</strong><div class="mono" style="font-size:11px;color:var(--faint)">${r.type}</div></td>
+              <td><span class="swatch" style="background:${c};margin-right:6px"></span>${CAT_COLORS[r.cat].label}</td>
+              <td class="num-col">$${r.d30.toFixed(2)}</td>
+              <td class="num-col"><span class="bar-track"><span class="bar-fill" style="width:${pct.toFixed(0)}%;background:${c}"></span></span>${pct.toFixed(1)}%</td>
+            </tr>`;
+          }).join("");
+          return `<div class="table-wrap"><table><thead><tr><th>Azure resource</th><th>Category</th><th class="num-col">Last 30 days</th><th class="num-col">Share (30d)</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+        }
+      }
+
+      function renderMockup() {
+        const isNonOwner = uiState === "nonowner";
+        mockRoleBadge.textContent = isNonOwner ? "Signed in · Site Reader" : "Signed in · Site Owner";
+        mockRoleBadge.className = "role-badge " + (isNonOwner ? "reader" : "owner");
+        mockManageGrp.style.display = isNonOwner ? "none" : "";
+        ownerNavItems.forEach(el => { el.style.display = isNonOwner ? "none" : ""; });
+
+        if (isNonOwner) {
+          mockMain.innerHTML = `
+            <div class="empty-card">
+              <div class="empty-icon neutral">404</div>
+              <h3>The page you are looking for does not exist.</h3>
+              <p>Matches <code>pages/simulate.tsx:29</code>: non-owners and disabled deployments see <code>NotFoundPage</code> with no sidebar link and zero calls to <code>/api/v1/admin/cost/*</code>.</p>
+            </div>`;
+          return;
+        }
+
+        if (uiState === "forbidden") {
+          mockMain.innerHTML = `
+            <div class="mock-head">
+              <div><h3>Azure Cost</h3><div class="mock-meta"><span class="rg-chip">rg-nimbus-prod</span><span>Status: forbidden (cached 15m)</span></div></div>
+              <button type="button" class="refresh-btn" id="mockRefreshBtn">Refresh</button>
+            </div>
+            <div class="empty-card">
+              <div class="empty-icon bad">!</div>
+              <h3>WebApp identity cannot read Azure costs</h3>
+              <p>The WebApp's managed identity needs the <strong>Cost Management Reader</strong> role on resource group <code>rg-nimbus-prod</code>.</p>
+              <div class="code-snippet">nb infra apply --resource-group rg-nimbus-prod --cost-visibility on</div>
+            </div>`;
+          return;
+        }
+
+        if (uiState === "disabled_offer") {
+          mockMain.innerHTML = `
+            <div class="mock-head">
+              <div><h3>Azure Cost</h3><div class="mock-meta"><span class="rg-chip">rg-nimbus-prod</span><span>Status: cost_disabled (cached 60m)</span></div></div>
+            </div>
+            <div class="empty-card">
+              <div class="empty-icon warn">i</div>
+              <h3>Cost data is not exposed for this subscription</h3>
+              <p>Azure returned <code>AccountCostDisabled</code> / CSP policy restriction. Partner-managed CSP subscriptions and some Enterprise Agreements restrict Cost Management API access by policy.</p>
+            </div>`;
+          return;
+        }
+
+        const isStale = uiState === "stale";
+        const isLowVol = uiState === "lowvol";
+        const unitVal = isLowVol ? "—" : "$29.18";
+        const unitSub = isLowVol
+          ? "14,200 handled (28d) · hidden below 50,000"
+          : "12.48M handled · 28d settled window";
+
+        mockMain.innerHTML = `
+          <div class="mock-head">
+            <div>
+              <h3>Azure Cost</h3>
+              <div class="mock-meta">
+                <span class="rg-chip">rg-nimbus-prod</span>
+                <span>Pre-tax estimates · Azure billing lags 8–24h · Updated ${isStale ? "7h ago" : "1h ago"} · Cached 6h per instance</span>
+              </div>
+            </div>
+            <button type="button" class="refresh-btn" id="mockRefreshBtn" ${refreshCooldown ? "disabled" : ""} title="${refreshCooldown ? "Refresh available in 14m (409 Conflict cooldown)" : "Force upstream ARM refresh"}">
+              ${refreshCooldown ? "Refresh available in 14m" : "↻ Refresh"}
+            </button>
+          </div>
+
+          ${isStale ? `<div class="banner warn"><strong>Showing cached snapshot (stale):</strong> The latest refresh was throttled by Azure Cost Management (<code>429</code>). Showing last successful figures from 7 hours ago (retained up to 48h).</div>` : ""}
+
+          <div class="stat-row">
+            <div class="stat-tile">
+              <div class="k">Month-to-date (pre-tax)</div>
+              <div class="v">$144.75</div>
+              <div class="s">ActualCost · USD</div>
+            </div>
+            <div class="stat-tile">
+              <div class="k">Forecasted month-end</div>
+              <div class="v">$408.20</div>
+              <div class="s">Azure Cost Management forecast</div>
+            </div>
+            <div class="stat-tile">
+              <div class="k">Last 30 days</div>
+              <div class="v">$396.20</div>
+              <div class="s">Daily × ServiceName query</div>
+            </div>
+            <div class="stat-tile ${isLowVol ? "warn-val" : ""}">
+              <div class="k">Cost / 1M handled</div>
+              <div class="v">${unitVal}</div>
+              <div class="s">${unitSub}</div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h4>Daily spend by component (last 30 days)</h4>
+              <div class="legend-row">
+                ${Object.values(CAT_COLORS).slice(0, 5).map(c => `<span class="legend-item"><i class="swatch" style="background:${c.color}"></i>${c.label}</span>`).join("")}
+              </div>
+            </div>
+            <div class="chart-wrap">
+              ${renderChart()}
+              <div class="chart-tip" id="chartTip">Hover a day bar to inspect component breakdown (day 19 includes a simulated Log Analytics spike).</div>
+            </div>
+          </div>
+
+          <div class="panel" style="margin-bottom:0">
+            <div class="panel-head">
+              <h4>Breakdown</h4>
+              <div class="mini-tabs" role="group" aria-label="Breakdown mode">
+                <button type="button" data-bd="service" aria-pressed="${breakdownTab === "service"}">By service</button>
+                <button type="button" data-bd="resource" aria-pressed="${breakdownTab === "resource"}">By resource</button>
+              </div>
+            </div>
+            ${renderBreakdownTable()}
+          </div>
+        `;
+
+        // Attach interactive listeners inside mockup
+        const refreshBtn = document.getElementById("mockRefreshBtn");
+        if (refreshBtn) {
+          refreshBtn.addEventListener("click", () => {
+            refreshCooldown = true;
+            renderMockup();
+            setTimeout(() => { refreshCooldown = false; if (uiState === "healthy" || uiState === "stale" || uiState === "lowvol") renderMockup(); }, 6000);
+          });
+        }
+        mockMain.querySelectorAll("[data-bd]").forEach(btn => {
+          btn.addEventListener("click", () => {
+            breakdownTab = btn.dataset.bd;
+            renderMockup();
+          });
+        });
+        const tip = document.getElementById("chartTip");
+        mockMain.querySelectorAll(".day-bar").forEach(g => {
+          g.addEventListener("mouseenter", () => {
+            const d = DAYS[Number(g.dataset.dayIdx)];
+            tip.textContent = `${d.label} · Total $${d.total.toFixed(2)} — Service Bus $${d.sb.toFixed(2)} · Database $${d.db.toFixed(2)} · Compute $${d.comp.toFixed(2)} · Observability $${d.obs.toFixed(2)} · Net/Sec $${d.net.toFixed(2)}`;
+          });
+        });
+      }
+
+      const uiStateBtns = document.querySelectorAll("[data-uistate]");
+      uiStateBtns.forEach(btn => {
+        btn.addEventListener("click", () => {
+          uiState = btn.dataset.uistate;
+          refreshCooldown = false;
+          uiStateBtns.forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+          renderMockup();
+        });
+      });
+      renderMockup();
+
+      // 03 Cache & Backoff simulator
+      const SIM = {
+        ok: {
+          title: "200 OK · Fresh ARM fetch cached for 6 hours",
+          http: "200 OK",
+          ttl: "6 hours (configurable 1–24h)",
+          refresh: "Allowed after 15 min",
+          note: "Snapshot stored in AzureCostSnapshotService alongside lastGoodSnapshot. Forecast runs best-effort; single-flight CTS is detached from caller RequestAborted.",
+          json: `{
+  "status": "ok",
+  "stale": false,
+  "fetchedAtUtc": "2026-12-11T08:00:00Z",
+  "expiresAtUtc": "2026-12-11T14:00:00Z",
+  "nextRefreshAllowedAtUtc": "2026-12-11T08:15:00Z",
+  "monthToDate": 144.75,
+  "forecastMonthEnd": 408.20
+}`
+        },
+        hit: {
+          title: "Cache hit within 6-hour TTL",
+          http: "200 OK (0 ARM calls)",
+          ttl: "Remaining window of 6h",
+          refresh: "POST /refresh allowed after 15m",
+          note: "If 5 Site Owners open /Cost simultaneously on a cold cache, single-flight coalescing guarantees exactly 1 upstream refresh; subsequent visits within 6h read directly from memory.",
+          json: `{
+  "status": "ok",
+  "stale": false,
+  "fetchedAtUtc": "2026-12-11T08:00:00Z",
+  "expiresAtUtc": "2026-12-11T14:00:00Z"
+}`
+        },
+        cooldown: {
+          title: "POST /api/v1/admin/cost/refresh refused during 15m cooldown",
+          http: "409 Conflict",
+          ttl: "Existing snapshot unchanged",
+          refresh: "Blocked until nextRefreshAllowedAtUtc",
+          note: "Returns 409 Conflict instead of 429 so the UI can distinguish manual-refresh cooldown from the ASP.NET Core Admin rate limiter's 429. Check is atomic with the in-flight lock so concurrent clicks never queue a second ARM fetch.",
+          json: `{
+  "title": "Cost refresh is on cooldown",
+  "status": 409,
+  "nextRefreshAllowedAtUtc": "2026-12-11T08:15:00Z"
+}`
+        },
+        throttled_stale: {
+          title: "ARM 429 Throttled while a < 48h good snapshot exists",
+          http: "200 OK (stale: true)",
+          ttl: "Backoff 35 min (from QPU retry-after header)",
+          refresh: "Blocked for full 35 min backoff",
+          note: "Reads max(x-ms-ratelimit-microsoft.costmanagement-*-retry-after, Retry-After), clamped to 5–60m. Manual refresh respects the 35m backoff window (cannot override it at 15m). Serves previous good snapshot with stale: true.",
+          json: `{
+  "status": "ok",
+  "stale": true,
+  "staleReason": "throttled",
+  "fetchedAtUtc": "2026-12-11T02:00:00Z",
+  "nextRefreshAllowedAtUtc": "2026-12-11T08:35:00Z",
+  "monthToDate": 139.40
+}`
+        },
+        transient_expired: {
+          title: "ARM 503 Error after last good snapshot exceeded 48h",
+          http: "200 OK (status: \"error\")",
+          ttl: "Backoff 5 min",
+          refresh: "Blocked for 15m cooldown",
+          note: "Stale fallback is strictly bounded to 48 hours so operators never mistake week-old spend for current figures. Message is a fixed sanitized string—never raw ARM stack traces.",
+          json: `{
+  "status": "error",
+  "message": "Azure Cost Management is temporarily unavailable. Try again shortly.",
+  "stale": false,
+  "nextRefreshAllowedAtUtc": "2026-12-11T08:15:00Z"
+}`
+        },
+        forbidden: {
+          title: "401 RBACAccessDenied or 403 AuthorizationFailed",
+          http: "200 OK (status: \"forbidden\")",
+          ttl: "Negative cache 15 min",
+          refresh: "Allowed after 15 min",
+          note: "Matched by ARM error.code first (so 401 RBACAccessDenied is handled accurately), then status code. Permission errors never fall back to stale figures.",
+          json: `{
+  "status": "forbidden",
+  "message": "The WebApp managed identity lacks Cost Management Reader access on this resource group.",
+  "nextRefreshAllowedAtUtc": "2026-12-11T08:15:00Z"
+}`
+        },
+        cost_disabled: {
+          title: "CSP cost visibility off or EA AccountCostDisabled",
+          http: "200 OK (status: \"cost_disabled\")",
+          ttl: "Negative cache 60 min",
+          refresh: "Allowed after 15 min",
+          note: "Covers both partner-managed CSP offers with cost visibility off and EA subscriptions with AccountCostDisabled. Avoids hammering ARM for a billing-policy block.",
+          json: `{
+  "status": "cost_disabled",
+  "message": "Cost data is not exposed for this Azure subscription offer or billing policy.",
+  "nextRefreshAllowedAtUtc": "2026-12-11T08:15:00Z"
+}`
+        }
+      };
+
+      const simOutput = document.getElementById("simOutput");
+      const simBtns = document.querySelectorAll("[data-sim]");
+      function renderSim(key) {
+        const s = SIM[key];
+        simOutput.innerHTML = `
+          <h3>${s.title}</h3>
+          <div class="kv-strip">
+            <div class="kv-box"><small>WebApp response</small><strong>${s.http}</strong></div>
+            <div class="kv-box"><small>Cache / backoff</small><strong>${s.ttl}</strong></div>
+            <div class="kv-box"><small>Manual refresh</small><strong>${s.refresh}</strong></div>
+          </div>
+          <p style="font-size:13.5px;color:var(--muted-fg);margin-bottom:12px">${s.note}</p>
+          <pre>${s.json}</pre>
+        `;
+      }
+      simBtns.forEach(btn => {
+        btn.addEventListener("click", () => {
+          simBtns.forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+          renderSim(btn.dataset.sim);
+        });
+      });
+      renderSim("ok");
+
+      // 05 Tri-state Bicep selector
+      const TRI = {
+        empty: [
+          { label: "App Settings (deploy.webapp.bicep)", badge: "info", badgeText: "Preserve", title: "Leaves NimBus__AzureCost__* untouched", body: "New deployments stay off because NimBus:AzureCost:Enabled defaults to false. Redeploying an existing site preserves any out-of-band NimBus__AzureCost__* settings via line 455." },
+          { label: "RBAC (roleAssignments.bicep)", badge: "info", badgeText: "No-op", title: "No Cost Management Reader created", body: "grantCostManagementReader = false. Incremental Bicep leaves existing role assignments as-is." },
+          { label: "CLI & Pipelines", badge: "ok", badgeText: "Default", title: "nb infra apply (flag omitted)", body: "Passes costVisibility='' to Bicep. Zero extra Azure permissions or firewall rules needed." }
+        ],
+        on: [
+          { label: "App Settings (deploy.webapp.bicep)", badge: "ok", badgeText: "Template-owned", title: "Writes Enabled=true + Sub + RG", body: "Adds NimBus__AzureCost__Enabled='true', SubscriptionId, and ResourceGroupName to templateManagedKeys so Bicep owns them." },
+          { label: "RBAC (roleAssignments.bicep)", badge: "ok", badgeText: "Assigned", title: "Grants Cost Management Reader on RG", body: "Assigns built-in role 72fafb9e-0641-4937-9268-a91bfd8191a3 scoped to resourceGroup() to the WebApp's System-Assigned Managed Identity." },
+          { label: "CLI & Pipelines", badge: "ok", badgeText: "Opt-in", title: "nb infra apply --cost-visibility on", body: "Also exposed on nb setup, pipelines/azure-pipelines-deploy.yml, and .github/workflows/deploy.yml." }
+        ],
+        off: [
+          { label: "App Settings (deploy.webapp.bicep)", badge: "warn", badgeText: "Explicitly off", title: "Writes Enabled=false (breaks latch)", body: "Adds NimBus__AzureCost__Enabled='false' to templateManagedKeys, overriding any previously preserved 'true' setting." },
+          { label: "RBAC cleanup (InfrastructureDeployer)", badge: "bad", badgeText: "Deleted by nb", title: "Removes Cost Management Reader role", body: "Because incremental Bicep never deletes omitted role assignments, nb infra apply --cost-visibility off explicitly deletes the deterministic role assignment." },
+          { label: "CLI & Pipelines", badge: "warn", badgeText: "Reversible", title: "nb infra apply --cost-visibility off", body: "WebApp immediately stops all ARM calls, hides Manage → Cost, and returns NotFoundPage on /Cost." }
+        ]
+      };
+
+      const triPanel = document.getElementById("triPanel");
+      const triBtns = document.querySelectorAll("[data-tri]");
+      function renderTri(mode) {
+        triPanel.innerHTML = TRI[mode].map(c => `
+          <article class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+              <span class="label" style="margin:0">${c.label}</span>
+              <span class="badge ${c.badge}">${c.badgeText}</span>
+            </div>
+            <h3>${c.title}</h3>
+            <p>${c.body}</p>
+          </article>
+        `).join("");
+      }
+      triBtns.forEach(btn => {
+        btn.addEventListener("click", () => {
+          triBtns.forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+          renderTri(btn.dataset.tri);
+        });
+      });
+      renderTri("empty");
+    })();
+  </script>
+</body>
+</html>
