@@ -77,7 +77,10 @@ public static class AzureCostCategories
             var s when s.Equals("Azure Cosmos DB", StringComparison.OrdinalIgnoreCase)
                 || s.Equals("SQL Database", StringComparison.OrdinalIgnoreCase) => Database,
             var s when s.Equals("Azure App Service", StringComparison.OrdinalIgnoreCase)
-                || s.Equals("Functions", StringComparison.OrdinalIgnoreCase) => Compute,
+                || s.Equals("Functions", StringComparison.OrdinalIgnoreCase)
+                || s.Equals("Azure Container Apps", StringComparison.OrdinalIgnoreCase)
+                || s.Equals("Container Instances", StringComparison.OrdinalIgnoreCase)
+                || s.Equals("Azure Kubernetes Service", StringComparison.OrdinalIgnoreCase) => Compute,
             var s when s.Equals("Log Analytics", StringComparison.OrdinalIgnoreCase)
                 || s.Equals("Azure Monitor", StringComparison.OrdinalIgnoreCase)
                 || s.Equals("Application Insights", StringComparison.OrdinalIgnoreCase) => Observability,
@@ -86,7 +89,8 @@ public static class AzureCostCategories
                 || s.Equals("Private Link", StringComparison.OrdinalIgnoreCase)
                 || s.Equals("Azure DNS", StringComparison.OrdinalIgnoreCase)
                 || s.Equals("Bandwidth", StringComparison.OrdinalIgnoreCase) => NetworkingSecurity,
-            var s when s.Equals("Storage", StringComparison.OrdinalIgnoreCase) => Storage,
+            var s when s.Equals("Storage", StringComparison.OrdinalIgnoreCase)
+                || s.Equals("Container Registry", StringComparison.OrdinalIgnoreCase) => Storage,
             _ => Other,
         };
     }

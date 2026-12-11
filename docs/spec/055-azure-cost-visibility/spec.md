@@ -122,38 +122,33 @@ The WebApp uses a dedicated typed `HttpClient` (`IAzureCostClient` / `AzureCostC
 https://management.azure.com/subscriptions/{subscriptionId}/resourceGroups/{escapedRgName}/providers/Microsoft.CostManagement
 ```
 
-#### Bounded query strategy (avoids high-cardinality pagination)
+#### Bounded query strategy (avoids throttling & high-cardinality pagination)
 
-Grouping `Daily × ResourceId` expands across every billed resource in the group (including private
-endpoints, DNS zones, alert rules and child resources) × 30+ days, frequently exceeding the
-Cost Management page size and risking silent truncation. Instead, a refresh runs **two small
-bounded usage queries** plus **one best-effort forecast query**:
+Azure Cost Management enforces tight per-entity (`x-ms-ratelimit-remaining-microsoft.costmanagement-entity-requests`)
+and per-clienttype (`x-ms-ratelimit-remaining-microsoft.costmanagement-clienttype-requests`) rate
+limits. Requests without a `ClientType` HTTP header fall into a tiny shared default bucket (~1–2
+requests) and throttle immediately on back-to-back calls. Therefore, every ARM request sets
+`ClientType: NimBus-WebApp`, and a refresh runs **one combined usage query** plus **one best-effort
+forecast query**:
 
-1. **Query 1 — Daily cost by service (required):**
-   - `POST {scope}/query?api-version=2023-11-01`
+1. **Query 1 — Combined daily usage & resource/service breakdown (required):**
+   - `POST {scope}/query?api-version=2023-11-01` (with `ClientType: NimBus-WebApp`)
    - `type`: `ActualCost` or `AmortizedCost`
    - `timeframe`: `Custom`, from `min(firstDayOfCurrentUtcMonth, utcToday - 29 days)` `00:00:00Z`
      through `utcToday` `23:59:59Z` (always 30–31 UTC days).
    - `dataset.granularity`: `Daily`
    - `dataset.aggregation`: `{ "totalCost": { "name": "PreTaxCost", "function": "Sum" } }`
-   - `dataset.grouping`: `[ { "type": "Dimension", "name": "ServiceName" } ]`
-   - Expected cardinality: ~5–15 services × 30–31 days (≤ 450 rows, single page). Produces daily
-     stacked series, trailing 30-day total, month-to-date total, settled-days total (§5.4), and
-     per-service rollups.
-
-2. **Query 2 — Resource breakdown (required):**
-   - `POST {scope}/query?api-version=2023-11-01`
-   - Same `type` and `PreTaxCost` aggregation, `dataset.granularity`: `None`,
-     `dataset.grouping`: `[ { "type": "Dimension", "name": "ResourceId" }, { "type": "Dimension", "name": "ServiceName" } ]`.
-   - Two tiny single-page requests (or one trailing-30-day request — see §13 item 1 for verifying
-     whether MTD per resource is worth the extra call vs. showing trailing 30-day resource share).
-     Expected cardinality: ~15–60 rows.
+   - `dataset.grouping`: `[ { "type": "Dimension", "name": "ResourceId" }, { "type": "Dimension", "name": "ServiceName" } ]`
+   - Expected cardinality: ~10–30 resources × 30–31 days (~300–900 rows, well within Azure's
+     5,000-row single page). Produces daily stacked series, trailing 30-day total, month-to-date
+     total, settled-days total (§5.4), per-service rollups, and trailing-30-day per-resource rollups
+     in a single HTTP call, halving `Microsoft.CostManagement/query` entity quota consumption.
    - If `nextLink` is returned on any query, re-POST the **same JSON request body** to `nextLink`,
      enforcing `Uri.Scheme == "https"` and `Uri.Host == "management.azure.com"`, up to a hard cap
      of 5 pages. If `nextLink` remains after page 5, set `truncated: true` on the snapshot rather
      than silently presenting incomplete totals.
 
-3. **Query 3 — Month-end forecast (best-effort):**
+2. **Query 2 — Month-end forecast (best-effort):**
    - `POST {scope}/forecast?api-version=2023-11-01`
    - Skipped on the last UTC day of the month (when no remaining forecast days exist; month-end
      forecast equals `monthToDate`).
@@ -182,10 +177,10 @@ API contracts use stable lowercase category IDs; the UI maps IDs to display labe
 |---|---|---|
 | `service_bus` | Service Bus | `Service Bus` |
 | `database` | Database | `Azure Cosmos DB`, `SQL Database` |
-| `compute` | Compute | `Azure App Service`, `Functions` |
+| `compute` | Compute | `Azure App Service`, `Functions`, `Azure Container Apps`, `Container Instances`, `Azure Kubernetes Service` |
 | `observability` | Observability | `Log Analytics`, `Azure Monitor`, `Application Insights` |
 | `networking_security` | Networking & Security | `Key Vault`, `Virtual Network`, `Private Link`, `Azure DNS`, `Bandwidth` |
-| `storage` | Storage | `Storage` |
+| `storage` | Storage | `Storage`, `Container Registry` |
 | `other` | Other | Everything else |
 
 ### 5.3 Dedicated 6-hour snapshot service, backoff, and stale fallback
@@ -208,7 +203,7 @@ state machine under a single lock / in-flight `Task`:
 | `forbidden` | `401` (`RBACAccessDenied`, `AuthenticationFailed`) or `403` (`AuthorizationFailed`) | **15 minutes** |
 | `cost_disabled` | `400` / `401` / `403` / `422` with `AccountCostDisabled`, CSP / unsupported-offer codes | **60 minutes** |
 | `provider_not_registered` | `409` / `400` `MissingSubscriptionRegistration` | **60 minutes** |
-| `throttled` | `429` — read `x-ms-ratelimit-microsoft.costmanagement-entity-retry-after`, `...-tenant-retry-after`, `...-client-retry-after`, and standard `Retry-After` (take the max) | Parsed header clamped to **5–60 minutes** (default 15m if absent) |
+| `throttled` | `429` — read `x-ms-ratelimit-microsoft.costmanagement-entity-retry-after`, `...-tenant-retry-after`, `...-clienttype-retry-after`, `...-client-retry-after`, and standard `Retry-After` (take the max) | Parsed header clamped to **5–60 minutes** (default 15m if absent) |
 | `error` | Transient `5xx`, timeout, network failure, parse/currency mismatch | **5 minutes** |
 
 - **Bounded stale fallback:** The service retains the last `ok` snapshot alongside its error/backoff
