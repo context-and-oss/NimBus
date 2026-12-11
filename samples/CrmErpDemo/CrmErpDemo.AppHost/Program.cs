@@ -3,7 +3,10 @@ using Aspire.Hosting.Dotnet;
 using Azure.Provisioning;
 using Azure.Provisioning.AppContainers;
 using Azure.Provisioning.ApplicationInsights;
+using Azure.Provisioning.Authorization;
+using Azure.Provisioning.Expressions;
 using Azure.Provisioning.OperationalInsights;
+using Azure.Provisioning.Roles;
 using Azure.Provisioning.Sql;
 using CrmErpDemo.AppHost;
 using Microsoft.Extensions.Configuration;
@@ -294,8 +297,13 @@ if (isPublish)
         .WithEnvironment("NimBus__PlatformType", typeof(CrmErpDemo.Contracts.CrmErpPlatformConfiguration).FullName!)
         .WithEnvironment("NimBus__PlatformAssembly", Path.GetFileName(crmErpContractsPath))
         // The WebApp keeps SignalR connections, simulation state and the agent registry
-        // in memory, so it must not scale out.
-        .PublishAsAzureContainerApp((_, app) => PinToOneReplica(app, LoadTestProfile.NimbusOps))
+        // in memory, so it must not scale out. Also wire Spec 055 Azure Cost Management
+        // visibility on the demo's own resource group (Site Owner only, 6h cache).
+        .PublishAsAzureContainerApp((infra, app) =>
+        {
+            PinToOneReplica(app, LoadTestProfile.NimbusOps);
+            WireAzureCostVisibility(infra, app);
+        })
         // Container Apps ingress forwards the client IP; the login rate limiter needs it.
         .WithEnvironment("RateLimiting__TrustForwardedForHeader", "true")
         // The event log view and latency metrics: the WebApp queries the component by its
@@ -791,5 +799,60 @@ static void ApplyShape(ContainerApp app, LoadTestProfile.AppShape shape)
     {
         foreach (var container in app.Template.Containers)
             container.Value!.Resources = new AppContainerResources { Cpu = cpu, Memory = shape.Memory! };
+    }
+}
+
+// Wires Spec 055 Azure Cost Management visibility for nimbus-ops in Azure Container Apps:
+// sets NimBus__AzureCost__* using ARM's subscription()/resourceGroup() functions and grants
+// resource-group-scoped Cost Management Reader to nimbus-ops's user-assigned identity.
+static void WireAzureCostVisibility(AzureResourceInfrastructure infra, ContainerApp app)
+{
+    const string costManagementReaderRoleId = "72fafb9e-0641-4937-9268-a91bfd8191a3";
+
+    foreach (var container in app.Template.Containers)
+    {
+        container.Value!.Env.Add(new ContainerAppEnvironmentVariable
+        {
+            Name = "NimBus__AzureCost__Enabled",
+            Value = "true",
+        });
+        container.Value.Env.Add(new ContainerAppEnvironmentVariable
+        {
+            Name = "NimBus__AzureCost__SubscriptionId",
+            Value = BicepFunction.GetSubscription().SubscriptionId,
+        });
+        container.Value.Env.Add(new ContainerAppEnvironmentVariable
+        {
+            Name = "NimBus__AzureCost__ResourceGroupName",
+            Value = BicepFunction.GetResourceGroup().Name,
+        });
+    }
+
+    var identityIdParam = infra.GetProvisionableResources()
+        .OfType<ProvisioningParameter>()
+        .FirstOrDefault(p => string.Equals(p.BicepIdentifier, "nimbus_ops_identity_outputs_id", StringComparison.OrdinalIgnoreCase));
+
+    if (identityIdParam is not null)
+    {
+        var existingIdentity = UserAssignedIdentity.FromExisting("nimbus_ops_identity_existing");
+        existingIdentity.Name = new FunctionCallExpression(
+            new IdentifierExpression("last"),
+            new FunctionCallExpression(
+                new IdentifierExpression("split"),
+                new IdentifierExpression(identityIdParam.BicepIdentifier),
+                new StringLiteralExpression("/")));
+        infra.Add(existingIdentity);
+
+        var roleDefId = BicepFunction.GetSubscriptionResourceId(
+            "Microsoft.Authorization/roleDefinitions",
+            costManagementReaderRoleId);
+
+        infra.Add(new RoleAssignment("nimbus_ops_cost_reader")
+        {
+            Name = BicepFunction.CreateGuid(BicepFunction.GetResourceGroup().Id, existingIdentity.Id, roleDefId),
+            RoleDefinitionId = roleDefId,
+            PrincipalId = existingIdentity.PrincipalId,
+            PrincipalType = RoleManagementPrincipalType.ServicePrincipal,
+        });
     }
 }
