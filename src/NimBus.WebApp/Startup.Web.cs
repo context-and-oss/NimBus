@@ -185,5 +185,6 @@ public partial class Startup
         // inbox can show and decide what was filed before MCP was switched off.
         Services.Approvals.ApprovalServiceCollectionExtensions.AddNimBusApprovals(services);
         services.AddTransient<IApprovalsApiController, ApprovalsImplementation>();
+        services.AddTransient<ICostApiController, CostImplementation>();
     }
 }
