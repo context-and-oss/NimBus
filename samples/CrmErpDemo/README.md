@@ -458,7 +458,7 @@ The nimbus-ops footer shows the NimBus version the images were built from: the A
 
 To measure NimBus on Azure Service Bus, deploy a separate load-test deployment instead of using this one: [Load testing on Azure](docs/load-testing.md#load-testing-on-azure).
 
-If your account can see more than one tenant, also set `Azure__TenantId`. The first deploy takes about 20 minutes. `flow-webhook-key` (the shared key for the Resolver's realtime Flow updates) and `demo-service-key` (the adapters' key for the CRM and ERP APIs) are generated and kept in the deployment state. Redeploying the same command updates the apps in place.
+If your account can see more than one tenant, also set `Azure__TenantId`. The first deploy takes about 20 minutes. `flow-webhook-key` (the shared key for the Resolver's realtime Flow updates), `demo-service-key` (the adapters' key for the CRM and ERP APIs) and `alert-webhook-signing-key` (the key each [alert webhook](#endpoint-alert-webhook-alerts-tab--your-receiver) secret is derived from) are generated and kept in the deployment state. Redeploying the same command updates the apps in place.
 
 Then create the Service Bus topology by starting the provisioner job once. Run it again after a deploy that changes the event catalog:
 
@@ -477,6 +477,16 @@ List the public URLs with:
 ```bash
 az containerapp list -g rg-crmerp-demo --query "[?properties.configuration.ingress.external].properties.configuration.ingress.fqdn" -o tsv
 ```
+
+### Turn on the operator MCP endpoint
+
+nimbus-ops serves the operator MCP endpoint at `/mcp` only when the deploy names the Entra MCP app registration ([set-up](../../docs/mcp-server.md)). Add it to the same command:
+
+```bash
+Parameters__ops_mcp_tenant_id=<tenant id> Parameters__ops_mcp_client_id=<client id of the MCP registration> aspire deploy …
+```
+
+Agents then sign in with Entra, or with an MCP agent API key once an Owner turns keys on under **Settings → MCP access**. The values are kept in the deployment state. Without them, `/mcp` is not mapped and **Settings → MCP access** shows *Not set up*.
 
 ### Give the enrichment agent its key
 
@@ -678,7 +688,7 @@ machine.
    one signed POST with the endpoint, event and session ids. Further failures within the five
    minutes send nothing.
 
-The Azure deployment leaves alert webhooks off.
+The Azure deployment turns alert webhooks on with its generated `alert-webhook-signing-key` and calls only public `https` receivers.
 
 ### Failure reasons (Integration Intelligence showcase)
 
