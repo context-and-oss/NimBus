@@ -33,7 +33,7 @@ public partial class EventImplementation
         }
         catch (Exception e)
         {
-            LogEventMessageNotFound(logger, eventId, messageId, e.Message);
+            LogEventMessageNotFound(logger, e, ForLog(eventId), ForLog(messageId));
             return new NotFoundObjectResult("Event Message not found");
         }
     }
@@ -61,7 +61,7 @@ public partial class EventImplementation
         }
         catch (Exception e)
         {
-            LogUnresolvedFailedNotFound(logger, endpointId, eventId, sessionId, e.Message);
+            LogUnresolvedFailedNotFound(logger, e, ForLog(endpointId), ForLog(eventId), ForLog(sessionId));
             return new NotFoundObjectResult("Unresolved failed not found");
         }
     }
@@ -122,7 +122,7 @@ public partial class EventImplementation
         }
         catch (Exception e)
         {
-            LogEventNotFound(logger, endpoint, id, e.Message);
+            LogEventNotFound(logger, e, ForLog(endpoint), ForLog(id));
             return new NotFoundObjectResult("Event not found");
         }
     }
@@ -188,7 +188,7 @@ public partial class EventImplementation
         }
         catch (Exception e)
         {
-            LogGetEventDetailsIdAsync(logger, e.Message);
+            LogGetEventDetailsIdAsync(logger, e, ForLog(endpoint), ForLog(id));
         }
 
         return await RedactDetailsForNonPiiReadersAsync(eventDetails);
@@ -226,7 +226,7 @@ public partial class EventImplementation
         }
         catch (Exception e)
         {
-            LogGetEventDetailsLogsIdAsync(logger, e.Message);
+            LogGetEventDetailsLogsIdAsync(logger, e, ForLog(endpointId), ForLog(id));
         }
 
         if (!await authorizationService.CanReadPiiAsync())
@@ -257,7 +257,7 @@ public partial class EventImplementation
         }
         catch (Exception e)
         {
-            LogGetEventDetailsHistoryIdAsync(logger, e.Message);
+            LogGetEventDetailsHistoryIdAsync(logger, e, ForLog(endpointId), ForLog(id));
         }
 
         if (!await authorizationService.CanReadPiiAsync())
@@ -429,7 +429,7 @@ public partial class EventImplementation
         }
         catch (Exception e)
         {
-            LogGetLatestEventRequestPayloadFailedForEventId(logger, eventId, e.Message);
+            LogGetLatestEventRequestPayloadFailedForEventId(logger, e, ForLog(eventId));
             return null;
         }
     }
@@ -443,14 +443,14 @@ public partial class EventImplementation
     internal static MessageEntity? LatestRequestMessageWithPayload(IEnumerable<MessageEntity> history, string endpointId) =>
         OperatorCommandCoordinator.LatestRequestMessageWithPayload(history, endpointId);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Event Message not found. EventId: {EventId}, MessageId: {MessageId}, Ex: {Exception}")]
-    private static partial void LogEventMessageNotFound(ILogger logger, string eventId, string messageId, string exception);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Event Message not found. EventId: {EventId}, MessageId: {MessageId}")]
+    private static partial void LogEventMessageNotFound(ILogger logger, Exception exception, string eventId, string messageId);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Unresolved failed not found. EndpointId: {EndpointId}, EventId: {EventId}, SessionId: {SessionId}, Ex: {Exception}")]
-    private static partial void LogUnresolvedFailedNotFound(ILogger logger, string endpointId, string eventId, string sessionId, string exception);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Unresolved failed not found. EndpointId: {EndpointId}, EventId: {EventId}, SessionId: {SessionId}")]
+    private static partial void LogUnresolvedFailedNotFound(ILogger logger, Exception exception, string endpointId, string eventId, string sessionId);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Event not found. EndpointId: {EndpointId}, EventId: {EventId}, Ex: {Exception}")]
-    private static partial void LogEventNotFound(ILogger logger, string endpointId, string eventId, string exception);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Event not found. EndpointId: {EndpointId}, EventId: {EventId}")]
+    private static partial void LogEventNotFound(ILogger logger, Exception exception, string endpointId, string eventId);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Failed message found. EventId: {EventId}, MessageId: {MessageId}, Endpoint: {Endpoint}, MessageType: {MessageType}")]
     private static partial void LogFailedMessageFound(ILogger logger, string eventId, string messageId, string endpoint, Core.Messages.MessageType messageType);
@@ -458,15 +458,15 @@ public partial class EventImplementation
     [LoggerMessage(Level = LogLevel.Information, Message = "Message found in deadletter. EventId: {EventId}, MessageId: {MessageId}, Endpoint: {Endpoint}, MessageType: {MessageType}")]
     private static partial void LogMessageFoundInDeadletter(ILogger logger, string eventId, string messageId, string endpoint, Core.Messages.MessageType messageType);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "GetEventDetailsIdAsync: {Exception}")]
-    private static partial void LogGetEventDetailsIdAsync(ILogger logger, string exception);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "GetEventDetailsIdAsync failed. EndpointId: {EndpointId}, EventId: {EventId}")]
+    private static partial void LogGetEventDetailsIdAsync(ILogger logger, Exception exception, string endpointId, string eventId);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "GetEventDetailsLogsIdAsync: {Exception}")]
-    private static partial void LogGetEventDetailsLogsIdAsync(ILogger logger, string exception);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "GetEventDetailsLogsIdAsync failed. EndpointId: {EndpointId}, EventId: {EventId}")]
+    private static partial void LogGetEventDetailsLogsIdAsync(ILogger logger, Exception exception, string endpointId, string eventId);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "GetEventDetailsHistoryIdAsync: {Exception}")]
-    private static partial void LogGetEventDetailsHistoryIdAsync(ILogger logger, string exception);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "GetEventDetailsHistoryIdAsync failed. EndpointId: {EndpointId}, EventId: {EventId}")]
+    private static partial void LogGetEventDetailsHistoryIdAsync(ILogger logger, Exception exception, string endpointId, string eventId);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "GetLatestEventRequestPayload failed for EventId {EventId}: {Exception}")]
-    private static partial void LogGetLatestEventRequestPayloadFailedForEventId(ILogger logger, string eventId, string exception);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "GetLatestEventRequestPayload failed for EventId {EventId}.")]
+    private static partial void LogGetLatestEventRequestPayloadFailedForEventId(ILogger logger, Exception exception, string eventId);
 }

@@ -1,6 +1,9 @@
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NimBus.MessageStore;
 using NimBus.WebApp.Services;
 using NimBus.WebApp.Services.IntegrationIntelligence;
@@ -13,13 +16,44 @@ namespace NimBus.WebApp.Controllers;
 [ApiExplorerSettings(IgnoreApi = true)]
 [Route("api/admin/failure-intelligence")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class IntelligenceSettingsController(
-    IEndpointAuthorizationService authorization,
-    IAuditLogService audit,
-    IIntelligenceSettingsStore store,
-    IntelligenceSettingsSnapshot snapshot,
-    IAntiforgery antiforgery) : ControllerBase
+public sealed partial class IntelligenceSettingsController : ControllerBase
 {
+    private readonly IEndpointAuthorizationService authorization;
+    private readonly IAuditLogService audit;
+    private readonly IIntelligenceSettingsStore store;
+    private readonly IntelligenceSettingsSnapshot snapshot;
+    private readonly IAntiforgery antiforgery;
+    private readonly ILogger _logger;
+
+    /// <summary>Creates the intelligence settings controller.</summary>
+    public IntelligenceSettingsController(
+        IEndpointAuthorizationService authorization,
+        IAuditLogService audit,
+        IIntelligenceSettingsStore store,
+        IntelligenceSettingsSnapshot snapshot,
+        IAntiforgery antiforgery)
+        : this(authorization, audit, store, snapshot, antiforgery, NullLogger<IntelligenceSettingsController>.Instance)
+    {
+    }
+
+    /// <summary>Creates the intelligence settings controller with diagnostic logging.</summary>
+    [ActivatorUtilitiesConstructor]
+    public IntelligenceSettingsController(
+        IEndpointAuthorizationService authorization,
+        IAuditLogService audit,
+        IIntelligenceSettingsStore store,
+        IntelligenceSettingsSnapshot snapshot,
+        IAntiforgery antiforgery,
+        ILogger<IntelligenceSettingsController>? logger)
+    {
+        this.authorization = authorization;
+        this.audit = audit;
+        this.store = store;
+        this.snapshot = snapshot;
+        this.antiforgery = antiforgery;
+        _logger = logger ?? NullLogger<IntelligenceSettingsController>.Instance;
+    }
+
     [HttpGet]
     public async Task<IActionResult> Get(CancellationToken cancellationToken)
     {
@@ -29,7 +63,11 @@ public sealed class IntelligenceSettingsController(
             var saved = await store.ReadAsync(cancellationToken);
             return Ok(State(saved, antiforgery.GetAndStoreTokens(HttpContext).RequestToken));
         }
-        catch (Exception) { return StatusCode(503, new { code = "SettingsUnavailable" }); }
+        catch (Exception ex)
+        {
+            LogReadSettingsFailed(_logger, ex);
+            return StatusCode(503, new { code = "SettingsUnavailable" });
+        }
     }
 
     [HttpPut]
@@ -63,9 +101,10 @@ public sealed class IntelligenceSettingsController(
             outcome = "Saved";
             return Ok(State(document, antiforgery.GetAndStoreTokens(HttpContext).RequestToken));
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             outcome = "Unavailable";
+            LogSaveSettingsFailed(_logger, ex);
             return StatusCode(503, new { code = "SettingsUnavailable" });
         }
         finally
@@ -76,9 +115,22 @@ public sealed class IntelligenceSettingsController(
                 await audit.LogAuditAsync(MessageAuditType.UpdateIntelligenceSettings, HttpContext, denied,
                     data: "{\"outcome\":\"" + outcome + "\"}", cancellationToken: auditTimeout.Token).WaitAsync(auditTimeout.Token);
             }
-            catch (Exception) { /* Audit is best-effort; never retry a committed settings write. */ }
+            catch (Exception ex)
+            {
+                // Audit is best-effort; never retry a committed settings write.
+                LogSettingsAuditFailed(_logger, ex, outcome);
+            }
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Failed to read failure intelligence settings; returning 503.")]
+    private static partial void LogReadSettingsFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Failed to save failure intelligence settings; returning 503.")]
+    private static partial void LogSaveSettingsFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to record audit entry for failure intelligence settings update (Outcome:{Outcome}).")]
+    private static partial void LogSettingsAuditFailed(ILogger logger, Exception exception, string outcome);
 
     private object State(IntelligenceSettingsDocument? saved, string? csrfToken) => new
     {

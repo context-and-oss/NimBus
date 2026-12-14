@@ -78,12 +78,12 @@ public sealed partial class HandoffSettlementService : IHandoffSettlementService
         // gone" — let them propagate to a 500 so the caller can retry.
         catch (EndpointNotFoundException e)
         {
-            LogHandoffSettleEndpointEventNotFound(_logger, endpointId, eventId, e.Message);
+            LogHandoffSettleEndpointEventNotFound(_logger, e, endpointId, eventId);
             return new NotFoundObjectResult("Event not found");
         }
         catch (CosmosException e) when (e.StatusCode == HttpStatusCode.NotFound)
         {
-            LogHandoffSettleEventContainerNotFound(_logger, endpointId, eventId, e.Message);
+            LogHandoffSettleEventContainerNotFound(_logger, e, endpointId, eventId);
             return new NotFoundObjectResult("Event not found");
         }
 
@@ -150,11 +150,11 @@ public sealed partial class HandoffSettlementService : IHandoffSettlementService
     private static string ForLog(string? value)
         => (value ?? string.Empty).Replace('\r', ' ').Replace('\n', ' ');
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Handoff settle: endpoint/event not found. EndpointId: {EndpointId}, EventId: {EventId}, Ex: {Exception}")]
-    private static partial void LogHandoffSettleEndpointEventNotFound(ILogger logger, string endpointId, string eventId, string exception);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Handoff settle: endpoint/event not found. EndpointId: {EndpointId}, EventId: {EventId}")]
+    private static partial void LogHandoffSettleEndpointEventNotFound(ILogger logger, Exception exception, string endpointId, string eventId);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Handoff settle: event container not found. EndpointId: {EndpointId}, EventId: {EventId}, Ex: {Exception}")]
-    private static partial void LogHandoffSettleEventContainerNotFound(ILogger logger, string endpointId, string eventId, string exception);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Handoff settle: event container not found. EndpointId: {EndpointId}, EventId: {EventId}")]
+    private static partial void LogHandoffSettleEventContainerNotFound(ILogger logger, Exception exception, string endpointId, string eventId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Handoff settle rejected: event is not a pending handoff. EndpointId: {EndpointId}, EventId: {EventId}, Status: {Status}, SubStatus: {SubStatus}")]
     private static partial void LogHandoffSettleRejectedEventIsNot(ILogger logger, string endpointId, string eventId, ResolutionStatus status, string subStatus);
