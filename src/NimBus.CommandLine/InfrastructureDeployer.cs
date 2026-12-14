@@ -65,6 +65,30 @@ internal sealed class InfrastructureDeployer
             _ = SqlEntraAdministrator.ParseOption(options.SqlEntraAdmin);
         }
 
+        if (!string.IsNullOrWhiteSpace(options.VnetAddressPrefix) && !options.CreateNetwork)
+        {
+            throw new CommandException("--vnet-address-prefix requires --create-network.");
+        }
+
+        if (options.CreateNetwork)
+        {
+            _ = AzureBootstrapService.ComputeStarterNetworkPrefixes(options.VnetAddressPrefix);
+            if (!provisionsSql)
+            {
+                throw new CommandException("--create-network applies only with --storage-provider sqlserver --sql-mode provision.");
+            }
+
+            if (explicitNetwork.Mode == NetworkModeChoice.Private)
+            {
+                throw new CommandException("--create-network cannot be combined with --network-mode private. Private deployments use customer-owned subnets.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(explicitNetwork.ResolverSubnetId) || !string.IsNullOrWhiteSpace(explicitNetwork.WebAppSubnetId))
+            {
+                throw new CommandException("--create-network cannot be combined with --resolver-subnet-id or --webapp-subnet-id.");
+            }
+        }
+
         NetworkSelection.ValidateSyntax(explicitNetwork, appSubnetsInPublicMode: provisionsSql);
         if (!string.IsNullOrWhiteSpace(options.ServiceBusNamespaceName))
         {
@@ -76,6 +100,12 @@ internal sealed class InfrastructureDeployer
         _ = ResourceNaming.NormalizeFuncStorageAccountName(options.FuncStorageAccountName);
 
         await _az.EnsureLoggedInAsync(cancellationToken).ConfigureAwait(false);
+
+        if (options.CreateResourceGroup)
+        {
+            var bootstrap = new AzureBootstrapService(_az);
+            await bootstrap.EnsureResourceGroupAsync(options.ResourceGroupName, options.Location, cancellationToken).ConfigureAwait(false);
+        }
 
         // Provider registration is subscription-scoped, so an RG-scoped pipeline
         // identity cannot perform it — and nothing in the bicep deploys Event Grid
@@ -165,6 +195,11 @@ internal sealed class InfrastructureDeployer
         // A provisioned SQL server in public mode admits only the apps' subnets.
         // Subnets not given now come from the record, including a private one
         // the deployment is leaving.
+        if (options.CreateNetwork && networkMode == NetworkModeChoice.Private)
+        {
+            throw new CommandException("--create-network cannot be used on a private deployment. Private deployments use customer-owned subnets.");
+        }
+
         var publicSqlNetwork = provisionsSql && networkMode == NetworkModeChoice.Public;
         if (publicSqlNetwork)
         {
@@ -173,6 +208,22 @@ internal sealed class InfrastructureDeployer
                 ResolverSubnetId = network.ResolverSubnetId ?? stored?.Network.ResolverSubnetId,
                 WebAppSubnetId = network.WebAppSubnetId ?? stored?.Network.WebAppSubnetId,
             };
+
+            if (options.CreateNetwork)
+            {
+                var (createdResolverSubnetId, createdWebAppSubnetId) = await DeployStarterNetworkAsync(
+                    options,
+                    names,
+                    resolverPlan,
+                    options.Location ?? resourceGroup.Location,
+                    cancellationToken).ConfigureAwait(false);
+
+                network = network with
+                {
+                    ResolverSubnetId = createdResolverSubnetId,
+                    WebAppSubnetId = createdWebAppSubnetId,
+                };
+            }
         }
 
         NetworkSelection.ValidateOptions(network, appSubnetsInPublicMode: provisionsSql);
@@ -2034,6 +2085,62 @@ internal sealed class InfrastructureDeployer
 
     private static string DescribeReferences(IEnumerable<(string Setting, string Status)> references) =>
         string.Join(", ", references.Select(reference => $"{reference.Setting}: {reference.Status}"));
+
+    private async Task<(string ResolverSubnetId, string WebAppSubnetId)> DeployStarterNetworkAsync(
+        InfrastructureOptions options,
+        DeploymentNames names,
+        ResolverPlanChoice resolverPlan,
+        string? location,
+        CancellationToken cancellationToken)
+    {
+        var (vnetPrefix, resolverSubnetPrefix, webAppSubnetPrefix) = AzureBootstrapService.ComputeStarterNetworkPrefixes(options.VnetAddressPrefix);
+        var planName = resolverPlan == ResolverPlanChoice.ElasticPremium ? "ElasticPremium" : "FlexConsumption";
+
+        var args = new List<string>
+        {
+            "deployment", "group", "create",
+            "--resource-group", options.ResourceGroupName,
+            "--template-file", _context.NetworkBicepPath,
+            "--parameters",
+            $"solutionId={names.SolutionId}",
+            $"environment={names.Environment}",
+            $"resolverPlan={planName}",
+            $"vnetAddressPrefix={vnetPrefix}",
+            $"resolverSubnetPrefix={resolverSubnetPrefix}",
+            $"webAppSubnetPrefix={webAppSubnetPrefix}",
+            "--query", "properties.outputs",
+            "--output", "json",
+        };
+
+        if (!string.IsNullOrWhiteSpace(location))
+        {
+            args.Insert(args.IndexOf("--query"), $"locationParam={location}");
+        }
+
+        CliOutput.WriteLine(
+            $"Deploying starter VNet 'vnet-{names.SolutionId}-{names.Environment}' ({vnetPrefix}) with delegated subnets and NAT Gateway...");
+
+        using var outputs = await _az.CaptureJsonAsync(
+            args,
+            cancellationToken,
+            $"Failed to deploy starter network template '{_context.NetworkBicepPath}'.").ConfigureAwait(false);
+
+        var root = outputs.RootElement;
+        var resolverSubnetId = root.TryGetProperty("resolverSubnetId", out var resProp) && resProp.TryGetProperty("value", out var resVal)
+            ? resVal.GetString()
+            : null;
+        var webAppSubnetId = root.TryGetProperty("webAppSubnetId", out var webProp) && webProp.TryGetProperty("value", out var webVal)
+            ? webVal.GetString()
+            : null;
+
+        if (string.IsNullOrWhiteSpace(resolverSubnetId) || string.IsNullOrWhiteSpace(webAppSubnetId))
+        {
+            throw new CommandException(
+                "Starter network deployment did not return 'resolverSubnetId' and 'webAppSubnetId' outputs.");
+        }
+
+        return (resolverSubnetId, webAppSubnetId);
+    }
 
     private sealed record ServiceBusDeployment(string? Sku, int? Capacity, string? NamespaceName);
 

@@ -30,6 +30,7 @@ internal sealed record CommandContext(string? RepositoryRoot)
     public string DeployDirectory => Path.Combine(AssetsRoot, "deploy");
     public string CoreBicepPath => Path.Combine(DeployDirectory, "bicep", "deploy.core.bicep");
     public string WebAppBicepPath => Path.Combine(DeployDirectory, "bicep", "deploy.webapp.bicep");
+    public string NetworkBicepPath => Path.Combine(DeployDirectory, "bicep", "deploy.network.bicep");
 
     /// <summary>
     /// The application projects exist only in a clone. Building from source is now the
@@ -229,7 +230,10 @@ internal sealed record InfrastructureOptions(
     KeyVaultDeployment? KeyVault = null,
     string? SqlEntraAdmin = null,
     bool SqlEntraOnly = false,
-    bool? CostVisibility = null);
+    bool? CostVisibility = null,
+    bool CreateResourceGroup = false,
+    bool CreateNetwork = false,
+    string? VnetAddressPrefix = null);
 
 internal enum StorageProviderChoice
 {

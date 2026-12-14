@@ -50,6 +50,15 @@ internal static class InfraCommands
                 var costVisibility = applyCommand.Option($"{CostVisibilitySelection.Option} <MODE>",
                     "on | off. Optional Azure Cost Management visibility in the WebApp (Site Owner only, 6h cache). 'on' enables it and grants resource-group Cost Management Reader; 'off' disables it and removes the role assignment. Omitting keeps existing settings (off on new deployments).",
                     CommandOptionType.SingleValue);
+                var createResourceGroup = applyCommand.Option("--create-resource-group",
+                    "Create the target Azure resource group in --location if it does not exist yet.",
+                    CommandOptionType.NoValue);
+                var createNetwork = applyCommand.Option("--create-network",
+                    "With --storage-provider sqlserver --sql-mode provision (public mode): deploy a starter VNet, two delegated subnets with Microsoft.Sql service endpoints, and a NAT Gateway.",
+                    CommandOptionType.NoValue);
+                var vnetAddressPrefix = applyCommand.Option("--vnet-address-prefix <CIDR>",
+                    "With --create-network: IPv4 CIDR block (/8 through /23) for the starter VNet (default: 10.42.0.0/22).",
+                    CommandOptionType.SingleValue);
 
                 applyCommand.OnExecuteAsync(async cancellationToken =>
                 {
@@ -110,7 +119,10 @@ internal static class InfraCommands
                         KeyVault: keyVault,
                         SqlEntraAdmin: sqlEntraAdmin.Value(),
                         SqlEntraOnly: sqlEntraOnly.HasValue(),
-                        CostVisibility: costVisibilityValue);
+                        CostVisibility: costVisibilityValue,
+                        CreateResourceGroup: createResourceGroup.HasValue(),
+                        CreateNetwork: createNetwork.HasValue(),
+                        VnetAddressPrefix: vnetAddressPrefix.Value());
 
                     await deployer.ApplyAsync(options, cancellationToken).ConfigureAwait(false);
                     return 0;

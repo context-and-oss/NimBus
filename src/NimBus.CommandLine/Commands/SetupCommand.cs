@@ -1,9 +1,5 @@
 using McMaster.Extensions.CommandLineUtils;
-using NimBus.Core.Events;
-using NimBus.Core;
-using NimBus.MessageStore;
 using Spectre.Console;
-using CoreAsyncApiFormat = NimBus.Core.Events.AsyncApiFormat;
 using static NimBus.CommandLine.CliHelpers;
 
 namespace NimBus.CommandLine.Commands;
@@ -15,12 +11,20 @@ internal static class SetupCommand
     {
         app.Command("setup", setupCommand =>
         {
-            setupCommand.Description = "Run infrastructure deployment, topology provisioning, and app deployment in sequence.";
+            setupCommand.Description = "Run infrastructure deployment, topology provisioning, app deployment, and optional auth bootstrap in sequence. Runs interactively when required options are omitted on a terminal.";
             setupCommand.HelpOption(inherited: true);
 
-            var solutionId = setupCommand.Option("--solution-id <ID>", "Solution identifier used in Azure resource names.", CommandOptionType.SingleValue).IsRequired();
-            var environment = setupCommand.Option("--environment <NAME>", "Environment name used in Azure resource names.", CommandOptionType.SingleValue).IsRequired();
-            var resourceGroup = setupCommand.Option("--resource-group <NAME>", "Azure resource group name.", CommandOptionType.SingleValue).IsRequired();
+            var solutionId = setupCommand.Option("--solution-id <ID>", "Solution identifier used in Azure resource names.", CommandOptionType.SingleValue);
+            var environment = setupCommand.Option("--environment <NAME>", "Environment name used in Azure resource names.", CommandOptionType.SingleValue);
+            var resourceGroup = setupCommand.Option("--resource-group <NAME>", "Azure resource group name.", CommandOptionType.SingleValue);
+            var interactive = setupCommand.Option("-i|--interactive", "Launch the interactive setup wizard even when required options are provided.", CommandOptionType.NoValue);
+            var assumeYes = Confirmation.AddYesOption(setupCommand);
+            var createResourceGroup = setupCommand.Option("--create-resource-group", "Create the target Azure resource group in --location if it does not exist yet.", CommandOptionType.NoValue);
+            var createNetwork = setupCommand.Option("--create-network", "With --storage-provider sqlserver --sql-mode provision (public mode): deploy a starter VNet, two delegated subnets with Microsoft.Sql service endpoints, and a NAT Gateway.", CommandOptionType.NoValue);
+            var vnetAddressPrefix = setupCommand.Option("--vnet-address-prefix <CIDR>", "With --create-network: IPv4 CIDR block (/8 through /23) for the starter VNet (default: 10.42.0.0/22).", CommandOptionType.SingleValue);
+            var auth = setupCommand.Option("--auth <MODE>", "WebApp sign-in bootstrap: none (default) | entra-auto (creates single-tenant Entra app with secretless Managed Identity FIC) | identity (SQL Server username/password).", CommandOptionType.SingleValue);
+            var adminUserOid = setupCommand.Option("--admin-user-oid <OID>", "With --auth entra-auto: Entra user object ID to grant initial Site Owner access. Repeatable. Defaults to the signed-in user.", CommandOptionType.MultipleValue);
+            var adminGroupOid = setupCommand.Option("--admin-group-oid <OID>", "With --auth entra-auto: Entra group object ID whose members become initial Site Owners. Repeatable.", CommandOptionType.MultipleValue);
             var repoRoot = setupCommand.Option("--repo-root <PATH>", "Repository root for a source build. Implies --from-source.", CommandOptionType.SingleValue);
             var setupFromSource = setupCommand.Option("--from-source", "Build the applications from a repository clone instead of deploying the published release artifacts.", CommandOptionType.NoValue);
             var location = setupCommand.Option("--location <AZURE-REGION>", "Azure region for new resources. Defaults to the resource group's region; existing resources keep theirs.", CommandOptionType.SingleValue);
@@ -63,27 +67,143 @@ internal static class SetupCommand
 
             setupCommand.OnExecuteAsync(async cancellationToken =>
             {
-                var context = CommandContext.Create(repoRoot.Value());
                 var az = new AzureCliRunner();
+                var secrets = DeploymentSecrets.Load();
+
+                var missingRequired = !solutionId.HasValue() || !environment.HasValue() || !resourceGroup.HasValue();
+                var runInteractive = interactive.HasValue() || (missingRequired && Confirmation.IsInteractive());
+
+                if (interactive.HasValue() && !Confirmation.IsInteractive())
+                {
+                    throw new CommandException("--interactive requires an interactive terminal. Supply --solution-id, --environment, and --resource-group for non-interactive runs.");
+                }
+
+                if (!runInteractive && missingRequired)
+                {
+                    var missing = new List<string>();
+                    if (!solutionId.HasValue()) missing.Add("--solution-id");
+                    if (!environment.HasValue()) missing.Add("--environment");
+                    if (!resourceGroup.HasValue()) missing.Add("--resource-group");
+                    throw new CommandException(
+                        $"Missing required option(s): {string.Join(", ", missing)}. Pass them explicitly or run 'nb setup' in an interactive terminal.");
+                }
+
+                var effectiveSolutionId = solutionId.Value();
+                var effectiveEnvironment = environment.Value();
+                var effectiveResourceGroup = resourceGroup.Value();
+                var effectiveLocation = location.Value();
+                var effectiveCreateRg = createResourceGroup.HasValue();
+                var effectiveCreateNetwork = createNetwork.HasValue();
+                var effectiveVnetPrefix = vnetAddressPrefix.Value();
+                var effectiveStorageProvider = setupStorageProvider.HasValue() ? ParseStorageProvider(setupStorageProvider.Value()) : (StorageProviderChoice?)null;
+                var effectiveSqlMode = setupSqlMode.HasValue() ? ParseSqlMode(setupSqlMode.Value()) : (SqlProvisioningMode?)null;
+                var effectiveAuthMode = auth.HasValue() ? EntraAuthSetupService.ParseAuthMode(auth.Value()) : (SetupAuthMode?)null;
+                var effectiveIdentityEmail = setupIdentityAdminEmail.Value();
+                var effectiveIdentityPassword = secrets.IdentityAdminPassword;
+                var effectiveSqlConnectionString = secrets.SqlConnectionString;
+                var effectivePackage = setupPackage.Value();
+                var effectiveFeed = setupFeed.Value();
+                var setupNetwork = setupNetworkOptions.Build();
+
+                if (runInteractive)
+                {
+                    var wizard = new SetupWizard(az);
+                    var plan = await wizard.RunAsync(
+                        new SetupWizardDefaults(
+                            SolutionId: effectiveSolutionId,
+                            Environment: effectiveEnvironment,
+                            ResourceGroupName: effectiveResourceGroup,
+                            Location: effectiveLocation,
+                            CreateResourceGroup: effectiveCreateRg,
+                            StorageProvider: effectiveStorageProvider,
+                            SqlMode: effectiveSqlMode,
+                            CreateNetwork: effectiveCreateNetwork,
+                            VnetAddressPrefix: effectiveVnetPrefix,
+                            ResolverSubnetId: setupNetwork.ResolverSubnetId,
+                            WebAppSubnetId: setupNetwork.WebAppSubnetId,
+                            AuthMode: effectiveAuthMode,
+                            IdentityAdminEmail: effectiveIdentityEmail,
+                            IdentityAdminPassword: effectiveIdentityPassword,
+                            SqlConnectionString: effectiveSqlConnectionString,
+                            PlatformPackage: effectivePackage,
+                            PlatformFeed: effectiveFeed,
+                            AssumeYes: assumeYes.HasValue()),
+                        cancellationToken).ConfigureAwait(false);
+
+                    if (!plan.Confirmed)
+                    {
+                        CliOutput.WriteLine("Deployment cancelled.");
+                        return 1;
+                    }
+
+                    effectiveSolutionId = plan.SolutionId;
+                    effectiveEnvironment = plan.Environment;
+                    effectiveResourceGroup = plan.ResourceGroupName;
+                    effectiveLocation = plan.Location;
+                    effectiveCreateRg = plan.CreateResourceGroup;
+                    effectiveStorageProvider = plan.StorageProvider;
+                    effectiveSqlMode = plan.SqlMode;
+                    effectiveCreateNetwork = plan.CreateNetwork;
+                    effectiveVnetPrefix = plan.VnetAddressPrefix;
+                    setupNetwork = setupNetwork with
+                    {
+                        ResolverSubnetId = plan.ResolverSubnetId ?? setupNetwork.ResolverSubnetId,
+                        WebAppSubnetId = plan.WebAppSubnetId ?? setupNetwork.WebAppSubnetId,
+                    };
+                    effectiveAuthMode = plan.AuthMode;
+                    effectiveIdentityEmail = plan.IdentityAdminEmail;
+                    effectiveIdentityPassword = plan.IdentityAdminPassword;
+                    effectiveSqlConnectionString = plan.SqlConnectionString;
+                    effectivePackage = plan.PlatformPackage;
+                    effectiveFeed = plan.PlatformFeed;
+                }
+
+                var providerChoice = effectiveStorageProvider ?? StorageProviderChoice.Cosmos;
+                var sqlProvisioningMode = effectiveSqlMode ?? SqlProvisioningMode.Provision;
+                var authMode = effectiveAuthMode ?? (!string.IsNullOrWhiteSpace(effectiveIdentityEmail) ? SetupAuthMode.Identity : SetupAuthMode.None);
+
+                var context = CommandContext.Create(repoRoot.Value());
                 // Parse the capacity and network options before the platform package
                 // download so a malformed value fails before any network work.
                 var setupResolverMaxSessionsValue = PlanSelection.ParseResolverMaxSessionsOption(setupResolverMaxSessions.Value());
                 var setupResolverMaxInstancesValue = PlanSelection.ParseResolverMaxInstancesOption(setupResolverMaxInstances.Value());
                 var setupResolverAlwaysReadyValue = PlanSelection.ParseResolverAlwaysReadyOption(setupResolverAlwaysReady.Value());
-                var setupNetwork = setupNetworkOptions.Build();
                 var setupServiceBusCapacity = setupNetworkOptions.ServiceBusCapacity;
                 var setupDnsWait = setupNetworkOptions.DnsWait;
-                var setupProvisionsSql = ParseStorageProvider(setupStorageProvider.Value()) == StorageProviderChoice.SqlServer
-                    && ParseSqlMode(setupSqlMode.Value()) == SqlProvisioningMode.Provision;
+                var setupProvisionsSql = providerChoice == StorageProviderChoice.SqlServer
+                    && sqlProvisioningMode == SqlProvisioningMode.Provision;
                 NetworkSelection.ValidateSyntax(setupNetwork, appSubnetsInPublicMode: setupProvisionsSql);
-                var setupDeploymentSecrets = DeploymentSecrets.Load();
-                var setupAlertMail = setupAlertMailOptions.Build(setupDeploymentSecrets);
-                var setupAlertWebhook = setupAlertWebhookOptions.Build(setupDeploymentSecrets);
+                var setupAlertMail = setupAlertMailOptions.Build(secrets);
+                var setupAlertWebhook = setupAlertWebhookOptions.Build(secrets);
                 var setupMonitor = setupMonitorOptions.Build();
                 var setupKeyVault = setupKeyVaultOptions.Build();
                 var setupCostVisibilityValue = CostVisibilitySelection.Parse(setupCostVisibility.Value());
-                var setupPlatformPackage = setupPackage.HasValue()
-                    ? await PlatformPackage.ResolveAsync(PlatformHttpClient, setupPackage.Value()!, setupFeed.Value(), setupPlatform.Value(), cancellationToken).ConfigureAwait(false)
+
+                if (providerChoice == StorageProviderChoice.SqlServer)
+                {
+                    if (sqlProvisioningMode == SqlProvisioningMode.External && string.IsNullOrWhiteSpace(effectiveSqlConnectionString))
+                        throw new InvalidOperationException($"Environment variable '{DeploymentSecrets.SqlConnectionStringEnvironmentVariable}' is required when --sql-mode is 'external'.");
+                }
+
+                if (authMode == SetupAuthMode.Identity)
+                {
+                    if (providerChoice != StorageProviderChoice.SqlServer)
+                        throw new InvalidOperationException("--auth identity and --identity-admin-email require --storage-provider sqlserver.");
+                    if (string.IsNullOrWhiteSpace(effectiveIdentityEmail))
+                        throw new InvalidOperationException("--identity-admin-email is required when --auth is 'identity'.");
+                    if (string.IsNullOrWhiteSpace(effectiveIdentityPassword))
+                        throw new InvalidOperationException($"Environment variable '{DeploymentSecrets.IdentityAdminPasswordEnvironmentVariable}' is required when --identity-admin-email is set.");
+                }
+                else if (!string.IsNullOrWhiteSpace(effectiveIdentityEmail))
+                {
+                    if (providerChoice != StorageProviderChoice.SqlServer)
+                        throw new InvalidOperationException("--identity-admin-email requires --storage-provider sqlserver.");
+                    if (string.IsNullOrWhiteSpace(effectiveIdentityPassword))
+                        throw new InvalidOperationException($"Environment variable '{DeploymentSecrets.IdentityAdminPasswordEnvironmentVariable}' is required when --identity-admin-email is set.");
+                }
+
+                var setupPlatformPackage = !string.IsNullOrWhiteSpace(effectivePackage)
+                    ? await PlatformPackage.ResolveAsync(PlatformHttpClient, effectivePackage!, effectiveFeed, setupPlatform.Value(), cancellationToken).ConfigureAwait(false)
                     : null;
                 var setupPlatformFactory = setupPlatformPackage?.CreateFactory()
                     ?? PlatformLoader.CreateFactory(setupAssembly.Value(), setupPlatform.Value());
@@ -94,42 +214,29 @@ internal static class SetupCommand
                     setupFromSource.HasValue(),
                     repoRoot.HasValue(),
                     configuration.Value(),
-                    solutionId.Value()!,
-                    environment.Value()!), setupPlatformPackage);
+                    effectiveSolutionId!,
+                    effectiveEnvironment!), setupPlatformPackage);
 
-                var providerChoice = ParseStorageProvider(setupStorageProvider.Value());
-                var sqlProvisioningMode = ParseSqlMode(setupSqlMode.Value());
-                var secrets = DeploymentSecrets.Load();
-
-                if (providerChoice == StorageProviderChoice.SqlServer)
-                {
-                    // The admin credentials are checked by the deployer once it has read the
-                    // server: only an existing server with SQL authentication on needs them.
-                    if (sqlProvisioningMode == SqlProvisioningMode.External && string.IsNullOrWhiteSpace(secrets.SqlConnectionString))
-                        throw new InvalidOperationException($"Environment variable '{DeploymentSecrets.SqlConnectionStringEnvironmentVariable}' is required when --sql-mode is 'external'.");
-                }
-
-                if (!string.IsNullOrWhiteSpace(setupIdentityAdminEmail.Value()) && string.IsNullOrWhiteSpace(secrets.IdentityAdminPassword))
-                    throw new InvalidOperationException($"Environment variable '{DeploymentSecrets.IdentityAdminPasswordEnvironmentVariable}' is required when --identity-admin-email is set.");
-                if (!string.IsNullOrWhiteSpace(setupIdentityAdminEmail.Value()) && providerChoice != StorageProviderChoice.SqlServer)
-                    throw new InvalidOperationException("--identity-admin-email requires --storage-provider sqlserver.");
+                var bootstrap = new AzureBootstrapService(az);
+                await az.EnsureLoggedInAsync(cancellationToken).ConfigureAwait(false);
+                await bootstrap.EnsureProvidersRegisteredAsync(providerChoice, effectiveCreateNetwork, cancellationToken).ConfigureAwait(false);
 
                 var infraOptions = new InfrastructureOptions(
-                    solutionId.Value()!,
-                    environment.Value()!,
-                    resourceGroup.Value()!,
+                    effectiveSolutionId!,
+                    effectiveEnvironment!,
+                    effectiveResourceGroup!,
                     resourceNamePostfix.Value(),
-                    location.Value(),
+                    effectiveLocation,
                     webAppVersion.HasValue() ? webAppVersion.Value()! : $"local-{DateTime.UtcNow:yyyyMMddHHmmss}",
                     providerChoice,
                     sqlProvisioningMode,
-                    secrets.SqlConnectionString,
+                    effectiveSqlConnectionString,
                     setupSqlAdminLogin.Value(),
                     secrets.SqlAdminPassword,
                     setupSqlServerName.Value(),
                     PlanSelection.ParseResolverPlanOption(setupResolverPlan.Value()),
-                    setupIdentityAdminEmail.Value(),
-                    secrets.IdentityAdminPassword,
+                    effectiveIdentityEmail,
+                    effectiveIdentityPassword,
                     setupManagementPlanSku.Value(),
                     ResolverMaxConcurrentSessions: setupResolverMaxSessionsValue,
                     ResolverMaxInstances: setupResolverMaxInstancesValue,
@@ -145,13 +252,16 @@ internal static class SetupCommand
                     KeyVault: setupKeyVault,
                     SqlEntraAdmin: setupSqlEntraAdmin.Value(),
                     SqlEntraOnly: setupSqlEntraOnly.HasValue(),
-                    CostVisibility: setupCostVisibilityValue);
+                    CostVisibility: setupCostVisibilityValue,
+                    CreateResourceGroup: effectiveCreateRg,
+                    CreateNetwork: effectiveCreateNetwork,
+                    VnetAddressPrefix: effectiveVnetPrefix);
 
-                var topologyOptions = new TopologyOptions(solutionId.Value()!, environment.Value()!, resourceGroup.Value()!, setupNetworkOptions.ServiceBusNamespaceName, setupDnsWait, resourceNamePostfix.Value());
+                var topologyOptions = new TopologyOptions(effectiveSolutionId!, effectiveEnvironment!, effectiveResourceGroup!, setupNetworkOptions.ServiceBusNamespaceName, setupDnsWait, resourceNamePostfix.Value());
                 var appOptions = new AppDeploymentOptions(
-                    solutionId.Value()!,
-                    environment.Value()!,
-                    resourceGroup.Value()!,
+                    effectiveSolutionId!,
+                    effectiveEnvironment!,
+                    effectiveResourceGroup!,
                     configuration.HasValue() ? configuration.Value()! : "Release",
                     DnsWait: setupDnsWait,
                     ResourceNamePostfix: resourceNamePostfix.Value());
@@ -167,8 +277,66 @@ internal static class SetupCommand
                 }
 
                 await apps.DeployAsync(appOptions, cancellationToken).ConfigureAwait(false);
+
+                EntraAuthSetupResult? entraResult = null;
+                if (authMode == SetupAuthMode.EntraAuto)
+                {
+                    var entraService = new EntraAuthSetupService(az);
+                    entraResult = await entraService.ConfigureAsync(
+                        new EntraAuthSetupOptions(
+                            effectiveSolutionId!,
+                            effectiveEnvironment!,
+                            effectiveResourceGroup!,
+                            resourceNamePostfix.Value(),
+                            AdminUserObjectIds: adminUserOid.Values.Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v!).ToList(),
+                            AdminGroupObjectIds: adminGroupOid.Values.Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v!).ToList()),
+                        cancellationToken).ConfigureAwait(false);
+                }
+
+                var deployedNames = await ResourceNaming.ResolveDeployedNamesAsync(
+                    az,
+                    effectiveSolutionId!,
+                    effectiveEnvironment!,
+                    effectiveResourceGroup!,
+                    setupNetworkOptions.ServiceBusNamespaceName,
+                    resourceNamePostfix.Value(),
+                    cancellationToken).ConfigureAwait(false);
+
+                var health = await bootstrap.ProbeWebAppHealthAsync(deployedNames.WebAppName, cancellationToken).ConfigureAwait(false);
+                RenderCompletionSummary(deployedNames, providerChoice, authMode, entraResult, health);
                 return 0;
             });
         });
+    }
+
+    private static void RenderCompletionSummary(
+        DeploymentNames names,
+        StorageProviderChoice storageProvider,
+        SetupAuthMode authMode,
+        EntraAuthSetupResult? entraResult,
+        WebAppHealthProbeResult health)
+    {
+        var webAppUrl = $"https://{names.WebAppName}.azurewebsites.net";
+        var table = new Table()
+            .Border(TableBorder.Rounded)
+            .Title("[bold green]NimBus Deployment Complete[/]")
+            .AddColumn("Component")
+            .AddColumn("Details");
+
+        table.AddRow("WebApp", Markup.Escape(webAppUrl));
+        table.AddRow("WebApp health", Markup.Escape(health.Message));
+        table.AddRow("Service Bus", Markup.Escape($"{names.ServiceBusNamespace}.servicebus.windows.net"));
+        table.AddRow("Resolver", Markup.Escape(names.ResolverFunctionAppName));
+        table.AddRow("Storage", storageProvider == StorageProviderChoice.SqlServer ? "Azure SQL Server" : "Azure Cosmos DB");
+        table.AddRow(
+            "Sign-in",
+            authMode switch
+            {
+                SetupAuthMode.EntraAuto when entraResult is not null => $"Entra ID (ClientId {Markup.Escape(entraResult.ClientId)}, secretless Managed Identity FIC)",
+                SetupAuthMode.Identity => "Username & password (NimBus.Extensions.Identity)",
+                _ => "Not configured yet — run 'nb auth entra' or set AzureAd__* settings before opening the WebApp",
+            });
+
+        AnsiConsole.Write(table);
     }
 }
