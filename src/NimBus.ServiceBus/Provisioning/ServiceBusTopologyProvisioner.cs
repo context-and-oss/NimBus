@@ -1,5 +1,6 @@
 ﻿using Azure.Messaging.ServiceBus;
 using Azure.Messaging.ServiceBus.Administration;
+using Microsoft.Extensions.Logging;
 using NimBus.Core;
 using NimBus.Core.Endpoints;
 using NimBus.Core.Messages;
@@ -22,7 +23,7 @@ namespace NimBus.ServiceBus.Provisioning;
 /// External platforms (e.g. an integrations repository) run it in-process against their own
 /// <see cref="IPlatform"/> implementation, exactly like the sample provisioner consoles do.
 /// </remarks>
-public sealed class ServiceBusTopologyProvisioner
+public sealed partial class ServiceBusTopologyProvisioner
 {
     private readonly ServiceBusAdministrationClient _client;
     private readonly Func<IPlatform> _platformFactory;
@@ -59,6 +60,35 @@ public sealed class ServiceBusTopologyProvisioner
         : this(client, platformFactory, isEmulator: false, log)
     {
     }
+
+    /// <summary>
+    /// Creates a provisioner from a Service Bus connection string, routing progress messages to
+    /// <paramref name="logger"/> instead of <see cref="Console.WriteLine(string)"/>.
+    /// </summary>
+    /// <param name="connectionString">Service Bus namespace connection string with Manage rights.</param>
+    /// <param name="platformFactory">Factory producing the platform whose topology to provision.</param>
+    /// <param name="logger">Structured logger for provisioning progress.</param>
+    public static ServiceBusTopologyProvisioner CreateWithLogger(string connectionString, Func<IPlatform> platformFactory, ILogger logger) =>
+        new(connectionString, platformFactory, CreateLoggerSink(logger));
+
+    /// <summary>
+    /// Creates a provisioner from a pre-built <see cref="ServiceBusAdministrationClient"/>, routing
+    /// progress messages to <paramref name="logger"/> instead of <see cref="Console.WriteLine(string)"/>.
+    /// </summary>
+    /// <param name="client">Administration client for the target namespace.</param>
+    /// <param name="platformFactory">Factory producing the platform whose topology to provision.</param>
+    /// <param name="logger">Structured logger for provisioning progress.</param>
+    public static ServiceBusTopologyProvisioner CreateWithLogger(ServiceBusAdministrationClient client, Func<IPlatform> platformFactory, ILogger logger) =>
+        new(client, platformFactory, isEmulator: false, CreateLoggerSink(logger));
+
+    private static Action<string> CreateLoggerSink(ILogger logger)
+    {
+        ArgumentNullException.ThrowIfNull(logger);
+        return message => LogProvisioningProgress(logger, message);
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "{ProvisioningMessage}")]
+    private static partial void LogProvisioningProgress(ILogger logger, string provisioningMessage);
 
     internal ServiceBusTopologyProvisioner(ServiceBusAdministrationClient client, Func<IPlatform> platformFactory, bool isEmulator, Action<string>? log = null)
     {
