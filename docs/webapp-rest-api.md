@@ -340,8 +340,8 @@ privileges.
 ### McpAccess
 
 Settings → MCP access: `GET`/`PUT /api/v1/admin/mcp/settings`,
-`POST /api/v1/admin/mcp/turn-off` and `GET /api/v1/admin/mcp/activity`. Site Owner only, under the
-`nimbus-admin` rate limit. The writes require the `X-NimBus-CSRF` antiforgery token that `GET`
+`POST /api/v1/admin/mcp/turn-off` and `GET /api/v1/admin/mcp/activity`. Site Owner only; every
+route but `GET /settings` is under the `nimbus-admin` rate limit. The writes require the `X-NimBus-CSRF` antiforgery token that `GET`
 returns, and `PUT` is fenced by the policy revision (409 when stale). See
 [docs/mcp-server.md](mcp-server.md#managing-access-in-the-webapp).
 
@@ -349,8 +349,8 @@ returns, and `PUT` is fenced by the policy revision (409 when stale). See
 
 Settings → Dashboard tokens: `GET`/`POST /api/v1/admin/dashboard-tokens`,
 `POST /api/v1/admin/dashboard-tokens/{tokenId}/revoke` and `DELETE /api/v1/admin/dashboard-tokens/{tokenId}`.
-Site Owner only, under the `nimbus-admin` rate limit; the writes require the `X-NimBus-CSRF` token
-that `GET` returns. 501 when the storage provider cannot store tokens. See
+Site Owner only; the writes are under the `nimbus-admin` rate limit and require the `X-NimBus-CSRF`
+token that `GET` returns. 501 when the storage provider cannot store tokens. See
 [Authentication → Dashboard tokens](authentication.md#dashboard-tokens).
 
 ### Cost

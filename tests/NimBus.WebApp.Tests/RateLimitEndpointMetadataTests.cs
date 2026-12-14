@@ -97,13 +97,37 @@ public class RateLimitEndpointMetadataTests
         Assert.AreEqual(10, new RateLimitOptions().AlertRulePreview.PermitLimit);
     }
 
+    // The reads the Settings page makes for its feature chips and panels, on every load and on
+    // every switch between features. They are cheap configuration and status reads, so they sit
+    // under the global per-caller limit only.
+    private static readonly string[] SettingsReads =
+    [
+        "admin/platform-config",
+        "admin/heartbeat/settings",
+        "admin/heartbeat/overview",
+        "admin/audit/settings",
+        "admin/mcp/settings",
+        "admin/failure-intelligence",
+        "admin/agent-keys",
+        "admin/agent-keys/anomalies",
+        "admin/dashboard-tokens",
+        "admin/simulation",
+    ];
+
+    private static bool IsSettingsRead(string method, string route)
+        => method == "GET"
+           && SettingsReads.Any(read =>
+               string.Equals(route, "api/" + read, StringComparison.OrdinalIgnoreCase)
+               || string.Equals(route, "api/v1/" + read, StringComparison.OrdinalIgnoreCase));
+
     [TestMethod]
-    public void Admin_policy_covers_every_api_admin_route_and_nothing_else()
+    public void Admin_policy_covers_every_api_admin_route_except_the_settings_reads()
     {
         var onPolicy = Routes(RateLimitPolicyNames.Admin);
         var underAdminPrefix = _endpoints
             .Where(e => e.Route.StartsWith("api/admin/", StringComparison.OrdinalIgnoreCase)
                         || e.Route.StartsWith("api/v1/admin/", StringComparison.OrdinalIgnoreCase))
+            .Where(e => !IsSettingsRead(e.Method, e.Route))
             .Select(e => e.Method + " " + e.Route)
             .ToArray();
 
@@ -115,7 +139,53 @@ public class RateLimitEndpointMetadataTests
         CollectionAssert.AreEquivalent(
             underAdminPrefix,
             onPolicy,
-            "The admin policy must cover exactly the api/admin/* routes.");
+            "The admin policy must cover exactly the api/admin/* routes other than the settings reads.");
+    }
+
+    [TestMethod]
+    public void Settings_page_reads_are_not_on_the_admin_policy()
+    {
+        var reads = _endpoints.Where(e => IsSettingsRead(e.Method, e.Route)).ToArray();
+
+        // Both the versioned route and its unversioned alias, for every read.
+        Assert.AreEqual(SettingsReads.Length * 2, reads.Length, "A settings read is missing from the endpoint data source.");
+        foreach (var read in reads)
+        {
+            Assert.IsNull(
+                read.Policy,
+                $"GET {read.Route} is read on every Settings page load and feature switch; it must not draw on the admin budget.");
+        }
+    }
+
+    [TestMethod]
+    public void Costly_admin_reads_and_every_admin_write_stay_on_the_admin_policy()
+    {
+        string[] mustBeLimited =
+        [
+            "GET api/v1/admin/servicebus/topics",
+            "GET api/v1/admin/servicebus/resolver/subscriptions/{subscriptionName}/deadletters",
+            "GET api/v1/admin/endpoint/{endpointId}/failed-preview",
+            "GET api/v1/admin/storage/cosmos/containers",
+            "GET api/v1/admin/cost/summary",
+            "GET api/v1/admin/mcp/activity",
+            "PUT api/v1/admin/simulation/settings",
+            "PUT api/v1/admin/mcp/settings",
+            "PUT api/admin/failure-intelligence",
+        ];
+
+        foreach (var candidate in mustBeLimited)
+        {
+            CollectionAssert.Contains(Routes(RateLimitPolicyNames.Admin), candidate);
+        }
+
+        var unlimitedWrites = _endpoints
+            .Where(e => e.Method != "GET"
+                        && (e.Route.StartsWith("api/admin/", StringComparison.OrdinalIgnoreCase)
+                            || e.Route.StartsWith("api/v1/admin/", StringComparison.OrdinalIgnoreCase))
+                        && e.Policy != RateLimitPolicyNames.Admin)
+            .Select(e => e.Method + " " + e.Route)
+            .ToArray();
+        Assert.AreEqual(0, unlimitedWrites.Length, "Admin writes without the admin policy: " + string.Join(", ", unlimitedWrites));
     }
 
     [TestMethod]

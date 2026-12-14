@@ -64,10 +64,11 @@ internal sealed class RateLimitPoliciesConvention : IApplicationModelConvention
     {
         var type = controller.ControllerType;
 
-        // /api/admin/* is precisely this controller's actions — matched at
-        // controller scope deliberately, and asserted in both directions by
-        // RateLimitEndpointMetadataTests so a future route move breaks the test
-        // instead of silently widening or narrowing the policy.
+        // /api/admin/* is precisely these controllers' actions — matched at
+        // controller scope deliberately, less the named Settings reads, and
+        // asserted in both directions by RateLimitEndpointMetadataTests so a
+        // future route move breaks the test instead of silently widening or
+        // narrowing the policy.
         if (type == typeof(AdminApiController)
             || type == typeof(SimulationApiController)
             || type == typeof(McpAccessApiController)
@@ -76,7 +77,7 @@ internal sealed class RateLimitPoliciesConvention : IApplicationModelConvention
             || type == typeof(CostApiController)
             || type == typeof(NimBus.WebApp.Controllers.IntelligenceSettingsController))
         {
-            return RateLimitPolicyNames.Admin;
+            return IsSettingsRead(type, action.ActionMethod.Name) ? null : RateLimitPolicyNames.Admin;
         }
 
         if (type == typeof(AgentApiController)
@@ -116,6 +117,33 @@ internal sealed class RateLimitPoliciesConvention : IApplicationModelConvention
 
         return null;
     }
+
+    /// <summary>
+    /// The configuration and status reads the Settings page makes for its feature chips and
+    /// panels. It makes about a dozen of them on every load and on every switch between
+    /// features, and the agent-key anomaly report is polled on every page, so a Site Owner
+    /// clicking through Settings ran out of the admin budget within a minute. Each is a cheap
+    /// read of configuration or an in-memory snapshot, so it stays under the global per-caller
+    /// limit only. Every admin write, and every admin read that scans Service Bus, the store or
+    /// Azure, keeps the admin policy; a new admin action does too unless it is added here.
+    /// </summary>
+    private static bool IsSettingsRead(Type controller, string action)
+        => (controller == typeof(AdminApiController)
+                && action is nameof(AdminApiController.GetAdminPlatformConfig)
+                    or nameof(AdminApiController.GetAdminHeartbeatSettings)
+                    or nameof(AdminApiController.GetAdminHeartbeatOverview)
+                    or nameof(AdminApiController.GetAdminAuditSettings))
+           || (controller == typeof(McpAccessApiController)
+                && action is nameof(McpAccessApiController.GetAdminMcpSettings))
+           || (controller == typeof(AgentKeysApiController)
+                && action is nameof(AgentKeysApiController.GetAdminAgentKeys)
+                    or nameof(AgentKeysApiController.GetAdminAgentKeyAnomalies))
+           || (controller == typeof(DashboardTokensApiController)
+                && action is nameof(DashboardTokensApiController.GetAdminDashboardTokens))
+           || (controller == typeof(SimulationApiController)
+                && action is nameof(SimulationApiController.GetAdminSimulation))
+           || (controller == typeof(NimBus.WebApp.Controllers.IntelligenceSettingsController)
+                && action is nameof(NimBus.WebApp.Controllers.IntelligenceSettingsController.Get));
 
     private static bool MatchesHttpMethod(SelectorModel selector, string method)
         => selector.ActionConstraints
