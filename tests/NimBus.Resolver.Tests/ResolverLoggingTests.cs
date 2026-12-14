@@ -176,14 +176,40 @@ public class ResolverLoggingTests
         Assert.IsTrue(logger.Has(LogLevel.Warning, "will reprocess liveness probe"));
     }
 
+    [TestMethod]
+    public async Task Handle_OpensMessageLogScope_WithNimBusEventDimensions()
+    {
+        var logger = new RecordingLogger();
+        var service = new ResolverService(new FakeCosmosDbClient(), logger: logger);
+        var message = CreateMessageContext(MessageType.EventRequest, to: Endpoint);
+
+        await service.Handle(message);
+
+        var scope = logger.Scopes.FirstOrDefault();
+        Assert.IsNotNull(scope, "ResolverService.Handle should open a message logging scope.");
+        Assert.AreEqual(message.EventId, scope[MessageLogScope.EventIdKey]);
+        Assert.AreEqual(message.MessageId, scope[MessageLogScope.MessageIdKey]);
+        Assert.AreEqual(message.SessionId, scope[MessageLogScope.SessionIdKey]);
+        Assert.AreEqual(Endpoint, scope[MessageLogScope.ToKey]);
+    }
+
     private sealed class RecordingLogger : ILogger<ResolverService>
     {
         public List<(LogLevel Level, string Message)> Entries { get; } = new();
+        public List<IReadOnlyDictionary<string, object?>> Scopes { get; } = new();
 
         public bool Has(LogLevel level, string fragment) =>
             Entries.Any(e => e.Level == level && e.Message.Contains(fragment, StringComparison.Ordinal));
 
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull
+        {
+            if (state is IEnumerable<KeyValuePair<string, object?>> pairs)
+            {
+                Scopes.Add(pairs.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal));
+            }
+
+            return null;
+        }
 
         public bool IsEnabled(LogLevel logLevel) => true;
 

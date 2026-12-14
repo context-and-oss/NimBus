@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using NimBus.Core.Diagnostics;
 
 namespace NimBus.WebApp.Services.Approvals;
 
@@ -72,6 +73,7 @@ public sealed partial class ApprovalRequestWorker : BackgroundService
     /// <returns>The number of requests changed or deleted.</returns>
     public async Task<int> RunOnceAsync(bool checkMessages = true, bool removeOrphans = false)
     {
+        using var _ = NimBusBackgroundJobTelemetry.BeginTick(NimBusBackgroundJobs.Approvals);
         using var scope = _scopes.CreateScope();
         var approvals = scope.ServiceProvider.GetRequiredService<ApprovalRequestService>();
         if (!approvals.HasStore)

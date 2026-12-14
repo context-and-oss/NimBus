@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using NimBus.Core.Diagnostics;
 
 namespace NimBus.WebApp.Services.Operations;
 
@@ -67,6 +68,7 @@ public sealed partial class OperatorOperationReconciler : BackgroundService
     /// <returns>The number of operations visited.</returns>
     public async Task<int> RunOnceAsync(bool purge = false)
     {
+        using var _ = NimBusBackgroundJobTelemetry.BeginTick(NimBusBackgroundJobs.OperationReconciler);
         using var scope = _scopes.CreateScope();
         var journal = scope.ServiceProvider.GetRequiredService<OperatorOperationJournal>();
         if (!journal.IsAvailable)
