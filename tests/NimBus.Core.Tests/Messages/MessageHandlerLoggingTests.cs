@@ -120,6 +120,54 @@ public sealed class MessageHandlerLoggingTests
             "Observer failure after dead-lettering should log a dedicated warning.");
     }
 
+    [TestMethod]
+    public async Task Handle_EventTypeIdThrowsFormatException_StillCompletesSettlementAndPreservesReadableScopeIds()
+    {
+        var logger = new ScopeCapturingLogger();
+        IReadOnlyDictionary<string, object?>? observed = null;
+        var handler = new CapturingMessageHandler(logger, () => observed = logger.CurrentScope);
+        var context = new ThrowingEventTypeMessageContext();
+
+        await handler.Handle(context);
+
+        Assert.IsNotNull(observed, "Scope must still open when one getter throws FormatException.");
+        Assert.AreEqual("evt-readable", observed[MessageLogScope.EventIdKey]);
+        Assert.AreEqual("msg-readable", observed[MessageLogScope.MessageIdKey]);
+        Assert.IsFalse(observed.ContainsKey(MessageLogScope.EventTypeIdKey));
+    }
+
+    [TestMethod]
+    public async Task Handle_MessageScopeWithLineBreaks_EscapesNewlinesInScopeAndToString()
+    {
+        var logger = new ScopeCapturingLogger();
+        string? rendered = null;
+        IReadOnlyDictionary<string, object?>? observed = null;
+        var handler = new CapturingMessageHandler(logger, () =>
+        {
+            observed = logger.CurrentScope;
+            rendered = logger.CurrentScopeString;
+        });
+
+        var context = new InMemoryMessageContext(
+            new Message
+            {
+                EventId = "evt-1\r\nforged",
+                MessageId = "msg-1\nline2",
+                SessionId = "sess-1",
+                EventTypeId = "OrderPlaced",
+                MessageType = MessageType.EventRequest,
+            },
+            new InMemorySessionState());
+
+        await handler.Handle(context);
+
+        Assert.IsNotNull(observed);
+        Assert.AreEqual("evt-1\\r\\nforged", observed[MessageLogScope.EventIdKey]);
+        Assert.IsNotNull(rendered);
+        Assert.IsFalse(rendered.Contains('\r', StringComparison.Ordinal) || rendered.Contains('\n', StringComparison.Ordinal),
+            $"Rendered scope text must not contain raw line breaks: {rendered}");
+    }
+
     private sealed class CapturingMessageHandler(ILogger logger, Action onHandle) : MessageHandler(logger)
     {
         public override Task HandleEventRequest(IMessageContext messageContext, CancellationToken cancellationToken = default)
@@ -163,11 +211,34 @@ public sealed class MessageHandlerLoggingTests
         string IMessage.EventId => throw new InvalidMessageException("EventId is not defined.");
     }
 
+    private sealed class ThrowingEventTypeMessageContext : InMemoryMessageContext, IReceivedMessage, IMessage
+    {
+        public ThrowingEventTypeMessageContext()
+            : base(
+                new Message
+                {
+                    EventId = "evt-readable",
+                    MessageId = "msg-readable",
+                    SessionId = "sess-readable",
+                    EventTypeId = "Ignored",
+                    MessageType = MessageType.EventRequest,
+                },
+                new InMemorySessionState())
+        {
+        }
+
+        string IReceivedMessage.EventTypeId => throw new FormatException("corrupt wire payload");
+
+        string IMessage.EventTypeId => throw new FormatException("corrupt wire payload");
+    }
+
     private sealed class ScopeCapturingLogger : ILogger
     {
-        private readonly Stack<IReadOnlyDictionary<string, object?>> _scopes = new();
+        private readonly Stack<(IReadOnlyDictionary<string, object?> Map, string Rendered)> _scopes = new();
 
-        public IReadOnlyDictionary<string, object?>? CurrentScope => _scopes.Count > 0 ? _scopes.Peek() : null;
+        public IReadOnlyDictionary<string, object?>? CurrentScope => _scopes.Count > 0 ? _scopes.Peek().Map : null;
+
+        public string? CurrentScopeString => _scopes.Count > 0 ? _scopes.Peek().Rendered : null;
 
         public List<(LogLevel Level, Exception? Exception, string Message)> Entries { get; } = [];
 
@@ -176,7 +247,7 @@ public sealed class MessageHandlerLoggingTests
             if (state is IEnumerable<KeyValuePair<string, object?>> pairs)
             {
                 var dict = pairs.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
-                _scopes.Push(dict);
+                _scopes.Push((dict, state.ToString() ?? string.Empty));
                 return new ScopePop(_scopes);
             }
 
@@ -188,7 +259,7 @@ public sealed class MessageHandlerLoggingTests
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
             Entries.Add((logLevel, exception, formatter(state, exception)));
 
-        private sealed class ScopePop(Stack<IReadOnlyDictionary<string, object?>> scopes) : IDisposable
+        private sealed class ScopePop(Stack<(IReadOnlyDictionary<string, object?> Map, string Rendered)> scopes) : IDisposable
         {
             public void Dispose()
             {

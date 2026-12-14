@@ -147,7 +147,7 @@ public sealed partial class AuditLogService : IAuditLogService
     /// forged log entry. The durable audit row keeps the original value.
     /// </summary>
     private static string? ForLog(string? value) =>
-        value?.Replace("\r", "\\r", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal);
+        NimBus.Core.Messages.MessageLogScope.EscapeForLog(value);
 
     // Short-term sink: App Insights via structured ILogger. The BeginScope dictionary keys
     // MUST match the entity property names so KQL queries can pivot on

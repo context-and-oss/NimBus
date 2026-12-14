@@ -115,7 +115,7 @@ public static class MessageContextIdentity
 
     /// <summary>
     /// Gets the correlation identifier, or <see langword="null"/> when the message is
-    /// <see langword="null"/> or the identifier is not defined on the message.
+    /// <see langword="null"/> or the identifier cannot be read from the message.
     /// </summary>
     /// <param name="message">The message.</param>
     /// <returns>The correlation identifier, or <see langword="null"/> when unavailable.</returns>
@@ -123,12 +123,12 @@ public static class MessageContextIdentity
     {
         if (message is null) return null;
         try { return message.CorrelationId; }
-        catch (InvalidMessageException) { return null; }
+        catch (Exception ex) when (IsUnreadablePropertyException(ex)) { return null; }
     }
 
     /// <summary>
     /// Gets the event type identifier, or <see langword="null"/> when the context is
-    /// <see langword="null"/> or the event type is not defined on the message.
+    /// <see langword="null"/> or the event type cannot be decoded from the message.
     /// </summary>
     /// <param name="context">The message context.</param>
     /// <returns>The event type identifier, or <see langword="null"/> when unavailable.</returns>
@@ -136,12 +136,12 @@ public static class MessageContextIdentity
     {
         if (context is null) return null;
         try { return context.EventTypeId; }
-        catch (InvalidMessageException) { return null; }
+        catch (Exception ex) when (IsUnreadablePropertyException(ex)) { return null; }
     }
 
     /// <summary>
     /// Gets the NimBus message type, or <see langword="null"/> when the message is
-    /// <see langword="null"/> or the message type is not defined on the message.
+    /// <see langword="null"/> or the message type cannot be read from the message.
     /// </summary>
     /// <param name="message">The message.</param>
     /// <returns>The message type, or <see langword="null"/> when unavailable.</returns>
@@ -149,7 +149,7 @@ public static class MessageContextIdentity
     {
         if (message is null) return null;
         try { return message.MessageType; }
-        catch (InvalidMessageException) { return null; }
+        catch (Exception ex) when (IsUnreadablePropertyException(ex)) { return null; }
     }
 
     /// <summary>
@@ -162,6 +162,9 @@ public static class MessageContextIdentity
     {
         if (context is null) return false;
         try { return context.IsDeferred; }
-        catch (InvalidMessageException) { return false; }
+        catch (Exception ex) when (IsUnreadablePropertyException(ex)) { return false; }
     }
+
+    private static bool IsUnreadablePropertyException(Exception exception) =>
+        exception is InvalidMessageException or FormatException or Newtonsoft.Json.JsonException;
 }

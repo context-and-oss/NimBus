@@ -13,8 +13,9 @@ namespace NimBus.Core.Messages;
 /// </summary>
 /// <remarks>
 /// Event payload bodies (<c>EventJson</c>) are intentionally excluded so <c>[Sensitive]</c>
-/// payload fields never leak into log sinks. All properties are read via non-throwing
-/// accessors so malformed wire messages never fail while establishing a log scope.
+/// payload fields never leak into log sinks. All properties are read independently via
+/// non-throwing accessors so malformed wire messages never fail while establishing a log scope,
+/// and CR/LF characters are escaped to prevent log forging in text sinks.
 /// </remarks>
 public static class MessageLogScope
 {
@@ -46,6 +47,15 @@ public static class MessageLogScope
     public const string IsDeferredKey = "NimBus.IsDeferred";
 
     /// <summary>
+    /// Escapes carriage returns and line feeds in a log-bound value so sender-supplied
+    /// identifiers cannot forge additional lines in text sinks.
+    /// </summary>
+    /// <param name="value">The raw value.</param>
+    /// <returns>The escaped value, or <see langword="null"/> when <paramref name="value"/> is <see langword="null"/>.</returns>
+    public static string? EscapeForLog(string? value) =>
+        value?.Replace("\r", "\\r", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal);
+
+    /// <summary>
     /// Opens a structured logging scope populated with the non-null correlation properties of
     /// <paramref name="messageContext"/>.
     /// </summary>
@@ -61,29 +71,43 @@ public static class MessageLogScope
 
         var entries = new List<KeyValuePair<string, object?>>(9);
 
-        AddIfPresent(entries, EventIdKey, messageContext.GetEventIdOrDefault());
-        AddIfPresent(entries, MessageIdKey, messageContext.GetMessageIdOrDefault());
-        AddIfPresent(entries, SessionIdKey, messageContext.GetSessionIdOrDefault());
-        AddIfPresent(entries, CorrelationIdKey, messageContext.GetCorrelationIdOrDefault());
-        AddIfPresent(entries, EventTypeIdKey, messageContext.GetEventTypeIdOrDefault());
-        AddIfPresent(entries, FromKey, messageContext.GetFromOrDefault());
-        AddIfPresent(entries, ToKey, messageContext.GetEndpointIdOrDefault());
+        AddIfPresent(entries, EventIdKey, TryRead(() => messageContext.GetEventIdOrDefault()));
+        AddIfPresent(entries, MessageIdKey, TryRead(() => messageContext.GetMessageIdOrDefault()));
+        AddIfPresent(entries, SessionIdKey, TryRead(() => messageContext.GetSessionIdOrDefault()));
+        AddIfPresent(entries, CorrelationIdKey, TryRead(() => messageContext.GetCorrelationIdOrDefault()));
+        AddIfPresent(entries, EventTypeIdKey, TryRead(() => messageContext.GetEventTypeIdOrDefault()));
+        AddIfPresent(entries, FromKey, TryRead(() => messageContext.GetFromOrDefault()));
+        AddIfPresent(entries, ToKey, TryRead(() => messageContext.GetEndpointIdOrDefault()));
 
-        if (messageContext.GetMessageTypeOrDefault() is { } messageType)
+        if (TryRead(() => messageContext.GetMessageTypeOrDefault()) is { } messageType)
         {
             entries.Add(new KeyValuePair<string, object?>(MessageTypeKey, messageType.ToString()));
         }
 
-        entries.Add(new KeyValuePair<string, object?>(IsDeferredKey, messageContext.GetIsDeferredOrDefault()));
+        entries.Add(new KeyValuePair<string, object?>(IsDeferredKey, TryRead(() => messageContext.GetIsDeferredOrDefault())));
 
         return logger.BeginScope(new ScopeState(entries));
+    }
+
+    private static T? TryRead<T>(Func<T> reader)
+    {
+        try
+        {
+            return reader();
+        }
+#pragma warning disable CA1031 // Diagnostic log-scope metadata reads must never interrupt message settlement.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            return default;
+        }
     }
 
     private static void AddIfPresent(List<KeyValuePair<string, object?>> entries, string key, string? value)
     {
         if (!string.IsNullOrEmpty(value))
         {
-            entries.Add(new KeyValuePair<string, object?>(key, value));
+            entries.Add(new KeyValuePair<string, object?>(key, EscapeForLog(value)));
         }
     }
 
@@ -115,7 +139,8 @@ public static class MessageLogScope
             var parts = new string[_entries.Count];
             for (var i = 0; i < _entries.Count; i++)
             {
-                parts[i] = $"{_entries[i].Key}:{_entries[i].Value}";
+                var renderedValue = _entries[i].Value is string s ? EscapeForLog(s) : _entries[i].Value;
+                parts[i] = $"{_entries[i].Key}:{renderedValue}";
             }
 
             _cachedString = string.Join(", ", parts);
