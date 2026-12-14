@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using NimBus.Core.Outbox;
 using System;
 
@@ -21,6 +22,9 @@ public static class ServiceCollectionExtensions
     /// <summary>
     /// Registers the SQL Server transactional outbox with the DI container.
     /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="configure">Configuration callback for the outbox options.</param>
+    /// <returns>The service collection for chaining.</returns>
     public static IServiceCollection AddNimBusSqlServerOutbox(this IServiceCollection services, Action<SqlServerOutboxOptions> configure)
     {
         var options = new SqlServerOutboxOptions();
@@ -29,11 +33,13 @@ public static class ServiceCollectionExtensions
         if (string.IsNullOrEmpty(options.ConnectionString))
             throw new ArgumentException("ConnectionString must be specified.", nameof(configure));
 
-        var outbox = new SqlServerOutbox(options);
+        // Validate identifiers eagerly so invalid schema/table options fail at registration time.
+        _ = new SqlServerOutbox(options);
 
-        services.TryAddSingleton<IOutbox>(outbox);
-        services.TryAddSingleton<IOutboxCleanup>(outbox);
-        services.TryAddSingleton<IOutboxMetricsQuery>(outbox);
+        services.TryAddSingleton(sp => new SqlServerOutbox(options, sp.GetService<ILogger<SqlServerOutbox>>()));
+        services.TryAddSingleton<IOutbox>(sp => sp.GetRequiredService<SqlServerOutbox>());
+        services.TryAddSingleton<IOutboxCleanup>(sp => sp.GetRequiredService<SqlServerOutbox>());
+        services.TryAddSingleton<IOutboxMetricsQuery>(sp => sp.GetRequiredService<SqlServerOutbox>());
 
         return services;
     }

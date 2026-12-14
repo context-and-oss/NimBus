@@ -1,6 +1,7 @@
 using Azure.Data.Tables;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using NimBus.Core.Inbox;
 
 namespace NimBus.Inbox.AzureTables;
@@ -16,7 +17,7 @@ public static class ServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(table);
-        services.TryAddSingleton(_ => new AzureTableInbox(table));
+        services.TryAddSingleton(sp => new AzureTableInbox(table, sp.GetService<ILogger<AzureTableInbox>>()));
         services.TryAddSingleton<IInboxStore>(sp => sp.GetRequiredService<AzureTableInbox>());
         services.TryAddKeyedSingleton<IInboxStore>(InboxStore.AzureTable, (sp, _) => sp.GetRequiredService<AzureTableInbox>());
         return services;

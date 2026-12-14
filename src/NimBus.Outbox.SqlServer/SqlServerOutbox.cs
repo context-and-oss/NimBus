@@ -1,8 +1,11 @@
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NimBus.Core.Outbox;
 using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -24,7 +27,7 @@ namespace NimBus.Outbox.SqlServer;
 /// parked, <c>ParkedAtUtc</c>. Use <see cref="RequeueParkedAsync"/> to retry parked rows.
 /// </para>
 /// </remarks>
-public class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQuery, IOutboxClaiming
+public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQuery, IOutboxClaiming
 {
     /// <summary>
     /// Maximum stored length of <c>LastError</c>; longer errors are truncated.
@@ -34,10 +37,22 @@ public class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQuery, IOu
     private const string InsertColumns = "[Id], [MessageId], [To], [EventTypeId], [SessionId], [CorrelationId], [Payload], [EnqueueDelayMinutes], [ScheduledEnqueueTimeUtc], [CreatedAtUtc], [TraceParent], [TraceState]";
 
     private readonly SqlServerOutboxOptions _options;
+    private readonly ILogger _logger;
 
+    /// <summary>Creates a SQL Server outbox without diagnostic logging.</summary>
+    /// <param name="options">SQL Server outbox configuration.</param>
     public SqlServerOutbox(SqlServerOutboxOptions options)
+        : this(options, null)
+    {
+    }
+
+    /// <summary>Creates a SQL Server outbox with diagnostic logging.</summary>
+    /// <param name="options">SQL Server outbox configuration.</param>
+    /// <param name="logger">Optional logger for schema migrations and maintenance operations.</param>
+    public SqlServerOutbox(SqlServerOutboxOptions options, ILogger<SqlServerOutbox>? logger)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
+        _logger = logger ?? NullLogger<SqlServerOutbox>.Instance;
         ValidateSqlIdentifier(_options.Schema, nameof(_options.Schema));
         ValidateSqlIdentifier(_options.TableName, nameof(_options.TableName));
     }
@@ -237,6 +252,8 @@ public class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQuery, IOu
                 IF @LockResult < 0
                     THROW 51000, 'Timed out waiting for another instance to finish migrating the NimBus outbox table.', 1;";
 
+        var startedAt = Stopwatch.GetTimestamp();
+        LogAcquiringMigrationLock(_logger, _options.FullTableName, MigrationLockResource);
         await using var connection = new SqlConnection(_options.ConnectionString);
         await connection.OpenAsync(cancellationToken);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
@@ -268,6 +285,7 @@ public class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQuery, IOu
         }
 
         await transaction.CommitAsync(cancellationToken);
+        LogOutboxSchemaVerified(_logger, _options.FullTableName, (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
     }
 
     public async Task StoreAsync(OutboxMessage message, CancellationToken cancellationToken = default)
@@ -740,8 +758,23 @@ public class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQuery, IOu
         await connection.OpenAsync(cancellationToken);
         await using var command = new SqlCommand(sql, connection);
         command.Parameters.Add("@Id", SqlDbType.NVarChar, 128).Value = (object?)id ?? DBNull.Value;
-        return await command.ExecuteNonQueryAsync(cancellationToken);
+        var requeued = await command.ExecuteNonQueryAsync(cancellationToken);
+        if (requeued > 0)
+        {
+            LogRequeuedParkedOutboxRows(_logger, requeued, _options.FullTableName, id ?? "*");
+        }
+
+        return requeued;
     }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Acquiring SQL Server outbox schema migration lock '{LockResource}' for {TableName}.")]
+    private static partial void LogAcquiringMigrationLock(ILogger logger, string tableName, string lockResource);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "SQL Server outbox schema verified for {TableName} in {ElapsedMs} ms.")]
+    private static partial void LogOutboxSchemaVerified(ILogger logger, string tableName, long elapsedMs);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Requeued {Count} parked outbox row(s) in {TableName} (TargetId:{OutboxId}).")]
+    private static partial void LogRequeuedParkedOutboxRows(ILogger logger, int count, string tableName, string outboxId);
 
     /// <summary>
     /// Returns the number of parked rows: rows the dispatcher stopped retrying, each of which

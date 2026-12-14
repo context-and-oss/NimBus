@@ -160,14 +160,19 @@ public static partial class ServiceExtensions
                 var credential = webhook.BearerTokens.Count == 0
                     ? null
                     : sp.GetService<TokenCredential>() ?? new DefaultAzureCredential();
-                webhookSender = new AlertWebhookSender(webhook, AlertWebhookSender.CreateHttpClient(webhook), credential, timeProvider);
+                webhookSender = new AlertWebhookSender(
+                    webhook,
+                    AlertWebhookSender.CreateHttpClient(webhook),
+                    credential,
+                    timeProvider,
+                    sp.GetService<ILogger<AlertWebhookSender>>());
                 LogEndpointAlertWebhooks(logger, webhook.Timeout.TotalSeconds, webhook.BearerTokens.Count, webhook.AllowPrivateNetworks);
             }
 
             return new SubscriptionAlertNotifier(
                 subscriptions,
                 notifications,
-                mail is null ? null : new SmtpAlertMailSender(mail),
+                mail is null ? null : new SmtpAlertMailSender(mail, sp.GetService<ILogger<SmtpAlertMailSender>>()),
                 mail is null ? null : new AlertMailComposer(mail),
                 webhookSender,
                 timeProvider,

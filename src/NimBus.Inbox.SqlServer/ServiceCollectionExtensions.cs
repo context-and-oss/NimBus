@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using NimBus.Core.Inbox;
 
 namespace NimBus.Inbox.SqlServer;
@@ -35,9 +36,13 @@ public static class ServiceCollectionExtensions
 
         var options = new SqlServerInboxOptions();
         configure(options);
-        var inbox = new SqlServerInbox(options);
+        // Validate options eagerly so misconfiguration fails at registration time.
+        using (new SqlServerInbox(options))
+        {
+        }
 
-        services.TryAddSingleton(inbox);
+        services.TryAddSingleton(serviceProvider =>
+            new SqlServerInbox(options, serviceProvider.GetService<ILogger<SqlServerInbox>>()));
         services.TryAddSingleton<IInboxStore>(serviceProvider =>
             serviceProvider.GetRequiredService<SqlServerInbox>());
         services.TryAddKeyedSingleton<IInboxStore>(InboxStore.SqlServer, (serviceProvider, _) =>

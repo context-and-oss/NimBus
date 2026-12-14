@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using Azure.Core;
+using Microsoft.Extensions.Logging;
 using NimBus.Extensions.Http;
 
 // Same namespace as AddHttpClient so the extension is found without an extra using.
@@ -31,7 +32,11 @@ public static class HttpClientBuilderExtensions
         {
             var cache = LazyInitializer.EnsureInitialized(
                 ref tokens,
-                () => new AzureAccessTokenCache(sp.GetRequiredService<TokenCredential>(), scopes));
+                () => new AzureAccessTokenCache(
+                    sp.GetRequiredService<TokenCredential>(),
+                    TimeProvider.System,
+                    sp.GetService<ILogger<AzureAccessTokenCache>>(),
+                    scopes));
             return new AzureBearerTokenHandler(cache);
         });
     }

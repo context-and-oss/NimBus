@@ -62,7 +62,7 @@ public static partial class AlertRuleServiceCollectionExtensions
         }
         else
         {
-            mailSender = new SmtpAlertMailSender(mailOptions);
+            mailSender = new SmtpAlertMailSender(mailOptions, sp.GetService<ILogger<SmtpAlertMailSender>>());
             mailComposer = new AlertMailComposer(mailOptions);
         }
 
@@ -87,7 +87,8 @@ public static partial class AlertRuleServiceCollectionExtensions
                 webhookOptions,
                 AlertWebhookSender.CreateHttpClient(webhookOptions),
                 credential,
-                sp.GetRequiredService<TimeProvider>());
+                sp.GetRequiredService<TimeProvider>(),
+                sp.GetService<ILogger<AlertWebhookSender>>());
         }
 
         return new AlertRuleDelivery(mailSender, mailComposer, webhookSender, mailOptions.WebAppUrl);
