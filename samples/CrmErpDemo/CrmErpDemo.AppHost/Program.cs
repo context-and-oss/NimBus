@@ -348,6 +348,31 @@ if (isPublish)
         .WithEnvironment("NimBus__Flow__WebAppUrl", nimbusOps.GetEndpoint("http"))
         .WithEnvironment("EventGrid__WebhookKey", flowWebhookKey);
     nimbusOps.WithEnvironment("EventGrid__WebhookKey", flowWebhookKey);
+
+    // Endpoint alert webhooks. Each subscription's signing secret is derived from this key, so the
+    // Resolver (which signs deliveries) and nimbus-ops (which shows the secret) share one value,
+    // generated on the first deploy and kept in the deployment state: a new key would change every
+    // subscription's secret.
+    var alertWebhookSigningKey = builder.AddParameter(
+        "alert-webhook-signing-key",
+        new GenerateParameterDefault { MinLength = 64, Special = false },
+        secret: true,
+        persist: true);
+    foreach (var runtime in new IResourceBuilder<IResourceWithEnvironment>[] { resolver, nimbusOps })
+        runtime.WithEnvironment("NimBus__Alerts__Webhook__SigningKey", alertWebhookSigningKey);
+
+    // The operator MCP endpoint at nimbus-ops /mcp (docs/mcp-server.md): agents sign in through the
+    // deployment's Entra MCP app registration or present an agent API key. Served only when the
+    // deploy supplies the registration (ops-mcp-tenant-id, ops-mcp-client-id); without it /mcp is
+    // not mapped.
+    if (HasParameter("ops-mcp-tenant-id") && HasParameter("ops-mcp-client-id"))
+    {
+        nimbusOps
+            .WithEnvironment("NimBus__Mcp__Enabled", "true")
+            .WithEnvironment("NimBus__Mcp__Entra__TenantId", builder.AddParameter("ops-mcp-tenant-id"))
+            .WithEnvironment("NimBus__Mcp__Entra__ClientId", builder.AddParameter("ops-mcp-client-id"))
+            .WithEnvironment("NimBus__Mcp__AgentKeys__Enabled", "true");
+    }
 }
 else
 {
@@ -396,7 +421,8 @@ else
 
     // Endpoint alert webhooks (a webhook subscription on the same Alerts tab). A local run
     // switches them on with a key that is only good for development, and lets the Resolver
-    // call an http receiver on this machine. The Azure deployment leaves alert webhooks off.
+    // call an http receiver on this machine. The Azure deployment generates its own key and
+    // calls https receivers only.
     const string localAlertWebhookSigningKey = "nimbus-local-development-only-signing-key";
     foreach (var runtime in new IResourceBuilder<IResourceWithEnvironment>[] { resolver, nimbusOps })
     {
