@@ -10,6 +10,7 @@ using NimBus.MessageStore.HealthChecks;
 using NimBus.MessageStore.SqlServer;
 using NimBus.OpenTelemetry;
 using NimBus.ServiceBus.HealthChecks;
+using NimBus.WebApp.Observability;
 using NimBus.WebApp.Services.ApplicationInsights;
 using NimBus.WebApp.Services.AzureCost;
 using OpenTelemetry;
@@ -72,6 +73,8 @@ public partial class Startup
         }
 
         var exportInfrastructureMetrics = ShouldExportInfrastructureMetrics(Configuration, hasAzureMonitor);
+        var backgroundJobTracePolicy = BackgroundJobTracePolicy.FromConfiguration(Configuration);
+        services.AddSingleton(backgroundJobTracePolicy);
 
         services.AddNimBusInstrumentation();
         services.AddOpenTelemetry()
@@ -99,7 +102,10 @@ public partial class Startup
                     .AddSource("Azure.Cosmos.Operation")
                     .AddSource("Azure.Messaging.ServiceBus")
                     .AddSource(NimBusIntelligenceTelemetry.Name)
-                    .AddNimBusInstrumentation();
+                    .AddNimBusInstrumentation()
+                    .AddProcessor(new BackgroundJobTraceProcessor(backgroundJobTracePolicy));
+
+                backgroundJobTracePolicy.RegisterEnabledSources(tracing);
             });
 
         var useOtlpExporter = !string.IsNullOrWhiteSpace(Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]);

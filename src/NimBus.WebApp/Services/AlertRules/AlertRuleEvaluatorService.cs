@@ -1,3 +1,5 @@
+using NimBus.Core.Diagnostics;
+
 namespace NimBus.WebApp.Services.AlertRules;
 
 /// <summary>
@@ -40,6 +42,7 @@ public sealed partial class AlertRuleEvaluatorService : BackgroundService
     /// <param name="stoppingToken">Host shutdown token.</param>
     internal async Task RunOnceAsync(CancellationToken stoppingToken)
     {
+        using var _ = NimBusBackgroundJobTelemetry.BeginTick(NimBusBackgroundJobs.AlertRules);
         try
         {
             using var scope = _scopeFactory.CreateScope();
