@@ -73,6 +73,27 @@ public sealed class AspireLocalDevWiringTests
     }
 
     [TestMethod]
+    public async Task LocalDevAuthHandler_logs_critical_outside_development()
+    {
+        var collector = new CollectingLoggerFactory();
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["EnableLocalDevAuthentication"] = "true" })
+            .Build();
+        var env = new StubWebHostEnvironment { EnvironmentName = Environments.Production };
+        var options = new StaticOptionsMonitor(new AuthenticationSchemeOptions());
+        var scheme = new AuthenticationScheme(LocalDevAuthHandler.SchemeName, null, typeof(LocalDevAuthHandler));
+
+        var handler = new LocalDevAuthHandler(options, collector, UrlEncoder.Default, config, env);
+        await handler.InitializeAsync(scheme, new DefaultHttpContext());
+        var result = await handler.AuthenticateAsync();
+
+        Assert.IsFalse(result.Succeeded);
+        Assert.IsTrue(
+            collector.Entries.Any(e => e.Level == LogLevel.Critical && e.Message.Contains("outside of Development", StringComparison.Ordinal)),
+            "Invoking LocalDevAuthHandler outside Development must log at LogLevel.Critical.");
+    }
+
+    [TestMethod]
     [DataRow("/health", true)]
     [DataRow("/alive", true)]
     [DataRow("/ready", true)]

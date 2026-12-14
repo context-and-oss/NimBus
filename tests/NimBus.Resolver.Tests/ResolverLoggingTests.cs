@@ -98,7 +98,7 @@ public class ResolverLoggingTests
 
         await service.Handle(message);
 
-        Assert.IsTrue(logger.Has(LogLevel.Information, "Failed to schedule redelivery"));
+        Assert.IsTrue(logger.Has(LogLevel.Warning, "Failed to schedule redelivery"));
         Assert.AreEqual(1, message.AbandonCalls);
     }
 
@@ -172,8 +172,8 @@ public class ResolverLoggingTests
         await service.Handle(ResolverHeartbeatTests.CreateHeartbeatContext(MessageType.ResolutionResponse, to: Constants.ResolverId, from: Endpoint));
         await service.Handle(ResolverHeartbeatTests.CreateHeartbeatContext(MessageType.EventRequest, to: Constants.ResolverId, from: Constants.ManagerId));
 
-        Assert.IsTrue(logger.Has(LogLevel.Information, "will reprocess heartbeat"));
-        Assert.IsTrue(logger.Has(LogLevel.Information, "will reprocess liveness probe"));
+        Assert.IsTrue(logger.Has(LogLevel.Warning, "will reprocess heartbeat"));
+        Assert.IsTrue(logger.Has(LogLevel.Warning, "will reprocess liveness probe"));
     }
 
     private sealed class RecordingLogger : ILogger<ResolverService>

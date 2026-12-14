@@ -1061,7 +1061,7 @@ public partial class ResolverService : IMessageHandler
     [LoggerMessage(Level = LogLevel.Information, Message = "Resolver: Store write failed ({Reason}). Scheduling redelivery in {DelaySeconds}s ({DelaySource}). EventId:{EventId}, SessionId:{SessionId}, LogicalAttempt:{LogicalAttempt}/{MaxAttempts}")]
     private static partial void LogResolverStoreWriteFailedSchedulingRedelivery(ILogger logger, string reason, double delaySeconds, string delaySource, string? eventId, string? sessionId, int logicalAttempt, int maxAttempts);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Resolver: Failed to schedule redelivery. Abandoning for retry. EventId:{EventId}, SessionId:{SessionId}")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Resolver: Failed to schedule redelivery. Abandoning for retry. EventId:{EventId}, SessionId:{SessionId}")]
     private static partial void LogResolverFailedToScheduleRedelivery(ILogger logger, Exception exception, string? eventId, string? sessionId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Resolver: Ignored stale {MessageType}; audit row already reflects a later state. EndpointId:{EndpointId}, EventId:{EventId}, SessionId:{SessionId}, MessageId:{MessageId}, EnqueuedTimeUtc:{EnqueuedTimeUtc}, ThrottleRetryCount:{ThrottleRetryCount}, DeliveryCount:{DeliveryCount}")]
@@ -1088,7 +1088,7 @@ public partial class ResolverService : IMessageHandler
     [LoggerMessage(Level = LogLevel.Warning, Message = "Resolver: heartbeat store not configured; completing without recording. EndpointId:{EndpointId}, EventId:{EventId}")]
     private static partial void LogResolverHeartbeatStoreNotConfigured(ILogger logger, string endpointId, string? eventId);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Resolver: Storage temporarily unavailable, will reprocess heartbeat. EndpointId:{EndpointId}, EventId:{EventId}")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Resolver: Storage temporarily unavailable, will reprocess heartbeat. EndpointId:{EndpointId}, EventId:{EventId}")]
     private static partial void LogResolverStorageTemporarilyUnavailable(ILogger logger, Exception exception, string endpointId, string? eventId);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Resolver: Updated Heartbeat EndpointId:{EndpointId}, Status:{Status}, EventId:{EventId}, MessageId:{MessageId}")]
@@ -1100,7 +1100,7 @@ public partial class ResolverService : IMessageHandler
     [LoggerMessage(Level = LogLevel.Warning, Message = "Resolver: service health store not configured; completing liveness probe without recording. MessageId:{MessageId}")]
     private static partial void LogResolverServiceHealthStoreNotConfigured(ILogger logger, string? messageId);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Resolver: Storage temporarily unavailable, will reprocess liveness probe. EventId:{EventId}")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Resolver: Storage temporarily unavailable, will reprocess liveness probe. EventId:{EventId}")]
     private static partial void LogResolverStorageTemporarilyUnavailableWillReprocess2(ILogger logger, Exception exception, string? eventId);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Resolver: Answered liveness probe. RoundTripMs:{RoundTripMs}, Version:{Version}, MessageId:{MessageId}")]

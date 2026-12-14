@@ -443,7 +443,7 @@ public partial class MessageHandler : IMessageHandler
     public virtual Task HandleHandoffFailedRequest(IMessageContext messageContext, CancellationToken cancellationToken = default) =>
         HandleDefault(messageContext, cancellationToken);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Transient Error. Failed to handle message. EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Transient Error. Failed to handle message. EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
     private static partial void LogTransientError(ILogger logger, Exception? exception, string? eventId, string? messageId, string? sessionId);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Failed to abandon message. EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
