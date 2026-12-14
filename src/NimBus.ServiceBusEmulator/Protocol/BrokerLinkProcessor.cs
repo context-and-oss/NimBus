@@ -909,10 +909,10 @@ internal sealed class ReceivePumpGate
     }
 }
 
-internal static class TaskExtensions
+internal static partial class TaskExtensions
 {
-    private static readonly Action<ILogger, string, string, Exception?> LogFailure = LoggerMessage.Define<string, string>(
-        LogLevel.Error, new EventId(1, "AmqpBackgroundOperationFailed"), "AMQP {Operation} failed on link {LinkName}.");
+    [LoggerMessage(EventId = 1, Level = LogLevel.Error, EventName = "AmqpBackgroundOperationFailed", Message = "AMQP {Operation} failed on link {LinkName}.")]
+    private static partial void LogFailure(ILogger logger, Exception exception, string operation, string linkName);
 
     public static async Task Observe(this Task task, ILogger logger, string operation, string linkName, Action<Exception> onFailure)
     {
@@ -922,14 +922,14 @@ internal static class TaskExtensions
         }
         catch (Exception exception)
         {
-            LogFailure(logger, operation, linkName, exception);
+            LogFailure(logger, exception, operation, linkName);
             try
             {
                 onFailure(exception);
             }
             catch (Exception cleanupException)
             {
-                LogFailure(logger, "failure cleanup", linkName, cleanupException);
+                LogFailure(logger, cleanupException, "failure cleanup", linkName);
             }
         }
     }

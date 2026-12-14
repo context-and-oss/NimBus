@@ -10,12 +10,11 @@ namespace NimBus.Extensions.IntegrationIntelligence;
 /// whenever classification storage is readable, so saved results stay visible to the WebApp, the
 /// classification GET routes and the MCP read tool even when recording is unavailable.
 /// </summary>
-public sealed class FailureClassificationReader
+public sealed partial class FailureClassificationReader
 {
     // The count only: failure ids stay out of logs, as they stay out of telemetry.
-    private static readonly Action<ILogger, int, Exception?> BulkReadUnavailableLog =
-        LoggerMessage.Define<int>(LogLevel.Warning, new EventId(1, "BulkReadUnavailable"),
-            "Saved failure classifications could not be read in bulk ({FailureCount} failures); Insights shows them as unavailable.");
+    [LoggerMessage(EventId = 1, Level = LogLevel.Warning, EventName = "BulkReadUnavailable", Message = "Saved failure classifications could not be read in bulk ({FailureCount} failures); Insights shows them as unavailable.")]
+    private static partial void LogBulkReadUnavailable(ILogger logger, Exception exception, int failureCount);
 
     private readonly IIntegrationIntelligenceHost _host;
     private readonly IFailureClassificationStore _store;
@@ -104,7 +103,7 @@ public sealed class FailureClassificationReader
         {
             // The caller only learns "unavailable". The reason (a missing table or container, a
             // refused login, a timeout) is recorded here for whoever has to fix it.
-            if (_logger is not null) BulkReadUnavailableLog(_logger, ids.Length, exception);
+            if (_logger is not null) LogBulkReadUnavailable(_logger, exception, ids.Length);
             NimBusIntelligenceTelemetry.RecordBulkRead("unavailable", ids.Length, Stopwatch.GetElapsedTime(started));
             return new ClassificationBulkReadResult(ClassificationBulkReadStatus.Unavailable, Empty);
         }

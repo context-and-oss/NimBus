@@ -106,9 +106,9 @@ public sealed partial class HandoffClient : IHandoffClient
         _ => JsonConvert.SerializeObject(result),
     };
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "HandoffClient.CompleteAsync: published HandoffCompletedRequest to {Endpoint} (EventId={EventId}, SessionId={SessionId}).")]
-    private static partial void LogHandoffClientCompleteAsync(ILogger logger, string endpoint, string eventId, string sessionId);
+    [LoggerMessage(EventId = 1003, Level = LogLevel.Information, Message = "HandoffClient.CompleteAsync: published HandoffCompletedRequest to {EndpointId} (EventId={EventId}, SessionId={SessionId}).")]
+    private static partial void LogHandoffClientCompleteAsync(ILogger logger, string endpointId, string eventId, string sessionId);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "HandoffClient.FailAsync: published HandoffFailedRequest to {Endpoint} (EventId={EventId}, SessionId={SessionId}, ErrorType={ErrorType}).")]
-    private static partial void LogHandoffClientFailAsync(ILogger logger, string endpoint, string eventId, string sessionId, string? errorType);
+    [LoggerMessage(EventId = 1004, Level = LogLevel.Information, Message = "HandoffClient.FailAsync: published HandoffFailedRequest to {EndpointId} (EventId={EventId}, SessionId={SessionId}, ErrorType={ErrorType}).")]
+    private static partial void LogHandoffClientFailAsync(ILogger logger, string endpointId, string eventId, string sessionId, string? errorType);
 }

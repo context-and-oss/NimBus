@@ -452,11 +452,11 @@ public partial class EventImplementation
     [LoggerMessage(Level = LogLevel.Warning, Message = "Event not found. EndpointId: {EndpointId}, EventId: {EventId}")]
     private static partial void LogEventNotFound(ILogger logger, Exception exception, string endpointId, string eventId);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Failed message found. EventId: {EventId}, MessageId: {MessageId}, Endpoint: {Endpoint}, MessageType: {MessageType}")]
-    private static partial void LogFailedMessageFound(ILogger logger, string eventId, string messageId, string endpoint, Core.Messages.MessageType messageType);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Failed message found. EventId: {EventId}, MessageId: {MessageId}, Endpoint: {EndpointId}, MessageType: {MessageType}")]
+    private static partial void LogFailedMessageFound(ILogger logger, string eventId, string messageId, string endpointId, Core.Messages.MessageType messageType);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Message found in deadletter. EventId: {EventId}, MessageId: {MessageId}, Endpoint: {Endpoint}, MessageType: {MessageType}")]
-    private static partial void LogMessageFoundInDeadletter(ILogger logger, string eventId, string messageId, string endpoint, Core.Messages.MessageType messageType);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Message found in deadletter. EventId: {EventId}, MessageId: {MessageId}, Endpoint: {EndpointId}, MessageType: {MessageType}")]
+    private static partial void LogMessageFoundInDeadletter(ILogger logger, string eventId, string messageId, string endpointId, Core.Messages.MessageType messageType);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "GetEventDetailsIdAsync failed. EndpointId: {EndpointId}, EventId: {EventId}")]
     private static partial void LogGetEventDetailsIdAsync(ILogger logger, Exception exception, string endpointId, string eventId);

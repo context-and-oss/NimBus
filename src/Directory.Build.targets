@@ -3,4 +3,8 @@
   <PropertyGroup Condition="'$(TargetFrameworkVersion)' == 'v10.0' AND '$(AzureFunctionsVersion)' != ''">
     <_ToolingSuffix>net10-isolated</_ToolingSuffix>
   </PropertyGroup>
+  <!-- Enforce compiled logging (CA1848: [LoggerMessage] / LoggerMessage.Define instead of direct ILogger.Log* calls) across all src/ projects in Release. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <WarningsAsErrors>$(WarningsAsErrors);CA1848</WarningsAsErrors>
+  </PropertyGroup>
 </Project>

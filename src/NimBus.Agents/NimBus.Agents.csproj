@@ -5,9 +5,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <!-- CA1848 (LoggerMessage delegates) / CA1873 (log-arg evaluation) are perf analyzers; the
-         SDK's low-frequency lifecycle logging doesn't warrant source-gen delegates. -->
-    <NoWarn>$(NoWarn);CA1848;CA1873</NoWarn>
+    <!-- CA1873 (log-arg evaluation) is a perf analyzer; every log site in this project uses [LoggerMessage]. -->
+    <NoWarn>$(NoWarn);CA1873</NoWarn>
     <IsPackable>true</IsPackable>
     <Description>REST-gateway agent SDK for NimBus: build an AI/agent bus participant from a single IAgentHandler with zero Service Bus or topology code.</Description>
   </PropertyGroup>

@@ -108,6 +108,6 @@ public sealed partial class CircuitBreakerRecorderBehavior : IMessagePipelineBeh
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "The circuit breaker for endpoint {Endpoint} could not record a handler outcome; the outcome is not counted. Check the configured exclusions.")]
-    private static partial void LogOutcomeNotRecorded(ILogger logger, Exception exception, string endpoint);
+    [LoggerMessage(EventId = 1001, Level = LogLevel.Warning, Message = "The circuit breaker for endpoint {EndpointId} could not record a handler outcome; the outcome is not counted. Check the configured exclusions.")]
+    private static partial void LogOutcomeNotRecorded(ILogger logger, Exception exception, string endpointId);
 }

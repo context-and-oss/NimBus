@@ -10,11 +10,14 @@ namespace NimBus.Extensions.IntegrationIntelligence;
 /// <summary>Retries removal of classifications whose source event has been purged.</summary>
 internal sealed partial class ClassificationRetentionWorker(IServiceScopeFactory scopes, ILogger<ClassificationRetentionWorker> logger) : BackgroundService
 {
-    private static readonly Action<ILogger, Exception?> RetryLog = LoggerMessage.Define(
-        LogLevel.Warning, new EventId(2, "RetentionRetry"), "Classification retention is unavailable; cleanup will retry.");
+    [LoggerMessage(EventId = 2, Level = LogLevel.Warning, EventName = "RetentionRetry", Message = "Classification retention is unavailable; cleanup will retry.")]
+    private static partial void LogRetentionRetry(ILogger logger, Exception exception);
 
-    [LoggerMessage(EventId = 2, EventName = "RetentionRetry", Level = LogLevel.Warning, Message = "Classification retention failed for endpoint {EndpointId}, event {EventId}, failure {FailureMessageId}; cleanup will retry.")]
-    private static partial void LogCandidateRetentionRetry(ILogger logger, Exception exception, string endpointId, string eventId, string failureMessageId);
+    private static partial class CandidateLog
+    {
+        [LoggerMessage(EventId = 2, EventName = "RetentionRetry", Level = LogLevel.Warning, Message = "Classification retention failed for endpoint {EndpointId}, event {EventId}, failure {FailureMessageId}; cleanup will retry.")]
+        public static partial void LogCandidateRetentionRetry(ILogger logger, Exception exception, string endpointId, string eventId, string failureMessageId);
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -45,7 +48,7 @@ internal sealed partial class ClassificationRetentionWorker(IServiceScopeFactory
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { throw; }
-        catch (Exception ex) { RetryLog(logger, ex); }
+        catch (Exception ex) { LogRetentionRetry(logger, ex); }
     }
 
     internal static async Task ReconcileAsync(IClassificationRetentionStore store, IMessageTrackingStore messages, ILogger logger, CancellationToken cancellationToken)
@@ -60,7 +63,7 @@ internal sealed partial class ClassificationRetentionWorker(IServiceScopeFactory
                 if (deleted) await store.DeleteFailureAsync(candidate.FailureMessageId, cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-            catch (Exception ex) { LogCandidateRetentionRetry(logger, ex, candidate.EndpointId, candidate.EventId, candidate.FailureMessageId); }
+            catch (Exception ex) { CandidateLog.LogCandidateRetentionRetry(logger, ex, candidate.EndpointId, candidate.EventId, candidate.FailureMessageId); }
         }
     }
 }

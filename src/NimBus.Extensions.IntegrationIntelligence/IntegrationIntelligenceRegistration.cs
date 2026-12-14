@@ -186,10 +186,11 @@ public static class IntegrationIntelligenceRegistration
     }
 }
 
-internal sealed class SqlClassificationSchemaInitializer : IHostedService
+internal sealed partial class SqlClassificationSchemaInitializer : IHostedService
 {
-    private static readonly Action<ILogger, Exception?> SchemaInitializationLog =
-        LoggerMessage.Define(LogLevel.Error, new EventId(1, "SchemaInitializationFailed"), "Integration Intelligence SQL schema could not be initialized; classification remains unavailable until storage is fixed.");
+    [LoggerMessage(EventId = 1, Level = LogLevel.Error, EventName = "SchemaInitializationFailed", Message = "Integration Intelligence SQL schema could not be initialized; classification remains unavailable until storage is fixed.")]
+    private static partial void LogSchemaInitializationFailed(ILogger logger, Exception exception);
+
     private readonly IServiceProvider _services;
     private readonly ILogger<SqlClassificationSchemaInitializer> _logger;
 
@@ -210,40 +211,38 @@ internal sealed class SqlClassificationSchemaInitializer : IHostedService
         }
         catch (Exception exception)
         {
-            SchemaInitializationLog(_logger, exception);
+            LogSchemaInitializationFailed(_logger, exception);
         }
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
-internal sealed class InvalidConfigurationWarning(IReadOnlyList<string> diagnostics, ILoggerFactory loggerFactory) : IHostedService
+internal sealed partial class InvalidConfigurationWarning(IReadOnlyList<string> diagnostics, ILoggerFactory loggerFactory) : IHostedService
 {
-    private static readonly Action<ILogger, string, Exception?> LogWarning =
-        LoggerMessage.Define<string>(LogLevel.Warning, new EventId(2, "InvalidConfiguration"),
-            "Integration Intelligence recording is unavailable because enabled configuration is invalid or incomplete; saved classifications stay readable when storage is configured: {Diagnostics}");
+    [LoggerMessage(EventId = 2, Level = LogLevel.Warning, EventName = "InvalidConfiguration", Message = "Integration Intelligence recording is unavailable because enabled configuration is invalid or incomplete; saved classifications stay readable when storage is configured: {Diagnostics}")]
+    private static partial void LogInvalidConfiguration(ILogger logger, string diagnostics);
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
         // Validation messages contain field names and fixed bounds only. Secret
         // values are never copied into this diagnostic.
-        LogWarning(loggerFactory.CreateLogger("NimBus.IntegrationIntelligence"), string.Join(" ", diagnostics), null);
+        LogInvalidConfiguration(loggerFactory.CreateLogger("NimBus.IntegrationIntelligence"), string.Join(" ", diagnostics));
         return Task.CompletedTask;
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
-internal sealed class RemovedProviderSettingsWarning(IReadOnlyList<string> keys, ILoggerFactory loggerFactory) : IHostedService
+internal sealed partial class RemovedProviderSettingsWarning(IReadOnlyList<string> keys, ILoggerFactory loggerFactory) : IHostedService
 {
-    private static readonly Action<ILogger, string, Exception?> LogWarning =
-        LoggerMessage.Define<string>(LogLevel.Warning, new EventId(3, "RemovedProviderSettings"),
-            "The built-in failure-intelligence provider was removed in NimBus 5.0.0, so these NimBus:IntegrationIntelligence:FailureClassification settings are ignored: {Keys}. Agents record classifications over MCP; remove the settings, and any provider API key, from the deployment.");
+    [LoggerMessage(EventId = 3, Level = LogLevel.Warning, EventName = "RemovedProviderSettings", Message = "The built-in failure-intelligence provider was removed in NimBus 5.0.0, so these NimBus:IntegrationIntelligence:FailureClassification settings are ignored: {Keys}. Agents record classifications over MCP; remove the settings, and any provider API key, from the deployment.")]
+    private static partial void LogRemovedProviderSettings(ILogger logger, string keys);
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
         // Key names only; a provider API key value is never logged.
-        LogWarning(loggerFactory.CreateLogger("NimBus.IntegrationIntelligence"), string.Join(", ", keys), null);
+        LogRemovedProviderSettings(loggerFactory.CreateLogger("NimBus.IntegrationIntelligence"), string.Join(", ", keys));
         return Task.CompletedTask;
     }
 

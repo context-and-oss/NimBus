@@ -61,13 +61,50 @@ public sealed class ClassificationLoggingTests
         StringAssert.Contains(error.Message, "msg-503", StringComparison.Ordinal);
     }
 
+    [TestMethod]
+    public async Task FailureClassificationReader_BulkReadFailure_PreservesBulkReadUnavailableEventIdNameAndException()
+    {
+        var logger = new CapturingLogger<FailureClassificationReader>();
+        var fixture = new ServiceFixture();
+        var storeFailure = new InvalidOperationException("bulk store offline");
+        var reader = new FailureClassificationReader(fixture.Host, new ThrowingBulkStore(storeFailure), fixture.Messages, logger);
+
+        var result = await reader.ReadLatestInBulkAsync(["fail-1", "fail-2"], new ClassificationBulkReadOptions(), CancellationToken.None);
+
+        Assert.AreEqual(ClassificationBulkReadStatus.Unavailable, result.Status);
+        var warning = logger.Entries.Single(e => e.Level == LogLevel.Warning);
+        Assert.AreEqual(1, warning.EventId.Id);
+        Assert.AreEqual("BulkReadUnavailable", warning.EventId.Name);
+        Assert.AreSame(storeFailure, warning.Exception);
+        Assert.AreEqual(2, warning.GetProperty("FailureCount"));
+    }
+
+    private sealed class ThrowingBulkStore(Exception failure) : IFailureClassificationStore, IFailureClassificationBulkReader
+    {
+        public Task<FailureClassification?> GetLatestAsync(string failureMessageId, CancellationToken cancellationToken = default) => throw failure;
+        public Task<IReadOnlyList<FailureClassification>> GetHistoryAsync(string failureMessageId, CancellationToken cancellationToken = default) => throw failure;
+        public Task<ClassificationOperation?> GetLatestOperationAsync(string failureMessageId, CancellationToken cancellationToken = default) => throw failure;
+        public Task<ClassificationReservation> ReserveAsync(string failureMessageId, string idempotencyKey, bool force, DateTimeOffset now, ClassificationScope? scope = null, CancellationToken cancellationToken = default) => throw failure;
+        public Task CompleteAsync(string operationId, FailureClassification classification, CancellationToken cancellationToken = default) => throw failure;
+        public Task FailAsync(ClassificationReservation reservation, string errorCode, CancellationToken cancellationToken = default) => throw failure;
+        public Task<IReadOnlyDictionary<string, ClassificationSnapshot>> ReadLatestAsync(IReadOnlyCollection<string> failureMessageIds, CancellationToken cancellationToken = default) => throw failure;
+    }
+
+    private sealed record LogRecord(LogLevel Level, EventId EventId, Exception? Exception, string Message, IReadOnlyList<KeyValuePair<string, object?>> Properties)
+    {
+        public object? GetProperty(string key) => Properties.LastOrDefault(kv => kv.Key == key).Value;
+    }
+
     private class CapturingLogger : ILogger
     {
-        public List<(LogLevel Level, EventId EventId, Exception? Exception, string Message)> Entries { get; } = [];
+        public List<LogRecord> Entries { get; } = [];
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel logLevel) => true;
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-            Entries.Add((logLevel, eventId, exception, formatter(state, exception)));
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            var props = state is IEnumerable<KeyValuePair<string, object?>> pairs ? pairs.ToList() : [];
+            Entries.Add(new LogRecord(logLevel, eventId, exception, formatter(state, exception), props));
+        }
     }
 
     private sealed class CapturingLogger<T> : CapturingLogger, ILogger<T>;
