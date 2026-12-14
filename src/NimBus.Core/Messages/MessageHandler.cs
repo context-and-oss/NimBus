@@ -127,11 +127,12 @@ public partial class MessageHandler : IMessageHandler
         }
         catch (PermanentFailureException permanentFailure)
         {
-            LogPermanentFailure(_logger, messageContext.GetEventIdOrDefault(), permanentFailure.InnerException?.GetType().Name);
+            var cause = permanentFailure.InnerException ?? permanentFailure;
+            LogPermanentFailure(_logger, cause, messageContext.GetEventIdOrDefault(), cause.GetType().Name);
 
             if (_lifecycleNotifier?.HasObservers == true)
             {
-                await _lifecycleNotifier.NotifyFailed(messageContext!, permanentFailure.InnerException ?? permanentFailure, cancellationToken);
+                await _lifecycleNotifier.NotifyFailed(messageContext!, cause, cancellationToken);
             }
 
             // Include the inner exception message so a specific, inspectable
@@ -452,7 +453,7 @@ public partial class MessageHandler : IMessageHandler
     private static partial void LogFailedToAbandonMessage(ILogger logger, Exception exception, string? eventId, string? messageId, string? sessionId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Permanent failure — dead-lettering without retry. EventId:{EventId}, Exception:{ExceptionType}")]
-    private static partial void LogPermanentFailure(ILogger logger, string? eventId, string? exceptionType);
+    private static partial void LogPermanentFailure(ILogger logger, Exception? exception, string? eventId, string? exceptionType);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Failed to dead-letter permanent failure message. EventId:{EventId}")]
     private static partial void LogFailedToDeadLetterPermanentFailure(ILogger logger, Exception exception, string? eventId);

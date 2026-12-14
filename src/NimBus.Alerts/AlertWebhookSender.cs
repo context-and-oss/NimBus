@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -10,6 +11,8 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Azure.Core;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NimBus.MessageStore.States;
 
 namespace NimBus.Alerts;
@@ -25,7 +28,7 @@ namespace NimBus.Alerts;
 /// token for the Resolver's identity. Delivery is one attempt: no retry, and a redirect is a
 /// failure. The receiver is expected to sweep on a timer as well.
 /// </remarks>
-public sealed class AlertWebhookSender : IAlertWebhookSender, IAlertRuleWebhookSender, IDisposable
+public sealed partial class AlertWebhookSender : IAlertWebhookSender, IAlertRuleWebhookSender, IDisposable
 {
     private static readonly TimeSpan TokenRefreshMargin = TimeSpan.FromMinutes(5);
 
@@ -33,6 +36,7 @@ public sealed class AlertWebhookSender : IAlertWebhookSender, IAlertRuleWebhookS
     private readonly HttpClient _httpClient;
     private readonly TokenCredential? _credential;
     private readonly TimeProvider _timeProvider;
+    private readonly ILogger _logger;
     private readonly ConcurrentDictionary<string, AccessToken> _tokens = new(StringComparer.Ordinal);
 
     /// <summary>Creates a sender.</summary>
@@ -41,11 +45,23 @@ public sealed class AlertWebhookSender : IAlertWebhookSender, IAlertRuleWebhookS
     /// <param name="credential">Acquires the bearer tokens; required only when a token prefix is listed.</param>
     /// <param name="timeProvider">The clock the requests are stamped with.</param>
     public AlertWebhookSender(AlertWebhookOptions options, HttpClient httpClient, TokenCredential? credential, TimeProvider timeProvider)
+        : this(options, httpClient, credential, timeProvider, null)
+    {
+    }
+
+    /// <summary>Creates a sender with diagnostic logging.</summary>
+    /// <param name="options">The webhook settings; they must have a signing key.</param>
+    /// <param name="httpClient">The client to send with, usually from <see cref="CreateHttpClient"/>. The sender owns it.</param>
+    /// <param name="credential">Acquires the bearer tokens; required only when a token prefix is listed.</param>
+    /// <param name="timeProvider">The clock the requests are stamped with.</param>
+    /// <param name="logger">Optional logger for delivery diagnostics.</param>
+    public AlertWebhookSender(AlertWebhookOptions options, HttpClient httpClient, TokenCredential? credential, TimeProvider timeProvider, ILogger<AlertWebhookSender>? logger)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         _credential = credential;
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+        _logger = logger ?? NullLogger<AlertWebhookSender>.Instance;
         if (!options.IsConfigured)
         {
             throw new ArgumentException($"{AlertWebhookOptions.SectionName}:SigningKey is not set.", nameof(options));
@@ -135,6 +151,7 @@ public sealed class AlertWebhookSender : IAlertWebhookSender, IAlertRuleWebhookS
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(_options.Timeout);
+        var startedAt = Stopwatch.GetTimestamp();
         try
         {
             if (_options.BearerTokens.FirstOrDefault(entry => entry.Covers(url)) is { } entry)
@@ -146,14 +163,19 @@ public sealed class AlertWebhookSender : IAlertWebhookSender, IAlertRuleWebhookS
             using var response = await _httpClient
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
                 .ConfigureAwait(false);
+            var elapsedMs = (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
             if (!response.IsSuccessStatusCode)
             {
+                LogWebhookNonSuccessStatus(_logger, url.Host, (int)response.StatusCode, elapsedMs);
                 throw new AlertWebhookDeliveryException(
                     $"The webhook at {url.Host} answered {(int)response.StatusCode}.");
             }
+
+            LogWebhookDelivered(_logger, url.Host, (int)response.StatusCode, elapsedMs);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
+            LogWebhookTimedOut(_logger, url.Host, _options.Timeout.TotalSeconds);
             throw new TimeoutException(
                 $"The webhook at {url.Host} did not answer within {_options.Timeout.TotalSeconds.ToString(CultureInfo.InvariantCulture)} s.");
         }
@@ -252,6 +274,19 @@ public sealed class AlertWebhookSender : IAlertWebhookSender, IAlertRuleWebhookS
             .GetTokenAsync(new TokenRequestContext([audience.TrimEnd('/') + "/.default"]), cancellationToken)
             .ConfigureAwait(false);
         _tokens[audience] = token;
+        LogWebhookTokenRefreshed(_logger, audience, token.ExpiresOn);
         return token.Token;
     }
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Alert webhook delivered to {Host} with HTTP {StatusCode} in {ElapsedMs} ms.")]
+    private static partial void LogWebhookDelivered(ILogger logger, string host, int statusCode, long elapsedMs);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Alert webhook to {Host} returned HTTP {StatusCode} after {ElapsedMs} ms.")]
+    private static partial void LogWebhookNonSuccessStatus(ILogger logger, string host, int statusCode, long elapsedMs);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Alert webhook to {Host} timed out after {TimeoutSeconds} s.")]
+    private static partial void LogWebhookTimedOut(ILogger logger, string host, double timeoutSeconds);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Refreshed alert webhook bearer token for audience {Audience} (ExpiresOn:{ExpiresOn:O}).")]
+    private static partial void LogWebhookTokenRefreshed(ILogger logger, string audience, DateTimeOffset expiresOn);
 }
