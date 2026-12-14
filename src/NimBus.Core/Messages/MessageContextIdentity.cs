@@ -112,4 +112,59 @@ public static class MessageContextIdentity
         try { return context.EventId; }
         catch (InvalidMessageException) { return null; }
     }
+
+    /// <summary>
+    /// Gets the correlation identifier, or <see langword="null"/> when the message is
+    /// <see langword="null"/> or the identifier cannot be read from the message.
+    /// </summary>
+    /// <param name="message">The message.</param>
+    /// <returns>The correlation identifier, or <see langword="null"/> when unavailable.</returns>
+    public static string? GetCorrelationIdOrDefault(this IMessage? message)
+    {
+        if (message is null) return null;
+        try { return message.CorrelationId; }
+        catch (Exception ex) when (IsUnreadablePropertyException(ex)) { return null; }
+    }
+
+    /// <summary>
+    /// Gets the event type identifier, or <see langword="null"/> when the context is
+    /// <see langword="null"/> or the event type cannot be decoded from the message.
+    /// </summary>
+    /// <param name="context">The message context.</param>
+    /// <returns>The event type identifier, or <see langword="null"/> when unavailable.</returns>
+    public static string? GetEventTypeIdOrDefault(this IMessageContext? context)
+    {
+        if (context is null) return null;
+        try { return context.EventTypeId; }
+        catch (Exception ex) when (IsUnreadablePropertyException(ex)) { return null; }
+    }
+
+    /// <summary>
+    /// Gets the NimBus message type, or <see langword="null"/> when the message is
+    /// <see langword="null"/> or the message type cannot be read from the message.
+    /// </summary>
+    /// <param name="message">The message.</param>
+    /// <returns>The message type, or <see langword="null"/> when unavailable.</returns>
+    public static MessageType? GetMessageTypeOrDefault(this IMessage? message)
+    {
+        if (message is null) return null;
+        try { return message.MessageType; }
+        catch (Exception ex) when (IsUnreadablePropertyException(ex)) { return null; }
+    }
+
+    /// <summary>
+    /// Gets whether the message is deferred, or <see langword="false"/> when the context is
+    /// <see langword="null"/> or unavailable.
+    /// </summary>
+    /// <param name="context">The message context.</param>
+    /// <returns><see langword="true"/> when the message is deferred; otherwise <see langword="false"/>.</returns>
+    public static bool GetIsDeferredOrDefault(this IMessageContext? context)
+    {
+        if (context is null) return false;
+        try { return context.IsDeferred; }
+        catch (Exception ex) when (IsUnreadablePropertyException(ex)) { return false; }
+    }
+
+    private static bool IsUnreadablePropertyException(Exception exception) =>
+        exception is InvalidMessageException or FormatException or Newtonsoft.Json.JsonException;
 }

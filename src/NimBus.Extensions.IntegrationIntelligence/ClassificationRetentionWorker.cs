@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using NimBus.Core.Diagnostics;
 using NimBus.MessageStore.Abstractions;
 using NimBus.MessageStore;
 
@@ -22,19 +23,29 @@ internal sealed partial class ClassificationRetentionWorker(IServiceScopeFactory
         {
             try
             {
-                using var scope = scopes.CreateScope();
-                var store = scope.ServiceProvider.GetRequiredService<IFailureClassificationStore>() as IClassificationRetentionStore;
-                var messages = scope.ServiceProvider.GetRequiredService<IMessageTrackingStore>();
-                if (store is not null)
-                {
-                    await ReconcileAsync(store, messages, logger, stoppingToken).ConfigureAwait(false);
-                }
+                await RunOnceAsync(stoppingToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
-            catch (Exception ex) { RetryLog(logger, ex); }
             try { await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false); }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
         }
+    }
+
+    internal async Task RunOnceAsync(CancellationToken stoppingToken)
+    {
+        using var _ = NimBusBackgroundJobTelemetry.BeginTick(NimBusBackgroundJobs.ClassificationRetention);
+        try
+        {
+            using var scope = scopes.CreateScope();
+            var store = scope.ServiceProvider.GetRequiredService<IFailureClassificationStore>() as IClassificationRetentionStore;
+            var messages = scope.ServiceProvider.GetRequiredService<IMessageTrackingStore>();
+            if (store is not null)
+            {
+                await ReconcileAsync(store, messages, logger, stoppingToken).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { throw; }
+        catch (Exception ex) { RetryLog(logger, ex); }
     }
 
     internal static async Task ReconcileAsync(IClassificationRetentionStore store, IMessageTrackingStore messages, ILogger logger, CancellationToken cancellationToken)

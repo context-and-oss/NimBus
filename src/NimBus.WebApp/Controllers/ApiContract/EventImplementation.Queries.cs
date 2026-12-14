@@ -218,7 +218,9 @@ public partial class EventImplementation
         try
         {
             logs = (await applicationInsightsService.GetLogs(id))
-                .Where(l => l.To!.Equals(endpointId, StringComparison.OrdinalIgnoreCase) || l.From!.Equals(endpointId, StringComparison.OrdinalIgnoreCase))
+                .Where(l => string.Equals(l.To, endpointId, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(l.From, endpointId, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(l.EndpointId, endpointId, StringComparison.OrdinalIgnoreCase))
                 .Select(Mapper.EventLogEntryFromLogEntry)
                 .ToList();
         }

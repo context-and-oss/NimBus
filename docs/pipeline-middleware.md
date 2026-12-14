@@ -218,16 +218,14 @@ public async Task Handle(IMessageContext context, MessagePipelineDelegate next, 
 
 ### Enriching Context
 
-Add correlation data for downstream processing:
+NimBus automatically opens a structured logging scope (`MessageLogScope`) for each message with `NimBus.EventId`, `NimBus.MessageId`, `NimBus.SessionId`, `NimBus.CorrelationId`, `NimBus.EventTypeId`, `NimBus.From`, `NimBus.To`, `NimBus.MessageType`, and `NimBus.IsDeferred`. Add a behavior when you want to attach additional domain properties for downstream processing:
 
 ```csharp
 public async Task Handle(IMessageContext context, MessagePipelineDelegate next, CancellationToken ct)
 {
-    using var scope = _logger.BeginScope(new Dictionary<string, object>
+    using var scope = _logger.BeginScope(new Dictionary<string, object?>
     {
-        ["EventId"] = context.EventId,
-        ["SessionId"] = context.SessionId,
-        ["CorrelationId"] = context.CorrelationId,
+        ["TenantId"] = ResolveTenant(context),
     });
 
     await next(context, ct);

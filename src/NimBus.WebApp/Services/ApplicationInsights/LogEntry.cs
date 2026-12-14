@@ -14,6 +14,7 @@ public class LogEntry
     public string? EventType { get; set; }
     public string? To { get; set; }
     public string? From { get; set; }
+    public string? EndpointId { get; set; }
     public string? EventId { get; set; }
     public string? CorrelationId { get; set; }
     public string? Payload { get; set; }

@@ -1,6 +1,8 @@
 #pragma warning disable CA1707, CA2007
 using System.Reflection;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
+using NimBus.Core.Diagnostics;
 using NimBus.Core.Messages;
 using NimBus.Core.Messages.PII;
 using NimBus.Extensions.IntegrationIntelligence.Controllers;
@@ -29,6 +31,46 @@ public sealed class ServiceAndEvidenceTests
         await ClassificationRetentionWorker.ReconcileAsync(store, fixture.Messages, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, default);
         await Assert.ThrowsExactlyAsync<ClassificationServiceException>(() => store.CompleteAsync(reservation.OperationId, DurableStoreConformanceTests.Result("failure", 1)));
         Assert.HasCount(0, await store.GetHistoryAsync("failure"));
+    }
+
+    [TestMethod]
+    public async Task ClassificationRetentionWorker_Runs_Inside_ClassificationRetention_Background_Job_Scope()
+    {
+        string? observedJob = null;
+        var inner = new InMemoryClassificationStore();
+        var store = new ScopeObservingClassificationStore(inner, () => observedJob = NimBusBackgroundJobTelemetry.CurrentJob);
+        var fixture = new ServiceFixture(inner);
+        var services = new ServiceCollection();
+        services.AddScoped<IFailureClassificationStore>(_ => store);
+        services.AddScoped<IMessageTrackingStore>(_ => fixture.Messages);
+        await using var sp = services.BuildServiceProvider();
+
+        var worker = new ClassificationRetentionWorker(
+            sp.GetRequiredService<IServiceScopeFactory>(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ClassificationRetentionWorker>.Instance);
+
+        await worker.RunOnceAsync(CancellationToken.None);
+
+        Assert.AreEqual(NimBusBackgroundJobs.ClassificationRetention, observedJob);
+        Assert.IsNull(NimBusBackgroundJobTelemetry.CurrentJob);
+    }
+
+    private sealed class ScopeObservingClassificationStore(InMemoryClassificationStore inner, Action onQuery)
+        : IFailureClassificationStore, IClassificationRetentionStore
+    {
+        public Task<FailureClassification?> GetLatestAsync(string failureMessageId, CancellationToken cancellationToken = default) => inner.GetLatestAsync(failureMessageId, cancellationToken);
+        public Task<IReadOnlyList<FailureClassification>> GetHistoryAsync(string failureMessageId, CancellationToken cancellationToken = default) => inner.GetHistoryAsync(failureMessageId, cancellationToken);
+        public Task<ClassificationOperation?> GetLatestOperationAsync(string failureMessageId, CancellationToken cancellationToken = default) => inner.GetLatestOperationAsync(failureMessageId, cancellationToken);
+        public Task<ClassificationReservation> ReserveAsync(string failureMessageId, string idempotencyKey, bool force, DateTimeOffset now, ClassificationScope? scope = null, CancellationToken cancellationToken = default) => inner.ReserveAsync(failureMessageId, idempotencyKey, force, now, scope, cancellationToken);
+        public Task CompleteAsync(string operationId, FailureClassification result, CancellationToken cancellationToken = default) => inner.CompleteAsync(operationId, result, cancellationToken);
+        public Task FailAsync(ClassificationReservation reservation, string errorCode, CancellationToken cancellationToken = default) => inner.FailAsync(reservation, errorCode, cancellationToken);
+        public Task DeleteFailureAsync(string failureMessageId, CancellationToken cancellationToken = default) => inner.DeleteFailureAsync(failureMessageId, cancellationToken);
+
+        public IAsyncEnumerable<ClassificationScope> GetRetentionCandidatesAsync(CancellationToken cancellationToken = default)
+        {
+            onQuery();
+            return inner.GetRetentionCandidatesAsync(cancellationToken);
+        }
     }
 
     [TestMethod]
