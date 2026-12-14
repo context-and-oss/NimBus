@@ -14,6 +14,7 @@ using NimBus.WebApp.Observability;
 using NimBus.WebApp.Services.ApplicationInsights;
 using NimBus.WebApp.Services.AzureCost;
 using OpenTelemetry;
+using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
 
@@ -49,6 +50,15 @@ public partial class Startup
         // Optional Azure Cost Management visibility (Spec 055): off by default, Site Owner only.
         services.AddNimBusAzureCostVisibility(Configuration);
 
+        var backgroundJobTracePolicy = BackgroundJobTracePolicy.FromConfiguration(Configuration);
+        services.AddSingleton(backgroundJobTracePolicy);
+
+        // Register the background-job log processor BEFORE AddApplicationInsightsTelemetry so it
+        // clears suppressed dependency trace context ahead of Azure Monitor's trace-based log filter.
+        services.AddOpenTelemetry()
+            .WithLogging(logging =>
+                logging.AddProcessor(new BackgroundJobLogProcessor(backgroundJobTracePolicy)));
+
         // Telemetry is optional and always has been: the app runs locally and in
         // any environment that simply doesn't configure it. Application Insights
         // 3.x turned a missing connection string from "collect nothing" into a
@@ -73,8 +83,6 @@ public partial class Startup
         }
 
         var exportInfrastructureMetrics = ShouldExportInfrastructureMetrics(Configuration, hasAzureMonitor);
-        var backgroundJobTracePolicy = BackgroundJobTracePolicy.FromConfiguration(Configuration);
-        services.AddSingleton(backgroundJobTracePolicy);
 
         services.AddNimBusInstrumentation();
         services.AddOpenTelemetry()

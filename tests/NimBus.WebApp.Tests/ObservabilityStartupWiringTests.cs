@@ -9,12 +9,14 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NimBus.Core.Diagnostics;
 using NimBus.WebApp.Observability;
 using OpenTelemetry;
 using OpenTelemetry.Instrumentation.AspNetCore;
+using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
 
@@ -168,6 +170,62 @@ public sealed class ObservabilityStartupWiringTests
         Assert.AreEqual("NimBus.BackgroundJob.Heartbeat", optInExported[1].DisplayName);
     }
 
+    [TestMethod]
+    public void Startup_with_AppInsights_and_trace_based_log_sampling_preserves_logs_inside_suppressed_dependencies()
+    {
+        var capturedLogs = new List<(string? Message, ActivityTraceId TraceId, ActivityTraceFlags Flags)>();
+        var logInnerWarning = LoggerMessage.Define(
+            LogLevel.Warning, new EventId(1, "SqlRetry"), "SQL retention warning inside dependency span.");
+
+        using var host = BuildHost(
+            extraSettings: new Dictionary<string, string?>
+            {
+                ["APPLICATIONINSIGHTS_CONNECTION_STRING"] = DummyAppInsightsConnectionString,
+                ["NimBus:Telemetry:EnableTraceBasedLogsSampler"] = "true",
+                ["NimBus:Telemetry:SamplingRatio"] = "1.0",
+            },
+            configureServices: services =>
+                services.ConfigureOpenTelemetryLoggerProvider((_, builder) =>
+                    builder.AddProcessor(new SimpleLogRecordExportProcessor(new TestLogExporter(capturedLogs)))),
+            configureLogging: logging =>
+                logging.AddOpenTelemetry(options =>
+                {
+                    options.IncludeFormattedMessage = true;
+                    options.IncludeScopes = true;
+                }));
+
+        _ = host.Services.GetRequiredService<TracerProvider>();
+        var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("NimBus.SqlServerRetention.Test");
+
+        using (NimBusBackgroundJobTelemetry.BeginTick(NimBusBackgroundJobs.SqlServerRetention))
+        {
+            using (var storeActivity = NimBusActivitySources.Store.StartActivity("NimBus.Store.PurgeExpiredData", ActivityKind.Internal))
+            {
+                Assert.IsNotNull(storeActivity);
+                Assert.IsFalse(storeActivity.Recorded);
+                logInnerWarning(logger, null);
+            }
+        }
+
+        host.Services.GetRequiredService<LoggerProvider>().ForceFlush();
+
+        var match = capturedLogs.Find(l => l.Message == "SQL retention warning inside dependency span.");
+        Assert.AreEqual("SQL retention warning inside dependency span.", match.Message);
+        Assert.AreEqual(default, match.TraceId,
+            "Startup's BackgroundJobLogProcessor must clear the suppressed dependency TraceId before downstream processors run.");
+    }
+
+    private sealed class TestLogExporter(List<(string? Message, ActivityTraceId TraceId, ActivityTraceFlags Flags)> target)
+        : BaseExporter<LogRecord>
+    {
+        public override ExportResult Export(in Batch<LogRecord> batch)
+        {
+            foreach (var item in batch)
+                target.Add((item.FormattedMessage, item.TraceId, item.TraceFlags));
+            return ExportResult.Success;
+        }
+    }
+
     private sealed class TestActivityExporter(List<Activity> target) : BaseExporter<Activity>
     {
         public override ExportResult Export(in Batch<Activity> batch)
@@ -180,7 +238,8 @@ public sealed class ObservabilityStartupWiringTests
 
     private static IHost BuildHost(
         IDictionary<string, string?>? extraSettings = null,
-        System.Action<IServiceCollection>? configureServices = null)
+        System.Action<IServiceCollection>? configureServices = null,
+        System.Action<ILoggingBuilder>? configureLogging = null)
     {
         var settings = new Dictionary<string, string?>
         {
@@ -199,9 +258,9 @@ public sealed class ObservabilityStartupWiringTests
                 settings[key] = value;
         }
 
-        return new HostBuilder()
+        var builder = new HostBuilder()
             .UseEnvironment(Environments.Development)
-            .ConfigureAppConfiguration(builder => builder.AddInMemoryCollection(settings))
+            .ConfigureAppConfiguration(cfg => cfg.AddInMemoryCollection(settings))
             .ConfigureWebHost(web =>
             {
                 web.UseTestServer();
@@ -211,7 +270,13 @@ public sealed class ObservabilityStartupWiringTests
                     configureServices?.Invoke(services);
                 });
                 web.Configure(_ => { });
-            })
-            .Build();
+            });
+
+        if (configureLogging is not null)
+        {
+            builder.ConfigureLogging(configureLogging);
+        }
+
+        return builder.Build();
     }
 }

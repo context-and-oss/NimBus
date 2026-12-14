@@ -29,8 +29,11 @@ internal sealed class BackgroundJobTraceProcessor : BaseProcessor<Activity>
         if (NimBusBackgroundJobTelemetry.CurrentJob is { } jobName
             && !_policy.IsEnabled(jobName))
         {
+            // Clear only Recorded: BaseExportProcessor<Activity> (Azure Monitor, OTLP) drops
+            // non-recorded spans in OnEnd, while leaving IsAllDataRequested intact ensures
+            // metric-extracting processors (such as Azure Monitor standard metrics) still
+            // receive OnEnd callbacks.
             data.ActivityTraceFlags &= ~ActivityTraceFlags.Recorded;
-            data.IsAllDataRequested = false;
         }
     }
 }

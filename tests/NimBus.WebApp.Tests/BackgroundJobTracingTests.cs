@@ -105,9 +105,10 @@ public sealed class BackgroundJobTracingTests
     }
 
     [TestMethod]
-    public void Processor_drops_dependency_spans_even_when_registered_after_exporter()
+    public void Processor_drops_dependency_spans_while_preserving_metrics_callbacks_even_when_registered_after_exporter()
     {
         var exported = new List<Activity>();
+        var metricsObserved = new List<string>();
         var policy = BackgroundJobTracePolicy.FromConfiguration(new ConfigurationBuilder().Build());
         using var sqlSource = new ActivitySource("Test.SqlClient." + Guid.NewGuid().ToString("N"));
         using var httpSource = new ActivitySource("Test.HttpClient." + Guid.NewGuid().ToString("N"));
@@ -116,8 +117,10 @@ public sealed class BackgroundJobTracingTests
 
         var builder = Sdk.CreateTracerProviderBuilder()
             .AddSource(sqlSource.Name, httpSource.Name, sbSource.Name, requestSource.Name)
-            // Register the exporter BEFORE BackgroundJobTraceProcessor to match
-            // Startup.Observability where AddApplicationInsightsTelemetry() runs first.
+            // Register a metrics-style processor and the span exporter BEFORE
+            // BackgroundJobTraceProcessor to match Startup.Observability where
+            // AddApplicationInsightsTelemetry() runs first.
+            .AddProcessor(new RecordingOnEndProcessor(metricsObserved))
             .AddProcessor(new SimpleActivityExportProcessor(new ListExporter<Activity>(exported)))
             .AddProcessor(new BackgroundJobTraceProcessor(policy));
         policy.RegisterEnabledSources(builder);
@@ -130,7 +133,8 @@ public sealed class BackgroundJobTracingTests
             {
                 Assert.IsNotNull(sql);
                 Assert.IsFalse(sql.Recorded);
-                Assert.IsFalse(sql.IsAllDataRequested);
+                Assert.IsTrue(sql.IsAllDataRequested,
+                    "IsAllDataRequested must stay true so metric-extracting processors still observe OnEnd.");
             }
             using (httpSource.StartActivity("POST /webhook", ActivityKind.Client)) { }
             using (sbSource.StartActivity("ServiceBus.Send", ActivityKind.Producer)) { }
@@ -149,6 +153,11 @@ public sealed class BackgroundJobTracingTests
         Assert.HasCount(2, exported);
         Assert.AreEqual("SELECT endpoints", exported[0].DisplayName);
         Assert.AreEqual("GET /api/v1/endpoints", exported[1].DisplayName);
+
+        CollectionAssert.AreEqual(
+            new[] { "SELECT 1", "POST /webhook", "ServiceBus.Send", "SELECT endpoints", "GET /api/v1/endpoints" },
+            metricsObserved,
+            "Metrics processors must still observe completed dependencies from suppressed ticks.");
     }
 
     [TestMethod]
@@ -231,7 +240,8 @@ public sealed class BackgroundJobTracingTests
             logging.AddOpenTelemetry(options =>
             {
                 options.IncludeFormattedMessage = true;
-                options.AddProcessor(new SimpleLogRecordExportProcessor(new CapturingLogExporter(exportedLogs)));
+                options.AddProcessor(new BackgroundJobLogProcessor(policy));
+                options.AddProcessor(new TraceBasedLogFilterProcessor(new CapturingLogExporter(exportedLogs)));
             });
         });
 
@@ -239,17 +249,77 @@ public sealed class BackgroundJobTracingTests
 
         using (NimBusBackgroundJobTelemetry.BeginTick(NimBusBackgroundJobs.AlertRules))
         {
-            using (sqlSource.StartActivity("SELECT rules", ActivityKind.Client)) { }
-            LogTickFailed(logger, new InvalidOperationException("db timeout"));
+            // Log emitted WHILE a suppressed dependency activity is still active (e.g. SQL retry/warning
+            // inside a verbose store activity) must also survive trace-based log sampling.
+            using (var dep = sqlSource.StartActivity("SELECT rules", ActivityKind.Client))
+            {
+                Assert.IsNotNull(dep);
+                Assert.IsFalse(dep.Recorded);
+                LogTickFailed(logger, new InvalidOperationException("inner sql warning"));
+            }
+
+            LogTickFailed(logger, new InvalidOperationException("outer tick failure"));
         }
 
         tracerProvider.ForceFlush();
 
         Assert.IsEmpty(exportedSpans, "Dependency span inside suppressed tick must be dropped.");
-        Assert.HasCount(1, exportedLogs, "Error log inside suppressed tick must still be exported.");
+        Assert.HasCount(2, exportedLogs, "Both inner-dependency and outer tick logs must still be exported.");
         Assert.AreEqual("Tick failed.", exportedLogs[0].FormattedMessage);
         Assert.AreEqual(default, exportedLogs[0].TraceId,
-            "No unsampled TraceId should be attached so logs survive EnableTraceBasedLogsSampler=true.");
+            "Suppressed dependency TraceId must be cleared so logs survive EnableTraceBasedLogsSampler=true.");
+        Assert.AreEqual("Tick failed.", exportedLogs[1].FormattedMessage);
+        Assert.AreEqual(default, exportedLogs[1].TraceId);
+    }
+
+    [TestMethod]
+    public void Log_processor_leaves_trace_context_intact_for_opted_in_jobs_and_requests()
+    {
+        var exportedLogs = new List<CapturedLog>();
+        var policy = BackgroundJobTracePolicy.FromConfiguration(Config(new()
+        {
+            ["NimBus:Telemetry:TraceBackgroundJobs:Heartbeat"] = "true",
+        }));
+        using var requestSource = new ActivitySource("Test.RequestLog." + Guid.NewGuid().ToString("N"));
+
+        var tracerBuilder = Sdk.CreateTracerProviderBuilder()
+            .AddSource(requestSource.Name)
+            .AddProcessor(new BackgroundJobTraceProcessor(policy));
+        policy.RegisterEnabledSources(tracerBuilder);
+        using var tracerProvider = tracerBuilder.Build()!;
+
+        using var loggerFactory = LoggerFactory.Create(logging =>
+        {
+            logging.AddOpenTelemetry(options =>
+            {
+                options.IncludeFormattedMessage = true;
+                options.AddProcessor(new BackgroundJobLogProcessor(policy));
+                options.AddProcessor(new SimpleLogRecordExportProcessor(new CapturingLogExporter(exportedLogs)));
+            });
+        });
+
+        var logger = loggerFactory.CreateLogger("Test.BackgroundJob");
+
+        ActivityTraceId heartbeatTraceId;
+        using (NimBusBackgroundJobTelemetry.BeginTick(NimBusBackgroundJobs.Heartbeat))
+        {
+            heartbeatTraceId = Activity.Current!.TraceId;
+            LogTickFailed(logger, null);
+        }
+
+        ActivityTraceId unsampledRequestTraceId;
+        using (var req = requestSource.StartActivity("GET /api", ActivityKind.Server))
+        {
+            req!.ActivityTraceFlags &= ~ActivityTraceFlags.Recorded;
+            unsampledRequestTraceId = req.TraceId;
+            LogTickFailed(logger, null);
+        }
+
+        Assert.HasCount(2, exportedLogs);
+        Assert.AreEqual(heartbeatTraceId, exportedLogs[0].TraceId,
+            "Opted-in job logs must keep their trace context.");
+        Assert.AreEqual(unsampledRequestTraceId, exportedLogs[1].TraceId,
+            "Logs outside background jobs must not have their trace context altered.");
     }
 
     [TestMethod]
@@ -486,6 +556,33 @@ public sealed class BackgroundJobTracingTests
 
     private static IConfiguration Config(Dictionary<string, string?> values) =>
         new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+
+    private sealed class RecordingOnEndProcessor(List<string> observed) : BaseProcessor<Activity>
+    {
+        public override void OnEnd(Activity data) => observed.Add(data.DisplayName);
+    }
+
+    private sealed class TraceBasedLogFilterProcessor(BaseExporter<LogRecord> exporter) : BaseProcessor<LogRecord>
+    {
+        private readonly SimpleLogRecordExportProcessor _inner = new(exporter);
+
+        public override void OnEnd(LogRecord data)
+        {
+            // Mirrors Azure Monitor's EnableTraceBasedLogsSampler filter: drops logs tied to an
+            // unsampled trace while exporting logs with no active trace or a recorded trace.
+            if (data.TraceId != default && !data.TraceFlags.HasFlag(ActivityTraceFlags.Recorded))
+                return;
+
+            _inner.OnEnd(data);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+                _inner.Dispose();
+            base.Dispose(disposing);
+        }
+    }
 
     private sealed record CapturedLog(LogLevel LogLevel, string? FormattedMessage, ActivityTraceId TraceId, ActivityTraceFlags TraceFlags);
 
