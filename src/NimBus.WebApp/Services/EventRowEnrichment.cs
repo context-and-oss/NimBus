@@ -38,7 +38,7 @@ public static partial class EventRowEnrichment
         }
         catch (Exception e)
         {
-            LogAttachResubmitCountsFailedForEndpoint(logger, endpointId, e.Message);
+            LogAttachResubmitCountsFailedForEndpoint(logger, e, endpointId);
         }
     }
 
@@ -64,7 +64,7 @@ public static partial class EventRowEnrichment
         }
         catch (Exception e)
         {
-            LogAttachReportFlagsFailedForEndpoint(logger, endpointId, e.Message);
+            LogAttachReportFlagsFailedForEndpoint(logger, e, endpointId);
         }
     }
 
@@ -94,7 +94,7 @@ public static partial class EventRowEnrichment
         }
         catch (Exception e)
         {
-            LogAttachReportFlagsFailedForEndpoint(logger, endpointId, e.Message);
+            LogAttachReportFlagsFailedForEndpoint(logger, e, endpointId);
         }
     }
 
@@ -105,9 +105,9 @@ public static partial class EventRowEnrichment
             .Distinct()
             .ToList()!;
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "AttachResubmitCounts failed for endpoint {EndpointId}: {Exception}")]
-    private static partial void LogAttachResubmitCountsFailedForEndpoint(ILogger logger, string endpointId, string exception);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "AttachResubmitCounts failed for endpoint {EndpointId}.")]
+    private static partial void LogAttachResubmitCountsFailedForEndpoint(ILogger logger, Exception exception, string endpointId);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "AttachReportFlags failed for endpoint {EndpointId}: {Exception}")]
-    private static partial void LogAttachReportFlagsFailedForEndpoint(ILogger logger, string endpointId, string exception);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "AttachReportFlags failed for endpoint {EndpointId}.")]
+    private static partial void LogAttachReportFlagsFailedForEndpoint(ILogger logger, Exception exception, string endpointId);
 }

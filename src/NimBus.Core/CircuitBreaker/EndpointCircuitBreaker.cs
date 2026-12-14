@@ -1,18 +1,21 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NimBus.Core.Diagnostics;
 
 namespace NimBus.Core.CircuitBreaker;
 
 /// <summary>Thread-safe sliding-window circuit breaker for a subscriber endpoint.</summary>
-public sealed class EndpointCircuitBreaker : IEndpointCircuitBreaker
+public sealed partial class EndpointCircuitBreaker : IEndpointCircuitBreaker
 {
     private readonly object _gate = new();
     private readonly object _publishGate = new();
     private readonly ConcurrentQueue<CircuitStateChange> _pendingPublications = new();
     private readonly CircuitBreakerOptions _options;
     private readonly TimeProvider _timeProvider;
+    private readonly ILogger _logger;
     private readonly Queue<Outcome> _outcomes = [];
     private TaskCompletionSource<CircuitStateChange> _stateChangeSignal = CreateSignal();
     private CircuitState _state;
@@ -21,6 +24,16 @@ public sealed class EndpointCircuitBreaker : IEndpointCircuitBreaker
 
     /// <summary>Initializes an endpoint circuit breaker.</summary>
     public EndpointCircuitBreaker(string endpoint, CircuitBreakerOptions options, TimeProvider? timeProvider = null)
+        : this(endpoint, options, timeProvider, null)
+    {
+    }
+
+    /// <summary>Initializes an endpoint circuit breaker with a diagnostic logger.</summary>
+    /// <param name="endpoint">The subscriber endpoint identifier.</param>
+    /// <param name="options">Circuit breaker thresholds and timing.</param>
+    /// <param name="timeProvider">Optional clock; defaults to <see cref="TimeProvider.System"/>.</param>
+    /// <param name="logger">Optional logger for diagnostic observer failures.</param>
+    public EndpointCircuitBreaker(string endpoint, CircuitBreakerOptions options, TimeProvider? timeProvider, ILogger<EndpointCircuitBreaker>? logger)
     {
         if (string.IsNullOrWhiteSpace(endpoint))
             throw new ArgumentException("Endpoint must be specified.", nameof(endpoint));
@@ -28,6 +41,7 @@ public sealed class EndpointCircuitBreaker : IEndpointCircuitBreaker
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _options.Validate();
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _logger = logger ?? NullLogger<EndpointCircuitBreaker>.Instance;
         Endpoint = endpoint;
     }
 
@@ -255,12 +269,16 @@ public sealed class EndpointCircuitBreaker : IEndpointCircuitBreaker
             {
                 handler(change);
             }
-            catch
+            catch (Exception ex)
             {
                 // State observers are diagnostic sidecars and must never alter message handling.
+                LogStateObserverFailed(_logger, ex, change.Endpoint, change.From, change.To);
             }
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Circuit breaker state observer failed for endpoint {EndpointId} ({FromState} -> {ToState}).")]
+    private static partial void LogStateObserverFailed(ILogger logger, Exception exception, string endpointId, CircuitState fromState, CircuitState toState);
 
     private static TaskCompletionSource<CircuitStateChange> CreateSignal() =>
         new(TaskCreationOptions.RunContinuationsAsynchronously);
