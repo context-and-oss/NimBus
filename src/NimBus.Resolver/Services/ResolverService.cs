@@ -109,6 +109,8 @@ public partial class ResolverService : IMessageHandler
 
     public async Task Handle(IMessageContext messageContext, CancellationToken cancellationToken = default)
     {
+        using var logScope = _logger.BeginMessageScope(messageContext);
+
         // The consumer span is owned by the transport boundary
         // (ServiceBusAdapter → NimBusConsumerInstrumentation). When invoked
         // through ServiceBusAdapter (the Azure Function `Functions.cs` path),
@@ -335,7 +337,7 @@ public partial class ResolverService : IMessageHandler
         }
         catch (Exception auditException)
         {
-            LogResolverFailedToRecordTheStale(_logger, auditException, messageEntity.EventId, messageContext.MessageId);
+            LogResolverFailedToRecordTheStale(_logger, auditException, messageEntity.EventId, messageContext.GetMessageIdOrDefault());
         }
     }
 
@@ -1068,7 +1070,7 @@ public partial class ResolverService : IMessageHandler
     private static partial void LogResolverIgnoredStale(ILogger logger, MessageType messageType, string endpointId, string eventId, string sessionId, string messageId, DateTime enqueuedTimeUtc, int throttleRetryCount, int deliveryCount);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Resolver: Failed to record the stale-copy audit (non-fatal). EventId:{EventId}, MessageId:{MessageId}")]
-    private static partial void LogResolverFailedToRecordTheStale(ILogger logger, Exception exception, string eventId, string messageId);
+    private static partial void LogResolverFailedToRecordTheStale(ILogger logger, Exception exception, string eventId, string? messageId);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Resolver: Endpoint alert notification cancelled by shutdown. EventId:{EventId}")]
     private static partial void LogResolverEndpointAlertNotificationCancelled(ILogger logger, string eventId);

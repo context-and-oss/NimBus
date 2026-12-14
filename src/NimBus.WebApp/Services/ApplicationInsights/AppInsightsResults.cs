@@ -61,12 +61,15 @@ public class LogTraceCollection : List<LogTrace>
                 Timestamp = logTrace.Timestamp,
                 Text = logTrace.Text,
                 SeverityLevel = (SeverityLevel)logTrace.SeverityLevel,
-                EventId = logTrace.CustomDimensions.EventId,
+                EventId = string.IsNullOrEmpty(logTrace.CustomDimensions.EventId)
+                    ? logTrace.CustomDimensions.LegacyEventId
+                    : logTrace.CustomDimensions.EventId,
                 CorrelationId = logTrace.CustomDimensions.CorrelationId,
                 EventType = logTrace.CustomDimensions.EventType,
                 Payload = logTrace.CustomDimensions.EventJson,
                 To = logTrace.CustomDimensions.To,
                 From = logTrace.CustomDimensions.From,
+                EndpointId = logTrace.CustomDimensions.EndpointId,
                 SessionId = logTrace.CustomDimensions.SessionId,
                 MessageType = logTrace.CustomDimensions.MessageType,
                 IsDeferred = logTrace.CustomDimensions.IsDeferred,
@@ -88,6 +91,10 @@ public class CustomDimensions
 {
     [JsonProperty("NimBus.EventId")]
     public string? EventId { get; set; }
+    [JsonProperty(nameof(EventId))]
+    public string? LegacyEventId { get; set; }
+    [JsonProperty(nameof(EndpointId))]
+    public string? EndpointId { get; set; }
     [JsonProperty("NimBus.CorrelationId")]
     public string? CorrelationId { get; set; }
     public string? PublisherName { get; set; }
