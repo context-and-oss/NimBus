@@ -11,7 +11,7 @@ namespace CrmErpDemo.AppHost.Tests;
 /// <summary>
 /// Endpoint alert webhooks in the demo: a local run switches them on for the Resolver and the
 /// WebApp with one development key and lets them reach a receiver on this machine; the Azure
-/// deployment leaves them off.
+/// deployment gives both one key, generated on its first deploy.
 /// </summary>
 [TestClass]
 public sealed class AlertWebhookTests
@@ -46,17 +46,21 @@ public sealed class AlertWebhookTests
     }
 
     [TestMethod]
-    public async Task The_Azure_deployment_has_no_alert_webhook_settings()
+    public async Task The_Azure_deployment_gives_the_Resolver_and_the_WebApp_one_generated_signing_key()
     {
         await using var builder = await DistributedApplicationTestingBuilder.CreateAsync<AppHost::Projects.CrmErpDemo_AppHost>(
             ["--operation", "publish"]);
 
+        var key = builder.Resources.OfType<ParameterResource>().Single(p => p.Name == "alert-webhook-signing-key");
+        Assert.IsTrue(key.Secret);
+        Assert.IsInstanceOfType<GenerateParameterDefault>(key.Default, "The first deploy generates the key.");
+
         foreach (var name in new[] { "resolver", "nimbus-ops" })
         {
             var environment = await AppHostEnvironment.Of(builder, name);
-            Assert.IsFalse(
-                environment.Keys.Any(k => k.StartsWith("NimBus__Alerts__Webhook__", StringComparison.Ordinal)),
-                $"{name} must not get the development key in Azure.");
+            Assert.AreSame(key, environment[SigningKey], $"{name} must use the deployment's key, not the development key.");
+            Assert.IsFalse(environment.ContainsKey("NimBus__Alerts__Webhook__AllowInsecureHttp"), $"{name} calls https receivers only in Azure.");
+            Assert.IsFalse(environment.ContainsKey("NimBus__Alerts__Webhook__AllowPrivateNetworks"), $"{name} calls public receivers only in Azure.");
         }
     }
 }

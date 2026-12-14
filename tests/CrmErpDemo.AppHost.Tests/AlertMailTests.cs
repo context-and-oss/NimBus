@@ -79,7 +79,7 @@ public sealed class AlertMailTests
 
         Assert.IsFalse(builder.Resources.Any(r => r.Name == "nimbus-mailpit"));
         var environment = await EnvironmentOf(resolver, builder.ExecutionContext);
-        Assert.IsFalse(environment.Keys.Any(k => k.StartsWith("NimBus__Alerts__", StringComparison.Ordinal)));
+        Assert.IsFalse(environment.Keys.Any(k => k.StartsWith("NimBus__Alerts__Mail__", StringComparison.Ordinal)));
     }
 
     // Runs only the plain environment callbacks: endpoint references stay unresolved objects,
