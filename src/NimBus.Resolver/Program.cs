@@ -20,6 +20,8 @@ builder.Services
     .AddOpenTelemetry()
     .UseFunctionsWorkerDefaults();
 
+builder.Services.AddNimBusResolverHttpClientTraceFilter();
+
 // Suppress noisy framework/SDK categories by default, then apply Logging:LogLevel:*
 // configuration so deployments can override any category via environment variables.
 // Structured logs flow through Microsoft.Extensions.Logging + OpenTelemetry (ADR-006),

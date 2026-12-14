@@ -424,6 +424,18 @@ The WebApp's managed identity queries telemetry through the component, with Read
 When the component's workspace is in the deployment's resource group, it also gets Log
 Analytics Reader on the workspace ([details](authentication.md#application-insights-log-queries)).
 
+### Resolver OpenTelemetry filtering
+
+In the Azure Functions isolated worker, the Resolver settles every message through the local
+Functions host over gRPC (`POST /Settlement/*`). By default, the Functions-hosted Resolver
+drops OpenTelemetry `HttpClient` dependency spans for gRPC calls to the Functions host so
+those local IPC hops do not inflate Application Insights `AppDependencies` ingestion; Service
+Bus, database, and other outbound HTTP dependencies stay traced as usual.
+
+To re-enable tracing of Functions host gRPC calls while troubleshooting host-worker
+communication, set the `NimBus__Telemetry__TraceFunctionsHostCalls=true` app setting on the
+Resolver Function App (defaults to `false`).
+
 ## Key Vault for deployment secrets
 
 By default every deployment path keeps NimBus's deployment secrets in a Key Vault,
