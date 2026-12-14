@@ -1057,7 +1057,7 @@ public partial class ResolverService : IMessageHandler
     [LoggerMessage(Level = LogLevel.Warning, Message = "Resolver: Store unavailable ({Reason}); still rescheduling, never dead-lettering. EndpointId:{EndpointId}, EventId:{EventId}, SessionId:{SessionId}, LogicalAttempt:{LogicalAttempt}")]
     private static partial void LogResolverStoreUnavailable(ILogger logger, Exception? exception, string reason, string? endpointId, string? eventId, string? sessionId, int logicalAttempt);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Resolver: Heartbeat store write failed ({Reason}); leaving it for the session to redeliver. EventId:{EventId}, SessionId:{SessionId}")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Resolver: Heartbeat store write failed ({Reason}); leaving it for the session to redeliver. EventId:{EventId}, SessionId:{SessionId}")]
     private static partial void LogResolverHeartbeatStoreWriteFailed(ILogger logger, Exception? exception, string reason, string? eventId, string? sessionId);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Resolver: Store write failed ({Reason}). Scheduling redelivery in {DelaySeconds}s ({DelaySource}). EventId:{EventId}, SessionId:{SessionId}, LogicalAttempt:{LogicalAttempt}/{MaxAttempts}")]

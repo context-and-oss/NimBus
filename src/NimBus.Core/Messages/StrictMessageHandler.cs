@@ -178,7 +178,10 @@ public partial class StrictMessageHandler : MessageHandler
         }
         catch (SessionBlockedException exception)
         {
-            LogSessionBlockedDeferring(_logger, exception.BlockedByEventId, exception.Message, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+            if (_logger.IsEnabled(LogLevel.Information))
+            {
+                LogSessionBlockedDeferring(_logger, exception.BlockedByEventId, exception.Message, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+            }
             await SendDeferralResponse(messageContext, exception);
             await DeferMessageToSubscription(messageContext);
             throw;
@@ -288,7 +291,10 @@ public partial class StrictMessageHandler : MessageHandler
             // requesting the drain, and without an inbox nothing else would request it, so repair
             // the gap here as HandleSkipRequest does.
             messageContext.HandlerOutcome = HandlerOutcome.NotDispatched;
-            LogRetryRequestSessionNotBlockedByEvent(_logger, exception.BlockedByEventId, exception.Message, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+            if (_logger.IsEnabled(LogLevel.Information))
+            {
+                LogRetryRequestSessionNotBlockedByEvent(_logger, exception.BlockedByEventId, exception.Message, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+            }
             await ResumeDrainIfSessionUnblocked(messageContext, exception.BlockedByEventId);
             await SendResolutionResponse(messageContext);
             await CompleteMessage(messageContext);
@@ -355,7 +361,10 @@ public partial class StrictMessageHandler : MessageHandler
                 {
                     await _responseService.SendPendingHandoffResponse(messageContext, messageContext.HandoffMetadata!, SettlementToken);
                     await CompleteMessage(messageContext);
-                    LogProcessedResubmissionPendingHandoffPreservedBlock(_logger, blockedBy, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+                    if (_logger.IsEnabled(LogLevel.Information))
+                    {
+                        LogProcessedResubmissionPendingHandoffPreservedBlock(_logger, blockedBy, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+                    }
                     return;
                 }
 

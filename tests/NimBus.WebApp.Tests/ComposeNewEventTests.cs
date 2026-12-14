@@ -43,14 +43,28 @@ public sealed class ComposeNewEventTests
     }
 
     // Endpoint ids are the class name.
+    private sealed class OrphanOrder : NimBus.Core.Events.Event
+    {
+        public string OrderId { get; set; } = string.Empty;
+    }
+
     private sealed class ComposePublisherEp : NimBus.Core.Endpoints.Endpoint
     {
         public ComposePublisherEp() => Produces<ComposedOrder>();
     }
 
+    private sealed class ComposeConsumerOnlyEp : NimBus.Core.Endpoints.Endpoint
+    {
+        public ComposeConsumerOnlyEp() => Consumes<OrphanOrder>();
+    }
+
     private sealed class ComposePlatform : NimBus.Core.Platform
     {
-        public ComposePlatform() => AddEndpoint(new ComposePublisherEp());
+        public ComposePlatform()
+        {
+            AddEndpoint(new ComposePublisherEp());
+            AddEndpoint(new ComposeConsumerOnlyEp());
+        }
     }
 
     [TestMethod]
@@ -207,6 +221,32 @@ public sealed class ComposeNewEventTests
         var bad = result.Result as BadRequestObjectResult;
         Assert.IsNotNull(bad);
         StringAssert.StartsWith((string)bad.Value!, "Could not parse the value 'Total'");
+    }
+
+    [TestMethod]
+    [DataRow("UnknownEventType", ComposedJson, "Could not find event type")]
+    [DataRow(nameof(OrphanOrder), "{\"OrderId\":\"order-1\"}", "Could not find any producers for the given event")]
+    [DataRow(nameof(ComposedOrder), "   ", "Event content is empty")]
+    [DataRow(nameof(ComposedOrder), "{\"OrderId\":\"order-1\",\"Total\":}", "Could not parse the event content")]
+    public async Task Compose_validation_failures_return_400_and_log_warning_not_error(
+        string eventTypeId,
+        string eventContent,
+        string expectedLogFragment)
+    {
+        var logger = new CapturingLogger<EventImplementation>();
+        var sut = CreateSut(new RecordingServiceBusClient(), logger: logger);
+
+        var result = await sut.PostComposeNewEventAsync(new ResubmitWithChanges
+        {
+            EventTypeId = eventTypeId,
+            EventContent = eventContent,
+        });
+
+        Assert.IsInstanceOfType<BadRequestObjectResult>(result.Result, "Validation failure must return HTTP 400.");
+        Assert.IsFalse(logger.Entries.Any(e => e.Level >= LogLevel.Error), "Client validation failures must not log at Error.");
+        Assert.IsTrue(
+            logger.Entries.Any(e => e.Level == LogLevel.Warning && e.Message.Contains(expectedLogFragment, StringComparison.Ordinal)),
+            $"Expected Warning log containing '{expectedLogFragment}'.");
     }
 
     private const string ComposedJson = "{\"OrderId\":\"order-composed-99\",\"Total\":12345.67}";

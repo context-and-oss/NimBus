@@ -177,6 +177,21 @@ public class ResolverLoggingTests
     }
 
     [TestMethod]
+    public async Task HeartbeatStoreWriteFailure_OnThrottle_IsLoggedAsWarning()
+    {
+        var logger = new RecordingLogger();
+        var store = new FakeCosmosDbClient
+        {
+            SetHeartbeatException = new RequestLimitException("429 throttled", TimeSpan.FromSeconds(5)),
+        };
+        var service = new ResolverService(store, logger: logger, metadataStore: store, serviceHealthStore: store);
+
+        await service.Handle(ResolverHeartbeatTests.CreateHeartbeatContext(MessageType.ResolutionResponse, to: Constants.ResolverId, from: Endpoint));
+
+        Assert.IsTrue(logger.Has(LogLevel.Warning, "Heartbeat store write failed"));
+    }
+
+    [TestMethod]
     public async Task Handle_OpensMessageLogScope_WithNimBusEventDimensions()
     {
         var logger = new RecordingLogger();
