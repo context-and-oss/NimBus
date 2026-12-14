@@ -78,7 +78,10 @@ public partial class StrictMessageHandler : MessageHandler
     {
         try
         {
-            LogInfo(messageContext, "Handle");
+            if (_logger.IsEnabled(LogLevel.Debug))
+            {
+                LogHandlingEventRequest(_logger, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+            }
 
             // Answered before the inbox pre-check and the session guard: a heartbeat is a
             // liveness probe, not business traffic. It must reach the reply even when the
@@ -89,7 +92,10 @@ public partial class StrictMessageHandler : MessageHandler
             {
                 await _responseService.SendHeartbeatResolutionResponse(messageContext, SettlementToken);
                 await CompleteMessage(messageContext);
-                LogInfo(messageContext, "Successfully processed (Heartbeat)");
+                if (_logger.IsEnabled(LogLevel.Debug))
+                {
+                    LogProcessedHeartbeat(_logger, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+                }
                 return;
             }
 
@@ -158,25 +164,31 @@ public partial class StrictMessageHandler : MessageHandler
 
             await SendResolutionResponse(messageContext);
             await CompleteMessage(messageContext);
-            LogInfo(messageContext, "Successfully processed");
+            if (_logger.IsEnabled(LogLevel.Debug))
+            {
+                LogProcessedEventRequest(_logger, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+            }
         }
         catch (EventHandlerNotFoundException exception)
         {
             messageContext.HandlerOutcome = HandlerOutcome.NotDispatched;
-            LogError(messageContext, "Failed to handle event", exception);
+            LogFailedToHandleEvent(_logger, exception, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
             await SendUnsupportedResponse(messageContext);
             await CompleteMessage(messageContext);
         }
         catch (SessionBlockedException exception)
         {
-            LogInfo(messageContext, exception.Message);
+            if (_logger.IsEnabled(LogLevel.Information))
+            {
+                LogSessionBlockedDeferring(_logger, exception.BlockedByEventId, exception.Message, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+            }
             await SendDeferralResponse(messageContext, exception);
             await DeferMessageToSubscription(messageContext);
             throw;
         }
         catch (EventContextHandlerException exception)
         {
-            LogError(messageContext, "Failed to handle event", exception);
+            LogFailedToHandleEvent(_logger, exception, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
             // Block the session before publishing ErrorResponse so the broker session lock
             // fences out stale/lock-lost workers and any immediate operator recovery sees
             // the session already blocked. If SendErrorResponse fails, roll back the block
@@ -208,7 +220,10 @@ public partial class StrictMessageHandler : MessageHandler
     {
         try
         {
-            LogInfo(messageContext, "Handle (RetryRequest)");
+            if (_logger.IsEnabled(LogLevel.Information))
+            {
+                LogHandlingRetryRequest(_logger, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+            }
 
             // Inbox pre-check ahead of the blocked-by-this guard: a successfully handled
             // RetryRequest leaves its session unblocked, so its redelivery would otherwise
@@ -262,7 +277,10 @@ public partial class StrictMessageHandler : MessageHandler
             }
             await SendResolutionResponse(messageContext);
             await CompleteMessage(messageContext);
-            LogInfo(messageContext, "Successfully processed (RetryRequest)");
+            if (_logger.IsEnabled(LogLevel.Information))
+            {
+                LogProcessedRetryRequest(_logger, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+            }
         }
         catch (SessionBlockedException exception)
         {
@@ -273,14 +291,17 @@ public partial class StrictMessageHandler : MessageHandler
             // requesting the drain, and without an inbox nothing else would request it, so repair
             // the gap here as HandleSkipRequest does.
             messageContext.HandlerOutcome = HandlerOutcome.NotDispatched;
-            LogInfo(messageContext, exception.Message);
+            if (_logger.IsEnabled(LogLevel.Information))
+            {
+                LogRetryRequestSessionNotBlockedByEvent(_logger, exception.BlockedByEventId, exception.Message, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+            }
             await ResumeDrainIfSessionUnblocked(messageContext, exception.BlockedByEventId);
             await SendResolutionResponse(messageContext);
             await CompleteMessage(messageContext);
         }
         catch (EventContextHandlerException exception)
         {
-            LogError(messageContext, "Failed to handle event (RetryRequest)", exception);
+            LogFailedToHandleRetryRequest(_logger, exception, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
             await SendErrorResponse(messageContext, exception);
             // Scheduled before completing, as in HandleEventRequest. A completion that fails
             // redelivers this RetryRequest while the session is still blocked by its event, so
@@ -301,7 +322,10 @@ public partial class StrictMessageHandler : MessageHandler
     {
         try
         {
-            LogInfo(messageContext, "Handle (Resubmission)");
+            if (_logger.IsEnabled(LogLevel.Information))
+            {
+                LogHandlingResubmission(_logger, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+            }
             AuthorizeManagerRequest(messageContext);
 
             // Inbox pre-check: the decorator at the handler seam is record-only in hosted
@@ -337,7 +361,10 @@ public partial class StrictMessageHandler : MessageHandler
                 {
                     await _responseService.SendPendingHandoffResponse(messageContext, messageContext.HandoffMetadata!, SettlementToken);
                     await CompleteMessage(messageContext);
-                    LogInfo(messageContext, $"Successfully processed (Resubmission, PendingHandoff) — session owned by event '{blockedBy}', block left intact");
+                    if (_logger.IsEnabled(LogLevel.Information))
+                    {
+                        LogProcessedResubmissionPendingHandoffPreservedBlock(_logger, blockedBy, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+                    }
                     return;
                 }
 
@@ -360,18 +387,21 @@ public partial class StrictMessageHandler : MessageHandler
             }
             await SendResolutionResponse(messageContext);
             await CompleteMessage(messageContext);
-            LogInfo(messageContext, "Successfully processed (Resubmission)");
+            if (_logger.IsEnabled(LogLevel.Information))
+            {
+                LogProcessedResubmission(_logger, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+            }
         }
         catch (EventHandlerNotFoundException exception)
         {
             messageContext.HandlerOutcome = HandlerOutcome.NotDispatched;
-            LogError(messageContext, "Failed to handle event (Resubmission)", exception);
+            LogFailedToHandleResubmission(_logger, exception, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
             await SendUnsupportedResponse(messageContext);
             await CompleteMessage(messageContext);
         }
         catch (EventContextHandlerException exception)
         {
-            LogError(messageContext, "Failed to handle event (Resubmission)", exception);
+            LogFailedToHandleResubmission(_logger, exception, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
             await SendErrorResponse(messageContext, exception);
             await CompleteMessage(messageContext);
             // Settled rather than rethrown, as in HandleRetryRequest.
@@ -385,7 +415,10 @@ public partial class StrictMessageHandler : MessageHandler
         messageContext.HandlerOutcome = HandlerOutcome.NotDispatched;
         try
         {
-            LogInfo(messageContext, "Handle (Skip)");
+            if (_logger.IsEnabled(LogLevel.Information))
+            {
+                LogHandlingSkip(_logger, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+            }
             AuthorizeManagerRequest(messageContext);
             await VerifySessionIsBlockedByThis(messageContext, cancellationToken);
             await UnblockSession(messageContext);
@@ -402,7 +435,10 @@ public partial class StrictMessageHandler : MessageHandler
             await CompleteMessage(messageContext);
         }
 
-        LogInfo(messageContext, "Successfully processed (Skip)");
+        if (_logger.IsEnabled(LogLevel.Information))
+        {
+            LogProcessedSkip(_logger, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+        }
     }
 
     public override async Task HandleHandoffCompletedRequest(IMessageContext messageContext, CancellationToken cancellationToken = default)
@@ -410,7 +446,10 @@ public partial class StrictMessageHandler : MessageHandler
         messageContext.HandlerOutcome = HandlerOutcome.NotDispatched;
         try
         {
-            LogInfo(messageContext, "Handle (HandoffCompleted)");
+            if (_logger.IsEnabled(LogLevel.Information))
+            {
+                LogHandlingHandoffCompleted(_logger, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+            }
             AuthorizeManagerRequest(messageContext);
             await VerifySessionIsBlockedByThis(messageContext, cancellationToken);
             await UnblockSession(messageContext);
@@ -419,7 +458,10 @@ public partial class StrictMessageHandler : MessageHandler
             // original audit row. The user handler is intentionally NOT invoked.
             await SendResolutionResponse(messageContext);
             await CompleteMessage(messageContext);
-            LogInfo(messageContext, "Successfully processed (HandoffCompleted)");
+            if (_logger.IsEnabled(LogLevel.Information))
+            {
+                LogProcessedHandoffCompleted(_logger, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+            }
         }
         catch (SessionBlockedException exception)
         {
@@ -429,7 +471,7 @@ public partial class StrictMessageHandler : MessageHandler
             // resolved. Mirror HandleRetryRequest's catch: surface it as resolved
             // in the Flow and Complete, rather than letting the base handler
             // swallow it and silently dead-letter. Do NOT unblock.
-            LogError(messageContext, "HandoffCompleted settlement does not match a blocked session — surfacing as resolved", exception);
+            LogHandoffCompletedSessionMismatch(_logger, exception, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
             // A previous delivery may have cleared the block and then lost its
             // lock before scheduling the drain. Repair that gap on redelivery.
             await ResumeDrainIfSessionUnblocked(messageContext, exception.BlockedByEventId);
@@ -443,7 +485,10 @@ public partial class StrictMessageHandler : MessageHandler
         messageContext.HandlerOutcome = HandlerOutcome.NotDispatched;
         try
         {
-            LogInfo(messageContext, "Handle (HandoffFailed)");
+            if (_logger.IsEnabled(LogLevel.Information))
+            {
+                LogHandlingHandoffFailed(_logger, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+            }
             AuthorizeManagerRequest(messageContext);
             await VerifySessionIsBlockedByThis(messageContext, cancellationToken);
             // Synthesise an exception from the inbound ErrorContent so the existing
@@ -453,7 +498,10 @@ public partial class StrictMessageHandler : MessageHandler
             var handoffError = BuildHandoffError(messageContext);
             await SendErrorResponse(messageContext, handoffError);
             await CompleteMessage(messageContext);
-            LogInfo(messageContext, "Successfully processed (HandoffFailed)");
+            if (_logger.IsEnabled(LogLevel.Information))
+            {
+                LogProcessedHandoffFailed(_logger, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+            }
         }
         catch (SessionBlockedException exception)
         {
@@ -463,7 +511,7 @@ public partial class StrictMessageHandler : MessageHandler
             // here could mis-target a different event. Log an Error with full
             // metadata and Complete so the failure is surfaced where an operator
             // looks instead of silently dead-lettering via the base handler.
-            LogError(messageContext, "HandoffFailed settlement does not match a blocked session — no matching event to fail", exception);
+            LogHandoffFailedSessionMismatch(_logger, exception, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
             await CompleteMessage(messageContext);
         }
     }
@@ -510,7 +558,10 @@ public partial class StrictMessageHandler : MessageHandler
         await _responseService.SendDuplicateResponse(messageContext, SettlementToken);
         await CompleteMessage(messageContext);
         RecordSettlement(messageContext, ConsumerOutcome.Duplicate, failure: null);
-        LogInfo(messageContext, $"Successfully processed ({logSuffix})");
+        if (_logger.IsEnabled(LogLevel.Information))
+        {
+            LogProcessedDuplicate(_logger, logSuffix, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+        }
     }
 
     private static bool IsThisEvent(IMessageContext messageContext, string? blockedByEventId) =>
@@ -550,9 +601,10 @@ public partial class StrictMessageHandler : MessageHandler
         await BlockSession(messageContext);
         await _responseService.SendPendingHandoffResponse(messageContext, messageContext.HandoffMetadata!, SettlementToken);
         await CompleteMessage(messageContext);
-        LogInfo(messageContext, requestName == null
-            ? "Successfully processed (PendingHandoff)"
-            : $"Successfully processed ({requestName}, PendingHandoff)");
+        if (_logger.IsEnabled(LogLevel.Information))
+        {
+            LogProcessedPendingHandoff(_logger, requestName ?? "EventRequest", messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+        }
     }
 
     private async Task DeferMessageToSubscription(IMessageContext messageContext)
@@ -596,7 +648,10 @@ public partial class StrictMessageHandler : MessageHandler
 
         await CompleteMessage(messageContext);
         RecordSettlement(messageContext, ConsumerOutcome.Deferred, failure: null);
-        LogInfo(messageContext, "Successfully processed (parked behind messages awaiting replay)");
+        if (_logger.IsEnabled(LogLevel.Information))
+        {
+            LogParkedBehindReplays(_logger, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+        }
     }
 
     // A replay reached the endpoint. Recording it opens the replay guard once the last parked
@@ -617,7 +672,10 @@ public partial class StrictMessageHandler : MessageHandler
             && await messageContext.HasUnreplayedDeferredMessages(SettlementToken))
         {
             await _responseService.SendProcessDeferredRequest(messageContext, SettlementToken);
-            LogInfo(messageContext, "Send ProcessDeferredRequest (messages parked behind replays)");
+            if (_logger.IsEnabled(LogLevel.Information))
+            {
+                LogSentProcessDeferredRequest(_logger, "messages parked behind replays", messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+            }
         }
 
         await messageContext.SetDeferredDrainRequest(null, SettlementToken);
@@ -792,7 +850,10 @@ public partial class StrictMessageHandler : MessageHandler
         if (await messageContext.HasUnreplayedDeferredMessages(SettlementToken))
         {
             await _responseService.SendProcessDeferredRequest(messageContext, SettlementToken);
-            LogInfo(messageContext, "Send ProcessDeferredRequest (unreplayed deferred messages)");
+            if (_logger.IsEnabled(LogLevel.Information))
+            {
+                LogSentProcessDeferredRequest(_logger, "unreplayed deferred messages", messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+            }
         }
     }
 
@@ -808,7 +869,10 @@ public partial class StrictMessageHandler : MessageHandler
             return;
 
         await _responseService.SendProcessDeferredRequest(messageContext, SettlementToken);
-        LogInfo(messageContext, "Send ProcessDeferredRequest (redelivered settlement on an unblocked session)");
+        if (_logger.IsEnabled(LogLevel.Information))
+        {
+            LogSentProcessDeferredRequest(_logger, "redelivered settlement on an unblocked session", messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+        }
     }
 
     // Scheduling the retry is best effort. By now the ErrorResponse is recorded and the session
@@ -879,25 +943,6 @@ public partial class StrictMessageHandler : MessageHandler
         return new EventContextHandlerException(inner);
     }
 
-    // Identity fields are read through the non-throwing accessors: the Service Bus context
-    // throws for fields absent on the wire, and diagnostic logging must never abort
-    // processing of such messages (e.g. the missing-MessageId inbox bypass path).
-    private void LogInfo(IMessageContext messageContext, string prefixMessage)
-    {
-        if (_logger.IsEnabled(LogLevel.Information))
-        {
-            var eventId = messageContext.GetEventIdOrDefault();
-            var messageId = messageContext.GetMessageIdOrDefault();
-            var sessionId = messageContext.GetSessionIdOrDefault();
-            LogMessageInfo(_logger, prefixMessage, messageContext.EventTypeId, eventId, messageId, sessionId);
-        }
-    }
-
-    private void LogError(IMessageContext messageContext, string prefixMessage, Exception exception)
-    {
-        LogMessageError(_logger, exception, prefixMessage, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
-    }
-
     private sealed record DiscardedFailure(Exception Exception, string ClassifierName);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Completing a legacy ContinuationRequest without processing it; the Service Bus defer drain was removed in v4. EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
@@ -915,9 +960,78 @@ public partial class StrictMessageHandler : MessageHandler
     [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to roll back session block after ErrorResponse send failure. EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
     private static partial void LogFailedToRollbackSessionBlock(ILogger logger, Exception exception, string eventTypeId, string? eventId, string? messageId, string? sessionId);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "{Prefix} EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
-    private static partial void LogMessageInfo(ILogger logger, string prefix, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Handling EventRequest. EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogHandlingEventRequest(ILogger logger, string eventTypeId, string? eventId, string? messageId, string? sessionId);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "{Prefix} EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
-    private static partial void LogMessageError(ILogger logger, Exception exception, string prefix, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Successfully processed Heartbeat. EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogProcessedHeartbeat(ILogger logger, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Successfully processed EventRequest. EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogProcessedEventRequest(ILogger logger, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Deferring message because session is blocked by event {BlockedByEventId} ({Reason}). EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogSessionBlockedDeferring(ILogger logger, string? blockedByEventId, string reason, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Handling RetryRequest. EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogHandlingRetryRequest(ILogger logger, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Successfully processed RetryRequest. EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogProcessedRetryRequest(ILogger logger, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "RetryRequest resolved without running handler; session is no longer blocked by this event (BlockedByEventId:{BlockedByEventId}, Reason:{Reason}). EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogRetryRequestSessionNotBlockedByEvent(ILogger logger, string? blockedByEventId, string reason, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Handling Resubmission. EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogHandlingResubmission(ILogger logger, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Successfully processed Resubmission (PendingHandoff); session owned by event {BlockedByEventId}, block left intact. EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogProcessedResubmissionPendingHandoffPreservedBlock(ILogger logger, string blockedByEventId, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Successfully processed Resubmission. EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogProcessedResubmission(ILogger logger, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Handling Skip. EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogHandlingSkip(ILogger logger, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Successfully processed Skip. EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogProcessedSkip(ILogger logger, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Handling HandoffCompleted. EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogHandlingHandoffCompleted(ILogger logger, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Successfully processed HandoffCompleted. EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogProcessedHandoffCompleted(ILogger logger, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Handling HandoffFailed. EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogHandlingHandoffFailed(ILogger logger, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Successfully processed HandoffFailed. EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogProcessedHandoffFailed(ILogger logger, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Successfully processed duplicate ({Flow}). EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogProcessedDuplicate(ILogger logger, string flow, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Successfully processed PendingHandoff ({Flow}). EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogProcessedPendingHandoff(ILogger logger, string flow, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Parked event behind messages awaiting replay. EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogParkedBehindReplays(ILogger logger, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Sent ProcessDeferredRequest ({TriggerReason}). EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogSentProcessDeferredRequest(ILogger logger, string triggerReason, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Failed to handle event. EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogFailedToHandleEvent(ILogger logger, Exception exception, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Failed to handle RetryRequest. EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogFailedToHandleRetryRequest(ILogger logger, Exception exception, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Failed to handle Resubmission. EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogFailedToHandleResubmission(ILogger logger, Exception exception, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "HandoffCompleted settlement does not match a blocked session — surfacing as resolved. EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogHandoffCompletedSessionMismatch(ILogger logger, Exception exception, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "HandoffFailed settlement does not match a blocked session — no matching event to fail. EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogHandoffFailedSessionMismatch(ILogger logger, Exception exception, string eventTypeId, string? eventId, string? messageId, string? sessionId);
 }

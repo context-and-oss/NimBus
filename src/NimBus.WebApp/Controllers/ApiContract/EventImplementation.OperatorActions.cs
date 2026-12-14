@@ -402,16 +402,16 @@ public partial class EventImplementation
     [LoggerMessage(Level = LogLevel.Information, Message = "Compose new event. EventTypeId:{EventTypeId}")]
     private static partial void LogComposeNewEvent(ILogger logger, string eventTypeId);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Could not find event type: {EventTypeId}")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not find event type: {EventTypeId}")]
     private static partial void LogCouldNotFindEventType(ILogger logger, string eventTypeId);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Could not find any producers for the given event: {EventTypeId}")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not find any producers for the given event: {EventTypeId}")]
     private static partial void LogCouldNotFindAnyProducers(ILogger logger, string eventTypeId);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Event content is empty")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Event content is empty")]
     private static partial void LogEventContentIsEmpty(ILogger logger);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Could not parse the event content for EventTypeId:{EventTypeId}.")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not parse the event content for EventTypeId:{EventTypeId}.")]
     private static partial void LogCouldNotParseTheEventContent(ILogger logger, Exception exception, string eventTypeId);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Could not compose event.")]

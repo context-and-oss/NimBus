@@ -77,7 +77,7 @@ public partial class LocalDevAuthHandler : AuthenticationHandler<AuthenticationS
         return Task.FromResult(AuthenticateResult.Success(ticket));
     }
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "CRITICAL: LocalDevAuthHandler was invoked outside of Development environment. This is a security misconfiguration. Denying request.")]
+    [LoggerMessage(Level = LogLevel.Critical, Message = "LocalDevAuthHandler was invoked outside of Development environment. This is a security misconfiguration. Denying request.")]
     private static partial void LogCriticalLocalDevAuthHandlerWasInvokedOutside(ILogger logger);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Local development authentication bypass attempted but EnableLocalDevAuthentication is not enabled. Denying request.")]
