@@ -50,17 +50,29 @@ public partial class SmtpEmailSender : IEmailSender
 
     internal static string MaskEmail(string? email)
     {
-        if (string.IsNullOrWhiteSpace(email))
+        if (string.IsNullOrWhiteSpace(email) || email.IndexOfAny(['\r', '\n']) >= 0)
             return "***";
 
-        var atIndex = email.IndexOf('@', StringComparison.Ordinal);
-        if (atIndex <= 0 || atIndex == email.Length - 1)
+        var parts = email.Split([',', ';'], StringSplitOptions.TrimEntries);
+        if (parts.Length == 0 || parts.Any(string.IsNullOrEmpty))
             return "***";
 
-        var domain = email[(atIndex + 1)..];
-        return atIndex == 1
-            ? $"***@{domain}"
-            : $"{email[0]}***@{domain}";
+        var masked = new string[parts.Length];
+        for (var i = 0; i < parts.Length; i++)
+        {
+            if (!MailAddress.TryCreate(parts[i], out var address)
+                || string.IsNullOrEmpty(address.User)
+                || string.IsNullOrEmpty(address.Host))
+            {
+                return "***";
+            }
+
+            masked[i] = address.User.Length <= 1
+                ? $"***@{address.Host}"
+                : $"{address.User[0]}***@{address.Host}";
+        }
+
+        return string.Join(", ", masked);
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "SMTP not configured. Email to {MaskedRecipient} with subject '{Subject}' was not sent. Configure NimBusIdentity:Smtp to enable email delivery.")]

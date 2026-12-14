@@ -20,7 +20,7 @@ public partial class Startup
         var startupLogger = app.ApplicationServices.GetService<ILogger<Startup>>();
         if (startupLogger is not null)
         {
-            if (env.IsDevelopment() && Configuration.GetValue<bool>("EnableLocalDevAuthentication", false))
+            if (app.ApplicationServices.GetService<LocalDevAuthBypassMarker>() is not null)
             {
                 LogLocalDevAuthBypassEnabled(startupLogger);
             }

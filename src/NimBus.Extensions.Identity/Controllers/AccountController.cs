@@ -72,6 +72,7 @@ public partial class AccountController : Controller
 
         if (string.IsNullOrEmpty(email) || string.IsNullOrEmpty(password))
         {
+            LogLoginMissingCredentials(_logger, "unknown", ClientIp());
             ViewData["Error"] = "Email and password are required.";
             return View();
         }
@@ -82,7 +83,7 @@ public partial class AccountController : Controller
         if (user == null)
         {
             _userManager.PasswordHasher.VerifyHashedPassword(new NimBusUser(), DummyPasswordHash.Value, password);
-            LogLoginUnknownAccount(_logger, ClientIp());
+            LogLoginUnknownAccount(_logger, "unknown", ClientIp());
             ViewData["Error"] = "Invalid email or password.";
             return View();
         }
@@ -127,6 +128,16 @@ public partial class AccountController : Controller
         {
             LogLoginLockedOut(_logger, user.Id, ClientIp());
             ViewData["Error"] = "Account locked. Try again in 15 minutes.";
+        }
+        else if (result.RequiresTwoFactor)
+        {
+            LogLoginRequiresTwoFactor(_logger, user.Id, ClientIp());
+            ViewData["Error"] = "Invalid email or password.";
+        }
+        else if (result.IsNotAllowed)
+        {
+            LogLoginNotAllowed(_logger, user.Id, ClientIp());
+            ViewData["Error"] = "Invalid email or password.";
         }
         else
         {
@@ -209,9 +220,9 @@ public partial class AccountController : Controller
 
         var result = await _userManager.ConfirmEmailAsync(user, token);
         if (result.Succeeded)
-            LogEmailConfirmed(_logger, user.Id);
+            LogEmailConfirmed(_logger, user.Id, ClientIp());
         else
-            LogEmailConfirmationFailed(_logger, user.Id);
+            LogEmailConfirmationFailed(_logger, user.Id, ClientIp());
 
         ViewData["Message"] = result.Succeeded
             ? "Email confirmed. You can now sign in."
@@ -228,6 +239,8 @@ public partial class AccountController : Controller
     public async Task<IActionResult> ForgotPassword(string email)
     {
         var user = await _userManager.FindByEmailAsync(email);
+        LogPasswordResetRequested(_logger, user?.Id ?? "unknown", ClientIp());
+
         if (user != null && await _userManager.IsEmailConfirmedAsync(user)
             && TryGetPublicBaseUrl("password-reset", out var baseUrl))
         {
@@ -236,7 +249,6 @@ public partial class AccountController : Controller
 
             await _emailSender.SendEmailAsync(email, "Reset your NimBus password",
                 $"Reset your password by <a href='{HtmlEncoder.Default.Encode(callbackUrl)}'>clicking here</a>.");
-            LogPasswordResetRequested(_logger, user.Id, ClientIp());
         }
 
         // Always show success to prevent email enumeration
@@ -300,20 +312,34 @@ public partial class AccountController : Controller
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Logout()
     {
-        var userId = _userManager.GetUserId(User);
+        var wasAuthenticated = User?.Identity?.IsAuthenticated == true;
+        var userId = wasAuthenticated ? _userManager.GetUserId(User!) : null;
         await _signInManager.SignOutAsync();
-        LogUserSignedOut(_logger, userId ?? "unknown", ClientIp());
+        if (wasAuthenticated)
+        {
+            LogUserSignedOut(_logger, userId ?? "unknown", ClientIp());
+        }
+
         return LocalRedirect("/account/login");
     }
 
     private string ClientIp() =>
         HttpContext?.Connection.RemoteIpAddress?.ToString() ?? "unknown";
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Authentication failed: unknown account. ClientIp:{ClientIp}")]
-    private static partial void LogLoginUnknownAccount(ILogger logger, string clientIp);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Authentication failed: missing credentials. UserId:{UserId}, ClientIp:{ClientIp}")]
+    private static partial void LogLoginMissingCredentials(ILogger logger, string userId, string clientIp);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Authentication failed: unknown account. UserId:{UserId}, ClientIp:{ClientIp}")]
+    private static partial void LogLoginUnknownAccount(ILogger logger, string userId, string clientIp);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Authentication refused: account locked out. UserId:{UserId}, ClientIp:{ClientIp}")]
     private static partial void LogLoginLockedOut(ILogger logger, string userId, string clientIp);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Authentication challenged: two-factor authentication required. UserId:{UserId}, ClientIp:{ClientIp}")]
+    private static partial void LogLoginRequiresTwoFactor(ILogger logger, string userId, string clientIp);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Authentication refused: sign-in not allowed. UserId:{UserId}, ClientIp:{ClientIp}")]
+    private static partial void LogLoginNotAllowed(ILogger logger, string userId, string clientIp);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Authentication failed: invalid credentials for unconfirmed account. UserId:{UserId}, LockedOut:{LockedOut}, ClientIp:{ClientIp}")]
     private static partial void LogLoginUnconfirmedFailed(ILogger logger, string userId, bool lockedOut, string clientIp);
@@ -330,11 +356,11 @@ public partial class AccountController : Controller
     [LoggerMessage(Level = LogLevel.Information, Message = "User registered. UserId:{UserId}, RequireEmailConfirmation:{RequireEmailConfirmation}, ClientIp:{ClientIp}")]
     private static partial void LogUserRegistered(ILogger logger, string userId, bool requireEmailConfirmation, string clientIp);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "User email confirmed. UserId:{UserId}")]
-    private static partial void LogEmailConfirmed(ILogger logger, string userId);
+    [LoggerMessage(Level = LogLevel.Information, Message = "User email confirmed. UserId:{UserId}, ClientIp:{ClientIp}")]
+    private static partial void LogEmailConfirmed(ILogger logger, string userId, string clientIp);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Email confirmation failed. UserId:{UserId}")]
-    private static partial void LogEmailConfirmationFailed(ILogger logger, string userId);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Email confirmation failed. UserId:{UserId}, ClientIp:{ClientIp}")]
+    private static partial void LogEmailConfirmationFailed(ILogger logger, string userId, string clientIp);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Password reset requested. UserId:{UserId}, ClientIp:{ClientIp}")]
     private static partial void LogPasswordResetRequested(ILogger logger, string userId, string clientIp);

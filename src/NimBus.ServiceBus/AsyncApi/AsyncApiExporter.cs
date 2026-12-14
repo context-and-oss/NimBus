@@ -35,15 +35,18 @@ public static partial class AsyncApiExporter
 {
     private static string DeliveryFilter(string endpointId) => $"user.To = '{endpointId}'";
 
-    /// <summary>Exports an arbitrary platform (WebApp export endpoint, external integration repos, samples, tests).</summary>
-    public static Task ExportAsync(
+    /// <summary>Exports an arbitrary platform (WebApp export endpoint, external integration repos, samples, tests) and writes a completion summary to stdout.</summary>
+    public static async Task ExportAsync(
         IPlatform platform,
         string outputPath,
         CoreAsyncApiFormat format,
-        AsyncApiEnrichmentRegistry? enrichment = null) =>
-        ExportAsync(platform, outputPath, format, enrichment, logger: null);
+        AsyncApiEnrichmentRegistry? enrichment = null)
+    {
+        var (endpointCount, eventCount) = await ExportCoreAsync(platform, outputPath, format, enrichment);
+        Console.WriteLine($"AsyncAPI 3.0 spec exported to {outputPath}: {endpointCount} endpoints, {eventCount} event types ({format.ToString().ToUpperInvariant()}).");
+    }
 
-    /// <summary>Exports an arbitrary platform to <paramref name="outputPath"/> and logs summary metrics to <paramref name="logger"/> when supplied.</summary>
+    /// <summary>Exports an arbitrary platform to <paramref name="outputPath"/> and logs summary metrics to <paramref name="logger"/> without writing to stdout.</summary>
     /// <param name="platform">The platform whose topology and event contracts are exported.</param>
     /// <param name="outputPath">Destination file path.</param>
     /// <param name="format">YAML or JSON.</param>
@@ -56,17 +59,28 @@ public static partial class AsyncApiExporter
         AsyncApiEnrichmentRegistry? enrichment,
         ILogger? logger)
     {
+        var (endpointCount, eventCount) = await ExportCoreAsync(platform, outputPath, format, enrichment);
+
+        if (logger is not null)
+        {
+            LogAsyncApiExported(logger, outputPath, endpointCount, eventCount, format.ToString().ToUpperInvariant());
+        }
+    }
+
+    private static async Task<(int EndpointCount, int EventCount)> ExportCoreAsync(
+        IPlatform platform,
+        string outputPath,
+        CoreAsyncApiFormat format,
+        AsyncApiEnrichmentRegistry? enrichment)
+    {
         ArgumentNullException.ThrowIfNull(platform);
 
         var content = Serialize(platform, format, enrichment);
         await File.WriteAllTextAsync(outputPath, content);
 
-        if (logger is not null)
-        {
-            var endpointCount = platform.Endpoints.Count();
-            var eventCount = platform.EventTypes.Count() + platform.DynamicForwards.Select(f => f.EventTypeId).Distinct().Count();
-            LogAsyncApiExported(logger, outputPath, endpointCount, eventCount, format.ToString().ToUpperInvariant());
-        }
+        var endpointCount = platform.Endpoints.Count();
+        var eventCount = platform.EventTypes.Count() + platform.DynamicForwards.Select(f => f.EventTypeId).Distinct().Count();
+        return (endpointCount, eventCount);
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "AsyncAPI 3.0 spec exported to {OutputPath}: {EndpointCount} endpoints, {EventCount} event types ({Format}).")]

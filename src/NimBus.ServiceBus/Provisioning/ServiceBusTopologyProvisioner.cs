@@ -68,13 +68,8 @@ public sealed partial class ServiceBusTopologyProvisioner
     /// <param name="connectionString">Service Bus namespace connection string with Manage rights.</param>
     /// <param name="platformFactory">Factory producing the platform whose topology to provision.</param>
     /// <param name="logger">Structured logger for provisioning progress.</param>
-    public ServiceBusTopologyProvisioner(string connectionString, Func<IPlatform> platformFactory, ILogger logger)
-        : this(
-            connectionString,
-            platformFactory,
-            CreateLoggerSink(logger))
-    {
-    }
+    public static ServiceBusTopologyProvisioner CreateWithLogger(string connectionString, Func<IPlatform> platformFactory, ILogger logger) =>
+        new(connectionString, platformFactory, CreateLoggerSink(logger));
 
     /// <summary>
     /// Creates a provisioner from a pre-built <see cref="ServiceBusAdministrationClient"/>, routing
@@ -83,14 +78,8 @@ public sealed partial class ServiceBusTopologyProvisioner
     /// <param name="client">Administration client for the target namespace.</param>
     /// <param name="platformFactory">Factory producing the platform whose topology to provision.</param>
     /// <param name="logger">Structured logger for provisioning progress.</param>
-    public ServiceBusTopologyProvisioner(ServiceBusAdministrationClient client, Func<IPlatform> platformFactory, ILogger logger)
-        : this(
-            client,
-            platformFactory,
-            isEmulator: false,
-            CreateLoggerSink(logger))
-    {
-    }
+    public static ServiceBusTopologyProvisioner CreateWithLogger(ServiceBusAdministrationClient client, Func<IPlatform> platformFactory, ILogger logger) =>
+        new(client, platformFactory, isEmulator: false, CreateLoggerSink(logger));
 
     private static Action<string> CreateLoggerSink(ILogger logger)
     {

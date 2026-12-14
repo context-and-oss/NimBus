@@ -16,6 +16,8 @@ namespace NimBus.WebApp;
 
 public partial class Startup
 {
+    private sealed class LocalDevAuthBypassMarker;
+
     // Security: fail fast if dangerous development-only settings are active
     // in non-Development environments.
     private void EnforceProductionSafeConfiguration()
@@ -69,6 +71,7 @@ public partial class Startup
 
         if (Env.IsDevelopment() && enableLocalDevAuth)
         {
+            services.AddSingleton<LocalDevAuthBypassMarker>();
             services.AddAuthentication(LocalDevAuthHandler.SchemeName)
                 .AddScheme<AuthenticationSchemeOptions, LocalDevAuthHandler>(LocalDevAuthHandler.SchemeName, null);
 
