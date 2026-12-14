@@ -69,8 +69,6 @@ public partial class Startup
 
         if (Env.IsDevelopment() && enableLocalDevAuth)
         {
-            System.Console.WriteLine("WARNING: Local development authentication bypass is ENABLED. This should NEVER be used in production!");
-
             services.AddAuthentication(LocalDevAuthHandler.SchemeName)
                 .AddScheme<AuthenticationSchemeOptions, LocalDevAuthHandler>(LocalDevAuthHandler.SchemeName, null);
 

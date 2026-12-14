@@ -7,6 +7,7 @@ using NimBus.WebApp.Problems;
 using NimBus.WebApp.RateLimiting;
 using NimBus.WebApp.Versioning;
 using NimBus.WebApp.Cors;
+using NimBus.WebApp.Services.IntegrationIntelligence;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 
 namespace NimBus.WebApp;
@@ -16,6 +17,19 @@ public partial class Startup
     // This method gets called by the runtime. Use this method to configure the HTTP request pipeline.
     public void Configure(IApplicationBuilder app, IWebHostEnvironment env)
     {
+        var startupLogger = app.ApplicationServices.GetService<ILogger<Startup>>();
+        if (startupLogger is not null)
+        {
+            if (env.IsDevelopment() && Configuration.GetValue<bool>("EnableLocalDevAuthentication", false))
+            {
+                LogLocalDevAuthBypassEnabled(startupLogger);
+            }
+
+            if (app.ApplicationServices.GetService<IntelligenceSettingsSnapshot>()?.LoadFailed == true)
+            {
+                LogIntelligenceSettingsBootstrapFailed(startupLogger);
+            }
+        }
         if (env.IsDevelopment())
         {
             app.UseDeveloperExceptionPage();
@@ -205,4 +219,10 @@ public partial class Startup
         path.Equals("/health", StringComparison.OrdinalIgnoreCase)
         || path.Equals("/alive", StringComparison.OrdinalIgnoreCase)
         || path.Equals("/ready", StringComparison.OrdinalIgnoreCase);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Local development authentication bypass is ENABLED. This should NEVER be used in production!")]
+    private static partial void LogLocalDevAuthBypassEnabled(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Failure intelligence settings could not be loaded during startup; classification is disabled until a successful restart.")]
+    private static partial void LogIntelligenceSettingsBootstrapFailed(ILogger logger);
 }

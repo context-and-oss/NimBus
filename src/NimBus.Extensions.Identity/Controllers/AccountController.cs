@@ -12,7 +12,7 @@ namespace NimBus.Extensions.Identity.Controllers;
 
 [Route("account")]
 [AllowAnonymous]
-public class AccountController : Controller
+public partial class AccountController : Controller
 {
     private readonly UserManager<NimBusUser> _userManager;
     private readonly SignInManager<NimBusUser> _signInManager;
@@ -82,6 +82,7 @@ public class AccountController : Controller
         if (user == null)
         {
             _userManager.PasswordHasher.VerifyHashedPassword(new NimBusUser(), DummyPasswordHash.Value, password);
+            LogLoginUnknownAccount(_logger, ClientIp());
             ViewData["Error"] = "Invalid email or password.";
             return View();
         }
@@ -92,6 +93,7 @@ public class AccountController : Controller
             // password is checked here, counting failures towards lockout as sign-in does.
             if (await _userManager.IsLockedOutAsync(user))
             {
+                LogLoginLockedOut(_logger, user.Id, ClientIp());
                 ViewData["Error"] = "Account locked. Try again in 15 minutes.";
                 return View();
             }
@@ -101,24 +103,36 @@ public class AccountController : Controller
                 if (_userManager.SupportsUserLockout && await _userManager.GetLockoutEnabledAsync(user))
                     await _userManager.AccessFailedAsync(user);
 
-                ViewData["Error"] = await _userManager.IsLockedOutAsync(user)
+                var lockedOut = await _userManager.IsLockedOutAsync(user);
+                LogLoginUnconfirmedFailed(_logger, user.Id, lockedOut, ClientIp());
+                ViewData["Error"] = lockedOut
                     ? "Account locked. Try again in 15 minutes."
                     : "Invalid email or password.";
                 return View();
             }
 
+            LogLoginEmailNotConfirmed(_logger, user.Id, ClientIp());
             ViewData["Error"] = "Please confirm your email before signing in.";
             return View();
         }
 
         var result = await _signInManager.PasswordSignInAsync(user, password, isPersistent: rememberMe, lockoutOnFailure: true);
         if (result.Succeeded)
+        {
+            LogLoginSucceeded(_logger, user.Id, ClientIp());
             return LocalRedirect(returnUrl);
+        }
 
         if (result.IsLockedOut)
+        {
+            LogLoginLockedOut(_logger, user.Id, ClientIp());
             ViewData["Error"] = "Account locked. Try again in 15 minutes.";
+        }
         else
+        {
+            LogLoginFailed(_logger, user.Id, ClientIp());
             ViewData["Error"] = "Invalid email or password.";
+        }
 
         return View();
     }
@@ -154,6 +168,8 @@ public class AccountController : Controller
             ViewData["Error"] = string.Join(" ", result.Errors.Select(e => e.Description));
             return View();
         }
+
+        LogUserRegistered(_logger, user.Id, _options.RequireEmailConfirmation, ClientIp());
 
         if (_options.RequireEmailConfirmation)
         {
@@ -192,6 +208,11 @@ public class AccountController : Controller
         }
 
         var result = await _userManager.ConfirmEmailAsync(user, token);
+        if (result.Succeeded)
+            LogEmailConfirmed(_logger, user.Id);
+        else
+            LogEmailConfirmationFailed(_logger, user.Id);
+
         ViewData["Message"] = result.Succeeded
             ? "Email confirmed. You can now sign in."
             : "Error confirming email. The link may have expired.";
@@ -215,6 +236,7 @@ public class AccountController : Controller
 
             await _emailSender.SendEmailAsync(email, "Reset your NimBus password",
                 $"Reset your password by <a href='{HtmlEncoder.Default.Encode(callbackUrl)}'>clicking here</a>.");
+            LogPasswordResetRequested(_logger, user.Id, ClientIp());
         }
 
         // Always show success to prevent email enumeration
@@ -251,10 +273,12 @@ public class AccountController : Controller
             : await _userManager.ResetPasswordAsync(user, token, password);
         if (result.Succeeded)
         {
+            LogPasswordResetSucceeded(_logger, user!.Id, ClientIp());
             ViewData["Message"] = "Password has been reset. You can now sign in.";
             return View("ConfirmEmail");
         }
 
+        LogPasswordResetFailed(_logger, user?.Id ?? "unknown", ClientIp());
         ViewData["Error"] = string.Join(" ", result.Errors.Select(e => e.Description));
         ViewData["Token"] = token;
         return View();
@@ -276,7 +300,51 @@ public class AccountController : Controller
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Logout()
     {
+        var userId = _userManager.GetUserId(User);
         await _signInManager.SignOutAsync();
+        LogUserSignedOut(_logger, userId ?? "unknown", ClientIp());
         return LocalRedirect("/account/login");
     }
+
+    private string ClientIp() =>
+        HttpContext?.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Authentication failed: unknown account. ClientIp:{ClientIp}")]
+    private static partial void LogLoginUnknownAccount(ILogger logger, string clientIp);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Authentication refused: account locked out. UserId:{UserId}, ClientIp:{ClientIp}")]
+    private static partial void LogLoginLockedOut(ILogger logger, string userId, string clientIp);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Authentication failed: invalid credentials for unconfirmed account. UserId:{UserId}, LockedOut:{LockedOut}, ClientIp:{ClientIp}")]
+    private static partial void LogLoginUnconfirmedFailed(ILogger logger, string userId, bool lockedOut, string clientIp);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Authentication refused: email not confirmed. UserId:{UserId}, ClientIp:{ClientIp}")]
+    private static partial void LogLoginEmailNotConfirmed(ILogger logger, string userId, string clientIp);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "User signed in. UserId:{UserId}, ClientIp:{ClientIp}")]
+    private static partial void LogLoginSucceeded(ILogger logger, string userId, string clientIp);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Authentication failed: invalid credentials. UserId:{UserId}, ClientIp:{ClientIp}")]
+    private static partial void LogLoginFailed(ILogger logger, string userId, string clientIp);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "User registered. UserId:{UserId}, RequireEmailConfirmation:{RequireEmailConfirmation}, ClientIp:{ClientIp}")]
+    private static partial void LogUserRegistered(ILogger logger, string userId, bool requireEmailConfirmation, string clientIp);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "User email confirmed. UserId:{UserId}")]
+    private static partial void LogEmailConfirmed(ILogger logger, string userId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Email confirmation failed. UserId:{UserId}")]
+    private static partial void LogEmailConfirmationFailed(ILogger logger, string userId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Password reset requested. UserId:{UserId}, ClientIp:{ClientIp}")]
+    private static partial void LogPasswordResetRequested(ILogger logger, string userId, string clientIp);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Password reset succeeded. UserId:{UserId}, ClientIp:{ClientIp}")]
+    private static partial void LogPasswordResetSucceeded(ILogger logger, string userId, string clientIp);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Password reset failed. UserId:{UserId}, ClientIp:{ClientIp}")]
+    private static partial void LogPasswordResetFailed(ILogger logger, string userId, string clientIp);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "User signed out. UserId:{UserId}, ClientIp:{ClientIp}")]
+    private static partial void LogUserSignedOut(ILogger logger, string userId, string clientIp);
 }

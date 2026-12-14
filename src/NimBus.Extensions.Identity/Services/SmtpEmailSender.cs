@@ -23,7 +23,7 @@ public partial class SmtpEmailSender : IEmailSender
     {
         if (string.IsNullOrEmpty(_options.Host))
         {
-            LogSmtpNotConfigured(_logger, email, subject);
+            LogSmtpNotConfigured(_logger, MaskEmail(email), subject);
             return;
         }
 
@@ -45,12 +45,27 @@ public partial class SmtpEmailSender : IEmailSender
         message.To.Add(email);
 
         await client.SendMailAsync(message);
-        LogEmailSent(_logger, email, subject);
+        LogEmailSent(_logger, MaskEmail(email), subject);
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "SMTP not configured. Email to {Email} with subject '{Subject}' was not sent. Configure NimBusIdentity:Smtp to enable email delivery.")]
-    private static partial void LogSmtpNotConfigured(ILogger logger, string email, string subject);
+    internal static string MaskEmail(string? email)
+    {
+        if (string.IsNullOrWhiteSpace(email))
+            return "***";
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Email sent to {Email}: {Subject}")]
-    private static partial void LogEmailSent(ILogger logger, string email, string subject);
+        var atIndex = email.IndexOf('@', StringComparison.Ordinal);
+        if (atIndex <= 0 || atIndex == email.Length - 1)
+            return "***";
+
+        var domain = email[(atIndex + 1)..];
+        return atIndex == 1
+            ? $"***@{domain}"
+            : $"{email[0]}***@{domain}";
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "SMTP not configured. Email to {MaskedRecipient} with subject '{Subject}' was not sent. Configure NimBusIdentity:Smtp to enable email delivery.")]
+    private static partial void LogSmtpNotConfigured(ILogger logger, string maskedRecipient, string subject);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Email sent to {MaskedRecipient}: {Subject}")]
+    private static partial void LogEmailSent(ILogger logger, string maskedRecipient, string subject);
 }
