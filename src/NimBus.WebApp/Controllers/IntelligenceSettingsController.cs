@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NimBus.MessageStore;
@@ -15,15 +16,43 @@ namespace NimBus.WebApp.Controllers;
 [ApiExplorerSettings(IgnoreApi = true)]
 [Route("api/admin/failure-intelligence")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed partial class IntelligenceSettingsController(
-    IEndpointAuthorizationService authorization,
-    IAuditLogService audit,
-    IIntelligenceSettingsStore store,
-    IntelligenceSettingsSnapshot snapshot,
-    IAntiforgery antiforgery,
-    ILogger<IntelligenceSettingsController>? logger = null) : ControllerBase
+public sealed partial class IntelligenceSettingsController : ControllerBase
 {
-    private readonly ILogger _logger = logger ?? NullLogger<IntelligenceSettingsController>.Instance;
+    private readonly IEndpointAuthorizationService authorization;
+    private readonly IAuditLogService audit;
+    private readonly IIntelligenceSettingsStore store;
+    private readonly IntelligenceSettingsSnapshot snapshot;
+    private readonly IAntiforgery antiforgery;
+    private readonly ILogger _logger;
+
+    /// <summary>Creates the intelligence settings controller.</summary>
+    public IntelligenceSettingsController(
+        IEndpointAuthorizationService authorization,
+        IAuditLogService audit,
+        IIntelligenceSettingsStore store,
+        IntelligenceSettingsSnapshot snapshot,
+        IAntiforgery antiforgery)
+        : this(authorization, audit, store, snapshot, antiforgery, NullLogger<IntelligenceSettingsController>.Instance)
+    {
+    }
+
+    /// <summary>Creates the intelligence settings controller with diagnostic logging.</summary>
+    [ActivatorUtilitiesConstructor]
+    public IntelligenceSettingsController(
+        IEndpointAuthorizationService authorization,
+        IAuditLogService audit,
+        IIntelligenceSettingsStore store,
+        IntelligenceSettingsSnapshot snapshot,
+        IAntiforgery antiforgery,
+        ILogger<IntelligenceSettingsController>? logger)
+    {
+        this.authorization = authorization;
+        this.audit = audit;
+        this.store = store;
+        this.snapshot = snapshot;
+        this.antiforgery = antiforgery;
+        _logger = logger ?? NullLogger<IntelligenceSettingsController>.Instance;
+    }
 
     [HttpGet]
     public async Task<IActionResult> Get(CancellationToken cancellationToken)
@@ -33,10 +62,6 @@ public sealed partial class IntelligenceSettingsController(
         {
             var saved = await store.ReadAsync(cancellationToken);
             return Ok(State(saved, antiforgery.GetAndStoreTokens(HttpContext).RequestToken));
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
         }
         catch (Exception ex)
         {
@@ -75,10 +100,6 @@ public sealed partial class IntelligenceSettingsController(
             }
             outcome = "Saved";
             return Ok(State(document, antiforgery.GetAndStoreTokens(HttpContext).RequestToken));
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
         }
         catch (Exception ex)
         {

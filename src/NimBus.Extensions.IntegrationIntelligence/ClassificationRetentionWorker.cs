@@ -12,7 +12,7 @@ internal sealed partial class ClassificationRetentionWorker(IServiceScopeFactory
     private static readonly Action<ILogger, Exception?> RetryLog = LoggerMessage.Define(
         LogLevel.Warning, new EventId(2, "RetentionRetry"), "Classification retention is unavailable; cleanup will retry.");
 
-    [LoggerMessage(EventId = 3, Level = LogLevel.Warning, Message = "Classification retention failed for endpoint {EndpointId}, event {EventId}, failure {FailureMessageId}; cleanup will retry.")]
+    [LoggerMessage(EventId = 2, EventName = "RetentionRetry", Level = LogLevel.Warning, Message = "Classification retention failed for endpoint {EndpointId}, event {EventId}, failure {FailureMessageId}; cleanup will retry.")]
     private static partial void LogCandidateRetentionRetry(ILogger logger, Exception exception, string endpointId, string eventId, string failureMessageId);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)

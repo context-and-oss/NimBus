@@ -272,7 +272,16 @@ public sealed partial class EndpointCircuitBreaker : IEndpointCircuitBreaker
             catch (Exception ex)
             {
                 // State observers are diagnostic sidecars and must never alter message handling.
-                LogStateObserverFailed(_logger, ex, change.Endpoint, change.From, change.To);
+                try
+                {
+                    LogStateObserverFailed(_logger, ex, change.Endpoint, change.From, change.To);
+                }
+#pragma warning disable CA1031 // Logging failures must never interrupt observer fan-out or message handling.
+                catch (Exception)
+#pragma warning restore CA1031
+                {
+                    // Intentionally ignored.
+                }
             }
         }
     }

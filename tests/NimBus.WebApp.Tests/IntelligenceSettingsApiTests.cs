@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NimBus.MessageStore;
 using NimBus.WebApp.Controllers;
@@ -115,12 +116,52 @@ public sealed class IntelligenceSettingsApiTests
         Assert.AreEqual("{\"outcome\":\"Saved\"}", audit.Data.Last());
     }
 
-    private static Task<IHost> CreateHost(FakeStore store, FakeAudit audit) => new HostBuilder()
+    [TestMethod]
+    public async Task Put_AuditFailureAfterCommittedSave_ReturnsOkAndLogsWarningWithSavedOutcome()
+    {
+        const string url = "/api/admin/failure-intelligence";
+        var store = new FakeStore();
+        var auditFailure = new InvalidOperationException("audit sink down");
+        var audit = new FakeAudit { Failure = auditFailure };
+        var logger = new CapturingLogger<IntelligenceSettingsController>();
+        using var host = await CreateHost(store, audit, logger);
+        using var client = host.GetTestClient();
+        client.DefaultRequestHeaders.Add("TestRole", "Owner");
+        var response = await client.GetAsync(url);
+        var state = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        client.DefaultRequestHeaders.Add("Cookie", response.Headers.GetValues("Set-Cookie").First().Split(';')[0]);
+        client.DefaultRequestHeaders.Add("X-NimBus-CSRF", state["csrfToken"]!.GetValue<string>());
+
+        var saved = await client.PutAsJsonAsync(url, new SaveIntelligenceSettings { Revision = "none", Settings = new() { Enabled = true } });
+
+        Assert.AreEqual(HttpStatusCode.OK, saved.StatusCode, "A committed save must still return 200 OK when best-effort audit logging fails.");
+        Assert.AreEqual(1, store.Writes);
+        var warning = logger.Entries.Single(e => e.Level == LogLevel.Warning);
+        Assert.AreSame(auditFailure, warning.Exception);
+        Assert.AreEqual("Saved", warning.Properties.LastOrDefault(kv => kv.Key == "Outcome").Value);
+    }
+
+    [TestMethod]
+    public void Controller_PreservesFiveArgumentConstructor()
+    {
+        var ctor = typeof(IntelligenceSettingsController).GetConstructor(
+        [
+            typeof(IEndpointAuthorizationService),
+            typeof(IAuditLogService),
+            typeof(IIntelligenceSettingsStore),
+            typeof(IntelligenceSettingsSnapshot),
+            typeof(IAntiforgery),
+        ]);
+        Assert.IsNotNull(ctor, "The 5-argument public constructor must be preserved for binary compatibility.");
+    }
+
+    private static Task<IHost> CreateHost(FakeStore store, FakeAudit audit, ILogger<IntelligenceSettingsController>? controllerLogger = null) => new HostBuilder()
         .ConfigureAppConfiguration(builder => builder.AddInMemoryCollection(new Dictionary<string, string?>
         { ["NimBus:IntegrationIntelligence:FailureClassification:TypeSafe:ApiKey"] = "deployment-secret" }))
         .ConfigureWebHost(web => web.UseTestServer().ConfigureServices(services =>
         {
             services.AddLogging(); services.AddRouting(); services.AddAuthorization();
+            if (controllerLogger is not null) services.AddSingleton(controllerLogger);
             services.AddAntiforgery(options => options.HeaderName = "X-NimBus-CSRF");
             services.AddSingleton<IIntelligenceSettingsStore>(store); services.AddSingleton<IAuditLogService>(audit);
             services.AddSingleton(sp => IntelligenceSettingsSnapshot.Create(sp.GetRequiredService<IConfiguration>()));
@@ -149,9 +190,27 @@ public sealed class IntelligenceSettingsApiTests
     {
         public int Writes { get; private set; }
         public List<string?> Data { get; } = [];
+        public Exception? Failure { get; set; }
         public Task LogAuditAsync(MessageAuditType type, HttpContext context, bool accessDenied = false, string? data = null,
             string? eventId = null, string? endpointId = null, string? eventTypeId = null, string? auditorNameOverride = null,
-            CancellationToken cancellationToken = default) { Writes++; Data.Add(data); return Task.CompletedTask; }
+            CancellationToken cancellationToken = default)
+        {
+            Writes++;
+            Data.Add(data);
+            return Failure is not null ? Task.FromException(Failure) : Task.CompletedTask;
+        }
+    }
+
+    private sealed class CapturingLogger<T> : ILogger<T>
+    {
+        public List<(LogLevel Level, Exception? Exception, string Message, IReadOnlyList<KeyValuePair<string, object?>> Properties)> Entries { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            var props = state is IEnumerable<KeyValuePair<string, object?>> pairs ? pairs.ToList() : [];
+            Entries.Add((logLevel, exception, formatter(state, exception), props));
+        }
     }
     private sealed class FakeStore : IIntelligenceSettingsStore
     {

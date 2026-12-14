@@ -33,7 +33,7 @@ public partial class EventImplementation
         }
         catch (Exception e)
         {
-            LogEventMessageNotFound(logger, e, eventId, messageId);
+            LogEventMessageNotFound(logger, e, ForLog(eventId), ForLog(messageId));
             return new NotFoundObjectResult("Event Message not found");
         }
     }
@@ -61,7 +61,7 @@ public partial class EventImplementation
         }
         catch (Exception e)
         {
-            LogUnresolvedFailedNotFound(logger, e, endpointId, eventId, sessionId);
+            LogUnresolvedFailedNotFound(logger, e, ForLog(endpointId), ForLog(eventId), ForLog(sessionId));
             return new NotFoundObjectResult("Unresolved failed not found");
         }
     }
@@ -122,7 +122,7 @@ public partial class EventImplementation
         }
         catch (Exception e)
         {
-            LogEventNotFound(logger, e, endpoint, id);
+            LogEventNotFound(logger, e, ForLog(endpoint), ForLog(id));
             return new NotFoundObjectResult("Event not found");
         }
     }
@@ -188,7 +188,7 @@ public partial class EventImplementation
         }
         catch (Exception e)
         {
-            LogGetEventDetailsIdAsync(logger, e, endpoint, id);
+            LogGetEventDetailsIdAsync(logger, e, ForLog(endpoint), ForLog(id));
         }
 
         return await RedactDetailsForNonPiiReadersAsync(eventDetails);
@@ -224,7 +224,7 @@ public partial class EventImplementation
         }
         catch (Exception e)
         {
-            LogGetEventDetailsLogsIdAsync(logger, e, endpointId, id);
+            LogGetEventDetailsLogsIdAsync(logger, e, ForLog(endpointId), ForLog(id));
         }
 
         if (!await authorizationService.CanReadPiiAsync())
@@ -255,7 +255,7 @@ public partial class EventImplementation
         }
         catch (Exception e)
         {
-            LogGetEventDetailsHistoryIdAsync(logger, e, endpointId, id);
+            LogGetEventDetailsHistoryIdAsync(logger, e, ForLog(endpointId), ForLog(id));
         }
 
         if (!await authorizationService.CanReadPiiAsync())
@@ -427,7 +427,7 @@ public partial class EventImplementation
         }
         catch (Exception e)
         {
-            LogGetLatestEventRequestPayloadFailedForEventId(logger, e, eventId);
+            LogGetLatestEventRequestPayloadFailedForEventId(logger, e, ForLog(eventId));
             return null;
         }
     }

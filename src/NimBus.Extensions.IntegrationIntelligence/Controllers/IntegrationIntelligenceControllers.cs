@@ -41,23 +41,16 @@ public sealed partial class IntegrationIntelligenceStatusController : Controller
             var status = await _status.GetAsync(endpointId, cancellationToken).ConfigureAwait(false);
             return status is null ? NotFound(new { code = "EndpointNotFound" }) : Ok(status);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
         catch (ClassificationServiceException exception)
         {
             return StatusCode(exception.StatusCode, new { code = exception.Code });
         }
         catch (Exception exception)
         {
-            LogStatusUnavailable(_logger, exception, SanitizeForLog(endpointId));
+            LogStatusUnavailable(_logger, exception, ClassificationResults.SanitizeForLog(endpointId));
             return StatusCode(503, new { code = "ClassificationUnavailable" });
         }
     }
-
-    private static string SanitizeForLog(string value) =>
-        value.Replace('\r', ' ').Replace('\n', ' ');
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Failed to load integration intelligence status for endpoint {EndpointId}; returning 503.")]
     private static partial void LogStatusUnavailable(ILogger logger, Exception exception, string endpointId);
@@ -130,10 +123,6 @@ internal static partial class ClassificationResults
             var value = await action().ConfigureAwait(false);
             return value is null ? new NotFoundObjectResult(new { code = "ClassificationNotFound" }) : new OkObjectResult(value);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
         catch (ClassificationServiceException exception)
         {
             return new ObjectResult(new { code = exception.Code }) { StatusCode = exception.StatusCode };
@@ -145,7 +134,7 @@ internal static partial class ClassificationResults
         }
     }
 
-    private static string SanitizeForLog(string value) =>
+    internal static string SanitizeForLog(string value) =>
         value.Replace('\r', ' ').Replace('\n', ' ');
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Integration intelligence {Operation} failed for EventId:{EventId}, MessageId:{MessageId}; returning 503.")]

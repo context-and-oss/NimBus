@@ -34,6 +34,8 @@ public sealed class ClassificationLoggingTests
         await ClassificationRetentionWorker.ReconcileAsync(store, fixture.Messages, logger, CancellationToken.None);
 
         var warning = logger.Entries.Single(e => e.Level == LogLevel.Warning);
+        Assert.AreEqual(2, warning.EventId.Id, "Candidate retention failures must preserve the RetentionRetry EventId.");
+        Assert.AreEqual("RetentionRetry", warning.EventId.Name, "Candidate retention failures must preserve the RetentionRetry EventName.");
         Assert.IsNotNull(warning.Exception, "Retention retry log must preserve the caught exception.");
         StringAssert.Contains(warning.Message, "Billing", StringComparison.Ordinal);
         StringAssert.Contains(warning.Message, "evt-99", StringComparison.Ordinal);
@@ -61,11 +63,11 @@ public sealed class ClassificationLoggingTests
 
     private class CapturingLogger : ILogger
     {
-        public List<(LogLevel Level, Exception? Exception, string Message)> Entries { get; } = [];
+        public List<(LogLevel Level, EventId EventId, Exception? Exception, string Message)> Entries { get; } = [];
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel logLevel) => true;
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-            Entries.Add((logLevel, exception, formatter(state, exception)));
+            Entries.Add((logLevel, eventId, exception, formatter(state, exception)));
     }
 
     private sealed class CapturingLogger<T> : CapturingLogger, ILogger<T>;

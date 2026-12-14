@@ -56,6 +56,47 @@ public sealed class RequestJsonHandlerLoggingTests
         StringAssert.Contains(warning.Message, "Storefront", StringComparison.Ordinal);
     }
 
+    [TestMethod]
+    public async Task Handle_ErrorReplyDispatchFailsAndLoggerThrows_StillRethrowsOriginalFailure()
+    {
+        var handlerFailure = new InvalidOperationException("business rule failed");
+        var replyFailure = new TimeoutException("broker unreachable");
+        var sut = new RequestJsonHandler<SampleRequest, SampleResponse>(
+            new ThrowingRequestHandler(handlerFailure),
+            new ThrowingReplyDispatcher(replyFailure),
+            new ThrowingLogger());
+
+        var context = new InMemoryMessageContext(
+            new Message
+            {
+                EventId = "evt-req-2",
+                MessageId = "msg-req-2",
+                SessionId = "sess-req-2",
+                CorrelationId = "corr-req-2",
+                To = "Billing",
+                ReplyTo = "Storefront",
+                ReplyToSessionId = "reply-sess-2",
+                EventTypeId = nameof(SampleRequest),
+                MessageType = MessageType.EventRequest,
+                MessageContent = new MessageContent
+                {
+                    EventContent = new EventContent { EventTypeId = nameof(SampleRequest), EventJson = "{}" },
+                },
+            },
+            new InMemorySessionState());
+
+        var thrown = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => sut.Handle(context));
+        Assert.AreSame(handlerFailure, thrown, "A failing logger must never replace the original handler failure.");
+    }
+
+    private sealed class ThrowingLogger : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            throw new InvalidOperationException("sink crashed");
+    }
+
     private sealed class SampleRequest : Event;
 
     private sealed class SampleResponse;

@@ -183,7 +183,16 @@ public partial class NotificationLifecycleObserver : IMessageLifecycleObserver
             catch (Exception ex)
             {
                 // Don't let notification failures affect message processing.
-                LogNotificationRoutingFailed(_logger, ex, notification.Severity, notification.EventId, notification.EventTypeId);
+                try
+                {
+                    LogNotificationRoutingFailed(_logger, ex, notification.Severity, notification.EventId, notification.EventTypeId);
+                }
+#pragma warning disable CA1031 // Logging failures must never disrupt message processing.
+                catch (Exception)
+#pragma warning restore CA1031
+                {
+                    // Intentionally ignored.
+                }
             }
 
             return;
@@ -203,7 +212,16 @@ public partial class NotificationLifecycleObserver : IMessageLifecycleObserver
             catch (Exception ex)
             {
                 // Don't let notification failures affect message processing.
-                LogNotificationChannelFailed(_logger, ex, channel.GetType().Name, notification.Severity, notification.EventId, notification.EventTypeId);
+                try
+                {
+                    LogNotificationChannelFailed(_logger, ex, channel.GetType().Name, notification.Severity, notification.EventId, notification.EventTypeId);
+                }
+#pragma warning disable CA1031 // Logging failures must never interrupt channel fan-out or message processing.
+                catch (Exception)
+#pragma warning restore CA1031
+                {
+                    // Intentionally ignored.
+                }
             }
         }
     }

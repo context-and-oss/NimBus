@@ -144,7 +144,16 @@ public class RequestJsonHandler<TRequest, TResponse> : IEventJsonHandler
         {
             // Swallow — the requester will time out instead of failing fast,
             // and the original exception still drives the failure path.
-            RequestJsonHandlerLog.LogErrorReplySendFailed(_logger, replyFailure, typeof(TRequest).Name, replyTo, correlationId);
+            try
+            {
+                RequestJsonHandlerLog.LogErrorReplySendFailed(_logger, replyFailure, typeof(TRequest).Name, replyTo, correlationId);
+            }
+#pragma warning disable CA1031 // Logging failures must never replace the original handler failure.
+            catch (Exception)
+#pragma warning restore CA1031
+            {
+                // Intentionally ignored.
+            }
         }
     }
 }

@@ -44,7 +44,7 @@ public partial class EventImplementation
         }
         catch (Exception e)
         {
-            LogFailedToPostMessageAudit(logger, e, eventId);
+            LogFailedToPostMessageAudit(logger, e, ForLog(eventId));
             return new BadRequestResult();
         }
     }

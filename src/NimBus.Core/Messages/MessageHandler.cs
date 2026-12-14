@@ -125,11 +125,12 @@ public partial class MessageHandler : IMessageHandler
         }
         catch (PermanentFailureException permanentFailure)
         {
-            LogPermanentFailure(_logger, permanentFailure.InnerException, messageContext?.EventId, permanentFailure.InnerException?.GetType().Name);
+            var cause = permanentFailure.InnerException ?? permanentFailure;
+            LogPermanentFailure(_logger, cause, messageContext?.EventId, cause.GetType().Name);
 
             if (_lifecycleNotifier?.HasObservers == true)
             {
-                await _lifecycleNotifier.NotifyFailed(messageContext!, permanentFailure.InnerException ?? permanentFailure, cancellationToken);
+                await _lifecycleNotifier.NotifyFailed(messageContext!, cause, cancellationToken);
             }
 
             // Include the inner exception message so a specific, inspectable
