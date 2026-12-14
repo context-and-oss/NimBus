@@ -1,5 +1,7 @@
 using System;
 using System.Linq;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using NimBus.MessageStore;
 using NimBus.WebApp.ManagementApi;
 using NimBus.WebApp.Services.ApplicationInsights;
@@ -226,13 +228,45 @@ public static class Mapper
 
     internal static MessageAudit MessageAuditFromMessageAuditEntity(MessageAuditEntity audit)
     {
-        return new MessageAudit()
+        var result = new MessageAudit()
         {
             AuditorName = audit.AuditorName,
             AuditTimestamp = audit.AuditTimestamp,
             AuditType = Enum.Parse<MessageAuditAuditType>(audit.AuditType.ToString()),
             Comment = audit.Comment
         };
+
+        // Data is Owner-only on the audit search, so only the report outcome and ticket id are
+        // lifted from it: the same values every Reader already sees in the event's Reported column.
+        if (audit.AuditType == MessageAuditType.ReportEvent)
+            (result.Reported, result.TicketId) = ReportFromAuditData(audit.Data);
+
+        return result;
+    }
+
+    private static (bool? Reported, string? TicketId) ReportFromAuditData(string? data)
+    {
+        if (string.IsNullOrWhiteSpace(data))
+            return (null, null);
+
+        try
+        {
+            if (JToken.Parse(data) is not JObject json)
+                return (null, null);
+
+            var reported = json["reported"]?.Type == JTokenType.Boolean
+                ? json.Value<bool>("reported")
+                : (bool?)null;
+            var ticketId = json["ticketId"]?.Type == JTokenType.String
+                ? json.Value<string>("ticketId")
+                : null;
+            return (reported, string.IsNullOrWhiteSpace(ticketId) ? null : ticketId);
+        }
+        catch (JsonException)
+        {
+            // An erased or hand-written row may not be JSON; the timeline then shows the type alone.
+            return (null, null);
+        }
     }
 
     internal static SessionStatus SessionStatusFromSessionState(SessionStateCount sessionState)

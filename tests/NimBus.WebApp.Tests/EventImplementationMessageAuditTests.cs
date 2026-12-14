@@ -184,6 +184,54 @@ public sealed class EventImplementationMessageAuditTests
         Assert.AreEqual("Duplicate order, already handled manually.", audit.Comment);
     }
 
+    [TestMethod]
+    [DataRow("{\"reported\":true,\"ticketId\":\"INC-42\",\"channel\":\"WebApp\"}", true, "INC-42")]
+    [DataRow("{\"reported\":true,\"ticketId\":null}", true, null)]
+    [DataRow("{\"reported\":false,\"ticketId\":null}", false, null)]
+    [DataRow("{\"erased\":true,\"erasureId\":\"er-1\"}", null, null)]
+    [DataRow("not json", null, null)]
+    [DataRow(null, null, null)]
+    public async Task Report_audit_returns_the_report_outcome_and_ticket_from_its_data(
+        string? data, bool? expectedReported, string? expectedTicketId)
+    {
+        var store = new InMemoryMessageStore();
+        await store.StoreMessageAudit(EventId, new MessageAuditEntity
+        {
+            AuditorName = "bob",
+            AuditTimestamp = DateTime.UtcNow,
+            AuditType = MessageAuditType.ReportEvent,
+            Data = data,
+        });
+        var sut = CreateSut(store, RoleAuthorizationService.SiteWide(AccessRole.Reader));
+
+        var audit = (await sut.GetMessageAuditsEventIdAsync(EventId)).Value?.Single();
+
+        Assert.IsNotNull(audit);
+        Assert.AreEqual(MessageAuditAuditType.ReportEvent, audit.AuditType);
+        Assert.AreEqual(expectedReported, audit.Reported);
+        Assert.AreEqual(expectedTicketId, audit.TicketId);
+    }
+
+    [TestMethod]
+    public async Task Non_report_audit_does_not_lift_fields_from_its_data()
+    {
+        var store = new InMemoryMessageStore();
+        await store.StoreMessageAudit(EventId, new MessageAuditEntity
+        {
+            AuditorName = "bob",
+            AuditTimestamp = DateTime.UtcNow,
+            AuditType = MessageAuditType.Skip,
+            Data = "{\"reported\":true,\"ticketId\":\"INC-42\"}",
+        });
+        var sut = CreateSut(store, RoleAuthorizationService.SiteWide(AccessRole.Reader));
+
+        var audit = (await sut.GetMessageAuditsEventIdAsync(EventId)).Value?.Single();
+
+        Assert.IsNotNull(audit);
+        Assert.IsNull(audit.Reported);
+        Assert.IsNull(audit.TicketId);
+    }
+
     // The latest request targets EndpointId (TargetEndpoint of a non-self-originating message is
     // its From). Every stored row is filed under HistoryEndpointId, and an earlier request
     // targeted EarlierTargetEndpointId, so neither may authorize a comment.

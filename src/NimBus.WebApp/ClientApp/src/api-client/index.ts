@@ -12477,6 +12477,10 @@ export class MessageAudit implements IMessageAudit {
     auditTimestamp?: moment.Moment;
     auditType?: MessageAuditAuditType;
     comment?: string | undefined;
+    /** For a reportEvent audit: true when the event was marked reported, false when the marker was cleared. Absent for every other audit type. */
+    reported?: boolean | undefined;
+    /** For a reportEvent audit that marked the event reported: the ticket id the operator entered, if any. Absent for every other audit type. */
+    ticketId?: string | undefined;
 
     [key: string]: any;
 
@@ -12499,6 +12503,8 @@ export class MessageAudit implements IMessageAudit {
             this.auditTimestamp = _data["auditTimestamp"] ? moment(_data["auditTimestamp"].toString()) : undefined as any;
             this.auditType = _data["auditType"];
             this.comment = _data["comment"];
+            this.reported = _data["reported"];
+            this.ticketId = _data["ticketId"];
         }
     }
 
@@ -12519,6 +12525,8 @@ export class MessageAudit implements IMessageAudit {
         data["auditTimestamp"] = this.auditTimestamp ? this.auditTimestamp.toISOString() : undefined as any;
         data["auditType"] = this.auditType;
         data["comment"] = this.comment;
+        data["reported"] = this.reported;
+        data["ticketId"] = this.ticketId;
         return data;
     }
 
@@ -12535,6 +12543,10 @@ export interface IMessageAudit {
     auditTimestamp?: moment.Moment;
     auditType?: MessageAuditAuditType;
     comment?: string | undefined;
+    /** For a reportEvent audit: true when the event was marked reported, false when the marker was cleared. Absent for every other audit type. */
+    reported?: boolean | undefined;
+    /** For a reportEvent audit that marked the event reported: the ticket id the operator entered, if any. Absent for every other audit type. */
+    ticketId?: string | undefined;
 
     [key: string]: any;
 }

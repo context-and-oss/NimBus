@@ -8298,6 +8298,8 @@ namespace NimBus.WebApp.ManagementApi
         private System.DateTime _auditTimestamp;
         private MessageAuditAuditType _auditType;
         private string _comment;
+        private bool? _reported;
+        private string _ticketId;
 
         [Newtonsoft.Json.JsonProperty("auditorName", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string AuditorName    {
@@ -8347,6 +8349,38 @@ namespace NimBus.WebApp.ManagementApi
                 if (_comment != value)
                 {
                     _comment = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// For a reportEvent audit: true when the event was marked reported, false when the marker was cleared. Absent for every other audit type.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("reported", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? Reported    {
+            get { return _reported; }
+            set
+            {
+                if (_reported != value)
+                {
+                    _reported = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// For a reportEvent audit that marked the event reported: the ticket id the operator entered, if any. Absent for every other audit type.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("ticketId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string TicketId    {
+            get { return _ticketId; }
+            set
+            {
+                if (_ticketId != value)
+                {
+                    _ticketId = value;
                     RaisePropertyChanged();
                 }
             }
