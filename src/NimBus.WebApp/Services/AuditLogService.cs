@@ -156,6 +156,7 @@ public sealed partial class AuditLogService : IAuditLogService
     {
         try
         {
+            var sanitizedEventId = ForLog(entity.EventId);
             var scope = new Dictionary<string, object?>
             {
                 [nameof(MessageAuditEntity.AuditorName)] = ForLog(entity.AuditorName),
@@ -164,7 +165,8 @@ public sealed partial class AuditLogService : IAuditLogService
                 [nameof(MessageAuditEntity.Comment)] = ForLog(entity.Comment),
                 [nameof(MessageAuditEntity.AccessDenied)] = entity.AccessDenied,
                 [nameof(MessageAuditEntity.Data)] = ForLog(entity.Data),
-                [nameof(MessageAuditEntity.EventId)] = ForLog(entity.EventId),
+                [nameof(MessageAuditEntity.EventId)] = sanitizedEventId,
+                [NimBus.Core.Messages.MessageLogScope.EventIdKey] = sanitizedEventId,
                 [nameof(MessageAuditEntity.EndpointId)] = ForLog(entity.EndpointId),
             };
 

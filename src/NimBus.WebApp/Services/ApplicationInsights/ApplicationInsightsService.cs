@@ -35,13 +35,16 @@ public class ApplicationInsightsService : IApplicationInsightsService
 
     public async Task<IEnumerable<LogEntry>> GetLogs(Filter filter)
     {
+        var eventIdFilter = string.IsNullOrEmpty(filter.EventId)
+            ? ""
+            : $"and (tostring(customDimensions['NimBus.EventId']) == {KqlStringLiteral.Format(filter.EventId)} or tostring(customDimensions['EventId']) == {KqlStringLiteral.Format(filter.EventId)}) ";
         var query = "traces " +
                 " | where itemType == 'trace' " +
                 (filter.Before == null ? "" : $"and timestamp <= datetime({filter.Before.Value.ToString("u")}) ") +
                 (filter.After == null ? "" : $"and timestamp >= datetime({filter.After.Value.ToString("u")}) ") +
                 //(filter.EventType == null ? "" : $"and tostring(customDimensions['EventType']) == '{filter.EventType}' ") +
                 //(filter.CorrelationId == null ? "" : $"and tostring(customDimensions['CorrelationId']) == '{filter.CorrelationId}' ") +
-                (string.IsNullOrEmpty(filter.EventId) ? "" : $"and tostring(customDimensions['NimBus.EventId']) == {KqlStringLiteral.Format(filter.EventId)} ") +
+                eventIdFilter +
                 (filter.MinimumLogLevel == null ? "" : $"and severityLevel >= {(int)filter.MinimumLogLevel} ") +
                 " | top 1000 by timestamp desc";
         var req = $"query?query={HttpUtility.UrlEncode(query)}";

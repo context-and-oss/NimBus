@@ -135,6 +135,8 @@ public sealed class AuditLogServiceTests
         Assert.IsTrue(scope.ContainsKey(nameof(MessageAuditEntity.AccessDenied)));
         Assert.IsTrue(scope.ContainsKey(nameof(MessageAuditEntity.Data)));
         Assert.IsTrue(scope.ContainsKey(nameof(MessageAuditEntity.EventId)));
+        Assert.IsTrue(scope.ContainsKey(NimBus.Core.Messages.MessageLogScope.EventIdKey));
+        Assert.AreEqual("evt-1", scope[NimBus.Core.Messages.MessageLogScope.EventIdKey]);
         Assert.IsTrue(scope.ContainsKey(nameof(MessageAuditEntity.EndpointId)));
     }
 
