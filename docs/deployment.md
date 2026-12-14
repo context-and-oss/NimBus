@@ -436,6 +436,49 @@ To re-enable tracing of Functions host gRPC calls while troubleshooting host-wor
 communication, set the `NimBus__Telemetry__TraceFunctionsHostCalls=true` app setting on the
 Resolver Function App (defaults to `false`).
 
+### WebApp background job tracing
+
+The WebApp suppresses OpenTelemetry spans from its timer-driven background jobs by default so
+periodic SQL, Cosmos DB, Service Bus and webhook dependency calls do not dominate Application
+Insights on low-traffic deployments. Logs (including failed ticks) and metrics from those jobs
+continue to be exported, and traces from HTTP requests, operator actions and message handling
+are unaffected.
+
+Set `NimBus:Telemetry:TraceBackgroundJobs` (environment variable
+`NimBus__Telemetry__TraceBackgroundJobs`, default `false`) to turn spans back on for
+troubleshooting — either globally or per job:
+
+| Key | Background job | Cadence |
+|---|---|---|
+| `Heartbeat` | `HeartbeatBackgroundService` | 30 s |
+| `Approvals` | `ApprovalRequestWorker` | 30 s |
+| `AlertRules` | `AlertRuleEvaluatorService` | 1 min |
+| `SqlServerRetention` | `SqlServerRetentionService` | 1 h (`NimBus:SqlServer:RetentionInterval`) |
+| `ClassificationRetention` | `ClassificationRetentionWorker` | 60 s (when Integration Intelligence is enabled) |
+| `OperationReconciler` | `OperatorOperationReconciler` | 30 s (when operator MCP is enabled) |
+
+Examples:
+
+- Turn on tracing for a single job via App Service app settings / environment variables:
+  `NimBus__Telemetry__TraceBackgroundJobs__Heartbeat=true`
+- Turn on tracing for every background job:
+  `NimBus__Telemetry__TraceBackgroundJobs=true`
+- Turn on tracing for every background job except one in `appsettings.json` (use `Default`
+  when combining a fallback with per-job overrides in JSON):
+
+```json
+{
+  "NimBus": {
+    "Telemetry": {
+      "TraceBackgroundJobs": {
+        "Default": true,
+        "Heartbeat": false
+      }
+    }
+  }
+}
+```
+
 ## Key Vault for deployment secrets
 
 By default every deployment path keeps NimBus's deployment secrets in a Key Vault,

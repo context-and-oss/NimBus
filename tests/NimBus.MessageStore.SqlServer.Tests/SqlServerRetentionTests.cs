@@ -12,6 +12,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using NimBus.Core.Diagnostics;
 using NimBus.Core.Extensions;
 using NimBus.MessageStore.Abstractions;
 using NimBus.Testing.Conformance;
@@ -29,11 +30,13 @@ public sealed class SqlServerRetentionTests
     {
         public Queue<RetentionPurgeResult> Batches { get; } = new();
         public List<RetentionPeriods> Calls { get; } = new();
+        public List<string?> ObservedBackgroundJobs { get; } = new();
         public Exception? Failure { get; set; }
 
         Task<RetentionPurgeResult> IMessageTrackingStore.PurgeExpiredData(RetentionPeriods periods, DateTime nowUtc, int batchSize, CancellationToken cancellationToken)
         {
             Calls.Add(periods);
+            ObservedBackgroundJobs.Add(NimBusBackgroundJobTelemetry.CurrentJob);
             if (Failure is not null)
                 return Task.FromException<RetentionPurgeResult>(Failure);
             return Task.FromResult(Batches.Count > 0 ? Batches.Dequeue() : RetentionPurgeResult.None);
@@ -210,6 +213,18 @@ public sealed class SqlServerRetentionTests
 
         Assert.AreEqual(0, Jobs(Resolve(new Dictionary<string, string?>())));
         Assert.AreEqual(1, Jobs(Resolve(new Dictionary<string, string?>(), retentionCalls: 2)));
+    }
+
+    [TestMethod]
+    public async Task RunOnceAsync_executes_inside_SqlServerRetention_background_job_scope()
+    {
+        var store = new ScriptedStore();
+        store.Batches.Enqueue(new RetentionPurgeResult(1, 0, 0, 0));
+
+        await Service(store, Policy(("OpenEventsDays", "30"))).RunOnceAsync(CancellationToken.None);
+
+        CollectionAssert.AreEqual(new[] { NimBusBackgroundJobs.SqlServerRetention }, store.ObservedBackgroundJobs);
+        Assert.IsNull(NimBusBackgroundJobTelemetry.CurrentJob);
     }
 
     private static ServiceProvider Resolve(Dictionary<string, string?> settings, int retentionCalls = 0)
