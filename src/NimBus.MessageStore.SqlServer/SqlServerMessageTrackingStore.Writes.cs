@@ -1,4 +1,5 @@
 using Dapper;
+using Microsoft.Extensions.Logging;
 using Newtonsoft.Json;
 using NimBus.Core.Inbox;
 
@@ -112,6 +113,11 @@ SELECT @@ROWCOUNT;";
             sql,
             StatusParameters(eventId, sessionId, endpointId, "Completed", content, expectedLastMessageId),
             commandTimeout: _context.CommandTimeout);
+        if (rows != 1)
+        {
+            LogSqlCompleteIfPendingRefused(_context.Logger, endpointId, eventId, sessionId);
+        }
+
         return rows == 1;
     }
 
@@ -241,9 +247,19 @@ SELECT @@ROWCOUNT;";
 
         await using var conn = await OpenAsync();
         var rows = await conn.QuerySingleAsync<int>(sql, parameters, commandTimeout: _context.CommandTimeout);
+        if (rows == 0)
+        {
+            LogSqlStaleUpsertRefused(_context.Logger, content.MessageType, content.LastMessageId, endpointId, eventId, sessionId, status);
+        }
 
         return rows > 0;
     }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "SQL COMPLETE-IF-PENDING refused for {EndpointId}/{EventId}/{SessionId}: the row changed after it was read.")]
+    private static partial void LogSqlCompleteIfPendingRefused(ILogger logger, string endpointId, string eventId, string sessionId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "SQL UPSERT refused (stale): {MessageType} ({MessageId}) for {EndpointId}/{EventId}/{SessionId} -> {Status} was ignored by stale-write guard.")]
+    private static partial void LogSqlStaleUpsertRefused(ILogger logger, Core.Messages.MessageType messageType, string? messageId, string endpointId, string eventId, string sessionId, string status);
 
     private static DynamicParameters StatusParameters(
         string eventId,

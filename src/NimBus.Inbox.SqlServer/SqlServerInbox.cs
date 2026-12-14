@@ -1,5 +1,7 @@
 using System.Data;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NimBus.Core.Inbox;
 
 namespace NimBus.Inbox.SqlServer;
@@ -8,7 +10,7 @@ namespace NimBus.Inbox.SqlServer;
 /// SQL Server-backed inbox store with concurrency-safe, first-write-wins records
 /// keyed by the (endpoint, message) pair.
 /// </summary>
-public sealed class SqlServerInbox : IInboxStore, IDisposable
+public sealed partial class SqlServerInbox : IInboxStore, IDisposable
 {
     private const int EndpointIdMaxLength = 260;
     private const int MessageIdMaxLength = 512;
@@ -16,6 +18,7 @@ public sealed class SqlServerInbox : IInboxStore, IDisposable
     private const int PurgeBatchSize = 1_000;
     private readonly SemaphoreSlim _initializationLock = new(1, 1);
     private readonly SqlServerInboxOptions _options;
+    private readonly ILogger _logger;
     private bool _tableEnsured;
 
     /// <summary>
@@ -23,6 +26,16 @@ public sealed class SqlServerInbox : IInboxStore, IDisposable
     /// </summary>
     /// <param name="options">SQL connection and table configuration.</param>
     public SqlServerInbox(SqlServerInboxOptions options)
+        : this(options, null)
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new SQL Server inbox store with diagnostic logging.
+    /// </summary>
+    /// <param name="options">SQL connection and table configuration.</param>
+    /// <param name="logger">Optional logger for schema initialization and purge operations.</param>
+    public SqlServerInbox(SqlServerInboxOptions options, ILogger<SqlServerInbox>? logger)
     {
         ArgumentNullException.ThrowIfNull(options);
         if (string.IsNullOrWhiteSpace(options.ConnectionString))
@@ -32,6 +45,7 @@ public sealed class SqlServerInbox : IInboxStore, IDisposable
 
         ValidateSqlIdentifier(options.Schema, nameof(options.Schema));
         ValidateSqlIdentifier(options.TableName, nameof(options.TableName));
+        _logger = logger ?? NullLogger<SqlServerInbox>.Instance;
         // Snapshot validated configuration so later mutation cannot bypass the
         // strict identifier guard used before identifiers enter SQL text.
         _options = new SqlServerInboxOptions
@@ -148,7 +162,13 @@ public sealed class SqlServerInbox : IInboxStore, IDisposable
         command.Parameters.Add("@EndpointId", SqlDbType.NVarChar, EndpointIdMaxLength).Value = endpointId;
         command.Parameters.Add("@OlderThan", SqlDbType.DateTime2).Value = olderThan.UtcDateTime;
 
-        return await command.ExecuteNonQueryAsync(cancellationToken);
+        var deleted = await command.ExecuteNonQueryAsync(cancellationToken);
+        if (deleted > 0)
+        {
+            LogPurgedExpiredInboxRows(_logger, deleted, endpointId, _options.FullTableName);
+        }
+
+        return deleted;
     }
 
     /// <inheritdoc />
@@ -206,6 +226,7 @@ public sealed class SqlServerInbox : IInboxStore, IDisposable
             command.Parameters.Add("@QualifiedTableName", SqlDbType.NVarChar, 261).Value = _options.FullTableName;
             await command.ExecuteNonQueryAsync(cancellationToken);
             Volatile.Write(ref _tableEnsured, true);
+            LogInboxSchemaVerified(_logger, _options.FullTableName);
         }
         finally
         {
@@ -259,4 +280,10 @@ public sealed class SqlServerInbox : IInboxStore, IDisposable
 
     private static bool IsIdentifierPart(char character)
         => IsIdentifierStart(character) || character is >= '0' and <= '9';
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "SQL Server inbox schema verified for {TableName}.")]
+    private static partial void LogInboxSchemaVerified(ILogger logger, string tableName);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Purged {Count} expired SQL Server inbox row(s) for endpoint {EndpointId} from {TableName}.")]
+    private static partial void LogPurgedExpiredInboxRows(ILogger logger, int count, string endpointId, string tableName);
 }

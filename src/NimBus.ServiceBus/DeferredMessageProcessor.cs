@@ -17,7 +17,7 @@ namespace NimBus.ServiceBus;
 /// republish replays are cached per topic for the processor's lifetime and disposed in
 /// <see cref="DisposeAsync"/>; the <see cref="ServiceBusClient"/> it was given is not disposed.
 /// </summary>
-public class DeferredMessageProcessor : IDeferredMessageProcessor, IAsyncDisposable, IDisposable
+public partial class DeferredMessageProcessor : IDeferredMessageProcessor, IAsyncDisposable, IDisposable
 {
     private readonly ServiceBusClient _serviceBusClient;
     private readonly ServiceBusSenderCache _senders;
@@ -169,7 +169,7 @@ public class DeferredMessageProcessor : IDeferredMessageProcessor, IAsyncDisposa
                     // Receive messages in batches until we've processed all messages for this session
                     while (!sessionBlockedAgain && !cancellationToken.IsCancellationRequested)
                     {
-                        await RenewSessionLockIfExpiringAsync(receiver, cancellationToken);
+                        await RenewSessionLockIfExpiringAsync(receiver, topicName, sessionId, cancellationToken);
                         var messages = await receiver.ReceiveMessagesAsync(BatchSize, TimeSpan.FromSeconds(5), cancellationToken);
                         if (messages == null || messages.Count == 0)
                             break;
@@ -184,7 +184,7 @@ public class DeferredMessageProcessor : IDeferredMessageProcessor, IAsyncDisposa
                         {
                             cancellationToken.ThrowIfCancellationRequested();
                             var message = orderedMessages[i];
-                            await RenewSessionLockIfExpiringAsync(receiver, cancellationToken);
+                            await RenewSessionLockIfExpiringAsync(receiver, topicName, sessionId, cancellationToken);
 
                             if (IsReplayParkedAgain(message, replayedMessageIds))
                             {
@@ -196,6 +196,7 @@ public class DeferredMessageProcessor : IDeferredMessageProcessor, IAsyncDisposa
                                     await receiver.AbandonMessageAsync(orderedMessages[j], cancellationToken: cancellationToken);
 
                                 sessionBlockedAgain = true;
+                                LogDeferredDrainStoppedSessionReblocked(_logger, topicName, sessionId, totalReplayed + batchReplayed, orderedMessages.Count - i);
                                 break;
                             }
 
@@ -225,8 +226,18 @@ public class DeferredMessageProcessor : IDeferredMessageProcessor, IAsyncDisposa
                 }
                 catch (ServiceBusException ex) when (ex.IsTransient)
                 {
+                    LogDeferredDrainTransientError(_logger, ex, topicName, sessionId, totalReplayed);
                     throw new Core.Messages.Exceptions.TransientException("Transient error processing deferred messages", ex);
                 }
+            }
+
+            if (totalReplayed > 0)
+            {
+                LogDeferredDrainCompleted(_logger, topicName, sessionId, totalReplayed);
+            }
+            else
+            {
+                LogDeferredDrainEmpty(_logger, topicName, sessionId);
             }
 
             replaySpan?.SetStatus(ActivityStatusCode.Ok);
@@ -268,6 +279,7 @@ public class DeferredMessageProcessor : IDeferredMessageProcessor, IAsyncDisposa
         await _senders.GetSender(topicName)
             .ScheduleMessageAsync(retry, DateTimeOffset.UtcNow + DeferredDrainRetry.RetryDelay, cancellationToken)
             .ConfigureAwait(false);
+        LogDeferredDrainRetryScheduled(_logger, topicName, sessionId, retries + 1, DeferredDrainRetry.MaxRetries);
         return DeferredDrainOutcome.RetryScheduled;
     }
 
@@ -280,11 +292,32 @@ public class DeferredMessageProcessor : IDeferredMessageProcessor, IAsyncDisposa
 
     // Without renewal a drain that outlasts the lock fails partway with SessionLockLost, and a
     // lock lost between a replay's send and its completion gets that message replayed twice.
-    private static async Task RenewSessionLockIfExpiringAsync(ServiceBusSessionReceiver receiver, CancellationToken cancellationToken)
+    private async Task RenewSessionLockIfExpiringAsync(ServiceBusSessionReceiver receiver, string topicName, string sessionId, CancellationToken cancellationToken)
     {
         if (receiver.SessionLockedUntil - DateTimeOffset.UtcNow <= SessionLockRenewalMargin)
+        {
             await receiver.RenewSessionLockAsync(cancellationToken);
+            LogDeferredSessionLockRenewed(_logger, topicName, sessionId);
+        }
     }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Deferred drain completed for endpoint {EndpointId}, session {SessionId}: replayed {Count} message(s).")]
+    private static partial void LogDeferredDrainCompleted(ILogger logger, string endpointId, string sessionId, int count);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Deferred drain found no parked messages for endpoint {EndpointId}, session {SessionId}.")]
+    private static partial void LogDeferredDrainEmpty(ILogger logger, string endpointId, string sessionId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Deferred drain stopped early for endpoint {EndpointId}, session {SessionId} because a replay re-blocked the session (Replayed:{ReplayedCount}, Abandoned:{AbandonedCount}).")]
+    private static partial void LogDeferredDrainStoppedSessionReblocked(ILogger logger, string endpointId, string sessionId, int replayedCount, int abandonedCount);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Deferred session held by another receiver for endpoint {EndpointId}, session {SessionId}; scheduled retry {Attempt}/{MaxAttempts}.")]
+    private static partial void LogDeferredDrainRetryScheduled(ILogger logger, string endpointId, string sessionId, int attempt, int maxAttempts);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Renewed Deferred session lock for endpoint {EndpointId}, session {SessionId}.")]
+    private static partial void LogDeferredSessionLockRenewed(ILogger logger, string endpointId, string sessionId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Transient Service Bus failure during deferred drain for endpoint {EndpointId}, session {SessionId} after replaying {ReplayedCount} message(s).")]
+    private static partial void LogDeferredDrainTransientError(ILogger logger, Exception exception, string endpointId, string sessionId, int replayedCount);
 
     private static KeyValuePair<string, object?>[] BuildEndpointTag(string endpoint) =>
         new[] { new KeyValuePair<string, object?>(MessagingAttributes.NimBusEndpoint, endpoint) };

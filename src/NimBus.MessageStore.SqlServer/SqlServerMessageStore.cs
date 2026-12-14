@@ -80,6 +80,7 @@ public sealed class SqlServerMessageStore : INimBusMessageStore, IHeartbeatHisto
             Open = OpenAsync,
             Table = T,
             CommandTimeout = _commandTimeout,
+            Logger = _logger,
         };
         _metrics = new SqlServerMetricsStore(context);
         _eventSchemas = new SqlServerEventSchemaStore(context);
