@@ -17,7 +17,7 @@ namespace NimBus.ServiceBus;
 /// republish replays are cached per topic for the processor's lifetime and disposed in
 /// <see cref="DisposeAsync"/>; the <see cref="ServiceBusClient"/> it was given is not disposed.
 /// </summary>
-public class DeferredMessageProcessor : IDeferredMessageProcessor, IAsyncDisposable, IDisposable
+public partial class DeferredMessageProcessor : IDeferredMessageProcessor, IAsyncDisposable, IDisposable
 {
     private readonly ServiceBusClient _serviceBusClient;
     private readonly ServiceBusSenderCache _senders;
@@ -250,7 +250,7 @@ public class DeferredMessageProcessor : IDeferredMessageProcessor, IAsyncDisposa
         var retries = Math.Max(contendedRetries, 0);
         if (retries >= DeferredDrainRetry.MaxRetries)
         {
-            LogDeferredSessionBusy(_logger, topicName, sessionId, retries, null);
+            LogDeferredSessionBusy(_logger, topicName, sessionId, retries);
             return DeferredDrainOutcome.SessionBusy;
         }
 
@@ -271,12 +271,12 @@ public class DeferredMessageProcessor : IDeferredMessageProcessor, IAsyncDisposa
         return DeferredDrainOutcome.RetryScheduled;
     }
 
-    private static readonly Action<ILogger, string, string, int, Exception?> LogDeferredSessionBusy =
-        LoggerMessage.Define<string, string, int>(
-            LogLevel.Error,
-            new EventId(1, "DeferredSessionBusy"),
-            "Deferred drain for endpoint {Endpoint}, session {SessionId} gave up after {Retries} retries: another receiver held the Deferred session throughout. " +
-            "The trigger is dead-lettered as DeferredSessionBusy; messages parked for the session stay parked until the next drain.");
+    [LoggerMessage(
+        EventId = 1,
+        Level = LogLevel.Error,
+        EventName = "DeferredSessionBusy",
+        Message = "Deferred drain for endpoint {EndpointId}, session {SessionId} gave up after {Retries} retries: another receiver held the Deferred session throughout. The trigger is dead-lettered as DeferredSessionBusy; messages parked for the session stay parked until the next drain.")]
+    private static partial void LogDeferredSessionBusy(ILogger logger, string endpointId, string sessionId, int retries);
 
     // Without renewal a drain that outlasts the lock fails partway with SessionLockLost, and a
     // lock lost between a replay's send and its completion gets that message replayed twice.

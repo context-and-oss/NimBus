@@ -7,10 +7,10 @@ using NimBus.MessageStore;
 namespace NimBus.Extensions.IntegrationIntelligence;
 
 /// <summary>Retries removal of classifications whose source event has been purged.</summary>
-internal sealed class ClassificationRetentionWorker(IServiceScopeFactory scopes, ILogger<ClassificationRetentionWorker> logger) : BackgroundService
+internal sealed partial class ClassificationRetentionWorker(IServiceScopeFactory scopes, ILogger<ClassificationRetentionWorker> logger) : BackgroundService
 {
-    private static readonly Action<ILogger, Exception?> RetryLog = LoggerMessage.Define(
-        LogLevel.Warning, new EventId(2, "RetentionRetry"), "Classification retention is unavailable; cleanup will retry.");
+    [LoggerMessage(EventId = 2, Level = LogLevel.Warning, EventName = "RetentionRetry", Message = "Classification retention is unavailable; cleanup will retry.")]
+    private static partial void LogRetentionRetry(ILogger logger);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -28,7 +28,7 @@ internal sealed class ClassificationRetentionWorker(IServiceScopeFactory scopes,
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
-            catch (Exception) { RetryLog(logger, null); }
+            catch (Exception) { LogRetentionRetry(logger); }
             try { await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false); }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
         }
@@ -46,7 +46,7 @@ internal sealed class ClassificationRetentionWorker(IServiceScopeFactory scopes,
                 if (deleted) await store.DeleteFailureAsync(candidate.FailureMessageId, cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-            catch (Exception) { RetryLog(logger, null); }
+            catch (Exception) { LogRetentionRetry(logger); }
         }
     }
 }

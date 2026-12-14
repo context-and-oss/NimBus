@@ -16,7 +16,7 @@ namespace NimBus.WebApp.Services.AzureCost;
 /// Typed HTTP client for Azure Cost Management Query and Forecast APIs pinned to
 /// <c>https://management.azure.com</c>.
 /// </summary>
-internal sealed class AzureCostClient : IAzureCostClient
+internal sealed partial class AzureCostClient : IAzureCostClient
 {
     internal const string ApiVersion = "2023-11-01";
     internal const string ClientTypeHeaderValue = "NimBus-WebApp";
@@ -89,7 +89,7 @@ internal sealed class AzureCostClient : IAzureCostClient
 
             if (costIdx < 0 || dateIdx < 0 || serviceIdx < 0)
             {
-                _logger.LogWarning("Azure Cost Management usage query response is missing expected columns.");
+                LogUsageResponseMissingColumns(_logger);
                 return AzureCostFetchResult.Failure(AzureCostStatusKind.Error, costType);
             }
 
@@ -103,7 +103,7 @@ internal sealed class AzureCostClient : IAzureCostClient
 
                 if (currencyIdx >= 0 && !currency.TryAccept(ReadString(row, currencyIdx)))
                 {
-                    _logger.LogWarning("Azure Cost Management returned multiple currencies for resource group {ResourceGroup}.", resourceGroupName);
+                    LogMultipleCurrencies(_logger, resourceGroupName);
                     return AzureCostFetchResult.Failure(AzureCostStatusKind.Error, costType);
                 }
 
@@ -244,7 +244,7 @@ internal sealed class AzureCostClient : IAzureCostClient
             var response = await ExecutePagedQueryAsync(forecastUrl, payload, costType, isBestEffort: true, cancellationToken).ConfigureAwait(false);
             if (response.Failure is not null)
             {
-                _logger.LogDebug("Azure Cost Management forecast returned non-OK status {Status}; continuing without forecast.", response.Failure.Status);
+                LogForecastNonOkStatus(_logger, response.Failure.Status);
                 return null;
             }
 
@@ -279,7 +279,7 @@ internal sealed class AzureCostClient : IAzureCostClient
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Azure Cost Management forecast failed; continuing without forecast.");
+            LogForecastFailed(_logger, ex);
             return null;
         }
     }
@@ -317,7 +317,7 @@ internal sealed class AzureCostClient : IAzureCostClient
             }
             catch (Exception ex)
             {
-                _logger.LogDebug(ex, "Azure Cost Management request failed.");
+                LogRequestFailed(_logger, ex);
                 return PagedQueryOutcome.Failed(AzureCostFetchResult.Failure(AzureCostStatusKind.Error, costType));
             }
 
@@ -330,18 +330,14 @@ internal sealed class AzureCostClient : IAzureCostClient
                     var mapped = MapErrorResponse(response, body, costType);
                     if (!isBestEffort)
                     {
-                        _logger.LogWarning(
-                            "Azure Cost Management query returned HTTP {StatusCode} (status={MappedStatus}, retryAfterSeconds={RetryAfterSeconds}).",
-                            (int)response.StatusCode,
-                            mapped.Status,
-                            mapped.RetryAfter?.TotalSeconds);
+                        LogQueryHttpFailure(_logger, (int)response.StatusCode, mapped.Status, mapped.RetryAfter?.TotalSeconds);
                     }
                     return PagedQueryOutcome.Failed(mapped);
                 }
 
                 if (!TryParseTablePage(body, out var page))
                 {
-                    _logger.LogWarning("Failed to parse Azure Cost Management response payload.");
+                    LogPayloadParseFailed(_logger);
                     return PagedQueryOutcome.Failed(AzureCostFetchResult.Failure(AzureCostStatusKind.Error, costType));
                 }
 
@@ -354,7 +350,7 @@ internal sealed class AzureCostClient : IAzureCostClient
 
                 if (!IsAllowedArmNextLink(page.NextLink))
                 {
-                    _logger.LogWarning("Rejected Azure Cost Management nextLink pointing to disallowed host or scheme.");
+                    LogDisallowedNextLink(_logger);
                     return PagedQueryOutcome.Failed(AzureCostFetchResult.Failure(AzureCostStatusKind.Error, costType));
                 }
 
@@ -739,4 +735,28 @@ internal sealed class AzureCostClient : IAzureCostClient
         public static PagedQueryOutcome Failed(AzureCostFetchResult failure) =>
             new([], false, failure);
     }
+
+    [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "Azure Cost Management usage query response is missing expected columns.")]
+    private static partial void LogUsageResponseMissingColumns(ILogger logger);
+
+    [LoggerMessage(EventId = 2, Level = LogLevel.Warning, Message = "Azure Cost Management returned multiple currencies for resource group {ResourceGroup}.")]
+    private static partial void LogMultipleCurrencies(ILogger logger, string resourceGroup);
+
+    [LoggerMessage(EventId = 3, Level = LogLevel.Debug, Message = "Azure Cost Management forecast returned non-OK status {Status}; continuing without forecast.")]
+    private static partial void LogForecastNonOkStatus(ILogger logger, AzureCostStatusKind status);
+
+    [LoggerMessage(EventId = 4, Level = LogLevel.Debug, Message = "Azure Cost Management forecast failed; continuing without forecast.")]
+    private static partial void LogForecastFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 5, Level = LogLevel.Debug, Message = "Azure Cost Management request failed.")]
+    private static partial void LogRequestFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 6, Level = LogLevel.Warning, Message = "Azure Cost Management query returned HTTP {StatusCode} (status={MappedStatus}, retryAfterSeconds={RetryAfterSeconds}).")]
+    private static partial void LogQueryHttpFailure(ILogger logger, int statusCode, AzureCostStatusKind mappedStatus, double? retryAfterSeconds);
+
+    [LoggerMessage(EventId = 7, Level = LogLevel.Warning, Message = "Failed to parse Azure Cost Management response payload.")]
+    private static partial void LogPayloadParseFailed(ILogger logger);
+
+    [LoggerMessage(EventId = 8, Level = LogLevel.Warning, Message = "Rejected Azure Cost Management nextLink pointing to disallowed host or scheme.")]
+    private static partial void LogDisallowedNextLink(ILogger logger);
 }

@@ -301,6 +301,6 @@ internal sealed partial class NimBusGaugeBackgroundService : BackgroundService
     [LoggerMessage(Level = LogLevel.Warning, Message = "Deferred gauge endpoint discovery failed; previous cached values retained.")]
     private static partial void LogDeferredGaugeEndpointDiscoveryFailed(ILogger logger, Exception exception);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Deferred gauge poll failed for endpoint {Endpoint}; previous cached values retained.")]
-    private static partial void LogDeferredGaugePollFailedForEndpoint(ILogger logger, Exception exception, string endpoint);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Deferred gauge poll failed for endpoint {EndpointId}; previous cached values retained.")]
+    private static partial void LogDeferredGaugePollFailedForEndpoint(ILogger logger, Exception exception, string endpointId);
 }

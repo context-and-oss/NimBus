@@ -12,7 +12,7 @@ namespace NimBus.Extensions.Identity.Controllers;
 
 [Route("account")]
 [AllowAnonymous]
-public class AccountController : Controller
+public partial class AccountController : Controller
 {
     private readonly UserManager<NimBusUser> _userManager;
     private readonly SignInManager<NimBusUser> _signInManager;
@@ -266,11 +266,12 @@ public class AccountController : Controller
         if (IdentityEmailLinks.IsConfigured(baseUrl))
             return true;
 
-        _logger.LogError(
-            "Not sending the {LinkKind} email: {ConfigurationKey} is not configured. Set it to the public URL of this site; links are never built from the request's Host header.",
-            linkKind, IdentityEmailLinks.ConfigurationKey);
+        LogPublicBaseUrlNotConfigured(_logger, linkKind, IdentityEmailLinks.ConfigurationKey);
         return false;
     }
+
+    [LoggerMessage(EventId = 1, Level = LogLevel.Error, Message = "Not sending the {LinkKind} email: {ConfigurationKey} is not configured. Set it to the public URL of this site; links are never built from the request's Host header.")]
+    private static partial void LogPublicBaseUrlNotConfigured(ILogger logger, string linkKind, string configurationKey);
 
     [HttpPost("logout")]
     [ValidateAntiForgeryToken]

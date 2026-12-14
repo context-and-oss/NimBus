@@ -632,11 +632,11 @@ public partial class NimBusReceiverHostedService : BackgroundService
     [LoggerMessage(Level = LogLevel.Information, Message = "Starting NimBus receiver for {Topic}/{Subscription} (MaxConcurrentSessions={MaxSessions}, PrefetchCount={PrefetchCount})")]
     private static partial void LogStartingNimBusReceiver(ILogger logger, string topic, string subscription, int maxSessions, int prefetchCount);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Pausing NimBus receiver for {Topic}/{Subscription}; endpoint circuit {Endpoint} opened. Reason: {Reason}")]
-    private static partial void LogPausingNimBusReceiver(ILogger logger, string topic, string subscription, string endpoint, string reason);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Pausing NimBus receiver for {Topic}/{Subscription}; endpoint circuit {EndpointId} opened. Reason: {Reason}")]
+    private static partial void LogPausingNimBusReceiver(ILogger logger, string topic, string subscription, string endpointId, string reason);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Reconfiguring NimBus receiver for {Topic}/{Subscription}; endpoint circuit {Endpoint} changed from {FromState} to {ToState}")]
-    private static partial void LogReconfiguringNimBusReceiver(ILogger logger, string topic, string subscription, string endpoint, CircuitState fromState, CircuitState toState);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Reconfiguring NimBus receiver for {Topic}/{Subscription}; endpoint circuit {EndpointId} changed from {FromState} to {ToState}")]
+    private static partial void LogReconfiguringNimBusReceiver(ILogger logger, string topic, string subscription, string endpointId, CircuitState fromState, CircuitState toState);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Restarting NimBus receiver for {Topic}/{Subscription} after {ErrorCount} consecutive recoverable processor errors. RestartCount={RestartCount}, LastErrorSource={ErrorSource}")]
     private static partial void LogRestartingNimBusReceiverForAfterConsecutive(ILogger logger, Exception exception, string topic, string subscription, int errorCount, int restartCount, ServiceBusErrorSource errorSource);
@@ -671,6 +671,6 @@ public partial class NimBusReceiverHostedService : BackgroundService
     [LoggerMessage(Level = LogLevel.Warning, Message = "Dead-lettering a message from external ingress {Topic}/{Subscription} without processing it: {Rejection}. MessageId:{MessageId}, SessionId:{SessionId}")]
     private static partial void LogRejectedExternalIngressMessage(ILogger logger, string topic, string subscription, string messageId, string sessionId, string rejection);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "NimBus receiver for {Topic}/{Subscription} reads a topic other than endpoint {Endpoint}'s own and has no ExternalIngress allow-list. Every message a sender puts on that topic runs through the endpoint's full pipeline, including operator commands such as resubmit and skip. Set NimBusReceiverOptions.ExternalIngress to the event types the topic may deliver.")]
-    private static partial void LogReceiverOnAnotherTopicHasNoAllowList(ILogger logger, string topic, string subscription, string endpoint);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "NimBus receiver for {Topic}/{Subscription} reads a topic other than endpoint {EndpointId}'s own and has no ExternalIngress allow-list. Every message a sender puts on that topic runs through the endpoint's full pipeline, including operator commands such as resubmit and skip. Set NimBusReceiverOptions.ExternalIngress to the event types the topic may deliver.")]
+    private static partial void LogReceiverOnAnotherTopicHasNoAllowList(ILogger logger, string topic, string subscription, string endpointId);
 }

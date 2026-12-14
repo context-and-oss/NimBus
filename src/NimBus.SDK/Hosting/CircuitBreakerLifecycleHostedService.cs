@@ -61,6 +61,6 @@ internal sealed partial class CircuitBreakerLifecycleHostedService : BackgroundS
 
     private void OnStateChanged(CircuitStateChange change) => _changes.Writer.TryWrite(change);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Circuit state lifecycle observer failed for endpoint {Endpoint} transition {FromState}->{ToState}")]
-    private static partial void LogCircuitStateLifecycleObserverFailed(ILogger logger, Exception exception, string endpoint, CircuitState fromState, CircuitState toState);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Circuit state lifecycle observer failed for endpoint {EndpointId} transition {FromState}->{ToState}")]
+    private static partial void LogCircuitStateLifecycleObserverFailed(ILogger logger, Exception exception, string endpointId, CircuitState fromState, CircuitState toState);
 }

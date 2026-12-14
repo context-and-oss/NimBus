@@ -15,7 +15,7 @@ namespace NimBus.WebApp.Services.AzureCost;
 /// outcome, negative/backoff states must be cached, expiry uses injectable <see cref="TimeProvider"/>,
 /// and manual refreshes must check cooldown atomically with the single-flight task.
 /// </summary>
-internal sealed class AzureCostSnapshotService : IAzureCostSnapshotService
+internal sealed partial class AzureCostSnapshotService : IAzureCostSnapshotService
 {
     internal static readonly TimeSpan ManualRefreshCooldown = TimeSpan.FromMinutes(15);
     internal static readonly TimeSpan MaxStaleAge = TimeSpan.FromHours(48);
@@ -68,12 +68,12 @@ internal sealed class AzureCostSnapshotService : IAzureCostSnapshotService
         {
             if (_options.HasInvalidCostType)
             {
-                _logger.LogWarning("Unrecognized NimBus:AzureCost:CostType '{CostType}'; falling back to ActualCost.", _options.CostType);
+                LogUnrecognizedCostType(_logger, _options.CostType);
             }
 
             if (!_options.TryGetValidatedScope(out _, out _, out var validationError))
             {
-                _logger.LogWarning("Azure cost visibility is enabled but not properly configured: {Error}", validationError);
+                LogInvalidConfiguration(_logger, validationError);
             }
         }
     }
@@ -212,7 +212,7 @@ internal sealed class AzureCostSnapshotService : IAzureCostSnapshotService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Azure Cost Management refresh failed unexpectedly for resource group {ResourceGroup}.", resourceGroupName);
+            LogRefreshFailedUnexpectedly(_logger, ex, resourceGroupName);
             fetched = AzureCostFetchResult.Failure(AzureCostStatusKind.Error, costType);
         }
 
@@ -353,7 +353,7 @@ internal sealed class AzureCostSnapshotService : IAzureCostSnapshotService
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Failed to read handled message volume from metrics store for unit-cost calculation.");
+            LogMetricsReadFailed(_logger, ex);
             return (null, null, AzureUnitCostUnavailableReason.MetricsUnavailable);
         }
     }
@@ -450,4 +450,16 @@ internal sealed class AzureCostSnapshotService : IAzureCostSnapshotService
         AzureCostStatusKind.Error => "Azure Cost Management is temporarily unavailable. Try again shortly.",
         _ => "Azure Cost Management is temporarily unavailable.",
     };
+
+    [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "Unrecognized NimBus:AzureCost:CostType '{CostType}'; falling back to ActualCost.")]
+    private static partial void LogUnrecognizedCostType(ILogger logger, string? costType);
+
+    [LoggerMessage(EventId = 2, Level = LogLevel.Warning, Message = "Azure cost visibility is enabled but not properly configured: {Error}")]
+    private static partial void LogInvalidConfiguration(ILogger logger, string? error);
+
+    [LoggerMessage(EventId = 3, Level = LogLevel.Warning, Message = "Azure Cost Management refresh failed unexpectedly for resource group {ResourceGroup}.")]
+    private static partial void LogRefreshFailedUnexpectedly(ILogger logger, Exception exception, string resourceGroup);
+
+    [LoggerMessage(EventId = 4, Level = LogLevel.Debug, Message = "Failed to read handled message volume from metrics store for unit-cost calculation.")]
+    private static partial void LogMetricsReadFailed(ILogger logger, Exception exception);
 }
