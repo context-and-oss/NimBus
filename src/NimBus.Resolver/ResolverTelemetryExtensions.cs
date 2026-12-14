@@ -30,7 +30,7 @@ internal static class ResolverTelemetryExtensions
     /// <c>HttpClient</c> spans under <c>Azure.Core.Http</c> spans) instead of overwriting or
     /// being overwritten by it.
     /// </remarks>
-    internal static IServiceCollection AddResolverHttpClientTraceFilter(this IServiceCollection services)
+    internal static IServiceCollection AddNimBusResolverHttpClientTraceFilter(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
 
@@ -94,7 +94,9 @@ internal static class ResolverTelemetryExtensions
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        if (hostEndpoint is null || request.RequestUri is not { IsAbsoluteUri: true } requestUri)
+        if (hostEndpoint is null
+            || request.Method != HttpMethod.Post
+            || request.RequestUri is not { IsAbsoluteUri: true } requestUri)
         {
             return false;
         }
@@ -110,9 +112,9 @@ internal static class ResolverTelemetryExtensions
         }
 
         var mediaType = request.Content?.Headers.ContentType?.MediaType;
-        if (mediaType is not null && IsGrpcMediaType(mediaType))
+        if (mediaType is not null)
         {
-            return true;
+            return IsGrpcMediaType(mediaType);
         }
 
         return requestUri.AbsolutePath.StartsWith("/Settlement/", StringComparison.Ordinal)

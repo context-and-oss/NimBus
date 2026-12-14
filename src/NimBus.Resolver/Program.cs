@@ -20,7 +20,7 @@ builder.Services
     .AddOpenTelemetry()
     .UseFunctionsWorkerDefaults();
 
-builder.Services.AddResolverHttpClientTraceFilter();
+builder.Services.AddNimBusResolverHttpClientTraceFilter();
 
 // Suppress noisy framework/SDK categories by default, then apply Logging:LogLevel:*
 // configuration so deployments can override any category via environment variables.

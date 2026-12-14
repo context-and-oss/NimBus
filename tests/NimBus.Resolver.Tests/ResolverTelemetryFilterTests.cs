@@ -47,75 +47,83 @@ public class ResolverTelemetryFilterTests
     [DataRow("/AzureFunctionsRpcMessages.FunctionRpc/EventStream")]
     public void Filter_drops_Functions_host_gRPC_calls_by_default(string rpcPath)
     {
-        var builder = CreateHostBuilder(new Dictionary<string, string?>
+        var options = BuildFilterOptions(new Dictionary<string, string?>
         {
             ["Functions:Worker:HostEndpoint"] = "http://127.0.0.1:50051/",
         });
-        builder.AddServiceDefaults();
-        builder.Services.AddResolverHttpClientTraceFilter();
-
-        using var host = builder.Build();
-        var options = host.Services.GetRequiredService<IOptionsMonitor<HttpClientTraceInstrumentationOptions>>()
-            .Get(Options.DefaultName);
 
         Assert.IsNotNull(options.FilterHttpRequestMessage);
 
-        using var request = CreateGrpcRequest($"http://127.0.0.1:50051{rpcPath}");
+        using var request = CreateRequest(HttpMethod.Post, $"http://127.0.0.1:50051{rpcPath}", "application/grpc");
         Assert.IsFalse(options.FilterHttpRequestMessage(request), $"Expected '{rpcPath}' to be filtered out.");
+    }
+
+    [TestMethod]
+    public void Filter_matches_gRPC_media_types_on_arbitrary_host_paths_and_keeps_JSON()
+    {
+        var options = BuildFilterOptions(new Dictionary<string, string?>
+        {
+            ["Functions:Worker:HostEndpoint"] = "http://127.0.0.1:50051",
+        });
+
+        Assert.IsNotNull(options.FilterHttpRequestMessage);
+
+        using var grpcCall = CreateRequest(HttpMethod.Post, "http://127.0.0.1:50051/Other.Service/Call", "application/grpc");
+        Assert.IsFalse(options.FilterHttpRequestMessage(grpcCall));
+
+        using var grpcProtoCall = CreateRequest(HttpMethod.Post, "http://127.0.0.1:50051/Other.Service/Call", "application/grpc+proto");
+        Assert.IsFalse(options.FilterHttpRequestMessage(grpcProtoCall));
+
+        using var jsonControl = CreateRequest(HttpMethod.Post, "http://127.0.0.1:50051/Other.Service/Call", "application/json");
+        Assert.IsTrue(options.FilterHttpRequestMessage(jsonControl));
     }
 
     [TestMethod]
     public void Filter_drops_gRPC_calls_matched_by_HOST_and_PORT_fallback()
     {
-        var builder = CreateHostBuilder(new Dictionary<string, string?>
+        var options = BuildFilterOptions(new Dictionary<string, string?>
         {
             ["HOST"] = "127.0.0.1",
             ["PORT"] = "51234",
         });
-        builder.AddServiceDefaults();
-        builder.Services.AddResolverHttpClientTraceFilter();
-
-        using var host = builder.Build();
-        var options = host.Services.GetRequiredService<IOptionsMonitor<HttpClientTraceInstrumentationOptions>>()
-            .Get(Options.DefaultName);
 
         Assert.IsNotNull(options.FilterHttpRequestMessage);
 
-        using var settlementRequest = CreateGrpcRequest("http://127.0.0.1:51234/Settlement/Complete", "application/grpc+proto");
+        using var settlementRequest = CreateRequest(HttpMethod.Post, "http://127.0.0.1:51234/Settlement/Complete", "application/grpc+proto");
         Assert.IsFalse(options.FilterHttpRequestMessage(settlementRequest));
 
-        using var otherPortRequest = CreateGrpcRequest("http://127.0.0.1:59999/Settlement/Complete");
+        using var otherPortRequest = CreateRequest(HttpMethod.Post, "http://127.0.0.1:59999/Settlement/Complete", "application/grpc");
         Assert.IsTrue(options.FilterHttpRequestMessage(otherPortRequest));
     }
 
     [TestMethod]
     public void Filter_keeps_non_host_and_non_gRPC_HTTP_dependencies()
     {
-        var builder = CreateHostBuilder(new Dictionary<string, string?>
+        var options = BuildFilterOptions(new Dictionary<string, string?>
         {
             ["Functions:Worker:HostEndpoint"] = "http://127.0.0.1:50051",
         });
-        builder.AddServiceDefaults();
-        builder.Services.AddResolverHttpClientTraceFilter();
-
-        using var host = builder.Build();
-        var options = host.Services.GetRequiredService<IOptionsMonitor<HttpClientTraceInstrumentationOptions>>()
-            .Get(Options.DefaultName);
 
         Assert.IsNotNull(options.FilterHttpRequestMessage);
 
         using var webhookCall = new HttpRequestMessage(HttpMethod.Post, "https://nimbus-webapp.azurewebsites.net/api/storage-hook");
         Assert.IsTrue(options.FilterHttpRequestMessage(webhookCall));
 
-        using var externalSettlementCall = CreateGrpcRequest("https://payments.example.com/Settlement/Complete");
+        using var externalSettlementCall = CreateRequest(HttpMethod.Post, "https://payments.example.com/Settlement/Complete", "application/grpc");
         Assert.IsTrue(options.FilterHttpRequestMessage(externalSettlementCall));
 
         using var plainHttpOnSameAuthority = new HttpRequestMessage(HttpMethod.Get, "http://127.0.0.1:50051/api/status");
         Assert.IsTrue(options.FilterHttpRequestMessage(plainHttpOnSameAuthority));
+
+        using var getSettlementOnHost = new HttpRequestMessage(HttpMethod.Get, "http://127.0.0.1:50051/Settlement/status");
+        Assert.IsTrue(options.FilterHttpRequestMessage(getSettlementOnHost));
+
+        using var jsonSettlementOnHost = CreateRequest(HttpMethod.Post, "http://127.0.0.1:50051/Settlement/Complete", "application/json");
+        Assert.IsTrue(options.FilterHttpRequestMessage(jsonSettlementOnHost));
     }
 
     [TestMethod]
-    public void Filter_drops_Settlement_path_to_host_even_without_content_type()
+    public void Filter_drops_POST_Settlement_path_to_host_even_without_content_type()
     {
         var hostEndpoint = new Uri("http://127.0.0.1:50051");
         using var request = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:50051/Settlement/Complete");
@@ -126,19 +134,13 @@ public class ResolverTelemetryFilterTests
     [TestMethod]
     public void TraceFunctionsHostCalls_true_reenables_tracing_for_Functions_host_calls()
     {
-        var builder = CreateHostBuilder(new Dictionary<string, string?>
+        var options = BuildFilterOptions(new Dictionary<string, string?>
         {
             ["Functions:Worker:HostEndpoint"] = "http://127.0.0.1:50051",
             [ResolverTelemetryExtensions.TraceFunctionsHostCallsConfigKey] = "true",
         });
-        builder.AddServiceDefaults();
-        builder.Services.AddResolverHttpClientTraceFilter();
 
-        using var host = builder.Build();
-        var options = host.Services.GetRequiredService<IOptionsMonitor<HttpClientTraceInstrumentationOptions>>()
-            .Get(Options.DefaultName);
-
-        using var request = CreateGrpcRequest("http://127.0.0.1:50051/Settlement/Complete");
+        using var request = CreateRequest(HttpMethod.Post, "http://127.0.0.1:50051/Settlement/Complete", "application/grpc");
         Assert.IsTrue(options.FilterHttpRequestMessage?.Invoke(request) ?? true);
     }
 
@@ -200,13 +202,13 @@ public class ResolverTelemetryFilterTests
 
         if (registerFilterBeforeServiceDefaults)
         {
-            builder.Services.AddResolverHttpClientTraceFilter();
+            builder.Services.AddNimBusResolverHttpClientTraceFilter();
             builder.AddServiceDefaults();
         }
         else
         {
             builder.AddServiceDefaults();
-            builder.Services.AddResolverHttpClientTraceFilter();
+            builder.Services.AddNimBusResolverHttpClientTraceFilter();
         }
 
         using var host = builder.Build();
@@ -216,7 +218,7 @@ public class ResolverTelemetryFilterTests
         Assert.IsNotNull(options.FilterHttpRequestMessage);
 
         // 1. Functions host gRPC settlement call is dropped by NimBus's filter.
-        using var settlementRequest = CreateGrpcRequest("http://127.0.0.1:50051/Settlement/Complete");
+        using var settlementRequest = CreateRequest(HttpMethod.Post, "http://127.0.0.1:50051/Settlement/Complete", "application/grpc");
         Assert.IsFalse(options.FilterHttpRequestMessage(settlementRequest));
 
         // 2. Ordinary outbound HTTP call is kept.
@@ -246,25 +248,20 @@ public class ResolverTelemetryFilterTests
     [TestMethod]
     public void Filter_preserves_custom_configured_filter_when_wrapping()
     {
-        var builder = CreateHostBuilder(new Dictionary<string, string?>
-        {
-            ["Functions:Worker:HostEndpoint"] = "http://127.0.0.1:50051",
-        });
-        builder.AddServiceDefaults();
-        builder.Services.Configure<HttpClientTraceInstrumentationOptions>(options =>
-        {
-            options.FilterHttpRequestMessage = request =>
-                request.RequestUri?.AbsolutePath != "/ignored";
-        });
-        builder.Services.AddResolverHttpClientTraceFilter();
-
-        using var host = builder.Build();
-        var options = host.Services.GetRequiredService<IOptionsMonitor<HttpClientTraceInstrumentationOptions>>()
-            .Get(Options.DefaultName);
+        var options = BuildFilterOptions(
+            new Dictionary<string, string?>
+            {
+                ["Functions:Worker:HostEndpoint"] = "http://127.0.0.1:50051",
+            },
+            services => services.Configure<HttpClientTraceInstrumentationOptions>(o =>
+            {
+                o.FilterHttpRequestMessage = request =>
+                    request.RequestUri?.AbsolutePath != "/ignored";
+            }));
 
         Assert.IsNotNull(options.FilterHttpRequestMessage);
 
-        using var settlementRequest = CreateGrpcRequest("http://127.0.0.1:50051/Settlement/Complete");
+        using var settlementRequest = CreateRequest(HttpMethod.Post, "http://127.0.0.1:50051/Settlement/Complete", "application/grpc");
         Assert.IsFalse(options.FilterHttpRequestMessage(settlementRequest));
 
         using var customIgnored = new HttpRequestMessage(HttpMethod.Get, "https://example.com/ignored");
@@ -288,13 +285,13 @@ public class ResolverTelemetryFilterTests
         builder.AddServiceDefaults();
         builder.Services.AddOpenTelemetry()
             .WithTracing(tracing => tracing.AddProcessor(recorder));
-        builder.Services.AddResolverHttpClientTraceFilter();
+        builder.Services.AddNimBusResolverHttpClientTraceFilter();
 
         using var host = builder.Build();
         _ = host.Services.GetRequiredService<TracerProvider>();
 
         using var httpClient = new HttpClient();
-        using var settlementRequest = CreateGrpcRequest($"{hostServer.BaseAddress}Settlement/Complete");
+        using var settlementRequest = CreateRequest(HttpMethod.Post, $"{hostServer.BaseAddress}Settlement/Complete", "application/grpc");
         using var settlementResponse = await httpClient.SendAsync(settlementRequest);
         Assert.AreEqual(HttpStatusCode.OK, settlementResponse.StatusCode);
 
@@ -315,6 +312,20 @@ public class ResolverTelemetryFilterTests
             $"Expected non-host HTTP span to be exported, but exported: [{string.Join(", ", exportedUrls)}]");
     }
 
+    private static HttpClientTraceInstrumentationOptions BuildFilterOptions(
+        Dictionary<string, string?> settings,
+        Action<IServiceCollection>? configureServices = null)
+    {
+        var builder = CreateHostBuilder(settings);
+        builder.AddServiceDefaults();
+        configureServices?.Invoke(builder.Services);
+        builder.Services.AddNimBusResolverHttpClientTraceFilter();
+
+        using var host = builder.Build();
+        return host.Services.GetRequiredService<IOptionsMonitor<HttpClientTraceInstrumentationOptions>>()
+            .Get(Options.DefaultName);
+    }
+
     private static HostApplicationBuilder CreateHostBuilder(Dictionary<string, string?> settings)
     {
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
@@ -322,16 +333,19 @@ public class ResolverTelemetryFilterTests
             EnvironmentName = "Production",
             Args = [],
         });
+        // Isolate tests from ambient environment variables (e.g. NimBus__Telemetry__*, HOST/PORT,
+        // Functions__Worker__HostEndpoint, OTEL_*, APPLICATIONINSIGHTS_*).
+        builder.Configuration.Sources.Clear();
         builder.Configuration.AddInMemoryCollection(NoExporters);
         builder.Configuration.AddInMemoryCollection(settings);
         return builder;
     }
 
-    private static HttpRequestMessage CreateGrpcRequest(string url, string mediaType = "application/grpc")
+    private static HttpRequestMessage CreateRequest(HttpMethod method, string url, string mediaType)
     {
         var content = new ByteArrayContent([]);
         content.Headers.ContentType = new MediaTypeHeaderValue(mediaType);
-        return new HttpRequestMessage(HttpMethod.Post, url)
+        return new HttpRequestMessage(method, url)
         {
             Content = content,
         };
