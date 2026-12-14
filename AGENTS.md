@@ -37,9 +37,10 @@ dotnet run --project src/NimBus.AppHost        # local Aspire stack
 
 - `global.json` pins the SDK to 10.0.4xx (latest patch). A newer SDK, such as a .NET 11 preview
   on a hosted runner, applies stricter code-style defaults and fails the build with IDE errors.
-- Release promotes **compiler (CS) warnings** to errors; analyzer warnings (CA/S/SA) stay
-  non-fatal. **CS8767** (nullability mismatch on an interface implementation) fails Release
-  while Debug stays green.
+- Release promotes **compiler (CS) warnings** to errors, plus **CA1848** (compiled logging via
+  `[LoggerMessage]` / `LoggerMessage.Define`) across `src/` via `src/Directory.Build.targets`;
+  other analyzer warnings (CA/S/SA) stay non-fatal. **CS8767** (nullability mismatch on an
+  interface implementation) fails Release while Debug stays green.
 - Every project runs the .NET analyzers and `EnforceCodeStyleInBuild`. Don't opt a project
   out; suppress a specific rule where it doesn't fit (see the test-file pragma below).
 - Use `npm run test:ci` (or `npm test -- --run`) for a terminating frontend test run;

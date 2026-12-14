@@ -1135,9 +1135,10 @@ public partial class EndpointImplementation : IEndpointApiController
             var endpointManagement = new EndpointManagement(serviceBusManagement);
             subscriptionState = await endpointManagement.GetEndpointSubscriptionState(metadata.EndpointId);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             // Swallow — SubscriptionStatus stays null, surfaced in UI as "unknown".
+            LogSubscriptionStatusProbeFailed(_logger, ex, metadata.EndpointId);
         }
 
         metadata.SubscriptionStatus = subscriptionState switch
@@ -1155,4 +1156,7 @@ public partial class EndpointImplementation : IEndpointApiController
             await _metadataStore.SetEndpointMetadata(metadata);
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Subscription status probe failed for endpoint {EndpointId}; treating status as unknown.")]
+    private static partial void LogSubscriptionStatusProbeFailed(ILogger logger, Exception exception, string endpointId);
 }

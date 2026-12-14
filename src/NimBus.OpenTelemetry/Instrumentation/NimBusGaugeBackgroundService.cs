@@ -289,18 +289,18 @@ internal sealed partial class NimBusGaugeBackgroundService : BackgroundService
     /// </summary>
     internal Task PollNowAsync(CancellationToken cancellationToken = default) => PollAsync(cancellationToken);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "nimbus.outbox.pending and nimbus.outbox.dispatch_lag will not be reported because no IOutboxMetricsQuery is registered.")]
+    [LoggerMessage(EventId = 2001, Level = LogLevel.Information, Message = "nimbus.outbox.pending and nimbus.outbox.dispatch_lag will not be reported because no IOutboxMetricsQuery is registered.")]
     private static partial void LogNimbusOutboxPendingAndNimbusOutbox(ILogger logger);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Outbox gauge poll failed; previous cached values retained.")]
+    [LoggerMessage(EventId = 2002, Level = LogLevel.Warning, Message = "Outbox gauge poll failed; previous cached values retained.")]
     private static partial void LogOutboxGaugePollFailed(ILogger logger, Exception exception);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "nimbus.deferred.pending and nimbus.deferred.blocked_sessions will not be reported because no IDeferredMessageMetricsQuery is registered.")]
+    [LoggerMessage(EventId = 2003, Level = LogLevel.Information, Message = "nimbus.deferred.pending and nimbus.deferred.blocked_sessions will not be reported because no IDeferredMessageMetricsQuery is registered.")]
     private static partial void LogNimbusDeferredPendingAndNimbusDeferred(ILogger logger);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Deferred gauge endpoint discovery failed; previous cached values retained.")]
+    [LoggerMessage(EventId = 2004, Level = LogLevel.Warning, Message = "Deferred gauge endpoint discovery failed; previous cached values retained.")]
     private static partial void LogDeferredGaugeEndpointDiscoveryFailed(ILogger logger, Exception exception);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Deferred gauge poll failed for endpoint {EndpointId}; previous cached values retained.")]
+    [LoggerMessage(EventId = 2005, Level = LogLevel.Warning, Message = "Deferred gauge poll failed for endpoint {EndpointId}; previous cached values retained.")]
     private static partial void LogDeferredGaugePollFailedForEndpoint(ILogger logger, Exception exception, string endpointId);
 }

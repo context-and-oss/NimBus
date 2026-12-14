@@ -92,6 +92,7 @@ internal sealed partial class SqlServerRetentionService : BackgroundService
     /// <summary>Runs the cleanup once with the current periods and returns what it deleted.</summary>
     internal async Task<RetentionPurgeResult> RunOnceAsync(CancellationToken cancellationToken)
     {
+        using var _ = NimBusBackgroundJobTelemetry.BeginTick(NimBusBackgroundJobs.SqlServerRetention);
         var periods = _policy.Current;
         if (periods.IsAllUnlimited)
         {

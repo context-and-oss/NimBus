@@ -101,9 +101,9 @@ public sealed partial class InboxDuplicateDetector
         {
             throw;
         }
-        catch (Exception)
+        catch (Exception exception)
         {
-            throw CreateStoreException(CheckOperation);
+            throw CreateStoreException(CheckOperation, exception.GetType().Name);
         }
 
         if (!hasProcessed)
@@ -180,12 +180,12 @@ public sealed partial class InboxDuplicateDetector
     /// </summary>
     /// <param name="operation">The bounded operation tag (<c>check</c> or <c>record</c>).</param>
     /// <returns>The sanitized exception to throw.</returns>
-    internal InboxStoreException CreateStoreException(string operation)
+    internal InboxStoreException CreateStoreException(string operation, string? exceptionType = null)
     {
         NimBusMeters.InboxOperationFailed.Add(
             1,
             new KeyValuePair<string, object?>(MessagingAttributes.NimBusStoreOperation, operation));
-        LogInboxStoreOperationFailed(_logger, operation);
+        LogInboxStoreOperationFailed(_logger, operation, exceptionType ?? "Unknown");
         return new InboxStoreException();
     }
 
@@ -219,8 +219,8 @@ public sealed partial class InboxDuplicateDetector
     [LoggerMessage(Level = LogLevel.Warning, Message = "Inbox deduplication bypassed because MessageId length {MessageIdLength} or endpoint length {EndpointIdLength} exceeds the supported maximum ({MaximumMessageIdLength}/{MaximumEndpointIdLength}). EndpointId:{EndpointId}, EventTypeId:{EventTypeId}")]
     private static partial void LogInboxDeduplicationBypassedBecauseMessageIdLength(ILogger logger, int messageIdLength, int endpointIdLength, int maximumMessageIdLength, int maximumEndpointIdLength, string endpointId, string eventTypeId);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Inbox store operation {InboxOperation} failed; the message will be retried.")]
-    private static partial void LogInboxStoreOperationFailed(ILogger logger, string inboxOperation);
+    [LoggerMessage(Level = LogLevel.Error, Message = "Inbox store operation {InboxOperation} failed ({ExceptionType}); the message will be retried.")]
+    private static partial void LogInboxStoreOperationFailed(ILogger logger, string inboxOperation, string exceptionType);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "A duplicate lifecycle observer failed. Duplicate processing will continue. EndpointId:{EndpointId}, EventTypeId:{EventTypeId}")]
     private static partial void LogADuplicateLifecycleObserverFailed(ILogger logger, string? endpointId, string eventTypeId);

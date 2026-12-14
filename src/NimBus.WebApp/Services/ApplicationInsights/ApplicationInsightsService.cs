@@ -35,13 +35,40 @@ public class ApplicationInsightsService : IApplicationInsightsService
 
     public async Task<IEnumerable<LogEntry>> GetLogs(Filter filter)
     {
+        string eventIdFilter;
+        if (string.IsNullOrEmpty(filter.EventId))
+        {
+            eventIdFilter = "";
+        }
+        else
+        {
+            var rawLiteral = KqlStringLiteral.Format(filter.EventId);
+            var escapedId = NimBus.Core.Messages.MessageLogScope.EscapeForLog(filter.EventId);
+            var escapedLiteral = string.Equals(escapedId, filter.EventId, StringComparison.Ordinal)
+                ? null
+                : KqlStringLiteral.Format(escapedId!);
+
+            // Give NimBus.EventId precedence when present; fall back to legacy EventId only
+            // when NimBus.EventId is absent or empty. When the requested ID contains CR/LF,
+            // match both the raw literal and the log-escaped representation emitted by
+            // MessageLogScope and AuditLogService so runtime and audit traces align.
+            var namespacedMatch = escapedLiteral is null
+                ? $"tostring(customDimensions['NimBus.EventId']) == {rawLiteral}"
+                : $"(tostring(customDimensions['NimBus.EventId']) == {rawLiteral} or tostring(customDimensions['NimBus.EventId']) == {escapedLiteral})";
+            var legacyMatch = escapedLiteral is null
+                ? $"tostring(customDimensions['EventId']) == {rawLiteral}"
+                : $"(tostring(customDimensions['EventId']) == {rawLiteral} or tostring(customDimensions['EventId']) == {escapedLiteral})";
+
+            eventIdFilter = $"and ({namespacedMatch} or (isempty(tostring(customDimensions['NimBus.EventId'])) and {legacyMatch})) ";
+        }
+
         var query = "traces " +
                 " | where itemType == 'trace' " +
                 (filter.Before == null ? "" : $"and timestamp <= datetime({filter.Before.Value.ToString("u")}) ") +
                 (filter.After == null ? "" : $"and timestamp >= datetime({filter.After.Value.ToString("u")}) ") +
                 //(filter.EventType == null ? "" : $"and tostring(customDimensions['EventType']) == '{filter.EventType}' ") +
                 //(filter.CorrelationId == null ? "" : $"and tostring(customDimensions['CorrelationId']) == '{filter.CorrelationId}' ") +
-                (string.IsNullOrEmpty(filter.EventId) ? "" : $"and tostring(customDimensions['NimBus.EventId']) == {KqlStringLiteral.Format(filter.EventId)} ") +
+                eventIdFilter +
                 (filter.MinimumLogLevel == null ? "" : $"and severityLevel >= {(int)filter.MinimumLogLevel} ") +
                 " | top 1000 by timestamp desc";
         var req = $"query?query={HttpUtility.UrlEncode(query)}";

@@ -370,11 +370,11 @@ public sealed partial class AlertRuleEvaluator
                 {
                     state.PendingNotices.Remove(pending);
                     AlertRuleTelemetry.NoticesDropped.Add(1);
-                    LogNoticeDropped(pending.NoticeId, pending.Attempts, exception.Message);
+                    LogNoticeDropped(exception, pending.NoticeId, pending.Attempts);
                 }
                 else
                 {
-                    LogNoticeFailed(pending.NoticeId, pending.Attempts, exception.Message);
+                    LogNoticeFailed(exception, pending.NoticeId, pending.Attempts);
                 }
             }
         }
@@ -391,9 +391,9 @@ public sealed partial class AlertRuleEvaluator
     [LoggerMessage(EventId = 2, Level = LogLevel.Information, Message = "Alert rule {RuleId} on {EndpointId} changed during the tick; its new definition is evaluated next tick.")]
     private partial void LogRuleChangedDuringTick(string ruleId, string endpointId);
 
-    [LoggerMessage(EventId = 3, Level = LogLevel.Warning, Message = "Alert rule notice {NoticeId} was not delivered (attempt {Attempts}): {Error}. It is retried next tick.")]
-    private partial void LogNoticeFailed(string noticeId, int attempts, string error);
+    [LoggerMessage(EventId = 3, Level = LogLevel.Warning, Message = "Alert rule notice {NoticeId} was not delivered (attempt {Attempts}). It is retried next tick.")]
+    private partial void LogNoticeFailed(Exception exception, string noticeId, int attempts);
 
-    [LoggerMessage(EventId = 4, Level = LogLevel.Error, Message = "Alert rule notice {NoticeId} was dropped after {Attempts} attempts over 24 hours: {Error}.")]
-    private partial void LogNoticeDropped(string noticeId, int attempts, string error);
+    [LoggerMessage(EventId = 4, Level = LogLevel.Error, Message = "Alert rule notice {NoticeId} was dropped after {Attempts} attempts over 24 hours.")]
+    private partial void LogNoticeDropped(Exception exception, string noticeId, int attempts);
 }

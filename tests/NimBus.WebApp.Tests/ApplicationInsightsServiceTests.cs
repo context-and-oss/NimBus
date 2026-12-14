@@ -29,8 +29,45 @@ public sealed class ApplicationInsightsServiceTests
         StringAssert.Contains(
             query,
             $"tostring(customDimensions['NimBus.EventId']) == {expectedLiteral}", StringComparison.Ordinal);
+        StringAssert.Contains(
+            query,
+            "isempty(tostring(customDimensions['NimBus.EventId']))", StringComparison.Ordinal);
+        StringAssert.Contains(
+            query,
+            $"tostring(customDimensions['EventId']) == {expectedLiteral}", StringComparison.Ordinal);
         Assert.IsFalse(query.Any(char.IsControl), "Control characters must be escaped before sending KQL.");
         Assert.AreEqual(1, CountOccurrences(query, " | top 1000"));
+    }
+
+    [TestMethod]
+    public async Task GetLogs_matches_both_raw_and_escaped_id_when_event_id_contains_newline()
+    {
+        var handler = new CapturingHandler(HttpStatusCode.OK, EmptyTraceResponse);
+        var sut = CreateService(handler);
+
+        _ = (await sut.GetLogs(new Filter { EventId = "evt-1\nline2" })).ToList();
+
+        var query = HttpUtility.ParseQueryString(handler.RequestUri!.Query)["query"]!;
+        StringAssert.Contains(query, "tostring(customDimensions['NimBus.EventId']) == 'evt-1\\nline2'", StringComparison.Ordinal);
+        StringAssert.Contains(query, "tostring(customDimensions['NimBus.EventId']) == 'evt-1\\\\nline2'", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void WebApp_AppSettings_SetsDefaultLogLevelToInformationAndNestsHostingLifetime()
+    {
+        var appSettingsPath = System.IO.Path.GetFullPath(
+            System.IO.Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "NimBus.WebApp", "appsettings.json"));
+        Assert.IsTrue(System.IO.File.Exists(appSettingsPath), $"Expected appsettings.json at {appSettingsPath}");
+
+        using var doc = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(appSettingsPath));
+        var logging = doc.RootElement.GetProperty("Logging");
+        var logLevel = logging.GetProperty("LogLevel");
+
+        Assert.AreEqual("Information", logLevel.GetProperty("Default").GetString());
+        Assert.AreEqual("Information", logLevel.GetProperty("Microsoft.Hosting.Lifetime").GetString());
+        Assert.IsFalse(
+            logging.TryGetProperty("Microsoft.Hosting.Lifetime", out _),
+            "Microsoft.Hosting.Lifetime must live under Logging:LogLevel, not as a provider directly under Logging.");
     }
 
     [TestMethod]

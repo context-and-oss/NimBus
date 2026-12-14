@@ -10,9 +10,11 @@ using NimBus.MessageStore.HealthChecks;
 using NimBus.MessageStore.SqlServer;
 using NimBus.OpenTelemetry;
 using NimBus.ServiceBus.HealthChecks;
+using NimBus.WebApp.Observability;
 using NimBus.WebApp.Services.ApplicationInsights;
 using NimBus.WebApp.Services.AzureCost;
 using OpenTelemetry;
+using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
 
@@ -47,6 +49,15 @@ public partial class Startup
 
         // Optional Azure Cost Management visibility (Spec 055): off by default, Site Owner only.
         services.AddNimBusAzureCostVisibility(Configuration);
+
+        var backgroundJobTracePolicy = BackgroundJobTracePolicy.FromConfiguration(Configuration);
+        services.AddSingleton(backgroundJobTracePolicy);
+
+        // Register the background-job log processor BEFORE AddApplicationInsightsTelemetry so it
+        // clears suppressed dependency trace context ahead of Azure Monitor's trace-based log filter.
+        services.AddOpenTelemetry()
+            .WithLogging(logging =>
+                logging.AddProcessor(new BackgroundJobLogProcessor(backgroundJobTracePolicy)));
 
         // Telemetry is optional and always has been: the app runs locally and in
         // any environment that simply doesn't configure it. Application Insights
@@ -99,7 +110,10 @@ public partial class Startup
                     .AddSource("Azure.Cosmos.Operation")
                     .AddSource("Azure.Messaging.ServiceBus")
                     .AddSource(NimBusIntelligenceTelemetry.Name)
-                    .AddNimBusInstrumentation();
+                    .AddNimBusInstrumentation()
+                    .AddProcessor(new BackgroundJobTraceProcessor(backgroundJobTracePolicy));
+
+                backgroundJobTracePolicy.RegisterEnabledSources(tracing);
             });
 
         var useOtlpExporter = !string.IsNullOrWhiteSpace(Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]);

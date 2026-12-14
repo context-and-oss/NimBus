@@ -37,6 +37,8 @@ public partial class MessageHandler : IMessageHandler
 
     public async Task Handle(IMessageContext messageContext, CancellationToken cancellationToken = default)
     {
+        using var logScope = _logger.BeginMessageScope(messageContext);
+
         if (_lifecycleNotifier?.HasObservers == true)
         {
             await _lifecycleNotifier.NotifyReceived(messageContext, cancellationToken);
@@ -125,11 +127,12 @@ public partial class MessageHandler : IMessageHandler
         }
         catch (PermanentFailureException permanentFailure)
         {
-            LogPermanentFailure(_logger, messageContext?.EventId, permanentFailure.InnerException?.GetType().Name);
+            var cause = permanentFailure.InnerException ?? permanentFailure;
+            LogPermanentFailure(_logger, cause, messageContext.GetEventIdOrDefault(), cause.GetType().Name);
 
             if (_lifecycleNotifier?.HasObservers == true)
             {
-                await _lifecycleNotifier.NotifyFailed(messageContext!, permanentFailure.InnerException ?? permanentFailure, cancellationToken);
+                await _lifecycleNotifier.NotifyFailed(messageContext!, cause, cancellationToken);
             }
 
             // Include the inner exception message so a specific, inspectable
@@ -154,7 +157,7 @@ public partial class MessageHandler : IMessageHandler
                 // Swallowing the failure would leave the delivery unsettled until its lock
                 // expires. Abandon it so the redelivery comes promptly; any session block the
                 // event holds is still in place, so the redelivery is handled as the original.
-                LogFailedToDeadLetterPermanentFailure(_logger, deadLetterFailure, messageContext?.EventId);
+                LogFailedToDeadLetterPermanentFailure(_logger, deadLetterFailure, messageContext.GetEventIdOrDefault());
                 await TryAbandon(
                     messageContext!,
                     new TransientException("Dead-lettering a permanent failure failed; abandoned for redelivery.", deadLetterFailure),
@@ -184,7 +187,7 @@ public partial class MessageHandler : IMessageHandler
                 }
                 catch (Exception notifyFailure)
                 {
-                    LogFailedToDeadLetterPermanentFailure(_logger, notifyFailure, messageContext.EventId);
+                    LogFailedToNotifyPermanentFailureDeadLettered(_logger, notifyFailure, messageContext.GetEventIdOrDefault());
                 }
             }
         }
@@ -192,7 +195,7 @@ public partial class MessageHandler : IMessageHandler
         {
             // Message was already dead-lettered by middleware (e.g., ValidationMiddleware).
             // Fire lifecycle notifications without attempting to dead-letter again.
-            LogMessageAlreadyDeadLetteredByMiddleware(_logger, messageContext?.EventId, alreadyDeadLettered.Message);
+            LogMessageAlreadyDeadLetteredByMiddleware(_logger, messageContext.GetEventIdOrDefault(), alreadyDeadLettered.Message);
 
             RecordSettlement(messageContext, ConsumerOutcome.DeadLettered, alreadyDeadLettered);
             await NotifyResolverOfDeadLetter(messageContext, alreadyDeadLettered.Message, alreadyDeadLettered, cancellationToken);
@@ -450,13 +453,16 @@ public partial class MessageHandler : IMessageHandler
     private static partial void LogFailedToAbandonMessage(ILogger logger, Exception exception, string? eventId, string? messageId, string? sessionId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Permanent failure — dead-lettering without retry. EventId:{EventId}, Exception:{ExceptionType}")]
-    private static partial void LogPermanentFailure(ILogger logger, string? eventId, string? exceptionType);
+    private static partial void LogPermanentFailure(ILogger logger, Exception? exception, string? eventId, string? exceptionType);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Failed to dead-letter permanent failure message. EventId:{EventId}")]
     private static partial void LogFailedToDeadLetterPermanentFailure(ILogger logger, Exception exception, string? eventId);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Dead-lettered permanent failure, but releasing what the event held failed. EventId:{EventId}, SessionId:{SessionId}")]
     private static partial void LogFailedAfterPermanentFailureDeadLettered(ILogger logger, Exception exception, string? eventId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Dead-lettered permanent failure, but a lifecycle observer failed. EventId:{EventId}")]
+    private static partial void LogFailedToNotifyPermanentFailureDeadLettered(ILogger logger, Exception exception, string? eventId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Message already dead-lettered by middleware. EventId:{EventId}, Reason:{Reason}")]
     private static partial void LogMessageAlreadyDeadLetteredByMiddleware(ILogger logger, string? eventId, string reason);

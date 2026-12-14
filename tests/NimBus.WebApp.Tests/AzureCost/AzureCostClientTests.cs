@@ -7,6 +7,7 @@ using System.Net.Http;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NimBus.WebApp.Services.AzureCost;
@@ -318,6 +319,28 @@ public class AzureCostClientTests
     }
 
     [TestMethod]
+    public async Task FetchResourceGroupCostAsync_Throttled_EmitsStructuredQueryHttpFailureWarning()
+    {
+        var handler = new StubHttpHandler((_, _) =>
+        {
+            var resp = JsonResponse(HttpStatusCode.TooManyRequests, """{"error":{"code":"429"}}""");
+            resp.Headers.TryAddWithoutValidation("Retry-After", "120");
+            return resp;
+        });
+        var logger = new CapturingLogger();
+        var client = new AzureCostClient(new HttpClient(handler) { BaseAddress = new Uri(AzureCostOptions.ArmBaseUrl) }, logger);
+
+        var result = await client.FetchResourceGroupCostAsync(SubId, RgName, "ActualCost", MidMonthNow, CancellationToken.None);
+
+        Assert.AreEqual(AzureCostStatusKind.Throttled, result.Status);
+        var warning = logger.Entries.Single(e => e.Level == LogLevel.Warning);
+        Assert.AreEqual(6, warning.EventId.Id);
+        Assert.AreEqual(429, warning.GetProperty("StatusCode"));
+        Assert.AreEqual(AzureCostStatusKind.Throttled, warning.GetProperty("MappedStatus"));
+        Assert.AreEqual(120d, warning.GetProperty("RetryAfterSeconds"));
+    }
+
+    [TestMethod]
     [DataRow("Azure Container Apps", AzureCostCategories.Compute)]
     [DataRow("Container Registry", AzureCostCategories.Storage)]
     [DataRow("Service Bus", AzureCostCategories.ServiceBus)]
@@ -339,5 +362,22 @@ public class AzureCostClientTests
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
             Task.FromResult(responder(request, cancellationToken));
+    }
+
+    private sealed record LogRecord(LogLevel Level, EventId EventId, Exception? Exception, string Message, IReadOnlyList<KeyValuePair<string, object?>> Properties)
+    {
+        public object? GetProperty(string key) => Properties.LastOrDefault(kv => kv.Key == key).Value;
+    }
+
+    private sealed class CapturingLogger : ILogger<AzureCostClient>
+    {
+        public List<LogRecord> Entries { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            var props = state is IEnumerable<KeyValuePair<string, object?>> pairs ? pairs.ToList() : [];
+            Entries.Add(new LogRecord(logLevel, eventId, exception, formatter(state, exception), props));
+        }
     }
 }

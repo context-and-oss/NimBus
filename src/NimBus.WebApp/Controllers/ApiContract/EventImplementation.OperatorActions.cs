@@ -44,7 +44,7 @@ public partial class EventImplementation
         }
         catch (Exception e)
         {
-            LogFailedToPostMessageAudit(logger, e.Message);
+            LogFailedToPostMessageAudit(logger, e, ForLog(eventId));
             return new BadRequestResult();
         }
     }
@@ -214,7 +214,7 @@ public partial class EventImplementation
         }
         catch (JsonReaderException e)
         {
-            LogCouldNotParseTheEventContent(logger, e.Message);
+            LogCouldNotParseTheEventContent(logger, e, ForLog(body.EventTypeId));
             return new BadRequestObjectResult($"Could not parse the value '{e.Path}'");
         }
         catch (Exception e)
@@ -390,8 +390,8 @@ public partial class EventImplementation
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to PostMessageAudit: {ExceptionMessage}")]
-    private static partial void LogFailedToPostMessageAudit(ILogger logger, string exceptionMessage);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to PostMessageAudit for EventId:{EventId}.")]
+    private static partial void LogFailedToPostMessageAudit(ILogger logger, Exception exception, string eventId);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Resubmit message. EventId:{EventId}, MessageId:{MessageId}")]
     private static partial void LogResubmitMessage(ILogger logger, string eventId, string messageId);
@@ -411,8 +411,8 @@ public partial class EventImplementation
     [LoggerMessage(Level = LogLevel.Error, Message = "Event content is empty")]
     private static partial void LogEventContentIsEmpty(ILogger logger);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Could not parse the event content. Exception: {ExceptionMessage}")]
-    private static partial void LogCouldNotParseTheEventContent(ILogger logger, string exceptionMessage);
+    [LoggerMessage(Level = LogLevel.Error, Message = "Could not parse the event content for EventTypeId:{EventTypeId}.")]
+    private static partial void LogCouldNotParseTheEventContent(ILogger logger, Exception exception, string eventTypeId);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Could not compose event.")]
     private static partial void LogCouldNotComposeEvent(ILogger logger, Exception exception);

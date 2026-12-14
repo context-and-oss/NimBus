@@ -1,8 +1,11 @@
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Azure.Core;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace NimBus.Extensions.Http;
 
@@ -16,7 +19,7 @@ namespace NimBus.Extensions.Http;
 /// registration.
 /// </remarks>
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "The cache is shared by every handler instance for the life of the process, and the SemaphoreSlim never allocates a wait handle (AvailableWaitHandle is unused), so there is nothing to release.")]
-public sealed class AzureAccessTokenCache
+public sealed partial class AzureAccessTokenCache
 {
     /// <summary>How long before <see cref="AccessToken.ExpiresOn"/> the token is refreshed.</summary>
     public static readonly TimeSpan RefreshMargin = TimeSpan.FromMinutes(5);
@@ -24,6 +27,7 @@ public sealed class AzureAccessTokenCache
     private readonly TokenCredential _credential;
     private readonly TokenRequestContext _context;
     private readonly TimeProvider _timeProvider;
+    private readonly ILogger _logger;
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
     private AccessToken? _token;
 
@@ -37,7 +41,7 @@ public sealed class AzureAccessTokenCache
     /// <c>https://contoso.operations.dynamics.com/.default</c> (Finance and Operations).
     /// </param>
     public AzureAccessTokenCache(TokenCredential credential, params string[] scopes)
-        : this(credential, TimeProvider.System, scopes)
+        : this(credential, TimeProvider.System, null, scopes)
     {
     }
 
@@ -48,6 +52,18 @@ public sealed class AzureAccessTokenCache
     /// <param name="timeProvider">The clock used to decide when the token needs refreshing.</param>
     /// <param name="scopes">The resource scopes.</param>
     public AzureAccessTokenCache(TokenCredential credential, TimeProvider timeProvider, params string[] scopes)
+        : this(credential, timeProvider, null, scopes)
+    {
+    }
+
+    /// <summary>
+    /// Creates a cache that reads the current time from <paramref name="timeProvider"/> and logs token refresh diagnostics.
+    /// </summary>
+    /// <param name="credential">The credential that issues tokens.</param>
+    /// <param name="timeProvider">The clock used to decide when the token needs refreshing.</param>
+    /// <param name="logger">Optional logger for token refresh diagnostics.</param>
+    /// <param name="scopes">The resource scopes.</param>
+    public AzureAccessTokenCache(TokenCredential credential, TimeProvider timeProvider, ILogger<AzureAccessTokenCache>? logger, params string[] scopes)
     {
         ArgumentNullException.ThrowIfNull(credential);
         ArgumentNullException.ThrowIfNull(timeProvider);
@@ -58,6 +74,7 @@ public sealed class AzureAccessTokenCache
 
         _credential = credential;
         _timeProvider = timeProvider;
+        _logger = logger ?? NullLogger<AzureAccessTokenCache>.Instance;
         _context = new TokenRequestContext(scopes);
     }
 
@@ -81,8 +98,10 @@ public sealed class AzureAccessTokenCache
                 return current.Token;
             }
 
+            var startedAt = Stopwatch.GetTimestamp();
             var fresh = await _credential.GetTokenAsync(_context, cancellationToken).ConfigureAwait(false);
             _token = fresh;
+            LogTokenRefreshed(_logger, _context.Scopes.Length, fresh.ExpiresOn, (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
             return fresh.Token;
         }
         finally
@@ -90,6 +109,9 @@ public sealed class AzureAccessTokenCache
             _refreshLock.Release();
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Refreshed Microsoft Entra access token for {ScopeCount} scope(s) in {ElapsedMs} ms (ExpiresOn:{ExpiresOn:O}).")]
+    private static partial void LogTokenRefreshed(ILogger logger, int scopeCount, DateTimeOffset expiresOn, long elapsedMs);
 
     private bool NeedsRefresh(AccessToken token)
     {

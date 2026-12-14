@@ -1,14 +1,17 @@
 using System.Globalization;
 using Azure;
 using Azure.Data.Tables;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NimBus.Core.Inbox;
 
 namespace NimBus.Inbox.AzureTables;
 
-internal sealed class AzureTableInbox(TableClient table) : IInboxStore
+internal sealed partial class AzureTableInbox(TableClient table, ILogger<AzureTableInbox>? logger = null) : IInboxStore
 {
     private const int PurgeLimit = 1000;
     private const string ExpiryPrefix = "E";
+    private readonly ILogger _logger = logger ?? NullLogger<AzureTableInbox>.Instance;
 
     public async Task<bool> HasProcessedAsync(string endpointId, string messageId, CancellationToken cancellationToken = default)
     {
@@ -76,8 +79,16 @@ internal sealed class AzureTableInbox(TableClient table) : IInboxStore
                 break;
         }
 
+        if (deleted > 0)
+        {
+            LogPurgedExpiredEntities(_logger, deleted, endpointId, table.Name);
+        }
+
         return deleted;
     }
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Purged {Count} expired Azure Table inbox receipt(s) for endpoint {EndpointId} from {TableName}.")]
+    private static partial void LogPurgedExpiredEntities(ILogger logger, int count, string endpointId, string tableName);
 
     private static bool IsMissingEntity(RequestFailedException ex) =>
         ex.Status == 404 && ex.ErrorCode is "ResourceNotFound" or "EntityNotFound";

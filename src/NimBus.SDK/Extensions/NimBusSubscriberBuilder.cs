@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using NimBus.Core.Events;
 using NimBus.Core.CircuitBreaker;
@@ -83,11 +84,13 @@ public class NimBusSubscriberBuilder
             Register = (provider, handlerProvider) =>
             {
                 var replyDispatcher = provider.GetRequiredService<IReplyDispatcher>();
+                var requestLogger = provider.GetService<ILoggerFactory>()?.CreateLogger<RequestJsonHandler<TRequest, TResponse>>();
                 handlerProvider.RegisterHandler(
                     eventTypeId,
                     (IServiceProvider? scopedProvider) => new RequestJsonHandler<TRequest, TResponse>(
                         (scopedProvider ?? provider).GetRequiredService<IRequestHandler<TRequest, TResponse>>(),
-                        replyDispatcher));
+                        replyDispatcher,
+                        requestLogger));
             }
         });
 

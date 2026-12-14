@@ -135,6 +135,8 @@ public sealed class AuditLogServiceTests
         Assert.IsTrue(scope.ContainsKey(nameof(MessageAuditEntity.AccessDenied)));
         Assert.IsTrue(scope.ContainsKey(nameof(MessageAuditEntity.Data)));
         Assert.IsTrue(scope.ContainsKey(nameof(MessageAuditEntity.EventId)));
+        Assert.IsTrue(scope.ContainsKey(NimBus.Core.Messages.MessageLogScope.EventIdKey));
+        Assert.AreEqual("evt-1", scope[NimBus.Core.Messages.MessageLogScope.EventIdKey]);
         Assert.IsTrue(scope.ContainsKey(nameof(MessageAuditEntity.EndpointId)));
     }
 
@@ -168,6 +170,47 @@ public sealed class AuditLogServiceTests
         var entity = store.Entries.Single().Entity;
         Assert.AreEqual("Auditor\r\nAuditType=Forged", entity.AuditorName, "the durable audit row keeps the original value");
         Assert.AreEqual("{\"a\":1}\n{\"b\":2}", entity.Data);
+    }
+
+    [TestMethod]
+    public async Task LogAuditAsync_and_MessageLogScope_emit_identical_namespaced_event_id_when_it_contains_line_breaks()
+    {
+        const string eventIdWithLineBreak = "evt-1\r\nforged";
+        var store = new CapturingStore();
+        var auditLogger = new RecordingLogger<AuditLogService>();
+        var sut = new AuditLogService(auditLogger, store);
+        var ctx = MakeContextWithClaims(("name", "Auditor"));
+
+        await sut.LogAuditAsync(MessageAuditType.Resubmit, ctx, eventId: eventIdWithLineBreak, endpointId: "ep-1");
+
+        var auditScope = (IReadOnlyDictionary<string, object?>)auditLogger.Records
+            .Single(r => r.Message == AuditLogService.StructuredLogMessage).Scope!;
+        var auditEventId = (string?)auditScope[NimBus.Core.Messages.MessageLogScope.EventIdKey];
+
+        var runtimeLogger = new RecordingLogger<AuditLogService>();
+        var messageContext = new NimBus.Testing.InMemoryMessageContext(
+            new NimBus.Core.Messages.Message
+            {
+                EventId = eventIdWithLineBreak,
+                EventTypeId = "OrderPlaced",
+                To = "ep-1",
+                From = "ep-0",
+                SessionId = "sess-1",
+                CorrelationId = "corr-1",
+                MessageId = "msg-1",
+                MessageType = NimBus.Core.Messages.MessageType.EventRequest,
+            },
+            new NimBus.Testing.InMemorySessionState());
+        using (NimBus.Core.Messages.MessageLogScope.BeginMessageScope(runtimeLogger, messageContext))
+        {
+            runtimeLogger.LogInformation("runtime");
+        }
+
+        var runtimeScope = (IReadOnlyList<KeyValuePair<string, object?>>)runtimeLogger.Records.Single().Scope!;
+        var runtimeEventId = (string?)runtimeScope.Single(kv => kv.Key == NimBus.Core.Messages.MessageLogScope.EventIdKey).Value;
+
+        Assert.AreEqual("evt-1\\r\\nforged", auditEventId);
+        Assert.AreEqual(auditEventId, runtimeEventId, "Audit and runtime scopes must emit the exact same NimBus.EventId representation");
     }
 
     // ───────── Store write failure is absorbed ─────────

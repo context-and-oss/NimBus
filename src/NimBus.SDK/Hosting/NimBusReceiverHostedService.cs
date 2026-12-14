@@ -629,48 +629,48 @@ public partial class NimBusReceiverHostedService : BackgroundService
         public int ErrorCount { get; }
     }
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Starting NimBus receiver for {Topic}/{Subscription} (MaxConcurrentSessions={MaxSessions}, PrefetchCount={PrefetchCount})")]
+    [LoggerMessage(EventId = 3001, Level = LogLevel.Information, Message = "Starting NimBus receiver for {Topic}/{Subscription} (MaxConcurrentSessions={MaxSessions}, PrefetchCount={PrefetchCount})")]
     private static partial void LogStartingNimBusReceiver(ILogger logger, string topic, string subscription, int maxSessions, int prefetchCount);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Pausing NimBus receiver for {Topic}/{Subscription}; endpoint circuit {EndpointId} opened. Reason: {Reason}")]
+    [LoggerMessage(EventId = 3002, Level = LogLevel.Warning, Message = "Pausing NimBus receiver for {Topic}/{Subscription}; endpoint circuit {EndpointId} opened. Reason: {Reason}")]
     private static partial void LogPausingNimBusReceiver(ILogger logger, string topic, string subscription, string endpointId, string reason);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Reconfiguring NimBus receiver for {Topic}/{Subscription}; endpoint circuit {EndpointId} changed from {FromState} to {ToState}")]
+    [LoggerMessage(EventId = 3003, Level = LogLevel.Information, Message = "Reconfiguring NimBus receiver for {Topic}/{Subscription}; endpoint circuit {EndpointId} changed from {FromState} to {ToState}")]
     private static partial void LogReconfiguringNimBusReceiver(ILogger logger, string topic, string subscription, string endpointId, CircuitState fromState, CircuitState toState);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Restarting NimBus receiver for {Topic}/{Subscription} after {ErrorCount} consecutive recoverable processor errors. RestartCount={RestartCount}, LastErrorSource={ErrorSource}")]
+    [LoggerMessage(EventId = 3004, Level = LogLevel.Warning, Message = "Restarting NimBus receiver for {Topic}/{Subscription} after {ErrorCount} consecutive recoverable processor errors. RestartCount={RestartCount}, LastErrorSource={ErrorSource}")]
     private static partial void LogRestartingNimBusReceiverForAfterConsecutive(ILogger logger, Exception exception, string topic, string subscription, int errorCount, int restartCount, ServiceBusErrorSource errorSource);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Stopping NimBus receiver for {Topic}/{Subscription}")]
+    [LoggerMessage(EventId = 3005, Level = LogLevel.Information, Message = "Stopping NimBus receiver for {Topic}/{Subscription}")]
     private static partial void LogStoppingNimBusReceiver(ILogger logger, string topic, string subscription);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Error while stopping NimBus receiver for {Topic}/{Subscription}")]
+    [LoggerMessage(EventId = 3006, Level = LogLevel.Warning, Message = "Error while stopping NimBus receiver for {Topic}/{Subscription}")]
     private static partial void LogErrorWhileStoppingNimBusReceiver(ILogger logger, Exception exception, string topic, string subscription);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Error while disposing NimBus receiver for {Topic}/{Subscription} after cancelled shutdown")]
+    [LoggerMessage(EventId = 3007, Level = LogLevel.Warning, Message = "Error while disposing NimBus receiver for {Topic}/{Subscription} after cancelled shutdown")]
     private static partial void LogErrorWhileDisposingNimBusReceiver(ILogger logger, Exception exception, string topic, string subscription);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Error while disposing NimBus receiver for {Topic}/{Subscription}")]
+    [LoggerMessage(EventId = 3008, Level = LogLevel.Warning, Message = "Error while disposing NimBus receiver for {Topic}/{Subscription}")]
     private static partial void LogErrorWhileDisposingNimBusReceiverFor2(ILogger logger, Exception exception, string topic, string subscription);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Timed out after {Timeout} while stopping or disposing NimBus receiver for {Topic}/{Subscription}; continuing processor recovery")]
+    [LoggerMessage(EventId = 3009, Level = LogLevel.Warning, Message = "Timed out after {Timeout} while stopping or disposing NimBus receiver for {Topic}/{Subscription}; continuing processor recovery")]
     private static partial void LogTimedOutAfterWhileStopping(ILogger logger, TimeSpan timeout, string topic, string subscription);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Host shutdown deadline reached before NimBus receiver for {Topic}/{Subscription} finished draining in-flight handlers; stopping and disposing the processor continue in the background")]
+    [LoggerMessage(EventId = 3010, Level = LogLevel.Warning, Message = "Host shutdown deadline reached before NimBus receiver for {Topic}/{Subscription} finished draining in-flight handlers; stopping and disposing the processor continue in the background")]
     private static partial void LogShutdownDeadlineReachedWhileDraining(ILogger logger, string topic, string subscription);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "NimBus receiver stop completed with an error after recovery stopped waiting for {Topic}/{Subscription}")]
+    [LoggerMessage(EventId = 3011, Level = LogLevel.Warning, Message = "NimBus receiver stop completed with an error after recovery stopped waiting for {Topic}/{Subscription}")]
     private static partial void LogNimBusReceiverStopCompleted(ILogger logger, Exception exception, string topic, string subscription);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "NimBus receiver disposal completed with an error after shutdown stopped waiting for {Topic}/{Subscription}")]
+    [LoggerMessage(EventId = 3012, Level = LogLevel.Warning, Message = "NimBus receiver disposal completed with an error after shutdown stopped waiting for {Topic}/{Subscription}")]
     private static partial void LogNimBusReceiverDisposalCompleted(ILogger logger, Exception exception, string topic, string subscription);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Error processing message. Source: {ErrorSource}, Namespace: {Namespace}, EntityPath: {EntityPath}")]
+    [LoggerMessage(EventId = 3013, Level = LogLevel.Error, Message = "Error processing message. Source: {ErrorSource}, Namespace: {Namespace}, EntityPath: {EntityPath}")]
     private static partial void LogErrorProcessingMessage(ILogger logger, Exception exception, ServiceBusErrorSource errorSource, string @namespace, string entityPath);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Dead-lettering a message from external ingress {Topic}/{Subscription} without processing it: {Rejection}. MessageId:{MessageId}, SessionId:{SessionId}")]
+    [LoggerMessage(EventId = 3014, Level = LogLevel.Warning, Message = "Dead-lettering a message from external ingress {Topic}/{Subscription} without processing it: {Rejection}. MessageId:{MessageId}, SessionId:{SessionId}")]
     private static partial void LogRejectedExternalIngressMessage(ILogger logger, string topic, string subscription, string messageId, string sessionId, string rejection);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "NimBus receiver for {Topic}/{Subscription} reads a topic other than endpoint {EndpointId}'s own and has no ExternalIngress allow-list. Every message a sender puts on that topic runs through the endpoint's full pipeline, including operator commands such as resubmit and skip. Set NimBusReceiverOptions.ExternalIngress to the event types the topic may deliver.")]
+    [LoggerMessage(EventId = 3015, Level = LogLevel.Warning, Message = "NimBus receiver for {Topic}/{Subscription} reads a topic other than endpoint {EndpointId}'s own and has no ExternalIngress allow-list. Every message a sender puts on that topic runs through the endpoint's full pipeline, including operator commands such as resubmit and skip. Set NimBusReceiverOptions.ExternalIngress to the event types the topic may deliver.")]
     private static partial void LogReceiverOnAnotherTopicHasNoAllowList(ILogger logger, string topic, string subscription, string endpointId);
 }

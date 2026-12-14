@@ -125,9 +125,9 @@ public sealed partial class InboxMiddleware : IEventContextHandler
                 identity.Value.MessageId,
                 CancellationToken.None);
         }
-        catch (Exception)
+        catch (Exception exception)
         {
-            throw _duplicateDetector.CreateStoreException(RecordOperation);
+            throw _duplicateDetector.CreateStoreException(RecordOperation, exception.GetType().Name);
         }
     }
 

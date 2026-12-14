@@ -10,6 +10,7 @@ using NimBus.Testing.Conformance;
 using NimBus.WebApp.Controllers.ApiContract;
 using NimBus.WebApp.ManagementApi;
 using NimBus.WebApp.Services;
+using NimBus.WebApp.Services.ApplicationInsights;
 using NimBus.WebApp.Services.Operations;
 
 namespace NimBus.WebApp.Tests;
@@ -181,6 +182,57 @@ public sealed class EventImplementationMissingEventTests
         Assert.AreNotEqual("{\"other\":1}", response.Value.MessageContent?.EventContent?.EventJson);
     }
 
+    [TestMethod]
+    public async Task Event_details_logs_ignores_entries_with_null_to_and_from_without_throwing()
+    {
+        var appInsights = new StubAppInsightsService(
+        [
+            new LogEntry { Text = "missing-dimensions", To = null, From = null },
+            new LogEntry { Text = "matching-to", To = "Crm", From = null },
+            new LogEntry { Text = "matching-from", To = null, From = "Crm" },
+        ]);
+        var sut = Create(appInsights: appInsights);
+
+        var response = await sut.GetEventDetailsLogsIdAsync("evt-1", "Crm");
+
+        Assert.IsNotNull(response.Value);
+        var texts = response.Value.Select(e => e.Text).ToList();
+        CollectionAssert.AreEqual(new[] { "matching-to", "matching-from" }, texts);
+    }
+
+    [TestMethod]
+    public async Task Event_details_logs_end_to_end_maps_audit_endpoint_id_and_excludes_other_endpoints()
+    {
+        var rawJson = """
+            {
+              "tables": [
+                {
+                  "columns": [
+                    { "name": "timestamp", "type": "datetime" },
+                    { "name": "message", "type": "string" },
+                    { "name": "severityLevel", "type": "int" },
+                    { "name": "customDimensions", "type": "dynamic" }
+                  ],
+                  "rows": [
+                    ["2026-12-14T10:00:00Z", "runtime-crm", "1", "{\"NimBus.EventId\":\"evt-1\",\"NimBus.To\":\"Crm\"}"],
+                    ["2026-12-14T10:01:00Z", "audit-crm", "1", "{\"NimBus.EventId\":\"evt-1\",\"EventId\":\"evt-1\",\"EndpointId\":\"Crm\"}"],
+                    ["2026-12-14T10:02:00Z", "audit-other", "1", "{\"NimBus.EventId\":\"evt-1\",\"EventId\":\"evt-1\",\"EndpointId\":\"Erp\"}"],
+                    ["2026-12-14T10:03:00Z", "no-endpoint", "1", "{\"NimBus.EventId\":\"evt-1\"}"]
+                  ]
+                }
+              ]
+            }
+            """;
+        var client = new HttpClient(new JsonHandler(rawJson)) { BaseAddress = new Uri("https://example.test/") };
+        var sut = Create(appInsights: new ApplicationInsightsService(client));
+
+        var response = await sut.GetEventDetailsLogsIdAsync("evt-1", "Crm");
+
+        Assert.IsNotNull(response.Value);
+        var texts = response.Value.Select(e => e.Text).ToList();
+        CollectionAssert.AreEqual(new[] { "runtime-crm", "audit-crm" }, texts);
+    }
+
     private static NimBus.MessageStore.MessageEntity Request(string messageId, string endpointId, string eventJson, DateTime enqueuedUtc) => new()
     {
         EventId = "evt-1",
@@ -204,11 +256,25 @@ public sealed class EventImplementationMissingEventTests
         Assert.AreEqual("Message not found", notFound.Value);
     }
 
-    private static EventImplementation Create(InMemoryMessageStore? store = null, IManagerClient? manager = null) =>
-        new(null!, new Catalog(), manager!, null!, NullLogger<EventImplementation>.Instance,
+    private static EventImplementation Create(InMemoryMessageStore? store = null, IManagerClient? manager = null, IApplicationInsightsService? appInsights = null) =>
+        new(appInsights!, new Catalog(), manager!, null!, NullLogger<EventImplementation>.Instance,
             store ?? new InMemoryMessageStore(), new Authorization(), null!, new DeferredMessageInspectorTests.FakeClient(), new Audit(), null!,
             new HttpContextAccessor { HttpContext = new DefaultHttpContext() }, PayloadRedactionTests.NewRedaction(),
             NimBus.Core.Messages.PII.NullEventJsonMasker.Instance);
+
+    private sealed class JsonHandler(string json) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(json) });
+    }
+
+    private sealed class StubAppInsightsService(IEnumerable<LogEntry> entries) : IApplicationInsightsService
+    {
+        public Task<IEnumerable<LogEntry>> GetLogs(string messageId, Microsoft.ApplicationInsights.DataContracts.SeverityLevel minimumLevel = Microsoft.ApplicationInsights.DataContracts.SeverityLevel.Information) =>
+            Task.FromResult(entries);
+        public Task<IEnumerable<LogEntry>> GetLogs(Filter filter) => Task.FromResult(entries);
+        public Task<IEnumerable<LatencyMetric>> GetLatencyMetrics(TimeSpan period) => Task.FromResult<IEnumerable<LatencyMetric>>([]);
+    }
 
     private sealed class Catalog : Platform { public Catalog() { AddEndpoint(new Crm()); } }
     private sealed class Crm : NimBus.Core.Endpoints.Endpoint { }

@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using NimBus.Core.Diagnostics;
 
 namespace NimBus.WebApp.Services.Heartbeat;
 
@@ -51,6 +52,7 @@ public sealed partial class HeartbeatBackgroundService : BackgroundService
     /// <param name="stoppingToken">Host shutdown token.</param>
     internal async Task RunOnceAsync(CancellationToken stoppingToken)
     {
+        using var _ = NimBusBackgroundJobTelemetry.BeginTick(NimBusBackgroundJobs.Heartbeat);
         try
         {
             using var scope = _scopeFactory.CreateScope();

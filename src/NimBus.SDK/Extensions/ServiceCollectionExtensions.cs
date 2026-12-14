@@ -465,7 +465,8 @@ public static class ServiceCollectionExtensions
             new EndpointCircuitBreaker(
                 endpoint,
                 serviceProvider.GetRequiredService<CircuitBreakerOptions>(),
-                serviceProvider.GetRequiredService<TimeProvider>()));
+                serviceProvider.GetRequiredService<TimeProvider>(),
+                serviceProvider.GetService<ILogger<EndpointCircuitBreaker>>()));
         services.TryAddSingleton<CircuitBreakerRecorderBehavior>();
 
         // Circuit breaking is a subscriber opt-in and must not require a separate
