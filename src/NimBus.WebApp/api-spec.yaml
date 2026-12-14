@@ -6388,6 +6388,18 @@ components:
         comment:
           type: string
           nullable: true
+        reported:
+          type: boolean
+          nullable: true
+          description: >-
+            For a reportEvent audit: true when the event was marked reported, false when
+            the marker was cleared. Absent for every other audit type.
+        ticketId:
+          type: string
+          nullable: true
+          description: >-
+            For a reportEvent audit that marked the event reported: the ticket id the
+            operator entered, if any. Absent for every other audit type.
     ReportEventRequest:
       title: ReportEventRequest
       type: object

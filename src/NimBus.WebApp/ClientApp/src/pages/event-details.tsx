@@ -11,6 +11,7 @@ import { Button } from "components/ui/button";
 import BlockedListing from "components/event-details/blocked-listing";
 import AuditListing from "components/event-details/audit-listing";
 import FlowTimeline from "components/event-details/flow-timeline";
+import { useEndpointTicketLinkTemplate } from "hooks/app-status";
 import EventActions from "components/event-details/event-actions";
 import {
   formatMoment,
@@ -90,6 +91,7 @@ const EventDetails = (props: EventDetailsProps) => {
   const [eventTypes, setEventTypes] = useState<api.EventType[]>([]);
   const [histories, setHistories] = useState<api.Message[]>([]);
   const [audits, setAudits] = useState<api.MessageAudit[]>([]);
+  const ticketLinkTemplate = useEndpointTicketLinkTemplate(params.endpointId);
   const [blockedEvents, setBlockedEvents] = useState<BlockedEvent[]>([]);
   const [blockedTotal, setBlockedTotal] = useState<number>(0);
   // Bumped whenever an action writes a new audit row. The Audit tab fetches
@@ -426,7 +428,12 @@ const EventDetails = (props: EventDetailsProps) => {
         count: histories.length + audits.length,
         isEnabled: histories.length > 0,
         content: (
-          <FlowTimeline messages={histories} audits={audits} key="Flow" />
+          <FlowTimeline
+            messages={histories}
+            audits={audits}
+            ticketLinkTemplate={ticketLinkTemplate}
+            key="Flow"
+          />
         ),
       },
       {
