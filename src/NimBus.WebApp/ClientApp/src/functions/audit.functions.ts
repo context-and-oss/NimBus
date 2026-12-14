@@ -12,3 +12,17 @@ export function formatAuditType(type: string | undefined): string {
   const words = camel.replace(/([A-Z])/g, " $1").toLowerCase().trim();
   return words[0].toUpperCase() + words.slice(1);
 }
+
+// The action an event-timeline audit entry shows. A reportEvent row says which way
+// the marker went; rows written before the server returned `reported` (and rows an
+// erasure redacted) fall back to the generic label.
+export function formatTimelineAuditLabel(
+  type: string | undefined,
+  reported: boolean | undefined,
+): string {
+  if (type?.toLowerCase() === "reportevent") {
+    if (reported === true) return "Marked reported";
+    if (reported === false) return "Report cleared";
+  }
+  return formatAuditType(type);
+}

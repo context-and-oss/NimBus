@@ -4,10 +4,15 @@ import { messageTypeKey } from "functions/message-type.functions";
 import * as api from "api-client";
 import { formatMoment } from "functions/endpoint.functions";
 import { prettyJson } from "lib/format-json";
+import { formatTimelineAuditLabel } from "functions/audit.functions";
+import { ticketUrl } from "functions/reported.functions";
+import { Badge } from "components/ui/badge";
 
 interface FlowTimelineProps {
   messages: api.Message[];
   audits: api.MessageAudit[];
+  /** The endpoint's ticket deep-link template; a reported ticket renders as plain text without it. */
+  ticketLinkTemplate?: string;
 }
 
 interface TimelineEntry {
@@ -22,6 +27,8 @@ interface TimelineEntry {
   eventContent?: string;
   auditorName?: string;
   comment?: string;
+  reported?: boolean;
+  ticketId?: string;
   messageId?: string;
 }
 
@@ -49,7 +56,7 @@ function getMessageColor(messageType: string | undefined) {
   return MESSAGE_COLORS[messageTypeKey(messageType ?? "")] ?? { bg: "bg-gray-50 dark:bg-zinc-900/40", border: "border-gray-200 dark:border-zinc-700", dot: "bg-gray-400", label: messageType ?? "Unknown" };
 }
 
-export default function FlowTimeline({ messages, audits }: FlowTimelineProps) {
+export default function FlowTimeline({ messages, audits, ticketLinkTemplate }: FlowTimelineProps) {
   const entries = React.useMemo(() => {
     const items: TimelineEntry[] = [];
 
@@ -81,6 +88,8 @@ export default function FlowTimeline({ messages, audits }: FlowTimelineProps) {
         auditType: audit.auditType,
         auditorName: audit.auditorName,
         comment: audit.comment,
+        reported: audit.reported ?? undefined,
+        ticketId: audit.ticketId ?? undefined,
       });
     }
 
@@ -111,10 +120,11 @@ export default function FlowTimeline({ messages, audits }: FlowTimelineProps) {
                 <div className="flex items-center gap-2 text-xs text-muted-foreground">
                   <span className="font-mono">{formatMoment(moment(entry.timestamp))}</span>
                   <span className="font-semibold text-sky-700">
-                    {entry.auditType === "comment" ? "Comment" : entry.auditType}
+                    {formatTimelineAuditLabel(entry.auditType, entry.reported)}
                   </span>
                   {entry.auditorName && <span>by {entry.auditorName}</span>}
                 </div>
+                {entry.ticketId && <TicketReference ticketId={entry.ticketId} template={ticketLinkTemplate} />}
                 {entry.comment && (
                   <p className="text-sm mt-1 text-sky-900">{entry.comment}</p>
                 )}
@@ -175,5 +185,26 @@ export default function FlowTimeline({ messages, audits }: FlowTimelineProps) {
         );
       })}
     </div>
+  );
+}
+
+function TicketReference({ ticketId, template }: { ticketId: string; template?: string }) {
+  const href = ticketUrl(template, ticketId);
+  const chip = (
+    <Badge variant="info" size="sm" withDot={false} className="font-mono">
+      {ticketId}
+    </Badge>
+  );
+  return (
+    <p className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+      <span>Ticket</span>
+      {href ? (
+        <a href={href} target="_blank" rel="noopener noreferrer" title={`Open ${ticketId}`}>
+          {chip}
+        </a>
+      ) : (
+        chip
+      )}
+    </p>
   );
 }
