@@ -23,11 +23,28 @@ Deploy the platform into your own environment and integrate applications through
 
 ## Try locally
 
-Start with the [CRM/ERP sample](samples/CrmErpDemo/README.md#running-locally--sql-server-default) (full showcase) or the slim [Getting Started](docs/getting-started.md#7-run-with-aspire) stack. Both run the NimBus Service Bus emulator and SQL Server locally by default, without an Azure account.
+Check your workstation prerequisites and scaffold a ready-to-run local solution (built on `AddNimBus()` with the Service Bus emulator, SQL Server, Resolver, WebApp, and a sample publisher/subscriber) without cloning NimBus:
 
-You need the .NET 10 SDK, Node.js 22+, a running Docker-compatible container runtime, the [Aspire CLI](https://aspire.dev/get-started/install-cli/) (matching the AppHost's Aspire version), and Azure Functions Core Tools v4 (for the local Functions-hosted Resolver and ERP adapter). Trust the ASP.NET Core dev certificate once with `dotnet dev-certs https --trust`. The sample guide includes the startup commands.
+```shell
+dnx Akaule.NimBus.CommandLine -- doctor --local
+dnx Akaule.NimBus.CommandLine -- init Acme.Orders
+dotnet run --project Acme.Orders/src/Acme.Orders.AppHost
+```
 
-Create an account in CRM, follow it into ERP, then explore its message history in the management WebApp. The demo video shows the failure and recovery workflow.
+Or clone this repository and run the [CRM/ERP sample](samples/CrmErpDemo/README.md#running-locally--sql-server-default) (full showcase) or the slim [Getting Started](docs/getting-started.md#7-run-with-aspire) stack. Both run the NimBus Service Bus emulator and SQL Server locally by default, without an Azure account.
+
+You need the .NET 10 SDK, a running Docker-compatible container runtime, and a trusted HTTPS dev certificate (`dotnet dev-certs https --trust`). Cloning and running the in-repo samples from source also uses Node.js 22+, the [Aspire CLI](https://aspire.dev/get-started/install-cli/) (matching the AppHost's Aspire version), and Azure Functions Core Tools v4 (for the local Functions-hosted Resolver and ERP adapter).
+
+## Deploy to Azure
+
+Run the preflight check and guided setup — no repository clone needed:
+
+```shell
+dnx Akaule.NimBus.CommandLine -- doctor --azure
+dnx Akaule.NimBus.CommandLine -- setup
+```
+
+Interactive `nb setup` creates the resource group, registers required Azure providers, optionally provisions a starter VNet with delegated subnets for Azure SQL Server, deploys the Resolver and WebApp, and configures secretless Microsoft Entra ID sign-in (Managed Identity Federated Identity Credential) so the WebApp is immediately ready to open. See [Deployment](docs/deployment.md) for non-interactive flags and CI/CD pipelines.
 
 ## Build an integration
 

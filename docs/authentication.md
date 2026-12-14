@@ -340,8 +340,9 @@ configured):
 | `AzureAd:TenantId` | yes | Tenant GUID |
 | `AzureAd:ClientId` | yes | App-registration client ID — the trigger for the Entra branch |
 | `AzureAd:Domain` | yes | `<tenant>.onmicrosoft.com` |
-| `AzureAd:CallbackPath` | yes | Typically `/signin-oidc` |
-| `AzureAd:ClientSecret` | conditional | Confidential client; can be replaced by a federated credential |
+| `AzureAd:CallbackPath` | yes | `/.auth/login/aad/callback` (matches `appsettings.json`) |
+| `AzureAd:ClientCredentials:0:SourceType` | recommended | Set to `SignedAssertionFromManagedIdentity` with a Managed Identity Federated Identity Credential on the Entra app registration for secretless OIDC (configured automatically by `nb auth entra` and `nb setup --auth entra-auto`). |
+| `AzureAd:ClientSecret` | conditional | Confidential client secret; unnecessary when using `SignedAssertionFromManagedIdentity`. |
 
 When no provider is configured (no local-dev bypass, no Identity and an
 empty `AzureAd:ClientId`), the WebApp refuses to start with
