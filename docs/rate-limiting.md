@@ -14,12 +14,21 @@ Exceeding a limit returns **HTTP 429**.
 |---|---|---|---|---|
 | `nimbus-global` | every `/api/*` route, ahead of the policies below | Fixed window | 600 per 60 s | signed-in user, else the verified agent key or dashboard token, else client IP |
 | `nimbus-agent-receive` | `GET /api/v1/agent/receive` | Concurrency | 20 permits + 5 queued | nothing (global) |
-| `nimbus-admin` | every `/api/v1/admin/*` route | Fixed window | 60 per 60 s | user id |
+| `nimbus-admin` | every `/api/v1/admin/*` route except the Settings reads below | Fixed window | 60 per 60 s | user id |
 | `nimbus-search` | `POST /api/v1/messages/search`, `POST /api/v1/audits/search` | Fixed window | 120 per 60 s | user id |
 | `nimbus-alert-rule-preview` | `POST /api/v1/endpoint/{endpointId}/alert-rules/preview` | Fixed window | 10 per 60 s | user id |
 | `nimbus-login` | `POST /account/login`, `POST /account/forgot-password`, `POST /account/reset-password` (one shared budget) | Fixed window | 50 per 300 s | client IP |
 | `nimbus-intelligence` | `POST /api/v1/integration-intelligence/failures/{eventId}/{messageId}/classification` | Fixed window | 10 per 60 s | user id |
 | `nimbus-mcp` | `/mcp` (operator MCP endpoint, when enabled) | Fixed window | 60 per 60 s | tenant + client application + user |
+
+The Settings page reads every feature's state on each load and on each switch between features,
+and the agent-key anomaly report is polled on every page. Those reads are cheap, so they sit under
+`nimbus-global` only, not `nimbus-admin`: `GET` on `admin/platform-config`,
+`admin/heartbeat/settings`, `admin/heartbeat/overview`, `admin/audit/settings`,
+`admin/mcp/settings`, `admin/failure-intelligence`, `admin/agent-keys`,
+`admin/agent-keys/anomalies`, `admin/dashboard-tokens` and `admin/simulation`. Every admin write,
+and every admin read that scans Service Bus, the message store or Azure (the previews, dead-letter
+peeks, `admin/mcp/activity` and `admin/cost/summary`), stays on `nimbus-admin`.
 
 The operator MCP tools that change a message (resubmit, skip, report, classify) are further limited
 to 5 per 60 s per tenant, client application and user (`RateLimiting:McpMutations`). Every tool
