@@ -1,4 +1,5 @@
 #pragma warning disable CA1707, CA2007
+using System.IO.Compression;
 using System.Text.Json;
 using NimBus.CommandLine;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -63,9 +64,30 @@ public sealed class PlatformAppSettingsTests
         Assert.DoesNotContain(call => call.Contains("asp-acme-test-core-avk", StringComparison.Ordinal), az.Calls);
     }
 
+    [TestMethod]
+    public async Task DeployingWithALocalPlatformAssembly_StagesAssemblyAndSetsPlatformAppSettings()
+    {
+        var az = new RecordingAzureCli();
+        var assemblyPath = typeof(PlatformAppSettingsTests).Assembly.Location;
+        var platformPackage = PlatformPackage.FromAssembly(assemblyPath, nameof(PublicLoaderTestPlatform));
+        var service = new AppDeploymentService(az, new StubArtifacts(createValidZip: true), platformPackage);
+
+        await service.DeployAsync(Options, CancellationToken.None);
+
+        var settingsCall = Assert.ContainsSingle(call => call.Contains("appsettings", StringComparison.Ordinal), az.Calls);
+        Assert.Contains("set", settingsCall, StringComparison.Ordinal);
+        Assert.Contains($"NimBus__PlatformType={typeof(PublicLoaderTestPlatform).FullName}", settingsCall, StringComparison.Ordinal);
+        Assert.Contains($"NimBus__PlatformAssembly={Path.GetFileName(assemblyPath)}", settingsCall, StringComparison.Ordinal);
+    }
+
     private sealed class StubArtifacts : IDeploymentArtifactSource
     {
-        private readonly string _zip = CreateEmptyFile();
+        private readonly string _zip;
+
+        public StubArtifacts(bool createValidZip = false)
+        {
+            _zip = createValidZip ? CreateValidZipFile() : CreateEmptyFile();
+        }
 
         public Task<string> GetResolverZipAsync(CancellationToken cancellationToken) => Task.FromResult(_zip);
 
@@ -78,6 +100,16 @@ public sealed class PlatformAppSettingsTests
             var path = Path.Combine(Path.GetTempPath(), "NimBusTests", $"{Guid.NewGuid():N}.zip");
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllBytes(path, Array.Empty<byte>());
+            return path;
+        }
+
+        private static string CreateValidZipFile()
+        {
+            var path = Path.Combine(Path.GetTempPath(), "NimBusTests", $"{Guid.NewGuid():N}.zip");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            using var archive = ZipFile.Open(path, ZipArchiveMode.Create);
+            using var entry = new StreamWriter(archive.CreateEntry("NimBus.WebApp.dll").Open());
+            entry.Write("placeholder");
             return path;
         }
     }

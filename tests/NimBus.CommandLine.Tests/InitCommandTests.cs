@@ -63,10 +63,15 @@ public class InitCommandTests
             Assert.IsTrue(File.Exists(Path.Combine(_tempDir, rel)), $"Expected generated file '{rel}' to exist.");
         }
 
+        var appHostCsproj = File.ReadAllText(Path.Combine(_tempDir, "src", "Acme.Orders.AppHost", "Acme.Orders.AppHost.csproj"));
+        Assert.Contains("Aspire.Hosting.Azure.AppContainers", appHostCsproj, StringComparison.Ordinal);
+
         var appHostProgram = File.ReadAllText(Path.Combine(_tempDir, "src", "Acme.Orders.AppHost", "Program.cs"));
+        Assert.Contains("builder.AddAzureContainerAppEnvironment(\"aca\")", appHostProgram, StringComparison.Ordinal);
         Assert.Contains("builder.AddNimBus<OrdersPlatform>(\"nimbus\")", appHostProgram, StringComparison.Ordinal);
         Assert.Contains(".WithMcp()", appHostProgram, StringComparison.Ordinal);
         Assert.Contains("nimbus.AddEndpoint(\"publisher\"", appHostProgram, StringComparison.Ordinal);
+        Assert.Contains(".WithExternalHttpEndpoints()", appHostProgram, StringComparison.Ordinal);
         Assert.Contains("nimbus.AddEndpoint(\"subscriber\"", appHostProgram, StringComparison.Ordinal);
 
         var workflow = File.ReadAllText(Path.Combine(_tempDir, ".github", "workflows", "deploy-nimbus.yml"));
@@ -80,6 +85,7 @@ public class InitCommandTests
 
         var readme = File.ReadAllText(Path.Combine(_tempDir, "README.md"));
         Assert.Contains("aspire run", readme, StringComparison.Ordinal);
+        Assert.Contains("aspire deploy", readme, StringComparison.Ordinal);
         Assert.DoesNotContain("aspire run --project", readme, StringComparison.Ordinal);
     }
 

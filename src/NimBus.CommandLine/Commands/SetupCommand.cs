@@ -220,11 +220,18 @@ internal static class SetupCommand
                         throw new InvalidOperationException($"Environment variable '{DeploymentSecrets.IdentityAdminPasswordEnvironmentVariable}' is required when --identity-admin-email is set.");
                 }
 
+                if (!string.IsNullOrWhiteSpace(effectivePackage) && setupAssembly.HasValue())
+                {
+                    throw new CommandException("--assembly and --platform-package cannot be combined. Pass one or the other.");
+                }
+
                 var setupPlatformPackage = !string.IsNullOrWhiteSpace(effectivePackage)
                     ? await PlatformPackage.ResolveAsync(PlatformHttpClient, effectivePackage!, effectiveFeed, setupPlatform.Value(), cancellationToken).ConfigureAwait(false)
-                    : null;
+                    : setupAssembly.HasValue()
+                        ? PlatformPackage.FromAssembly(setupAssembly.Value()!, setupPlatform.Value())
+                        : null;
                 var setupPlatformFactory = setupPlatformPackage?.CreateFactory()
-                    ?? PlatformLoader.CreateFactory(setupAssembly.Value(), setupPlatform.Value());
+                    ?? PlatformLoader.CreateFactory(null, setupPlatform.Value());
                 var infra = new InfrastructureDeployer(context, az);
                 var topology = new ServiceBusTopologyProvisioner(az, setupPlatformFactory);
                 var apps = new AppDeploymentService(az, DeploymentArtifactSource.Create(

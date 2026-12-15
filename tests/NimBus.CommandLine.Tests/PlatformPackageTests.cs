@@ -123,6 +123,56 @@ public sealed class PlatformPackageTests
         Assert.Contains(PlatformPackage.FeedEnvironmentVariable, exception.Message, StringComparison.Ordinal);
     }
 
+    [TestMethod]
+    public void FromAssembly_LoadsLocalPlatformAssembly_ForTopologyAndWebAppStaging()
+    {
+        var assemblyPath = typeof(PlatformPackageTests).Assembly.Location;
+
+        var package = PlatformPackage.FromAssembly(assemblyPath, nameof(PublicLoaderTestPlatform));
+
+        Assert.AreEqual(Path.GetFullPath(assemblyPath), package.PrimaryAssemblyPath);
+        Assert.AreEqual(1, package.AssemblyPaths.Count);
+        Assert.AreEqual(typeof(PublicLoaderTestPlatform).FullName, package.PlatformTypeName);
+        Assert.IsExactInstanceOfType<PublicLoaderTestPlatform>(package.CreateFactory()());
+    }
+
+    [TestMethod]
+    public void FromAssembly_MissingFile_ThrowsCommandException()
+    {
+        var missing = Path.Combine(NewCacheRoot(), "DoesNotExist.Contracts.dll");
+
+        var ex = Assert.ThrowsExactly<CommandException>(() => PlatformPackage.FromAssembly(missing));
+        Assert.Contains("Platform assembly not found", ex.Message, StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void FromAssembly_AssemblyWithoutPlatformType_ThrowsCommandException()
+    {
+        // System.Text.Json has no IPlatform implementation.
+        var nonPlatformAssembly = typeof(System.Text.Json.JsonDocument).Assembly.Location;
+
+        var ex = Assert.ThrowsExactly<CommandException>(() => PlatformPackage.FromAssembly(nonPlatformAssembly));
+        Assert.Contains("Could not load an IPlatform implementation", ex.Message, StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task SetupCommand_RejectsBothAssemblyAndPlatformPackage()
+    {
+        var app = CliApplicationFactory.Create();
+
+        var ex = await Assert.ThrowsExactlyAsync<CommandException>(() => app.ExecuteAsync(
+        [
+            "setup",
+            "--solution-id", "acme",
+            "--environment", "dev",
+            "--resource-group", "rg-acme-dev",
+            "--assembly", typeof(PlatformPackageTests).Assembly.Location,
+            "--platform-package", "Acme.Contracts@1.0.0",
+        ]));
+
+        Assert.Contains("--assembly and --platform-package cannot be combined", ex.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>Isolated cache per call — a shared one would let one test's package
     /// satisfy another's download and hide what is actually being resolved.</summary>
     private string NewCacheRoot()
