@@ -17,10 +17,10 @@ jobs:
     env:
       NIMBUS_SBEMULATOR_TEST_CS: ${{ secrets.NIMBUS_SBEMULATOR_COMPAT_CS }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 10.0.x
+          global-json-file: global.json
       - run: dotnet restore tests/NimBus.ServiceBusEmulator.Tests/NimBus.ServiceBusEmulator.Tests.csproj
       - name: Run common fidelity tests against Azure Service Bus
         run: >-

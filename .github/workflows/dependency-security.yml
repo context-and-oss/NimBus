@@ -47,17 +47,17 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           token: ${{ secrets.DEPS_PR_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 10.0.x
+          global-json-file: global.json
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
 
@@ -105,13 +105,12 @@ jobs:
         run: |
           # Release matches the CI configuration, where TreatWarningsAsErrors is on and a
           # dependency bump can surface a compiler error that Debug hides.
-          # Projects outside a solution (e.g. src/NimBus.Manager) are still covered at
-          # restore level by the re-scan below, which restores every tracked project.
+          # Projects outside a solution (e.g. deploy/package/NimBus.Deploy.csproj) are still
+          # covered at restore level by the re-scan below, which restores every tracked project.
           set -e
           # Two AppHosts set AspireUseCliBundle and would otherwise race to set the bundle up
-          # during the parallel build (ASPIRE009); see dotnet.yml. Keep the version in step
-          # with the Aspire.Hosting.AppHost package.
-          dotnet dnx --yes aspire.cli@17.0.0 -- setup --install-path "$HOME/.aspire"
+          # during the parallel build (ASPIRE009); see the script for the version.
+          .github/scripts/setup-aspire.sh
           for solution in $(git ls-files '*.sln' '*.slnx'); do
             echo "::group::dotnet build $solution"
             dotnet build "$solution" --configuration Release
@@ -208,7 +207,7 @@ jobs:
 
       - name: Upload the audit reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dependency-audit
           path: |

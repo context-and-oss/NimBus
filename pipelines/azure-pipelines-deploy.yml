@@ -143,7 +143,7 @@ steps:
     displayName: Setup .NET 10
     inputs:
       packageType: sdk
-      version: 10.0.x
+      useGlobalJson: true
 
   - task: NodeTool@0
     displayName: Setup Node.js 22
