@@ -37,9 +37,17 @@ public class NimBusReceiverOptions
     public TimeSpan MaxAutoLockRenewalDuration { get; set; } = TimeSpan.FromMinutes(5);
 
     /// <summary>
-    /// How long an idle session receiver waits before moving to another session. Default: 30 seconds.
+    /// How long a session receiver waits for the next message on a drained session before it
+    /// releases the session and takes another one. Default: 1 second.
     /// </summary>
-    public TimeSpan SessionIdleTimeout { get; set; } = TimeSpan.FromSeconds(30);
+    /// <remarks>
+    /// An event without a session key gets a session of its own, so most sessions hold a single
+    /// message, and each one keeps its slot for this long after its last message. With short
+    /// sessions, throughput is therefore about <see cref="MaxConcurrentSessions"/> / (handler time
+    /// + this timeout). Raise it only for long-lived sessions whose messages arrive further apart
+    /// than this, where holding the session is cheaper than accepting it again.
+    /// </remarks>
+    public TimeSpan SessionIdleTimeout { get; set; } = TimeSpan.FromSeconds(1);
 
     /// <summary>
     /// Number of messages fetched into memory ahead of processing. Default: 0 (disabled).
