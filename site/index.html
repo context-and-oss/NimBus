@@ -100,21 +100,29 @@
             <p class="eyebrow">Interactive demo</p>
             <h2>One account hits an error.<br />The others keep moving.</h2>
             <p>The ERP was offline when your CRM sent a new customer. Two updates arrived before the customer could be created.</p>
-            <p>NimBus holds those updates in the same account’s session at the ERP. Other sessions can continue.</p>
-            <p><b>The ERP is back online.</b> Resubmitting the failed message creates the customer, then applies both updates in order.</p>
+            <p>NimBus holds those updates in the same account’s session at the ERP. Other sessions keep moving.</p>
+            <p><b>The ERP is back online</b>, and account #1043 has already gone through. Resubmitting the failed message creates the customer for account #1042, then applies both updates in order.</p>
             <noscript><p><a href="#demo-video">Watch the recovery walkthrough</a> or enable JavaScript to try it here.</p></noscript>
             <a href="demo/">Explore the full order simulation →</a>
           </div>
           <div class="console" role="region" aria-label="Account recovery">
             <div class="route">CRM <span>→</span> ERP <small>Simulation</small></div>
-            <h3>Account #1042</h3>
-            <ol>
+            <h3 id="blocked-account">Account #1042</h3>
+            <ol aria-labelledby="blocked-account">
               <li>Create customer <strong>Failed</strong></li>
               <li>Update name <strong>Waiting</strong></li>
               <li>Update tax ID <strong>Waiting</strong></li>
             </ol>
             <p role="status">Connection refused. Two updates are waiting.</p>
             <button type="button" class="button" hidden>Resubmit message</button>
+            <h3 id="other-account" class="meanwhile">
+              <small>Meanwhile</small>
+              Account #1043
+            </h3>
+            <ol aria-labelledby="other-account">
+              <li>Create customer <strong class="complete">Completed</strong></li>
+              <li>Update name <strong class="complete">Completed</strong></li>
+            </ol>
           </div>
         </div>
       </section>

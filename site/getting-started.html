@@ -25,17 +25,21 @@
     <a class="skip" href="#main">Skip to content</a>
     <nav aria-label="Main navigation">
       <div class="wrap">
-        <a class="brand" href="./">NimBus</a>
+        <a class="brand" href="./"><img src="favicon.svg" width="32" height="32" alt="" />NimBus</a>
         <div class="links">
-          <a href="platform.html">How it works</a
-          ><a href="features.html">Features</a
-          ><a href="getting-started.html" aria-current="page">Try locally</a
-          ><a href="docs/">Docs</a
-          ><a href="https://github.com/context-and-oss/NimBus">GitHub</a>
+          <a href="./#use-cases">Use cases</a>
+          <a href="platform.html">How it works</a>
+          <a href="features.html">Features</a>
+          <a href="./#agents">Agents</a>
+          <a href="docs/">Docs</a>
+        </div>
+        <div class="tools">
+          <a href="https://github.com/context-and-oss/NimBus">GitHub <span aria-hidden="true">↗</span></a>
+          <a class="button" href="getting-started.html" aria-current="page">Try locally</a>
         </div>
       </div>
     </nav>
-    <main id="main">
+    <main id="main" class="guide">
       <header>
         <div class="wrap">
           <div class="eyebrow">Try locally</div>
@@ -45,25 +49,44 @@
             management WebApp together. The sample defaults to the NimBus
             Service Bus emulator and SQL Server; no Azure account is required.
           </p>
+          <div class="jump">
+            <a href="#sample">Run the CRM and ERP sample</a>
+            <a href="#own-project">Start your own project</a>
+          </div>
         </div>
       </header>
-      <section>
+      <section id="sample">
         <div class="wrap">
           <h2>1. Prepare your machine</h2>
           <ul>
             <li>.NET 10 SDK and Git.</li>
             <li>
-              The
-              <a href="https://aspire.dev/get-started/install-cli/"
-                >Aspire CLI</a
-              >, for example <code>dotnet tool install -g Aspire.Cli</code>.
-            </li>
-            <li>Node.js 22+ for the CRM, ERP, and management frontends.</li>
-            <li>
               A running Docker-compatible container runtime for SQL Server and
               local storage resources.
             </li>
+            <li>
+              The
+              <a href="https://aspire.dev/get-started/install-cli/"
+                >Aspire CLI</a
+              >
+              at the sample’s Aspire version:
+              <code>dotnet tool install -g Aspire.Cli --version 17.0.0</code>.
+            </li>
+            <li>
+              A trusted HTTPS development certificate:
+              <code>dotnet dev-certs https --trust</code>.
+            </li>
+            <li>Node.js 22+ for the CRM, ERP, and management frontends.</li>
+            <li>
+              Azure Functions Core Tools v4 (<code>func</code>) for the
+              Resolver and the adapters that run as Azure Functions.
+            </li>
           </ul>
+          <p>
+            The NimBus CLI checks the SDK, the container runtime, the Aspire CLI
+            and the certificate for you:
+          </p>
+          <pre><code>dnx Akaule.NimBus.CommandLine -- doctor --local</code></pre>
           <p>
             Use the default emulator and SQL configuration below. If you
             previously set <code>NIMBUS_SB_EMULATOR</code> or
@@ -71,16 +94,15 @@
           </p>
           <h2>2. Clone and run</h2>
           <p>
-            From a terminal, install the sample’s frontend dependencies and
-            launch its Aspire AppHost:
+            From a terminal, clone the repository and start the sample’s Aspire
+            AppHost:
           </p>
           <pre><code>git clone https://github.com/context-and-oss/NimBus.git
 cd NimBus
-npm --prefix samples/CrmErpDemo/Crm.Web install
-npm --prefix samples/CrmErpDemo/Erp.Web install
 aspire run --apphost samples/CrmErpDemo/CrmErpDemo.AppHost/CrmErpDemo.AppHost.csproj</code></pre>
           <p>
-            The first build downloads dependencies and container images. Open
+            The first start takes a while: Aspire builds the projects, installs
+            the frontends’ npm packages and downloads container images. Open
             the Aspire dashboard with the login link printed in the terminal.
             Wait for
             <code>provisioner</code> to finish and the application resources to
@@ -90,6 +112,17 @@ aspire run --apphost samples/CrmErpDemo/CrmErpDemo.AppHost/CrmErpDemo.AppHost.cs
             The emulator supports the sample’s messaging surface for local
             development. It is not a production broker or a substitute for
             testing against Azure Service Bus.
+          </p>
+          <p>
+            To use a real namespace with the sample, set
+            <code>NIMBUS_SB_EMULATOR=false</code> and configure its
+            <code>ConnectionStrings:servicebus</code> user secret. Cosmos DB is
+            optional; the
+            <a
+              href="https://github.com/context-and-oss/NimBus/blob/master/samples/CrmErpDemo/README.md#storage-provider"
+              >sample guide</a
+            >
+            covers selecting it explicitly.
           </p>
         </div>
       </section>
@@ -133,9 +166,28 @@ aspire run --apphost samples/CrmErpDemo/CrmErpDemo.AppHost/CrmErpDemo.AppHost.cs
           </p>
         </div>
       </section>
-      <section>
+      <section id="own-project">
         <div class="wrap">
-          <h2>Build your own integration</h2>
+          <h2>Start your own project</h2>
+          <p>
+            You don’t need this repository to build an integration. The NimBus
+            CLI creates a solution with a contracts project, a sample publisher
+            and subscriber, and an Aspire AppHost that runs the emulator, SQL
+            Server, the Resolver and the WebApp:
+          </p>
+          <pre><code>dnx Akaule.NimBus.CommandLine -- init Acme.Orders
+cd Acme.Orders
+aspire run</code></pre>
+          <p>
+            It needs the .NET 10 SDK, a container runtime and the development
+            certificate. Without the Aspire CLI, run
+            <code>dotnet run --project src/Acme.Orders.AppHost</code> instead.
+            The <a href="docs/cli#nb-init">CLI reference</a> lists the options,
+            such as generating a deployment pipeline.
+          </p>
+          <p>
+            To add NimBus to a service you already have, install the SDK:
+          </p>
           <pre><code>dotnet add package Akaule.NimBus.SDK</code></pre>
           <p>
             Follow
@@ -145,12 +197,6 @@ aspire run --apphost samples/CrmErpDemo/CrmErpDemo.AppHost/CrmErpDemo.AppHost.cs
             >
             to define events, register handlers, and configure receiver hosting
             for a .NET Worker or Azure Function.
-          </p>
-          <p>
-            To use a real namespace with the sample, set
-            <code>NIMBUS_SB_EMULATOR=false</code> and configure its
-            <code>ConnectionStrings:servicebus</code> user secret. Cosmos DB is
-            optional; the sample guide covers selecting it explicitly.
           </p>
           <p>
             Ready to deploy? The

@@ -2,7 +2,8 @@
 const panel = document.querySelector("#recovery .console");
 const action = panel.querySelector("button");
 const statusLine = panel.querySelector('[role="status"]');
-const states = [...panel.querySelectorAll("li strong")];
+// Only the blocked account's list replays. The other account is already done.
+const states = [...panel.querySelector("ol").querySelectorAll("strong")];
 const initialStates = states.map(state => state.textContent);
 const initialMessage = statusLine.textContent;
 const initialAction = action.textContent;

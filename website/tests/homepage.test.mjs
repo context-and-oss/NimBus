@@ -20,14 +20,20 @@ async function homepage(t, options) {
 test("recover a CRM account and replay its waiting changes using the keyboard", async t => {
   const page = await homepage(t, { reducedMotion: "reduce" });
   const demo = page.getByRole("region", { name: "Account recovery" });
-  const states = demo.locator("li strong");
+  const states = demo.getByRole("list", { name: "Account #1042" }).locator("strong");
   const blocked = ["Failed", "Waiting", "Waiting"];
+  // A second account shows that only the failed account's session waits.
+  const other = demo.getByRole("list", { name: /Account #1043/ }).locator("strong");
+  const otherLook = () => other.evaluateAll(rows => rows.map(row => `${row.textContent} ${getComputedStyle(row).color}`));
+  const moving = await otherLook();
+  assert.deepEqual(await other.allTextContents(), ["Completed", "Completed"]);
   assert.deepEqual(await states.allTextContents(), blocked);
   await demo.getByRole("button", { name: "Resubmit message" }).press("Enter");
   await demo.getByRole("button", { name: "Reset example" }).waitFor();
   assert.deepEqual(await states.allTextContents(), Array(3).fill("Completed"));
   await page.keyboard.press("Space");
   assert.deepEqual(await states.allTextContents(), blocked);
+  assert.deepEqual(await otherLook(), moving);
 });
 
 for (const width of [320, 390, 768, 1440]) {
@@ -39,6 +45,9 @@ for (const width of [320, 390, 768, 1440]) {
     }
     assert.ok(await page.locator("#demo-video").isVisible());
     assert.ok(await page.locator("#use-cases").isVisible());
+    const docs = page.getByRole("link", { name: "Read the docs" });
+    assert.ok(await docs.evaluate(link =>
+      link.getBoundingClientRect().height < 1.5 * parseFloat(getComputedStyle(link).lineHeight)), "Read the docs is on one line");
     assert.equal(await page.locator("button:visible").count(), 0);
   });
 }
