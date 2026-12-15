@@ -1,6 +1,7 @@
 // From website/ after npm ci and npx playwright install chromium.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { chromium } from "playwright";
 
 const site = new URL("../../site/", import.meta.url);
@@ -65,4 +66,14 @@ test("the navigation links stay on one row on every page", async t => {
       assert.equal(rows, 1, `${path} at ${width}px`);
     }
   }
+});
+
+test("the Try locally page installs the Aspire CLI version the sample's AppHost uses", async () => {
+  const project = await readFile(
+    new URL("../../samples/CrmErpDemo/CrmErpDemo.AppHost/CrmErpDemo.AppHost.csproj", import.meta.url), "utf8");
+  const version = project.match(/Include="Aspire\.Hosting\.AppHost" Version="([^"]+)"/)?.[1];
+  assert.ok(version, "the sample's AppHost has no Aspire.Hosting.AppHost version");
+  const guide = await readFile(new URL("getting-started.html", site), "utf8");
+  assert.ok(guide.includes(`Aspire.Cli --version ${version}`),
+    `site/getting-started.html should install Aspire.Cli --version ${version}, the version of the sample's AppHost`);
 });
