@@ -106,11 +106,10 @@ const EndpointDetailsContent = (
           await client.getApiEndpointstatusStatusEndpointName(endpointId);
         }
       } catch (e) {
-        console.log("Failed to load endpoint details");
-        if (active && e instanceof api.SwaggerException) {
-          if (e.status === 404) {
-            setEndpointIsInvalid(true);
-          }
+        if (e instanceof api.SwaggerException && e.status === 404) {
+          if (active) setEndpointIsInvalid(true);
+        } else {
+          console.error("Failed to load endpoint details", e);
         }
       }
     };

@@ -2,9 +2,7 @@ import * as React from "react";
 import * as api from "api-client";
 import { Button } from "components/ui/button";
 import { Checkbox } from "components/ui/checkbox";
-import PeriodRangePill, {
-  periodRangeLabel,
-} from "components/common/period-range-pill";
+import PeriodRangePill from "components/common/period-range-pill";
 import {
   AddFilterIcon,
   ChevronDown,
@@ -32,13 +30,6 @@ import { cn } from "lib/utils";
 
 export { periodLabel } from "functions/filter-pills.functions";
 export { PillPopover } from "components/ui/filter-pills";
-
-/** The time pill's label for the applied range: the preset, or the custom start–end. */
-export function rangeLabel(
-  value: Pick<FailedFilterValues, "period" | "rangeStart" | "rangeEnd">,
-): string {
-  return periodRangeLabel(value.period, customRange(value));
-}
 
 export interface FailedFilterPillsProps {
   /** The applied filter (URL-driven). */

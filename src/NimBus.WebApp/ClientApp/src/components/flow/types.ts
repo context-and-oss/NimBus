@@ -160,23 +160,8 @@ export interface FlowCounters {
 // Constants (deliberately not user-configurable in v1)
 // ---------------------------------------------------------------------------
 
-export const MAX_INFLIGHT_DOTS = 60;
 export const MAX_DOTS_PER_DELTA = 8;
 export const POLL_MS = 5_000;
 export const RECONCILE_MS = 60_000;
 export const LOG_MAX = 50;
 export const TOP_N_DEFAULT = 12;
-
-/**
- * Status palette — matches the demo's outcome colors so screenshots read the
- * same across the marketing demo and the real page. Used for SVG fills only;
- * chrome around the canvas uses Tailwind semantic tokens.
- */
-export const ACTIVITY_COLORS: Record<FlowActivityKind, string> = {
-  arrived: "#60a5fa", // blue
-  completed: "#34d399", // green
-  failed: "#f87171", // red
-  deferred: "#fbbf24", // amber
-  released: "#22d3ee", // cyan
-  deadlettered: "#c084fc", // purple
-};

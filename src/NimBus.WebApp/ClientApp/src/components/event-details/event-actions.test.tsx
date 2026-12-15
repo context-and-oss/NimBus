@@ -8,7 +8,6 @@ import EventActions from "./event-actions";
 vi.mock("functions/notifications.functions", () => ({
   notifySuccess: vi.fn(),
   notifyError: vi.fn(),
-  notifyWarning: vi.fn(),
   notifyInfo: vi.fn(),
   notifyWithUndo: vi.fn(),
 }));

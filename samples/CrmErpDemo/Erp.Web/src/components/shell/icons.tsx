@@ -54,15 +54,6 @@ export const PersonIcon = (p: IconProps) => (
 export const HandshakeIcon = (p: IconProps) => (
   <Svg {...p}><path d="M1.5 7 4 4.5l3 1 2-1 2.5.5L14.5 7M4 4.5 2 9l3.5 3 2-1.5M11.5 5l2 4-3.5 3-3-2.5 2-1.5" /></Svg>
 );
-export const HomeIcon = (p: IconProps) => (
-  <Svg {...p}><path d="M2.5 7.5 8 3l5.5 4.5M4 6.5V13h3V9.5h2V13h3V6.5" /></Svg>
-);
-export const BellIcon = (p: IconProps) => (
-  <Svg {...p}><path d="M4 11V7a4 4 0 0 1 8 0v4l1 1.5H3zM6.5 13.5a1.5 1.5 0 0 0 3 0" /></Svg>
-);
-export const LinkIcon = (p: IconProps) => (
-  <Svg {...p}><path d="M7 9a2.5 2.5 0 0 0 3.5 0L13 6.5A2.5 2.5 0 0 0 9.5 3L8.5 4M9 7a2.5 2.5 0 0 0-3.5 0L3 9.5A2.5 2.5 0 0 0 6.5 13l1-1" /></Svg>
-);
 export const ChevronDownIcon = (p: IconProps) => <Svg {...p}><path d="M4 6l4 4 4-4" /></Svg>;
 export const ChevronRightIcon = (p: IconProps) => <Svg {...p}><path d="M6 4l4 4-4 4" /></Svg>;
 

@@ -69,24 +69,10 @@ const CardContent = ({
   </div>
 );
 
-const CardFooter = ({
-  className,
-  children,
-  ...props
-}: HTMLAttributes<HTMLDivElement>) => (
-  <div
-    className={cn("flex items-center p-4 border-t border-border", className)}
-    {...props}
-  >
-    {children}
-  </div>
-);
-
 export {
   Card,
   CardHeader,
   CardTitle,
   CardDescription,
   CardContent,
-  CardFooter,
 };

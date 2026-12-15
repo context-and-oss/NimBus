@@ -6,9 +6,6 @@ export const notifySuccess = (msg: string) =>
 export const notifyError = (msg: string) =>
   emitToast({ variant: "error", title: msg, duration: 3000 });
 
-export const notifyWarning = (msg: string) =>
-  emitToast({ variant: "warning", title: msg, duration: 4000 });
-
 export const notifyInfo = (msg: string) =>
   emitToast({ variant: "info", title: msg, duration: 3000 });
 

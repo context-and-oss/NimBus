@@ -10,7 +10,6 @@ import AuditListing from "./audit-listing";
 vi.mock("functions/notifications.functions", () => ({
   notifySuccess: vi.fn(),
   notifyError: vi.fn(),
-  notifyWarning: vi.fn(),
   notifyInfo: vi.fn(),
 }));
 
