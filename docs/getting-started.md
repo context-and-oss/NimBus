@@ -17,10 +17,12 @@ For a ready-to-run integration, start with the [CRM/ERP sample](../samples/CrmEr
 ```bash
 dnx Akaule.NimBus.CommandLine -- doctor --local
 dnx Akaule.NimBus.CommandLine -- init Acme.Orders --ci github
-dotnet run --project Acme.Orders/src/Acme.Orders.AppHost
+cd Acme.Orders
+aspire run        # full local stack (emulator, SQL, Resolver, WebApp, publisher, subscriber)
+aspire deploy     # deploy NimBus platform + Container Apps endpoints to Azure
 ```
 
-`nb init` generates a contracts project (`Acme.Orders.Contracts`), a sample publisher and subscriber, an Aspire 17 AppHost using `builder.AddNimBus<OrdersPlatform>("nimbus").WithMcp()`, and an optional GitHub Actions or Azure DevOps deployment pipeline.
+`nb init` generates a contracts project (`Acme.Orders.Contracts`), a sample publisher and subscriber, an Aspire 17 AppHost using `builder.AddAzureContainerAppEnvironment("aca")` and `builder.AddNimBus<OrdersPlatform>("nimbus").WithMcp()`, and an optional GitHub Actions or Azure DevOps deployment pipeline. See [Deploy to Azure with `aspire deploy`](building-adapters.md#deploy-to-azure-with-aspire-deploy) for customization options.
 
 The walkthrough below explains each piece in detail.
 

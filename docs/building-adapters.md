@@ -1076,9 +1076,10 @@ there. It is not available with a Cosmos DB store.
 | `.WithWebAppPorts(httpsPort, httpPort)` | Fixed WebApp ports, for bookmarks and MCP clients |
 | `.WithIdentity(email, password, database?)` | NimBus Identity sign-in instead of the bypass |
 | `.WithAlertMail()` | Mailpit, which catches the Resolver's and WebApp's alert mail |
-| `.WithTopology(resource)` | Your own provisioner instead of `nb topology apply` |
-| `.WithResolver(resource)`, `.WithWebApp(resource)` | Your own Resolver or WebApp resource instead of the tool, for example run from source |
-| `.WithWebApp(w => ...)`, `.WithResolver(r => ...)` | Anything else on those resources |
+| `.WithTopology(resource)` | Your own provisioner instead of `nb topology apply` (run mode only) |
+| `.WithResolver(resource)`, `.WithWebApp(resource)` | Your own Resolver or WebApp resource instead of the tool, for example run from source (run mode only) |
+| `.WithWebApp(w => ...)`, `.WithResolver(r => ...)` | Anything else on those resources (run mode only) |
+| `.WithAzureDeployment(o => ...)` | Customize how `aspire deploy` invokes `nb setup` (solution ID, environment, resource group, storage, auth, `--platform-package`, or `SkipPlatformDeploy`) |
 
 A replaced default is removed from the app model, and anything that waited on
 it waits on its replacement instead. The one exception is the SQL Server
@@ -1138,6 +1139,74 @@ runs in Development with the local sign-in bypass
 (`EnableLocalDevAuthentication`) unless you add `WithIdentity`, so use it for
 local work only.
 
+### Deploy to Azure with `aspire deploy`
+
+The same AppHost deploys both the NimBus platform and your endpoints/adapters to Azure when you add an Azure Container Apps environment (`Aspire.Hosting.Azure.AppContainers`):
+
+```csharp
+var builder = DistributedApplication.CreateBuilder(args);
+
+builder.AddAzureContainerAppEnvironment("aca");
+
+var nimbus = builder.AddNimBus<AcmePlatform>("nimbus")
+    .WithMcp();
+
+nimbus.AddEndpoint("publisher", "../Acme.Publisher/Acme.Publisher.csproj")
+    .WithExternalHttpEndpoints();
+nimbus.AddEndpoint("subscriber", "../Acme.Subscriber/Acme.Subscriber.csproj");
+
+builder.Build().Run();
+```
+
+In publish/deploy mode (`builder.ExecutionContext.IsPublishMode`), `AddNimBus<T>()` switches automatically:
+
+1. **Skips local-only resources** — no Service Bus emulator, no SQL Server container, no Mailpit container, and no `dotnet tool exec` runtimes are added. Local-only calls (`WithMcp()`, `WithWebAppPorts()`, `WithAlertMail()`, `WithServiceBusEmulator()`) become no-ops so one `Program.cs` works for both `aspire run` and `aspire deploy`.
+2. **Deploys the NimBus platform in the Aspire 17 pipeline** — registers a `deploy-<name>-platform` step that runs during `aspire deploy` (never during `aspire publish`), after Aspire resolves Azure login, subscription, region, and resource group (`create-provisioning-context`) and before Aspire binds the Service Bus resource (`provision-<name>-servicebus`). The step runs `nb setup` with:
+   - `--storage-provider sqlserver --create-network` (provisioned Azure SQL with delegated subnets, `Microsoft.Sql` service endpoints, and a NAT Gateway; switches to `--storage-provider cosmos` if `WithCosmosStore` was called);
+   - `--create-resource-group` (creates the resource group if missing);
+   - `--auth entra-auto` (secretless Entra ID app registration bound to the WebApp's System-Assigned Managed Identity via Workload Identity Federation);
+   - `--assembly <PlatformAssemblyPath> --platform <PlatformType>` (provisions your Service Bus topology and stages your contracts assembly on the deployed WebApp, or uses `--platform-package` when configured).
+3. **Wires endpoints to Azure Container Apps with Managed Identity and RBAC** — binds the platform's Service Bus namespace (`sb-{solutionId}-{env}`) via `PublishAsExisting`, connects every `AddEndpoint(...)` / `.WithReference(nimbus)` resource with `ConnectionStrings__servicebus` and `AzureWebJobsServiceBus__fullyQualifiedNamespace`, and assigns least-privilege RBAC (`Azure Service Bus Data Sender` + `Azure Service Bus Data Receiver`) to each endpoint's Managed Identity.
+
+Preview or deploy with the Aspire CLI:
+
+```bash
+aspire deploy --list-steps        # inspect the pipeline graph without touching Azure
+aspire publish -o azure-artifacts # emit Bicep/manifest preview (never runs nb setup)
+aspire deploy                     # deploy NimBus platform + Container Apps endpoints
+```
+
+Customize platform deployment settings in `Program.cs` with `.WithAzureDeployment(o => ...)`:
+
+```csharp
+var nimbus = builder.AddNimBus<AcmePlatform>("nimbus")
+    .WithMcp()
+    .WithAzureDeployment(o =>
+    {
+        o.SolutionId = "acme";
+        o.Environment = "prod";              // defaults to Aspire --environment (Production -> prod)
+        o.PlatformPackage = "Acme.Contracts@1.0.0"; // optional: deploy from NuGet feed instead of local assembly
+        o.AdminGroupObjectIds.Add("<entra-group-oid>");
+    });
+```
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `SolutionId` | Derived from `TPlatform` | `--solution-id` used in Azure resource names (`sb-{solutionId}-{env}`) |
+| `Environment` | Aspire environment (`Production` → `prod`) | `--environment` used in Azure resource names |
+| `ResourceGroup`, `Location` | Aspire's Azure deployment context | `--resource-group` / `--location` (omit to share one RG with ACA) |
+| `StorageProvider` | Stack store (`SqlServer`) | `--storage-provider sqlserver \| cosmos` |
+| `CreateNetwork`, `VnetAddressPrefix` | `true` for SQL, `false` for Cosmos | `--create-network` starter VNet + NAT Gateway |
+| `CreateResourceGroup` | `true` | `--create-resource-group` |
+| `Auth` | `EntraAuto` | `--auth entra-auto \| identity \| none` |
+| `AdminUserObjectIds`, `AdminGroupObjectIds` | Signed-in user | Initial Site Owners for `EntraAuto` |
+| `IdentityAdminEmail`, `IdentityAdminPassword` | — | Initial admin for `Auth = Identity` (password passed via env var only) |
+| `PlatformPackage`, `PlatformFeed` | Local `--assembly` | `--platform-package` / `--platform-feed` |
+| `SkipPlatformDeploy` | `false` | Skips `nb setup` when CI deploys the platform separately; keeps Service Bus binding and endpoint RBAC |
+| `AdditionalArguments` | Empty | Extra flags forwarded verbatim to `nb setup` |
+
+To deploy the NimBus platform independently without Aspire (for example from CI/CD pipelines or raw Bicep), see [deployment.md](deployment.md).
+
 ### Wire the stack yourself
 
 `AddNimBus` is built from lower-level methods you can use directly, for a
@@ -1169,7 +1238,7 @@ The Resolver and the WebApp must get the same store, and every endpoint must
 `WaitForCompletion(topology)`. Use `WithNimBusCosmosStore` for a Cosmos DB
 store, and `httpsPort:` or `httpPort:` on `AddNimBusWebApp` for fixed ports.
 
-Azure deployment does not change: `nb deploy apps` still deploys the
+For platform-only CLI/CI deployments without Aspire, `nb setup` and `nb deploy apps` deploy the
 Functions-hosted Resolver and the WebApp from `Akaule.NimBus.Deploy`. See
 [deployment.md](deployment.md).
 
