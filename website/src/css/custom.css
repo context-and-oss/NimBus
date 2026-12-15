@@ -1,4 +1,4 @@
-/* Portal theme: the NimBus blue from ../site/overview.css on the Infima defaults. */
+/* Portal theme on the Infima defaults. The blue is the portal's own; the landing pages in ../site use #125ce6. */
 
 :root {
   --ifm-color-primary: #006dc1;

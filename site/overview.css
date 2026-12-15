@@ -1,11 +1,12 @@
+/* Shared by every landing page. Rules only the homepage needs are in home.css. */
 :root {
   color-scheme: light;
-  --ink: #182538;
-  --muted: #526177;
-  --blue: #006dc1;
-  --dark: #141e2d;
+  --ink: #0c2040;
+  --muted: #465c77;
+  --blue: #125ce6;
+  --dark: #0e2345;
   --line: #dce4ed;
-  --soft: #f3f6fa;
+  --soft: #f3f8ff;
 }
 * {
   box-sizing: border-box;
@@ -33,7 +34,7 @@ button:focus-visible {
   outline-offset: 4px;
 }
 .wrap {
-  width: min(1080px, calc(100% - 40px));
+  width: min(1190px, 90%);
   margin: auto;
 }
 nav {
@@ -44,25 +45,47 @@ nav .wrap {
   justify-content: space-between;
   align-items: center;
   gap: 20px;
-  padding-block: 18px;
+  padding-block: 16px;
   flex-wrap: wrap;
 }
 nav a {
   text-decoration: none;
-  font-size: 0.9rem;
+  font-size: 0.96rem;
+  font-weight: 550;
+  color: #233856;
+}
+nav a:hover {
+  color: var(--blue);
+  text-decoration: underline;
+}
+.brand,
+.tools,
+.button {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
 }
 .brand {
+  color: var(--ink);
   font-weight: 800;
-  font-size: 1.3rem;
+  font-size: 1.55rem;
+  letter-spacing: -0.05em;
 }
 .links {
   display: flex;
-  gap: 22px;
   flex-wrap: wrap;
+}
+.links,
+.tools {
+  gap: clamp(16px, 2.5vw, 36px);
 }
 .links a[aria-current="page"] {
   color: var(--ink);
   font-weight: 650;
+  text-decoration-line: underline;
+  text-decoration-color: var(--blue);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 8px;
 }
 .skip {
   position: absolute;
@@ -76,12 +99,15 @@ nav a {
   top: 8px;
 }
 header {
-  padding: 72px 0;
-  background: var(--dark);
-  color: #f4f8ff;
+  padding: clamp(54px, 5vw, 82px) 0;
+  background:
+    radial-gradient(ellipse at 82% 50%, #dcecff, transparent 56%),
+    linear-gradient(115deg, #fcfdff, #edf5ff);
+  color: var(--ink);
+  border-bottom: 1px solid #dfeaf9;
 }
 header p {
-  color: #c2d0e0;
+  color: var(--muted);
   max-width: 720px;
   font-size: 1.15rem;
 }
@@ -92,18 +118,23 @@ header.compact h1 {
   font-size: clamp(1.9rem, 4vw, 2.6rem);
   margin: 12px 0 14px;
 }
-header a:not(.button) {
-  color: #8eceff;
-}
 .eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   text-transform: uppercase;
-  letter-spacing: 0.12em;
-  font-size: 0.8rem;
+  letter-spacing: 0.11em;
+  font-size: 0.78rem;
   font-weight: 700;
-  color: #8eceff;
+  color: #124fc1;
+}
+.eyebrow::before {
+  content: "";
+  width: 23px;
+  height: 2px;
+  background: var(--blue);
 }
 section .eyebrow {
-  color: var(--blue);
   margin-bottom: 10px;
 }
 .jump {
@@ -113,21 +144,22 @@ section .eyebrow {
   margin-top: 26px;
 }
 h1 {
-  font-size: clamp(2.2rem, 5vw, 3.8rem);
-  line-height: 1.12;
-  letter-spacing: -0.035em;
+  font-size: clamp(2.2rem, 4.45vw, 3.7rem);
+  line-height: 1.1;
+  letter-spacing: -0.055em;
   max-width: 850px;
   margin: 18px 0 24px;
 }
 h2 {
-  font-size: clamp(1.6rem, 3vw, 2.15rem);
+  font-size: clamp(1.9rem, 2.65vw, 2.38rem);
   line-height: 1.25;
-  letter-spacing: -0.02em;
-  margin: 0 0 20px;
+  letter-spacing: -0.04em;
+  margin: 0 0 22px;
 }
 h3 {
   font-size: 1.15rem;
   line-height: 1.35;
+  letter-spacing: -0.02em;
   margin: 0 0 12px;
 }
 p {
@@ -140,26 +172,48 @@ p {
   margin-top: 28px;
 }
 .button {
-  display: inline-block;
+  justify-content: center;
   background: var(--blue);
   color: white;
   border: 1px solid var(--blue);
-  border-radius: 6px;
+  border-radius: 9px;
   text-decoration: none;
-  padding: 11px 23px;
-  font-weight: 650;
+  padding: 13px 22px;
+  font:
+    650 1rem/1.45 system-ui,
+    sans-serif;
+  cursor: pointer;
+  box-shadow: 0 4px 10px #125ce624;
+}
+.button[hidden] {
+  display: none;
+}
+nav .button {
+  padding: 9px 18px;
+  font-size: 0.93rem;
+}
+.button:hover {
+  background: #094bc6;
+  color: white;
+  text-decoration: none;
 }
 .button.secondary {
-  background: transparent;
-  color: var(--blue);
-  border-color: #b9c7d6;
+  background: white;
+  color: var(--ink);
+  border-color: #b8c9e0;
+  box-shadow: 0 2px 3px #2945750a;
 }
-header .button.secondary {
-  color: #d7eaff;
-  border-color: #8096af;
+.button.secondary:hover {
+  background: white;
+  color: var(--blue);
+  border-color: var(--blue);
+}
+.button span {
+  font-size: 1.3em;
+  line-height: 1;
 }
 section {
-  padding: 64px 0;
+  padding: clamp(54px, 5vw, 76px) 0;
 }
 .soft {
   background: var(--soft);
@@ -174,7 +228,7 @@ section {
 .grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 28px;
+  gap: 22px;
 }
 .grid.two {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -186,10 +240,11 @@ section {
 .card {
   display: flex;
   flex-direction: column;
-  padding: 26px;
+  padding: clamp(20px, 2.2vw, 32px);
   background: white;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 16px;
+  box-shadow: 0 5px 16px #16376308;
 }
 .card p {
   color: var(--muted);
@@ -207,7 +262,7 @@ section {
 }
 .pkg {
   font: 0.75rem/1.4 Consolas, monospace;
-  color: #0b4f8a;
+  color: #124fc1;
   background: var(--soft);
   border: 1px solid var(--line);
   border-radius: 5px;
@@ -256,7 +311,7 @@ section {
   background: white;
   border: 1px solid var(--line);
   border-left: 4px solid var(--blue);
-  border-radius: 8px;
+  border-radius: 12px;
 }
 .paths h3 {
   margin: 0 0 4px;
@@ -283,7 +338,7 @@ figure img {
   width: 100%;
   height: auto;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   box-shadow: 0 8px 30px #18253815;
 }
 figcaption {
@@ -313,7 +368,7 @@ figcaption {
 .flow span {
   border: 1px solid var(--line);
   padding: 12px 18px;
-  border-radius: 6px;
+  border-radius: 9px;
   background: white;
   font-weight: 650;
 }
@@ -325,7 +380,7 @@ pre {
   background: var(--dark);
   color: #e3edf8;
   overflow: auto;
-  border-radius: 8px;
+  border-radius: 14px;
   font-size: 0.9rem;
   line-height: 1.6;
 }
@@ -347,6 +402,13 @@ li {
   border-left: 4px solid var(--blue);
   background: var(--soft);
 }
+/* A step-by-step page keeps a readable line length inside the full-width wrap. */
+.guide section .wrap > * {
+  max-width: 820px;
+}
+.guide h2:not(:first-child) {
+  margin-top: 44px;
+}
 footer {
   border-top: 1px solid var(--line);
   padding: 30px 0;
@@ -367,6 +429,26 @@ footer a {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+@media (max-width: 900px) {
+  .wrap {
+    width: min(660px, 90%);
+  }
+  nav .wrap {
+    gap: 14px;
+  }
+  .links {
+    order: 3;
+    width: 100%;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .eyebrow::before {
+    display: none;
+  }
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 @media (max-width: 700px) {
   .grid,
   .grid.two,
@@ -382,19 +464,34 @@ footer a {
   header {
     padding: 46px 0;
   }
-  section {
-    padding: 42px 0;
-  }
-  .links {
-    gap: 14px;
-  }
-  .wrap {
-    width: calc(100% - 32px);
-  }
   .flow {
     gap: 8px;
   }
   .flow span {
     padding: 9px 12px;
+  }
+}
+@media (max-width: 500px) {
+  .tools {
+    gap: 12px;
+  }
+  .brand {
+    font-size: 1.25rem;
+    gap: 6px;
+  }
+  .brand img {
+    width: 27px;
+    height: 27px;
+  }
+  nav a,
+  nav .button {
+    font-size: 0.86rem;
+  }
+  /* The five links share one row down to 320px. */
+  .links a {
+    font-size: clamp(0.78rem, 3.65vw, 0.86rem);
+  }
+  nav .button {
+    padding: 8px 12px;
   }
 }

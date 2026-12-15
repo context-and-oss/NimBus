@@ -1,83 +1,11 @@
-:root {
-  --ink: #0c2040;
-  --blue: #125ce6;
-  --muted: #465c77;
-  --soft: #f3f8ff;
-}
-.wrap { width: min(1190px, 90%); }
-nav .wrap { padding-block: 16px; }
-.button[hidden] { display: none; }
-.brand, .tools, .button {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-}
-.brand {
-  color: var(--ink);
-  font-size: 1.55rem;
-  letter-spacing: -.05em;
-}
-.links, .tools { gap: clamp(16px, 2.5vw, 36px); }
-nav a {
-  font-size: .96rem;
-  font-weight: 550;
-  color: #233856;
-}
-nav a:hover, .card a:hover { color: var(--blue); text-decoration: underline; }
-.button {
-  padding: 13px 22px;
-  border-radius: 9px;
-  font: 650 1rem/1.45 system-ui, sans-serif;
-  justify-content: center;
-  cursor: pointer;
-  box-shadow: 0 4px 10px #125ce624;
-}
-nav .button { padding: 9px 18px; font-size: .93rem; }
-.button:hover { background: #094bc6; color: white; text-decoration: none; }
-header .button.secondary {
-  color: var(--ink);
-  background: white;
-  border-color: #b8c9e0;
-  box-shadow: 0 2px 3px #2945750a;
-}
-header .secondary:hover { border-color: var(--blue); color: var(--blue); }
-.button span { font-size: 1.3em; line-height: 1; }
+/* Homepage only. The design every landing page shares is in overview.css. */
 .split {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: center;
   gap: 7%;
 }
-header {
-  background: radial-gradient(ellipse at 82% 50%, #dcecff, transparent 56%),
-    linear-gradient(115deg, #fcfdff, #edf5ff);
-  color: var(--ink);
-  padding: clamp(54px, 5vw, 82px) 0;
-  border-bottom: 1px solid #dfeaf9;
-}
 header .split { gap: 0; }
-header p { color: var(--muted); }
-.eyebrow, section .eyebrow {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: #124fc1;
-  font-weight: 700;
-  letter-spacing: .11em;
-  font-size: .78rem;
-}
-.eyebrow::before {
-  content: "";
-  width: 23px;
-  height: 2px;
-  background: var(--blue);
-}
-h1 {
-  font-size: clamp(2.2rem, 4.45vw, 3.7rem);
-  line-height: 1.1;
-  letter-spacing: -.055em;
-  margin-block: 18px 24px;
-}
 h1 span { color: var(--blue); }
 .lead {
   font-size: clamp(1.05rem, 1.4vw, 1.22rem);
@@ -95,8 +23,6 @@ h1 span { color: var(--blue); }
   max-width: 47vw;
   margin: -4% 0 -4% -1%;
 }
-section { padding: clamp(54px, 5vw, 76px) 0; }
-h2 { font-size: clamp(1.9rem, 2.65vw, 2.38rem); letter-spacing: -.04em; margin-bottom: 22px; }
 #use-cases h2, #operations h2 { text-align: center; margin-bottom: 40px; }
 h3 { font-size: 1.3rem; letter-spacing: -.025em; margin-bottom: 9px; }
 section p { color: var(--muted); text-wrap: pretty; }
@@ -108,12 +34,6 @@ svg {
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
-}
-.grid { gap: 22px; }
-.card {
-  padding: clamp(20px, 2.2vw, 32px);
-  border-radius: 16px;
-  box-shadow: 0 5px 16px #16376308;
 }
 .card svg { width: 48px; height: 48px; padding: 10px; border-radius: 12px; margin-bottom: 20px; }
 .violet { color: #7341dc; background: #f0eaff; }
@@ -233,16 +153,12 @@ pre b { color: #6eead3; }
   .network { width: 104%; margin-left: -4%; }
 }
 @media (max-width: 900px) {
-  .wrap { width: min(660px, 90%); }
   .split, .grid { grid-template-columns: minmax(0, 1fr); gap: 30px; }
   header .split { grid-template-columns: minmax(0, 1fr); }
-  nav .wrap { gap: 14px; }
-  .links { order: 3; width: 100%; justify-content: space-between; gap: 8px; }
   header { padding: 44px 0 26px; text-align: center; }
   h1 { font-size: clamp(1.72rem, 8.7vw, 3.6rem); }
   .lead { margin-inline: auto; }
   header .eyebrow, .actions { justify-content: center; }
-  .eyebrow::before { display: none; }
   .network { width: 100%; max-width: 490px; margin: -8px auto 0; }
   .grid { gap: 16px; }
   .card svg { margin-bottom: 12px; }
@@ -250,13 +166,7 @@ pre b { color: #6eead3; }
   .preview { order: 2; }
 }
 @media (max-width: 500px) {
-  .tools { gap: 12px; }
-  .brand { font-size: 1.25rem; gap: 6px; }
-  .brand img { width: 27px; height: 27px; }
-  nav a, nav .button { font-size: .86rem; }
-  .links a { font-size: clamp(.78rem, 3.65vw, .86rem); }
-  nav .button { padding: 8px 12px; }
-  .eyebrow { font-size: .66rem; }
+  header .eyebrow { font-size: .66rem; }
   .facts { font-size: .79rem; }
   .facts span { margin-inline: 1px; }
   .actions .button { width: 100%; }

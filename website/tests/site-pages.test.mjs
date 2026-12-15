@@ -1,0 +1,68 @@
+// From website/ after npm ci and npx playwright install chromium.
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+
+const site = new URL("../../site/", import.meta.url);
+// Each page beside the homepage, with the navigation link that marks it as the current page.
+const pages = {
+  "platform.html": "How it works",
+  "features.html": "Features",
+  "getting-started.html": "Try locally",
+  "demo/index.html": null,
+};
+
+let browser;
+before(async () => { browser = await chromium.launch(); });
+after(async () => { await browser?.close(); });
+
+async function open(t, path) {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await page.route(/^https?:/, route => route.abort());
+  await page.goto(new URL(path, site).href);
+  page.setDefaultTimeout(3000);
+  return page;
+}
+
+// Each link's label with the address its page-relative href leads to.
+function navigation(page) {
+  return page.getByRole("navigation", { name: "Main navigation" }).getByRole("link").evaluateAll(links =>
+    links.map(link => `${link.textContent.trim()} -> ${link.href.replace(/index\.html(?=#|$)/, "")}`));
+}
+
+test("every landing page has the homepage's navigation", async t => {
+  const expected = await navigation(await open(t, "index.html"));
+  assert.ok(expected.some(link => link.startsWith("Use cases -> ")), "the homepage navigation was not found");
+  for (const [path, current] of Object.entries(pages)) {
+    const page = await open(t, path);
+    assert.deepEqual(await navigation(page), expected, path);
+    const nav = page.getByRole("navigation", { name: "Main navigation" });
+    const logo = nav.getByRole("link", { name: "NimBus", exact: true }).locator("img");
+    assert.ok(await logo.evaluate(image => image.naturalWidth > 0), `${path} shows the logo`);
+    assert.deepEqual(await nav.locator('[aria-current="page"]').allTextContents(), current ? [current] : [], path);
+  }
+});
+
+for (const path of Object.keys(pages)) {
+  test(`${path} fits phones, tablets and desktops`, async t => {
+    const page = await open(t, path);
+    for (const width of [320, 390, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${width}px`);
+      assert.ok(await page.getByRole("navigation").getByRole("link", { name: "Try locally" }).isVisible(), `${width}px`);
+    }
+  });
+}
+
+test("the navigation links stay on one row on every page", async t => {
+  for (const path of ["index.html", ...Object.keys(pages)]) {
+    const page = await open(t, path);
+    for (const width of [320, 390, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const rows = await page.locator("nav .links a").evaluateAll(links =>
+        new Set(links.map(link => Math.round(link.getBoundingClientRect().top))).size);
+      assert.equal(rows, 1, `${path} at ${width}px`);
+    }
+  }
+});
