@@ -40,16 +40,11 @@ builder.Services.AddNimBus(nimbus =>
 
 builder.Services.AddResolver();
 
-var maxConcurrentSessions = builder.Configuration.GetValue("Resolver:MaxConcurrentSessions", 8);
+var receiverOptions = ResolverReceiverOptions.Create(builder.Configuration, resolverId);
 builder.Services.AddSingleton<IHostedService>(sp => new NimBusReceiverHostedService(
     sp.GetRequiredService<ServiceBusClient>(),
     sp.GetRequiredService<IServiceBusAdapter>(),
-    new NimBusReceiverOptions
-    {
-        TopicName = resolverId,
-        SubscriptionName = resolverId,
-        MaxConcurrentSessions = maxConcurrentSessions,
-    },
+    receiverOptions,
     sp.GetRequiredService<ILogger<NimBusReceiverHostedService>>()));
 
 builder.Build().Run();

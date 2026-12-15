@@ -107,7 +107,7 @@ session, so at the shipped settings:
 | Host | Sessions | Idle timeout | Predicted ceiling |
 |---|---|---|---|
 | dataplatform-adapter (`host.json`) | 1 | 30 s | about 0.025 msg/s: its handler waits 10 s on every message, on purpose |
-| hub-nordic, hub-dach (SDK defaults) | 8 | 30 s | about 0.3 msg/s each |
+| hub-nordic, hub-dach (SDK defaults) | 8 | 1 s | about 7 msg/s each (about 0.3 msg/s before the SDK default dropped from 30 s) |
 | crm-adapter (`Program.cs`) | 32 | 5 s | about 6 msg/s |
 | erp-adapter (`host.json`) | 32 | 5 s | about 6 msg/s |
 | Resolver (`host.json`) | 16 | 1 s | about 16 sessions/s |

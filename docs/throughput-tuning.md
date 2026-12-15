@@ -49,7 +49,7 @@ not any of the numbers below. See
 | --- | --- | --- |
 | `MaxConcurrentSessions` | `8` | The main throughput dial. Configurable. |
 | `MaxAutoLockRenewalDuration` | `5 min` | Configurable. |
-| `SessionIdleTimeout` | `30 s` | Configurable. |
+| `SessionIdleTimeout` | `1 s` | Configurable. |
 | `AutoCompleteMessages` | `false` | Fixed — NimBus settles explicitly. |
 | `MaxConcurrentCallsPerSession` | *not set* → **1** | Deliberate: it is what makes per-session ordering hold ([ADR-001](adr/001-session-based-ordering.md)). Do not raise it. |
 | `PrefetchCount` | `0` | Configurable. Opt-in — off by default because prefetch hurts slow-handler workloads. |
@@ -165,10 +165,15 @@ share regardless of every other setting. Look for it before touching any dial.
 
 ### `SessionIdleTimeout`
 
-How long a receiver holds an idle session before rotating. With many short-lived
-sessions, the default 30 s pins slots on drained sessions and starves waiting
-ones. Drop to 5–10 s for high-cardinality/short-session workloads. Keep it
-higher when sessions are long-lived and chatty, to avoid churning session locks.
+How long a receiver holds a drained session before it releases it and takes
+another. A slot held on a drained session processes nothing, so with short
+sessions a receiver handles about `MaxConcurrentSessions / (handler time +
+SessionIdleTimeout)` messages per second. Most NimBus sessions are short: an
+event without a session key gets a session of its own. The default is therefore
+1 s; at the earlier 30 s, 8 sessions came to roughly 0.3 messages per second.
+Raise it only when sessions are long-lived and their messages arrive further
+apart than the timeout, so the receiver does not keep accepting the same session
+again.
 
 ### `MaxAutoLockRenewalDuration`
 
@@ -377,7 +382,7 @@ high session cardinality.
 | --- | --- |
 | `MaxConcurrentSessions` | 100–200 (Functions), 64–128 (Worker) |
 | `PrefetchCount` | 200–500 |
-| `SessionIdleTimeout` | 5–10 s |
+| `SessionIdleTimeout` | 1 s (default) |
 | `LockDuration` | 30 s (default) |
 | `MaxAutoLockRenewalDuration` | 1–2 min |
 | `MaxDeliveryCount` | 10 (default) — classify poison data as permanent instead of lowering it |
@@ -394,7 +399,7 @@ customer/order.
 | --- | --- |
 | `MaxConcurrentSessions` | 16–32 |
 | `PrefetchCount` | 0–50 |
-| `SessionIdleTimeout` | 30 s (default) |
+| `SessionIdleTimeout` | 1 s (default) |
 | `LockDuration` | 30 s (default) |
 | `MaxAutoLockRenewalDuration` | 5 min (default) |
 | `MaxDeliveryCount` | 10 (default) |
@@ -436,7 +441,9 @@ the Resolver sees thousands of per-aggregate sessions, and a session slot is
 held for handler time plus idle timeout per message, so its throughput ceiling
 is roughly `sessions × instances / (t_handler + idle)`. With a 30 s idle timeout
 that ceiling collapses to a fraction of a message per second per slot; with 1 s
-the slot rotates to the next waiting session almost immediately.
+the slot rotates to the next waiting session almost immediately. The Resolver worker
+(`nimbus-resolver`, which local Aspire stacks run) uses the same 16 sessions and
+1 s, tunable with `Resolver:MaxConcurrentSessions` and `Resolver:SessionIdleTimeout`.
 
 ### D. Low-volume control plane — latency-sensitive
 
@@ -447,7 +454,7 @@ visible to a user.
 | --- | --- |
 | `MaxConcurrentSessions` | 4–8 (default is fine) |
 | `PrefetchCount` | 0 — with low volume it adds latency, not throughput |
-| `SessionIdleTimeout` | 5–10 s (faster rotation → lower time-to-first-message) |
+| `SessionIdleTimeout` | 1 s (default) — fast rotation keeps time-to-first-message low |
 | `RetryOptions.TryTimeout` | 10–20 s instead of the 60 s default, so a wedged operation fails fast |
 | Tier | Premium if p99 latency is a requirement — Standard's tail is noisy |
 | Scale | 2 replicas for availability |
@@ -545,7 +552,7 @@ Alongside them, from Azure Monitor on the namespace: **active message count**
 | `MaxConcurrentSessions` | `NimBusReceiverOptions` / `host.json` | 8 (NimBus) | Configurable | **High** — primary dial |
 | `MaxConcurrentCallsPerSession` | Processor options | 1 | Fixed at 1 | High, but breaks ordering |
 | `PrefetchCount` | `NimBusReceiverOptions` / `host.json` | 0 | Configurable | **High** for small fast messages |
-| `SessionIdleTimeout` | `NimBusReceiverOptions` | 30 s | Configurable | Medium — session rotation |
+| `SessionIdleTimeout` | `NimBusReceiverOptions` / `host.json` | 1 s (NimBus) | Configurable | **High** with short sessions — a drained session holds its slot this long |
 | `MaxAutoLockRenewalDuration` | `NimBusReceiverOptions` | 5 min | Configurable | Indirect — prevents redelivery |
 | Replica count | Host platform | — | — | **High** — horizontal |
 | Batch send | `ISender.Send(IEnumerable<>)` | — | Available, unchunked | **High** on send-heavy paths |
