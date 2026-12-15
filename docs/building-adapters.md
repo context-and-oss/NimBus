@@ -1235,7 +1235,8 @@ builder.AddNimBusResolver()
 ```
 
 The Resolver and the WebApp must get the same store, and every endpoint must
-`WaitForCompletion(topology)`. Use `WithNimBusCosmosStore` for a Cosmos DB
+`WaitForCompletion(topology)`: `WaitFor(topology)` can pass on first start but hangs a
+rebuild or restart once the job has finished. Use `WithNimBusCosmosStore` for a Cosmos DB
 store, and `httpsPort:` or `httpPort:` on `AddNimBusWebApp` for fixed ports.
 
 For platform-only CLI/CI deployments without Aspire, `nb setup` and `nb deploy apps` deploy the

@@ -44,7 +44,8 @@ dotnet run --project src/NimBus.AppHost        # local Aspire stack
 - Every project runs the .NET analyzers and `EnforceCodeStyleInBuild`. Don't opt a project
   out; suppress a specific rule where it doesn't fit (see the test-file pragma below).
 - Use `npm run test:ci` (or `npm test -- --run`) for a terminating frontend test run;
-  `npm test` can enter watch mode.
+  `npm test` can enter watch mode. The Vitest setup loads no jest-dom matchers: use
+  `toBeDefined()` / `toBeNull()`, not `toBeInTheDocument()`.
 - Live SQL Server conformance tests require `NIMBUS_SQL_TEST_CONNECTION`. Live Cosmos DB
   tests require `NIMBUS_COSMOS_TEST_CONNECTION`, or both `NIMBUS_COSMOS_TEST_ENDPOINT` and
   `NIMBUS_COSMOS_TEST_KEY`. They skip when configuration is absent, except that
@@ -99,6 +100,9 @@ dotnet run --project src/NimBus.AppHost        # local Aspire stack
   file-name order and are journaled by file name. Give a new script the next free number, and
   check again after rebasing: a test fails when two scripts share one. Never rename a script a
   release contains, or every database runs it again.
+- In the SQL Server provider, bind Dapper `datetime2` parameters explicitly as
+  `DbType.DateTime2`: the inferred `datetime` rounds fractional seconds, so key matches and
+  conditional writes miss.
 - `EventTypeId` is the unqualified class name and is global to the Service Bus namespace:
   two event classes with the same name collide.
 - A new page under `docs/` must be added to `website/sidebars.js`, or to `unpublishedFiles` in

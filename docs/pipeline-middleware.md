@@ -35,6 +35,8 @@ builder.Services.AddNimBusSubscriber("BillingEndpoint", sub =>
 });
 ```
 
+Call `AddNimBus()` once per host: each call registers a fresh `PipelineBehaviorRegistry`, so a second call silently replaces the behaviors the first one added.
+
 Behaviors execute in registration order — first registered is outermost (executes first on the way in, last on the way out).
 
 > **Consumer span + metrics are not a pipeline behavior.** The `NimBus.Process` span and the `nimbus.message.received` / `processed` / `process.duration` instruments are owned by the transport adapter (`ServiceBusAdapter` → `NimBusConsumerInstrumentation`). Every subscriber path gets them — including direct `SubscriberClient.CreateAsync` callers and hosts that never registered `AddNimBus(...)` at all — so there is no `MetricsMiddleware` to register. See `src/NimBus.Core/Diagnostics/NimBusConsumerInstrumentation.cs`.
