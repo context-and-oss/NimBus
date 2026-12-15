@@ -6,8 +6,8 @@ normal Azure Service Bus topology, a NimBus event handler consumes it, and a con
 **zero NimBus dependency** reads the exact same wire message using only
 `Azure.Messaging.ServiceBus`.
 
-This sample is self-contained (its own solution file, own folder) and is **not** part of
-`src/NimBus.slnx` or CI. See [ADR-013](../../docs/adr/013-cloudevents-interoperability.md) for the
+This sample has its own solution file and folder, and its projects are also part of
+`src/NimBus.slnx` (under `/Samples/CloudEventsInterop/`), so CI builds them. See [ADR-013](../../docs/adr/013-cloudevents-interoperability.md) for the
 design rationale.
 
 ## The 4-step flow
@@ -92,8 +92,9 @@ event that both the NimBus subscriber and the non-NimBus consumer receive indepe
 dotnet build CloudEventsInterop.slnx
 ```
 
-This solution is separate from `src/NimBus.slnx` and is not referenced by it; NimBus source is
-pulled in via `ProjectReference` so the sample always builds against the current SDK.
+This solution builds just the sample and the NimBus projects it needs; the same sample projects
+are also included in `src/NimBus.slnx`. NimBus source is pulled in via `ProjectReference` so the
+sample always builds against the current SDK.
 
 ## Seeing native vs. CloudEvents side by side
 

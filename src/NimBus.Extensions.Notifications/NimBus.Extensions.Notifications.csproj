@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
     <IsPackable>true</IsPackable>
     <Description>NimBus extension for sending notifications on message failures and dead-lettered messages.</Description>
   </PropertyGroup>

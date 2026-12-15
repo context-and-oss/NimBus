@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
     <SpaRoot>ClientApp\</SpaRoot>
     <!-- Shipped as a dotnet tool so an adapter repository's local Aspire stack can run it from
          nuget.org (AddNimBusWebApp). Azure deployments keep using webapp.zip in Akaule.NimBus.Deploy. -->

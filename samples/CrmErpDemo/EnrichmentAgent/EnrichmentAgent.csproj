@@ -1,9 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Worker">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
     <RootNamespace>EnrichmentAgent</RootNamespace>
     <AssemblyName>EnrichmentAgent</AssemblyName>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
@@ -11,7 +8,7 @@
 
   <ItemGroup>
     <PackageReference Include="Anthropic" Version="13.5.0" />
-    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.14" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.16" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
   </ItemGroup>
 

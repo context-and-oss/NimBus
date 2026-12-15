@@ -50,6 +50,13 @@
     <Project Path="../samples/AspirePubSub/AspirePubSub.ResolverWorker/AspirePubSub.ResolverWorker.csproj" />
     <Project Path="../samples/AspirePubSub/AspirePubSub.Subscriber/AspirePubSub.Subscriber.csproj" />
   </Folder>
+  <Folder Name="/Samples/CloudEventsInterop/">
+    <Project Path="../samples/CloudEventsInterop/CloudEventsInterop.Contracts/CloudEventsInterop.Contracts.csproj" />
+    <Project Path="../samples/CloudEventsInterop/CloudEventsInterop.NonNimBusConsumer/CloudEventsInterop.NonNimBusConsumer.csproj" />
+    <Project Path="../samples/CloudEventsInterop/CloudEventsInterop.Provisioner/CloudEventsInterop.Provisioner.csproj" />
+    <Project Path="../samples/CloudEventsInterop/CloudEventsInterop.Publisher/CloudEventsInterop.Publisher.csproj" />
+    <Project Path="../samples/CloudEventsInterop/CloudEventsInterop.Subscriber/CloudEventsInterop.Subscriber.csproj" />
+  </Folder>
   <Folder Name="/Samples/CrmErpDemo/">
     <Project Path="../samples/CrmErpDemo/CrmErpDemo.AppHost/CrmErpDemo.AppHost.csproj" />
     <Project Path="../samples/CrmErpDemo/CrmErpDemo.Contracts/CrmErpDemo.Contracts.csproj" />

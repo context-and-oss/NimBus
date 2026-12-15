@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
     <IsAspireSharedProject>true</IsAspireSharedProject>
     <IsPackable>true</IsPackable>
     <Description>Aspire service defaults for NimBus hosts and adapters: OpenTelemetry with NimBus instrumentation, health checks and service discovery, with an opt-in standard HTTP resilience handler.</Description>

@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-	  <TargetFramework>net10.0</TargetFramework>
     <IsPackable>true</IsPackable>
     <Description>Operator tools (Resubmit, Skip) for the NimBus messaging platform. For adapter-side handoff settlement, see NimBus.SDK's IHandoffClient.</Description>
   </PropertyGroup>
@@ -11,7 +10,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.14" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.16" />
     <PackageReference Include="Microsoft.Identity.Client" Version="4.92.0" />
   </ItemGroup>
 
