@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Newtonsoft.Json.Linq;
 using NimBus.Core.Messages.PII;
@@ -200,7 +199,6 @@ public class ReaderFloorTests
 
     private static MessageImplementation Messages(StubAuthz authz) => new(
         new InMemoryMessageStore(),
-        NullLogger<MessageImplementation>.Instance,
         authz,
         PayloadRedactionTests.NewRedaction());
 

@@ -11,8 +11,6 @@ namespace NimBus.WebApp.Services.ApplicationInsights;
 
 public class LogTraceCollection : List<LogTrace>
 {
-    // public AppInsightsResultRaw AppInsightsResultRaw { get; }
-
     private Dictionary<string, int> columnIndexes = new Dictionary<string, int>()
     {
         { "timestamp", -1 },

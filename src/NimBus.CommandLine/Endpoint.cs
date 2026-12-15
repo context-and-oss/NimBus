@@ -42,7 +42,7 @@ static class Endpoint
     {
         string endpointName = nameArg.Value!.ToLowerInvariant();
 
-        var topic = (await sbAdmin.GetTopicAsync(endpointName)).Value;
+        _ = await sbAdmin.GetTopicAsync(endpointName);
 
         var expectedTopic = GetExpectedTopic(endpointName);
         var expectedTree = TopicToTree(expectedTopic);

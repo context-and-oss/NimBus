@@ -36,7 +36,7 @@ public partial class Startup
         }
         else
         {
-            app.UseExceptionHandler("/Home/Error");
+            UseNonApiExceptionHandler(app);
             // The default HSTS value is 30 days. You may want to change this for production scenarios, see https://aka.ms/aspnetcore-hsts.
             app.UseHsts();
         }
@@ -212,6 +212,25 @@ public partial class Startup
             endpoints.MapNimBusApiNotFound();
             endpoints.MapFallbackToFile("Monitor", "index.html", monitorShellOptions);
             endpoints.MapFallbackToFile("index.html", fallbackOptions);
+        });
+    }
+
+    /// <summary>
+    /// Outside Development, ends an unhandled exception on a non-<c>/api</c> path as a generic 500.
+    /// <c>/api</c> exceptions never reach it: <c>UseNimBusApiProblemDetails</c>, registered after it, answers them as problems.
+    /// </summary>
+    internal static void UseNonApiExceptionHandler(IApplicationBuilder app)
+    {
+        // An inline handler rather than a re-executed route: the WebApp has no error page to
+        // re-execute. The middleware logs the exception; the body discloses nothing about it.
+        app.UseExceptionHandler(new ExceptionHandlerOptions
+        {
+            ExceptionHandler = context =>
+            {
+                context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+                context.Response.ContentType = "text/plain";
+                return context.Response.WriteAsync("An unexpected error occurred.");
+            },
         });
     }
 

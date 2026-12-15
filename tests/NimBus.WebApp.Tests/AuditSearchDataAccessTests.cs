@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Newtonsoft.Json;
 using NimBus.MessageStore;
@@ -58,7 +57,7 @@ public class AuditSearchDataAccessTests
         }, endpointId, "OrderPlaced");
 
     private AuditImplementation Sut(Roles roles)
-        => new(_store, NullLogger<AuditImplementation>.Instance, roles);
+        => new(_store, roles);
 
     private static AuditSearchRequest Scoped(AuditEntryAuditType? type = null) => new()
     {

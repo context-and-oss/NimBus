@@ -23,8 +23,3 @@ public static class AppEndpoints
 {
     public const string GridEventHub = "/hubs/gridevents";
 }
-
-public static class TypeScriptOutputOptions
-{
-    public const string OutputDir = "Client/src/tsd";
-}
