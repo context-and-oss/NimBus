@@ -42,12 +42,8 @@ dnx Akaule.NimBus.CommandLine -- setup \
   --storage-provider sqlserver --create-network --auth entra-auto
 ```
 
-Prerequisites: .NET 10 SDK (provides `dnx`) and Azure CLI ≥ 2.60.0 logged in via
-`az login` (≥ 2.70 recommended). Node.js is only needed for `--from-source`, where the
-WebApp SPA builds during `dotnet publish`.
-2.60.0 is the Microsoft-documented minimum for Flex Consumption: older versions push to
-the legacy Kudu zipdeploy endpoint and fail with a misleading SSL/proxy error, so `nb`
-refuses to deploy to a Flex Consumption plan with an older az.
+Prerequisites (.NET 10 SDK, which provides `dnx`, Azure CLI ≥ 2.60.0 and Bicep CLI ≥ 0.35.1) and the
+full walkthrough are in [Deploying NimBus › Path 1: One command](deployment.md#path-1-one-command).
 
 ## Global Options
 
@@ -325,15 +321,14 @@ Deploys core infrastructure (Service Bus, App Insights, and either Cosmos DB or 
 
 #### Provisioned SQL: managed identity
 
-With `--storage-provider sqlserver --sql-mode provision`, `nb infra apply` (and `nb setup`):
-
-- gives the server an Entra administrator (`--sql-entra-admin`, else the existing one, else the identity running `nb`) and creates a new server with SQL authentication off;
-- after both apps exist, connects to `MessageDatabase` as the identity running `nb` and creates a contained user for the Resolver's and the WebApp's managed identities (`CREATE USER … WITH SID = <client id>, TYPE = E`, client ids read from ARM, no Microsoft Graph), with `db_datareader`, `db_datawriter` and `db_ddladmin` only, then verifies them;
-- sets both apps' connection strings to `Authentication=Active Directory Managed Identity`. An existing password deployment keeps the password string until its users are verified, then a second pass switches it;
-- writes the resource-group tag `nimbus-sql-auth=managed-identity` once the move is complete;
-- in public mode, if the server refuses this machine's address, adds a firewall rule for that single address named `nimbus-nb-<UTC timestamp>` for the duration of the step and removes it afterwards; rules older than an hour left by a dead run are deleted at the start of the next run. In private mode the step runs in-network and adds no rule.
-
-**Public mode needs two subnets.** The SQL server admits only the apps' subnets through virtual network rules; no template declares `AllowAllWindowsAzureIps`. `--resolver-subnet-id` and `--webapp-subnet-id` are therefore accepted, and required, in public mode for a provisioned server (for Cosmos DB and external SQL they stay private-mode options). Each needs its delegation, the `Microsoft.Sql` service endpoint and its VNet in the SQL server's region; the management plan must be B1 or above. Both apps send all outbound traffic through their subnets, which therefore need outbound access (a NAT gateway or your firewall). The ids are recorded on the resource group for later runs. On an existing server `nb` deletes `AllowAllWindowsAzureIps` once both apps are on their subnets and both rules are `Ready`. Details and the migration of an existing deployment: [Deploying NimBus](deployment.md#provisioned-azure-sql-identity-and-network).
+With `--storage-provider sqlserver --sql-mode provision`, `nb infra apply` (and `nb setup`) gives
+the server an Entra administrator, creates contained users for the Resolver's and the WebApp's
+managed identities, and sets both apps' connection strings to
+`Authentication=Active Directory Managed Identity`, so the `SqlConnection` app setting carries no
+login or password. In public mode a provisioned server also requires `--resolver-subnet-id` and
+`--webapp-subnet-id` (or `--create-network`). The steps, the temporary firewall rule, the subnet
+requirements and the migration of an existing deployment are described in
+[Provisioned Azure SQL: identity and network](deployment.md#provisioned-azure-sql-identity-and-network).
 
 **Existing-resource location pinning.** Before deploying, the CLI lists the resources already in the target resource group and pins each known NimBus resource (Service Bus, App Insights, Cosmos, SQL Server, function storage, app service plans, function app, web app) to its current location. This avoids the `InvalidResourceLocation` error Azure raises when a same-named resource already exists in another region. Net-new resources use `--location`, or the resource group's region if unset. To actually move a resource between regions, delete it first.
 
@@ -908,14 +903,16 @@ nb catalog asyncapi -o ./docs/asyncapi.yaml
 
 | File | Purpose |
 |---|---|
-| `src/NimBus.CommandLine/Program.cs` | Command definitions and CLI entry point |
+| `src/NimBus.CommandLine/Program.cs` | CLI entry point and top-level error handling |
+| `src/NimBus.CommandLine/CliApplicationFactory.cs` | Registers the commands |
+| `src/NimBus.CommandLine/Commands/*.cs` | Command and option definitions |
 | `src/NimBus.CommandLine/Endpoint.cs` | Session delete, topic cleanup, subscription purge |
 | `src/NimBus.CommandLine/Container.cs` | Cosmos DB operations (delete, resubmit, copy, skip) |
 | `src/NimBus.CommandLine/CommandRunner.cs` | Connection string handling and client factory |
 | `src/NimBus.CommandLine/EventCatalogExporter.cs` | EventCatalog native-MDX catalog builder (pure, in-memory) |
 | `src/NimBus.CommandLine/EventCatalogCli.cs` | `nb catalog export` disk semantics: scaffold, refresh, exit codes |
 | `src/NimBus.CommandLine/PlatformLoader.cs` | Loads a public parameterless `IPlatform` from a host assembly |
-| `src/NimBus.ServiceBus/AsyncApi/AsyncApiExporter.cs` | AsyncAPI 3.0 generation (canonical; the CommandLine `AsyncApiExporter.cs` is an obsolete bridge) |
+| `src/NimBus.ServiceBus/AsyncApi/AsyncApiExporter.cs` | AsyncAPI 3.0 generation; the CLI calls it directly |
 | `src/NimBus.ServiceBus/AsyncApi/JsonSchemaBuilder.cs` | Shared reflection JSON Schema generation (AsyncAPI components + standalone `schema.json`) |
 | `src/NimBus.CommandLine/ServiceBusTopologyProvisioner.cs` | Service Bus topology provisioning |
 | `src/NimBus.CommandLine/InfrastructureDeployer.cs` | Azure infrastructure deployment |

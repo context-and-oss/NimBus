@@ -14,7 +14,7 @@ One resource group holds everything for a `{solutionId}` + `{environment}` pair.
 | Platform alert rules *(`--monitor-alerts on`, the default outside dev)* | `nimbus-{solutionId}-{environment}-<rule>` | Metric alerts on Service Bus, Cosmos DB or SQL, the Resolver storage account and the WebApp; log alerts on NimBus metrics in Application Insights ([list](slos.md#platform-alert-rules)) | Platform health alerts for operators |
 | Action group *(only `--monitor-alert-email`)* | `ag-{solutionId}-{environment}` | One email receiver | Notifies the platform alert rules |
 | Workbook | NimBus overview ({solutionId}-{environment}) | Shared workbook on the Application Insights component | Throughput, latency, backlog, store load |
-| Diagnostic settings | `nimbus-diagnostics` on each resource | `--monitor-diagnostics audit` (default) on Service Bus, Cosmos DB or the SQL database, the Resolver's blob service, the Resolver and the WebApp. See [Azure Monitor](deployment.md#azure-monitor) for the categories | Resource logs and metrics in Log Analytics |
+| Diagnostic settings | `nimbus-diagnostics` on each resource | `--monitor-diagnostics audit` (default) on Service Bus, Cosmos DB or the SQL database, the Resolver's blob service, the Resolver, the WebApp and the Key Vault NimBus creates. See [Azure Monitor](deployment.md#azure-monitor) for the categories | Resource logs and metrics in Log Analytics |
 | Cosmos DB account *(default storage provider)* | `cosmos-{solutionId}-{environment}` | Standard offer (provisioned throughput), Session consistency, single region; database `MessageDatabase` with containers `messages` (partition `/eventId`, TTL 90 days) and `audits` (TTL 1 year). The shared platform containers are declared in [`cosmosDB.bicep`](../deploy/bicep/templates/cosmosDB.bicep). The per-endpoint containers ([ADR-008](adr/008-per-endpoint-cosmos-containers.md)) are created by `nb topology apply` and `nb setup` through the control plane, one per catalog endpoint that does not have one yet; the apps cannot create them, because Entra data-plane RBAC does not allow container management | Message store + audit trail |
 | Azure SQL server + database *(only `--storage-provider sqlserver --sql-mode provision`)* | `sql-{solutionId}-{environment}` / `MessageDatabase` | **S0** (allowed: Basic/S0/S1/S2), TLS ≥ 1.2, Entra administrator, SQL authentication off on new servers. Public mode: public network access **enabled**, admitting only the Resolver's and the WebApp's subnets through virtual network rules (no `AllowAllWindowsAzureIps` rule) | Message store alternative. The apps sign in as contained users for their managed identities, created by `nb` ([details](deployment.md#provisioned-azure-sql-identity-and-network)); `--network-mode private` uses a private endpoint instead ([Private networking](private-networking.md)) |
 | Storage account | `st{solutionId}{environment}func` | StorageV2, `Standard_LRS`, HTTPS-only; blob container `app-package-resolver` added on Flex Consumption | Functions host storage + Flex deployment package |
@@ -71,8 +71,8 @@ The deployment uses these resource providers:
 | `Microsoft.DocumentDB` | Cosmos DB | `--storage-provider cosmos` (default) |
 | `Microsoft.Sql` | Azure SQL | `--storage-provider sqlserver --sql-mode provision` |
 | `Microsoft.EventGrid` | Optional storage-hook webhooks | Only if you use Event Grid storage hooks — nothing in the Bicep deploys Event Grid resources |
-| `Microsoft.Network` | Private endpoints, private DNS zones | `--network-mode private` |
-| `Microsoft.App` | Flex Consumption subnet delegation | `--network-mode private` with the Flex Consumption Resolver |
+| `Microsoft.Network` | Private endpoints, private DNS zones, the app subnets of a provisioned SQL server | `--network-mode private`, or `--storage-provider sqlserver` |
+| `Microsoft.App` | Flex Consumption subnet delegation | A subnet for the Flex Consumption Resolver: `--network-mode private`, or `--storage-provider sqlserver` |
 
 ARM registers a provider automatically on first use **only when the deploying identity holds the subscription-scoped `.../register/action` permission** (included in Contributor/Owner *at subscription scope*). A resource-group-scoped pipeline identity cannot register providers, so on a fresh subscription have an administrator pre-register once:
 
@@ -81,6 +81,8 @@ for ns in Microsoft.ServiceBus Microsoft.Web Microsoft.Storage Microsoft.Insight
   az provider register --namespace $ns
 done
 ```
+
+Add `Microsoft.Sql`, `Microsoft.Network` and `Microsoft.App` for `--storage-provider sqlserver` or private networking (see the When column above). `nb doctor --azure` checks the providers the chosen storage provider needs, and `nb setup` registers them when the signed-in identity may.
 
 `nb infra apply` attempts to register `Microsoft.EventGrid` itself; when the identity lacks permission it prints a warning and continues (it never blocks the deployment).
 
@@ -110,7 +112,7 @@ The identity running `nb infra apply` / the pipelines needs, **on the target res
 
 Why Contributor alone is not enough: the table above is written as `Microsoft.Authorization/roleAssignments`, and Contributor's `NotActions` explicitly exclude `Microsoft.Authorization/*/Write`. The Cosmos entries are the exception — they are `Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments` resources and **are** covered by Contributor.
 
-Hardening the RBAC Administrator grant with an [ABAC condition](https://learn.microsoft.com/azure/role-based-access-control/delegate-role-assignments-overview) restricting assignable roles to the IDs the deployment needs. A condition written before a grant was added lacks that role; add it, or the deployment fails when it assigns the role. Reader, Log Analytics Reader, Key Vault Secrets User and optional Cost Management Reader (`72fafb9e-0641-4937-9268-a91bfd8191a3`, only needed with `--cost-visibility on`) are the most recent:
+Hardening the RBAC Administrator grant with an [ABAC condition](https://learn.microsoft.com/azure/role-based-access-control/delegate-role-assignments-overview) restricting assignable roles to the IDs the deployment needs. A condition written before a grant was added lacks that role; add it, or the deployment fails when it assigns the role. Reader, Log Analytics Reader and Key Vault Secrets User are the most recent additions. The condition below lists every role the default deployment assigns; with `--cost-visibility on`, also add Cost Management Reader (`72fafb9e-0641-4937-9268-a91bfd8191a3`):
 
 ```bash
 az role assignment create \
@@ -147,7 +149,7 @@ resource group. See [Private networking › Permissions](private-networking.md#p
 |---|---|
 | Azure CLI ≥ **2.60.0** | Hard minimum for Flex Consumption zip deploys ([Microsoft-documented](https://learn.microsoft.com/azure/azure-functions/flex-consumption-how-to)); `nb deploy apps` refuses to deploy to a Flex plan with an older CLI. ≥ 2.70 recommended; `.bicepparam` files need ≥ 2.53 |
 | Bicep CLI ≥ **0.35.1** | Required on every deployment path because the templates use `@secure()` outputs. Check with `az bicep version` and update with `az bicep upgrade` ([Microsoft documentation](https://learn.microsoft.com/azure/azure-resource-manager/bicep/outputs#secure-outputs)) |
-| .NET 10 SDK + Node.js 22 | Wherever `nb deploy apps` builds the apps (the WebApp SPA builds during `dotnet publish`); pipeline agents need outbound access to nuget.org and the npm registry |
+| .NET 10 SDK | Wherever `nb` runs. `nb deploy apps` downloads the released, prebuilt artifacts by default. Node.js 22 and npm registry access are needed only for source builds (`nb deploy apps --from-source`), where the WebApp SPA builds during `dotnet publish` |
 | Flex Consumption region availability | Not available in every region — check with `az functionapp list-flexconsumption-locations` |
 | Region consistency | Apps must live in the same region as their plans; the CLI pins existing resources to their current region automatically |
 | Plan-type immutability | ElasticPremium (Windows) ↔ FlexConsumption (Linux) cannot be converted in place — delete the resolver Function App *and* the core plan to switch |

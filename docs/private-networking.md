@@ -271,7 +271,9 @@ servers hold (remove those yourself).
 
 - Set `agentPool` to a pool inside the network.
 - The same settings are pipeline parameters, including `allowPublicAccess` and
-  `skipTransition`.
+  `skipTransition`, except the extra DNS-link VNets: the Azure DevOps pipeline has no
+  parameter for `--private-dns-link-vnet-id`. Link those VNets to the zones yourself, or run
+  `nb infra apply` with the option.
 
 ## After the switch
 
