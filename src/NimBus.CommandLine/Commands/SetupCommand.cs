@@ -23,8 +23,7 @@ internal static class SetupCommand
             var createNetwork = setupCommand.Option("--create-network", "With --storage-provider sqlserver --sql-mode provision (public mode): deploy a starter VNet, two delegated subnets with Microsoft.Sql service endpoints, and a NAT Gateway.", CommandOptionType.NoValue);
             var vnetAddressPrefix = setupCommand.Option("--vnet-address-prefix <CIDR>", "With --create-network: IPv4 CIDR block (/8 through /23) for the starter VNet (default: 10.42.0.0/22).", CommandOptionType.SingleValue);
             var auth = setupCommand.Option("--auth <MODE>", "WebApp sign-in bootstrap: none (default) | entra-auto (creates single-tenant Entra app with secretless Managed Identity FIC) | identity (SQL Server username/password).", CommandOptionType.SingleValue);
-            var adminUserOid = setupCommand.Option("--admin-user-oid <OID>", "With --auth entra-auto: Entra user object ID to grant initial Site Owner access. Repeatable. Defaults to the signed-in user.", CommandOptionType.MultipleValue);
-            var adminGroupOid = setupCommand.Option("--admin-group-oid <OID>", "With --auth entra-auto: Entra group object ID whose members become initial Site Owners. Repeatable.", CommandOptionType.MultipleValue);
+            var adminOptions = EntraAdminCommandOptions.Register(setupCommand, "With --auth entra-auto");
             var repoRoot = setupCommand.Option("--repo-root <PATH>", "Repository root for a source build. Implies --from-source.", CommandOptionType.SingleValue);
             var setupFromSource = setupCommand.Option("--from-source", "Build the applications from a repository clone instead of deploying the published release artifacts.", CommandOptionType.NoValue);
             var location = setupCommand.Option("--location <AZURE-REGION>", "Azure region for new resources. Defaults to the resource group's region; existing resources keep theirs.", CommandOptionType.SingleValue);
@@ -104,9 +103,11 @@ internal static class SetupCommand
                 var effectivePackage = setupPackage.Value();
                 var effectiveFeed = setupFeed.Value();
                 var setupNetwork = setupNetworkOptions.Build();
+                var explicitResolverPlan = PlanSelection.ParseResolverPlanOption(setupResolverPlan.Value());
 
                 if (runInteractive)
                 {
+                    var extraArgs = CollectWizardExtraArguments(setupCommand);
                     var wizard = new SetupWizard(az);
                     var plan = await wizard.RunAsync(
                         new SetupWizardDefaults(
@@ -127,7 +128,13 @@ internal static class SetupCommand
                             SqlConnectionString: effectiveSqlConnectionString,
                             PlatformPackage: effectivePackage,
                             PlatformFeed: effectiveFeed,
-                            AssumeYes: assumeYes.HasValue()),
+                            AssumeYes: assumeYes.HasValue(),
+                            ResourceNamePostfix: resourceNamePostfix.Value(),
+                            ResolverPlan: explicitResolverPlan,
+                            ServiceBusNamespaceName: setupNetworkOptions.ServiceBusNamespaceName,
+                            AdminUserObjectIds: adminOptions.AdminUserObjectIds,
+                            AdminGroupObjectIds: adminOptions.AdminGroupObjectIds,
+                            ExtraArguments: extraArgs),
                         cancellationToken).ConfigureAwait(false);
 
                     if (!plan.Confirmed)
@@ -160,7 +167,18 @@ internal static class SetupCommand
 
                 var providerChoice = effectiveStorageProvider ?? StorageProviderChoice.Cosmos;
                 var sqlProvisioningMode = effectiveSqlMode ?? SqlProvisioningMode.Provision;
+                var explicitAuthProvided = effectiveAuthMode.HasValue;
                 var authMode = effectiveAuthMode ?? (!string.IsNullOrWhiteSpace(effectiveIdentityEmail) ? SetupAuthMode.Identity : SetupAuthMode.None);
+
+                if (explicitAuthProvided && authMode != SetupAuthMode.Identity && !string.IsNullOrWhiteSpace(effectiveIdentityEmail))
+                {
+                    throw new CommandException($"--auth {auth.Value()} cannot be combined with --identity-admin-email.");
+                }
+
+                if (adminOptions.HasAny && authMode != SetupAuthMode.EntraAuto)
+                {
+                    throw new CommandException("--admin-user-oid and --admin-group-oid apply only with --auth entra-auto.");
+                }
 
                 var context = CommandContext.Create(repoRoot.Value());
                 // Parse the capacity and network options before the platform package
@@ -219,7 +237,7 @@ internal static class SetupCommand
 
                 var bootstrap = new AzureBootstrapService(az);
                 await az.EnsureLoggedInAsync(cancellationToken).ConfigureAwait(false);
-                await bootstrap.EnsureProvidersRegisteredAsync(providerChoice, effectiveCreateNetwork, cancellationToken).ConfigureAwait(false);
+                await bootstrap.EnsureProvidersRegisteredAsync(providerChoice, effectiveCreateNetwork, cancellationToken, explicitResolverPlan).ConfigureAwait(false);
 
                 var infraOptions = new InfrastructureOptions(
                     effectiveSolutionId!,
@@ -288,8 +306,8 @@ internal static class SetupCommand
                             effectiveEnvironment!,
                             effectiveResourceGroup!,
                             resourceNamePostfix.Value(),
-                            AdminUserObjectIds: adminUserOid.Values.Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v!).ToList(),
-                            AdminGroupObjectIds: adminGroupOid.Values.Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v!).ToList()),
+                            AdminUserObjectIds: adminOptions.AdminUserObjectIds,
+                            AdminGroupObjectIds: adminOptions.AdminGroupObjectIds),
                         cancellationToken).ConfigureAwait(false);
                 }
 
@@ -338,5 +356,60 @@ internal static class SetupCommand
             });
 
         AnsiConsole.Write(table);
+    }
+
+    private static readonly HashSet<string> WizardHandledOptions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "help",
+        "interactive",
+        "yes",
+        "solution-id",
+        "environment",
+        "resource-group",
+        "create-resource-group",
+        "location",
+        "resource-name-postfix",
+        "resolver-plan",
+        "storage-provider",
+        "sql-mode",
+        "create-network",
+        "vnet-address-prefix",
+        "resolver-subnet-id",
+        "webapp-subnet-id",
+        "auth",
+        "identity-admin-email",
+        "admin-user-oid",
+        "admin-group-oid",
+        "platform-package",
+        "platform-feed",
+    };
+
+    internal static IReadOnlyList<string> CollectWizardExtraArguments(CommandLineApplication command)
+    {
+        var extra = new List<string>();
+        foreach (var option in command.Options)
+        {
+            if (!option.HasValue() || string.IsNullOrWhiteSpace(option.LongName) || WizardHandledOptions.Contains(option.LongName))
+            {
+                continue;
+            }
+
+            if (option.OptionType == CommandOptionType.NoValue)
+            {
+                extra.Add($"--{option.LongName}");
+            }
+            else
+            {
+                foreach (var val in option.Values)
+                {
+                    if (!string.IsNullOrWhiteSpace(val))
+                    {
+                        extra.Add($"--{option.LongName} {val}");
+                    }
+                }
+            }
+        }
+
+        return extra;
     }
 }

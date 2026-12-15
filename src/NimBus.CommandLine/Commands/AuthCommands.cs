@@ -25,8 +25,7 @@ internal static class AuthCommands
                 var resourceGroup = entraCommand.Option("--resource-group <NAME>", "Azure resource group name.", CommandOptionType.SingleValue).IsRequired();
                 var resourceNamePostfix = entraCommand.Option(ResourceNaming.PostfixOptionTemplate, ResourceNaming.PostfixOptionDescription, CommandOptionType.SingleValue);
                 var displayName = entraCommand.Option("--display-name <NAME>", "Display name for the Entra ID app registration (default: 'NimBus (<solution-id>-<env>)').", CommandOptionType.SingleValue);
-                var adminUserOid = entraCommand.Option("--admin-user-oid <OID>", "Entra user object ID to grant initial Site Owner access. Repeatable. Defaults to the signed-in user.", CommandOptionType.MultipleValue);
-                var adminGroupOid = entraCommand.Option("--admin-group-oid <OID>", "Entra group object ID whose members become initial Site Owners. Repeatable.", CommandOptionType.MultipleValue);
+                var adminOptions = EntraAdminCommandOptions.Register(entraCommand);
                 var force = entraCommand.Option("--force", "Create a new app registration and overwrite existing AzureAd__* settings even if Entra ID is already configured.", CommandOptionType.NoValue);
 
                 entraCommand.OnExecuteAsync(async cancellationToken =>
@@ -40,8 +39,8 @@ internal static class AuthCommands
                             resourceGroup.Value()!,
                             resourceNamePostfix.Value(),
                             displayName.Value(),
-                            adminUserOid.Values.Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v!).ToList(),
-                            adminGroupOid.Values.Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v!).ToList(),
+                            adminOptions.AdminUserObjectIds,
+                            adminOptions.AdminGroupObjectIds,
                             force.HasValue()),
                         cancellationToken).ConfigureAwait(false);
 

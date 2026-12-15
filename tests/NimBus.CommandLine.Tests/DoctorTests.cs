@@ -1,10 +1,13 @@
 #pragma warning disable CA1707, CA2007
 
 using System.ComponentModel;
+using System.Text.Json;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using NimBus.CommandLine.Commands;
 
 namespace NimBus.CommandLine.Tests;
 
+[DoNotParallelize]
 [TestClass]
 public class DoctorTests
 {
@@ -124,6 +127,7 @@ public class DoctorTests
                       {"ns":"Microsoft.KeyVault","state":"Registered"},
                       {"ns":"Microsoft.Sql","state":"Registered"},
                       {"ns":"Microsoft.Network","state":"Registered"},
+                      {"ns":"Microsoft.App","state":"Registered"},
                       {"ns":"Microsoft.EventGrid","state":"Registered"}
                     ]
                     """,
@@ -251,5 +255,96 @@ public class DoctorTests
             CancellationToken.None);
 
         Assert.IsTrue(report.Checks.Any(c => c.Name == "Resource naming" && c.Status == DoctorCheckStatus.Fail));
+    }
+
+    [TestMethod]
+    public async Task Azure_checks_require_microsoft_app_provider_for_sql_deployments()
+    {
+        var az = new RecordingAzureCliRunner
+        {
+            Responder = args => args switch
+            {
+                ["version", ..] => """{"azure-cli":"2.70.0"}""",
+                ["bicep", "version"] => "Bicep CLI version 0.49.2",
+                ["account", "show", ..] => """{"name":"Dev Sub","id":"sub-123","tenantId":"ten-456","user":{"name":"dev@contoso.com","type":"user"}}""",
+                ["provider", "list", ..] => """
+                    [
+                      {"ns":"Microsoft.ServiceBus","state":"Registered"},
+                      {"ns":"Microsoft.Web","state":"Registered"},
+                      {"ns":"Microsoft.Storage","state":"Registered"},
+                      {"ns":"Microsoft.Insights","state":"Registered"},
+                      {"ns":"Microsoft.OperationalInsights","state":"Registered"},
+                      {"ns":"Microsoft.KeyVault","state":"Registered"},
+                      {"ns":"Microsoft.Sql","state":"Registered"},
+                      {"ns":"Microsoft.Network","state":"Registered"},
+                      {"ns":"Microsoft.EventGrid","state":"Registered"}
+                    ]
+                    """,
+                _ => null,
+            },
+        };
+
+        var service = new DoctorService(new FakeProcessRunner(), az);
+        var report = await service.RunAsync(
+            new DoctorOptions(CheckLocal: false, CheckAzure: true, StorageProvider: StorageProviderChoice.SqlServer),
+            CancellationToken.None);
+
+        var providerCheck = report.Checks.Single(c => c.Name == "Resource providers");
+        Assert.AreEqual(DoctorCheckStatus.Fail, providerCheck.Status);
+        Assert.Contains("Microsoft.App", providerCheck.Detail, StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task Doctor_command_emits_json_and_exits_0_for_warnings_and_1_for_failures()
+    {
+        var previousFactory = DoctorCommand.ServiceFactory;
+        var originalOut = Console.Out;
+        try
+        {
+            var warningRunner = new FakeProcessRunner
+            {
+                Handler = (file, args) => (file, args.Count > 0 ? args[0] : null) switch
+                {
+                    ("dotnet", "--version") => new ProcessResult(0, "10.0.404", string.Empty),
+                    ("docker", "info") => new ProcessResult(0, "27.3.1", string.Empty),
+                    ("aspire", "--version") => new ProcessResult(1, string.Empty, "missing"),
+                    ("dotnet", "dev-certs") => new ProcessResult(0, "ok", string.Empty),
+                    _ => new ProcessResult(1, string.Empty, string.Empty),
+                },
+            };
+
+            DoctorCommand.ServiceFactory = () => new DoctorService(warningRunner, new RecordingAzureCliRunner());
+            var writer = new StringWriter();
+            Console.SetOut(writer);
+
+            using var app = CliApplicationFactory.Create();
+            var warnExit = await app.ExecuteAsync(["doctor", "--local", "--json"]);
+            Assert.AreEqual(0, warnExit);
+
+            using var doc = JsonDocument.Parse(writer.ToString());
+            Assert.IsFalse(doc.RootElement.GetProperty("hasFailures").GetBoolean());
+            Assert.AreEqual(1, doc.RootElement.GetProperty("warnCount").GetInt32());
+
+            var failingRunner = new FakeProcessRunner
+            {
+                Handler = (_, _) => new ProcessResult(1, string.Empty, "missing"),
+            };
+
+            DoctorCommand.ServiceFactory = () => new DoctorService(failingRunner, new RecordingAzureCliRunner());
+            writer = new StringWriter();
+            Console.SetOut(writer);
+
+            using var failApp = CliApplicationFactory.Create();
+            var failExit = await failApp.ExecuteAsync(["doctor", "--local", "--json"]);
+            Assert.AreEqual(1, failExit);
+
+            using var failDoc = JsonDocument.Parse(writer.ToString());
+            Assert.IsTrue(failDoc.RootElement.GetProperty("hasFailures").GetBoolean());
+        }
+        finally
+        {
+            DoctorCommand.ServiceFactory = previousFactory;
+            Console.SetOut(originalOut);
+        }
     }
 }

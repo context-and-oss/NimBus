@@ -61,6 +61,7 @@ internal sealed class DoctorService
     [
         "Microsoft.Sql",
         "Microsoft.Network",
+        "Microsoft.App",
     ];
 
     internal static readonly string[] CosmosAzureProviders =
@@ -409,8 +410,8 @@ internal sealed class DoctorService
 
     private async Task<(DoctorCheckResult Check, AzureAccountInfo? Account)> CheckAzureLoginAsync(CancellationToken cancellationToken)
     {
-        var result = await _az.TryRunAsync(["account", "show", "--output", "json"], cancellationToken).ConfigureAwait(false);
-        if (!result.Succeeded)
+        var (succeeded, account) = await AzureBootstrapService.TryReadAccountInfoAsync(_az, cancellationToken).ConfigureAwait(false);
+        if (!succeeded)
         {
             return (
                 new DoctorCheckResult(
@@ -422,26 +423,7 @@ internal sealed class DoctorService
                 null);
         }
 
-        try
-        {
-            using var doc = JsonDocument.Parse(result.StandardOutput);
-            var root = doc.RootElement;
-            var subName = root.TryGetProperty("name", out var n) ? n.GetString() ?? string.Empty : string.Empty;
-            var subId = root.TryGetProperty("id", out var i) ? i.GetString() ?? string.Empty : string.Empty;
-            var tenantId = root.TryGetProperty("tenantId", out var t) ? t.GetString() ?? string.Empty : string.Empty;
-            var userName = root.TryGetProperty("user", out var u) && u.TryGetProperty("name", out var un) ? un.GetString() ?? string.Empty : string.Empty;
-            var userType = root.TryGetProperty("user", out var ut) && ut.TryGetProperty("type", out var utt) ? utt.GetString() ?? string.Empty : string.Empty;
-
-            var account = new AzureAccountInfo(subName, subId, tenantId, userName, userType);
-            return (
-                new DoctorCheckResult(
-                    "Azure",
-                    "Azure login",
-                    DoctorCheckStatus.Pass,
-                    $"Subscription '{subName}' ({subId}), tenant {tenantId}"),
-                account);
-        }
-        catch (JsonException)
+        if (account is null)
         {
             return (
                 new DoctorCheckResult(
@@ -451,50 +433,26 @@ internal sealed class DoctorService
                     "Logged in, but could not parse 'az account show' JSON."),
                 null);
         }
+
+        return (
+            new DoctorCheckResult(
+                "Azure",
+                "Azure login",
+                DoctorCheckStatus.Pass,
+                $"Subscription '{account.SubscriptionName}' ({account.SubscriptionId}), tenant {account.TenantId}"),
+            account);
     }
 
     private async Task<DoctorCheckResult> CheckResourceProvidersAsync(StorageProviderChoice? storageProvider, CancellationToken cancellationToken)
     {
-        var result = await _az.TryRunAsync(
-            ["provider", "list", "--query", "[].{ns:namespace,state:registrationState}", "--output", "json"],
-            cancellationToken).ConfigureAwait(false);
-
-        if (!result.Succeeded)
+        var states = await AzureBootstrapService.TryReadProviderStatesAsync(_az, cancellationToken).ConfigureAwait(false);
+        if (states is null)
         {
             return new DoctorCheckResult(
                 "Azure",
                 "Resource providers",
                 DoctorCheckStatus.Warn,
-                "Could not query subscription resource provider registrations.");
-        }
-
-        var states = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        try
-        {
-            using var doc = JsonDocument.Parse(result.StandardOutput);
-            if (doc.RootElement.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var item in doc.RootElement.EnumerateArray())
-                {
-                    if (item.TryGetProperty("ns", out var nsProp) && item.TryGetProperty("state", out var stateProp))
-                    {
-                        var ns = nsProp.GetString();
-                        var state = stateProp.GetString();
-                        if (!string.IsNullOrWhiteSpace(ns) && !string.IsNullOrWhiteSpace(state))
-                        {
-                            states[ns] = state;
-                        }
-                    }
-                }
-            }
-        }
-        catch (JsonException)
-        {
-            return new DoctorCheckResult(
-                "Azure",
-                "Resource providers",
-                DoctorCheckStatus.Warn,
-                "Could not parse 'az provider list' output.");
+                "Could not query or parse subscription resource provider registrations.");
         }
 
         var required = RequiredProvidersFor(storageProvider);
@@ -817,11 +775,4 @@ internal sealed class DoctorService
             return null;
         }
     }
-
-    internal sealed record AzureAccountInfo(
-        string SubscriptionName,
-        string SubscriptionId,
-        string TenantId,
-        string UserName,
-        string UserType);
 }

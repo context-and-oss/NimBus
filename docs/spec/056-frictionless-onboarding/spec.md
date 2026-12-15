@@ -61,7 +61,7 @@ When neither `--local` nor `--azure` is passed, both groups run.
 1. `Azure CLI` — `az version --output json` reports `azure-cli` ≥ `2.60.0` (required for Flex Consumption).
 2. `Bicep CLI` — `az bicep version` reports version ≥ `0.35.1` (required for secure outputs).
 3. `Azure login` — `az account show --output json` succeeds; reports subscription name, ID, and tenant ID.
-4. `Resource providers` — checks registration state of required namespaces (`Microsoft.ServiceBus`, `Microsoft.Web`, `Microsoft.Storage`, `Microsoft.Insights`, `Microsoft.OperationalInsights`, `Microsoft.KeyVault`, plus `Microsoft.Sql` and `Microsoft.Network` for SQL or `Microsoft.DocumentDB` for Cosmos; `Microsoft.EventGrid` as advisory warning).
+4. `Resource providers` — checks registration state of required namespaces (`Microsoft.ServiceBus`, `Microsoft.Web`, `Microsoft.Storage`, `Microsoft.Insights`, `Microsoft.OperationalInsights`, `Microsoft.KeyVault`, plus `Microsoft.Sql`, `Microsoft.Network`, and `Microsoft.App` for SQL/Flex Consumption or `Microsoft.DocumentDB` for Cosmos; `Microsoft.EventGrid` as advisory warning).
 5. `Resource group & RBAC` (when `--resource-group` is supplied):
    - Checks whether the resource group exists.
    - Inspects effective role assignments for the signed-in principal on the RG (and subscription scope) to verify `Owner` (`8e3af657-a8ff-443c-a75c-2fe8c4bcb635`) or both `Contributor` (`b24988ac-6180-42a0-ab88-20f7382dd24c`) and `Role Based Access Control Administrator` (`f58310d9-a9f6-439a-9e8d-f62e7b41a168`).

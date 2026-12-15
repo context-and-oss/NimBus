@@ -5,6 +5,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
+[DoNotParallelize]
 [TestClass]
 public class EntraAuthSetupTests
 {
@@ -25,8 +26,10 @@ public class EntraAuthSetupTests
                 ["account", "show", ..] => $$$"""{"tenantId":"{{{tenantId}}}","tenantDefaultDomain":"contoso.onmicrosoft.com","user":{"name":"dev@contoso.com","type":"user"}}""",
                 ["webapp", "identity", "show", ..] => webAppPrincipalId,
                 ["ad", "signed-in-user", "show", ..] => callerOid,
+                ["ad", "app", "list", ..] => "[]",
                 ["ad", "app", "create", ..] => $$"""{"appId":"{{appId}}","id":"{{appObjectId}}"}""",
                 ["ad", "sp", "create", ..] => "{}",
+                ["ad", "app", "federated-credential", "list", ..] => "[]",
                 _ => null,
             },
         };
@@ -107,6 +110,7 @@ public class EntraAuthSetupTests
                 ["rest", ..] => """{"value":[{"id":"contoso.com","isDefault":true}]}""",
                 ["webapp", "identity", "show", ..] => "msi-principal-id",
                 ["ad", "app", "create", ..] => """{"appId":"new-app-id","id":"new-obj-id"}""",
+                ["ad", "app", "federated-credential", "list", ..] => "[]",
                 _ => null,
             },
         };
@@ -147,5 +151,111 @@ public class EntraAuthSetupTests
     public void ParseAuthMode_rejects_unknown_value()
     {
         Assert.Throws<CommandException>(() => EntraAuthSetupService.ParseAuthMode("saml"));
+    }
+
+    [TestMethod]
+    public async Task ConfigureAsync_reuses_existing_entra_app_by_display_name_and_skips_matching_fic()
+    {
+        const string tenantId = "11111111-2222-3333-4444-555555555555";
+        const string principalId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+        const string existingAppId = "22222222-3333-4444-5555-666666666666";
+        const string existingObjId = "77777777-8888-9999-aaaa-bbbbbbbbbbbb";
+
+        var az = new RecordingAzureCliRunner
+        {
+            Responder = args => args switch
+            {
+                ["webapp", "config", "appsettings", "list", ..] => "[]",
+                ["account", "show", ..] => $$$"""{"tenantId":"{{{tenantId}}}","tenantDefaultDomain":"contoso.onmicrosoft.com","user":{"name":"dev@contoso.com","type":"user"}}""",
+                ["webapp", "identity", "show", ..] => principalId,
+                ["ad", "signed-in-user", "show", ..] => "caller-oid",
+                ["ad", "app", "list", ..] => $$$"""[{"displayName":"NimBus (nimbus-dev)","appId":"{{{existingAppId}}}","id":"{{{existingObjId}}}","web":{"redirectUris":["https://webapp-nimbus-dev-management.azurewebsites.net/.auth/login/aad/callback"]}}]""",
+                ["ad", "app", "federated-credential", "list", ..] => $$$"""[{"name":"nimbus-webapp-msi","issuer":"https://login.microsoftonline.com/{{{tenantId}}}/v2.0","subject":"{{{principalId}}}"}]""",
+                _ => null,
+            },
+        };
+
+        var service = new EntraAuthSetupService(az);
+        var result = await service.ConfigureAsync(new EntraAuthSetupOptions("nimbus", "dev", "rg-nimbus-dev"), CancellationToken.None);
+
+        Assert.IsFalse(result.Skipped);
+        Assert.IsTrue(result.ReusedExistingApp);
+        Assert.IsFalse(result.FederatedCredentialCreated);
+        Assert.AreEqual(existingAppId, result.ClientId);
+        Assert.IsFalse(az.Commands.Any(c => c.Count >= 3 && c[0] == "ad" && c[1] == "app" && c[2] == "create"));
+        Assert.IsFalse(az.Commands.Any(c => c.Count >= 4 && c[0] == "ad" && c[1] == "app" && c[2] == "federated-credential" && c[3] == "create"));
+    }
+
+    [TestMethod]
+    public async Task ConfigureAsync_throws_when_webapp_lacks_managed_identity()
+    {
+        var az = new RecordingAzureCliRunner
+        {
+            Responder = args => args switch
+            {
+                ["webapp", "config", "appsettings", "list", ..] => "[]",
+                ["account", "show", ..] => """{"tenantId":"ten-1","tenantDefaultDomain":"contoso.onmicrosoft.com","user":{"name":"dev@contoso.com","type":"user"}}""",
+                ["webapp", "identity", "show", ..] => string.Empty,
+                _ => null,
+            },
+        };
+
+        var service = new EntraAuthSetupService(az);
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() =>
+            service.ConfigureAsync(new EntraAuthSetupOptions("nimbus", "dev", "rg-nimbus-dev"), CancellationToken.None));
+        Assert.Contains("Managed Identity", error.Message, StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task ConfigureAsync_throws_when_ad_app_create_fails()
+    {
+        var az = new RecordingAzureCliRunner
+        {
+            Responder = args => args switch
+            {
+                ["webapp", "config", "appsettings", "list", ..] => "[]",
+                ["account", "show", ..] => """{"tenantId":"ten-1","tenantDefaultDomain":"contoso.onmicrosoft.com","user":{"name":"dev@contoso.com","type":"user"}}""",
+                ["webapp", "identity", "show", ..] => "msi-id",
+                ["ad", "signed-in-user", "show", ..] => "caller-oid",
+                ["ad", "app", "list", ..] => "[]",
+                _ => null,
+            },
+            FailWhen = args => args is ["ad", "app", "create", ..],
+        };
+
+        var service = new EntraAuthSetupService(az);
+        await Assert.ThrowsExactlyAsync<CommandException>(() =>
+            service.ConfigureAsync(new EntraAuthSetupOptions("nimbus", "dev", "rg-nimbus-dev"), CancellationToken.None));
+    }
+
+    [TestMethod]
+    public async Task ConfigureAsync_warns_when_admin_oids_are_ignored_on_existing_config_skip()
+    {
+        var az = new RecordingAzureCliRunner
+        {
+            Responder = args => args switch
+            {
+                ["webapp", "config", "appsettings", "list", ..] => """[{"name":"AzureAd__ClientId","value":"existing-id"}]""",
+                _ => null,
+            },
+        };
+
+        var output = new StringWriter();
+        var originalOut = Console.Out;
+        Console.SetOut(output);
+        try
+        {
+            var service = new EntraAuthSetupService(az);
+            var result = await service.ConfigureAsync(
+                new EntraAuthSetupOptions("nimbus", "dev", "rg-nimbus-dev", AdminUserObjectIds: ["new-oid"]),
+                CancellationToken.None);
+            Assert.IsTrue(result.Skipped);
+        }
+        finally
+        {
+            Console.SetOut(originalOut);
+        }
+
+        Assert.Contains("were not applied", output.ToString(), StringComparison.Ordinal);
     }
 }

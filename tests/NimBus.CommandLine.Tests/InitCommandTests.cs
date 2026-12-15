@@ -72,6 +72,10 @@ public class InitCommandTests
         Assert.Contains("--version 5.13.0", workflow, StringComparison.Ordinal);
         Assert.Contains("Acme.Orders.Contracts@", workflow, StringComparison.Ordinal);
         Assert.Contains("nb doctor --azure", workflow, StringComparison.Ordinal);
+        Assert.Contains("--create-network", workflow, StringComparison.Ordinal);
+
+        var readme = File.ReadAllText(Path.Combine(_tempDir, "README.md"));
+        Assert.Contains("aspire run", readme, StringComparison.Ordinal);
     }
 
     [TestMethod]
@@ -92,6 +96,8 @@ public class InitCommandTests
 
         var pipeline = File.ReadAllText(Path.Combine(_tempDir, "azure-pipelines.yml"));
         Assert.Contains("nimbusVersion: '5.13.0'", pipeline, StringComparison.Ordinal);
+        Assert.Contains("nimbusPlatformFeed: ''", pipeline, StringComparison.Ordinal);
+        Assert.Contains("--create-network", pipeline, StringComparison.Ordinal);
         Assert.Contains("Contoso.Contracts@", pipeline, StringComparison.Ordinal);
     }
 
@@ -132,5 +138,15 @@ public class InitCommandTests
     public void ValidateSolutionName_rejects_invalid_csharp_namespace_names(string invalid)
     {
         Assert.Throws<CommandException>(() => ProjectScaffolder.ValidateSolutionName(invalid));
+    }
+
+    [TestMethod]
+    public void ResolveNimBusVersion_requires_explicit_version_on_unversioned_dev_build()
+    {
+        Assert.AreEqual("6.0.0", ProjectScaffolder.ResolveNimBusVersion("6.0.0"));
+        if (BicepTemplateProvider.ResolveVersion() == "0.0.0")
+        {
+            Assert.Throws<CommandException>(() => ProjectScaffolder.ResolveNimBusVersion(null));
+        }
     }
 }

@@ -208,25 +208,11 @@ internal sealed class InfrastructureDeployer
                 ResolverSubnetId = network.ResolverSubnetId ?? stored?.Network.ResolverSubnetId,
                 WebAppSubnetId = network.WebAppSubnetId ?? stored?.Network.WebAppSubnetId,
             };
-
-            if (options.CreateNetwork)
-            {
-                var (createdResolverSubnetId, createdWebAppSubnetId) = await DeployStarterNetworkAsync(
-                    options,
-                    names,
-                    resolverPlan,
-                    options.Location ?? resourceGroup.Location,
-                    cancellationToken).ConfigureAwait(false);
-
-                network = network with
-                {
-                    ResolverSubnetId = createdResolverSubnetId,
-                    WebAppSubnetId = createdWebAppSubnetId,
-                };
-            }
         }
 
-        NetworkSelection.ValidateOptions(network, appSubnetsInPublicMode: provisionsSql);
+        // When --create-network is requested, the two public-SQL subnets are deployed below
+        // only after every preflight check (transitions, SQL credentials, plan SKU) has passed.
+        NetworkSelection.ValidateOptions(network, appSubnetsInPublicMode: provisionsSql && !options.CreateNetwork);
 
         var isPrivate = networkMode == NetworkModeChoice.Private;
         var (serviceBusSku, serviceBusCapacity) = NetworkSelection.ResolveServiceBusSku(isPrivate, existingServiceBus, options.ServiceBusCapacity, names.ServiceBusNamespace);
@@ -302,6 +288,26 @@ internal sealed class InfrastructureDeployer
                 ?? LocationOf(existingLocations, sqlServerName)
                 ?? options.Location
                 ?? resourceGroup.Location;
+            if (options.CreateNetwork)
+            {
+                var starterLocation = LocationOf(existingLocations, names.ResolverFunctionAppName)
+                    ?? LocationOf(existingLocations, names.WebAppName)
+                    ?? sqlLocation;
+                var (createdResolverSubnetId, createdWebAppSubnetId) = await DeployStarterNetworkAsync(
+                    options,
+                    names,
+                    resolverPlan,
+                    starterLocation,
+                    cancellationToken).ConfigureAwait(false);
+
+                network = network with
+                {
+                    ResolverSubnetId = createdResolverSubnetId,
+                    WebAppSubnetId = createdWebAppSubnetId,
+                };
+                NetworkSelection.ValidateOptions(network, appSubnetsInPublicMode: true);
+            }
+
             publicSqlSubnets = await ResolvePublicSqlSubnetsAsync(options, network, names, resolverPlan, existingLocations, resourceGroup.Location, sqlLocation, cancellationToken).ConfigureAwait(false);
             CliOutput.WriteLine("Network mode: public. The SQL server admits only the Resolver's and the WebApp's subnets.");
         }

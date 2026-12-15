@@ -171,6 +171,42 @@ public class StarterNetworkDeployerTests
 
         var webApp = fake.WebAppDeployments.Single();
         Assert.AreEqual(StarterWebAppSubnetId, SqlDeploymentFake.Parameter(webApp, "managementSubnetId"));
+
+        Assert.AreEqual(StarterResolverSubnetId, fake.Tags["nimbus-network-resolver-subnet"]);
+        Assert.AreEqual(StarterWebAppSubnetId, fake.Tags["nimbus-network-webapp-subnet"]);
+    }
+
+    [TestMethod]
+    public async Task CreateNetwork_does_not_deploy_network_bicep_when_management_plan_sku_is_invalid()
+    {
+        var fake = new SqlDeploymentFake();
+        var options = SqlDeploymentFake.Options() with
+        {
+            Network = NetworkOptions.None,
+            CreateNetwork = true,
+            ManagementPlanSku = "F1",
+        };
+
+        await Assert.ThrowsExactlyAsync<CommandException>(() => fake.Deployer().ApplyAsync(options, CancellationToken.None));
+        Assert.IsFalse(fake.Commands.Any(c => c.Any(a => a.EndsWith("deploy.network.bicep", StringComparison.OrdinalIgnoreCase))),
+            "Starter network must not be deployed when preflight SKU validation fails.");
+    }
+
+    [TestMethod]
+    public async Task CreateNetwork_does_not_deploy_network_bicep_when_existing_sql_auth_server_lacks_credentials()
+    {
+        var fake = new SqlDeploymentFake().WithPasswordServer();
+        var options = SqlDeploymentFake.Options() with
+        {
+            Network = NetworkOptions.None,
+            CreateNetwork = true,
+            SqlAdminLogin = null,
+            SqlAdminPassword = null,
+        };
+
+        await Assert.ThrowsExactlyAsync<CommandException>(() => fake.Deployer().ApplyAsync(options, CancellationToken.None));
+        Assert.IsFalse(fake.Commands.Any(c => c.Any(a => a.EndsWith("deploy.network.bicep", StringComparison.OrdinalIgnoreCase))),
+            "Starter network must not be deployed when SQL credential validation fails.");
     }
 
     [TestMethod]

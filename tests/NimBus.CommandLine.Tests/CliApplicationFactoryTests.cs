@@ -89,6 +89,17 @@ public class CliApplicationFactoryTests
             app.Error = TextWriter.Null;
 
             await Assert.ThrowsExactlyAsync<CommandException>(() => app.ExecuteAsync(new[] { "setup" }));
+            await Assert.ThrowsExactlyAsync<CommandException>(() => app.ExecuteAsync(new[] { "setup", "-i" }));
+            await Assert.ThrowsExactlyAsync<CommandException>(() => app.ExecuteAsync(new[]
+            {
+                "setup", "--solution-id", "acme", "--environment", "dev", "--resource-group", "rg-acme-dev",
+                "--storage-provider", "sqlserver", "--auth", "none", "--identity-admin-email", "admin@acme.test",
+            }));
+            await Assert.ThrowsExactlyAsync<CommandException>(() => app.ExecuteAsync(new[]
+            {
+                "setup", "--solution-id", "acme", "--environment", "dev", "--resource-group", "rg-acme-dev",
+                "--admin-user-oid", "oid-1",
+            }));
         }
         finally
         {

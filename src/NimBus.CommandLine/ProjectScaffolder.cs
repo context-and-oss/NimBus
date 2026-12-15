@@ -163,9 +163,13 @@ internal sealed class ProjectScaffolder
         }
 
         var cliVersion = BicepTemplateProvider.ResolveVersion();
-        return string.IsNullOrWhiteSpace(cliVersion) || cliVersion == "0.0.0"
-            ? "5.13.0"
-            : cliVersion;
+        if (string.IsNullOrWhiteSpace(cliVersion) || cliVersion == "0.0.0")
+        {
+            throw new CommandException(
+                "Could not determine a released NimBus version from this unversioned development build. Pass --nimbus-version <VERSION> (for example --nimbus-version 5.13.0).");
+        }
+
+        return cliVersion;
     }
 
     private static void AddContractsProject(Dictionary<string, string> files, string name, string platformClassName, string nimbusVersion)
@@ -527,6 +531,8 @@ internal sealed class ProjectScaffolder
                 2. Start the full local stack (Service Bus emulator, SQL Server, topology provisioner, Resolver, WebApp, Publisher, and Subscriber):
 
                    ```bash
+                   aspire run --project src/{{name}}.AppHost/{{name}}.AppHost.csproj
+                   # Or without the Aspire CLI:
                    dotnet run --project src/{{name}}.AppHost
                    ```
 
@@ -643,6 +649,7 @@ internal sealed class ProjectScaffolder
                     --environment "${{ inputs.environment }}" \
                     --resource-group "${{ inputs.resource_group }}" \
                     --storage-provider sqlserver \
+                    --create-network \
                     --platform-package "{{{name}}}.Contracts@${{ inputs.contracts_version }}"
         """;
 
@@ -665,6 +672,9 @@ internal sealed class ProjectScaffolder
 
         variables:
           nimbusVersion: '{{{nimbusVersion}}}'
+          # Set these in a variable group or pipeline variables when using a private NuGet feed.
+          nimbusPlatformFeed: ''
+          nimbusPlatformFeedToken: ''
 
         jobs:
           - deployment: NimBusPlatform
@@ -700,6 +710,7 @@ internal sealed class ProjectScaffolder
                             --environment "${{ parameters.environment }}" \
                             --resource-group "${{ parameters.resourceGroup }}" \
                             --storage-provider sqlserver \
+                            --create-network \
                             --platform-package "{{{name}}}.Contracts@${{ parameters.contractsVersion }}"
                       env:
                         NIMBUS_PLATFORM_FEED: $(nimbusPlatformFeed)

@@ -140,7 +140,6 @@ public class SetupWizardTests
             .Choice("starter")
             .Choice(SetupAuthMode.Identity)
             .Text("admin@acme.test")
-            .Confirm(false) // enter password manually
             .Secret(secretPassword)
             .Choice("demo")
             .Confirm(true);
@@ -156,13 +155,51 @@ public class SetupWizardTests
     }
 
     [TestMethod]
-    public void Generated_strong_password_satisfies_identity_password_policy()
+    public void ValidateIdentityPassword_enforces_length_and_character_classes()
     {
-        for (var i = 0; i < 20; i++)
-        {
-            var password = SetupWizard.GenerateStrongPassword();
-            Assert.IsNull(SetupWizard.ValidateIdentityPassword(password), $"Password '{password}' failed policy.");
-        }
+        Assert.IsNull(SetupWizard.ValidateIdentityPassword("ValidPassword123"));
+        Assert.IsNotNull(SetupWizard.ValidateIdentityPassword("Short1A"));
+        Assert.IsNotNull(SetupWizard.ValidateIdentityPassword("alllowercase1234"));
+        Assert.IsNotNull(SetupWizard.ValidateIdentityPassword("NoDigitsAtAllHere"));
+    }
+
+    [TestMethod]
+    public void FormatReproducibleCommand_preserves_postfix_plan_admin_oids_and_extra_args()
+    {
+        var plan = new SetupWizardPlan(
+            "acme",
+            "prod",
+            "rg-acme-prod",
+            "westeurope",
+            CreateResourceGroup: true,
+            StorageProviderChoice.SqlServer,
+            SqlProvisioningMode.Provision,
+            CreateNetwork: true,
+            VnetAddressPrefix: "10.60.0.0/22",
+            ResolverSubnetId: null,
+            WebAppSubnetId: null,
+            SetupAuthMode.EntraAuto,
+            IdentityAdminEmail: null,
+            IdentityAdminPassword: null,
+            SqlConnectionString: null,
+            PlatformPackage: "Acme.Contracts@1.2.0",
+            PlatformFeed: null,
+            ReproducibleCommand: string.Empty,
+            Confirmed: true,
+            ResourceNamePostfix: "v2",
+            ResolverPlan: ResolverPlanChoice.ElasticPremium,
+            AdminUserObjectIds: ["user-oid-1"],
+            AdminGroupObjectIds: ["group-oid-1"],
+            ExtraArguments: ["--management-plan-sku P1v3", "--key-vault none"]);
+
+        var command = SetupWizard.FormatReproducibleCommand(plan);
+
+        Assert.Contains("--resource-name-postfix v2", command, StringComparison.Ordinal);
+        Assert.Contains("--resolver-plan ElasticPremium", command, StringComparison.Ordinal);
+        Assert.Contains("--admin-user-oid user-oid-1", command, StringComparison.Ordinal);
+        Assert.Contains("--admin-group-oid group-oid-1", command, StringComparison.Ordinal);
+        Assert.Contains("--management-plan-sku P1v3", command, StringComparison.Ordinal);
+        Assert.Contains("--key-vault none", command, StringComparison.Ordinal);
     }
 
     [TestMethod]
@@ -206,7 +243,8 @@ public class SetupWizardTests
                             {"ns":"Microsoft.OperationalInsights","state":"Registered"},
                             {"ns":"Microsoft.KeyVault","state":"Registered"},
                             {"ns":"Microsoft.Sql","state":"Registered"},
-                            {"ns":"Microsoft.Network","state":"Registered"}
+                            {"ns":"Microsoft.Network","state":"Registered"},
+                            {"ns":"Microsoft.App","state":"Registered"}
                           ]
                           """;
                 }
@@ -220,6 +258,7 @@ public class SetupWizardTests
 
         Assert.IsTrue(az.Commands.Any(c => c is ["provider", "register", "--namespace", "Microsoft.ServiceBus"]));
         Assert.IsTrue(az.Commands.Any(c => c is ["provider", "register", "--namespace", "Microsoft.Sql"]));
+        Assert.IsTrue(az.Commands.Any(c => c is ["provider", "register", "--namespace", "Microsoft.App"]));
         Assert.IsFalse(az.Commands.Any(c => c is ["provider", "register", "--namespace", "Microsoft.Web"]));
     }
 }

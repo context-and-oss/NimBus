@@ -9,6 +9,9 @@ namespace NimBus.CommandLine.Commands;
 /// <summary>Registers the <c>nb doctor</c> preflight check command.</summary>
 internal static class DoctorCommand
 {
+    /// <summary>Factory for <see cref="DoctorService"/>; tests replace it to exercise CLI output and exit codes.</summary>
+    internal static Func<DoctorService> ServiceFactory { get; set; } = static () => new DoctorService();
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -40,7 +43,7 @@ internal static class DoctorCommand
                     ? ParseStorageProvider(storageProvider.Value())
                     : null;
 
-                var service = new DoctorService();
+                var service = ServiceFactory();
                 var report = await service.RunAsync(
                     new DoctorOptions(
                         checkLocal,

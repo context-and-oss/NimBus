@@ -1,7 +1,5 @@
 using System.Globalization;
-using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using Spectre.Console;
 
 namespace NimBus.CommandLine;
@@ -88,7 +86,13 @@ internal sealed record SetupWizardDefaults(
     string? SqlConnectionString = null,
     string? PlatformPackage = null,
     string? PlatformFeed = null,
-    bool AssumeYes = false);
+    bool AssumeYes = false,
+    string? ResourceNamePostfix = null,
+    ResolverPlanChoice? ResolverPlan = null,
+    string? ServiceBusNamespaceName = null,
+    IReadOnlyList<string>? AdminUserObjectIds = null,
+    IReadOnlyList<string>? AdminGroupObjectIds = null,
+    IReadOnlyList<string>? ExtraArguments = null);
 
 internal sealed record SetupWizardPlan(
     string SolutionId,
@@ -109,7 +113,13 @@ internal sealed record SetupWizardPlan(
     string? PlatformPackage,
     string? PlatformFeed,
     string ReproducibleCommand,
-    bool Confirmed);
+    bool Confirmed,
+    string? ResourceNamePostfix = null,
+    ResolverPlanChoice? ResolverPlan = null,
+    string? ServiceBusNamespaceName = null,
+    IReadOnlyList<string>? AdminUserObjectIds = null,
+    IReadOnlyList<string>? AdminGroupObjectIds = null,
+    IReadOnlyList<string>? ExtraArguments = null);
 
 /// <summary>
 /// Interactive setup wizard for <c>nb setup</c>. Prompts only for missing choices, validates
@@ -139,7 +149,7 @@ internal sealed class SetupWizard
         ArgumentNullException.ThrowIfNull(defaults);
         await _az.EnsureLoggedInAsync(cancellationToken).ConfigureAwait(false);
 
-        var account = await ReadAccountBannerAsync(cancellationToken).ConfigureAwait(false);
+        var (_, account) = await AzureBootstrapService.TryReadAccountInfoAsync(_az, cancellationToken).ConfigureAwait(false);
         if (account is not null && !defaults.AssumeYes)
         {
             CliOutput.WriteLine($"Active Azure subscription: {account.SubscriptionName} ({account.SubscriptionId})");
@@ -159,7 +169,7 @@ internal sealed class SetupWizard
             : _prompter.AskText(
                 "Environment name (e.g. dev, test, prod):",
                 "dev",
-                value => ValidateDerivedNameCombination(solutionId, value));
+                value => ValidateDerivedNameCombination(solutionId, value, defaults.ResourceNamePostfix));
 
         var defaultRg = $"rg-{NamingConventions.NormalizePart(solutionId)}-{NamingConventions.NormalizePart(environment)}";
         var resourceGroupName = !string.IsNullOrWhiteSpace(defaults.ResourceGroupName)
@@ -263,17 +273,9 @@ internal sealed class SetupWizard
 
             if (string.IsNullOrWhiteSpace(identityAdminPassword))
             {
-                if (_prompter.Confirm("Auto-generate a strong initial admin password?", defaultValue: true))
-                {
-                    identityAdminPassword = GenerateStrongPassword();
-                    CliOutput.WriteLine($"Generated initial admin password (save this now; change it after first sign-in): {identityAdminPassword}");
-                }
-                else
-                {
-                    identityAdminPassword = _prompter.AskSecret(
-                        "Initial WebApp admin password (>= 12 chars, upper + lower + digit):",
-                        ValidateIdentityPassword);
-                }
+                identityAdminPassword = _prompter.AskSecret(
+                    "Initial WebApp admin password (>= 12 chars, upper + lower + digit):",
+                    ValidateIdentityPassword);
             }
         }
 
@@ -319,7 +321,13 @@ internal sealed class SetupWizard
             platformPackage,
             platformFeed,
             ReproducibleCommand: string.Empty,
-            Confirmed: false);
+            Confirmed: false,
+            ResourceNamePostfix: defaults.ResourceNamePostfix,
+            ResolverPlan: defaults.ResolverPlan,
+            ServiceBusNamespaceName: defaults.ServiceBusNamespaceName,
+            AdminUserObjectIds: defaults.AdminUserObjectIds,
+            AdminGroupObjectIds: defaults.AdminGroupObjectIds,
+            ExtraArguments: defaults.ExtraArguments);
 
         var command = FormatReproducibleCommand(plan);
         plan = plan with { ReproducibleCommand = command };
@@ -363,6 +371,16 @@ internal sealed class SetupWizard
             sb.Append(CultureInfo.InvariantCulture, $" --location {plan.Location}");
         }
 
+        if (!string.IsNullOrWhiteSpace(plan.ResourceNamePostfix))
+        {
+            sb.Append(CultureInfo.InvariantCulture, $" --resource-name-postfix {plan.ResourceNamePostfix}");
+        }
+
+        if (plan.ResolverPlan is { } explicitPlan)
+        {
+            sb.Append(CultureInfo.InvariantCulture, $" --resolver-plan {explicitPlan}");
+        }
+
         sb.Append(CultureInfo.InvariantCulture, $" --storage-provider {(plan.StorageProvider == StorageProviderChoice.SqlServer ? "sqlserver" : "cosmos")}");
 
         if (plan.StorageProvider == StorageProviderChoice.SqlServer)
@@ -396,6 +414,21 @@ internal sealed class SetupWizard
         if (plan.AuthMode == SetupAuthMode.EntraAuto)
         {
             sb.Append(" --auth entra-auto");
+            if (plan.AdminUserObjectIds is { Count: > 0 })
+            {
+                foreach (var oid in plan.AdminUserObjectIds)
+                {
+                    sb.Append(CultureInfo.InvariantCulture, $" --admin-user-oid {oid}");
+                }
+            }
+
+            if (plan.AdminGroupObjectIds is { Count: > 0 })
+            {
+                foreach (var oid in plan.AdminGroupObjectIds)
+                {
+                    sb.Append(CultureInfo.InvariantCulture, $" --admin-group-oid {oid}");
+                }
+            }
         }
         else if (plan.AuthMode == SetupAuthMode.Identity && !string.IsNullOrWhiteSpace(plan.IdentityAdminEmail))
         {
@@ -408,6 +441,14 @@ internal sealed class SetupWizard
             if (!string.IsNullOrWhiteSpace(plan.PlatformFeed))
             {
                 sb.Append(CultureInfo.InvariantCulture, $" --platform-feed {plan.PlatformFeed}");
+            }
+        }
+
+        if (plan.ExtraArguments is { Count: > 0 })
+        {
+            foreach (var extra in plan.ExtraArguments)
+            {
+                sb.Append(' ').Append(extra);
             }
         }
 
@@ -427,31 +468,6 @@ internal sealed class SetupWizard
         }
 
         return null;
-    }
-
-    internal static string GenerateStrongPassword()
-    {
-        const string upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-        const string lower = "abcdefghijkmnopqrstuvwxyz";
-        const string digits = "23456789";
-        const string all = upper + lower + digits;
-
-        Span<char> chars = stackalloc char[18];
-        chars[0] = upper[RandomNumberGenerator.GetInt32(upper.Length)];
-        chars[1] = lower[RandomNumberGenerator.GetInt32(lower.Length)];
-        chars[2] = digits[RandomNumberGenerator.GetInt32(digits.Length)];
-        for (var i = 3; i < chars.Length; i++)
-        {
-            chars[i] = all[RandomNumberGenerator.GetInt32(all.Length)];
-        }
-
-        for (var i = chars.Length - 1; i > 0; i--)
-        {
-            var j = RandomNumberGenerator.GetInt32(i + 1);
-            (chars[i], chars[j]) = (chars[j], chars[i]);
-        }
-
-        return new string(chars);
     }
 
     private SetupAuthMode ChooseAuthMode(StorageProviderChoice storageProvider)
@@ -483,11 +499,11 @@ internal sealed class SetupWizard
         }
     }
 
-    private static string? ValidateDerivedNameCombination(string solutionId, string environment)
+    private static string? ValidateDerivedNameCombination(string solutionId, string environment, string? resourceNamePostfix)
     {
         try
         {
-            var names = NamingConventions.Build(solutionId, environment);
+            var names = NamingConventions.Build(solutionId, environment, serviceBusNamespaceName: null, resourceNamePostfix);
             DoctorService.ValidateCoreResourceLengths(names, storageProvider: null);
             ResourceNaming.ValidateDerivedNames(
                 names,
@@ -499,31 +515,6 @@ internal sealed class SetupWizard
         catch (CommandException ex)
         {
             return ex.Message;
-        }
-    }
-
-    private async Task<DoctorService.AzureAccountInfo?> ReadAccountBannerAsync(CancellationToken cancellationToken)
-    {
-        var result = await _az.TryRunAsync(["account", "show", "--output", "json"], cancellationToken).ConfigureAwait(false);
-        if (!result.Succeeded)
-        {
-            return null;
-        }
-
-        try
-        {
-            using var doc = JsonDocument.Parse(result.StandardOutput);
-            var root = doc.RootElement;
-            return new DoctorService.AzureAccountInfo(
-                root.TryGetProperty("name", out var n) ? n.GetString() ?? string.Empty : string.Empty,
-                root.TryGetProperty("id", out var i) ? i.GetString() ?? string.Empty : string.Empty,
-                root.TryGetProperty("tenantId", out var t) ? t.GetString() ?? string.Empty : string.Empty,
-                root.TryGetProperty("user", out var u) && u.TryGetProperty("name", out var un) ? un.GetString() ?? string.Empty : string.Empty,
-                root.TryGetProperty("user", out var ut) && ut.TryGetProperty("type", out var utt) ? utt.GetString() ?? string.Empty : string.Empty);
-        }
-        catch (JsonException)
-        {
-            return null;
         }
     }
 
@@ -540,7 +531,14 @@ internal sealed class SetupWizard
 
     private static void RenderPlanSummary(SetupWizardPlan plan)
     {
-        var names = NamingConventions.Build(plan.SolutionId, plan.Environment);
+        var names = NamingConventions.Build(plan.SolutionId, plan.Environment, plan.ServiceBusNamespaceName, plan.ResourceNamePostfix);
+        var resolverPlanLabel = plan.ResolverPlan switch
+        {
+            ResolverPlanChoice.ElasticPremium => "Elastic Premium (EP1)",
+            ResolverPlanChoice.FlexConsumption => "Flex Consumption (FC1, scale to zero)",
+            _ => "Existing plan if deployed, else Flex Consumption (FC1, scale to zero)",
+        };
+
         var table = new Table()
             .Border(TableBorder.Rounded)
             .Title("[bold]NimBus Azure Deployment Plan[/]")
@@ -549,8 +547,8 @@ internal sealed class SetupWizard
 
         table.AddRow("Resource group", $"{Markup.Escape(plan.ResourceGroupName)}{(plan.CreateResourceGroup ? $" (will create in {Markup.Escape(plan.Location ?? string.Empty)})" : " (existing)")}");
         table.AddRow("WebApp URL", $"https://{Markup.Escape(names.WebAppName)}.azurewebsites.net");
-        table.AddRow("Service Bus", $"{Markup.Escape(names.ServiceBusNamespace)} (Standard)");
-        table.AddRow("Resolver", $"{Markup.Escape(names.ResolverFunctionAppName)} (Flex Consumption, scale to zero)");
+        table.AddRow("Service Bus", Markup.Escape(names.ServiceBusNamespace));
+        table.AddRow("Resolver", $"{Markup.Escape(names.ResolverFunctionAppName)} ({resolverPlanLabel})");
         table.AddRow(
             "Message store",
             plan.StorageProvider == StorageProviderChoice.SqlServer
@@ -595,5 +593,11 @@ internal sealed class SetupWizard
         defaults.PlatformPackage,
         defaults.PlatformFeed,
         ReproducibleCommand: string.Empty,
-        Confirmed: false);
+        Confirmed: false,
+        ResourceNamePostfix: defaults.ResourceNamePostfix,
+        ResolverPlan: defaults.ResolverPlan,
+        ServiceBusNamespaceName: defaults.ServiceBusNamespaceName,
+        AdminUserObjectIds: defaults.AdminUserObjectIds,
+        AdminGroupObjectIds: defaults.AdminGroupObjectIds,
+        ExtraArguments: defaults.ExtraArguments);
 }
