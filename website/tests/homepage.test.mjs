@@ -10,9 +10,12 @@ after(async () => { await browser?.close(); });
 async function homepage(t, options) {
   const page = await browser.newPage(options);
   t.after(() => page.close());
-  page.setDefaultTimeout(3000);
   await page.route(/^https?:/, route => route.abort());
-  await page.goto(new URL("../../site/index.html", import.meta.url).href);
+  // Wait for the DOM and deferred demo script, independently of images and video.
+  await page.goto(new URL("../../site/index.html", import.meta.url).href, {
+    waitUntil: "domcontentloaded",
+  });
+  page.setDefaultTimeout(3000);
   return page;
 }
 
