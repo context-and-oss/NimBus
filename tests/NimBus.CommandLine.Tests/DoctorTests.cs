@@ -43,6 +43,8 @@ public class DoctorTests
                 ("docker", "info") => new ProcessResult(0, "27.3.1\n", string.Empty),
                 ("aspire", "--version") => new ProcessResult(0, "17.0.0\n", string.Empty),
                 ("dotnet", "dev-certs") => new ProcessResult(0, "A valid certificate was found.", string.Empty),
+                ("node", "--version") => new ProcessResult(0, "v22.12.0\n", string.Empty),
+                ("func", "--version") => new ProcessResult(0, "4.0.6610\n", string.Empty),
                 _ => new ProcessResult(1, string.Empty, "unexpected"),
             },
         };
@@ -51,9 +53,100 @@ public class DoctorTests
         var report = await service.RunAsync(new DoctorOptions(CheckLocal: true, CheckAzure: false), CancellationToken.None);
 
         Assert.IsFalse(report.HasFailures);
-        Assert.AreEqual(4, report.PassCount);
+        Assert.AreEqual(6, report.PassCount);
         Assert.AreEqual(0, report.WarnCount);
         Assert.AreEqual(0, report.FailCount);
+        Assert.IsTrue(report.Checks.Any(c => c.Name == "Node.js" && c.Detail.Contains("22.12.0", StringComparison.Ordinal)));
+        Assert.IsTrue(report.Checks.Any(c => c.Name == "Azure Functions Core Tools" && c.Detail.Contains("4.0.6610", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    public async Task Local_checks_warn_without_failing_when_node_and_func_are_missing()
+    {
+        // An nb init starter needs neither tool; the CRM/ERP sample needs both.
+        var runner = new FakeProcessRunner
+        {
+            Handler = (file, args) => (file, args.Count > 0 ? args[0] : null) switch
+            {
+                ("dotnet", "--version") => new ProcessResult(0, "10.0.404", string.Empty),
+                ("docker", "info") => new ProcessResult(0, "27.3.1", string.Empty),
+                ("aspire", "--version") => new ProcessResult(0, "17.0.0", string.Empty),
+                ("dotnet", "dev-certs") => new ProcessResult(0, "ok", string.Empty),
+                ("node", _) => throw new Win32Exception("not found"),
+                ("func", _) => throw new Win32Exception("not found"),
+                ("cmd.exe", _) => new ProcessResult(1, string.Empty, "'func' is not recognized as an internal or external command"),
+                _ => new ProcessResult(1, string.Empty, "unexpected"),
+            },
+        };
+
+        var service = new DoctorService(runner, new RecordingAzureCliRunner());
+        var report = await service.RunAsync(new DoctorOptions(CheckLocal: true, CheckAzure: false), CancellationToken.None);
+
+        Assert.IsFalse(report.HasFailures);
+        Assert.AreEqual(2, report.WarnCount);
+        var node = report.Checks.Single(c => c.Name == "Node.js");
+        Assert.AreEqual(DoctorCheckStatus.Warn, node.Status);
+        StringAssert.Contains(node.Remediation, "nodejs.org", StringComparison.Ordinal);
+        var func = report.Checks.Single(c => c.Name == "Azure Functions Core Tools");
+        Assert.AreEqual(DoctorCheckStatus.Warn, func.Status);
+        StringAssert.Contains(func.Detail, "Azure Functions", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task Local_checks_warn_when_node_or_func_is_too_old()
+    {
+        var runner = new FakeProcessRunner
+        {
+            Handler = (file, args) => (file, args.Count > 0 ? args[0] : null) switch
+            {
+                ("dotnet", "--version") => new ProcessResult(0, "10.0.404", string.Empty),
+                ("docker", "info") => new ProcessResult(0, "27.3.1", string.Empty),
+                ("aspire", "--version") => new ProcessResult(0, "17.0.0", string.Empty),
+                ("dotnet", "dev-certs") => new ProcessResult(0, "ok", string.Empty),
+                ("node", "--version") => new ProcessResult(0, "v20.11.1", string.Empty),
+                ("func", "--version") => new ProcessResult(0, "3.0.3904", string.Empty),
+                _ => new ProcessResult(1, string.Empty, "unexpected"),
+            },
+        };
+
+        var service = new DoctorService(runner, new RecordingAzureCliRunner());
+        var report = await service.RunAsync(new DoctorOptions(CheckLocal: true, CheckAzure: false), CancellationToken.None);
+
+        Assert.IsFalse(report.HasFailures);
+        var node = report.Checks.Single(c => c.Name == "Node.js");
+        Assert.AreEqual(DoctorCheckStatus.Warn, node.Status);
+        StringAssert.Contains(node.Detail, "20.11.1", StringComparison.Ordinal);
+        var func = report.Checks.Single(c => c.Name == "Azure Functions Core Tools");
+        Assert.AreEqual(DoctorCheckStatus.Warn, func.Status);
+        StringAssert.Contains(func.Detail, "3.0.3904", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    [OSCondition(OperatingSystems.Windows)]
+    public async Task Local_checks_find_an_npm_installed_func_cmd_on_windows()
+    {
+        // npm installs func as func.cmd, which Process.Start without a shell does not resolve.
+        var runner = new FakeProcessRunner
+        {
+            Handler = (file, args) => (file, args.Count > 0 ? args[0] : null) switch
+            {
+                ("dotnet", "--version") => new ProcessResult(0, "10.0.404", string.Empty),
+                ("docker", "info") => new ProcessResult(0, "27.3.1", string.Empty),
+                ("aspire", "--version") => new ProcessResult(0, "17.0.0", string.Empty),
+                ("dotnet", "dev-certs") => new ProcessResult(0, "ok", string.Empty),
+                ("node", "--version") => new ProcessResult(0, "v22.12.0", string.Empty),
+                ("func", _) => throw new Win32Exception("not found"),
+                ("cmd.exe", "/c") when args.Count == 2 && args[1] == "func --version" => new ProcessResult(0, "4.0.6610", string.Empty),
+                _ => new ProcessResult(1, string.Empty, "unexpected"),
+            },
+        };
+
+        var service = new DoctorService(runner, new RecordingAzureCliRunner());
+        var report = await service.RunAsync(new DoctorOptions(CheckLocal: true, CheckAzure: false), CancellationToken.None);
+
+        var func = report.Checks.Single(c => c.Name == "Azure Functions Core Tools");
+        Assert.AreEqual(DoctorCheckStatus.Pass, func.Status);
+        StringAssert.Contains(func.Detail, "4.0.6610", StringComparison.Ordinal);
     }
 
     [TestMethod]
@@ -77,7 +170,7 @@ public class DoctorTests
 
         Assert.IsTrue(report.HasFailures);
         Assert.AreEqual(2, report.FailCount);
-        Assert.AreEqual(2, report.WarnCount);
+        Assert.AreEqual(4, report.WarnCount);
         Assert.IsTrue(report.Checks.Any(c => c.Name == ".NET SDK" && c.Status == DoctorCheckStatus.Fail));
         Assert.IsTrue(report.Checks.Any(c => c.Name == "Container runtime" && c.Status == DoctorCheckStatus.Fail));
         Assert.IsTrue(report.Checks.Any(c => c.Name == "Aspire CLI" && c.Status == DoctorCheckStatus.Warn));
@@ -309,6 +402,8 @@ public class DoctorTests
                     ("docker", "info") => new ProcessResult(0, "27.3.1", string.Empty),
                     ("aspire", "--version") => new ProcessResult(1, string.Empty, "missing"),
                     ("dotnet", "dev-certs") => new ProcessResult(0, "ok", string.Empty),
+                    ("node", "--version") => new ProcessResult(0, "v22.12.0", string.Empty),
+                    ("func", "--version") => new ProcessResult(0, "4.0.6610", string.Empty),
                     _ => new ProcessResult(1, string.Empty, string.Empty),
                 },
             };

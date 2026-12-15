@@ -46,6 +46,8 @@ internal sealed class DoctorService
     internal static readonly Version MinimumDotNetSdkVersion = new(10, 0, 0);
     internal static readonly Version MinimumAzureCliVersion = new(2, 60, 0);
     internal static readonly Version MinimumBicepVersion = new(0, 35, 1);
+    internal static readonly Version MinimumNodeVersion = new(22, 0, 0);
+    internal static readonly Version MinimumFunctionsCoreToolsVersion = new(4, 0, 0);
 
     internal static readonly string[] CoreAzureProviders =
     [
@@ -102,6 +104,8 @@ internal sealed class DoctorService
             checks.Add(await CheckContainerRuntimeAsync(cancellationToken).ConfigureAwait(false));
             checks.Add(await CheckAspireCliAsync(cancellationToken).ConfigureAwait(false));
             checks.Add(await CheckDevCertsAsync(cancellationToken).ConfigureAwait(false));
+            checks.Add(await CheckNodeAsync(cancellationToken).ConfigureAwait(false));
+            checks.Add(await CheckFunctionsCoreToolsAsync(cancellationToken).ConfigureAwait(false));
         }
 
         if (options.CheckAzure)
@@ -258,6 +262,84 @@ internal sealed class DoctorService
             DoctorCheckStatus.Warn,
             "ASP.NET Core HTTPS development certificate is missing or not trusted.",
             "Run: dotnet dev-certs https --trust");
+    }
+
+    // Node.js and the Functions Core Tools only warn: an nb init starter runs the Resolver and
+    // WebApp from their tool packages and needs neither, while the CRM/ERP sample needs both.
+    private async Task<DoctorCheckResult> CheckNodeAsync(CancellationToken cancellationToken)
+    {
+        const string name = "Node.js";
+        const string remediation = "Install Node.js 22 or newer from https://nodejs.org/.";
+        var result = await TryRunToolAsync("node", ["--version"], cancellationToken).ConfigureAwait(false);
+        if (result is null || !result.Succeeded)
+        {
+            return new DoctorCheckResult(
+                "Local",
+                name,
+                DoctorCheckStatus.Warn,
+                "node was not found on PATH (needed for JavaScript frontends such as the CRM/ERP sample's; an 'nb init' starter doesn't use it).",
+                remediation);
+        }
+
+        // node prints "v22.12.0"; the leading 'v' leaves no word boundary for the version pattern.
+        var versionText = result.StandardOutput.Trim().TrimStart('v', 'V');
+        var version = TryParseVersion(versionText);
+        if (version is null)
+        {
+            return new DoctorCheckResult("Local", name, DoctorCheckStatus.Warn, $"Could not parse node version '{result.StandardOutput.Trim()}'.");
+        }
+
+        if (version < MinimumNodeVersion)
+        {
+            return new DoctorCheckResult(
+                "Local",
+                name,
+                DoctorCheckStatus.Warn,
+                $"Found Node.js {version}; JavaScript frontends such as the CRM/ERP sample's need Node.js {MinimumNodeVersion.Major} or newer.",
+                remediation);
+        }
+
+        return new DoctorCheckResult("Local", name, DoctorCheckStatus.Pass, $"Node.js {version}");
+    }
+
+    private async Task<DoctorCheckResult> CheckFunctionsCoreToolsAsync(CancellationToken cancellationToken)
+    {
+        const string name = "Azure Functions Core Tools";
+        const string remediation = "Install Azure Functions Core Tools v4: https://learn.microsoft.com/azure/azure-functions/functions-run-local";
+        var result = await TryRunToolAsync("func", ["--version"], cancellationToken).ConfigureAwait(false);
+        if ((result is null || !result.Succeeded) && OperatingSystem.IsWindows())
+        {
+            // npm installs func as func.cmd, which a process start without a shell does not resolve.
+            result = await TryRunToolAsync("cmd.exe", ["/c", "func --version"], cancellationToken).ConfigureAwait(false);
+        }
+
+        if (result is null || !result.Succeeded)
+        {
+            return new DoctorCheckResult(
+                "Local",
+                name,
+                DoctorCheckStatus.Warn,
+                "func was not found on PATH (needed to run Azure Functions apps locally, such as the CRM/ERP sample's Resolver and adapters; an 'nb init' starter doesn't use it).",
+                remediation);
+        }
+
+        var version = TryParseVersion(result.StandardOutput);
+        if (version is null)
+        {
+            return new DoctorCheckResult("Local", name, DoctorCheckStatus.Warn, $"Could not parse func version '{result.StandardOutput.Trim()}'.");
+        }
+
+        if (version < MinimumFunctionsCoreToolsVersion)
+        {
+            return new DoctorCheckResult(
+                "Local",
+                name,
+                DoctorCheckStatus.Warn,
+                $"Found Azure Functions Core Tools {version}; .NET 10 Functions apps need v{MinimumFunctionsCoreToolsVersion.Major}.",
+                remediation);
+        }
+
+        return new DoctorCheckResult("Local", name, DoctorCheckStatus.Pass, $"Azure Functions Core Tools {version}");
     }
 
     private async Task RunAzureChecksAsync(DoctorOptions options, List<DoctorCheckResult> checks, CancellationToken cancellationToken)
