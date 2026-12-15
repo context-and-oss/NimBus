@@ -77,6 +77,18 @@ svg {
 .console p { font-size: .96rem; }
 .console .button { width: 100%; }
 .console [aria-disabled="true"] { background: var(--muted); cursor: progress; }
+/* A second account whose session is not blocked. */
+.meanwhile { margin-top: 26px; padding-top: 20px; border-top: 1px solid var(--line); }
+.meanwhile small {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: .78rem;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+.console ol:last-child { margin-bottom: 0; }
+.console ol:last-child li:last-child { border-bottom: 0; padding-bottom: 0; }
 .preview { text-align: center; font-size: .9rem; }
 .preview fieldset {
   border: 0;
