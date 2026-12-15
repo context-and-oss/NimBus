@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ticketLink, validateRepositoryUrl, validateSourceSystem, validateTicketLinkTemplate } from "./code-location";
+import { validateRepositoryUrl, validateSourceSystem, validateTicketLinkTemplate } from "./code-location";
 
 describe("endpoint code location", () => {
   it("accepts a plain https repository and an empty one", () => {
@@ -22,12 +22,6 @@ describe("endpoint code location", () => {
     expect(validateTicketLinkTemplate("https://jira.example.com/browse/{ticketId}")).toBeUndefined();
     expect(validateTicketLinkTemplate("https://jira.example.com/browse/X-1")).toContain("{ticketId}");
     expect(validateTicketLinkTemplate("javascript:alert({ticketId})")).toContain("https");
-  });
-
-  it("builds a ticket's address only from a valid template", () => {
-    expect(ticketLink("https://github.com/example/adapter/issues/{ticketId}", "42")).toBe("https://github.com/example/adapter/issues/42");
-    expect(ticketLink("javascript:{ticketId}", "42")).toBeUndefined();
-    expect(ticketLink(undefined, "42")).toBeUndefined();
   });
 
   it("bounds the source system", () => {

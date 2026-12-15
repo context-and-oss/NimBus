@@ -11,8 +11,9 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-rou
 import * as api from "api-client";
 import EndpointDetails from "./endpoint-details";
 
-const { subscriptions, alertRules, eventTypes, audits } = vi.hoisted(() => ({
+const { subscriptions, alertRules, eventTypes, audits, endpointStatus } = vi.hoisted(() => ({
   subscriptions: vi.fn(),
+  endpointStatus: vi.fn(),
   alertRules: vi.fn(),
   eventTypes: vi.fn(),
   audits: vi.fn(),
@@ -27,7 +28,7 @@ vi.mock("api-client", async () => {
       getEndpointSubscribe = subscriptions;
       getEndpointAlertRules = alertRules;
       getEventtypesByEndpointId = vi.fn().mockResolvedValue({});
-      getApiEndpointstatusStatusEndpointName = vi.fn().mockResolvedValue({});
+      getApiEndpointstatusStatusEndpointName = endpointStatus;
     },
   };
 });
@@ -87,6 +88,7 @@ function setup(url = "/endpoint/crm") {
 beforeEach(() => {
   vi.clearAllMocks();
   subscriptions.mockResolvedValue([]);
+  endpointStatus.mockResolvedValue({});
   alertRules.mockResolvedValue(
     api.AlertRuleList.fromJS({ rules: [], canManage: false }),
   );
@@ -228,5 +230,35 @@ describe("endpoint tab loading", () => {
     expect(screen.getByText(/No alert subscriptions/)).toBeTruthy();
     expect(alertRules).toHaveBeenCalledWith("erp");
     expect(alertRules).not.toHaveBeenCalledWith("crm");
+  });
+});
+
+describe("endpoint validation", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("shows the invalid-endpoint state on a 404 without console output", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    endpointStatus.mockRejectedValue(
+      new api.SwaggerException("Not Found", 404, "", {}, null),
+    );
+    setup();
+    expect(await screen.findByText("No endpoint found with name: crm")).toBeTruthy();
+    expect(log).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("reports any other failure with console.error and keeps the page", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failure = new api.SwaggerException("Server Error", 500, "", {}, null);
+    endpointStatus.mockRejectedValue(failure);
+    setup();
+    await waitFor(() =>
+      expect(error).toHaveBeenCalledWith("Failed to load endpoint details", failure),
+    );
+    expect(log).not.toHaveBeenCalled();
+    expect(screen.queryByText(/No endpoint found with name/)).toBeNull();
+    expect(screen.getByRole("tab", { name: "Messages" })).toBeTruthy();
   });
 });

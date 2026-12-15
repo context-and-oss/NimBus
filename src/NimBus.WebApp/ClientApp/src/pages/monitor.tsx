@@ -5,7 +5,6 @@ import { cn } from "lib/utils";
 import { canContributeTo, useAccess } from "hooks/use-access";
 import {
   useMonitorData,
-  type FleetSample,
   type MonitorEndpoint,
   type MonitorFeedInfo,
   type TickerEvent,
@@ -39,8 +38,6 @@ const ON_INK_RULE = "border-[#3D3830]";
 
 /** Backlog (pending + deferred) at which an endpoint starts shouting. */
 export const BACKLOG_ELEVATED = 100;
-/** Backlog at which it gets the loudest treatment the amber band has. */
-export const BACKLOG_HIGH = 500;
 
 /**
  * One size knob for the whole wall: every dimension below is in `em`, so the page scales with
@@ -50,8 +47,6 @@ const WALL_FONT_SIZE = "clamp(12px, 0.78vw, 30px)";
 
 /** Processing slower than this multiple of its 24 h average is called out. */
 const SLOWER_THAN_USUAL = 1.5;
-
-export type BacklogLevel = "normal" | "elevated" | "high";
 
 /** How the fleet ring, table and legend classify an endpoint. */
 export type EndpointState = "nogo" | "acked" | "hold" | "go";
@@ -1086,21 +1081,6 @@ export function firstOpenFailureAt(endpoints: MonitorEndpoint[]): number | undef
 }
 
 /**
- * Converts cumulative fleet failed totals into new failures per minute, measured over the
- * trailing minute of samples. Resubmits and skips shrink the total; those read as zero.
- */
-export function failedPerMinuteSeries(telemetry: FleetSample[]): number[] {
-  let start = 0;
-  return telemetry.map((sample, i) => {
-    while (start < i && sample.t - telemetry[start].t > 60_000) start += 1;
-    const from = telemetry[start];
-    const dt = sample.t - from.t;
-    if (dt <= 0) return 0;
-    return Math.max(0, ((sample.failed - from.failed) / dt) * 60_000);
-  });
-}
-
-/**
  * The number a state badge shows: failed messages for a failing endpoint. A queued endpoint's
  * count is its backlog, which the column beside the badge shows, and a healthy one has none.
  */
@@ -1111,24 +1091,6 @@ export function stateBadgeCount(endpoint: MonitorEndpoint, state: EndpointState)
 /** Pending + deferred: everything queued up in front of an endpoint. */
 export function backlogTotal(endpoint: MonitorEndpoint): number {
   return (endpoint.status.pendingCount ?? 0) + (endpoint.status.deferredCount ?? 0);
-}
-
-/**
- * How loudly the wall calls out an endpoint's queue depth. Absolute thresholds keep the answer
- * predictable; growth only escalates an already-notable backlog.
- */
-export function backlogLevel(endpoint: MonitorEndpoint): BacklogLevel {
-  const total = backlogTotal(endpoint);
-  if (total >= BACKLOG_HIGH) return "high";
-  if (total < BACKLOG_ELEVATED) return "normal";
-  return isBacklogGrowing(endpoint) ? "high" : "elevated";
-}
-
-function isBacklogGrowing(endpoint: MonitorEndpoint): boolean {
-  if (endpoint.samples.length < 2) return false;
-  const oldest = endpoint.samples[0];
-  const latest = endpoint.samples[endpoint.samples.length - 1];
-  return latest.pending + latest.deferred > oldest.pending + oldest.deferred;
 }
 
 function summarize(endpoints: MonitorEndpoint[]): SummaryShape {

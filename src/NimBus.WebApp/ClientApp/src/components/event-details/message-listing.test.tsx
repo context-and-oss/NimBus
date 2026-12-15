@@ -27,7 +27,6 @@ vi.mock("components/ui/toast", () => ({
 vi.mock("functions/notifications.functions", () => ({
   notifySuccess: vi.fn(),
   notifyError: vi.fn(),
-  notifyWarning: vi.fn(),
   notifyInfo: vi.fn(),
   notifyWithUndo: vi.fn(),
 }));

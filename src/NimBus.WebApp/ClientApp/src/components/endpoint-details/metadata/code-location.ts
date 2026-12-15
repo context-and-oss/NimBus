@@ -39,9 +39,3 @@ export function validateTicketLinkTemplate(template: string | undefined | null):
 export function validateSourceSystem(name: string | undefined | null): string | undefined {
   return name && name.length > MAX_SOURCE_SYSTEM_LENGTH ? `The source system is at most ${MAX_SOURCE_SYSTEM_LENGTH} characters.` : undefined;
 }
-
-/** The ticket's address under `template`, or undefined. */
-export function ticketLink(template: string | undefined | null, ticketId: string): string | undefined {
-  if (!template || validateTicketLinkTemplate(template)) return undefined;
-  return template.trim().replace(TICKET_PLACEHOLDER, encodeURIComponent(ticketId));
-}

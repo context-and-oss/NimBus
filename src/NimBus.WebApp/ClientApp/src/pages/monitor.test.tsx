@@ -2,12 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import moment from "moment";
 import Monitor, {
-  BACKLOG_ELEVATED,
-  BACKLOG_HIGH,
-  backlogLevel,
   backlogTotal,
   endpointState,
-  failedPerMinuteSeries,
   firstOpenFailureAt,
   formatElapsedClock,
   sortForTable,
@@ -173,28 +169,6 @@ describe("backlogTotal", () => {
   });
 });
 
-describe("backlogLevel", () => {
-  it("stays normal below the elevated threshold", () => {
-    expect(backlogLevel(endpoint({ pending: BACKLOG_ELEVATED - 1 }))).toBe("normal");
-  });
-
-  it("is elevated at the threshold when the queue is not growing", () => {
-    expect(backlogLevel(endpoint({ pending: BACKLOG_ELEVATED, pendingWas: BACKLOG_ELEVATED }))).toBe("elevated");
-  });
-
-  it("is high at the high threshold", () => {
-    expect(backlogLevel(endpoint({ pending: BACKLOG_HIGH }))).toBe("high");
-  });
-
-  it("escalates an elevated backlog that is still growing", () => {
-    expect(backlogLevel(endpoint({ pending: BACKLOG_ELEVATED + 10, pendingWas: 1 }))).toBe("high");
-  });
-
-  it("does not escalate a small backlog just because it is growing", () => {
-    expect(backlogLevel(endpoint({ pending: 7, pendingWas: 1 }))).toBe("normal");
-  });
-});
-
 describe("endpointState", () => {
   it("classifies failing, acknowledged, backlog and healthy endpoints", () => {
     expect(endpointState(endpoint({ failed: 3 }))).toBe("nogo");
@@ -250,19 +224,6 @@ describe("formatElapsedClock", () => {
   it("adds a day count once a failure is older than 24 hours", () => {
     expect(formatElapsedClock((6 * 3600 + 24 * 60 + 23) * 1000)).toBe("06:24:23");
     expect(formatElapsedClock(((64 * 24 + 6) * 3600 + 24 * 60 + 23) * 1000)).toBe("64d 06:24:23");
-  });
-});
-
-describe("failedPerMinuteSeries", () => {
-  const sample = (t: number, failed: number): FleetSample => ({ t, failed, backlog: 0 });
-
-  it("turns cumulative failed totals into failures per minute", () => {
-    const telemetry = [0, 1, 2, 3].map((i) => sample(i * 5_000, i * 10));
-    expect(failedPerMinuteSeries(telemetry)).toEqual([0, 120, 120, 120]);
-  });
-
-  it("never goes negative when failures are resubmitted or skipped", () => {
-    expect(failedPerMinuteSeries([sample(0, 50), sample(5_000, 20)])).toEqual([0, 0]);
   });
 });
 

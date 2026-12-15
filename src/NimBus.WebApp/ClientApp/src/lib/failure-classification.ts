@@ -15,9 +15,6 @@ export type GuidanceSignals = {
   category: string; categoryConfidence: number; retryLikelihood: number; changeRequiredLikelihood: number;
 };
 
-/** The question set the deprecated provider (Jev) answers. */
-export const QUESTION_SET_VERSION = 1;
-
 /** The question set agents answer over MCP: version 1 plus the fault origin. */
 export const AGENT_QUESTION_SET_VERSION = 2;
 
@@ -37,10 +34,6 @@ export const faultOriginLabel = (origin?: string | null): string =>
 
 /** The provider value of a result an agent recorded over MCP. */
 export const AGENT_PROVIDER = "Agent";
-
-/** Who made a saved result: an agent, or the deprecated provider by name. */
-export const provenanceLabel = (provider?: string | null): string | undefined =>
-  !provider ? undefined : provider === AGENT_PROVIDER ? "Agent" : `${provider} (deprecated provider)`;
 
 /** The fixed category list Jev chooses from; any other value is rejected as ProviderInvalidResponse. */
 export const FAILURE_CATEGORIES = [
