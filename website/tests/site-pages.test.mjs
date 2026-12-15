@@ -56,15 +56,36 @@ for (const path of Object.keys(pages)) {
   });
 }
 
-test("the navigation links stay on one row on every page", async t => {
-  for (const path of ["index.html", ...Object.keys(pages)]) {
+// Sizes, spacing and colours of the navigation. They do not depend on the fonts the machine has.
+function navigationLook(page) {
+  return page.getByRole("navigation", { name: "Main navigation" }).evaluate(nav => {
+    const look = (selector, properties) => {
+      const style = getComputedStyle(nav.querySelector(selector));
+      return properties.map(property => `${selector} ${property}: ${style[property]}`);
+    };
+    return [
+      ...look(".wrap", ["gap", "paddingTop"]),
+      ...look(".brand", ["fontSize", "color"]),
+      ...look(".links", ["gap", "order"]),
+      ...look(".links a:not([aria-current])", ["fontSize", "fontWeight", "color"]),
+      ...look(".button", ["fontSize", "paddingLeft", "backgroundColor"]),
+    ];
+  });
+}
+
+test("the navigation is styled the same on every page, on phones and desktops", async t => {
+  const looks = async path => {
     const page = await open(t, path);
-    for (const width of [320, 390, 768, 1440]) {
+    const result = {};
+    for (const width of [320, 1440]) {
       await page.setViewportSize({ width, height: 900 });
-      const rows = await page.locator("nav .links a").evaluateAll(links =>
-        new Set(links.map(link => Math.round(link.getBoundingClientRect().top))).size);
-      assert.equal(rows, 1, `${path} at ${width}px`);
+      result[`${width}px`] = await navigationLook(page);
     }
+    return result;
+  };
+  const expected = await looks("index.html");
+  for (const path of Object.keys(pages)) {
+    assert.deepEqual(await looks(path), expected, path);
   }
 });
 

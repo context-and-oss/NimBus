@@ -487,7 +487,7 @@ footer a {
   nav .button {
     font-size: 0.86rem;
   }
-  /* The five links share one row down to 320px. */
+  /* Sized for five links on one row of a 320px phone. Wider fonts wrap to a second row. */
   .links a {
     font-size: clamp(0.78rem, 3.65vw, 0.86rem);
   }
