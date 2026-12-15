@@ -29,10 +29,8 @@ public readonly record struct HandoffSettlementCoordinates(
 
 /// <summary>
 /// Builds the Service Bus control messages that drive Pending → Completed /
-/// Pending → Failed transitions for handoff entries. Shared between
-/// <c>NimBus.Manager.IManagerClient</c> (legacy bag-of-fields API) and
-/// the new <c>NimBus.SDK.IHandoffClient</c> so on-wire behaviour is identical
-/// across both call sites.
+/// Pending → Failed transitions for handoff entries. Used by
+/// <c>NimBus.SDK.HandoffClient</c>, the implementation of <c>NimBus.SDK.IHandoffClient</c>.
 /// </summary>
 public static class HandoffControlMessageFactory
 {

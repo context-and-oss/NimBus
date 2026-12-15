@@ -97,7 +97,6 @@ var resolver = builder.AddDotnetProject("resolver", "../NimBus.Resolver.Host/Nim
     .WithReference(servicebus)
     .WithEnvironment("ResolverId", "Resolver")
     .WithEnvironment("AzureWebJobsServiceBus", servicebus.Resource.ConnectionStringExpression)
-    .WithEnvironment("AzureFunctionsJobHost__logging__logLevel__Function", "Warning")
     .WaitForCompletion(provisioner);
 
 // WebApp (Management UI)

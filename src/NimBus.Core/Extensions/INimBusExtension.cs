@@ -1,5 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
-
 namespace NimBus.Core.Extensions;
 
 /// <summary>

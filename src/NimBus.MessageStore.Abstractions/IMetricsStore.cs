@@ -42,7 +42,7 @@ public interface IMetricsStore
     [Obsolete("Use GetEventTypeTimeSeriesMetrics(from, to, substringLength, bucketLabel). This overload will be removed in v6.")]
     Task<EventTypeTimeSeriesResult> GetEventTypeTimeSeriesMetrics(DateTime from, int substringLength, string bucketLabel);
 
-#pragma warning disable CS0618 // The defaults bridge to the obsolete overloads until v5.
+#pragma warning disable CS0618 // The defaults bridge to the obsolete overloads until v6.
 
     /// <summary>
     /// Published, handled and failed counts per endpoint and event type for messages enqueued in
