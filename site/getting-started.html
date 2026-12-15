@@ -48,6 +48,8 @@
             Run two business systems, their adapters, the Resolver, and the
             management WebApp together. The sample defaults to the NimBus
             Service Bus emulator and SQL Server; no Azure account is required.
+            Starting your own project needs fewer tools: the .NET SDK, a
+            container runtime and the development certificate.
           </p>
           <div class="jump">
             <a href="#sample">Run the CRM and ERP sample</a>
@@ -84,20 +86,18 @@
           </ul>
           <p>
             The NimBus CLI checks the SDK, the container runtime, the Aspire CLI
-            and the certificate for you:
+            and the certificate. It doesn’t check Node.js or the Functions Core
+            Tools, so ask those for their versions too:
           </p>
-          <pre><code>dnx Akaule.NimBus.CommandLine -- doctor --local</code></pre>
-          <p>
-            Use the default emulator and SQL configuration below. If you
-            previously set <code>NIMBUS_SB_EMULATOR</code> or
-            <code>NIMBUS_STORAGE_PROVIDER</code>, clear those overrides first.
-          </p>
+          <pre><code>dnx Akaule.NimBus.CommandLine -- doctor --local
+node --version
+func --version</code></pre>
           <h2>2. Clone and run</h2>
           <p>
             From a terminal, clone the repository and start the sample’s Aspire
             AppHost:
           </p>
-          <pre><code>git clone https://github.com/context-and-oss/NimBus.git
+          <pre><code>git clone --depth 1 https://github.com/context-and-oss/NimBus.git
 cd NimBus
 aspire run --apphost samples/CrmErpDemo/CrmErpDemo.AppHost/CrmErpDemo.AppHost.csproj</code></pre>
           <p>
@@ -116,8 +116,10 @@ aspire run --apphost samples/CrmErpDemo/CrmErpDemo.AppHost/CrmErpDemo.AppHost.cs
           <p>
             To use a real namespace with the sample, set
             <code>NIMBUS_SB_EMULATOR=false</code> and configure its
-            <code>ConnectionStrings:servicebus</code> user secret. Cosmos DB is
-            optional; the
+            <code>ConnectionStrings:servicebus</code> user secret. Clear
+            <code>NIMBUS_SB_EMULATOR</code> and
+            <code>NIMBUS_STORAGE_PROVIDER</code> to return to the emulator and
+            SQL Server. Cosmos DB is optional; the
             <a
               href="https://github.com/context-and-oss/NimBus/blob/master/samples/CrmErpDemo/README.md#storage-provider"
               >sample guide</a
@@ -180,7 +182,11 @@ cd Acme.Orders
 aspire run</code></pre>
           <p>
             It needs the .NET 10 SDK, a container runtime and the development
-            certificate. Without the Aspire CLI, run
+            certificate, but not Node.js or the Functions Core Tools: the
+            Resolver and the WebApp run from their NuGet tool packages. Check
+            your machine with
+            <code>dnx Akaule.NimBus.CommandLine -- doctor --local</code>.
+            Without the Aspire CLI, run
             <code>dotnet run --project src/Acme.Orders.AppHost</code> instead.
             The <a href="docs/cli#nb-init">CLI reference</a> lists the options,
             such as generating a deployment pipeline.
