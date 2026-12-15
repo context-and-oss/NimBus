@@ -3,216 +3,199 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>NimBus — Ordered integrations. Visible recovery.</title>
-    <meta
-      name="description"
-      content="Connect business systems with Azure Service Bus, ordered processing, message history, and an operator console for recovery."
-    />
+    <title>NimBus — Open-source .NET integration on Azure Service Bus</title>
+    <meta name="description" content="Connect business systems with .NET and Azure Service Bus. Track messages, investigate failures and resume processing in order with NimBus." />
     <link rel="stylesheet" href="overview.css" />
+    <link rel="stylesheet" href="home.css" />
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="NimBus" />
-    <meta property="og:title" content="NimBus — Ordered integrations. Visible recovery." />
-    <meta property="og:description" content="Connect business systems with Azure Service Bus, ordered processing, message history, and an operator console for recovery." />
+    <meta property="og:title" content="NimBus — Open-source .NET integration on Azure Service Bus" />
+    <meta property="og:description" content="Connect business systems, track messages and recover failed work in order from one web console." />
     <meta property="og:url" content="https://context-and-oss.github.io/NimBus/" />
     <meta property="og:image" content="https://context-and-oss.github.io/NimBus/social-card.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="NimBus: keep integrations in order, recover when they fail" />
+    <meta property="og:image:alt" content="NimBus — keep integrations in order, recover when they fail" />
     <meta name="twitter:card" content="summary_large_image" />
+    <script defer src="home.js"></script>
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
     <nav aria-label="Main navigation">
       <div class="wrap">
-        <a class="brand" href="./">NimBus</a>
+        <a class="brand" href="./"><img src="favicon.svg" width="32" height="32" alt="" />NimBus</a>
         <div class="links">
-          <a href="platform.html">How it works</a
-          ><a href="features.html">Features</a
-          ><a href="getting-started.html">Try locally</a
-          ><a href="docs/">Docs</a
-          ><a href="https://github.com/context-and-oss/NimBus">GitHub</a>
+          <a href="#use-cases">Use cases</a>
+          <a href="platform.html">How it works</a>
+          <a href="features.html">Features</a>
+          <a href="docs/">Docs</a>
+        </div>
+        <div class="tools">
+          <a href="https://github.com/context-and-oss/NimBus">GitHub <span aria-hidden="true">↗</span></a>
+          <a class="button" href="getting-started.html">Try locally</a>
         </div>
       </div>
     </nav>
     <main id="main">
       <header>
-        <div class="wrap">
-          <div class="eyebrow">Open-source .NET integration platform</div>
-          <h1>Keep integrations in order.<br />Recover when they fail.</h1>
-          <p>
-            NimBus connects business systems on Azure Service Bus, tracks
-            message processing, and gives operators a web console to investigate
-            failures and resume blocked work.
-          </p>
-          <p>
-            For teams integrating CRM, ERP, billing, and other systems where the
-            next message depends on the last.
-          </p>
-          <div class="actions">
-            <a class="button" href="getting-started.html">Try locally</a
-            ><a class="button secondary" href="#demo-video">Watch the demo</a>
+        <div class="wrap split">
+          <div>
+            <p class="eyebrow">Open-source .NET integration platform</p>
+            <h1>Connect systems.<br /><span>Keep events in order.</span></h1>
+            <p class="lead">
+              NimBus connects business applications on <b>Azure Service Bus</b>.
+              Track every message, investigate failures and resume processing from one web console.
+            </p>
+            <div class="actions">
+              <a class="button" href="#recovery">Try the interactive demo <span aria-hidden="true">→</span></a>
+              <a class="button secondary" href="getting-started.html">
+                <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 7 7-7 7m9-1h8"/></svg>
+                Run locally
+              </a>
+            </div>
+            <p class="facts">MIT licensed <span>·</span> Self-hosted <span>·</span> Try locally without Azure</p>
           </div>
+          <img class="network" src="network.svg" width="600" height="470" alt="NimBus routes events between CRM, ERP, a storefront and billing through Azure Service Bus." />
         </div>
       </header>
-      <section>
+
+      <section id="use-cases">
         <div class="wrap">
-          <h2>A failed payment shouldn’t let shipping run ahead.</h2>
-          <p class="intro">
-            With a shared order session at the receiving endpoint, NimBus
-            coordinates what happens after a processing failure.
-          </p>
-          <ol class="steps">
-            <li>
-              <h3>Keep later work waiting</h3>
-              <p>
-                If payment processing blocks the session, later messages in that
-                session are deferred. Other sessions can continue.
-              </p>
-            </li>
-            <li>
-              <h3>Find and resolve the cause</h3>
-              <p>
-                Inspect the failed message and its processing history in the
-                WebApp. Repair the underlying problem, then resubmit, or
-                deliberately skip the failed work.
-              </p>
-            </li>
-            <li>
-              <h3>Resume in order</h3>
-              <p>
-                Once recovery unblocks the session, its deferred messages replay
-                in sequence.
-              </p>
-            </li>
-          </ol>
-          <figure>
-            <img
-              src="screenshots/event%20details.png"
-              alt="NimBus WebApp event details for a failed message, with resubmit and skip actions, its error, and two later messages blocked in the same session"
-              width="2000"
-              height="1318"
-              loading="lazy"
-            />
-            <figcaption>
-              Inspect the message, understand its failure, and recover from the
-              same operator console.
-            </figcaption>
-          </figure>
-        </div>
-      </section>
-      <section class="soft">
-        <div class="wrap">
-          <h2>What NimBus adds to Azure Service Bus</h2>
-          <p class="intro">
-            Service Bus provides transport and sessions. NimBus brings
-            application processing, recovery, and operations together.
-          </p>
+          <h2>What can you build with NimBus?</h2>
           <div class="grid">
             <article class="card">
-              <h3>Ordered recovery</h3>
-              <p>
-                Session blocking, deferral, configured retries, and
-                operator-driven replay coordinate the failure path.
-              </p>
+              <svg class="violet" aria-hidden="true" viewBox="0 0 24 24">
+                <circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M16 5a3.5 3.5 0 0 1 0 6.5m2 2.5a6 6 0 0 1 4 5.5"/>
+              </svg>
+              <h3>CRM and ERP sync</h3>
+              <p>Create customers in your ERP from CRM events. Keep later edits in sequence for each account.</p>
+              <a href="getting-started.html">Run the CRM sample →</a>
             </article>
             <article class="card">
-              <h3>Message history</h3>
-              <p>
-                The Resolver records processing outcomes so operators can
-                investigate failures across endpoints.
-              </p>
+              <svg class="orange" aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M4 7h16l1 14H3L4 7Zm5 3V6a3 3 0 0 1 6 0v4"/>
+              </svg>
+              <h3>Order processing</h3>
+              <p>Send each new order to billing, inventory and analytics. Follow its progress in each system.</p>
+              <a href="demo/">Simulate an order →</a>
             </article>
             <article class="card">
-              <h3>Tools for your team</h3>
-              <p>
-                A typed .NET SDK, declarative topology, deployment CLI, and
-                management WebApp support developers and operators.
-              </p>
+              <svg class="teal" aria-hidden="true" viewBox="0 0 24 24">
+                <rect x="9" y="2" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/>
+                <rect x="16" y="16" width="6" height="6" rx="1"/><path d="M12 8v4M5 16v-4h14v4"/>
+              </svg>
+              <h3>Event-driven services</h3>
+              <p>Connect existing applications to new .NET services. Add subscribers without changing the publisher.</p>
+              <a href="docs/building-adapters">Build an adapter →</a>
             </article>
           </div>
-          <p class="more">
-            <a href="features.html">Explore the feature catalog →</a>
-          </p>
         </div>
       </section>
-      <section id="demo-video">
+
+      <section id="recovery" class="soft">
+        <div class="wrap split">
+          <div>
+            <p class="eyebrow">Interactive demo</p>
+            <h2>One account hits an error.<br />The others keep moving.</h2>
+            <p>The ERP was offline when your CRM sent a new customer. Two updates arrived before the customer could be created.</p>
+            <p>NimBus holds those updates in the same account’s session at the ERP. Other sessions can continue.</p>
+            <p><b>The ERP is back online.</b> Resubmitting the failed message creates the customer, then applies both updates in order.</p>
+            <noscript><p><a href="#demo-video">Watch the recovery walkthrough</a> or enable JavaScript to try it here.</p></noscript>
+            <a href="demo/">Explore the full order simulation →</a>
+          </div>
+          <div class="console" role="region" aria-label="Account recovery">
+            <div class="route">CRM <span>→</span> ERP <small>Simulation</small></div>
+            <h3>Account #1042</h3>
+            <ol>
+              <li>Create customer <strong>Failed</strong></li>
+              <li>Update name <strong>Waiting</strong></li>
+              <li>Update tax ID <strong>Waiting</strong></li>
+            </ol>
+            <p role="status">Connection refused. Two updates are waiting.</p>
+            <button type="button" class="button" hidden>Resubmit message</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="operations">
         <div class="wrap">
-          <h2>Watch a CRM and ERP fail—and recover.</h2>
-          <p class="intro">
-            An eight-minute walkthrough follows one customer account between two
-            systems, through a failure, and back to processing after operator
-            recovery.
-          </p>
+          <h2>What NimBus adds to Azure Service Bus</h2>
+          <div class="split">
+            <div class="preview">
+              <fieldset>
+                <legend>Zoom in on the WebApp</legend>
+                <label><input type="radio" name="zoom" checked /> Overview</label>
+                <label><input type="radio" name="zoom" value="error" /> Error</label>
+                <label><input type="radio" name="zoom" value="blocked" /> Blocked</label>
+                <label><input type="radio" name="zoom" value="actions" /> Actions</label>
+              </fieldset>
+              <a href="screenshots/event%20details.png">
+                <span>
+                  <img src="screenshots/event%20details.png" width="2000" height="1318" loading="lazy"
+                    alt="NimBus WebApp showing a failed CrmAccountCreated message, the ERP connection error and two blocked updates" />
+                </span>
+                View full-size screenshot ↗
+              </a>
+            </div>
+            <div>
+              <p>Azure Service Bus delivers messages and groups them into sessions. NimBus gives your team a shared way to handle failures across integrations.</p>
+              <h3>Find out what went wrong</h3>
+              <p>The Resolver records processing history in SQL Server or Cosmos DB. Inspect the error and see which messages are waiting in the WebApp’s <b>Blocked</b> tab.</p>
+              <h3>Resume work in order</h3>
+              <p>Configure retries for recoverable errors. When you need to intervene, fix the cause and choose <b>Resubmit</b>, or deliberately skip the message. The console records the action.</p>
+              <a href="features.html#operations">Explore operations features →</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="demo-video" class="soft">
+        <div class="wrap split">
+          <div>
+            <p class="eyebrow">Video walkthrough · 8 min</p>
+            <h2>Follow a customer from CRM to ERP</h2>
+            <p>See both applications running, inspect a failed message in the console and watch the waiting updates resume.</p>
+            <a href="https://www.youtube.com/watch?v=jZ99gbYZLqU&amp;t=153s">Jump to recovery at 2:33 ↗</a>
+          </div>
           <div class="video">
-            <iframe
-              src="https://www.youtube-nocookie.com/embed/jZ99gbYZLqU"
-              title="NimBus demo: the life of one customer account"
-              loading="lazy"
-              allow="
-                accelerometer;
-                autoplay;
-                clipboard-write;
-                encrypted-media;
-                gyroscope;
-                picture-in-picture;
-                web-share;
-              "
-              allowfullscreen
-            ></iframe>
+            <iframe src="https://www.youtube-nocookie.com/embed/jZ99gbYZLqU"
+              title="NimBus demo: the life of one customer account" loading="lazy"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              allowfullscreen></iframe>
           </div>
-          <p class="more">
-            <a href="https://www.youtube.com/watch?v=jZ99gbYZLqU&amp;t=153s"
-              >Jump to failure and recovery (2:33)</a
-            >
-            · <a href="demo/">Explore the interactive simulation</a>
-          </p>
         </div>
       </section>
-      <section class="soft">
-        <div class="wrap">
-          <h2>Your adapters. Your environment.</h2>
-          <p class="intro">
-            Write adapters that publish business events and handle incoming
-            events. Deploy NimBus alongside your applications in your own
-            environment.
-          </p>
-          <div
-            class="flow"
-            aria-label="Publishers send through Azure Service Bus to receiving adapters"
-          >
-            <span>Publishing adapters</span><b aria-hidden="true">→</b
-            ><span>Azure Service Bus</span><b aria-hidden="true">→</b
-            ><span>Receiving adapters</span>
+
+      <section id="developers">
+        <div class="wrap split">
+          <div>
+            <p class="eyebrow">For developers</p>
+            <h2>Choose what stays in order</h2>
+            <p>Use the same session key on related .NET events. Here each receiving endpoint processes changes for one account in sequence.</p>
+            <p>Write handlers in a .NET Worker or Azure Function. Keep them idempotent so repeat deliveries are safe. The NimBus CLI provisions your messaging topology.</p>
+            <a href="platform.html">See how NimBus works →</a>
           </div>
-          <p>
-            The Resolver records processing outcomes in SQL Server or Cosmos DB.
-            The WebApp reads that history and provides recovery actions. Workers
-            and Azure Functions can host your handlers; the CLI provisions
-            topology and deploys platform services.
-          </p>
-          <p class="intro">
-            Ordering is scoped to a session at a receiving endpoint.
-            Applications should keep handlers idempotent; optional outbox and
-            inbox features address specific delivery and redelivery risks.
-          </p>
-          <a href="platform.html">How the platform works →</a>
+          <pre tabindex="0" aria-label="C# account events"><code><span>// Both events use the CRM account ID</span>
+[<b>SessionKey</b>(nameof(AccountId))]
+public class CrmAccountCreated : Event
+{
+    public Guid AccountId { get; set; }
+}
+
+[<b>SessionKey</b>(nameof(AccountId))]
+public class CrmAccountUpdated : Event
+{
+    public Guid AccountId { get; set; }
+}</code></pre>
         </div>
       </section>
-      <section>
+      <section class="start">
         <div class="wrap">
-          <h2>Try the full workflow locally.</h2>
-          <p class="intro">
-            The CRM/ERP sample runs with the NimBus Service Bus emulator and SQL
-            Server. No Azure account is needed for the default configuration.
-            NimBus is MIT-licensed; production infrastructure runs in your own
-            environment.
-          </p>
-          <div class="actions">
-            <a class="button" href="getting-started.html"
-              >Run the local sample</a
-            >
-          </div>
+          <h2>Run the CRM and ERP sample locally</h2>
+          <p>Try both applications and the management console with the Service Bus emulator and SQL Server. No Azure account required.</p>
+          <a class="button" href="getting-started.html">Get started locally →</a>
+          <a href="docs/">Read the docs</a>
         </div>
       </section>
     </main>
@@ -220,14 +203,9 @@
       <div class="wrap">
         <span>NimBus · Open-source .NET integration on Azure Service Bus</span>
         <div>
-          <a href="docs/"
-            >Documentation</a
-          ><a
-            href="docs/deployment"
-            >Deploy to Azure</a
-          ><a href="https://github.com/context-and-oss/NimBus/blob/master/LICENSE"
-            >MIT License</a
-          >
+          <a href="docs/">Documentation</a>
+          <a href="docs/deployment">Deploy to Azure</a>
+          <a href="https://github.com/context-and-oss/NimBus/blob/master/LICENSE">MIT License</a>
         </div>
       </div>
     </footer>

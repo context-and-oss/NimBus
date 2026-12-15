@@ -43,6 +43,11 @@ jobs:
       - name: Install portal dependencies
         run: npm ci
         working-directory: website
+      - name: Test the static homepage
+        working-directory: website
+        run: |
+          npx playwright install --with-deps --only-shell chromium
+          npm test
       - name: Build the documentation portal
         run: npm run build
         working-directory: website
