@@ -78,24 +78,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Remove="ClientApp\public\nimbus_ascii_logo.png" />
-    <None Remove="ClientApp\public\nimbus_ascii_logo.svg" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Content Include="ClientApp\public\nimbus_ascii_logo.svg">
-      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
-      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
-      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
-    </Content>
-    <Content Include="ClientApp\public\nimbus_ascii_logo.png">
-      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
-      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
-      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
-    </Content>
-  </ItemGroup>
-
-  <ItemGroup>
     <ProjectReference Include="..\NimBus.Alerts\NimBus.Alerts.csproj" />
     <ProjectReference Include="..\NimBus.Core\NimBus.Core.csproj" />
     <ProjectReference Include="..\NimBus.Extensions.Identity\NimBus.Extensions.Identity.csproj" />
@@ -109,15 +91,6 @@
     <ProjectReference Include="..\NimBus.SDK\NimBus.SDK.csproj" />
     <ProjectReference Include="..\NimBus.ServiceBus\NimBus.ServiceBus.csproj" />
     <ProjectReference Include="..\NimBus.ServiceDefaults\NimBus.ServiceDefaults.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Content Update="wwwroot\nimbus_ascii_logo.svg">
-      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
-    </Content>
-    <Content Update="wwwroot\nimbus_ascii_logo.png">
-      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
-    </Content>
   </ItemGroup>
 
   <PropertyGroup>

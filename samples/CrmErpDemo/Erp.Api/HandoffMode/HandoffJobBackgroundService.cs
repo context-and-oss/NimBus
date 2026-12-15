@@ -36,8 +36,6 @@ internal sealed class HandoffJobBackgroundService(
         "DMF rejected: country code not configured in legal entity",
     ];
 
-    private const string Endpoint = "ErpEndpoint";
-
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)

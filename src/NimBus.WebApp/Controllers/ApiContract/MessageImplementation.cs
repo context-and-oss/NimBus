@@ -3,7 +3,6 @@ using NimBus.MessageStore.Abstractions;
 using NimBus.WebApp.ManagementApi;
 using NimBus.WebApp.Services;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Logging;
 using System;
 using System.Linq;
 using System.Threading.Tasks;
@@ -13,18 +12,15 @@ namespace NimBus.WebApp.Controllers.ApiContract;
 public class MessageImplementation : IMessageApiController
 {
     private readonly IMessageTrackingStore _messageStore;
-    private readonly ILogger<MessageImplementation> _logger;
     private readonly IEndpointAuthorizationService _authorizationService;
     private readonly PayloadRedaction _payloadRedaction;
 
     public MessageImplementation(
         IMessageTrackingStore messageStore,
-        ILogger<MessageImplementation> logger,
         IEndpointAuthorizationService authorizationService,
         PayloadRedaction payloadRedaction)
     {
         _messageStore = messageStore;
-        _logger = logger;
         _authorizationService = authorizationService;
         _payloadRedaction = payloadRedaction;
     }
