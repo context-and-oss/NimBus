@@ -20,19 +20,19 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           # The SDK band global.json pins (10.0.4xx, no prerelease), the same as CI, so a
           # release never builds on a preview or a different feature band than the PRs did.
           global-json-file: global.json
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
 
@@ -46,9 +46,8 @@ jobs:
 
       - name: Prepare the Aspire CLI bundle
         # Two AppHosts set AspireUseCliBundle and would otherwise race to set the bundle up
-        # during the parallel build (ASPIRE009); see dotnet.yml. Keep the version in step
-        # with the Aspire.Hosting.AppHost package.
-        run: dotnet dnx --yes aspire.cli@17.0.0 -- setup --install-path "$HOME/.aspire"
+        # during the parallel build (ASPIRE009); see the script for the version.
+        run: .github/scripts/setup-aspire.sh
 
       - name: Build
         run: dotnet build src/NimBus.slnx -c Release --no-restore /p:Version=${{ steps.version.outputs.VERSION }}

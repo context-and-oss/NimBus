@@ -33,13 +33,13 @@ jobs:
         shell: bash
         working-directory: samples/CrmErpDemo/e2e
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-dotnet@v6.0.0
+      - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          global-json-file: global.json
 
-      - uses: actions/setup-node@v7.0.0
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: npm
@@ -136,7 +136,7 @@ jobs:
 
       - name: Upload results and failure evidence
         if: always()
-        uses: actions/upload-artifact@v7.0.1
+        uses: actions/upload-artifact@v7
         with:
           name: crm-erp-e2e-${{ github.run_number }}-${{ github.run_attempt }}
           retention-days: 14

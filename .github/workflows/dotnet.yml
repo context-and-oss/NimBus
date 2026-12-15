@@ -25,7 +25,7 @@ jobs:
     name: bicep
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     - name: Install the Bicep CLI
       run: az bicep install --version v0.49.2
     - name: Build and lint the templates and parameter files
@@ -89,16 +89,16 @@ jobs:
       NIMBUS_COSMOS_TEST_REQUIRED: "1"
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     - name: Setup .NET
-      uses: actions/setup-dotnet@v4
+      uses: actions/setup-dotnet@v6
       with:
         # Install from global.json (10.0.4xx, latestPatch), not 10.0.x: 10.0.x would pick up a
         # newer feature band once one ships, which global.json then rejects, and the release
         # workflow (nuget-publish.yml) builds with this same pin.
         global-json-file: global.json
     - name: Setup Node.js
-      uses: actions/setup-node@v4
+      uses: actions/setup-node@v7
       with:
         node-version: 22
         cache: npm
@@ -120,7 +120,7 @@ jobs:
       run: python3 .github/scripts/junit-summary.py "Frontend tests (Vitest)" src/NimBus.WebApp/ClientApp/test-results.xml >> "$GITHUB_STEP_SUMMARY"
     - name: Upload frontend test results
       if: always()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: frontend-test-results
         path: src/NimBus.WebApp/ClientApp/test-results.xml
@@ -131,11 +131,9 @@ jobs:
       # A Debug restore records them as warnings that the --no-restore build replays.
       run: dotnet restore src/NimBus.slnx -p:Configuration=Release
     - name: Prepare the Aspire CLI bundle
-      # CrmErpDemo.AppHost sets AspireUseCliBundle. On a runner without the bundle, each
-      # AppHost that sets it runs this same setup into ~/.aspire during the parallel build,
-      # and one that loses the race fails with ASPIRE009. Preparing it once here avoids
-      # that. Keep the version in step with the Aspire.Hosting.AppHost package.
-      run: dotnet dnx --yes aspire.cli@17.0.0 -- setup --install-path "$HOME/.aspire"
+      # AppHosts that set AspireUseCliBundle race to set the bundle up during the parallel
+      # build (ASPIRE009); the script explains it and holds the Aspire CLI version.
+      run: .github/scripts/setup-aspire.sh
     - name: Build
       run: dotnet build src/NimBus.slnx --no-restore --configuration Release
     - name: Wait for Cosmos DB emulator
@@ -169,7 +167,7 @@ jobs:
     - name: Upload coverage report
       if: always()
       continue-on-error: true
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: coverage-resolver-sdk
         path: CoverageReport
