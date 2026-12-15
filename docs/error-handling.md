@@ -114,39 +114,14 @@ never hears of it (see
 [Lock duration and max delivery count](throughput-tuning.md#lock-duration-and-max-delivery-count)).
 The Resolver hears nothing
 of the earlier attempts. On the last delivery NimBus does not abandon the
-message; it settles it itself, in this order:
+message: it releases any session block the event holds, tells the Resolver,
+which records the event as `DeadLettered`, and dead-letters the message with
+the reason `TransientRetriesExhausted`. The order of these steps, what happens
+when the notification fails, and a sequence diagram are in
+[Transient Failure → Abandon → Redeliver](message-flows.md#11-transient-failure--abandon--redeliver).
 
-1. If the event blocks its own session, it unblocks the session and drains its
-   deferred messages. Unlike a permanent failure during a retry, this release
-   comes before the dead-letter: the broker allows no further delivery, so a
-   failed dead-letter cannot lead to a redelivery that finds the session
-   released. The dead-letter never blocks the session.
-2. It sends the dead-letter notification to the Resolver with the reason
-   `TransientRetriesExhausted` and the `TransientException` as the
-   description. The Resolver records the event as `DeadLettered`, so it does
-   not stay Pending.
-3. It dead-letters the message with the reason `TransientRetriesExhausted`.
-
-If the notification fails, the message is still dead-lettered and one Error
-log carries the event id, message id and session id. A message context with no
-delivery count (such as `InMemoryMessageContext`) is always abandoned.
 For downstream outages and throttling, use typed exceptions and retry rules
 instead (see [When to throw what](#when-to-throw-what)).
-
-```mermaid
-sequenceDiagram
-    participant Ep as Endpoint Topic
-    participant Sub as SubscriberClient
-    participant Lock as SB Session Lock
-
-    Ep->>Sub: EventRequest via main sub
-    Sub->>Sub: handler throws TransientException
-    Note over Sub: backoff, session still held
-    Sub->>Ep: Abandon (DeliveryCount +1)
-    Sub->>Lock: ReleaseSession
-    Ep->>Sub: EventRequest (delivery #2), ahead of later events
-    Note over Sub: still failing on delivery #10: release any session block,<br/>dead-letter notification to the Resolver,<br/>DeadLetter (TransientRetriesExhausted)
-```
 
 ### Permanent failure (`DeadLetter` → dead-letter)
 

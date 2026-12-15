@@ -149,9 +149,9 @@ sequenceDiagram
     Ep->>Sub: main sub
     Sub->>Sub: handle (ok)
     Sub->>Sub: UnblockSession
+    Sub->>Ep: ProcessDeferredRequest (To=DeferredProcessor)
     Sub->>Ep: ResolutionResponse (To=Resolver)
     Ep->>Res: status = Completed
-    Sub->>Ep: ProcessDeferredRequest (To=DeferredProcessor)
     Ep->>DP: DeferredProcessor sub (sessions OFF)
     DP->>Ep: AcceptSession on Deferred sub<br/>read msg2 + msg3<br/>sort by DeferralSequence
     DP->>Ep: Republish msg2 (To=endpointId)
@@ -318,7 +318,7 @@ A session message has no lock of its own. An unsettled message stays locked to t
 
 Every delivery before the last is abandoned this way. On the last delivery the subscription allows (`DeliveryCount` 10, `Constants.ServiceBusMaxDeliveryCount`), about 2.5 minutes after the first failure with the default budget, NimBus does not abandon the message. It settles it itself:
 
-1. **Releases a session block the event holds**, as a permanent failure during a retry or resubmission does: it unblocks the session and drains its deferred messages. The dead-letter never blocks the session.
+1. **Releases a session block the event holds**, as a permanent failure during a retry or resubmission does: it unblocks the session and drains its deferred messages. Unlike a permanent failure during a retry, this release comes before the dead-letter: the broker allows no further delivery, so a failed dead-letter cannot lead to a redelivery that finds the session released. The dead-letter never blocks the session.
 2. **Notifies the Resolver** with a dead-letter response whose `DeadLetterReason` is `TransientRetriesExhausted` and whose `DeadLetterErrorDescription` is the `TransientException`. The Resolver records the event as `DeadLettered`, so it does not stay Pending (see [Dead-letter Routed to Resolver](#12-dead-letter-routed-to-resolver)).
 3. **Dead-letters the message** with the reason `TransientRetriesExhausted` and the exception as the description, so the broker never reaches `MaxDeliveryCountExceeded`.
 
@@ -465,77 +465,19 @@ A process crash or a lost session lock can still interrupt a settlement. When th
 
 ## Retry Policies
 
-When a handler fails, the `StrictMessageHandler` checks for a matching retry policy via `IRetryPolicyProvider`.
-
-### Backoff Strategies
-
-| Strategy | Delay Calculation | Example (BaseDelay=5s) |
-|---|---|---|
-| **Fixed** | Always `BaseDelay` | 5s, 5s, 5s, 5s |
-| **Linear** | `BaseDelay × (attempt + 1)` | 5s, 10s, 15s, 20s |
-| **Exponential** | `BaseDelay × 2^attempt` | 5s, 10s, 20s, 40s |
-
-All strategies respect an optional `MaxDelay` cap.
-
-### Policy Resolution Order
-
-1. **Exception-based rules** — match specific exception types/messages to specific policies
-2. **Event-type rules** — match by EventTypeId
-3. **Default policy** — fallback if no specific rule matches
-4. **No policy** — if no retry policy provider is configured, no retries are attempted
-
-### Configuration
-
-Retry policies are configured via `AddNimBusSubscriber(...).ConfigureRetryPolicies(...)`:
-
-```csharp
-services.AddNimBusSubscriber("billingendpoint", sub =>
-{
-    sub.AddHandler<OrderPlaced, OrderPlacedHandler>()
-       .ConfigureRetryPolicies(policies =>
-       {
-           policies.AddEventTypePolicy("OrderPlaced", new RetryPolicy
-           {
-               MaxRetries = 3,
-               Strategy = BackoffStrategy.Exponential,
-               BaseDelay = TimeSpan.FromSeconds(5),
-               MaxDelay = TimeSpan.FromMinutes(5)
-           });
-       });
-});
-```
-
-**Source:** `src/NimBus.Core/Messages/RetryPolicy.cs`
+When a handler fails, the `StrictMessageHandler` checks for a matching retry policy via `IRetryPolicyProvider`, configured with `AddNimBusSubscriber(...).ConfigureRetryPolicies(...)`. The backoff strategies, jitter and the order in which rules match are in the [SDK API reference](sdk-api-reference.md#retry-policies); guidance on choosing a policy is in [Configuring retry](error-handling.md#configuring-retry).
 
 ---
 
 ## Session State
 
-Stored in Service Bus session state (JSON serialized):
-
-```json
-{
-  "BlockedByEventId": "event-guid-or-null",
-  "BlockedByMessageId": "message-id-or-null",
-  "DeferredSequenceNumbers": [],
-  "DeferredCount": 0,
-  "NextDeferralSequence": 0
-}
-```
-
-| Field | Purpose |
-|---|---|
-| `BlockedByEventId` | Event ID that caused the failure. Prevents other messages in session from processing. |
-| `BlockedByMessageId` | Source `MessageId` of the delivery that blocked the session. A successful resubmission records it in the [inbox](inbox-pattern.md#retries-resubmissions-and-deferred-replays). |
-| `DeferredSequenceNumbers` | Legacy: sequence numbers of messages deferred within session state |
-| `DeferredCount` | New: count of messages sent to the Deferred subscription |
-| `NextDeferralSequence` | Counter for ordering deferred messages (FIFO) |
+The session-state fields that block a session and order its deferred messages are described in [Deferred messages › Session State](deferred-messages.md#session-state).
 
 ---
 
-## Cosmos DB State Tracking
+## Message Store State Tracking
 
-The Resolver stores every message state change in Cosmos DB:
+The Resolver stores every message state change in the message store (Cosmos DB or SQL Server):
 
 | Resolution Status | Triggered by | Meaning |
 |---|---|---|

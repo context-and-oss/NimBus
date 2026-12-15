@@ -90,6 +90,7 @@ sequenceDiagram
     participant T as Service Bus Topic
     participant S as Subscriber (Session X)
     participant D as Deferred Subscription
+    participant P as DeferredProcessor
     participant R as Resolver
     participant DB as Message Store
 
@@ -105,16 +106,15 @@ sequenceDiagram
     R->>DB: Store A as Completed
     S->>T: Complete A
 
-    Note over S: ProcessDeferredRequest triggers
-    T->>S: ProcessDeferredRequest
-    S->>D: AcceptSession(X)
-    S->>D: Receive messages (batch)
-    Note over S: Sort by DeferralSequence
-    S->>T: Re-publish B (Session X)
-    S->>T: Re-publish C (Session X)
-    S->>D: Complete deferred messages
-    S->>S: ResetDeferredCount()
-    S->>T: Complete ProcessDeferredRequest
+    Note over P: ProcessDeferredRequest triggers
+    T->>P: ProcessDeferredRequest
+    P->>D: AcceptSession(X)
+    P->>D: Receive messages (batch)
+    Note over P: Sort by DeferralSequence
+    P->>T: Re-publish B (Session X)
+    P->>T: Re-publish C (Session X)
+    P->>D: Complete deferred messages
+    P->>T: Complete ProcessDeferredRequest
 
     Note over S: Normal processing resumes
     T->>S: EventRequest B (re-published)

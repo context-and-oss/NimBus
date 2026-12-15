@@ -15,7 +15,7 @@ are still on the roadmap.
 - **Title** in the spec: *NimBus Management API*.
 - **Spec version:** `1.0.0` — see [Versioning + stability](#versioning--stability) below.
 - **Route prefix:** every operation lives under `/api/v1/…`. The unversioned `/api/…` routes still work but are deprecated.
-- **Surface size:** 154 operations across 19 tags (Admin, Event, Endpoint, AccessControl, Agent, AgentKeys, DashboardTokens, McpAccess, Metrics, Monitor, MonitorFeed, EventType, Failed, Simulation, StorageHook, Application, Message, Audit, Heartbeat).
+- **Surface size:** 168 operations across 22 tags (Admin, Event, Endpoint, AccessControl, Agent, AgentKeys, AlertRules, Approvals, Cost, DashboardTokens, McpAccess, Metrics, Monitor, MonitorFeed, EventType, Failed, Simulation, StorageHook, Application, Message, Audit, Heartbeat).
 - **Auth:** ASP.NET Identity cookie *and/or* Microsoft Entra ID (interactive browser flow + bearer-token flow). Effectively all `/api/…` endpoints require an authenticated principal. Two are reachable anonymously by design: `GET /api/v1/app/stats` (a liveness shape that discloses nothing to an anonymous caller — see [Application](#application)) and `POST /api/v1/storagehook/cosmos/{endpointId}` (gated by a shared webhook key rather than a principal). The agent API (`/api/v1/agent/*`) also accepts an agent API key in `X-NimBus-Agent-Key`, which admits nothing else — see [Agent API keys](authentication.md#agent-api-keys). Beyond `/api/…`, `/health`, `/alive` and `/ready` are anonymous.
 - **Schema generation:** NSwag reads `api-spec.yaml` pre-build and emits server contracts (`Controllers/ApiContract.g.cs`) plus a TypeScript client (`ClientApp/src/api-client/index.ts`) — see [Code generation](#code-generation).
 
@@ -105,7 +105,7 @@ TOKEN=$(curl -s -X POST \
   | jq -r .access_token)
 
 curl -H "Authorization: Bearer $TOKEN" \
-     https://nimbus.example.com/api/endpoint/status/count
+     https://nimbus.example.com/api/v1/endpoint/status/count
 ```
 
 A bearer-token caller needs no antiforgery token. A script that instead reuses a browser's sign-in
@@ -219,7 +219,7 @@ Endpoint status, sessions, and per-endpoint inspection. Example:
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
-     https://nimbus.example.com/api/endpoint/status/count
+     https://nimbus.example.com/api/v1/endpoint/status/count
 ```
 
 Returns an array of `EndpointStatusCount` rows (`api-spec.yaml:10-25`).
@@ -232,7 +232,7 @@ Example — resubmit a failed event by its id pair:
 ```bash
 curl -X POST \
      -H "Authorization: Bearer $TOKEN" \
-     "https://nimbus.example.com/api/event/resubmit/evt-123/msg-456"
+     "https://nimbus.example.com/api/v1/event/resubmit/evt-123/msg-456"
 ```
 
 (Operation id `post-resubmit-event-ids`.)
@@ -252,7 +252,7 @@ Example:
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
-     https://nimbus.example.com/api/event-types
+     https://nimbus.example.com/api/v1/event-types
 ```
 
 #### Server-side schema-valid fake payloads
@@ -269,7 +269,7 @@ Request:
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
-     https://nimbus.example.com/api/event-types/CustomerRegistered/fake
+     https://nimbus.example.com/api/v1/event-types/CustomerRegistered/fake
 ```
 
 Response shape (`200 OK`):
@@ -305,7 +305,7 @@ Authenticated — the full shape:
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
-     https://nimbus.example.com/api/app/stats
+     https://nimbus.example.com/api/v1/app/stats
 ```
 
 ```json
@@ -320,7 +320,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 Anonymous — 200 with an empty status object (every field null or absent):
 
 ```bash
-curl https://nimbus.example.com/api/app/stats
+curl https://nimbus.example.com/api/v1/app/stats
 ```
 
 ```json
@@ -427,7 +427,7 @@ Aggregations over the configurable period window (`1h`, `12h`, `1d`, `3d`,
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
-     "https://nimbus.example.com/api/metrics/overview?period=1d"
+     "https://nimbus.example.com/api/v1/metrics/overview?period=1d"
 ```
 
 #### Failed insights
@@ -487,10 +487,48 @@ Limits, under `NimBus:Insights`:
 
 Out-of-range values stop the WebApp at startup.
 
-### Dev
+### AccessControl
 
-Seed-data helpers used during local development. Not intended for production
-calls. Gated by operator authentication today; expect tightening.
+Site-wide and endpoint-scoped role grants: `GET /api/v1/access-control`,
+`POST`/`DELETE /api/v1/access-control/roles`, the endpoint forms under
+`/api/v1/access-control/endpoint/{endpointId}`, and `GET /api/v1/access-control/me` for the
+caller's resolved access. See
+[Authorization: storage-backed roles](authentication.md#authorization-storage-backed-roles).
+
+### Agent and AgentKeys
+
+The agent API (`/api/v1/agent/*`: `catalog`, `event-types`, `subscribe`, `receive`, `publish`,
+`settle`) and the Owner-only key management under `/api/v1/admin/agent-keys` (issue, rotate,
+revoke, remove, `anomalies`). See [Agent API keys](authentication.md#agent-api-keys).
+
+### AlertRules
+
+Per-endpoint alert rules: `GET`/`POST /api/v1/endpoint/{endpointId}/alert-rules`,
+`POST …/alert-rules/preview`, `PUT`/`DELETE …/alert-rules/{ruleId}`, and
+`GET /api/v1/alert-rules/firing` for the endpoints with a firing rule. See
+[Alert rules](notifications.md#alert-rules-alerts-tab).
+
+### Approvals
+
+The approval inbox: `GET /api/v1/approvals`, `GET /api/v1/approvals/{requestId}` and
+`POST /api/v1/approvals/{requestId}/approve` or `/reject`. Requests are filed through the MCP
+server; see [Approval requests](mcp-server.md#approval-requests).
+
+### Heartbeat
+
+`GET /api/v1/heartbeat/page`: fleet heartbeat history and current liveness. See
+[Heartbeat history page](heartbeat.md#heartbeat-history-page).
+
+### Monitor
+
+Monitor wall acknowledgements: `GET /api/v1/monitor/acknowledgements` and
+`PUT`/`DELETE /api/v1/monitor/acknowledgements/{endpointId}`. See
+[The Monitor wall](webapp-monitor.md).
+
+### Simulation
+
+The traffic simulator under `/api/v1/admin/simulation`: status, `settings`, `config`, `start`,
+`pause` and `stop`. See [Simulating traffic from the WebApp](webapp-simulate.md).
 
 ### StorageHook
 

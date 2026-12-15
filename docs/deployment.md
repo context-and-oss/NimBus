@@ -40,19 +40,9 @@ Every path ultimately performs the same three layers, in order:
 **RBAC for the deploying identity.** The Bicep creates role assignments (`Microsoft.Authorization/roleAssignments`: Azure Service Bus Data Owner, Reader on Application Insights for the WebApp and, on Flex Consumption, Storage Blob Data Owner), and plain **Contributor cannot write role assignments**. On the target resource group, grant the pipeline/service principal either:
 
 - **Owner**, or
-- least-privilege: **Contributor + Role Based Access Control Administrator** (role id `f58310d9-a9f6-439a-9e8d-f62e7b41a168`), ideally with an [ABAC condition](https://learn.microsoft.com/azure/role-based-access-control/delegate-role-assignments-overview) restricting assignable roles to Azure Service Bus Data Owner (`090c5cfd-751d-490a-894a-3ce6f1109419`), Storage Blob Data Owner (`b7e6dc6d-f1e8-4753-8033-0f276bb0955b`), Cosmos DB Operator (`230815da-be43-4aae-9cb4-875f7bd000aa`), Reader (`acdd72a7-3385-48ef-bd42-f606fba81ae7`), Log Analytics Reader (`73c42c96-874c-492b-b04d-ab87d138a893`) and Key Vault Secrets User (`4633458b-17de-408a-b874-0445c86b69e6`). A condition written before a grant was added lacks that role; add it, or the deployment fails when it assigns the role.
+- least-privilege: **Contributor + Role Based Access Control Administrator** (role id `f58310d9-a9f6-439a-9e8d-f62e7b41a168`), ideally with an ABAC condition that restricts the roles it may assign. The role list and a ready-made condition are in [RBAC for the deploying identity](azure-requirements.md#rbac-for-the-deploying-identity-pipeline-or-user).
 
-Cosmos data-plane role assignments (`Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments`) live under the DocumentDB provider and are covered by Contributor.
-
-**Resource provider registration.** On a fresh subscription, all providers the deployment uses must be registered — ARM auto-registers them only when the deploying identity has subscription-scope permission, which resource-group-scoped pipeline identities lack. Pre-register once per subscription with an admin account ([full provider list](azure-requirements.md#resource-provider-registrations)):
-
-```bash
-for ns in Microsoft.ServiceBus Microsoft.Web Microsoft.Storage Microsoft.Insights Microsoft.OperationalInsights Microsoft.KeyVault Microsoft.DocumentDB Microsoft.EventGrid; do
-  az provider register --namespace $ns
-done
-```
-
-`Microsoft.EventGrid` backs only the optional storage-hook webhooks; `nb infra apply` tries to register it and warns-and-continues when the identity lacks permission.
+**Resource provider registration.** On a fresh subscription, every provider the deployment uses must be registered, and a resource-group-scoped pipeline identity cannot register them itself. Have an administrator pre-register them once per subscription: see [Resource provider registrations](azure-requirements.md#resource-provider-registrations) for the list and the command. `nb infra apply` tries to register `Microsoft.EventGrid` and warns and continues when the identity lacks permission.
 
 **Brownfield namespaces: duplicate detection must be off on the Resolver topic.** From 3.7.0 the
 Resolver re-sends a throttled message, and the WebApp replays a dead-lettered one, under the
@@ -265,7 +255,7 @@ Environment-level variables override repository-level ones, so dev and prod can 
 
 The repository ships [pipelines/azure-pipelines-deploy.yml](../pipelines/azure-pipelines-deploy.yml) — a manually triggered pipeline that runs `nb setup` in one `AzureCLI@2` task.
 
-1. **Create a service connection** — Project settings → Service connections → New service connection → **Azure Resource Manager** → *App registration (automatic)* with credential **Workload identity federation** (the recommended, secret-free default; the built-in `AzureCLI@2` task works with it unchanged). Scope it to the subscription or directly to the target resource group, then grant the generated identity the RBAC from [Prerequisites](#prerequisites-all-paths). The automatic flow requires sufficient permissions in Entra; orgs that block app registrations can use the *Managed identity* option instead. (The `az devops` CLI cannot create workload-identity connections — use the portal.)
+1. **Create a service connection** — Project settings → Service connections → New service connection → **Azure Resource Manager** → *App registration (automatic)* with credential **Workload identity federation** (the recommended, secret-free default; the built-in `AzureCLI@2` task works with it unchanged). Scope it to the subscription or directly to the target resource group, then grant the generated identity the RBAC from [Prerequisites](#prerequisites-all-paths) (full role list in [RBAC for the deploying identity](azure-requirements.md#rbac-for-the-deploying-identity-pipeline-or-user)). The automatic flow requires sufficient permissions in Entra; orgs that block app registrations can use the *Managed identity* option instead. (The `az devops` CLI cannot create workload-identity connections — use the portal.)
 2. **Import the pipeline** — Pipelines → New pipeline → select your repo → Existing Azure Pipelines YAML file → `pipelines/azure-pipelines-deploy.yml`.
 3. **Run it** with your solution id, environment, resource group, and the service connection name. The same optional `resolverPlan` / `managementPlanSku` / `location` parameters are available. For a private deployment, set `agentPool` to an agent pool inside the network and fill in the network parameters ([Private networking › Pipelines](private-networking.md#pipelines)).
 
@@ -410,6 +400,7 @@ Insights on that workspace.
   | Resolver storage, blob service | `StorageWrite`, `StorageDelete`; transaction metrics | adds `StorageRead` |
   | Resolver | `FunctionAppLogs` | the same |
   | WebApp | `AppServiceHTTPLogs`, `AppServiceAppLogs`, `AppServiceAuditLogs`; all metrics | adds `AppServiceIPSecAuditLogs` |
+  | Key Vault (only the vault NimBus creates) | the `audit` category group; all metrics | the `allLogs` category group |
 
   Service Bus, Cosmos DB and the apps write resource-specific tables (`AZMS*`, `CDB*`,
   `AppService*`, `FunctionAppLogs`); Azure SQL writes `AzureDiagnostics`. **`all` can cost
@@ -563,12 +554,12 @@ creates the vault that the WebApp template writes to.
 | `The existing core App Service Plan is X but --resolver-plan requested Y` | Azure cannot convert ElasticPremium ↔ FlexConsumption in place. Delete the resolver Function App **and** the core plan, then redeploy. |
 | WebApp fails to start: `No sign-in method is configured for the NimBus WebApp` | No Entra or username/password sign-in is configured. See [Configure WebApp sign-in](#path-1-one-command). |
 | `InvalidResourceLocation` / region errors | A same-named resource exists in another region. The CLI pins existing resources automatically; raw-Bicep users must pass the per-resource `*Location` override params. To actually move a resource, delete it first. |
-| `Failed to register Azure provider` warning | The identity lacks subscription-level `/register` permission. Harmless unless you use Event Grid storage hooks — then pre-register once per subscription (see Prerequisites). |
+| `Failed to register Azure provider` warning | The identity lacks subscription-level `/register` permission. Harmless unless you use Event Grid storage hooks — then pre-register once per subscription (see [Resource provider registrations](azure-requirements.md#resource-provider-registrations)). |
 | SQL server name conflict after deleting an environment | Azure SQL server DNS names are held globally for 24–72 h after deletion. Use `--sql-server-name` (or the `sqlServerName` param) to pick a fresh name. |
 | Flex Consumption zip deploy fails with `SSLEOFError` / "Certificate verification failed … behind a proxy" against `<app>.scm.azurewebsites.net` | The local Azure CLI is < 2.60.0 and pushed to the legacy Kudu zipdeploy endpoint — the proxy/certificate hint is a red herring. Run `az upgrade` (or `winget upgrade Microsoft.AzureCLI`) and retry. `nb` fails fast on this before publishing. |
 | Resolver backlog alert fires during `nb deploy apps` on Elastic Premium | Expected: the Elastic Premium Resolver is stopped for its zip deploy (one to three minutes) to avoid file locks, because it does not run from a package. Messages wait in the subscription and are processed after the restart. |
 | Resolver zip deploy reports failure on Flex Consumption | Update the Azure CLI (≥ 2.70 recommended). Do not stop the app before deploying — the CLI health-checks the running host after publishing. |
-| Role assignment errors during Bicep deployment | The deploying identity lacks `Microsoft.Authorization/roleAssignments/write`, or an ABAC condition on its grant doesn't list the role being assigned (Reader is the most recent addition). See [Prerequisites](#prerequisites-all-paths). |
+| Role assignment errors during Bicep deployment | The deploying identity lacks `Microsoft.Authorization/roleAssignments/write`, or an ABAC condition on its grant doesn't list the role being assigned (see the role list in [RBAC for the deploying identity](azure-requirements.md#rbac-for-the-deploying-identity-pipeline-or-user)). |
 | `RoleAssignmentExists` from the WebApp role assignments | The identity already holds that role from a grant made outside the template, for example a manual Reader grant on Application Insights. Delete the manual assignment and re-run; the template then owns it. |
 | `VaultAlreadyExists` or a soft-deleted vault name when creating `kv-…` | A deleted vault keeps its name for 90 days (purge protection). Recover it with `az keyvault recover --name <vault>`, or pass `--key-vault-id`. See [Key Vault for deployment secrets](#key-vault-for-deployment-secrets). |
 | `Key Vault references … are still unresolved` after a deployment | The app identity's Key Vault Secrets User assignment had not propagated, or the app cannot reach the vault. Check the app's environment variables in the portal, then retry with the `az rest … refresh` command `nb` printed. |

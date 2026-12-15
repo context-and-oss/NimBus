@@ -37,7 +37,7 @@ context attributes ride as AMQP application properties under the
 `cloudEvents:` prefix, and the AMQP content-type carries `datacontenttype`.
 
 ```csharp
-services.AddNimBusPublisher("BillingEndpoint", options =>
+services.AddNimBusPublisher(options =>
 {
     options.Endpoint = "BillingEndpoint";
     options.UseCloudEvents(ce =>
@@ -56,7 +56,7 @@ serialized as one JSON envelope; the AMQP content-type becomes
 `application/cloudevents+json`.
 
 ```csharp
-services.AddNimBusPublisher("BillingEndpoint", options =>
+services.AddNimBusPublisher(options =>
 {
     options.Endpoint = "BillingEndpoint";
     options.UseCloudEvents(ce =>
@@ -106,7 +106,7 @@ services.AddNimBusSubscriber(
             ce.Mode = CompatibilityMode.AutoDetect; // default
         });
     },
-    configureBuilder: builder => builder.AddHandler(() => new InvoiceCreatedHandler()));
+    configureBuilder: builder => builder.AddHandler<InvoiceCreated, InvoiceCreatedHandler>());
 ```
 
 ### External producers on their own topic
@@ -143,7 +143,7 @@ services.AddNimBusSubscriber(
         options.Endpoint = "BillingEndpoint";
         options.UseCloudEvents(ce => ce.Mode = CompatibilityMode.CloudEventsStructuredJson);
     },
-    configureBuilder: builder => builder.AddHandler(() => new InvoiceCreatedHandler()));
+    configureBuilder: builder => builder.AddHandler<InvoiceCreated, InvoiceCreatedHandler>());
 ```
 
 `NimBusSubscriberOptions.UseCloudEvents` takes the same

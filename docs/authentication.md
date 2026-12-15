@@ -410,7 +410,7 @@ Monitoring Reader works too, but it adds permissions the WebApp doesn't need.
 | Bicep app-setting wiring | `deploy/bicep/deploy.webapp.bicep` |
 | Application Insights query token | `src/NimBus.WebApp/Services/ApplicationInsights/ApplicationInsightsAuthenticationHandler.cs` |
 | WebApp role assignments (incl. Reader on Application Insights) | `deploy/bicep/templates/roleAssignments.bicep` |
-| CLI flags for the bootstrap admin | `src/NimBus.CommandLine/Program.cs` (search `--identity-admin-`) |
+| CLI flags for the bootstrap admin | `src/NimBus.CommandLine/Commands/SetupCommand.cs` (search `--identity-admin-`) |
 
 ## See also
 

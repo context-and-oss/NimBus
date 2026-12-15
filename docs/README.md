@@ -18,6 +18,7 @@ skip blocked work.
 ## How it works
 
 - [Message flows](message-flows.md) covers how messages move through the Service Bus topology.
+- [Routing keys](routing-keys.md) covers routing an event to some consumers by a key in its payload.
 - [Error handling](error-handling.md) covers retries, dead-lettering, and resubmit or skip.
 - [Deferred messages](deferred-messages.md) covers how a blocked session parks and replays work.
 - [Consumer inbox](inbox-pattern.md) covers idempotent handling of redelivered messages.
@@ -32,6 +33,7 @@ skip blocked work.
   breaking consumers.
 - [Azure Functions hosting](azure-functions-hosting.md) covers subscribers on Azure Functions.
 - [Worker hosting](worker-hosting.md) covers adapters as a Worker in Azure Container Apps.
+- [Adapter MCP server](adapter-mcp.md) lets an adapter serve a read-only MCP server about its own system.
 - [Pipeline middleware](pipeline-middleware.md) covers cross-cutting behaviors around handlers.
 - [Testing](testing.md) covers the in-memory transport and the test fixture.
 - [Extensions](extensions.md), [Notification channels](notifications.md) and
@@ -47,6 +49,7 @@ skip blocked work.
   cover network isolation and access.
 - [Storage providers](storage-providers.md) covers Cosmos DB and SQL Server.
 - [Rate limiting](rate-limiting.md) and [Throughput tuning](throughput-tuning.md) cover load.
+- [Service level objectives](slos.md) proposes platform SLIs, objectives and the alerts that guard them.
 - [Operator MCP server](mcp-server.md) covers operating NimBus from an AI agent.
 - [Failure-handling agent](failure-agent.md) sets up an unattended agent that retries, reports and fixes failed messages.
 - [Reconciling stale Pending rows](stale-pending-reconcile.md) and

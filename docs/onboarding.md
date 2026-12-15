@@ -93,9 +93,10 @@ Several of these belong to other teams and take time. Start them first.
       `-test`, `-prod`).
 - [ ] Resource providers registered on the subscription by someone with subscription-level rights:
       `Microsoft.ServiceBus`, `Microsoft.Web`, `Microsoft.Storage`, `Microsoft.Insights`,
-      `Microsoft.DocumentDB` (Cosmos DB only), `Microsoft.Sql` (provisioned SQL Server only),
-      `Microsoft.EventGrid`. Add `Microsoft.App`, `Microsoft.ContainerRegistry`,
-      `Microsoft.KeyVault` and `Microsoft.ManagedIdentity` for the adapters' resources. The full list
+      `Microsoft.OperationalInsights`, `Microsoft.KeyVault`, `Microsoft.DocumentDB` (Cosmos DB
+      only), `Microsoft.Sql`, `Microsoft.Network` and `Microsoft.App` (SQL Server only),
+      `Microsoft.EventGrid`. Add `Microsoft.App`, `Microsoft.ContainerRegistry` and
+      `Microsoft.ManagedIdentity` for the adapters' resources. The full list
       is in [azure-requirements.md](azure-requirements.md#resource-provider-registrations).
 - [ ] A deployment identity per environment (an Azure DevOps service connection with workload
       identity federation) with **Owner**, or **Contributor + Role Based Access Control
@@ -359,17 +360,19 @@ jobs:
                     --environment ${{ parameters.environment }} \
                     --resource-group rg-contoso-int-${{ parameters.environment }} \
                     --storage-provider sqlserver \
-                    --sql-admin-login nimbusadmin \
+                    --create-network \
                     --platform-package Contoso.Integration.Contracts@$(contractsVersion)
               env:
-                NIMBUS_SQL_ADMIN_PASSWORD: $(sqlAdminPassword)        # secret variable
                 NIMBUS_PLATFORM_FEED: https://pkgs.dev.azure.com/<org>/<project>/_packaging/<feed>/nuget
                 NIMBUS_PLATFORM_FEED_TOKEN: $(contractsFeedToken)     # secret: PAT with Packaging (Read)
 ```
 
 `nb` reads the feed's `/v3/index.json`. Secrets go in environment variables, never on the command
-line. Every option, including the SQL variants and private networking, is in
-[cli.md](cli.md#nb-infra-apply). Running `nb setup` again is safe: existing resources keep their
+line. A new SQL server needs no admin login or password: the apps sign in with their managed
+identities, and in public mode it admits only the apps' subnets, which `--create-network` creates
+(or pass your own with `--resolver-subnet-id` and `--webapp-subnet-id`; see
+[Provisioned Azure SQL](deployment.md#provisioned-azure-sql-identity-and-network)). Every option,
+including the SQL variants and private networking, is in [cli.md](cli.md#nb-infra-apply). Running `nb setup` again is safe: existing resources keep their
 region, plan and SKU.
 
 Run it whenever the NimBus version or the contracts version changes. **Topology always goes before
@@ -377,10 +380,10 @@ adapter code** that depends on it.
 
 ### After the first deployment
 
-- **WebApp sign-in.** Set `AzureAd__TenantId`, `AzureAd__ClientId`, `AzureAd__Domain` (and
-  `AzureAd__ClientSecret` for a confidential client) on the WebApp, plus
-  `Authorization__AdminUserObjectIds` or `Authorization__AdminGroupObjectIds` for the first
-  administrators. Later `nb setup` runs keep these settings ([authentication.md](authentication.md)).
+- **WebApp sign-in.** The WebApp refuses to start until it has a sign-in method. The options,
+  including the secretless `nb auth entra` / `--auth entra-auto` setup, are in
+  [Deploying NimBus › Path 1](deployment.md#path-1-one-command); later `nb setup` runs keep these
+  settings ([authentication.md](authentication.md)).
 - **Access.** Administrators grant Reader, Contributor or Owner per endpoint on the WebApp's
   **Access Control** page. Payload viewing needs the separate **PII Reader** grant.
 - **Check it.** Open the WebApp: both endpoints should be listed with their events.

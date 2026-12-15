@@ -251,7 +251,7 @@ The `.csproj` should reference `NimBus.Core`:
   <ItemGroup>
     <ProjectReference Include="..\NimBus.Core\NimBus.Core.csproj" />
     <!-- Or as a NuGet reference for external packages:
-    <PackageReference Include="NimBus.Core" Version="x.y.z" />
+    <PackageReference Include="Akaule.NimBus.Core" Version="x.y.z" />
     -->
   </ItemGroup>
 </Project>
@@ -365,7 +365,8 @@ services.AddNimBus(builder =>
         },
         configureChannels: channels =>
         {
-            channels.AddSingleton<INotificationChannel, EmailNotificationChannel>();
+            // A custom channel (below). The built-in webhook, Teams and email channels are
+            // registered with AddWebhook/AddTeams/AddEmail; see notifications.md.
             channels.AddSingleton<INotificationChannel, TeamsNotificationChannel>();
         });
 });

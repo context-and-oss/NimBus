@@ -191,11 +191,11 @@ Use the lowest test level that catches the regression:
 
 ## Current Observability Coverage Boundaries
 
-The OpenTelemetry tests cover the implemented publisher, consumer, W3C
-propagation, Service Bus receive boundary, and DI publisher wiring.
+The OpenTelemetry tests (`tests/NimBus.OpenTelemetry.Tests`) cover the publisher,
+consumer, W3C propagation, the Service Bus receive boundary, DI publisher wiring, the
+outbox, the store decorators and the observable gauges.
 
-Outbox, deferred processor, resolver, store decorators, observable gauges, and
-verbose-mode per-step spans are represented by public meter/source constants but
-do not yet have full production instrumentation call sites. Add behavior tests
-for those components when each implementation slice lands; until then, tests
-that only assert constants are not sufficient.
+The outbox, deferred processor, Resolver and store decorators all have production
+instrumentation call sites. When you change one, add a behavior test that asserts the
+emitted span or metric; a test that only asserts the meter or source constants is not
+sufficient.
