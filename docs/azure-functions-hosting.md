@@ -37,13 +37,14 @@ Add the required packages:
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="path/to/NimBus.SDK.csproj" />
-    <ProjectReference Include="path/to/NimBus.ServiceBus.csproj" />
-    <ProjectReference Include="path/to/NimBus.csproj" />
+    <!-- Use the NimBus version your Resolver and WebApp run. -->
+    <PackageReference Include="Akaule.NimBus.SDK" Version="$(NimBusVersion)" />
   </ItemGroup>
 
 </Project>
 ```
+
+Reference the contracts project or package that holds your events as well.
 
 ### 2. Configure host.json
 
@@ -144,9 +145,10 @@ public class BillingEndpointFunction
             IsSessionsEnabled = true)]
         ServiceBusReceivedMessage message,
         ServiceBusMessageActions messageActions,
-        ServiceBusSessionMessageActions sessionActions)
+        ServiceBusSessionMessageActions sessionActions,
+        CancellationToken ct)
     {
-        await _subscriber.Handle(message, messageActions, sessionActions);
+        await _subscriber.Handle(message, messageActions, sessionActions, ct);
     }
 }
 ```
@@ -217,20 +219,9 @@ deferred replay).
 
 ### Worker hosts: opt in to the BackgroundService
 
-Worker / `BackgroundService` hosts that don't have a `[ServiceBusTrigger]` function add one
-line to opt in to the library-provided host instead of writing the trigger loop by hand:
-
-```csharp
-builder.Services.AddNimBusSubscriber("BillingEndpoint", sub =>
-    sub.AddHandlersFromAssemblyContaining<MyHandler>());
-
-// Worker-side opt-in. Skip this in Functions hosts — the function class is the trigger.
-builder.Services.AddNimBusDeferredProcessorHostedService("BillingEndpoint");
-```
-
-The hosted service is registered with `TryAddEnumerable` so repeated calls are idempotent. If
-your host also runs custom code on the same subscription (legacy hand-rolled
-`DeferredProcessorService`), pick one — they will both try to settle the same trigger message.
+Worker / `BackgroundService` hosts that don't have a `[ServiceBusTrigger]` function register
+`AddNimBusDeferredProcessorHostedService` instead of writing the trigger loop by hand; see
+[Worker hosting › Configure Program.cs](worker-hosting.md#2-configure-programcs).
 
 ### Subscription naming
 
@@ -283,13 +274,9 @@ Both models use the same `ISubscriberClient` and `IEventHandler<T>` — the hand
 
 ## Deployment
 
-Deploy using the NimBus CLI:
-
-```bash
-nb deploy apps --solution-id nimbus --environment prod --resource-group rg-nimbus-prod
-```
-
-Or deploy manually:
+`nb deploy apps` deploys only the NimBus platform apps (the Resolver and the WebApp), not your
+adapter's Function App. Publish the Function App with your own pipeline or the Functions Core
+Tools:
 
 ```bash
 dotnet publish -c Release -o ./publish

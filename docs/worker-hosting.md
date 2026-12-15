@@ -83,7 +83,9 @@ Three registrations make a consuming Worker:
 - **`AddNimBusSubscriber(...)`** configures handlers and the dispatch pipeline.
 - **`AddNimBusReceiver(...)`** hosts the session processor that feeds it.
 - **`AddNimBusDeferredProcessorHostedService(...)`** drives deferred replay on
-  the `deferredprocessor` subscription.
+  the `deferredprocessor` subscription. It is registered with `TryAddEnumerable`, so
+  repeated calls are idempotent. Do not also run hand-rolled code on the same
+  subscription: both would try to settle the same trigger message.
 
 Host one subscriber endpoint per process. The circuit breaker is scoped to the
 process's single endpoint.
@@ -234,13 +236,7 @@ over. The host then stops the receiver:
   message is redelivered.
 - The processor waits for in-flight handlers before it closes.
 
-The receiver's `StopAsync` does the waiting. It stops the Service Bus session
-processor and then disposes it, once, under the host's shutdown token, and returns
-only when in-flight handlers have returned and their settlement has finished. If the
-host's shutdown deadline passes first, the receiver stops waiting, logs a Warning
-that names the topic and the subscription, and returns; the stop and disposal it
-started finish in the background.
-
+The receiver's `StopAsync` does the waiting, up to the host's shutdown deadline;
 [Settlement and receiver shutdown](message-flows.md#settlement-and-receiver-shutdown)
 covers the mechanics. Both the .NET host's `ShutdownTimeout` and the Container
 App's termination grace period default to 30 seconds. Raise both when a handler
