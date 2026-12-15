@@ -91,7 +91,7 @@ internal static class InitCommand
                 if (effectiveMode == InitMode.Starter)
                 {
                     CliOutput.WriteLine("  1. nb doctor --local");
-                    CliOutput.WriteLine($"  2. dotnet run --project \"{Path.Combine(result.OutputDirectory, "src", $"{result.SolutionName}.AppHost")}\"");
+                    CliOutput.WriteLine($"  2. cd \"{result.OutputDirectory}\" && aspire run");
                     CliOutput.WriteLine("  3. nb setup              # guided Azure deployment");
                 }
                 else

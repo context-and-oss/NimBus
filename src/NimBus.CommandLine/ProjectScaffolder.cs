@@ -111,6 +111,7 @@ internal sealed class ProjectScaffolder
             AddPublisherProject(files, name, nimbusVersion);
             AddSubscriberProject(files, name, nimbusVersion);
             AddAppHostProject(files, name, platformClassName, nimbusVersion);
+            files["aspire.config.json"] = BuildAspireConfig(name);
         }
 
         files[$"{name}.slnx"] = BuildSlnx(name, options.Mode);
@@ -495,6 +496,14 @@ internal sealed class ProjectScaffolder
             """;
     }
 
+    private static string BuildAspireConfig(string name) => $$"""
+        {
+          "appHost": {
+            "path": "src/{{name}}.AppHost/{{name}}.AppHost.csproj"
+          }
+        }
+        """;
+
     private static string BuildSlnx(string name, InitMode mode)
     {
         if (mode == InitMode.Platform)
@@ -531,7 +540,7 @@ internal sealed class ProjectScaffolder
                 2. Start the full local stack (Service Bus emulator, SQL Server, topology provisioner, Resolver, WebApp, Publisher, and Subscriber):
 
                    ```bash
-                   aspire run --project src/{{name}}.AppHost/{{name}}.AppHost.csproj
+                   aspire run
                    # Or without the Aspire CLI:
                    dotnet run --project src/{{name}}.AppHost
                    ```
