@@ -49,6 +49,9 @@ internal static class CliApplicationFactory
         Commands.TopologyCommands.Register(app, sbConnectionString);
         Commands.DeployCommands.Register(app);
         Commands.SetupCommand.Register(app);
+        Commands.DoctorCommand.Register(app);
+        Commands.AuthCommands.Register(app);
+        Commands.InitCommand.Register(app);
         Commands.EndpointCommands.Register(app, sbConnectionString, dbConnectionString);
         Commands.ContainerCommands.Register(app, sbConnectionString, dbConnectionString, unresolvedRetentionDays);
         Commands.CatalogCommands.Register(app);

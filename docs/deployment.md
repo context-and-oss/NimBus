@@ -6,7 +6,7 @@ How to stand up the NimBus platform (Service Bus, message store, resolver Functi
 
 | Path | Best for | What you run |
 |---|---|---|
-| [One command](#path-1-one-command) | Trying NimBus, dev environments | `dnx Akaule.NimBus.CommandLine -- setup ...` — no clone needed |
+| [One command](#path-1-one-command) | Trying NimBus, dev environments, first-time setup | `dnx Akaule.NimBus.CommandLine -- setup` (guided wizard or explicit flags) — no clone needed |
 | [GitHub Actions](#path-2-github-actions) | Teams on GitHub, OIDC (no stored secrets) | The included `Deploy NimBus` workflow |
 | [Azure DevOps](#path-3-azure-devops) | Enterprises on Azure DevOps | The included `pipelines/azure-pipelines-deploy.yml` |
 | [Raw Bicep](#path-4-raw-bicep-self-service) | Platform teams with their own IaC tooling | `az deployment group create` + the sample `.bicepparam` files |
@@ -172,8 +172,27 @@ managed identity:
 
 ## Path 1: One command
 
+Run preflight checks first (`nb doctor --azure` verifies Azure CLI, Bicep, login, provider registrations, RBAC, and resource names), then launch the guided setup:
+
 ```bash
-dnx Akaule.NimBus.CommandLine -- setup --solution-id nimbus --environment dev --resource-group rg-nimbus-dev
+dnx Akaule.NimBus.CommandLine -- doctor --azure
+dnx Akaule.NimBus.CommandLine -- setup
+```
+
+When run on an interactive terminal without required flags (or with `--interactive`), `nb setup` walks through subscription confirmation, naming, resource group creation, storage selection (recommending Azure SQL Server with an optional starter VNet), and WebApp sign-in, then prints the exact reproducible non-interactive command before deploying.
+
+For scripts and automation, pass the flags explicitly. The following command creates a new resource group, registers required Azure providers, provisions a starter VNet with delegated subnets + NAT Gateway for Azure SQL Server (`deploy/bicep/deploy.network.bicep`), deploys the Resolver and WebApp, and configures secretless Microsoft Entra ID sign-in:
+
+```bash
+dnx Akaule.NimBus.CommandLine -- setup \
+  --solution-id nimbus \
+  --environment dev \
+  --resource-group rg-nimbus-dev \
+  --create-resource-group \
+  --location westeurope \
+  --storage-provider sqlserver \
+  --create-network \
+  --auth entra-auto
 ```
 
 No clone: the CLI carries the bicep templates and downloads the Resolver and WebApp built for its own version ([ADR-015](adr/015-customer-deployment-distribution.md)). `dnx` ships with the .NET 10 SDK and runs the published CLI without installing it (the `--` separator is required).
@@ -184,10 +203,11 @@ To deploy unreleased changes from a working tree, add `--from-source --repo-root
 
 New resources go to the resource group's region unless you pass `--location`; resources that already exist keep their region.
 
-**Configure WebApp sign-in.** The deployment creates no Entra app registration, and the WebApp refuses to start until it has a sign-in method. Choose one:
+**Configure WebApp sign-in.** The WebApp refuses to start until it has a sign-in method. Choose one:
 
-- **Username and password** (SQL Server storage): add `--identity-admin-email <email>` with `NIMBUS_IDENTITY_ADMIN_PASSWORD` set ([details](authentication.md#on-azure-via-the-nb-cli)).
-- **Microsoft Entra ID**: register an app with the web redirect URI `https://<webapp-host>/.auth/login/aad/callback` (the WebApp's default `AzureAd:CallbackPath`), then set the WebApp app settings `AzureAd__TenantId`, `AzureAd__ClientId`, `AzureAd__Domain` and, for a confidential client, `AzureAd__ClientSecret` ([reference](authentication.md#configuration-reference)). Later `nb setup` runs keep these settings.
+- **Microsoft Entra ID (automatic, secretless — recommended)**: pass `--auth entra-auto` to `nb setup`, or run `nb auth entra --solution-id <id> --environment <env> --resource-group <rg>` afterwards. `nb` creates a single-tenant app registration with redirect URI `https://<webapp-host>/.auth/login/aad/callback`, attaches a Managed Identity Federated Identity Credential (`SignedAssertionFromManagedIdentity` — zero client secrets), writes `AzureAd__*`, and grants the signed-in user (or `--admin-user-oid` / `--admin-group-oid`) initial Site Owner access.
+- **Username and password** (SQL Server storage): add `--auth identity --identity-admin-email <email>` with `NIMBUS_IDENTITY_ADMIN_PASSWORD` set ([details](authentication.md#on-azure-via-the-nb-cli)).
+- **Microsoft Entra ID (manual)**: register an app with the web redirect URI `https://<webapp-host>/.auth/login/aad/callback` (the WebApp's default `AzureAd:CallbackPath`), then set the WebApp app settings `AzureAd__TenantId`, `AzureAd__ClientId`, `AzureAd__Domain` and either a Managed Identity Federated Credential (`AzureAd__ClientCredentials__0__SourceType=SignedAssertionFromManagedIdentity`) or `AzureAd__ClientSecret` ([reference](authentication.md#configuration-reference)). Later `nb setup` runs keep these settings.
 
 ## Path 2: GitHub Actions
 

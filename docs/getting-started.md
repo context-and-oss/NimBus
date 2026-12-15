@@ -12,7 +12,17 @@ This guide walks you through creating your first publisher and subscriber, runni
 - Trusted local HTTPS development certificate (`dotnet dev-certs https --trust`)
 - Optional: an Azure Service Bus namespace (Standard or Premium) instead of the local emulator; Cosmos DB instead of SQL Server
 
-For a ready-to-run integration, start with the [CRM/ERP sample](../samples/CrmErpDemo/README.md#running-locally--sql-server-default).
+For a ready-to-run integration, start with the [CRM/ERP sample](../samples/CrmErpDemo/README.md#running-locally--sql-server-default), or scaffold a brand-new solution on NuGet packages without cloning this repository:
+
+```bash
+dnx Akaule.NimBus.CommandLine -- doctor --local
+dnx Akaule.NimBus.CommandLine -- init Acme.Orders --ci github
+dotnet run --project Acme.Orders/src/Acme.Orders.AppHost
+```
+
+`nb init` generates a contracts project (`Acme.Orders.Contracts`), a sample publisher and subscriber, an Aspire 17 AppHost using `builder.AddNimBus<OrdersPlatform>("nimbus").WithMcp()`, and an optional GitHub Actions or Azure DevOps deployment pipeline.
+
+The walkthrough below explains each piece in detail.
 
 ## 1. Define an Event
 

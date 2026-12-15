@@ -26,6 +26,7 @@ public class BicepTemplateProviderTests
 
         Assert.IsTrue(File.Exists(context.CoreBicepPath), $"missing {context.CoreBicepPath}");
         Assert.IsTrue(File.Exists(context.WebAppBicepPath), $"missing {context.WebAppBicepPath}");
+        Assert.IsTrue(File.Exists(context.NetworkBicepPath), $"missing {context.NetworkBicepPath}");
     }
 
     /// <summary>

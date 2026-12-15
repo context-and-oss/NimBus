@@ -53,6 +53,9 @@ public sealed partial class BicepDiagnosticSettingsSyncTests
         ["Microsoft.Network/privateEndpoints/privateDnsZoneGroups"] = "Configuration; no logs.",
         ["Microsoft.Network/privateDnsZones"] = "No resource logs; metrics only.",
         ["Microsoft.Network/privateDnsZones/virtualNetworkLinks"] = "Configuration; no logs.",
+        ["Microsoft.Network/virtualNetworks"] = "Optional starter network plumbing deployed before the core monitoring workspace exists; metrics available in Azure Monitor.",
+        ["Microsoft.Network/natGateways"] = "Optional starter network outbound NAT; metrics only, available in Azure Monitor without a setting.",
+        ["Microsoft.Network/publicIPAddresses"] = "Optional starter network NAT gateway public IP; metrics available in Azure Monitor without a setting.",
     };
 
     [TestMethod]

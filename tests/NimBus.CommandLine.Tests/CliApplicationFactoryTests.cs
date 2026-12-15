@@ -20,7 +20,7 @@ public class CliApplicationFactoryTests
         var names = app.Commands.Select(c => c.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
 
         Assert.AreSequenceEqual(
-            new[] { "asyncapi", "catalog", "container", "deploy", "endpoint", "infra", "setup", "topology" },
+            new[] { "asyncapi", "auth", "catalog", "container", "deploy", "doctor", "endpoint", "infra", "init", "setup", "topology" },
             names);
     }
 
@@ -77,6 +77,36 @@ public class CliApplicationFactoryTests
         Assert.AreNotEqual(0, await app.ExecuteAsync(new[] { "infra", "apply" }));
     }
 
+    [TestMethod]
+    public async Task Setup_without_required_options_in_non_interactive_mode_throws_command_exception()
+    {
+        var previous = Confirmation.IsInteractive;
+        Confirmation.IsInteractive = () => false;
+        try
+        {
+            using var app = CliApplicationFactory.Create();
+            app.Out = TextWriter.Null;
+            app.Error = TextWriter.Null;
+
+            await Assert.ThrowsExactlyAsync<CommandException>(() => app.ExecuteAsync(new[] { "setup" }));
+            await Assert.ThrowsExactlyAsync<CommandException>(() => app.ExecuteAsync(new[] { "setup", "-i" }));
+            await Assert.ThrowsExactlyAsync<CommandException>(() => app.ExecuteAsync(new[]
+            {
+                "setup", "--solution-id", "acme", "--environment", "dev", "--resource-group", "rg-acme-dev",
+                "--storage-provider", "sqlserver", "--auth", "none", "--identity-admin-email", "admin@acme.test",
+            }));
+            await Assert.ThrowsExactlyAsync<CommandException>(() => app.ExecuteAsync(new[]
+            {
+                "setup", "--solution-id", "acme", "--environment", "dev", "--resource-group", "rg-acme-dev",
+                "--admin-user-oid", "oid-1",
+            }));
+        }
+        finally
+        {
+            Confirmation.IsInteractive = previous;
+        }
+    }
+
     private static IEnumerable<string> Describe(CommandLineApplication command, string path = "nb")
     {
         var options = command.Options
@@ -110,6 +140,8 @@ public class CliApplicationFactoryTests
         "nb asyncapi diff: <old-file!> <new-file!>",
         "nb asyncapi export: --assembly --format --output --provider",
         "nb asyncapi validate: <file!>",
+        "nb auth:",
+        "nb auth entra: --admin-group-oid --admin-user-oid --display-name --environment! --force --resource-group! --resource-name-postfix --solution-id!",
         "nb catalog:",
         "nb catalog asyncapi: --format --output",
         "nb catalog export: --assembly --output --platform --title",
@@ -124,6 +156,7 @@ public class CliApplicationFactoryTests
         "nb container skip: <endpoint-name!> --before --db-connection-string --sb-connection-string --status!",
         "nb deploy:",
         "nb deploy apps: --configuration --dns-wait --environment! --from-source --only --platform --platform-feed --platform-package --repo-root --resource-group! --resource-name-postfix --solution-id!",
+        "nb doctor: --azure --environment --json --local --resource-group --solution-id --storage-provider",
         "nb endpoint:",
         "nb endpoint purge: <endpoint-name!> --before --sb-connection-string --state --subscription --yes",
         "nb endpoint session:",
@@ -131,8 +164,9 @@ public class CliApplicationFactoryTests
         "nb endpoint topics:",
         "nb endpoint topics removeDeprecated: <endpoint-name!> --sb-connection-string --yes",
         "nb infra:",
-        "nb infra apply: --alert-mail-from --alert-mail-smtp-host --alert-mail-smtp-port --alert-mail-smtp-use-ssl --alert-mail-smtp-username --alert-mail-webapp-url --alert-webhook-token --allow-public-access --cost-visibility --dns-wait --environment! --func-storage-account-name --key-vault --key-vault-id --location --management-plan-sku --monitor-action-group --monitor-alert-email --monitor-alert-threshold --monitor-alerts --monitor-diagnostics --monitor-private-link --monitor-retention-days --monitor-workspace-id --network-mode --private-dns --private-dns-link-vnet-id --private-dns-zone-scope --private-endpoint-subnet-id --repo-root --resolver-always-ready --resolver-max-instances --resolver-max-sessions --resolver-plan --resolver-subnet-id --resource-group! --resource-name-postfix --service-bus-capacity --service-bus-namespace-name --skip-transition --solution-id! --sql-admin-login --sql-entra-admin --sql-entra-only --sql-mode --sql-server-name --storage-provider --webapp-subnet-id --webapp-version",
-        "nb setup: --alert-mail-from --alert-mail-smtp-host --alert-mail-smtp-port --alert-mail-smtp-use-ssl --alert-mail-smtp-username --alert-mail-webapp-url --alert-webhook-token --allow-public-access --assembly --configuration --cost-visibility --dns-wait --environment! --from-source --func-storage-account-name --identity-admin-email --key-vault --key-vault-id --location --management-plan-sku --monitor-action-group --monitor-alert-email --monitor-alert-threshold --monitor-alerts --monitor-diagnostics --monitor-private-link --monitor-retention-days --monitor-workspace-id --network-mode --platform --platform-feed --platform-package --private-dns --private-dns-link-vnet-id --private-dns-zone-scope --private-endpoint-subnet-id --repo-root --resolver-always-ready --resolver-max-instances --resolver-max-sessions --resolver-plan --resolver-subnet-id --resource-group! --resource-name-postfix --service-bus-capacity --service-bus-namespace-name --skip-transition --solution-id! --sql-admin-login --sql-entra-admin --sql-entra-only --sql-mode --sql-server-name --storage-provider --webapp-subnet-id --webapp-version",
+        "nb infra apply: --alert-mail-from --alert-mail-smtp-host --alert-mail-smtp-port --alert-mail-smtp-use-ssl --alert-mail-smtp-username --alert-mail-webapp-url --alert-webhook-token --allow-public-access --cost-visibility --create-network --create-resource-group --dns-wait --environment! --func-storage-account-name --key-vault --key-vault-id --location --management-plan-sku --monitor-action-group --monitor-alert-email --monitor-alert-threshold --monitor-alerts --monitor-diagnostics --monitor-private-link --monitor-retention-days --monitor-workspace-id --network-mode --private-dns --private-dns-link-vnet-id --private-dns-zone-scope --private-endpoint-subnet-id --repo-root --resolver-always-ready --resolver-max-instances --resolver-max-sessions --resolver-plan --resolver-subnet-id --resource-group! --resource-name-postfix --service-bus-capacity --service-bus-namespace-name --skip-transition --solution-id! --sql-admin-login --sql-entra-admin --sql-entra-only --sql-mode --sql-server-name --storage-provider --vnet-address-prefix --webapp-subnet-id --webapp-version",
+        "nb init: <name> --ci --force --mode --nimbus-version --output",
+        "nb setup: --admin-group-oid --admin-user-oid --alert-mail-from --alert-mail-smtp-host --alert-mail-smtp-port --alert-mail-smtp-use-ssl --alert-mail-smtp-username --alert-mail-webapp-url --alert-webhook-token --allow-public-access --assembly --auth --configuration --cost-visibility --create-network --create-resource-group --dns-wait --environment --from-source --func-storage-account-name --identity-admin-email --interactive --key-vault --key-vault-id --location --management-plan-sku --monitor-action-group --monitor-alert-email --monitor-alert-threshold --monitor-alerts --monitor-diagnostics --monitor-private-link --monitor-retention-days --monitor-workspace-id --network-mode --platform --platform-feed --platform-package --private-dns --private-dns-link-vnet-id --private-dns-zone-scope --private-endpoint-subnet-id --repo-root --resolver-always-ready --resolver-max-instances --resolver-max-sessions --resolver-plan --resolver-subnet-id --resource-group --resource-name-postfix --service-bus-capacity --service-bus-namespace-name --skip-transition --solution-id --sql-admin-login --sql-entra-admin --sql-entra-only --sql-mode --sql-server-name --storage-provider --vnet-address-prefix --webapp-subnet-id --webapp-version --yes",
         "nb topology:",
         "nb topology apply: --assembly --dns-wait --environment --platform --platform-feed --platform-package --recreate-subscription --resource-group --resource-name-postfix --sb-connection-string --service-bus-namespace-name --solution-id --storage-provider",
         "nb topology export: --assembly --output --platform --platform-feed --platform-package",

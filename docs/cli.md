@@ -26,12 +26,20 @@ dotnet run --project src/NimBus.CommandLine -- <command>
 
 ### One-command cloud install
 
-A single command provisions the infrastructure, applies the Service Bus topology, and
-deploys the resolver + management WebApp. No repository clone: the CLI carries the bicep
-templates and downloads the applications built for its own version.
+Run preflight checks, then launch the guided setup (or pass explicit flags for CI/CD). No repository clone: the CLI carries the bicep templates and downloads the applications built for its own version.
 
 ```bash
-dnx Akaule.NimBus.CommandLine -- setup --solution-id nimbus --environment dev --resource-group rg-nimbus-dev
+dnx Akaule.NimBus.CommandLine -- doctor --azure
+dnx Akaule.NimBus.CommandLine -- setup
+```
+
+Or run non-interactively with auto-created resource group, starter VNet for Azure SQL, and secretless Entra ID sign-in:
+
+```bash
+dnx Akaule.NimBus.CommandLine -- setup \
+  --solution-id nimbus --environment dev --resource-group rg-nimbus-dev \
+  --create-resource-group --location westeurope \
+  --storage-provider sqlserver --create-network --auth entra-auto
 ```
 
 Prerequisites: .NET 10 SDK (provides `dnx`) and Azure CLI ≥ 2.60.0 logged in via
@@ -103,6 +111,73 @@ input is redirected or there is no terminal, the command stops with exit code `1
 connects, and asks you to pass `--yes`.
 
 ## Commands
+
+### `nb doctor`
+
+Validate local developer tooling and/or Azure deployment prerequisites before starting Aspire or deploying to Azure.
+
+```bash
+nb doctor
+nb doctor --local
+nb doctor --azure --resource-group rg-nimbus-dev --solution-id nimbus --environment dev --storage-provider sqlserver
+```
+
+| Option | Required | Description |
+|---|---|---|
+| `--local` | No | Run only local checks (.NET 10 SDK, Docker/Podman, Aspire CLI, HTTPS dev cert). |
+| `--azure` | No | Run only Azure checks (`az` ≥ 2.60.0, Bicep ≥ 0.35.1, login, resource providers, RBAC, naming, soft-deleted Key Vault collisions). |
+| `--resource-group` | No | Optional target resource group to check existence and RBAC (`Owner`, or `Contributor` + `Role Based Access Control Administrator`). |
+| `--solution-id` | No | Optional solution id to validate derived Azure resource name lengths (e.g. storage account ≤ 24 chars). |
+| `--environment` | No | Optional environment name paired with `--solution-id`. |
+| `--storage-provider` | No | Filter Azure provider checks for `cosmos` or `sqlserver`. |
+| `--json` | No | Emit machine-readable JSON output. |
+
+Exits `0` when no check fails (warnings do not fail the exit code) and `1` when any check fails.
+
+---
+
+### `nb init`
+
+Scaffold a new NimBus solution built on `Akaule.NimBus.AspireHosting` (`AddNimBus<T>()`) and optional packaged CI/CD deployment workflows (ADR-015).
+
+```bash
+nb init Acme.Orders --ci github
+nb init Acme.Platform --mode platform --ci azdo
+```
+
+| Argument / Option | Required | Description |
+|---|---|---|
+| `<name>` | Interactive if omitted | Solution and root namespace name (e.g. `Acme.Orders`). |
+| `-o`, `--output` | No | Target directory (defaults to `./<name>`). |
+| `--mode` | No | `starter` (Contracts + Publisher + Subscriber + Aspire AppHost, default) \| `platform` (Contracts + pipeline only). |
+| `--ci` | No | Generate an Azure deployment pipeline: `none` (default) \| `github` \| `azdo`. |
+| `--nimbus-version` | No | Pin a specific NimBus NuGet package version (defaults to the CLI's own version). |
+| `--force` | No | Overwrite existing files in the target directory. |
+
+---
+
+### `nb auth entra`
+
+Create a single-tenant Microsoft Entra ID app registration, bind a secretless Managed Identity Federated Identity Credential (`SignedAssertionFromManagedIdentity`) to the deployed WebApp's System-Assigned Managed Identity, configure `AzureAd__*`, and assign initial Site Owner access via `Authorization__AdminUserObjectIds` / `Authorization__AdminGroupObjectIds`.
+
+```bash
+nb auth entra --solution-id nimbus --environment dev --resource-group rg-nimbus-dev
+```
+
+| Option | Required | Description |
+|---|---|---|
+| `--solution-id` | Yes | Solution identifier |
+| `--environment` | Yes | Environment name |
+| `--resource-group` | Yes | Target Azure resource group |
+| `--resource-name-postfix` | No | Optional deployment postfix |
+| `--display-name` | No | Entra app registration display name (default: `NimBus (<solution-id>-<env>)`) |
+| `--admin-user-oid` | No | Entra user object ID to grant initial Site Owner access (repeatable; defaults to the signed-in user) |
+| `--admin-group-oid` | No | Entra group object ID whose members become initial Site Owners (repeatable) |
+| `--force` | No | Create a new registration and overwrite existing `AzureAd__*` settings even when Entra ID is already configured |
+
+No client secret is created or stored. Because `deploy.webapp.bicep` preserves `AzureAd__*` and `Authorization__*` settings, subsequent `nb setup` / `nb infra apply` runs keep this configuration intact.
+
+---
 
 ### `nb infra apply`
 
@@ -426,13 +501,32 @@ Deploys via the Azure CLI. `--only webapp` skips the resolver build and deploy e
 
 ### `nb setup`
 
-Run infrastructure, topology, and app deployment in sequence.
+Run infrastructure, topology, app deployment, and optional WebApp sign-in bootstrap in sequence. When invoked without `--solution-id`, `--environment`, or `--resource-group` on an interactive terminal (or with `-i` / `--interactive`), launches a guided setup wizard that confirms the active subscription, validates names, shows a deployment and cost summary plus the reproducible non-interactive command, and asks for confirmation before deploying.
 
 ```bash
-nb setup --solution-id nimbus --environment dev --resource-group rg-nimbus-dev
+# Interactive guided setup
+nb setup
+
+# Non-interactive one-command setup with starter VNet and secretless Entra ID
+nb setup --solution-id nimbus --environment dev --resource-group rg-nimbus-dev \
+  --create-resource-group --location westeurope \
+  --storage-provider sqlserver --create-network --auth entra-auto
 ```
 
-Combines `infra apply` → `topology apply` → `deploy apps` in a single command. Accepts all options from the individual commands, including `--storage-provider`, `--sql-mode`, `--sql-admin-login`, `--sql-entra-admin`, `--sql-entra-only`, `--sql-server-name`, `--resource-name-postfix`, `--func-storage-account-name`, `--resolver-plan`, `--resolver-max-sessions`, `--resolver-max-instances`, `--resolver-always-ready`, `--management-plan-sku`, the private networking options, the `--monitor-*` options, `--key-vault`, `--key-vault-id`, the `--alert-mail-*` options, `--alert-webhook-token`, `--assembly`, and `--from-source`. On a private deployment the topology and app steps each check first that this machine resolves the private endpoints, so the check runs after the infrastructure step has created them. SQL, bootstrap-admin, SMTP and alert webhook secrets use the environment variables documented under `nb infra apply`.
+Combines `infra apply` → `topology apply` → `deploy apps` → optional `auth entra` + WebApp `/health` check in a single command. Also ensures required Azure resource providers are registered before deploying. Additional onboarding options:
+
+| Option | Description |
+|---|---|
+| `-i`, `--interactive` | Launch the interactive setup wizard even when required options are supplied. |
+| `-y`, `--yes` | Skip confirmation prompts in interactive mode. |
+| `--create-resource-group` | Create `--resource-group` in `--location` if it does not exist yet (also on `nb infra apply`). |
+| `--create-network` | With `--storage-provider sqlserver --sql-mode provision` (public mode): deploy `deploy/bicep/deploy.network.bicep` to create a starter VNet, delegated `snet-resolver` and `snet-webapp` subnets with `Microsoft.Sql` service endpoints, and a NAT Gateway (also on `nb infra apply`). |
+| `--vnet-address-prefix` | With `--create-network`: IPv4 CIDR block `/8`–`/23` for the starter VNet (default `10.42.0.0/22`, also on `nb infra apply`). |
+| `--auth` | WebApp sign-in bootstrap: `none` (default) \| `entra-auto` (secretless Managed Identity FIC) \| `identity` (SQL Server username/password). |
+| `--admin-user-oid` | With `--auth entra-auto`: initial Site Owner user OID (repeatable; defaults to the signed-in user). |
+| `--admin-group-oid` | With `--auth entra-auto`: initial Site Owner group OID (repeatable). |
+
+Accepts all options from the individual commands, including `--storage-provider`, `--sql-mode`, `--sql-admin-login`, `--sql-entra-admin`, `--sql-entra-only`, `--sql-server-name`, `--resource-name-postfix`, `--func-storage-account-name`, `--resolver-plan`, `--resolver-max-sessions`, `--resolver-max-instances`, `--resolver-always-ready`, `--management-plan-sku`, the private networking options, the `--monitor-*` options, `--key-vault`, `--key-vault-id`, the `--alert-mail-*` options, `--alert-webhook-token`, `--assembly`, and `--from-source`. On a private deployment the topology and app steps each check first that this machine resolves the private endpoints, so the check runs after the infrastructure step has created them. SQL, bootstrap-admin, SMTP and alert webhook secrets use the environment variables documented under `nb infra apply`.
 
 Like the individual commands, this needs no repository clone. Deploying your own event
 catalog means passing `--platform-package`: the topology step provisions your endpoints and
