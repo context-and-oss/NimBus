@@ -180,6 +180,43 @@ svg {
 .preview:has([value="error"]:checked) img { transform: scale(3.2); transform-origin: 23% 100%; }
 .preview:has([value="blocked"]:checked) img { transform: scale(3.2); transform-origin: 100% 11%; }
 .preview:has([value="actions"]:checked) img { transform: scale(3.2); transform-origin: 24% 19%; }
+#agents {
+  background: radial-gradient(ellipse at 82% 55%, #193f74, transparent 62%), #0e2345;
+  color: white;
+}
+#agents h2 { text-wrap: balance; }
+#agents p, #agents dd { color: #d3e2f6; }
+#agents .eyebrow, #agents a, .exchange summary { color: #96ccff; }
+#agents b { color: white; }
+#agents code { background: none; border: 0; padding: 0; color: #83f0d7; }
+.exchange {
+  padding: clamp(18px, 2.4vw, 32px);
+  border: 1px solid #44628b;
+  border-radius: 18px;
+  background: #0c1e39;
+  font-size: 1rem;
+}
+.exchange h3 { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.exchange svg { color: #83f0d7; }
+.exchange small { color: #afc7e7; }
+#agents .question {
+  margin: 20px 0 18px 8%;
+  padding: 12px 18px;
+  border-radius: 14px 14px 2px 14px;
+  background: #224b83;
+  color: white;
+}
+.exchange summary {
+  border-top: 1px solid #365173;
+  padding-top: 16px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.exchange summary:hover { text-decoration: underline; }
+.exchange dl { margin-bottom: 0; }
+.exchange dd { margin: 0 0 10px; font-size: .94rem; }
+.exchange dd:last-child { margin-bottom: 0; }
+
 .video, pre { margin: 0; border-radius: 14px; }
 pre { background: #0e2345; padding: clamp(18px, 2.4vw, 36px); }
 pre span { color: #a4bad7; }
@@ -217,6 +254,7 @@ pre b { color: #6eead3; }
   .brand { font-size: 1.25rem; gap: 6px; }
   .brand img { width: 27px; height: 27px; }
   nav a, nav .button { font-size: .86rem; }
+  .links a { font-size: clamp(.78rem, 3.65vw, .86rem); }
   nav .button { padding: 8px 12px; }
   .eyebrow { font-size: .66rem; }
   .facts { font-size: .79rem; }
