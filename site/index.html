@@ -29,6 +29,7 @@
           <a href="#use-cases">Use cases</a>
           <a href="platform.html">How it works</a>
           <a href="features.html">Features</a>
+          <a href="#agents">Agents</a>
           <a href="docs/">Docs</a>
         </div>
         <div class="tools">
@@ -146,6 +147,56 @@
               <p>Configure retries for recoverable errors. When you need to intervene, fix the cause and choose <b>Resubmit</b>, or deliberately skip the message. The console records the action.</p>
               <a href="features.html#operations">Explore operations features →</a>
             </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="agents" aria-labelledby="agents-title">
+        <div class="wrap split">
+          <div>
+            <p class="eyebrow">AI agents · Operator MCP server</p>
+            <h2 id="agents-title">Investigate failed messages with an AI agent</h2>
+            <p>
+              Ask why a customer hasn’t synced. Through the Model Context Protocol (MCP),
+              your assistant can trace the failure, find waiting updates and preview a retry.
+              The WebApp applies the same permissions, data masking and auditing as in the console.
+            </p>
+            <p>
+              <b>NimBus Ops Agent is private</b> and isn’t included with NimBus.
+              The operator MCP server is open source. Enable it in the WebApp and connect
+              your own client to <code>/mcp</code>.
+            </p>
+            <a href="docs/mcp-server#connect-a-client">Connect your own MCP client →</a>
+          </div>
+          <div class="exchange">
+            <h3>
+              <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M10 3c0 6 3 9 9 9-6 0-9 3-9 9 0-6-3-9-9-9 6 0 9-3 9-9ZM19 2v6m-3-3h6"/>
+              </svg>
+              NimBus Ops Agent
+            </h3>
+            <small>Illustrative conversation · Before recovery</small>
+            <p class="question">Why hasn’t account #1042 synced to the ERP? Show me what a retry would do.</p>
+            <p>
+              The ERP refused the connection when its adapter tried to create the customer.
+              The name and tax ID updates are waiting for that account.
+            </p>
+            <p>
+              Once the ERP is available, resubmit the creation message.
+              If it succeeds, NimBus will replay both updates in order.
+              <b>I haven’t resubmitted the message.</b>
+            </p>
+            <details>
+              <summary>See the MCP tools behind this answer</summary>
+              <dl>
+                <dt><code>nimbus_get_message</code></dt>
+                <dd>Read the latest error and available actions.</dd>
+                <dt><code>nimbus_get_session</code></dt>
+                <dd>Find the two deferred updates for this account.</dd>
+                <dt><code>nimbus_prepare_action</code></dt>
+                <dd>Preview a permitted resubmission without executing it.</dd>
+              </dl>
+            </details>
           </div>
         </div>
       </section>

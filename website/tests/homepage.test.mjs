@@ -50,3 +50,20 @@ test("keyboard users can magnify the ERP error without JavaScript", async t => {
   assert.ok(await page.getByRole("radio", { name: "Error" }).isChecked());
   assert.ok((await image.boundingBox()).width > original.width);
 });
+
+test("the private agent example explains public MCP tools without a live client", async t => {
+  const page = await homepage(t, { javaScriptEnabled: false, viewport: { width: 320, height: 900 } });
+  await page.getByRole("navigation").getByRole("link", { name: "Agents" }).click();
+  assert.equal(new URL(page.url()).hash, "#agents");
+  const section = page.locator("#agents");
+  assert.match(await section.innerText(), /NimBus Ops Agent is private/);
+  assert.ok(await section.locator('a[href="docs/mcp-server#connect-a-client"]').isVisible());
+
+  const tools = section.getByText("nimbus_prepare_action", { exact: true });
+  assert.equal(await tools.isVisible(), false);
+  await section.locator("summary").press("Enter");
+  for (const name of ["nimbus_get_message", "nimbus_get_session", "nimbus_prepare_action"]) {
+    assert.ok(await section.getByText(name, { exact: true }).isVisible(), name);
+  }
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+});
