@@ -500,6 +500,12 @@ public partial class NimBusReceiverHostedService : BackgroundService
         }
     }
 
+    /// <summary>
+    /// Test seam: the current processor's restart signal. It completes when an error asks for
+    /// the processor to be restarted, and is replaced before each new processor is created.
+    /// </summary>
+    internal Task ProcessorRecoveryRequested => Volatile.Read(ref _processorRecoveryRequested).Task;
+
     private void ResetRecoverySignal()
     {
         _processorRecoveryRequested = new TaskCompletionSource<ProcessorRecoveryRequest>(
