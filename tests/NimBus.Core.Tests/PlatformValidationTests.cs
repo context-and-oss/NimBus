@@ -233,18 +233,14 @@ public class PlatformValidationTests
     }
 
     [TestMethod]
-    public void ValidateSessionKeys_ProducedEventWithoutSessionKey_ReportsError()
+    public void ValidateSessionKeys_ProducedEventWithoutSessionKey_IsAllowed()
     {
         var platform = new TestPlatform(new SessionKeyProducer<PlainEvent>());
 
         var errors = PlatformValidation.ValidateSessionKeys(platform);
 
-        Assert.AreEqual(1, errors.Count);
-        StringAssert.Contains(errors[0], nameof(PlainEvent), StringComparison.Ordinal);
-        StringAssert.Contains(errors[0], "SessionKey", StringComparison.Ordinal);
-
-        var ex = Assert.ThrowsExactly<InvalidOperationException>(() => PlatformValidation.EnsureValid(platform));
-        StringAssert.Contains(ex.Message, nameof(PlainEvent), StringComparison.Ordinal);
+        Assert.AreEqual(0, errors.Count, string.Join("; ", errors));
+        PlatformValidation.EnsureValid(platform);
     }
 
     [TestMethod]
@@ -257,6 +253,9 @@ public class PlatformValidationTests
         Assert.AreEqual(1, errors.Count);
         StringAssert.Contains(errors[0], "DoesNotExist", StringComparison.Ordinal);
         StringAssert.Contains(errors[0], nameof(BrokenSessionKeyEvent), StringComparison.Ordinal);
+
+        var ex = Assert.ThrowsExactly<InvalidOperationException>(() => PlatformValidation.EnsureValid(platform));
+        StringAssert.Contains(ex.Message, nameof(BrokenSessionKeyEvent), StringComparison.Ordinal);
     }
 
     [TestMethod]
