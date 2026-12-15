@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
     <IsPackable>true</IsPackable>
     <Description>HTTP helpers for NimBus adapters: a cached Microsoft Entra bearer-token handler for Dataverse, Business Central, F&amp;O and other external-system clients.</Description>
   </PropertyGroup>

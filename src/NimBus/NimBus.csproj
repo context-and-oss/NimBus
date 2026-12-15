@@ -1,7 +1,6 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-	  <TargetFrameworks>net10.0</TargetFrameworks>
     <IsPackable>true</IsPackable>
     <!-- Explicit: the Directory.Build.props default would make this Akaule.NimBus — the
          bare family name — for a package that only carries the demo catalog. The sample

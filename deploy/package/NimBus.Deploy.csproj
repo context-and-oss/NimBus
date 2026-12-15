@@ -15,7 +15,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
     <IsPackable>true</IsPackable>
     <!-- Payload only: no compiler output, and nothing here is a build-time reference. -->
     <IncludeBuildOutput>false</IncludeBuildOutput>
