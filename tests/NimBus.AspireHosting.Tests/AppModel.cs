@@ -9,14 +9,30 @@ using NimBus.ServiceBusEmulator.AspireHosting;
 namespace NimBus.AspireHosting.Tests;
 
 /// <summary>
-/// Builds an app model in publish mode and reads back what a resource would run with, without
-/// allocating or starting anything.
+/// Builds an app model in run mode or publish mode and reads back what a resource would run with,
+/// without allocating or starting anything.
 /// </summary>
 internal static class AppModel
 {
+    /// <summary>Creates a local run-mode builder (<c>IsPublishMode == false</c>).</summary>
     internal static IDistributedApplicationBuilder CreateBuilder(string toolVersion)
     {
-        var builder = DistributedApplication.CreateBuilder(["--operation", "publish", "--publisher", "manifest", "--output-path", "unused"]);
+        var builder = DistributedApplication.CreateBuilder();
+        builder.Configuration[NimBusTools.VersionOverrideKey] = toolVersion;
+        return builder;
+    }
+
+    /// <summary>Creates a publish/deploy-mode builder (<c>IsPublishMode == true</c>).</summary>
+    internal static IDistributedApplicationBuilder CreatePublishBuilder(string toolVersion, string? environment = null)
+    {
+        var args = new List<string> { "--operation", "publish", "--publisher", "manifest", "--output-path", "unused" };
+        if (!string.IsNullOrWhiteSpace(environment))
+        {
+            args.Add("--environment");
+            args.Add(environment);
+        }
+
+        var builder = DistributedApplication.CreateBuilder([.. args]);
         builder.Configuration[NimBusTools.VersionOverrideKey] = toolVersion;
         return builder;
     }

@@ -468,6 +468,7 @@ internal sealed class ProjectScaffolder
 
               <ItemGroup>
                 <PackageReference Include="Aspire.Hosting.AppHost" Version="{{DefaultAspireVersion}}" />
+                <PackageReference Include="Aspire.Hosting.Azure.AppContainers" Version="{{DefaultAspireVersion}}" />
                 <PackageReference Include="Aspire.Hosting.Dotnet" Version="{{DefaultAspireVersion}}" />
                 <PackageReference Include="Akaule.NimBus.AspireHosting" Version="{{nimbusVersion}}" />
               </ItemGroup>
@@ -486,10 +487,13 @@ internal sealed class ProjectScaffolder
 
             var builder = DistributedApplication.CreateBuilder(args);
 
+            builder.AddAzureContainerAppEnvironment("aca");
+
             var nimbus = builder.AddNimBus<{{platformClassName}}>("nimbus")
                 .WithMcp();
 
-            nimbus.AddEndpoint("publisher", "../{{name}}.Publisher/{{name}}.Publisher.csproj");
+            nimbus.AddEndpoint("publisher", "../{{name}}.Publisher/{{name}}.Publisher.csproj")
+                .WithExternalHttpEndpoints();
             nimbus.AddEndpoint("subscriber", "../{{name}}.Subscriber/{{name}}.Subscriber.csproj");
 
             builder.Build().Run();
@@ -559,6 +563,24 @@ internal sealed class ProjectScaffolder
                 Pack and publish the contracts package to your NuGet feed, then deploy it to Azure with `nb setup --platform-package`.
                 """;
 
+        var aspireDeploySection = mode == InitMode.Starter
+            ? """
+
+                ### Option 1: Deploy everything with `aspire deploy`
+
+                `AddNimBus()` hooks into Aspire 17's deployment pipeline: `aspire deploy` provisions the NimBus platform via `nb setup` (Azure SQL, starter VNet, Service Bus, topology, Resolver, WebApp, and secretless Entra ID sign-in) and deploys `publisher` and `subscriber` to Azure Container Apps with Managed Identity and least-privilege Service Bus RBAC:
+
+                ```bash
+                aspire deploy --list-steps    # preview the pipeline steps
+                aspire deploy                 # deploy NimBus platform + endpoints to Azure
+                ```
+
+                Customize platform options in `Program.cs` with `.WithAzureDeployment(o => ...)` (solution ID, environment, resource group, Cosmos vs SQL, Entra admin OIDs, or `--platform-package`).
+
+                ### Option 2: Deploy the NimBus platform directly with `nb setup`
+                """
+            : string.Empty;
+
         return $$"""
             # {{name}}
 
@@ -573,7 +595,7 @@ internal sealed class ProjectScaffolder
                ```bash
                dnx Akaule.NimBus.CommandLine -- doctor --azure
                ```
-
+            {{aspireDeploySection}}
             2. Run the guided interactive setup (creates the resource group, registers providers, optionally provisions a starter VNet for Azure SQL, deploys Resolver + WebApp, and configures secretless Entra ID sign-in):
 
                ```bash

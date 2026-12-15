@@ -102,6 +102,43 @@ internal sealed class PlatformPackage
     }
 
     /// <summary>
+    /// Wraps a local compiled contracts assembly (for example from <c>nb setup --assembly</c> or
+    /// <c>aspire deploy</c>) so both Service Bus topology provisioning and WebApp catalog staging
+    /// use the same assembly and resolved <see cref="IPlatform"/> type.
+    /// </summary>
+    public static PlatformPackage FromAssembly(string assemblyPath, string? platformTypeName = null)
+    {
+        if (string.IsNullOrWhiteSpace(assemblyPath))
+        {
+            throw new CommandException("Assembly path cannot be empty.");
+        }
+
+        var fullPath = Path.GetFullPath(assemblyPath);
+        if (!File.Exists(fullPath))
+        {
+            throw new CommandException($"Platform assembly not found: '{fullPath}'.");
+        }
+
+        IPlatform platform;
+        try
+        {
+            platform = PlatformLoader.Load(fullPath, platformTypeName);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or BadImageFormatException or FileLoadException or ReflectionTypeLoadException)
+        {
+            throw new CommandException($"Could not load an IPlatform implementation from '{fullPath}': {ex.Message}");
+        }
+
+        var assemblyName = Path.GetFileNameWithoutExtension(fullPath);
+        var typeName = platform.GetType().FullName
+            ?? throw new CommandException($"Resolved IPlatform type in '{fullPath}' has no full name.");
+        var version = platform.GetType().Assembly.GetName().Version?.ToString() ?? "local";
+
+        CliOutput.WriteLine($"Using platform '{typeName}' from assembly '{Path.GetFileName(fullPath)}'.");
+        return new PlatformPackage(assemblyName, version, [fullPath], fullPath, typeName);
+    }
+
+    /// <summary>
     /// Pairs the feed to contact with the token that belongs to it. A token authenticates
     /// one feed: borrowing the artifact-feed PAT for a platform feed the customer named
     /// separately would send their credential to a host it was never issued for.

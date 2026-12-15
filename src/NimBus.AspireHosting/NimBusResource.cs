@@ -1,5 +1,7 @@
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
+using Aspire.Hosting.Azure;
+using Azure.Provisioning.ServiceBus;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
@@ -16,10 +18,13 @@ public enum NimBusStoreProvider
 }
 
 /// <summary>
-/// A complete local NimBus stack, added with <c>AddNimBus</c>: the Service Bus (emulator by
-/// default), the message store (a SQL Server container by default), topology provisioning, the
-/// Resolver and the WebApp. The resource runs nothing itself; it groups those children in the
-/// dashboard and keeps them wired to each other.
+/// A complete NimBus stack, added with <c>AddNimBus</c>.
+/// In local run mode (<c>aspire run</c>) it groups the Service Bus emulator, SQL Server container,
+/// topology provisioning, Resolver and WebApp under one parent resource.
+/// In publish/deploy mode (<c>aspire publish</c> / <c>aspire deploy</c>) it skips local-only
+/// resources, binds the Azure Service Bus namespace as an existing resource for Managed Identity
+/// RBAC, and contributes a deployment pipeline step that provisions the NimBus platform via
+/// <c>nb setup</c>.
 /// </summary>
 /// <remarks>
 /// Every setting that depends on the stack's configuration is written when a child's environment
@@ -33,13 +38,15 @@ public sealed class NimBusResource : Resource
         IDistributedApplicationBuilder builder,
         string platformAssemblyPath,
         string platformType,
-        string? version)
+        string? version,
+        bool isPublishMode = false)
         : base(name)
     {
         Builder = builder;
         PlatformAssemblyPath = platformAssemblyPath;
         PlatformType = platformType;
         Version = version;
+        IsPublishMode = isPublishMode;
     }
 
     /// <summary>The absolute path of the assembly that holds the platform catalog.</summary>
@@ -48,27 +55,47 @@ public sealed class NimBusResource : Resource
     /// <summary>The full name of the platform catalog type.</summary>
     public string PlatformType { get; }
 
-    /// <summary>The Service Bus (or emulator) connection string every NimBus process and endpoint uses.</summary>
+    /// <summary>
+    /// <c>true</c> when the AppHost is running in publish or deploy mode (<c>aspire publish</c> /
+    /// <c>aspire deploy</c>); <c>false</c> in local run mode (<c>aspire run</c>).
+    /// </summary>
+    public bool IsPublishMode { get; }
+
+    /// <summary>
+    /// Azure deployment options used by the <c>deploy-{name}-platform</c> pipeline step during
+    /// <c>aspire deploy</c>, configured through <c>WithAzureDeployment</c>.
+    /// </summary>
+    public NimBusAzureDeploymentOptions AzureDeployment { get; internal set; } = new();
+
+    /// <summary>The Service Bus (emulator in run mode, or Azure Service Bus in publish/deploy mode) every NimBus process and endpoint uses.</summary>
     public IResourceBuilder<IResourceWithConnectionString> ServiceBus { get; internal set; } = null!;
 
-    /// <summary>The message store's connection string: a SQL Server database or a Cosmos DB account.</summary>
+    /// <summary>
+    /// The message store's connection string in run mode (a SQL Server database or Cosmos DB account),
+    /// or an explicitly provided store resource in publish mode. <c>null</c> in publish mode when the
+    /// NimBus platform's own Azure SQL / Cosmos store is provisioned by <c>nb setup</c>.
+    /// </summary>
     public IResourceBuilder<IResourceWithConnectionString> Store { get; internal set; } = null!;
 
-    /// <summary>Which provider <see cref="Store"/> is.</summary>
+    /// <summary>Which provider <see cref="Store"/> (or the Azure deployment) uses.</summary>
     public NimBusStoreProvider StoreProvider { get; internal set; }
 
     /// <summary>
-    /// Topology provisioning, which runs once and exits: <c>nb topology apply</c>, or the resource
-    /// given to <c>WithTopology</c>.
+    /// Topology provisioning in run mode (<c>nb topology apply</c>, or the resource given to
+    /// <c>WithTopology</c>). <c>null</c> in publish/deploy mode, where <c>nb setup</c> provisions
+    /// topology as part of the platform deployment step.
     /// </summary>
     public IResourceBuilder<IResourceWithEnvironment> Topology { get; internal set; } = null!;
 
-    /// <summary>The Resolver: the tool, or the resource given to <c>WithResolver</c>.</summary>
+    /// <summary>
+    /// The Resolver in run mode (the tool, or the resource given to <c>WithResolver</c>).
+    /// <c>null</c> in publish/deploy mode, where <c>nb setup</c> deploys the Azure Functions Resolver.
+    /// </summary>
     public IResourceBuilder<IResourceWithEnvironment> Resolver { get; internal set; } = null!;
 
     /// <summary>
-    /// The WebApp, with <c>https</c> (the UI) and <c>http</c> endpoints: the tool, or the resource
-    /// given to <c>WithWebApp</c>.
+    /// The WebApp in run mode (the tool, or the resource given to <c>WithWebApp</c>).
+    /// <c>null</c> in publish/deploy mode, where <c>nb setup</c> deploys the App Service WebApp.
     /// </summary>
     public IResourceBuilder<IResourceWithEnvironment> WebApp { get; internal set; } = null!;
 
@@ -76,8 +103,20 @@ public sealed class NimBusResource : Resource
 
     internal string? Version { get; }
 
-    /// <summary>The emulator executable, while the Service Bus is the default emulator.</summary>
+    /// <summary>The emulator executable, while the Service Bus is the default emulator (run mode only).</summary>
     internal IResourceBuilder<ExecutableResource>? Emulator { get; set; }
+
+    /// <summary>The existing Azure Service Bus resource added in publish/deploy mode, while it is the active Service Bus.</summary>
+    internal IResourceBuilder<AzureServiceBusResource>? AzureServiceBus { get; set; }
+
+    /// <summary>Optional test hook overriding how the deployment pipeline step invokes <c>nb setup</c>.</summary>
+    internal INimBusCliRunner? CliRunner { get; set; }
+
+    /// <summary>
+    /// Service Bus annotations attached to publish-mode endpoints, so a subsequent <c>WithServiceBus</c>
+    /// swap can replace them cleanly.
+    /// </summary>
+    internal Dictionary<IResource, List<IResourceAnnotation>> PublishEndpointServiceBusAnnotations { get; } = [];
 
     /// <summary>The resources <c>AddNimBus</c> created for the current Service Bus; empty when the developer supplied it.</summary>
     internal List<IResource> DefaultServiceBusResources { get; set; } = [];
@@ -243,8 +282,64 @@ public sealed class NimBusResource : Resource
     }
 
     /// <summary>
-    /// Makes <paramref name="replacement"/> the Service Bus, removing the default emulator if
-    /// <c>AddNimBus</c> created it.
+    /// Updates the <see cref="ExistingAzureResourceAnnotation"/> on the publish-mode Service Bus
+    /// resource so it always matches <see cref="AzureDeployment"/>.
+    /// </summary>
+    internal void RefreshExistingServiceBusAnnotation()
+    {
+        if (AzureServiceBus is not { } azureServiceBus || !ReferenceEquals(ServiceBus?.Resource, azureServiceBus.Resource))
+            return;
+
+        var serviceBusName = AzureDeployment.ResolveEffectiveServiceBusNamespace(
+            Builder.Configuration,
+            PlatformType,
+            Name,
+            Builder.Environment.EnvironmentName);
+        var resourceGroup = AzureDeployment.ResolveExplicitResourceGroup(Builder.Configuration);
+
+        foreach (var existing in azureServiceBus.Resource.Annotations.OfType<ExistingAzureResourceAnnotation>().ToList())
+            azureServiceBus.Resource.Annotations.Remove(existing);
+
+        azureServiceBus.PublishAsExisting(serviceBusName, resourceGroup);
+    }
+
+    /// <summary>
+    /// Wires a publish-mode endpoint to the stack's current Service Bus resource, recording the
+    /// added annotations so a later <c>WithServiceBus</c> swap can replace them cleanly.
+    /// </summary>
+    internal void WirePublishEndpointServiceBus(IResource endpointResource)
+    {
+        if (PublishEndpointServiceBusAnnotations.Remove(endpointResource, out var previous))
+        {
+            foreach (var annotation in previous)
+                endpointResource.Annotations.Remove(annotation);
+        }
+
+        var before = endpointResource.Annotations.ToHashSet(ReferenceEqualityComparer.Instance);
+        if (ServiceBus is IResourceBuilder<AzureServiceBusResource> azureServiceBus)
+        {
+            var envBuilder = Builder.CreateResourceBuilder((IResourceWithEnvironment)endpointResource);
+            envBuilder
+                .WithReference(azureServiceBus, connectionName: "servicebus")
+                .WithRoleAssignments(
+                    azureServiceBus,
+                    ServiceBusBuiltInRole.AzureServiceBusDataSender,
+                    ServiceBusBuiltInRole.AzureServiceBusDataReceiver)
+                .WithEnvironment("AzureWebJobsServiceBus__fullyQualifiedNamespace", azureServiceBus.Resource.HostName);
+        }
+        else
+        {
+            var envBuilder = Builder.CreateResourceBuilder((IResourceWithEnvironment)endpointResource);
+            envBuilder.WithEnvironment(WriteServiceBus);
+        }
+
+        PublishEndpointServiceBusAnnotations[endpointResource] =
+            endpointResource.Annotations.Where(a => !before.Contains(a)).ToList();
+    }
+
+    /// <summary>
+    /// Makes <paramref name="replacement"/> the Service Bus, removing the default emulator (run mode)
+    /// or default existing Azure Service Bus (publish mode) if <c>AddNimBus</c> created it.
     /// </summary>
     internal void SwapServiceBus(
         IResourceBuilder<IResourceWithConnectionString> replacement,
@@ -259,6 +354,13 @@ public sealed class NimBusResource : Resource
         ServiceBus = replacement;
         DefaultServiceBusResources = replacementDefaults;
         Emulator = emulator;
+        AzureServiceBus = replacement as IResourceBuilder<AzureServiceBusResource>;
+
+        if (IsPublishMode && PublishEndpointServiceBusAnnotations.Count > 0)
+        {
+            foreach (var endpoint in PublishEndpointServiceBusAnnotations.Keys.ToList())
+                WirePublishEndpointServiceBus(endpoint);
+        }
     }
 
     /// <summary>
@@ -266,21 +368,21 @@ public sealed class NimBusResource : Resource
     /// <c>AddNimBus</c> created it.
     /// </summary>
     internal void SwapStore(
-        IResourceBuilder<IResourceWithConnectionString> replacement,
+        IResourceBuilder<IResourceWithConnectionString>? replacement,
         NimBusStoreProvider provider,
         List<IResource> replacementDefaults)
     {
-        if (ReferenceEquals(Store.Resource, replacement.Resource))
+        if (Store is not null && replacement is not null && ReferenceEquals(Store.Resource, replacement.Resource))
         {
             // Already the store: keep the resources AddNimBus owns for it.
             StoreProvider = provider;
             return;
         }
 
-        if (Swap(Store.Resource, DefaultStoreResources, replacement.Resource))
+        if (Store is not null && replacement is not null && Swap(Store.Resource, DefaultStoreResources, replacement.Resource))
             RetainedStore = (Store, DefaultStoreResources);
 
-        Store = replacement;
+        Store = replacement!;
         StoreProvider = provider;
         DefaultStoreResources = replacementDefaults;
     }
@@ -333,7 +435,7 @@ public sealed class NimBusResource : Resource
             // being removed follows it too, rather than waiting on a resource that no longer exists.
             var follows = Dependents.Contains(resource) || removed.Contains(current);
             // The WebApp still needs the database Identity keeps its users in, alongside the new store.
-            var keepsCurrentWait = ReferenceEquals(resource, WebApp.Resource) && ReferenceEquals(identityDatabase, current);
+            var keepsCurrentWait = WebApp is not null && ReferenceEquals(resource, WebApp.Resource) && ReferenceEquals(identityDatabase, current);
             var waits = resource.Annotations.OfType<WaitAnnotation>()
                 .Where(wait => removed.Contains(wait.Resource) || (follows && ReferenceEquals(wait.Resource, current)))
                 .ToList();
@@ -402,10 +504,12 @@ public sealed class NimBusResource : Resource
         NimBusStoreProvider? storeProvider = null,
         int? databaseConsumers = null,
         NimBusMcpOptions? mcp = null,
-        NimBusIdentitySettings? identity = null)
+        NimBusIdentitySettings? identity = null,
+        bool? hasStore = null)
     {
         var provider = storeProvider ?? StoreProvider;
         var consumers = databaseConsumers ?? DatabaseConsumers;
+        var storePresent = hasStore ?? (Store is not null);
         mcp ??= Mcp;
         identity ??= Identity;
 
@@ -414,6 +518,14 @@ public sealed class NimBusResource : Resource
             throw new InvalidOperationException(
                 $"An endpoint references the NimBus database of '{Name}' (WithReference(nimbus, o => o.Database())), " +
                 "but its store is Cosmos DB. Give that endpoint its own SQL Server database instead.");
+        }
+
+        if (IsPublishMode && consumers > 0 && !storePresent)
+        {
+            throw new InvalidOperationException(
+                $"An endpoint references the NimBus database of '{Name}' (WithReference(nimbus, o => o.Database())), " +
+                "but in publish/deploy mode NimBus's Azure SQL database is private to the NimBus platform VNet. " +
+                "Give that endpoint its own Azure SQL database, or pass an explicit database to WithSqlServerStore(database).");
         }
 
         if (identity is { Database: null } && provider == NimBusStoreProvider.CosmosDb)

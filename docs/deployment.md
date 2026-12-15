@@ -6,6 +6,7 @@ How to stand up the NimBus platform (Service Bus, message store, resolver Functi
 
 | Path | Best for | What you run |
 |---|---|---|
+| [Aspire deploy](building-adapters.md#deploy-to-azure-with-aspire-deploy) | Solutions using `AddNimBus<T>()` deploying platform + Container Apps endpoints together | `aspire deploy` (runs `nb setup` in the Aspire 17 pipeline and wires ACA endpoints with Managed Identity RBAC) |
 | [One command](#path-1-one-command) | Trying NimBus, dev environments, first-time setup | `dnx Akaule.NimBus.CommandLine -- setup` (guided wizard or explicit flags) — no clone needed |
 | [GitHub Actions](#path-2-github-actions) | Teams on GitHub, OIDC (no stored secrets) | The included `Deploy NimBus` workflow |
 | [Azure DevOps](#path-3-azure-devops) | Enterprises on Azure DevOps | The included `pipelines/azure-pipelines-deploy.yml` |
