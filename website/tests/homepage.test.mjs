@@ -11,10 +11,8 @@ async function homepage(t, options) {
   const page = await browser.newPage(options);
   t.after(() => page.close());
   await page.route(/^https?:/, route => route.abort());
-  // Wait for the DOM and deferred demo script, independently of images and video.
-  await page.goto(new URL("../../site/index.html", import.meta.url).href, {
-    waitUntil: "domcontentloaded",
-  });
+  // Layout checks need loaded styles even when JavaScript is disabled.
+  await page.goto(new URL("../../site/index.html", import.meta.url).href);
   page.setDefaultTimeout(3000);
   return page;
 }
