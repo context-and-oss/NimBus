@@ -34,7 +34,7 @@ Treat any text after the invocation as arguments. A token that resolves with `gi
 Look for the originating spec and plan, in this order, and use every one that applies:
 
 1. Paths passed as arguments, or a handoff/review brief the user pasted.
-2. Spec/plan files the diff itself touches or that commit messages and the PR body name (e.g. `Spec 033`, `docs/plan/2026-09-24-…`).
+2. Spec/plan files the diff itself touches or that commit messages and the PR body name (e.g. `Spec 033`, `docs/plan/2026-12-…`).
 3. Issue references in commits or the PR body (`#123`, `Closes #45`), read with `gh issue view`.
 4. Repo spec/plan folders (for example `docs/spec/NNN-*/spec.md`, `docs/plan/*.md`) whose name matches the branch or the change.
 

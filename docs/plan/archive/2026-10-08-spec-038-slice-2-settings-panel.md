@@ -19,7 +19,7 @@ Two bugs from slice 1 are fixed here:
 
 ## Branch and PR
 - New branch `claude/settings-panel-frame` from the slice 1 branch's head. The PR is stacked on #218, with base `claude/admin-page-ui-simplify-4e82d0`; retarget it to `master` once #218 merges.
-- Write this plan to `docs/plan/2026-10-08-spec-038-slice-2-settings-panel.md` (AGENTS.md) and commit it first.
+- Write this plan to `docs/plan/archive/2026-10-08-spec-038-slice-2-settings-panel.md` (AGENTS.md) and commit it first.
 
 ## Design
 

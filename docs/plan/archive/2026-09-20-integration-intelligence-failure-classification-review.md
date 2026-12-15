@@ -1,6 +1,6 @@
 # Review: Spec 033 implementation plan (2026-09-20)
 
-Reviewed: `docs/plan/2026-09-20-integration-intelligence-failure-classification.md` against spec 033 (post-pivot, §23.1) and the code on `master` at 460e6b0.
+Reviewed: `docs/plan/archive/2026-09-20-integration-intelligence-failure-classification.md` against spec 033 (post-pivot, §23.1) and the code on `master` at 460e6b0.
 
 Verdict: **sound, ready to execute after six corrections.** Update 2026-09-20, later the same day: all six corrections and the smaller items are now folded into the plan (its "Review disposition" line records this), so the plan is ready for implementation. The task sequence, the decision table and the verification section are right. Every file path the plan cites exists. The plan's correction of the spec (the disabled-controller provider lives in `NimBus.WebApp`, not in the Identity extension) is accurate. Three findings change how a task is done; the rest are wording.
 

@@ -53,7 +53,7 @@ Verification:
   - the backlog badge matches
 
 
-Guide: [Failed messages page](../webapp-failed-messages.md).
+Guide: [Failed messages page](../../webapp-failed-messages.md).
 
 Mockup: [Failed Messages Mockup](https://claude.ai/artifact/Hzao9DvhYDUTjmBg359kHo). It has
 one interactive board with a time-range switch, a stacked failure histogram, filters shaped
@@ -348,5 +348,5 @@ npm --prefix src/NimBus.WebApp/ClientApp run build
   puts those events in the wrong bucket. Add a conformance assertion if a gap turns up.
 - **Versioning.** The additions are additive (new interface members with no default
   implementation). External `IMessageTrackingStore` implementers must add them, which the
-  v4.0.0 breaking-change ledger (`docs/plan/2026-09-24-v4-code-quality.md`) should record if
+  v4.0.0 breaking-change ledger (`docs/plan/archive/2026-09-24-v4-code-quality.md`) should record if
   this ships in v4. Otherwise it goes in the next minor's release notes.

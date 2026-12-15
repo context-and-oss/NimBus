@@ -16,7 +16,7 @@ Decisions (user, 2026-10-08):
 
 ## Branch and PR
 - New branch `claude/operations-redesign`, cut from `origin/master`. It is independent of slice 2 (#219), which touches no Operations files.
-- Commit this plan first as `docs/plan/2026-10-08-spec-038-slice-3-operations.md`.
+- Commit this plan first as `docs/plan/archive/2026-10-08-spec-038-slice-3-operations.md`.
 - Update the spec at the end:
   - the status line;
   - correct §6.4, which wrongly says every operation already confirms; single delete gains it here;

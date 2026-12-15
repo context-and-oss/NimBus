@@ -20,7 +20,7 @@ Decisions taken with the user (2026-10-11):
 
 ## Branch
 - `claude/crm-erp-azure-deploy-e3a4ec`, cut from `master`.
-- Commit this plan as `docs/plan/2026-10-11-crmerp-demo-azure-deploy.md`.
+- Commit this plan as `docs/plan/archive/2026-10-11-crmerp-demo-azure-deploy.md`.
 - Open a PR against `master`.
 
 ## Target topology (publish mode)

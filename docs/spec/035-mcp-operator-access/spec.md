@@ -2,10 +2,10 @@
 
 Status: Phase 1 (Observe) is complete. It shipped in v4.0.0 (2026-09-28), and its exit criterion,
 a read-only pilot in a nonproduction Azure environment, passed on 2026-10-06; see the
-[Phase 1 plan](../../plan/2026-09-25-mcp-operator-phase1-plan.md). Phase 2a (Operate) is
+[Phase 1 plan](../../plan/archive/2026-09-25-mcp-operator-phase1-plan.md). Phase 2a (Operate) is
 complete. It shipped in v4.5.0 (2026-10-06), its stale-state and UI-vs-agent race tests pass, and
 its delegated pilot in a nonproduction Azure environment passed on 2026-10-06; see the
-[Phase 2a plan](../../plan/2026-10-06-mcp-operator-phase2a-plan.md).
+[Phase 2a plan](../../plan/archive/2026-10-06-mcp-operator-phase2a-plan.md).
 Phase 2b (the operation journal and receiver-side receipts) was delivered with
 [Spec 044](../044-agent-first/spec.md) Phase 2 in context-and-oss/NimBus#371 and shipped in v4.12.0.
 Phase 3 (Complete) is implemented (2026-11-15) per the

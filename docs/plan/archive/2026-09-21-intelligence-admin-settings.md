@@ -4,7 +4,7 @@ Status: implemented and locally verified (2026-09-21). User selected shared SQL/
 
 ## Scope
 
-Implement the approved [Admin mockup](../spec/033-integration-intelligence-failure-classification/admin-mockup.html)
+Implement the approved [Admin mockup](../../spec/033-integration-intelligence-failure-classification/admin-mockup.html)
 as a real Admin tab. Allow activation, model selection, event-payload inclusion,
 history limits, additional secret keys, endpoint allow-list and guidance thresholds.
 Keep the TypeSafe API key and base URL deployment-managed, never returned through

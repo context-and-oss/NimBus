@@ -621,8 +621,8 @@ Slice A alone covers turning MCP on and configuring what it may do from the Admi
 - Mockup: [admin-mockup.html](admin-mockup.html)
 - [Spec 035](../035-mcp-operator-access/spec.md), [docs/mcp-server.md](../../mcp-server.md),
   [docs/rate-limiting.md](../../rate-limiting.md)
-- Precedents: [configurable audit types](../../plan/2026-09-29-configurable-audit-types.md),
-  [Failure intelligence Admin settings](../../plan/2026-09-21-intelligence-admin-settings.md)
+- Precedents: [configurable audit types](../../plan/archive/2026-09-29-configurable-audit-types.md),
+  [Failure intelligence Admin settings](../../plan/archive/2026-09-21-intelligence-admin-settings.md)
 - Code: `src/NimBus.WebApp/Mcp/` (`McpOperatorServiceCollectionExtensions.cs`,
   `McpRequestGuardMiddleware.cs`, `McpOperatorAuthorization.cs`, `Operations/OperatorActionAccess.cs`,
   `Operations/OperatorPayloadAccess.cs`, `Operations/OperatorEndpointCatalog.cs`,

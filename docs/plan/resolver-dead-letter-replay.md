@@ -8,7 +8,7 @@ The implementation must preserve current subscription-administration behavior, s
 
 ## Review decisions
 
-This revision incorporates the actionable findings from `docs/spec/2026-09-03-resolver-dead-letter-replay-review.md`:
+This revision incorporates the actionable findings from `docs/plan/archive/2026-09-03-resolver-dead-letter-replay-review.md`:
 
 - Add a real-Azure feasibility gate before committing to the cross-entity transaction design.
 - Bound each inspect/replay snapshot and the request wall-clock budget, bound held locks, reject overlapping in-process replay, inventory every max-delivery literal, correct emulator/current-code claims, and describe the existing heartbeat dead-letter behavior accurately.

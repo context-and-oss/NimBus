@@ -1,7 +1,7 @@
 # Spec 034 — Private networking deployment mode (VNet-only NimBus)
 
 Status: Phase 0 (§5.6) implemented in `fd2a578a`. Phase 1 implemented (2026-09-25) per
-`docs/plan/2026-09-24-private-networking-phase1-plan.md`, verified by unit tests and Bicep
+`docs/plan/archive/2026-09-24-private-networking-phase1-plan.md`, verified by unit tests and Bicep
 compilation; not yet verified against a live private deployment (§8). Phases 2–4 not started.
 User guide: `docs/private-networking.md`; decision: ADR-016. Topology visual: `topology.html`
 in this folder.

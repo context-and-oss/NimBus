@@ -287,7 +287,7 @@ tests/DynamicsBcDemo.Tests/      MSTest
 
 ## Implementation order (one branch, Conventional Commits, one PR)
 
-1. `docs(plan)`: this plan → `docs/plan/2026-09-28-dynamics-bc-demo.md`.
+1. `docs(plan)`: this plan → `docs/plan/archive/2026-09-28-dynamics-bc-demo.md`.
 2. `feat(samples)`: Contracts + Provisioner + AppHost + sln. Check: topology provisions and
    nimbus-ops lists both endpoints.
 3. `feat(samples)`: BusinessCentral.Api + BusinessCentral.Adapter.

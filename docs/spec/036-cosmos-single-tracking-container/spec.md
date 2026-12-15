@@ -107,12 +107,12 @@ The original status follows.
 
 Status as of 2026-10-08: **proposed** (2026-09-26). The repo owner decided its open questions on 2026-09-28 (§13).
 Revised on 2026-10-05 after a review
-([2026-10-04-spec-036-review.md](../../plan/2026-10-04-spec-036-review.md)); §16 lists the changes.
+([2026-10-04-spec-036-review.md](../../plan/archive/2026-10-04-spec-036-review.md)); §16 lists the changes.
 Revised again on 2026-10-08 after a second review of the spec and a review of its implementation
-plan ([spec review](../../plan/2026-10-07-spec-036-spec-review.md),
-[plan review](../../plan/2026-10-07-spec-036-implementation-plan-review.md)).
+plan ([spec review](../../plan/archive/2026-10-07-spec-036-spec-review.md),
+[plan review](../../plan/archive/2026-10-07-spec-036-implementation-plan-review.md)).
 Nothing is implemented. Target release: v5.0.0. Implementation plan:
-[2026-10-07-spec-036-implementation-plan.md](../../plan/2026-10-07-spec-036-implementation-plan.md).
+[2026-10-07-spec-036-implementation-plan.md](../../plan/archive/2026-10-07-spec-036-implementation-plan.md).
 Decision record: [ADR-017](../../adr/017-single-cosmos-tracking-container.md) (proposed), which
 supersedes ADR-008 when accepted.
 Baseline: master `f16a0369`; the review rechecked the code at `e9996280`, and the 2026-10-08
@@ -1623,7 +1623,7 @@ Repo:
 
 - ADR-008, ADR-010, Spec 026 (roles), Spec 030 (stale-write guard), Spec 031 (capacity controls),
   Spec 032 (stale-pending repair), Spec 034 (private networking).
-- [Review of this spec, 2026-10-04](../../plan/2026-10-04-spec-036-review.md).
+- [Review of this spec, 2026-10-04](../../plan/archive/2026-10-04-spec-036-review.md).
 - `src/NimBus.MessageStore.CosmosDb/` (`CosmosDbClient.cs`, `CosmosContainerDefaults.cs`,
   `CosmosDbMessageTrackingStore.*.cs`, `FailedEventPageCursor.cs`,
   `CosmosDbMessageStoreBuilderExtensions.cs`, `ICosmosContainerAdmin.cs`,
@@ -1642,7 +1642,7 @@ Repo:
   to 7 (§5.2, §5.3, §5.4, §5.8, §5.10). It also adds the Phase 3 and 4 rows and the sequencing
   note (§9), and §14 item 8.
 - 2026-10-04: reviewed against the code at `e9996280` and Microsoft's documentation
-  ([review](../../plan/2026-10-04-spec-036-review.md)). The review made 24 findings, and none was
+  ([review](../../plan/archive/2026-10-04-spec-036-review.md)). The review made 24 findings, and none was
   refuted.
 - 2026-10-05: the review's findings are folded in. The design changes:
   - **Scopes.** §5.3 specifies the full scope surface: the accessor, query execution, and the
@@ -1690,8 +1690,8 @@ Repo:
   - The guard's scope covers purge propagation (§6.5).
   - The 4.x patch also updates the Bicep sync test (§9).
 - 2026-10-07: a second review of the spec against `7403c596`
-  ([spec review](../../plan/2026-10-07-spec-036-spec-review.md)) and a review of the implementation
-  plan ([plan review](../../plan/2026-10-07-spec-036-implementation-plan-review.md)), both by Codex.
+  ([spec review](../../plan/archive/2026-10-07-spec-036-spec-review.md)) and a review of the implementation
+  plan ([plan review](../../plan/archive/2026-10-07-spec-036-implementation-plan-review.md)), both by Codex.
   Claude checked every finding against the code; none was refuted.
 - 2026-10-08: the findings are folded in. The design changes:
   - **Purge (§5.5).** It deletes only rows written before it started (`_ts < purgeStart`,

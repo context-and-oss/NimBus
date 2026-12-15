@@ -117,7 +117,7 @@ for (const direction of directions) {
       const [completed] = await flow.status("Completed"); await flow.targetRevision("same");
       const auditBefore = await flow.audit();
       // The WebApp only acts on Failed, DeadLettered, Unsupported, Deferred and Handoff-pending
-      // rows (#210, docs/plan/2026-10-06-mcp-operator-phase2a-plan.md): Completed work is refused.
+      // rows (#210, docs/plan/archive/2026-10-06-mcp-operator-phase2a-plan.md): Completed work is refused.
       await expect(harness.nimbus.resubmit(completed.eventId, completed.lastMessageId))
         .rejects.toThrow(/409 A Completed message cannot be resubmitted/);
       // Longer than the configured 2s retry delay: nothing may be replayed.

@@ -13,12 +13,7 @@ const repoRoot = path.resolve(__dirname, '..');
 const unpublishedDirs = ['plan', 'spec'];
 
 /** Top-level files under docs/ that are not published. */
-const unpublishedFiles = [
-  'feature-request-asyncapi.md',
-  'feature-request-cloudevents.md',
-  'issues-to-create.md',
-  'performance-improvements-handover.md',
-];
+const unpublishedFiles = [];
 
 /** Glob patterns for the docs plugin's `exclude` option. */
 const excludeGlobs = [...unpublishedDirs.map((dir) => `${dir}/**`), ...unpublishedFiles];

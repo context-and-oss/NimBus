@@ -9,15 +9,6 @@
 # as the checked-in starter; copy + populate locally.
 **/local.settings.json
 
-/src/IoTGateway/.vs/IoTGateway/FileContentIndex
-/src/IoTGateway/.vs/IoTGateway/config
-/src/IoTGateway/.vs/IoTGateway/DesignTimeBuild
-/src/IoTGateway/.vs/IoTGateway/v17
-/src/IoTGateway/.vs/ProjectEvaluation
-/src/IoTGateway/Vandspejl.IotGateway.Tests/local.settings.json
-/src/IoTGateway/Vandspejl.Integration.Tests/local.settings.json
-/src/IoTGateway/Vandspejl.Integration.Tests/obj
-/src/IoTGateway/Vandspejl.Integration.Tests/bin/Debug/net6.0
 
 
 
@@ -31,7 +22,6 @@
 *.pdb
 *.dll.config
 *.cache
-*.suo
 # Include dlls if they’re in the NuGet packages directory
 !/packages/*/lib/*.dll
 !/packages/*/lib/*/*.dll
@@ -45,9 +35,6 @@ _UpgradeReport_Files/
 ###############
 # Directories #
 ###############
-bin/
-obj/
-TestResults/
 .vs/
 ###################
 # Web publish log #
@@ -85,15 +72,12 @@ Thumbs.db
 [Bb]in
 [Oo]bj
 [Tt]est[Rr]esults
-*.suo
 *.user
 *.[Cc]ache
 *[Rr]esharper*
 packages
 NuGet.exe
 _[Ss]cripts
-*.exe
-*.dll
 *.nupkg
 *.snupkg
 *.ncrunchsolution
@@ -105,6 +89,7 @@ _[Ss]cripts
 *.lutconfig
 
 /.claude/settings.local.json
+/.claude/worktrees/
 /GitReset.bat
 /nul
 *stackdump
@@ -115,7 +100,6 @@ _[Ss]cripts
 /src/.dotnet_home/
 /src/.dotnet-cli/
 /src/.nuget_packages/
-/.vscode/
 **/.vscode/
 src/NimBus.WebApp/ClientApp/devcert.crt
 src/NimBus.WebApp/ClientApp/devcert.pfx

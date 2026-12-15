@@ -1,6 +1,6 @@
 # Spec 039: Agent API keys, implementation plan
 
-Design: [docs/spec/039-agent-api-keys/spec.md](../spec/039-agent-api-keys/spec.md). Issue: context-and-oss/NimBus#241.
+Design: [docs/spec/039-agent-api-keys/spec.md](../../spec/039-agent-api-keys/spec.md). Issue: context-and-oss/NimBus#241.
 
 ## Branches and PRs
 

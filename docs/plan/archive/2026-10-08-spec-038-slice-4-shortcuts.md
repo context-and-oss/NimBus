@@ -8,7 +8,7 @@ Slices 1–3 are merged (#218, #219, #231). Spec 038's last slice (§9.2–§9.3
 
 ## Branch
 - New branch `claude/manage-shortcuts`, cut from `origin/master`.
-- Commit this plan as `docs/plan/2026-10-08-spec-038-slice-4-shortcuts.md`.
+- Commit this plan as `docs/plan/archive/2026-10-08-spec-038-slice-4-shortcuts.md`.
 - PR against `master`.
 
 ## Design

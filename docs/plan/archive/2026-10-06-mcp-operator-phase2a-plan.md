@@ -165,7 +165,7 @@ Implement them in:
 - Registered via `.WithTools<OperatorActionTools>(ToolSerializerOptions)`.
 
 ## Delivery: four PRs, each Release-green; plan doc committed first
-0. Commit this plan as `docs/plan/2026-10-06-mcp-operator-phase2a-plan.md`. Branch from
+0. Commit this plan as `docs/plan/archive/2026-10-06-mcp-operator-phase2a-plan.md`. Branch from
    `origin/master` after #207 and #208 merge.
 1. **PR 1 `feat(storage)`:** the two conditional archive/restore methods, in every provider,
    conformance and the decorator.
