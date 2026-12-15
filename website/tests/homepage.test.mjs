@@ -39,6 +39,9 @@ for (const width of [320, 390, 768, 1440]) {
     }
     assert.ok(await page.locator("#demo-video").isVisible());
     assert.ok(await page.locator("#use-cases").isVisible());
+    const docs = page.getByRole("link", { name: "Read the docs" });
+    assert.ok(await docs.evaluate(link =>
+      link.getBoundingClientRect().height < 1.5 * parseFloat(getComputedStyle(link).lineHeight)), "Read the docs is on one line");
     assert.equal(await page.locator("button:visible").count(), 0);
   });
 }
