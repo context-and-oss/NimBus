@@ -105,7 +105,7 @@ TOKEN=$(curl -s -X POST \
   | jq -r .access_token)
 
 curl -H "Authorization: Bearer $TOKEN" \
-     https://nimbus.example.com/api/endpoint/status/count
+     https://nimbus.example.com/api/v1/endpoint/status/count
 ```
 
 A bearer-token caller needs no antiforgery token. A script that instead reuses a browser's sign-in
@@ -219,7 +219,7 @@ Endpoint status, sessions, and per-endpoint inspection. Example:
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
-     https://nimbus.example.com/api/endpoint/status/count
+     https://nimbus.example.com/api/v1/endpoint/status/count
 ```
 
 Returns an array of `EndpointStatusCount` rows (`api-spec.yaml:10-25`).
@@ -232,7 +232,7 @@ Example — resubmit a failed event by its id pair:
 ```bash
 curl -X POST \
      -H "Authorization: Bearer $TOKEN" \
-     "https://nimbus.example.com/api/event/resubmit/evt-123/msg-456"
+     "https://nimbus.example.com/api/v1/event/resubmit/evt-123/msg-456"
 ```
 
 (Operation id `post-resubmit-event-ids`.)
@@ -252,7 +252,7 @@ Example:
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
-     https://nimbus.example.com/api/event-types
+     https://nimbus.example.com/api/v1/event-types
 ```
 
 #### Server-side schema-valid fake payloads
@@ -269,7 +269,7 @@ Request:
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
-     https://nimbus.example.com/api/event-types/CustomerRegistered/fake
+     https://nimbus.example.com/api/v1/event-types/CustomerRegistered/fake
 ```
 
 Response shape (`200 OK`):
@@ -305,7 +305,7 @@ Authenticated — the full shape:
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
-     https://nimbus.example.com/api/app/stats
+     https://nimbus.example.com/api/v1/app/stats
 ```
 
 ```json
@@ -320,7 +320,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 Anonymous — 200 with an empty status object (every field null or absent):
 
 ```bash
-curl https://nimbus.example.com/api/app/stats
+curl https://nimbus.example.com/api/v1/app/stats
 ```
 
 ```json
@@ -427,7 +427,7 @@ Aggregations over the configurable period window (`1h`, `12h`, `1d`, `3d`,
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
-     "https://nimbus.example.com/api/metrics/overview?period=1d"
+     "https://nimbus.example.com/api/v1/metrics/overview?period=1d"
 ```
 
 #### Failed insights

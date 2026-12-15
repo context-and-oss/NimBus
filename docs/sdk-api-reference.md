@@ -152,7 +152,7 @@ public interface IPublisherClient
     Task Publish(IEvent @event, string sessionId, string correlationId, string messageId);
     Task PublishFromContext(IEvent @event, IEventHandlerContext context,
         string messageId, CancellationToken cancellationToken = default);
-    Task PublishBatch(IEnumerable<IEvent> events);
+    Task PublishBatch(IEnumerable<IEvent> events, string correlationId = null);
     Task PublishBatches(IEnumerable<IEvent> events, string correlationId = null);
 }
 ```
@@ -332,9 +332,10 @@ Typically not used directly — `AddNimBusSubscriber` + `AddNimBusReceiver` hand
 ### Event (base class)
 
 ```csharp
-public abstract class Event : IEvent
+public abstract class Event : IEvent, IRoutingKeyProvider
 {
-    public abstract string GetSessionId();
+    public virtual string GetSessionId();
+    // TryValidate(), Validate(), GetEventType() and the routing key members are elided
 }
 ```
 
@@ -419,6 +420,9 @@ public interface IMessageLifecycleObserver
     Task OnMessageCompleted(MessageLifecycleContext context, CancellationToken ct = default);
     Task OnMessageFailed(MessageLifecycleContext context, Exception exception, CancellationToken ct = default);
     Task OnMessageDeadLettered(MessageLifecycleContext context, string reason, Exception exception = null, CancellationToken ct = default);
+    Task OnSessionBlocked(MessageLifecycleContext context, string blockedByEventId, CancellationToken ct = default);
+    Task OnDuplicateDetected(MessageLifecycleContext context, CancellationToken ct = default);
+    Task OnCircuitStateChanged(CircuitStateChangeContext context, CancellationToken ct = default);
 }
 ```
 

@@ -10,9 +10,8 @@ These are self-contained, have clear boundaries, and don't require deep changes 
 
 | Area | Size | Core change / ADR? | Notes |
 |------|------|--------------------|-------|
-| **Additional pipeline behaviors** — circuit breaker, rate limiting | S–M | No | Implement `IMessagePipelineBehavior`, register via `AddPipelineBehavior<T>`. Both are on the roadmap (P2/P3). Good entry point to the pipeline model — see `docs/pipeline-middleware.md`. |
-| **Inbox pattern (idempotent consumers)** | M | Light (storage-adjacent) | Roadmap P2. Dedup on message id via the message store; align the storage touchpoints in an issue first. |
-| **Notification channels** — webhook / Teams / email | S–M | No | Extends `NimBus.Extensions.Notifications`. Purely additive; a clean contribution surface. |
+| **Additional pipeline behaviors** — for example consumer-side rate limiting | S–M | No | Implement `IMessagePipelineBehavior`, register via `AddPipelineBehavior<T>`. The [circuit breaker](circuit-breaker.md) has shipped, and [rate limiting](rate-limiting.md) covers the WebApp's HTTP API, not message handling. Good entry point to the pipeline model — see [Pipeline middleware](pipeline-middleware.md). |
+| **More notification channels** | S | No | Webhook, Teams and email ship in `NimBus.Extensions.Notifications` ([Notification channels](notifications.md)); a new channel implements `INotificationChannel`. Purely additive. |
 | **WebApp enhancements** | S–L | No (enhance, don't rewrite) | Incremental UI/UX improvements to the Management UI. See the two larger visualization items below. |
 | **Docs & samples** | S | No | Getting-started polish, new sample adapters, ADR write-ups, flow diagrams. |
 
@@ -22,17 +21,17 @@ Worth co-designing. These map directly to what evaluating teams have asked for.
 
 | Area | Size | Core change / ADR? | Notes |
 |------|------|--------------------|-------|
-| **CloudEvents envelope support** | M | Yes (envelope/wire format) | Envelope + content-type adapter at publish/consume, over the existing NimBus envelope. Decide structured vs binary content mode and which attributes; keep the AsyncAPI export in sync. Needs an ADR because it touches the wire format. |
 | **Interface/integration visualization in the Management UI** | L | Partly (new derived model) | Model logical *interfaces* (one-way, single event-type flow) and physical *integrations* (same-direction flows between the same two systems) and render the relationship graph. The underlying data already exists (event types, producers/consumers, forwarding topology); this is a modeling + visualization layer. Confirm the definitions map cleanly first. |
-| **Native message-journey view** | L | Partly | A unified cross-adapter message journey / trace waterfall inside the Management UI, with drill-down from a dashboard to the failing/blocking step. Tracing data already flows (W3C context + OpenTelemetry, six `ActivitySource`s); this surfaces it natively from the tracking store. |
-| **Additional storage providers** | M–L | Yes (implements storage abstractions) | Implement `IMessageTrackingStore` / `ISubscriptionStore` / `IEndpointMetadataStore` / `IMetricsStore` and pass the conformance suite in `NimBus.Testing`. ADR needed; follow the pattern of the Cosmos and SQL Server providers (ADR-010). |
+| **Native message-journey view** | L | Partly | A unified cross-adapter message journey / trace waterfall inside the Management UI, with drill-down from a dashboard to the failing/blocking step. The WebApp has a per-event flow timeline and an endpoint Flow page, but no cross-adapter trace waterfall. Tracing data already flows (W3C context + OpenTelemetry, six `ActivitySource`s); this surfaces it natively from the tracking store. |
+| **Additional storage providers** | M–L | Yes (implements storage abstractions) | Implement `INimBusMessageStore` and the other store contracts listed in [Adding a new provider](storage-providers.md#adding-a-new-provider), and pass the conformance suite in `NimBus.Testing`. ADR needed; follow the pattern of the Cosmos and SQL Server providers (ADR-010). |
 
 ## Roadmap context
 
 The broader roadmap lives in the [backlog issues](../.github/ISSUE_TEMPLATE/backlog-item.yml) and the [ADRs](adr). Current bands:
 
-- **P2 (near-term):** Circuit Breaker, Inbox, Claim-Check.
-- **P3 (medium-term):** Failed-Message hook, Source Generators, Message Versioning, Rate Limiting, Notification Channels, Orchestration guide.
+- **Not yet built:** Claim-Check (offloading large payloads) and Source Generators.
+
+Shipped from earlier bands: the [circuit breaker](circuit-breaker.md), the [consumer inbox](inbox-pattern.md), [notification channels](notifications.md), the [orchestration guide](orchestration.md), [message versioning](message-versioning.md) (a policy plus `nb asyncapi diff`), [CloudEvents](cloudevents.md), and failed-message hooks through `IMessageLifecycleObserver` ([Lifecycle observers](extensions.md#2-lifecycle-observers)).
 
 ## Out of scope
 

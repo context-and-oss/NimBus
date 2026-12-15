@@ -16,8 +16,8 @@ The Cosmos provider used to ship as `NimBus.MessageStore`. Update your
 package reference to `NimBus.MessageStore.CosmosDb` and your registration
 call to `AddCosmosDbMessageStore(...)`. Type namespaces are unchanged.
 
-Exactly one provider must be registered per running application instance. The
-NimBus builder validates this at `Build()` time and fails fast otherwise.
+Register exactly one provider per running application instance. Nothing checks this at
+startup: with two registered, the last registration of each storage interface wins.
 
 Each provider keeps a single public aggregate facade for `INimBusMessageStore`
 and `IHeartbeatHistoryStore`. The facade delegates to provider-internal stores
@@ -35,11 +35,11 @@ in how they scale, in how the apps authenticate, and in a few operator tools.
 
 | | SQL Server (Azure SQL) | Cosmos DB |
 |---|---|---|
-| What `nb` deploys | One Azure SQL database at **S0** (10 DTUs, 250 GB included) | One Cosmos account: 13 platform containers plus one container per endpoint, each at **400 RU/s** manual throughput |
-| Fixed monthly cost | ~$15, whatever the endpoint count | ~$304, plus ~$23 per endpoint |
+| What `nb` deploys | One Azure SQL database at **S0** (10 DTUs, 250 GB included) | One Cosmos account: 15 platform containers plus one container per endpoint, each at **400 RU/s** manual throughput |
+| Fixed monthly cost | ~$15, whatever the endpoint count | ~$350, plus ~$23 per endpoint |
 | Adding an endpoint | No storage change | `nb topology apply` creates the endpoint's container |
 | Scaling | Change the database tier. `nb` deploys S0, and every `nb infra apply` sets it back to S0, so scale up in the portal again after each run | Raise a container's throughput; each container scales separately |
-| App authentication | SQL login and password in the `SqlConnection` app setting | Managed identity only; no secrets |
+| App authentication | Managed identity on a server `nb` provisions ([details](deployment.md#provisioned-azure-sql-identity-and-network)); the connection string you supply with `--sql-mode external` | Managed identity only; no secrets |
 | Bring your own store | Yes: `--sql-mode external` with the connection string in `NIMBUS_SQL_CONNECTION_STRING` ([details](#sql-only-deployment)) | No: `nb` always creates the account |
 | Data retention | **Nothing is deleted by default**: tracking rows, messages and audits stay until you pin retention periods for the WebApp's cleanup job ([details](#retention)), so by default the database keeps growing toward its tier's limit (250 GB on S0) | Expires automatically: completed rows after 30 days, messages after 90, audits after a year ([details](#retention-of-unresolved-rows)) |
 | Cosmos-only tools | — | `nb container` commands, Copy Endpoint Data, Topology → Storage ([details](#operator-tools-that-are-cosmos-only-in-v1)) |
@@ -54,10 +54,10 @@ and aren't included.
 
 | Scenario | Deliveries a day | Endpoints | Stored data | Cosmos load (average) | Cosmos DB as `nb` deploys it | SQL Server, suggested starting tier |
 |---|---|---|---|---|---|---|
-| Dev / test | 1,000 | 5 | 1 GB | ~1 RU/s | **~$421** (18 containers) | **~$15** (S0) |
-| Small | 50,000 | 10 | 10 GB | ~29 RU/s | **~$540** (23 containers) | **~$15** (S0) |
-| Medium | 500,000 | 20 | 50 GB | ~290 RU/s | **~$783** (33 containers) | **~$29–$74** (S1–S2) |
-| Large | 5,000,000 | 50 | 200 GB | ~2,900 RU/s | **~$1,522**, plus raising the shared `messages` container above 400 RU/s ($5.84 a month per extra 100 RU/s) | **~$147–$294** (S3–S4), scaled in the portal |
+| Dev / test | 1,000 | 5 | 1 GB | ~1 RU/s | **~$467** (20 containers) | **~$15** (S0) |
+| Small | 50,000 | 10 | 10 GB | ~29 RU/s | **~$587** (25 containers) | **~$15** (S0) |
+| Medium | 500,000 | 20 | 50 GB | ~290 RU/s | **~$830** (35 containers) | **~$29–$74** (S1–S2) |
+| Large | 5,000,000 | 50 | 200 GB | ~2,900 RU/s | **~$1,568**, plus raising the shared `messages` container above 400 RU/s ($5.84 a month per extra 100 RU/s) | **~$147–$294** (S3–S4), scaled in the portal |
 
 How the numbers are worked out:
 
@@ -331,8 +331,10 @@ creates from this change on need no action.
 #### Reserved endpoint ids
 
 An endpoint may not be named `subscriptions`, `messages`, `audits`,
-`eventschemas`, `eventreports`, `accesscontrol`, `Metadata` or `inbox` — those are
-the store's own containers. Sharing one would mix endpoint tracking rows with
+`eventschemas`, `eventreports`, `accesscontrol`, `Metadata`, `inbox`, `settings`,
+`servicehealth`, `heartbeatuptimedays`, `heartbeatgaps`, `endpointacknowledgements`,
+`operatoroperations`, `alertrules` or `approvalrequests` — those are the store's own
+containers (`CosmosContainerDefaults.ReservedContainerIds`). Sharing one would mix endpoint tracking rows with
 store data and make the container's TTL mode depend on call order, so the store
 now rejects such an id instead. Comparison is case-sensitive, matching Cosmos:
 `Messages` is a different container from `messages` and is allowed. An operator
@@ -424,7 +426,7 @@ probe), and a check that takes longer than `NimBus:SqlServer:HealthCheckTimeout`
 ### Retention
 
 SQL Server has no TTL, so the WebApp runs a cleanup job that deletes rows whose
-retention period ran out. In 4.x every period is **unlimited by default**:
+retention period ran out. Every period is **unlimited by default**:
 an upgraded SQL Server deployment deletes nothing until you pin a period in host
 configuration on the WebApp.
 
@@ -616,9 +618,14 @@ These operator tools currently work only with the Cosmos provider:
 
 ## Adding a new provider
 
-A provider package implements `INimBusMessageStore` (which aggregates the four
-storage contracts: `IMessageTrackingStore`, `ISubscriptionStore`,
-`IEndpointMetadataStore`, `IMetricsStore`) and registers an
+A provider package implements `INimBusMessageStore`, which aggregates
+`IMessageTrackingStore`, `ISubscriptionStore`, `IEndpointMetadataStore`, `IMetricsStore`,
+`IEventSchemaStore`, `IAccessControlStore`, `IServiceHealthStore` and
+`IEndpointAcknowledgementStore`. It also implements the stores the WebApp resolves
+separately, such as `IHeartbeatHistoryStore`, `ISubscriptionNotificationStore`,
+`IMonitorMetricsStore`, `IDashboardTokenStore`, `IOperatorOperationStore`, `IAlertRuleStore`,
+`IAlertSignalStore` and `IApprovalRequestStore` (see
+`SqlServerMessageStoreBuilderExtensions` for the full list), and registers an
 `IStorageProviderRegistration`. Run the shared
 `MessageTrackingStoreConformanceTests` (in `NimBus.Testing.Conformance`) against
 your implementation.
