@@ -318,7 +318,7 @@ A session message has no lock of its own. An unsettled message stays locked to t
 
 Every delivery before the last is abandoned this way. On the last delivery the subscription allows (`DeliveryCount` 10, `Constants.ServiceBusMaxDeliveryCount`), about 2.5 minutes after the first failure with the default budget, NimBus does not abandon the message. It settles it itself:
 
-1. **Releases a session block the event holds**, as a permanent failure during a retry or resubmission does: it unblocks the session and drains its deferred messages. The dead-letter never blocks the session.
+1. **Releases a session block the event holds**, as a permanent failure during a retry or resubmission does: it unblocks the session and drains its deferred messages. Unlike a permanent failure during a retry, this release comes before the dead-letter: the broker allows no further delivery, so a failed dead-letter cannot lead to a redelivery that finds the session released. The dead-letter never blocks the session.
 2. **Notifies the Resolver** with a dead-letter response whose `DeadLetterReason` is `TransientRetriesExhausted` and whose `DeadLetterErrorDescription` is the `TransientException`. The Resolver records the event as `DeadLettered`, so it does not stay Pending (see [Dead-letter Routed to Resolver](#12-dead-letter-routed-to-resolver)).
 3. **Dead-letters the message** with the reason `TransientRetriesExhausted` and the exception as the description, so the broker never reaches `MaxDeliveryCountExceeded`.
 
