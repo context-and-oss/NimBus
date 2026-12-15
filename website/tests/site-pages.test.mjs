@@ -98,3 +98,14 @@ test("the Try locally page installs the Aspire CLI version the sample's AppHost 
   assert.ok(guide.includes(`Aspire.Cli --version ${version}`),
     `site/getting-started.html should install Aspire.Cli --version ${version}, the version of the sample's AppHost`);
 });
+
+test("the Try locally preflight checks the sample's tools that nb doctor --local leaves out", async () => {
+  // nb doctor --local checks the .NET SDK, the container runtime, the Aspire CLI and the HTTPS
+  // certificate. The sample also needs Node.js (Vite frontends) and func (Functions-hosted apps).
+  const guide = await readFile(new URL("getting-started.html", site), "utf8");
+  const preflight = guide.match(/<pre><code>dnx Akaule\.NimBus\.CommandLine -- doctor --local[^<]*<\/code><\/pre>/)?.[0];
+  assert.ok(preflight, "site/getting-started.html has no doctor --local preflight block");
+  for (const command of ["node --version", "func --version"]) {
+    assert.ok(preflight.includes(command), `the preflight block should run ${command}`);
+  }
+});
