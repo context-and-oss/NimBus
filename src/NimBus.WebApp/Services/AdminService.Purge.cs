@@ -534,28 +534,55 @@ public partial class AdminService
     }
 
     public Task<int> CountSessionBlockingEventsAsync(string endpointId, List<string> statuses) =>
-        CountByStatusAsync(endpointId, statuses, BlockedEventRules.BlocksItsSession);
+        CountSessionBlockingAsync(endpointId, AdminStatusValidation.NormalizeDeleteStatuses(statuses));
 
     // The events a delete by status will remove: every match except those it keeps.
-    public Task<int> DeleteByStatusPreviewAsync(string endpointId, List<string> statuses) =>
-        CountByStatusAsync(endpointId, statuses, ev => !BlockedEventRules.BlocksItsSession(ev));
-
-    private async Task<int> CountByStatusAsync(string endpointId, List<string> statuses, Func<MessageStore.UnresolvedEvent, bool> counts)
+    public async Task<int> DeleteByStatusPreviewAsync(string endpointId, List<string> statuses)
     {
         statuses = AdminStatusValidation.NormalizeDeleteStatuses(statuses);
-        int count = 0;
-        string? continuationToken = string.Empty;
+        var matching = await _messageStore.CountEventsByFilter(
+            new MessageStore.EventFilter { EndPointId = endpointId, ResolutionStatus = statuses },
+            DateTime.MaxValue);
+        // Two reads, so a row that changes status between them could push the difference below zero.
+        return Math.Max(0, matching.Total - await CountSessionBlockingAsync(endpointId, statuses));
+    }
 
-        do
+    // Counts the events among statuses that block their session: every Failed event, and the
+    // Pending events that wait for a hand-off. The Failed ones are counted by the store; only the
+    // Pending rows are read, since the filter cannot tell a hand-off from a plain Pending event.
+    private async Task<int> CountSessionBlockingAsync(string endpointId, List<string> statuses)
+    {
+        var count = 0;
+        if (statuses.Contains(nameof(MessageStore.ResolutionStatus.Failed)))
         {
-            var response = await _messageStore.GetEventsByFilter(
-                new MessageStore.EventFilter { EndPointId = endpointId, ResolutionStatus = statuses },
-                continuationToken, PageSize);
-
-            count += response.Events.Count(counts);
-            continuationToken = response.ContinuationToken;
+            var failed = await _messageStore.CountEventsByFilter(
+                new MessageStore.EventFilter
+                {
+                    EndPointId = endpointId,
+                    ResolutionStatus = new List<string> { nameof(MessageStore.ResolutionStatus.Failed) },
+                },
+                DateTime.MaxValue);
+            count += failed.Total;
         }
-        while (continuationToken != null);
+
+        if (statuses.Contains(nameof(MessageStore.ResolutionStatus.Pending)))
+        {
+            string? continuationToken = string.Empty;
+            do
+            {
+                var response = await _messageStore.GetEventsByFilter(
+                    new MessageStore.EventFilter
+                    {
+                        EndPointId = endpointId,
+                        ResolutionStatus = new List<string> { nameof(MessageStore.ResolutionStatus.Pending) },
+                    },
+                    continuationToken, PaginationLimits.MaxPageSize);
+
+                count += response.Events.Count(BlockedEventRules.BlocksItsSession);
+                continuationToken = response.ContinuationToken;
+            }
+            while (!string.IsNullOrEmpty(continuationToken));
+        }
 
         return count;
     }
@@ -613,29 +640,14 @@ public partial class AdminService
         return new BulkOperationResult { Processed = succeeded + failed, Succeeded = succeeded, Failed = failed, Errors = errors };
     }
 
+    // A server-side count: the preview reads no rows, however large the backlog.
     public async Task<int> SkipMessagesPreviewAsync(string endpointId, List<string> statuses, DateTime? before)
     {
         statuses = AdminStatusValidation.NormalizeSkipStatuses(statuses);
-        int count = 0;
-        string? continuationToken = string.Empty;
-
-        do
-        {
-            var response = await _messageStore.GetEventsByFilter(
-                new MessageStore.EventFilter { EndPointId = endpointId, ResolutionStatus = statuses },
-                continuationToken, PageSize);
-
-            foreach (var ev in response.Events)
-            {
-                if (!before.HasValue || ev.UpdatedAt < before.Value)
-                    count++;
-            }
-
-            continuationToken = response.ContinuationToken;
-        }
-        while (continuationToken != null);
-
-        return count;
+        var counted = await _messageStore.CountEventsByFilter(
+            new MessageStore.EventFilter { EndPointId = endpointId, ResolutionStatus = statuses },
+            before ?? DateTime.MaxValue);
+        return before.HasValue ? counted.UpdatedBefore : counted.Total;
     }
 
     // Recorded as the reason on each skip's audit row, so a bulk skip can be told apart from a
