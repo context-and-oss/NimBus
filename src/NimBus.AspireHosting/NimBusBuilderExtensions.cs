@@ -1,4 +1,5 @@
 using Aspire.Hosting.ApplicationModel;
+using Aspire.Hosting.Azure;
 using Aspire.Hosting.Dotnet;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -8,10 +9,13 @@ using NimBus.AspireHosting;
 namespace Aspire.Hosting;
 
 /// <summary>
-/// Adds a complete local NimBus stack to an AppHost with one call, and connects endpoints to it.
+/// Adds a complete NimBus stack to an AppHost with one call, and connects endpoints to it for both
+/// local development (<c>aspire run</c>) and Azure deployment (<c>aspire deploy</c>).
 /// </summary>
 /// <example>
 /// <code>
+/// builder.AddAzureContainerAppEnvironment("aca");
+///
 /// var nimbus = builder.AddNimBus&lt;AcmePlatform&gt;("nimbus")
 ///     .WithMcp();
 ///
@@ -19,11 +23,16 @@ namespace Aspire.Hosting;
 /// </code>
 /// </example>
 /// <remarks>
-/// The stack runs from the NimBus tool packages, like the lower-level methods in
+/// In local run mode the stack runs from the NimBus tool packages, like the lower-level methods in
 /// <see cref="NimBusHostingExtensions"/> it is built from. Defaults: the Service Bus emulator and a
 /// SQL Server container; each can be replaced with <see cref="WithServiceBus"/>,
 /// <see cref="WithSqlServerStore"/> or <see cref="WithCosmosStore"/>. The operator MCP endpoint is off
 /// until <see cref="WithMcp"/>.
+/// In publish/deploy mode (<c>builder.ExecutionContext.IsPublishMode</c>), local-only emulator,
+/// SQL container and tool-exec resources are skipped; instead <c>AddNimBus</c> hooks into Aspire 17's
+/// deployment pipeline to deploy the NimBus platform via <c>nb setup</c> and binds the platform's
+/// Azure Service Bus namespace as an existing resource so endpoints deploy to Azure Container Apps
+/// with Managed Identity and least-privilege Service Bus RBAC.
 /// </remarks>
 public static partial class NimBusBuilderExtensions
 {
@@ -78,7 +87,8 @@ public static partial class NimBusBuilderExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(platformAssemblyPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(platformType);
 
-        var resource = new NimBusResource(name, builder, platformAssemblyPath, platformType, version);
+        var isPublishMode = builder.ExecutionContext.IsPublishMode;
+        var resource = new NimBusResource(name, builder, platformAssemblyPath, platformType, version, isPublishMode);
         var nimbus = builder.AddResource(resource)
             .WithInitialState(new CustomResourceSnapshot
             {
@@ -87,6 +97,19 @@ public static partial class NimBusBuilderExtensions
                 Properties = [],
             })
             .ExcludeFromManifest();
+
+        if (isPublishMode)
+        {
+            resource.StoreProvider = NimBusStoreProvider.SqlServer;
+            var (azureServiceBus, publishServiceBusDefaults) = AddPublishServiceBus(nimbus);
+            resource.AzureServiceBus = azureServiceBus;
+            resource.ServiceBus = azureServiceBus;
+            resource.DefaultServiceBusResources = publishServiceBusDefaults;
+            resource.RefreshExistingServiceBusAnnotation();
+
+            NimBusDeploymentPipeline.Attach(nimbus);
+            return nimbus;
+        }
 
         var (emulator, serviceBus, serviceBusDefaults) = AddDefaultEmulator(nimbus, port: null);
         resource.Emulator = emulator;
@@ -164,8 +187,37 @@ public static partial class NimBusBuilderExtensions
     }
 
     /// <summary>
+    /// Configures how <c>aspire deploy</c> deploys the NimBus platform via <c>nb setup</c> and binds
+    /// its Azure Service Bus namespace for endpoints.
+    /// </summary>
+    /// <param name="nimbus">The NimBus stack.</param>
+    /// <param name="configure">Changes to the Azure deployment options.</param>
+    /// <returns>The stack, for chaining.</returns>
+    /// <exception cref="InvalidOperationException">The configured options conflict with each other or with the stack's store provider.</exception>
+    public static IResourceBuilder<NimBusResource> WithAzureDeployment(
+        this IResourceBuilder<NimBusResource> nimbus,
+        Action<NimBusAzureDeploymentOptions> configure)
+    {
+        ArgumentNullException.ThrowIfNull(nimbus);
+        ArgumentNullException.ThrowIfNull(configure);
+
+        var resource = nimbus.Resource;
+        var proposed = resource.AzureDeployment.Clone();
+        configure(proposed);
+        proposed.Validate(resource.Builder.Configuration, resource.StoreProvider, resource.Name);
+
+        resource.AzureDeployment = proposed;
+        if (resource.IsPublishMode)
+        {
+            resource.RefreshExistingServiceBusAnnotation();
+        }
+
+        return nimbus;
+    }
+
+    /// <summary>
     /// Uses the Service Bus emulator (the default) and pins its port. Brings the emulator back after
-    /// <see cref="WithServiceBus"/>.
+    /// <see cref="WithServiceBus"/>. No-op in publish/deploy mode.
     /// </summary>
     /// <param name="nimbus">The NimBus stack.</param>
     /// <param name="port">A fixed host port, or <c>null</c> for a dynamic one.</param>
@@ -177,6 +229,9 @@ public static partial class NimBusBuilderExtensions
         ArgumentNullException.ThrowIfNull(nimbus);
 
         var resource = nimbus.Resource;
+        if (resource.IsPublishMode)
+            return nimbus;
+
         if (resource.Emulator is { } emulator)
         {
             emulator.Resource.Annotations.OfType<EndpointAnnotation>().Single(e => e.Name == "tcp").Port = port;
@@ -190,10 +245,11 @@ public static partial class NimBusBuilderExtensions
 
     /// <summary>
     /// Uses SQL Server as the message store: <paramref name="database"/>, or a SQL Server container
-    /// (the default) when it is <c>null</c>.
+    /// (the default in run mode) when it is <c>null</c>. In publish/deploy mode, <c>null</c> selects
+    /// Azure SQL Server for <c>nb setup</c> without adding a local container.
     /// </summary>
     /// <param name="nimbus">The NimBus stack.</param>
-    /// <param name="database">The NimBus database, or <c>null</c> for the default container.</param>
+    /// <param name="database">The NimBus database, or <c>null</c> for the default.</param>
     /// <returns>The stack, for chaining.</returns>
     public static IResourceBuilder<NimBusResource> WithSqlServerStore(
         this IResourceBuilder<NimBusResource> nimbus,
@@ -202,7 +258,17 @@ public static partial class NimBusBuilderExtensions
         ArgumentNullException.ThrowIfNull(nimbus);
 
         var resource = nimbus.Resource;
-        resource.EnsureValid(storeProvider: NimBusStoreProvider.SqlServer);
+        resource.EnsureValid(
+            storeProvider: NimBusStoreProvider.SqlServer,
+            hasStore: database is not null || !resource.IsPublishMode);
+        resource.AzureDeployment.Validate(resource.Builder.Configuration, NimBusStoreProvider.SqlServer, resource.Name);
+
+        if (resource.IsPublishMode)
+        {
+            resource.SwapStore(database, NimBusStoreProvider.SqlServer, replacementDefaults: []);
+            return nimbus;
+        }
+
         if (database is not null)
         {
             resource.SwapStore(database, NimBusStoreProvider.SqlServer, replacementDefaults: []);
@@ -223,15 +289,16 @@ public static partial class NimBusBuilderExtensions
     }
 
     /// <summary>
-    /// Uses Cosmos DB as the message store instead of SQL Server. The SQL Server container is removed,
-    /// unless Identity keeps its users in it.
+    /// Uses Cosmos DB as the message store instead of SQL Server. In run mode, the SQL Server
+    /// container is removed unless Identity keeps its users in it. In publish/deploy mode, selects
+    /// Cosmos DB for <c>nb setup</c> unless overridden in <see cref="WithAzureDeployment"/>.
     /// </summary>
     /// <param name="nimbus">The NimBus stack.</param>
     /// <param name="cosmos">The Cosmos DB connection string.</param>
     /// <returns>The stack, for chaining.</returns>
     /// <exception cref="InvalidOperationException">
-    /// An endpoint references the NimBus database, or Identity uses the store's database without
-    /// having been given it explicitly.
+    /// An endpoint references the NimBus database, Identity uses the store's database without
+    /// having been given it explicitly, or Azure deployment options require SQL Server.
     /// </exception>
     public static IResourceBuilder<NimBusResource> WithCosmosStore(
         this IResourceBuilder<NimBusResource> nimbus,
@@ -241,12 +308,14 @@ public static partial class NimBusBuilderExtensions
         ArgumentNullException.ThrowIfNull(cosmos);
 
         nimbus.Resource.EnsureValid(storeProvider: NimBusStoreProvider.CosmosDb);
+        nimbus.Resource.AzureDeployment.Validate(nimbus.Resource.Builder.Configuration, NimBusStoreProvider.CosmosDb, nimbus.Resource.Name);
         nimbus.Resource.SwapStore(cosmos, NimBusStoreProvider.CosmosDb, replacementDefaults: []);
         return nimbus;
     }
 
     /// <summary>
     /// Gives the WebApp fixed host ports, so bookmarks and MCP client configuration survive a restart.
+    /// No-op in publish/deploy mode.
     /// </summary>
     /// <param name="nimbus">The NimBus stack.</param>
     /// <param name="httpsPort">The UI (and <c>/mcp</c>) port, or <c>null</c> for a dynamic one.</param>
@@ -261,13 +330,15 @@ public static partial class NimBusBuilderExtensions
 
         // Kept on the stack, so a WebApp given later with WithWebApp(resource) gets them too.
         nimbus.Resource.WebAppPorts = (httpsPort, httpPort);
-        nimbus.Resource.ApplyWebAppPorts(nimbus.Resource.WebApp.Resource);
+        if (!nimbus.Resource.IsPublishMode)
+            nimbus.Resource.ApplyWebAppPorts(nimbus.Resource.WebApp.Resource);
         return nimbus;
     }
 
     /// <summary>
     /// Signs in to the WebApp with NimBus Identity instead of the local sign-in bypass, bootstrapping
-    /// an administrator.
+    /// an administrator. In publish/deploy mode, Azure sign-in defaults to secretless Entra ID unless
+    /// configured via <see cref="WithAzureDeployment"/>.
     /// </summary>
     /// <param name="nimbus">The NimBus stack.</param>
     /// <param name="adminEmail">The bootstrapped administrator's email address.</param>
@@ -294,14 +365,15 @@ public static partial class NimBusBuilderExtensions
         var identity = new NimBusIdentitySettings(adminEmail, adminPassword, database);
         nimbus.Resource.EnsureValid(identity: identity);
         nimbus.Resource.Identity = identity;
-        nimbus.Resource.WaitForIdentityDatabase(nimbus.Resource.WebApp.Resource);
+        if (!nimbus.Resource.IsPublishMode)
+            nimbus.Resource.WaitForIdentityDatabase(nimbus.Resource.WebApp.Resource);
 
         return nimbus;
     }
 
     /// <summary>
     /// Adds Mailpit, which catches every mail, and sends the Resolver's and WebApp's alert mail to it.
-    /// Its web UI shows what was sent.
+    /// Its web UI shows what was sent. No-op in publish/deploy mode.
     /// </summary>
     /// <param name="nimbus">The NimBus stack.</param>
     /// <returns>The stack, for chaining.</returns>
@@ -310,6 +382,9 @@ public static partial class NimBusBuilderExtensions
         ArgumentNullException.ThrowIfNull(nimbus);
 
         var resource = nimbus.Resource;
+        if (resource.IsPublishMode)
+            return nimbus;
+
         resource.Mailpit ??= nimbus.ApplicationBuilder
             .AddContainer($"{resource.Name}-mailpit", MailpitImage, MailpitTag)
             .WithHttpEndpoint(targetPort: 8025, name: "http")
@@ -341,6 +416,13 @@ public static partial class NimBusBuilderExtensions
         ArgumentNullException.ThrowIfNull(topology);
 
         var resource = nimbus.Resource;
+        if (resource.IsPublishMode)
+        {
+            throw new InvalidOperationException(
+                $"WithTopology(resource) on '{resource.Name}' is for local run mode only. " +
+                "In publish/deploy mode, AddNimBus deploys topology via nb setup (configure with WithAzureDeployment).");
+        }
+
         if (ReferenceEquals(resource.Topology.Resource, topology.Resource))
             return nimbus;
 
@@ -372,6 +454,13 @@ public static partial class NimBusBuilderExtensions
         ArgumentNullException.ThrowIfNull(resolver);
 
         var resource = nimbus.Resource;
+        if (resource.IsPublishMode)
+        {
+            throw new InvalidOperationException(
+                $"WithResolver(resource) on '{resource.Name}' is for local run mode only. " +
+                "In publish/deploy mode, AddNimBus deploys the Azure Functions Resolver via nb setup (configure with WithAzureDeployment).");
+        }
+
         if (ReferenceEquals(resource.Resolver.Resource, resolver.Resource))
             return nimbus;
 
@@ -404,6 +493,13 @@ public static partial class NimBusBuilderExtensions
         ArgumentNullException.ThrowIfNull(webApp);
 
         var resource = nimbus.Resource;
+        if (resource.IsPublishMode)
+        {
+            throw new InvalidOperationException(
+                $"WithWebApp(resource) on '{resource.Name}' is for local run mode only. " +
+                "In publish/deploy mode, AddNimBus deploys the management WebApp via nb setup (configure with WithAzureDeployment).");
+        }
+
         if (ReferenceEquals(resource.WebApp.Resource, webApp.Resource))
             return nimbus;
 
@@ -422,7 +518,7 @@ public static partial class NimBusBuilderExtensions
         return nimbus;
     }
 
-    /// <summary>Configures the WebApp further, for anything the stack has no method for.</summary>
+    /// <summary>Configures the WebApp further, for anything the stack has no method for. No-op in publish/deploy mode.</summary>
     /// <param name="nimbus">The NimBus stack.</param>
     /// <param name="configure">Changes to the WebApp resource.</param>
     /// <returns>The stack, for chaining.</returns>
@@ -433,11 +529,12 @@ public static partial class NimBusBuilderExtensions
         ArgumentNullException.ThrowIfNull(nimbus);
         ArgumentNullException.ThrowIfNull(configure);
 
-        configure(nimbus.Resource.WebApp);
+        if (!nimbus.Resource.IsPublishMode)
+            configure(nimbus.Resource.WebApp);
         return nimbus;
     }
 
-    /// <summary>Configures the Resolver further, for anything the stack has no method for.</summary>
+    /// <summary>Configures the Resolver further, for anything the stack has no method for. No-op in publish/deploy mode.</summary>
     /// <param name="nimbus">The NimBus stack.</param>
     /// <param name="configure">Changes to the Resolver resource.</param>
     /// <returns>The stack, for chaining.</returns>
@@ -448,7 +545,8 @@ public static partial class NimBusBuilderExtensions
         ArgumentNullException.ThrowIfNull(nimbus);
         ArgumentNullException.ThrowIfNull(configure);
 
-        configure(nimbus.Resource.Resolver);
+        if (!nimbus.Resource.IsPublishMode)
+            configure(nimbus.Resource.Resolver);
         return nimbus;
     }
 
@@ -514,6 +612,23 @@ public static partial class NimBusBuilderExtensions
     private static IResourceBuilder<T> Connect<T>(IResourceBuilder<T> builder, NimBusResource resource, NimBusReferenceOptions options)
         where T : IResourceWithEnvironment, IResourceWithWaitSupport
     {
+        if (resource.IsPublishMode)
+        {
+            resource.WirePublishEndpointServiceBus(builder.Resource);
+            builder.WithReferenceRelationship(resource);
+            resource.Dependents.Add(builder.Resource);
+
+            if (options.IncludesDatabase)
+            {
+                builder
+                    .WithEnvironment(context => context.EnvironmentVariables["ConnectionStrings__nimbus"] = resource.Store.Resource)
+                    .WaitFor(resource.Store);
+                resource.DatabaseConsumers++;
+            }
+
+            return builder;
+        }
+
         builder
             .WithEnvironment(context =>
             {
@@ -673,6 +788,19 @@ public static partial class NimBusBuilderExtensions
         resource.AttachedAnnotations[child.Resource] =
             child.Resource.Annotations.Where(annotation => !before.Contains(annotation)).ToList();
         return attached;
+    }
+
+    private static (IResourceBuilder<AzureServiceBusResource> ServiceBus, List<IResource> Created)
+        AddPublishServiceBus(IResourceBuilder<NimBusResource> nimbus)
+    {
+        var resource = nimbus.Resource;
+        var created = Capture(resource.Builder, () =>
+            resource.Builder.AddAzureServiceBus($"{resource.Name}-servicebus"),
+            out var serviceBus);
+        // Only treat the Service Bus resource itself as owned by the stack; AddAzureServiceBus may
+        // also register the shared AzureEnvironmentResource, which belongs to the AppHost.
+        var owned = created.Where(r => ReferenceEquals(r, serviceBus.Resource)).ToList();
+        return (serviceBus, owned);
     }
 
     private static (IResourceBuilder<ExecutableResource> Emulator, IResourceBuilder<IResourceWithConnectionString> ConnectionString, List<IResource> Created)
