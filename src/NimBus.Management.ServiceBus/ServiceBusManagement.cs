@@ -147,7 +147,7 @@ public partial class ServiceBusManagement : IServiceBusManagement
         try
         {
             LogDeletingSubscription(_logger);
-            var result = await client.DeleteSubscriptionAsync(topicName, subscriptionName);
+            await client.DeleteSubscriptionAsync(topicName, subscriptionName);
             LogDeletedSubscriptionSuccessfully(_logger);
         }
         catch (Exception e)
@@ -193,7 +193,7 @@ public partial class ServiceBusManagement : IServiceBusManagement
             }
 
             LogCreatingRule(_logger);
-            var result = await client.CreateRuleAsync(topicName, subscriptionName, ruleOptions);
+            await client.CreateRuleAsync(topicName, subscriptionName, ruleOptions);
             LogCreatedRuleSuccessfully(_logger);
         }
         catch (Exception e)
@@ -211,7 +211,7 @@ public partial class ServiceBusManagement : IServiceBusManagement
         try
         {
             LogDeletingRule(_logger);
-            var response = await client.DeleteRuleAsync(topicName, subscriptionName, ruleName);
+            await client.DeleteRuleAsync(topicName, subscriptionName, ruleName);
             LogDeletedRuleSuccessfully(_logger);
         }
         catch (Exception e)

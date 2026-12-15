@@ -1,8 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
-
-namespace NimBus.MessageStore.States;
+﻿namespace NimBus.MessageStore.States;
 
 public class InvalidEvent
 {

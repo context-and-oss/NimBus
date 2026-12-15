@@ -26,8 +26,8 @@ public class PublisherClient : IPublisherClient
 
     /// <summary>
     /// The raw client used by <see cref="Request{TRequest,TResponse}"/> to accept the
-    /// reply session. Set by <c>AddNimBusPublisher</c> (and by <see cref="CreateAsync"/> /
-    /// the obsolete client ctor) — internal so the DI factory can enable request/reply
+    /// reply session. Set by <c>AddNimBusPublisher</c> and by <see cref="CreateAsync"/> —
+    /// internal so the DI factory can enable request/reply
     /// without widening the public constructor surface.
     /// </summary>
     internal ServiceBusClient? ReplyServiceBusClient

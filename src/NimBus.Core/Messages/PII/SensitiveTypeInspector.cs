@@ -63,7 +63,12 @@ public static class SensitiveTypeInspector
         return false;
     }
 
-    private static Type? GetEnumerableElementType(Type type)
+    /// <summary>
+    /// The element type of an enumerable <paramref name="type"/> (<see cref="object"/> for a
+    /// non-generic enumerable), or <c>null</c> when it is not an enumerable or is a string.
+    /// Shared with <see cref="EventJsonMasker"/>.
+    /// </summary>
+    internal static Type? GetEnumerableElementType(Type type)
     {
         if (type == null || type == typeof(string))
         {

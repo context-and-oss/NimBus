@@ -1,13 +1,9 @@
 using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using NimBus.Core.Events;
 using NimBus.Core.Messages;
 using NimBus.MessageStore;
 using NimBus.ServiceBus;
-using Newtonsoft.Json;
-using System;
-using System.Threading.Tasks;
 
 namespace NimBus.Manager;
 public interface IManagerClient

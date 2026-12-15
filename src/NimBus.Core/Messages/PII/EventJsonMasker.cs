@@ -225,7 +225,7 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
                 }
                 else if (jProp.Value is JArray array)
                 {
-                    var elementType = GetEnumerableElementType(clrProp.PropertyType);
+                    var elementType = SensitiveTypeInspector.GetEnumerableElementType(clrProp.PropertyType);
                     if (elementType != null)
                     {
                         foreach (var item in array.OfType<JObject>())
@@ -306,7 +306,7 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
                 }
                 if (jProp.Value is JArray arr)
                 {
-                    var elementType = GetEnumerableElementType(clrProp.PropertyType);
+                    var elementType = SensitiveTypeInspector.GetEnumerableElementType(clrProp.PropertyType);
                     if (elementType != null)
                     {
                         foreach (var item in arr.OfType<JObject>())
@@ -391,7 +391,7 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
             {
                 ValidateType(propType, seen);
             }
-            var element = GetEnumerableElementType(propType);
+            var element = SensitiveTypeInspector.GetEnumerableElementType(propType);
             if (element != null && element != typeof(object))
             {
                 ValidateType(element, seen);
@@ -451,7 +451,7 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
                 }
                 else if (jProp.Value is JArray array)
                 {
-                    var elementType = GetEnumerableElementType(propType);
+                    var elementType = SensitiveTypeInspector.GetEnumerableElementType(propType);
                     if (elementType != null)
                     {
                         foreach (var item in array.OfType<JObject>())
@@ -509,7 +509,7 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
                 }
                 else if (jProp.Value is JArray array)
                 {
-                    var elementType = GetEnumerableElementType(clrProp.PropertyType);
+                    var elementType = SensitiveTypeInspector.GetEnumerableElementType(clrProp.PropertyType);
                     if (elementType != null)
                     {
                         foreach (var item in array.OfType<JObject>())
@@ -632,33 +632,5 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
             sb.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));
         }
         return sb.ToString();
-    }
-
-    private static Type? GetEnumerableElementType(Type type)
-    {
-        if (type == null || type == typeof(string))
-        {
-            return null;
-        }
-
-        if (type.IsArray)
-        {
-            return type.GetElementType();
-        }
-
-        foreach (var iface in new[] { type }.Concat(type.GetInterfaces()))
-        {
-            if (iface.IsGenericType && iface.GetGenericTypeDefinition() == typeof(IEnumerable<>))
-            {
-                return iface.GetGenericArguments()[0];
-            }
-        }
-
-        if (typeof(IEnumerable).IsAssignableFrom(type))
-        {
-            return typeof(object);
-        }
-
-        return null;
     }
 }
