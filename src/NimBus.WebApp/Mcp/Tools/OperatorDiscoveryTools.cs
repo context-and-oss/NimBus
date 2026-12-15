@@ -30,6 +30,7 @@ public sealed class OperatorDiscoveryTools
     private readonly IOperatorClassificationSource _classifications;
     private readonly NimBus.WebApp.Services.Operations.OperatorOperationJournal _journal;
     private readonly IHttpContextAccessor _http;
+    private readonly OperatorMessageVolume _volume;
 
     /// <summary>Creates the tools for one request.</summary>
     public OperatorDiscoveryTools(
@@ -44,8 +45,10 @@ public sealed class OperatorDiscoveryTools
         IEnumerable<IntegrationIntelligenceActivation> intelligence,
         IOperatorClassificationSource classifications,
         NimBus.WebApp.Services.Operations.OperatorOperationJournal journal,
-        IHttpContextAccessor http)
+        IHttpContextAccessor http,
+        OperatorMessageVolume volume)
     {
+        _volume = volume;
         _journal = journal;
         _http = http;
         _classifications = classifications;
@@ -91,7 +94,7 @@ public sealed class OperatorDiscoveryTools
             await _catalog.GetReadableEndpointIdsAsync().ConfigureAwait(false),
             permitted,
             limits,
-            new FeatureInfo(_classificationEnabled, _classifications.CanRecord, _journal.IsAvailable),
+            new FeatureInfo(_classificationEnabled, _classifications.CanRecord, _journal.IsAvailable, _volume.IsAvailable),
             await UnattendedAsync(user).ConfigureAwait(false));
     }
 
@@ -223,7 +226,8 @@ public sealed record RequestLimits(int RequestsPerWindow, int WindowSeconds);
 /// <param name="FailureClassification">Whether failure classification is enabled.</param>
 /// <param name="CanRecordClassifications">Whether agents can read evidence with nimbus_get_failure_evidence and record classifications with nimbus_record_classification.</param>
 /// <param name="OperationJournal">Whether resubmits and skips are journaled: nimbus_get_operation reports their outcome.</param>
-public sealed record FeatureInfo(bool FailureClassification, bool CanRecordClassifications, bool OperationJournal = false);
+/// <param name="MessageVolume">Whether the message store can count messages over time: nimbus_get_message_volume answers.</param>
+public sealed record FeatureInfo(bool FailureClassification, bool CanRecordClassifications, bool OperationJournal = false, bool MessageVolume = false);
 
 /// <summary>Result of <c>nimbus_list_endpoints</c>.</summary>
 /// <param name="Environment">The configured NimBus environment name.</param>

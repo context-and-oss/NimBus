@@ -8,8 +8,9 @@ using NimBus.WebApp.Services;
 namespace NimBus.WebApp.Mcp.Tools;
 
 /// <summary>
-/// Read-only tools for site-wide search and metrics (which keep the REST site Reader floor)
-/// and for stored AI failure classifications (advisory only; reading never starts an analysis).
+/// Read-only tools for site-wide search and metrics (which keep the REST site Reader floor),
+/// for one endpoint's message volume (endpoint Reader) and for stored AI failure
+/// classifications (advisory only; reading never starts an analysis).
 /// </summary>
 [McpServerToolType]
 public sealed class OperatorInsightTools
@@ -34,6 +35,7 @@ public sealed class OperatorInsightTools
     private readonly IOperatorClassificationSource _classifications;
     private readonly IEndpointAuthorizationService _authorization;
     private readonly NimBus.MessageStore.Abstractions.IEndpointMetadataStore? _metadata;
+    private readonly OperatorMessageVolume _volume;
 
     /// <summary>Creates the tools for one request.</summary>
     public OperatorInsightTools(
@@ -41,13 +43,15 @@ public sealed class OperatorInsightTools
         OperatorQueries queries,
         IOperatorClassificationSource classifications,
         IEndpointAuthorizationService authorization,
-        IEnumerable<NimBus.MessageStore.Abstractions.IEndpointMetadataStore> metadata)
+        IEnumerable<NimBus.MessageStore.Abstractions.IEndpointMetadataStore> metadata,
+        OperatorMessageVolume volume)
     {
         _catalog = catalog;
         _queries = queries;
         _classifications = classifications;
         _authorization = authorization;
         _metadata = metadata.LastOrDefault();
+        _volume = volume;
     }
 
     /// <summary>Processing messages across all endpoints.</summary>
@@ -172,6 +176,24 @@ public sealed class OperatorInsightTools
         }
 
         return new MetricsResult(_catalog.Environment, DateTimeOffset.UtcNow, selectedView, periodName, throughput, latency, failures);
+    }
+
+    /// <summary>One endpoint's message counts per whole UTC hour.</summary>
+    [McpServerTool(Name = "nimbus_get_message_volume", Title = "NimBus message volume", ReadOnly = true, Idempotent = true, Destructive = false, OpenWorld = false, UseStructuredContent = true)]
+    [Description("Message counts for one endpoint you can read, per whole UTC hour in [from, to): arrivals (requests delivered to the endpoint) and handled (completed successfully), and with include also failed attempts and deferrals. Hours where every count is zero are left out. Arrivals include replays: a message that waited behind a blocked session is delivered again when the session is released, and counts again then. Counts are of stored messages, so the hour in progress and the last few minutes are incomplete. With lookBackDays, also finds the newest arrival before from when the window has none. Use it to compare an endpoint's traffic with what you expect. Returns counts only, never messages or payloads. Requires the Reader role on the endpoint.")]
+    public async Task<MessageVolumeResult> GetMessageVolumeAsync(
+        [Description("Endpoint id, as returned by nimbus_list_endpoints.")] string endpointId,
+        [Description("Required. Start of the window, inclusive: a whole hour in UTC (ISO 8601), such as 2026-01-15T06:00:00Z.")] DateTime? from = null,
+        [Description("Required. End of the window, exclusive: a whole hour in UTC, after from, at most 48 hours after it and no later than the end of the hour in progress.")] DateTime? to = null,
+        [Description("Count only this event type id. Omit for the endpoint's total. An id the endpoint never receives returns zeros; eventTypeKnown says whether the endpoint is declared to consume it.")] string? eventTypeId = null,
+        [Description("Extra series: failed, deferred. Each is one more store read. Omit for neither.")] string[]? include = null,
+        [Description("0-30, default 0. When the window has no arrival, search this many days before from for the newest one.")] int? lookBackDays = null)
+    {
+        if (!_volume.IsAvailable)
+            throw OperatorMessageVolume.Unavailable();
+
+        var endpoint = await _catalog.RequireReadableAsync(endpointId).ConfigureAwait(false);
+        return await _volume.ReadAsync(_catalog.Environment, endpoint, from, to, eventTypeId, include, lookBackDays).ConfigureAwait(false);
     }
 
     /// <summary>The stored AI classification of one failed attempt.</summary>
@@ -354,6 +376,34 @@ public sealed record SearchedMessage(
 public sealed record MetricsResult(
     string? Environment, DateTimeOffset AsOfUtc, string View, string Period,
     ThroughputMetrics? Throughput, IReadOnlyList<LatencyMetric>? Latency, FailureMetrics? Failures);
+
+/// <summary>Result of <c>nimbus_get_message_volume</c>.</summary>
+/// <param name="Environment">The configured NimBus environment name.</param>
+/// <param name="AsOfUtc">When the result was produced.</param>
+/// <param name="EndpointId">The endpoint counted, in the catalog's spelling.</param>
+/// <param name="EventTypeId">The event type counted, or null for the endpoint's total.</param>
+/// <param name="EventTypeKnown">Null without an event type. Otherwise whether the endpoint is declared to consume it; false with zero counts most likely means a wrong id.</param>
+/// <param name="FromUtc">The window's start, inclusive.</param>
+/// <param name="ToUtc">The window's end, exclusive.</param>
+/// <param name="Series">The series this result carries: arrivals and handled, then failed and deferred when asked for.</param>
+/// <param name="Hours">One entry per hour with a non-zero count in a returned series, oldest first.</param>
+/// <param name="EmptyHoursOmitted">Always true: an hour missing from <paramref name="Hours"/> had zero in every returned series.</param>
+/// <param name="IncompleteFromUtc">The start of the hour in progress when the window includes it, else null. Counts from that hour on are partial.</param>
+/// <param name="LastArrivalAtUtc">The start of the minute that holds the newest arrival found between <paramref name="LastArrivalSearchedFromUtc"/> and <paramref name="ToUtc"/>; null when there is none.</param>
+/// <param name="LastArrivalSearchedFromUtc">The earliest time the search for the newest arrival covered: the window's start, or earlier when the look-back ran.</param>
+/// <param name="ArrivalsIncludeReplays">True: a message replayed after its session was released counts as an arrival again.</param>
+public sealed record MessageVolumeResult(
+    string? Environment, DateTimeOffset AsOfUtc, string EndpointId, string? EventTypeId, bool? EventTypeKnown,
+    DateTime FromUtc, DateTime ToUtc, IReadOnlyList<string> Series, IReadOnlyList<MessageVolumeHour> Hours, bool EmptyHoursOmitted,
+    DateTime? IncompleteFromUtc, DateTime? LastArrivalAtUtc, DateTime LastArrivalSearchedFromUtc, bool ArrivalsIncludeReplays);
+
+/// <summary>One hour's message counts, by the messages' enqueue time.</summary>
+/// <param name="HourUtc">The hour's start; the entry covers the 60 minutes from it.</param>
+/// <param name="Arrivals">Requests delivered to the endpoint, replays included.</param>
+/// <param name="Handled">Messages the endpoint completed successfully.</param>
+/// <param name="Failed">Failed attempts, dead-letters included; null unless asked for.</param>
+/// <param name="Deferred">Messages parked behind a blocked session; null unless asked for.</param>
+public sealed record MessageVolumeHour(DateTime HourUtc, long Arrivals, long Handled, long? Failed, long? Deferred);
 
 /// <summary>Message counts per endpoint and event type, at most 200 rows each.</summary>
 /// <param name="Published">Published messages.</param>

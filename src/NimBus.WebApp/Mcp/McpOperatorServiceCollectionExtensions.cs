@@ -107,6 +107,8 @@ public static class McpOperatorServiceCollectionExtensions
             sp.GetServices<NimBus.Extensions.IntegrationIntelligence.FailureClassificationRecorder>()));
         services.AddScoped<OperatorActionAccess>();
         services.AddScoped<OperatorWorklist>();
+        // Counts over the optional alert signal store; unavailable without one (ADR-018).
+        services.AddScoped<OperatorMessageVolume>();
         services.AddSingleton<OperatorActionTokens>();
         services.AddSingleton<OperatorMutationLimiter>();
         // The operator operation journal and its reconciler. Both do nothing

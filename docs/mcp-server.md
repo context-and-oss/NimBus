@@ -32,6 +32,7 @@ The endpoint is off unless it is enabled. It replaces the earlier stdio server `
 | `nimbus_get_session` | Pending and deferred events of one session | Endpoint Reader |
 | `nimbus_search_messages` | Processing messages across all endpoints | Site Reader |
 | `nimbus_get_metrics` | Throughput, latency or failure groups for 1h to 30d | Site Reader |
+| `nimbus_get_message_volume` | [Message counts](#message-volume) for one endpoint per whole UTC hour: arrivals and handled, and when asked failed attempts and deferrals, with the time of the newest arrival | Endpoint Reader; a store that can count messages over time |
 | `nimbus_get_classification` | The stored classification of a failed attempt, with who recorded it, advisory only. A rationale is untrusted | Endpoint Reader; classification enabled |
 | `nimbus_get_failure_evidence` | The scrubbed evidence of one failed attempt, its sending endpoint, a redacted payload when allowed, the question set to answer and the event type's record bindings | Endpoint Reader; classification recordable |
 | `nimbus_prepare_action` | A read-only preview of one recovery action on one message (`resubmit`, `skip`, `settle_handoff`, `reprocess_deferred`, `skip_deferred_tracking` or `resubmit_with_changes`), or of resubmitting up to 50 still-failed messages reported under one `ticketId`, with `remainingFailed` for those it leaves, and an `actionToken` to run it | The action's scope and endpoint Contributor |
@@ -467,6 +468,62 @@ Requests are stored in `IApprovalRequestStore`, an optional store of the storage
 Server migration `0035_ApprovalRequests.sql`; the `approvalrequests` container on Cosmos DB). The
 Web UI's API is `GET /api/v1/approvals`, `GET /api/v1/approvals/{requestId}` and
 `POST /api/v1/approvals/{requestId}/approve` and `/reject`.
+
+## Message volume
+
+`nimbus_get_message_volume` counts the messages stored for one endpoint, per whole UTC hour, so
+that an agent can compare an endpoint's traffic with what it expects and notice a flow that has
+stopped. It returns counts and times only. Deciding what is too few is the caller's job.
+
+| Argument | Meaning |
+|---|---|
+| `endpointId` | The endpoint. Counts are for exactly this endpoint. |
+| `from`, `to` | The window, `from` inclusive and `to` exclusive. Both must be whole hours in UTC; a time with an offset is converted and one without is read as UTC. `to` is at most 48 hours after `from` and no later than the end of the hour in progress. Nothing is rounded: a time outside these limits is refused with `[InvalidArgument]`. |
+| `eventTypeId` | Count only this event type. Omit for the endpoint's total. |
+| `include` | Extra series: `failed`, `deferred`. |
+| `lookBackDays` | 0–30, default 0. See the newest arrival below. |
+
+Each entry of `hours` has the hour's start (`hourUtc`) and one count per series:
+
+| Series | Counts | Returned |
+|---|---|---|
+| `arrivals` | Requests delivered to the endpoint (`EventRequest`), by their enqueue time | Always |
+| `handled` | Messages the endpoint completed successfully (`ResolutionResponse`), by the time it reported them | Always |
+| `failed` | Failed attempts, dead-letters included (`ErrorResponse`). A message that fails three times counts three | With `include` |
+| `deferred` | Messages parked behind a blocked session (`DeferralResponse`) | With `include` |
+
+- **Empty hours are left out.** An hour missing from `hours` had zero in every returned series
+  (`emptyHoursOmitted` is always true). A series not asked for is `null`.
+- **Arrivals include replays.** A message parked behind a blocked session is delivered again when
+  the session is released, and is stored as another request. Arrivals are therefore too high in the
+  hours a blocked session drains, never too low, and `arrivalsIncludeReplays` is true. Ask for
+  `deferred` to see when messages were parked. Retries and resubmits are other message types and
+  are not arrivals.
+- **An arrival and its outcome can fall in different hours.** A message that arrives at 09:59 and
+  completes at 10:01 is an arrival in hour 09 and handled in hour 10.
+- **The newest counts are incomplete.** A message is counted once the Resolver has stored it, so
+  the last few minutes lag, and longer while the Resolver is behind. `incompleteFromUtc` is the
+  start of the hour in progress when the window includes it.
+- **The newest arrival.** `lastArrivalAtUtc` is the start of the minute that holds the newest
+  arrival in the window. When the window has none and `lookBackDays` is set, NimBus searches that
+  many days before `from`, a day at a time, and stops at the first day that has one.
+  `lastArrivalSearchedFromUtc` says how far the search went, so a `null` `lastArrivalAtUtc` means
+  no arrival between that time and `to`.
+- **A wrong event type reads as silence.** The id is not checked: one the endpoint never receives
+  returns zeros. `eventTypeKnown` says whether the endpoint is declared to consume it. It is also
+  false for an event type that reaches the endpoint by a dynamic forward.
+- **Old windows return zeros.** The tool can't tell "no messages" from history that
+  [retention](storage-providers.md#retention) has already removed.
+- **Heartbeats are not counted.**
+
+One call is one request against the [limit](#limits) and two reads of the message store, one more
+for each extra series, and at most `lookBackDays` more when the window has no arrival. The read's
+cost follows the number of messages in the window. Read a longer range in several calls.
+
+The counts come from `IAlertSignalStore`, an optional capability of the storage provider that SQL
+Server, Cosmos DB and the in-memory store all have. `features.messageVolume` in
+`nimbus_get_capabilities` says whether this deployment has it; without it the tool answers
+`[FeatureUnavailable]`.
 
 ## Managing access in the WebApp
 
