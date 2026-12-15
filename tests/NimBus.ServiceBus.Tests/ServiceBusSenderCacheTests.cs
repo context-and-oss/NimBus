@@ -49,14 +49,29 @@ public sealed class ServiceBusSenderCacheTests
     [TestMethod]
     public async Task Concurrent_first_calls_for_one_entity_create_one_sender()
     {
-        var client = new CountingServiceBusClient { CreateDelay = TimeSpan.FromMilliseconds(20) };
+        using var release = new ManualResetEventSlim();
+        using var started = new CountdownEvent(20);
+        var client = new CountingServiceBusClient { CreateGate = release };
         var cache = new ServiceBusSenderCache(client);
-        using var start = new ManualResetEventSlim();
 
+        // Dedicated threads: the callers block behind the held creation, which would starve
+        // the thread pool.
         var calls = Enumerable.Range(0, 20)
-            .Select(_ => Task.Run(() => { start.Wait(); return cache.GetSender("orders"); }))
+            .Select(_ => Task.Factory.StartNew(
+                () =>
+                {
+                    started.Signal();
+                    return cache.GetSender("orders");
+                },
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default))
             .ToArray();
-        start.Set();
+
+        // Hold the first creation open until every caller has started, then let it finish.
+        Assert.IsTrue(client.CreateEntered.Wait(TimeSpan.FromSeconds(5)), "No caller reached CreateSender.");
+        Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(5)), "Not every caller started.");
+        release.Set();
         var senders = await Task.WhenAll(calls);
 
         Assert.AreEqual(1, client.CreateSenderCount);

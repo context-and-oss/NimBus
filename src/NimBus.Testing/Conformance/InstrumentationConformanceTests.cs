@@ -13,10 +13,10 @@ namespace NimBus.Testing.Conformance;
 /// Concrete subclasses override <see cref="MessagingSystem"/> and the
 /// virtual <see cref="PublishAsync"/> hook to plug in their transport.
 ///
-/// The default <see cref="PublishAsync"/> is in-memory: subclasses for real
-/// brokers either override the hook or, in the Service Bus case, mark the
-/// test <see cref="Assert.Inconclusive(string)"/> when the broker
-/// connection-string environment variable is absent.
+/// Each subclass implements <see cref="PublishAsync"/> for its transport. The
+/// Service Bus subclass publishes through a real broker (a configured namespace,
+/// or the local Service Bus emulator) and returns the trace context parsed from
+/// the message it receives back, so propagation is checked across the broker.
 /// </summary>
 [TestClass]
 public abstract class InstrumentationConformanceTests

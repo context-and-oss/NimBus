@@ -158,13 +158,17 @@ public sealed class InboxPurgeHostedServiceTests
         await sut.StartAsync(CancellationToken.None);
         await clock.FireTimerAsync();
         await logger.WaitForAsync(e => e.Level == LogLevel.Warning, 1);
-        await Task.Delay(50);
         Assert.HasCount(5, store.Calls, "The budget, not the backlog, bounds the number of calls");
+        var firstPassCutoff = store.Calls[0].OlderThan;
 
         await clock.FireTimerAsync();
         await logger.WaitForAsync(e => e.Level == LogLevel.Warning, 2);
         await sut.StopAsync(CancellationToken.None);
 
+        // The second pass starts only after the first has returned, and the clock moved during
+        // the first pass, so every call carrying the first pass's cutoff was made by that pass:
+        // a call made after its budget warning would be counted here.
+        Assert.HasCount(5, store.Calls.Where(c => c.OlderThan == firstPassCutoff).ToList(), "The budget, not the backlog, bounds the number of calls");
         Assert.HasCount(10, store.Calls, "A later tick starts a fresh pass with a fresh budget");
         var warning = logger.Entries.First(e => e.Level == LogLevel.Warning);
         Assert.AreEqual("Billing", warning.Value("EndpointId"));
@@ -248,15 +252,19 @@ public sealed class InboxPurgeHostedServiceTests
         await sut.StartAsync(CancellationToken.None);
         await clock.FireTimerAsync();
         await logger.WaitForAsync(e => e.Level == LogLevel.Warning, 1);
-        await Task.Delay(50);
         Assert.HasCount(2, store.Calls, "The pass must end at the failing call");
         Assert.AreEqual(1L, failures.Total);
         Assert.AreEqual("purge", failures.LastOperation);
 
+        // Moving the clock gives the next pass a different cutoff, which tells its calls apart.
+        clock.Advance(TimeSpan.FromSeconds(1));
         await clock.FireTimerAsync();
         await logger.WaitForAsync(e => e.Level == LogLevel.Information, 1);
         await sut.StopAsync(CancellationToken.None);
 
+        // The next pass starts only after the failed one has returned, so every call carrying
+        // the failed pass's cutoff was made by it: a call made after the failure is counted here.
+        Assert.HasCount(2, store.Calls.Where(c => c.OlderThan == PassStart - new InboxOptions().RetentionPeriod).ToList(), "The pass must end at the failing call");
         Assert.IsGreaterThan(2, store.Calls.Count, "The next tick must start a new pass");
         Assert.AreEqual(1L, failures.Total);
     }

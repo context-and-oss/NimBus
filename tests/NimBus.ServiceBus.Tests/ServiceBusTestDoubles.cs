@@ -124,8 +124,15 @@ internal sealed class CountingServiceBusClient : ServiceBusClient
         set => Volatile.Write(ref _failNextCreate, value);
     }
 
-    /// <summary>Delay inside <see cref="CreateSender(string)"/>, to widen races in concurrency tests.</summary>
-    public TimeSpan CreateDelay { get; set; }
+    /// <summary>
+    /// When set, <see cref="CreateSender(string)"/> signals <see cref="CreateEntered"/> and then
+    /// waits for this gate, so a concurrency test can hold the first creation open until all of
+    /// its callers have started.
+    /// </summary>
+    public ManualResetEventSlim? CreateGate { get; set; }
+
+    /// <summary>Set once a <see cref="CreateSender(string)"/> call has entered.</summary>
+    public ManualResetEventSlim CreateEntered { get; } = new();
 
     public int CreateSenderCount => Volatile.Read(ref _createSenderCount);
 
@@ -136,8 +143,12 @@ internal sealed class CountingServiceBusClient : ServiceBusClient
     public override ServiceBusSender CreateSender(string queueOrTopicName)
     {
         Interlocked.Increment(ref _createSenderCount);
-        if (CreateDelay > TimeSpan.Zero)
-            Thread.Sleep(CreateDelay);
+        if (CreateGate is { } gate)
+        {
+            CreateEntered.Set();
+            if (!gate.Wait(TimeSpan.FromSeconds(10)))
+                throw new TimeoutException("The test did not open the CreateSender gate.");
+        }
 
         var failure = Interlocked.Exchange(ref _failNextCreate, null);
         if (failure is not null)

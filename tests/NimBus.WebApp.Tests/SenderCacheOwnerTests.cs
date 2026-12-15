@@ -172,11 +172,30 @@ public sealed class SenderCacheOwnerTests
     [TestMethod]
     public async Task Concurrent_reprocess_requests_create_one_sender()
     {
-        var client = new CountingClient { CreateDelay = TimeSpan.FromMilliseconds(20) };
+        using var release = new ManualResetEventSlim();
+        using var started = new CountdownEvent(20);
+        var client = new CountingClient { CreateGate = release };
         await using var cache = new ServiceBusSenderCache(client);
 
-        var results = await Task.WhenAll(Enumerable.Range(0, 20)
-            .Select(i => Task.Run(() => NewAdminService(client, cache).ReprocessDeferredAsync("Crm", $"session-{i}"))));
+        // Dedicated threads: the callers block behind the held creation, which would starve
+        // the thread pool.
+        var requests = Enumerable.Range(0, 20)
+            .Select(i => Task.Factory.StartNew(
+                () =>
+                {
+                    started.Signal();
+                    return NewAdminService(client, cache).ReprocessDeferredAsync("Crm", $"session-{i}");
+                },
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default).Unwrap())
+            .ToArray();
+
+        // Hold the first creation open until every request has started, then let it finish.
+        Assert.IsTrue(client.CreateEntered.Wait(TimeSpan.FromSeconds(5)), "No request reached CreateSender.");
+        Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(5)), "Not every request started.");
+        release.Set();
+        var results = await Task.WhenAll(requests);
 
         Assert.AreEqual(1, client.CreateCalls);
         Assert.IsTrue(results.All(r => r.ProcessRequestSent));
@@ -279,7 +298,15 @@ public sealed class SenderCacheOwnerTests
             set => Volatile.Write(ref _failNextCreate, value);
         }
 
-        public TimeSpan CreateDelay { get; set; }
+        /// <summary>
+        /// When set, <see cref="CreateSender(string)"/> signals <see cref="CreateEntered"/> and then
+        /// waits for this gate, so a concurrency test can hold the first creation open until all of
+        /// its callers have started.
+        /// </summary>
+        public ManualResetEventSlim? CreateGate { get; set; }
+
+        /// <summary>Set once a <see cref="CreateSender(string)"/> call has entered.</summary>
+        public ManualResetEventSlim CreateEntered { get; } = new();
 
         public int CreateCalls => Volatile.Read(ref _createCalls);
 
@@ -292,8 +319,12 @@ public sealed class SenderCacheOwnerTests
         public override ServiceBusSender CreateSender(string queueOrTopicName)
         {
             Interlocked.Increment(ref _createCalls);
-            if (CreateDelay > TimeSpan.Zero)
-                Thread.Sleep(CreateDelay);
+            if (CreateGate is { } gate)
+            {
+                CreateEntered.Set();
+                if (!gate.Wait(TimeSpan.FromSeconds(10)))
+                    throw new TimeoutException("The test did not open the CreateSender gate.");
+            }
             var failure = Interlocked.Exchange(ref _failNextCreate, null);
             if (failure is not null)
                 throw failure;

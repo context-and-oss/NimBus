@@ -20,6 +20,14 @@
     <ProjectReference Include="..\..\src\NimBus.Manager\NimBus.Manager.csproj" />
     <ProjectReference Include="..\..\src\NimBus.Testing\NimBus.Testing.csproj" />
     <ProjectReference Include="..\..\src\NimBus.OpenTelemetry\NimBus.OpenTelemetry.csproj" />
+    <!-- ServiceBusInstrumentationConformanceTests round-trips through the local Service Bus
+         emulator. The emulator is only launched (dotnet run no-build), never loaded, so it is
+         built but not referenced. -->
+    <ProjectReference Include="..\..\src\NimBus.ServiceBusEmulator\NimBus.ServiceBusEmulator.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\NimBus.ServiceBusEmulator.Tests\Infrastructure\EmulatorProcess.cs" Link="Infrastructure\EmulatorProcess.cs" />
   </ItemGroup>
 
 </Project>

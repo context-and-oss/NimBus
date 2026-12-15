@@ -868,13 +868,26 @@ public sealed class OutboxDispatcherClaimingTests
     {
         var log = new List<string>();
         var (outbox, rows) = await StoreAsync(log, ("A", 0), ("A", 1), ("A", 2));
-        var options = new OutboxDispatcherOptions { LeaseDuration = TimeSpan.FromSeconds(1) };
-        var sender = new BatchingSender(log);
-        // The add is synchronous: it is not interrupted, but runs past the 900 ms window.
-        sender.AddBlock["A:001"] = TimeSpan.FromMilliseconds(1000);
+        var clock = new FiringTimerTimeProvider();
+        var options = new OutboxDispatcherOptions { LeaseDuration = TimeSpan.FromSeconds(1), TimeProvider = clock };
+        var timeoutFiredDuringAdd = false;
+        var sender = new BatchingSender(log)
+        {
+            // The add is synchronous: it is not interrupted, but runs past the 900 ms window,
+            // and the lease-window timeout fires while it is still running.
+            OnAdd = message =>
+            {
+                if (message.MessageId != "A:001")
+                    return;
+                var firedBefore = clock.FiredTimers;
+                clock.Advance(TimeSpan.FromSeconds(1));
+                timeoutFiredDuringAdd = clock.FiredTimers > firedBefore;
+            },
+        };
 
         var dispatched = await new OutboxDispatcher(outbox, sender, options, logger: null).DispatchPendingAsync(batchSize: 10);
 
+        Assert.IsTrue(timeoutFiredDuringAdd, "The lease-window timeout must fire during the add.");
         CollectionAssert.AreEqual(new[] { "A:000", "A:001" }, sender.Adds.Select(add => add.MessageId).ToArray(), "No row is added after the overrun.");
         AssertTimedOutBatch(outbox, sender, rows, dispatched);
     }
@@ -1110,6 +1123,85 @@ public sealed class OutboxDispatcherClaimingTests
     }
 
     /// <summary>
+    /// A clock that moves only when the test advances it, and whose timers fire, on the
+    /// advancing thread, as soon as an advance reaches their due time.
+    /// </summary>
+    private sealed class FiringTimerTimeProvider : TimeProvider
+    {
+        private readonly object _gate = new();
+        private readonly List<FiringTimer> _timers = new();
+        private long _nowTicks;
+        private int _firedTimers;
+
+        /// <summary>How many timer callbacks have run.</summary>
+        public int FiredTimers => Volatile.Read(ref _firedTimers);
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => Interlocked.Read(ref _nowTicks);
+
+        public void Advance(TimeSpan by)
+        {
+            var now = Interlocked.Add(ref _nowTicks, by.Ticks);
+            List<FiringTimer> due;
+            lock (_gate)
+                due = _timers.Where(timer => timer.TakeIfDue(now)).ToList();
+
+            foreach (var timer in due)
+            {
+                Interlocked.Increment(ref _firedTimers);
+                timer.Fire();
+            }
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = new FiringTimer(this, callback, state);
+            timer.Change(dueTime, period);
+            lock (_gate)
+                _timers.Add(timer);
+            return timer;
+        }
+
+        private sealed class FiringTimer(FiringTimerTimeProvider owner, TimerCallback callback, object? state) : ITimer
+        {
+            private long? _dueTicks;
+
+            public bool TakeIfDue(long now)
+            {
+                if (_dueTicks is not { } due || due > now)
+                    return false;
+                _dueTicks = null;
+                return true;
+            }
+
+            public void Fire() => callback(state);
+
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                lock (owner._gate)
+                    _dueTicks = dueTime == Timeout.InfiniteTimeSpan ? null : owner.GetTimestamp() + dueTime.Ticks;
+                return true;
+            }
+
+            public void Dispose()
+            {
+                lock (owner._gate)
+                {
+                    _dueTicks = null;
+                    owner._timers.Remove(this);
+                }
+            }
+
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
+        }
+    }
+
+    /// <summary>
     /// A clock that the test moves forward by hand and whose timers never fire, as when a
     /// starved thread pool delays timer callbacks.
     /// </summary>
@@ -1148,7 +1240,6 @@ public sealed class OutboxDispatcherClaimingTests
         public HashSet<string> TooLarge { get; } = new(StringComparer.Ordinal);
         public HashSet<string> FailSingle { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, Exception> AddThrows { get; } = new(StringComparer.Ordinal);
-        public Dictionary<string, TimeSpan> AddBlock { get; } = new(StringComparer.Ordinal);
         public Func<string[], Exception?>? FailBatchSend { get; init; }
         public int FailCreates { get; set; }
         public TimeSpan CreateDelay { get; set; }
@@ -1206,8 +1297,6 @@ public sealed class OutboxDispatcherClaimingTests
             {
                 owner.Adds.Add((message.MessageId, messageEnqueueDelay));
                 owner.OnAdd?.Invoke(message);
-                if (owner.AddBlock.TryGetValue(message.MessageId!, out var block))
-                    Thread.Sleep(block);
                 if (owner.AddThrows.TryGetValue(message.MessageId!, out var error))
                     throw error;
                 if (owner.TooLarge.Contains(message.MessageId!) || _messages.Count >= owner.Capacity)

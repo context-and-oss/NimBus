@@ -111,8 +111,12 @@ public partial class NimBusReceiverHostedServiceTests
         await adapter.Entered.WaitAsync(TimeSpan.FromSeconds(5));
 
         var stop = service.StopAsync(CancellationToken.None);
+        // Records, the moment StopAsync completes, whether the handler had been released by
+        // then: a stop that returns early is caught whenever it happens, not only within a
+        // fixed window.
+        var stopCompletedAfterRelease = stop.ContinueWith(
+            _ => adapter.IsReleased, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         await WaitUntilAsync(() => client.Processors[0].StopCalls == 1, () => $"StopCalls={client.Processors[0].StopCalls}");
-        await Task.Delay(50);
 
         Assert.IsFalse(stop.IsCompleted, "StopAsync returned while a handler was still running.");
         Assert.AreEqual(0, service.DisposeCalls, "The processor was disposed while a handler was still running.");
@@ -120,6 +124,8 @@ public partial class NimBusReceiverHostedServiceTests
         adapter.Release();
         await handler.WaitAsync(TimeSpan.FromSeconds(5));
         await stop.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.IsTrue(await stopCompletedAfterRelease, "StopAsync returned while a handler was still running.");
 
         var processor = client.Processors[0];
         Assert.AreEqual(1, processor.StopCalls);
@@ -205,13 +211,15 @@ public partial class NimBusReceiverHostedServiceTests
         try
         {
             await WaitUntilAsync(() => client.Processors.Count == 1, () => $"ProcessorCount={client.Processors.Count}");
+            var recoveryRequested = service.ProcessorRecoveryRequested;
 
             await service.HandleProcessorErrorAsync(CreateErrorArgs(new ObjectDisposedException("connection"), ServiceBusErrorSource.Receive));
             await client.Processors[0].RaiseMessageAsync();
             await service.HandleProcessorErrorAsync(CreateErrorArgs(new ObjectDisposedException("connection"), ServiceBusErrorSource.Receive));
 
-            await Task.Delay(100);
-
+            // A restart is only ever requested through this signal, synchronously inside the
+            // error handler; still pending once the handler has returned, no restart is coming.
+            Assert.IsFalse(recoveryRequested.IsCompleted, "Two errors separated by a success must not request a restart.");
             Assert.AreEqual(1, adapter.HandledMessages);
             Assert.AreEqual(1, client.Processors.Count, "Two errors separated by a success must not restart the processor.");
         }
@@ -476,12 +484,14 @@ public partial class NimBusReceiverHostedServiceTests
         try
         {
             await WaitUntilAsync(() => client.Processors.Count == 1, () => $"ProcessorCount={client.Processors.Count}");
+            var recoveryRequested = service.ProcessorRecoveryRequested;
             await service.HandleProcessorErrorAsync(CreateErrorArgs(exception, ServiceBusErrorSource.Receive));
 
-            // A recoverable error restarts within milliseconds; give it time to happen.
-            var deadline = DateTime.UtcNow.AddMilliseconds(300);
-            while (client.Processors.Count < 2 && DateTime.UtcNow < deadline)
-                await Task.Delay(10);
+            // A restart is only ever requested through this signal, synchronously inside the
+            // error handler. Pending once the handler has returned means no restart is coming;
+            // completed means the replacement processor must appear.
+            if (recoveryRequested.IsCompleted)
+                await WaitUntilAsync(() => client.Processors.Count >= 2, () => $"ProcessorCount={client.Processors.Count}");
 
             return client.Processors.Count;
         }
@@ -497,6 +507,8 @@ public partial class NimBusReceiverHostedServiceTests
         private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public Task Entered => _entered.Task;
+
+        public bool IsReleased => _release.Task.IsCompleted;
 
         public void Release() => _release.TrySetResult();
 
