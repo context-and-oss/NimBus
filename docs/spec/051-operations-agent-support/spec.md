@@ -1,11 +1,12 @@
 # Spec 051 — Platform support for operations agents
 
-Status: revision 11 (2026-12-01). Revised three times after reviews of an agent design that builds
+Status: revision 12 (2026-12-15). Revised three times after reviews of an agent design that builds
 on this spec, once when §2 was built, once when §5–7 were approved, once when §3–4 were approved,
-once when §8 was built, once when §9 was approved, once when §9 was built and once when §3 was built;
+once when §8 was built, once when §9 was approved, once when §9 was built, once when §3 was built
+and once when §15 was added and built;
 the changes are listed in §13. §2 (the wake-up webhook), §3 (approval requests), §4 (correction
 settings), §5–7 (record bindings, the adapter's MCP address and the adapter MCP kit), §8 (paging for
-reports) and §9 (a report marker that does not overwrite) are built.
+reports), §9 (a report marker that does not overwrite) and §15 (message volume) are built.
 Baseline: master `7122b1bd`; the latest release is v4.17.0.
 Builds on [Spec 035](../035-mcp-operator-access/spec.md),
 [Spec 037](../037-mcp-admin-access/spec.md),
@@ -30,6 +31,7 @@ Checked against the baseline.
 | Look at the data in the source and target systems | Nothing. The endpoint records its owner, source system, repository address and ticket link | An address for the adapter's own MCP server (§6), that server (§7), and a statement from the Owner of which records a message refers to (§5) |
 | Work through every failure under a ticket | `nimbus_find_reports` returns at most 50 rows with no cursor. `nimbus_prepare_action` by `ticketId` takes the 50 newest reports and then drops those that are no longer failed, so older failed messages under the same ticket are never reached | Paging (§8) |
 | Mark a failure reported without undoing someone else's marker | `nimbus_set_message_reported` replaces whatever marker is there. Its idempotency key is recorded in the audit trail and does not make a repeat harmless | A write that leaves another ticket's marker alone (§9) |
+| Notice that messages have stopped arriving | `nimbus_get_metrics` counts per endpoint and event type for a trailing period, and `nimbus_search_messages` finds the newest message. Both need a site-wide Reader role, neither has hourly buckets, and neither counts the requests that reach an endpoint. A `silence` alert rule (Spec 053) watches one fixed number of minutes per endpoint | Counts per hour for one endpoint under endpoint Reader (§15) |
 
 Everything else an agent uses is in place: `nimbus_find_messages` with a cursor,
 `nimbus_get_failure_evidence`, `nimbus_record_classification`, and the journaled resubmit with its
@@ -315,6 +317,7 @@ belongs with the adapter kit, not in the platform's core.
 | Adapter MCP kit | §7 | `src/NimBus.Adapter.Mcp` in this repository, referenced by the adapter kit; the guide `docs/adapter-mcp.md` with the Entra set-up, linked from `docs/mcp-server.md` |
 | Paging for reports | §8 | The report store query on every provider, the two MCP tools, `docs/mcp-server.md` |
 | Report marker option | §9 | The report store write on every provider, the MCP tool |
+| Message volume | §15 | One MCP tool on the existing alert signal read, a capability flag, `docs/mcp-server.md`. No store change |
 
 ## 11. Risks
 
@@ -450,10 +453,49 @@ belongs with the adapter kit, not in the platform's core.
 | The Teams webhook address is stored with the MCP access settings; mail goes to the endpoint's mail subscribers through the WebApp's alert mail (§3.7) | "Set in Settings", with no new store member. The address is posted to like an alert webhook: HTTPS, public addresses, no redirects |
 | The endpoint and client rules of the access policy apply to a request, and an MCP agent key cannot file one (§3.8) | The same rules as for recording a classification; a key grant would be its own change to Spec 052 |
 
+### 13.11 Revision 12
+
+| Change | Why |
+|---|---|
+| §15 added and built: `nimbus_get_message_volume` | An agent that watches for a flow that has stopped needs the requests reaching an endpoint, per hour, without a site-wide role (§1) |
+| It reads the per-minute count the alert rule preview already uses (`IAlertSignalStore.CountMessagesPerMinute`) and folds minutes into hours in the WebApp (§15) | No new store member, index or schema script. The read is measured (Spec 053 §7) and covered by an index on SQL Server |
+| Arrivals include replays, and the tool says so (§15) | A replayed deferred message is stored as another request, and stored rows do not say which they are. Exact arrivals need the Resolver to store the replay marker and a new store read |
+| Times that are not whole hours are refused, not rounded (§15) | A rounded window would return a partial hour as if it were complete |
+| The look-back for the newest arrival runs only when asked for (§15) | A caller that sweeps already knows when it last saw an arrival; a quiet endpoint would otherwise pay for the search on every call |
+
 ## 14. Out of scope
 
 - An agent, its hosting, its model and its rules. Agents stay outside NimBus.
+- A baseline of expected traffic, thresholds, or a judgement that a flow is missing. NimBus returns
+  counts (§15); the agent decides.
 - An unattended caller changing a payload, or skipping a message.
 - NimBus forwarding calls to an adapter's MCP server or to any other system.
 - Service Bus actions over MCP: pause, purge and replay stay with people.
 - Changes to Core, the SDK, the Resolver's message handling or the transport.
+
+## 15. Message volume
+
+Numbered after §14 so that the section numbers other documents cite stay as they are.
+
+- `nimbus_get_message_volume` returns one endpoint's message counts per whole UTC hour in
+  `[from, to)`: arrivals (`EventRequest`) and handled (`ResolutionResponse`) always, failed
+  (`ErrorResponse`) and deferred (`DeferralResponse`) when asked for. It needs Reader on the
+  endpoint and no site-wide role.
+- `from` and `to` are whole hours in UTC. The window is at most 48 hours and ends no later than the
+  hour in progress. Anything else is refused with `[InvalidArgument]`; nothing is rounded.
+- An optional event type filters every series. The id is not checked against the catalog, because a
+  dynamic forward delivers event types the catalog does not list; `eventTypeKnown` says whether the
+  endpoint is declared to consume it, so that a misspelt id is not read as a missing flow.
+- Hours with zero in every returned series are left out, and the result says so.
+- `lastArrivalAtUtc` is the start of the minute of the newest arrival in the window. With
+  `lookBackDays` (0–30, default 0) and an empty window, the days before `from` are searched one at
+  a time, newest first, until one has an arrival. `lastArrivalSearchedFromUtc` says how far the
+  search went.
+- Arrivals include replays of deferred messages (`arrivalsIncludeReplays` is true). The error is
+  only upward, in the hours a blocked session drains.
+- The counts come from `IAlertSignalStore.CountMessagesPerMinute`, one read per series. Without that
+  optional store the tool answers `[FeatureUnavailable]` and `features.messageVolume` in
+  `nimbus_get_capabilities` is false.
+- Not in this part: messages an endpoint published, a split by event type in one call, several
+  endpoints in one call, and arrivals without replays. They need a new store read grouped by event
+  type, and for exact arrivals the Resolver storing the replay marker.
