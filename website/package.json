@@ -7,7 +7,8 @@
     "start": "docusaurus start",
     "build": "docusaurus build",
     "serve": "docusaurus serve",
-    "clear": "docusaurus clear"
+    "clear": "docusaurus clear",
+    "test": "node --test tests/homepage.test.mjs"
   },
   "dependencies": {
     "@docusaurus/core": "3.10.2",
@@ -39,5 +40,8 @@
       "last 3 firefox version",
       "last 5 safari version"
     ]
+  },
+  "devDependencies": {
+    "playwright": "1.59.1"
   }
 }

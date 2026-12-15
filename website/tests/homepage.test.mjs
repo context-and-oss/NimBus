@@ -1,0 +1,52 @@
+// From website/ after npm ci and npx playwright install chromium.
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+
+let browser;
+before(async () => { browser = await chromium.launch(); });
+after(async () => { await browser?.close(); });
+
+async function homepage(t, options) {
+  const page = await browser.newPage(options);
+  t.after(() => page.close());
+  page.setDefaultTimeout(3000);
+  await page.route(/^https?:/, route => route.abort());
+  await page.goto(new URL("../../site/index.html", import.meta.url).href);
+  return page;
+}
+
+test("recover a CRM account and replay its waiting changes using the keyboard", async t => {
+  const page = await homepage(t, { reducedMotion: "reduce" });
+  const demo = page.getByRole("region", { name: "Account recovery" });
+  const states = demo.locator("li strong");
+  const blocked = ["Failed", "Waiting", "Waiting"];
+  assert.deepEqual(await states.allTextContents(), blocked);
+  await demo.getByRole("button", { name: "Resubmit message" }).press("Enter");
+  await demo.getByRole("button", { name: "Reset example" }).waitFor();
+  assert.deepEqual(await states.allTextContents(), Array(3).fill("Completed"));
+  await page.keyboard.press("Space");
+  assert.deepEqual(await states.allTextContents(), blocked);
+});
+
+for (const width of [320, 390, 768, 1440]) {
+  test(`homepage paths fit at ${width}px, even without JavaScript`, async t => {
+    const page = await homepage(t, { viewport: { width, height: 900 }, javaScriptEnabled: false });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    for (const href of ["demo/", "getting-started.html", "platform.html", "docs/"]) {
+      assert.ok(await page.locator(`a[href="${href}"]:visible`).count(), href);
+    }
+    assert.ok(await page.locator("#demo-video").isVisible());
+    assert.ok(await page.locator("#use-cases").isVisible());
+    assert.equal(await page.locator("button:visible").count(), 0);
+  });
+}
+
+test("keyboard users can magnify the ERP error without JavaScript", async t => {
+  const page = await homepage(t, { javaScriptEnabled: false });
+  const image = page.locator("#operations img");
+  const original = await image.boundingBox();
+  await page.getByRole("radio", { name: "Overview" }).press("ArrowRight");
+  assert.ok(await page.getByRole("radio", { name: "Error" }).isChecked());
+  assert.ok((await image.boundingBox()).width > original.width);
+});
