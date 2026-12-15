@@ -124,7 +124,7 @@ nb doctor --azure --resource-group rg-nimbus-dev --solution-id nimbus --environm
 
 | Option | Required | Description |
 |---|---|---|
-| `--local` | No | Run only local checks (.NET 10 SDK, Docker/Podman, Aspire CLI, HTTPS dev cert). |
+| `--local` | No | Run only local checks (.NET 10 SDK, Docker/Podman, Aspire CLI, HTTPS dev cert, Node.js ≥ 22, Azure Functions Core Tools v4). Node.js and `func` only warn: an `nb init` starter needs neither, while the CRM/ERP sample and other Functions-hosted or JavaScript resources need both. |
 | `--azure` | No | Run only Azure checks (`az` ≥ 2.60.0, Bicep ≥ 0.35.1, login, resource providers, RBAC, naming, soft-deleted Key Vault collisions). |
 | `--resource-group` | No | Optional target resource group to check existence and RBAC (`Owner`, or `Contributor` + `Role Based Access Control Administrator`). |
 | `--solution-id` | No | Optional solution id to validate derived Azure resource name lengths (e.g. storage account ≤ 24 chars). |

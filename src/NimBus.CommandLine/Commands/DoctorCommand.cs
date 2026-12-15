@@ -26,7 +26,7 @@ internal static class DoctorCommand
             doctorCommand.Description = "Check local developer tooling and Azure deployment prerequisites before running or deploying NimBus.";
             doctorCommand.HelpOption(inherited: true);
 
-            var localOnly = doctorCommand.Option("--local", "Run only local development checks (.NET SDK, Docker/Podman, Aspire CLI, HTTPS dev cert).", CommandOptionType.NoValue);
+            var localOnly = doctorCommand.Option("--local", "Run only local development checks (.NET SDK, Docker/Podman, Aspire CLI, HTTPS dev cert, Node.js, Azure Functions Core Tools).", CommandOptionType.NoValue);
             var azureOnly = doctorCommand.Option("--azure", "Run only Azure deployment checks (Azure CLI, Bicep, login, providers, RBAC).", CommandOptionType.NoValue);
             var resourceGroup = doctorCommand.Option("--resource-group <NAME>", "Optional Azure resource group to verify existence and RBAC.", CommandOptionType.SingleValue);
             var solutionId = doctorCommand.Option("--solution-id <ID>", "Optional solution id to validate derived Azure resource names.", CommandOptionType.SingleValue);
