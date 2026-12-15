@@ -41,6 +41,7 @@ public class InitCommandTests
         var expectedFiles = new[]
         {
             "Acme.Orders.slnx",
+            "aspire.config.json",
             "README.md",
             Path.Combine(".github", "workflows", "deploy-nimbus.yml"),
             Path.Combine("src", "Acme.Orders.Contracts", "Acme.Orders.Contracts.csproj"),
@@ -74,8 +75,12 @@ public class InitCommandTests
         Assert.Contains("nb doctor --azure", workflow, StringComparison.Ordinal);
         Assert.Contains("--create-network", workflow, StringComparison.Ordinal);
 
+        var aspireConfig = File.ReadAllText(Path.Combine(_tempDir, "aspire.config.json"));
+        Assert.Contains("src/Acme.Orders.AppHost/Acme.Orders.AppHost.csproj", aspireConfig, StringComparison.Ordinal);
+
         var readme = File.ReadAllText(Path.Combine(_tempDir, "README.md"));
         Assert.Contains("aspire run", readme, StringComparison.Ordinal);
+        Assert.DoesNotContain("aspire run --project", readme, StringComparison.Ordinal);
     }
 
     [TestMethod]
@@ -89,6 +94,7 @@ public class InitCommandTests
             NimBusVersion: "5.13.0"));
 
         Assert.IsTrue(File.Exists(Path.Combine(_tempDir, "Contoso.slnx")));
+        Assert.IsFalse(File.Exists(Path.Combine(_tempDir, "aspire.config.json")));
         Assert.IsTrue(File.Exists(Path.Combine(_tempDir, "azure-pipelines.yml")));
         Assert.IsTrue(File.Exists(Path.Combine(_tempDir, "src", "Contoso.Contracts", "ContosoPlatform.cs")));
         Assert.IsFalse(Directory.Exists(Path.Combine(_tempDir, "src", "Contoso.AppHost")));
