@@ -2,7 +2,7 @@
 
 Reviewer: Codex (`gpt-6-sol`), read-only, static. It ran no build and no live Azure checks.
 Subject: [2026-10-07-spec-036-implementation-plan.md](2026-10-07-spec-036-implementation-plan.md),
-first draft, against [Spec 036](../spec/036-cosmos-single-tracking-container/spec.md) and master
+first draft, against [Spec 036](../../spec/036-cosmos-single-tracking-container/spec.md) and master
 `7403c596`. Claude checked each finding against the code before it was folded into the plan; the
 plan's [review trail](2026-10-07-spec-036-implementation-plan.md#review-trail) records the outcome.
 

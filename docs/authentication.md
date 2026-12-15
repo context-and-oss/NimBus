@@ -267,7 +267,7 @@ the cookie's `SameSite=Lax`, which already keeps it off cross-site POSTs in curr
 
 The rule is applied by `CookieAntiforgeryConvention` to every generated API controller except the
 anonymous storage hook (`src/NimBus.WebApp/Csrf/`). The design is
-[`docs/plan/2026-10-29-antiforgery-cookie-api-writes.md`](plan/2026-10-29-antiforgery-cookie-api-writes.md).
+[`docs/plan/archive/2026-10-29-antiforgery-cookie-api-writes.md`](plan/archive/2026-10-29-antiforgery-cookie-api-writes.md).
 
 ## Configuration reference
 

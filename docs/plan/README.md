@@ -12,7 +12,11 @@ This directory coordinates five independently executable refactoring plans. Each
 4. [Modularize CLI composition](04-modularize-cli-composition.md) — Phases 1, 2 and 4 complete (v4.0.0 code-quality plan); Phases 3 and 5 open
 5. [Harden `StrictMessageHandler` lifecycle ordering](05-decompose-strict-message-handler.md) — complete
 
-Plan 4's Phases 1, 2 and 4 are carried out by the [v4.0.0 code-quality plan](2026-09-24-v4-code-quality.md).
+Plan 4's Phases 1, 2 and 4 are carried out by the [v4.0.0 code-quality plan](archive/2026-09-24-v4-code-quality.md).
+
+## Archive
+
+[`archive/`](archive/) holds the completed plans and plan reviews from September and October 2026, and the July 2026 performance-improvements handover note. They are kept as historical records.
 
 ## Recommended sequence
 
@@ -33,9 +37,9 @@ Plan 1 must precede Plan 2 so consumers narrow their dependencies before provide
 The five plans are complete only when their individual exit criteria pass and the final integration gate succeeds:
 
 ```powershell
-dotnet restore src/NimBus.sln
-dotnet build src/NimBus.sln -c Release
-dotnet test src/NimBus.sln -c Release --no-build
+dotnet restore src/NimBus.slnx
+dotnet build src/NimBus.slnx -c Release
+dotnet test src/NimBus.slnx -c Release --no-build
 ```
 
 Use Release deliberately: repository analyzers promote warnings such as interface nullability mismatches to errors there, while a Debug-only loop can miss failures that CI catches.

@@ -229,7 +229,7 @@ Tests in `tests/NimBus.Resolver.Tests`, written failing first:
   (`NIMBUS_SQL_TEST_CONNECTION`, `NIMBUS_COSMOS_TEST_*`); report any skips.
 - End to end: run the CrmErpDemo AppHost and subscribe an address on CrmEndpoint's Alerts tab
   with the Hourly frequency. Cause a failed event (the demo's ERP error mode;
-  `docs/plan/2026-09-21-erp-error-mode-failure-reasons.md`). Check that one mail arrives in
+  `docs/plan/archive/2026-09-21-erp-error-mode-failure-reasons.md`). Check that one mail arrives in
   Mailpit with a working event link. Cause a second failure and check that no second mail
   arrives within the hour. Repeat once with `NIMBUS_STORAGE_PROVIDER=sqlserver`.
 

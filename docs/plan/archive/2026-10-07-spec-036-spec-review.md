@@ -1,8 +1,8 @@
 # Review of Spec 036 (2026-10-07)
 
 Reviewer: Codex (`gpt-6-sol`), read-only, against master `7403c596`. It ran no tests.
-Subject: [Spec 036](../spec/036-cosmos-single-tracking-container/spec.md) and
-[ADR-017](../adr/017-single-cosmos-tracking-container.md), after the 2026-10-05 revision. Claude
+Subject: [Spec 036](../../spec/036-cosmos-single-tracking-container/spec.md) and
+[ADR-017](../../adr/017-single-cosmos-tracking-container.md), after the 2026-10-05 revision. Claude
 checked each finding against the code before folding it in on 2026-10-08; the spec's §16 records
 the outcome, and finding 11 is open for the repo owner.
 

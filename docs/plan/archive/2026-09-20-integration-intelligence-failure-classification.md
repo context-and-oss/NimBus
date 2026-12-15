@@ -10,7 +10,7 @@ not synchronous purge hooks. Spec §13 and §24.6 document the capacity and rete
 
 Review disposition: the six main findings in [the plan review](2026-09-20-integration-intelligence-failure-classification-review.md) are incorporated below. Retention also covers single-event, endpoint-wide and bulk deletion; the in-memory store remains test-only. Authentication coverage names LocalDev, Entra-only, Identity-only and dual explicitly.
 
-Source of truth: [spec 033](../spec/033-integration-intelligence-failure-classification/spec.md), including the 2026-09-20 review corrections and packaging pivot in §23.1.
+Source of truth: [spec 033](../../spec/033-integration-intelligence-failure-classification/spec.md), including the 2026-09-20 review corrections and packaging pivot in §23.1.
 
 ## Outcome and scope
 

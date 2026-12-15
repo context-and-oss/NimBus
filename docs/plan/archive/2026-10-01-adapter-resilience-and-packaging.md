@@ -15,7 +15,7 @@ Decisions made with you:
 - The optional #188 helpers (watermark, stale-write guard) are out of scope.
 - CrmErpDemo keeps its behaviour and gets a pointer comment.
 
-Branch: `feat/adapter-resilience-and-packaging` (from master `e9996280`). The first commit saves this plan as `docs/plan/2026-10-01-adapter-resilience-and-packaging.md`.
+Branch: `feat/adapter-resilience-and-packaging` (from master `e9996280`). The first commit saves this plan as `docs/plan/archive/2026-10-01-adapter-resilience-and-packaging.md`.
 
 ## 1. Core: Retry-After hints and typed exception rules (#188)
 

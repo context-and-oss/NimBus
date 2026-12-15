@@ -1,6 +1,6 @@
 # Spec 035 Phase 1 (Observe): implementation plan
 
-Status: complete (pilot 2026-10-06). Spec: [docs/spec/035-mcp-operator-access](../spec/035-mcp-operator-access/spec.md).
+Status: complete (pilot 2026-10-06). Spec: [docs/spec/035-mcp-operator-access](../../spec/035-mcp-operator-access/spec.md).
 
 Phase 1 adds an opt-in, read-only operator MCP endpoint to the WebApp, deploys it to Azure and
 retires `NimBus.Mcp`. It ships as four pull requests. Each one builds in Release and leaves `/mcp`

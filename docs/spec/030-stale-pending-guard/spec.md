@@ -1,7 +1,7 @@
 # Spec 030 — Stale message copies must not reopen a settled audit row
 
 Status: **implemented** (2026-09-15, branch `feat/stale-write-guard`; plan:
-`docs/plan/2026-09-15-stale-pending-guard-plan.md`). §9 (repairing the corrupted production rows) is
+`docs/plan/archive/2026-09-15-stale-pending-guard-plan.md`). §9 (repairing the corrupted production rows) is
 packaged by **Spec 032** (`docs/spec/032-stale-pending-reconcile/spec.md`) as a WebApp admin action;
 the `nb container reconcile-stale-pending` verb is dropped there (§10). DIS's history-only handoff settlement projection was evaluated for this spec on 2026-09-15
 and not adopted (Spec 031 §3.6); the rule below keeps the settlement requests in its

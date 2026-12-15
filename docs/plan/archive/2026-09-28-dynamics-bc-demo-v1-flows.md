@@ -244,7 +244,7 @@ Delivering the same change again is therefore a duplicate, which scene 6d shows.
   - demo controls;
   - layout.
 - **`docs/talk-track.md`:** the prep, scenes and cheat sheet below.
-- **Plans:** a new `docs/plan/2026-09-28-dynamics-bc-demo-v1-flows.md` (this plan, generic wording), and a one-line "partly superseded" note on the old plan.
+- **Plans:** a new `docs/plan/archive/2026-09-28-dynamics-bc-demo-v1-flows.md` (this plan, generic wording), and a one-line "partly superseded" note on the old plan.
 
 ## Scenes after the change
 0. The ownership model.

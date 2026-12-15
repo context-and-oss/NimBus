@@ -41,7 +41,7 @@ deletion restores deployment defaults. Admin saves require CSRF protection, full
 server validation, an expected revision and explicit payload-sharing consent.
 Payload export remains default-off for new installations. See
 [operator documentation](../../integration-intelligence.md#admin-settings) and the
-[implementation plan](../../plan/2026-09-21-intelligence-admin-settings.md).
+[implementation plan](../../plan/archive/2026-09-21-intelligence-admin-settings.md).
 
 ### 2026-09-22 addendum — administrator-saved provider key
 
@@ -56,7 +56,7 @@ key and surfaced as `unreadable` so a rotated key ring never fails classificatio
 closed. `PUT` accepts write-only `apiKey` / `clearApiKey`; no response, audit row or
 log carries the value. The base URL stays deployment-managed. Setting the application
 name invalidates existing cookies and antiforgery tokens once at upgrade. See the
-[implementation plan](../../plan/2026-09-22-intelligence-admin-api-key.md).
+[implementation plan](../../plan/archive/2026-09-22-intelligence-admin-api-key.md).
 
 Related: ADR-004 (pipeline behaviors), `docs/extensions.md` (extension packages),
 `docs/error-handling.md` (the deterministic retry/DLQ rules this feature must not touch).
