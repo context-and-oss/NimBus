@@ -295,7 +295,10 @@ public sealed class AdminCleanupAuditTests
         // Approval requests were appended after that.
         Assert.AreEqual(51, (int)MessageAuditType.ApprovalRequested);
         Assert.AreEqual(52, (int)MessageAuditType.ApprovalDecided);
-        Assert.AreEqual(MessageAuditType.ApprovalDecided, Enum.GetValues<MessageAuditType>().Max());
+        // Alert subscription changes were appended after that.
+        Assert.AreEqual(53, (int)MessageAuditType.AlertSubscriptionCreated);
+        Assert.AreEqual(54, (int)MessageAuditType.AlertSubscriptionDeleted);
+        Assert.AreEqual(MessageAuditType.AlertSubscriptionDeleted, Enum.GetValues<MessageAuditType>().Max());
     }
 
     [TestMethod]
