@@ -133,9 +133,8 @@ builder.Services.AddNimBusReceiver(opts =>
     // itself. Per-session ordering still holds.
     opts.MaxConcurrentSessions = 32;
     // Most sessions carry one message (one per customer or contact), so a slot that waits
-    // 30 s for more (the SDK default before it became 1 s) capped the adapter at about
-    // 32 / 30 s ≈ 1 message a second. The adapter keeps its explicit 5 s so the recorded
-    // load-test results stay comparable; see docs/throughput-tuning.md#sessionidletimeout.
+    // the default 30 s for more caps the adapter at about 32 / 30 s ≈ 1 message a second.
+    // 5 s frees the slot for the next session, see docs/throughput-tuning.md#sessionidletimeout.
     opts.SessionIdleTimeout = TimeSpan.FromSeconds(5);
     // Receiver__* overrides the three values above; only the load-test switch sets them.
     ReceiverSettings.Apply(opts, builder.Configuration);
