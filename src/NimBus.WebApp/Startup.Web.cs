@@ -113,6 +113,8 @@ public partial class Startup
     private void AddApiControllers(IServiceCollection services)
     {
         services.AddTransient<IEndpointApiController, EndpointImplementation>();
+        services.AddSingleton<EndpointOwnershipEditor>();
+        services.AddSingleton<EndpointAlertSubscriptionRules>();
         services.AddTransient<IStorageHookApiController, StorageHookImplementation>();
         services.AddTransient<IEventApiController, EventImplementation>();
         services.AddTransient<IEventTypeApiController, EventTypeImplementation>();

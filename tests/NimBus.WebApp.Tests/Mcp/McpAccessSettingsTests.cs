@@ -579,6 +579,24 @@ public class McpAccessSettingsTests
         Assert.AreEqual("Turned MCP access off", activity.Items.Single(i => i.Kind == "settings").Detail);
     }
 
+    [TestMethod]
+    public async Task Activity_keeps_endpoint_setup_rows_whatever_the_channel_case()
+    {
+        var store = new InMemoryMessageStore();
+        await store.StoreMessageAudit("", Audit(MessageAuditType.UpdateEndpointMetadata, """{"channel":"mcp","reason":"onboard","clientId":"c1"}"""), "CrmEndpoint");
+        await store.StoreMessageAudit("", Audit(MessageAuditType.AlertSubscriptionCreated, """{"channel":"mcp","reason":"wake","clientId":"c1"}"""), "CrmEndpoint");
+        await store.StoreMessageAudit("", Audit(MessageAuditType.AlertSubscriptionDeleted, """{"channel":"Mcp","reason":"cleanup","clientId":"c1"}""", denied: true), "CrmEndpoint");
+        await store.StoreMessageAudit("", Audit(MessageAuditType.AlertSubscriptionCreated, """{"channel":"ui"}"""), "CrmEndpoint");
+        await store.StoreMessageAudit("", Audit(MessageAuditType.UpdateEndpointMetadata, """{"before":null,"after":{}}"""), "CrmEndpoint");
+
+        var activity = await new McpActivityService(store, TimeProvider.System).GetAsync(24);
+
+        CollectionAssert.AreEquivalent(
+            new[] { MessageAuditType.UpdateEndpointMetadata, MessageAuditType.AlertSubscriptionCreated },
+            activity.Actions.Select(a => a.Type).ToArray());
+        Assert.AreEqual("unsubscribe_endpoint_alerts", activity.Refusals.Single().Detail);
+    }
+
     private static MessageAuditEntity Audit(MessageAuditType type, string data, bool denied = false) => new()
     {
         AuditorName = "Agent Operator",

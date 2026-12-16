@@ -43,6 +43,25 @@ public sealed class AlertWebhookOptions
     /// <summary>Whether a signing key is set.</summary>
     public bool IsConfigured => !string.IsNullOrWhiteSpace(SigningKey);
 
+    /// <summary>
+    /// Whether a request to <paramref name="url"/> carries a bearer token: the URL is HTTPS, on the
+    /// host and port of a listed <see cref="BearerTokens"/> prefix, and at or below its path. The
+    /// Resolver decides by the same test when it sends a webhook.
+    /// </summary>
+    /// <param name="url">The webhook URL; <see langword="null"/> never carries a token.</param>
+    public bool CarriesBearerToken(Uri? url) =>
+        url is not null && BearerTokens.Any(entry => entry is not null && entry.Covers(url));
+
+    /// <summary>
+    /// The valid <see cref="AlertWebhookBearerToken.UrlPrefix"/> values, trimmed, in configuration
+    /// order. Audiences are never returned, so the list may be shown to callers.
+    /// </summary>
+    public IReadOnlyList<string> GetBearerTokenPrefixes() =>
+        BearerTokens
+            .Where(entry => entry is not null && entry.TryGetPrefix(out _))
+            .Select(entry => entry.UrlPrefix!.Trim())
+            .ToList();
+
     /// <summary>Returns a message for every invalid setting; empty when the options are valid.</summary>
     public IReadOnlyList<string> Validate()
     {

@@ -126,7 +126,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Creates an alert subscription on the endpoint. Needs Owner on the endpoint. type is mail, webhook, or both separated by a semicolon. A mail subscription needs mail; a webhook subscription needs an https url and a deployment where alert webhooks are configured. The response to a webhook subscription carries its signing secret, once.
+        /// Creates an alert subscription on the endpoint. Needs Owner on the endpoint. type is mail, webhook, or both separated by a semicolon. A mail subscription needs mail; a webhook subscription needs an https url and a deployment where alert webhooks are configured. The response to a webhook subscription carries its signing secret, once. The creation is audited as alertSubscriptionCreated before it is stored, with the webhook URL's scheme and host only; when the audit cannot be written the answer is 503 and nothing is stored.
         /// </remarks>
 
 
@@ -142,6 +142,10 @@ namespace NimBus.WebApp.ManagementApi
         /// <returns>OK</returns>
 
         System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<System.Collections.Generic.IEnumerable<EndpointSubscription>>> GetEndpointSubscribeAsync(string endpointId);
+
+        /// <remarks>
+        /// Deletes an alert subscription of the endpoint. Needs Owner on the endpoint, and to be the subscription's author or a site Owner. The deletion is audited as alertSubscriptionDeleted before it is made; when the audit cannot be written the answer is 503 and nothing is deleted.
+        /// </remarks>
 
 
 
@@ -354,7 +358,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Subscribe to an endpoint's alerts
         /// </summary>
         /// <remarks>
-        /// Creates an alert subscription on the endpoint. Needs Owner on the endpoint. type is mail, webhook, or both separated by a semicolon. A mail subscription needs mail; a webhook subscription needs an https url and a deployment where alert webhooks are configured. The response to a webhook subscription carries its signing secret, once.
+        /// Creates an alert subscription on the endpoint. Needs Owner on the endpoint. type is mail, webhook, or both separated by a semicolon. A mail subscription needs mail; a webhook subscription needs an https url and a deployment where alert webhooks are configured. The response to a webhook subscription carries its signing secret, once. The creation is audited as alertSubscriptionCreated before it is stored, with the webhook URL's scheme and host only; when the audit cannot be written the answer is 503 and nothing is stored.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPost, Microsoft.AspNetCore.Mvc.Route("api/v1/endpoint/{endpointId}/subscribe")]
@@ -375,6 +379,9 @@ namespace NimBus.WebApp.ManagementApi
             return _implementation.GetEndpointSubscribeAsync(endpointId);
         }
 
+        /// <remarks>
+        /// Deletes an alert subscription of the endpoint. Needs Owner on the endpoint, and to be the subscription's author or a site Owner. The deletion is audited as alertSubscriptionDeleted before it is made; when the audit cannot be written the answer is 503 and nothing is deleted.
+        /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpDelete, Microsoft.AspNetCore.Mvc.Route("api/v1/endpoint/{endpointId}/subscribe")]
         public System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.IActionResult> DeleteEndpointSubscribe([Microsoft.AspNetCore.Mvc.FromBody] SubscriptionAuthor body, string endpointId)
@@ -31075,6 +31082,12 @@ namespace NimBus.WebApp.ManagementApi
         [System.Runtime.Serialization.EnumMember(Value = @"approvalDecided")]
         ApprovalDecided = 52,
 
+        [System.Runtime.Serialization.EnumMember(Value = @"alertSubscriptionCreated")]
+        AlertSubscriptionCreated = 53,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"alertSubscriptionDeleted")]
+        AlertSubscriptionDeleted = 54,
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -31453,6 +31466,12 @@ namespace NimBus.WebApp.ManagementApi
         [System.Runtime.Serialization.EnumMember(Value = @"approvalDecided")]
         ApprovalDecided = 52,
 
+        [System.Runtime.Serialization.EnumMember(Value = @"alertSubscriptionCreated")]
+        AlertSubscriptionCreated = 53,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"alertSubscriptionDeleted")]
+        AlertSubscriptionDeleted = 54,
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -31719,6 +31738,12 @@ namespace NimBus.WebApp.ManagementApi
 
         [System.Runtime.Serialization.EnumMember(Value = @"approvalDecided")]
         ApprovalDecided = 52,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"alertSubscriptionCreated")]
+        AlertSubscriptionCreated = 53,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"alertSubscriptionDeleted")]
+        AlertSubscriptionDeleted = 54,
 
     }
 

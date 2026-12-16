@@ -1111,13 +1111,22 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
+        '503':
+          description: >-
+            The audit log could not record the change, so it was not made.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
       tags:
         - Endpoint
       description: >-
         Creates an alert subscription on the endpoint. Needs Owner on the endpoint. type is mail,
         webhook, or both separated by a semicolon. A mail subscription needs mail; a webhook
         subscription needs an https url and a deployment where alert webhooks are configured.
-        The response to a webhook subscription carries its signing secret, once.
+        The response to a webhook subscription carries its signing secret, once. The creation is
+        audited as alertSubscriptionCreated before it is stored, with the webhook URL's scheme and
+        host only; when the audit cannot be written the answer is 503 and nothing is stored.
       requestBody:
         content:
           application/json:
@@ -1156,6 +1165,18 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
+        '503':
+          description: >-
+            The audit log could not record the change, so it was not made.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+      description: >-
+        Deletes an alert subscription of the endpoint. Needs Owner on the endpoint, and to be the
+        subscription's author or a site Owner. The deletion is audited as alertSubscriptionDeleted
+        before it is made; when the audit cannot be written the answer is 503 and nothing is
+        deleted.
       requestBody:
         content:
           application/json:
@@ -6385,6 +6406,8 @@ components:
             - eraseEvent
             - approvalRequested
             - approvalDecided
+            - alertSubscriptionCreated
+            - alertSubscriptionDeleted
         comment:
           type: string
           nullable: true
@@ -8700,6 +8723,8 @@ components:
             - eraseEvent
             - approvalRequested
             - approvalDecided
+            - alertSubscriptionCreated
+            - alertSubscriptionDeleted
         createdAtFrom:
           type: string
           format: date-time
@@ -10396,6 +10421,8 @@ components:
             - eraseEvent
             - approvalRequested
             - approvalDecided
+            - alertSubscriptionCreated
+            - alertSubscriptionDeleted
         comment:
           type: string
           nullable: true

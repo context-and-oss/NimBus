@@ -11,7 +11,7 @@ namespace NimBus.WebApp.Services.AlertRules;
 public static partial class AlertRuleServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers the notice channels, read from <c>NimBus:Alerts:Mail</c> and
+    /// Registers <see cref="AlertWebhookOptions"/> and the notice channels, read from <c>NimBus:Alerts:Mail</c> and
     /// <c>NimBus:Alerts:Webhook</c> as the Resolver reads them, the evaluator, and its scheduler. The
     /// scheduler runs only when the storage provider offers <see cref="IAlertRuleStore"/>. Invalid
     /// alert settings never stop the WebApp: that channel stays off and the reason is logged.
@@ -22,6 +22,9 @@ public static partial class AlertRuleServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
 
         services.TryAddSingleton(TimeProvider.System);
+
+        // One copy of NimBus:Alerts:Webhook for the REST controllers and MCP, as the Resolver reads it.
+        services.TryAddSingleton(sp => EndpointAlertSubscriptionRules.OptionsFrom(sp.GetService<IConfiguration>()));
         services.TryAddSingleton(sp => CreateDelivery(sp));
         services.TryAddScoped(sp => new AlertRuleEvaluator(
             sp.GetRequiredService<IAlertRuleStore>(),

@@ -2092,6 +2092,13 @@ export class Client extends ApiClientBase {
             result400 = ProblemDetails.fromJS(resultData400);
             return throwException("Bad Request", status, _responseText, _headers, result400);
             });
+        } else if (status === 503) {
+            return response.text().then((_responseText) => {
+            let result503: any = null;
+            let resultData503 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result503 = ProblemDetails.fromJS(resultData503);
+            return throwException("The audit log could not record the change, so it was not made.", status, _responseText, _headers, result503);
+            });
         } else if (status !== 200 && status !== 204) {
             return response.text().then((_responseText) => {
             return throwException("An unexpected server error occurred.", status, _responseText, _headers);
@@ -2197,6 +2204,13 @@ export class Client extends ApiClientBase {
             let resultData400 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
             result400 = ProblemDetails.fromJS(resultData400);
             return throwException("Bad Request", status, _responseText, _headers, result400);
+            });
+        } else if (status === 503) {
+            return response.text().then((_responseText) => {
+            let result503: any = null;
+            let resultData503 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result503 = ProblemDetails.fromJS(resultData503);
+            return throwException("The audit log could not record the change, so it was not made.", status, _responseText, _headers, result503);
             });
         } else if (status !== 200 && status !== 204) {
             return response.text().then((_responseText) => {
@@ -28619,6 +28633,8 @@ export enum MessageAuditAuditType {
     EraseEvent = "eraseEvent",
     ApprovalRequested = "approvalRequested",
     ApprovalDecided = "approvalDecided",
+    AlertSubscriptionCreated = "alertSubscriptionCreated",
+    AlertSubscriptionDeleted = "alertSubscriptionDeleted",
 }
 
 export class MessageContent implements IMessageContent {
@@ -28791,6 +28807,8 @@ export enum AuditSearchFilterAuditType {
     EraseEvent = "eraseEvent",
     ApprovalRequested = "approvalRequested",
     ApprovalDecided = "approvalDecided",
+    AlertSubscriptionCreated = "alertSubscriptionCreated",
+    AlertSubscriptionDeleted = "alertSubscriptionDeleted",
 }
 
 export enum StalePendingRowVerdict {
@@ -28886,6 +28904,8 @@ export enum AuditEntryAuditType {
     EraseEvent = "eraseEvent",
     ApprovalRequested = "approvalRequested",
     ApprovalDecided = "approvalDecided",
+    AlertSubscriptionCreated = "alertSubscriptionCreated",
+    AlertSubscriptionDeleted = "alertSubscriptionDeleted",
 }
 
 export enum AgentSettleRequestOutcome {

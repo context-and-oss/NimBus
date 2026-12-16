@@ -256,4 +256,20 @@ public enum MessageAuditType
     /// client that asked, and for an approval the changed paths, never a value. Always recorded.
     /// </summary>
     ApprovalDecided,
+
+    /// <summary>
+    /// An endpoint Owner created an alert subscription, from the Web UI, REST or MCP, or was
+    /// refused one (recorded with <see cref="MessageAuditEntity.AccessDenied"/>). Written before the
+    /// store assigns the id, so Data carries the endpoint, type, frequency, event types, the webhook
+    /// URL's scheme and host, the channel, the MCP client and the reason, never the full URL or a
+    /// mail address. Always recorded.
+    /// </summary>
+    AlertSubscriptionCreated,
+
+    /// <summary>
+    /// An endpoint Owner deleted an alert subscription, or was refused (recorded with
+    /// <see cref="MessageAuditEntity.AccessDenied"/>). Data is as for
+    /// <see cref="AlertSubscriptionCreated"/> plus the subscription id. Always recorded.
+    /// </summary>
+    AlertSubscriptionDeleted,
 }

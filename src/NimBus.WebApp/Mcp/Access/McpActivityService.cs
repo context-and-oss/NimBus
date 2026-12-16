@@ -52,7 +52,7 @@ public sealed record McpActivity(int Hours, IReadOnlyList<McpActivityItem> Items
 
 /// <summary>
 /// Builds the MCP access settings' activity summary from the audit log: rows written
-/// with <c>channel: "Mcp"</c>, refusals and settings changes. Classification requests made over
+/// with an <c>mcp</c> channel (any case), refusals and settings changes. Classification requests made over
 /// MCP are audited by the classification service without a channel, so they are not counted.
 /// </summary>
 public sealed class McpActivityService
@@ -75,6 +75,9 @@ public sealed class McpActivityService
         MessageAuditType.ReprocessDeferred,
         MessageAuditType.McpAccessRefused,
         MessageAuditType.UpdateMcpSettings,
+        MessageAuditType.UpdateEndpointMetadata,
+        MessageAuditType.AlertSubscriptionCreated,
+        MessageAuditType.AlertSubscriptionDeleted,
     ];
 
     private readonly IMessageTrackingStore _store;
@@ -123,7 +126,8 @@ public sealed class McpActivityService
             return new McpActivityItem(at, SettingsKind, audit.AuditType, null, null, audit.AuditorName, null, null, detail);
         }
 
-        if (!string.Equals(data?.Value<string>("channel"), "Mcp", StringComparison.Ordinal))
+        // Operator tools write "Mcp"; endpoint setup writes "mcp", as the subscription audit rows do.
+        if (!string.Equals(data?.Value<string>("channel"), "mcp", StringComparison.OrdinalIgnoreCase))
             return null;
 
         var clientId = data?.Value<string>("clientId");
@@ -148,6 +152,9 @@ public sealed class McpActivityService
         MessageAuditType.ResubmitWithChanges => "resubmit_with_changes",
         MessageAuditType.CompleteHandoff or MessageAuditType.FailHandoff => "settle_handoff",
         MessageAuditType.ReprocessDeferred => "reprocess_deferred",
+        MessageAuditType.UpdateEndpointMetadata => "set_endpoint_ownership",
+        MessageAuditType.AlertSubscriptionCreated => "subscribe_endpoint_alerts",
+        MessageAuditType.AlertSubscriptionDeleted => "unsubscribe_endpoint_alerts",
         _ => type.ToString(),
     };
 
