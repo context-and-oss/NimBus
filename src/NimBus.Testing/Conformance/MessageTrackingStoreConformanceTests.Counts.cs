@@ -192,6 +192,30 @@ public abstract partial class MessageTrackingStoreConformanceTests
     }
 
     [TestMethod]
+    public async Task CountEventsByFilter_accepts_the_earliest_and_latest_cutoffs()
+    {
+        // The Operations skip preview passes the operator's "before" date as the cutoff, and no
+        // cutoff when there is none (DateTime.MaxValue). A date in the first second of year 1 is
+        // valid input: nothing was updated before it.
+        var store = CreateStore();
+        var endpointId = Id("cx-a");
+        await store.UploadFailedMessage(Id("cx1"), "s1", endpointId, FailureEvent(endpointId, Id("cx1"), "s1"));
+        await store.UploadFailedMessage(Id("cx2"), "s2", endpointId, FailureEvent(endpointId, Id("cx2"), "s2"));
+        var filter = new EventFilter { EndPointId = endpointId, ResolutionStatus = FailedOnly };
+
+        var earliest = await store.CountEventsByFilter(filter, DateTime.MinValue);
+        var inFirstSecond = await store.CountEventsByFilter(filter, new DateTime(1, 1, 1, 0, 0, 0, 500, DateTimeKind.Utc));
+        var latest = await store.CountEventsByFilter(filter, DateTime.MaxValue);
+
+        Assert.AreEqual(2, earliest.Total);
+        Assert.AreEqual(0, earliest.UpdatedBefore);
+        Assert.AreEqual(2, inFirstSecond.Total);
+        Assert.AreEqual(0, inFirstSecond.UpdatedBefore);
+        Assert.AreEqual(2, latest.Total);
+        Assert.AreEqual(2, latest.UpdatedBefore);
+    }
+
+    [TestMethod]
     public async Task GetEventsByFilter_and_CountEventsByFilter_exclude_archived_failed_events()
     {
         var store = CreateStore();

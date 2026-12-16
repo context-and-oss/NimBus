@@ -15,6 +15,7 @@ using MessageType = NimBus.Core.Messages.MessageType;
 using ResolutionStatus = NimBus.MessageStore.ResolutionStatus;
 using StoreEventFilter = NimBus.MessageStore.EventFilter;
 using StoreSearchResponse = NimBus.MessageStore.States.SearchResponse;
+using EventFilterCount = NimBus.MessageStore.States.EventFilterCount;
 
 namespace NimBus.WebApp.Tests;
 
@@ -88,6 +89,28 @@ public sealed class AdminPreviewCountTests
 
         Assert.AreEqual(1, count, "Only events last updated strictly before the cut count; the seeded backlog is newer.");
         Assert.AreEqual(0, harness.Store.FilterReads);
+    }
+
+    [TestMethod]
+    public async Task Delete_preview_does_not_shrink_when_a_failure_arrives_between_its_reads()
+    {
+        var harness = await Harness.SeededAsync();
+        harness.Store.AfterFirstCount = () => harness.SeedAsync("failed-late", ResolutionStatus.Failed, DateTime.UtcNow);
+
+        var count = await harness.Sut.DeleteByStatusPreviewAsync(Endpoint, new List<string> { "Failed", "Unsupported" });
+
+        Assert.AreEqual(Backlog, count, "A delete removes every Unsupported event, however many failures arrive meanwhile.");
+    }
+
+    [TestMethod]
+    public async Task Delete_preview_counts_nothing_when_only_kept_statuses_are_chosen()
+    {
+        var harness = await Harness.SeededAsync();
+        harness.Store.AfterFirstCount = async () => await harness.Store.RemoveMessage("failed-1", "sess-failed-1", Endpoint);
+
+        var count = await harness.Sut.DeleteByStatusPreviewAsync(Endpoint, new List<string> { "Failed" });
+
+        Assert.AreEqual(0, count, "A delete of Failed events keeps every one of them.");
     }
 
     private sealed class Harness
@@ -169,6 +192,21 @@ public sealed class AdminPreviewCountTests
         {
             FilterReads = 0;
             UnsupportedRowsRead = 0;
+        }
+
+        /// <summary>Runs once, after the first <c>CountEventsByFilter</c> call has counted.</summary>
+        public Func<Task>? AfterFirstCount { get; set; }
+
+        public override async Task<EventFilterCount> CountEventsByFilter(StoreEventFilter filter, DateTime updatedBeforeUtc)
+        {
+            var counted = await base.CountEventsByFilter(filter, updatedBeforeUtc);
+            if (AfterFirstCount is { } hook)
+            {
+                AfterFirstCount = null;
+                await hook();
+            }
+
+            return counted;
         }
 
         public override async Task<StoreSearchResponse> GetEventsByFilter(StoreEventFilter filter, string continuationToken, int maxSearchItemsCount)

@@ -128,7 +128,11 @@ internal sealed partial class CosmosDbMessageTrackingStore
         if (filter.EnqueuedAtTo != null) edgeSeconds.Add((x => x.Event.EnqueuedTimeUtc, filter.EnqueuedAtTo.Value));
 
         var total = await CountAsync(Matching());
-        var beforeCutoffSecond = await CountAsync(SecondsBefore(Matching(), x => x.Event.UpdatedAt, updatedBeforeUtc));
+        // No second precedes the first one, so a cutoff in it has nothing before it (and S - 1s
+        // below would not be representable).
+        var beforeCutoffSecond = WholeSecondUtc(updatedBeforeUtc) == DateTime.MinValue
+            ? 0
+            : await CountAsync(SecondsBefore(Matching(), x => x.Event.UpdatedAt, updatedBeforeUtc));
 
         // A row can sit in several edge seconds, so the rows read are deduplicated by id.
         var edgeRows = new Dictionary<string, EventDbo>(StringComparer.Ordinal);
@@ -180,8 +184,11 @@ internal sealed partial class CosmosDbMessageTrackingStore
     private static IQueryable<EventDbo> SecondsBefore(IQueryable<EventDbo> query, Expression<Func<EventDbo, DateTime>> field, DateTime bound) =>
         query.Where(Compare(field, ExpressionType.LessThanOrEqual, WholeSecondUtc(bound).AddSeconds(-1)));
 
+    // Every value lies in the first second or later, so a bound in it filters nothing.
     private static IQueryable<EventDbo> SecondsFrom(IQueryable<EventDbo> query, Expression<Func<EventDbo, DateTime>> field, DateTime bound) =>
-        query.Where(Compare(field, ExpressionType.GreaterThan, WholeSecondUtc(bound).AddSeconds(-1)));
+        WholeSecondUtc(bound) == DateTime.MinValue
+            ? query
+            : query.Where(Compare(field, ExpressionType.GreaterThan, WholeSecondUtc(bound).AddSeconds(-1)));
 
     private static IQueryable<EventDbo> SecondsUpTo(IQueryable<EventDbo> query, Expression<Func<EventDbo, DateTime>> field, DateTime bound) =>
         query.Where(Compare(field, ExpressionType.LessThanOrEqual, WholeSecondUtc(bound)));
