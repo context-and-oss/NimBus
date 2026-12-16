@@ -533,59 +533,61 @@ public partial class AdminService
         return new BulkOperationResult { Processed = succeeded + failed, Succeeded = succeeded, Failed = failed, Errors = errors };
     }
 
-    public Task<int> CountSessionBlockingEventsAsync(string endpointId, List<string> statuses) =>
-        CountSessionBlockingAsync(endpointId, AdminStatusValidation.NormalizeDeleteStatuses(statuses));
+    public async Task<int> CountSessionBlockingEventsAsync(string endpointId, List<string> statuses) =>
+        (await CountDeleteByStatusAsync(endpointId, statuses)).Kept;
 
     // The events a delete by status will remove: every match except those it keeps.
-    public async Task<int> DeleteByStatusPreviewAsync(string endpointId, List<string> statuses)
+    public async Task<int> DeleteByStatusPreviewAsync(string endpointId, List<string> statuses) =>
+        (await CountDeleteByStatusAsync(endpointId, statuses)).Deleted;
+
+    // Splits the events among statuses into those a delete removes and those it keeps because they
+    // block their session: every Failed event, and the Pending events that wait for a hand-off.
+    // Each event is counted on one side only, never as a difference of two counts read at
+    // different times, so an event that arrives or changes between the reads cannot shrink the
+    // other side. The store counts every status but Pending; the Pending rows are read, because
+    // the filter cannot tell a hand-off from a plain Pending event.
+    private async Task<(int Deleted, int Kept)> CountDeleteByStatusAsync(string endpointId, List<string> statuses)
     {
         statuses = AdminStatusValidation.NormalizeDeleteStatuses(statuses);
-        var matching = await _messageStore.CountEventsByFilter(
-            new MessageStore.EventFilter { EndPointId = endpointId, ResolutionStatus = statuses },
-            DateTime.MaxValue);
-        // Two reads, so a row that changes status between them could push the difference below zero.
-        return Math.Max(0, matching.Total - await CountSessionBlockingAsync(endpointId, statuses));
-    }
+        const string Failed = nameof(MessageStore.ResolutionStatus.Failed);
+        const string Pending = nameof(MessageStore.ResolutionStatus.Pending);
+        int deleted = 0;
+        int kept = 0;
 
-    // Counts the events among statuses that block their session: every Failed event, and the
-    // Pending events that wait for a hand-off. The Failed ones are counted by the store; only the
-    // Pending rows are read, since the filter cannot tell a hand-off from a plain Pending event.
-    private async Task<int> CountSessionBlockingAsync(string endpointId, List<string> statuses)
-    {
-        var count = 0;
-        if (statuses.Contains(nameof(MessageStore.ResolutionStatus.Failed)))
-        {
-            var failed = await _messageStore.CountEventsByFilter(
-                new MessageStore.EventFilter
-                {
-                    EndPointId = endpointId,
-                    ResolutionStatus = new List<string> { nameof(MessageStore.ResolutionStatus.Failed) },
-                },
-                DateTime.MaxValue);
-            count += failed.Total;
-        }
+        var removable = statuses.Where(status => status != Failed && status != Pending).ToList();
+        if (removable.Count > 0)
+            deleted += await CountByStatusAsync(endpointId, removable);
 
-        if (statuses.Contains(nameof(MessageStore.ResolutionStatus.Pending)))
+        if (statuses.Contains(Failed))
+            kept += await CountByStatusAsync(endpointId, new List<string> { Failed });
+
+        if (statuses.Contains(Pending))
         {
             string? continuationToken = string.Empty;
             do
             {
                 var response = await _messageStore.GetEventsByFilter(
-                    new MessageStore.EventFilter
-                    {
-                        EndPointId = endpointId,
-                        ResolutionStatus = new List<string> { nameof(MessageStore.ResolutionStatus.Pending) },
-                    },
+                    new MessageStore.EventFilter { EndPointId = endpointId, ResolutionStatus = new List<string> { Pending } },
                     continuationToken, PaginationLimits.MaxPageSize);
 
-                count += response.Events.Count(BlockedEventRules.BlocksItsSession);
+                foreach (var ev in response.Events)
+                {
+                    if (BlockedEventRules.BlocksItsSession(ev)) kept++;
+                    else deleted++;
+                }
+
                 continuationToken = response.ContinuationToken;
             }
             while (!string.IsNullOrEmpty(continuationToken));
         }
 
-        return count;
+        return (deleted, kept);
     }
+
+    private async Task<int> CountByStatusAsync(string endpointId, List<string> statuses) =>
+        (await _messageStore.CountEventsByFilter(
+            new MessageStore.EventFilter { EndPointId = endpointId, ResolutionStatus = statuses },
+            DateTime.MaxValue)).Total;
 
     // An event that blocks its session (a failure, or a pending hand-off) is kept: deleting it
     // would leave the session blocked by an event no one can see, with nothing left to skip
@@ -640,7 +642,8 @@ public partial class AdminService
         return new BulkOperationResult { Processed = succeeded + failed, Succeeded = succeeded, Failed = failed, Errors = errors };
     }
 
-    // A server-side count: the preview reads no rows, however large the backlog.
+    // Counted by the store: the built-in providers count on the server instead of returning the
+    // rows. (Cosmos DB reads only the rows in the cut's own second, projected to their dates.)
     public async Task<int> SkipMessagesPreviewAsync(string endpointId, List<string> statuses, DateTime? before)
     {
         statuses = AdminStatusValidation.NormalizeSkipStatuses(statuses);
