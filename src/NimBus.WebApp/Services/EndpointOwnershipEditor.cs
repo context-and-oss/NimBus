@@ -271,15 +271,28 @@ public sealed class EndpointOwnershipPatch
 /// <typeparam name="T">The field's type.</typeparam>
 public readonly record struct PatchValue<T>
 {
+    /// <summary>A field set to <paramref name="value"/>; null clears it.</summary>
+    /// <param name="value">The new value.</param>
+    public PatchValue(T value)
+    {
+        IsSet = true;
+        Value = value;
+    }
+
     /// <summary>Whether the field is set. A field left out keeps the stored value.</summary>
-    public bool IsSet { get; private init; }
+    public bool IsSet { get; }
 
     /// <summary>The value the field is set to; null clears it.</summary>
-    public T Value { get; private init; }
+    public T Value { get; }
+}
 
-    /// <summary>A field set to <paramref name="value"/>.</summary>
-    /// <param name="value">The new value; null clears the field.</param>
-    public static PatchValue<T> Set(T value) => new() { IsSet = true, Value = value };
+/// <summary>Creates <see cref="PatchValue{T}"/> fields.</summary>
+public static class PatchValue
+{
+    /// <summary>A field set to <paramref name="value"/>; null clears it.</summary>
+    /// <typeparam name="T">The field's type.</typeparam>
+    /// <param name="value">The new value.</param>
+    public static PatchValue<T> Set<T>(T value) => new(value);
 }
 
 /// <summary>The result of <see cref="EndpointOwnershipEditor.Merge"/>.</summary>

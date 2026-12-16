@@ -514,6 +514,13 @@ public partial class EndpointImplementation : IEndpointApiController
 
         if (!await _authorizationService.HasRoleAsync(AccessRole.Owner, endpointId))
         {
+            await _auditLogService.LogAuditAsync(
+                MessageAuditType.AlertSubscriptionCreated,
+                _context,
+                accessDenied: true,
+                data: EndpointAlertSubscriptionRules.AuditData(new AlertSubscriptionAudit(
+                    endpointId, null, body?.Type, body?.Frequency ?? 0, body?.EventTypes, body?.Url, EndpointAlertSubscriptionRules.UiChannel)),
+                endpointId: endpointId);
             return new ForbidResult();
         }
 
@@ -541,6 +548,22 @@ public partial class EndpointImplementation : IEndpointApiController
         {
             return new BadRequestObjectResult(
                 "The authenticated identity carries no name claim to record as the subscription owner.");
+        }
+
+        // Audited before the write, and not made when it cannot be audited. The store assigns the
+        // id, so the row has none.
+        try
+        {
+            await _auditLogService.LogRequiredAuditAsync(
+                MessageAuditType.AlertSubscriptionCreated,
+                _context,
+                data: EndpointAlertSubscriptionRules.AuditData(new AlertSubscriptionAudit(
+                    endpointId, null, string.Join(';', types), body.Frequency, body.EventTypes, body.Url, EndpointAlertSubscriptionRules.UiChannel)),
+                endpointId: endpointId);
+        }
+        catch (AuditUnavailableException)
+        {
+            return new ObjectResult("The change could not be audited, so it was not made.") { StatusCode = StatusCodes.Status503ServiceUnavailable };
         }
 
         var subscription = await _subscriptionStore.SubscribeToEndpointNotification(endpointId, body.Mail,
@@ -575,6 +598,13 @@ public partial class EndpointImplementation : IEndpointApiController
 
         if (!await _authorizationService.HasRoleAsync(AccessRole.Owner, endpointId))
         {
+            await _auditLogService.LogAuditAsync(
+                MessageAuditType.AlertSubscriptionDeleted,
+                _context,
+                accessDenied: true,
+                data: EndpointAlertSubscriptionRules.AuditData(new AlertSubscriptionAudit(
+                    endpointId, body?.Id, null, 0, null, null, EndpointAlertSubscriptionRules.UiChannel)),
+                endpointId: endpointId);
             return new ForbidResult();
         }
 
@@ -607,8 +637,28 @@ public partial class EndpointImplementation : IEndpointApiController
                 && string.Equals(subscription.AuthorId, c, StringComparison.OrdinalIgnoreCase));
             if (!isOwner)
             {
+                await _auditLogService.LogAuditAsync(
+                    MessageAuditType.AlertSubscriptionDeleted,
+                    _context,
+                    accessDenied: true,
+                    data: SubscriptionAuditData(endpointId, subscription),
+                    endpointId: endpointId);
                 return new ForbidResult();
             }
+        }
+
+        // Audited before the delete, and not made when it cannot be audited.
+        try
+        {
+            await _auditLogService.LogRequiredAuditAsync(
+                MessageAuditType.AlertSubscriptionDeleted,
+                _context,
+                data: SubscriptionAuditData(endpointId, subscription),
+                endpointId: endpointId);
+        }
+        catch (AuditUnavailableException)
+        {
+            return new ObjectResult("The change could not be audited, so it was not made.") { StatusCode = StatusCodes.Status503ServiceUnavailable };
         }
 
         var success = await _subscriptionStore.DeleteSubscription(subscription.Id);
@@ -618,6 +668,12 @@ public partial class EndpointImplementation : IEndpointApiController
 
         return new BadRequestResult();
     }
+
+    /// <summary>The audit data of a stored subscription: its URL's scheme and host only, never its mail address.</summary>
+    private static string SubscriptionAuditData(string endpointId, NimBus.MessageStore.States.EndpointSubscription subscription)
+        => EndpointAlertSubscriptionRules.AuditData(new AlertSubscriptionAudit(
+            endpointId, subscription.Id, subscription.Type, subscription.Frequency, subscription.EventTypes,
+            subscription.Url, EndpointAlertSubscriptionRules.UiChannel));
 
     async Task<ActionResult<IEnumerable<EndpointSubscription>>> IEndpointApiController.GetEndpointSubscribeAsync(
         string endpointId)
@@ -1032,20 +1088,20 @@ public partial class EndpointImplementation : IEndpointApiController
     /// <summary>The REST body as a patch that sets every ownership field: a missing field is cleared.</summary>
     private static EndpointOwnershipPatch FullReplacement(Metadata body) => new()
     {
-        Owner = PatchValue<string?>.Set(body.EndpointOwner),
-        Team = PatchValue<string?>.Set(body.EndpointOwnerTeam),
-        Email = PatchValue<string?>.Set(body.EndpointOwnerEmail),
-        TechnicalContacts = PatchValue<IReadOnlyList<TechnicalContact>?>.Set(body.TechnicalContacts?
+        Owner = PatchValue.Set<string?>(body.EndpointOwner),
+        Team = PatchValue.Set<string?>(body.EndpointOwnerTeam),
+        Email = PatchValue.Set<string?>(body.EndpointOwnerEmail),
+        TechnicalContacts = PatchValue.Set<IReadOnlyList<TechnicalContact>?>(body.TechnicalContacts?
             .Select(c => c is null ? null! : new TechnicalContact { Name = c.Name, Email = c.Email })
             .ToList()),
-        SourceSystem = PatchValue<string?>.Set(body.SourceSystem),
-        RepositoryUrl = PatchValue<string?>.Set(body.RepositoryUrl),
-        TicketLinkTemplate = PatchValue<string?>.Set(body.TicketLinkTemplate),
-        AdapterMcpUrl = PatchValue<string?>.Set(body.AdapterMcpUrl),
-        RecordBindings = PatchValue<IReadOnlyList<RecordBinding>?>.Set(body.RecordBindings?
+        SourceSystem = PatchValue.Set<string?>(body.SourceSystem),
+        RepositoryUrl = PatchValue.Set<string?>(body.RepositoryUrl),
+        TicketLinkTemplate = PatchValue.Set<string?>(body.TicketLinkTemplate),
+        AdapterMcpUrl = PatchValue.Set<string?>(body.AdapterMcpUrl),
+        RecordBindings = PatchValue.Set<IReadOnlyList<RecordBinding>?>(body.RecordBindings?
             .Select(b => b is null ? null! : new RecordBinding { EventTypeId = b.EventTypeId, PayloadPath = b.PayloadPath, Entity = b.Entity })
             .ToList()),
-        CorrectionSettings = PatchValue<IReadOnlyList<CorrectionSetting>?>.Set(body.CorrectionSettings?
+        CorrectionSettings = PatchValue.Set<IReadOnlyList<CorrectionSetting>?>(body.CorrectionSettings?
             .Select(s => s is null ? null! : new CorrectionSetting
             {
                 EventTypeId = s.EventTypeId,
@@ -1054,7 +1110,7 @@ public partial class EndpointImplementation : IEndpointApiController
                 EvidenceField = s.EvidenceField,
             })
             .ToList()),
-        ApprovalExpiryHours = PatchValue<int?>.Set(body.ApprovalExpiryHours),
+        ApprovalExpiryHours = PatchValue.Set<int?>(body.ApprovalExpiryHours),
     };
 
     private async Task SetSubscriptionStatusMetadata(EndpointMetadata metadata)

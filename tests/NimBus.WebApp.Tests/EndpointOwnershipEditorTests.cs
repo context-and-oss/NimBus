@@ -39,7 +39,7 @@ public sealed class EndpointOwnershipEditorTests
     [TestMethod]
     public void A_field_left_out_keeps_the_stored_value()
     {
-        var merge = EndpointOwnershipEditor.Merge(Endpoint, Stored(), new EndpointOwnershipPatch { Team = PatchValue<string?>.Set("New team") });
+        var merge = EndpointOwnershipEditor.Merge(Endpoint, Stored(), new EndpointOwnershipPatch { Team = PatchValue.Set<string?>("New team") });
 
         Assert.AreEqual("Owner", merge.Merged.EndpointOwner);
         Assert.AreEqual("New team", merge.Merged.EndpointOwnerTeam);
@@ -54,8 +54,8 @@ public sealed class EndpointOwnershipEditorTests
     {
         var merge = EndpointOwnershipEditor.Merge(Endpoint, Stored(), new EndpointOwnershipPatch
         {
-            SourceSystem = PatchValue<string?>.Set(null),
-            ApprovalExpiryHours = PatchValue<int?>.Set(null),
+            SourceSystem = PatchValue.Set<string?>(null),
+            ApprovalExpiryHours = PatchValue.Set<int?>(null),
         });
 
         Assert.IsNull(merge.Merged.SourceSystem);
@@ -68,7 +68,7 @@ public sealed class EndpointOwnershipEditorTests
     {
         var merge = EndpointOwnershipEditor.Merge(Endpoint, Stored(), new EndpointOwnershipPatch
         {
-            TechnicalContacts = PatchValue<IReadOnlyList<TechnicalContact>?>.Set([new TechnicalContact { Name = "C", Email = "c@example.com" }]),
+            TechnicalContacts = PatchValue.Set<IReadOnlyList<TechnicalContact>?>([new TechnicalContact { Name = "C", Email = "c@example.com" }]),
         });
 
         Assert.AreEqual(1, merge.Merged.TechnicalContacts!.Count);
@@ -80,7 +80,7 @@ public sealed class EndpointOwnershipEditorTests
     {
         var stored = Stored();
 
-        var merged = EndpointOwnershipEditor.Merge(Endpoint, stored, new EndpointOwnershipPatch { Owner = PatchValue<string?>.Set("Other") }).Merged;
+        var merged = EndpointOwnershipEditor.Merge(Endpoint, stored, new EndpointOwnershipPatch { Owner = PatchValue.Set<string?>("Other") }).Merged;
 
         Assert.AreEqual(true, merged.IsHeartbeatEnabled);
         Assert.AreEqual(HeartbeatStatus.On, merged.EndpointHeartbeatStatus);
@@ -109,7 +109,7 @@ public sealed class EndpointOwnershipEditorTests
     [TestMethod]
     public void An_empty_patch_is_unchanged()
     {
-        var merge = EndpointOwnershipEditor.Merge(Endpoint, Stored(), new EndpointOwnershipPatch { Owner = PatchValue<string?>.Set("Owner") });
+        var merge = EndpointOwnershipEditor.Merge(Endpoint, Stored(), new EndpointOwnershipPatch { Owner = PatchValue.Set<string?>("Owner") });
 
         Assert.IsTrue(merge.Unchanged);
         Assert.AreEqual(0, merge.Changed.Count);
@@ -118,7 +118,7 @@ public sealed class EndpointOwnershipEditorTests
     [TestMethod]
     public void Merging_onto_nothing_stored_starts_an_empty_record()
     {
-        var merge = EndpointOwnershipEditor.Merge(Endpoint, null, new EndpointOwnershipPatch { Owner = PatchValue<string?>.Set("Owner") });
+        var merge = EndpointOwnershipEditor.Merge(Endpoint, null, new EndpointOwnershipPatch { Owner = PatchValue.Set<string?>("Owner") });
 
         Assert.AreEqual(Endpoint, merge.Merged.EndpointId);
         Assert.AreEqual("Owner", merge.Merged.EndpointOwner);
@@ -157,7 +157,7 @@ public sealed class EndpointOwnershipEditorTests
         var editor = new EndpointOwnershipEditor(new OwnershipPlatform());
         var stored = Stored();
         stored.CorrectionSettings = [new CorrectionSetting { EventTypeId = "UnknownHere", PayloadPath = "$.Field" }];
-        var merged = EndpointOwnershipEditor.Merge(Endpoint, stored, new EndpointOwnershipPatch { Owner = PatchValue<string?>.Set("Other") }).Merged;
+        var merged = EndpointOwnershipEditor.Merge(Endpoint, stored, new EndpointOwnershipPatch { Owner = PatchValue.Set<string?>("Other") }).Merged;
 
         Assert.IsNull(editor.Validate(merged, stored));
         Assert.IsNotNull(editor.Validate(merged, existing: null));
@@ -169,7 +169,7 @@ public sealed class EndpointOwnershipEditorTests
         var editor = new EndpointOwnershipEditor(new OwnershipPlatform());
         var merged = EndpointOwnershipEditor.Merge(Endpoint, Stored(), new EndpointOwnershipPatch
         {
-            ApprovalExpiryHours = PatchValue<int?>.Set(721),
+            ApprovalExpiryHours = PatchValue.Set<int?>(721),
         }).Merged;
 
         Assert.AreEqual(
