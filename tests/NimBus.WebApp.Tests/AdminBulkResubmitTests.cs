@@ -352,6 +352,47 @@ public sealed class AdminBulkResubmitTests
     }
 
     [TestMethod]
+    public async Task Bulk_resubmit_stops_starting_rows_as_soon_as_the_request_is_cancelled()
+    {
+        // CancelAsync marks the request token cancelled at once but runs its callbacks later, on
+        // the thread pool, and the linked source that gates the rows is cancelled by one of those
+        // callbacks. The callback registered here runs first (callbacks run newest first) and
+        // holds the thread until the run returns, which is the slow-runner timing that let every
+        // row start in CI. Rows must stop on the request token itself.
+        var harness = BulkResubmitHarness.Create(Endpoint);
+        var oldTime = DateTime.UtcNow.AddMinutes(-25);
+        for (var i = 0; i < 20; i++)
+            await harness.SeedFailedAsync($"evt-{i:D2}", updatedAt: oldTime.AddSeconds(-i));
+
+        using var request = new System.Threading.CancellationTokenSource();
+        using var runReturned = new ManualResetEventSlim();
+        string? cancelledIn = null;
+        harness.OnBeforeLookup = eventId =>
+        {
+            if (Interlocked.CompareExchange(ref cancelledIn, eventId, null) == null)
+            {
+                request.Token.Register(() => runReturned.Wait(TimeSpan.FromSeconds(10)));
+                _ = request.CancelAsync();
+            }
+
+            return Task.CompletedTask;
+        };
+
+        NimBus.WebApp.ManagementApi.BulkOperationResult result;
+        try
+        {
+            result = await harness.Sut.BulkResubmitFailedAsync(Endpoint, request.Token);
+        }
+        finally
+        {
+            runReturned.Set();
+        }
+
+        Assert.IsTrue(result.Processed is > 0 and <= 5, $"Processed {result.Processed}: only the rows already started may finish.");
+        Assert.AreEqual(result.Processed, harness.Timeline.Count(entry => entry.StartsWith("lookup:", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
     public async Task Bulk_resubmit_cancelled_before_any_row_starts_processes_nothing()
     {
         var harness = BulkResubmitHarness.Create(Endpoint);
