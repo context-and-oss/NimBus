@@ -111,7 +111,10 @@ public partial class AdminService
 
             try
             {
-                if (startCts.IsCancellationRequested)
+                // The request token is checked directly as well: CancelAsync marks it cancelled at
+                // once but cancels the linked startCts later, from a callback, and rows that start
+                // in between would ignore the request.
+                if (startCts.IsCancellationRequested || cancellationToken.IsCancellationRequested)
                     return;
 
                 // The row has started: from here on it runs to the end and is counted.
