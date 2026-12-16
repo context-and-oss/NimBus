@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Mvc;
 using NimBus.MessageStore;
 using NimBus.MessageStore.States;
+using NimBus.WebApp.Mcp;
+using NimBus.WebApp.Mcp.Access;
 using NimBus.WebApp.Services;
 using NimBus.WebApp.Services.Approvals;
 using Api = NimBus.WebApp.ManagementApi;
@@ -22,18 +24,43 @@ public class ApprovalsImplementation : Api.IApprovalsApiController
     private readonly IEndpointAuthorizationService _authorization;
     private readonly IAuditLogService _audit;
     private readonly HttpContext _context;
+    private readonly McpOperatorRuntime _mcpRuntime;
+    private readonly IMcpAccessPolicyProvider? _mcpPolicies;
 
     /// <summary>Creates the implementation for one request.</summary>
+    /// <param name="approvals">The approval requests.</param>
+    /// <param name="authorization">The caller's endpoint roles.</param>
+    /// <param name="audit">The audit log.</param>
+    /// <param name="accessor">The current request.</param>
+    /// <param name="mcpRuntime">Whether the deployment serves <c>/mcp</c>.</param>
+    /// <param name="mcpPolicies">The site Owner's MCP access policy; none when the deployment doesn't serve <c>/mcp</c>.</param>
     public ApprovalsImplementation(
         ApprovalRequestService approvals,
         IEndpointAuthorizationService authorization,
         IAuditLogService audit,
-        IHttpContextAccessor accessor)
+        IHttpContextAccessor accessor,
+        McpOperatorRuntime mcpRuntime,
+        IEnumerable<IMcpAccessPolicyProvider> mcpPolicies)
     {
+        ArgumentNullException.ThrowIfNull(accessor);
+        ArgumentNullException.ThrowIfNull(mcpRuntime);
+        ArgumentNullException.ThrowIfNull(mcpPolicies);
         _approvals = approvals;
         _authorization = authorization;
         _audit = audit;
         _context = accessor.HttpContext!;
+        _mcpRuntime = mcpRuntime;
+        _mcpPolicies = mcpPolicies.FirstOrDefault();
+    }
+
+    // Approval requests are filed only over the operator MCP endpoint, so it is on when the
+    // deployment serves /mcp and the site Owner's policy has it enabled.
+    private async Task<bool> McpEnabledAsync()
+    {
+        if (_mcpRuntime.Mode == McpAuthenticationMode.Disabled || _mcpPolicies is null)
+            return false;
+        var policy = await _mcpPolicies.GetAsync();
+        return policy?.Enabled == true;
     }
 
     /// <inheritdoc />
@@ -62,6 +89,7 @@ public class ApprovalsImplementation : Api.IApprovalsApiController
         {
             Items = listed.Select(Summary).ToList(),
             Pending = pending.Count,
+            McpEnabled = await McpEnabledAsync(),
         };
     }
 

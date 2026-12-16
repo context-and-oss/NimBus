@@ -9411,6 +9411,9 @@ components:
           type: integer
           format: int32
           description: The pending requests on the endpoints the caller may act on, whatever state was asked for.
+        mcpEnabled:
+          type: boolean
+          description: Whether the operator MCP endpoint is on, the only way approval requests are filed. True when the deployment serves /mcp and the site Owner's MCP access is enabled. The Web UI shows the Approvals page only then.
     ApprovalSummary:
       title: ApprovalSummary
       type: object

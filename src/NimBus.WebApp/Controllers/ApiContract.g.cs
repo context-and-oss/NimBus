@@ -24034,6 +24034,7 @@ namespace NimBus.WebApp.ManagementApi
     {
         private System.Collections.Generic.List<ApprovalSummary> _items;
         private int _pending;
+        private bool _mcpEnabled;
 
         [Newtonsoft.Json.JsonProperty("items", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public System.Collections.Generic.List<ApprovalSummary> Items    {
@@ -24059,6 +24060,22 @@ namespace NimBus.WebApp.ManagementApi
                 if (_pending != value)
                 {
                     _pending = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Whether the operator MCP endpoint is on, the only way approval requests are filed. True when the deployment serves /mcp and the site Owner's MCP access is enabled. The Web UI shows the Approvals page only then.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("mcpEnabled", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool McpEnabled    {
+            get { return _mcpEnabled; }
+            set
+            {
+                if (_mcpEnabled != value)
+                {
+                    _mcpEnabled = value;
                     RaisePropertyChanged();
                 }
             }
