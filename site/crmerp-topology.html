@@ -1,101 +1,146 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CRM/ERP sample topology</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
-<style>
-:root{color-scheme:light dark;
---bg:light-dark(#eef1f5,#0d1015);--card:light-dark(#ffffff,#161a21);--ink:light-dark(#172033,#e6e9ef);--mut:light-dark(#5b6478,#9aa3b5);--line:light-dark(#dde2ea,#2a303b);
---src:light-dark(#eef4ff,#132036);--srcS:light-dark(#c9dafb,#2c4470);--srcH:light-dark(#1d4ed8,#8fb4ff);
---top:light-dark(#fff5e8,#271c10);--topS:light-dark(#f2cf9f,#5e4321);--topH:light-dark(#b45309,#f5b971);
---rcv:light-dark(#f4effe,#1f1636);--rcvS:light-dark(#d8c7fb,#4d3a7c);--rcvH:light-dark(#6d28d9,#c4a8ff);
---tgt:light-dark(#e9f7f1,#0f241d);--tgtS:light-dark(#bde5d5,#24533f);--tgtH:light-dark(#047857,#6fd8b0);
---aud:light-dark(#f3f5f8,#151920);--audS:light-dark(#b9c2d0,#3a4352);--audH:light-dark(#334155,#cbd5e1);
---red:light-dark(#b91c1c,#ff8a8a);--box:light-dark(#ffffff,#1b2029)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
-*{box-sizing:border-box;min-width:0}
-html,body{margin:0}
-body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
-code,.mono{font-family:"JetBrains Mono",ui-monospace,Consolas,monospace}
-code{overflow-wrap:anywhere;font-size:.86em;background:light-dark(#f1f3f7,#222833);border:1px solid var(--line);border-radius:5px;padding:1px 5px}
-main{max-width:1560px;margin:0 auto;padding:16px max(16px,2vw) 40px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
-header{padding:22px 24px 16px;border-bottom:1px solid var(--line)}
-h1{margin:0;font-size:clamp(24px,2.6vw,34px);line-height:1.1;font-weight:700}
-.sub{margin:8px 0 14px;color:var(--mut);font-size:16px}
-.pills{display:flex;flex-wrap:wrap;gap:8px}
-.pill{border-radius:999px;padding:5px 13px;font-size:14px;font-weight:600;border:1px solid}
-.p1{color:var(--rcvH);background:var(--rcv);border-color:var(--rcvS)}
-.p2{color:var(--topH);background:var(--top);border-color:var(--topS)}
-.p3{color:var(--red);background:light-dark(#fff1f1,#2a1214);border-color:light-dark(#f5c2c2,#6b2a2e)}
-.bar{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 24px;padding:12px 24px;color:var(--mut);font-size:15px;border-bottom:1px solid var(--line)}
-.scroll{overflow-x:auto}
-figure{margin:0;padding:12px 12px 4px}
-svg{display:block;width:100%;min-width:1320px;height:auto}
-figcaption{color:var(--mut);font-size:14px;padding:6px 14px 14px;max-width:110ch}
-.lane{stroke-width:1.2}
-.l-src{fill:var(--src);stroke:var(--srcS)}.l-top{fill:var(--top);stroke:var(--topS)}.l-rcv{fill:var(--rcv);stroke:var(--rcvS)}.l-tgt{fill:var(--tgt);stroke:var(--tgtS)}
-.l-aud{fill:var(--aud);stroke:var(--audS);stroke-dasharray:7 5}
-.lh{font:700 14px Inter,system-ui,sans-serif;text-anchor:middle}
-.h-src{fill:var(--srcH)}.h-top{fill:var(--topH)}.h-rcv{fill:var(--rcvH)}.h-tgt{fill:var(--tgtH)}.h-aud{fill:var(--audH)}
-.node{cursor:pointer;outline:none}
-.node rect.b{fill:var(--box);stroke-width:1.6}
-.node.src rect.b{stroke:var(--srcH)}.node.top rect.b{stroke:var(--topH)}.node.fwd rect.b{stroke:var(--topS);stroke-width:1.4}
-.node.rcv rect.b{stroke:var(--rcvH)}.node.tgt rect.b{stroke:var(--tgtH)}.node.aud rect.b{stroke:var(--audH)}
-.node:hover rect.b,.node:focus-visible rect.b{stroke-width:2.6}
-.node.on rect.b{stroke-width:3.2;filter:drop-shadow(0 2px 6px rgb(0 0 0/.18))}
-.node text{white-space:pre;fill:var(--ink);font:12.5px Inter,system-ui,sans-serif}
-.node .tag{font-size:12px;font-weight:600}
-.src .tag{fill:var(--srcH)}.top .tag,.fwd .tag{fill:var(--topH)}.rcv .tag{fill:var(--rcvH)}.tgt .tag{fill:var(--tgtH)}.aud .tag{fill:var(--audH)}
-.node .ttl{font-size:16px;font-weight:700}
-.node .m{font-family:"JetBrains Mono",ui-monospace,Consolas,monospace;font-size:12px}
-.node .mu{fill:var(--mut)}
-.node .em{font-weight:600}
-.node .warn{fill:var(--red);font-weight:600}
-.ar{fill:none;stroke:light-dark(#2f5aa8,#7aa2e8);stroke-width:2}
-.ar.or{stroke:light-dark(#c2650f,#f0a85a)}
-.ar.pu{stroke:var(--rcvH);stroke-dasharray:6 4}
-.ar.te{stroke:var(--tgtH);stroke-dasharray:6 4}
-.ar.gr{stroke:var(--audH);stroke-dasharray:6 4}
-.al{font:600 12px Inter,system-ui,sans-serif}
-.al.or{fill:var(--topH)}.al.pu{fill:var(--rcvH)}.al.gr{fill:var(--audH)}.al.bl{fill:light-dark(#2f5aa8,#7aa2e8)}
-#det{padding:20px 24px 24px;border-top:1px solid var(--line)}
-#det h2{margin:2px 0 6px;font-size:24px;line-height:1.15}
-#det .k{font-size:14px;font-weight:600}
-#det p{margin:0 0 14px;max-width:80ch}
-dl{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr);gap:8px 18px;margin:0}
-dt{color:var(--mut);font-size:14px;padding-top:2px}
-dd{margin:0}
-@media(max-width:640px){dl{grid-template-columns:minmax(0,1fr)}dt{padding-top:6px}}
-.hint{color:var(--mut);font-size:14px;margin-top:16px}
-@media(prefers-reduced-motion:no-preference){.node rect.b{transition:stroke-width .12s}}
-</style>
-</head>
-<body>
-<main>
-<div class="card">
-<header>
-<h1>NimBus CRM/ERP sample: Service Bus topology</h1>
-<p class="sub">crm-api / erp-api publish → endpoint topics → filtered auto-forward per consumer → session-ordered adapters → target APIs, with the Resolver audit and deferred recovery on every topic</p>
-<div class="pills">
-<span class="pill p1">Sessions on every endpoint subscription</span>
-<span class="pill p2">LockDuration 30 s · MaxDeliveryCount 10 · lock renewal up to 5 min</span>
-<span class="pill p3">Forward only original publishes: EventRequest AND From IS NULL</span>
-</div>
-</header>
-<div class="bar"><span>Click any box in the diagram to inspect its subscriptions, filters, event types and receiver settings below.</span><span>Hosting: Aspire locally (NimBus Service Bus emulator + SQL Server) · Azure Container Apps in Azure</span></div>
-<div class="scroll">
-<figure>
-<svg id="dia" viewBox="0 0 1500 1130" role="img" aria-label="Topology of the CRM/ERP sample: CRM, ERP and PartnerPortal publish to endpoint topics; forward subscriptions copy each event to its consumers' topics; session-ordered adapters call the target APIs; every topic also forwards a copy to the Resolver, which records it in the message store that nimbus-ops reads."></svg>
-<figcaption>A forward subscription matches only original publishes of its event types and auto-forwards a copy to the consumer's own topic, where the consumer's session subscription (<code>user.To = '&lt;endpoint&gt;'</code>) hands it to the adapter. Sessions are keyed by each event's <code>[SessionKey]</code>: <code>AccountId</code>, <code>ContactId</code> or <code>LeadId</code>, so events for one account or contact are processed in order and a failure blocks only that session.</figcaption>
-</figure>
-</div>
-<section id="det" aria-live="polite"></section>
-</div>
-</main>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CRM/ERP sample topology — NimBus</title>
+    <meta
+      name="description"
+      content="Every Service Bus topic, forward subscription, session-ordered receiver and target in the NimBus CRM/ERP sample, with each box's filters, event types and receiver settings."
+    />
+    <link rel="stylesheet" href="overview.css" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="NimBus" />
+    <meta property="og:title" content="CRM/ERP sample topology — NimBus" />
+    <meta property="og:description" content="Every Service Bus topic, forward subscription, session-ordered receiver and target in the NimBus CRM/ERP sample." />
+    <meta property="og:url" content="https://context-and-oss.github.io/NimBus/crmerp-topology.html" />
+    <meta property="og:image" content="https://context-and-oss.github.io/NimBus/social-card.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="NimBus: keep integrations in order, recover when they fail" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <style>
+      .topo{--card:#fff;--ink2:#172033;--mut:#5b6478;--line:#dde2ea;
+        --src:#eef4ff;--srcS:#c9dafb;--srcH:#1d4ed8;--top:#fff5e8;--topS:#f2cf9f;--topH:#b45309;
+        --rcv:#f4effe;--rcvS:#d8c7fb;--rcvH:#6d28d9;--tgt:#e9f7f1;--tgtS:#bde5d5;--tgtH:#047857;
+        --aud:#f3f5f8;--audS:#b9c2d0;--audH:#334155;--red:#b91c1c;--box:#fff;--blue:#2f5aa8;--orange:#c2650f;
+        width:min(1500px,96%);margin:0 auto;padding:28px 0 56px}
+      .topo *{box-sizing:border-box;min-width:0}
+      .pills{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+      .pill{border-radius:999px;padding:5px 13px;font-size:.9rem;font-weight:600;border:1px solid}
+      .p1{color:#6d28d9;background:#f4effe;border-color:#d8c7fb}
+      .p2{color:#b45309;background:#fff5e8;border-color:#f2cf9f}
+      .p3{color:#b91c1c;background:#fff1f1;border-color:#f5c2c2}
+      .tcard{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;color:var(--ink2)}
+      .topo .bar{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 24px;padding:12px 20px;color:var(--mut);font-size:.95rem;border-bottom:1px solid var(--line)}
+      .topo .scroll{overflow-x:auto}
+      .topo figure{margin:0;padding:12px 12px 4px}
+      .topo svg{display:block;width:100%;min-width:1320px;height:auto}
+      .topo figcaption{color:var(--mut);font-size:.9rem;padding:6px 14px 14px;max-width:110ch;margin:0;text-align:left}
+      .topo code{overflow-wrap:anywhere}
+      .lane{stroke-width:1.2}
+      .l-src{fill:var(--src);stroke:var(--srcS)}.l-top{fill:var(--top);stroke:var(--topS)}.l-rcv{fill:var(--rcv);stroke:var(--rcvS)}.l-tgt{fill:var(--tgt);stroke:var(--tgtS)}
+      .l-aud{fill:var(--aud);stroke:var(--audS);stroke-dasharray:7 5}
+      .lh{font:700 14px system-ui,-apple-system,"Segoe UI",sans-serif;text-anchor:middle}
+      .h-src{fill:var(--srcH)}.h-top{fill:var(--topH)}.h-rcv{fill:var(--rcvH)}.h-tgt{fill:var(--tgtH)}.h-aud{fill:var(--audH)}
+      .node{cursor:pointer;outline:none}
+      .node rect.b{fill:var(--box);stroke-width:1.6}
+      .node.src rect.b{stroke:var(--srcH)}.node.top rect.b{stroke:var(--topH)}.node.fwd rect.b{stroke:var(--topS);stroke-width:1.4}
+      .node.rcv rect.b{stroke:var(--rcvH)}.node.tgt rect.b{stroke:var(--tgtH)}.node.aud rect.b{stroke:var(--audH)}
+      .node:hover rect.b,.node:focus-visible rect.b{stroke-width:2.6}
+      .node.on rect.b{stroke-width:3.2;filter:drop-shadow(0 2px 6px rgb(0 0 0/.18))}
+      .node text{white-space:pre;fill:var(--ink2);font:12.5px system-ui,-apple-system,"Segoe UI",sans-serif}
+      .node .tag{font-size:12px;font-weight:600}
+      .src .tag{fill:var(--srcH)}.top .tag,.fwd .tag{fill:var(--topH)}.rcv .tag{fill:var(--rcvH)}.tgt .tag{fill:var(--tgtH)}.aud .tag{fill:var(--audH)}
+      .node .ttl{font-size:16px;font-weight:700}
+      .node .m{font-family:Consolas,ui-monospace,monospace;font-size:12px}
+      .node .mu{fill:var(--mut)}
+      .node .em{font-weight:600}
+      .node .warn{fill:var(--red);font-weight:600}
+      .ar{fill:none;stroke:var(--blue);stroke-width:2}
+      .ar.or{stroke:var(--orange)}
+      .ar.pu{stroke:var(--rcvH);stroke-dasharray:6 4}
+      .ar.te{stroke:var(--tgtH);stroke-dasharray:6 4}
+      .ar.gr{stroke:var(--audH);stroke-dasharray:6 4}
+      .al{font:600 12px system-ui,-apple-system,"Segoe UI",sans-serif}
+      .al.gr{fill:var(--audH)}
+      #det{padding:20px 24px 24px;border-top:1px solid var(--line)}
+      #det h2{margin:2px 0 6px;font-size:1.5rem;line-height:1.15;letter-spacing:0}
+      #det .k{font-size:.9rem;font-weight:600}
+      #det p{margin:0 0 14px;max-width:80ch}
+      #det dl{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr);gap:8px 18px;margin:0}
+      #det dt{color:var(--mut);font-size:.9rem;padding-top:2px}
+      #det dd{margin:0}
+      @media(max-width:640px){#det dl{grid-template-columns:minmax(0,1fr)}#det dt{padding-top:6px}}
+      .hint{color:var(--mut);font-size:.9rem;margin-top:16px}
+      @media(prefers-reduced-motion:no-preference){.node rect.b{transition:stroke-width .12s}}
+    </style>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <nav aria-label="Main navigation">
+      <div class="wrap">
+        <a class="brand" href="./"><img src="favicon.svg" width="32" height="32" alt="" />NimBus</a>
+        <div class="links">
+          <a href="./#use-cases">Use cases</a>
+          <a href="platform.html">How it works</a>
+          <a href="features.html">Features</a>
+          <a href="./#agents">Agents</a>
+          <a href="docs/">Docs</a>
+        </div>
+        <div class="tools">
+          <a href="https://github.com/context-and-oss/NimBus">GitHub <span aria-hidden="true">↗</span></a>
+          <a class="button" href="getting-started.html">Try locally</a>
+        </div>
+      </div>
+    </nav>
+    <main id="main">
+      <header class="compact">
+        <div class="wrap">
+          <div class="eyebrow">CRM/ERP sample</div>
+          <h1>Every topic, forward and session receiver in the sample.</h1>
+          <p>
+            crm-api and erp-api publish to their endpoint topics, forward
+            subscriptions copy each event to its consumers, session-ordered
+            adapters call the target APIs, and every topic also feeds the
+            Resolver's audit trail and deferred recovery.
+          </p>
+          <div class="pills">
+            <span class="pill p1">Sessions on every endpoint subscription</span>
+            <span class="pill p2">LockDuration 30 s · MaxDeliveryCount 10 · lock renewal up to 5 min</span>
+            <span class="pill p3">Forward only original publishes: EventRequest AND From IS NULL</span>
+          </div>
+        </div>
+      </header>
+      <div class="topo">
+        <div class="tcard">
+          <div class="bar"><span>Click any box in the diagram to inspect its subscriptions, filters, event types and receiver settings below.</span><span>Hosting: Aspire locally (NimBus Service Bus emulator + SQL Server) · Azure Container Apps in Azure. <a href="getting-started.html#sample">Run the sample</a></span></div>
+          <div class="scroll">
+            <figure>
+              <svg id="dia" viewBox="0 0 1500 1130" role="img" aria-label="Topology of the CRM/ERP sample: CRM, ERP and PartnerPortal publish to endpoint topics; forward subscriptions copy each event to its consumers' topics; session-ordered adapters call the target APIs; every topic also forwards a copy to the Resolver, which records it in the message store that nimbus-ops reads."></svg>
+              <figcaption>A forward subscription matches only original publishes of its event types and auto-forwards a copy to the consumer's own topic, where the consumer's session subscription (<code>user.To = '&lt;endpoint&gt;'</code>) hands it to the adapter. Sessions are keyed by each event's <code>[SessionKey]</code>: <code>AccountId</code>, <code>ContactId</code> or <code>LeadId</code>, so events for one account or contact are processed in order and a failure blocks only that session.</figcaption>
+            </figure>
+          </div>
+          <div id="det" aria-live="polite"></div>
+        </div>
+      </div>
+    </main>
+    <footer>
+      <div class="wrap">
+        <span>NimBus · Open-source .NET integration on Azure Service Bus</span>
+        <div>
+          <a href="docs/"
+            >Documentation</a
+          ><a
+            href="docs/deployment"
+            >Deploy to Azure</a
+          ><a href="https://github.com/context-and-oss/NimBus/blob/master/LICENSE"
+            >MIT License</a
+          >
+        </div>
+      </div>
+    </footer>
 <script>
 {
 const N = [
@@ -264,7 +309,7 @@ const lanes = [
 const A = (d, c='') => `<path class="ar ${c}" d="${d}" marker-end="url(#ah${c||'b'})"/>`;
 const rowY = id => { const n = N.find(v => v.id === id); return n.y + n.h / 2; };
 
-let s = `<defs>${['b','or','pu','te','gr'].map(c => `<marker id="ah${c}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ar ${c==='b'?'':c}" style="stroke:none;fill:${c==='b'?'light-dark(#2f5aa8,#7aa2e8)':c==='or'?'light-dark(#c2650f,#f0a85a)':c==='pu'?'var(--rcvH)':c==='te'?'var(--tgtH)':'var(--audH)'}"/></marker>`).join('')}</defs>`;
+let s = `<defs>${['b','or','pu','te','gr'].map(c => `<marker id="ah${c}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ar ${c==='b'?'':c}" style="stroke:none;fill:${c==='b'?'var(--blue)':c==='or'?'var(--orange)':c==='pu'?'var(--rcvH)':c==='te'?'var(--tgtH)':'var(--audH)'}"/></marker>`).join('')}</defs>`;
 s += lanes.map(([l,h,x,y,w,hh,t]) => `<rect class="lane ${l}" x="${x}" y="${y}" width="${w}" height="${hh}" rx="14"/><text class="lh ${h}" x="${x+w/2}" y="${y+28}">${t}</text>`).join('');
 s += `<rect class="lane l-aud" x="10" y="828" width="1480" height="292" rx="14"/><text class="lh h-aud" x="880" y="858">Audit and recovery: the same platform subscriptions on every endpoint topic</text>`;
 
@@ -306,5 +351,5 @@ svg.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') 
 show('f-erp');
 }
 </script>
-</body>
+  </body>
 </html>
