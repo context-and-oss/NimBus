@@ -6,19 +6,18 @@ using NimBus.SDK.Hosting;
 namespace NimBus.SDK.Tests;
 
 /// <summary>
-/// Pins the receiver defaults an adapter gets when it sets nothing. An event without a session key
-/// gets a session of its own, so most sessions hold one message, and the processor keeps a drained
-/// session's slot for <see cref="NimBusReceiverOptions.SessionIdleTimeout"/> before it takes the
-/// next one. At the old 30 s that capped a receiver at about
-/// <c>MaxConcurrentSessions / 30 s</c>: 8 slots, roughly 0.3 messages per second.
+/// Pins the receiver defaults an adapter gets when it sets nothing. Changing a default changes
+/// what a published receiver does without a compile error, which the versioning policy reserves
+/// for a major version: the idle timeout stays 30 s until then, although 1 s suits the
+/// single-message sessions most adapters have.
 /// </summary>
 [TestClass]
 public sealed class NimBusReceiverOptionsDefaultsTests
 {
     [TestMethod]
-    public void A_drained_session_releases_its_slot_after_one_second()
+    public void A_drained_session_keeps_its_slot_for_30_seconds_until_the_next_major()
     {
-        Assert.AreEqual(TimeSpan.FromSeconds(1), new NimBusReceiverOptions().SessionIdleTimeout);
+        Assert.AreEqual(TimeSpan.FromSeconds(30), new NimBusReceiverOptions().SessionIdleTimeout);
     }
 
     [TestMethod]
