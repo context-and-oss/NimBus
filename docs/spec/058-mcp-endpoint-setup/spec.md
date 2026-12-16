@@ -1,6 +1,8 @@
 # Spec 058 — Endpoint setup over MCP
 
 Status: approved (2026-12-16) with the decisions in §14. Not implemented.
+2026-12-16: this spec is Phase 2 of [Spec 059](../059-agents-configure-nimbus/spec.md), which sets
+the wider direction for agents that configure NimBus; its decisions are unchanged.
 Baseline: master `5c69b00c`.
 Builds on [Spec 035](../035-mcp-operator-access/spec.md) (operator MCP),
 [Spec 037](../037-mcp-admin-access/spec.md) (MCP access policy),
