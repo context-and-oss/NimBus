@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CRM/ERP sample topology — NimBus</title>
+    <meta
+      name="description"
+      content="Every Service Bus topic, forward subscription, session-ordered receiver and target in the NimBus CRM/ERP sample, with each box's filters, event types and receiver settings."
+    />
+    <link rel="stylesheet" href="overview.css" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="NimBus" />
+    <meta property="og:title" content="CRM/ERP sample topology — NimBus" />
+    <meta property="og:description" content="Every Service Bus topic, forward subscription, session-ordered receiver and target in the NimBus CRM/ERP sample." />
+    <meta property="og:url" content="https://context-and-oss.github.io/NimBus/crmerp-topology.html" />
+    <meta property="og:image" content="https://context-and-oss.github.io/NimBus/social-card.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="NimBus: keep integrations in order, recover when they fail" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <style>
+      .topo{--card:#fff;--ink2:#172033;--mut:#5b6478;--line:#dde2ea;
+        --src:#eef4ff;--srcS:#c9dafb;--srcH:#1d4ed8;--top:#fff5e8;--topS:#f2cf9f;--topH:#b45309;
+        --rcv:#f4effe;--rcvS:#d8c7fb;--rcvH:#6d28d9;--tgt:#e9f7f1;--tgtS:#bde5d5;--tgtH:#047857;
+        --aud:#f3f5f8;--audS:#b9c2d0;--audH:#334155;--red:#b91c1c;--box:#fff;--blue:#2f5aa8;--orange:#c2650f;
+        width:min(1500px,96%);margin:0 auto;padding:28px 0 56px}
+      .topo *{box-sizing:border-box;min-width:0}
+      .pills{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+      .pill{border-radius:999px;padding:5px 13px;font-size:.9rem;font-weight:600;border:1px solid}
+      .p1{color:#6d28d9;background:#f4effe;border-color:#d8c7fb}
+      .p2{color:#b45309;background:#fff5e8;border-color:#f2cf9f}
+      .p3{color:#b91c1c;background:#fff1f1;border-color:#f5c2c2}
+      .tcard{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;color:var(--ink2)}
+      .topo .bar{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 24px;padding:12px 20px;color:var(--mut);font-size:.95rem;border-bottom:1px solid var(--line)}
+      .topo .scroll{overflow-x:auto}
+      .topo figure{margin:0;padding:12px 12px 4px}
+      .topo svg{display:block;width:100%;min-width:1320px;height:auto}
+      .topo figcaption{color:var(--mut);font-size:.9rem;padding:6px 14px 14px;max-width:110ch;margin:0;text-align:left}
+      .topo code{overflow-wrap:anywhere}
+      .lane{stroke-width:1.2}
+      .l-src{fill:var(--src);stroke:var(--srcS)}.l-top{fill:var(--top);stroke:var(--topS)}.l-rcv{fill:var(--rcv);stroke:var(--rcvS)}.l-tgt{fill:var(--tgt);stroke:var(--tgtS)}
+      .l-aud{fill:var(--aud);stroke:var(--audS);stroke-dasharray:7 5}
+      .lh{font:700 14px system-ui,-apple-system,"Segoe UI",sans-serif;text-anchor:middle}
+      .h-src{fill:var(--srcH)}.h-top{fill:var(--topH)}.h-rcv{fill:var(--rcvH)}.h-tgt{fill:var(--tgtH)}.h-aud{fill:var(--audH)}
+      .node{cursor:pointer;outline:none}
+      .node rect.b{fill:var(--box);stroke-width:1.6}
+      .node.src rect.b{stroke:var(--srcH)}.node.top rect.b{stroke:var(--topH)}.node.fwd rect.b{stroke:var(--topS);stroke-width:1.4}
+      .node.rcv rect.b{stroke:var(--rcvH)}.node.tgt rect.b{stroke:var(--tgtH)}.node.aud rect.b{stroke:var(--audH)}
+      .node:hover rect.b,.node:focus-visible rect.b{stroke-width:2.6}
+      .node.on rect.b{stroke-width:3.2;filter:drop-shadow(0 2px 6px rgb(0 0 0/.18))}
+      .node text{white-space:pre;fill:var(--ink2);font:12.5px system-ui,-apple-system,"Segoe UI",sans-serif}
+      .node .tag{font-size:12px;font-weight:600}
+      .src .tag{fill:var(--srcH)}.top .tag,.fwd .tag{fill:var(--topH)}.rcv .tag{fill:var(--rcvH)}.tgt .tag{fill:var(--tgtH)}.aud .tag{fill:var(--audH)}
+      .node .ttl{font-size:16px;font-weight:700}
+      .node .m{font-family:Consolas,ui-monospace,monospace;font-size:12px}
+      .node .mu{fill:var(--mut)}
+      .node .em{font-weight:600}
+      .node .warn{fill:var(--red);font-weight:600}
+      .ar{fill:none;stroke:var(--blue);stroke-width:2}
+      .ar.or{stroke:var(--orange)}
+      .ar.pu{stroke:var(--rcvH);stroke-dasharray:6 4}
+      .ar.te{stroke:var(--tgtH);stroke-dasharray:6 4}
+      .ar.gr{stroke:var(--audH);stroke-dasharray:6 4}
+      .al{font:600 12px system-ui,-apple-system,"Segoe UI",sans-serif}
+      .al.gr{fill:var(--audH)}
+      #det{padding:20px 24px 24px;border-top:1px solid var(--line)}
+      #det h2{margin:2px 0 6px;font-size:1.5rem;line-height:1.15;letter-spacing:0}
+      #det .k{font-size:.9rem;font-weight:600}
+      #det p{margin:0 0 14px;max-width:80ch}
+      #det dl{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr);gap:8px 18px;margin:0}
+      #det dt{color:var(--mut);font-size:.9rem;padding-top:2px}
+      #det dd{margin:0}
+      @media(max-width:640px){#det dl{grid-template-columns:minmax(0,1fr)}#det dt{padding-top:6px}}
+      .hint{color:var(--mut);font-size:.9rem;margin-top:16px}
+      @media(prefers-reduced-motion:no-preference){.node rect.b{transition:stroke-width .12s}}
+    </style>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <nav aria-label="Main navigation">
+      <div class="wrap">
+        <a class="brand" href="./"><img src="favicon.svg" width="32" height="32" alt="" />NimBus</a>
+        <div class="links">
+          <a href="./#use-cases">Use cases</a>
+          <a href="platform.html">How it works</a>
+          <a href="features.html">Features</a>
+          <a href="./#agents">Agents</a>
+          <a href="docs/">Docs</a>
+        </div>
+        <div class="tools">
+          <a href="https://github.com/context-and-oss/NimBus">GitHub <span aria-hidden="true">↗</span></a>
+          <a class="button" href="getting-started.html">Try locally</a>
+        </div>
+      </div>
+    </nav>
+    <main id="main">
+      <header class="compact">
+        <div class="wrap">
+          <div class="eyebrow">CRM/ERP sample</div>
+          <h1>Every topic, forward and session receiver in the sample.</h1>
+          <p>
+            crm-api and erp-api publish to their endpoint topics, forward
+            subscriptions copy each event to its consumers, session-ordered
+            adapters call the target APIs, and every topic also feeds the
+            Resolver's audit trail and deferred recovery.
+          </p>
+          <div class="pills">
+            <span class="pill p1">Sessions on every endpoint subscription</span>
+            <span class="pill p2">LockDuration 30 s · MaxDeliveryCount 10 · lock renewal up to 5 min</span>
+            <span class="pill p3">Forward only original publishes: EventRequest AND From IS NULL</span>
+          </div>
+        </div>
+      </header>
+      <div class="topo">
+        <div class="tcard">
+          <div class="bar"><span>Click any box in the diagram to inspect its subscriptions, filters, event types and receiver settings below.</span><span>Hosting: Aspire locally (NimBus Service Bus emulator + SQL Server) · Azure Container Apps in Azure. <a href="getting-started.html#sample">Run the sample</a></span></div>
+          <div class="scroll">
+            <figure>
+              <svg id="dia" viewBox="0 0 1500 1130" role="img" aria-label="Topology of the CRM/ERP sample: CRM, ERP and PartnerPortal publish to endpoint topics; forward subscriptions copy each event to its consumers' topics; session-ordered adapters call the target APIs; every topic also forwards a copy to the Resolver, which records it in the message store that nimbus-ops reads."></svg>
+              <figcaption>A forward subscription matches only original publishes of its event types and auto-forwards a copy to the consumer's own topic, where the consumer's session subscription (<code>user.To = '&lt;endpoint&gt;'</code>) hands it to the adapter. Sessions are keyed by each event's <code>[SessionKey]</code>: <code>AccountId</code>, <code>ContactId</code> or <code>LeadId</code>, so events for one account or contact are processed in order and a failure blocks only that session.</figcaption>
+            </figure>
+          </div>
+          <div id="det" aria-live="polite"></div>
+        </div>
+      </div>
+    </main>
+    <footer>
+      <div class="wrap">
+        <span>NimBus · Open-source .NET integration on Azure Service Bus</span>
+        <div>
+          <a href="docs/"
+            >Documentation</a
+          ><a
+            href="docs/deployment"
+            >Deploy to Azure</a
+          ><a href="https://github.com/context-and-oss/NimBus/blob/master/LICENSE"
+            >MIT License</a
+          >
+        </div>
+      </div>
+    </footer>
+<script>
+{
+const N = [
+ // Sources
+ {id:'crm',k:'src',x:24,y:96,w:212,h:290,tag:'System A · direct publish',t:'CRM',l:[
+  ['crm-web (Vite SPA) → crm-api'],['Publishes straight to Service Bus'],['after its own DB write'],[''],
+  ['Events','em'],['CrmAccount* · CrmContact*','m'],['Created, Updated, Deleted'],[''],
+  ['Request and command','em'],['ErpCreditCheckRequested','m'],['PlaceCustomerOnCreditHold','m'],[''],['session = AccountId / ContactId','mu']]},
+ {id:'erp',k:'src',x:24,y:512,w:212,h:210,tag:'System B · transactional outbox',t:'ERP',l:[
+  ['erp-web (Vite SPA) → erp-api'],['Entity + outbox row in one SQL'],['transaction; dispatcher polls 1 s'],
+  ['Sends CloudEvents 1.0 (binary)'],[''],['ErpCustomer* · ErpContact*','m'],['Created, Updated, Deleted'],['nimbus.OutboxMessages','m mu']]},
+ {id:'partner',k:'src',x:24,y:736,w:212,h:66,tag:'External · no NimBus packages',t:'PartnerPortal',l:[]},
+ // Topics
+ {id:'t-crm',k:'top',x:276,y:226,w:218,h:170,tag:'Service Bus topic',t:'CrmEndpoint',mono:1,l:[
+  ['Own session subscription'],['CrmEndpoint takes what is'],['addressed to CRM'],[''],['Forwarders for 5 consumers'],['+ Resolver, Deferred, -reply','mu']]},
+ {id:'t-erp',k:'top',x:276,y:540,w:218,h:150,tag:'Service Bus topic',t:'ErpEndpoint',mono:1,l:[
+  ['CloudEvents-aware endpoint'],[''],['Forwarders: CrmEndpoint,'],['DataPlatformEndpoint,'],['reply forwarder, partner capture','mu']]},
+ {id:'t-partner',k:'top',x:276,y:736,w:218,h:66,tag:'Plain topic → crm-adapter',t:'PartnerInbound',mono:1,l:[]},
+ // Forward subscriptions
+ {id:'f-erp',k:'fwd',x:532,y:96,w:308,h:124,tag:'Forward sub on CrmEndpoint',t:'ErpEndpoint',mono:1,l:[
+  ['8 rules, one per type:'],['CrmAccount* · CrmContact* (C/U/D)','m'],['ErpCreditCheckRequested','m'],['PlaceCustomerOnCreditHold (command)','m']]},
+ {id:'f-agent',k:'fwd',x:532,y:232,w:308,h:100,tag:'Forward sub on CrmEndpoint',t:'AgentZoneEndpoint',mono:1,l:[
+  ['CrmContactCreated','m'],['Only new contacts reach the agent zone','mu']]},
+ {id:'f-hubs',k:'fwd',x:532,y:346,w:308,h:152,tag:'Forward subs on CrmEndpoint · routing key',t:'Regional hubs (3)',l:[
+  ['NordicHubEndpoint    DK FI NO SE','m'],['DachHubEndpoint      AT CH DE','m'],['UnroutedHubEndpoint  none / other','m'],
+  ['CrmAccountCreated, CrmAccountUpdated'],['ErpEndpoint still gets every country','mu']]},
+ {id:'f-crm',k:'fwd',x:532,y:512,w:308,h:136,tag:'Forward sub on ErpEndpoint',t:'CrmEndpoint',mono:1,l:[
+  ['6 rules:'],['ErpCustomer* · ErpContact* (C/U/D)','m'],[''],['Reply forwarder CrmEndpoint-reply'],['credit-check answers, 5-min TTL','mu']]},
+ {id:'f-dp',k:'fwd',x:532,y:662,w:308,h:126,tag:'Forward subs → DataPlatformEndpoint',t:'DataPlatformEndpoint',mono:1,l:[
+  ['on ErpEndpoint: ErpCustomerCreated'],['on AgentZoneEndpoint (dynamic):'],['crm.contact.enriched.v1','m']]},
+ // Session receivers
+ {id:'r-erp',k:'rcv',x:878,y:96,w:326,h:124,tag:'Session subscription ErpEndpoint',t:'erp-adapter',sub:'Azure Functions',l:[
+  ['maxConcurrentSessions: 32','m'],['sessionIdleTimeout: 5 s','m'],['Retry rule: pricing throttled × 3','em'],['ErpDeferredProcessorFunction','mu']]},
+ {id:'r-agent',k:'rcv',x:878,y:232,w:326,h:100,tag:'Session subscription AgentZoneEndpoint',t:'agent-zone',sub:'Worker',l:[
+  ['Parks each contact as Pending +'],['Handoff for an agent to settle'],['SDK defaults: 8 sessions','mu']]},
+ {id:'r-hubs',k:'rcv',x:878,y:346,w:326,h:152,tag:'Session subscriptions · one per hub',t:'regional-hub × 3',sub:'Worker',l:[
+  ['One adapter; RegionalHub__Endpoint','m'],['picks the hub it serves'],['EnforceRoutingKeys: wrong key →'],['dead-letter, session not blocked'],['Unrouted dead-letters with a reason','warn']]},
+ {id:'r-crm',k:'rcv',x:878,y:512,w:326,h:136,tag:'Session subscription CrmEndpoint',t:'crm-adapter',sub:'Worker',l:[
+  ['MaxConcurrentSessions: 32','m'],['SQL inbox dedup on MessageId (2 days)'],['Circuit breaker for CRM outages'],
+  ['2nd receiver: PartnerInbound topic'],['allow-list PartnerLeadSubmitted','mu']]},
+ {id:'r-dp',k:'rcv',x:878,y:662,w:326,h:126,tag:'Session subscription DataPlatformEndpoint',t:'dataplatform-adapter',sub:'Azure Functions',l:[
+  ['maxConcurrentSessions: 1','m'],['Inbox dedup in Azure Table storage'],['Dynamic handler for enriched contacts','mu']]},
+ // Targets
+ {id:'g-erp',k:'tgt',x:1242,y:96,w:234,h:124,tag:'Target',t:'erp-api + erp DB',l:[
+  ['PUT /api/customers/by-crm/{id}','m'],['PUT /api/contacts/upsert/{id}','m'],[''],['Acks with ErpCustomerCreated','mu'],['through the outbox','mu']]},
+ {id:'g-agent',k:'tgt',x:1242,y:232,w:234,h:100,tag:'Agent',t:'enrichment-agent',l:[
+  ['Receives, classifies, settles'],['via nimbus-ops /api/agent/*'],['publishes the enriched contact','mu']]},
+ {id:'g-hubs',k:'tgt',x:1242,y:346,w:234,h:152,tag:'Target',t:'Regional systems',l:[
+  ['The demo hubs log each account;'],['nimbus-ops shows which hub'],['received it'],[''],['Unmatched country → DLQ','warn']]},
+ {id:'g-crm',k:'tgt',x:1242,y:512,w:234,h:136,tag:'Target',t:'crm-api + crm DB',l:[
+  ['POST /accounts/{id}/link-erp','m'],['PUT /accounts/external/{erpId}','m'],['PUT /contacts/upsert/{id}','m'],['Partner leads become contacts','mu']]},
+ {id:'g-dp',k:'tgt',x:1242,y:662,w:234,h:126,tag:'Target',t:'Data platform sink',l:[
+  ['One structured log line per'],['customer and enriched contact'],['(stands in for a lake)','mu']]},
+ // Audit and recovery
+ {id:'a-def',k:'aud',x:24,y:886,w:212,h:214,tag:'Session sub + plain sub',t:'Deferred',l:[
+  ['+ DeferredProcessor','m'],[''],['Messages behind a failed one'],['park per original session'],['TTL unbounded (emulator 1 h),'],['dead-letter on expiry'],['Replayed in order after'],['resubmit or skip','em']]},
+ {id:'a-fan',k:'aud',x:276,y:886,w:218,h:214,tag:'Subscription, no sessions',t:'Resolver',mono:1,l:[
+  ['On every endpoint topic'],[''],['Auto-forwards a copy of every'],['message to the Resolver topic'],[''],['Rules stamp NimBusSource','mu'],['with the topic’s endpoint','mu']]},
+ {id:'a-res',k:'aud',x:532,y:886,w:308,h:214,tag:'Resolver topic · session subscription',t:'Resolver',sub:'Azure Functions',l:[
+  ['maxConcurrentSessions: 16','m'],['sessionIdleTimeout: 1 s','m'],[''],['Records Pending, Completed, Failed'],['and Deferred per event'],['A failure blocks its session','em']]},
+ {id:'a-store',k:'aud',x:878,y:886,w:326,h:214,tag:'Message store',t:'SQL Server or Cosmos DB',l:[
+  ['Events, message history, audit'],['trail, blocked sessions'],[''],['Local: SQL Server container'],['Azure: Azure SQL, managed identity'],[''],['SQL Server is the default','mu']]},
+ {id:'a-ops',k:'aud',x:1242,y:886,w:234,h:214,tag:'Operator WebApp',t:'nimbus-ops',l:[
+  ['Resubmit or skip failed events'],['Audit trail, alerts, MCP server'],['/api/agent/* for agents','m'],[''],['Resubmit re-publishes to the'],['endpoint’s own topic']]},
+];
+
+const D = {
+ crm:{kind:'Source system',text:'crm-api writes the crm database and then publishes CRM-originated events straight to the CrmEndpoint topic, with no outbox. It is also the requester in the credit-check request/reply and the sender of the credit-hold command.',f:[
+  ['Publisher','crm-api'],['Topic','<code>CrmEndpoint</code>'],['Events','<code>CrmAccountCreated</code> <code>CrmAccountUpdated</code> <code>CrmAccountDeleted</code> <code>CrmContactCreated</code> <code>CrmContactUpdated</code> <code>CrmContactDeleted</code>'],
+  ['Request/reply','<code>ErpCreditCheckRequested</code> through <code>PublisherClient.Request</code>; the answer arrives on <code>CrmEndpoint-reply</code>'],['Command','<code>PlaceCustomerOnCreditHold</code>, exactly one consumer (ErpEndpoint); provisioning fails if a second appears'],
+  ['Session keys','<code>AccountId</code> for accounts, credit checks and the command; <code>ContactId</code> for contacts'],['Routing key','<code>CountryCode</code> on <code>CrmAccountCreated</code> and <code>CrmAccountUpdated</code>']]},
+ erp:{kind:'Source system',text:'erp-api stages ERP-originated events in its SQL outbox in the same transaction as the entity change, and hosts the dispatcher that publishes them. ERP events go out as CloudEvents 1.0 in binary mode.',f:[
+  ['Publisher','erp-api outbox dispatcher'],['Outbox','<code>nimbus.OutboxMessages</code> in the erp database; polls every 1 s, batch of 100 (<code>Outbox__PollingInterval</code>, <code>Outbox__BatchSize</code>)'],
+  ['Topic','<code>ErpEndpoint</code>'],['Events','<code>ErpCustomerCreated</code> <code>ErpCustomerUpdated</code> <code>ErpCustomerDeleted</code> <code>ErpContactCreated</code> <code>ErpContactUpdated</code> <code>ErpContactDeleted</code>'],
+  ['CloudEvents','binary mode, source <code>urn:crmerpdemo:erp</code>'],['Session keys','<code>AccountId</code> for customers, <code>ContactId</code> for contacts'],['Also','Handoff jobs for the PendingHandoff showcase (<code>AddNimBusHandoffClient("ErpEndpoint")</code>)']]},
+ partner:{kind:'External system',text:'A simulated third party that references only Azure.Messaging.ServiceBus. It sends a lead every 45 seconds as a raw CloudEvent and reads ERP events from its own capture subscription.',f:[
+  ['Sends','raw CloudEvents in binary mode with <code>ce-*</code> properties, type <code>com.partnerportal.crm.PartnerLeadSubmitted</code>, <code>SessionId = LeadId</code>'],['Topic','<code>PartnerInbound</code>, no NimBus <code>user.*</code> properties'],
+  ['Reads','<code>PartnerPortalCapture</code> on the ErpEndpoint topic'],['Interval','<code>PARTNER_LEAD_INTERVAL_SECONDS</code>, default 45; the Partner leads switch in crm-web turns it off']]},
+ 't-crm':{kind:'Endpoint topic',text:'One topic per endpoint, created by ServiceBusTopologyProvisioner (the sample’s provisioner job, or nb topology apply). Every endpoint topic carries the same platform subscriptions plus one forwarder per consuming endpoint.',f:[
+  ['Topic options','<code>SupportOrdering</code>, batched operations'],['CrmEndpoint','session; rules <code>to-CrmEndpoint</code>, <code>continuation</code>, <code>retry</code>'],['CrmEndpoint-reply','session; <code>ReplyFilter</code>: <code>user.To = \'CrmEndpoint-reply\'</code>'],
+  ['Resolver','no session, auto-forward to the Resolver topic'],['Deferred / DeferredProcessor','parked messages and their replay trigger'],['Forwarders','<code>ErpEndpoint</code>, <code>AgentZoneEndpoint</code>, <code>NordicHubEndpoint</code>, <code>DachHubEndpoint</code>, <code>UnroutedHubEndpoint</code>']]},
+ 't-erp':{kind:'Endpoint topic',text:'ErpEndpoint implements ICloudEventsAware, so its AsyncAPI export carries the CloudEvents channel extension. Forwarded CRM events land here too, for erp-adapter’s session subscription.',f:[
+  ['ErpEndpoint','session; rules <code>to-ErpEndpoint</code>, <code>continuation</code>, <code>retry</code>'],['Forwarders','<code>CrmEndpoint</code>, <code>DataPlatformEndpoint</code>'],
+  ['Reply forwarder','<code>CrmEndpoint-reply</code>: filter <code>user.To = \'CrmEndpoint-reply\'</code>, action <code>SET user.From = \'ErpEndpoint\'</code>, forwards to the CrmEndpoint topic'],
+  ['PartnerPortalCapture','plain subscription made by the sample: <code>user.MessageType = \'EventRequest\' AND user.From IS NULL</code>'],['Platform subs','<code>ErpEndpoint-reply</code>, <code>Resolver</code>, <code>Deferred</code>, <code>DeferredProcessor</code>']]},
+ 't-partner':{kind:'Plain topic',text:'Created by the sample’s provisioner, not by NimBus. The partner sends without any NimBus routing properties; MessageContext synthesizes To, EventTypeId, From and EventId from the CloudEvent.',f:[
+  ['Subscription','<code>CrmEndpoint</code>, session-required, catch-all'],['Receiver','crm-adapter’s second receiver, <code>MaxConcurrentSessions = 2</code>'],['Allow-list','<code>ExternalIngressOptions().Allow&lt;PartnerLeadSubmitted&gt;()</code>; anything else is dead-lettered as <code>ExternalIngressRejected</code>']]},
+ 'f-erp':{kind:'Forward subscription',text:'One subscription per consuming endpoint on the producer’s topic, with one rule per event type. Each rule auto-forwards a copy to the ErpEndpoint topic.',f:[
+  ['Filter',"<code>user.EventTypeId = 'CrmAccountCreated' AND user.MessageType = 'EventRequest' AND user.From IS NULL</code>"],
+  ['Action',"<code>SET user.From = 'CrmEndpoint'; SET user.EventId = newid(); SET user.To = 'ErpEndpoint'; REMOVE user.DeferralSequence; REMOVE user.InboxMessageId;</code>"],
+  ['Why the guards','<code>EventRequest</code> keeps responses, retries and resubmissions off the forwarder; <code>From IS NULL</code> keeps forwarded copies and replays off it, so nothing loops'],
+  ['Rules','<code>CrmAccountCreated</code> <code>CrmAccountUpdated</code> <code>CrmAccountDeleted</code> <code>CrmContactCreated</code> <code>CrmContactUpdated</code> <code>CrmContactDeleted</code> <code>ErpCreditCheckRequested</code> <code>PlaceCustomerOnCreditHold</code>']]},
+ 'f-agent':{kind:'Forward subscription',text:'AgentZoneEndpoint consumes only CrmContactCreated, so its forwarder has one rule.',f:[
+  ['Filter',"<code>user.EventTypeId = 'CrmContactCreated' AND user.MessageType = 'EventRequest' AND user.From IS NULL</code>"],['Forwards to','the AgentZoneEndpoint topic']]},
+ 'f-hubs':{kind:'Forward subscriptions with routing keys',text:'CRM account events carry their country as the routing key. Each hub’s forward rule lets through only its own countries; the unmatched consumer takes events with no key or a key no hub claims.',f:[
+  ['Nordic',"<code>… AND user.RoutingKey IN ('DK','FI','NO','SE')</code>"],['DACH',"<code>… AND user.RoutingKey IN ('AT','CH','DE')</code>"],
+  ['Unrouted',"<code>… AND (user.RoutingKey IS NULL OR user.RoutingKey NOT IN ('AT','CH','DE','DK','FI','NO','SE'))</code>"],
+  ['Event types','<code>CrmAccountCreated</code>, <code>CrmAccountUpdated</code>'],['Unkeyed consumers','ErpEndpoint declares no keys and keeps receiving every account']]},
+ 'f-crm':{kind:'Forward subscription',text:'The ERP topic’s forwarder for CRM, plus the reply forwarder that carries credit-check answers back to the requester’s topic.',f:[
+  ['Rules','<code>ErpCustomerCreated</code> <code>ErpCustomerUpdated</code> <code>ErpCustomerDeleted</code> <code>ErpContactCreated</code> <code>ErpContactUpdated</code> <code>ErpContactDeleted</code>'],
+  ['Action',"<code>SET user.From = 'ErpEndpoint'; SET user.EventId = newid(); SET user.To = 'CrmEndpoint'; …</code>"],
+  ['Reply path','ErpEndpoint topic <code>CrmEndpoint-reply</code> forwarder → CrmEndpoint topic → session subscription <code>CrmEndpoint-reply</code>; replies carry a 5-minute TTL'],
+  ['ErpCustomerCreated branches','<code>Origin = Crm</code> links the existing account; <code>Origin = Erp</code> creates one']]},
+ 'f-dp':{kind:'Forward subscriptions',text:'DataPlatformEndpoint takes one compiled event from ERP and one dynamic event, which has a string event type id and no compiled class, from the agent zone.',f:[
+  ['On ErpEndpoint','forwarder <code>DataPlatformEndpoint</code>, rule <code>ErpCustomerCreated</code>'],['On AgentZoneEndpoint','<code>AgentDyn-DataPlatformEndpoint</code>, rule <code>dyn-crm.contact.enriched.v1</code>'],
+  ['Declared by','<code>DynamicForward("AgentZoneEndpoint", "crm.contact.enriched.v1", "DataPlatformEndpoint")</code> in the platform configuration']]},
+ 'r-erp':{kind:'Session-ordered receiver',text:'Azure Functions isolated worker with a session-enabled ServiceBusTrigger on its own subscription. It calls erp-api for every CRM event and answers credit checks.',f:[
+  ['Trigger','<code>[ServiceBusTrigger("%TopicName%", "%SubscriptionName%", IsSessionsEnabled = true)]</code>'],
+  ['host.json','<code>maxConcurrentSessions: 32</code>, <code>sessionIdleTimeout: 00:00:05</code>, <code>maxAutoLockRenewalDuration: 00:05:00</code>, <code>prefetchCount: 0</code>, <code>autoCompleteMessages: false</code>'],
+  ['Retries','<code>ErpPricingThrottledException</code> is retried three times before the event is Failed; any other failure waits for an operator'],
+  ['Deferred replay','<code>ErpDeferredProcessorFunction</code> on <code>DeferredProcessor</code>, sessions off'],['Idempotency','upserts keyed on the CRM id']]},
+ 'r-agent':{kind:'Session-ordered receiver',text:'A worker whose only handler parks every CrmContactCreated as Pending + Handoff. The session stays blocked until an external agent settles the message.',f:[
+  ['Handler','<code>AgentZoneParkHandler</code>'],['Receiver','SDK defaults: 8 sessions, 1 s session idle timeout, 5 min lock renewal'],['Deferred replay','<code>AddNimBusDeferredProcessorHostedService("AgentZoneEndpoint")</code>']]},
+ 'r-hubs':{kind:'Session-ordered receivers',text:'One RegionalHub project deployed three times. Each instance serves one hub endpoint and its own session subscription, sessions and failures.',f:[
+  ['Instances','<code>hub-nordic</code>, <code>hub-dach</code>, <code>hub-unrouted</code>; <code>RegionalHub__Endpoint</code> names the hub'],
+  ['Key check','<code>EnforceRoutingKeys</code>: a message whose key the hub doesn’t claim is dead-lettered and does not block its session'],
+  ['Unmatched','UnroutedHubEndpoint dead-letters with a reason that names the country'],['Receiver','SDK defaults unless <code>Receiver__*</code> overrides them (load-test switch only)']]},
+ 'r-crm':{kind:'Session-ordered receiver',text:'A .NET worker (BackgroundService) with two receivers: its own session subscription and the PartnerInbound ingress. CloudEvents AutoDetect handles native and CloudEvents messages on the same subscription.',f:[
+  ['Receiver','<code>MaxConcurrentSessions = 32</code>, <code>SessionIdleTimeout = 5 s</code>'],['Inbox','SQL Server dedup on (CrmEndpoint, MessageId); retention 2 days, cleanup every 15 min; a redelivery is skipped as <code>DuplicateDetected</code>'],
+  ['Circuit breaker','min throughput 5, 50% failures in 60 s, break 20 s, 2 half-open probes'],['Partner ingress','<code>PartnerInbound</code> / <code>CrmEndpoint</code>, 2 sessions, allow-list <code>PartnerLeadSubmitted</code>'],
+  ['Deferred replay','<code>AddNimBusDeferredProcessorHostedService("CrmEndpoint")</code>']]},
+ 'r-dp':{kind:'Session-ordered receiver',text:'Azure Functions adapter that keeps its inbox receipts in its host storage account and handles one dynamic event type by string id.',f:[
+  ['host.json','<code>maxConcurrentSessions: 1</code>, <code>sessionIdleTimeout: 00:00:30</code>, <code>maxAutoLockRenewalDuration: 00:05:00</code>'],
+  ['Inbox','<code>InboxStore.AzureTable</code>'],['Handlers','<code>ErpCustomerCreatedHandler</code>; <code>AddDynamicHandler("crm.contact.enriched.v1", …)</code>']]},
+ 'g-erp':{kind:'Target system',text:'erp-adapter calls erp-api over a typed HttpClient. Creating a customer from a CRM account writes the outbox row that sends ErpCustomerCreated back, which completes the CRM → ERP → CRM round trip.',f:[
+  ['Endpoints','<code>PUT /api/customers/by-crm/{id}</code>, <code>PUT /api/contacts/upsert/{id}</code>'],['Ack','<code>ErpCustomerCreated</code> with <code>Origin = Crm</code>, session <code>AccountId</code>']]},
+ 'g-agent':{kind:'Agent',text:'Built on the NimBus.Agents SDK: a loop of receive, classify, publish and settle over the nimbus-ops REST surface. The classifier is Claude when a key is configured, otherwise a deterministic one.',f:[
+  ['REST','<code>/api/agent/subscribe</code>, <code>/receive</code>, <code>/publish</code>, <code>/settle</code>'],['Publishes','<code>crm.contact.enriched.v1</code>, forwarded to DataPlatformEndpoint'],['Auth','agent API key issued in nimbus-ops']]},
+ 'g-hubs':{kind:'Target systems',text:'A real hub would update its regional system. The demo hubs only log, because the point of the showcase is which hub received the message: open the hub’s endpoint in nimbus-ops.',f:[['Logs','"{Hub} received new account {AccountId} … in {CountryCode}"']]},
+ 'g-crm':{kind:'Target system',text:'crm-adapter calls crm-api over a typed HttpClient. ErpCustomerCreated either links an account CRM created or creates one ERP created.',f:[
+  ['Endpoints','<code>POST /api/accounts/{id}/link-erp</code>, <code>PUT /api/accounts/external/{erpId}</code>, <code>PUT /api/contacts/upsert/{id}</code>'],['Partner leads','become contacts with a Partner origin badge']]},
+ 'g-dp':{kind:'Target system',text:'Stands in for a lake or warehouse: each handled event writes one structured log line, so operators get a visible signal without extra infrastructure.',f:[]},
+ 'a-def':{kind:'Recovery subscriptions',text:'When an event fails, NimBus blocks its session. Later events for that session are parked on Deferred, keyed by their original session id, and replayed in order once an operator resubmits or skips the failed one.',f:[
+  ['Deferred','session; filter <code>user.To = \'Deferred\' AND user.OriginalSessionId IS NOT NULL</code>'],['TTL','unbounded on Azure, 1 hour on the emulator; dead-letter on expiry on Azure'],
+  ['DeferredProcessor','no session; filter <code>user.To = \'DeferredProcessor\'</code>; receives the replay triggers'],['Hosts','worker adapters use the hosted service; erp-adapter uses a Functions trigger']]},
+ 'a-fan':{kind:'Audit fan-out',text:'Each endpoint topic carries a Resolver subscription that auto-forwards a second copy of every audited message to the Resolver topic. Both rules stamp the source endpoint, so the Resolver can refuse a message that claims another endpoint.',f:[
+  ['Rules',"<code>from-&lt;endpoint&gt;</code>: <code>user.To = 'Resolver'</code> → <code>SET user.From = '&lt;endpoint&gt;'; SET user.NimBusSource = '&lt;endpoint&gt;'</code>; <code>to-&lt;endpoint&gt;</code>: <code>user.To = '&lt;endpoint&gt;'</code> → <code>SET user.NimBusSource = '&lt;endpoint&gt;'</code>"]]},
+ 'a-res':{kind:'Resolver',text:'The centralized Resolver reads the Resolver topic’s session subscription and records every event’s state and history in the message store.',f:[
+  ['Subscription','<code>Resolver</code> on the Resolver topic, session-enabled, keeps the <code>$Default</code> rule'],['host.json','<code>maxConcurrentSessions: 16</code>, <code>sessionIdleTimeout: 00:00:01</code>, dynamic concurrency off'],['Records','each event\u2019s resolution status and its full message history']]},
+ 'a-store':{kind:'Message store',text:'Holds events, message history, the audit trail and blocked-session state. The sample defaults to SQL Server; Cosmos DB is a switch.',f:[
+  ['Local','SQL Server container from Aspire; Cosmos with <code>--StorageProvider cosmos</code>'],['Azure','Azure SQL, every app connects with its managed identity']]},
+ 'a-ops':{kind:'Operator WebApp',text:'The NimBus management WebApp. Operators inspect failed and blocked sessions, resubmit or skip, and follow every event’s audit trail. It also serves the operator MCP server and the agent REST surface.',f:[
+  ['Recovery','Resubmit re-publishes the failed message to the endpoint’s topic; the DeferredProcessor then drains the parked messages'],['Also','alerts and webhooks, failure classification, Agent keys, the topology and AsyncAPI export']]},
+};
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+function node(n){
+  const mono = n.mono ? ' m' : '';
+  let y = n.y + 20, out = `<g class="node ${n.k}" id="n-${n.id}" data-id="${n.id}" tabindex="0" role="button" aria-label="${esc(n.t)}">`;
+  out += `<rect class="b" x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10"/>`;
+  out += `<text class="tag" x="${n.x+12}" y="${y}">${esc(n.tag)}</text>`;
+  y += 21;
+  out += `<text class="ttl${mono}" x="${n.x+12}" y="${y}">${esc(n.t)}${n.sub?`<tspan class="mu" font-size="12.5" font-weight="400">  ${esc(n.sub)}</tspan>`:''}</text>`;
+  y += 21;
+  for (const [t, c] of n.l) { if (t) out += `<text class="${c||''}" x="${n.x+12}" y="${y}">${esc(t)}</text>`; y += t ? 16.5 : 8; }
+  return out + '</g>';
+}
+
+const lanes = [
+  ['l-src','h-src',10,40,240,770,'Source systems'],['l-top','h-top',262,40,246,770,'Endpoint topics'],
+  ['l-top','h-top',518,40,336,770,'Forward subscriptions'],['l-rcv','h-rcv',864,40,354,770,'Session-ordered receivers'],
+  ['l-tgt','h-tgt',1228,40,262,770,'Target systems'],
+];
+
+const A = (d, c='') => `<path class="ar ${c}" d="${d}" marker-end="url(#ah${c||'b'})"/>`;
+const rowY = id => { const n = N.find(v => v.id === id); return n.y + n.h / 2; };
+
+let s = `<defs>${['b','or','pu','te','gr'].map(c => `<marker id="ah${c}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ar ${c==='b'?'':c}" style="stroke:none;fill:${c==='b'?'var(--blue)':c==='or'?'var(--orange)':c==='pu'?'var(--rcvH)':c==='te'?'var(--tgtH)':'var(--audH)'}"/></marker>`).join('')}</defs>`;
+s += lanes.map(([l,h,x,y,w,hh,t]) => `<rect class="lane ${l}" x="${x}" y="${y}" width="${w}" height="${hh}" rx="14"/><text class="lh ${h}" x="${x+w/2}" y="${y+28}">${t}</text>`).join('');
+s += `<rect class="lane l-aud" x="10" y="828" width="1480" height="292" rx="14"/><text class="lh h-aud" x="880" y="858">Audit and recovery: the same platform subscriptions on every endpoint topic</text>`;
+
+// Sources to topics
+s += A('M236 300H274') + A('M236 612H274') + A('M236 769H274','pu');
+// Topic trunks to forwarders
+const cy = { f1: rowY('f-erp'), f2: rowY('f-agent'), f3: rowY('f-hubs'), f4: rowY('f-crm'), f5: rowY('f-dp') };
+s += `<path class="ar or" d="M494 311H512M512 ${cy.f1}V${cy.f3}"/>` + A(`M512 ${cy.f1}H530`,'or') + A(`M512 ${cy.f2}H530`,'or') + A(`M512 ${cy.f3}H530`,'or');
+s += `<path class="ar or" d="M494 615H512M512 ${cy.f4}V${cy.f5}"/>` + A(`M512 ${cy.f4}H530`,'or') + A(`M512 ${cy.f5}H530`,'or');
+// Forwarders to receivers to targets
+for (const r of ['erp','agent','hubs','crm','dp']) {
+  const y = rowY('f-' + r);
+  s += A(`M840 ${y}H876`) + A(`M1204 ${y}H1240`,'te');
+}
+// Partner ingress straight to crm-adapter's second receiver
+s += A('M494 769H504V799H858V620H876','pu');
+// Agent loop through nimbus-ops
+s += `<path class="ar te" d="M1242 316H1223V940H1240" marker-start="url(#ahte)" marker-end="url(#ahte)"/>`;
+// Audit lane
+s += A('M385 812V884','gr') + `<text class="al gr" x="393" y="846">copy of every message</text>`;
+s += A('M494 993H530','gr') + A('M840 993H876','gr') + A('M1204 1010H1240','gr');
+s += N.map(node).join('');
+
+const svg = document.getElementById('dia');
+svg.innerHTML = s;
+
+const det = document.getElementById('det');
+function show(id){
+  const n = N.find(v => v.id === id), d = D[id];
+  if (!n || !d) return;
+  for (const g of svg.querySelectorAll('.node.on')) g.classList.remove('on');
+  svg.querySelector('#n-' + CSS.escape(id))?.classList.add('on');
+  det.innerHTML = `<div class="k" style="color:var(--${n.k==='fwd'?'top':n.k}H)">${esc(d.kind)}</div><h2>${esc(n.t)}</h2><p>${d.text}</p>` +
+    (d.f.length ? `<dl>${d.f.map(([k,v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>` : '') +
+    `<div class="hint">Selected from the diagram above. Facts come from the sample’s code: CrmErpDemo.Contracts, the adapters’ Program.cs and host.json, and the NimBus topology descriptor.</div>`;
+}
+svg.addEventListener('click', e => { const g = e.target.closest('.node'); if (g) show(g.dataset.id); });
+svg.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList?.contains('node')) { e.preventDefault(); show(e.target.dataset.id); } });
+show('f-erp');
+}
+</script>
+  </body>
+</html>

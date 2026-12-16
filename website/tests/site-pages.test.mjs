@@ -10,6 +10,7 @@ const pages = {
   "platform.html": "How it works",
   "features.html": "Features",
   "getting-started.html": "Try locally",
+  "crmerp-topology.html": null,
   "demo/index.html": null,
 };
 
@@ -87,6 +88,15 @@ test("the navigation is styled the same on every page, on phones and desktops", 
   for (const path of Object.keys(pages)) {
     assert.deepEqual(await looks(path), expected, path);
   }
+});
+
+test("the topology page draws the sample's topology and shows a box's details when clicked", async t => {
+  const page = await open(t, "crmerp-topology.html");
+  const boxes = page.locator("#dia .node");
+  assert.ok(await boxes.count() >= 20, "the diagram draws its boxes");
+  await page.locator("#n-r-crm").click();
+  assert.equal(await page.locator("#det h2").textContent(), "crm-adapter");
+  assert.ok((await page.locator("#det").textContent()).includes("MaxConcurrentSessions = 32"));
 });
 
 test("the Try locally page installs the Aspire CLI version the sample's AppHost uses", async () => {

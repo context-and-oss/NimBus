@@ -92,6 +92,8 @@ graph TB
 
 The provisioner (`CrmErpDemo.Provisioner`) creates one topic per endpoint and one **forwarding subscription** per cross-system consumer. Each forwarding rule is filtered on `user.EventTypeId = '<type>' AND user.MessageType = 'EventRequest' AND user.From IS NULL` so the rule fires only on **original publishes**: `MessageType = 'EventRequest'` keeps the endpoint's own responses, retries and resubmissions off the forwarder, and `From IS NULL` keeps already-forwarded copies off it — this is what prevents loops.
 
+For the whole topology on one page, see the [interactive topology page](https://context-and-oss.github.io/NimBus/crmerp-topology.html): every endpoint, forward subscription, session receiver and target, plus the Resolver and deferred-recovery subscriptions, with each box's filters, event types and receiver settings one click away.
+
 ```mermaid
 graph LR
     crmTopic["<b>crmendpoint</b><br/>[Topic]"]
