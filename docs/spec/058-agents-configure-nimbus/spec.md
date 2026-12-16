@@ -1,7 +1,8 @@
 # Spec 058 — Agents that configure NimBus
 
-Status: **proposed** (2026-12-16). Phase 1 is designed in detail; Phases 2 to 5 are described at the
-level of scope and order, and each gets its own plan.
+Status: **proposed** (2026-12-16); the open questions were answered the same day (§10). Phase 1 is
+designed in detail; Phases 2 to 5 are described at the level of scope and order, and each gets its
+own plan.
 Baseline: master `5c69b00c`; the latest release is v5.14.0.
 Builds on [Spec 035](../035-mcp-operator-access/spec.md),
 [Spec 037](../037-mcp-admin-access/spec.md),
@@ -123,7 +124,7 @@ Spec 044's five principles hold. Configuration adds six:
 | 2 | Writes for alert rules and endpoint ownership, prepared and applied | Low: endpoint Owner, reversible; ownership needs a revision first |
 | 3 | Access grants and revocations, through an approval request | High: changes who can do what |
 | 4 | Platform settings with an impact preview (audit, heartbeat, retention once built) | Medium: some settings delete data |
-| 5 | The configuration document: export, plan and apply an endpoint's or the site's configuration as one versioned document, for agents, the CLI and GitOps alike | Medium: many changes at once; built on Phases 2 to 4 |
+| 5 | Batch changes: export an endpoint's or the site's configuration as one document, edit it, and plan and apply the set through Phases 2 to 4. The WebApp stays the source of truth | Medium: many changes at once; built on Phases 2 to 4 |
 
 Out of scope throughout: Azure resources, topology changes on the bus, adapter code (retry policies,
 circuit breakers and receiver settings live there), and issuing or revealing credentials.
@@ -134,7 +135,7 @@ circuit breakers and receiver settings live there), and issuing or revealing cre
 
 | Tool | Returns | Permission (same as the WebApp) | Callers |
 |---|---|---|---|
-| `nimbus_get_endpoint_configuration` | One endpoint's configuration: ownership (owner, team, email, technical contacts, source system, repository, ticket link template, adapter MCP address), heartbeat on or off, alert rules (definitions and current state), correction settings, record bindings, approval expiry, subscription status; and `findings` (§6.2) | Endpoint Reader. Alert-rule targets' mail addresses and webhook URLs only for an endpoint Owner, as `GetEndpointAlertRulesAsync` does today | Delegated and workloads |
+| `nimbus_get_endpoint_configuration` | One endpoint's configuration: ownership (owner, team, email, technical contacts, source system, repository, ticket link template, adapter MCP address), heartbeat on or off, alert rules (definitions and current state), correction settings, record bindings, approval expiry, subscription status; and `findings` (§6.2) | Endpoint Reader. Alert-rule targets' mail addresses and webhook URLs only for an endpoint Owner, as `GetEndpointAlertRulesAsync` does today | Delegated and workloads; a workload or agent key gets the alert-rule definitions and state, never the targets' addresses or URLs |
 | `nimbus_list_access` | The access lists of the site, or of one endpoint: each entry with its role and label, and whether it is an agent entry. For an endpoint, also the effective site grants that apply to it | Site Owner for the site; endpoint Owner for an endpoint | Delegated only |
 | `nimbus_get_platform_settings` | Heartbeat and audit settings; a summary of the MCP access settings (enabled, each capability switch, workloads and agent keys allowed, limits); a summary of agent keys (count, last use, open anomalies, never a secret or a key prefix beyond what the WebApp lists); cost visibility on or off | Site Owner | Delegated only |
 | `nimbus_get_topology_drift` | For one endpoint or all: subscriptions and rules the catalog expects but the namespace lacks, and ones the namespace has but the catalog doesn't, by name, as `AuditTopologyAsync` reports them; and the `nb topology apply` command that would reconcile them | Site Owner | Delegated only |
@@ -158,8 +159,8 @@ Each finding has a code, a sentence, and the page to fix it on:
 | `HeartbeatOff` | Heartbeat is off |
 | `NoRepository` | No repository address (the Ops Agent can't open an issue) |
 
-Findings are derived by the server, not by a model, and are advisory. A finding can't be
-dismissed in Phase 1.
+Phase 1 ships all seven. Findings are derived by the server, not by a model, and are advisory. A
+finding can't be dismissed in Phase 1.
 
 ### 6.3 Access policy
 
@@ -196,6 +197,8 @@ what the person should change. It changes nothing in Phase 1.
 - Each tool refuses a caller without the role its REST operation needs, and returns the same
   values as that operation for one who has it.
 - Alert-rule targets' addresses and URLs are omitted for an endpoint Reader and present for an endpoint Owner.
+- A workload and an agent key get alert-rule definitions and state from
+  `nimbus_get_endpoint_configuration`, without the targets' addresses and URLs.
 - The three Owner-only tools refuse a workload and an agent key.
 - `Capabilities.ReadConfiguration` off hides the three Owner-only tools from `tools/list` and
   refuses a direct call, with the refusal recorded.
@@ -234,11 +237,13 @@ can be read, and not yet changed.
   a request is filed.
 - **Phase 4, settings.** Audit and heartbeat settings, and retention once Spec 050's page exists. The
   preview estimates what a change deletes or stops; anything that deletes data needs an approval.
-- **Phase 5, the configuration document.** `nimbus_export_configuration` returns an endpoint's or
-  the site's configuration as one JSON document with a version per section;
-  `nimbus_plan_configuration` diffs an edited document; applying goes through Phases 2 to 4, so the
-  same rules hold. An `nb config export|plan|apply` command uses the same document, so a team can
-  keep it in Git.
+- **Phase 5, batch changes.** The WebApp's store stays the source of truth (decision 4).
+  `nimbus_export_configuration` returns an endpoint's or the site's configuration as one JSON
+  document with a version per section: a snapshot to read and edit, not a file to keep.
+  `nimbus_plan_configuration` diffs an edited document against the live configuration and refuses
+  sections whose version moved; applying runs each change through Phases 2 to 4, so the same roles,
+  approvals and audit hold. There is no Git sync, no reconcile loop, and no `nb config apply`; an
+  `nb config export` for review may follow.
 
 ## 9. Residual risks
 
@@ -252,15 +257,14 @@ can be read, and not yet changed.
   the WebApp as well. Phase 1 doesn't make that worse; Phases 2 and 3 fix it before any agent can
   write.
 
-## 10. Open questions
+## 10. Decisions (answered by the repo owner, 2026-12-16)
 
-1. Should `Capabilities.ReadConfiguration` default to on (as proposed) or off, like the change
-   capabilities?
-2. Should `nimbus_get_endpoint_configuration` let a workload read alert-rule definitions without
-   recipients, or be delegated-only like the other three?
-3. Which findings matter most to the Ops Agent? The list in §6.2 is a starting set.
-4. Phase 5: is a Git-kept configuration document wanted, or is the WebApp the source of truth with
-   agents as one more client?
+1. `Capabilities.ReadConfiguration` is **on by default**; a site Owner can switch it off (§6.3).
+2. **Workloads may read alert-rule definitions** through `nimbus_get_endpoint_configuration`, without
+   the targets' addresses and URLs (§6.1). The other three tools stay delegated-only.
+3. **All seven findings** of §6.2 ship in Phase 1.
+4. **The WebApp stays the source of truth.** Phase 5 is batch changes through one plan, with no
+   Git-kept document and no reconcile loop (§8).
 
 ## 11. References
 
