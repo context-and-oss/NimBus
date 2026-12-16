@@ -1,15 +1,18 @@
-# Spec 058 — Agents that configure NimBus
+# Spec 059 — Agents that configure NimBus
 
 Status: **proposed** (2026-12-16); the open questions were answered the same day (§10). Phase 1 is
 designed in detail; Phases 2 to 5 are described at the level of scope and order, and each gets its
-own plan.
+own plan. Merged as Spec 058 (#643) and renumbered the same day, because the approved
+[Spec 058](../058-mcp-endpoint-setup/spec.md) (#644) took that number. Spec 058 is this spec's
+Phase 2 for ownership and alert subscriptions, and its decisions apply here (§7).
 Baseline: master `5c69b00c`; the latest release is v5.14.0.
 Builds on [Spec 035](../035-mcp-operator-access/spec.md),
 [Spec 037](../037-mcp-admin-access/spec.md),
 [Spec 044](../044-agent-first/spec.md),
 [Spec 046](../046-mcp-guided-actions/spec.md),
-[Spec 051](../051-operations-agent-support/spec.md) and
-[Spec 053](../053-alert-rules/spec.md).
+[Spec 051](../051-operations-agent-support/spec.md),
+[Spec 053](../053-alert-rules/spec.md) and
+[Spec 058](../058-mcp-endpoint-setup/spec.md).
 
 ## 1. Vision
 
@@ -99,11 +102,12 @@ Spec 044's five principles hold. Configuration adds six:
 1. **Same authority as the WebApp, never more.** A configuration tool checks exactly the role the
    matching REST operation checks, for the person the agent acts for. An agent can't do through MCP
    what that person couldn't do on the page.
-2. **Prepare, then apply.** Every change is previewed first: the diff against the current value,
-   what else it affects (for example, how many rows a shorter retention deletes), and the version
-   it was based on. Applying takes the preview's version and an idempotency key, and is refused if
-   the configuration changed in between. This is the message-action pattern of Spec 046 applied to
-   configuration.
+2. **Guarded by version; previewed when the effect isn't obvious.** Every write names the version
+   it was based on and is refused if the configuration changed since. A small Owner-level edit is a
+   version-guarded partial merge, as Spec 058 decided for ownership. A change whose effect reaches
+   further (a setting that deletes data, an access grant, a batch) is prepared first: the diff,
+   what else it affects (for example, how many rows a shorter retention deletes) and a token that
+   applying requires with an idempotency key. That is the message-action pattern of Spec 046.
 3. **Reversible and recorded.** Each applied change records who made it, through which client, on
    whose behalf, and the previous value, so it can be reverted.
 4. **No escalation.** An agent never grants access to itself, never grants above the level of the
@@ -121,7 +125,7 @@ Spec 044's five principles hold. Configuration adds six:
 | Phase | Scope | Risk |
 |---|---|---|
 | 1 | Read tools for configuration: an endpoint's configuration with its gaps, access lists, platform settings, topology drift | Low: reads only; exposes no more than the WebApp shows the same person |
-| 2 | Writes for alert rules and endpoint ownership, prepared and applied | Low: endpoint Owner, reversible; ownership needs a revision first |
+| 2 | Endpoint ownership and webhook alert subscriptions: [Spec 058](../058-mcp-endpoint-setup/spec.md), approved. Alert-rule writes follow it | Low: endpoint Owner, delegated only, behind the **Set up endpoints** switch |
 | 3 | Access grants and revocations, through an approval request | High: changes who can do what |
 | 4 | Platform settings with an impact preview (audit, heartbeat, retention once built) | Medium: some settings delete data |
 | 5 | Batch changes: export an endpoint's or the site's configuration as one document, edit it, and plan and apply the set through Phases 2 to 4. The WebApp stays the source of truth | Medium: many changes at once; built on Phases 2 to 4 |
@@ -135,7 +139,7 @@ circuit breakers and receiver settings live there), and issuing or revealing cre
 
 | Tool | Returns | Permission (same as the WebApp) | Callers |
 |---|---|---|---|
-| `nimbus_get_endpoint_configuration` | One endpoint's configuration: ownership (owner, team, email, technical contacts, source system, repository, ticket link template, adapter MCP address), heartbeat on or off, alert rules (definitions and current state), correction settings, record bindings, approval expiry, subscription status; and `findings` (§6.2) | Endpoint Reader. Alert-rule targets' mail addresses and webhook URLs only for an endpoint Owner, as `GetEndpointAlertRulesAsync` does today | Delegated and workloads; a workload or agent key gets the alert-rule definitions and state, never the targets' addresses or URLs |
+| `nimbus_get_endpoint_configuration` | One endpoint's configuration: the ownership block exactly as `nimbus_get_endpoint` returns it after Spec 058 (owner, team, email, technical contacts, source system, repository, ticket link template, adapter MCP address, record bindings, correction settings, approval expiry and `ownershipVersion`), heartbeat on or off, alert rules (definitions and current state) and subscription status; and `findings` (§6.2). Webhook alert subscriptions are listed by Spec 058's `nimbus_list_endpoint_alert_subscriptions`, not here | Endpoint Reader. Alert-rule targets' mail addresses and webhook URLs only for an endpoint Owner, as `GetEndpointAlertRulesAsync` does today | Delegated and workloads; a workload or agent key gets the alert-rule definitions and state, never the targets' addresses or URLs |
 | `nimbus_list_access` | The access lists of the site, or of one endpoint: each entry with its role and label, and whether it is an agent entry. For an endpoint, also the effective site grants that apply to it | Site Owner for the site; endpoint Owner for an endpoint | Delegated only |
 | `nimbus_get_platform_settings` | Heartbeat and audit settings; a summary of the MCP access settings (enabled, each capability switch, workloads and agent keys allowed, limits); a summary of agent keys (count, last use, open anomalies, never a secret or a key prefix beyond what the WebApp lists); cost visibility on or off | Site Owner | Delegated only |
 | `nimbus_get_topology_drift` | For one endpoint or all: subscriptions and rules the catalog expects but the namespace lacks, and ones the namespace has but the catalog doesn't, by name, as `AuditTopologyAsync` reports them; and the `nb topology apply` command that would reconcile them | Site Owner | Delegated only |
@@ -181,8 +185,10 @@ finding can't be dismissed in Phase 1.
 
 Each result carries `options`, as other tools do (Spec 046):
 
-- `nimbus_get_endpoint_configuration`: per finding, the WebApp page that fixes it; in Phase 2, the
-  prepare tool that fixes it.
+- `nimbus_get_endpoint_configuration`: per finding, the WebApp page that fixes it, and where
+  Spec 058 is switched on for the caller, `nimbus_set_endpoint_ownership` with the
+  `ownershipVersion` for `NoOwner`, `NoContacts`, `NoTicketLink` and `NoRepository`. `NoAlertRules`,
+  `NoSilenceRule` and `HeartbeatOff` point to the WebApp until alert-rule writes exist (§7).
 - `nimbus_get_topology_drift`: the `nb topology apply` command, and "open a pull request to the
   contracts repository" when the catalog, not the namespace, is what's out of date.
 
@@ -210,31 +216,37 @@ what the person should change. It changes nothing in Phase 1.
 ### 6.7 Documentation
 
 `docs/mcp-server.md`: the four tools in the tool table, a "Configuration" section, the new switch,
-and the prompt. The sentence "There are no administrative tools" changes to say that configuration
-can be read, and not yet changed.
+and the prompt. The access line, as Spec 058 rewrites it ("The only configuration tools are
+endpoint ownership and webhook alert subscriptions …"), gains that an endpoint's configuration,
+access lists, platform settings and topology drift can be read.
 
-## 7. Phase 2: alert rules and ownership
+## 7. Phase 2: endpoint setup (Spec 058)
 
-- `nimbus_prepare_configuration_change` previews one change (create, update or delete an alert rule;
-  set ownership fields) and returns the diff, the current version, and a `changeToken`.
-- `nimbus_apply_configuration_change` applies a prepared change with its `changeToken` and an
-  idempotency key, and returns the previous value.
-- Alert rules already save with `expectedVersion`. Endpoint metadata does not: Phase 2 first adds a
-  revision to `EndpointMetadata` and a `TrySetEndpointMetadata(metadata, expectedRevision)` to
-  `IEndpointMetadataStore`, implemented in every provider (Cosmos DB, SQL Server, in-memory), covered
-  by the conformance suite and forwarded by `InstrumentingMessageTrackingStoreDecorator`. The WebApp
-  page moves to it too, so a person and an agent can't overwrite each other.
-- New delegated scope `nimbus.configure`; no workload app role. A new capability switch,
-  `Capabilities.Configure`, off by default.
-- Every applied change is audited with the agent's client and the person, and listed in the
-  operation journal.
+Phase 2 is [Spec 058](../058-mcp-endpoint-setup/spec.md), approved on 2026-12-16 with its own
+decisions; its plan comes first (its §12). This spec doesn't restate the design. In short:
+
+- Four tools: `nimbus_set_endpoint_ownership` (a partial merge guarded by `ownershipVersion`),
+  `nimbus_subscribe_endpoint_alerts` and `nimbus_unsubscribe_endpoint_alerts` (webhook URLs under a
+  `BearerTokens` prefix only, no secret in or out), and `nimbus_list_endpoint_alert_subscriptions`.
+- A delegated caller with the new scope `nimbus.setup` and endpoint Owner; never a workload or an
+  agent key. One switch, **Set up endpoints** (`McpCapabilitySettings.SetupEndpoints`), off by
+  default.
+- The version check is not atomic with the write: the store has no conditional write (its D4).
+  Adding one to `IEndpointMetadataStore` on all three providers stays a follow-up.
+- Required audit rows before each write, shared with REST.
+
+**Alert-rule writes** come after Spec 058, in its pattern: the same scope and switch, Owner-level,
+version-guarded (the store already saves rules with `expectedVersion`), and webhook targets under a
+`BearerTokens` prefix only, as Spec 058 §12 anticipates. They need their own short spec or an
+amendment to Spec 058. Until then, `NoAlertRules` and `NoSilenceRule` point to the WebApp.
 
 ## 8. Phases 3 to 5
 
 - **Phase 3, access.** Granting and revoking go through `nimbus_request_approval` with a new request
   kind. A second Owner approves in the WebApp. The store gains a revision, so concurrent edits are
   refused instead of lost. An agent's own entries and roles above the person's are refused before
-  a request is filed.
+  a request is filed. This reverses a non-goal of Spec 037 §4 and Spec 058 §4 (access stays in the
+  Web UI), so it needs an explicit decision before it is planned.
 - **Phase 4, settings.** Audit and heartbeat settings, and retention once Spec 050's page exists. The
   preview estimates what a change deletes or stops; anything that deletes data needs an approval.
 - **Phase 5, batch changes.** The WebApp's store stays the source of truth (decision 4).
@@ -251,11 +263,12 @@ can be read, and not yet changed.
   them in the WebApp, but they then live in the agent's context and its client's logs. The Owner
   switch exists for deployments that don't accept that.
 - **Findings as pressure.** A finding such as `NoSilenceRule` invites an agent to propose a rule on
-  every endpoint. Findings are advisory and Phase 1 changes nothing; Phase 2's prepare step keeps a
-  person in the loop.
-- **Lost updates until Phase 2.** Endpoint metadata and access lists are last-writer-wins today, in
-  the WebApp as well. Phase 1 doesn't make that worse; Phases 2 and 3 fix it before any agent can
-  write.
+  every endpoint. Findings are advisory and Phase 1 changes nothing; every later write is a
+  delegated call by a person's agent, behind an Owner switch.
+- **Lost updates.** Endpoint metadata and access lists are last-writer-wins today, in the WebApp as
+  well. Phase 1 doesn't make that worse. Spec 058's version check narrows the window for ownership
+  without closing it (its D4); Phase 3 adds a revision to access lists before any agent can change
+  them.
 
 ## 10. Decisions (answered by the repo owner, 2026-12-16)
 
