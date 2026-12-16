@@ -76,7 +76,7 @@ Add the required packages:
 Key settings:
 - **`autoCompleteMessages: false`** — NimBus manages message settlement (complete/abandon/dead-letter) explicitly
 - **`maxConcurrentSessions: 200`** — Controls how many sessions can be processed concurrently
-- **`sessionIdleTimeout: 1s`** — How long to wait for the next message on a drained session before releasing it. Keep it short: an event without a session key gets a session of its own, and a slot held on a drained session processes nothing, so throughput is about `maxConcurrentSessions / (handler time + sessionIdleTimeout)`
+- **`sessionIdleTimeout: 1s`** — How long to wait for the next message on a drained session before releasing it. Keep it short: an event without a session key gets a session of its own, and a slot held on a drained session processes nothing, so when most sessions hold one message, throughput is about `maxConcurrentSessions / (handler time + sessionIdleTimeout)`
 - **`maxAutoLockRenewalDuration: 5min`** — Maximum time to renew the message lock during processing
 - **`prefetchCount: 0`** — No prefetch. Raise it (200–500) for high-volume, fast handlers; keep it at `0` when handlers are slow, since prefetched messages hold locks while queued locally
 

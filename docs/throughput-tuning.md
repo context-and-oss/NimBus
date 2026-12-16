@@ -128,6 +128,13 @@ Starting point: `MaxConcurrentSessions ≈ target messages/sec × average handle
 seconds`, then round up ~50% for headroom. A handler averaging 200 ms that must
 sustain 100 msg/s needs ~20 concurrent sessions.
 
+That holds when sessions stay busy: each slot moves straight to the next
+message of its session. When most sessions hold one message, as they do when
+events have no session key, a slot is also held for `SessionIdleTimeout` after
+each message, so use `target messages/sec × (average handler seconds +
+SessionIdleTimeout)`. The same 100 msg/s then needs ~120 sessions at the 1 s
+default, before headroom.
+
 Raise it until one of these binds, then stop:
 
 - host CPU > ~70%
