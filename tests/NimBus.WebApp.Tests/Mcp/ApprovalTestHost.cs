@@ -177,7 +177,12 @@ internal static class ApprovalTestHost
     /// Runs <paramref name="act"/> as a person signed in to the Web UI: a scope with a request
     /// principal of that name, and the REST implementation the inbox calls.
     /// </summary>
-    public static async Task<T> AsPersonAsync<T>(McpTestHost host, Func<ApprovalsImplementation, ApprovalRequestService, Task<T>> act, string name = "Reviewer Rita")
+    /// <param name="runtime">The MCP deployment the inbox sees; the host's own when null.</param>
+    public static async Task<T> AsPersonAsync<T>(
+        McpTestHost host,
+        Func<ApprovalsImplementation, ApprovalRequestService, Task<T>> act,
+        string name = "Reviewer Rita",
+        NimBus.WebApp.Mcp.McpOperatorRuntime? runtime = null)
     {
         using var scope = host.Get<IServiceScopeFactory>().CreateScope();
         var accessor = scope.ServiceProvider.GetRequiredService<IHttpContextAccessor>();
@@ -194,7 +199,11 @@ internal static class ApprovalTestHost
                 approvals,
                 scope.ServiceProvider.GetRequiredService<IEndpointAuthorizationService>(),
                 scope.ServiceProvider.GetRequiredService<IAuditLogService>(),
-                accessor);
+                accessor,
+                runtime ?? scope.ServiceProvider.GetRequiredService<NimBus.WebApp.Mcp.McpOperatorRuntime>(),
+                runtime is { Mode: NimBus.WebApp.Mcp.McpAuthenticationMode.Disabled }
+                    ? []
+                    : scope.ServiceProvider.GetServices<NimBus.WebApp.Mcp.Access.IMcpAccessPolicyProvider>());
             return await act(api, approvals);
         }
         finally

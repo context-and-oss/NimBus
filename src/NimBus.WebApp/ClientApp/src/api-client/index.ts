@@ -23797,6 +23797,8 @@ export class ApprovalList implements IApprovalList {
     items?: ApprovalSummary[];
     /** The pending requests on the endpoints the caller may act on, whatever state was asked for. */
     pending?: number;
+    /** Whether the operator MCP endpoint is on, the only way approval requests are filed. True when the deployment serves /mcp and the site Owner's MCP access is enabled. The Web UI shows the Approvals page only then. */
+    mcpEnabled?: boolean;
 
     [key: string]: any;
 
@@ -23821,6 +23823,7 @@ export class ApprovalList implements IApprovalList {
                     this.items!.push(ApprovalSummary.fromJS(item));
             }
             this.pending = _data["pending"];
+            this.mcpEnabled = _data["mcpEnabled"];
         }
     }
 
@@ -23843,6 +23846,7 @@ export class ApprovalList implements IApprovalList {
                 data["items"].push(item ? item.toJSON() : undefined as any);
         }
         data["pending"] = this.pending;
+        data["mcpEnabled"] = this.mcpEnabled;
         return data;
     }
 
@@ -23858,6 +23862,8 @@ export interface IApprovalList {
     items?: ApprovalSummary[];
     /** The pending requests on the endpoints the caller may act on, whatever state was asked for. */
     pending?: number;
+    /** Whether the operator MCP endpoint is on, the only way approval requests are filed. True when the deployment serves /mcp and the site Owner's MCP access is enabled. The Web UI shows the Approvals page only then. */
+    mcpEnabled?: boolean;
 
     [key: string]: any;
 }

@@ -438,19 +438,26 @@ const useFailedBacklog = (): { failed?: number; paused?: number } => {
   return count;
 };
 
-// The approval requests waiting on the endpoints this person may act on.
-// Fail-soft like the failure backlog: no badge when the count can't be read, or the
-// deployment stores no approval requests.
-const useWaitingApprovals = (): number | undefined => {
-  const [waiting, setWaiting] = useState<number>();
+// The approval requests waiting on the endpoints this person may act on, and whether MCP is on.
+// Requests are filed only by agents over the operator MCP endpoint, so the Approvals item is
+// shown only while the list says MCP is on. Fail-soft like the failure backlog: no badge and no
+// item when the list can't be read or the deployment stores no approval requests.
+type WaitingApprovals = { waiting?: number; mcpEnabled: boolean };
+
+const useWaitingApprovals = (): WaitingApprovals => {
+  const [state, setState] = useState<WaitingApprovals>({ mcpEnabled: false });
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
       try {
         const list = await new api.Client(api.CookieAuth()).getApprovals("pending");
-        if (!cancelled) setWaiting(typeof list?.pending === "number" ? list.pending : undefined);
+        if (!cancelled)
+          setState({
+            waiting: typeof list?.pending === "number" ? list.pending : undefined,
+            mcpEnabled: list?.mcpEnabled === true,
+          });
       } catch {
-        if (!cancelled) setWaiting(undefined);
+        if (!cancelled) setState({ mcpEnabled: false });
       }
     };
     void load();
@@ -460,7 +467,7 @@ const useWaitingApprovals = (): number | undefined => {
       window.clearInterval(timer);
     };
   }, []);
-  return waiting;
+  return state;
 };
 
 const simulationBadge = (state?: string): string => {
@@ -539,7 +546,7 @@ const CollapseIcon = ({ collapsed }: { collapsed: boolean }) => (
 const Sidebar = () => {
   const env = useEnv();
   const backlog = useFailedBacklog();
-  const waiting = useWaitingApprovals();
+  const { waiting, mcpEnabled } = useWaitingApprovals();
   const { report: anomalyReport } = useAgentAnomalies();
   const anomalies =
     anomalyReport && anomalyReport.anomalies.length > 0
@@ -548,7 +555,9 @@ const Sidebar = () => {
   const [collapsed, toggleCollapsed] = useCollapsed();
   const nav = useVisibleNav().map((group) => ({
     ...group,
-    items: group.items.map((item) =>
+    items: group.items
+      .filter((item) => item.path !== "/Approvals" || mcpEnabled)
+      .map((item) =>
       item.path === "/Failed"
         ? { ...item, count: backlog.failed }
         : item.path === "/Operations"
