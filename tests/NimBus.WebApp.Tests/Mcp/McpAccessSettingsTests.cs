@@ -545,6 +545,53 @@ public class McpAccessSettingsTests
     }
 
     [TestMethod]
+    public void Turning_endpoint_setup_on_widens_and_survives_the_api_mapping()
+    {
+        var before = new McpAccessSettings();
+        var after = before.Clone();
+        after.Capabilities.SetupEndpoints = true;
+
+        var change = McpAccessRules.Changes(before, after).Single();
+        Assert.AreEqual(("Allow setting up endpoints", true), (change.Text, change.Widens));
+        Assert.IsFalse(McpAccessRules.Changes(after, before).Single().Widens);
+
+        Assert.IsTrue(McpAccessApiMapper.ToApi(after).Capabilities.SetupEndpoints);
+        Assert.IsTrue(McpAccessApiMapper.FromApi(McpAccessApiMapper.ToApi(after)).Capabilities.SetupEndpoints);
+        Assert.IsFalse(McpAccessApiMapper.FromApi(McpAccessApiMapper.ToApi(before)).Capabilities.SetupEndpoints);
+    }
+
+    [TestMethod]
+    public async Task Api_saving_endpoint_setup_needs_confirmation_and_audits_the_change()
+    {
+        var store = new InMemoryMessageStore();
+        var audit = new RecordingAudit();
+        using var host = await CreateApiHostAsync(store, audit, owner: true);
+        var client = host.GetTestClient();
+        var state = await GetStateAsync(client);
+        Assert.IsFalse(state["saved"]!["capabilities"]!["setupEndpoints"]!.GetValue<bool>());
+        var settings = state["saved"]!.DeepClone();
+        settings["capabilities"]!["setupEndpoints"] = true;
+
+        using (var unconfirmed = await SendAsync(client, HttpMethod.Put, "/api/admin/mcp/settings", state,
+            new JsonObject { ["revision"] = null, ["settings"] = settings.DeepClone(), ["confirmWidening"] = false }))
+        {
+            Assert.AreEqual(HttpStatusCode.BadRequest, unconfirmed.StatusCode);
+            var problem = JsonNode.Parse(await unconfirmed.Content.ReadAsStringAsync())!;
+            Assert.AreEqual("ConfirmationRequired", problem["code"]!.GetValue<string>());
+            Assert.IsTrue(problem["changes"]!.AsArray().Any(c => c!["text"]!.GetValue<string>() == "Allow setting up endpoints" && c["widens"]!.GetValue<bool>()));
+        }
+
+        Assert.IsFalse((await store.GetMcpAccessSettings()).Capabilities.SetupEndpoints);
+
+        using var saved = await SendAsync(client, HttpMethod.Put, "/api/admin/mcp/settings", state,
+            new JsonObject { ["revision"] = null, ["settings"] = settings, ["confirmWidening"] = true });
+        Assert.AreEqual(HttpStatusCode.OK, saved.StatusCode, await saved.Content.ReadAsStringAsync());
+        Assert.IsTrue((await store.GetMcpAccessSettings()).Capabilities.SetupEndpoints);
+        var row = audit.Rows.Single(r => r.Type == MessageAuditType.UpdateMcpSettings);
+        StringAssert.Contains(row.Data, "Allow setting up endpoints", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
     public async Task Api_turn_off_saves_and_audits()
     {
         var store = new InMemoryMessageStore();

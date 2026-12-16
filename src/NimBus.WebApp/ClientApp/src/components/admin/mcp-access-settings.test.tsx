@@ -235,8 +235,8 @@ describe("MCP access: capability table and inspector", () => {
 
     const table = await screen.findByRole("table", { name: "What agents may do" });
     expect(within(table).getAllByRole("columnheader").map(h => h.textContent)).toEqual(["Capability", "Also needs", "Operators", "Agents"]);
-    // The header, three group rows, the always-on read row and one row per capability.
-    expect(within(table).getAllByRole("row")).toHaveLength(CAPABILITIES.length + 5);
+    // The header, four group rows, the always-on read row and one row per capability.
+    expect(within(table).getAllByRole("row")).toHaveLength(CAPABILITIES.length + 6);
     expect(within(table).getByText("Read")).toBeTruthy();
     expect(within(table).getByText("Annotate · changes nothing on the bus")).toBeTruthy();
     expect(within(table).getByText("Change messages")).toBeTruthy();
@@ -620,5 +620,49 @@ describe("MCP access model", () => {
     const toggle = await screen.findByRole("switch", { name: "Allow workloads to record classifications" });
 
     expect((toggle as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+// Spec 058: a person's agent sets an endpoint up with the person's Owner role. Never workloads.
+describe("MCP access: set up endpoints", () => {
+  const description = "Lets a person's agent change an endpoint's ownership and its webhook alert subscriptions, with the person's Owner role. Never workloads.";
+
+  it("is a capability with the nimbus.setup scope, the Owner role and the four setup tools", () => {
+    const setup = CAPABILITIES.find(c => c.key === "setupEndpoints");
+
+    expect(setup).toMatchObject({
+      label: "Set up endpoints", description, scope: "nimbus.setup", role: "Owner",
+      tools: ["nimbus_set_endpoint_ownership", "nimbus_subscribe_endpoint_alerts", "nimbus_unsubscribe_endpoint_alerts", "nimbus_list_endpoint_alert_subscriptions"],
+    });
+  });
+
+  it("reviews turning it on as widening and turning it off as narrowing", () => {
+    const on = { ...settings(), capabilities: { ...settings().capabilities, setupEndpoints: true } };
+
+    expect(describeChanges(settings(), on)).toEqual([{ text: "Allow setting up endpoints", widens: true }]);
+    expect(describeChanges(on, settings())).toEqual([{ text: "Stop setting up endpoints", widens: false }]);
+  });
+
+  it("renders an off row with no Agents switch, and its inspector says agents never set endpoints up", async () => {
+    mockFetch(Response.json(state()), Response.json(activity));
+    const user = userEvent.setup();
+    renderInPanel(<McpAccessSettings />, "mcp", "permissions");
+
+    const table = await screen.findByRole("table", { name: "What agents may do" });
+    const row = within(table).getByRole("row", { name: /Set up endpoints/ });
+    expect(within(row).getByText("nimbus.setup")).toBeDefined();
+    expect(within(row).getByText("Owner")).toBeDefined();
+    expect(within(row).getAllByRole("switch")).toHaveLength(1);
+    const toggle = within(row).getByRole("switch", { name: "Set up endpoints" });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(within(row).getByText("Never for agents")).toBeDefined();
+
+    await user.click(within(row).getByRole("button", { name: /Set up endpoints/ }));
+    const inspector = within(screen.getByRole("complementary", { name: "Inspector" }));
+    expect(inspector.getByText(description)).toBeDefined();
+    expect(inspector.queryByText(/Agents never set endpoints up/)).not.toBeNull();
+
+    await user.click(toggle);
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
   });
 });

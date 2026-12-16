@@ -9240,6 +9240,9 @@ components:
         editPayloads:
           type: boolean
           description: nimbus_resubmit_with_changes. Off unless a site Owner turns it on; a missing value is off.
+        setupEndpoints:
+          type: boolean
+          description: The endpoint setup tools (ownership and webhook alert subscriptions) for a person's agent with the person's Owner role, never workloads. Off unless a site Owner turns it on; a missing value is off.
     McpPeopleMode:
       title: McpPeopleMode
       type: string

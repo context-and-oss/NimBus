@@ -22952,6 +22952,8 @@ export class McpCapabilities implements IMcpCapabilities {
     recoverDeferred?: boolean;
     /** nimbus_resubmit_with_changes. Off unless a site Owner turns it on; a missing value is off. */
     editPayloads?: boolean;
+    /** The endpoint setup tools (ownership and webhook alert subscriptions) for a person's agent with the person's Owner role, never workloads. Off unless a site Owner turns it on; a missing value is off. */
+    setupEndpoints?: boolean;
 
     [key: string]: any;
 
@@ -22978,6 +22980,7 @@ export class McpCapabilities implements IMcpCapabilities {
             this.settleHandoffs = _data["settleHandoffs"];
             this.recoverDeferred = _data["recoverDeferred"];
             this.editPayloads = _data["editPayloads"];
+            this.setupEndpoints = _data["setupEndpoints"];
         }
     }
 
@@ -23002,6 +23005,7 @@ export class McpCapabilities implements IMcpCapabilities {
         data["settleHandoffs"] = this.settleHandoffs;
         data["recoverDeferred"] = this.recoverDeferred;
         data["editPayloads"] = this.editPayloads;
+        data["setupEndpoints"] = this.setupEndpoints;
         return data;
     }
 
@@ -23025,6 +23029,8 @@ export interface IMcpCapabilities {
     recoverDeferred?: boolean;
     /** nimbus_resubmit_with_changes. Off unless a site Owner turns it on; a missing value is off. */
     editPayloads?: boolean;
+    /** The endpoint setup tools (ownership and webhook alert subscriptions) for a person's agent with the person's Owner role, never workloads. Off unless a site Owner turns it on; a missing value is off. */
+    setupEndpoints?: boolean;
 
     [key: string]: any;
 }

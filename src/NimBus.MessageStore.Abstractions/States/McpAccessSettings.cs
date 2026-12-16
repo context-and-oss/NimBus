@@ -157,6 +157,14 @@ public class McpCapabilitySettings
     /// <c>nimbus_resubmit_with_changes</c>, and <c>nimbus_prepare_action</c> for it. Off until a site Owner turns it on.
     /// </summary>
     public bool EditPayloads { get; set; }
+
+    /// <summary>
+    /// <c>nimbus_set_endpoint_ownership</c>, <c>nimbus_subscribe_endpoint_alerts</c>,
+    /// <c>nimbus_unsubscribe_endpoint_alerts</c> and <c>nimbus_list_endpoint_alert_subscriptions</c>:
+    /// a person's agent sets an endpoint up with the person's Owner role, never a workload.
+    /// Off until a site Owner turns it on, also in a policy saved before the switch existed.
+    /// </summary>
+    public bool SetupEndpoints { get; set; }
 }
 
 /// <summary>Who may connect.</summary>

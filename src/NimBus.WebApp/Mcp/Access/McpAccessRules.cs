@@ -80,6 +80,7 @@ public static class McpAccessRules
             ("settling pending handoffs", before.Capabilities.SettleHandoffs, after.Capabilities.SettleHandoffs),
             ("recovering deferred messages", before.Capabilities.RecoverDeferred, after.Capabilities.RecoverDeferred),
             ("resubmitting with an edited payload", before.Capabilities.EditPayloads, after.Capabilities.EditPayloads),
+            ("setting up endpoints", before.Capabilities.SetupEndpoints, after.Capabilities.SetupEndpoints),
         })
         {
             if (was != now)

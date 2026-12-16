@@ -77,6 +77,13 @@ public static class McpOperatorPermissions
     public const string EditScope = "nimbus.edit";
 
     /// <summary>
+    /// Delegated scope for the endpoint setup tools: <c>nimbus_set_endpoint_ownership</c> and the
+    /// alert subscription tools. They also need Owner on the endpoint. There is
+    /// deliberately no workload app role and no agent-key permission for it.
+    /// </summary>
+    public const string SetupScope = "nimbus.setup";
+
+    /// <summary>
     /// Application role for workloads that record failure classifications. It
     /// admits <c>nimbus_record_classification</c> only, and only while the Owner allows it; it
     /// changes no message.
@@ -108,10 +115,10 @@ public static class McpOperatorPermissions
     /// Every delegated scope the endpoint understands, in the order the protected-resource
     /// metadata advertises them. <see cref="ClassifyScope"/> and <see cref="ResubmitScope"/> have
     /// workload app roles (<see cref="ClassifyRole"/>, <see cref="ResubmitRole"/>); skip and the
-    /// Phase 3 scopes (settle, recover, edit) stay with interactive, delegated callers.
+    /// Phase 3 scopes (settle, recover, edit) and endpoint setup stay with interactive, delegated callers.
     /// </summary>
     public static readonly IReadOnlyList<string> AllScopes =
-        [ObserveScope, PayloadReadScope, ResubmitScope, SkipScope, AnnotateScope, ClassifyScope, SettleScope, RecoverScope, EditScope];
+        [ObserveScope, PayloadReadScope, ResubmitScope, SkipScope, AnnotateScope, ClassifyScope, SettleScope, RecoverScope, EditScope, SetupScope];
 
     /// <summary>
     /// Every workload app role the endpoint understands. Entra requires app-role and scope values

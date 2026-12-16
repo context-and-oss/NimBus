@@ -23,6 +23,8 @@ export interface McpSettings {
     recoverDeferred?: boolean;
     /** Off unless a site Owner turns it on; a missing value is off. */
     editPayloads?: boolean;
+    /** Endpoint setup for a person's agent with Owner. Off unless a site Owner turns it on; a missing value is off. */
+    setupEndpoints?: boolean;
   };
   allowWorkloads: boolean;
   /** Workloads with the Nimbus.Workload.Classify app role may record classifications. Effective only with allowWorkloads. */
@@ -147,6 +149,11 @@ export const CAPABILITIES: CapabilityInfo[] = [
     scope: "nimbus.edit", role: "Contributor + PiiReader",
     description: "Replay a failed message with a payload the agent edited. The event type can't change, masked values are refused, and the audit row records which fields changed, not their values.",
     note: "The endpoint processes what the agent sends in place of the stored payload. Agents should show the changed fields and ask first, but NimBus can't verify that a person approved them." },
+  { key: "setupEndpoints", label: "Set up endpoints", hint: "Ownership and webhook alert subscriptions", risk: "medium", riskText: "medium",
+    tools: ["nimbus_set_endpoint_ownership", "nimbus_subscribe_endpoint_alerts", "nimbus_unsubscribe_endpoint_alerts", "nimbus_list_endpoint_alert_subscriptions"],
+    scope: "nimbus.setup", role: "Owner",
+    description: "Lets a person's agent change an endpoint's ownership and its webhook alert subscriptions, with the person's Owner role. Never workloads.",
+    note: "Ownership values guide other agents: where they file defects, link tickets and connect. Agents should show the change and ask first; every change is audited with its before and after." },
 ];
 
 const sameSet = (a: string[], b: string[]) => {
@@ -178,6 +185,7 @@ export function describeChanges(a: McpSettings, b: McpSettings): McpChange[] {
     resubmit: "resubmitting messages", skip: "skipping messages",
     settleHandoffs: "settling pending handoffs", recoverDeferred: "recovering deferred messages",
     editPayloads: "resubmitting with an edited payload",
+    setupEndpoints: "setting up endpoints",
   };
   for (const key of Object.keys(names) as CapabilityKey[]) {
     // A missing switch is off, as on the server.

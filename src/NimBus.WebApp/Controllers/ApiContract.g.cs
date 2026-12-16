@@ -22883,6 +22883,7 @@ namespace NimBus.WebApp.ManagementApi
         private bool _settleHandoffs;
         private bool _recoverDeferred;
         private bool _editPayloads;
+        private bool _setupEndpoints;
 
         [Newtonsoft.Json.JsonProperty("payloads", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public bool Payloads    {
@@ -22992,6 +22993,22 @@ namespace NimBus.WebApp.ManagementApi
                 if (_editPayloads != value)
                 {
                     _editPayloads = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The endpoint setup tools (ownership and webhook alert subscriptions) for a person's agent with the person's Owner role, never workloads. Off unless a site Owner turns it on; a missing value is off.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("setupEndpoints", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool SetupEndpoints    {
+            get { return _setupEndpoints; }
+            set
+            {
+                if (_setupEndpoints != value)
+                {
+                    _setupEndpoints = value;
                     RaisePropertyChanged();
                 }
             }
