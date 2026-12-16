@@ -23,6 +23,8 @@ using NimBus.MessageStore.States;
 using EndpointSubscription = NimBus.WebApp.ManagementApi.EndpointSubscription;
 using System.Collections.Concurrent;
 using TechnicalContact = NimBus.MessageStore.States.TechnicalContact;
+using RecordBinding = NimBus.MessageStore.States.RecordBinding;
+using CorrectionSetting = NimBus.MessageStore.States.CorrectionSetting;
 using NimBus.WebApp.Services;
 using System.Threading;
 using Microsoft.Azure.Cosmos;
@@ -45,6 +47,8 @@ public partial class EndpointImplementation : IEndpointApiController
     private readonly IAuditLogService _auditLogService;
     private readonly IStoreResultCache _storeResultCache;
     private readonly PayloadRedaction _payloadRedaction;
+    private readonly EndpointOwnershipEditor _ownershipEditor;
+    private readonly EndpointAlertSubscriptionRules _subscriptionRules;
     private const int InitialEvents = 40;
     private const int PagingEvents = 40;
 
@@ -60,7 +64,9 @@ public partial class EndpointImplementation : IEndpointApiController
         ILogger<EndpointImplementation> logger,
         IAuditLogService auditLogService,
         IStoreResultCache storeResultCache,
-        PayloadRedaction payloadRedaction)
+        PayloadRedaction payloadRedaction,
+        EndpointOwnershipEditor? ownershipEditor = null,
+        EndpointAlertSubscriptionRules? subscriptionRules = null)
     {
         this.platform = platform;
         this.configuration = configuration;
@@ -74,6 +80,8 @@ public partial class EndpointImplementation : IEndpointApiController
         _auditLogService = auditLogService;
         _storeResultCache = storeResultCache;
         _payloadRedaction = payloadRedaction;
+        _ownershipEditor = ownershipEditor ?? new EndpointOwnershipEditor(platform);
+        _subscriptionRules = subscriptionRules ?? new EndpointAlertSubscriptionRules(platform, EndpointAlertSubscriptionRules.OptionsFrom(configuration));
     }
 
     // The endpoint lists are filtered per-user: any role on the endpoint (or any
@@ -511,39 +519,18 @@ public partial class EndpointImplementation : IEndpointApiController
 
         // Validated here so every storage provider answers 400 to the same input. The rules for
         // a webhook are the ones the Resolver applies when it delivers.
-        if (body is null || !EndpointSubscriptionTypes.TryParse(body.Type, out var types))
+        if (body is null)
         {
             return new BadRequestObjectResult("type must be mail, webhook, or both separated by a semicolon.");
         }
 
-        var needsMail = types.Contains(EndpointSubscriptionTypes.Mail) || types.Contains(EndpointSubscriptionTypes.Teams);
-        if (needsMail && !System.Net.Mail.MailAddress.TryCreate(body.Mail, out _))
+        var invalid = _subscriptionRules.Validate(body.Type, body.Mail, body.Frequency, body.Url, out var types);
+        if (invalid is not null)
         {
-            return new BadRequestObjectResult("mail must be a mail address.");
-        }
-
-        if (body.Frequency < 0)
-        {
-            return new BadRequestObjectResult("frequency must be zero or a number of seconds.");
+            return new BadRequestObjectResult(invalid);
         }
 
         var isWebhook = types.Contains(EndpointSubscriptionTypes.Webhook);
-        var signingKey = configuration["NimBus:Alerts:Webhook:SigningKey"];
-        if (isWebhook)
-        {
-            if (string.IsNullOrWhiteSpace(signingKey))
-            {
-                return new BadRequestObjectResult(
-                    "Alert webhooks are not configured on this deployment (NimBus:Alerts:Webhook:SigningKey).");
-            }
-
-            var allowHttp = configuration.GetValue<bool>("NimBus:Alerts:Webhook:AllowInsecureHttp");
-            if (!EndpointAlertWebhook.IsValidUrl(body.Url, allowHttp))
-            {
-                return new BadRequestObjectResult(
-                    $"url must be an absolute https URL without user information, at most {EndpointAlertWebhook.MaxUrlLength} characters.");
-            }
-        }
 
         // Owner identity uses the SAME null-safe resolution the delete path
         // checks against (GetCurrentUserName). An oid/groups-only principal has
@@ -573,7 +560,7 @@ public partial class EndpointImplementation : IEndpointApiController
             EventTypes = subscription.EventTypes,
             Frequency = subscription.Frequency,
             // The secret is derived, never stored: this response is the only place it is shown.
-            SigningSecret = isWebhook ? EndpointAlertWebhook.DeriveSigningSecret(signingKey!, subscription.Id) : null,
+            SigningSecret = isWebhook ? EndpointAlertWebhook.DeriveSigningSecret(_subscriptionRules.Options.SigningKey!, subscription.Id) : null,
         });
     }
 
@@ -1005,42 +992,32 @@ public partial class EndpointImplementation : IEndpointApiController
             return new BadRequestObjectResult("A metadata body is required.");
         }
 
-        // Read-modify-write: the request edits ownership only, so the heartbeat and subscription
-        // state the store keeps on the same record (and Cosmos keeps in the same document) stays.
-        var existing = await _metadataStore.GetEndpointMetadata(endpointId);
+        if (!string.IsNullOrEmpty(body.Id) && !string.Equals(body.Id, endpointId, StringComparison.OrdinalIgnoreCase))
+        {
+            return new BadRequestObjectResult("The metadata id must match the endpoint in the route.");
+        }
 
-        var invalid = ValidateMetadata(body, endpointId);
-        var bindings = invalid is null ? EndpointRecordBindings.Normalize(Bindings(body)) : [];
-        invalid ??= EndpointCorrectionSettings.Validate(Corrections(body), bindings, EventClass, existing?.CorrectionSettings);
+        // Read-modify-write: the request replaces every ownership field, so the heartbeat and
+        // subscription state the store keeps on the same record (and Cosmos keeps in the same
+        // document) stays.
+        var existing = await _metadataStore.GetEndpointMetadata(endpointId);
+        var merged = EndpointOwnershipEditor.Merge(endpointId, existing, FullReplacement(body)).Merged;
+
+        var invalid = _ownershipEditor.Validate(merged, existing);
         if (invalid is not null)
         {
             return new BadRequestObjectResult(invalid);
         }
 
-        var technicalContacts = (body.TechnicalContacts ?? [])
-            .Select(technicalContact => new TechnicalContact()
-            { Name = technicalContact.Name, Email = technicalContact.Email }).ToList();
-
-        var metadata = existing ?? new EndpointMetadata { EndpointId = endpointId };
-        var before = Ownership(existing);
-        metadata.EndpointOwner = body.EndpointOwner;
-        metadata.EndpointOwnerTeam = body.EndpointOwnerTeam;
-        metadata.EndpointOwnerEmail = body.EndpointOwnerEmail;
-        metadata.TechnicalContacts = technicalContacts;
-        metadata.SourceSystem = EndpointCodeLocation.Normalize(body.SourceSystem);
-        metadata.RepositoryUrl = EndpointCodeLocation.Normalize(body.RepositoryUrl);
-        metadata.TicketLinkTemplate = EndpointCodeLocation.Normalize(body.TicketLinkTemplate);
-        metadata.AdapterMcpUrl = EndpointCodeLocation.Normalize(body.AdapterMcpUrl);
-        metadata.RecordBindings = bindings;
-        metadata.CorrectionSettings = EndpointCorrectionSettings.Normalize(Corrections(body), bindings, EventClass);
-        metadata.ApprovalExpiryHours = body.ApprovalExpiryHours;
+        var metadata = _ownershipEditor.Normalize(merged);
+        var before = EndpointOwnershipEditor.Projection(existing);
 
         try
         {
             await _auditLogService.LogRequiredAuditAsync(
                 MessageAuditType.UpdateEndpointMetadata,
                 _context,
-                data: System.Text.Json.JsonSerializer.Serialize(new { before, after = Ownership(metadata) }),
+                data: System.Text.Json.JsonSerializer.Serialize(new { before, after = EndpointOwnershipEditor.Projection(metadata) }),
                 endpointId: endpointId);
         }
         catch (AuditUnavailableException)
@@ -1052,72 +1029,32 @@ public partial class EndpointImplementation : IEndpointApiController
         return new OkObjectResult(metadataStatus);
     }
 
-    /// <summary>Longest stored owner, team and contact name (SQL <c>NVARCHAR(200)</c>).</summary>
-    internal const int MaximumMetadataNameLength = 200;
-
-    /// <summary>Longest stored email address (SQL <c>NVARCHAR(400)</c>).</summary>
-    internal const int MaximumMetadataEmailLength = 400;
-
-    /// <summary>Most technical contacts one endpoint may list.</summary>
-    internal const int MaximumTechnicalContacts = 50;
-
-    private static string? ValidateMetadata(Metadata body, string endpointId)
+    /// <summary>The REST body as a patch that sets every ownership field: a missing field is cleared.</summary>
+    private static EndpointOwnershipPatch FullReplacement(Metadata body) => new()
     {
-        if (!string.IsNullOrEmpty(body.Id) && !string.Equals(body.Id, endpointId, StringComparison.OrdinalIgnoreCase))
-            return "The metadata id must match the endpoint in the route.";
-        if (body.EndpointOwner?.Length > MaximumMetadataNameLength || body.EndpointOwnerTeam?.Length > MaximumMetadataNameLength)
-            return $"Owner and team are at most {MaximumMetadataNameLength} characters.";
-        if (body.EndpointOwnerEmail?.Length > MaximumMetadataEmailLength)
-            return $"The owner email is at most {MaximumMetadataEmailLength} characters.";
-        var contacts = body.TechnicalContacts ?? [];
-        if (contacts.Count > MaximumTechnicalContacts)
-            return $"At most {MaximumTechnicalContacts} technical contacts.";
-        if (contacts.Any(c => c is null || c.Name?.Length > MaximumMetadataNameLength || c.Email?.Length > MaximumMetadataEmailLength))
-            return $"Each technical contact needs a name of at most {MaximumMetadataNameLength} and an email of at most {MaximumMetadataEmailLength} characters.";
-        if (body.RecordBindings?.Any(b => b is null) == true)
-            return "A record binding may not be empty.";
-        if (body.CorrectionSettings?.Any(s => s is null) == true)
-            return "A correctable field may not be empty.";
-        if (body.ApprovalExpiryHours is < 1 or > EndpointMetadata.MaximumApprovalExpiryHours)
-            return $"Approval requests expire after 1 to {EndpointMetadata.MaximumApprovalExpiryHours} hours; leave it empty for {EndpointMetadata.DefaultApprovalExpiryHours}.";
-        return EndpointCodeLocation.ValidateSourceSystem(body.SourceSystem)
-            ?? EndpointCodeLocation.ValidateRepositoryUrl(body.RepositoryUrl)
-            ?? EndpointCodeLocation.ValidateTicketLinkTemplate(body.TicketLinkTemplate)
-            ?? EndpointCodeLocation.ValidateAdapterMcpUrl(body.AdapterMcpUrl)
-            ?? EndpointRecordBindings.Validate(Bindings(body));
-    }
-
-    private static IEnumerable<(string? EventTypeId, string? PayloadPath, string? Entity)>? Bindings(Metadata body)
-        => body.RecordBindings?.Select(b => ((string?)b.EventTypeId, (string?)b.PayloadPath, (string?)b.Entity));
-
-    private static IEnumerable<(string? EventTypeId, string? PayloadPath, string? EvidenceRecordPath, string? EvidenceField)>? Corrections(Metadata body)
-        => body.CorrectionSettings?.Select(s => ((string?)s.EventTypeId, (string?)s.PayloadPath, (string?)s.EvidenceRecordPath, (string?)s.EvidenceField));
-
-    /// <summary>The event class of <paramref name="eventTypeId"/> on this platform, or null when it is not known here.</summary>
-    private Type? EventClass(string eventTypeId)
-        => platform.EventTypes
-            .FirstOrDefault(t => string.Equals(t.Id, eventTypeId, StringComparison.OrdinalIgnoreCase))
-            ?.GetEventClassType();
-
-    private static object? Ownership(EndpointMetadata? metadata) => metadata is null ? null : new
-    {
-        owner = metadata.EndpointOwner,
-        team = metadata.EndpointOwnerTeam,
-        email = metadata.EndpointOwnerEmail,
-        technicalContacts = metadata.TechnicalContacts?.Select(c => new { name = c.Name, email = c.Email }),
-        sourceSystem = metadata.SourceSystem,
-        repositoryUrl = metadata.RepositoryUrl,
-        ticketLinkTemplate = metadata.TicketLinkTemplate,
-        adapterMcpUrl = metadata.AdapterMcpUrl,
-        recordBindings = metadata.RecordBindings?.Select(b => new { eventTypeId = b.EventTypeId, payloadPath = b.PayloadPath, entity = b.Entity }),
-        correctionSettings = metadata.CorrectionSettings?.Select(s => new
-        {
-            eventTypeId = s.EventTypeId,
-            payloadPath = s.PayloadPath,
-            evidenceRecordPath = s.EvidenceRecordPath,
-            evidenceField = s.EvidenceField,
-        }),
-        approvalExpiryHours = metadata.ApprovalExpiryHours,
+        Owner = PatchValue<string?>.Set(body.EndpointOwner),
+        Team = PatchValue<string?>.Set(body.EndpointOwnerTeam),
+        Email = PatchValue<string?>.Set(body.EndpointOwnerEmail),
+        TechnicalContacts = PatchValue<IReadOnlyList<TechnicalContact>?>.Set(body.TechnicalContacts?
+            .Select(c => c is null ? null! : new TechnicalContact { Name = c.Name, Email = c.Email })
+            .ToList()),
+        SourceSystem = PatchValue<string?>.Set(body.SourceSystem),
+        RepositoryUrl = PatchValue<string?>.Set(body.RepositoryUrl),
+        TicketLinkTemplate = PatchValue<string?>.Set(body.TicketLinkTemplate),
+        AdapterMcpUrl = PatchValue<string?>.Set(body.AdapterMcpUrl),
+        RecordBindings = PatchValue<IReadOnlyList<RecordBinding>?>.Set(body.RecordBindings?
+            .Select(b => b is null ? null! : new RecordBinding { EventTypeId = b.EventTypeId, PayloadPath = b.PayloadPath, Entity = b.Entity })
+            .ToList()),
+        CorrectionSettings = PatchValue<IReadOnlyList<CorrectionSetting>?>.Set(body.CorrectionSettings?
+            .Select(s => s is null ? null! : new CorrectionSetting
+            {
+                EventTypeId = s.EventTypeId,
+                PayloadPath = s.PayloadPath,
+                EvidenceRecordPath = s.EvidenceRecordPath,
+                EvidenceField = s.EvidenceField,
+            })
+            .ToList()),
+        ApprovalExpiryHours = PatchValue<int?>.Set(body.ApprovalExpiryHours),
     };
 
     private async Task SetSubscriptionStatusMetadata(EndpointMetadata metadata)
