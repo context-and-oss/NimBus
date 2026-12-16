@@ -196,6 +196,78 @@ public sealed class EndpointOwnershipEditorTests
     }
 
     [TestMethod]
+    public void Clearing_an_empty_list_with_null_is_unchanged()
+    {
+        var stored = Stored();
+        stored.CorrectionSettings = [];
+
+        var merge = EndpointOwnershipEditor.Merge(Endpoint, stored, new EndpointOwnershipPatch
+        {
+            CorrectionSettings = PatchValue.Set<IReadOnlyList<CorrectionSetting>?>(null),
+        });
+
+        Assert.IsTrue(merge.Unchanged);
+        Assert.AreEqual(0, merge.Changed.Count);
+    }
+
+    [TestMethod]
+    public void A_missing_list_and_an_empty_one_compare_and_version_the_same()
+    {
+        // A heartbeat write can leave the lists null; Normalize always writes empty lists.
+        var withNullLists = new EndpointMetadata { EndpointId = Endpoint, EndpointOwner = "Owner" };
+        var withEmptyLists = new EndpointMetadata { EndpointId = Endpoint, EndpointOwner = "Owner", TechnicalContacts = [], RecordBindings = [], CorrectionSettings = [] };
+
+        Assert.AreEqual(0, EndpointOwnershipEditor.ChangedFields(withNullLists, withEmptyLists).Count);
+        Assert.AreEqual(0, EndpointOwnershipEditor.ChangedFields(null, new EndpointMetadata { TechnicalContacts = [], RecordBindings = [], CorrectionSettings = [] }).Count);
+        Assert.AreEqual(EndpointOwnershipEditor.Version(withNullLists), EndpointOwnershipEditor.Version(withEmptyLists));
+    }
+
+    [TestMethod]
+    public void Prepare_reports_changes_against_the_normalized_record()
+    {
+        var editor = new EndpointOwnershipEditor(new OwnershipPlatform());
+        var stored = Stored();
+        var merged = EndpointOwnershipEditor.Merge(Endpoint, stored, new EndpointOwnershipPatch
+        {
+            SourceSystem = PatchValue.Set<string?>("  CRM  "),
+            TechnicalContacts = PatchValue.Set<IReadOnlyList<TechnicalContact>?>([new TechnicalContact { Name = "A", Email = "a@example.com" }, new TechnicalContact { Name = "B", Email = "b@example.com" }]),
+            CorrectionSettings = PatchValue.Set<IReadOnlyList<CorrectionSetting>?>(null),
+        }).Merged;
+
+        var write = editor.Prepare(merged, stored);
+
+        Assert.IsNull(write.Error);
+        Assert.IsNotNull(write.Normalized);
+        Assert.AreEqual("CRM", write.Normalized.SourceSystem);
+        Assert.IsTrue(write.Unchanged);
+        Assert.AreEqual(0, write.Changed.Count);
+    }
+
+    [TestMethod]
+    public void Prepare_reports_the_fields_that_change_after_normalization()
+    {
+        var editor = new EndpointOwnershipEditor(new OwnershipPlatform());
+        var merged = EndpointOwnershipEditor.Merge(Endpoint, Stored(), new EndpointOwnershipPatch { Team = PatchValue.Set<string?>("New team") }).Merged;
+
+        var write = editor.Prepare(merged, Stored());
+
+        CollectionAssert.AreEqual(new[] { "team" }, write.Changed.ToArray());
+        Assert.IsFalse(write.Unchanged);
+    }
+
+    [TestMethod]
+    public void Prepare_returns_the_validation_error_without_normalizing()
+    {
+        var editor = new EndpointOwnershipEditor(new OwnershipPlatform());
+        var merged = EndpointOwnershipEditor.Merge(Endpoint, Stored(), new EndpointOwnershipPatch { ApprovalExpiryHours = PatchValue.Set<int?>(0) }).Merged;
+
+        var write = editor.Prepare(merged, Stored());
+
+        Assert.IsNotNull(write.Error);
+        Assert.IsNull(write.Normalized);
+    }
+
+    [TestMethod]
     public void The_projection_of_no_record_is_null()
         => Assert.IsNull(EndpointOwnershipEditor.Projection(null));
 

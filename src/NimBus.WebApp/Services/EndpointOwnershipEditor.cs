@@ -85,6 +85,25 @@ public sealed class EndpointOwnershipEditor
     }
 
     /// <summary>
+    /// Validates <paramref name="merged"/>, normalizes it, and reports which ownership fields the
+    /// normalized record changes against <paramref name="existing"/>. Use this, not
+    /// <see cref="EndpointOwnershipMerge.Unchanged"/>, to decide whether a write changes anything:
+    /// a value that only differs before normalization (padding, a cleared empty list) is unchanged.
+    /// </summary>
+    /// <param name="merged">The ownership as it would be stored, before normalization.</param>
+    /// <param name="existing">The record stored before this write, or null.</param>
+    public EndpointOwnershipWrite Prepare(EndpointMetadata merged, EndpointMetadata? existing)
+    {
+        var error = Validate(merged, existing);
+        if (error is not null)
+            return new EndpointOwnershipWrite(error, null, [], false);
+
+        var normalized = Normalize(merged);
+        var changed = ChangedFields(existing, normalized);
+        return new EndpointOwnershipWrite(null, normalized, changed, changed.Count == 0);
+    }
+
+    /// <summary>
     /// A copy of validated <paramref name="merged"/> with its ownership as stored: code location
     /// trimmed (blank is null), contacts copied (none is an empty list), bindings trimmed, and
     /// correction paths in the payload's own spelling. Every other field is kept as it is.
@@ -136,12 +155,12 @@ public sealed class EndpointOwnershipEditor
     /// <summary>
     /// The version of <paramref name="metadata"/>'s ownership: base64url(SHA-256) over the
     /// canonical JSON of its <see cref="Projection"/>. No record has the version of an empty one,
-    /// so a first write can name it.
+    /// so a first write can name it, and a missing list versions as an empty one.
     /// </summary>
     /// <param name="metadata">The stored record, or null when there is none.</param>
     public static string Version(EndpointMetadata? metadata)
     {
-        var json = JsonSerializer.Serialize(Projection(metadata ?? new EndpointMetadata()));
+        var json = JsonSerializer.Serialize(Projection(Comparable(metadata)));
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(json));
         return Convert.ToBase64String(hash).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     }
@@ -150,7 +169,9 @@ public sealed class EndpointOwnershipEditor
     /// Applies <paramref name="patch"/> to <paramref name="stored"/>: a field the patch leaves out
     /// keeps the stored value, a field set to null is cleared, and a list replaces the whole list.
     /// Fields that are not ownership (heartbeat and subscription state) are kept. Neither input is
-    /// changed; the result is not validated.
+    /// changed; the result is not validated or normalized, so its <see cref="EndpointOwnershipMerge.Changed"/>
+    /// compares the raw values. Pass the merged record to <see cref="Prepare"/> for the changes a
+    /// write would actually make.
     /// </summary>
     /// <param name="endpointId">The endpoint, used when nothing is stored yet.</param>
     /// <param name="stored">The stored record, or null.</param>
@@ -178,20 +199,31 @@ public sealed class EndpointOwnershipEditor
 
     /// <summary>
     /// The ownership fields (named as in <see cref="FieldNames"/>) whose projection differs between
-    /// <paramref name="before"/> and <paramref name="after"/>. No record compares as an empty one.
+    /// <paramref name="before"/> and <paramref name="after"/>. No record compares as an empty one, and
+    /// a missing list as an empty list.
     /// </summary>
     /// <param name="before">The stored record, or null.</param>
     /// <param name="after">The record as it would be stored.</param>
     public static IReadOnlyList<string> ChangedFields(EndpointMetadata? before, EndpointMetadata? after)
     {
-        var left = JsonSerializer.SerializeToElement(Projection(before ?? new EndpointMetadata()));
-        var right = JsonSerializer.SerializeToElement(Projection(after ?? new EndpointMetadata()));
+        var left = JsonSerializer.SerializeToElement(Projection(Comparable(before)));
+        var right = JsonSerializer.SerializeToElement(Projection(Comparable(after)));
         return FieldNames
             .Where(name => !string.Equals(
                 left.GetProperty(name).GetRawText(),
                 right.GetProperty(name).GetRawText(),
                 StringComparison.Ordinal))
             .ToList();
+    }
+
+    /// <summary>A copy of <paramref name="metadata"/> (or an empty record) whose missing lists are empty, for comparing and versioning.</summary>
+    private static EndpointMetadata Comparable(EndpointMetadata? metadata)
+    {
+        var copy = metadata is null ? new EndpointMetadata() : Copy(metadata);
+        copy.TechnicalContacts ??= [];
+        copy.RecordBindings ??= [];
+        copy.CorrectionSettings ??= [];
+        return copy;
     }
 
     private static EndpointMetadata Copy(EndpointMetadata source) => new()
@@ -300,3 +332,10 @@ public static class PatchValue
 /// <param name="Changed">The ownership fields the patch changed.</param>
 /// <param name="Unchanged">Whether no ownership field changed.</param>
 public sealed record EndpointOwnershipMerge(EndpointMetadata Merged, IReadOnlyList<string> Changed, bool Unchanged);
+
+/// <summary>The result of <see cref="EndpointOwnershipEditor.Prepare"/>.</summary>
+/// <param name="Error">Why the ownership is invalid, or null when it is valid.</param>
+/// <param name="Normalized">The record as it would be stored, or null when it is invalid.</param>
+/// <param name="Changed">The ownership fields the normalized record changes.</param>
+/// <param name="Unchanged">Whether the record is valid and changes no ownership field.</param>
+public sealed record EndpointOwnershipWrite(string? Error, EndpointMetadata? Normalized, IReadOnlyList<string> Changed, bool Unchanged);

@@ -1059,13 +1059,13 @@ public partial class EndpointImplementation : IEndpointApiController
         var existing = await _metadataStore.GetEndpointMetadata(endpointId);
         var merged = EndpointOwnershipEditor.Merge(endpointId, existing, FullReplacement(body)).Merged;
 
-        var invalid = _ownershipEditor.Validate(merged, existing);
-        if (invalid is not null)
+        var write = _ownershipEditor.Prepare(merged, existing);
+        if (write.Error is not null)
         {
-            return new BadRequestObjectResult(invalid);
+            return new BadRequestObjectResult(write.Error);
         }
 
-        var metadata = _ownershipEditor.Normalize(merged);
+        var metadata = write.Normalized!;
         var before = EndpointOwnershipEditor.Projection(existing);
 
         try
