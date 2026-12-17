@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -5,7 +6,8 @@ namespace NimBus.WebApp.Services.AzureCost;
 
 /// <summary>
 /// Manages cached Azure Cost Management snapshots with a 6-hour default TTL, single-flight
-/// request coalescing, bounded stale fallback, and rate-limit-aware manual refresh cooldown.
+/// request coalescing, bounded stale fallback, rate-limit-aware manual refresh cooldown,
+/// and persisted per-resource exclusion filtering.
 /// </summary>
 public interface IAzureCostSnapshotService
 {
@@ -15,8 +17,8 @@ public interface IAzureCostSnapshotService
     AzureCostFeatureStatus GetStatus();
 
     /// <summary>
-    /// Returns the cached cost snapshot, triggering a single-flight ARM refresh when the cache
-    /// has expired or no snapshot exists yet.
+    /// Returns the cached cost snapshot projected with the saved resource exclusion filter,
+    /// triggering a single-flight ARM refresh when the cache has expired or no snapshot exists yet.
     /// </summary>
     Task<AzureCostSnapshot> GetSummaryAsync(CancellationToken cancellationToken);
 
@@ -25,4 +27,12 @@ public interface IAzureCostSnapshotService
     /// Azure throttle backoff window.
     /// </summary>
     Task<AzureCostRefreshResult> RefreshAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Persists the platform-wide list of excluded ARM resource IDs and returns the re-projected
+    /// snapshot without issuing an extra ARM query.
+    /// </summary>
+    Task<AzureCostSnapshot> SetExcludedResourcesAsync(
+        IReadOnlyCollection<string> excludedResourceIds,
+        CancellationToken cancellationToken);
 }

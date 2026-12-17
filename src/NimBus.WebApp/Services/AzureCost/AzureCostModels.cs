@@ -121,14 +121,23 @@ public sealed record AzureCostServiceItem(
     decimal MonthToDate,
     decimal Last30Days);
 
-/// <summary>Pre-tax cost rolled up per Azure resource over the trailing 30 days.</summary>
+/// <summary>One UTC day's pre-tax cost for a single Azure resource and service.</summary>
+public sealed record AzureCostUsageEntry(
+    DateOnly Date,
+    string? ResourceId,
+    string ServiceName,
+    decimal Amount);
+
+/// <summary>Pre-tax cost rolled up per Azure resource over the current month and trailing 30 days.</summary>
 public sealed record AzureCostResourceItem(
     string ResourceId,
     string ResourceName,
     string ResourceType,
     string ServiceName,
     string Category,
-    decimal Last30Days);
+    decimal Last30Days,
+    decimal MonthToDate = 0m,
+    bool Excluded = false);
 
 /// <summary>Raw aggregated result returned by <see cref="IAzureCostClient"/> for one refresh cycle.</summary>
 public sealed record AzureCostFetchResult(
@@ -145,7 +154,9 @@ public sealed record AzureCostFetchResult(
     IReadOnlyList<AzureCostDailyPoint> DailySeries,
     IReadOnlyList<AzureCostServiceItem> ByService,
     IReadOnlyList<AzureCostResourceItem> ByResource,
-    TimeSpan? RetryAfter = null)
+    TimeSpan? RetryAfter = null,
+    IReadOnlyList<AzureCostUsageEntry>? UsageEntries = null,
+    DateOnly? AsOfUtcDate = null)
 {
     /// <summary>Creates a non-OK outcome with optional throttle backoff.</summary>
     public static AzureCostFetchResult Failure(AzureCostStatusKind status, string costType, TimeSpan? retryAfter = null) =>
@@ -163,7 +174,9 @@ public sealed record AzureCostFetchResult(
             DailySeries: [],
             ByService: [],
             ByResource: [],
-            RetryAfter: retryAfter);
+            RetryAfter: retryAfter,
+            UsageEntries: [],
+            AsOfUtcDate: null);
 }
 
 /// <summary>Complete cost snapshot served by <see cref="IAzureCostSnapshotService"/>.</summary>
@@ -189,7 +202,8 @@ public sealed record AzureCostSnapshot(
     AzureUnitCostUnavailableReason? UnitCostUnavailableReason,
     IReadOnlyList<AzureCostDailyPoint> DailySeries,
     IReadOnlyList<AzureCostServiceItem> ByService,
-    IReadOnlyList<AzureCostResourceItem> ByResource);
+    IReadOnlyList<AzureCostResourceItem> ByResource,
+    IReadOnlyList<string>? ExcludedResourceIds = null);
 
 /// <summary>Outcome of a manual refresh request.</summary>
 public sealed record AzureCostRefreshResult(

@@ -9782,6 +9782,64 @@ export class Client extends ApiClientBase {
         }
         return Promise.resolve<AzureCostSummary>(null as any);
     }
+
+    /**
+     * Save the platform-wide Azure cost resource exclusion filter
+     * @return OK
+     */
+    putAdminCostFilter(body: AzureCostFilterUpdate): Promise<AzureCostSummary> {
+        let url_ = this.baseUrl + "/api/v1/admin/cost/filter";
+        url_ = url_.replace(/[?&]$/, "");
+
+        const content_ = JSON.stringify(body);
+
+        let options_: RequestInit = {
+            body: content_,
+            method: "PUT",
+            headers: {
+                "Content-Type": "application/json",
+                "Accept": "application/json"
+            }
+        };
+
+        return this.transformOptions(options_).then(transformedOptions_ => {
+            return this.http.fetch(url_, transformedOptions_);
+        }).then((_response: Response) => {
+            return this.processPutAdminCostFilter(_response);
+        });
+    }
+
+    protected processPutAdminCostFilter(response: Response): Promise<AzureCostSummary> {
+        const status = response.status;
+        let _headers: any = {}; if (response.headers && response.headers.forEach) { response.headers.forEach((v: any, k: any) => _headers[k] = v); };
+        if (status === 200) {
+            return response.text().then((_responseText) => {
+            let result200: any = null;
+            let resultData200 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result200 = AzureCostSummary.fromJS(resultData200);
+            return result200;
+            });
+        } else if (status === 400) {
+            return response.text().then((_responseText) => {
+            let result400: any = null;
+            let resultData400 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result400 = ProblemDetails.fromJS(resultData400);
+            return throwException("Bad Request \u2014 invalid resource filter payload", status, _responseText, _headers, result400);
+            });
+        } else if (status === 403) {
+            return response.text().then((_responseText) => {
+            let result403: any = null;
+            let resultData403 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result403 = ProblemDetails.fromJS(resultData403);
+            return throwException("Forbidden", status, _responseText, _headers, result403);
+            });
+        } else if (status !== 200 && status !== 204) {
+            return response.text().then((_responseText) => {
+            return throwException("An unexpected server error occurred.", status, _responseText, _headers);
+            });
+        }
+        return Promise.resolve<AzureCostSummary>(null as any);
+    }
 }
 
 /** RFC 7807 problem returned by every error response (media type application/problem+json). Branch on status and, where an operation documents one, on code. Further members may appear; ignore the ones you don't know. */
@@ -28105,7 +28163,9 @@ export class AzureCostResourceItem implements IAzureCostResourceItem {
     resourceType?: string;
     serviceName?: string;
     category?: string;
+    monthToDate?: number;
     last30Days?: number;
+    excluded?: boolean;
 
     [key: string]: any;
 
@@ -28129,7 +28189,9 @@ export class AzureCostResourceItem implements IAzureCostResourceItem {
             this.resourceType = _data["resourceType"];
             this.serviceName = _data["serviceName"];
             this.category = _data["category"];
+            this.monthToDate = _data["monthToDate"];
             this.last30Days = _data["last30Days"];
+            this.excluded = _data["excluded"];
         }
     }
 
@@ -28151,7 +28213,9 @@ export class AzureCostResourceItem implements IAzureCostResourceItem {
         data["resourceType"] = this.resourceType;
         data["serviceName"] = this.serviceName;
         data["category"] = this.category;
+        data["monthToDate"] = this.monthToDate;
         data["last30Days"] = this.last30Days;
+        data["excluded"] = this.excluded;
         return data;
     }
 
@@ -28169,7 +28233,9 @@ export interface IAzureCostResourceItem {
     resourceType?: string;
     serviceName?: string;
     category?: string;
+    monthToDate?: number;
     last30Days?: number;
+    excluded?: boolean;
 
     [key: string]: any;
 }
@@ -28198,6 +28264,7 @@ export class AzureCostSummary implements IAzureCostSummary {
     dailySeries?: AzureCostDailyPoint[];
     byService?: AzureCostServiceItem[];
     byResource?: AzureCostResourceItem[];
+    excludedResourceIds?: string[];
 
     [key: string]: any;
 
@@ -28250,6 +28317,11 @@ export class AzureCostSummary implements IAzureCostSummary {
                 for (let item of _data["byResource"])
                     this.byResource!.push(AzureCostResourceItem.fromJS(item));
             }
+            if (Array.isArray(_data["excludedResourceIds"])) {
+                this.excludedResourceIds = [] as any;
+                for (let item of _data["excludedResourceIds"])
+                    this.excludedResourceIds!.push(item);
+            }
         }
     }
 
@@ -28300,6 +28372,11 @@ export class AzureCostSummary implements IAzureCostSummary {
             for (let item of this.byResource)
                 data["byResource"].push(item ? item.toJSON() : undefined as any);
         }
+        if (Array.isArray(this.excludedResourceIds)) {
+            data["excludedResourceIds"] = [];
+            for (let item of this.excludedResourceIds)
+                data["excludedResourceIds"].push(item);
+        }
         return data;
     }
 
@@ -28335,6 +28412,72 @@ export interface IAzureCostSummary {
     dailySeries?: AzureCostDailyPoint[];
     byService?: AzureCostServiceItem[];
     byResource?: AzureCostResourceItem[];
+    excludedResourceIds?: string[];
+
+    [key: string]: any;
+}
+
+export class AzureCostFilterUpdate implements IAzureCostFilterUpdate {
+    /** ARM resource IDs to exclude from cost totals, charts, and service breakdowns (matched case-insensitively). Empty array includes every resource in the resource group. */
+    excludedResourceIds?: string[];
+
+    [key: string]: any;
+
+    constructor(data?: IAzureCostFilterUpdate) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            if (Array.isArray(_data["excludedResourceIds"])) {
+                this.excludedResourceIds = [] as any;
+                for (let item of _data["excludedResourceIds"])
+                    this.excludedResourceIds!.push(item);
+            }
+        }
+    }
+
+    static fromJS(data: any): AzureCostFilterUpdate {
+        data = typeof data === 'object' ? data : {};
+        let result = new AzureCostFilterUpdate();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        if (Array.isArray(this.excludedResourceIds)) {
+            data["excludedResourceIds"] = [];
+            for (let item of this.excludedResourceIds)
+                data["excludedResourceIds"].push(item);
+        }
+        return data;
+    }
+
+    clone(): AzureCostFilterUpdate {
+        const json = this.toJSON();
+        let result = new AzureCostFilterUpdate();
+        result.init(json);
+        return result;
+    }
+}
+
+export interface IAzureCostFilterUpdate {
+    /** ARM resource IDs to exclude from cost totals, charts, and service breakdowns (matched case-insensitively). Empty array includes every resource in the resource group. */
+    excludedResourceIds?: string[];
 
     [key: string]: any;
 }

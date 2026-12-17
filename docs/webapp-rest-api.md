@@ -356,10 +356,14 @@ token that `GET` returns. 501 when the storage provider cannot store tokens. See
 ### Cost
 
 Manage → Cost (opt-in, off by default): `GET /api/v1/admin/cost/status`,
-`GET /api/v1/admin/cost/summary` and `POST /api/v1/admin/cost/refresh`. Site Owner only
-(`AccessRole.Owner`), under the `nimbus-admin` rate limit; `POST /refresh` requires the
-`X-NimBus-CSRF` token for cookie sessions and returns `409 Conflict` with
+`GET /api/v1/admin/cost/summary`, `POST /api/v1/admin/cost/refresh`, and
+`PUT /api/v1/admin/cost/filter`. Site Owner only (`AccessRole.Owner`), under the
+`nimbus-admin` rate limit; `POST /refresh` and `PUT /filter` require the `X-NimBus-CSRF`
+token for cookie sessions. `POST /refresh` returns `409 Conflict` with
 `nextRefreshAllowedAtUtc` while the 15-minute cooldown or an Azure throttle backoff is active.
+`PUT /filter` persists the platform-wide list of excluded ARM resource IDs (shared across all
+Site Owners) and returns the re-projected summary from the cached snapshot without issuing
+extra Azure Cost Management queries; when exclusions are active, `forecastMonthEnd` is omitted.
 Results are pre-tax estimates cached per WebApp instance for 6 hours by default
 (`NimBus:AzureCost:CacheTtlHours`, 1–24).
 

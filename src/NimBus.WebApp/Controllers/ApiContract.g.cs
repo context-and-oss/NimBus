@@ -4205,6 +4205,18 @@ namespace NimBus.WebApp.ManagementApi
 
         System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<AzureCostSummary>> PostAdminCostRefreshAsync();
 
+        /// <summary>
+        /// Save the platform-wide Azure cost resource exclusion filter
+        /// </summary>
+
+        /// <remarks>
+        /// Persists the list of ARM resource IDs excluded from the Manage → Cost view (shared across all Site Owners) and returns the re-projected cost summary from the cached snapshot without issuing extra Azure Cost Management queries. Site Owner only; CSRF-protected.
+        /// </remarks>
+
+        /// <returns>OK</returns>
+
+        System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<AzureCostSummary>> PutAdminCostFilterAsync(AzureCostFilterUpdate body);
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NSwag", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -4257,6 +4269,20 @@ namespace NimBus.WebApp.ManagementApi
         {
 
             return _implementation.PostAdminCostRefreshAsync();
+        }
+
+        /// <summary>
+        /// Save the platform-wide Azure cost resource exclusion filter
+        /// </summary>
+        /// <remarks>
+        /// Persists the list of ARM resource IDs excluded from the Manage → Cost view (shared across all Site Owners) and returns the re-projected cost summary from the cached snapshot without issuing extra Azure Cost Management queries. Site Owner only; CSRF-protected.
+        /// </remarks>
+        /// <returns>OK</returns>
+        [Microsoft.AspNetCore.Mvc.HttpPut, Microsoft.AspNetCore.Mvc.Route("api/v1/admin/cost/filter")]
+        public System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<AzureCostSummary>> PutAdminCostFilter([Microsoft.AspNetCore.Mvc.FromBody] AzureCostFilterUpdate body)
+        {
+
+            return _implementation.PutAdminCostFilterAsync(body);
         }
 
     }
@@ -30164,7 +30190,9 @@ namespace NimBus.WebApp.ManagementApi
         private string _resourceType;
         private string _serviceName;
         private string _category;
+        private double _monthToDate;
         private double _last30Days;
+        private bool _excluded;
 
         [Newtonsoft.Json.JsonProperty("resourceId", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string ResourceId    {
@@ -30231,6 +30259,19 @@ namespace NimBus.WebApp.ManagementApi
             }
         }
 
+        [Newtonsoft.Json.JsonProperty("monthToDate", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public double MonthToDate    {
+            get { return _monthToDate; }
+            set
+            {
+                if (_monthToDate != value)
+                {
+                    _monthToDate = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
         [Newtonsoft.Json.JsonProperty("last30Days", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public double Last30Days    {
             get { return _last30Days; }
@@ -30239,6 +30280,19 @@ namespace NimBus.WebApp.ManagementApi
                 if (_last30Days != value)
                 {
                     _last30Days = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        [Newtonsoft.Json.JsonProperty("excluded", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool Excluded    {
+            get { return _excluded; }
+            set
+            {
+                if (_excluded != value)
+                {
+                    _excluded = value;
                     RaisePropertyChanged();
                 }
             }
@@ -30300,6 +30354,7 @@ namespace NimBus.WebApp.ManagementApi
         private System.Collections.Generic.List<AzureCostDailyPoint> _dailySeries;
         private System.Collections.Generic.List<AzureCostServiceItem> _byService;
         private System.Collections.Generic.List<AzureCostResourceItem> _byResource;
+        private System.Collections.Generic.List<string> _excludedResourceIds;
 
         /// <summary>
         /// One of ok, disabled, not_configured, forbidden, cost_disabled, provider_not_registered, throttled, or error.
@@ -30590,6 +30645,19 @@ namespace NimBus.WebApp.ManagementApi
             }
         }
 
+        [Newtonsoft.Json.JsonProperty("excludedResourceIds", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.Collections.Generic.List<string> ExcludedResourceIds    {
+            get { return _excludedResourceIds; }
+            set
+            {
+                if (_excludedResourceIds != value)
+                {
+                    _excludedResourceIds = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
         private System.Collections.Generic.IDictionary<string, object> _additionalProperties;
 
         [Newtonsoft.Json.JsonExtensionData]
@@ -30609,6 +30677,58 @@ namespace NimBus.WebApp.ManagementApi
         {
 
             return Newtonsoft.Json.JsonConvert.DeserializeObject<AzureCostSummary>(data, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+
+        protected virtual void RaisePropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string propertyName = null)
+        {
+            var handler = PropertyChanged;
+            if (handler != null)
+                handler(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
+        }
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public partial class AzureCostFilterUpdate : System.ComponentModel.INotifyPropertyChanged
+    {
+        private System.Collections.Generic.List<string> _excludedResourceIds;
+
+        /// <summary>
+        /// ARM resource IDs to exclude from cost totals, charts, and service breakdowns (matched case-insensitively). Empty array includes every resource in the resource group.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("excludedResourceIds", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.Collections.Generic.List<string> ExcludedResourceIds    {
+            get { return _excludedResourceIds; }
+            set
+            {
+                if (_excludedResourceIds != value)
+                {
+                    _excludedResourceIds = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        private System.Collections.Generic.IDictionary<string, object> _additionalProperties;
+
+        [Newtonsoft.Json.JsonExtensionData]
+        public System.Collections.Generic.IDictionary<string, object> AdditionalProperties
+        {
+            get { return _additionalProperties ?? (_additionalProperties = new System.Collections.Generic.Dictionary<string, object>()); }
+            set { _additionalProperties = value; }
+        }
+
+        public string ToJson()
+        {
+
+            return Newtonsoft.Json.JsonConvert.SerializeObject(this, new Newtonsoft.Json.JsonSerializerSettings());
+
+        }
+        public static AzureCostFilterUpdate FromJson(string data)
+        {
+
+            return Newtonsoft.Json.JsonConvert.DeserializeObject<AzureCostFilterUpdate>(data, new Newtonsoft.Json.JsonSerializerSettings());
 
         }
         public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;

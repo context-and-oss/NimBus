@@ -167,6 +167,7 @@ public class RateLimitEndpointMetadataTests
             "GET api/v1/admin/endpoint/{endpointId}/failed-preview",
             "GET api/v1/admin/storage/cosmos/containers",
             "GET api/v1/admin/cost/summary",
+            "PUT api/v1/admin/cost/filter",
             "GET api/v1/admin/mcp/activity",
             "PUT api/v1/admin/simulation/settings",
             "PUT api/v1/admin/mcp/settings",

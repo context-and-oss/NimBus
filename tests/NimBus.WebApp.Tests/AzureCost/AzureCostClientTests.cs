@@ -100,9 +100,15 @@ public class AzureCostClientTests
         Assert.AreEqual("sb-nimbus-prod", result.ByResource[0].ResourceName);
         Assert.AreEqual("Microsoft.ServiceBus/namespaces", result.ByResource[0].ResourceType);
         Assert.AreEqual(60.00m, result.ByResource[0].Last30Days);
+        Assert.AreEqual(10.00m, result.ByResource[0].MonthToDate);
+        Assert.IsFalse(result.ByResource[0].Excluded);
         Assert.AreEqual("MessageDatabase", result.ByResource[1].ResourceName);
         Assert.AreEqual("Microsoft.Sql/servers/databases", result.ByResource[1].ResourceType);
         Assert.AreEqual(30.00m, result.ByResource[1].Last30Days);
+        Assert.AreEqual(30.00m, result.ByResource[1].MonthToDate);
+        Assert.IsNotNull(result.UsageEntries);
+        Assert.AreEqual(3, result.UsageEntries.Count);
+        Assert.AreEqual(new DateOnly(2026, 12, 11), result.AsOfUtcDate);
     }
 
     [TestMethod]
