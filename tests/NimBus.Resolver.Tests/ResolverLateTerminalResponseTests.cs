@@ -14,7 +14,7 @@ namespace NimBus.Resolver.Tests;
 /// <summary>
 /// A terminal response the store refuses (a late copy of an older attempt's response) is kept in
 /// history, settled normally, counted under <c>nimbus.resolver.outcome_ignored</c> and never alerts.
-/// See <c>docs/plan/late-terminal-response-guard.md</c>.
+/// The store-side rule is described in <c>docs/storage-providers.md</c>.
 /// </summary>
 [TestClass]
 public class ResolverLateTerminalResponseTests

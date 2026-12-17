@@ -21,12 +21,12 @@ public sealed class AzureSqlPublishTests
 
         var bicep = sql.GetBicepTemplateString();
 
-        foreach (var database in new[] { "crm", "erp", "nimbus" })
+        foreach (var database in new[] { "crm", "erp", "orders", "nimbus" })
         {
             Assert.Contains($"resource {database} 'Microsoft.Sql/servers/databases@", bicep);
         }
-        Assert.AreEqual(3, CountOf(bicep, "name: 'Basic'"), bicep);
-        Assert.AreEqual(3, CountOf(bicep, "tier: 'Basic'"), bicep);
+        Assert.AreEqual(4, CountOf(bicep, "name: 'Basic'"), bicep);
+        Assert.AreEqual(4, CountOf(bicep, "tier: 'Basic'"), bicep);
         Assert.DoesNotContain("useFreeLimit", bicep);
         Assert.DoesNotContain("freeLimitExhaustionBehavior", bicep);
         Assert.Contains("azureADOnlyAuthentication: true", bicep);

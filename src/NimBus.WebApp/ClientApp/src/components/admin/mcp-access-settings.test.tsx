@@ -624,7 +624,7 @@ describe("MCP access model", () => {
   });
 });
 
-// Spec 058: a person's agent sets an endpoint up with the person's Owner role. Never workloads.
+// Endpoint setup over MCP: a person's agent sets an endpoint up with the person's Owner role. Never workloads.
 describe("MCP access: set up endpoints", () => {
   const description = "Lets a person's agent change an endpoint's ownership and its webhook alert subscriptions, with the person's Owner role. Never workloads.";
 

@@ -1,12 +1,13 @@
 # CRM/ERP end-to-end tests
 
-The 84-scenario Playwright suite drives the real CRM and ERP APIs, worker and Functions
+The 95-scenario Playwright suite drives the real CRM and ERP APIs, worker and Functions
 adapters, Service Bus, SQL databases, Resolver, and management WebApp. Domain tests
 publish through the normal business APIs. Wire-format tests deliberately inject
 native envelopes from an authenticated test route to the receiving endpoint.
 
-Open [the interactive HTML coverage map](test-coverage.html) to explore all 84
-scenarios, filter by direction or family, and step through message journeys.
+Open [the interactive HTML coverage map](test-coverage.html) to explore the 84
+scenarios the suite had when the map was recorded, filter by direction or family,
+and step through message journeys.
 The standalone page works offline and shows the recorded full-run and rerun
 results from 2026-09-06; it is not a live test monitor.
 
@@ -115,6 +116,7 @@ aspire stop --apphost ../CrmErpDemo.AppHost --non-interactive
 | Circuit breaker | 11 | Observed Open and Closed transitions with real downstream failures and successful recovery traffic |
 | Request/reply and commands | 09, 10, 18 | Approved, not found, timeout, credit hold, concurrent reply correlation |
 | Fan-out and notifications | 07, 18 | Enrichment reaches DataPlatform; webhook and Resolver history carry the failed event identity |
+| Order process (process manager) | 22 | An order placed in CRM is reserved, invoiced and reported back, with every message on the order's session and the expected completed event types on each of the three endpoints; an account that began in ERP is invoiced to its customer; too little stock ends as Rejected and takes none; a customer on credit hold ends as Cancelled with the stock back on hand and a `ReleaseOrderStock` sent; a failed `ReserveOrderStock` waits as Failed and the order completes after a resubmit |
 | Endpoint alerts (Alerts tab) | 20 | A subscription made through the WebApp API delivers the failed event to Mailpit and as a webhook whose signature verifies with the secret returned once; an alert rule opens on the failed event and resolves once it is skipped, with one signed version-2 notice and one mail each time |
 
 ## Deterministic controls and evidence

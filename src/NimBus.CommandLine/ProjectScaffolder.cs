@@ -31,7 +31,7 @@ internal sealed record InitResult(
 
 /// <summary>
 /// Scaffolds a minimal, runnable NimBus starter solution built on <c>AddNimBus&lt;T&gt;()</c>
-/// (Spec 054) and optional CI/CD pipelines using packaged deployments (ADR-015).
+/// and optional CI/CD pipelines using packaged deployments (ADR-015).
 /// </summary>
 internal sealed class ProjectScaffolder
 {

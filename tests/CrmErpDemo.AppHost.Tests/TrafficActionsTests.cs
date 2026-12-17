@@ -68,6 +68,86 @@ public sealed class TrafficActionsTests
     }
 
     [TestMethod]
+    public async Task A_CRM_user_orders_a_product_for_an_account_ERP_knows()
+    {
+        var api = new FakeApi();
+        api.Lists["/api/accounts"] = """
+            [{"id":"11111111-1111-1111-1111-111111111111","legalName":"Contoso A/S","erpCustomerId":null},
+             {"id":"55555555-5555-5555-5555-555555555555","legalName":"Fabrikam ApS","erpCustomerId":"33333333-3333-3333-3333-333333333333"}]
+            """;
+        var actions = new CrmTrafficActions(api.Client(), Loopback, Config()) { Random = new Random(1) };
+
+        var description = await actions.RunAsync(TrafficActionKind.OrderActivity, Settings, CancellationToken.None);
+
+        var write = api.Writes.Single();
+        Assert.AreEqual("POST /api/orders", write.Route);
+        // ERP invoices its own customers only, so an order for an account it has never seen
+        // would be cancelled every time.
+        Assert.AreEqual("55555555-5555-5555-5555-555555555555", write.Body!["accountId"]!.GetValue<string>());
+        Assert.IsNotNull(CrmErpDemo.Contracts.Demo.ProductCatalog.Find(write.Body["sku"]!.GetValue<string>()));
+        Assert.IsTrue(write.Body["quantity"]!.GetValue<int>() is >= 1 and <= CrmTrafficActions.MaxOrderQuantity);
+        StringAssert.Contains(description, "Fabrikam ApS", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task An_order_with_no_account_ERP_knows_creates_an_account_instead()
+    {
+        var api = new FakeApi();
+        api.Lists["/api/accounts"] = """[{"id":"11111111-1111-1111-1111-111111111111","legalName":"Contoso A/S","erpCustomerId":null}]""";
+        var actions = new CrmTrafficActions(api.Client(), Loopback, Config()) { Random = new Random(1) };
+
+        await actions.RunAsync(TrafficActionKind.OrderActivity, Settings, CancellationToken.None);
+
+        Assert.AreEqual("POST /api/accounts", api.Writes.Single().Route);
+    }
+
+    [TestMethod]
+    public async Task An_ERP_user_restocks_the_item_that_is_lowest()
+    {
+        var api = new FakeApi();
+        api.Lists["/api/items"] = """
+            [{"sku":"CHAIR-01","name":"Office chair","onHand":40},
+             {"sku":"DESK-02","name":"Height-adjustable desk","onHand":3},
+             {"sku":"LAMP-03","name":"Desk lamp","onHand":120}]
+            """;
+        var actions = new ErpTrafficActions(api.Client(), Loopback, Config()) { Random = new Random(1) };
+
+        var description = await actions.RunAsync(TrafficActionKind.OrderActivity, Settings, CancellationToken.None);
+
+        var write = api.Writes.Single();
+        Assert.AreEqual("POST /api/items/DESK-02/restock", write.Route);
+        Assert.AreEqual(ErpTrafficActions.RestockQuantity, write.Body!["quantity"]!.GetValue<int>());
+        StringAssert.Contains(description, "Height-adjustable desk", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task An_action_kind_an_API_does_not_know_is_an_error_not_another_action()
+    {
+        var api = new FakeApi();
+        var unknown = (TrafficActionKind)999;
+
+        await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(() =>
+            new CrmTrafficActions(api.Client(), Loopback, Config()).RunAsync(unknown, Settings, CancellationToken.None));
+        await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(() =>
+            new ErpTrafficActions(api.Client(), Loopback, Config()).RunAsync(unknown, Settings, CancellationToken.None));
+
+        Assert.IsEmpty(api.Writes);
+    }
+
+    [TestMethod]
+    public void Everyday_traffic_includes_orders_and_an_import_does_not()
+    {
+        var everyday = Enumerable.Range(0, 1000).Select(i => TrafficMix.Pick(TrafficPattern.BusinessDay, i / 1000.0)).ToList();
+        var import = Enumerable.Range(0, 1000).Select(i => TrafficMix.Pick(TrafficPattern.BatchImport, i / 1000.0)).ToList();
+
+        // Orders are a small share: the entity sync stays what the traffic mostly shows.
+        var orders = everyday.Count(k => k == TrafficActionKind.OrderActivity);
+        Assert.IsTrue(orders is > 0 and <= 100, $"{orders} of 1000 everyday actions are orders");
+        Assert.DoesNotContain(TrafficActionKind.OrderActivity, import);
+        CollectionAssert.AreEquivalent(Enum.GetValues<TrafficActionKind>(), everyday.Distinct().ToArray());
+    }
+
+    [TestMethod]
     public async Task An_update_with_nothing_to_update_creates_instead()
     {
         var api = new FakeApi();

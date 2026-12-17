@@ -1,11 +1,11 @@
-# Spec 054 follow-up — source mode, applied to the CRM/ERP demo
+# `AddNimBus` follow-up — source mode, applied to the CRM/ERP demo
 
-Spec: [docs/spec/054-aspire-add-nimbus/spec.md](../spec/054-aspire-add-nimbus/spec.md), open question 1.
+Follows up the `AddNimBus` Aspire hosting API (`src/NimBus.AspireHosting/NimBusBuilderExtensions.cs`): its open question of how a stack is built from source.
 Branch: `feat/aspire-add-nimbus` (after `b1489cd5`).
 
 ## Why not `FromSource(repoRoot)`
 
-The spec sketched `.FromSource(repoRoot)`: the stack builds its children from this repository's
+The `AddNimBus` design sketched `.FromSource(repoRoot)`: the stack builds its children from this repository's
 projects instead of tool packages. The CRM/ERP demo, the first user, cannot take that as is:
 
 - It runs the **Functions-hosted Resolver** (`Projects.NimBus_Resolver`) on purpose;
@@ -70,7 +70,7 @@ crmApi.WithReference(nimbus);                      // servicebus + AzureWebJobsS
 | `samples/CrmErpDemo/CrmErpDemo.AppHost/Program.cs`, `.csproj` | Use `AddNimBus` in run mode; reference `NimBus.AspireHosting` |
 | `tests/CrmErpDemo.AppHost.Tests/*` | Mailpit name and sender; a test that run mode builds the stack |
 | `samples/CrmErpDemo/README.md`, docs naming `mailpit` | Follow the rename |
-| `docs/building-adapters.md`, spec §6 | Document adopting resources; close open question 1 |
+| `docs/building-adapters.md` | Document adopting resources |
 
 ## Verification
 

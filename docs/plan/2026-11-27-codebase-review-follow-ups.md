@@ -47,8 +47,8 @@ item lists where the problem is, what goes wrong, and the suggested fix.
 | P5 | Medium | Cosmos endpoint containers created at runtime have no indexing policy, so payloads and stack traces get indexed and every write costs more RU. | `CosmosContainerDefaults.EndpointContainer` (`:63-70`) | Apply the excluded paths from `deploy/bicep/templates/cosmosDB.bicep:67-71`. |
 | P6 | Medium | The bulk-resubmit preview pages through every full failed row just to count them, which is O(N²) with SQL OFFSET paging. | `src/NimBus.WebApp/Services/AdminService.Resubmit.cs:18-45` | Replace it with a COUNT query that uses the cutoff. |
 | P7 | Medium | SQL list queries use OFFSET paging. `DownloadEndpointStatePaging` also uses `SELECT *`, so it returns `EventJson`. | `SqlServerMessageTrackingStore.Search.cs:38,75,306`, `Audits.cs:100`, `EndpointState.cs:117,125` | Page with a keyset on `(UpdatedAtUtc, Id)` and reuse `EventSearchColumns`. |
-| P7a | Medium | **Resolved** (`2026-12-03-bulk-resubmit-fixes.md`). Found while fixing P6; related to P7. `BulkResubmitFailedAsync` previously archived eligible rows while paging by offset, skipping rows past page 1. Fixed by draining all eligible `eventId`s before mutating and routing each resubmit through `IOperatorCommands.ResubmitAsync`. | `src/NimBus.WebApp/Services/AdminService.Resubmit.cs` (`BulkResubmitFailedAsync`) | Resolved: collects all eligible rows before mutating and executes each via `IOperatorCommands`. |
-| P7b | Low | **Resolved** (`2026-12-03-bulk-resubmit-fixes.md`). Found while fixing P6. Cosmos DB `GetEventsByFilter` and `CountEventsByFilter` previously did not exclude archived (`deleted = true`) non-terminal rows. Fixed in `ApplyEventFilter` (excluding soft-deleted rows while keeping `Completed` and `Skipped` searchable) and pinned in the storage conformance suite. | `CosmosDbMessageTrackingStore.Search.cs` (`GetEventsByFilter`, `CountEventsByFilter`) | Resolved: non-removed predicate added to `ApplyEventFilter` and covered by conformance tests. |
+| P7a | Medium | **Resolved** in #528. Found while fixing P6; related to P7. `BulkResubmitFailedAsync` previously archived eligible rows while paging by offset, skipping rows past page 1. Fixed by draining all eligible `eventId`s before mutating and routing each resubmit through `IOperatorCommands.ResubmitAsync`. | `src/NimBus.WebApp/Services/AdminService.Resubmit.cs` (`BulkResubmitFailedAsync`) | Resolved: collects all eligible rows before mutating and executes each via `IOperatorCommands`. |
+| P7b | Low | **Resolved** in #528. Found while fixing P6. Cosmos DB `GetEventsByFilter` and `CountEventsByFilter` previously did not exclude archived (`deleted = true`) non-terminal rows. Fixed in `ApplyEventFilter` (excluding soft-deleted rows while keeping `Completed` and `Skipped` searchable) and pinned in the storage conformance suite. | `CosmosDbMessageTrackingStore.Search.cs` (`GetEventsByFilter`, `CountEventsByFilter`) | Resolved: non-removed predicate added to `ApplyEventFilter` and covered by conformance tests. |
 | P8 | Low | A sender is created and disposed on every call. | `ServiceBusSession.cs:155`, `DeferredMessageProcessor.cs:75`, `ServiceBusHeartbeatMessageSender.cs:31`, `ManagerClient.cs:118,140`, `AdminService.Resubmit.cs:338` | Cache senders per entity, as `ReplyDispatcher` already does. |
 | P9 | Low | The payload is deserialized twice when a routing-key policy applies. | `RoutingKeyGuardContextHandler.cs:90`, `EventJsonHandler.cs:32` | Pass the parsed payload along through the context. |
 | P10 | Low | The endpoint-detail GET writes an audit row on every read. | `EndpointImplementation.cs:356` | Confirm the intent. If it is unintended, stop writing on reads or throttle the writes. |
@@ -75,3 +75,21 @@ sweep (a signed-in user with no role gets 403 from each mutating endpoint) was n
 checks run inside the implementations (`IEndpointAuthorizationService`, admin checks), not in
 attributes. So that sweep needs a fake store or a resolvable implementation behind every POST,
 PUT, PATCH and DELETE action. It is a separate follow-up.
+
+## Endpoint-scoped history: open items (added 2026-12-17)
+
+Resubmit and the event detail now read a message's stored history per endpoint, so a message
+recorded under another endpoint is ignored. These related items need a storage or Resolver design
+decision and are still open on `master` `a74d6306`:
+
+- The Resolver still stores a message whose event id is already used by another endpoint, and
+  Cosmos DB replaces a stored message on a message-id collision. The replaced message is then
+  ignored, and the by-message lookup for that event answers NotFound until the row moves on; the
+  by-endpoint lookup (MCP, approvals) keeps working from the row.
+- The operator comment endpoint (`PostMessageAuditAsync`, `EventImplementation.OperatorActions.cs`)
+  is addressed by event id alone and authorizes against the endpoint of the newest request for
+  that id (`GetLatestEventRequestMessage`), which can be a planted one.
+- Other readers still use the unscoped `GetEventHistory(eventId)`: the operation journal's outcome
+  detection (`OperatorOperationJournal`), deferred tracking recovery (`DeferredTrackingRecovery`),
+  the admin reconcile job (`AdminService.Reconcile.cs`), the failure-evidence builder of the
+  integration intelligence extension (`FailureEvidenceBuilder`), and `nb`.

@@ -161,7 +161,10 @@ Resubmit and skip take two steps, so the user can see what will happen before it
 The token is valid for two minutes, only for the caller, client application and environment it
 was issued to, and only for that action on that version of the message. It is a state check, not
 proof that a human approved the action: clients should show the preview and ask the user before a
-skip. When the tool runs, NimBus:
+skip. Tokens are protected with the WebApp's ASP.NET Data Protection key ring, and NimBus configures
+no shared key storage for it. App Service shares the key ring between instances; a host that does
+not, such as Azure Container Apps, needs a single replica or configured key persistence, or a token
+issued by one replica cannot be read by another. When the tool runs, NimBus:
 
 - re-reads the caller's role from the stored access-control lists, so a grant revoked moments ago
   is honored;
@@ -287,7 +290,9 @@ filed and resubmit them after the fix:
 - **Reuse a ticket.** `nimbus_find_reports` lists an endpoint's reported messages with their ticket
   and normalized error pattern, so a repeated pattern goes on the existing ticket. It returns up to
   50 rows, newest report first; pass `nextCursor` back as `cursor`, with the same `endpointId`,
-  `ticketId` and `limit`, for the next page.
+  `ticketId` and `limit`, for the next page. Pages continue from the last row's report time and event
+  id rather than an offset, so no report is repeated or skipped while markers change; one re-marked
+  while you page moves to the front and is not seen again in that pass.
 - **Mark a batch.** `nimbus_set_message_reported` with `eventIds` marks up to 50 messages under one
   reason and ticket, auditing each and returning a result per message.
 - **Never replace another ticket.** With `onlyIfUnmarked: true` (marking only), a message is marked
@@ -403,7 +408,10 @@ and the workload's object id has Contributor on the endpoint in Access Control. 
 ## Approval requests
 
 An unattended agent may not change a payload. It can say which fields of a failed message it
-believes are wrong, and leave the values and the decision to a person:
+believes are wrong, and leave the values and the decision to a person. The agent names the fields,
+never their new values, because a value an agent proposes cannot be shown to have come from a
+system. Evidence is bound to each field by the Owner, so a caller cannot choose which system value
+the person is shown:
 
 1. `nimbus_get_failure_evidence` returns the failed attempt's `messageId` and the event type's
    `correctionSettings`: the paths the endpoint's Owner lets an agent flag, each with the evidence
@@ -504,7 +512,9 @@ link uses `NimBus:Alerts:Mail:WebAppUrl` when it is set, otherwise the host that
 
 Requests are stored in `IApprovalRequestStore`, an optional store of the storage provider (SQL
 Server migration `0035_ApprovalRequests.sql`; the `approvalrequests` container on Cosmos DB). The
-Web UI's API is `GET /api/v1/approvals`, `GET /api/v1/approvals/{requestId}` and
+store enforces one pending request per message: SQL Server with a filtered unique index, Cosmos DB
+with a second "slot" document per message, because the Cosmos provider has no transactional batch.
+The Web UI's API is `GET /api/v1/approvals`, `GET /api/v1/approvals/{requestId}` and
 `POST /api/v1/approvals/{requestId}/approve` and `/reject`.
 
 ## Message volume
@@ -575,6 +585,9 @@ There are two layers:
 - **The Owner's policy** can only narrow that. A call proceeds only when the policy, the Entra scope
   or app role, the NimBus role on the endpoint and the message state all allow it.
 
+[ADR-021](adr/021-mcp-operator-access-model.md) records why the server runs inside the WebApp and why
+the policy applies live and fails closed.
+
 The policy covers:
 
 | Setting | Effect |
@@ -616,7 +629,8 @@ container). The API is `GET`/`PUT /api/v1/admin/mcp/settings`, `POST /api/v1/adm
 Some hosted agents can send only a fixed secret. Azure SRE Agent's MCP connector, for example,
 offers a bearer token field, and an Entra access token pasted there expires within about an hour.
 Such an agent can connect with an **MCP agent key** instead.
-A key acts as an **unattended workload**, governed like an app-only token.
+A key acts as an **unattended workload**, governed like an app-only token. The design and its
+rejected alternatives are in [ADR-022](adr/022-agent-api-keys.md).
 
 1. **The deployment** allows keys: set `NimBus__Mcp__AgentKeys__Enabled=true` (Entra mode only; off
    by default). Without it a key on `/mcp` gets `401`.

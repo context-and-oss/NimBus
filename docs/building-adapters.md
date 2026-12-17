@@ -1017,6 +1017,14 @@ uses that SDK keeps working, with a warning; there the contracts reference needs
 `IsAspireProjectResource="false"`. The adapter itself is added by path and needs
 no project reference.
 
+An Azure Functions adapter stays on `AddAzureFunctionsProject<Projects.X>`, which
+Aspire 17 keeps; it is not replaced by `AddDotnetProject`. Its `ProjectReference`
+needs `IsAspireProjectResource="true" ReferenceOutputAssembly="false"` so that
+`Projects.X` is still generated (see the CRM/ERP demo's
+[AppHost project](../samples/CrmErpDemo/CrmErpDemo.AppHost/CrmErpDemo.AppHost.csproj)).
+In Aspire 17.0, `aspire run --watch` does not support projects added with
+`AddDotnetProject`.
+
 The AppHost:
 
 ```csharp
@@ -1138,6 +1146,10 @@ the ASP.NET Core development certificate, which `aspire run` trusts. The WebApp
 runs in Development with the local sign-in bypass
 (`EnableLocalDevAuthentication`) unless you add `WithIdentity`, so use it for
 local work only.
+
+Why the API is shaped this way (one parent resource, defaults swapped by
+removal, MCP off unless `WithMcp()`, `aspire deploy` running `nb setup`) is
+recorded in [ADR-025](adr/025-aspire-hosting-api.md).
 
 ### Deploy to Azure with `aspire deploy`
 

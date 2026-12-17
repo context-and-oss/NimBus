@@ -2,8 +2,7 @@
 
 Status: phase 1 implemented (2026-11-13), revision 2. Revised after an adversarial review of
 revision 1; the review log at the end maps each finding to the section that addresses it. The
-implementation plan is [docs/plan/2026-11-13-spec-045-routing-keys.md](../../plan/2026-11-13-spec-045-routing-keys.md);
-the user guide is [docs/routing-keys.md](../../routing-keys.md).
+user guide is [docs/routing-keys.md](../../routing-keys.md).
 
 ## Problem
 
@@ -394,7 +393,7 @@ too. Each gets its own copy, as with fan-out today.
 
 ### 9. Emulators
 
-- **In-repo emulator (Spec 027).** `SqlRuleEngine` supports `AND`, `=` and `IS [NOT] NULL`, and
+- **In-repo emulator (`src/NimBus.ServiceBusEmulator`).** `SqlRuleEngine` supports `AND`, `=` and `IS [NOT] NULL`, and
   throws on anything else. It gains `IN (…)` and `NOT IN (…)` over string literals, and one
   parenthesised `OR` group as a predicate. `NOT IN` on a missing property is false. Comparison
   stays ordinal.

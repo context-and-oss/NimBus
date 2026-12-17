@@ -25,6 +25,7 @@
     <ProjectReference Include="..\..\samples\CrmErpDemo\Crm.Adapter\Crm.Adapter.csproj" Aliases="CrmAdapter" />
     <ProjectReference Include="..\..\samples\CrmErpDemo\Erp.Api\Erp.Api.csproj" Aliases="ErpApi" />
     <ProjectReference Include="..\..\samples\CrmErpDemo\Erp.Adapter.Functions\Erp.Adapter.Functions.csproj" Aliases="ErpAdapter" />
+    <ProjectReference Include="..\..\samples\CrmErpDemo\OrderProcess\OrderProcess.csproj" Aliases="OrderProcessApp" />
     <ProjectReference Include="..\..\src\NimBus.Extensions.Identity\NimBus.Extensions.Identity.csproj" />
     <ProjectReference Include="..\..\src\NimBus.Adapter.Mcp\NimBus.Adapter.Mcp.csproj" />
   </ItemGroup>

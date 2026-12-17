@@ -19,7 +19,7 @@ using NimBus.WebApp.RateLimiting;
 namespace NimBus.WebApp.Tests.Mcp;
 
 /// <summary>
-/// Spec 058 §6.1–§6.2: who may set an endpoint up over MCP. A person's delegated token with
+/// Who may set an endpoint up over MCP: A person's delegated token with
 /// <c>nimbus.setup</c>, Owner on the endpoint (or site Owner) by the current access-control
 /// lists, and a policy that turned <c>SetupEndpoints</c> on. Never a workload or an agent key.
 /// </summary>

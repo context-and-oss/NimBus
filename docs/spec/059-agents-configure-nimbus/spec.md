@@ -6,11 +6,9 @@ own plan. Merged as Spec 058 (#643) and renumbered the same day, because the app
 [Spec 058](../058-mcp-endpoint-setup/spec.md) (#644) took that number. Spec 058 is this spec's
 Phase 2 for ownership and alert subscriptions, and its decisions apply here (§7).
 Baseline: master `5c69b00c`; the latest release is v5.14.0.
-Builds on [Spec 035](../035-mcp-operator-access/spec.md),
-[Spec 037](../037-mcp-admin-access/spec.md),
-[Spec 044](../044-agent-first/spec.md),
+Builds on the operator MCP server and its access policy ([docs/mcp-server.md](../../mcp-server.md)),
+the agent recording and approval tools,
 [Spec 046](../046-mcp-guided-actions/spec.md),
-[Spec 051](../051-operations-agent-support/spec.md),
 [Spec 053](../053-alert-rules/spec.md) and
 [Spec 058](../058-mcp-endpoint-setup/spec.md).
 
@@ -21,13 +19,13 @@ acting for that person can see and do through the operator MCP endpoint, under t
 redaction and audit, and within limits a site Owner sets.
 
 The first agent is the NimBus Ops Agent, which handles failed messages. The operator MCP endpoint
-was built for that job (Specs 044, 046 and 051) and the docs say so plainly: "There are no
+was built for that job (failure recording, guided actions, approvals and reports) and the docs say so plainly: "There are no
 administrative tools." This spec adds the second job: an agent that helps a person **configure** the
 platform. Onboarding an endpoint, tuning its alerts, reviewing who has access, checking that the
 namespace matches the catalog, and changing platform settings are today click-by-click work in the
 WebApp, which an agent cannot reach.
 
-Spec 044's model is unchanged. The agent belongs to the customer and runs outside NimBus. NimBus
+The agent-first model is unchanged. The agent belongs to the customer and runs outside NimBus. NimBus
 calls no model, holds no model credentials, and executes only what a caller is allowed to do.
 
 ## 2. Scenarios
@@ -97,7 +95,10 @@ carry app roles (`Nimbus.Workload.Observe`, `.Classify`, `.Resubmit`, `.Annotate
 
 ## 4. Principles
 
-Spec 044's five principles hold. Configuration adds six:
+The five agent-first principles hold: NimBus calls no model and stores no model credentials;
+agents are callers, not a side channel (same roles, redaction, audit and command path as a
+person); what an agent concludes is stored as data with provenance; agent input is untrusted; the
+agent proposes and people decide what ships. Configuration adds six:
 
 1. **Same authority as the WebApp, never more.** A configuration tool checks exactly the role the
    matching REST operation checks, for the person the agent acts for. An agent can't do through MCP
@@ -114,7 +115,7 @@ Spec 044's five principles hold. Configuration adds six:
    person it acts for, and never issues credentials. An agent key's secret is shown once, to a
    person, in the WebApp.
 5. **People approve what is hard to undo.** Access grants and settings that delete data go through
-   an approval request to a second person, as resubmits with changes do (Spec 051 §3).
+   an approval request to a second person, as resubmits with changes do (`nimbus_request_approval`).
 6. **NimBus configures itself, not Azure and not code.** MCP changes the settings NimBus stores.
    Azure resources stay with `nb setup`, `nb infra apply` and CI, which hold Azure credentials.
    Topology stays a pull request to the contracts repository plus `nb topology apply`; MCP shows
@@ -179,7 +180,7 @@ finding can't be dismissed in Phase 1.
   alert rules an endpoint Reader already sees.
 - **Redaction.** Access-list entries are email addresses and object ids that the WebApp already
   shows the same Owner. They are returned as data, never as instructions; labels are bounded and
-  marked untrusted like other free text (Spec 044 principle 4).
+  marked untrusted like other free text (agent input is untrusted).
 
 ### 6.4 Next-step options
 
@@ -245,7 +246,7 @@ amendment to Spec 058. Until then, `NoAlertRules` and `NoSilenceRule` point to t
 - **Phase 3, access.** Granting and revoking go through `nimbus_request_approval` with a new request
   kind. A second Owner approves in the WebApp. The store gains a revision, so concurrent edits are
   refused instead of lost. An agent's own entries and roles above the person's are refused before
-  a request is filed. This reverses a non-goal of Spec 037 §4 and Spec 058 §4 (access stays in the
+  a request is filed. This reverses a non-goal of the MCP access policy and Spec 058 §4 (access stays in the
   Web UI), so it needs an explicit decision before it is planned.
 - **Phase 4, settings.** Audit and heartbeat settings, and retention once Spec 050's page exists. The
   preview estimates what a change deletes or stops; anything that deletes data needs an approval.

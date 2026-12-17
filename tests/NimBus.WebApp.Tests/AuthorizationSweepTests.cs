@@ -36,7 +36,7 @@ namespace NimBus.WebApp.Tests;
 
 /// <summary>
 /// Walks every routed WebApp endpoint without credentials and expects each to refuse the caller,
-/// except an explicit, reviewed allowlist (T4 in docs/plan/2026-11-27-codebase-review-follow-ups.md).
+/// except an explicit, reviewed allowlist of anonymous routes.
 /// The host is the real <see cref="Startup"/> (ConfigureServices and Configure) in Production with
 /// dual sign-in (Entra ID and NimBus Identity) and the operator MCP endpoint enabled, so it routes
 /// the widest surface. Only infrastructure is substituted; see <see cref="SubstituteInfrastructure"/>.

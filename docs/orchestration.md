@@ -644,7 +644,10 @@ integration test for real scheduling behavior where needed.
   request/response, and `PendingHandoff` APIs.
 - [ADR-005: Transactional Outbox](adr/005-transactional-outbox-sql-server.md)
   explains the publisher-side reliability decision.
-- The companion process-manager reference service is planned as follow-on work
-  at `samples/AspirePubSub/OrchestratorService/` within the existing
-  [Aspire Pub/Sub samples](../samples/AspirePubSub/). Until that service exists,
-  this guide is the canonical application-level pattern.
+- The [order process manager](../samples/CrmErpDemo/OrderProcess/) in the CRM/ERP
+  demo is a working example of this guide: one workflow per order, versioned
+  state, recorded inbound message ids, deterministic outgoing ids and a
+  compensating command, with state and outbox in one transaction. It has no
+  deadlines, because its outbox cannot schedule a message. The demo's
+  [README](../samples/CrmErpDemo/README.md#showcase-order-process-a-process-manager)
+  walks through it.

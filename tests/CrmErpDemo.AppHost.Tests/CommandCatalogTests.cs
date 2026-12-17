@@ -3,6 +3,7 @@ using System;
 using System.Linq;
 using CrmErpDemo.Contracts;
 using CrmErpDemo.Contracts.Commands;
+using CrmErpDemo.Contracts.Events;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NimBus.Core;
 using NimBus.Core.Endpoints;
@@ -30,6 +31,38 @@ public sealed class CommandCatalogTests
         var consumers = platform.GetConsumers(commandType).Select(e => e.Id).ToList();
 
         CollectionAssert.AreEqual(new[] { "ErpEndpoint" }, consumers);
+    }
+
+    [TestMethod]
+    [DataRow(nameof(ReserveOrderStock))]
+    [DataRow(nameof(IssueOrderInvoice))]
+    [DataRow(nameof(ReleaseOrderStock))]
+    public void RealCatalog_OrderCommand_IsSentByTheProcessManagerToErpOnly(string command)
+    {
+        var platform = new CrmErpPlatformConfiguration();
+        var commandType = platform.EventTypes.Single(t => t.Id == command);
+
+        CollectionAssert.AreEqual(new[] { "ErpEndpoint" }, platform.GetConsumers(commandType).Select(e => e.Id).ToList());
+        CollectionAssert.AreEqual(new[] { "OrderProcessEndpoint" }, platform.GetProducers(commandType).Select(e => e.Id).ToList());
+    }
+
+    // The order process is a conversation between three endpoints, and the process manager is
+    // the only one that hears an answer: CRM and ERP never react to each other's order events.
+    [TestMethod]
+    [DataRow(nameof(CrmOrderPlaced), "CrmEndpoint", "OrderProcessEndpoint")]
+    [DataRow(nameof(ErpStockReserved), "ErpEndpoint", "OrderProcessEndpoint")]
+    [DataRow(nameof(ErpStockRejected), "ErpEndpoint", "OrderProcessEndpoint")]
+    [DataRow(nameof(ErpInvoiceIssued), "ErpEndpoint", "OrderProcessEndpoint")]
+    [DataRow(nameof(ErpInvoiceRefused), "ErpEndpoint", "OrderProcessEndpoint")]
+    [DataRow(nameof(ErpStockReleased), "ErpEndpoint", "OrderProcessEndpoint")]
+    [DataRow(nameof(OrderStatusChanged), "OrderProcessEndpoint", "CrmEndpoint")]
+    public void RealCatalog_OrderEvent_HasOneProducerAndOneConsumer(string eventType, string producer, string consumer)
+    {
+        var platform = new CrmErpPlatformConfiguration();
+        var type = platform.EventTypes.Single(t => t.Id == eventType);
+
+        CollectionAssert.AreEqual(new[] { producer }, platform.GetProducers(type).Select(e => e.Id).ToList());
+        CollectionAssert.AreEqual(new[] { consumer }, platform.GetConsumers(type).Select(e => e.Id).ToList());
     }
 
     [TestMethod]

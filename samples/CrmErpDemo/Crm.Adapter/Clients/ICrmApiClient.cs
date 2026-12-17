@@ -11,7 +11,18 @@ public interface ICrmApiClient
     // Reads for the adapter MCP server: null when crm-api has no such record.
     Task<CrmAccountRecord?> GetAccountByErpCustomerIdAsync(Guid erpCustomerId, CancellationToken ct);
     Task<CrmContactRecord?> GetContactAsync(Guid contactId, CancellationToken ct);
+    Task<CrmOrderRecord?> GetOrderAsync(Guid orderId, CancellationToken ct);
+
+    /// <summary>Stores the status the order process manager reported for an order.</summary>
+    Task SetOrderStatusAsync(Guid orderId, OrderStatusPayload payload, CancellationToken ct);
 }
+
+public record OrderStatusPayload(string Status, string? InvoiceNumber, string? Reason, DateTimeOffset ChangedAt);
+
+/// <summary>A CRM order as crm-api returns it, read for the adapter MCP server's <c>order</c> record.</summary>
+public sealed record CrmOrderRecord(
+    Guid Id, Guid AccountId, string Sku, int Quantity, decimal UnitPrice, string Status, string? StatusReason,
+    string? InvoiceNumber, DateTimeOffset CreatedAt, DateTimeOffset? UpdatedAt);
 
 // ErpCustomerId carries the ERP customer id from the inbound event. The CRM API
 // resolves it to a local Account.Id via Accounts.ErpCustomerId before storing

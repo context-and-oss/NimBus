@@ -13,17 +13,19 @@ namespace Erp.Adapter.Functions.AdapterMcp;
 public static class ErpAdapterMcp
 {
     private const string ByCrm = "by-crm";
+    private const string SalesOrders = "sales-orders";
 
     /// <summary>
-    /// Registers the ERP API client, recording each call that names a customer in the
-    /// <see cref="AdapterCallLog"/>, so <c>adapter_get_last_call</c> can tell what ERP answered.
+    /// Registers the ERP API client, recording each call that names a customer or a sales order
+    /// in the <see cref="AdapterCallLog"/>, so <c>adapter_get_last_call</c> can tell what ERP answered.
     /// </summary>
     /// <param name="services">The adapter's services.</param>
     /// <param name="erpApiBaseUrl">erp-api's base URL.</param>
     public static IHttpClientBuilder AddErpApiClient(IServiceCollection services, string erpApiBaseUrl)
         => services
             .AddHttpClient<IErpApiClient, ErpApiClient>(c => c.BaseAddress = new Uri(erpApiBaseUrl))
-            .AddAdapterCallLog(ErpAdapterSystem.Customer, CustomerKey);
+            .AddAdapterCallLog(ErpAdapterSystem.Customer, CustomerKey)
+            .AddAdapterCallLog(ErpAdapterSystem.SalesOrder, SalesOrderKey);
 
     /// <summary>
     /// Registers the MCP server when <c>AdapterMcp:TenantId</c> and <c>AdapterMcp:Audience</c> are
@@ -60,6 +62,23 @@ public static class ErpAdapterMcp
         var at = Array.IndexOf(segments, ByCrm);
         return at >= 0 && at + 1 < segments.Length && Guid.TryParse(segments[at + 1], out var crmAccountId)
             ? crmAccountId.ToString("D")
+            : null;
+    }
+
+    /// <summary>
+    /// The sales order a request to erp-api is about: the order id after <c>sales-orders/</c>, as
+    /// in <c>/api/sales-orders/{id}/reservation</c>, in the lower-case form the order messages
+    /// carry. Null for any other request.
+    /// </summary>
+    /// <param name="request">The outgoing request.</param>
+    public static string? SalesOrderKey(HttpRequestMessage request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var segments = request.RequestUri?.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries) ?? [];
+        var at = Array.IndexOf(segments, SalesOrders);
+        return at >= 0 && at + 1 < segments.Length && Guid.TryParse(segments[at + 1], out var orderId)
+            ? orderId.ToString("D")
             : null;
     }
 }

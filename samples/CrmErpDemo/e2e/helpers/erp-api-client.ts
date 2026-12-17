@@ -61,6 +61,26 @@ export interface HandoffJob {
   registeredAt: string;
 }
 
+/** ERP's side of an order placed in CRM; its id is the CRM order id. */
+export interface ErpSalesOrder {
+  id: string;
+  customerId?: string | null;
+  crmAccountId?: string | null;
+  sku: string;
+  quantity: number;
+  status: "Reserved" | "Rejected" | "Invoiced" | "InvoiceRefused" | "Released" | string;
+  statusReason?: string | null;
+  invoiceNumber?: string | null;
+  amount?: number | null;
+}
+
+export interface ErpItem {
+  sku: string;
+  name: string;
+  unitPrice: number;
+  onHand: number;
+}
+
 export class ErpApiClient {
   private constructor(private readonly api: APIRequestContext) {}
 
@@ -141,6 +161,31 @@ export class ErpApiClient {
     const res = await this.api.get(`/api/audit/${entityType}/${id}`);
     if (!res.ok()) throw new Error(`ERP GET audit → ${res.status()}`);
     return await res.json() as unknown[];
+  }
+
+  // ─── Sales orders and stock (order process showcase) ──────────
+
+  async getSalesOrder(orderId: string): Promise<ErpSalesOrder | null> {
+    const res = await this.api.get(`/api/sales-orders/${orderId}`);
+    if (res.status() === 404) return null;
+    if (!res.ok()) throw new Error(`ERP GET /api/sales-orders/${orderId} → ${res.status()}`);
+    return (await res.json()) as ErpSalesOrder;
+  }
+
+  /** Units of an item on hand. */
+  async onHand(sku: string): Promise<number> {
+    const res = await this.api.get("/api/items");
+    if (!res.ok()) throw new Error(`ERP GET /api/items → ${res.status()}`);
+    const item = ((await res.json()) as ErpItem[]).find((i) => i.sku === sku);
+    if (!item) throw new Error(`ERP has no item ${sku}`);
+    return item.onHand;
+  }
+
+  /** A goods receipt: adds to an item's stock. Publishes nothing. */
+  async restock(sku: string, quantity: number): Promise<ErpItem> {
+    const res = await this.api.post(`/api/items/${sku}/restock`, { data: { quantity } });
+    if (!res.ok()) throw new Error(`ERP POST restock → ${res.status()} ${await res.text()}`);
+    return (await res.json()) as ErpItem;
   }
 
   // ─── Failure-mode toggles ─────────────────────────────────────

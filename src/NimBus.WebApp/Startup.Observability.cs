@@ -47,7 +47,7 @@ public partial class Startup
         })
         .AddHttpMessageHandler(sp => new ApplicationInsightsAuthenticationHandler(sp.GetRequiredService<TokenCredential>()));
 
-        // Optional Azure Cost Management visibility (Spec 055): off by default, Site Owner only.
+        // Optional Azure Cost Management visibility: off by default, Site Owner only.
         services.AddNimBusAzureCostVisibility(Configuration);
 
         var backgroundJobTracePolicy = BackgroundJobTracePolicy.FromConfiguration(Configuration);

@@ -2,9 +2,9 @@
 
 The [CrmErpDemo sample](../samples/CrmErpDemo/README.md) is the reference implementation of
 integrations on NimBus. Two business systems, a CRM and an ERP, keep accounts, customers and
-contacts in sync through Azure Service Bus. Around them sit an analytics sink, an agent that
-enriches new contacts, regional hubs routed by country and an external partner that does not
-use NimBus at all.
+contacts in sync through Azure Service Bus, and a process manager drives each sales order
+through both. Around them sit an analytics sink, an agent that enriches new contacts, regional
+hubs routed by country and an external partner that does not use NimBus at all.
 
 Every NimBus pattern in the sample is wired the way a production integration would wire it, so
 the sample doubles as a template: copy the shape that fits your system, then read the linked
@@ -33,7 +33,8 @@ The diagram has four layers.
   and recover failed work.
 - **More subscribers** show that adding a consumer is a declaration, not a code change in the
   producer: an analytics sink, an agent zone, three regional hubs, and a partner that speaks raw
-  CloudEvents.
+  CloudEvents. The order process manager sits here too. Unlike the others it also sends: its
+  topic, `OrderProcessEndpoint`, exchanges messages with both the CRM and the ERP topic.
 
 ## Components
 
@@ -48,6 +49,7 @@ The diagram has four layers.
 | `agent-zone` | NimBus subscriber | Parks every new CRM contact as Pending (Handoff) for an agent. |
 | `enrichment-agent` | Demo agent | Pulls parked contacts through the agent REST API on nimbus-ops, classifies them and publishes an enriched event. |
 | `hub-nordic`, `hub-dach`, `hub-unrouted` | NimBus subscriber | One project started three times; each receives only the CRM accounts for its countries. |
+| `order-process` | .NET worker | Process manager for sales orders. Keeps one workflow per order in its own `orders` database, sends ERP one command per step and publishes the order's status for CRM, through a SQL outbox in the same transaction as the workflow. |
 | `partner-portal` | Console app, no NimBus | Simulated external partner that sends and receives raw CloudEvents. |
 | `provisioner` | Console app (Container Apps job in Azure) | Creates every topic, subscription and filter rule from the platform configuration. |
 | `resolver` | Azure Functions | Records every message, its outcome and its session state in the message store. |
@@ -67,6 +69,7 @@ The diagram has four layers.
 | Pending handoff | `erp-api` handoff mode and the agent zone | [Pending handoff](pending-handoff.md) |
 | Request/reply and commands | `ErpCreditCheckRequested` and `PlaceCustomerOnCreditHold` | [Building adapters](building-adapters.md) |
 | Routing keys | CRM account events routed to a regional hub by country | [Routing keys](routing-keys.md) |
+| Process manager | `order-process` drives an order through reserve stock and issue invoice, and releases the stock when the invoice is refused | [Orchestration](orchestration.md) |
 | CloudEvents interoperability | `partner-portal` exchanges events without NimBus | [CloudEvents interoperability](cloudevents.md) |
 | Circuit breaker | `crm-adapter` pauses receiving while `crm-api` is down | [Circuit breaker](circuit-breaker.md) |
 | Alerts and failure classification | Alert mail and webhooks, and agent-recorded failure reasons | [Notification channels](notifications.md), [Integration Intelligence](integration-intelligence.md) |
@@ -153,6 +156,29 @@ event type per region.
 3. An account in any other country goes to UnroutedHubEndpoint, which dead-letters it with a
    reason that names the country.
 
+### Order process
+
+A process manager owns each sales order: it tells ERP what to do next and reacts to the answer,
+so CRM and ERP never react to each other's order messages. Every message is on the session keyed
+by the order id.
+
+1. A CRM user places an order in `crm-web`. `crm-api` saves it and publishes `CrmOrderPlaced`.
+2. `order-process` starts a workflow for the order and sends ERP the `ReserveOrderStock`
+   command. The workflow row, the processed message id and the outgoing command commit in one
+   SQL transaction.
+3. `erp-adapter` calls `erp-api`, which takes the stock and answers `ErpStockReserved`, or
+   answers `ErpStockRejected` when too little is on hand. A rejection ends the order.
+4. On `ErpStockReserved` the process manager sends `IssueOrderInvoice`. ERP answers
+   `ErpInvoiceIssued` with the invoice number, and the order is done.
+5. When the customer is on credit hold, ERP answers `ErpInvoiceRefused`. The process manager
+   compensates: it sends `ReleaseOrderStock`, and cancels the order once ERP answers
+   `ErpStockReleased`.
+6. At each step the process manager publishes `OrderStatusChanged`, which `crm-adapter` writes
+   to the order in CRM.
+
+A command that fails technically is recorded as Failed and waits for an operator, like any other
+message; after a resubmit the order continues from that step.
+
 ## Event routes
 
 Each event has exactly one producer, named by its prefix. The provisioner turns these
@@ -169,6 +195,10 @@ declarations in `CrmErpDemo.Contracts` into topics, forwarding subscriptions and
 | `ErpCustomerCreated` | ErpEndpoint | CrmEndpoint, DataPlatformEndpoint | `AccountId` |
 | `ErpCustomerUpdated`, `ErpCustomerDeleted` | ErpEndpoint | CrmEndpoint | `AccountId` |
 | `ErpContactCreated`, `ErpContactUpdated`, `ErpContactDeleted` | ErpEndpoint | CrmEndpoint | `ContactId` |
+| `CrmOrderPlaced` | CrmEndpoint | OrderProcessEndpoint | `OrderId` |
+| `ReserveOrderStock`, `IssueOrderInvoice`, `ReleaseOrderStock` (commands) | OrderProcessEndpoint | ErpEndpoint only | `OrderId` |
+| `ErpStockReserved`, `ErpStockRejected`, `ErpInvoiceIssued`, `ErpInvoiceRefused`, `ErpStockReleased` | ErpEndpoint | OrderProcessEndpoint | `OrderId` |
+| `OrderStatusChanged` | OrderProcessEndpoint | CrmEndpoint | `OrderId` |
 | `PartnerLeadSubmitted` | partner-portal | CrmEndpoint, read from the plain `PartnerInbound` topic | `LeadId` |
 | `crm.contact.enriched.v1` (dynamic) | AgentZoneEndpoint | DataPlatformEndpoint, through a dynamic forward | — |
 
@@ -179,7 +209,7 @@ The same Aspire AppHost runs the sample on your machine and deploys it to Azure 
 | Concern | Local run | Azure |
 | --- | --- | --- |
 | Service Bus | NimBus Service Bus emulator, in process | Azure Service Bus; services connect with managed identity |
-| Databases | SQL Server container with `crm`, `erp` and `nimbus` databases; Cosmos DB optional for the message store | Azure SQL with Entra-only authentication |
+| Databases | SQL Server container with `crm`, `erp`, `orders` and `nimbus` databases; Cosmos DB optional for the message store | Azure SQL with Entra-only authentication |
 | Hosting | Aspire on your machine | Azure Container Apps; stateful apps pinned to one replica |
 | Sign-in | Local development bypass | NimBus Identity on nimbus-ops, `crm-api` and `erp-api` |
 | Topology | Provisioner runs before the other services start | Container Apps job, started once after each deploy |
@@ -208,5 +238,6 @@ to deploy it to Azure.
 | Worker subscriber with inbox | [`Crm.Adapter/Program.cs`](../samples/CrmErpDemo/Crm.Adapter/Program.cs) |
 | Functions subscriber with a retry rule | [`Erp.Adapter.Functions/Program.cs`](../samples/CrmErpDemo/Erp.Adapter.Functions/Program.cs) |
 | Request/reply and a command | [`Crm.Api/Endpoints/ErpIntegrationEndpoints.cs`](../samples/CrmErpDemo/Crm.Api/Endpoints/ErpIntegrationEndpoints.cs) |
+| Process manager: transitions, and state with outbox in one transaction | [`OrderProcess/Workflow`](../samples/CrmErpDemo/OrderProcess/Workflow/OrderWorkflow.cs) |
 | External partner without NimBus | [`PartnerPortal/Program.cs`](../samples/CrmErpDemo/PartnerPortal/Program.cs) |
 | Service wiring for local and Azure | [`CrmErpDemo.AppHost/Program.cs`](../samples/CrmErpDemo/CrmErpDemo.AppHost/Program.cs) |

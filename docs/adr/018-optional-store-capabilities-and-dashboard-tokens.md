@@ -1,8 +1,7 @@
 # ADR-018: Optional Store Capabilities for the Monitor, and Read-Only Dashboard Tokens
 
 ## Status
-Proposed (2026-11). Plan:
-[docs/plan/2026-11-10-monitor-dashboard-and-tokens.md](../plan/2026-11-10-monitor-dashboard-and-tokens.md).
+Accepted (2026-11)
 
 ## Context
 
@@ -41,6 +40,19 @@ screen that person's permissions everywhere.
    header. A fragment is never sent to a server, so the token stays out of server logs and
    `Referer`. The SPA shell for exactly `/Monitor` is therefore served without a session; it holds
    no data.
+5. **One read API for the wall.** The Monitor page reads only the `MonitorFeed` operations
+   (`/api/v1/monitor/feed/status`, `metrics`, `history`, one per refresh cadence) instead of the
+   endpoint, metrics, heartbeat and access APIs. That gives the token exactly one place it is
+   admitted, and every wall shares the feed's server-side caches.
+6. **A custom header, not `Authorization: Bearer`.** The token is sent in
+   `X-NimBus-Dashboard-Token`, because the Entra ("Az") policy scheme forwards every bearer token to
+   JwtBearer.
+7. **The feed never probes Service Bus.** Subscription status comes from stored endpoint metadata
+   only; the Endpoints page keeps probing for an unknown status. A wall polling every few seconds
+   must not turn into Service Bus management calls.
+8. **Averages, not percentiles.** The latency figures are count-weighted averages of queue wait and
+   processing time, because the metrics stores keep count, average, minimum and maximum, not
+   percentiles. The wall shows "time to handle" as an average rather than a p95.
 
 ## Consequences
 

@@ -6,7 +6,7 @@
     <AssemblyName>crmerp-loadtest</AssemblyName>
     <RootNamespace>CrmErpDemo.LoadTest</RootNamespace>
     <UserSecretsId>crmerpdemo-loadtest</UserSecretsId>
-    <Description>Load and stress test harness for the CrmErpDemo sample (docs/plan/2026-11-30-crmerp-load-test.md).</Description>
+    <Description>Load and stress test harness for the CrmErpDemo sample.</Description>
     <!-- A console app has no synchronization context, so ConfigureAwait(false) changes nothing. -->
     <NoWarn>$(NoWarn);CA2007</NoWarn>
   </PropertyGroup>

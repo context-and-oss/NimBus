@@ -32,6 +32,7 @@ using CrmAdapterMcp = CrmAdapter::Crm.Adapter.AdapterMcp.CrmAdapterMcp;
 using CrmAdapterSystem = CrmAdapter::Crm.Adapter.AdapterMcp.CrmAdapterSystem;
 using CrmApiClient = CrmAdapter::Crm.Adapter.Clients.CrmApiClient;
 using CrmContactRecord = CrmAdapter::Crm.Adapter.Clients.CrmContactRecord;
+using CrmOrderRecord = CrmAdapter::Crm.Adapter.Clients.CrmOrderRecord;
 using CrmModeProbe = CrmAdapter::Crm.Adapter.Clients.CrmModeProbe;
 using ErrorModeClient = CrmAdapter::Crm.Adapter.Clients.ErrorModeClient;
 using ICrmApiClient = CrmAdapter::Crm.Adapter.Clients.ICrmApiClient;
@@ -63,7 +64,38 @@ public sealed class CrmAdapterMcpTests
          "createdAt":"2026-11-25T09:00:00+00:00","updatedAt":null,"origin":"Erp","isDeleted":false}
         """;
 
+    private const string OrderId = "0b6f3d52-7c1e-4f0a-9a57-3e2d1c4b5a61";
+
+    private static readonly string OrderJson = $$"""
+        {"id":"{{OrderId}}","accountId":"6f1c0a5e-4b2d-4e8a-9c3f-1a2b3c4d5e01","sku":"CHAIR-01","quantity":4,"unitPrice":1295.00,
+         "status":"Invoiced","statusReason":null,"invoiceNumber":"INV-200031",
+         "createdAt":"2026-11-25T09:00:00+00:00","updatedAt":"2026-11-25T09:00:04+00:00"}
+        """;
+
     // --- The system -------------------------------------------------------------------------
+
+    [TestMethod]
+    public async Task An_order_is_read_by_its_id()
+    {
+        var crm = new StubCrm();
+        var system = new CrmAdapterSystem(Client(crm), new StubModes());
+
+        var record = (CrmOrderRecord?)await system.GetRecordAsync("order", OrderId, CancellationToken.None);
+
+        Assert.AreEqual($"/api/orders/{OrderId}", crm.Requests.Single().RequestUri!.AbsolutePath);
+        Assert.IsNotNull(record);
+        Assert.AreEqual("Invoiced", record.Status);
+        Assert.AreEqual("INV-200031", record.InvoiceNumber);
+        Assert.AreEqual(1295.00m, record.UnitPrice);
+    }
+
+    [TestMethod]
+    public void The_server_offers_accounts_contacts_and_orders()
+    {
+        CollectionAssert.AreEqual(
+            new[] { "account", "contact", "order" },
+            new CrmAdapterSystem(Client(new StubCrm()), new StubModes()).Entities.ToArray());
+    }
 
     [TestMethod]
     public async Task An_account_is_read_by_its_ERP_customer_id()
@@ -98,6 +130,7 @@ public sealed class CrmAdapterMcpTests
     [TestMethod]
     [DataRow("account")]
     [DataRow("contact")]
+    [DataRow("order")]
     public async Task A_record_CRM_does_not_have_is_no_record(string entity)
     {
         var system = new CrmAdapterSystem(Client(new StubCrm { Status = HttpStatusCode.NotFound }), new StubModes());
@@ -108,6 +141,7 @@ public sealed class CrmAdapterMcpTests
     [TestMethod]
     [DataRow("account")]
     [DataRow("contact")]
+    [DataRow("order")]
     public async Task A_key_that_is_not_a_guid_is_no_record_and_reaches_nothing(string entity)
     {
         var crm = new StubCrm();
@@ -148,6 +182,7 @@ public sealed class CrmAdapterMcpTests
     [DataRow("ErpContactUpdated", "contact")]
     [DataRow("ErpContactDeleted", "contact")]
     [DataRow("PartnerLeadSubmitted", "contact")]
+    [DataRow("OrderStatusChanged", "order")]
     public void Every_event_type_the_adapter_handles_has_a_mapping(string eventTypeId, string entity)
     {
         var mapping = new CrmAdapterSystem(Client(new StubCrm()), new StubModes()).GetMapping(eventTypeId);
@@ -161,7 +196,7 @@ public sealed class CrmAdapterMcpTests
     public void Mapped_paths_are_properties_of_the_event()
     {
         var system = new CrmAdapterSystem(Client(new StubCrm()), new StubModes());
-        foreach (var type in new[] { typeof(ErpCustomerCreated), typeof(ErpCustomerUpdated), typeof(ErpCustomerDeleted), typeof(ErpContactCreated), typeof(ErpContactUpdated), typeof(ErpContactDeleted), typeof(PartnerLeadSubmitted) })
+        foreach (var type in new[] { typeof(ErpCustomerCreated), typeof(ErpCustomerUpdated), typeof(ErpCustomerDeleted), typeof(ErpContactCreated), typeof(ErpContactUpdated), typeof(ErpContactDeleted), typeof(PartnerLeadSubmitted), typeof(OrderStatusChanged) })
         {
             foreach (var field in system.GetMapping(type.Name)!.Fields)
                 Assert.IsNotNull(type.GetProperty(field.EventPath), $"{type.Name} has no {field.EventPath}");
@@ -266,6 +301,35 @@ public sealed class CrmAdapterMcpTests
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(new Uri("https://crm-api"), path));
 
         Assert.AreEqual(expected, CrmAdapterMcp.ContactKey(request));
+    }
+
+    [TestMethod]
+    [DataRow("/api/orders/" + OrderId + "/status", OrderId)]
+    [DataRow("/api/orders/0B6F3D52-7C1E-4F0A-9A57-3E2D1C4B5A61", OrderId)]
+    [DataRow("/api/orders", null)]
+    [DataRow("/api/orders/not-a-guid/status", null)]
+    [DataRow("/api/contacts/" + OrderId, null)]
+    public void The_order_key_is_the_order_id(string path, string? expected)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Put, new Uri(new Uri("https://crm-api"), path));
+
+        Assert.AreEqual(expected, CrmAdapterMcp.OrderKey(request));
+    }
+
+    [TestMethod]
+    public async Task The_CRM_client_records_a_status_CRM_refused_under_the_order()
+    {
+        using var provider = Services(new StubCrm { Status = HttpStatusCode.NotFound, Reason = "Not Found" }, outage: false);
+        var crm = provider.GetRequiredService<ICrmApiClient>();
+
+        await Assert.ThrowsAsync<Exception>(() => crm.SetOrderStatusAsync(
+            Guid.Parse(OrderId),
+            new CrmAdapter::Crm.Adapter.Clients.OrderStatusPayload("Invoiced", "INV-200031", null, DateTimeOffset.UnixEpoch),
+            CancellationToken.None));
+
+        Assert.IsTrue(provider.GetRequiredService<AdapterCallLog>().TryGet("order", OrderId, out var call));
+        Assert.AreEqual(404, call.StatusCode);
+        Assert.AreEqual(AdapterCallOutcome.Failed, call.Outcome);
     }
 
     [TestMethod]
@@ -427,7 +491,9 @@ public sealed class CrmAdapterMcpTests
             if (path.StartsWith("/api/admin/", StringComparison.Ordinal))
                 return Task.FromResult(Json($$"""{"enabled":{{(Outage ? "true" : "false")}},"changedAt":"2026-11-25T09:00:00+00:00"}"""));
 
-            var body = path.StartsWith("/api/contacts/", StringComparison.Ordinal) ? ContactJson : AccountJson;
+            var body = path.StartsWith("/api/contacts/", StringComparison.Ordinal) ? ContactJson
+                : path.StartsWith("/api/orders/", StringComparison.Ordinal) ? OrderJson
+                : AccountJson;
             var response = Status == HttpStatusCode.OK ? Json(body) : new HttpResponseMessage(Status) { Content = new StringContent("{}") };
             if (Reason is not null)
                 response.ReasonPhrase = Reason;

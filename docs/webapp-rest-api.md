@@ -491,6 +491,17 @@ Limits, under `NimBus:Insights`:
 
 Out-of-range values stop the WebApp at startup.
 
+The defaults suit SQL Server. Measured on a cold 10,000-failure scope (500 per call), SQL Server
+took about 1.9 s with 4 calls in flight and was slower with 8 (2.8 s), while a live Cosmos DB account
+took about 1.9 s with 4 and 1.45 s with 8. A Cosmos DB deployment may therefore set
+`BulkReadConcurrency` to 8. A cold 10,000-failure read cost about 3,600 RU on Cosmos DB, and the
+time grows linearly with the scope.
+
+On SQL Server, the occurrence read for a long window (30 days) is dominated by reading each failed
+message's error text out of its stored JSON, so no index on the existing columns speeds it up; only
+a persisted or computed error-text column would. The occurrence cache bounds that cost to one read
+per window every 30 seconds.
+
 ### AccessControl
 
 Site-wide and endpoint-scoped role grants: `GET /api/v1/access-control`,

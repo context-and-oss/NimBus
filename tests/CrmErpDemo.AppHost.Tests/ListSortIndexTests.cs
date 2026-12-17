@@ -23,6 +23,7 @@ public sealed class ListSortIndexTests
     [TestMethod]
     [DataRow("Accounts")]
     [DataRow("Contacts")]
+    [DataRow("Orders")]
     public void CrmList_HasAnIndexOnItsSortOrder(string table)
     {
         using var db = new CrmDbContext(new DbContextOptionsBuilder<CrmDbContext>().UseSqlServer("Server=unused;Database=unused").Options);
@@ -33,6 +34,7 @@ public sealed class ListSortIndexTests
     [TestMethod]
     [DataRow("Customers")]
     [DataRow("Contacts")]
+    [DataRow("SalesOrders")]
     public void ErpList_HasAnIndexOnItsSortOrder(string table)
     {
         using var db = new ErpDbContext(new DbContextOptionsBuilder<ErpDbContext>().UseSqlServer("Server=unused;Database=unused").Options);

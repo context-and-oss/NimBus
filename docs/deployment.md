@@ -132,7 +132,25 @@ An interrupted run repeats the unfinished stages on the next run. SQL authentica
 so the admin login keeps working until you turn it off: run once more with `--sql-entra-only`
 (refused until the move is complete). From then on no run needs the admin login or password.
 To roll the identity move back while SQL authentication is on, remove the `nimbus-sql-auth` tag
-and redeploy with the previous `nb`.
+and redeploy with the previous `nb`. The users and the Entra administrator can stay. After
+`--sql-entra-only`, first run `az sql server ad-only-auth disable`.
+
+To roll the network move back, recreate the allow-all rule and redeploy with the previous `nb`,
+which declares it:
+
+```bash
+az sql server firewall-rule create -g <resource group> -s <sql server> \
+  --name AllowAllWindowsAzureIps --start-ip-address 0.0.0.0 --end-ip-address 0.0.0.0
+```
+
+Prefer `--network-mode private` over restoring the rule.
+
+**Not yet verified on a live deployment.** This move shipped without a live test run. Three
+assumptions are covered only by tests against fakes: that `Microsoft.Sql` service endpoints work
+from a Flex Consumption integration subnet, that `CREATE USER ... WITH SID = ..., TYPE = E`
+succeeds when `nb` runs as an Entra administrator with no Graph permission and no server
+identity, and that the staged move keeps an existing deployment connected throughout. Try the
+move on a non-production deployment before relying on it in production.
 
 **Deploying the Bicep with your own tooling.** The templates keep the password path by default
 (`sqlAppAuth=password`) because managed identity needs the users that `nb` creates. To use

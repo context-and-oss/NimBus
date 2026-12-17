@@ -6,7 +6,7 @@ namespace Crm.Adapter.AdapterMcp;
 
 /// <summary>
 /// What the CRM adapter's MCP server shows of CRM: an account by the ERP customer it
-/// is linked to, a contact by its id, how each event the adapter handles maps to CRM's fields, and
+/// is linked to, a contact and an order by their ids, how each event the adapter handles maps to CRM's fields, and
 /// whether CRM is reachable. Everything is read through the adapter's own crm-api clients.
 /// </summary>
 public sealed class CrmAdapterSystem(ICrmApiClient crm, IErrorModeClient modes) : IAdapterSystem
@@ -16,6 +16,9 @@ public sealed class CrmAdapterSystem(ICrmApiClient crm, IErrorModeClient modes) 
 
     /// <summary>A CRM contact, keyed by its id, which CRM and ERP share.</summary>
     public const string Contact = "contact";
+
+    /// <summary>A CRM order, keyed by its id, which CRM, the order process manager and ERP share.</summary>
+    public const string Order = "order";
 
     private static readonly Dictionary<string, string> Common = new()
     {
@@ -40,8 +43,28 @@ public sealed class CrmAdapterSystem(ICrmApiClient crm, IErrorModeClient modes) 
         ["accountLink"] = "CRM resolves the ERP customer id to the account carrying it as ErpCustomerId; with none the contact is stored without an account",
     };
 
+    private static readonly Dictionary<string, string> OrderSettings = new(Common)
+    {
+        ["entity"] = Order,
+        ["key"] = "the order id (a guid), the same in CRM, the order process manager and ERP",
+        ["orderStatus"] = "PUT /api/orders/{orderId}/status: stores the status as reported; 404 when CRM has no such order",
+        ["ordering"] = "the statuses of one order arrive on one session, in the order the process manager published them, so the last one stored is the current one",
+    };
+
     private static readonly Dictionary<string, AdapterMapping> Mappings = new(StringComparer.Ordinal)
     {
+        [nameof(OrderStatusChanged)] = new()
+        {
+            Fields =
+            [
+                new(nameof(OrderStatusChanged.OrderId), "Id", "The order's key"),
+                new(nameof(OrderStatusChanged.Status), "Status", "Stored by name: Reserved, Rejected, Invoiced, Cancelling or Cancelled"),
+                new(nameof(OrderStatusChanged.InvoiceNumber), "InvoiceNumber", "Kept when the event carries none"),
+                new(nameof(OrderStatusChanged.Reason), "StatusReason", "Kept when the event carries none"),
+                new(nameof(OrderStatusChanged.ChangedAt), "UpdatedAt"),
+            ],
+            Settings = OrderSettings,
+        },
         [nameof(ErpCustomerCreated)] = new()
         {
             Fields =
@@ -97,13 +120,16 @@ public sealed class CrmAdapterSystem(ICrmApiClient crm, IErrorModeClient modes) 
     };
 
     /// <inheritdoc />
-    public IReadOnlyCollection<string> Entities { get; } = [Account, Contact];
+    public IReadOnlyCollection<string> Entities { get; } = [Account, Contact, Order];
 
     /// <inheritdoc />
     public async Task<object?> GetRecordAsync(string entity, string key, CancellationToken cancellationToken)
     {
         if (!Guid.TryParse(key, out var id))
             return null;
+
+        if (string.Equals(entity, Order, StringComparison.OrdinalIgnoreCase))
+            return await crm.GetOrderAsync(id, cancellationToken);
 
         return string.Equals(entity, Contact, StringComparison.OrdinalIgnoreCase)
             ? await crm.GetContactAsync(id, cancellationToken)

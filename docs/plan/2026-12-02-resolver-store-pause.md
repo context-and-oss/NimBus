@@ -11,8 +11,8 @@ catches `RequestLimitException` and `StorageProviderTransientException` and send
 to 300 s backoff, abandons heartbeats in place, and dead-letters once the logical attempt
 reaches `Constants.ServiceBusMaxDeliveryCount`. Every outcome increments
 `nimbus.resolver.store_retry` (tags `StoreRetryReason` and `RetryAction`); a reschedule also
-records `nimbus.resolver.retry.delay`. Since `docs/plan/2026-11-27-transient-failure-session-order.md`,
-`MessageContext.Abandon` returns a session message to the head of its session: the session waits
+records `nimbus.resolver.retry.delay`. Since the transient-failure
+session-order fix (`TransientFailureSessionOrderTests`), `MessageContext.Abandon` returns a session message to the head of its session: the session waits
 a short backoff, abandons the message and releases the session (`ServiceBusSession.AbandonAsync`).
 An abandon keeps order; a scheduled copy does not.
 
@@ -127,10 +127,10 @@ Alternatives considered for the Functions host:
 - **A cross-instance pause flag** (for example a table on the Functions storage account).
   Rejected for this iteration: it adds a storage dependency on the hot path and does not change
   how a paused instance holds its messages. It is the remedy if the per-instance onset loss
-  described under In-flight messages proves too large; set `--resolver-max-instances` (Spec 031
-  §3.2) to bound it meanwhile.
+  described under In-flight messages proves too large; set `--resolver-max-instances` (the
+  Resolver's instance limit, docs/cli.md) to bound it meanwhile.
 
-Spec 031 §8 rejected a post-receive semaphore because it leaves messages locked while they wait.
+The Resolver capacity controls rejected a post-receive semaphore because it leaves messages locked while they wait.
 That reasoning was about throughput under load. During a store outage, keeping exactly the
 session heads locked is the point: no later message of a held session can be delivered anywhere.
 
@@ -308,7 +308,7 @@ A message that is being handled when the pause opens ends in one of these ways:
 
 A message whose `StoreMessage` succeeded but whose `UpdateState` failed is redelivered with the
 same `MessageId`. The history write is repeated for that `MessageId` and the outcome write is
-guarded by the Spec 030 stale-copy check, as for any redelivery today. The retry audit is written
+guarded by the stale-write check (`StaleWriteGuard`), as for any redelivery today. The retry audit is written
 only after both succeed, so it is not duplicated.
 
 ## Operator view
@@ -354,8 +354,8 @@ which is the component that is down, and the pause lives in each Resolver proces
 the WebApp cannot reach. The existing platform services card
 (`src/NimBus.WebApp/ClientApp/src/components/admin/platform-services-card.tsx`), fed by
 `IServiceHealthStore`, already goes stale during the outage because the Resolver cannot record
-its liveness probe. Showing the pause would need a store-independent channel (the capacity table
-of Spec 031 §3.4 is one), which is not built.
+its liveness probe. Showing the pause would need a store-independent channel (a capacity table
+outside the message store is one), which is not built.
 
 ## Follow-up tasks
 

@@ -3,7 +3,7 @@ import { AuditEntry, api } from '../api';
 import { Panel } from './shell/ui';
 
 interface Props {
-  entityType: 'Account' | 'Contact';
+  entityType: 'Account' | 'Contact' | 'Order';
   entityId: string | undefined;
 }
 

@@ -356,6 +356,17 @@ Core architectural role:
 
 This is the heart of the message-processing model.
 
+`StrictMessageHandler` is deliberately kept as one class. The behaviour its flows share (responses,
+settlement, deferred forwarding) is already in shared helpers. What remains in each flow is its own
+order of awaits: for example, a failure blocks the session before it sends the `ErrorResponse` and
+rolls the block back if the send fails. Splitting the class would move code without removing any
+decisions, and it would hide that order. The order is pinned by the `OperationTrace` tests in
+`tests/NimBus.Core.Tests/StrictMessageHandlerTests.cs`. The one boundary worth extracting is the
+deferred-sequence handling: forwarding a blocked message to the `Deferred` subscription, receiving
+and restoring legacy deferred references, and choosing the drain trigger. Extract it only when a
+real change needs the same deferred-sequence edit in two or more request flows. Never extract it for
+file length alone.
+
 ### NimBus.ServiceBus
 
 Purpose:

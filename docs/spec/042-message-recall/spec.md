@@ -185,7 +185,7 @@ Erasing the message history and audits as well is #291.
 
 **A late Resolver write can re-create a deleted row.** The Resolver records a copy from its own
 fan-out subscription, so its Pending write can land after the recall deleted the row. The
-stale-write guard (spec 030) can't stop this, because there is no row left to compare against.
+stale-write guard (`StaleWriteGuard`) can't stop this, because there is no row left to compare against.
 Purge subscription has the same exposure.
 
 The recall closes it with a **final pass**. After the last batch it re-runs the selection on each
@@ -224,7 +224,7 @@ marked as estimates.
 
 ## Execution
 
-A recall runs as **client-driven batches**, like Reconcile stale pending (spec 032).
+A recall runs as **client-driven batches**, like Reconcile stale pending (docs/stale-pending-reconcile.md).
 
 - `POST /api/admin/recall/execute` takes the selection, an endpoint, an optional `recallId` and
   continuation token, and a batch size (default 50 sessions). It processes that many sessions and

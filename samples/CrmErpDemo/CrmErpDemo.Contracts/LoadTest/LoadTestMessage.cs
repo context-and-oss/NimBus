@@ -5,7 +5,7 @@ using NimBus.Core.Events;
 namespace CrmErpDemo.Contracts.LoadTest;
 
 /// <summary>
-/// The one event of the load-test catalog (docs/plan/2026-11-30-crmerp-load-test.md, Decision 2):
+/// The one event of the load-test catalog, used by the pipeline path:
 /// the load-test tool publishes it on <see cref="LoadSourceEndpoint"/> and handles it itself on
 /// <see cref="LoadSinkEndpoint"/>, so a run measures NimBus without the demo's APIs and databases.
 /// </summary>

@@ -354,6 +354,13 @@ derived from the deployment's signing key and the subscription id. To replace on
 secret, delete the subscription and create it again. Replacing the deployment's signing key
 replaces every secret.
 
+Why derived: the Resolver signs and the WebApp shows the secret, and the two share no Data
+Protection key ring. A stored secret would have to sit in the message store in plaintext and
+would need a new store member on every provider; one key that both apps hold needs neither. The
+Resolver also sends with its own `HttpClient` (`AlertWebhookSender.CreateHttpClient`) rather than
+one from `IHttpClientFactory`, because hosts add a retrying resilience handler to factory
+clients, and a webhook is tried once and never follows a redirect.
+
 **Checking a request.** Compute HMAC-SHA256 over the timestamp header, a dot and the raw body,
 keyed with the secret, and compare it in constant time with the hex after `v1=`. Reject a
 timestamp more than a few minutes old. `X-NimBus-Delivery` is new for every request, for a
@@ -618,6 +625,13 @@ only while the WebApp runs**: keep Always On on (the App Service template does b
 least one replica on Container Apps. The Rules section shows when the evaluator last ran and warns
 when that was several minutes ago. For an endpoint that must never go unwatched, add a
 subscription as well: subscriptions are delivered by the Resolver.
+
+Why one lease per tick: claiming and saving each rule every minute would cost about 27 RU of
+writes per rule per minute on Cosmos DB whether anything changed (about 450 RU/s for 1,000
+rules). The lease holder instead writes a rule only when its state changes, and every write is
+conditional on the version read that tick, so an edit or a stale lease holder cannot overwrite it.
+The same budget sets the threshold cap of 100: a failure read capped at 100 costs about 30 RU or
+less, where a cap of 1,000 would cost 120–180 RU per read.
 
 ### Notices
 

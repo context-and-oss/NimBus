@@ -174,6 +174,11 @@ for (var attempt = 1; attempt <= 10 && !initSucceeded; attempt++)
                 CREATE INDEX IX_Audits_Entity ON dbo.Audits (EntityType, EntityId, Timestamp DESC);
             END");
 
+        // The order process: its tables and invoice numbers for a database from before it,
+        // and the stock of every catalog product ERP does not carry yet.
+        await db.Database.ExecuteSqlRawAsync(ErpDbContext.OrderTablesUpgradeSql);
+        await db.SeedItemsAsync();
+
         // The paged lists sort by CreatedAt. Give a database from before paging the index.
         await db.Database.ExecuteSqlRawAsync(ErpDbContext.ListIndexUpgradeSql);
 
@@ -198,6 +203,7 @@ var api = app.MapGroup("");
 if (signIn) api.RequireDemoSignIn();
 api.MapCustomerEndpoints();
 api.MapErpContactEndpoints();
+api.MapSalesOrderEndpoints();
 api.MapAdminEndpoints();
 api.MapAlertsEndpoints();
 api.MapHandoffEndpoints();

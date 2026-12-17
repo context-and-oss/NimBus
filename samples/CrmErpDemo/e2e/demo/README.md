@@ -128,6 +128,24 @@ act would have recorded a confident caption over a table that disproved it.
 
 If you add a shot, add the assertion with it.
 
+## What the acts expect from Crm.Web and Erp.Web
+
+The acts find controls by accessible name, and Playwright locators are strict: a name that
+matches two elements fails the take. A change to either web app must keep each of these unique on
+its page, with the same text:
+
+- Buttons `Save & Close`, `Run ERP credit check`, `Place credit hold in ERP`,
+  `Error mode: ON` / `OFF` and `Pending-handoff mode: ON`, and the link `New account`. Status pills
+  in the app bars must not be buttons with these names.
+- The fields labelled `Legal name`, `Country code` and `Tax ID`, the `#handoff-duration` input, the
+  `credit-check-result` and `credit-hold-badge` test ids, and the "In-flight handoff jobs" heading.
+- Lists rendered as `<table>` rows.
+- The routes `/accounts`, `/accounts/new`, `/accounts/:id`, `/contacts` and `/customers`, and the
+  page titles "CRM Demo" and "ERP Demo", which `stage/demo-urls.ts` matches to find the two SPAs.
+
+The Demo controls pane opens by default; a closed pane is remembered only in that browser's
+`localStorage`, so a fresh Playwright browser starts with it open.
+
 ## Files
 
 | File | Role |

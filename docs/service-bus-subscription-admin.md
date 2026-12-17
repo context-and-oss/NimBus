@@ -64,6 +64,16 @@ subscription on `CrmEndpoint` *and* the `Resolver` subscription on `CrmEndpoint`
 | Empty an auto-forwarding subscription | **Delete & recreate** | Service Bus refuses receive on a forwarding entity, so it can't be drained. Delete + re-provision discards the backlog in one management call. Alternatively **Pause** first (which detaches forwarding) and then **Purge**, if you'd rather not delete the entity; the purge marker keeps `nb topology apply` from re-attaching forwarding while it drains. |
 | Remove something that shouldn't exist | **Delete** | No rebuild. |
 
+**Operations → Delete dead-lettered** matches on the `EventId` application property, which
+dead-lettering keeps. It completes only the dead-letter messages of the endpoint's stored
+`DeadLettered` events. A message that matches no stored event is left for **Purge dead
+letters**: it may be one NimBus never showed as dead-lettered (for example one Service Bus
+dead-lettered after too many deliveries), and removing it under this name would hide it. A
+stored event is deleted only when its message is verifiably gone. The scan is bounded (twice
+the queue's peeked size in deliveries), and a final peek keeps the rows whose messages are
+still queued, so a rerun finds both. If the queue can't be read, every row is kept. Neither
+action makes a paused subscription receivable, which would hand its backlog to the endpoint.
+
 ## Purge and `nb topology apply`
 
 Service Bus refuses receives on a `ReceiveDisabled` entity, so Purge makes a
@@ -131,6 +141,15 @@ from the DLQ and publishing the replacement to the Resolver topic are one Servic
 Bus transaction: both commit or neither does. This preserves per-session broker
 ordering, but replaying an older message naturally places the replacement behind
 messages already queued for that session.
+
+The transaction runs on a dedicated `ServiceBusClient` created with
+`EnableCrossEntityTransactions`, separate from the WebApp's normal client. The DLQ
+receiver is created before the sender, messages are received outside the
+transaction, and inside each `TransactionScope` the DLQ complete is enlisted first
+and the send second. Send-then-complete without a transaction was rejected: a
+failure between the two would leave the message both replayed and still
+dead-lettered. The 500-message snapshot and the 180-second budget keep one request
+below App Service's 230-second front-end timeout and cap the locks held at once.
 
 `CosmosDbThrottled` means Resolver exhausted its shared ten-attempt budget while
 Cosmos DB continued returning 429. The stable name is Cosmos-specific. SQL-backed

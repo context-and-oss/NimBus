@@ -12,7 +12,7 @@ using LoadTestProfile = AppHost::CrmErpDemo.AppHost.LoadTestProfile;
 namespace CrmErpDemo.AppHost.Tests;
 
 /// <summary>
-/// The load-test switch on <c>aspire deploy</c> (docs/plan/2026-12-04-crmerp-load-test-azure.md):
+/// The load-test switch on <c>aspire deploy</c> (samples/CrmErpDemo/docs/load-testing.md, "Load testing on Azure"):
 /// a load-test deployment in a resource group of its own. Without the switch the published
 /// templates are the demo's; with it, each <c>LoadTest:*</c> deploy parameter reaches its resource.
 /// </summary>
@@ -35,20 +35,25 @@ public sealed class LoadTestPublishTests
                 key.StartsWith("LoadTest__", StringComparison.Ordinal) ||
                 key.StartsWith("Receiver__", StringComparison.Ordinal) ||
                 (key.StartsWith("Outbox__", StringComparison.Ordinal)
-                    && !(resource.Name == "erp-api" && key == "Outbox__PollingInterval")) ||
+                    && !(resource.Name is "erp-api" or "order-process" && key == "Outbox__PollingInterval")) ||
                 key.StartsWith(FunctionsPrefix, StringComparison.Ordinal) ||
                 key == "Environment").ToList();
             Assert.IsEmpty(offending, $"{resource.Name}: {string.Join(", ", offending)}");
         }
 
         Assert.AreEqual("00:00:10", (await EnvironmentOf(published, "erp-api"))["Outbox__PollingInterval"]);
+        Assert.AreEqual("00:00:10", (await EnvironmentOf(published, "order-process"))["Outbox__PollingInterval"]);
 
         var serviceBus = published.Bicep<AzureServiceBusResource>();
         Assert.Contains("param sku string = 'Standard'", serviceBus);
         Assert.DoesNotContain("capacity", serviceBus);
         Assert.Contains("dailyQuotaGb: json('0.25')", published.Bicep<AzureApplicationInsightsResource>());
         Assert.Contains("dailyQuotaGb: json('0.1')", published.Template("aca"));
-        Assert.AreEqual(3, CountOf(published.Bicep<AzureSqlServerResource>(), "name: 'Basic'"));
+        Assert.AreEqual(4, CountOf(published.Bicep<AzureSqlServerResource>(), "name: 'Basic'"));
+
+        // The order process manager runs as one replica, like the other session subscribers.
+        Assert.Contains("minReplicas: 1", published.ContainerApp("order-process"));
+        Assert.Contains("maxReplicas: 1", published.ContainerApp("order-process"));
 
         foreach (var app in PinnedApps)
         {
@@ -101,7 +106,7 @@ public sealed class LoadTestPublishTests
         Assert.AreEqual("false", (await EnvironmentOf(published, "partner-portal"))["PARTNER_PUBLISH_LEADS"]);
 
         Assert.Contains("param sku string = 'Standard'", published.Bicep<AzureServiceBusResource>());
-        Assert.AreEqual(3, CountOf(published.Bicep<AzureSqlServerResource>(), "name: 'Basic'"));
+        Assert.AreEqual(4, CountOf(published.Bicep<AzureSqlServerResource>(), "name: 'Basic'"));
         Assert.Contains("dailyQuotaGb: 5", published.Bicep<AzureApplicationInsightsResource>());
         Assert.Contains("maxReplicas: 1", published.ContainerApp("crm-adapter"));
         Assert.DoesNotContain("maxReplicas", published.ContainerApp("resolver"));
@@ -148,6 +153,8 @@ public sealed class LoadTestPublishTests
         Assert.AreEqual(1, CountOf(sql, "name: 'S4'"), sql);
         Assert.AreEqual(3, CountOf(sql, "tier: 'Standard'"), sql);
         Assert.Contains("name: 'S4'", Resource(sql, "nimbus"));
+        // A load test places no orders, so the process manager's database stays on Basic.
+        Assert.Contains("name: 'Basic'", Resource(sql, "orders"));
 
         Assert.Contains("dailyQuotaGb: json('2.5')", published.Bicep<AzureApplicationInsightsResource>());
 

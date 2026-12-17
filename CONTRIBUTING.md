@@ -78,7 +78,9 @@ The analyzer packages (AsyncFixer, Meziantou, SecurityCodeScan, SonarAnalyzer, S
 - **Namespaces**: `NimBus[.Project][.Subfolder]`.
 - **Tests**: MSTest (`[TestClass]` / `[TestMethod]`). Put `#pragma warning disable CA1707, CA2007` at the top of test files.
 - **Serialization**: Newtonsoft.Json (`JsonConvert`).
-- **Logging**: `Microsoft.Extensions.Logging` — no custom logging abstraction (see ADR-006).
+- **Logging**: `Microsoft.Extensions.Logging` — no custom logging abstraction (see ADR-006). In `src/`, log through `[LoggerMessage]` methods; `samples/` keeps plain `ILogger` calls (CA1848/CA1873 are off in `samples/.editorconfig`) because they read better as teaching code. A type with an optional logger defaults the field to `NullLogger` in its constructor, since a `[LoggerMessage]` method needs a non-null logger; note that the call's arguments are then evaluated even when no logger is configured. CA1873 does not recognize an `IsEnabled` guard around a `[LoggerMessage]` call: evaluate the expensive arguments into locals inside the guard instead of suppressing the rule.
+- **Nullable annotations**: annotate the truth and don't change behavior. Use `!` / `= null!` only for a value an invariant guarantees (set by DI, a deserializer or a required construction path). Don't add initializers such as `= string.Empty` or `= new()` to serialized models, entities or DTOs, because they change JSON and stored output, and don't add `required` to public types, which is source-breaking. No `#nullable disable` or `CS86xx` suppressions.
+- **Caches**: decide three things explicitly. A cache sits below authorization with keys that carry no user identity; it never caches a fault or a rejected task; and it is registered as a singleton, or it caches nothing.
 - **DI**: register features via `services.AddNimBus*()` extension methods.
 - **Public API**: XML doc comments on public types and members.
 - **Backward compatibility**: don't delete public API of a published package. Mark it `[Obsolete]` and keep a working bridge. See [what counts as public API](docs/versioning.md).

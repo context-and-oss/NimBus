@@ -50,7 +50,7 @@ matter:
 - **27** `_getEndpointContainer` call sites: `EndpointState.cs` ×4, `Lookups.cs` ×7, `Search.cs` ×6
   (fan-out included), `Writes.cs` ×10 (both purges included). PR 3 moves all of them behind the
   scopes.
-- The Spec 035 compare-and-swap members `TryArchiveUnresolvedEvent` and `TryRestoreArchivedEvent`
+- The operator-action compare-and-swap members `TryArchiveUnresolvedEvent` and `TryRestoreArchivedEvent`
   (`Writes.cs:70-110`), which the spec's §5.4 now lists.
 - Callers of the members that become `[Obsolete]`: `CosmosDbClient.cs:213-217`, `Container.cs:80,90`,
   `AdminService.Copy.cs:22,33`, `EndpointContainerProvisioner.cs:43,84`, and the tests
@@ -247,7 +247,7 @@ anything obsolete (Decision 3).
 
 - Conformance (`MessageTrackingStoreConformanceTests.cs`): the cross-endpoint isolation tests of
   spec §8, for every read and write member, both purges, counts, paging, blocked and invalid lists,
-  the failed search, and both Spec 035 compare-and-swap members. They pass on SQL Server and
+  the failed search, and both operator-action compare-and-swap members. They pass on SQL Server and
   in-memory today, because prerequisite (a) is done, and fail on Cosmos until this PR.
 - `TrackingScopeTests` (new, recording adapters): scope heads on every recorded statement; full keys
   on every point operation; written rows carry `endpointId` from the argument, `updatedAtTicks`, and
@@ -496,8 +496,7 @@ npm --prefix src/NimBus.WebApp/ClientApp run build
 
 - 2026-10-07: first draft.
 - 2026-10-07: reviewed by Codex ([plan review](2026-10-07-spec-036-implementation-plan-review.md)),
-  together with a second review of the spec
-  ([spec review](2026-10-07-spec-036-spec-review.md)). Claude checked every finding against the code;
+  together with a second review of the spec. Claude checked every finding against the code;
   all twelve plan findings held.
 - 2026-10-08: revised. Changes, by plan-review finding:
   1. Phase 0 runs first, on a spike branch with a harness and a draft template; only item 9b moves

@@ -286,6 +286,17 @@ broker deliveries) every failing attempt logs a Warning and increments
 of rescheduled, at every attempt, and are bounded by the broker's delivery
 count. See Flow 11 in [`message-flows.md`](message-flows.md#11-transient-failure--abandon--redeliver).
 
+Why the Resolver reschedules instead of leaving the message locked for the
+broker to redeliver: the Resolver is a session trigger, and abandoning a message
+there is a no-op. The unsettled message would stay locked until the session is
+released, after the idle timeout on a quiet session or at the lock-renewal cap on
+a busy one. The retry cadence would then depend on session traffic and ignore the
+store's `RetryAfter`. A rescheduled copy waits a deterministic backoff (5 seconds,
+doubling up to 300) and at least `RetryAfter`. Neither approach keeps session
+order, and the copy keeps the original `MessageId`, so the
+[stale-write guard](storage-providers.md#status-writes-the-stale-write-guard)
+recognises it.
+
 ## Adapter author guidance
 
 ### When to throw what

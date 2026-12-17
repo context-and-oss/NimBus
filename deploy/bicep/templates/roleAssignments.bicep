@@ -25,7 +25,7 @@ param grantCosmosControlPlaneAccess bool = false
 param appInsightsName string = ''
 param grantAppInsightsQueryAccess bool = false
 
-// Optional Azure Cost Management visibility (Spec 055). Only enabled for the management
+// Optional Azure Cost Management visibility. Only enabled for the management
 // WebApp when the operator opts in with costVisibility='on'. Scoped to the resource group.
 param grantCostManagementReader bool = false
 
@@ -167,7 +167,7 @@ resource logAnalyticsReaderRoleAssignment 'Microsoft.Authorization/roleAssignmen
 
 // ----------------------------------------------------------------------------
 // Cost Management Reader on this resource group — opt-in only for the management
-// WebApp (Spec 055). Note that Microsoft's built-in Cost Management Reader role
+// WebApp. Note that Microsoft's built-in Cost Management Reader role
 // also includes Microsoft.Support/*; scoped to the resource group so the WebApp
 // cannot query costs across the subscription.
 // ----------------------------------------------------------------------------

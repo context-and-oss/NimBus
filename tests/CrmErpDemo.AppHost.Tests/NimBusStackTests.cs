@@ -10,7 +10,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace CrmErpDemo.AppHost.Tests;
 
 /// <summary>
-/// A local run wires NimBus through <c>AddNimBus</c> (Spec 054): the stack adopts the demo's own
+/// A local run wires NimBus through <c>AddNimBus</c>: the stack adopts the demo's own
 /// resolver, nimbus-ops and provisioner and connects every endpoint. The Azure deployment keeps
 /// its explicit wiring.
 /// </summary>
