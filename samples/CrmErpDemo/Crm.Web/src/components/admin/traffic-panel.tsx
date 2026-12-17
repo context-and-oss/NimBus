@@ -67,7 +67,7 @@ export default function TrafficPanel() {
   return (
     <PaneSection
       title="Simulated traffic"
-      description="crm-api plays users who create, edit and delete accounts and contacts, following a usage pattern. It keeps running when you close this browser."
+      description="crm-api plays users who create, edit and delete accounts and contacts and now and then place an order, following a usage pattern. It keeps running when you close this browser."
     >
       <SwitchButton
         on={status.running}

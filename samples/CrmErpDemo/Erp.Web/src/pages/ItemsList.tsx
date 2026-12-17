@@ -67,12 +67,14 @@ export default function ItemsList() {
                 </td>
                 <td className={grid.td}>
                   <div className="flex items-center gap-2">
-                    <input
-                      type="number" min={1} max={10000} aria-label={`Quantity to receive for ${item.sku}`}
-                      value={receipts[item.sku] ?? 25}
-                      onChange={e => setReceipts({ ...receipts, [item.sku]: Number(e.target.value) })}
-                      className={`${inputClass} w-20`}
-                    />
+                    <span className="w-24 shrink-0">
+                      <input
+                        type="number" min={1} max={10000} aria-label={`Quantity to receive for ${item.sku}`}
+                        value={receipts[item.sku] ?? 25}
+                        onChange={e => setReceipts({ ...receipts, [item.sku]: Number(e.target.value) })}
+                        className={inputClass}
+                      />
+                    </span>
                     <button
                       type="button"
                       onClick={() => void restock(item)}
