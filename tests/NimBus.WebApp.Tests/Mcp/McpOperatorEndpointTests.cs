@@ -23,6 +23,7 @@ public class McpOperatorEndpointTests
         "nimbus_search_messages", "nimbus_get_metrics", "nimbus_get_classification", "nimbus_prepare_action",
         "nimbus_get_failure_evidence", "nimbus_get_operation", "nimbus_find_reports", "nimbus_get_worklist",
         "nimbus_get_approval", "nimbus_get_message_volume", "nimbus_get_endpoint_configuration",
+        "nimbus_list_access", "nimbus_get_platform_settings", "nimbus_get_topology_drift",
     ];
 
     // Listed for every caller; each checks its own scope and role.

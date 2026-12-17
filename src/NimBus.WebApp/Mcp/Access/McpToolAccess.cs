@@ -35,6 +35,17 @@ public static class McpToolAccess
     /// </summary>
     public const string ListSubscriptionsTool = "nimbus_list_endpoint_alert_subscriptions";
 
+    /// <summary>
+    /// The Owner-only configuration read tools gated by <see cref="McpAccessPolicy.AllowsConfigurationReads"/>.
+    /// Kept separate from <see cref="ChangeTools"/> so read-only approved clients can still call them.
+    /// </summary>
+    public static readonly IReadOnlySet<string> ConfigReadTools = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "nimbus_list_access",
+        "nimbus_get_platform_settings",
+        "nimbus_get_topology_drift",
+    };
+
     /// <summary>The actions <c>nimbus_prepare_action</c> previews.</summary>
     public static readonly IReadOnlyList<OperatorAction> PreparedActions =
     [
@@ -62,6 +73,10 @@ public static class McpToolAccess
         // Endpoint setup is never for a workload or an agent key, whatever the switch says.
         if (string.Equals(tool, ListSubscriptionsTool, StringComparison.Ordinal))
             return !caller.IsWorkload && policy.ClientMayChange(caller) && policy.Settings.Capabilities.SetupEndpoints;
+
+        // Owner-only configuration read tools stay available to read-only clients (no ClientMayChange check).
+        if (ConfigReadTools.Contains(tool))
+            return policy.AllowsConfigurationReads;
 
         return !ChangeTools.TryGetValue(tool, out var action)
             || (policy.ClientMayChange(caller) && policy.AllowsAction(action)

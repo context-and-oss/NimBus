@@ -23016,6 +23016,8 @@ export class McpCapabilities implements IMcpCapabilities {
     editPayloads?: boolean;
     /** The endpoint setup tools (ownership and webhook alert subscriptions) for a person's agent with the person's Owner role, never workloads. Off unless a site Owner turns it on; a missing value is off. */
     setupEndpoints?: boolean;
+    /** The Owner-only configuration read tools (nimbus_list_access, nimbus_get_platform_settings, nimbus_get_topology_drift) for a person's agent, never workloads. On by default; an omitted value preserves true. */
+    readConfiguration?: boolean | undefined;
 
     [key: string]: any;
 
@@ -23043,6 +23045,7 @@ export class McpCapabilities implements IMcpCapabilities {
             this.recoverDeferred = _data["recoverDeferred"];
             this.editPayloads = _data["editPayloads"];
             this.setupEndpoints = _data["setupEndpoints"];
+            this.readConfiguration = _data["readConfiguration"];
         }
     }
 
@@ -23068,6 +23071,7 @@ export class McpCapabilities implements IMcpCapabilities {
         data["recoverDeferred"] = this.recoverDeferred;
         data["editPayloads"] = this.editPayloads;
         data["setupEndpoints"] = this.setupEndpoints;
+        data["readConfiguration"] = this.readConfiguration;
         return data;
     }
 
@@ -23093,6 +23097,8 @@ export interface IMcpCapabilities {
     editPayloads?: boolean;
     /** The endpoint setup tools (ownership and webhook alert subscriptions) for a person's agent with the person's Owner role, never workloads. Off unless a site Owner turns it on; a missing value is off. */
     setupEndpoints?: boolean;
+    /** The Owner-only configuration read tools (nimbus_list_access, nimbus_get_platform_settings, nimbus_get_topology_drift) for a person's agent, never workloads. On by default; an omitted value preserves true. */
+    readConfiguration?: boolean | undefined;
 
     [key: string]: any;
 }

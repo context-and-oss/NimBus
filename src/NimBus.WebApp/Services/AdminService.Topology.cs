@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Azure;
+using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.Logging;
 using NimBus.ServiceBus.Provisioning;
 using NimBus.WebApp.ManagementApi;
@@ -42,6 +44,101 @@ public partial class AdminService
                 }).ToList()
             }).ToList()
         };
+    }
+
+    public async Task<TopologyDriftResult> GetTopologyDriftAsync(string endpointName)
+    {
+        var endpointNameLower = endpointName.ToLowerInvariant();
+        var expectedTopic = BuildExpectedTopology(endpointNameLower);
+
+        TopologySnapshot actualTopic;
+        try
+        {
+            actualTopic = await GetActualTopology(endpointNameLower).ConfigureAwait(false);
+        }
+        catch (ServiceBusException ex) when (ex.Reason == ServiceBusFailureReason.MessagingEntityNotFound)
+        {
+            return MissingTopicDrift(endpointNameLower, expectedTopic);
+        }
+        catch (RequestFailedException ex) when (ex.Status == 404)
+        {
+            return MissingTopicDrift(endpointNameLower, expectedTopic);
+        }
+
+        MarkDeprecated(expectedTopic, actualTopic);
+
+        var actualSubscriptionNames = new HashSet<string>(
+            actualTopic.Subscriptions.Select(s => s.Name),
+            StringComparer.OrdinalIgnoreCase);
+
+        var actualRuleKeys = new HashSet<(string Subscription, string Rule)>(
+            actualTopic.Subscriptions.SelectMany(s => s.Rules.Select(r => (s.Name, r.Name))),
+            TopologyRuleKeyComparer.Instance);
+
+        var missingSubscriptions = expectedTopic.Subscriptions
+            .Where(s => !actualSubscriptionNames.Contains(s.Name))
+            .Select(s => s.Name)
+            .ToList();
+
+        var missingRules = expectedTopic.Subscriptions
+            .SelectMany(s => s.Rules.Select(r => (Subscription: s.Name, Rule: r.Name)))
+            .Where(x => !actualRuleKeys.Contains(x))
+            .Select(x => new TopologyRuleDrift(x.Subscription, x.Rule))
+            .ToList();
+
+        var deprecatedSubscriptions = actualTopic.Subscriptions
+            .Where(s => s.IsDeprecated)
+            .Select(s => s.Name)
+            .ToList();
+
+        var deprecatedRules = actualTopic.Subscriptions
+            .SelectMany(s => s.Rules.Where(r => r.IsDeprecated).Select(r => new TopologyRuleDrift(s.Name, r.Name)))
+            .ToList();
+
+        var hasDrift = missingSubscriptions.Count > 0
+            || missingRules.Count > 0
+            || deprecatedSubscriptions.Count > 0
+            || deprecatedRules.Count > 0;
+
+        return new TopologyDriftResult(
+            endpointNameLower,
+            TopicExists: true,
+            HasDrift: hasDrift,
+            missingSubscriptions,
+            missingRules,
+            deprecatedSubscriptions,
+            deprecatedRules);
+    }
+
+    private static TopologyDriftResult MissingTopicDrift(string topicName, TopologySnapshot expectedTopic)
+    {
+        var missingSubscriptions = expectedTopic.Subscriptions.Select(s => s.Name).ToList();
+        var missingRules = expectedTopic.Subscriptions
+            .SelectMany(s => s.Rules.Select(r => new TopologyRuleDrift(s.Name, r.Name)))
+            .ToList();
+
+        return new TopologyDriftResult(
+            topicName,
+            TopicExists: false,
+            HasDrift: true,
+            missingSubscriptions,
+            missingRules,
+            DeprecatedSubscriptions: [],
+            DeprecatedRules: []);
+    }
+
+    private sealed class TopologyRuleKeyComparer : IEqualityComparer<(string Subscription, string Rule)>
+    {
+        public static readonly TopologyRuleKeyComparer Instance = new();
+
+        public bool Equals((string Subscription, string Rule) x, (string Subscription, string Rule) y)
+            => string.Equals(x.Subscription, y.Subscription, StringComparison.OrdinalIgnoreCase)
+               && string.Equals(x.Rule, y.Rule, StringComparison.OrdinalIgnoreCase);
+
+        public int GetHashCode((string Subscription, string Rule) obj)
+            => HashCode.Combine(
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Subscription),
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Rule));
     }
 
     public async Task<TopologyCleanupResult> RemoveDeprecatedTopologyAsync(string endpointName)
@@ -224,3 +321,25 @@ public partial class AdminService
         }
     }
 }
+
+/// <summary>A subscription/rule pair reported as missing from or deprecated on a Service Bus topic.</summary>
+/// <param name="SubscriptionName">Lowercased subscription name.</param>
+/// <param name="RuleName">Lowercased rule name.</param>
+public sealed record TopologyRuleDrift(string SubscriptionName, string RuleName);
+
+/// <summary>Full topology drift for one endpoint topic: missing catalog entities and deprecated namespace entities.</summary>
+/// <param name="TopicName">Lowercased topic name.</param>
+/// <param name="TopicExists">False when the topic itself was not found in the Service Bus namespace.</param>
+/// <param name="HasDrift">True when the topic is missing or any subscription or rule is missing or deprecated.</param>
+/// <param name="MissingSubscriptions">Subscriptions expected by the catalog that do not exist in the namespace.</param>
+/// <param name="MissingRules">Rules expected by the catalog that do not exist in the namespace.</param>
+/// <param name="DeprecatedSubscriptions">Subscriptions in the namespace that the catalog no longer expects.</param>
+/// <param name="DeprecatedRules">Rules in the namespace that the catalog no longer expects.</param>
+public sealed record TopologyDriftResult(
+    string TopicName,
+    bool TopicExists,
+    bool HasDrift,
+    IReadOnlyList<string> MissingSubscriptions,
+    IReadOnlyList<TopologyRuleDrift> MissingRules,
+    IReadOnlyList<string> DeprecatedSubscriptions,
+    IReadOnlyList<TopologyRuleDrift> DeprecatedRules);

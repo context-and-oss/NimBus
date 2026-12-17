@@ -165,6 +165,15 @@ public class McpCapabilitySettings
     /// Off until a site Owner turns it on, also in a policy saved before the switch existed.
     /// </summary>
     public bool SetupEndpoints { get; set; }
+
+    /// <summary>
+    /// <c>nimbus_list_access</c>, <c>nimbus_get_platform_settings</c> and
+    /// <c>nimbus_get_topology_drift</c>: Owner-only configuration read tools for a signed-in
+    /// person's agent. On by default, also in a policy saved before the switch existed; a site
+    /// Owner can switch it off to hide those three tools without affecting
+    /// <c>nimbus_get_endpoint_configuration</c>.
+    /// </summary>
+    public bool ReadConfiguration { get; set; } = true;
 }
 
 /// <summary>Who may connect.</summary>

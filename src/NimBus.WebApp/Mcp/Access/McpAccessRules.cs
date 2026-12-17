@@ -81,6 +81,7 @@ public static class McpAccessRules
             ("recovering deferred messages", before.Capabilities.RecoverDeferred, after.Capabilities.RecoverDeferred),
             ("resubmitting with an edited payload", before.Capabilities.EditPayloads, after.Capabilities.EditPayloads),
             ("setting up endpoints", before.Capabilities.SetupEndpoints, after.Capabilities.SetupEndpoints),
+            ("reading configuration", before.Capabilities.ReadConfiguration, after.Capabilities.ReadConfiguration),
         })
         {
             if (was != now)

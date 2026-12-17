@@ -138,7 +138,7 @@ describe("MCP access: agent API keys", () => {
     const keysOn = { ...deployment(), agentKeysEnabled: true };
 
     const key = previewAccess(on, keysOn, "agentKey", true);
-    expect(key[0]).toEqual({ name: "16 read tools", allowed: true, why: "agent key" });
+    expect(key[0]).toEqual({ name: "18 read tools", allowed: true, why: "agent key" });
     expect(key.find(r => r.name === "nimbus_resubmit_message")).toEqual(
       { name: "nimbus_resubmit_message", allowed: true, why: "key grant + switch + Contributor, within budget" });
     expect(key.find(r => r.name === "nimbus_skip_message")?.allowed).toBe(false);
@@ -349,7 +349,7 @@ describe("MCP access: capability table and inspector", () => {
     await user.click(within(observe).getByRole("button", { name: "Observe" }));
 
     expect(inspector().getByText("Always on")).toBeTruthy();
-    expect(inspector().getByText("16 read tools")).toBeTruthy();
+    expect(inspector().getByText("18 read tools")).toBeTruthy();
     expect(inspector().getByText(/Never stack traces/)).toBeTruthy();
   });
 
@@ -516,7 +516,7 @@ describe("MCP access model", () => {
 
     expect(on.find(r => r.name === "nimbus_record_classification")).toEqual(
       { name: "nimbus_record_classification", allowed: true, why: "Nimbus.Workload.Classify role + Contributor" });
-    expect(on.filter(r => r.allowed).map(r => r.name)).toEqual(["16 read tools", "nimbus_record_classification"]);
+    expect(on.filter(r => r.allowed).map(r => r.name)).toEqual(["18 read tools", "nimbus_record_classification"]);
     expect(off.find(r => r.name === "nimbus_record_classification")?.why).toBe("workload recording off");
     expect(describeChanges(settings(), s)).toEqual([{ text: "Let workloads record failure classifications", widens: true }]);
   });
@@ -585,13 +585,14 @@ describe("MCP access model", () => {
     });
 
     it("counts the listed tools", () => {
-      const everything = { ...withRecovery(), capabilities: { ...withRecovery().capabilities, payloads: true, skip: true, setupEndpoints: true } };
+      const everything = { ...withRecovery(), capabilities: { ...withRecovery().capabilities, payloads: true, skip: true, setupEndpoints: true, readConfiguration: true } };
 
-      // 16 read tools, report, classify, resubmit and prepare.
-      expect(listedToolCount(settings(), deployment())).toBe(20);
-      expect(listedToolCount({ ...settings(), capabilities: { ...settings().capabilities, setupEndpoints: true } }, deployment())).toBe(24);
+      // 18 always-on read tools, 3 config-read tools (on by default), report, classify, resubmit and prepare.
+      expect(listedToolCount(settings(), deployment())).toBe(25);
+      expect(listedToolCount({ ...settings(), capabilities: { ...settings().capabilities, readConfiguration: false } }, deployment())).toBe(22);
+      expect(listedToolCount({ ...settings(), capabilities: { ...settings().capabilities, setupEndpoints: true } }, deployment())).toBe(29);
       expect(listedToolCount(everything, deployment())).toBe(TOTAL_TOOL_COUNT);
-      expect(TOTAL_TOOL_COUNT).toBe(29);
+      expect(TOTAL_TOOL_COUNT).toBe(34);
     });
   });
 
@@ -665,5 +666,51 @@ describe("MCP access: set up endpoints", () => {
 
     await user.click(toggle);
     expect(toggle.getAttribute("aria-checked")).toBe("true");
+  });
+});
+
+// Owner-only configuration read tools: on by default, delegated only, no Agents toggle.
+describe("MCP access: read configuration", () => {
+  const description = "Lets a person's agent read access lists, platform settings and topology drift, with the person's Owner role. Never workloads. On by default; turning it off leaves nimbus_get_endpoint_configuration available.";
+
+  it("is a capability with the nimbus.observe scope, the Owner role and the three config-read tools", () => {
+    const readCfg = CAPABILITIES.find(c => c.key === "readConfiguration");
+
+    expect(readCfg).toMatchObject({
+      label: "Read configuration", description, scope: "nimbus.observe", role: "Owner",
+      tools: ["nimbus_list_access", "nimbus_get_platform_settings", "nimbus_get_topology_drift"],
+    });
+  });
+
+  it("treats omitted readConfiguration as on, turning off narrows, turning on widens", () => {
+    const explicitOn = { ...settings(), capabilities: { ...settings().capabilities, readConfiguration: true } };
+    const off = { ...settings(), capabilities: { ...settings().capabilities, readConfiguration: false } };
+
+    expect(describeChanges(settings(), explicitOn)).toEqual([]);
+    expect(describeChanges(settings(), off)).toEqual([{ text: "Stop reading configuration", widens: false }]);
+    expect(describeChanges(off, explicitOn)).toEqual([{ text: "Allow reading configuration", widens: true }]);
+  });
+
+  it("renders an on row with no Agents switch, and its inspector says agents never read configuration", async () => {
+    mockFetch(Response.json(state()), Response.json(activity));
+    const user = userEvent.setup();
+    renderInPanel(<McpAccessSettings />, "mcp", "permissions");
+
+    const table = await screen.findByRole("table", { name: "What agents may do" });
+    const row = within(table).getByRole("row", { name: /Read configuration/ });
+    expect(within(row).getByText("nimbus.observe")).toBeDefined();
+    expect(within(row).getByText("Owner")).toBeDefined();
+    expect(within(row).getAllByRole("switch")).toHaveLength(1);
+    const toggle = within(row).getByRole("switch", { name: "Read configuration" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(within(row).getByText("Never for agents")).toBeDefined();
+
+    await user.click(within(row).getByRole("button", { name: /Read configuration/ }));
+    const inspector = within(screen.getByRole("complementary", { name: "Inspector" }));
+    expect(inspector.getByText(description)).toBeDefined();
+    expect(inspector.queryByText(/Agents never read configuration/)).not.toBeNull();
+
+    await user.click(toggle);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
   });
 });
