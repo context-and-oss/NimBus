@@ -115,9 +115,9 @@ export interface CapabilityInfo {
 }
 
 /** The tools that only read, without nimbus_prepare_action. They have no switch. */
-export const READ_TOOL_COUNT = 15;
+export const READ_TOOL_COUNT = 16;
 /** Every tool the server registers: the read tools, nimbus_prepare_action and the twelve that change or configure something. */
-export const TOTAL_TOOL_COUNT = 28;
+export const TOTAL_TOOL_COUNT = 29;
 
 export const CAPABILITIES: CapabilityInfo[] = [
   { key: "payloads", label: "Raw payloads", hint: "May contain personal data", risk: "data", riskText: "data", tools: ["nimbus_get_message · includePayload"],

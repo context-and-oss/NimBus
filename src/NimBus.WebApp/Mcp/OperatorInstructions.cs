@@ -30,6 +30,6 @@ public static class OperatorInstructions
 
         Errors use bracketed codes: [EndpointNotFound], [MessageNotFound], [PermissionDenied] (don't retry), [StaleMessage], [StaleEndpoint], [ActionNotAllowed], [OutcomeUnknown] (never resend), [RateLimited] (5 changes/min), [AuditUnavailable], [InvalidArgument].
 
-        For "what needs me?" call nimbus_get_worklist. Prompts: triage, investigate-message, recover-message, failure-report, handle-failures.
+        For "what needs me?" call nimbus_get_worklist. Prompts: triage, investigate-message, recover-message, failure-report, handle-failures, review-endpoint-setup.
         """.ReplaceLineEndings("\n");
 }

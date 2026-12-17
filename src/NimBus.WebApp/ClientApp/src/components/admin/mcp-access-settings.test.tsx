@@ -138,7 +138,7 @@ describe("MCP access: agent API keys", () => {
     const keysOn = { ...deployment(), agentKeysEnabled: true };
 
     const key = previewAccess(on, keysOn, "agentKey", true);
-    expect(key[0]).toEqual({ name: "15 read tools", allowed: true, why: "agent key" });
+    expect(key[0]).toEqual({ name: "16 read tools", allowed: true, why: "agent key" });
     expect(key.find(r => r.name === "nimbus_resubmit_message")).toEqual(
       { name: "nimbus_resubmit_message", allowed: true, why: "key grant + switch + Contributor, within budget" });
     expect(key.find(r => r.name === "nimbus_skip_message")?.allowed).toBe(false);
@@ -349,7 +349,7 @@ describe("MCP access: capability table and inspector", () => {
     await user.click(within(observe).getByRole("button", { name: "Observe" }));
 
     expect(inspector().getByText("Always on")).toBeTruthy();
-    expect(inspector().getByText("15 read tools")).toBeTruthy();
+    expect(inspector().getByText("16 read tools")).toBeTruthy();
     expect(inspector().getByText(/Never stack traces/)).toBeTruthy();
   });
 
@@ -516,7 +516,7 @@ describe("MCP access model", () => {
 
     expect(on.find(r => r.name === "nimbus_record_classification")).toEqual(
       { name: "nimbus_record_classification", allowed: true, why: "Nimbus.Workload.Classify role + Contributor" });
-    expect(on.filter(r => r.allowed).map(r => r.name)).toEqual(["15 read tools", "nimbus_record_classification"]);
+    expect(on.filter(r => r.allowed).map(r => r.name)).toEqual(["16 read tools", "nimbus_record_classification"]);
     expect(off.find(r => r.name === "nimbus_record_classification")?.why).toBe("workload recording off");
     expect(describeChanges(settings(), s)).toEqual([{ text: "Let workloads record failure classifications", widens: true }]);
   });
@@ -587,11 +587,11 @@ describe("MCP access model", () => {
     it("counts the listed tools", () => {
       const everything = { ...withRecovery(), capabilities: { ...withRecovery().capabilities, payloads: true, skip: true, setupEndpoints: true } };
 
-      // 15 read tools, report, classify, resubmit and prepare.
-      expect(listedToolCount(settings(), deployment())).toBe(19);
-      expect(listedToolCount({ ...settings(), capabilities: { ...settings().capabilities, setupEndpoints: true } }, deployment())).toBe(23);
+      // 16 read tools, report, classify, resubmit and prepare.
+      expect(listedToolCount(settings(), deployment())).toBe(20);
+      expect(listedToolCount({ ...settings(), capabilities: { ...settings().capabilities, setupEndpoints: true } }, deployment())).toBe(24);
       expect(listedToolCount(everything, deployment())).toBe(TOTAL_TOOL_COUNT);
-      expect(TOTAL_TOOL_COUNT).toBe(28);
+      expect(TOTAL_TOOL_COUNT).toBe(29);
     });
   });
 

@@ -91,6 +91,7 @@ public static class McpOperatorServiceCollectionExtensions
             .WithTools<OperatorWorklistTools>(ToolSerializerOptions)
             .WithTools<OperatorApprovalTools>(ToolSerializerOptions)
             .WithTools<OperatorEndpointSetupTools>(ToolSerializerOptions)
+            .WithTools<OperatorConfigurationTools>(ToolSerializerOptions)
             .WithPrompts([typeof(OperatorPrompts)])
             .WithCompleteHandler(OperatorPromptCompletions.HandleAsync)
             .WithRequestFilters(filters => filters

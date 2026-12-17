@@ -19,6 +19,9 @@ public static class OperatorPrompts
     /// <summary>The prompt that classifies failures and acts on them; listed only while recording is available.</summary>
     public const string HandleFailures = "handle-failures";
 
+    /// <summary>The read-only prompt that reviews one endpoint's setup and recommends improvements.</summary>
+    public const string ReviewEndpointSetup = "review-endpoint-setup";
+
     /// <summary>The longest endpoint or event id a prompt accepts.</summary>
     public const int MaxIdLength = 200;
 
@@ -86,6 +89,13 @@ public static class OperatorPrompts
         [Description("true when no person is present (a scheduled runner); false (default) asks before every retry.")] string? unattended = null)
         => Render(HandleFailures, new Dictionary<string, string?> { ["endpointId"] = endpointId, ["period"] = period, ["unattended"] = unattended });
 
+    /// <summary>Reviews one endpoint's configuration, explains findings, checks traffic volume, and recommends setup changes.</summary>
+    [McpServerPrompt(Name = ReviewEndpointSetup, Title = "Review NimBus endpoint setup")]
+    [Description("Reads one endpoint's configuration and advisory findings, checks its recent message volume to suggest an alert rule, and lists recommended setup changes for a person. Read-only; changes nothing.")]
+    public static string ReviewEndpointSetupPrompt(
+        [Description("Endpoint id, as returned by nimbus_list_endpoints.")] string endpointId)
+        => Render(ReviewEndpointSetup, new Dictionary<string, string?> { ["endpointId"] = endpointId });
+
     /// <summary>Validates <paramref name="arguments"/> and builds the text of <paramref name="prompt"/>.</summary>
     /// <exception cref="McpProtocolException">An argument is invalid.</exception>
     internal static string Render(string prompt, IReadOnlyDictionary<string, string?> arguments)
@@ -99,6 +109,7 @@ public static class OperatorPrompts
             RecoverMessage => RecoverText(RequiredId(Get("endpointId"), "endpointId"), RequiredId(Get("eventId"), "eventId"), Action(Get("action"))),
             "failure-report" => FailureReportText(Period(Get("period"))),
             HandleFailures => HandleFailuresText(OptionalId(Get("endpointId"), "endpointId"), Period(Get("period")), Flag(Get("unattended"), "unattended")),
+            ReviewEndpointSetup => ReviewEndpointSetupText(RequiredId(Get("endpointId"), "endpointId")),
             _ => throw InvalidArgument($"Unknown prompt '{prompt}'."),
         };
     }
@@ -237,6 +248,19 @@ public static class OperatorPrompts
             ("period", period, null),
             ("unattended", unattended ? "true" : "false", null));
     }
+
+    private static string ReviewEndpointSetupText(string endpointId)
+        => Compose(
+            "Review one NimBus endpoint's configuration and recommend setup improvements. Read-only; change nothing.",
+            """
+            1. Call nimbus_get_capabilities. Confirm the endpointId in Inputs is in readableEndpoints; if not, report it plainly and stop.
+            2. Call nimbus_get_endpoint_configuration with the endpointId in Inputs. Review its ownership block, heartbeatEnabled, subscriptionStatus, alertRules, findings and nextActions.
+            3. Explain each advisory finding in plain language, what risk or gap it creates, and link to the WebApp pageUrl that fixes it. If there are no findings, say that the baseline setup checks are satisfied.
+            4. If features.messageVolume is true, call nimbus_get_message_volume for the endpoint over the last 48 whole UTC hours (with lookBackDays 7) to observe its typical traffic cadence, and suggest a concrete alert rule (such as a silence threshold or failure-backlog rule) sized to that traffic. If messageVolume is unavailable, note that and suggest starting with a conservative silence rule.
+            5. Present a concise, prioritized checklist of recommended changes for the person to apply (ownership details, contacts, ticket link template, repository URL, heartbeat, and alert rules). Do not modify any configuration in this workflow.
+            """,
+            ReadOnlyRule,
+            ("endpointId", endpointId, null));
 
     // MCP prompt arguments are strings; an empty one counts as omitted.
     private static bool Flag(string? value, string name) => value?.Trim().ToLowerInvariant() switch

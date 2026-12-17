@@ -143,6 +143,8 @@ internal sealed class McpTestHost : IAsyncDisposable
                     services.AddSingleton<IApprovalRequestStore>(store);
                     // Alert subscriptions, for the endpoint setup tools.
                     services.AddSingleton<ISubscriptionStore>(store);
+                    // Alert rules, for endpoint configuration and worklist tests.
+                    services.AddSingleton<IAlertRuleStore>(store);
                     services.AddSingleton<RecordingManagerClient>();
                     services.AddSingleton<IManagerClient>(sp => sp.GetRequiredService<RecordingManagerClient>());
                     services.AddSingleton<RecordingAuditLog>();

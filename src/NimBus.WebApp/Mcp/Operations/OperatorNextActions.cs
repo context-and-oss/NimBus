@@ -110,6 +110,18 @@ public static class OperatorNextActions
         /// <summary>Open the Web UI.</summary>
         public const string OpenWebUi = "Open it in the NimBus Web UI";
 
+        /// <summary>Update endpoint ownership metadata via MCP.</summary>
+        public const string SetEndpointOwnership = "Update endpoint ownership metadata";
+
+        /// <summary>Open the endpoint's Ownership tab in the Web UI.</summary>
+        public const string OpenEndpointOwnership = "Open endpoint ownership in the NimBus Web UI";
+
+        /// <summary>Open the endpoint's Alerts tab in the Web UI.</summary>
+        public const string OpenEndpointAlerts = "Open endpoint alert rules in the NimBus Web UI";
+
+        /// <summary>Open the Heartbeat settings page in the Web UI.</summary>
+        public const string OpenHeartbeatSettings = "Open heartbeat settings in the NimBus Web UI";
+
         /// <summary>Every label, for tests and documentation.</summary>
         public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
         {
@@ -117,6 +129,7 @@ public static class OperatorNextActions
             RunResubmit, RunSkip, Check, OpenWebUi,
             SettleHandoff, ReprocessDeferred, SkipDeferredTracking, ResubmitWithChanges,
             RunSettleHandoff, RunReprocessDeferred, RunSkipDeferredTracking, RunResubmitWithChanges,
+            SetEndpointOwnership, OpenEndpointOwnership, OpenEndpointAlerts, OpenHeartbeatSettings,
         };
     }
 
@@ -222,6 +235,70 @@ public static class OperatorNextActions
     /// <param name="webUiUrl">The endpoint's Alerts tab.</param>
     public static IReadOnlyList<NextAction> ForFiringRule(string? webUiUrl)
         => webUiUrl is null ? [] : [WebUi(webUiUrl)];
+
+    /// <summary>
+    /// The options for <c>nimbus_get_endpoint_configuration</c>: WebApp page links for the
+    /// triggered findings, plus <c>nimbus_set_endpoint_ownership</c> pre-filled with
+    /// <paramref name="endpointId"/> and <paramref name="ownershipVersion"/> when an ownership
+    /// finding fired and endpoint setup is permitted for the caller.
+    /// </summary>
+    /// <param name="endpointId">The endpoint.</param>
+    /// <param name="ownershipVersion">Canonical ownership version, when metadata was readable.</param>
+    /// <param name="findings">Triggered advisory findings.</param>
+    /// <param name="canSetOwnership">True when the caller is permitted to run <c>nimbus_set_endpoint_ownership</c> on this endpoint.</param>
+    /// <param name="ownershipPageUrl">The endpoint's Ownership tab in the Web UI.</param>
+    /// <param name="alertsPageUrl">The endpoint's Alerts tab in the Web UI.</param>
+    /// <param name="heartbeatPageUrl">The Heartbeat settings page in the Web UI.</param>
+    public static IReadOnlyList<NextAction> ForEndpointConfiguration(
+        string endpointId,
+        string? ownershipVersion,
+        IReadOnlyList<EndpointConfigurationFinding> findings,
+        bool canSetOwnership,
+        string? ownershipPageUrl,
+        string? alertsPageUrl,
+        string? heartbeatPageUrl)
+    {
+        ArgumentNullException.ThrowIfNull(findings);
+        if (findings.Count == 0)
+            return [];
+
+        var codes = findings.Select(f => f.Code).ToHashSet(StringComparer.Ordinal);
+        var hasOwnershipFinding = codes.Overlaps(EndpointConfigurationFindings.OwnershipCodes);
+        var hasAlertsFinding = codes.Contains(EndpointConfigurationFindings.Codes.NoAlertRules)
+            || codes.Contains(EndpointConfigurationFindings.Codes.NoSilenceRule);
+        var hasHeartbeatFinding = codes.Contains(EndpointConfigurationFindings.Codes.HeartbeatOff);
+
+        var actions = new List<NextAction>(4);
+
+        if (canSetOwnership && hasOwnershipFinding && !string.IsNullOrWhiteSpace(ownershipVersion))
+        {
+            var needs = new List<string>(5) { "reason" };
+            if (codes.Contains(EndpointConfigurationFindings.Codes.NoOwner)) needs.Add("owner");
+            if (codes.Contains(EndpointConfigurationFindings.Codes.NoContacts)) needs.Add("technicalContacts");
+            if (codes.Contains(EndpointConfigurationFindings.Codes.NoTicketLink)) needs.Add("ticketLinkTemplate");
+            if (codes.Contains(EndpointConfigurationFindings.Codes.NoRepository)) needs.Add("repositoryUrl");
+
+            actions.Add(Option(
+                "set_endpoint_ownership",
+                Labels.SetEndpointOwnership,
+                Kinds.Change,
+                "nimbus_set_endpoint_ownership",
+                Args(("endpointId", endpointId), ("ownershipVersion", ownershipVersion)),
+                needs,
+                confirm: true));
+        }
+
+        if (hasOwnershipFinding && ownershipPageUrl is not null)
+            actions.Add(new NextAction("open_web_ui", Labels.OpenEndpointOwnership, Kinds.Read, null, Args(), [], false, ownershipPageUrl));
+
+        if (hasAlertsFinding && alertsPageUrl is not null)
+            actions.Add(new NextAction("open_web_ui", Labels.OpenEndpointAlerts, Kinds.Read, null, Args(), [], false, alertsPageUrl));
+
+        if (hasHeartbeatFinding && heartbeatPageUrl is not null)
+            actions.Add(new NextAction("open_web_ui", Labels.OpenHeartbeatSettings, Kinds.Read, null, Args(), [], false, heartbeatPageUrl));
+
+        return actions.Take(MaxActions).ToList();
+    }
 
     /// <summary>The option after <c>nimbus_prepare_action</c>: run it.</summary>
     /// <param name="action">The prepared action, as <see cref="OperatorActionAccess.NameOf(OperatorAction)"/> names it.</param>
