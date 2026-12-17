@@ -31,6 +31,7 @@ public sealed class OperatorDiscoveryTools
     private readonly NimBus.WebApp.Services.Operations.OperatorOperationJournal _journal;
     private readonly IHttpContextAccessor _http;
     private readonly OperatorMessageVolume _volume;
+    private readonly EndpointAlertSubscriptionRules _subscriptionRules;
 
     /// <summary>Creates the tools for one request.</summary>
     public OperatorDiscoveryTools(
@@ -46,9 +47,11 @@ public sealed class OperatorDiscoveryTools
         IOperatorClassificationSource classifications,
         NimBus.WebApp.Services.Operations.OperatorOperationJournal journal,
         IHttpContextAccessor http,
-        OperatorMessageVolume volume)
+        OperatorMessageVolume volume,
+        EndpointAlertSubscriptionRules subscriptionRules)
     {
         _volume = volume;
+        _subscriptionRules = subscriptionRules;
         _journal = journal;
         _http = http;
         _classifications = classifications;
@@ -79,6 +82,8 @@ public sealed class OperatorDiscoveryTools
 
         var isWorkload = user is not null && McpCaller.From(user, _runtime.Mode).IsWorkload;
         var permitted = await _actionAccess.PermittedActionsAsync(_classifications.CanRecord).ConfigureAwait(false);
+        var canManageAlerts = permitted.Contains(OperatorActionAccess.NameOf(OperatorAction.ManageAlertSubscriptions), StringComparer.Ordinal);
+        var alertWebhookPrefixes = canManageAlerts ? _subscriptionRules.Options.GetBearerTokenPrefixes() : null;
 
         return new CapabilitiesResult(
             _catalog.Environment,
@@ -94,7 +99,7 @@ public sealed class OperatorDiscoveryTools
             await _catalog.GetReadableEndpointIdsAsync().ConfigureAwait(false),
             permitted,
             limits,
-            new FeatureInfo(_classificationEnabled, _classifications.CanRecord, _journal.IsAvailable, _volume.IsAvailable),
+            new FeatureInfo(_classificationEnabled, _classifications.CanRecord, _journal.IsAvailable, _volume.IsAvailable, alertWebhookPrefixes),
             await UnattendedAsync(user).ConfigureAwait(false));
     }
 
@@ -227,7 +232,13 @@ public sealed record RequestLimits(int RequestsPerWindow, int WindowSeconds);
 /// <param name="CanRecordClassifications">Whether agents can read evidence with nimbus_get_failure_evidence and record classifications with nimbus_record_classification.</param>
 /// <param name="OperationJournal">Whether resubmits and skips are journaled: nimbus_get_operation reports their outcome.</param>
 /// <param name="MessageVolume">Whether the message store can count messages over time: nimbus_get_message_volume answers.</param>
-public sealed record FeatureInfo(bool FailureClassification, bool CanRecordClassifications, bool OperationJournal = false, bool MessageVolume = false);
+/// <param name="AlertWebhookPrefixes">Bearer-token webhook URL prefixes accepted by nimbus_subscribe_endpoint_alerts; populated only when permittedActions includes manage_alert_subscriptions, otherwise null.</param>
+public sealed record FeatureInfo(
+    bool FailureClassification,
+    bool CanRecordClassifications,
+    bool OperationJournal = false,
+    bool MessageVolume = false,
+    IReadOnlyList<string>? AlertWebhookPrefixes = null);
 
 /// <summary>Result of <c>nimbus_list_endpoints</c>.</summary>
 /// <param name="Environment">The configured NimBus environment name.</param>

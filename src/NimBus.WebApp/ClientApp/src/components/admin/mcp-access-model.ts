@@ -116,8 +116,8 @@ export interface CapabilityInfo {
 
 /** The tools that only read, without nimbus_prepare_action. They have no switch. */
 export const READ_TOOL_COUNT = 15;
-/** Every tool the server registers: the read tools, nimbus_prepare_action and the eight that change something. */
-export const TOTAL_TOOL_COUNT = 24;
+/** Every tool the server registers: the read tools, nimbus_prepare_action and the twelve that change or configure something. */
+export const TOTAL_TOOL_COUNT = 28;
 
 export const CAPABILITIES: CapabilityInfo[] = [
   { key: "payloads", label: "Raw payloads", hint: "May contain personal data", risk: "data", riskText: "data", tools: ["nimbus_get_message · includePayload"],
@@ -366,5 +366,5 @@ export function listedToolCount(s: McpSettings, d: McpDeployment): number {
   // Recovering deferred messages lists two tools. nimbus_prepare_action is listed while it can preview anything.
   const preparable = [c.resubmit, c.skip, c.settleHandoffs, c.recoverDeferred, c.editPayloads].some(Boolean);
   return READ_TOOL_COUNT + [c.report, c.classify, c.resubmit, c.skip, c.settleHandoffs, c.editPayloads].filter(Boolean).length
-    + (c.recoverDeferred ? 2 : 0) + (preparable ? 1 : 0);
+    + (c.recoverDeferred ? 2 : 0) + (preparable ? 1 : 0) + (c.setupEndpoints ? 4 : 0);
 }

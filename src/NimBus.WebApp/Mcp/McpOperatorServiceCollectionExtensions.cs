@@ -90,6 +90,7 @@ public static class McpOperatorServiceCollectionExtensions
             .WithTools<OperatorActionTools>(ToolSerializerOptions)
             .WithTools<OperatorWorklistTools>(ToolSerializerOptions)
             .WithTools<OperatorApprovalTools>(ToolSerializerOptions)
+            .WithTools<OperatorEndpointSetupTools>(ToolSerializerOptions)
             .WithPrompts([typeof(OperatorPrompts)])
             .WithCompleteHandler(OperatorPromptCompletions.HandleAsync)
             .WithRequestFilters(filters => filters
@@ -117,6 +118,9 @@ public static class McpOperatorServiceCollectionExtensions
         services.TryAddScoped<NimBus.WebApp.Services.Operations.OperatorOperationJournal>();
         services.AddSingleton<NimBus.WebApp.Services.Operations.OperatorOperationReconciler>();
         services.AddSingleton<Microsoft.Extensions.Hosting.IHostedService>(sp => sp.GetRequiredService<NimBus.WebApp.Services.Operations.OperatorOperationReconciler>());
+        services.TryAddSingleton<NimBus.WebApp.Services.EndpointOwnershipEditor>();
+        services.TryAddSingleton(sp => NimBus.WebApp.Services.EndpointAlertSubscriptionRules.OptionsFrom(sp.GetRequiredService<IConfiguration>()));
+        services.TryAddSingleton<NimBus.WebApp.Services.EndpointAlertSubscriptionRules>();
         services.TryAddSingleton(TimeProvider.System);
         services.AddDataProtection();
         // The approval tools file requests through the same service the inbox decides them with.

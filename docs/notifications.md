@@ -396,6 +396,21 @@ audience as `https://azuresre.dev`; confirm both against your agent.
 Each call to such a trigger starts a run, so pick a frequency of 5 minutes or longer for it: a
 burst of failures then starts one run.
 
+**Subscribing over MCP (bearer-token only, no secret).** An endpoint Owner's agent can subscribe a
+webhook over [the operator MCP server](mcp-server.md#setting-up-an-endpoint) using
+`nimbus_subscribe_endpoint_alerts`. Because an MCP tool result can enter a model's context, MCP
+only accepts URLs at or below an administrator-configured `BearerTokens` prefix and never derives,
+stores or returns the `nbwh_…` signing secret: the receiver authenticates requests by the
+Resolver's Entra bearer token instead. URLs outside `BearerTokens` stay in the Web UI, where the
+signing secret is shown once.
+
+**Subscription auditing.** Creating or deleting an endpoint alert subscription — from the Web UI,
+REST API or MCP — writes a required `AlertSubscriptionCreated` or `AlertSubscriptionDeleted` audit
+row before the store write. If the audit row cannot be written, the change is refused (`503` over
+REST, `[AuditUnavailable]` over MCP) and nothing is stored or deleted. Audit rows record the
+endpoint id, subscription type, frequency, event types, channel (`ui` or `mcp`) and only the
+webhook URL's scheme and host — never the full URL path or a mail address.
+
 ### Mail configuration
 
 Alert mail is off until both `Smtp:Host` and `From` are set. Settings live under
@@ -476,8 +491,13 @@ nb setup --solution-id nimbus --environment prod --resource-group rg-nimbus-prod
 
 Keep the key: a run with another key changes every subscription's secret, and a run without it
 turns alert webhooks off. Deploying the Bicep directly takes `alertWebhookSigningKey` on both
-templates and `alertWebhookBearerTokens` on both (the WebApp uses them for alert rules)
-([deployment guide](deployment.md#41-core-infrastructure)).
+templates and `alertWebhookBearerTokens` on both (the WebApp uses them for alert rules and to
+validate MCP webhook subscriptions) ([deployment guide](deployment.md#41-core-infrastructure)).
+Keep `BearerTokens` identical on the Resolver and the WebApp: the WebApp checks prefixes when a
+subscription is created over MCP, while the Resolver attaches the bearer token when delivering.
+`nb setup` and `nb infra apply` set both from one `--alert-webhook-token` value; if you configure
+app settings by hand (or preserve WebApp settings across redeploys), update both apps together so
+they do not drift.
 
 ## Alert rules (Alerts tab)
 
