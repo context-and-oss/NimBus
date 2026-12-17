@@ -24,6 +24,7 @@ public sealed class OrderProcessTests
 {
     private static readonly Guid OrderId = Guid.Parse("0b6f3d52-7c1e-4f0a-9a57-3e2d1c4b5a61");
     private static readonly Guid AccountId = Guid.Parse("6f1c0a5e-4b2d-4e8a-9c3f-1a2b3c4d5e01");
+    private static readonly Guid ErpCustomerId = Guid.Parse("0b9e0c56-2f7a-4c1e-9d3e-6a1b2c3d4e5f");
     private const string Order = "0b6f3d52-7c1e-4f0a-9a57-3e2d1c4b5a61";
     private const string Conversation = "conversation-1";
 
@@ -69,6 +70,9 @@ public sealed class OrderProcessTests
             _publisher.Sent.Select(s => s.MessageId).ToArray());
         var command = (IssueOrderInvoice)_publisher.Sent[0].Message;
         Assert.AreEqual(AccountId, command.AccountId);
+        // The customer CRM named when the order was placed: an account that began in ERP is
+        // known there by its customer id only.
+        Assert.AreEqual(ErpCustomerId, command.ErpCustomerId);
         Assert.AreEqual(1295.00m, command.UnitPrice);
         Assert.AreEqual(OrderStatus.Reserved, ((OrderStatusChanged)_publisher.Sent[1].Message).Status);
     }
@@ -225,6 +229,29 @@ public sealed class OrderProcessTests
     }
 
     [TestMethod]
+    public async Task Every_message_of_an_order_is_published_on_the_conversation_the_order_started()
+    {
+        await Place();
+        _publisher.Sent.Clear();
+        _publisher.Lineage.Clear();
+
+        // An operator resubmitted the failed command, so ERP's answer arrives with the
+        // resubmission's correlation id and no origin of its own.
+        var answer = Context("reserved-1");
+        answer.CorrelationId = "resubmitted-reserve-stock";
+        await _process.AdvanceAsync(OrderId, answer, (w, now) => w.StockReserved(new ErpStockReserved { OrderId = OrderId, Sku = "CHAIR-01", Quantity = 4 }, now), CancellationToken.None);
+
+        Assert.HasCount(2, _publisher.Lineage);
+        foreach (var lineage in _publisher.Lineage)
+        {
+            Assert.AreEqual(Conversation, lineage.CorrelationId, "The conversation is the one stored when the order started.");
+            Assert.AreEqual("placed-1", lineage.OriginatingMessageId, "The origin is the message that placed the order.");
+            Assert.AreEqual("reserved-1", lineage.ParentMessageId, "The parent is the message that caused this one.");
+            Assert.AreEqual(Order, lineage.SessionId);
+        }
+    }
+
+    [TestMethod]
     public async Task A_transition_that_keeps_conflicting_gives_up_and_fails_the_message()
     {
         await Place();
@@ -246,6 +273,7 @@ public sealed class OrderProcessTests
     {
         OrderId = OrderId,
         AccountId = AccountId,
+        ErpCustomerId = ErpCustomerId,
         Sku = "CHAIR-01",
         Quantity = 4,
         UnitPrice = 1295.00m,
@@ -314,6 +342,7 @@ public sealed class OrderProcessTests
             CorrelationId = source.CorrelationId,
             OriginatingMessageId = source.OriginatingMessageId,
             AccountId = source.AccountId,
+            ErpCustomerId = source.ErpCustomerId,
             Sku = source.Sku,
             Quantity = source.Quantity,
             UnitPrice = source.UnitPrice,
@@ -372,10 +401,14 @@ public sealed class OrderProcessTests
     {
         public List<(string MessageId, IEvent Message)> Sent { get; } = [];
 
+        /// <summary>What each published message was given: the publisher parents it to the context's message.</summary>
+        public List<(string? CorrelationId, string? OriginatingMessageId, string ParentMessageId, string? SessionId)> Lineage { get; } = [];
+
         public Task PublishFromContext(IEvent @event, IEventHandlerContext context, string messageId, CancellationToken cancellationToken = default)
         {
             Assert.AreEqual(Order, context.SessionId, "Every message of an order travels on the order's session.");
             Sent.Add((messageId, @event));
+            Lineage.Add((context.CorrelationId, context.OriginatingMessageId, context.MessageId, context.SessionId));
             return Task.CompletedTask;
         }
 

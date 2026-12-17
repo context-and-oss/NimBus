@@ -59,6 +59,10 @@ public sealed class OrderWorkflow
     public string OriginatingMessageId { get; set; } = string.Empty;
 
     public Guid AccountId { get; set; }
+
+    /// <summary>The ERP customer CRM named for the account when the order was placed, if it knew one.</summary>
+    public Guid? ErpCustomerId { get; set; }
+
     public string Sku { get; set; } = string.Empty;
     public int Quantity { get; set; }
     public decimal UnitPrice { get; set; }
@@ -93,6 +97,7 @@ public sealed class OrderWorkflow
             CorrelationId = correlationId,
             OriginatingMessageId = messageId,
             AccountId = placed.AccountId,
+            ErpCustomerId = placed.ErpCustomerId,
             Sku = placed.Sku,
             Quantity = placed.Quantity,
             UnitPrice = placed.UnitPrice,
@@ -123,6 +128,7 @@ public sealed class OrderWorkflow
             {
                 OrderId = Id,
                 AccountId = AccountId,
+                ErpCustomerId = ErpCustomerId,
                 Sku = Sku,
                 Quantity = Quantity,
                 UnitPrice = UnitPrice,

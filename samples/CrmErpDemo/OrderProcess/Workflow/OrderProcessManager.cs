@@ -64,6 +64,22 @@ public sealed class OrderProcessManager(
             cancellationToken);
     }
 
+    // What the outgoing messages inherit. The parent and the session are the inbound message's.
+    // The conversation and the origin are the workflow's own, stored when the order started:
+    // an answer to a command an operator resubmitted arrives with the resubmission's
+    // correlation id, and ERP's answers name no origin, so copying either from the inbound
+    // message would split one order into several conversations.
+    private static EventHandlerContext LineageOf(OrderWorkflow workflow, IEventHandlerContext inbound) => new()
+    {
+        MessageId = inbound.MessageId,
+        EventId = inbound.EventId,
+        EventType = inbound.EventType,
+        SessionId = inbound.SessionId,
+        ParentMessageId = inbound.ParentMessageId,
+        CorrelationId = string.IsNullOrWhiteSpace(workflow.CorrelationId) ? inbound.CorrelationId : workflow.CorrelationId,
+        OriginatingMessageId = string.IsNullOrWhiteSpace(workflow.OriginatingMessageId) ? inbound.OriginatingMessageId : workflow.OriginatingMessageId,
+    };
+
     private async Task ExecuteAsync(
         Guid orderId,
         IEventHandlerContext context,
@@ -92,11 +108,10 @@ public sealed class OrderProcessManager(
                         // another writer has published nothing by the time it finds out.
                         await transaction.SaveAsync(workflow, context.MessageId, now, cancellationToken);
 
-                        // From the inbound context: the order's session, the conversation's
-                        // correlation id, and this message as the parent of what it causes.
+                        var lineage = LineageOf(workflow, context);
                         foreach (var message in outgoing)
                         {
-                            await publisher.PublishFromContext(message.Message, context, message.MessageId, cancellationToken);
+                            await publisher.PublishFromContext(message.Message, lineage, message.MessageId, cancellationToken);
                         }
 
                         logger.LogInformation(

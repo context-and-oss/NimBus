@@ -319,7 +319,7 @@ public sealed class ErpAdapterMcpTests
 
         await Assert.ThrowsAsync<Exception>(() => erp.IssueOrderInvoiceAsync(
             Guid.Parse(OrderId),
-            new ErpAdapter::Erp.Adapter.Functions.Clients.IssueInvoicePayload(Guid.Parse(AccountId), 1295.00m, "conversation-1"),
+            new ErpAdapter::Erp.Adapter.Functions.Clients.IssueInvoicePayload(Guid.Parse(AccountId), null, 1295.00m, "conversation-1"),
             CancellationToken.None));
 
         Assert.IsTrue(provider.GetRequiredService<AdapterCallLog>().TryGet("salesOrder", OrderId, out var call));

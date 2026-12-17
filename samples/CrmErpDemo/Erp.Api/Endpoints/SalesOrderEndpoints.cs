@@ -113,7 +113,9 @@ public static class SalesOrderEndpoints
         });
 
         // IssueOrderInvoice. Answers ErpInvoiceIssued, or ErpInvoiceRefused when ERP has no
-        // customer for the account or the customer is on credit hold. A refusal is again an
+        // customer for the order or the customer is on credit hold. The customer is the one CRM
+        // named, else the one linked to the CRM account: a customer that began in ERP does not
+        // carry a CRM account id, so the account id alone would not find it. A refusal is again an
         // outcome: the process manager reacts to it by releasing the stock.
         orders.MapPut("/{orderId:guid}/invoice", async (
             Guid orderId, IssueInvoiceRequest request, ErpDbContext db, IPublisherClient publisher) =>
@@ -124,9 +126,12 @@ public static class SalesOrderEndpoints
             if (order.Status != SalesOrderStatus.Reserved)
                 return Results.Problem(detail: $"Sales order {orderId} is {order.Status}; only a Reserved order can be invoiced.", statusCode: StatusCodes.Status409Conflict, title: "ERP cannot invoice the order");
 
-            var customer = await db.Customers.FirstOrDefaultAsync(c => c.CrmAccountId == request.AccountId && !c.IsDeleted);
+            var customer = request.ErpCustomerId is { } customerId
+                ? await db.Customers.FirstOrDefaultAsync(c => c.Id == customerId && !c.IsDeleted)
+                : await db.Customers.FirstOrDefaultAsync(c => c.CrmAccountId == request.AccountId && !c.IsDeleted);
             var refusal = customer switch
             {
+                null when request.ErpCustomerId is not null => $"ERP has no active customer {request.ErpCustomerId}",
                 null => $"No ERP customer is linked to CRM account {request.AccountId}",
                 { CreditHold: true } => $"Customer {customer.CustomerNumber} is on credit hold",
                 _ => null,
@@ -230,7 +235,7 @@ public static class SalesOrderEndpoints
 public record ReserveStockRequest(string Sku, int Quantity, string? CorrelationId = null);
 
 /// <summary>The body of the invoice route.</summary>
-public record IssueInvoiceRequest(Guid AccountId, decimal UnitPrice, string? CorrelationId = null);
+public record IssueInvoiceRequest(Guid AccountId, decimal UnitPrice, string? CorrelationId = null, Guid? ErpCustomerId = null);
 
 /// <summary>The body of the stock release route.</summary>
 public record ReleaseStockRequest(string? Reason, string? CorrelationId = null);

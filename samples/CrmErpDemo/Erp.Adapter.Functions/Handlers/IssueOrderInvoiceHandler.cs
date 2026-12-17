@@ -23,7 +23,7 @@ public sealed class IssueOrderInvoiceHandler(
         logger.LogInformation("Invoicing order {OrderId} to CRM account {AccountId}", message.OrderId, message.AccountId);
         await erp.IssueOrderInvoiceAsync(
             message.OrderId,
-            new IssueInvoicePayload(message.AccountId, message.UnitPrice, context.CorrelationId),
+            new IssueInvoicePayload(message.AccountId, message.ErpCustomerId, message.UnitPrice, context.CorrelationId),
             cancellationToken);
     }
 }

@@ -65,7 +65,8 @@ public static class OrderEndpoints
                 return Invalid($"'{request.Sku}' is not a product. Known: {string.Join(", ", ProductCatalog.All.Select(p => p.Sku))}.");
             if (request.Quantity is < 1 or > MaxQuantity)
                 return Invalid($"quantity must be between 1 and {MaxQuantity}.");
-            if (!await db.Accounts.AnyAsync(a => a.Id == request.AccountId && !a.IsDeleted))
+            var account = await db.Accounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == request.AccountId && !a.IsDeleted);
+            if (account is null)
                 return Invalid($"Account {request.AccountId} does not exist.");
 
             var order = new Order
@@ -85,6 +86,9 @@ public static class OrderEndpoints
             {
                 OrderId = order.Id,
                 AccountId = order.AccountId,
+                // The customer ERP knows the account as. An account that began in ERP is known
+                // there by this id only: ERP was never told the CRM account id.
+                ErpCustomerId = account.ErpCustomerId,
                 Sku = order.Sku,
                 Quantity = order.Quantity,
                 UnitPrice = order.UnitPrice,

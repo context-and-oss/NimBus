@@ -32,7 +32,7 @@ public interface IErpApiClient
 // CorrelationId is the command's: ERP answers in the same conversation, so the whole order
 // reads as one in nimbus-ops.
 public record ReserveStockPayload(string Sku, int Quantity, string? CorrelationId);
-public record IssueInvoicePayload(Guid AccountId, decimal UnitPrice, string? CorrelationId);
+public record IssueInvoicePayload(Guid AccountId, Guid? ErpCustomerId, decimal UnitPrice, string? CorrelationId);
 public record ReleaseStockPayload(string? Reason, string? CorrelationId);
 
 /// <summary>ERP's side of a sales order as erp-api returns it from <c>GET /api/sales-orders/{orderId}</c>.</summary>

@@ -67,7 +67,8 @@ public sealed class ErpAdapterSystem(IErpApiClient erp, IServiceModeClient modes
             new AdapterFieldMapping(nameof(ReserveOrderStock.Quantity), "SalesOrder.Quantity", "Taken off Item.OnHand when that many are on hand")),
         [nameof(IssueOrderInvoice)] = OrderMapping(
             new AdapterFieldMapping(nameof(IssueOrderInvoice.OrderId), "SalesOrder.Id", "Must be Reserved"),
-            new AdapterFieldMapping(nameof(IssueOrderInvoice.AccountId), "SalesOrder.CrmAccountId", "ERP invoices the customer linked to this CRM account; none, or one on credit hold, refuses the invoice"),
+            new AdapterFieldMapping(nameof(IssueOrderInvoice.ErpCustomerId), "SalesOrder.CustomerId", "The customer to invoice; none, a deleted one, or one on credit hold refuses the invoice"),
+            new AdapterFieldMapping(nameof(IssueOrderInvoice.AccountId), "SalesOrder.CrmAccountId", "Finds the customer by its CrmAccountId when ErpCustomerId is null"),
             new AdapterFieldMapping(nameof(IssueOrderInvoice.UnitPrice), "SalesOrder.Amount", "Amount = Quantity x UnitPrice"),
             new AdapterFieldMapping(nameof(IssueOrderInvoice.Sku), "(not used: the reservation stored it)"),
             new AdapterFieldMapping(nameof(IssueOrderInvoice.Quantity), "(not used: the reservation stored it)")),
