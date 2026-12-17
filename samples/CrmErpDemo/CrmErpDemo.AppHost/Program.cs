@@ -168,10 +168,11 @@ else
 }
 
 // SQL Server — locally Aspire spins up a container; in Azure it is an Azure SQL server
-// with Entra-only auth (managed identities). CRM and ERP always get their own databases.
-// NimBus's message store and Identity live in the nimbus database.
+// with Entra-only auth (managed identities). CRM, ERP and the order process manager always get
+// their own databases. NimBus's message store and Identity live in the nimbus database.
 IResourceBuilder<IResourceWithConnectionString> crmDb;
 IResourceBuilder<IResourceWithConnectionString> erpDb;
+IResourceBuilder<IResourceWithConnectionString> ordersDb;
 IResourceBuilder<IResourceWithConnectionString>? nimbusDb = null;
 if (isPublish)
 {
@@ -195,6 +196,7 @@ if (isPublish)
         });
     crmDb = azureSql.AddDatabase("crm").WithDefaultAzureSku();
     erpDb = azureSql.AddDatabase("erp").WithDefaultAzureSku();
+    ordersDb = azureSql.AddDatabase("orders").WithDefaultAzureSku();
     nimbusDb = azureSql.AddDatabase("nimbus").WithDefaultAzureSku();
 }
 else
@@ -204,6 +206,7 @@ else
         .WithDataVolume();
     crmDb = sql.AddDatabase("crm");
     erpDb = sql.AddDatabase("erp");
+    ordersDb = sql.AddDatabase("orders");
     // nimbusDb is provisioned when the message store needs it OR when Identity
     // needs it. Identity always requires SQL even if the message store is Cosmos.
     if (storageProvider == "sqlserver" || identityEnabled)
@@ -503,6 +506,13 @@ var erpWeb = builder.AddViteApp("erp-web", "../Erp.Web")
     .WithReference(erpApi)
     .WaitFor(erpApi);
 
+// Order process manager — the orchestration showcase (docs/orchestration.md). A worker with its
+// own endpoint and its own database: the state of every sales order, and the outbox its commands
+// to ERP leave through. It calls no API; everything it does is a message.
+var orderProcess = ConnectToNimBus(builder.AddDotnetProject("order-process", "../OrderProcess/OrderProcess.csproj"))
+    .WithReference(ordersDb)
+    .WaitFor(ordersDb);
+
 IResourceBuilder<ParameterResource>? demoServiceKey = null;
 if (isPublish)
 {
@@ -515,6 +525,7 @@ if (isPublish)
     erpApi.PublishWithContainerFiles(erpWeb, "./wwwroot")
           .PublishAsAzureContainerApp((_, app) => PinToOneReplica(app, LoadTestProfile.ErpApi));
     crmAdapter.PublishAsAzureContainerApp((_, app) => PinToOneReplica(app, LoadTestProfile.CrmAdapter));
+    orderProcess.PublishAsAzureContainerApp((_, app) => PinToOneReplica(app));
 
     // The CRM and ERP apps are public, so they require sign-in with the nimbus-ops accounts:
     // both APIs read the same NimBus Identity user store (nimbus-ops creates the schema and the
@@ -541,6 +552,9 @@ if (isPublish)
         // Slow down idle SQL outbox polling in the Azure demo (1 s default -> 10 s) to cut
         // Azure SQL and dependency telemetry volume; load tests keep their own outbox settings.
         erpApi.WithEnvironment("Outbox__PollingInterval", "00:00:10");
+        // The same for the order process manager's outbox. An order crosses the two outboxes
+        // five times, so in Azure it takes up to a minute from placed to invoiced.
+        orderProcess.WithEnvironment("Outbox__PollingInterval", "00:00:10");
     }
 }
 else
@@ -728,7 +742,7 @@ if (appInsights is not null)
     // external system without NimBus) and the provisioner job write to the console only.
     foreach (var service in new IResourceBuilder<IResourceWithEnvironment>[]
     {
-        nimbusOps, resolver, crmApi, crmAdapter, erpApi, erpAdapter, dataPlatformAdapter, agentZone, enrichmentAgent,
+        nimbusOps, resolver, crmApi, crmAdapter, erpApi, erpAdapter, orderProcess, dataPlatformAdapter, agentZone, enrichmentAgent,
     }.Concat(regionalHubs))
     {
         service.WithReference(appInsights);
