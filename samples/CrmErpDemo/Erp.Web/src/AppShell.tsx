@@ -80,6 +80,8 @@ function NavRow() {
     { to: '/customers', label: 'Customers', active: pathname.startsWith('/customers') && view !== 'credit-hold' },
     { to: '/contacts', label: 'Contacts', active: pathname.startsWith('/contacts') },
     { to: '/customers?view=credit-hold', label: 'Credit holds', active: pathname.startsWith('/customers') && view === 'credit-hold' },
+    { to: '/sales-orders', label: 'Sales orders', active: pathname.startsWith('/sales-orders') },
+    { to: '/items', label: 'Items', active: pathname.startsWith('/items') },
     { to: '/alerts', label: 'Alerts', active: pathname.startsWith('/alerts') },
   ];
   return (

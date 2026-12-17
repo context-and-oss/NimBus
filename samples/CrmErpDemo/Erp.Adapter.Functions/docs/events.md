@@ -38,6 +38,16 @@ public class ErpEndpoint : Endpoint
         Consumes<CrmContactCreated>();
         Consumes<CrmContactUpdated>();
         Consumes<CrmContactDeleted>();
+
+        // Order process: one command per step, each answered with an event.
+        Consumes<ReserveOrderStock>();
+        Consumes<IssueOrderInvoice>();
+        Consumes<ReleaseOrderStock>();
+        Produces<ErpStockReserved>();
+        Produces<ErpStockRejected>();
+        Produces<ErpInvoiceIssued>();
+        Produces<ErpInvoiceRefused>();
+        Produces<ErpStockReleased>();
     }
 
     public override ISystem System => new ErpSystem(); // SystemId = "Erp"
@@ -58,6 +68,9 @@ public class ErpEndpoint : Endpoint
 | `ErpContactCreated` | `NimBus.Core.Events.Event` | `ContactId` | [↓](#erpcontactcreated) |
 | `ErpContactUpdated` | `NimBus.Core.Events.Event` | `ContactId` | [↓](#erpcontactupdated) |
 | `ErpContactDeleted` | `NimBus.Core.Events.Event` | `ContactId` | [↓](#erpcontactdeleted) |
+| `ErpStockReserved`, `ErpStockRejected` | `NimBus.Core.Events.Event` | `OrderId` | [↓](#order-process-messages) |
+| `ErpInvoiceIssued`, `ErpInvoiceRefused` | `NimBus.Core.Events.Event` | `OrderId` | [↓](#order-process-messages) |
+| `ErpStockReleased` | `NimBus.Core.Events.Event` | `OrderId` | [↓](#order-process-messages) |
 
 > Listed for contract completeness. Publication happens from `Erp.Api` via `OutboxScope` + `AddNimBusOutboxDispatcher`; the adapter does not call `IPublisherClient`. See the mirror tables in `Crm.Adapter/docs/events.md` for the consumer side.
 
@@ -71,6 +84,9 @@ public class ErpEndpoint : Endpoint
 | `CrmContactCreated` | `Erp.Adapter.Functions.Handlers.CrmContactCreatedHandler` | `ContactId` | [↓](#crmcontactcreated) |
 | `CrmContactUpdated` | `Erp.Adapter.Functions.Handlers.CrmContactUpdatedHandler` | `ContactId` | [↓](#crmcontactupdated) |
 | `CrmContactDeleted` | `Erp.Adapter.Functions.Handlers.CrmContactDeletedHandler` | `ContactId` | [↓](#crmcontactdeleted) |
+| `ReserveOrderStock` (command) | `Erp.Adapter.Functions.Handlers.ReserveOrderStockHandler` | `OrderId` | [↓](#order-process-messages) |
+| `IssueOrderInvoice` (command) | `Erp.Adapter.Functions.Handlers.IssueOrderInvoiceHandler` | `OrderId` | [↓](#order-process-messages) |
+| `ReleaseOrderStock` (command) | `Erp.Adapter.Functions.Handlers.ReleaseOrderStockHandler` | `OrderId` | [↓](#order-process-messages) |
 
 ### 1.3 Event hierarchy
 
@@ -380,6 +396,24 @@ classDiagram
 
 ---
 
+### Order process messages
+
+**Purpose.** The order process manager (`OrderProcessEndpoint`) drives a sales order through ERP one command at a time. Each command is consumed by this adapter only, and `Erp.Api` answers each with one event that the process manager consumes. Every message carries `[SessionKey(nameof(OrderId))]`.
+
+| Command (consumed) | Fields | Answer (published by `Erp.Api` via outbox) | Fields |
+|---|---|---|---|
+| `ReserveOrderStock` | `OrderId`, `Sku`, `Quantity` (1–10000) | `ErpStockReserved` | `OrderId`, `Sku`, `Quantity`, `ReservedAt` |
+| | | `ErpStockRejected` | `OrderId`, `Sku`, `RequestedQuantity`, `AvailableQuantity`, `Reason` |
+| `IssueOrderInvoice` | `OrderId`, `AccountId`, `ErpCustomerId?`, `Sku`, `Quantity`, `UnitPrice` | `ErpInvoiceIssued` | `OrderId`, `InvoiceNumber`, `Amount`, `IssuedAt` |
+| | | `ErpInvoiceRefused` | `OrderId`, `Reason` |
+| `ReleaseOrderStock` | `OrderId`, `Reason?` | `ErpStockReleased` | `OrderId`, `Sku`, `Quantity` |
+
+`ErpStockRejected` and `ErpInvoiceRefused` are business outcomes, not failures: the command that asked completes, and the process manager decides what follows.
+
+**Schema (code):** `CrmErpDemo.Contracts.Commands.*` and `CrmErpDemo.Contracts.Events.ErpStock*` / `ErpInvoice*`.
+
+---
+
 ## 3. Mappings
 
 ### 3.1 Inbound — `Crm*` event → `erp-api` HTTP call
@@ -465,6 +499,43 @@ After registration, the handler calls `context.MarkPendingHandoff(reason: "Await
 
 **Unmapped event fields:** `DeletedAt` (ERP stamps its own).
 
+#### 3.1.7 `ReserveOrderStock` → `PUT /api/sales-orders/{OrderId}/reservation`
+
+`Handlers/ReserveOrderStockHandler.cs` + `Clients/ErpApiClient.cs`.
+
+| Command field | Type | → | HTTP target | Target type | Resolution |
+|---|---|---|---|---|---|
+| `OrderId` | Guid | → | URL path `/api/sales-orders/{orderId}/reservation` | Guid | Direct copy; becomes the sales order's id |
+| `Sku` | string | → | body `Sku` | string | Direct copy |
+| `Quantity` | int | → | body `Quantity` | int | Direct copy |
+| (context) `CorrelationId` | string? | → | body `CorrelationId` | string? | So ERP's answer is published on the order's conversation |
+
+ERP takes the stock with one conditional update and stages `ErpStockReserved` or `ErpStockRejected` in the same transaction. A repeated command finds the sales order and publishes nothing.
+
+#### 3.1.8 `IssueOrderInvoice` → `PUT /api/sales-orders/{OrderId}/invoice`
+
+`Handlers/IssueOrderInvoiceHandler.cs` + `Clients/ErpApiClient.cs`.
+
+| Command field | Type | → | HTTP target | Target type | Resolution |
+|---|---|---|---|---|---|
+| `OrderId` | Guid | → | URL path `/api/sales-orders/{orderId}/invoice` | Guid | Direct copy |
+| `ErpCustomerId` | Guid? | → | body `ErpCustomerId` | Guid? | The customer to invoice, when CRM named one |
+| `AccountId` | Guid | → | body `AccountId` | Guid | Finds the customer by `CrmAccountId` when `ErpCustomerId` is null |
+| `UnitPrice` | decimal | → | body `UnitPrice` | decimal | Direct copy; ERP multiplies by the reserved quantity |
+| (context) `CorrelationId` | string? | → | body `CorrelationId` | string? | As above |
+
+**Unmapped command fields:** `Sku`, `Quantity` (ERP uses the ones it reserved). ERP answers `ErpInvoiceRefused` when it has no active customer for the order or the customer is on credit hold.
+
+#### 3.1.9 `ReleaseOrderStock` → `PUT /api/sales-orders/{OrderId}/release`
+
+`Handlers/ReleaseOrderStockHandler.cs` + `Clients/ErpApiClient.cs`.
+
+| Command field | Type | → | HTTP target | Target type | Resolution |
+|---|---|---|---|---|---|
+| `OrderId` | Guid | → | URL path `/api/sales-orders/{orderId}/release` | Guid | Direct copy |
+| `Reason` | string? | → | body `Reason` | string? | Direct copy |
+| (context) `CorrelationId` | string? | → | body `CorrelationId` | string? | As above |
+
 ---
 
 ## 4. Field-level change log
@@ -472,6 +543,7 @@ After registration, the handler calls `context.MarkPendingHandoff(reason: "Await
 | Version | Date | Event | Field | Change | Reason | PR |
 |---|---|---|---|---|---|---|
 | 0.1 | 2026-05-22 | (all) | (all) | Initial documentation snapshot | First TDD draft via `adapter-docs` skill (generate-from-code mode) | n/a |
+| 0.2 | 2026-12-17 | `ReserveOrderStock`, `IssueOrderInvoice`, `ReleaseOrderStock`, `ErpStock*`, `ErpInvoice*` | (all) | Added | Order process showcase | n/a |
 
 ---
 

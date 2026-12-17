@@ -111,10 +111,11 @@ identity and wiring conventions.
 ### Trade-offs
 - No built-in saga visualization in the WebApp (the message flow timeline provides partial visibility)
 - Each team owns its orchestration code (mitigated by the canonical guide and
-  planned reference sample)
+  the reference sample)
 - No framework-enforced compensation (developers must handle it explicitly)
 
 ### What NimBus Provides
 - [Application-level orchestration guide](../orchestration.md)
-- A planned reference service under `samples/AspirePubSub/OrchestratorService/`
+- A reference service: the [order process manager](../../samples/CrmErpDemo/OrderProcess/)
+  in the CRM/ERP demo (no deadlines; its outbox cannot schedule a message)
 - All messaging primitives: publish, subscribe, schedule, cancel, retry, outbox, session ordering

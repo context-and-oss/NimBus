@@ -6,6 +6,8 @@ import AccountForm from './pages/AccountForm';
 import AccountsList from './pages/AccountsList';
 import ContactForm from './pages/ContactForm';
 import ContactsList from './pages/ContactsList';
+import OrderForm from './pages/OrderForm';
+import OrdersList from './pages/OrdersList';
 
 export default function App() {
   return (
@@ -20,6 +22,9 @@ export default function App() {
             <Route path="/contacts" element={<ContactsList />} />
             <Route path="/contacts/new" element={<ContactForm />} />
             <Route path="/contacts/:id" element={<ContactForm />} />
+            <Route path="/orders" element={<OrdersList />} />
+            <Route path="/orders/new" element={<OrderForm />} />
+            <Route path="/orders/:id" element={<OrderForm />} />
           </Routes>
         </AppShell>
       </DemoPaneProvider>

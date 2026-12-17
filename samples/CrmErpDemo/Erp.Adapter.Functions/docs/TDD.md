@@ -50,6 +50,7 @@ Bridge from NimBus to the ERP API on the `ErpEndpoint` topic: apply CRM-originat
    - `CrmAccountDeleted` → `CrmAccountDeletedHandler` → `POST /api/customers/by-crm/{AccountId}/deleted`.
    - `CrmContactCreated` / `CrmContactUpdated` → `PUT /api/contacts/upsert/{ContactId}`.
    - `CrmContactDeleted` → `POST /api/contacts/{ContactId}/deleted`.
+   - `ReserveOrderStock`, `IssueOrderInvoice`, `ReleaseOrderStock` (commands from the order process manager) → `PUT /api/sales-orders/{OrderId}/reservation`, `/invoice`, `/release` (see §6.4).
 3. **PendingHandoff registration.** When `Erp.Api` reports handoff mode ON, `CrmAccountCreatedHandler` POSTs the job coordinates to `Erp.Api`'s `/api/internal/handoff-jobs` endpoint, then calls `context.MarkPendingHandoff(reason, externalJobId, expectedBy)` and returns. NimBus settles the inbound message as `Pending+Handoff`; siblings on the same session defer. Settlement happens later via `IHandoffClient` from `Erp.Api`'s `HandoffJobBackgroundService` — out of scope for this adapter (see §6.2).
 4. **Deferred-message replay.** `ErpDeferredProcessorFunction` is triggered by `[ServiceBusTrigger("%TopicName%", "deferredprocessor", IsSessionsEnabled = false)]` and forwards to `IDeferredMessageProcessor.ProcessDeferredMessagesAsync(sessionId, "ErpEndpoint")` so messages parked behind an unblocked session are drained in FIFO order.
 5. **Surface demo switches.** ErrorMode (handler-level, throws `HandlerErrorModeException`) and ServiceMode (pipeline middleware, throws `ServiceModeRejectedException`) let the demo exercise NimBus failure paths from the ERP web UI without touching real downstream code.
@@ -66,6 +67,7 @@ The adapter ships with the demo (`samples/CrmErpDemo/`) and follows the NimBus r
 |---|---|---|---|---|---|---|---|
 | NimBus → ERP | NimBus topic `ErpEndpoint` | `Erp.Api` (HTTP) | `CrmAccountCreated`, `CrmAccountUpdated`, `CrmAccountDeleted` | [`CrmAccount*Handler`](#5-worked-integration--crm-account-mirroring) | `AccountId` | {TBD} | {TBD} |
 | NimBus → ERP | NimBus topic `ErpEndpoint` | `Erp.Api` (HTTP) | `CrmContactCreated`, `CrmContactUpdated`, `CrmContactDeleted` | [`CrmContact*Handler`](#61-crm-originated-contact-mirroring) | `ContactId` | {TBD} | {TBD} |
+| NimBus → ERP | NimBus topic `ErpEndpoint` | `Erp.Api` (HTTP) | `ReserveOrderStock`, `IssueOrderInvoice`, `ReleaseOrderStock` (commands) | [Order process commands](#64-order-process-commands) | `OrderId` | {TBD} | {TBD} |
 | NimBus → ERP (async) | NimBus topic `ErpEndpoint` | `Erp.Api` `HandoffJobBackgroundService` | `CrmAccountCreated` (when handoff mode ON) | [PendingHandoff registration](#62-pendinghandoff-async-completion) | `AccountId` | {TBD} | {TBD} |
 | ERP → NimBus | `Erp.Api` (direct publish via outbox) | NimBus topic `ErpEndpoint` | `ErpCustomerCreated`, `ErpCustomerUpdated`, `ErpCustomerDeleted`, `ErpContact*` | `IPublisherClient` in `Erp.Api` (dispatched from `nimbus.OutboxMessages`) | `AccountId` / `ContactId` | {TBD} | {TBD} |
 
@@ -227,6 +229,9 @@ See [`events.md`](./events.md) for field-level event schemas and full mapping ta
 | `CrmContactCreated` | `CrmContactCreatedHandler` (`Handlers/`) | `PUT /api/contacts/upsert/{ContactId}` | ERP API resolves `AccountId` → `Customer.Id` via `Customers.CrmAccountId` |
 | `CrmContactUpdated` | `CrmContactUpdatedHandler` (`Handlers/`) | `PUT /api/contacts/upsert/{ContactId}` | Idempotent on `ContactId` |
 | `CrmContactDeleted` | `CrmContactDeletedHandler` (`Handlers/`) | `POST /api/contacts/{ContactId}/deleted` | Soft-delete |
+| `ReserveOrderStock` (command) | `ReserveOrderStockHandler` (`Handlers/`) | `PUT /api/sales-orders/{OrderId}/reservation` | ERP answers `ErpStockReserved` or `ErpStockRejected` |
+| `IssueOrderInvoice` (command) | `IssueOrderInvoiceHandler` (`Handlers/`) | `PUT /api/sales-orders/{OrderId}/invoice` | ERP answers `ErpInvoiceIssued` or `ErpInvoiceRefused` |
+| `ReleaseOrderStock` (command) | `ReleaseOrderStockHandler` (`Handlers/`) | `PUT /api/sales-orders/{OrderId}/release` | Compensation; ERP answers `ErpStockReleased` |
 
 ### 3.2 Published events (ERP → NimBus, direct from `Erp.Api`)  <!-- [AUTO] -->
 
@@ -240,6 +245,9 @@ The adapter does not publish. `Erp.Api` writes outbox rows in the same SQL trans
 | `ErpContactCreated` | `PUT /api/contacts/upsert/{id}` (insert path) or `POST /api/contacts/` | Same |
 | `ErpContactUpdated` | `PUT /api/contacts/upsert/{id}` (update path) or `PUT /api/contacts/{id}` | Same |
 | `ErpContactDeleted` | `POST /api/contacts/{id}/deleted` | Same |
+| `ErpStockReserved`, `ErpStockRejected` | `PUT /api/sales-orders/{orderId}/reservation` | Same |
+| `ErpInvoiceIssued`, `ErpInvoiceRefused` | `PUT /api/sales-orders/{orderId}/invoice` | Same |
+| `ErpStockReleased` | `PUT /api/sales-orders/{orderId}/release` | Same |
 
 ### 3.3 Triggers  <!-- [HUMAN] -->
 
@@ -562,6 +570,17 @@ sequenceDiagram
     end
 ```
 
+### 6.4 Order process commands
+
+- **Trigger.** The order process manager (`samples/CrmErpDemo/OrderProcess`, endpoint `OrderProcessEndpoint`) sends one command per step of a sales order: `ReserveOrderStock`, then `IssueOrderInvoice`, and `ReleaseOrderStock` when the invoice was refused.
+- **Handling.** Each handler runs the ErrorMode check and makes one call to `Erp.Api`, passing the message's correlation id. `Erp.Api` changes the sales order and stages its answer in the outbox in one transaction; the adapter publishes nothing.
+- **Business outcomes.** Too little stock (`ErpStockRejected`) and a refused invoice (`ErpInvoiceRefused`: no active customer, or the customer on credit hold) are answers. The command completes; the process manager decides what follows.
+- **Idempotency.** Each route answers a repeated command from the sales order's stored state and publishes nothing, so a redelivery or an operator's resubmit is safe.
+- **Ordering.** Session key `OrderId`: the commands of one order are handled in order, and a failed command holds only that order.
+- **Failure.** A failed call is recorded as Failed and waits for an operator, as for every other message; the order continues after the resubmit.
+
+*Source: `Handlers/ReserveOrderStockHandler.cs`, `Handlers/IssueOrderInvoiceHandler.cs`, `Handlers/ReleaseOrderStockHandler.cs`, `Clients/ErpApiClient.cs`, `Erp.Api/Endpoints/SalesOrderEndpoints.cs`.*
+
 ---
 
 ## 7. Non-functional requirements (adapter-level)  <!-- [HUMAN] -->
@@ -693,6 +712,7 @@ Design-level risks that affect how the adapter behaves under load, drift, or ope
 | Version | Date | Change | Author |
 |---|---|---|---|
 | 0.1 | 2026-05-22 | Initial draft via `adapter-docs` skill (generate-from-code mode) | Claude / Alvin Kaule |
+| 0.2 | 2026-12-17 | Added the order process commands and ERP's answers (§1.3, §1.5, §3, §6.4) | Claude / Alvin Kaule |
 
 ---
 

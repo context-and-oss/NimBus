@@ -42,6 +42,20 @@ export interface CreateCrmContactRequest {
   accountId?: string | null;
 }
 
+/** A sales order as CRM stores it: what was ordered, and the status the order process manager last reported. */
+export interface CrmOrder {
+  id: string;
+  accountId: string;
+  sku: string;
+  quantity: number;
+  unitPrice: number;
+  status: "Placed" | "Reserved" | "Rejected" | "Invoiced" | "Cancelling" | "Cancelled" | string;
+  statusReason?: string | null;
+  invoiceNumber?: string | null;
+  createdAt: string;
+  updatedAt?: string | null;
+}
+
 export class CrmApiClient {
   private constructor(private readonly api: APIRequestContext) {}
 
@@ -135,6 +149,22 @@ export class CrmApiClient {
       data: { reason: reason ?? null },
     });
     if (!res.ok()) throw new Error(`CRM POST credit-hold → ${res.status()} ${await res.text()}`);
+  }
+
+  // ─── Orders (order process showcase) ──────────────────────────
+
+  /** Places an order. Publishes CrmOrderPlaced (SessionKey=OrderId), which starts the order process. */
+  async placeOrder(req: { accountId: string; sku: string; quantity: number }): Promise<CrmOrder> {
+    const res = await this.api.post("/api/orders", { data: req });
+    if (!res.ok()) throw new Error(`CRM POST /api/orders → ${res.status()} ${await res.text()}`);
+    return (await res.json()) as CrmOrder;
+  }
+
+  async getOrder(id: string): Promise<CrmOrder | null> {
+    const res = await this.api.get(`/api/orders/${id}`);
+    if (res.status() === 404) return null;
+    if (!res.ok()) throw new Error(`CRM GET /api/orders/${id} → ${res.status()}`);
+    return (await res.json()) as CrmOrder;
   }
 
   // ─── Failure-mode toggles (circuit-breaker showcase) ──────────

@@ -56,10 +56,11 @@ public static class AdminEndpoints
             await using var transaction = await db.Database.BeginTransactionAsync();
             var contacts = await DemoReset.TruncateAsync(db, "[dbo].[Contacts]");
             var accounts = await DemoReset.TruncateAsync(db, "[dbo].[Accounts]");
+            var orders = await DemoReset.TruncateAsync(db, "[dbo].[Orders]");
             var audits = await DemoReset.TruncateAsync(db, "[dbo].[Audits]");
             var inboxRows = await DemoReset.TruncateAsync(db, "[nimbus].[InboxMessages]");
             await transaction.CommitAsync();
-            return Results.Ok(new DataResetResponse(accounts, contacts, audits, inboxRows));
+            return Results.Ok(new DataResetResponse(accounts, contacts, audits, inboxRows, orders));
         });
 
         // Pushed by Crm.Adapter's CircuitStateReporter on every transition.
@@ -78,4 +79,4 @@ public static class AdminEndpoints
 public record ErrorModeRequest(bool Enabled);
 public record ErrorModeResponse(bool Enabled, DateTimeOffset ChangedAt);
 public record CircuitStateWebhook(string? Endpoint, string? From, string? To, string? Reason, DateTimeOffset? Timestamp);
-public record DataResetResponse(int Accounts, int Contacts, int Audits, int NimbusRows);
+public record DataResetResponse(int Accounts, int Contacts, int Audits, int NimbusRows, int Orders);

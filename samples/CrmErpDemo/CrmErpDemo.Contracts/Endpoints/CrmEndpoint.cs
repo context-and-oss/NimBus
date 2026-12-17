@@ -20,6 +20,10 @@ public class CrmEndpoint : Endpoint
         Produces<ErpCreditCheckRequested>();
         Produces<PlaceCustomerOnCreditHold>();
 
+        // Order process: a placed order starts it, and the process manager reports back.
+        Produces<CrmOrderPlaced>();
+        Consumes<OrderStatusChanged>();
+
         Consumes<ErpCustomerCreated>();
         Consumes<ErpCustomerUpdated>();
         Consumes<ErpCustomerDeleted>();

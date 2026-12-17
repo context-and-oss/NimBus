@@ -67,7 +67,7 @@ export default function TrafficPanel() {
   return (
     <PaneSection
       title="Simulated traffic"
-      description="erp-api plays users who create, edit and delete customers and contacts, following a usage pattern. It keeps running when you close this browser."
+      description="erp-api plays users who create, edit and delete customers and contacts and now and then receive goods, following a usage pattern. It keeps running when you close this browser."
     >
       <SwitchButton
         on={status.running}

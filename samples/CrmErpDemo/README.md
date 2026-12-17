@@ -22,7 +22,12 @@ graph TB
         erpAdapter["<b>erp-adapter</b><br/>[Container: Azure Functions isolated]<br/><i>[ServiceBusTrigger] handlers,<br/>deferred-processor function</i>"]
     end
 
-    sb["<b>Azure Service Bus</b><br/>[Software system]<br/><i>topics: crmendpoint, erpendpoint</i>"]
+    subgraph orderSide["Order process"]
+        orderProcess["<b>order-process</b><br/>[Container: .NET Worker]<br/><i>process manager:<br/>one workflow per order,<br/>publishes via outbox</i>"]
+        ordersDb[("<b>orders DB</b><br/>[Container: SQL Server]<br/><i>workflow state + nimbus.OutboxMessages</i>")]
+    end
+
+    sb["<b>Azure Service Bus</b><br/>[Software system]<br/><i>topics: crmendpoint, erpendpoint,<br/>orderprocessendpoint</i>"]
     ops["<b>nimbus-ops + Resolver</b><br/>[Software system]<br/><i>operator UI, resubmit / skip,<br/>full audit trail in SQL or Cosmos</i>"]
     dbgate["<b>dbgate</b><br/>[Container: web SQL UI]<br/><i>browses crm + erp DBs</i>"]
 
@@ -37,6 +42,8 @@ graph TB
     crmAdapter -->|subscribe<br/>session-aware| sb
     erpAdapter <-->|ServiceBusTrigger<br/>session-aware| sb
     erpApi -->|publish via dispatcher| sb
+    orderProcess <-->|subscribe session-aware,<br/>publish via dispatcher| sb
+    orderProcess -->|EF Core<br/>same SQL tx| ordersDb
     crmAdapter -->|HTTP upsert /<br/>link-erp| crmApi
     erpAdapter -->|HTTP upsert /<br/>by-crm| erpApi
     sb -->|all events teed to Resolver| ops
@@ -50,10 +57,10 @@ graph TB
     classDef boundary  fill:none,stroke:#1168bd,stroke-dasharray:4 4,color:#1168bd
 
     class user person
-    class crmWeb,crmApi,crmAdapter,erpWeb,erpApi,erpAdapter,dbgate container
-    class crmDb,erpDb store
+    class crmWeb,crmApi,crmAdapter,erpWeb,erpApi,erpAdapter,orderProcess,dbgate container
+    class crmDb,erpDb,ordersDb store
     class sb,ops external
-    class crmSide,erpSide boundary
+    class crmSide,erpSide,orderSide boundary
 ```
 
 ## What this demo showcases
@@ -73,6 +80,7 @@ graph TB
 - **Request/reply (synchronous credit check)** — CRM asks ERP for a customer's credit standing via `PublisherClient.Request` and gets a typed answer back over the `CrmEndpoint-reply` session subscription.
 - **Routing keys (regional hubs)** — CRM account events carry their country as a routing key, and three hub endpoints served by one adapter each receive only their own countries; an account in a country no hub claims is dead-lettered on the unmatched consumer with a reason naming the key. See [Showcase: Routing keys](#showcase-routing-keys-regional-hubs).
 - **Commands (imperative, exactly one consumer)** — `PlaceCustomerOnCreditHold : Command` is fire-and-forget with a single declared consumer (`ErpEndpoint`); platform validation fails provisioning if anyone adds a second consumer (ADR-014).
+- **[Order process](#showcase-order-process-a-process-manager)** — an order placed in CRM is driven by a process manager with its own endpoint and database: it sends ERP one command per step (reserve stock, issue invoice), reacts to each answer, releases the stock again when the invoice is refused, and tells CRM how the order stands. Every message of an order is on one `OrderId` session.
 
 ## Domains in v1
 
@@ -85,12 +93,27 @@ graph TB
 | CRM → ERP       | `CrmContactUpdated`    | `PUT /api/contacts/upsert/{id}`         |
 | ERP → CRM       | `ErpContactCreated`    | `PUT /api/contacts/upsert/{id}`         |
 | ERP → CRM       | `ErpContactUpdated`    | `PUT /api/contacts/upsert/{id}`         |
+| CRM → order process | `CrmOrderPlaced`   | Starts the order's workflow             |
+| Order process → ERP | `ReserveOrderStock` (command) | `PUT /api/sales-orders/{orderId}/reservation` |
+| Order process → ERP | `IssueOrderInvoice` (command) | `PUT /api/sales-orders/{orderId}/invoice` |
+| Order process → ERP | `ReleaseOrderStock` (command) | `PUT /api/sales-orders/{orderId}/release` |
+| ERP → order process | `ErpStockReserved`, `ErpStockRejected`, `ErpInvoiceIssued`, `ErpInvoiceRefused`, `ErpStockReleased` | Moves the workflow to its next step |
+| Order process → CRM | `OrderStatusChanged` | `PUT /api/orders/{id}/status`           |
+
+The account and contact rows are the entity sync; the order rows are the
+[order process](#showcase-order-process-a-process-manager).
 
 ## Message flows
 
 ### Service Bus topology — how events cross between topics
 
 The provisioner (`CrmErpDemo.Provisioner`) creates one topic per endpoint and one **forwarding subscription** per cross-system consumer. Each forwarding rule is filtered on `user.EventTypeId = '<type>' AND user.MessageType = 'EventRequest' AND user.From IS NULL` so the rule fires only on **original publishes**: `MessageType = 'EventRequest'` keeps the endpoint's own responses, retries and resubmissions off the forwarder, and `From IS NULL` keeps already-forwarded copies off it — this is what prevents loops.
+
+The diagram below shows the two topics of the account and contact sync. The order process adds a
+third topic, `orderprocessendpoint`, and four forwarders that work the same way:
+`CrmOrderPlaced` from `crmendpoint` and ERP's five stock and invoice events from `erpendpoint`
+are forwarded to it, and it forwards its three commands to `erpendpoint` and
+`OrderStatusChanged` to `crmendpoint`.
 
 For the whole topology on one page, see the [interactive topology page](https://context-and-oss.github.io/NimBus/crmerp-topology.html): every endpoint, forward subscription, session receiver and target, plus the Resolver and deferred-recovery subscriptions, with each box's filters, event types and receiver settings one click away.
 
@@ -295,11 +318,11 @@ sequenceDiagram
 
 Ranked by demo value:
 
-1. **Sales Orders (CRM → ERP)** — multi-step saga (`OrderPlaced → ReservationMade → InvoiceCreated`) on a shared `OrderId` session. Best showcase of session-ordered multi-hop flow.
-2. **Products (ERP → CRM catalog sync)** — fan-out to multiple subscribers (CRM + Analytics).
-3. **Inventory levels (ERP → CRM)** — high-frequency updates per SKU; demonstrates per-key ordering without head-of-line blocking.
+1. **Products (ERP → CRM catalog sync)** — fan-out to multiple subscribers (CRM + Analytics). Today both APIs read the same five products from `CrmErpDemo.Contracts/Demo/ProductCatalog.cs`.
+2. **Inventory levels (ERP → CRM)** — high-frequency updates per SKU; demonstrates per-key ordering without head-of-line blocking.
+3. **Order deadlines** — cancel an order that ERP does not answer in time. The [order process](#showcase-order-process-a-process-manager) has none: its outbox cannot schedule a message.
 
-Quotes, Price Lists, Invoices, Payments, Purchase Orders are subsets of the above or distract with payment-gateway plumbing.
+Quotes, Price Lists, Payments, Purchase Orders are subsets of the above or distract with payment-gateway plumbing.
 
 ## Repo layout
 
@@ -307,7 +330,7 @@ Quotes, Price Lists, Invoices, Payments, Purchase Orders are subsets of the abov
 samples/CrmErpDemo/
   CrmErpDemo.AppHost/        Aspire host (SQL Server + DbGate + Mailpit + everything below)
   CrmErpDemo.Contracts/      Shared events + endpoints + CrmErpPlatformConfiguration
-  CrmErpDemo.Provisioner/    Code-first SB topology (CrmEndpoint, ErpEndpoint)
+  CrmErpDemo.Provisioner/    Code-first SB topology (one topic per endpoint class)
   Crm.Api/                   ASP.NET Core minimal API + EF Core SQL Server
   Crm.Adapter/               Worker (BackgroundService) subscriber
   Crm.Web/                   React + Vite + TS + Tailwind SPA
@@ -315,17 +338,20 @@ samples/CrmErpDemo/
   Erp.Adapter.Functions/     Azure Functions isolated worker
   Erp.Web/                   React + Vite + TS + Tailwind SPA
   RegionalHub/               Worker run once per regional hub endpoint (routing keys)
+  OrderProcess/              Worker: the order process manager, with its own database and outbox
   CrmErpDemo.LoadTest/       Load-test tool (docs/load-testing.md)
 ```
 
 ### The two web apps
 
 **crm-web** is laid out like a model-driven sales app: a site map on the left (Accounts,
-Contacts, Partner leads), a command bar above every list and form, and account forms with a
-record header, a Contacts tab and the audit log as a timeline. **erp-web** is laid out like a
+Contacts, Orders, Partner leads), a command bar above every list and form, and account forms with a
+record header, a Contacts tab and the audit log as a timeline. An order's page lists the steps
+of its process and marks how far it has come. **erp-web** is laid out like a
 role center: a **Home** page with tiles that count customers, credit holds, pending handoffs and
 alerts, customer lists with a details box for the selected row, and customer cards with
-collapsible sections. Both borrow the layout patterns only; the names and styling are the demo's own.
+collapsible sections. **Sales orders** shows what ERP did with each order, and **Items** the
+stock on hand, with a **Restock** button to receive goods. Both borrow the layout patterns only; the names and styling are the demo's own.
 
 Every demo switch (simulated traffic, sloppy data entry, CRM API outage, partner leads, service and error mode,
 pending handoff, processing delay, data reset) sits in the **Demo controls** pane on the right
@@ -333,7 +359,7 @@ of each app. The pane is open by default; the gear button in the app bar closes 
 and the browser remembers the choice. A mode that is on also shows as a label in the app bar,
 so it stays visible with the pane closed.
 
-The four lists (accounts and contacts in crm-web, customers and contacts in erp-web) are paged
+The six lists (accounts, contacts and orders in crm-web; customers, contacts and sales orders in erp-web) are paged
 by the server, 100 rows a page, with **Previous** and **Next** under the list. The keyword
 filter and the erp-web views are applied by the server too, so they search every row, not only
 the page in view. A list request takes `?page=` (1-based), an optional `?pageSize=` up to 100,
@@ -558,6 +584,8 @@ For the full classification of error types in an adapter (transient redelivery, 
 
 crm-api and erp-api can each play simulated users, so the demo has traffic without anyone
 clicking: create, edit and delete accounts and contacts on CRM, customers and contacts on ERP.
+In the everyday mix a CRM user now and then places an order for one to five units, and an ERP
+user receives 25 units of the item that is lowest, so stock runs down and is filled up again.
 The users call the API's own routes over loopback (`CrmErpDemo.Contracts/Demo/Traffic/`), so every
 action publishes its event exactly as one made in the web app does: CRM directly, ERP through the
 outbox. Each simulated call is also a request in the Aspire dashboard or, in Azure, in Application
@@ -1057,8 +1085,8 @@ for that account surfaces as a visible timeout.
 
 ## Showcase: Commands (imperative, exactly one consumer)
 
-All 13 domain events are past-tense notifications ("this happened") with any number of
-observers. **Place credit hold in ERP** on the crm-web account page sends the demo's one
+The demo's domain events are past-tense notifications ("this happened") with any number of
+observers. **Place credit hold in ERP** on the crm-web account page sends a
 command — an imperative instruction with exactly one recipient:
 
 ```csharp
@@ -1091,6 +1119,116 @@ credit check returning **On hold**, which is also how the two showcases prove ea
 ### Automated coverage
 
 `tests/NimBus.Core.Tests/PlatformValidationTests.cs` + `tests/CrmErpDemo.AppHost.Tests/CommandCatalogTests.cs` (core/catalog) and `e2e/tests/10-credit-hold-command.spec.ts` (demo).
+
+## Showcase: Order process (a process manager)
+
+The account and contact flows are choreography: each system reacts to the other's events and
+nobody owns the whole. An order has steps that depend on each other, and one of them has to be
+undone when a later one fails. So the demo gives the order an owner: **order-process**, a worker
+that keeps one workflow per order and tells ERP what to do next. It follows the pattern in
+[docs/orchestration.md](../../docs/orchestration.md) and is the working example that guide points to.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant CRM as crm-api
+    participant PM as order-process
+    participant ERP as erp-adapter + erp-api
+
+    CRM->>PM: CrmOrderPlaced
+    PM->>ERP: ReserveOrderStock (command)
+    alt stock on hand
+        ERP->>PM: ErpStockReserved
+        PM->>CRM: OrderStatusChanged (Reserved)
+        PM->>ERP: IssueOrderInvoice (command)
+        alt customer can be invoiced
+            ERP->>PM: ErpInvoiceIssued
+            PM->>CRM: OrderStatusChanged (Invoiced)
+        else on credit hold, or no customer
+            ERP->>PM: ErpInvoiceRefused
+            PM->>CRM: OrderStatusChanged (Cancelling)
+            PM->>ERP: ReleaseOrderStock (command)
+            ERP->>PM: ErpStockReleased
+            PM->>CRM: OrderStatusChanged (Cancelled)
+        end
+    else too little stock
+        ERP->>PM: ErpStockRejected
+        PM->>CRM: OrderStatusChanged (Rejected)
+    end
+```
+
+What makes it a process manager, and where to read it:
+
+- **Its own endpoint.** An endpoint cannot consume an event it produces, so ERP's answers have to
+  arrive somewhere other than ERP. `OrderProcessEndpoint` consumes `CrmOrderPlaced` and ERP's
+  five outcomes, and produces the three commands and `OrderStatusChanged`. CRM and ERP never
+  react to each other's order messages.
+- **The order id is the workflow id and the session id.** Every message carries
+  `[SessionKey(nameof(OrderId))]`, so each endpoint handles one order's messages in order, and
+  nimbus-ops shows the whole order as one session on each of the three endpoints.
+- **A refusal is an answer, not a failure.** Too little stock and a refused invoice come back as
+  events, and the workflow acts on them. A step that fails technically (ERP unreachable, error
+  mode on) is recorded as Failed and waits for an operator; the resubmitted message continues
+  the same order.
+- **State and messages commit together.** One SQL transaction in the `orders` database saves the
+  workflow row, records the inbound `MessageId` as processed and stages the outgoing messages in
+  the NimBus outbox (`OrderProcess/Workflow/OrderProcessManager.cs`). A crash between the three
+  cannot happen.
+- **A redelivery changes nothing.** A `MessageId` that is already recorded returns before any
+  work. Outgoing ids are derived from the order and the step (`{orderId}:reserve-stock:1`), never
+  from a clock or a random number, so a retried transition sends the same ids again.
+- **Two writers cannot both win.** The workflow row has a SQL Server `rowversion`. A save that
+  finds it changed rolls back, reads the row again and applies the message to the new state.
+- **A message out of place is an error.** `ErpInvoiceIssued` for an order that is not waiting for
+  an invoice throws, so it shows as Failed instead of being dropped
+  (`OrderProcess/Workflow/OrderWorkflow.cs`, where every transition is a pure method).
+- **The answer finds its way back.** Each message the process manager sends is published on the
+  conversation the order started, including after an operator's resubmit, so the order's
+  messages stay together in nimbus-ops.
+- **CRM only stores what it is told.** The order's status in CRM is a read model: `crm-adapter`
+  writes each `OrderStatusChanged` to it and publishes nothing.
+
+On the ERP side each command is one adapter call (`PUT /api/sales-orders/{orderId}/reservation`,
+`/invoice`, `/release`) that changes the sales order and stages the answer in ERP's outbox in
+one transaction, and is safe to repeat: a second `ReserveOrderStock` for an order ERP already
+has returns the stored outcome and publishes nothing. Stock is taken with a single conditional
+update, so two orders cannot both take the last units. The order names the ERP customer CRM
+knows the account as, because an account that began in ERP is known there by its customer id
+only.
+
+An order is one product and one quantity, from five fixed products that both APIs read from
+`CrmErpDemo.Contracts/Demo/ProductCatalog.cs`. The process manager has no deadlines: an order
+whose answer never comes waits, since the outbox cannot schedule a message for later.
+**Reset demo data** clears the orders in CRM and ERP and puts the stock back; it leaves the
+finished workflows in the `orders` database, which nothing reads again.
+
+### Manual smoke flow
+
+1. In **crm-web**, create an account and wait until it shows its ERP customer number.
+2. **Orders → New order**: pick the account, *CHAIR-01*, quantity 2, **Place order**. The order's
+   page ticks off *Reserve stock* and *Issue invoice* within a few seconds and shows the invoice
+   number. **erp-web → Sales orders** has the order as **Invoiced**, and **Items** has two
+   chairs fewer.
+3. Order 500 of *BOARD-05*: the order ends as **Rejected** with the reason
+   *Only 40 of BOARD-05 on hand, 500 requested*, and no stock is taken.
+4. On the account page, **Place credit hold in ERP**. Order 3 of *LAMP-03*: the order goes
+   *Reserved → Cancelling → Cancelled* with the reason *Customer … is on credit hold*, and
+   **Items** shows the lamps back on hand.
+5. In **erp-web**, turn **Error mode** on and place another order in crm-web. It stays
+   **Placed**. In **nimbus-ops**, `ReserveOrderStock` is Failed on `ErpEndpoint`. Turn error
+   mode off and **Resubmit** it: the order runs to **Invoiced**.
+6. In **nimbus-ops**, open the order's session (its id is the order id) on
+   `OrderProcessEndpoint`: `CrmOrderPlaced`, then ERP's answers, in order.
+
+### Automated coverage
+
+- `tests/CrmErpDemo.AppHost.Tests/OrderProcessTests.cs`: every transition and its outgoing
+  message ids, a repeated `MessageId`, a message the status does not allow, a `rowversion`
+  conflict, and the conversation an order's messages are published on.
+- `tests/CrmErpDemo.AppHost.Tests/CommandCatalogTests.cs`: each order command has `ErpEndpoint`
+  as its only consumer, and each order event one producer and one consumer.
+- `e2e/tests/22-order-process.spec.ts`: invoiced on one session; an account that began in ERP;
+  out of stock; credit hold with the stock released; a failed step resubmitted to completion.
 
 ## Showcase: Routing keys (regional hubs)
 
@@ -1270,7 +1408,7 @@ screen — see [`e2e/demo/README.md`](e2e/demo/README.md).
 
 ## Out of scope (v1)
 
-No authn/authz, no multi-tenant, no production deployment scripts, no non-Azure transports, no realistic tax/currency/shipping math, no automated browser tests, no UI i18n, no Sales Orders/Products/Inventory.
+No authn/authz, no multi-tenant, no production deployment scripts, no non-Azure transports, no realistic tax/currency/shipping math, no automated browser tests, no UI i18n, no multi-line orders, no product or inventory sync, no order deadlines.
 
 ## Files to look at
 
@@ -1292,3 +1430,7 @@ No authn/authz, no multi-tenant, no production deployment scripts, no non-Azure 
 | Request/reply responder                 | `Erp.Adapter.Functions/Handlers/ErpCreditCheckRequestedHandler.cs`                          |
 | Command contract + handler              | `CrmErpDemo.Contracts/Commands/PlaceCustomerOnCreditHold.cs` + `Erp.Adapter.Functions/Handlers/PlaceCustomerOnCreditHoldHandler.cs` |
 | Command catalog enforcement             | `tests/CrmErpDemo.AppHost.Tests/CommandCatalogTests.cs`                                     |
+| Order process: endpoint and contracts   | `CrmErpDemo.Contracts/Endpoints/OrderProcessEndpoint.cs` + `Events/CrmOrderPlaced.cs`, `Commands/ReserveOrderStock.cs` |
+| Order process: transitions              | `OrderProcess/Workflow/OrderWorkflow.cs`                                                    |
+| Order process: one transaction for state, processed id and outbox | `OrderProcess/Workflow/OrderProcessManager.cs` + `SqlOrderWorkflowStore.cs` |
+| Order process: ERP's side of each command | `Erp.Api/Endpoints/SalesOrderEndpoints.cs`                                                |

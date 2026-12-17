@@ -6,7 +6,7 @@ import PartnerLeadsPanel from './components/admin/partner-leads-panel';
 import TrafficPanel from './components/admin/traffic-panel';
 import SignedInBadge from './components/SignedInBadge';
 import { useDemoPane } from './components/shell/demo-pane';
-import { BuildingIcon, CloseIcon, GearIcon, HandshakeIcon, PersonIcon, Waffle } from './components/shell/icons';
+import { BoxIcon, BuildingIcon, CloseIcon, GearIcon, HandshakeIcon, PersonIcon, Waffle } from './components/shell/icons';
 import { BarPill } from './components/shell/ui';
 import { useCrmDemoState } from './demo-state';
 import { patternLabel, useTraffic } from './traffic';
@@ -83,6 +83,7 @@ function SiteMap() {
   const items = [
     { group: 'Customers', to: '/accounts', label: 'Accounts', icon: <BuildingIcon />, active: pathname === '/' || pathname.startsWith('/accounts') },
     { group: 'Customers', to: '/contacts', label: 'Contacts', icon: <PersonIcon />, active: pathname.startsWith('/contacts') && !partnerView },
+    { group: 'Sales', to: '/orders', label: 'Orders', icon: <BoxIcon />, active: pathname.startsWith('/orders') },
     { group: 'Integration', to: '/contacts?view=partner', label: 'Partner leads', icon: <HandshakeIcon />, active: partnerView },
   ];
   const groups = [...new Set(items.map((i) => i.group))];
