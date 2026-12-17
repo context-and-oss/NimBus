@@ -67,6 +67,17 @@ public class EndpointMetadata
     /// </summary>
     public int? ApprovalExpiryHours { get; set; }
 
+    /// <summary>
+    /// Opaque concurrency token assigned by the store on every write. Cosmos fills it from the
+    /// document's <c>_etag</c> and SQL Server from the row's <c>ROWVERSION</c>; it is never
+    /// written into a serialized document.
+    /// </summary>
+    [JsonProperty("_etag")]
+    public string? Revision { get; set; }
+
+    /// <summary>Keeps <see cref="Revision"/> out of serialized documents (Newtonsoft conditional serialization).</summary>
+    public bool ShouldSerializeRevision() => false;
+
     /// <summary>The expiry of an approval request when the Owner set none: three days.</summary>
     public const int DefaultApprovalExpiryHours = 72;
 

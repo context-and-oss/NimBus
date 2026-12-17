@@ -105,6 +105,97 @@ VALUES (@EndpointId, @EndpointOwner, @EndpointOwnerTeam, @EndpointOwnerEmail,
         return rows > 0;
     }
 
+    public async Task<bool> TrySetEndpointMetadata(EndpointMetadata endpointMetadata, string? expectedRevision)
+    {
+        ArgumentNullException.ThrowIfNull(endpointMetadata);
+
+        byte[]? expectedRowVersion = null;
+        if (expectedRevision is not null && !TryParseRowVersion(expectedRevision, out expectedRowVersion))
+        {
+            return false;
+        }
+
+        // One statement per branch so the rows-affected count is the compare-and-set result.
+        // The insert's lock hints serialize two concurrent creates; the loser inserts nothing.
+        var sql = expectedRevision is null
+            ? $@"
+INSERT INTO {T("EndpointMetadata")} (
+    EndpointId, EndpointOwner, EndpointOwnerTeam, EndpointOwnerEmail,
+    IsHeartbeatEnabled, EndpointHeartbeatStatus, TechnicalContactsJson, SubscriptionStatus,
+    SourceSystem, RepositoryUrl, TicketLinkTemplate, AdapterMcpUrl, RecordBindingsJson, CorrectionSettingsJson, ApprovalExpiryHours)
+SELECT @EndpointId, @EndpointOwner, @EndpointOwnerTeam, @EndpointOwnerEmail,
+    @IsHeartbeatEnabled, @Status, @TechnicalContactsJson, @SubscriptionStatus,
+    @SourceSystem, @RepositoryUrl, @TicketLinkTemplate, @AdapterMcpUrl, @RecordBindingsJson, @CorrectionSettingsJson, @ApprovalExpiryHours
+WHERE NOT EXISTS (SELECT 1 FROM {T("EndpointMetadata")} WITH (UPDLOCK, HOLDLOCK) WHERE EndpointId = @EndpointId);"
+            : $@"
+UPDATE {T("EndpointMetadata")}
+SET EndpointOwner = @EndpointOwner,
+    EndpointOwnerTeam = @EndpointOwnerTeam,
+    EndpointOwnerEmail = @EndpointOwnerEmail,
+    IsHeartbeatEnabled = @IsHeartbeatEnabled,
+    EndpointHeartbeatStatus = @Status,
+    TechnicalContactsJson = @TechnicalContactsJson,
+    SubscriptionStatus = @SubscriptionStatus,
+    SourceSystem = @SourceSystem,
+    RepositoryUrl = @RepositoryUrl,
+    TicketLinkTemplate = @TicketLinkTemplate,
+    AdapterMcpUrl = @AdapterMcpUrl,
+    RecordBindingsJson = @RecordBindingsJson,
+    CorrectionSettingsJson = @CorrectionSettingsJson,
+    ApprovalExpiryHours = @ApprovalExpiryHours,
+    UpdatedAtUtc = SYSUTCDATETIME()
+WHERE EndpointId = @EndpointId AND RowVersion = @Expected;";
+
+        await using var conn = await OpenAsync();
+        try
+        {
+            var rows = await conn.ExecuteAsync(sql, new
+            {
+                endpointMetadata.EndpointId,
+                endpointMetadata.EndpointOwner,
+                endpointMetadata.EndpointOwnerTeam,
+                endpointMetadata.EndpointOwnerEmail,
+                endpointMetadata.IsHeartbeatEnabled,
+                Status = endpointMetadata.EndpointHeartbeatStatus?.ToString(),
+                TechnicalContactsJson = JsonConvert.SerializeObject(endpointMetadata.TechnicalContacts ?? new List<TechnicalContact>()),
+                endpointMetadata.SubscriptionStatus,
+                endpointMetadata.SourceSystem,
+                endpointMetadata.RepositoryUrl,
+                endpointMetadata.TicketLinkTemplate,
+                endpointMetadata.AdapterMcpUrl,
+                RecordBindingsJson = JsonConvert.SerializeObject(endpointMetadata.RecordBindings ?? new List<RecordBinding>()),
+                CorrectionSettingsJson = JsonConvert.SerializeObject(endpointMetadata.CorrectionSettings ?? new List<CorrectionSetting>()),
+                endpointMetadata.ApprovalExpiryHours,
+                Expected = expectedRowVersion,
+            }, commandTimeout: _context.CommandTimeout);
+            return rows == 1;
+        }
+        catch (SqlException e) when (expectedRevision is null && e.Number is 2627 or 2601)
+        {
+            // A concurrent create won the primary key.
+            return false;
+        }
+    }
+
+    private static bool TryParseRowVersion(string expectedRevision, out byte[] rowVersion)
+    {
+        if (string.IsNullOrEmpty(expectedRevision))
+        {
+            rowVersion = [];
+            return false;
+        }
+
+        var buffer = new byte[8];
+        if (!Convert.TryFromBase64String(expectedRevision, buffer, out var bytesWritten) || bytesWritten != 8)
+        {
+            rowVersion = [];
+            return false;
+        }
+
+        rowVersion = buffer;
+        return true;
+    }
+
     private static EndpointMetadata MapMetadataRow(dynamic row) => new()
     {
         EndpointId = row.EndpointId,
@@ -131,6 +222,7 @@ VALUES (@EndpointId, @EndpointOwner, @EndpointOwnerTeam, @EndpointOwnerEmail,
             ? new List<CorrectionSetting>()
             : JsonConvert.DeserializeObject<List<CorrectionSetting>>((string)row.CorrectionSettingsJson) ?? new List<CorrectionSetting>(),
         ApprovalExpiryHours = row.ApprovalExpiryHours,
+        Revision = row.RowVersion is byte[] rowVersion ? Convert.ToBase64String(rowVersion) : null,
     };
 
     // ───────── Endpoint heartbeat ─────────

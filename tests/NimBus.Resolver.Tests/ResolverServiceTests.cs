@@ -1021,6 +1021,7 @@ public class ResolverServiceTests
         public Task<List<EndpointMetadata>> GetMetadatas() => throw new NotSupportedException();
         public Task<List<EndpointMetadata>?> GetMetadatas(IEnumerable<string> endpointIds) => throw new NotSupportedException();
         public Task<bool> SetEndpointMetadata(EndpointMetadata endpointMetadata) => throw new NotSupportedException();
+        public Task<bool> TrySetEndpointMetadata(EndpointMetadata endpointMetadata, string? expectedRevision) => throw new NotSupportedException();
         // Heartbeat surface: the Resolver writes through it, so these record instead
         // of throwing. Reads return the empty/default shape a store with no rows would.
         public Task<bool> SetHeartbeat(Heartbeat heartbeat, string endpointId)

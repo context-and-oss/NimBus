@@ -57,6 +57,7 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
     private readonly Dictionary<(string EndpointId, DateTime DayUtc), HeartbeatUptimeDay> _heartbeatUptimeDays = new();
     private readonly Dictionary<(string EndpointId, DateTime FromUtc), HeartbeatGap> _heartbeatGaps = new();
     private readonly object _heartbeatLock = new();
+    private long _metadataRevision;
     private HeartbeatSettings? _heartbeatSettings;
     // Replaced whole on every write, so a volatile reference swap is enough.
     private volatile AuditSettings? _auditSettings;
@@ -983,40 +984,136 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
         FailedCountAtAcknowledgement = source.FailedCountAtAcknowledgement,
     };
 
-    public Task<EndpointMetadata?> GetEndpointMetadata(string endpointId)
-        => Task.FromResult(_metadata.TryGetValue(endpointId, out var m) ? m : null);
-
-    public Task<List<EndpointMetadata>> GetMetadatas() => Task.FromResult(_metadata.Values.ToList());
-
-    public Task<List<EndpointMetadata>?> GetMetadatas(IEnumerable<string> endpointIds)
-    {
-        var set = new HashSet<string>(endpointIds);
-        return Task.FromResult<List<EndpointMetadata>?>(_metadata.Values.Where(m => set.Contains(m.EndpointId)).ToList());
-    }
-
-    public Task<bool> SetEndpointMetadata(EndpointMetadata endpointMetadata)
-    {
-        endpointMetadata.TechnicalContacts ??= new List<TechnicalContact>();
-        _metadata[endpointMetadata.EndpointId] = endpointMetadata;
-        return Task.FromResult(true);
-    }
-
-    // ───────── Endpoint heartbeat ─────────
-
-    public Task<List<EndpointMetadata>> GetMetadatasWithEnabledHeartbeat()
-        => Task.FromResult(_metadata.Values.Where(m => m.IsHeartbeatEnabled == true).ToList());
-
-    public Task EnableHeartbeatOnEndpoint(string endpointId, bool enable)
+    public virtual Task<EndpointMetadata?> GetEndpointMetadata(string endpointId)
     {
         lock (_heartbeatLock)
         {
-            MetadataFor(endpointId).IsHeartbeatEnabled = enable;
+            return Task.FromResult(_metadata.TryGetValue(endpointId, out var m) ? CloneMetadata(m) : null);
+        }
+    }
+
+    public virtual Task<List<EndpointMetadata>> GetMetadatas()
+    {
+        lock (_heartbeatLock)
+        {
+            return Task.FromResult(_metadata.Values.Select(CloneMetadata).ToList());
+        }
+    }
+
+    public virtual Task<List<EndpointMetadata>?> GetMetadatas(IEnumerable<string> endpointIds)
+    {
+        var set = new HashSet<string>(endpointIds);
+        lock (_heartbeatLock)
+        {
+            return Task.FromResult<List<EndpointMetadata>?>(_metadata.Values.Where(m => set.Contains(m.EndpointId)).Select(CloneMetadata).ToList());
+        }
+    }
+
+    public virtual Task<bool> SetEndpointMetadata(EndpointMetadata endpointMetadata)
+    {
+        ArgumentNullException.ThrowIfNull(endpointMetadata);
+
+        lock (_heartbeatLock)
+        {
+            var stored = CloneMetadata(endpointMetadata);
+            stored.TechnicalContacts ??= new List<TechnicalContact>();
+            stored.Revision = NextMetadataRevision();
+            _metadata[stored.EndpointId] = stored;
+        }
+
+        return Task.FromResult(true);
+    }
+
+    public virtual Task<bool> TrySetEndpointMetadata(EndpointMetadata endpointMetadata, string? expectedRevision)
+    {
+        ArgumentNullException.ThrowIfNull(endpointMetadata);
+
+        lock (_heartbeatLock)
+        {
+            if (expectedRevision is null)
+            {
+                if (_metadata.ContainsKey(endpointMetadata.EndpointId))
+                {
+                    return Task.FromResult(false);
+                }
+            }
+            else
+            {
+                if (!_metadata.TryGetValue(endpointMetadata.EndpointId, out var current)
+                    || !string.Equals(current.Revision, expectedRevision, StringComparison.Ordinal))
+                {
+                    return Task.FromResult(false);
+                }
+            }
+
+            var stored = CloneMetadata(endpointMetadata);
+            stored.TechnicalContacts ??= new List<TechnicalContact>();
+            stored.Revision = NextMetadataRevision();
+            _metadata[stored.EndpointId] = stored;
+            return Task.FromResult(true);
+        }
+    }
+
+    private string NextMetadataRevision() => $"rev-{++_metadataRevision}";
+
+    private static EndpointMetadata CloneMetadata(EndpointMetadata source) => new()
+    {
+        EndpointId = source.EndpointId,
+        EndpointOwner = source.EndpointOwner,
+        EndpointOwnerTeam = source.EndpointOwnerTeam,
+        EndpointOwnerEmail = source.EndpointOwnerEmail,
+        IsHeartbeatEnabled = source.IsHeartbeatEnabled,
+        EndpointHeartbeatStatus = source.EndpointHeartbeatStatus,
+        TechnicalContacts = source.TechnicalContacts?
+            .Select(c => new TechnicalContact { Name = c.Name, Email = c.Email })
+            .ToList(),
+        Heartbeats = source.Heartbeats?
+            .Select(CloneHeartbeat)
+            .ToList(),
+        SubscriptionStatus = source.SubscriptionStatus,
+        SourceSystem = source.SourceSystem,
+        RepositoryUrl = source.RepositoryUrl,
+        TicketLinkTemplate = source.TicketLinkTemplate,
+        AdapterMcpUrl = source.AdapterMcpUrl,
+        RecordBindings = source.RecordBindings?
+            .Select(b => new RecordBinding { EventTypeId = b.EventTypeId, PayloadPath = b.PayloadPath, Entity = b.Entity })
+            .ToList(),
+        CorrectionSettings = source.CorrectionSettings?
+            .Select(s => new CorrectionSetting
+            {
+                EventTypeId = s.EventTypeId,
+                PayloadPath = s.PayloadPath,
+                EvidenceRecordPath = s.EvidenceRecordPath,
+                EvidenceField = s.EvidenceField,
+            })
+            .ToList(),
+        ApprovalExpiryHours = source.ApprovalExpiryHours,
+        Revision = source.Revision,
+    };
+
+    // ───────── Endpoint heartbeat ─────────
+
+    public virtual Task<List<EndpointMetadata>> GetMetadatasWithEnabledHeartbeat()
+    {
+        lock (_heartbeatLock)
+        {
+            return Task.FromResult(_metadata.Values.Where(m => m.IsHeartbeatEnabled == true).Select(CloneMetadata).ToList());
+        }
+    }
+
+    public virtual Task EnableHeartbeatOnEndpoint(string endpointId, bool enable)
+    {
+        lock (_heartbeatLock)
+        {
+            var metadata = MetadataFor(endpointId);
+            metadata.IsHeartbeatEnabled = enable;
+            metadata.Revision = NextMetadataRevision();
         }
 
         return Task.CompletedTask;
     }
 
-    public Task<bool> SetHeartbeat(Heartbeat heartbeat, string endpointId)
+    public virtual Task<bool> SetHeartbeat(Heartbeat heartbeat, string endpointId)
     {
         ArgumentNullException.ThrowIfNull(heartbeat);
 
@@ -1047,12 +1144,13 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
 
             metadata.Heartbeats = HeartbeatRollup.Prune(metadata.Heartbeats);
             HeartbeatRollup.Apply(metadata);
+            metadata.Revision = NextMetadataRevision();
         }
 
         return Task.FromResult(true);
     }
 
-    public Task<List<string>> SweepTimedOutHeartbeats(DateTime cutoffUtc)
+    public virtual Task<List<string>> SweepTimedOutHeartbeats(DateTime cutoffUtc)
     {
         var swept = new List<string>();
         lock (_heartbeatLock)
@@ -1070,6 +1168,7 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
                 }
 
                 HeartbeatRollup.Apply(metadata);
+                metadata.Revision = NextMetadataRevision();
                 swept.Add(metadata.EndpointId);
             }
         }

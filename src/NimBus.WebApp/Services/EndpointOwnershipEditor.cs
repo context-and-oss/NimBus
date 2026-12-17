@@ -244,6 +244,7 @@ public sealed class EndpointOwnershipEditor
         RecordBindings = source.RecordBindings,
         CorrectionSettings = source.CorrectionSettings,
         ApprovalExpiryHours = source.ApprovalExpiryHours,
+        Revision = source.Revision,
     };
 
     private static IEnumerable<(string? EventTypeId, string? PayloadPath, string? Entity)>? Bindings(EndpointMetadata metadata)

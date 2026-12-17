@@ -166,7 +166,18 @@ public sealed class OperatorEndpointSetupTools
             throw OperatorToolErrors.AuditUnavailable();
         }
 
-        await _metadataStore.SetEndpointMetadata(normalized).ConfigureAwait(false);
+        var saved = await EndpointMetadataWriter.TrySaveOwnershipAsync(
+            _metadataStore,
+            _ownershipEditor,
+            endpoint,
+            existing,
+            normalized,
+            patch).ConfigureAwait(false);
+        if (!saved)
+        {
+            throw OperatorToolErrors.StaleEndpoint($"Ownership for endpoint '{endpoint}' changed since you read it.");
+        }
+
         var newVersion = EndpointOwnershipEditor.Version(normalized);
         return new SetEndpointOwnershipResult(endpoint, OperatorMessageTools.ToOwnership(normalized), newVersion, write.Changed, false);
     }

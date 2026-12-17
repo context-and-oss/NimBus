@@ -13,6 +13,7 @@ namespace NimBus.MessageStore;
 
 internal sealed partial class CosmosDbEndpointMetadataStore : IEndpointMetadataStore
 {
+    private const int MaxConditionalWriteAttempts = 5;
     private readonly Func<Task<ICosmosContainerAdapter>> _getMetadataContainer;
     private readonly Func<Task<ICosmosContainerAdapter>> _getSettingsContainer;
     private readonly ILogger _logger;
@@ -32,7 +33,12 @@ internal sealed partial class CosmosDbEndpointMetadataStore : IEndpointMetadataS
         try
         {
             var rel = await container.ReadItemAsync<EndpointMetadata>(endpointId, new PartitionKey(endpointId));
-            return rel.Resource;
+            var resource = rel.Resource;
+            if (resource is not null && string.IsNullOrEmpty(resource.Revision))
+            {
+                resource.Revision = rel.ETag;
+            }
+            return resource;
         }
         catch (CosmosException e)
         {
@@ -107,6 +113,50 @@ internal sealed partial class CosmosDbEndpointMetadataStore : IEndpointMetadataS
         }
     }
 
+    public async Task<bool> TrySetEndpointMetadata(EndpointMetadata endpointMetadata, string? expectedRevision)
+    {
+        ArgumentNullException.ThrowIfNull(endpointMetadata);
+
+        if (expectedRevision is not null && string.IsNullOrEmpty(expectedRevision))
+        {
+            return false;
+        }
+
+        var container = await _getMetadataContainer();
+        var partitionKey = new PartitionKey(endpointMetadata.EndpointId);
+
+        try
+        {
+            if (expectedRevision is null)
+            {
+                var createResponse = await container.CreateItemAsync(endpointMetadata, partitionKey);
+                LogCosmosUpsertResponse(_logger, endpointMetadata.EndpointId, createResponse.StatusCode);
+                return true;
+            }
+
+            var replaceResponse = await container.ReplaceItemAsync(
+                endpointMetadata,
+                endpointMetadata.EndpointId,
+                partitionKey,
+                new ItemRequestOptions { IfMatchEtag = expectedRevision });
+            LogCosmosUpsertResponse(_logger, endpointMetadata.EndpointId, replaceResponse.StatusCode);
+            return true;
+        }
+        catch (CosmosException e) when (expectedRevision is null && e.StatusCode == HttpStatusCode.Conflict)
+        {
+            return false;
+        }
+        catch (CosmosException e) when (expectedRevision is not null && e.StatusCode is HttpStatusCode.PreconditionFailed or HttpStatusCode.NotFound)
+        {
+            return false;
+        }
+        catch (CosmosException e)
+        {
+            LogCosmosUpsertError(_logger, e, endpointMetadata.EndpointId, e.StatusCode);
+            throw;
+        }
+    }
+
     // ── Endpoint heartbeat — rows embedded in the endpoint's metadata document ──
 
     public Task<List<EndpointMetadata>> GetMetadatasWithEnabledHeartbeat() =>
@@ -115,22 +165,37 @@ internal sealed partial class CosmosDbEndpointMetadataStore : IEndpointMetadataS
     public async Task EnableHeartbeatOnEndpoint(string endpointId, bool enable)
     {
         var container = await _getMetadataContainer();
+        var partitionKey = new PartitionKey(endpointId);
         var patchOperations = new List<PatchOperation>
         {
             PatchOperation.Set("/IsHeartbeatEnabled", enable),
         };
 
-        try
+        for (var attempt = 1; ; attempt++)
         {
-            await container.PatchItemAsync<EndpointMetadata>(endpointId, new PartitionKey(endpointId), patchOperations);
-        }
-        catch (CosmosException e) when (e.StatusCode == HttpStatusCode.NotFound)
-        {
-            await SetEndpointMetadata(new EndpointMetadata
+            try
             {
-                EndpointId = endpointId,
-                IsHeartbeatEnabled = enable,
-            });
+                await container.PatchItemAsync<EndpointMetadata>(endpointId, partitionKey, patchOperations);
+                return;
+            }
+            catch (CosmosException e) when (e.StatusCode == HttpStatusCode.NotFound)
+            {
+                try
+                {
+                    await container.CreateItemAsync(
+                        new EndpointMetadata
+                        {
+                            EndpointId = endpointId,
+                            IsHeartbeatEnabled = enable,
+                        },
+                        partitionKey);
+                    return;
+                }
+                catch (CosmosException createEx) when (createEx.StatusCode == HttpStatusCode.Conflict && attempt < MaxConditionalWriteAttempts)
+                {
+                    // Another writer created the document in between; loop back to patch it.
+                }
+            }
         }
     }
 
@@ -139,42 +204,55 @@ internal sealed partial class CosmosDbEndpointMetadataStore : IEndpointMetadataS
         ArgumentNullException.ThrowIfNull(heartbeat);
 
         var container = await _getMetadataContainer();
-        var metadata = await GetEndpointMetadata(endpointId) ?? new EndpointMetadata { EndpointId = endpointId };
-        metadata.Heartbeats ??= new List<Heartbeat>();
+        var partitionKey = new PartitionKey(endpointId);
 
-        // Keyed by MessageId so the Pending probe and the answer that settles it
-        // share one row instead of accumulating a duplicate.
-        var existing = metadata.Heartbeats.Find(h => h.MessageId == heartbeat.MessageId);
-        if (existing != null)
+        for (var attempt = 1; ; attempt++)
         {
-            existing.StartTime = heartbeat.StartTime;
-            existing.ReceivedTime = heartbeat.ReceivedTime;
-            existing.EndTime = heartbeat.EndTime;
-            existing.SdkVersion = heartbeat.SdkVersion;
-            existing.EndpointHeartbeatStatus = heartbeat.EndpointHeartbeatStatus;
-            if (heartbeat.IntervalSeconds > 0)
+            var existingMetadata = await GetEndpointMetadata(endpointId);
+            var expectedRevision = existingMetadata?.Revision;
+            var metadata = existingMetadata ?? new EndpointMetadata { EndpointId = endpointId };
+            metadata.Heartbeats ??= new List<Heartbeat>();
+
+            // Keyed by MessageId so the Pending probe and the answer that settles it
+            // share one row instead of accumulating a duplicate.
+            var existing = metadata.Heartbeats.Find(h => h.MessageId == heartbeat.MessageId);
+            if (existing != null)
             {
-                existing.IntervalSeconds = heartbeat.IntervalSeconds;
+                existing.StartTime = heartbeat.StartTime;
+                existing.ReceivedTime = heartbeat.ReceivedTime;
+                existing.EndTime = heartbeat.EndTime;
+                existing.SdkVersion = heartbeat.SdkVersion;
+                existing.EndpointHeartbeatStatus = heartbeat.EndpointHeartbeatStatus;
+                if (heartbeat.IntervalSeconds > 0)
+                {
+                    existing.IntervalSeconds = heartbeat.IntervalSeconds;
+                }
             }
-        }
-        else
-        {
-            metadata.Heartbeats.Add(heartbeat);
-        }
+            else
+            {
+                metadata.Heartbeats.Add(heartbeat);
+            }
 
-        metadata.Heartbeats = HeartbeatRollup.Prune(metadata.Heartbeats);
-        HeartbeatRollup.Apply(metadata);
+            metadata.Heartbeats = HeartbeatRollup.Prune(metadata.Heartbeats);
+            HeartbeatRollup.Apply(metadata);
 
-        try
-        {
-            var response = await container.UpsertItemAsync(metadata, new PartitionKey(endpointId));
-            LogCosmosUpsertResponseHeartbeatUpsertId(_logger, endpointId, response.StatusCode);
-            return true;
-        }
-        catch (CosmosException e)
-        {
-            LogCosmosUpsertErrorHeartbeatUpsertId(_logger, e, endpointId, e.StatusCode);
-            throw;
+            try
+            {
+                var response = expectedRevision is null
+                    ? await container.CreateItemAsync(metadata, partitionKey)
+                    : await container.ReplaceItemAsync(metadata, endpointId, partitionKey, new ItemRequestOptions { IfMatchEtag = expectedRevision });
+                LogCosmosUpsertResponseHeartbeatUpsertId(_logger, endpointId, response.StatusCode);
+                return true;
+            }
+            catch (CosmosException e) when (e.StatusCode is HttpStatusCode.PreconditionFailed or HttpStatusCode.Conflict && attempt < MaxConditionalWriteAttempts)
+            {
+                // Concurrent update to the metadata document; re-read and re-apply.
+            }
+            catch (CosmosException e)
+            {
+                LogCosmosUpsertErrorHeartbeatUpsertId(_logger, e, endpointId, e.StatusCode);
+                throw;
+            }
         }
     }
 
@@ -183,29 +261,52 @@ internal sealed partial class CosmosDbEndpointMetadataStore : IEndpointMetadataS
         var container = await _getMetadataContainer();
         var swept = new List<string>();
 
-        foreach (var metadata in await GetMetadatas())
+        foreach (var initial in await GetMetadatas())
         {
-            var timedOut = metadata.Heartbeats?
-                .Where(h => h.EndpointHeartbeatStatus == HeartbeatStatus.Pending && h.StartTime <= cutoffUtc)
-                .ToList();
-            if (timedOut is not { Count: > 0 }) continue;
-
-            foreach (var heartbeat in timedOut)
+            var metadata = initial;
+            for (var attempt = 1; ; attempt++)
             {
-                heartbeat.EndpointHeartbeatStatus = HeartbeatStatus.Off;
-            }
+                var timedOut = metadata.Heartbeats?
+                    .Where(h => h.EndpointHeartbeatStatus == HeartbeatStatus.Pending && h.StartTime <= cutoffUtc)
+                    .ToList();
+                if (timedOut is not { Count: > 0 }) break;
 
-            HeartbeatRollup.Apply(metadata);
+                foreach (var heartbeat in timedOut)
+                {
+                    heartbeat.EndpointHeartbeatStatus = HeartbeatStatus.Off;
+                }
 
-            try
-            {
-                await container.UpsertItemAsync(metadata, new PartitionKey(metadata.EndpointId));
-                swept.Add(metadata.EndpointId);
-            }
-            catch (CosmosException e)
-            {
-                LogCosmosUpsertErrorHeartbeatSweepId(_logger, e, metadata.EndpointId, e.StatusCode);
-                throw;
+                HeartbeatRollup.Apply(metadata);
+
+                try
+                {
+                    var partitionKey = new PartitionKey(metadata.EndpointId);
+                    if (metadata.Revision is null)
+                    {
+                        await container.CreateItemAsync(metadata, partitionKey);
+                    }
+                    else
+                    {
+                        await container.ReplaceItemAsync(
+                            metadata,
+                            metadata.EndpointId,
+                            partitionKey,
+                            new ItemRequestOptions { IfMatchEtag = metadata.Revision });
+                    }
+                    swept.Add(metadata.EndpointId);
+                    break;
+                }
+                catch (CosmosException e) when (e.StatusCode is HttpStatusCode.PreconditionFailed or HttpStatusCode.Conflict && attempt < MaxConditionalWriteAttempts)
+                {
+                    var refreshed = await GetEndpointMetadata(metadata.EndpointId);
+                    if (refreshed is null) break;
+                    metadata = refreshed;
+                }
+                catch (CosmosException e)
+                {
+                    LogCosmosUpsertErrorHeartbeatSweepId(_logger, e, metadata.EndpointId, e.StatusCode);
+                    throw;
+                }
             }
         }
 
