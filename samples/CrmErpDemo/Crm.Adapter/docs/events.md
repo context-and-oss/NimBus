@@ -29,10 +29,12 @@ public class CrmEndpoint : Endpoint
         Produces<CrmAccountUpdated>();
         Produces<CrmContactCreated>();
         Produces<CrmContactUpdated>();
+        Produces<CrmOrderPlaced>();        // starts the order process
 
         Consumes<ErpCustomerCreated>();
         Consumes<ErpContactCreated>();
         Consumes<ErpContactUpdated>();
+        Consumes<OrderStatusChanged>();    // from the order process manager
     }
 
     public override ISystem System => new CrmSystem(); // SystemId = "Crm"
@@ -51,6 +53,7 @@ public class CrmEndpoint : Endpoint
 | `CrmAccountUpdated` | `NimBus.Core.Events.Event` | `AccountId` | [↓](#crmaccountupdated) |
 | `CrmContactCreated` | `NimBus.Core.Events.Event` | `ContactId` | [↓](#crmcontactcreated) |
 | `CrmContactUpdated` | `NimBus.Core.Events.Event` | `ContactId` | [↓](#crmcontactupdated) |
+| `CrmOrderPlaced` | `NimBus.Core.Events.Event` | `OrderId` | [↓](#order-process-messages) |
 
 ### 1.2 Consumed events (NimBus → adapter)
 
@@ -60,6 +63,7 @@ public class CrmEndpoint : Endpoint
 | `ErpCustomerUpdated` | `Crm.Adapter.Handlers.ErpCustomerUpdatedHandler` | `AccountId` | [↓](#erpcustomerupdated) |
 | `ErpContactCreated` | `Crm.Adapter.Handlers.ErpContactCreatedHandler` | `ContactId` | [↓](#erpcontactcreated) |
 | `ErpContactUpdated` | `Crm.Adapter.Handlers.ErpContactUpdatedHandler` | `ContactId` | [↓](#erpcontactupdated) |
+| `OrderStatusChanged` | `Crm.Adapter.Handlers.OrderStatusChangedHandler` | `OrderId` | [↓](#order-process-messages) |
 
 ### 1.3 Event hierarchy
 
@@ -366,6 +370,23 @@ Same shape as `ErpContactCreated` (above).
 
 ---
 
+### Order process messages
+
+**Purpose.** CRM's two messages in the order process. `Crm.Api` publishes `CrmOrderPlaced` when a user places an order; the order process manager (`OrderProcessEndpoint`) is its only consumer. The process manager publishes `OrderStatusChanged` each time the order's workflow moves on, and this adapter writes it to the order in CRM. CRM decides nothing about an order: its status is a read model.
+
+| Message | Direction | Fields |
+|---|---|---|
+| `CrmOrderPlaced` | Published by `Crm.Api` (`POST /api/orders`) | `OrderId`, `AccountId`, `ErpCustomerId?`, `Sku`, `Quantity` (1–10000), `UnitPrice`, `PlacedAt` |
+| `OrderStatusChanged` | Consumed by adapter (`OrderStatusChangedHandler`) | `OrderId`, `Status`, `InvoiceNumber?`, `Reason?`, `ChangedAt` |
+
+**Allowed values.** `Status`: `Placed`, `Reserved`, `Rejected`, `Invoiced`, `Cancelling`, `Cancelled`.
+
+**Session key.** `[SessionKey(nameof(OrderId))]` on both, so the statuses of one order arrive in order.
+
+**Schema (code):** `CrmErpDemo.Contracts.Events.CrmOrderPlaced`, `CrmErpDemo.Contracts.Events.OrderStatusChanged`.
+
+---
+
 ## 3. Mappings
 
 ### 3.1 Outbound — `Crm.Api` entity → event
@@ -467,6 +488,18 @@ Same idempotent upsert endpoint as 3.2.2, but the handler always threads the res
 | `Email` | string? | → | body `Email` | string? | Direct copy |
 | `Phone` | string? | → | body `Phone` | string? | Direct copy |
 
+#### 3.2.5 `OrderStatusChanged` → `PUT /api/orders/{orderId}/status`
+
+`Crm.Adapter/Handlers/OrderStatusChangedHandler.cs` + `Crm.Adapter/Clients/CrmApiClient.cs:SetOrderStatusAsync`. The route stores the status and publishes nothing.
+
+| Event field | Event type | → | HTTP target | Target type | Resolution |
+|---|---|---|---|---|---|
+| `OrderId` | Guid | → | URL path `{orderId}` | Guid | Direct copy |
+| `Status` | `OrderStatus` | → | body `Status` | string | Enum name |
+| `InvoiceNumber` | string? | → | body `InvoiceNumber` | string? | Direct copy |
+| `Reason` | string? | → | body `Reason` | string? | Direct copy |
+| `ChangedAt` | DateTimeOffset | → | body `ChangedAt` | DateTimeOffset | Direct copy |
+
 ---
 
 ## 4. Field-level change log
@@ -474,6 +507,7 @@ Same idempotent upsert endpoint as 3.2.2, but the handler always threads the res
 | Version | Date | Event | Field | Change | Reason | PR |
 |---|---|---|---|---|---|---|
 | 0.1 | 2026-04-27 | (all) | (all) | Initial documentation snapshot | First TDD draft via `adapter-docs` skill | n/a |
+| 0.2 | 2026-12-17 | `CrmOrderPlaced`, `OrderStatusChanged` | (all) | Added | Order process showcase | n/a |
 | 0.2 | 2026-04-28 | (all) | (rename) | Origin-prefixed event-type rename | Adopted single-producer convention; `Account*`→`CrmAccount*`, `Customer*`→`ErpCustomer*`, symmetric `Contact*` split into `CrmContact*` (CRM-published) and `ErpContact*` (ERP-published). Eliminates structural possibility of cross-topic forwarding loops. | n/a |
 
 ---

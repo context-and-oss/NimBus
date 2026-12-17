@@ -263,7 +263,7 @@ footer code { font-family: var(--font-mono); font-size: 12px; }
   <header>
     <div class="eyebrow">NimBus reference implementation · samples/CrmErpDemo · <a href="docs/reference-implementation">Read the guide</a></div>
     <h1>CRM <span class="arrow">⇄</span> ERP on NimBus</h1>
-    <p class="lede">Two business systems keep accounts, customers and contacts in sync through Azure Service Bus. NimBus provides the topology, session ordering, the outbox and inbox, and the Resolver that records every message so an operator can see, resubmit or skip it in nimbus-ops.</p>
+    <p class="lede">Two business systems keep accounts, customers and contacts in sync through Azure Service Bus, and a process manager drives each sales order through both. NimBus provides the topology, session ordering, the outbox and inbox, and the Resolver that records every message so an operator can see, resubmit or skip it in nimbus-ops.</p>
   </header>
 
   <div class="flows" role="group" aria-label="Trace a flow">
@@ -275,6 +275,7 @@ footer code { font-family: var(--font-mono); font-size: 12px; }
     <button class="chip" type="button" id="flow-partner" data-flow="partner" aria-pressed="false">Partner lead</button>
     <button class="chip" type="button" id="flow-agent" data-flow="agent" aria-pressed="false">Agent enrichment</button>
     <button class="chip" type="button" id="flow-routing" data-flow="routing" aria-pressed="false">Regional routing</button>
+    <button class="chip" type="button" id="flow-order" data-flow="order" aria-pressed="false">Order process</button>
   </div>
 
   <figure class="diagram">
@@ -319,6 +320,10 @@ footer code { font-family: var(--font-mono); font-size: 12px; }
           <tr><td>ErpCustomerCreated</td><td><span class="who erp">ErpEndpoint</span></td><td>CrmEndpoint, DataPlatformEndpoint</td><td><code>AccountId</code></td></tr>
           <tr><td>ErpCustomerUpdated, ErpCustomerDeleted</td><td><span class="who erp">ErpEndpoint</span></td><td>CrmEndpoint</td><td><code>AccountId</code></td></tr>
           <tr><td>ErpContactCreated, ErpContactUpdated, ErpContactDeleted</td><td><span class="who erp">ErpEndpoint</span></td><td>CrmEndpoint</td><td><code>ContactId</code></td></tr>
+          <tr><td>CrmOrderPlaced</td><td><span class="who crm">CrmEndpoint</span></td><td>OrderProcessEndpoint</td><td><code>OrderId</code></td></tr>
+          <tr><td>ReserveOrderStock, IssueOrderInvoice, ReleaseOrderStock<span class="badge">command</span></td><td><span class="who nb">OrderProcessEndpoint</span></td><td>ErpEndpoint only</td><td><code>OrderId</code></td></tr>
+          <tr><td>ErpStockReserved, ErpStockRejected, ErpInvoiceIssued, ErpInvoiceRefused, ErpStockReleased</td><td><span class="who erp">ErpEndpoint</span></td><td>OrderProcessEndpoint</td><td><code>OrderId</code></td></tr>
+          <tr><td>OrderStatusChanged</td><td><span class="who nb">OrderProcessEndpoint</span></td><td>CrmEndpoint</td><td><code>OrderId</code></td></tr>
           <tr><td>PartnerLeadSubmitted</td><td><span class="who ext">partner-portal</span></td><td>CrmEndpoint, read from the plain <code>PartnerInbound</code> topic</td><td><code>LeadId</code></td></tr>
           <tr><td>crm.contact.enriched.v1<span class="badge">dynamic</span></td><td><span class="who nb">AgentZoneEndpoint</span></td><td>DataPlatformEndpoint, through a dynamic forward</td><td>—</td></tr>
         </tbody>
@@ -404,7 +409,7 @@ footer code { font-family: var(--font-mono); font-size: 12px; }
 
     // CRM
     { id: 'crm-web', x: 35, y: 245, w: 200, tone: 'crm', kind: 'VITE · REACT SPA', title: 'crm-web', sub: 'CRM user interface',
-      body: 'Where a CRM user creates and edits accounts and contacts, runs a credit check against ERP, and turns the partner leads on or off.' },
+      body: 'Where a CRM user creates and edits accounts and contacts, places orders and follows each one through its process, runs a credit check against ERP, and turns the partner leads on or off.' },
     { id: 'crm-api', x: 35, y: 350, w: 200, tone: 'crm', kind: 'ASP.NET CORE', title: 'crm-api', sub: 'publishes directly',
       body: 'Owns the CRM data and publishes CRM events straight to the CrmEndpoint topic with <code>AddNimBusPublisher</code>, using the account or contact id as the session key. It also sends the <code>ErpCreditCheckRequested</code> request and the <code>PlaceCustomerOnCreditHold</code> command.' },
     { id: 'crm-db', x: 35, y: 455, w: 200, tone: 'crm', store: true, kind: 'SQL DATABASE', title: 'crm DB', sub: 'accounts · contacts · inbox',
@@ -415,7 +420,7 @@ footer code { font-family: var(--font-mono); font-size: 12px; }
 
     // ERP
     { id: 'erp-web', x: 965, y: 245, w: 200, tone: 'erp', kind: 'VITE · REACT SPA', title: 'erp-web', sub: 'ERP user interface',
-      body: 'Where an ERP user creates and edits customers and contacts, and switches the demo\'s error and handoff modes.' },
+      body: 'Where an ERP user creates and edits customers and contacts, sees the sales orders and the stock on hand, receives goods, and switches the demo\'s error and handoff modes.' },
     { id: 'erp-api', x: 965, y: 350, w: 200, tone: 'erp', kind: 'ASP.NET CORE', title: 'erp-api', sub: 'outbox + dispatcher',
       body: 'Owns the ERP data. It writes each ERP event to the SQL outbox in the same transaction as the data change and hosts the dispatcher that sends staged events to Service Bus every second.',
       facts: { Also: 'Handoff mode: a long-running import is parked as Pending and settled later through the NimBus handoff client.' } },
@@ -432,18 +437,21 @@ footer code { font-family: var(--font-mono); font-size: 12px; }
       body: 'Subscribes to AgentZoneEndpoint and parks every <code>CrmContactCreated</code> as Pending (Handoff), so an external agent can pick the work up through nimbus-ops and settle it.' },
     { id: 'hubs', x: 470, y: 772, w: 340, tone: 'demo', kind: 'NIMBUS SUBSCRIBER × 3', title: 'hub-nordic · hub-dach · hub-unrouted', sub: 'one RegionalHub project, routed by country',
       body: 'One RegionalHub project started three times, once per endpoint. The Nordic hub takes accounts in DK, SE, NO and FI; the DACH hub takes DE, AT and CH. An account from any other country reaches the unrouted hub, which dead-letters it with a reason that names the country.' },
-    { id: 'dataplatform', x: 840, y: 772, w: 210, tone: 'demo', kind: 'AZURE FUNCTIONS', title: 'dataplatform-adapter', sub: 'analytics sink · Table inbox',
-      body: 'A terminal subscriber. It logs each <code>ErpCustomerCreated</code> where a real sink would write to a lake or warehouse, and keeps its inbox receipts in Azure Table Storage.' }
+    { id: 'dataplatform', x: 830, y: 772, w: 195, tone: 'demo', kind: 'AZURE FUNCTIONS', title: 'dataplatform-adapter', sub: 'analytics sink · Table inbox',
+      body: 'A terminal subscriber. It logs each <code>ErpCustomerCreated</code> where a real sink would write to a lake or warehouse, and keeps its inbox receipts in Azure Table Storage.' },
+    { id: 'order-process', x: 1040, y: 772, w: 145, tone: 'demo', kind: '.NET WORKER', title: 'order-process', sub: 'process manager',
+      body: 'The process manager for sales orders. It keeps one workflow per order, sends ERP one command per step (<code>ReserveOrderStock</code>, <code>IssueOrderInvoice</code>, and <code>ReleaseOrderStock</code> when the invoice is refused) and publishes <code>OrderStatusChanged</code> for CRM. CRM and ERP never react to each other\'s order messages.',
+      facts: { State: 'Its own <code>orders</code> database. The workflow row, the processed message id and the outgoing messages in the SQL outbox commit in one transaction.', Ordering: 'The order id is the session key of every message, so one order is handled in order on each endpoint.', Azure: 'Pinned to one replica.' } }
   ];
 
   // Topic cards: subscriptions listed top to bottom; the session subscription sits last.
   const CARDS = [
     { id: 'topic-crm', x: 315, y: 245, w: 250, tone: 'crm', name: 'CrmEndpoint',
-      rows: [['CrmEndpoint-reply', 'request/reply'], ['ErpEndpoint', 'forward'], ['AgentZoneEndpoint', 'forward'], ['3 hub endpoints', 'forward by country'], ['Resolver', 'audit'], ['Deferred · DeferredProcessor', 'replay'], ['CrmEndpoint', 'session → crm-adapter']],
+      rows: [['CrmEndpoint-reply', 'request/reply'], ['ErpEndpoint', 'forward'], ['AgentZoneEndpoint', 'forward'], ['3 hub endpoints', 'forward by country'], ['OrderProcessEndpoint', 'forward'], ['Resolver', 'audit'], ['Deferred · DeferredProcessor', 'replay'], ['CrmEndpoint', 'session → crm-adapter']],
       body: 'Carries every event CRM publishes. Forwarding subscriptions copy each event to the topic of every endpoint that consumes it, filtered on event type and, for the hubs, on the routing key. They forward only original publishes, which is what prevents loops.',
       facts: { Deferred: 'When a session is blocked by a failure, later messages wait as Deferred. The DeferredProcessor subscription replays them once the failure is resubmitted or skipped.' } },
     { id: 'topic-erp', x: 635, y: 245, w: 250, tone: 'erp', name: 'ErpEndpoint',
-      rows: [['CrmEndpoint', 'forward'], ['DataPlatformEndpoint', 'forward'], ['PartnerPortalCapture', 'partner-portal'], ['Resolver', 'audit'], ['Deferred · DeferredProcessor', 'replay'], ['ErpEndpoint', 'session → erp-adapter']],
+      rows: [['CrmEndpoint', 'forward'], ['DataPlatformEndpoint', 'forward'], ['OrderProcessEndpoint', 'forward'], ['PartnerPortalCapture', 'partner-portal'], ['Resolver', 'audit'], ['Deferred · DeferredProcessor', 'replay'], ['ErpEndpoint', 'session → erp-adapter']],
       body: 'Carries every event ERP publishes. ERP sends them as binary-mode CloudEvents, so the plain PartnerPortalCapture subscription can hand them to a partner that has no NimBus code.' }
   ];
 
@@ -455,13 +463,17 @@ footer code { font-family: var(--font-mono); font-size: 12px; }
     { id: 'pill-dach', name: 'DachHub', sub: 'endpoint topic', body: 'The DachHubEndpoint topic. Its forwarding rule takes CRM account events whose country is DE, AT or CH.' },
     { id: 'pill-unrouted', name: 'UnroutedHub', sub: 'endpoint topic', body: 'The UnroutedHubEndpoint topic, the unmatched consumer. It receives CRM account events whose country no hub claims.' },
     { id: 'pill-dp', name: 'DataPlatform', sub: 'endpoint topic', body: 'The DataPlatformEndpoint topic. It receives ErpCustomerCreated and the enriched contact events from the Agent Zone.' }
-  ].map((p, i) => Object.assign(p, { x: 315 + i * 96.5, y: 610, w: 87.5, h: 36 }));
+  ].map((p, i) => Object.assign(p, { x: 315 + i * 96.5, y: 610, w: 87.5, h: 36 })).concat([
+    // Sits between the two topics it exchanges messages with, not in the row of one-way consumers.
+    { id: 'pill-order', name: 'OrderProcess', sub: 'endpoint topic', x: 700, y: 513, w: 87.5, h: 36,
+      body: 'The OrderProcessEndpoint topic. Forwarding subscriptions copy <code>CrmOrderPlaced</code> and ERP\'s stock and invoice answers to it. Its own forwarding subscriptions copy the three order commands to the ErpEndpoint topic and <code>OrderStatusChanged</code> to the CrmEndpoint topic.' }
+  ]);
 
   const EDGES = [
     { id: 'e-web-api-crm', tone: 'crm', d: ['M135 309 V350'], ends: ['crm-web', 'crm-api'] },
     { id: 'e-api-db-crm', tone: 'crm', d: ['M135 414 V455'], ends: ['crm-api', 'crm-db'] },
     { id: 'e-api-topic-crm', tone: 'crm', d: ['M235 372 H315'], ends: ['crm-api', 'topic-crm'] },
-    { id: 'e-session-crm', tone: 'crm', d: ['M315 453 H287 V612 H235'], ends: ['topic-crm', 'crm-adapter'] },
+    { id: 'e-session-crm', tone: 'crm', d: ['M315 477 H287 V612 H235'], ends: ['topic-crm', 'crm-adapter'] },
     { id: 'e-adapter-api-crm', tone: 'crm', d: ['M35 625 H22 V400 H35'], ends: ['crm-adapter', 'crm-api'] },
     { id: 'e-adapter-db-crm', tone: 'crm', d: ['M135 596 V519'], ends: ['crm-adapter', 'crm-db'] },
     { id: 'e-inbound-crm', tone: 'ext', d: ['M315 640 H235'], ends: ['pill-partner', 'crm-adapter'] },
@@ -469,19 +481,22 @@ footer code { font-family: var(--font-mono); font-size: 12px; }
     { id: 'e-web-api-erp', tone: 'erp', d: ['M1065 309 V350'], ends: ['erp-web', 'erp-api'] },
     { id: 'e-api-db-erp', tone: 'erp', d: ['M1065 414 V455'], ends: ['erp-api', 'erp-db'] },
     { id: 'e-api-topic-erp', tone: 'erp', d: ['M965 372 H885'], ends: ['erp-api', 'topic-erp'] },
-    { id: 'e-session-erp', tone: 'erp', d: ['M885 429 H913 V612 H965'], ends: ['topic-erp', 'erp-adapter'] },
+    { id: 'e-session-erp', tone: 'erp', d: ['M885 453 H913 V612 H965'], ends: ['topic-erp', 'erp-adapter'] },
     { id: 'e-adapter-api-erp', tone: 'erp', d: ['M1165 625 H1178 V400 H1165'], ends: ['erp-adapter', 'erp-api'] },
 
     { id: 'e-fwd-crm-erp', tone: 'fwd', d: ['M565 262 H635'], ends: ['topic-crm', 'topic-erp'] },
     { id: 'e-fwd-erp-crm', tone: 'fwd', d: ['M635 280 H565'], ends: ['topic-erp', 'topic-crm'] },
-    { id: 'e-fwd-agent', tone: 'fwd', d: ['M440 473 V585 H455.25 V610'], ends: ['topic-crm', 'pill-agent'] },
-    { id: 'e-fwd-hubs', tone: 'fwd', d: ['M440 473 V585 H744.75 V610', 'M551.75 585 V610', 'M648.25 585 V610'], ends: ['topic-crm', 'pill-nordic', 'pill-dach', 'pill-unrouted'] },
-    { id: 'e-fwd-dp', tone: 'fwd', d: ['M841.25 449 V610'], ends: ['topic-erp', 'pill-dp'] },
+    { id: 'e-fwd-agent', tone: 'fwd', d: ['M440 497 V585 H455.25 V610'], ends: ['topic-crm', 'pill-agent'] },
+    { id: 'e-fwd-hubs', tone: 'fwd', d: ['M440 497 V585 H744.75 V610', 'M551.75 585 V610', 'M648.25 585 V610'], ends: ['topic-crm', 'pill-nordic', 'pill-dach', 'pill-unrouted'] },
+    { id: 'e-fwd-dp', tone: 'fwd', d: ['M841.25 473 V610'], ends: ['topic-erp', 'pill-dp'] },
+    { id: 'e-fwd-order-crm', tone: 'fwd', d: ['M565 405 H600 V531 H700'], ends: ['topic-crm', 'pill-order'], both: true },
+    { id: 'e-fwd-order-erp', tone: 'fwd', d: ['M743.75 473 V513'], ends: ['topic-erp', 'pill-order'], both: true },
 
     { id: 'e-pill-partner', tone: 'ext', d: ['M125 772 V680 H358.75 V646'], ends: ['partner', 'pill-partner'] },
     { id: 'e-pill-agent', tone: 'demo', d: ['M455.25 646 V690 H345 V772'], ends: ['pill-agent', 'agent-zone'] },
     { id: 'e-pill-hubs', tone: 'demo', d: ['M551.75 646 V772', 'M648.25 646 V772', 'M744.75 646 V772'], ends: ['pill-nordic', 'pill-dach', 'pill-unrouted', 'hubs'] },
-    { id: 'e-pill-dp', tone: 'demo', d: ['M841.25 646 V712 H945 V772'], ends: ['pill-dp', 'dataplatform'] },
+    { id: 'e-pill-dp', tone: 'demo', d: ['M841.25 646 V772'], ends: ['pill-dp', 'dataplatform'] },
+    { id: 'e-pill-order', tone: 'demo', d: ['M787.5 531 H895 V750 H1112 V772'], ends: ['pill-order', 'order-process'], both: true },
 
     { id: 'e-resolver', tone: 'nb', d: ['M397.5 195 V142'], ends: ['resolver', 'topic-crm', 'topic-erp'] },
     { id: 'e-ops-sb', tone: 'nb', d: ['M599.5 142 V195'], ends: ['nimbus-ops', 'topic-crm', 'topic-erp'] },
@@ -578,6 +593,19 @@ footer code { font-family: var(--font-mono); font-size: 12px; }
         '<code>CrmAccountCreated</code> and <code>CrmAccountUpdated</code> carry the account\'s country code as a routing key.',
         'The hub forwarding rules filter on it: DK, SE, NO and FI go to NordicHubEndpoint; DE, AT and CH go to DachHubEndpoint.',
         'An account in any other country goes to UnroutedHubEndpoint, which dead-letters it with a reason that names the country.'
+      ] },
+    'order': {
+      title: 'Order process',
+      intro: 'A process manager owns each sales order: it tells ERP what to do next and reacts to the answer. Every message is on the session keyed by the order id.',
+      nodes: ['crm-web', 'crm-api', 'crm-db', 'topic-crm', 'pill-order', 'order-process', 'topic-erp', 'erp-adapter', 'erp-api', 'erp-db', 'crm-adapter'],
+      edges: ['e-web-api-crm', 'e-api-db-crm', 'e-api-topic-crm', 'e-fwd-order-crm', 'e-pill-order', 'e-fwd-order-erp', 'e-session-erp', 'e-adapter-api-erp', 'e-api-db-erp', 'e-api-topic-erp', 'e-session-crm', 'e-adapter-api-crm'],
+      steps: [
+        'A CRM user places an order in crm-web. crm-api saves it and publishes <code>CrmOrderPlaced</code>.',
+        'order-process starts a workflow for the order and sends ERP the <code>ReserveOrderStock</code> command. The workflow row, the processed message id and the outgoing command commit in one SQL transaction.',
+        'erp-adapter calls erp-api, which takes the stock and answers <code>ErpStockReserved</code>, or answers <code>ErpStockRejected</code> when too little is on hand. A rejection ends the order.',
+        'On <code>ErpStockReserved</code> the process manager sends <code>IssueOrderInvoice</code>. ERP answers <code>ErpInvoiceIssued</code> with the invoice number, and the order is done.',
+        'When the customer is on credit hold, ERP answers <code>ErpInvoiceRefused</code>. The process manager compensates: it sends <code>ReleaseOrderStock</code>, and cancels the order once ERP answers <code>ErpStockReleased</code>.',
+        'At each step the process manager publishes <code>OrderStatusChanged</code>, which crm-adapter writes to the order in CRM.'
       ] }
   };
 

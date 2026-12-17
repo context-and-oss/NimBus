@@ -46,6 +46,7 @@ Bridge from NimBus to the CRM API on the `CrmEndpoint` topic: apply ERP-originat
    - `ErpCustomerCreated` (from ERP) → `ErpCustomerCreatedHandler`. If `Origin=Crm`: `POST /api/accounts/{id}/link-erp`. If `Origin=Erp`: `PUT /api/accounts/external/{erpCustomerId}`.
    - `ErpContactCreated` (from ERP) → `ErpContactCreatedHandler` → `PUT /api/contacts/upsert/{contactId}`.
    - `ErpContactUpdated` (from ERP) → `ErpContactUpdatedHandler` → `PUT /api/contacts/upsert/{contactId}`.
+   - `OrderStatusChanged` (from the order process manager) → `OrderStatusChangedHandler` → `PUT /api/orders/{orderId}/status` (see §6.3).
 3. **Deferred-message replay.** Run `DeferredProcessorService` against `CrmEndpoint/deferredprocessor` (sessions OFF) — replays deferred messages in FIFO once a session is unblocked.
 
 ### 1.4 Versioning  <!-- [MIXED] -->
@@ -214,6 +215,7 @@ See [`events.md`](./events.md) for field-level event schemas and full mapping ta
 | `ErpCustomerCreated` | `ErpCustomerCreatedHandler` (`Crm.Adapter/Handlers`) | Branch on `Origin`: `Crm` → `POST link-erp`; `Erp` → `PUT account/external/{id}` | Round-trip ack of `CrmAccountCreated` or originating ERP customer |
 | `ErpContactCreated` | `ErpContactCreatedHandler` (`Crm.Adapter/Handlers`) | `PUT /api/contacts/upsert/{ContactId}` | Idempotent on `ContactId` |
 | `ErpContactUpdated` | `ErpContactUpdatedHandler` (`Crm.Adapter/Handlers`) | `PUT /api/contacts/upsert/{ContactId}` | Idempotent on `ContactId` |
+| `OrderStatusChanged` | `OrderStatusChangedHandler` (`Crm.Adapter/Handlers`) | `PUT /api/orders/{OrderId}/status` | Stores the status the order process manager reports; publishes nothing |
 
 ### 3.2 Published events (CRM → NimBus, direct from `Crm.Api`)  <!-- [AUTO] -->
 
@@ -548,6 +550,15 @@ sequenceDiagram
 
 Documented as a branch of §5 (`ErpCustomerCreatedHandler` when `Origin = CustomerOrigin.Erp`). The handler calls `PUT /api/accounts/external/{erpCustomerId}` to upsert an Account row. Idempotent on `ErpCustomerId`.
 
+### 6.3 Order status from the order process manager
+
+- **Trigger.** `Crm.Api` publishes `CrmOrderPlaced` when a user places an order (`POST /api/orders`). The order process manager (`samples/CrmErpDemo/OrderProcess`, endpoint `OrderProcessEndpoint`) drives the order through ERP and publishes `OrderStatusChanged` at each step.
+- **Events.** `OrderStatusChanged` (consumed) — see [`events.md`](./events.md). `CrmOrderPlaced` is published by `Crm.Api`, not by this adapter.
+- **Handling.** `OrderStatusChangedHandler` calls `PUT /api/orders/{orderId}/status` with the status, the invoice number and the reason. The route stores them and publishes nothing: the order's status in CRM is a read model, and CRM decides nothing about the order.
+- **Ordering.** Session key `OrderId`, so a later status never overtakes an earlier one, also when an earlier one failed and waits for an operator.
+
+*Source: `Crm.Adapter/Handlers/OrderStatusChangedHandler.cs`, `Crm.Api/Endpoints/OrderEndpoints.cs`.*
+
 ---
 
 ## 7. Non-functional requirements (adapter-level)  <!-- [HUMAN] -->
@@ -673,6 +684,7 @@ Design-level risks that affect how the adapter behaves under load, drift, or ope
 | Version | Date | Change | Author |
 |---|---|---|---|
 | 0.1 | 2026-04-27 | Initial draft via `adapter-docs` skill (generate-from-code mode) | Claude / Alvin Kaule |
+| 0.2 | 2026-12-17 | Added the order status handler (§1.3, §3.1, §6.3) | Claude / Alvin Kaule |
 
 ---
 
