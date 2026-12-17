@@ -92,7 +92,7 @@ public sealed partial class OperatorMessageTools
 
     /// <summary>Health of one endpoint.</summary>
     [McpServerTool(Name = "nimbus_get_endpoint", Title = "NimBus endpoint health", ReadOnly = true, Idempotent = true, Destructive = false, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Message counts by status, the oldest failure, subscription status and any active Monitor acknowledgement for one endpoint you can read, and its ownership: the owner, team and technical contacts, the source system it integrates, the adapter's repository (where adapter defects are filed) and the issue tracker's link template. Ownership is null when none is recorded; without a repositoryUrl, adapter faults go to a person.")]
+    [Description("Message counts by status, the oldest failure, subscription status and any active Monitor acknowledgement for one endpoint you can read, and its ownership: the owner, team and technical contacts, the source system it integrates, the adapter's repository (where adapter defects are filed), the issue tracker's link template, record bindings, correction settings, approval expiry and ownershipVersion for nimbus_set_endpoint_ownership. Ownership is null only when storage cannot be read; without a repositoryUrl, adapter faults go to a person.")]
     public async Task<EndpointHealthResult> GetEndpointAsync(
         [Description("Endpoint id, as returned by nimbus_list_endpoints.")] string endpointId)
     {
@@ -123,19 +123,22 @@ public sealed partial class OperatorMessageTools
             return null;
         }
 
-        if (metadata is null)
-            return null;
-
-        return new EndpointOwnership(
-            metadata.EndpointOwner,
-            metadata.EndpointOwnerTeam,
-            metadata.EndpointOwnerEmail,
-            (metadata.TechnicalContacts ?? []).Select(c => new TechnicalContactInfo(c.Name, c.Email)).ToList(),
-            metadata.SourceSystem,
-            metadata.RepositoryUrl,
-            metadata.TicketLinkTemplate,
-            metadata.AdapterMcpUrl);
+        return ToOwnership(metadata);
     }
+
+    internal static EndpointOwnership ToOwnership(NimBus.MessageStore.States.EndpointMetadata? metadata) => new(
+        metadata?.EndpointOwner,
+        metadata?.EndpointOwnerTeam,
+        metadata?.EndpointOwnerEmail,
+        (metadata?.TechnicalContacts ?? []).Select(c => new TechnicalContactInfo(c.Name, c.Email)).ToList(),
+        metadata?.SourceSystem,
+        metadata?.RepositoryUrl,
+        metadata?.TicketLinkTemplate,
+        metadata?.AdapterMcpUrl,
+        EndpointOwnershipEditor.Version(metadata),
+        (metadata?.RecordBindings ?? []).Select(b => new EndpointRecordBindingInfo(b.EventTypeId, b.PayloadPath, b.Entity)).ToList(),
+        (metadata?.CorrectionSettings ?? []).Select(s => new EndpointCorrectionSettingInfo(s.EventTypeId, s.PayloadPath, s.EvidenceRecordPath, s.EvidenceField)).ToList(),
+        metadata?.ApprovalExpiryHours);
 
     /// <summary>Tracked messages on one endpoint.</summary>
     [McpServerTool(Name = "nimbus_find_messages", Title = "Find NimBus messages", ReadOnly = true, Idempotent = true, Destructive = false, OpenWorld = false, UseStructuredContent = true)]
@@ -498,7 +501,7 @@ public sealed record OverviewResult(
 /// <param name="Environment">The configured NimBus environment name.</param>
 /// <param name="AsOfUtc">When the result was produced.</param>
 /// <param name="Endpoint">The endpoint's health.</param>
-/// <param name="Ownership">Who owns the endpoint and where its adapter's code and tracker live; null when nothing is recorded.</param>
+/// <param name="Ownership">Who owns the endpoint and where its adapter's code and tracker live; empty with the canonical empty-record ownershipVersion when nothing is recorded yet, and null only when storage could not be read.</param>
 public sealed record EndpointHealthResult(string? Environment, DateTimeOffset AsOfUtc, EndpointHealth Endpoint, EndpointOwnership? Ownership = null);
 
 /// <summary>An endpoint's ownership and code location, as an Owner recorded it.</summary>
@@ -510,9 +513,30 @@ public sealed record EndpointHealthResult(string? Environment, DateTimeOffset As
 /// <param name="RepositoryUrl">The adapter's repository: file adapter defects here, never in the NimBus repository.</param>
 /// <param name="TicketLinkTemplate">The issue tracker's link, with {ticketId} where the ticket id goes.</param>
 /// <param name="AdapterMcpUrl">The read-only MCP server the endpoint's adapter serves. Connect to it directly, with a token for the adapter resource, never a NimBus token.</param>
+/// <param name="OwnershipVersion">Canonical version hash of this ownership record, for nimbus_set_endpoint_ownership.</param>
+/// <param name="RecordBindings">Record bindings mapping event payloads to business entities.</param>
+/// <param name="CorrectionSettings">Correctable payload fields linked to evidence records.</param>
+/// <param name="ApprovalExpiryHours">Hours before an approval request expires; null uses the platform default.</param>
 public sealed record EndpointOwnership(
     string? Owner, string? Team, string? Email, IReadOnlyList<TechnicalContactInfo> TechnicalContacts,
-    string? SourceSystem, string? RepositoryUrl, string? TicketLinkTemplate, string? AdapterMcpUrl = null);
+    string? SourceSystem, string? RepositoryUrl, string? TicketLinkTemplate, string? AdapterMcpUrl = null,
+    string? OwnershipVersion = null,
+    IReadOnlyList<EndpointRecordBindingInfo>? RecordBindings = null,
+    IReadOnlyList<EndpointCorrectionSettingInfo>? CorrectionSettings = null,
+    int? ApprovalExpiryHours = null);
+
+/// <summary>A record binding mapping an event payload path to a business entity.</summary>
+/// <param name="EventTypeId">Event type id.</param>
+/// <param name="PayloadPath">JSON path in the event payload.</param>
+/// <param name="Entity">Business entity name.</param>
+public sealed record EndpointRecordBindingInfo(string? EventTypeId, string? PayloadPath, string? Entity);
+
+/// <summary>A correctable payload field linked to an evidence record.</summary>
+/// <param name="EventTypeId">Event type id.</param>
+/// <param name="PayloadPath">JSON path in the event payload.</param>
+/// <param name="EvidenceRecordPath">Path to the evidence record.</param>
+/// <param name="EvidenceField">Field name in the evidence record.</param>
+public sealed record EndpointCorrectionSettingInfo(string? EventTypeId, string? PayloadPath, string? EvidenceRecordPath, string? EvidenceField);
 
 /// <summary>A technical contact.</summary>
 /// <param name="Name">Name.</param>

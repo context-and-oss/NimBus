@@ -11,8 +11,9 @@ payload. It applies the same authorization, redaction and audit as the Web UI.
 - **Transport:** Streamable HTTP, stateless, protocol revisions up to 2026-07-28
   (`ModelContextProtocol.AspNetCore`).
 - **Access:** read tools for every caller with the observe permission. Tools that change a message
-  are for interactive, delegated callers only (see [Changing messages](#changing-messages)). There
-  are no administrative tools.
+  are for interactive, delegated callers only (see [Changing messages](#changing-messages)). The
+  only configuration tools are endpoint ownership and webhook alert subscriptions, for an endpoint
+  Owner's own agent; access, policy and keys stay in the Web UI.
 
 The endpoint is off unless it is enabled. It replaces the earlier stdio server `NimBus.Mcp`
 (see [Migrating from NimBus.Mcp](#migrating-from-nimbusmcp)).
@@ -25,7 +26,7 @@ The endpoint is off unless it is enabled. It replaces the earlier stdio server `
 | `nimbus_list_endpoints` | Readable endpoints with the event types each produces and consumes | Endpoint Reader |
 | `nimbus_get_overview` | Counts by status, oldest failure and Monitor acknowledgements across readable endpoints | Endpoint Reader |
 | `nimbus_get_worklist` | "What needs me?": open failed and dead-lettered messages grouped by endpoint, event type and error pattern, each with the newest open message, the sessions it blocks, its saved classification, a shared ticket and [options](#options-in-results); and the [alert rules](notifications.md#alert-rules-alerts-tab) firing on the same endpoints, with their condition in words | Endpoint Reader |
-| `nimbus_get_endpoint` | The same for one endpoint, with its ownership: owner, team, contacts, source system, adapter repository, ticket link and the adapter's MCP address | Endpoint Reader |
+| `nimbus_get_endpoint` | The same for one endpoint, with its ownership: owner, team, contacts, source system, adapter repository, ticket link, adapter MCP address, record bindings, correction settings, approval expiry and `ownershipVersion` | Endpoint Reader |
 | `nimbus_find_messages` | Tracked messages on one endpoint, filtered by status, event type, session, event id and time. With `includeClassification`, whether each failed message's latest attempt is classified, and how | Endpoint Reader |
 | `nimbus_get_message` | Status, latest attempt, latest error, Web UI link, `messageVersion` and the `eligibleActions` you may take; the payload only with `includePayload=true` | Endpoint Reader; payloads also need PiiReader (and, with Entra, the `nimbus.payload.read` scope) |
 | `nimbus_get_message_history` | Processing attempts and log entries of one message | Endpoint Reader |
@@ -48,6 +49,10 @@ The endpoint is off unless it is enabled. It replaces the earlier stdio server `
 | `nimbus_record_classification` | Records your answers to the question set for one failed attempt. NimBus composes the guidance. Advisory, changes no message | `nimbus.classify` (workloads: the `Nimbus.Workload.Classify` app role) and endpoint Contributor; classification recordable |
 | `nimbus_request_approval` | Files an [approval request](#approval-requests): the fields of a failed message you believe are wrong, for a person to correct and approve. Changes no message | `nimbus.edit` (workloads: the `Nimbus.Workload.RequestApproval` app role, while an Owner allows it) and endpoint Contributor |
 | `nimbus_get_approval` | The state of an approval request, its expiry, the reviewer's note and the resubmit's `operationId`, by its `requestId` or by the `idempotencyKey` you filed it with | Endpoint Reader |
+| `nimbus_set_endpoint_ownership` | Updates an endpoint's ownership record by partial merge (omitted keeps stored, `null` clears, list replaces whole list), guarded by `ownershipVersion` from `nimbus_get_endpoint` | Delegated `nimbus.setup`, endpoint Owner (or site Owner) and **Set up endpoints** switch; never a workload |
+| `nimbus_subscribe_endpoint_alerts` | Subscribes an HTTPS webhook under a configured `BearerTokens` prefix to an endpoint's alerts. Idempotent by trimmed URL; never returns a signing secret | Delegated `nimbus.setup`, endpoint Owner (or site Owner), `SigningKey` configured and **Set up endpoints** switch; never a workload |
+| `nimbus_unsubscribe_endpoint_alerts` | Removes an alert subscription (any type) on an endpoint, by its author or a site Owner. Repeating for an already-gone id returns `removed: false` | Delegated `nimbus.setup`, endpoint Owner (or site Owner) and **Set up endpoints** switch; never a workload |
+| `nimbus_list_endpoint_alert_subscriptions` | Lists all alert subscriptions on an endpoint, omitting payload filters and marking each webhook's `authentication` (`entra` or `signature`). Takes no mutation permit | Delegated `nimbus.setup`, endpoint Owner (or site Owner) and **Set up endpoints** switch; never a workload |
 
 Results never contain stack traces, except `nimbus_get_failure_evidence` with `includeStackTrace`
 when the adapter stores one and an Owner allows it (see
@@ -304,6 +309,39 @@ filed and resubmit them after the fix:
 A workload marks messages reported with the `Nimbus.Workload.Annotate` app role while the Owner's **Workloads
 may mark messages reported** switch is on.
 
+## Setting up an endpoint
+
+An endpoint Owner's own agent can onboard an endpoint — recording its ownership and subscribing an
+operations agent's wake-up webhook — once a site Owner turns on **Set up endpoints** in
+[Settings → MCP access](#managing-access-in-the-webapp). Setup tools require a delegated token with
+the `nimbus.setup` scope and Owner on the endpoint (or site Owner). Workloads and MCP agent keys
+can never call them.
+
+1. **Check capabilities.** Call `nimbus_get_capabilities`. When you may set up at least one
+   endpoint, `permittedActions` includes `set_endpoint_ownership` and `manage_alert_subscriptions`,
+   and `features.alertWebhookPrefixes` lists the `BearerTokens` URL prefixes accepted for MCP
+   webhook subscriptions (prefixes only; audiences are never returned).
+2. **Read and update ownership.** Call `nimbus_get_endpoint` to read the current ownership block
+   and its `ownershipVersion` (an endpoint with no stored record returns an empty ownership block
+   with the canonical empty-record `ownershipVersion`). Show the proposed change to the person and
+   ask before calling `nimbus_set_endpoint_ownership` with `ownershipVersion`, a `reason` (1–500
+   characters), and only the fields to change: omitted fields keep their stored value, explicit
+   `null` clears a field, and a list replaces the whole list. A version mismatch answers
+   `[StaleEndpoint]` and writes nothing; a no-op returns `unchanged: true` without writing an audit
+   row. Every write is audited as `UpdateEndpointMetadata` before the store write.
+3. **Subscribe a wake-up webhook.** Show the subscription to the person and ask before calling
+   `nimbus_subscribe_endpoint_alerts` with an HTTPS `url` at or below one of
+   `features.alertWebhookPrefixes`, a fixed `frequencySeconds` (`0`, `300`, `900`, `3600`, `86400`
+   or `604800`; default `300`), optional `eventTypes` the endpoint produces or consumes, and a
+   `reason`. Repeating the call for the same URL returns the existing subscription with
+   `existing: true` and writes nothing. Use `nimbus_list_endpoint_alert_subscriptions` to inspect
+   subscriptions (with `authentication: "entra"` or `"signature"`, payload filters omitted) and
+   `nimbus_unsubscribe_endpoint_alerts` to remove one.
+4. **Verify with the receiver.** MCP never derives, stores or returns a `nbwh_…` signing secret:
+   the receiver authenticates MCP-made subscriptions by the Resolver's Entra bearer token (checking
+   issuer, audience, the Resolver's client id and app role). Trigger a test failure on the endpoint
+   and confirm the receiver accepts the `POST` with `Authorization: Bearer …`.
+
 ## Unattended resubmits
 
 A workload resubmits failed messages without a person when:
@@ -544,6 +582,7 @@ The policy covers:
 | Serve the MCP endpoint | When off, every call gets `503 [Disabled]`. The protected-resource metadata keeps working. |
 | Raw payloads, mark reported, classify, resubmit, skip | A switched-off tool is removed from `tools/list` and from `permittedActions`; a direct call gets `[PermissionDenied] … turned off by an administrator`. The read tools have no switch. |
 | Settle pending handoffs, recover deferred messages, resubmit with an edited payload | The same, for `nimbus_settle_handoff`, for `nimbus_reprocess_deferred` and `nimbus_skip_deferred_tracking`, and for `nimbus_resubmit_with_changes`. Off by default, also in a policy saved before the switches existed: nothing changes on upgrade until an Owner turns one on. |
+| Set up endpoints | The same, for `nimbus_set_endpoint_ownership`, `nimbus_subscribe_endpoint_alerts`, `nimbus_unsubscribe_endpoint_alerts` and `nimbus_list_endpoint_alert_subscriptions`. Off by default, also in a policy saved before it existed. For a person's agent with Owner on the endpoint only; never workloads or agent keys. |
 | Unattended workloads | Whether app-only (`Nimbus.Workload.Observe`) tokens are accepted for the read tools. |
 | Classify failures, Agents column | Whether workloads with the `Nimbus.Workload.Classify` app role may call `nimbus_record_classification`. Off by default; effective only while workload tokens are accepted and **Classify failures** is on. |
 | Mark reported, Agents column | Whether workloads with the `Nimbus.Workload.Annotate` app role may call `nimbus_set_message_reported`. Off by default. |
@@ -726,7 +765,13 @@ In the tenant that signs in your operators:
      `nimbus_resubmit_with_changes`. Add them only if operators' agents should recover handoffs and
      deferred messages or edit payloads. Each only adds to the Contributor role (and, for
      `nimbus.edit`, PiiReader), and each tool also needs its switch in
-     [Settings → MCP access](#managing-access-in-the-webapp). If you leave any scope out, list the
+     [Settings → MCP access](#managing-access-in-the-webapp).
+   - `nimbus.setup` (optional): use `nimbus_set_endpoint_ownership`,
+     `nimbus_subscribe_endpoint_alerts`, `nimbus_unsubscribe_endpoint_alerts` and
+     `nimbus_list_endpoint_alert_subscriptions`. Only adds to the Owner role on the endpoint (or
+     site Owner), never has a workload app role, and also needs **Set up endpoints** in
+     [Settings → MCP access](#managing-access-in-the-webapp).
+   - If you leave any scope out, list the
      ones the registration does define in `NimBus__Mcp__Entra__Scopes`
      ([step 2](#2-configure-the-webapp)). MCP clients ask Entra for every scope NimBus advertises,
      and Entra refuses a sign-in that asks for a scope the registration lacks (`AADSTS650053`).
@@ -787,7 +832,7 @@ Set these app settings on the management WebApp:
 | `NimBus__Mcp__Entra__ClientId` | The MCP resource's client id from step 1.1, not a client from step 1.7 |
 | `NimBus__Mcp__Entra__ApplicationIdUri` | Only if you changed it from `api://<client-id>`. The scopes' identifier, not the endpoint URL from step 1.3 |
 | `NimBus__Mcp__Entra__Instance` | Only for a sovereign cloud; default `https://login.microsoftonline.com/` |
-| `NimBus__Mcp__Entra__Scopes__0`, `__1`, ... | Only when the registration defines fewer than all nine scopes: the short names it defines, for example `nimbus.observe`, `nimbus.resubmit`. Must include `nimbus.observe`. NimBus advertises only these and names them in the `401` challenge, so clients ask for nothing the registration lacks. List only `nimbus.observe` for a read-only endpoint. An unknown or blank entry stops the WebApp from starting |
+| `NimBus__Mcp__Entra__Scopes__0`, `__1`, ... | Only when the registration defines fewer than all ten scopes: the short names it defines, for example `nimbus.observe`, `nimbus.resubmit`. Must include `nimbus.observe`. NimBus advertises only these and names them in the `401` challenge, so clients ask for nothing the registration lacks. List only `nimbus.observe` for a read-only endpoint. An unknown or blank entry stops the WebApp from starting |
 | `NimBus__Mcp__AllowedOrigins__0` | Only for browser-based MCP clients: their origin |
 | `NimBus__Mcp__MaxDeferredReprocess` | Only to change it: the most deferred messages one `nimbus_reprocess_deferred` may request. Default 200 |
 | `NimBus__Mcp__AgentKeys__Enabled` | Only for hosted agents that connect with an agent API key: `true` lets `/mcp` accept MCP keys. Default false ([Agent API keys on /mcp](#agent-api-keys-on-mcp)) |
@@ -803,7 +848,7 @@ keys, rather than serving an unauthenticated endpoint.
 ### 3. Verify
 
 - `GET https://<webapp>/.well-known/oauth-protected-resource/mcp` returns the resource metadata:
-  the authorization server and the scopes it accepts: all nine, or the ones in
+  the authorization server and the scopes it accepts: all ten, or the ones in
   `NimBus__Mcp__Entra__Scopes`.
 - `POST https://<webapp>/mcp` without a token returns `401` with a `WWW-Authenticate` header that
   points at that metadata (`resource_metadata`) and names the same scopes (`scope`).
@@ -851,6 +896,7 @@ Tool errors start with a code in brackets. What to do about each:
 | `[EndpointNotFound]`, `[MessageNotFound]` | Missing, or not readable by you; the two look the same on purpose. Check the id with `nimbus_list_endpoints` or `nimbus_get_worklist` |
 | `[PermissionDenied]` | Your role, scope or the access policy doesn't allow it. Don't retry; ask a site Owner, or sign in again after a scope was added |
 | `[StaleMessage]` | The message changed since it was read, or the action token expired. Nothing was sent. Read it again and confirm again |
+| `[StaleEndpoint]` | The endpoint's ownership changed since it was read. Nothing was written. Read it again with `nimbus_get_endpoint` and confirm again |
 | `[ActionNotAllowed]` | Its state doesn't allow the action, or a workload's budget or per-message cap is used up. Hand it to a person |
 | `[OutcomeUnknown]` | The send may or may not have reached Service Bus. Read the operation; never resend it. A person decides in the Web UI |
 | `[RateLimited]` | Too many changes in the window. Wait and try again |

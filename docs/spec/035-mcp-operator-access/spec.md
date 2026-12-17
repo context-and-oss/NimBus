@@ -14,6 +14,10 @@ Phase 3 (Complete) is implemented (2026-11-15) per the
 not run. Design: rev 2, 2026-09-25. Site Owners manage MCP access
 from the WebApp (turn it off, switch tools off, restrict people, clients and endpoints) per
 [Spec 037](../037-mcp-admin-access/spec.md).
+2026-12-17: [Spec 058](../058-mcp-endpoint-setup/spec.md) lifts decision 5 ("Operator tools only" /
+no administrative surface) for Owner-level endpoint ownership and bearer-authenticated webhook
+alert subscriptions only (`nimbus.setup`, delegated callers only). Access control, policy, keys and
+deployment settings remain Web UI only.
 
 The interactive design is in [design.html](design.html). It covers the architecture, the 21-tool
 catalog, a recovery walkthrough, the security model, delivery phases and the code it is based on.

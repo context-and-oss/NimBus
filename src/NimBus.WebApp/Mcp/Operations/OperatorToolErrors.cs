@@ -51,6 +51,10 @@ public static class OperatorToolErrors
     public static McpException StaleRequest(string detail)
         => new($"[StaleMessage] {detail} Nothing was filed. Read the message and its failure evidence again.");
 
+    /// <summary>The endpoint's ownership changed since the caller read it. Nothing was written.</summary>
+    public static McpException StaleEndpoint(string detail)
+        => new($"[StaleEndpoint] {detail} Nothing was written. Read the endpoint again with nimbus_get_endpoint.");
+
     /// <summary>
     /// An approval request NimBus refuses. The text carries the reason and its
     /// facts as <c>key=value;</c> pairs after the code, so a caller can branch on them:

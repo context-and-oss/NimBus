@@ -6,7 +6,10 @@ slices together; §16 records what the implementation resolved and where it diff
 text. Not yet piloted in Azure. [Spec 035](../035-mcp-operator-access/spec.md#phase-3-as-built)
 Phase 3 later added three capabilities to this policy (settle pending handoffs, recover deferred
 messages, resubmit with an edited payload); unlike the capabilities in §5.2 they default to off,
-also in a policy saved before they existed. The mockup is
+also in a policy saved before they existed.
+2026-12-17: [Spec 058](../058-mcp-endpoint-setup/spec.md) adds the **Set up endpoints**
+(`SetupEndpoints`, off by default, delegated callers with endpoint Owner only) switch to this
+policy for endpoint ownership and webhook alert subscriptions. The mockup is
 [admin-mockup.html](admin-mockup.html). Its bottom bar switches between the four states in §6.1,
 and its Design notes summarize §5.
 Baseline: master `023891a9`. Builds on [Spec 035](../035-mcp-operator-access/spec.md) Phase 1

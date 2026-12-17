@@ -84,7 +84,7 @@ public class OperatorMessageToolsTests
     {
         _endpoints.On(nameof(IEndpointApiController.GetEndpointStatusCountIdAsync), args => Ok(new EndpointStatusCount { EndpointId = (string)args[0]! }));
         _monitor.On(nameof(IMonitorApiController.GetMonitorAcknowledgementsAsync), _ => Ok<IEnumerable<MonitorAcknowledgement>>([]));
-        await _metadata.SetEndpointMetadata(new NimBus.MessageStore.States.EndpointMetadata
+        var metadata = new NimBus.MessageStore.States.EndpointMetadata
         {
             EndpointId = "CrmEndpoint",
             EndpointOwner = "Alice",
@@ -94,7 +94,11 @@ public class OperatorMessageToolsTests
             RepositoryUrl = "https://github.com/example/crm-adapter",
             TicketLinkTemplate = "https://github.com/example/crm-adapter/issues/{ticketId}",
             AdapterMcpUrl = "https://crm-adapter.example.com/mcp",
-        });
+            RecordBindings = [new NimBus.MessageStore.States.RecordBinding { EventTypeId = "CustomerChanged", PayloadPath = "customerId", Entity = "account" }],
+            CorrectionSettings = [new NimBus.MessageStore.States.CorrectionSetting { EventTypeId = "CustomerChanged", PayloadPath = "name", EvidenceRecordPath = "account", EvidenceField = "name" }],
+            ApprovalExpiryHours = 24,
+        };
+        await _metadata.SetEndpointMetadata(metadata);
 
         var ownership = (await CallAsync("nimbus_get_endpoint", new() { ["endpointId"] = "CrmEndpoint" })).GetProperty("ownership");
 
@@ -103,17 +107,27 @@ public class OperatorMessageToolsTests
         Assert.AreEqual("Dynamics 365 Sales", ownership.GetProperty("sourceSystem").GetString());
         Assert.AreEqual("https://github.com/example/crm-adapter", ownership.GetProperty("repositoryUrl").GetString());
         Assert.AreEqual("Ops", ownership.GetProperty("technicalContacts")[0].GetProperty("name").GetString());
+        Assert.AreEqual(NimBus.WebApp.Services.EndpointOwnershipEditor.Version(metadata), ownership.GetProperty("ownershipVersion").GetString());
+        Assert.AreEqual("customerId", ownership.GetProperty("recordBindings")[0].GetProperty("payloadPath").GetString());
+        Assert.AreEqual("account", ownership.GetProperty("correctionSettings")[0].GetProperty("evidenceRecordPath").GetString());
+        Assert.AreEqual(24, ownership.GetProperty("approvalExpiryHours").GetInt32());
     }
 
     [TestMethod]
-    public async Task Get_endpoint_without_recorded_ownership_returns_null_not_an_error()
+    public async Task Get_endpoint_without_recorded_ownership_returns_empty_ownership_with_canonical_version()
     {
         _endpoints.On(nameof(IEndpointApiController.GetEndpointStatusCountIdAsync), args => Ok(new EndpointStatusCount { EndpointId = (string)args[0]! }));
         _monitor.On(nameof(IMonitorApiController.GetMonitorAcknowledgementsAsync), _ => Ok<IEnumerable<MonitorAcknowledgement>>([]));
 
-        var json = await CallAsync("nimbus_get_endpoint", new() { ["endpointId"] = "CrmEndpoint" });
+        var ownership = (await CallAsync("nimbus_get_endpoint", new() { ["endpointId"] = "CrmEndpoint" })).GetProperty("ownership");
 
-        Assert.AreEqual(JsonValueKind.Null, json.GetProperty("ownership").ValueKind);
+        Assert.AreEqual(JsonValueKind.Object, ownership.ValueKind);
+        Assert.AreEqual(NimBus.WebApp.Services.EndpointOwnershipEditor.Version(null), ownership.GetProperty("ownershipVersion").GetString());
+        Assert.AreEqual(JsonValueKind.Null, ownership.GetProperty("owner").ValueKind);
+        Assert.AreEqual(0, ownership.GetProperty("technicalContacts").GetArrayLength());
+        Assert.AreEqual(0, ownership.GetProperty("recordBindings").GetArrayLength());
+        Assert.AreEqual(0, ownership.GetProperty("correctionSettings").GetArrayLength());
+        Assert.AreEqual(JsonValueKind.Null, ownership.GetProperty("approvalExpiryHours").ValueKind);
     }
 
     [TestMethod]
