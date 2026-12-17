@@ -25,10 +25,12 @@ public class CostApiTests
         var statusRes = await impl.GetAdminCostStatusAsync();
         var summaryRes = await impl.GetAdminCostSummaryAsync();
         var refreshRes = await impl.PostAdminCostRefreshAsync();
+        var filterRes = await impl.PutAdminCostFilterAsync(new Api.AzureCostFilterUpdate { ExcludedResourceIds = [] });
 
         Assert.IsInstanceOfType<ForbidResult>(statusRes.Result);
         Assert.IsInstanceOfType<ForbidResult>(summaryRes.Result);
         Assert.IsInstanceOfType<ForbidResult>(refreshRes.Result);
+        Assert.IsInstanceOfType<ForbidResult>(filterRes.Result);
     }
 
     [TestMethod]
@@ -66,6 +68,46 @@ public class CostApiTests
         Assert.AreEqual(retryAt.UtcDateTime, payload.NextRefreshAllowedAtUtc);
     }
 
+    [TestMethod]
+    public async Task PutFilter_SavesExclusionsAndReturnsProjectedSummaryForSiteOwner()
+    {
+        const string synapseId = "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-nimbus-prod/providers/Microsoft.Synapse/workspaces/syn-ws";
+        var svc = new FakeSnapshotService();
+        var impl = new CostImplementation(svc, new FakeAuthService(isSiteOwner: true));
+
+        var res = await impl.PutAdminCostFilterAsync(new Api.AzureCostFilterUpdate
+        {
+            ExcludedResourceIds = [synapseId],
+        });
+
+        var summary = AssertOk<Api.AzureCostSummary>(res);
+        Assert.AreEqual("ok", summary.Status);
+        Assert.IsNotNull(summary.ExcludedResourceIds);
+        CollectionAssert.AreEquivalent(new[] { synapseId }, summary.ExcludedResourceIds);
+        Assert.IsNull(summary.ForecastMonthEnd);
+    }
+
+    [TestMethod]
+    public async Task PutFilter_Returns400OnNullBodyOrValidationError()
+    {
+        var svc = new FakeSnapshotService(throwOnFilterSave: new ArgumentException("Invalid resource ID."));
+        var impl = new CostImplementation(svc, new FakeAuthService(isSiteOwner: true));
+
+        var nullRes = await impl.PutAdminCostFilterAsync(null!);
+        Assert.IsInstanceOfType<BadRequestObjectResult>(nullRes.Result);
+
+        var invalidRes = await impl.PutAdminCostFilterAsync(new Api.AzureCostFilterUpdate
+        {
+            ExcludedResourceIds = ["bad\u0000id"],
+        });
+        var badReq = invalidRes.Result as BadRequestObjectResult;
+        Assert.IsNotNull(badReq);
+        var problem = badReq.Value as ProblemDetails;
+        Assert.IsNotNull(problem);
+        Assert.AreEqual(400, problem.Status);
+        Assert.AreEqual("Invalid resource filter", problem.Title);
+    }
+
     private static T AssertOk<T>(ActionResult<T> actionResult)
     {
         var ok = actionResult.Result as OkObjectResult;
@@ -84,7 +126,9 @@ public class CostApiTests
             Task.FromResult(new CurrentUserAccess { SiteRole = isSiteOwner ? AccessRole.Owner : AccessRole.Reader });
     }
 
-    private sealed class FakeSnapshotService(DateTimeOffset? cooldownUntil = null) : IAzureCostSnapshotService
+    private sealed class FakeSnapshotService(
+        DateTimeOffset? cooldownUntil = null,
+        Exception? throwOnFilterSave = null) : IAzureCostSnapshotService
     {
         private static readonly AzureCostSnapshot Sample = new(
             AzureCostStatusKind.Ok,
@@ -108,7 +152,8 @@ public class CostApiTests
             UnitCostUnavailableReason: null,
             DailySeries: [],
             ByService: [],
-            ByResource: []);
+            ByResource: [],
+            ExcludedResourceIds: []);
 
         public AzureCostFeatureStatus GetStatus() => new(true, true, 6, "rg-nimbus-prod");
         public Task<AzureCostSnapshot> GetSummaryAsync(CancellationToken cancellationToken) => Task.FromResult(Sample);
@@ -116,5 +161,20 @@ public class CostApiTests
             Task.FromResult(cooldownUntil is { } next
                 ? new AzureCostRefreshResult(true, next, null)
                 : new AzureCostRefreshResult(false, Sample.NextRefreshAllowedAtUtc, Sample));
+
+        public Task<AzureCostSnapshot> SetExcludedResourcesAsync(
+            IReadOnlyCollection<string> excludedResourceIds,
+            CancellationToken cancellationToken)
+        {
+            if (throwOnFilterSave is not null)
+                return Task.FromException<AzureCostSnapshot>(throwOnFilterSave);
+
+            var excluded = new List<string>(excludedResourceIds);
+            return Task.FromResult(Sample with
+            {
+                ForecastMonthEnd = excluded.Count > 0 ? null : Sample.ForecastMonthEnd,
+                ExcludedResourceIds = excluded,
+            });
+        }
     }
 }

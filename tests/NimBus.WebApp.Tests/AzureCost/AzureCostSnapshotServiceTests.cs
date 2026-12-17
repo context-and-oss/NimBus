@@ -1,6 +1,7 @@
 #pragma warning disable CA1707, CA2007
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -8,6 +9,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NimBus.MessageStore.Abstractions;
 using NimBus.MessageStore.States;
+using NimBus.Testing.Conformance;
 using NimBus.WebApp.Services.AzureCost;
 
 namespace NimBus.WebApp.Tests.AzureCost;
@@ -220,6 +222,164 @@ public class AzureCostSnapshotServiceTests
         Assert.AreEqual(AzureUnitCostUnavailableReason.RetentionShorterThanWindow, snapRet.UnitCostUnavailableReason);
     }
 
+    [TestMethod]
+    public async Task ResourceFilter_ExcludesResourcesExactReprojectionWithoutExtraArmCallsAndPersistsAcrossInstances()
+    {
+        const string cosmosId = "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-dataplatform-test/providers/Microsoft.DocumentDB/databaseAccounts/cosmos-nimbus";
+        const string synapseId = "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-dataplatform-test/providers/Microsoft.Synapse/workspaces/syn-analytics";
+
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 11, 8, 0, 0, TimeSpan.Zero));
+        var today = new DateOnly(2026, 12, 11);
+        var entries = new List<AzureCostUsageEntry>
+        {
+            // Settled + last 30d (Nov 20)
+            new(new DateOnly(2026, 11, 20), cosmosId, "Azure Cosmos DB", 100m),
+            new(new DateOnly(2026, 11, 20), synapseId, "Azure Synapse Analytics", 300m),
+            // Settled + MTD + last 30d (Dec 05)
+            new(new DateOnly(2026, 12, 5), cosmosId, "Azure Cosmos DB", 50m),
+            new(new DateOnly(2026, 12, 5), synapseId, "Azure Synapse Analytics", 200m),
+            // Lag window + MTD + last 30d (Dec 11)
+            new(new DateOnly(2026, 12, 11), cosmosId, "Azure Cosmos DB", 25m),
+        };
+        var projected = AzureCostProjector.Project(entries, today);
+        var armCalls = 0;
+        var client = new FakeCostClient((_, _) =>
+        {
+            armCalls++;
+            return Task.FromResult(new AzureCostFetchResult(
+                AzureCostStatusKind.Ok,
+                HasData: true,
+                Truncated: false,
+                Currency: "DKK",
+                CostType: "ActualCost",
+                MonthToDate: projected.MonthToDate,
+                ForecastMonthEnd: 950m,
+                Last30DaysTotal: projected.Last30DaysTotal,
+                SettledWindowCost: projected.SettledWindowCost,
+                SettledWindowDays: 28,
+                DailySeries: projected.DailySeries,
+                ByService: projected.ByService,
+                ByResource: projected.ByResource,
+                UsageEntries: entries,
+                AsOfUtcDate: today));
+        });
+        var metrics = new FakeMetricsStore(new EndpointMetricsResult
+        {
+            Handled = [new EndpointEventTypeCount { EndpointId = "A", EventTypeId = "E", Count = 1_000_000 }],
+        });
+        var store = new InMemoryMessageStore();
+
+        var svc1 = CreateService(EnabledOptions(), client, metrics: metrics, clock: clock, metadataStore: store);
+
+        // Unfiltered initial fetch: Cosmos + Synapse
+        var initial = await svc1.GetSummaryAsync(CancellationToken.None);
+        Assert.AreEqual(1, armCalls);
+        Assert.AreEqual(275m, initial.MonthToDate);        // Dec 5 (50+200) + Dec 11 (25)
+        Assert.AreEqual(675m, initial.Last30DaysTotal);    // 100+300+50+200+25
+        Assert.AreEqual(950m, initial.ForecastMonthEnd);
+        Assert.AreEqual(650m, initial.CostPerMillionMessages); // (100+300+50+200) / 1M * 1M
+        Assert.AreEqual(2, initial.ByService.Count);
+        Assert.AreEqual(2, initial.ByResource.Count);
+        Assert.AreEqual(0, initial.ExcludedResourceIds?.Count ?? 0);
+
+        // Exclude Synapse (mixed casing to test case-insensitive match): ZERO extra ARM calls!
+        var filtered = await svc1.SetExcludedResourcesAsync([synapseId.ToUpperInvariant()], CancellationToken.None);
+        Assert.AreEqual(1, armCalls, "Updating the resource filter must not make an extra ARM call.");
+        Assert.AreEqual(75m, filtered.MonthToDate);        // Dec 5 (50) + Dec 11 (25)
+        Assert.AreEqual(175m, filtered.Last30DaysTotal);   // Nov 20 (100) + Dec 5 (50) + Dec 11 (25)
+        Assert.IsNull(filtered.ForecastMonthEnd, "Forecast must be omitted while a resource filter is active.");
+        Assert.AreEqual(150m, filtered.CostPerMillionMessages); // (100+50) / 1M * 1M
+        Assert.AreEqual(1, filtered.ByService.Count);
+        Assert.AreEqual("Azure Cosmos DB", filtered.ByService[0].ServiceName);
+        Assert.AreEqual(2, filtered.ByResource.Count);
+        Assert.IsFalse(filtered.ByResource[0].Excluded);
+        Assert.AreEqual("cosmos-nimbus", filtered.ByResource[0].ResourceName);
+        Assert.IsTrue(filtered.ByResource[1].Excluded);
+        Assert.AreEqual("syn-analytics", filtered.ByResource[1].ResourceName);
+
+        var dec5Day = filtered.DailySeries.Single(d => d.Date == "2026-12-05");
+        Assert.AreEqual(50m, dec5Day.Total);
+        Assert.IsFalse(dec5Day.ByCategory.ContainsKey(AzureCostCategories.Other));
+
+        // Second WebApp instance sharing the store picks up the saved filter automatically.
+        var svc2 = CreateService(EnabledOptions(), client, metrics: metrics, clock: clock, metadataStore: store);
+        var fromInstance2 = await svc2.GetSummaryAsync(CancellationToken.None);
+        Assert.AreEqual(2, armCalls);
+        Assert.AreEqual(75m, fromInstance2.MonthToDate);
+        Assert.AreEqual(175m, fromInstance2.Last30DaysTotal);
+        Assert.IsNull(fromInstance2.ForecastMonthEnd);
+
+        // Clearing the filter restores full totals & forecast without an extra ARM call on svc1.
+        var cleared = await svc1.SetExcludedResourcesAsync([], CancellationToken.None);
+        Assert.AreEqual(2, armCalls);
+        Assert.AreEqual(275m, cleared.MonthToDate);
+        Assert.AreEqual(675m, cleared.Last30DaysTotal);
+        Assert.AreEqual(950m, cleared.ForecastMonthEnd);
+        Assert.AreEqual(0, cleared.ExcludedResourceIds?.Count ?? 0);
+    }
+
+    [TestMethod]
+    public async Task ResourceFilter_ExcludingAllResourcesPreservesHasDataAndZeroesTotals()
+    {
+        const string synapseId = "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-dataplatform-test/providers/Microsoft.Synapse/workspaces/syn-analytics";
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 11, 8, 0, 0, TimeSpan.Zero));
+        var today = new DateOnly(2026, 12, 11);
+        var entries = new List<AzureCostUsageEntry>
+        {
+            new(new DateOnly(2026, 12, 5), synapseId, "Azure Synapse Analytics", 200m),
+        };
+        var projected = AzureCostProjector.Project(entries, today);
+        var client = new FakeCostClient((_, _) => Task.FromResult(new AzureCostFetchResult(
+            AzureCostStatusKind.Ok,
+            HasData: true,
+            Truncated: false,
+            Currency: "DKK",
+            CostType: "ActualCost",
+            MonthToDate: projected.MonthToDate,
+            ForecastMonthEnd: 500m,
+            Last30DaysTotal: projected.Last30DaysTotal,
+            SettledWindowCost: projected.SettledWindowCost,
+            SettledWindowDays: 28,
+            DailySeries: projected.DailySeries,
+            ByService: projected.ByService,
+            ByResource: projected.ByResource,
+            UsageEntries: entries,
+            AsOfUtcDate: today)));
+        var svc = CreateService(EnabledOptions(), client, clock: clock, metadataStore: new InMemoryMessageStore());
+
+        var filtered = await svc.SetExcludedResourcesAsync([synapseId], CancellationToken.None);
+
+        Assert.IsTrue(filtered.HasData);
+        Assert.AreEqual(0m, filtered.MonthToDate);
+        Assert.AreEqual(0m, filtered.Last30DaysTotal);
+        Assert.IsNull(filtered.ForecastMonthEnd);
+        Assert.AreEqual(0, filtered.ByService.Count);
+        Assert.AreEqual(1, filtered.ByResource.Count);
+        Assert.IsTrue(filtered.ByResource[0].Excluded);
+    }
+
+    [TestMethod]
+    public void ResourceFilter_ValidationRejectsControlCharsLongIdsAndTooManyEntries()
+    {
+        Assert.Throws<ArgumentException>(() =>
+            AzureCostSnapshotService.ValidateAndNormalizeExcludedResourceIds(["/subscriptions/abc\ninjected"]));
+
+        Assert.Throws<ArgumentException>(() =>
+            AzureCostSnapshotService.ValidateAndNormalizeExcludedResourceIds([new string('a', AzureCostSnapshotService.MaxResourceIdLength + 1)]));
+
+        var tooMany = Enumerable.Range(0, AzureCostSnapshotService.MaxExcludedResources + 1)
+            .Select(i => $"/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/st{i}")
+            .ToList();
+        Assert.Throws<ArgumentException>(() =>
+            AzureCostSnapshotService.ValidateAndNormalizeExcludedResourceIds(tooMany));
+
+        // Deduplicates case-insensitively and trims blanks.
+        var normalized = AzureCostSnapshotService.ValidateAndNormalizeExcludedResourceIds(
+            ["  /subscriptions/a/res1  ", "/SUBSCRIPTIONS/A/RES1", "", "   "]);
+        Assert.AreEqual(1, normalized.Count);
+        Assert.AreEqual("/subscriptions/a/res1", normalized[0]);
+    }
+
     private static AzureCostOptions EnabledOptions() => new()
     {
         Enabled = true,
@@ -248,14 +408,16 @@ public class AzureCostSnapshotServiceTests
         IAzureCostClient client,
         IMetricsStore? metrics = null,
         TimeProvider? clock = null,
-        RetentionPolicy? retention = null) =>
+        RetentionPolicy? retention = null,
+        IEndpointMetadataStore? metadataStore = null) =>
         new(
             Options.Create(options),
             client,
             metrics ?? new FakeMetricsStore(new EndpointMetricsResult()),
             clock ?? new FakeTimeProvider(new DateTimeOffset(2026, 12, 11, 8, 0, 0, TimeSpan.Zero)),
             NullLogger<AzureCostSnapshotService>.Instance,
-            retention);
+            retention,
+            metadataStore: metadataStore);
 
     private sealed class FakeCostClient(Func<DateTimeOffset, CancellationToken, Task<AzureCostFetchResult>> fn) : IAzureCostClient
     {

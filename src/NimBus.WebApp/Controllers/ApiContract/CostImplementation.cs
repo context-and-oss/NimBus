@@ -84,6 +84,39 @@ public class CostImplementation : Api.ICostApiController
         return new OkObjectResult(ToApi(result.Snapshot!));
     }
 
+    /// <inheritdoc />
+    public async Task<ActionResult<Api.AzureCostSummary>> PutAdminCostFilterAsync(Api.AzureCostFilterUpdate body)
+    {
+        if (!await IsSiteOwnerAsync().ConfigureAwait(false))
+            return new ForbidResult();
+
+        if (body is null)
+        {
+            return new BadRequestObjectResult(new ProblemDetails
+            {
+                Title = "Invalid resource filter",
+                Status = StatusCodes.Status400BadRequest,
+                Detail = "Request body is required.",
+            });
+        }
+
+        try
+        {
+            var excluded = body.ExcludedResourceIds?.ToList() ?? [];
+            var snapshot = await _costService.SetExcludedResourcesAsync(excluded, RequestAborted).ConfigureAwait(false);
+            return new OkObjectResult(ToApi(snapshot));
+        }
+        catch (ArgumentException ex)
+        {
+            return new BadRequestObjectResult(new ProblemDetails
+            {
+                Title = "Invalid resource filter",
+                Status = StatusCodes.Status400BadRequest,
+                Detail = ex.Message,
+            });
+        }
+    }
+
     private Task<bool> IsSiteOwnerAsync() => _authorizationService.HasRoleAsync(AccessRole.Owner);
 
     private static Api.AzureCostSummary ToApi(AzureCostSnapshot snapshot) => new()
@@ -133,8 +166,11 @@ public class CostImplementation : Api.ICostApiController
             ResourceType = r.ResourceType,
             ServiceName = r.ServiceName,
             Category = r.Category,
+            MonthToDate = (double)r.MonthToDate,
             Last30Days = (double)r.Last30Days,
+            Excluded = r.Excluded,
         }).ToList(),
+        ExcludedResourceIds = snapshot.ExcludedResourceIds?.ToList() ?? [],
     };
 
     private static string ToWireStatus(AzureCostStatusKind status) => status switch

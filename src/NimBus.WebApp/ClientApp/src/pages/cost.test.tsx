@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   getAdminCostStatus: vi.fn(),
   getAdminCostSummary: vi.fn(),
   postAdminCostRefresh: vi.fn(),
+  putAdminCostFilter: vi.fn(),
 }));
 
 vi.mock("api-client", async () => {
@@ -26,6 +27,7 @@ vi.mock("api-client", async () => {
     getAdminCostStatus = mocks.getAdminCostStatus;
     getAdminCostSummary = mocks.getAdminCostSummary;
     postAdminCostRefresh = mocks.postAdminCostRefresh;
+    putAdminCostFilter = mocks.putAdminCostFilter;
   }
   return { ...actual, Client: FakeClient, CookieAuth: () => ({}) };
 });
@@ -90,9 +92,23 @@ function sampleSummary(
         resourceType: "Microsoft.ServiceBus/namespaces",
         serviceName: "Service Bus",
         category: "service_bus",
+        monthToDate: 46.2,
         last30Days: 126.4,
+        excluded: false,
+      }),
+      new api.AzureCostResourceItem({
+        resourceId:
+          "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-nimbus-prod/providers/Microsoft.Synapse/workspaces/syn-analytics",
+        resourceName: "syn-analytics",
+        resourceType: "Microsoft.Synapse/workspaces",
+        serviceName: "Azure Synapse Analytics",
+        category: "other",
+        monthToDate: 98.55,
+        last30Days: 269.8,
+        excluded: false,
       }),
     ],
+    excludedResourceIds: [],
     ...overrides,
   });
 }
@@ -115,6 +131,7 @@ beforeEach(() => {
   });
   mocks.getAdminCostSummary.mockReset().mockResolvedValue(sampleSummary());
   mocks.postAdminCostRefresh.mockReset().mockResolvedValue(sampleSummary());
+  mocks.putAdminCostFilter.mockReset().mockResolvedValue(sampleSummary());
 });
 
 afterEach(() => {
@@ -231,5 +248,98 @@ describe("Cost page", () => {
         "Cost data is not exposed for this subscription",
       ),
     ).toBeTruthy();
+  });
+
+  it("opens the Filter resources side panel, toggles a service, saves, and shows filtered forecast note", async () => {
+    const synapseId =
+      "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-nimbus-prod/providers/Microsoft.Synapse/workspaces/syn-analytics";
+
+    const filteredSummary = sampleSummary({
+      monthToDate: 46.2,
+      forecastMonthEnd: undefined,
+      last30DaysTotal: 126.4,
+      excludedResourceIds: [synapseId],
+      byResource: [
+        new api.AzureCostResourceItem({
+          resourceId:
+            "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-nimbus-prod/providers/Microsoft.ServiceBus/namespaces/sb-nimbus-prod",
+          resourceName: "sb-nimbus-prod",
+          resourceType: "Microsoft.ServiceBus/namespaces",
+          serviceName: "Service Bus",
+          category: "service_bus",
+          monthToDate: 46.2,
+          last30Days: 126.4,
+          excluded: false,
+        }),
+        new api.AzureCostResourceItem({
+          resourceId: synapseId,
+          resourceName: "syn-analytics",
+          resourceType: "Microsoft.Synapse/workspaces",
+          serviceName: "Azure Synapse Analytics",
+          category: "other",
+          monthToDate: 98.55,
+          last30Days: 269.8,
+          excluded: true,
+        }),
+      ],
+    });
+    mocks.putAdminCostFilter.mockResolvedValueOnce(filteredSummary);
+
+    renderCost();
+    expect(await screen.findByText("rg-nimbus-prod")).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", { name: /Filter resources/ }));
+    expect(screen.getByRole("dialog", { name: "Filter Azure resources" })).toBeDefined();
+
+    // Quick-toggle the Azure Synapse Analytics service chip to exclude Synapse.
+    fireEvent.click(
+      screen.getByRole("button", { name: /Azure Synapse Analytics/ }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save filter" }));
+
+    await waitFor(() => {
+      expect(mocks.putAdminCostFilter).toHaveBeenCalledTimes(1);
+    });
+    const arg = mocks.putAdminCostFilter.mock.calls[0][0] as api.AzureCostFilterUpdate;
+    expect(arg.excludedResourceIds).toEqual([synapseId]);
+
+    expect(await screen.findByText(/Resource filter active:/)).toBeDefined();
+    expect(screen.getByText("Unavailable when filtered")).toBeDefined();
+    expect(screen.getByText("Filtered · 1 of 2 resources")).toBeDefined();
+
+    // "Show all resources" clears exclusions.
+    mocks.putAdminCostFilter.mockResolvedValueOnce(sampleSummary());
+    fireEvent.click(screen.getByRole("button", { name: "Show all resources" }));
+    await waitFor(() => {
+      expect(mocks.putAdminCostFilter).toHaveBeenCalledTimes(2);
+    });
+    const clearArg = mocks.putAdminCostFilter.mock.calls[1][0] as api.AzureCostFilterUpdate;
+    expect(clearArg.excludedResourceIds).toEqual([]);
+  });
+
+  it("toggles resource exclusion inline from the By resource table", async () => {
+    const synapseId =
+      "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-nimbus-prod/providers/Microsoft.Synapse/workspaces/syn-analytics";
+    mocks.putAdminCostFilter.mockResolvedValueOnce(
+      sampleSummary({
+        excludedResourceIds: [synapseId],
+        forecastMonthEnd: undefined,
+      }),
+    );
+
+    renderCost();
+    expect(await screen.findByText("rg-nimbus-prod")).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", { name: "By resource" }));
+    const checkbox = screen.getByRole("checkbox", {
+      name: "Exclude syn-analytics",
+    });
+    fireEvent.click(checkbox);
+
+    await waitFor(() => {
+      expect(mocks.putAdminCostFilter).toHaveBeenCalledTimes(1);
+    });
+    const arg = mocks.putAdminCostFilter.mock.calls[0][0] as api.AzureCostFilterUpdate;
+    expect(arg.excludedResourceIds).toEqual([synapseId]);
   });
 });

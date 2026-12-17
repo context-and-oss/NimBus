@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -6,6 +7,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NimBus.MessageStore.Abstractions;
+using NimBus.MessageStore.States;
 
 namespace NimBus.WebApp.Services.AzureCost;
 
@@ -13,7 +15,8 @@ namespace NimBus.WebApp.Services.AzureCost;
 /// Dedicated singleton snapshot service for Azure Cost Management data.
 /// Replaces <see cref="IStoreResultCache"/> for cost queries because TTL depends on the ARM
 /// outcome, negative/backoff states must be cached, expiry uses injectable <see cref="TimeProvider"/>,
-/// and manual refreshes must check cooldown atomically with the single-flight task.
+/// manual refreshes must check cooldown atomically with the single-flight task, and persisted
+/// resource exclusion filters re-project the cached raw usage rows without extra ARM calls.
 /// </summary>
 internal sealed partial class AzureCostSnapshotService : IAzureCostSnapshotService
 {
@@ -26,9 +29,13 @@ internal sealed partial class AzureCostSnapshotService : IAzureCostSnapshotServi
     internal static readonly TimeSpan MaxThrottleBackoff = TimeSpan.FromMinutes(60);
     internal static readonly TimeSpan DefaultThrottleBackoff = TimeSpan.FromMinutes(15);
     internal static readonly TimeSpan OverallFetchTimeout = TimeSpan.FromSeconds(45);
+    internal static readonly TimeSpan FilterCacheTtl = TimeSpan.FromSeconds(30);
+    internal static readonly TimeSpan FilterFailureCacheTtl = TimeSpan.FromSeconds(5);
     internal const long MinHandledMessagesForUnitCost = 50_000;
     internal const int SettledWindowDays = 28;
     internal const int MinimumRetentionDays = 30;
+    internal const int MaxExcludedResources = 500;
+    internal const int MaxResourceIdLength = 1024;
 
     private readonly AzureCostOptions _options;
     private readonly IAzureCostClient _client;
@@ -36,16 +43,20 @@ internal sealed partial class AzureCostSnapshotService : IAzureCostSnapshotServi
     private readonly TimeProvider _timeProvider;
     private readonly RetentionPolicy? _retentionPolicy;
     private readonly IConfiguration? _configuration;
+    private readonly IEndpointMetadataStore? _metadataStore;
     private readonly ILogger<AzureCostSnapshotService> _logger;
 
     private readonly object _gate = new();
-    private AzureCostSnapshot? _currentEntry;
+    private CachedSnapshotState? _currentEntry;
     private DateTimeOffset _currentExpiresAtUtc;
-    private AzureCostSnapshot? _lastGoodSnapshot;
+    private CachedSnapshotState? _lastGoodEntry;
     private DateTimeOffset? _lastGoodFetchedAtUtc;
     private DateTimeOffset? _lastAttemptAtUtc;
     private DateTimeOffset? _throttleBackoffUntilUtc;
-    private Task<AzureCostSnapshot>? _inFlight;
+    private Task<CachedSnapshotState>? _inFlight;
+
+    private IReadOnlyList<string>? _cachedExcludedResourceIds;
+    private DateTimeOffset _filterCacheExpiresAtUtc;
 
     public AzureCostSnapshotService(
         IOptions<AzureCostOptions> options,
@@ -54,7 +65,8 @@ internal sealed partial class AzureCostSnapshotService : IAzureCostSnapshotServi
         TimeProvider timeProvider,
         ILogger<AzureCostSnapshotService> logger,
         RetentionPolicy? retentionPolicy = null,
-        IConfiguration? configuration = null)
+        IConfiguration? configuration = null,
+        IEndpointMetadataStore? metadataStore = null)
     {
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
         _client = client ?? throw new ArgumentNullException(nameof(client));
@@ -63,6 +75,7 @@ internal sealed partial class AzureCostSnapshotService : IAzureCostSnapshotServi
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _retentionPolicy = retentionPolicy;
         _configuration = configuration;
+        _metadataStore = metadataStore;
 
         if (_options.Enabled)
         {
@@ -97,22 +110,24 @@ internal sealed partial class AzureCostSnapshotService : IAzureCostSnapshotServi
             ResourceGroupName: configured ? rgName : null);
     }
 
-    public Task<AzureCostSnapshot> GetSummaryAsync(CancellationToken cancellationToken)
+    public async Task<AzureCostSnapshot> GetSummaryAsync(CancellationToken cancellationToken)
     {
         if (!_options.Enabled)
-            return Task.FromResult(CreateStaticSnapshot(AzureCostStatusKind.Disabled, scope: null));
+            return CreateStaticSnapshot(AzureCostStatusKind.Disabled, scope: null);
 
         if (!_options.TryGetValidatedScope(out var subId, out var rgName, out _))
-            return Task.FromResult(CreateStaticSnapshot(AzureCostStatusKind.NotConfigured, scope: null));
+            return CreateStaticSnapshot(AzureCostStatusKind.NotConfigured, scope: null);
 
-        Task<AzureCostSnapshot> task;
+        CachedSnapshotState? cachedEntry = null;
+        Task<CachedSnapshotState>? task = null;
         lock (_gate)
         {
             var now = _timeProvider.GetUtcNow();
             if (_currentEntry is not null && now < _currentExpiresAtUtc)
-                return Task.FromResult(_currentEntry);
-
-            if (_inFlight is not null)
+            {
+                cachedEntry = _currentEntry;
+            }
+            else if (_inFlight is not null)
             {
                 task = _inFlight;
             }
@@ -123,7 +138,9 @@ internal sealed partial class AzureCostSnapshotService : IAzureCostSnapshotServi
             }
         }
 
-        return task.WaitAsync(cancellationToken);
+        var state = cachedEntry ?? await task!.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var excludedIds = await GetExcludedResourceIdsAsync(cancellationToken).ConfigureAwait(false);
+        return ProjectSnapshot(state, excludedIds);
     }
 
     public async Task<AzureCostRefreshResult> RefreshAsync(CancellationToken cancellationToken)
@@ -134,7 +151,7 @@ internal sealed partial class AzureCostSnapshotService : IAzureCostSnapshotServi
         if (!_options.TryGetValidatedScope(out var subId, out var rgName, out _))
             return new AzureCostRefreshResult(false, null, CreateStaticSnapshot(AzureCostStatusKind.NotConfigured, scope: null));
 
-        Task<AzureCostSnapshot> task;
+        Task<CachedSnapshotState> task;
         lock (_gate)
         {
             var now = _timeProvider.GetUtcNow();
@@ -157,31 +174,211 @@ internal sealed partial class AzureCostSnapshotService : IAzureCostSnapshotServi
             }
         }
 
-        var snapshot = await task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var state = await task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var excludedIds = await GetExcludedResourceIdsAsync(cancellationToken).ConfigureAwait(false);
+        var snapshot = ProjectSnapshot(state, excludedIds);
         return new AzureCostRefreshResult(CooldownActive: false, NextRefreshAllowedAtUtc: snapshot.NextRefreshAllowedAtUtc, Snapshot: snapshot);
     }
 
-    private Task<AzureCostSnapshot> StartFetchLocked(string subscriptionId, string resourceGroupName, DateTimeOffset startedAtUtc)
+    public async Task<AzureCostSnapshot> SetExcludedResourcesAsync(
+        IReadOnlyCollection<string> excludedResourceIds,
+        CancellationToken cancellationToken)
+    {
+        if (!_options.Enabled)
+            return CreateStaticSnapshot(AzureCostStatusKind.Disabled, scope: null);
+
+        if (!_options.TryGetValidatedScope(out _, out _, out _))
+            return CreateStaticSnapshot(AzureCostStatusKind.NotConfigured, scope: null);
+
+        var normalized = ValidateAndNormalizeExcludedResourceIds(excludedResourceIds);
+
+        if (_metadataStore is not null)
+        {
+            await _metadataStore.SetAzureCostSettings(new AzureCostSettings
+            {
+                ExcludedResourceIds = [.. normalized],
+            }).ConfigureAwait(false);
+        }
+
+        lock (_gate)
+        {
+            _cachedExcludedResourceIds = normalized;
+            _filterCacheExpiresAtUtc = _timeProvider.GetUtcNow() + FilterCacheTtl;
+        }
+
+        LogResourceFilterUpdated(_logger, normalized.Count);
+        return await GetSummaryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static IReadOnlyList<string> ValidateAndNormalizeExcludedResourceIds(IReadOnlyCollection<string>? raw)
+    {
+        if (raw is null || raw.Count == 0)
+            return [];
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<string>(Math.Min(raw.Count, MaxExcludedResources));
+
+        foreach (var item in raw)
+        {
+            if (string.IsNullOrWhiteSpace(item))
+                continue;
+
+            var trimmed = item.Trim();
+            if (trimmed.Length > MaxResourceIdLength)
+            {
+                throw new ArgumentException(
+                    $"Resource ID exceeds the maximum allowed length of {MaxResourceIdLength} characters.",
+                    nameof(raw));
+            }
+
+            if (trimmed.Any(char.IsControl))
+            {
+                throw new ArgumentException(
+                    "Resource ID must not contain control characters.",
+                    nameof(raw));
+            }
+
+            if (seen.Add(trimmed))
+            {
+                if (result.Count >= MaxExcludedResources)
+                {
+                    throw new ArgumentException(
+                        $"At most {MaxExcludedResources} resources can be excluded.",
+                        nameof(raw));
+                }
+
+                result.Add(trimmed);
+            }
+        }
+
+        return result;
+    }
+
+    private async Task<IReadOnlyList<string>> GetExcludedResourceIdsAsync(CancellationToken cancellationToken)
+    {
+        IReadOnlyList<string>? fallback;
+        lock (_gate)
+        {
+            var now = _timeProvider.GetUtcNow();
+            if (_cachedExcludedResourceIds is not null && now < _filterCacheExpiresAtUtc)
+                return _cachedExcludedResourceIds;
+
+            fallback = _cachedExcludedResourceIds;
+            if (_metadataStore is null)
+                return fallback ?? [];
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        try
+        {
+            var settings = await _metadataStore.GetAzureCostSettings().ConfigureAwait(false);
+            var normalized = NormalizeStoredExcludedResourceIds(settings?.ExcludedResourceIds);
+            lock (_gate)
+            {
+                _cachedExcludedResourceIds = normalized;
+                _filterCacheExpiresAtUtc = _timeProvider.GetUtcNow() + FilterCacheTtl;
+            }
+            return normalized;
+        }
+        catch (Exception ex)
+        {
+            LogResourceFilterReadFailed(_logger, ex);
+            var safeFallback = fallback ?? [];
+            lock (_gate)
+            {
+                _cachedExcludedResourceIds = safeFallback;
+                _filterCacheExpiresAtUtc = _timeProvider.GetUtcNow() + FilterFailureCacheTtl;
+            }
+            return safeFallback;
+        }
+    }
+
+    private static List<string> NormalizeStoredExcludedResourceIds(IEnumerable<string>? raw)
+    {
+        if (raw is null)
+            return [];
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<string>();
+        foreach (var item in raw)
+        {
+            if (string.IsNullOrWhiteSpace(item))
+                continue;
+            var trimmed = item.Trim();
+            if (seen.Add(trimmed))
+                result.Add(trimmed);
+        }
+        return result;
+    }
+
+    private static AzureCostSnapshot ProjectSnapshot(CachedSnapshotState state, IReadOnlyList<string> excludedIds)
+    {
+        var baseSnapshot = state.BaseSnapshot;
+        if (baseSnapshot.Status != AzureCostStatusKind.Ok || !baseSnapshot.HasData)
+        {
+            return baseSnapshot with { ExcludedResourceIds = excludedIds };
+        }
+
+        var isFiltered = excludedIds.Count > 0;
+        var forecastMonthEnd = isFiltered ? null : baseSnapshot.ForecastMonthEnd;
+
+        if (state.UsageEntries is null || state.AsOfUtcDate is not { } utcToday)
+        {
+            return baseSnapshot with
+            {
+                ForecastMonthEnd = forecastMonthEnd,
+                ExcludedResourceIds = excludedIds,
+            };
+        }
+
+        var excludedSet = isFiltered
+            ? new HashSet<string>(excludedIds, StringComparer.OrdinalIgnoreCase)
+            : null;
+        var projected = AzureCostProjector.Project(state.UsageEntries, utcToday, excludedSet);
+
+        decimal? costPerMillion = null;
+        if (state.BaseUnitCostReason is null
+            && state.HandledMessagesSettledWindow is { } handled
+            && handled >= MinHandledMessagesForUnitCost)
+        {
+            costPerMillion = Math.Round((projected.SettledWindowCost / handled) * 1_000_000m, 2, MidpointRounding.AwayFromZero);
+        }
+
+        return baseSnapshot with
+        {
+            MonthToDate = projected.MonthToDate,
+            ForecastMonthEnd = forecastMonthEnd,
+            Last30DaysTotal = projected.Last30DaysTotal,
+            CostPerMillionMessages = costPerMillion,
+            DailySeries = projected.DailySeries,
+            ByService = projected.ByService,
+            ByResource = projected.ByResource,
+            ExcludedResourceIds = excludedIds,
+        };
+    }
+
+    private Task<CachedSnapshotState> StartFetchLocked(string subscriptionId, string resourceGroupName, DateTimeOffset startedAtUtc)
     {
         // Assign _inFlight to the TCS task BEFORE starting the async fetch so that even if
         // _client completes synchronously (e.g. unit tests), clearing _inFlight inside
         // ExecuteFetchAsync happens AFTER assignment and never leaves a stale completed task.
-        var tcs = new TaskCompletionSource<AzureCostSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tcs = new TaskCompletionSource<CachedSnapshotState>(TaskCreationOptions.RunContinuationsAsynchronously);
         _inFlight = tcs.Task;
         _ = RunFetchAsync(tcs, subscriptionId, resourceGroupName, startedAtUtc);
         return tcs.Task;
     }
 
     private async Task RunFetchAsync(
-        TaskCompletionSource<AzureCostSnapshot> tcs,
+        TaskCompletionSource<CachedSnapshotState> tcs,
         string subscriptionId,
         string resourceGroupName,
         DateTimeOffset startedAtUtc)
     {
         try
         {
-            var snapshot = await ExecuteFetchAsync(subscriptionId, resourceGroupName, startedAtUtc).ConfigureAwait(false);
-            tcs.TrySetResult(snapshot);
+            var state = await ExecuteFetchAsync(subscriptionId, resourceGroupName, startedAtUtc).ConfigureAwait(false);
+            tcs.TrySetResult(state);
         }
         catch (Exception ex)
         {
@@ -194,7 +391,7 @@ internal sealed partial class AzureCostSnapshotService : IAzureCostSnapshotServi
         }
     }
 
-    private async Task<AzureCostSnapshot> ExecuteFetchAsync(string subscriptionId, string resourceGroupName, DateTimeOffset startedAtUtc)
+    private async Task<CachedSnapshotState> ExecuteFetchAsync(string subscriptionId, string resourceGroupName, DateTimeOffset startedAtUtc)
     {
         var scope = new AzureCostScope(subscriptionId, resourceGroupName);
         var costType = _options.EffectiveCostType;
@@ -263,13 +460,21 @@ internal sealed partial class AzureCostSnapshotService : IAzureCostSnapshotServi
                     UnitCostUnavailableReason: unitCostReason,
                     DailySeries: fetched.DailySeries,
                     ByService: fetched.ByService,
-                    ByResource: fetched.ByResource);
+                    ByResource: fetched.ByResource,
+                    ExcludedResourceIds: []);
 
-                _currentEntry = snapshot;
+                var state = new CachedSnapshotState(
+                    snapshot,
+                    fetched.UsageEntries,
+                    fetched.AsOfUtcDate ?? DateOnly.FromDateTime(startedAtUtc.UtcDateTime),
+                    handledMessages,
+                    unitCostReason);
+
+                _currentEntry = state;
                 _currentExpiresAtUtc = expiresAt;
-                _lastGoodSnapshot = snapshot;
+                _lastGoodEntry = state;
                 _lastGoodFetchedAtUtc = completedAtUtc;
-                return snapshot;
+                return state;
             }
 
             // Compute backoff duration for non-OK outcome.
@@ -287,7 +492,7 @@ internal sealed partial class AzureCostSnapshotService : IAzureCostSnapshotServi
             // never for permission/policy failures.
             var isTransientFailure = fetched.Status is AzureCostStatusKind.Throttled or AzureCostStatusKind.Error;
             if (isTransientFailure
-                && _lastGoodSnapshot is not null
+                && _lastGoodEntry is not null
                 && _lastGoodFetchedAtUtc is { } lastGoodAt
                 && (completedAtUtc - lastGoodAt) <= MaxStaleAge)
             {
@@ -295,7 +500,7 @@ internal sealed partial class AzureCostSnapshotService : IAzureCostSnapshotServi
                     ? AzureCostStaleReason.Throttled
                     : AzureCostStaleReason.RefreshFailed;
 
-                var staleSnapshot = _lastGoodSnapshot with
+                var staleSnapshot = _lastGoodEntry.BaseSnapshot with
                 {
                     Stale = true,
                     StaleReason = staleReason,
@@ -303,9 +508,10 @@ internal sealed partial class AzureCostSnapshotService : IAzureCostSnapshotServi
                     NextRefreshAllowedAtUtc = nextAllowed,
                 };
 
-                _currentEntry = staleSnapshot;
+                var staleState = _lastGoodEntry with { BaseSnapshot = staleSnapshot };
+                _currentEntry = staleState;
                 _currentExpiresAtUtc = backoffUntil;
-                return staleSnapshot;
+                return staleState;
             }
 
             var errorSnapshot = CreateStaticSnapshot(
@@ -315,9 +521,10 @@ internal sealed partial class AzureCostSnapshotService : IAzureCostSnapshotServi
                 expiresAtUtc: backoffUntil,
                 nextRefreshAllowedAtUtc: nextAllowed);
 
-            _currentEntry = errorSnapshot;
+            var errorState = new CachedSnapshotState(errorSnapshot, null, null, null, null);
+            _currentEntry = errorState;
             _currentExpiresAtUtc = backoffUntil;
-            return errorSnapshot;
+            return errorState;
         }
     }
 
@@ -435,7 +642,8 @@ internal sealed partial class AzureCostSnapshotService : IAzureCostSnapshotServi
             UnitCostUnavailableReason: null,
             DailySeries: [],
             ByService: [],
-            ByResource: []);
+            ByResource: [],
+            ExcludedResourceIds: []);
 
     /// <summary>Fixed, sanitized user-facing messages per non-OK state. Never exposes raw ARM error bodies.</summary>
     internal static string? FixedMessageFor(AzureCostStatusKind status) => status switch
@@ -451,6 +659,13 @@ internal sealed partial class AzureCostSnapshotService : IAzureCostSnapshotServi
         _ => "Azure Cost Management is temporarily unavailable.",
     };
 
+    private sealed record CachedSnapshotState(
+        AzureCostSnapshot BaseSnapshot,
+        IReadOnlyList<AzureCostUsageEntry>? UsageEntries,
+        DateOnly? AsOfUtcDate,
+        long? HandledMessagesSettledWindow,
+        AzureUnitCostUnavailableReason? BaseUnitCostReason);
+
     [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "Unrecognized NimBus:AzureCost:CostType '{CostType}'; falling back to ActualCost.")]
     private static partial void LogUnrecognizedCostType(ILogger logger, string? costType);
 
@@ -462,4 +677,10 @@ internal sealed partial class AzureCostSnapshotService : IAzureCostSnapshotServi
 
     [LoggerMessage(EventId = 4, Level = LogLevel.Debug, Message = "Failed to read handled message volume from metrics store for unit-cost calculation.")]
     private static partial void LogMetricsReadFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 5, Level = LogLevel.Warning, Message = "Failed to read Azure cost resource filter from metadata store; continuing with cached filter.")]
+    private static partial void LogResourceFilterReadFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 6, Level = LogLevel.Information, Message = "Updated Azure cost resource exclusion filter (excludedCount={ExcludedCount}).")]
+    private static partial void LogResourceFilterUpdated(ILogger logger, int excludedCount);
 }

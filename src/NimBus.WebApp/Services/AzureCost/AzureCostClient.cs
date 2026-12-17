@@ -52,8 +52,6 @@ internal sealed partial class AzureCostClient : IAzureCostClient
         var lastOfMonth = new DateOnly(utcToday.Year, utcToday.Month, DateTime.DaysInMonth(utcToday.Year, utcToday.Month));
         var thirtyDaysStart = utcToday.AddDays(-29); // 30 inclusive UTC days: T-29 .. T-0
         var dailyQueryStart = firstOfMonth < thirtyDaysStart ? firstOfMonth : thirtyDaysStart;
-        var settledStart = thirtyDaysStart;           // T-29
-        var settledEndInclusive = utcToday.AddDays(-2); // T-2 (28 complete settled UTC days)
 
         var escapedRg = Uri.EscapeDataString(resourceGroupName);
         var scopeBase = $"{AzureCostOptions.ArmBaseUrl}/subscriptions/{subscriptionId}/resourceGroups/{escapedRg}/providers/Microsoft.CostManagement";
@@ -71,13 +69,9 @@ internal sealed partial class AzureCostClient : IAzureCostClient
         var hasData = false;
         var truncated = usageResp.Truncated;
 
-        // Roll up daily series, service breakdown, and trailing-30-day resource breakdown in one pass.
-        var dailyTotals = new SortedDictionary<DateOnly, Dictionary<string, decimal>>();
-        var serviceTotals = new Dictionary<string, (decimal Mtd, decimal Last30)>(StringComparer.OrdinalIgnoreCase);
-        var resourceTotals = new Dictionary<string, (string ServiceName, decimal Amount)>(StringComparer.OrdinalIgnoreCase);
-        decimal monthToDate = 0m;
-        decimal last30DaysTotal = 0m;
-        decimal settledWindowCost = 0m;
+        // Collect per-(Date, ResourceId, ServiceName) usage rows so snapshots can be re-projected
+        // under any saved resource filter without issuing extra ARM calls.
+        var usageByKey = new Dictionary<(DateOnly Date, string? ResourceId, string ServiceName), decimal>(UsageKeyComparer.Instance);
 
         foreach (var page in usageResp.Pages)
         {
@@ -112,53 +106,23 @@ internal sealed partial class AzureCostClient : IAzureCostClient
                 if (string.IsNullOrWhiteSpace(serviceName))
                     serviceName = "Other";
 
-                var category = AzureCostCategories.MapService(serviceName);
-                var inMtd = date >= firstOfMonth && date <= utcToday;
-                var inLast30 = date >= thirtyDaysStart && date <= utcToday;
-
-                if (inMtd)
-                    monthToDate += amount;
-
-                if (inLast30)
-                {
-                    last30DaysTotal += amount;
-
-                    if (!dailyTotals.TryGetValue(date, out var dayBuckets))
-                    {
-                        dayBuckets = new Dictionary<string, decimal>(StringComparer.Ordinal);
-                        dailyTotals[date] = dayBuckets;
-                    }
-                    dayBuckets[category] = dayBuckets.TryGetValue(category, out var existing) ? existing + amount : amount;
-
-                    if (resourceIdx >= 0)
-                    {
-                        var resourceId = ReadString(row, resourceIdx) ?? string.Empty;
-                        if (resourceTotals.TryGetValue(resourceId, out var existingResource))
-                        {
-                            resourceTotals[resourceId] = (existingResource.ServiceName, existingResource.Amount + amount);
-                        }
-                        else
-                        {
-                            resourceTotals[resourceId] = (serviceName, amount);
-                        }
-                    }
-                }
-
-                if (date >= settledStart && date <= settledEndInclusive)
-                    settledWindowCost += amount;
-
-                var prev = serviceTotals.TryGetValue(serviceName, out var st) ? st : (0m, 0m);
-                var nextMtd = prev.Item1 + (inMtd ? amount : 0m);
-                var next30 = prev.Item2 + (inLast30 ? amount : 0m);
-                serviceTotals[serviceName] = (nextMtd, next30);
+                var resourceId = resourceIdx >= 0 ? (ReadString(row, resourceIdx) ?? string.Empty) : null;
+                var key = (date, resourceId, serviceName);
+                usageByKey[key] = usageByKey.TryGetValue(key, out var existing) ? existing + amount : amount;
             }
         }
 
-        // Query 3: Best-effort month-end forecast (skipped on last UTC day of the month).
+        var usageEntries = usageByKey
+            .Select(kvp => new AzureCostUsageEntry(kvp.Key.Date, kvp.Key.ResourceId, kvp.Key.ServiceName, kvp.Value))
+            .ToList();
+
+        var projected = AzureCostProjector.Project(usageEntries, utcToday);
+
+        // Query 2: Best-effort month-end forecast (skipped on last UTC day of the month).
         decimal? forecastMonthEnd;
         if (utcToday == lastOfMonth)
         {
-            forecastMonthEnd = hasData ? Math.Round(monthToDate, 2, MidpointRounding.AwayFromZero) : null;
+            forecastMonthEnd = hasData ? projected.MonthToDate : null;
         }
         else
         {
@@ -166,68 +130,22 @@ internal sealed partial class AzureCostClient : IAzureCostClient
                 .ConfigureAwait(false);
         }
 
-        // Build continuous 30-day daily series (oldest -> newest).
-        var dailySeries = new List<AzureCostDailyPoint>(30);
-        for (var d = thirtyDaysStart; d <= utcToday; d = d.AddDays(1))
-        {
-            if (dailyTotals.TryGetValue(d, out var byCat))
-            {
-                var rounded = byCat.ToDictionary(
-                    kvp => kvp.Key,
-                    kvp => Math.Round(kvp.Value, 2, MidpointRounding.AwayFromZero),
-                    StringComparer.Ordinal);
-                var daySum = Math.Round(byCat.Values.Sum(), 2, MidpointRounding.AwayFromZero);
-                dailySeries.Add(new AzureCostDailyPoint(d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), daySum, rounded));
-            }
-            else
-            {
-                dailySeries.Add(new AzureCostDailyPoint(
-                    d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                    0m,
-                    new Dictionary<string, decimal>(StringComparer.Ordinal)));
-            }
-        }
-
-        var byService = serviceTotals
-            .Select(kvp => new AzureCostServiceItem(
-                kvp.Key,
-                AzureCostCategories.MapService(kvp.Key),
-                Math.Round(kvp.Value.Mtd, 2, MidpointRounding.AwayFromZero),
-                Math.Round(kvp.Value.Last30, 2, MidpointRounding.AwayFromZero)))
-            .OrderByDescending(s => s.Last30Days)
-            .ThenBy(s => s.ServiceName, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        var byResource = resourceTotals
-            .Select(kvp =>
-            {
-                var (name, type) = ParseArmResourceId(kvp.Key);
-                return new AzureCostResourceItem(
-                    kvp.Key,
-                    name,
-                    type,
-                    kvp.Value.ServiceName,
-                    AzureCostCategories.MapService(kvp.Value.ServiceName),
-                    Math.Round(kvp.Value.Amount, 2, MidpointRounding.AwayFromZero));
-            })
-            .OrderByDescending(r => r.Last30Days)
-            .ThenBy(r => r.ResourceName, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
         return new AzureCostFetchResult(
             AzureCostStatusKind.Ok,
             HasData: hasData,
             Truncated: truncated,
             Currency: currency.Currency,
             CostType: costType,
-            MonthToDate: Math.Round(monthToDate, 2, MidpointRounding.AwayFromZero),
+            MonthToDate: projected.MonthToDate,
             ForecastMonthEnd: forecastMonthEnd.HasValue ? Math.Round(forecastMonthEnd.Value, 2, MidpointRounding.AwayFromZero) : null,
-            Last30DaysTotal: Math.Round(last30DaysTotal, 2, MidpointRounding.AwayFromZero),
-            SettledWindowCost: settledWindowCost,
+            Last30DaysTotal: projected.Last30DaysTotal,
+            SettledWindowCost: projected.SettledWindowCost,
             SettledWindowDays: 28,
-            DailySeries: dailySeries,
-            ByService: byService,
-            ByResource: byResource);
+            DailySeries: projected.DailySeries,
+            ByService: projected.ByService,
+            ByResource: projected.ByResource,
+            UsageEntries: usageEntries,
+            AsOfUtcDate: utcToday);
     }
 
     private async Task<decimal?> TryFetchForecastAsync(
@@ -697,6 +615,22 @@ internal sealed partial class AzureCostClient : IAzureCostClient
         }
 
         return (name, "Azure resource");
+    }
+
+    private sealed class UsageKeyComparer : IEqualityComparer<(DateOnly Date, string? ResourceId, string ServiceName)>
+    {
+        public static readonly UsageKeyComparer Instance = new();
+
+        public bool Equals((DateOnly Date, string? ResourceId, string ServiceName) x, (DateOnly Date, string? ResourceId, string ServiceName) y) =>
+            x.Date == y.Date
+            && string.Equals(x.ResourceId, y.ResourceId, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(x.ServiceName, y.ServiceName, StringComparison.OrdinalIgnoreCase);
+
+        public int GetHashCode((DateOnly Date, string? ResourceId, string ServiceName) obj) =>
+            HashCode.Combine(
+                obj.Date,
+                obj.ResourceId is null ? 0 : StringComparer.OrdinalIgnoreCase.GetHashCode(obj.ResourceId),
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.ServiceName));
     }
 
     private sealed class CurrencyTracker

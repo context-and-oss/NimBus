@@ -5525,6 +5525,42 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/AzureCostRefreshConflict'
+  /api/v1/admin/cost/filter:
+    put:
+      summary: Save the platform-wide Azure cost resource exclusion filter
+      description: >-
+        Persists the list of ARM resource IDs excluded from the Manage → Cost view
+        (shared across all Site Owners) and returns the re-projected cost summary from
+        the cached snapshot without issuing extra Azure Cost Management queries.
+        Site Owner only; CSRF-protected.
+      operationId: put-admin-cost-filter
+      tags:
+        - Cost
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AzureCostFilterUpdate'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AzureCostSummary'
+        '400':
+          description: Bad Request — invalid resource filter payload
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
 components:
   schemas:
     ProblemDetails:
@@ -10620,9 +10656,14 @@ components:
           type: string
         category:
           type: string
+        monthToDate:
+          type: number
+          format: double
         last30Days:
           type: number
           format: double
+        excluded:
+          type: boolean
     AzureCostSummary:
       title: AzureCostSummary
       type: object
@@ -10699,6 +10740,21 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AzureCostResourceItem'
+        excludedResourceIds:
+          type: array
+          items:
+            type: string
+    AzureCostFilterUpdate:
+      title: AzureCostFilterUpdate
+      type: object
+      properties:
+        excludedResourceIds:
+          type: array
+          items:
+            type: string
+          description: >-
+            ARM resource IDs to exclude from cost totals, charts, and service breakdowns
+            (matched case-insensitively). Empty array includes every resource in the resource group.
     AzureCostRefreshConflict:
       title: AzureCostRefreshConflict
       type: object

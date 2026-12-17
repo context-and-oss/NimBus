@@ -292,6 +292,42 @@ internal sealed partial class CosmosDbEndpointMetadataStore : IEndpointMetadataS
         }
     }
 
+    public async Task<AzureCostSettings> GetAzureCostSettings()
+    {
+        var container = await _getSettingsContainer();
+        try
+        {
+            var response = await container.ReadItemAsync<AzureCostSettings>(
+                AzureCostSettings.SingletonId,
+                new PartitionKey(AzureCostSettings.SingletonId));
+            return response.Resource ?? new AzureCostSettings();
+        }
+        catch (CosmosException e) when (e.StatusCode == HttpStatusCode.NotFound)
+        {
+            return new AzureCostSettings();
+        }
+    }
+
+    public async Task<bool> SetAzureCostSettings(AzureCostSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        if (string.IsNullOrWhiteSpace(settings.Id)) settings.Id = AzureCostSettings.SingletonId;
+        settings.ExcludedResourceIds ??= new();
+
+        var container = await _getSettingsContainer();
+        try
+        {
+            var response = await container.UpsertItemAsync(settings, new PartitionKey(settings.Id));
+            LogCosmosUpsertResponseAzureCostSettingsUpsertId(_logger, settings.Id, response.StatusCode);
+            return true;
+        }
+        catch (CosmosException e)
+        {
+            LogCosmosUpsertErrorAzureCostSettingsUpsertId(_logger, e, settings.Id, e.StatusCode);
+            throw;
+        }
+    }
+
     public async Task<McpAccessSettings> GetMcpAccessSettings()
     {
         var container = await _getSettingsContainer();
@@ -599,4 +635,10 @@ internal sealed partial class CosmosDbEndpointMetadataStore : IEndpointMetadataS
 
     [LoggerMessage(Level = LogLevel.Error, Message = "COSMOS UPSERT-ERROR: AuditSettings upsert. Id: {Id}, HttpStatusCode: {StatusCode}")]
     private static partial void LogCosmosUpsertErrorAuditSettingsUpsertId(ILogger logger, Exception exception, string id, HttpStatusCode statusCode);
+
+    [LoggerMessage(Level = LogLevel.Trace, Message = "COSMOS UPSERT-RESPONSE: AzureCostSettings upsert. Id: {Id}, HttpStatusCode: {StatusCode}")]
+    private static partial void LogCosmosUpsertResponseAzureCostSettingsUpsertId(ILogger logger, string id, HttpStatusCode statusCode);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "COSMOS UPSERT-ERROR: AzureCostSettings upsert. Id: {Id}, HttpStatusCode: {StatusCode}")]
+    private static partial void LogCosmosUpsertErrorAzureCostSettingsUpsertId(ILogger logger, Exception exception, string id, HttpStatusCode statusCode);
 }
