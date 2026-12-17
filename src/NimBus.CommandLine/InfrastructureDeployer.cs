@@ -201,7 +201,10 @@ internal sealed class InfrastructureDeployer
         }
 
         var publicSqlNetwork = provisionsSql && networkMode == NetworkModeChoice.Public;
-        if (publicSqlNetwork)
+        // With --create-network the starter network deployment below supplies the subnets on
+        // every run. Reading back the ones an earlier run recorded would present them as
+        // explicit subnet options, which --create-network refuses.
+        if (publicSqlNetwork && !options.CreateNetwork)
         {
             network = network with
             {

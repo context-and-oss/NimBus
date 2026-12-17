@@ -113,42 +113,7 @@ public class StarterNetworkDeployerTests
     public async Task CreateNetwork_deploys_network_bicep_and_wires_subnets_into_core_and_webapp()
     {
         var fake = new SqlDeploymentFake();
-        var originalResponder = fake.Cli.Responder;
-        fake.Cli.Responder = args =>
-        {
-            if (args.Contains("deploy.network.bicep", StringComparer.OrdinalIgnoreCase)
-                || args.Any(a => a.EndsWith("deploy.network.bicep", StringComparison.OrdinalIgnoreCase)))
-            {
-                return $$"""
-                    {
-                      "vnetId": { "value": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-nimbus-dev/providers/Microsoft.Network/virtualNetworks/vnet-nimbus-dev" },
-                      "resolverSubnetId": { "value": "{{StarterResolverSubnetId}}" },
-                      "webAppSubnetId": { "value": "{{StarterWebAppSubnetId}}" }
-                    }
-                    """;
-            }
-
-            if (args.Contains("subnet", StringComparer.Ordinal) && args.Contains("show", StringComparer.Ordinal))
-            {
-                var isResolver = args.Any(a => a.Contains("snet-resolver", StringComparison.OrdinalIgnoreCase));
-                var delegation = isResolver ? "Microsoft.App/environments" : "Microsoft.Web/serverFarms";
-                var name = isResolver ? "snet-resolver" : "snet-webapp";
-                return $$"""
-                    {
-                      "name": "{{name}}",
-                      "delegations": [ "{{delegation}}" ],
-                      "serviceEndpoints": [ "Microsoft.Sql" ]
-                    }
-                    """;
-            }
-
-            if (args.Contains("vnet", StringComparer.Ordinal) && args.Contains("show", StringComparer.Ordinal))
-            {
-                return "westeurope";
-            }
-
-            return originalResponder?.Invoke(args);
-        };
+        RespondAsStarterNetwork(fake);
 
         var options = SqlDeploymentFake.Options() with
         {
@@ -172,6 +137,34 @@ public class StarterNetworkDeployerTests
         var webApp = fake.WebAppDeployments.Single();
         Assert.AreEqual(StarterWebAppSubnetId, SqlDeploymentFake.Parameter(webApp, "managementSubnetId"));
 
+        Assert.AreEqual(StarterResolverSubnetId, fake.Tags["nimbus-network-resolver-subnet"]);
+        Assert.AreEqual(StarterWebAppSubnetId, fake.Tags["nimbus-network-webapp-subnet"]);
+    }
+
+    [TestMethod]
+    public async Task CreateNetwork_rerun_after_the_subnets_are_recorded_reuses_the_starter_network()
+    {
+        // A pipeline passes the same flags on every run. The first run records the starter
+        // subnets on the resource group; the second must not read them back as explicit
+        // --resolver-subnet-id / --webapp-subnet-id and refuse them as private-only options.
+        var fake = new SqlDeploymentFake();
+        RespondAsStarterNetwork(fake);
+        var options = SqlDeploymentFake.Options() with
+        {
+            Network = NetworkOptions.None,
+            CreateNetwork = true,
+        };
+
+        await fake.Deployer().ApplyAsync(options, CancellationToken.None);
+        Assert.AreEqual(StarterResolverSubnetId, fake.Tags["nimbus-network-resolver-subnet"]);
+
+        await fake.Deployer().ApplyAsync(options, CancellationToken.None);
+
+        Assert.AreEqual(2, fake.Commands.Count(c => c.Any(a => a.EndsWith("deploy.network.bicep", StringComparison.OrdinalIgnoreCase))));
+        var secondCore = fake.CoreDeployments.Last();
+        Assert.AreEqual(StarterResolverSubnetId, SqlDeploymentFake.Parameter(secondCore, "resolverSubnetId"));
+        Assert.AreEqual(StarterWebAppSubnetId, SqlDeploymentFake.Parameter(secondCore, "managementSubnetId"));
+        Assert.AreEqual(StarterWebAppSubnetId, SqlDeploymentFake.Parameter(fake.WebAppDeployments.Last(), "managementSubnetId"));
         Assert.AreEqual(StarterResolverSubnetId, fake.Tags["nimbus-network-resolver-subnet"]);
         Assert.AreEqual(StarterWebAppSubnetId, fake.Tags["nimbus-network-webapp-subnet"]);
     }
@@ -222,5 +215,47 @@ public class StarterNetworkDeployerTests
         Assert.Contains("Microsoft.Sql", template, StringComparison.Ordinal);
         Assert.Contains("output resolverSubnetId string", template, StringComparison.Ordinal);
         Assert.Contains("output webAppSubnetId string", template, StringComparison.Ordinal);
+    }
+
+    // Answers the starter network deployment with the two starter subnets, and the subnet and
+    // VNet reads that validate them.
+    private static void RespondAsStarterNetwork(SqlDeploymentFake fake)
+    {
+        var originalResponder = fake.Cli.Responder;
+        fake.Cli.Responder = args =>
+        {
+            if (args.Contains("deploy.network.bicep", StringComparer.OrdinalIgnoreCase)
+                || args.Any(a => a.EndsWith("deploy.network.bicep", StringComparison.OrdinalIgnoreCase)))
+            {
+                return $$"""
+                    {
+                      "vnetId": { "value": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-nimbus-dev/providers/Microsoft.Network/virtualNetworks/vnet-nimbus-dev" },
+                      "resolverSubnetId": { "value": "{{StarterResolverSubnetId}}" },
+                      "webAppSubnetId": { "value": "{{StarterWebAppSubnetId}}" }
+                    }
+                    """;
+            }
+
+            if (args.Contains("subnet", StringComparer.Ordinal) && args.Contains("show", StringComparer.Ordinal))
+            {
+                var isResolver = args.Any(a => a.Contains("snet-resolver", StringComparison.OrdinalIgnoreCase));
+                var delegation = isResolver ? "Microsoft.App/environments" : "Microsoft.Web/serverFarms";
+                var name = isResolver ? "snet-resolver" : "snet-webapp";
+                return $$"""
+                    {
+                      "name": "{{name}}",
+                      "delegations": [ "{{delegation}}" ],
+                      "serviceEndpoints": [ "Microsoft.Sql" ]
+                    }
+                    """;
+            }
+
+            if (args.Contains("vnet", StringComparer.Ordinal) && args.Contains("show", StringComparer.Ordinal))
+            {
+                return "westeurope";
+            }
+
+            return originalResponder?.Invoke(args);
+        };
     }
 }
