@@ -42,6 +42,32 @@ export interface Contact {
   accountLegalName?: string | null;
 }
 
+/** What the order process manager reports for an order; Placed until its first report. */
+export type OrderStatus = 'Placed' | 'Reserved' | 'Rejected' | 'Invoiced' | 'Cancelling' | 'Cancelled';
+
+export interface Order {
+  id: string;
+  accountId: string;
+  sku: string;
+  quantity: number;
+  unitPrice: number;
+  status: OrderStatus | string;
+  /** Why the order was rejected or cancelled, as ERP gave it. */
+  statusReason?: string | null;
+  invoiceNumber?: string | null;
+  createdAt: string;
+  updatedAt?: string | null;
+  /** The account's name. Only on rows from the list. */
+  accountLegalName?: string | null;
+}
+
+export interface Product {
+  sku: string;
+  name: string;
+  unitPrice: number;
+  openingStock: number;
+}
+
 export interface CreditCheckResult {
   accountId: string;
   approved: boolean;
@@ -129,7 +155,20 @@ export const api = {
   deleteContact: (id: string) =>
     apiFetch(`/api/contacts/${id}`, { method: 'DELETE' }).then(json<Contact>),
 
-  getAuditLog: (entityType: 'Account' | 'Contact', entityId: string) =>
+  // Order process showcase: placing an order publishes CrmOrderPlaced; the status then
+  // changes as the order process manager reports ERP's steps.
+  listOrders: (query: ListQuery & { status?: string; accountId?: string } = {}) =>
+    listPage<Order>('/api/orders', query),
+  getOrder: (id: string) => apiFetch(`/api/orders/${id}`).then(json<Order>),
+  placeOrder: (order: { accountId: string; sku: string; quantity: number }) =>
+    apiFetch('/api/orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(order),
+    }).then(json<Order>),
+  listProducts: () => apiFetch('/api/products').then(json<Product[]>),
+
+  getAuditLog: (entityType: 'Account' | 'Contact' | 'Order', entityId: string) =>
     apiFetch(`/api/audit/${entityType}/${entityId}`).then(json<AuditEntry[]>),
 
   // Request/reply showcase: synchronous ERP credit check (blocks up to ~10s).
@@ -195,4 +234,5 @@ export interface DataResetResult {
   contacts: number;
   audits: number;
   nimbusRows: number;
+  orders: number;
 }

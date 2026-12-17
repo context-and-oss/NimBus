@@ -35,8 +35,15 @@ public static class SalesOrderEndpoints
                     (o.InvoiceNumber != null && o.InvoiceNumber.Contains(term)));
             }
 
+            // Each row carries its customer's name and number, so the list does not have to
+            // load the customers to show them.
             return await rows
                 .OrderByDescending(o => o.CreatedAt).ThenBy(o => o.Id)
+                .Select(o => new SalesOrderListItem(
+                    o.Id, o.CustomerId, o.CrmAccountId, o.Sku, o.Quantity, o.Status, o.StatusReason, o.InvoiceNumber, o.Amount,
+                    o.CreatedAt, o.UpdatedAt,
+                    db.Customers.Where(c => c.Id == o.CustomerId).Select(c => c.LegalName).FirstOrDefault(),
+                    db.Customers.Where(c => c.Id == o.CustomerId).Select(c => c.CustomerNumber).FirstOrDefault()))
                 .ToListResultAsync(page, pageSize, response, cancellationToken);
         });
 
@@ -230,3 +237,9 @@ public record ReleaseStockRequest(string? Reason, string? CorrelationId = null);
 
 /// <summary>The body of the goods receipt route.</summary>
 public record RestockRequest(int Quantity);
+
+/// <summary>A sales order in the list, with the name and number of its customer.</summary>
+public sealed record SalesOrderListItem(
+    Guid Id, Guid? CustomerId, Guid? CrmAccountId, string Sku, int Quantity, string Status, string? StatusReason,
+    string? InvoiceNumber, decimal? Amount, DateTimeOffset CreatedAt, DateTimeOffset? UpdatedAt,
+    string? CustomerLegalName, string? CustomerNumber);

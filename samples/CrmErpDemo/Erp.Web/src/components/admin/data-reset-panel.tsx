@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { api } from '../../api';
 import { PaneSection } from '../shell/ui';
 
-// Demo reset: deletes every ERP business row (customers, contacts, audit) plus the NimBus
+// Demo reset: deletes every ERP business row (customers, contacts, sales orders, audit), puts
+// the items back at their opening stock, and clears the NimBus
 // outbox rows in the ERP database; pending outbox rows would otherwise publish ghost events
 // about entities that no longer exist. Irreversible; publishes no delete events, so NimBus
 // message history and the CRM side are untouched.
@@ -14,7 +15,8 @@ export default function DataResetPanel() {
   const wipe = async () => {
     const confirmed = window.confirm(
       'Delete ALL ERP data?\n\n' +
-        'Removes every customer, contact and audit row, and clears pending NimBus outbox rows in this database. ' +
+        'Removes every customer, contact, sales order and audit row, puts the items back at their opening stock, ' +
+        'and clears pending NimBus outbox rows in this database. ' +
         'No delete events are published — NimBus message history and the CRM side stay as they are.\n\n' +
         'This cannot be undone.',
     );
@@ -24,7 +26,7 @@ export default function DataResetPanel() {
     try {
       const r = await api.deleteAllData();
       setResult(
-        `Deleted ${r.customers} customers · ${r.contacts} contacts · ${r.audits} audit rows · ${r.outboxRows} outbox rows`,
+        `Deleted ${r.customers} customers · ${r.contacts} contacts · ${r.salesOrders} sales orders · ${r.audits} audit rows · ${r.outboxRows} outbox rows`,
       );
     } catch (err) {
       setResult(`Reset failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -36,7 +38,7 @@ export default function DataResetPanel() {
   return (
     <PaneSection
       title={<span className="text-[#a4262c]">Danger zone</span>}
-      description="Wipes every ERP customer, contact and audit row, plus pending outbox rows, for a clean demo slate. Irreversible. No delete events are published."
+      description="Wipes every ERP customer, contact, sales order and audit row, plus pending outbox rows, and resets the stock, for a clean demo slate. Irreversible. No delete events are published."
     >
       <button
         type="button"

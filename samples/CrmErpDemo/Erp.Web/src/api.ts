@@ -109,6 +109,32 @@ export interface DataResetResult {
   contacts: number;
   audits: number;
   outboxRows: number;
+  salesOrders: number;
+}
+
+/** ERP's side of an order placed in CRM; its id is the CRM order id. */
+export interface SalesOrder {
+  id: string;
+  customerId?: string | null;
+  crmAccountId?: string | null;
+  sku: string;
+  quantity: number;
+  status: 'Reserved' | 'Rejected' | 'Invoiced' | 'InvoiceRefused' | 'Released' | string;
+  statusReason?: string | null;
+  invoiceNumber?: string | null;
+  amount?: number | null;
+  createdAt: string;
+  updatedAt?: string | null;
+  /** The customer's name and number. Only on rows from the list. */
+  customerLegalName?: string | null;
+  customerNumber?: string | null;
+}
+
+export interface Item {
+  sku: string;
+  name: string;
+  unitPrice: number;
+  onHand: number;
 }
 
 async function json<T>(res: Response): Promise<T> {
@@ -222,6 +248,18 @@ export const api = {
 
   // Demo reset: wipes all ERP business data + pending outbox rows (no delete
   // events published).
+  // Order process showcase: the sales orders the order process manager's commands created,
+  // and the stock they draw on.
+  listSalesOrders: (query: ListQuery & { status?: string } = {}) =>
+    listPage<SalesOrder>('/api/sales-orders', query),
+  listItems: () => apiFetch('/api/items').then(json<Item[]>),
+  restockItem: (sku: string, quantity: number) =>
+    apiFetch(`/api/items/${encodeURIComponent(sku)}/restock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ quantity }),
+    }).then(json<Item>),
+
   deleteAllData: () =>
     apiFetch('/api/admin/data', { method: 'DELETE' }).then(json<DataResetResult>),
 
