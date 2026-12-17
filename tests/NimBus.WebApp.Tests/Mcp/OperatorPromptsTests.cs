@@ -25,8 +25,8 @@ namespace NimBus.WebApp.Tests.Mcp;
 [TestClass]
 public partial class OperatorPromptsTests
 {
-    private static readonly string[] AllPrompts = ["triage", "investigate-message", "recover-message", "failure-report", "handle-failures"];
-    private static readonly string[] ReadOnlyPrompts = ["triage", "investigate-message", "failure-report"];
+    private static readonly string[] AllPrompts = ["triage", "investigate-message", "recover-message", "failure-report", "handle-failures", "review-endpoint-setup"];
+    private static readonly string[] ReadOnlyPrompts = ["triage", "investigate-message", "failure-report", "review-endpoint-setup"];
 
     [TestMethod]
     public async Task All_prompts_are_listed_in_local_development()
@@ -52,6 +52,7 @@ public partial class OperatorPromptsTests
         AssertArguments(prompts["recover-message"], ("endpointId", true), ("eventId", true), ("action", false));
         AssertArguments(prompts["failure-report"], ("period", false));
         AssertArguments(prompts["handle-failures"], ("endpointId", false), ("period", false), ("unattended", false));
+        AssertArguments(prompts["review-endpoint-setup"], ("endpointId", true));
     }
 
     [TestMethod]
@@ -60,6 +61,7 @@ public partial class OperatorPromptsTests
     [DataRow("recover-message")]
     [DataRow("failure-report")]
     [DataRow("handle-failures")]
+    [DataRow("review-endpoint-setup")]
     public async Task Each_prompt_returns_one_user_message_with_the_untrusted_data_rule(string prompt)
     {
         await using var host = await McpTestHost.StartLocalDevelopmentAsync();
@@ -306,6 +308,7 @@ public partial class OperatorPromptsTests
         "recover-message" => new() { ["endpointId"] = "CrmEndpoint", ["eventId"] = "evt-1", ["action"] = "resubmit" },
         "failure-report" => new() { ["period"] = "3d" },
         "handle-failures" => new() { ["endpointId"] = "CrmEndpoint", ["period"] = "1d" },
+        "review-endpoint-setup" => new() { ["endpointId"] = "CrmEndpoint" },
         _ => throw new ArgumentOutOfRangeException(nameof(prompt), prompt, null),
     };
 

@@ -60,7 +60,21 @@ public class NextActionsTests
             .Concat(new[] { "settle_handoff", "reprocess_deferred", "skip_deferred_tracking", "resubmit_with_changes" }
                 .SelectMany(action => OperatorNextActions.ForPrepared(action, "token", false)))
             .Concat(OperatorNextActions.ForSent("op-1"))
-            .Concat(Enum.GetValues<OperatorOperationStatus>().SelectMany(s => OperatorNextActions.ForOperation(s, true, "op-1", Endpoint, EventId, "https://x/m")));
+            .Concat(Enum.GetValues<OperatorOperationStatus>().SelectMany(s => OperatorNextActions.ForOperation(s, true, "op-1", Endpoint, EventId, "https://x/m")))
+            .Concat(OperatorNextActions.ForEndpointConfiguration(
+                Endpoint,
+                "v1",
+                EndpointConfigurationFindings.Evaluate(
+                    new EndpointMetadata { EndpointId = Endpoint, IsHeartbeatEnabled = false },
+                    [],
+                    alertRuleStoreAvailable: true,
+                    "https://x/Endpoints/Details/CrmEndpoint?tab=ownership",
+                    "https://x/Endpoints/Details/CrmEndpoint?tab=alerts",
+                    "https://x/Settings/heartbeat"),
+                canSetOwnership: true,
+                "https://x/Endpoints/Details/CrmEndpoint?tab=ownership",
+                "https://x/Endpoints/Details/CrmEndpoint?tab=alerts",
+                "https://x/Settings/heartbeat"));
 
         foreach (var option in all)
         {

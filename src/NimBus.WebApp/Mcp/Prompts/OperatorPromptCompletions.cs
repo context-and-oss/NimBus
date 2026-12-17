@@ -22,6 +22,7 @@ public static class OperatorPromptCompletions
         [OperatorPrompts.RecoverMessage] = ["endpointId", "eventId", "action"],
         ["failure-report"] = ["period"],
         [OperatorPrompts.HandleFailures] = ["endpointId", "period", "unattended"],
+        [OperatorPrompts.ReviewEndpointSetup] = ["endpointId"],
     };
 
     private static readonly string[] Flags = ["true", "false"];

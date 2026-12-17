@@ -337,6 +337,19 @@ public sealed class OperatorActionAccess
         }
     }
 
+    /// <summary>
+    /// True when the caller is a person's agent permitted to run the endpoint setup
+    /// <paramref name="action"/> on <paramref name="endpointId"/> right now (for hints such as
+    /// <see cref="OperatorNextActions"/>; the write tool re-checks fresh ACLs).
+    /// </summary>
+    public async Task<bool> MaySetupAsync(OperatorAction action, string endpointId)
+        => IsSetup(action)
+           && !IsWorkloadCaller
+           && PolicyAllows(action)
+           && MayChangeOn(endpointId)
+           && HoldsDelegatedScope(action)
+           && await _authorization.HasRoleAsync(AccessRole.Owner, endpointId).ConfigureAwait(false);
+
     /// <summary>True when the caller holds the scope and Contributor on <paramref name="endpointId"/>.</summary>
     public async Task<bool> MayAsync(OperatorAction action, string endpointId)
         => HasScope(action) && MayChangeOn(endpointId)
