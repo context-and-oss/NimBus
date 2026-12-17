@@ -14,6 +14,7 @@ public static class CrmAdapterMcp
     private const string External = "external";
     private const string Contacts = "contacts";
     private const string Upsert = "upsert";
+    private const string Orders = "orders";
 
     /// <summary>
     /// Registers the crm-api client the handlers write through, recording each call that names an
@@ -30,6 +31,7 @@ public static class CrmAdapterMcp
             .AddHttpClient<ICrmApiClient, CrmApiClient>(c => c.BaseAddress = new Uri(crmApiBaseUrl))
             .AddAdapterCallLog(CrmAdapterSystem.Account, AccountKey)
             .AddAdapterCallLog(CrmAdapterSystem.Contact, ContactKey)
+            .AddAdapterCallLog(CrmAdapterSystem.Order, OrderKey)
             .AddHttpMessageHandler<CrmOutageSimulationHandler>();
     }
 
@@ -93,6 +95,21 @@ public static class CrmAdapterMcp
         if (at < 0)
             return null;
         return at + 1 < segments.Length && segments[at + 1] == Upsert ? GuidAt(segments, at + 2) : GuidAt(segments, at + 1);
+    }
+
+    /// <summary>
+    /// The order a request to crm-api is about: the order id after <c>orders/</c>, as in
+    /// <c>/api/orders/{id}</c> and <c>/api/orders/{id}/status</c>, in lower-case form. Null for any
+    /// other request.
+    /// </summary>
+    /// <param name="request">The outgoing request.</param>
+    public static string? OrderKey(HttpRequestMessage request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var segments = Segments(request);
+        var at = Array.IndexOf(segments, Orders);
+        return at < 0 ? null : GuidAt(segments, at + 1);
     }
 
     private static string[] Segments(HttpRequestMessage request)

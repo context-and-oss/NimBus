@@ -93,4 +93,25 @@ public sealed class CrmApiClient(HttpClient http) : ICrmApiClient
             ct);
         return await response.Content.ReadFromJsonAsync<CrmContactRecord>(cancellationToken: ct);
     }
+
+    public async Task<CrmOrderRecord?> GetOrderAsync(Guid orderId, CancellationToken ct)
+    {
+        var response = await http.GetAsync($"/api/orders/{orderId}", ct);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+            return null;
+        await response.EnsureSuccessOrThrowAsync(
+            $"Get CRM order {orderId}",
+            ApiName,
+            ct);
+        return await response.Content.ReadFromJsonAsync<CrmOrderRecord>(cancellationToken: ct);
+    }
+
+    public async Task SetOrderStatusAsync(Guid orderId, OrderStatusPayload payload, CancellationToken ct)
+    {
+        var response = await http.PutAsJsonAsync($"/api/orders/{orderId}/status", payload, ct);
+        await response.EnsureSuccessOrThrowAsync(
+            $"Set CRM order {orderId} to {payload.Status}",
+            ApiName,
+            ct);
+    }
 }

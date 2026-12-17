@@ -140,6 +140,9 @@ for (var attempt = 1; attempt <= 10 && !initSucceeded; attempt++)
                 CREATE INDEX IX_Audits_Entity ON dbo.Audits (EntityType, EntityId, Timestamp DESC);
             END");
 
+        // The order process: its table for a database from before it.
+        await db.Database.ExecuteSqlRawAsync(CrmDbContext.OrderTableUpgradeSql);
+
         // The paged lists sort by CreatedAt. Give a database from before paging the index.
         await db.Database.ExecuteSqlRawAsync(CrmDbContext.ListIndexUpgradeSql);
 
@@ -159,6 +162,7 @@ var api = app.MapGroup("");
 if (signIn) api.RequireDemoSignIn();
 api.MapAccountEndpoints();
 api.MapContactEndpoints();
+api.MapOrderEndpoints();
 api.MapAuditEndpoints();
 api.MapErpIntegrationEndpoints();
 api.MapAdminEndpoints();
