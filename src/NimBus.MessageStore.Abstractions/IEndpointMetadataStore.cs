@@ -19,7 +19,25 @@ public interface IEndpointMetadataStore
     Task<EndpointMetadata?> GetEndpointMetadata(string endpointId);
     Task<List<EndpointMetadata>> GetMetadatas();
     Task<List<EndpointMetadata>?> GetMetadatas(IEnumerable<string> endpointIds);
+    /// <summary>
+    /// Unconditionally upserts the endpoint's metadata record (last-writer-wins).
+    /// Prefer <see cref="TrySetEndpointMetadata"/> for read-modify-write paths so concurrent
+    /// writers do not lose updates.
+    /// </summary>
+    /// <param name="endpointMetadata">The metadata record to store.</param>
+    /// <returns>True when the record was written.</returns>
     Task<bool> SetEndpointMetadata(EndpointMetadata endpointMetadata);
+
+    /// <summary>
+    /// Atomically saves the endpoint's metadata record when the stored revision matches
+    /// <paramref name="expectedRevision"/>: null creates the record only when none is stored,
+    /// and a non-null token replaces it only when the stored <see cref="EndpointMetadata.Revision"/>
+    /// equals <paramref name="expectedRevision"/>.
+    /// </summary>
+    /// <param name="endpointMetadata">The metadata record to store. Any caller-supplied <see cref="EndpointMetadata.Revision"/> is ignored; the store assigns the new revision.</param>
+    /// <param name="expectedRevision">The <see cref="EndpointMetadata.Revision"/> the caller read, or null to create only when absent.</param>
+    /// <returns>True when the record was written; false on a revision conflict, leaving the stored record unchanged.</returns>
+    Task<bool> TrySetEndpointMetadata(EndpointMetadata endpointMetadata, string? expectedRevision);
 
     /// <summary>
     /// Endpoints that explicitly opted IN to heartbeat probing

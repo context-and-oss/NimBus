@@ -937,6 +937,238 @@ public abstract class EndpointMetadataStoreConformanceTests
         Assert.AreEqual(T0.AddMinutes(1).Ticks, usage[keyB].Ticks);
     }
 
+    [TestMethod]
+    public async Task TrySetEndpointMetadata_creates_when_absent_and_refuses_second_create()
+    {
+        var store = CreateStore();
+        var endpointId = Id("ep-try-create");
+        var first = SampleMetadata(endpointId);
+        first.EndpointOwner = "First Owner";
+        first.IsHeartbeatEnabled = true;
+
+        Assert.IsTrue(await store.TrySetEndpointMetadata(first, expectedRevision: null));
+
+        var fetched = await store.GetEndpointMetadata(endpointId);
+        Assert.IsNotNull(fetched);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(fetched.Revision));
+
+        var all = await store.GetMetadatas();
+        var fromAll = all.Single(m => m.EndpointId == endpointId);
+        Assert.AreEqual(fetched.Revision, fromAll.Revision);
+
+        var filtered = await store.GetMetadatas(new[] { endpointId });
+        Assert.IsNotNull(filtered);
+        Assert.AreEqual(fetched.Revision, filtered.Single().Revision);
+
+        var enabled = await store.GetMetadatasWithEnabledHeartbeat();
+        Assert.AreEqual(fetched.Revision, enabled.Single(m => m.EndpointId == endpointId).Revision);
+
+        var second = SampleMetadata(endpointId);
+        second.EndpointOwner = "Second Owner";
+        Assert.IsFalse(await store.TrySetEndpointMetadata(second, expectedRevision: null));
+
+        var afterRefused = await store.GetEndpointMetadata(endpointId);
+        Assert.AreEqual("First Owner", afterRefused!.EndpointOwner);
+        Assert.AreEqual(fetched.Revision, afterRefused.Revision);
+    }
+
+    [TestMethod]
+    public async Task TrySetEndpointMetadata_updates_with_matching_revision_and_changes_revision()
+    {
+        var store = CreateStore();
+        var endpointId = Id("ep-try-update");
+        var initial = SampleMetadata(endpointId);
+        initial.EndpointOwner = "Initial Owner";
+        Assert.IsTrue(await store.TrySetEndpointMetadata(initial, expectedRevision: null));
+
+        var fetched = await store.GetEndpointMetadata(endpointId);
+        var rev1 = fetched!.Revision;
+        Assert.IsFalse(string.IsNullOrWhiteSpace(rev1));
+
+        fetched.EndpointOwner = "Updated Owner";
+        fetched.EndpointOwnerTeam = "Team Green";
+        fetched.SourceSystem = "SAP";
+        fetched.Revision = "caller-supplied-token";
+
+        Assert.IsTrue(await store.TrySetEndpointMetadata(fetched, expectedRevision: rev1));
+
+        var updated = await store.GetEndpointMetadata(endpointId);
+        Assert.AreEqual("Updated Owner", updated!.EndpointOwner);
+        Assert.AreEqual("Team Green", updated.EndpointOwnerTeam);
+        Assert.AreEqual("SAP", updated.SourceSystem);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(updated.Revision));
+        Assert.AreNotEqual(rev1, updated.Revision);
+        Assert.AreNotEqual("caller-supplied-token", updated.Revision);
+    }
+
+    [TestMethod]
+    public async Task TrySetEndpointMetadata_rejects_stale_or_missing_revision_without_changing_record()
+    {
+        var store = CreateStore();
+        var missingId = Id("ep-try-missing");
+        Assert.IsFalse(await store.TrySetEndpointMetadata(SampleMetadata(missingId), expectedRevision: "not-a-valid-revision"));
+        Assert.IsFalse(await store.TrySetEndpointMetadata(SampleMetadata(missingId), expectedRevision: Convert.ToBase64String(new byte[8])));
+        Assert.IsNull(await store.GetEndpointMetadata(missingId));
+
+        var endpointId = Id("ep-try-stale");
+        var initial = SampleMetadata(endpointId);
+        initial.EndpointOwner = "Owner v1";
+        Assert.IsTrue(await store.TrySetEndpointMetadata(initial, expectedRevision: null));
+        var rev1 = (await store.GetEndpointMetadata(endpointId))!.Revision!;
+
+        var second = SampleMetadata(endpointId);
+        second.EndpointOwner = "Owner v2";
+        Assert.IsTrue(await store.TrySetEndpointMetadata(second, expectedRevision: rev1));
+        var rev2 = (await store.GetEndpointMetadata(endpointId))!.Revision!;
+
+        var stale = SampleMetadata(endpointId);
+        stale.EndpointOwner = "Stale Owner";
+        Assert.IsFalse(await store.TrySetEndpointMetadata(stale, expectedRevision: rev1));
+        Assert.IsFalse(await store.TrySetEndpointMetadata(stale, expectedRevision: "malformed"));
+        Assert.IsFalse(await store.TrySetEndpointMetadata(stale, expectedRevision: string.Empty));
+
+        var stored = await store.GetEndpointMetadata(endpointId);
+        Assert.AreEqual("Owner v2", stored!.EndpointOwner);
+        Assert.AreEqual(rev2, stored.Revision);
+    }
+
+    [TestMethod]
+    public async Task TrySetEndpointMetadata_rejects_revision_read_before_heartbeat_writes()
+    {
+        var store = CreateStore();
+        var endpointId = Id("ep-try-hb-bump");
+        var initial = SampleMetadata(endpointId);
+        initial.EndpointOwner = "Owner v1";
+        initial.IsHeartbeatEnabled = false;
+        Assert.IsTrue(await store.TrySetEndpointMetadata(initial, expectedRevision: null));
+        var revBeforeEnable = (await store.GetEndpointMetadata(endpointId))!.Revision!;
+
+        await store.EnableHeartbeatOnEndpoint(endpointId, enable: true);
+
+        var staleAfterEnable = SampleMetadata(endpointId);
+        staleAfterEnable.EndpointOwner = "Stale After Enable";
+        staleAfterEnable.IsHeartbeatEnabled = false;
+        Assert.IsFalse(await store.TrySetEndpointMetadata(staleAfterEnable, expectedRevision: revBeforeEnable));
+
+        var afterEnable = await store.GetEndpointMetadata(endpointId);
+        Assert.AreEqual(true, afterEnable!.IsHeartbeatEnabled);
+        Assert.AreEqual("Owner v1", afterEnable.EndpointOwner);
+
+        var revBeforeHeartbeat = afterEnable.Revision!;
+        await store.SetHeartbeat(new Heartbeat
+        {
+            MessageId = Id("hb-1"),
+            StartTime = T0,
+            ReceivedTime = T0.AddSeconds(1),
+            EndTime = T0.AddSeconds(2),
+            EndpointHeartbeatStatus = HeartbeatStatus.On,
+        }, endpointId);
+
+        var staleAfterHeartbeat = SampleMetadata(endpointId);
+        staleAfterHeartbeat.EndpointOwner = "Stale After Heartbeat";
+        Assert.IsFalse(await store.TrySetEndpointMetadata(staleAfterHeartbeat, expectedRevision: revBeforeHeartbeat));
+
+        var afterHeartbeat = await store.GetEndpointMetadata(endpointId);
+        Assert.AreEqual("Owner v1", afterHeartbeat!.EndpointOwner);
+        Assert.AreEqual(HeartbeatStatus.On, afterHeartbeat.EndpointHeartbeatStatus);
+        Assert.IsTrue(afterHeartbeat.Heartbeats!.Any(h => h.MessageId == Id("hb-1")));
+    }
+
+    [TestMethod]
+    public async Task TrySetEndpointMetadata_allows_exactly_one_winner_in_parallel_creates_and_updates()
+    {
+        var store = CreateStore();
+        var endpointId = Id("ep-try-race");
+        const int writers = 6;
+
+        var createResults = await Task.WhenAll(Enumerable.Range(0, writers).Select(i =>
+        {
+            var candidate = SampleMetadata(endpointId);
+            candidate.EndpointOwner = $"Creator-{i}";
+            return store.TrySetEndpointMetadata(candidate, expectedRevision: null);
+        }));
+
+        Assert.AreEqual(1, createResults.Count(r => r), "Exactly one parallel create must win.");
+
+        var created = await store.GetEndpointMetadata(endpointId);
+        var rev = created!.Revision!;
+
+        var updateResults = await Task.WhenAll(Enumerable.Range(0, writers).Select(i =>
+        {
+            var candidate = SampleMetadata(endpointId);
+            candidate.EndpointOwner = $"Updater-{i}";
+            return store.TrySetEndpointMetadata(candidate, expectedRevision: rev);
+        }));
+
+        Assert.AreEqual(1, updateResults.Count(r => r), "Exactly one parallel update with the same revision must win.");
+        var winnerIndex = Array.IndexOf(updateResults, true);
+        var stored = await store.GetEndpointMetadata(endpointId);
+        Assert.AreEqual($"Updater-{winnerIndex}", stored!.EndpointOwner);
+    }
+
+    [TestMethod]
+    public async Task TrySetEndpointMetadata_retried_ownership_updates_do_not_lose_parallel_heartbeat_writes()
+    {
+        var store = CreateStore();
+        var endpointId = Id("ep-try-no-lost-update");
+        var seed = SampleMetadata(endpointId);
+        seed.EndpointOwner = "Initial";
+        seed.IsHeartbeatEnabled = false;
+        Assert.IsTrue(await store.TrySetEndpointMetadata(seed, expectedRevision: null));
+
+        const int ownershipEdits = 5;
+        const int heartbeatCount = 5;
+
+        var ownershipTask = Task.Run(async () =>
+        {
+            for (var i = 0; i < ownershipEdits; i++)
+            {
+                var targetOwner = $"Owner-{i}";
+                var saved = false;
+                for (var attempt = 0; attempt < 25 && !saved; attempt++)
+                {
+                    var current = await store.GetEndpointMetadata(endpointId);
+                    current!.EndpointOwner = targetOwner;
+                    saved = await store.TrySetEndpointMetadata(current, current.Revision);
+                }
+
+                Assert.IsTrue(saved, $"Ownership update {i} should succeed within retries.");
+            }
+        });
+
+        var heartbeatTask = Task.Run(async () =>
+        {
+            for (var i = 0; i < heartbeatCount; i++)
+            {
+                await store.SetHeartbeat(new Heartbeat
+                {
+                    MessageId = Id($"hb-race-{i}"),
+                    StartTime = T0.AddSeconds(i),
+                    ReceivedTime = T0.AddSeconds(i + 0.5),
+                    EndTime = T0.AddSeconds(i + 1),
+                    EndpointHeartbeatStatus = HeartbeatStatus.On,
+                }, endpointId);
+            }
+        });
+
+        var enableTask = Task.Run(async () =>
+        {
+            await store.EnableHeartbeatOnEndpoint(endpointId, enable: false);
+            await store.EnableHeartbeatOnEndpoint(endpointId, enable: true);
+        });
+
+        await Task.WhenAll(ownershipTask, heartbeatTask, enableTask);
+
+        var final = await store.GetEndpointMetadata(endpointId);
+        Assert.IsNotNull(final);
+        Assert.AreEqual($"Owner-{ownershipEdits - 1}", final.EndpointOwner);
+        Assert.AreEqual(true, final.IsHeartbeatEnabled);
+        for (var i = 0; i < heartbeatCount; i++)
+        {
+            Assert.IsTrue(final.Heartbeats!.Any(h => h.MessageId == Id($"hb-race-{i}")), $"Heartbeat {i} must not be lost.");
+        }
+    }
+
     /// <summary>Saves <paramref name="settings"/> over whatever is stored and returns its new revision.</summary>
     private static async Task<string> SaveAgentApiKeySettingsAsync(IEndpointMetadataStore store, AgentApiKeySettings settings)
     {

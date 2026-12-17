@@ -201,6 +201,7 @@ public sealed class SqlServerMessageStore : INimBusMessageStore, IHeartbeatHisto
     public Task<List<EndpointMetadata>> GetMetadatas() => _endpointMetadata.GetMetadatas();
     public Task<List<EndpointMetadata>?> GetMetadatas(IEnumerable<string> endpointIds) => _endpointMetadata.GetMetadatas(endpointIds);
     public Task<bool> SetEndpointMetadata(EndpointMetadata endpointMetadata) => _endpointMetadata.SetEndpointMetadata(endpointMetadata);
+    public Task<bool> TrySetEndpointMetadata(EndpointMetadata endpointMetadata, string? expectedRevision) => _endpointMetadata.TrySetEndpointMetadata(endpointMetadata, expectedRevision);
     public Task<List<EndpointMetadata>> GetMetadatasWithEnabledHeartbeat() => _endpointMetadata.GetMetadatasWithEnabledHeartbeat();
     public Task EnableHeartbeatOnEndpoint(string endpointId, bool enable) => _endpointMetadata.EnableHeartbeatOnEndpoint(endpointId, enable);
     public Task<bool> SetHeartbeat(Heartbeat heartbeat, string endpointId) => _endpointMetadata.SetHeartbeat(heartbeat, endpointId);

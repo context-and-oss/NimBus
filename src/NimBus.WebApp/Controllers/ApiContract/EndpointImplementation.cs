@@ -793,10 +793,12 @@ public partial class EndpointImplementation : IEndpointApiController
             case "enable":
                 {
                     await endpointManagement.EnableEndpoint(endpointId);
-                    var metadata = await _metadataStore.GetEndpointMetadata(endpointId)
-                        ?? new EndpointMetadata { EndpointId = endpointId };
-                    metadata.SubscriptionStatus = true;
-                    await _metadataStore.SetEndpointMetadata(metadata);
+                    var saved = await EndpointMetadataWriter.TrySetSubscriptionStatusAsync(_metadataStore, endpointId, true);
+                    if (!saved)
+                    {
+                        throw new InvalidOperationException($"Could not save subscription status for endpoint '{endpointId}' due to concurrent metadata writes.");
+                    }
+
                     await _auditLogService.LogAuditAsync(MessageAuditType.EnableEndpoint, _context,
                         endpointId: endpointId);
                     if (await endpointManagement.IsEndpointActive(endpointId))
@@ -806,10 +808,12 @@ public partial class EndpointImplementation : IEndpointApiController
             case "disable":
                 {
                     await endpointManagement.DisableEndpoint(endpointId);
-                    var metadata = await _metadataStore.GetEndpointMetadata(endpointId)
-                        ?? new EndpointMetadata { EndpointId = endpointId };
-                    metadata.SubscriptionStatus = false;
-                    await _metadataStore.SetEndpointMetadata(metadata);
+                    var saved = await EndpointMetadataWriter.TrySetSubscriptionStatusAsync(_metadataStore, endpointId, false);
+                    if (!saved)
+                    {
+                        throw new InvalidOperationException($"Could not save subscription status for endpoint '{endpointId}' due to concurrent metadata writes.");
+                    }
+
                     await _auditLogService.LogAuditAsync(MessageAuditType.DisableEndpoint, _context,
                         endpointId: endpointId);
                     if (!await endpointManagement.IsEndpointActive(endpointId))
@@ -1057,7 +1061,8 @@ public partial class EndpointImplementation : IEndpointApiController
         // subscription state the store keeps on the same record (and Cosmos keeps in the same
         // document) stays.
         var existing = await _metadataStore.GetEndpointMetadata(endpointId);
-        var merged = EndpointOwnershipEditor.Merge(endpointId, existing, FullReplacement(body)).Merged;
+        var patch = FullReplacement(body);
+        var merged = EndpointOwnershipEditor.Merge(endpointId, existing, patch).Merged;
 
         var write = _ownershipEditor.Prepare(merged, existing);
         if (write.Error is not null)
@@ -1081,8 +1086,19 @@ public partial class EndpointImplementation : IEndpointApiController
             return new ObjectResult("The change could not be audited, so it was not made.") { StatusCode = StatusCodes.Status503ServiceUnavailable };
         }
 
-        var metadataStatus = await _metadataStore.SetEndpointMetadata(metadata);
-        return new OkObjectResult(metadataStatus);
+        var saved = await EndpointMetadataWriter.TrySaveOwnershipAsync(
+            _metadataStore,
+            _ownershipEditor,
+            endpointId,
+            existing,
+            metadata,
+            patch);
+        if (!saved)
+        {
+            return new ConflictObjectResult("The endpoint's ownership was changed while saving. Reload and try again.");
+        }
+
+        return new OkObjectResult(true);
     }
 
     /// <summary>The REST body as a patch that sets every ownership field: a missing field is cleared.</summary>
@@ -1146,10 +1162,20 @@ public partial class EndpointImplementation : IEndpointApiController
         // upsert (the previous code wrote on every probe, including failures).
         if (metadata.SubscriptionStatus != null)
         {
-            await _metadataStore.SetEndpointMetadata(metadata);
+            var saved = await EndpointMetadataWriter.TrySetSubscriptionStatusAsync(
+                _metadataStore,
+                metadata.EndpointId,
+                metadata.SubscriptionStatus.Value);
+            if (!saved)
+            {
+                LogSubscriptionStatusPersistConflict(_logger, metadata.EndpointId);
+            }
         }
     }
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Subscription status probe failed for endpoint {EndpointId}; treating status as unknown.")]
     private static partial void LogSubscriptionStatusProbeFailed(ILogger logger, Exception exception, string endpointId);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Could not persist probed subscription status for endpoint {EndpointId} after concurrent metadata writes.")]
+    private static partial void LogSubscriptionStatusPersistConflict(ILogger logger, string endpointId);
 }

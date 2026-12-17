@@ -127,6 +127,10 @@ internal sealed class RecordingCosmosContainerAdapter : ICosmosContainerAdapter
     /// succeed and be recorded.</summary>
     public Queue<Exception?> ScriptedCreateFailures { get; } = new();
 
+    /// <summary>Scripted patch failures, consumed in order; a null entry lets that patch
+    /// succeed and be recorded.</summary>
+    public Queue<Exception?> ScriptedPatchFailures { get; } = new();
+
     public int ReadCount { get; private set; }
 
     /// <summary>Scripts one read of the audit row as the store's own document shape.</summary>
@@ -212,6 +216,11 @@ internal sealed class RecordingCosmosContainerAdapter : ICosmosContainerAdapter
 
     public Task<ItemResponse<T>> PatchItemAsync<T>(string id, PartitionKey partitionKey, IReadOnlyList<PatchOperation> patchOperations)
     {
+        if (ScriptedPatchFailures.Count > 0 && ScriptedPatchFailures.Dequeue() is { } failure)
+        {
+            return Task.FromException<ItemResponse<T>>(failure);
+        }
+
         CapturedPatches.Add(patchOperations);
         return Task.FromResult<ItemResponse<T>>(new FakeItemResponse<T>(default!, "\"etag\""));
     }

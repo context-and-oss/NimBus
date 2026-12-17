@@ -1803,6 +1803,8 @@ paths:
       responses:
         '200':
           description: OK
+        '409':
+          description: Conflict — the endpoint's ownership was changed while saving
       requestBody:
         content:
           application/json:

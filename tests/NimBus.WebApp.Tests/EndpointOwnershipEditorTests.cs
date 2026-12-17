@@ -97,6 +97,7 @@ public sealed class EndpointOwnershipEditorTests
         stored.TicketLinkTemplate = "https://tickets.example.com/{ticketId}";
         stored.AdapterMcpUrl = "https://adapter.example.com/mcp";
         stored.CorrectionSettings = [new CorrectionSetting { EventTypeId = "x", PayloadPath = "$.y" }];
+        stored.Revision = "rev-42";
 
         var merged = EndpointOwnershipEditor.Merge(Endpoint, stored, new EndpointOwnershipPatch()).Merged;
 
@@ -104,6 +105,21 @@ public sealed class EndpointOwnershipEditorTests
         {
             Assert.AreEqual(property.GetValue(stored), property.GetValue(merged), property.Name);
         }
+    }
+
+    [TestMethod]
+    public void Revision_does_not_affect_ownership_version_or_projection()
+    {
+        var first = Stored();
+        first.Revision = "rev-1";
+        var second = Stored();
+        second.Revision = "rev-2";
+
+        Assert.AreEqual(EndpointOwnershipEditor.Version(first), EndpointOwnershipEditor.Version(second));
+
+        var projectionJson = System.Text.Json.JsonSerializer.Serialize(EndpointOwnershipEditor.Projection(first));
+        Assert.IsFalse(projectionJson.Contains("rev-1", System.StringComparison.Ordinal), "Revision must not appear in ownership projection.");
+        Assert.IsFalse(projectionJson.Contains("revision", System.StringComparison.OrdinalIgnoreCase), "Revision property must not appear in ownership projection.");
     }
 
     [TestMethod]

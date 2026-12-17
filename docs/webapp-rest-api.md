@@ -224,6 +224,12 @@ curl -H "Authorization: Bearer $TOKEN" \
 
 Returns an array of `EndpointStatusCount` rows (`api-spec.yaml:10-25`).
 
+`POST /api/v1/metadata/{endpointId}` replaces an endpoint's ownership fields while keeping its
+heartbeat and subscription state. It returns **409** (`The endpoint's ownership was changed while
+saving. Reload and try again.`) if another writer changes the endpoint's ownership between the
+request's read and write, and **503** when the required `UpdateEndpointMetadata` audit row cannot be
+written.
+
 ### Event
 
 Inspect, resubmit, skip, and re-compose messages flowing through endpoints.
