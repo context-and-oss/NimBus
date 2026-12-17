@@ -191,7 +191,7 @@ param monitorAlertThresholds object = {}
 param keyVault string = 'create'
 param keyVaultId string = ''
 
-// Optional Azure Cost Management visibility in the WebApp (Spec 055). Site Owner only.
+// Optional Azure Cost Management visibility in the WebApp. Site Owner only.
 // Tri-state matching monitorAlerts: '' leaves existing out-of-band NimBus__AzureCost__*
 // settings untouched (new deployments default to disabled); 'on' writes the settings and
 // grants resource-group-scoped Cost Management Reader; 'off' explicitly sets Enabled=false

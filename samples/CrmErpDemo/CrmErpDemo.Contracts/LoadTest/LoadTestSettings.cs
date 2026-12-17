@@ -8,7 +8,7 @@ namespace CrmErpDemo.Contracts.LoadTest;
 
 /// <summary>
 /// Explicit opt-in for the load-test routes on crm-api and erp-api
-/// (docs/plan/2026-11-30-crmerp-load-test.md). The AppHost sets <c>LoadTest__Enabled=true</c>
+/// (see samples/CrmErpDemo/docs/load-testing.md). The AppHost sets <c>LoadTest__Enabled=true</c>
 /// only under <c>NIMBUS_LOADTEST=true</c>; a normal demo run maps nothing.
 /// </summary>
 public static class LoadTestSettings

@@ -8,7 +8,9 @@ full audit trail, a management WebApp (resubmit/skip), and declarative topology 
 
 - Plan before implementing architectural changes, changes involving 5+ files, or work with
   uncertain scope. Do not use Superpowers skills or workflows. Store plans in `docs/plan/`
-  and design specs in `docs/spec/`.
+  and design specs in `docs/spec/`. Plans and specs are temporary: once one is fully
+  implemented, remove it; the code is then the truth. Move any rationale the code does not
+  carry into an ADR or a guide first, and don't cite plans or specs from code or guides.
 - Branch from `master` and submit changes through pull requests; follow
   [CONTRIBUTING.md](CONTRIBUTING.md).
 - Add regression tests for bug fixes and verify changed behavior before declaring work
@@ -92,6 +94,13 @@ dotnet run --project src/NimBus.AppHost        # local Aspire stack
   Edit the spec, not `Controllers/ApiContract.g.cs` or `ClientApp/src/api-client/index.ts`.
   `SkipSpaBuild=true` also skips NSwag generation; validate API-spec changes with a build
   that leaves generation enabled.
+- Extension routes (`NimBus.Extensions.Identity`, `NimBus.Extensions.IntegrationIntelligence`)
+  stay out of `api-spec.yaml`: NSwag generates a server interface the WebApp must implement,
+  which would pull the controllers out of the extension, and a disabled extension must leave
+  no routes behind.
+- Append a new `MessageAuditType` value last and add it to every `auditType` enum list in
+  `api-spec.yaml`: Cosmos DB stores audit types as numbers, so inserting one in the middle
+  relabels stored audits.
 - A new storage interface member must be implemented in every provider (Cosmos DB, SQL
   Server, in-memory), covered by the conformance suite, and forwarded by
   `InstrumentingMessageTrackingStoreDecorator` (OpenTelemetry). An unforwarded default

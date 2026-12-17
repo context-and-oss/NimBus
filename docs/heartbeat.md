@@ -192,6 +192,10 @@ The history has a few deliberate interpretation rules:
 - Observation coverage comes from the interval stored with each probe, so a
   schedule change does not rewrite earlier history. Legacy probes without an
   interval use the current clamped interval as a fallback.
+- A day's longest gap is the longest outage touching that day, measured from
+  the gap's start. A gap that crosses midnight UTC counts its full length on
+  both days. It is deliberately not split at midnight: one six-hour night
+  outage would otherwise read as two three-hour incidents.
 - History starts empty on a new or upgraded database and fills only as sweeps
   run. No backfill is inferred for time when the WebApp was not observing.
 - Closed daily rows and gaps are retained for 90 days. An ongoing gap is never

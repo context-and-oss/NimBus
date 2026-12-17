@@ -21,6 +21,8 @@ Each Service Bus session maintains state (`SessionState` in `src/NimBus.ServiceB
 | `BlockedByMessageId` | The source `MessageId` of the delivery that blocked the session; a successful resubmission records it in the [inbox](inbox-pattern.md#retries-resubmissions-and-deferred-replays) |
 | `DeferredCount` | Number of messages in the deferred subscription |
 | `NextDeferralSequence` | Counter for ordering deferred messages (FIFO) |
+| `ReplayedThroughSequence` | The highest deferral sequence whose replay has reached the endpoint (see [New events wait for the replays](#new-events-wait-for-the-replays)) |
+| `DrainRequestedForSequence`, `DrainRequestedAtUtc` | The pending drain request made by an event parked behind replays |
 | `DeferredSequenceNumbers` | Legacy: in-session deferred message sequence numbers |
 
 ## Message Flow Diagrams
@@ -223,6 +225,44 @@ Nothing resets `DeferredCount`, so every later unblock of the session sends anot
 `ProcessDeferredRequest`, and the next drain picks up whatever is still parked. A drain
 that finds nothing parked does nothing.
 
+### New events wait for the replays
+
+The drain republishes parked messages to the back of the topic, so a new event can reach the
+endpoint after the unblock but before the replays. Run straight away, it would overtake older
+parked events. `StrictMessageHandler` therefore parks a new (non-replay) event while the
+session still has unreplayed parked messages. This is not a block: no handler runs and no
+session-blocked signal is raised.
+
+- **A replay is recognised by its `DeferralSequence`**, which the drain keeps on the
+  republished message. A delivery with an `InboxMessageId` but no `DeferralSequence` is a
+  replay from a drain of an older version: it goes through, but cannot advance the position.
+- **A replay position, not a count.** `ReplayedThroughSequence` is the highest deferral
+  sequence whose replay has arrived. Replays arrive in deferral order, so a parked message
+  still waits exactly when `ReplayedThroughSequence < NextDeferralSequence - 1`. Recording it
+  is a `max()`, so a redelivered replay changes nothing; a counter would drift on every
+  redelivery. A sequence the session never assigned is ignored.
+- **A missing position counts as -1**, so every assigned sequence is assumed to wait. That
+  covers a new session's first park and state written by an older version. On every session
+  that ever parked a message, the first event after an upgrade is therefore parked and drained
+  once: a few seconds' delay, shown as Deferred. A sequence taken by a park whose send failed
+  looks like a waiting message until the next parked event's replay moves past it.
+- **One drain request at a time.** The first event parked behind replays sends a
+  `ProcessDeferredRequest` and records it (`DrainRequestedForSequence`,
+  `DrainRequestedAtUtc`); later events don't send another. When that event's replay arrives,
+  the request is cleared, and another drain is requested if later messages still wait and the
+  session isn't blocked. Each trigger is sent before the state that suppresses the next one is
+  written, so a crash repeats a trigger and never loses one.
+- **A request expires after two minutes.** A replay can fail to arrive: it was handled by an
+  older version during a rolling deploy, its trigger or the replay was dead-lettered, or the
+  parked copy was purged. The next event parked after the expiry requests the drain again.
+  If no new event arrives, the messages already parked stay parked; **Reprocess deferred**
+  in the WebApp requests a drain.
+
+The WebApp's **Reprocess deferred** and session purge rewrite the state rather than clearing
+it (`SessionState.ClearForReprocess` and `ClearAfterPurge`): both keep `NextDeferralSequence`
+and the replay position, so new events still wait for the reprocess replays, and a purge marks
+every assigned sequence replayed because the parked copies are gone.
+
 ## How long a parked message is kept
 
 A parked message waits until the event blocking its session is resolved, however long an
@@ -263,6 +303,38 @@ This action changes tracking only: it does not send a SkipRequest, remove broker
 unblock a session, or cancel a running handler. Peeking is a point-in-time observation;
 scheduled topic messages and future replays can still arrive. Missing broker messages alone
 do not establish successful business processing. See [Service Bus message browsing](https://learn.microsoft.com/en-us/azure/service-bus-messaging/message-browsing).
+
+## Inspecting and cleaning up session state
+
+Two Site Owner cards on **Operations** work on session state directly
+(`src/NimBus.WebApp/Services/SessionStateService.cs`).
+
+**Session state** looks up one session. It accepts the session on the endpoint subscription,
+reads the state and peeks the session's messages, then releases the lock; it also counts the
+session's messages on the Deferred subscription and the store's pending and deferred events.
+A session that the endpoint is processing right now shows as *locked by a receiver*: nothing
+else can read its state then, and that is expected. The guided actions are *Clear block*,
+*Mark parked messages replayed* (refused while parked messages remain) and *Reset to empty*;
+*Edit JSON* accepts only valid `SessionState` (unknown members, negative counts, a replay
+position past the sequence and similar are refused).
+
+**Clean up session state** finds idle sessions on an endpoint and resets their state. Service
+Bus (and the emulator) cannot list sessions, so the candidates come from the message store: the
+distinct session ids of the endpoint's events updated since a chosen date (default 30 days, at
+most 200 sessions a run). A session the store never saw is out of reach. A session is *idle*
+when its state is non-empty and readable, it isn't blocked, its `DeferredCount` is zero, it has
+no unreplayed position and no pending drain request, no messages wait on the endpoint or the
+Deferred subscription, and the store has no pending or deferred events for it. A *stale block*
+(opt-in) is a session that is idle apart from a block whose event is no longer unresolved.
+Everything else, including a locked session, is *in use*, with the reason shown. Resetting idle
+state is safe: a stray replay after the reset carries a sequence at or above
+`NextDeferralSequence`, which is ignored.
+
+Both cards write optimistically and audit first. Each read returns a `stateVersion` (the
+SHA-256 of the stored bytes); a write re-reads the state under the session lock and is refused
+with 409 if the version changed. Cleanup applies only what was previewed, re-checking each
+session under its lock. Every write needs a `ChangeSessionState` audit row first: if the audit
+cannot be written, nothing changes.
 
 ## Legacy Service Bus deferral (removed in v4.0.0)
 

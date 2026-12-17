@@ -9,7 +9,8 @@ namespace NimBus.Testing.Conformance;
 /// <summary>
 /// Terminal responses: a copy of a terminal response the row has already applied (same
 /// <c>MessageId</c>) is refused, so a late copy of an older attempt's response cannot overwrite
-/// the outcome of a newer attempt. See <c>docs/plan/late-terminal-response-guard.md</c>.
+/// the outcome of a newer attempt, while a response to a newer attempt (a new id) still applies.
+/// The rule is described in <c>docs/storage-providers.md</c>.
 /// </summary>
 public abstract partial class MessageTrackingStoreConformanceTests
 {

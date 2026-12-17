@@ -217,8 +217,8 @@ at three choke points, and only the few structured bodies are changed by hand.
 
 ## PR 2: `feat(webapp): integrator API keys with role and endpoint scope` (Spec 045)
 
-**First commit: `docs/spec/045-integrator-api-keys/spec.md`.** It is modelled on Spec 039 and
-written before any code. The design below is a summary of that spec.
+**First commit: `docs/spec/045-integrator-api-keys/spec.md`.** It is modelled on the agent API keys
+(`AgentApiKeySettings`, docs/authentication.md) and written before any code. The design below is a summary of that spec.
 
 - **Key model** (new `States/IntegratorApiKeySettings.cs`, a single CAS document like the dashboard
   tokens):

@@ -297,7 +297,7 @@ if (isPublish)
         .WithEnvironment("NimBus__PlatformType", typeof(CrmErpDemo.Contracts.CrmErpPlatformConfiguration).FullName!)
         .WithEnvironment("NimBus__PlatformAssembly", Path.GetFileName(crmErpContractsPath))
         // The WebApp keeps SignalR connections, simulation state and the agent registry
-        // in memory, so it must not scale out. Also wire Spec 055 Azure Cost Management
+        // in memory, so it must not scale out. Also wire Azure Cost Management
         // visibility on the demo's own resource group (Site Owner only, 6h cache).
         .PublishAsAzureContainerApp((infra, app) =>
         {
@@ -828,7 +828,7 @@ static void ApplyShape(ContainerApp app, LoadTestProfile.AppShape shape)
     }
 }
 
-// Wires Spec 055 Azure Cost Management visibility for nimbus-ops in Azure Container Apps:
+// Wires Azure Cost Management visibility for nimbus-ops in Azure Container Apps:
 // sets NimBus__AzureCost__* using ARM's subscription()/resourceGroup() functions and grants
 // resource-group-scoped Cost Management Reader to nimbus-ops's user-assigned identity.
 static void WireAzureCostVisibility(AzureResourceInfrastructure infra, ContainerApp app)

@@ -12,7 +12,7 @@ using LoadTestProfile = AppHost::CrmErpDemo.AppHost.LoadTestProfile;
 namespace CrmErpDemo.AppHost.Tests;
 
 /// <summary>
-/// The load-test switch on <c>aspire deploy</c> (docs/plan/2026-12-04-crmerp-load-test-azure.md):
+/// The load-test switch on <c>aspire deploy</c> (samples/CrmErpDemo/docs/load-testing.md, "Load testing on Azure"):
 /// a load-test deployment in a resource group of its own. Without the switch the published
 /// templates are the demo's; with it, each <c>LoadTest:*</c> deploy parameter reaches its resource.
 /// </summary>

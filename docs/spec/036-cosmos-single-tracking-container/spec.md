@@ -106,11 +106,9 @@ container layout.
 The original status follows.
 
 Status as of 2026-10-08: **proposed** (2026-09-26). The repo owner decided its open questions on 2026-09-28 (§13).
-Revised on 2026-10-05 after a review
-([2026-10-04-spec-036-review.md](../../plan/archive/2026-10-04-spec-036-review.md)); §16 lists the changes.
+Revised on 2026-10-05 after a review; §16 lists the changes.
 Revised again on 2026-10-08 after a second review of the spec and a review of its implementation
-plan ([spec review](../../plan/archive/2026-10-07-spec-036-spec-review.md),
-[plan review](../../plan/archive/2026-10-07-spec-036-implementation-plan-review.md)).
+plan ([plan review](../../plan/archive/2026-10-07-spec-036-implementation-plan-review.md)).
 Nothing is implemented. Target release: v5.0.0. Implementation plan:
 [2026-10-07-spec-036-implementation-plan.md](../../plan/archive/2026-10-07-spec-036-implementation-plan.md).
 Decision record: [ADR-017](../../adr/017-single-cosmos-tracking-container.md) (proposed), which
@@ -377,10 +375,10 @@ because the migration runs while the layout is pending.
 | Store members | Today | Proposed |
 |---|---|---|
 | `GetPendingEvent`, `GetFailedEvent`, `GetDeferredEvent`, `GetDeadletteredEvent`, `GetUnsupportedEvent`, `GetEventById` | Point read, key `id` | Point read, key `(endpointId, id)` |
-| `UploadPendingMessage`, `UploadDeferredMessage` (guarded writes, Spec 030) | Read, then create or ETag-conditional upsert | The same with the full key. The compare-and-swap is unchanged |
+| `UploadPendingMessage`, `UploadDeferredMessage` (guarded writes, `StaleWriteGuard`) | Read, then create or ETag-conditional upsert | The same with the full key. The compare-and-swap is unchanged |
 | `UploadFailedMessage`, `UploadDeadletteredMessage`, `UploadUnsupportedMessage`, `UploadCompletedMessage`, `UploadSkippedMessage` | Upsert | Upsert with `endpointId` stamped |
 | `TrySkipDeferredMessage`, `TryCompletePendingMessage` | Read, then conditional replace or upsert | The same with the full key |
-| `TryArchiveUnresolvedEvent`, `TryRestoreArchivedEvent` (Spec 035, added after this spec's baseline) | Read, then `IfMatch` replace that flips `deleted` and `ttl` (`Writes.cs:70-110`) | The same with the full key. The replace goes through `EndpointScope.ReplaceAsync`, so it clears both migration stamps. While the layout is pending they throw like every tracking member, so the operator tools that call them (`OperatorCommandCoordinator.cs:351,391`, REST and MCP) refuse with the guard's error before any side effect |
+| `TryArchiveUnresolvedEvent`, `TryRestoreArchivedEvent` (operator actions, added after this spec's baseline) | Read, then `IfMatch` replace that flips `deleted` and `ttl` (`Writes.cs:70-110`) | The same with the full key. The replace goes through `EndpointScope.ReplaceAsync`, so it clears both migration stamps. While the layout is pending they throw like every tracking member, so the operator tools that call them (`OperatorCommandCoordinator.cs:351,391`, REST and MCP) refuse with the guard's error before any side effect |
 | `RemoveMessage`, `ArchiveFailedEvent` | Patch | Patch with the full key |
 | `GetEventsByIds` | `ReadManyItemsAsync` with `(id, key(id))` pairs | `(id, key(endpointId, id))` pairs |
 | `DownloadEndpointStateCount`, `DownloadEndpointStatePaging`, `GetEventsByFilter`, `GetCompletedEventsOnEndpoint`, `GetEndpointErrorList`, `GetInvalidEventsOnSession`, `GetPendingEventsOnSession`, `GetEvent(endpointId, eventId)`, `GetPendingHandoffByExternalJobId`, `GetNextPendingHandoffEvent` | Query over the whole endpoint container | The same query with the endpoint predicate, routed by prefix |
@@ -896,7 +894,7 @@ Implementation notes:
 
 External readers of endpoint containers must switch to `unresolvedevents` and filter on
 `endpointId`. That includes change-feed consumers, saved Data Explorer queries and ops tools such
-as the Cosmos repair tool Spec 032 used as its reference implementation.
+as the Cosmos repair tool the stale-pending reconcile (`StalePendingReconciler`) used as its reference implementation.
 
 ### 6.3 Rollback
 
@@ -916,7 +914,7 @@ When the rollback happens matters:
   `unresolvedevents`, and the legacy containers are intact.
 - **After it resumes.** The legacy containers show the state at cutover; rows written since then
   exist only in `unresolvedevents`. No reverse migration ships, and nothing rebuilds tracking rows
-  from `messages` and `audits` apart from the stale-pending reconcile (Spec 032). Expect these
+  from `messages` and `audits` apart from the stale-pending reconcile (`StalePendingReconciler`, docs/stale-pending-reconcile.md). Expect these
   consequences and act on them before and after redeploying v4:
   - **Failures after the cutover.** These events have no legacy row, but their sessions stay
     blocked in Service Bus session state (`SessionState.cs:22`). The v4 WebApp can't resubmit or
@@ -925,7 +923,7 @@ When the rollback happens matters:
     under v5 still show Failed. Check an event's audit trail before resubmitting it, or it is
     processed twice.
   - **Completed under v5.** Rows that were Pending at cutover and completed under v5 stay Pending.
-    The Spec 032 reconcile repairs part of them.
+    The stale-pending reconcile repairs part of them.
   - **The new container.** The v4 WebApp's Storage page protects `unresolvedevents` only
     from v4.7.0 (§9), which is why step 1 of the runbook requires it. Without that release it
     would list the container as deletable, and it holds the only copy of the post-cutover rows.
@@ -1038,7 +1036,7 @@ Who uses it:
     the endpoint's error list through the tracking store
     (`CosmosDbSubscriptionStore.UpdateSubscription`, `CosmosDbSubscriptionStore.cs:201-208`), so they
     throw too while the layout is pending; no notification goes out with an empty error list. The
-    Spec 035 operator actions (§5.4) refuse the same way.
+    operator actions (§5.4) refuse the same way.
   - The Resolver treats the exception like any store outage (`ResolverService.cs:160`): it
     reschedules the message with backoff and dead-letters it once the shared delivery budget
     (`ServiceBusMaxDeliveryCount`, 10) is spent, from where Topology → Subscriptions can replay it.
@@ -1119,11 +1117,11 @@ throughput and $0.012 for autoscale
 
 - **Noisy neighbour.** A burst on one endpoint, or an expensive WebApp scan, can throttle Resolver
   writes for every endpoint. Throttling makes the Resolver call `ScheduleRedelivery`, the reorder
-  path behind the Spec 030 incident. Spec 030's guard makes the stale copies harmless, but every
+  path behind the stale-write incident. The stale-write guard (`StaleWriteGuard`) makes the stale copies harmless, but every
   endpoint is delayed. Mitigations:
   - autoscale;
   - priority-based execution, with the WebApp, purges and the migration at low priority (§5.10);
-  - Spec 031's capacity controls. Spec 031's capacity visibility also gets simpler: one container's
+  - the Resolver capacity controls (`--resolver-max-sessions`, `--resolver-max-instances`). Capacity visibility also gets simpler: one container's
     metrics instead of N.
 - **Hot-endpoint ceiling.** With tens of endpoints, the first key level has low cardinality, so one
   endpoint's rows share a physical partition until splits spread the prefix. Cosmos divides a
@@ -1236,7 +1234,7 @@ throughput and $0.012 for autoscale
 - **Written rows.** They carry `endpointId` equal to the argument, even when
   `UnresolvedEvent.EndpointId` differs, and `updatedAtTicks` equal to `event.UpdatedAt`. Upserts,
   replaces and patches leave neither `migratedFromTs` nor `migratedFromEtag`. That includes the
-  Spec 035 `TryArchiveUnresolvedEvent` and `TryRestoreArchivedEvent`.
+  operator-action members `TryArchiveUnresolvedEvent` and `TryRestoreArchivedEvent`.
 - **Existing fakes.** Every unit test that builds `CosmosDbClient` on the recording adapters (for
   example `CosmosDbClientGuardedWriteTests`, `CosmosDbClientTryCompleteTests`) moves to the shared
   container and the full key, and its adapter implements `GetContainersAsync` and serves a ready
@@ -1621,9 +1619,9 @@ Microsoft documentation:
 
 Repo:
 
-- ADR-008, ADR-010, Spec 026 (roles), Spec 030 (stale-write guard), Spec 031 (capacity controls),
-  Spec 032 (stale-pending repair), Spec 034 (private networking).
-- [Review of this spec, 2026-10-04](../../plan/archive/2026-10-04-spec-036-review.md).
+- ADR-008, ADR-010, Spec 026 (roles), the stale-write guard (`StaleWriteGuard`), the Resolver capacity
+  controls (docs/throughput-tuning.md), the stale-pending reconcile (docs/stale-pending-reconcile.md),
+  Spec 034 (private networking).
 - `src/NimBus.MessageStore.CosmosDb/` (`CosmosDbClient.cs`, `CosmosContainerDefaults.cs`,
   `CosmosDbMessageTrackingStore.*.cs`, `FailedEventPageCursor.cs`,
   `CosmosDbMessageStoreBuilderExtensions.cs`, `ICosmosContainerAdmin.cs`,
@@ -1641,9 +1639,8 @@ Repo:
   priority-based execution on, and one query for the failed search. The spec now designs items 5
   to 7 (§5.2, §5.3, §5.4, §5.8, §5.10). It also adds the Phase 3 and 4 rows and the sequencing
   note (§9), and §14 item 8.
-- 2026-10-04: reviewed against the code at `e9996280` and Microsoft's documentation
-  ([review](../../plan/archive/2026-10-04-spec-036-review.md)). The review made 24 findings, and none was
-  refuted.
+- 2026-10-04: reviewed against the code at `e9996280` and Microsoft's documentation.
+  The review made 24 findings, and none was refuted.
 - 2026-10-05: the review's findings are folded in. The design changes:
   - **Scopes.** §5.3 specifies the full scope surface: the accessor, query execution, and the
     `GROUP BY`, `OFFSET`/`LIMIT` and LINQ seams, and a `MigrationScope`. The second fence is
@@ -1689,8 +1686,7 @@ Repo:
   - Copy checks the source layout (§5.7).
   - The guard's scope covers purge propagation (§6.5).
   - The 4.x patch also updates the Bicep sync test (§9).
-- 2026-10-07: a second review of the spec against `7403c596`
-  ([spec review](../../plan/archive/2026-10-07-spec-036-spec-review.md)) and a review of the implementation
+- 2026-10-07: a second review of the spec against `7403c596` and a review of the implementation
   plan ([plan review](../../plan/archive/2026-10-07-spec-036-implementation-plan-review.md)), both by Codex.
   Claude checked every finding against the code; none was refuted.
 - 2026-10-08: the findings are folded in. The design changes:
@@ -1706,7 +1702,7 @@ Repo:
     unresolved rows, and excluded entries record `sourceMaxTs`.
   - **Guard (§6.5).** The high-water check is described as a backstop for writes only; the marker
     reset on rollback is the required control. A ready process rechecks every 15 minutes while
-    legacy containers exist. Subscription updates and the Spec 035 operator actions are named as
+    legacy containers exist. Subscription updates and the operator actions are named as
     blocked callers. The deploy preflight reads with Entra first and doesn't relax under private
     networking, where deployments already run in-network.
   - **Cutover (§5.6, §6.2).** The Function App templates carry `AzureWebJobs.Resolver.Disabled`
@@ -1715,7 +1711,7 @@ Repo:
     `TrackingLayoutPendingException`, which the WebApp maps to `503`. The obsolete members become
     obsolete only once no code in `src/` calls them.
   - **Corrections.** Prerequisite (a) is marked done (v4.3.0). Prerequisite (b) is a minor release,
-    v4.7.0. §5.4 lists the Spec 035 compare-and-swap members. §6.4 gives the full autoscale
+    v4.7.0. §5.4 lists the operator-action compare-and-swap members. §6.4 gives the full autoscale
     minimum, including storage. §6.1 no longer claims the emulator lacks bulk support. §14 item 9
     splits into a Phase 0 half and a release-gate half. §10 adds the stale per-endpoint wording in
     the API schema and the Admin UI. Line references are refreshed.

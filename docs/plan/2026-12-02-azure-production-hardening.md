@@ -350,7 +350,7 @@ one shape:
   - Agent keys: link to the existing docs.
   - **Webhook signing key: a code gap.** Rotating it without downtime needs the Resolver to
     sign with both keys during a rotation window (two `v1=` signatures) and receivers to
-    accept either. That is a small feature with its own spec (spec 054, or the next free
+    accept either. That is a small feature with its own spec (the next free spec
     number). The runbook documents the current behaviour, which breaks every receiver, until
     the feature ships.
 - **Scaling.**

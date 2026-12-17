@@ -4,10 +4,9 @@ Status: approved (2026-12-16) with the decisions in §14. Not implemented.
 2026-12-16: this spec is Phase 2 of [Spec 059](../059-agents-configure-nimbus/spec.md), which sets
 the wider direction for agents that configure NimBus; its decisions are unchanged.
 Baseline: master `5c69b00c`.
-Builds on [Spec 035](../035-mcp-operator-access/spec.md) (operator MCP),
-[Spec 037](../037-mcp-admin-access/spec.md) (MCP access policy),
-[Spec 051](../051-operations-agent-support/spec.md) (wake-up webhook, record bindings, adapter MCP
-address) and [Spec 053](../053-alert-rules/spec.md) (webhook secrets for rule targets).
+Builds on the operator MCP server (`src/NimBus.WebApp/Mcp/`), the MCP access policy
+(`McpAccessSettings`), the endpoint alert webhook, record bindings and adapter MCP address
+([docs/mcp-server.md](../../mcp-server.md), [docs/notifications.md](../../notifications.md)) and [Spec 053](../053-alert-rules/spec.md) (webhook secrets for rule targets).
 Scope: `NimBus.WebApp` (`Mcp/Tools/`, `Mcp/Access/`, `Mcp/Operations/`, the metadata and
 subscription controllers, the shared validators, `api-spec.yaml`, the MCP access settings page),
 `NimBus.MessageStore.Abstractions` (two audit types, one policy field), `NimBus.Alerts` (one public
@@ -80,7 +79,7 @@ Facts at the baseline.
   WebApp.
 - **Access over MCP.** `nimbus_get_capabilities` returns the caller's object id, site role, whether
   it is a workload, and its readable endpoints. An agent therefore checks its own access today.
-  Granting access is Web UI only, and Spec 037 makes granting NimBus roles over MCP a non-goal.
+  Granting access is Web UI only, and the MCP access design makes granting NimBus roles over MCP a non-goal.
 - **MCP conventions.** Tools that change something are listed in `McpToolAccess.ChangeTools` with an
   `OperatorAction`. The MCP access policy (`McpAccessSettings`, stored as JSON in one record) can
   switch each off. They need a delegated scope (`OperatorActionAccess.ScopeOf`) and an endpoint role.
@@ -100,7 +99,7 @@ Facts at the baseline.
 ## 4. Non-goals
 
 - Granting or revoking any role, site-wide or per endpoint. Access Control stays in the Web UI
-  (Spec 037 §4).
+  (granting roles over MCP is a non-goal of the MCP access policy).
 - The MCP access policy, agent keys, `SigningKey` and `BearerTokens`. They belong to a site Owner or
   the deployment.
 - Mail and Teams subscriptions: a mail address is personal data, and nothing wakes an agent by mail.
@@ -117,7 +116,7 @@ Each is argued in §6 and recorded in §14.
 
 | Question | Decision |
 |---|---|
-| New spec or an amendment to 035/037 | A new spec. It adds a new class of tool (endpoint configuration rather than messages), a new scope, new audit types and a REST change. Spec 035's "no administrative surface" non-goal and Spec 037's switch table each get a dated status note pointing here (§14, D1–D2) |
+| New spec or an amendment to the operator MCP and MCP access specs | A new spec. It adds a new class of tool (endpoint configuration rather than messages), a new scope, new audit types and a REST change. The operator MCP server's "no administrative surface" rule and the MCP access policy's switch table change with it (§14, D1–D2) |
 | Who may call | A delegated caller (a person's token) with the new scope `nimbus.setup` and endpoint Owner (or site Owner). Never a workload, never an MCP agent key (§6.1) |
 | Switch | One new Settings → MCP access switch, **Set up endpoints**, off by default, also in a policy saved before it existed (§6.2) |
 | Ownership writes | Partial merge: an argument left out stays as stored. A version from `nimbus_get_endpoint` guards against overwriting a change made since (§6.3) |
@@ -432,7 +431,7 @@ the result.
 - `docs/notifications.md`: MCP-made subscriptions are bearer-token only and show no secret;
   `BearerTokens` must be equal on the Resolver and the WebApp; subscription audit.
 - `docs/webapp-rest-api.md`: the subscription audit and its 503.
-- Specs 035 and 037: dated status notes linking here.
+- docs/mcp-server.md: the "no administrative tools" statement and the access switch table.
 - Release notes, following `docs/versioning.md#cutting-a-release`. This is a minor release:
   everything is additive and off by default.
 
@@ -444,8 +443,8 @@ Decided 2026-12-16: D1 as below, and the recommendation for each of D2–D8.
 line in §13. Access, policy, keys and deployment settings stay UI-only. Rejected: keeping the line
 and putting setup in a separate MCP server or REST-only client tooling.
 
-**D2. A new spec**, with dated status notes on 035 and 037. Spec 035's phases are all about
-messages, and Spec 037 governs the policy, not tools.
+**D2. A new spec.** The operator MCP server's phases were all about messages, and the MCP access
+policy governs the policy, not tools.
 
 **D3. One switch**, **Set up endpoints**. Rejected: one switch for ownership and one for
 subscriptions.
@@ -489,12 +488,9 @@ seconds.
 
 ## 16. References
 
-- Specs: [035](../035-mcp-operator-access/spec.md), [037](../037-mcp-admin-access/spec.md),
-  [051](../051-operations-agent-support/spec.md), [052](../052-mcp-agent-api-keys/spec.md),
-  [053](../053-alert-rules/spec.md).
+- Specs: [053](../053-alert-rules/spec.md).
 - Docs: [docs/mcp-server.md](../../mcp-server.md), [docs/notifications.md](../../notifications.md).
-- Plan: [docs/plan/2026-11-16-alert-webhook.md](../../plan/2026-11-16-alert-webhook.md) (why the
-  secret is derived, not stored).
+- Why the webhook signing secret is derived, not stored: [docs/notifications.md](../../notifications.md).
 - Code: `src/NimBus.WebApp/Controllers/ApiContract/EndpointImplementation.cs`
   (`PostMetadataEndpointAsync`, `PostEndpointSubscribeAsync`, `DeleteEndpointSubscribeAsync`),
   `Controllers/ApiContract/AlertRulesImplementation.cs`, `Services/EndpointCodeLocation.cs`,

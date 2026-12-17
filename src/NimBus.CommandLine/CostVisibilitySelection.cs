@@ -1,8 +1,8 @@
 namespace NimBus.CommandLine;
 
 /// <summary>
-/// Parses the <c>--cost-visibility</c> option for <c>nb infra apply</c> and <c>nb setup</c>
-/// (Spec 055). Tri-state: <c>null</c> keeps existing settings (new deployments stay off),
+/// Parses the <c>--cost-visibility</c> option for <c>nb infra apply</c> and <c>nb setup</c>.
+/// Tri-state: <c>null</c> keeps existing settings (new deployments stay off),
 /// <c>true</c> (<c>on</c>) enables cost visibility and grants Cost Management Reader on the
 /// resource group, and <c>false</c> (<c>off</c>) disables it and deletes the role assignment.
 /// </summary>

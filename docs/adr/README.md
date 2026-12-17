@@ -22,4 +22,12 @@ This directory contains Architecture Decision Records (ADRs) for the NimBus plat
 | [015](015-customer-deployment-distribution.md) | Customer deployments: starter repo now, packaged deployables next | Accepted | 2026-08 |
 | [016](016-private-networking-mode.md) | Private networking is an opt-in, bring-your-own-network deployment mode | Accepted | 2026-09 |
 | [017](017-single-cosmos-tracking-container.md) | One Cosmos DB tracking container, partitioned by endpoint | Deferred | 2026-09 |
-| [018](018-optional-store-capabilities-and-dashboard-tokens.md) | Optional store capabilities for the Monitor, and read-only dashboard tokens | Proposed | 2026-11 |
+| [018](018-optional-store-capabilities-and-dashboard-tokens.md) | Optional store capabilities for the Monitor, and read-only dashboard tokens | Accepted | 2026-11 |
+| [019](019-terminal-response-stale-write-guard.md) | A store-side stale-write guard, with terminal responses recognised by message id | Accepted | 2026-09 |
+| [020](020-in-repo-service-bus-emulator.md) | An in-repo Service Bus emulator instead of the Microsoft emulator | Accepted | 2026-08 |
+| [021](021-mcp-operator-access-model.md) | The operator MCP server lives in the WebApp, under a deployment ceiling and a live Owner policy | Accepted | 2026-10 |
+| [022](022-agent-api-keys.md) | Agent API keys for agents that cannot use Entra tokens | Accepted | 2026-10 |
+| [023](023-agents-classify-nimbus-calls-no-model.md) | Customer agents classify and act; NimBus calls no model | Accepted | 2026-11 |
+| [024](024-webapp-manage-pages-and-workspace.md) | Manage pages split by job, in a workspace with an inspector drawer | Accepted | 2026-10 |
+| [025](025-aspire-hosting-api.md) | `AddNimBus()` as one Aspire resource, deployed through `nb setup` | Accepted | 2026-12 |
+| [026](026-azure-cost-visibility.md) | Azure cost visibility in the WebApp, read live from Cost Management | Accepted | 2026-12 |

@@ -297,7 +297,18 @@ servers hold (remove those yourself).
 - Local authentication off on Cosmos DB and Service Bus. Key Vault references for the
   deployment secrets ship (see
   [Key Vault for deployment secrets](deployment.md#key-vault-for-deployment-secrets)); the
-  vault gets a private endpoint in private mode.
+  vault gets a private endpoint in private mode. What turning local authentication off needs:
+  - **Service Bus** (`disableLocalAuth`) needs an Entra path for `nb topology apply`, which
+    reads `RootManageSharedAccessKey` today, and adapters moved off SAS connection strings.
+    Until then it would break both.
+  - **Cosmos DB** can go first: the apps already use data-plane RBAC. It stops key-based tools
+    such as Data Explorer with keys and scripts using account keys.
+  - **Narrowing the Resolver's Service Bus role** to Receiver on its subscription plus Sender
+    has to move to `nb topology apply`, because the subscription does not exist when the Bicep
+    runs.
+- Public network access off by default. `publicNetworkAccess` stays `Enabled` unless you
+  choose private mode, by design: turning it off by default would break every public
+  deployment and make Premium Service Bus and a VNet mandatory.
 - Support behind a reverse proxy: the login rate limiter's `TrustedProxyHops` setting.
 
 ## Troubleshooting

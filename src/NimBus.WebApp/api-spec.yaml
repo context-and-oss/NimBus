@@ -4287,6 +4287,9 @@ paths:
                 $ref: '#/components/schemas/ProblemDetails'
       tags:
         - Metrics
+  # The three metrics/failed-insights operations below are deprecated in their descriptions only.
+  # `deprecated: true` is left out on purpose: NSwag may emit [Obsolete] on the generated members,
+  # and Release builds turn the resulting CS0618 warnings in their callers into errors.
   /api/v1/metrics/failed-insights:
     get:
       summary: Get failed message insights grouped by error pattern

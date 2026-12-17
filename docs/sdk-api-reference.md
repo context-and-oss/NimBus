@@ -638,6 +638,13 @@ the previous row (or batch) was checkpointed, so a duplicate is always a repeat 
 already sent, never a later row overtaking an earlier one. Make consumers
 idempotent (for example with the inbox).
 
+During a rolling upgrade from a version without claiming, the older dispatchers
+ignore leases and the parked state. While old and new replicas run side by side,
+an old replica can still send a row that a new one has claimed, which is a
+duplicate and still within at-least-once. It also keeps retrying a row that a new
+one has parked. Claiming and parking take full effect once every replica runs the
+new version.
+
 Outboxes that implement only `IOutbox` keep the earlier behaviour: a failed row
 is retried on every poll, without backoff or parking, and **only one dispatcher
 instance may run** against them. Provider authors can verify an
