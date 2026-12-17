@@ -27,6 +27,17 @@ public class ErpEndpoint : Endpoint, ICloudEventsAware
         // consumer, or platform validation fails provisioning.
         Consumes<ErpCreditCheckRequested>();
         Consumes<PlaceCustomerOnCreditHold>();
+
+        // Order process: the process manager sends one command per step, and each is
+        // answered with an outcome event. As above, ErpEndpoint is each command's only consumer.
+        Consumes<ReserveOrderStock>();
+        Consumes<IssueOrderInvoice>();
+        Consumes<ReleaseOrderStock>();
+        Produces<ErpStockReserved>();
+        Produces<ErpStockRejected>();
+        Produces<ErpInvoiceIssued>();
+        Produces<ErpInvoiceRefused>();
+        Produces<ErpStockReleased>();
     }
 
     public override ISystem System => new ErpSystem();

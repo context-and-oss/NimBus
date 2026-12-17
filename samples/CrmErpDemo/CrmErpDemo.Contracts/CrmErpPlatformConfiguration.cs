@@ -28,5 +28,8 @@ public class CrmErpPlatformConfiguration : Platform
         AddEndpoint(new NordicHubEndpoint());
         AddEndpoint(new DachHubEndpoint());
         AddEndpoint(new UnroutedHubEndpoint());
+
+        // Order process showcase: the process manager that drives a sales order through ERP.
+        AddEndpoint(new OrderProcessEndpoint());
     }
 }
