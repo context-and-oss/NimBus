@@ -60,6 +60,7 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
     private HeartbeatSettings? _heartbeatSettings;
     // Replaced whole on every write, so a volatile reference swap is enough.
     private volatile AuditSettings? _auditSettings;
+    private volatile AzureCostSettings? _azureCostSettings;
     // Compare-and-set on the revision, so the read and the write share one lock.
     private readonly object _mcpAccessLock = new();
     private McpAccessSettings? _mcpAccessSettings;
@@ -1114,6 +1115,18 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
         return Task.FromResult(true);
     }
 
+    public virtual Task<AzureCostSettings> GetAzureCostSettings()
+        => Task.FromResult(CloneAzureCostSettings(_azureCostSettings) ?? new AzureCostSettings());
+
+    public virtual Task<bool> SetAzureCostSettings(AzureCostSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        var stored = CloneAzureCostSettings(settings)!;
+        if (string.IsNullOrWhiteSpace(stored.Id)) stored.Id = AzureCostSettings.SingletonId;
+        _azureCostSettings = stored;
+        return Task.FromResult(true);
+    }
+
     public virtual Task<McpAccessSettings> GetMcpAccessSettings()
     {
         lock (_mcpAccessLock)
@@ -1439,6 +1452,12 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
     {
         Id = source.Id,
         DisabledAuditTypes = new List<string>(source.DisabledAuditTypes ?? new List<string>()),
+    };
+
+    private static AzureCostSettings? CloneAzureCostSettings(AzureCostSettings? source) => source == null ? null : new AzureCostSettings
+    {
+        Id = source.Id,
+        ExcludedResourceIds = new List<string>(source.ExcludedResourceIds ?? new List<string>()),
     };
 
     private static HeartbeatSettings? CloneSettings(HeartbeatSettings? source) => source == null ? null : new HeartbeatSettings

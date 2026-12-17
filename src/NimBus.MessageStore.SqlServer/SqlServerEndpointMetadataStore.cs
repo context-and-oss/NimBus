@@ -343,6 +343,45 @@ VALUES (@Id, @DisabledAuditTypes);";
         return rows > 0;
     }
 
+    public async Task<AzureCostSettings> GetAzureCostSettings()
+    {
+        await using var conn = await OpenAsync();
+        var json = await conn.QuerySingleOrDefaultAsync<string?>(
+            $"SELECT ExcludedResourceIds FROM {T("AzureCostSettings")} WHERE Id = @Id",
+            new { Id = AzureCostSettings.SingletonId },
+            commandTimeout: _context.CommandTimeout);
+
+        return new AzureCostSettings
+        {
+            ExcludedResourceIds = string.IsNullOrEmpty(json)
+                ? new List<string>()
+                : JsonConvert.DeserializeObject<List<string>>(json) ?? new List<string>(),
+        };
+    }
+
+    public async Task<bool> SetAzureCostSettings(AzureCostSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        if (string.IsNullOrWhiteSpace(settings.Id)) settings.Id = AzureCostSettings.SingletonId;
+
+        var sql = $@"
+MERGE {T("AzureCostSettings")} AS target
+USING (SELECT @Id AS Id) AS source
+ON target.Id = source.Id
+WHEN MATCHED THEN UPDATE SET
+    ExcludedResourceIds = @ExcludedResourceIds,
+    UpdatedAtUtc = SYSUTCDATETIME()
+WHEN NOT MATCHED THEN INSERT (Id, ExcludedResourceIds)
+VALUES (@Id, @ExcludedResourceIds);";
+        await using var conn = await OpenAsync();
+        var rows = await conn.ExecuteAsync(sql, new
+        {
+            settings.Id,
+            ExcludedResourceIds = JsonConvert.SerializeObject(settings.ExcludedResourceIds ?? new List<string>()),
+        }, commandTimeout: _context.CommandTimeout);
+        return rows > 0;
+    }
+
     public async Task<McpAccessSettings> GetMcpAccessSettings()
     {
         await using var conn = await OpenAsync();

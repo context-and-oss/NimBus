@@ -96,6 +96,17 @@ public interface IEndpointMetadataStore
     Task<bool> SetAuditSettings(AuditSettings settings);
 
     /// <summary>
+    /// The platform-wide Azure Cost resource filter; defaults (no resources excluded) when nothing
+    /// has been written.
+    /// </summary>
+    Task<AzureCostSettings> GetAzureCostSettings();
+
+    /// <summary>Upserts the platform-wide Azure Cost resource filter, replacing the stored list.</summary>
+    /// <param name="settings">The filter settings to store.</param>
+    /// <returns>True when the record was written.</returns>
+    Task<bool> SetAzureCostSettings(AzureCostSettings settings);
+
+    /// <summary>
     /// The site Owner's MCP access policy, or the defaults with a null
     /// <see cref="McpAccessSettings.Revision"/> when none was saved.
     /// </summary>

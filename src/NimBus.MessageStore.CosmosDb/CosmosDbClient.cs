@@ -384,6 +384,8 @@ public class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMessageSto
     public Task<List<HeartbeatOverviewItem>> GetHeartbeatOverview() => _endpointMetadata.GetHeartbeatOverview();
     public Task<AuditSettings> GetAuditSettings() => _endpointMetadata.GetAuditSettings();
     public Task<bool> SetAuditSettings(AuditSettings settings) => _endpointMetadata.SetAuditSettings(settings);
+    public Task<AzureCostSettings> GetAzureCostSettings() => _endpointMetadata.GetAzureCostSettings();
+    public Task<bool> SetAzureCostSettings(AzureCostSettings settings) => _endpointMetadata.SetAzureCostSettings(settings);
     public Task<McpAccessSettings> GetMcpAccessSettings() => _endpointMetadata.GetMcpAccessSettings();
     public Task<bool> TrySetMcpAccessSettings(McpAccessSettings settings, string? expectedRevision)
         => _endpointMetadata.TrySetMcpAccessSettings(settings, expectedRevision);

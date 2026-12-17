@@ -376,6 +376,44 @@ public abstract class EndpointMetadataStoreConformanceTests
     }
 
     [TestMethod]
+    public async Task GetAzureCostSettings_always_returns_the_singleton_record()
+    {
+        var store = CreateStore();
+
+        var settings = await store.GetAzureCostSettings();
+
+        Assert.IsNotNull(settings);
+        Assert.AreEqual(AzureCostSettings.SingletonId, settings.Id);
+        Assert.IsNotNull(settings.ExcludedResourceIds);
+        Assert.AreEqual(0, new AzureCostSettings().ExcludedResourceIds.Count);
+    }
+
+    [TestMethod]
+    public async Task SetAzureCostSettings_round_trips_and_replaces_the_stored_selection()
+    {
+        var store = CreateStore();
+        const string res1 = "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-shared/providers/Microsoft.Synapse/workspaces/syn-ws";
+        const string res2 = "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-shared/providers/Microsoft.Storage/storageAccounts/stsynapse";
+
+        Assert.IsTrue(await store.SetAzureCostSettings(new AzureCostSettings
+        {
+            ExcludedResourceIds = new List<string> { res1, res2 },
+        }));
+        var stored = await store.GetAzureCostSettings();
+        CollectionAssert.AreEquivalent(new[] { res1, res2 }, stored.ExcludedResourceIds);
+
+        Assert.IsTrue(await store.SetAzureCostSettings(new AzureCostSettings
+        {
+            ExcludedResourceIds = new List<string> { res2 },
+        }));
+        var replaced = await store.GetAzureCostSettings();
+        CollectionAssert.AreEquivalent(new[] { res2 }, replaced.ExcludedResourceIds);
+
+        Assert.IsTrue(await store.SetAzureCostSettings(new AzureCostSettings()));
+        Assert.AreEqual(0, (await store.GetAzureCostSettings()).ExcludedResourceIds.Count);
+    }
+
+    [TestMethod]
     public async Task GetMcpAccessSettings_always_returns_the_singleton_record()
     {
         var store = CreateStore();
