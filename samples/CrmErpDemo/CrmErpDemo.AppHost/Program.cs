@@ -182,13 +182,13 @@ if (isPublish)
     // runs out within days, pausing every database until the next month.
     // WithDefaultAzureSku drops the free-offer settings; the callback sets the SKU.
     // A load-test deployment can name a larger tier: on Basic the database, not Service Bus,
-    // is what a run measures.
+    // is what a run measures. The orders database stays Basic: a load test places no orders.
     var azureSql = builder.AddAzureSqlServer("sql")
         .ConfigureInfrastructure(infra =>
         {
             foreach (var database in infra.GetProvisionableResources().OfType<SqlDatabase>())
             {
-                var objective = loadTestAzure is null
+                var objective = loadTestAzure is null || database.BicepIdentifier == "orders"
                     ? LoadTestProfile.AzureSettings.Basic
                     : database.BicepIdentifier == "nimbus" ? loadTestAzure.NimbusSqlSku : loadTestAzure.SqlSku;
                 database.Sku = new SqlSku { Name = objective, Tier = LoadTestProfile.AzureSettings.SqlTier(objective) };

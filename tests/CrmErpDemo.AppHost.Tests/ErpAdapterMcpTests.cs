@@ -12,6 +12,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using CrmErpDemo.Contracts.Commands;
 using CrmErpDemo.Contracts.Events;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -34,6 +35,7 @@ using ErpAdapterMcp = ErpAdapter::Erp.Adapter.Functions.AdapterMcp.ErpAdapterMcp
 using ErpAdapterSystem = ErpAdapter::Erp.Adapter.Functions.AdapterMcp.ErpAdapterSystem;
 using ErpApiClient = ErpAdapter::Erp.Adapter.Functions.Clients.ErpApiClient;
 using ErpCustomerRecord = ErpAdapter::Erp.Adapter.Functions.Clients.ErpCustomerRecord;
+using ErpSalesOrderRecord = ErpAdapter::Erp.Adapter.Functions.Clients.ErpSalesOrderRecord;
 using ErpModeProbe = ErpAdapter::Erp.Adapter.Functions.Clients.ErpModeProbe;
 using ErrorModeSnapshot = ErpAdapter::Erp.Adapter.Functions.Clients.ErrorModeSnapshot;
 using IErpApiClient = ErpAdapter::Erp.Adapter.Functions.Clients.IErpApiClient;
@@ -57,7 +59,47 @@ public sealed class ErpAdapterMcpTests
          "createdAt":"2026-11-25T09:00:00+00:00","updatedAt":null,"origin":"Crm","isDeleted":false,"creditHold":false}
         """;
 
+    private const string OrderId = "0b6f3d52-7c1e-4f0a-9a57-3e2d1c4b5a61";
+
+    private static readonly string SalesOrderJson = $$"""
+        {"id":"{{OrderId}}","customerId":"0b9e0c56-2f7a-4c1e-9d3e-6a1b2c3d4e5f","crmAccountId":"{{AccountId}}",
+         "sku":"CHAIR-01","quantity":4,"status":"Invoiced","statusReason":null,"invoiceNumber":"INV-200031","amount":5180.00,
+         "createdAt":"2026-11-25T09:00:00+00:00","updatedAt":"2026-11-25T09:00:04+00:00"}
+        """;
+
     // --- The system -------------------------------------------------------------------------
+
+    [TestMethod]
+    public async Task A_sales_order_is_read_by_the_order_id()
+    {
+        var erp = new StubErp();
+        var system = new ErpAdapterSystem(Client(erp), new StubModes());
+
+        var record = (ErpSalesOrderRecord?)await system.GetRecordAsync("salesOrder", OrderId, CancellationToken.None);
+
+        Assert.AreEqual($"/api/sales-orders/{OrderId}", erp.Requests.Single().RequestUri!.AbsolutePath);
+        Assert.IsNotNull(record);
+        Assert.AreEqual("Invoiced", record.Status);
+        Assert.AreEqual("INV-200031", record.InvoiceNumber);
+        Assert.AreEqual(5180.00m, record.Amount);
+        Assert.AreEqual(4, record.Quantity);
+    }
+
+    [TestMethod]
+    public async Task A_sales_order_ERP_does_not_have_is_no_record()
+    {
+        var system = new ErpAdapterSystem(Client(new StubErp { Status = HttpStatusCode.NotFound }), new StubModes());
+
+        Assert.IsNull(await system.GetRecordAsync("salesOrder", OrderId, CancellationToken.None));
+    }
+
+    [TestMethod]
+    public void The_server_offers_customers_and_sales_orders()
+    {
+        CollectionAssert.AreEqual(
+            new[] { "customer", "salesOrder" },
+            new ErpAdapterSystem(Client(new StubErp()), new StubModes()).Entities.ToArray());
+    }
 
     [TestMethod]
     public async Task A_customer_is_read_by_its_CRM_account_id()
@@ -136,6 +178,9 @@ public sealed class ErpAdapterMcpTests
     [DataRow("CrmContactDeleted")]
     [DataRow("ErpCreditCheckRequested")]
     [DataRow("PlaceCustomerOnCreditHold")]
+    [DataRow("ReserveOrderStock")]
+    [DataRow("IssueOrderInvoice")]
+    [DataRow("ReleaseOrderStock")]
     public void Every_event_type_the_adapter_handles_has_a_mapping(string eventTypeId)
     {
         var mapping = new ErpAdapterSystem(Client(new StubErp()), new StubModes()).GetMapping(eventTypeId);
@@ -145,10 +190,23 @@ public sealed class ErpAdapterMcpTests
     }
 
     [TestMethod]
+    [DataRow("ReserveOrderStock")]
+    [DataRow("IssueOrderInvoice")]
+    [DataRow("ReleaseOrderStock")]
+    public void An_order_command_maps_to_the_sales_order(string eventTypeId)
+    {
+        var mapping = new ErpAdapterSystem(Client(new StubErp()), new StubModes()).GetMapping(eventTypeId);
+
+        // adapter_get_record and adapter_get_last_call are asked with this entity and the order id.
+        Assert.AreEqual("salesOrder", mapping!.Settings["entity"]);
+        Assert.AreEqual("SalesOrder.Id", mapping.Fields.Single(f => f.EventPath == "OrderId").SystemField);
+    }
+
+    [TestMethod]
     public void Mapped_paths_are_properties_of_the_event()
     {
         var system = new ErpAdapterSystem(Client(new StubErp()), new StubModes());
-        foreach (var type in new[] { typeof(CrmAccountCreated), typeof(CrmAccountUpdated), typeof(CrmAccountDeleted), typeof(CrmContactCreated), typeof(CrmContactUpdated), typeof(CrmContactDeleted) })
+        foreach (var type in new[] { typeof(CrmAccountCreated), typeof(CrmAccountUpdated), typeof(CrmAccountDeleted), typeof(CrmContactCreated), typeof(CrmContactUpdated), typeof(CrmContactDeleted), typeof(ReserveOrderStock), typeof(IssueOrderInvoice), typeof(ReleaseOrderStock) })
         {
             foreach (var field in system.GetMapping(type.Name)!.Fields)
                 Assert.IsNotNull(type.GetProperty(field.EventPath), $"{type.Name} has no {field.EventPath}");
@@ -224,6 +282,50 @@ public sealed class ErpAdapterMcpTests
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(new Uri("https://erp-api"), path));
 
         Assert.AreEqual(expected, ErpAdapterMcp.CustomerKey(request));
+    }
+
+    [TestMethod]
+    [DataRow("/api/sales-orders/" + OrderId, OrderId)]
+    [DataRow("/api/sales-orders/0B6F3D52-7C1E-4F0A-9A57-3E2D1C4B5A61/reservation", OrderId)]
+    [DataRow("/api/sales-orders/" + OrderId + "/invoice", OrderId)]
+    [DataRow("/api/sales-orders/" + OrderId + "/release", OrderId)]
+    [DataRow("/api/sales-orders", null)]
+    [DataRow("/api/sales-orders/not-a-guid/invoice", null)]
+    [DataRow("/api/customers/by-crm/" + OrderId, null)]
+    public void The_sales_order_key_is_the_order_id(string path, string? expected)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Put, new Uri(new Uri("https://erp-api"), path));
+
+        Assert.AreEqual(expected, ErpAdapterMcp.SalesOrderKey(request));
+    }
+
+    [TestMethod]
+    [DataRow("/api/sales-orders/" + OrderId + "/reservation")]
+    [DataRow("/api/sales-orders/" + OrderId)]
+    public void A_sales_order_call_is_not_logged_as_a_customer_call(string path)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Put, new Uri(new Uri("https://erp-api"), path));
+
+        Assert.IsNull(ErpAdapterMcp.CustomerKey(request));
+    }
+
+    [TestMethod]
+    public async Task The_ERP_client_records_its_calls_per_sales_order()
+    {
+        var services = new ServiceCollection();
+        services.AddErpApiClientForTest(new StubErp { Status = HttpStatusCode.Conflict, Reason = "Conflict" });
+        using var provider = services.BuildServiceProvider();
+        var erp = provider.GetRequiredService<IErpApiClient>();
+
+        await Assert.ThrowsAsync<Exception>(() => erp.IssueOrderInvoiceAsync(
+            Guid.Parse(OrderId),
+            new ErpAdapter::Erp.Adapter.Functions.Clients.IssueInvoicePayload(Guid.Parse(AccountId), 1295.00m, "conversation-1"),
+            CancellationToken.None));
+
+        Assert.IsTrue(provider.GetRequiredService<AdapterCallLog>().TryGet("salesOrder", OrderId, out var call));
+        Assert.AreEqual(409, call.StatusCode);
+        Assert.AreEqual(AdapterCallOutcome.Failed, call.Outcome);
+        Assert.IsFalse(provider.GetRequiredService<AdapterCallLog>().TryGet("customer", OrderId, out _));
     }
 
     [TestMethod]
@@ -354,7 +456,8 @@ public sealed class ErpAdapterMcpTests
             if (path.StartsWith("/api/admin/", StringComparison.Ordinal))
                 return Task.FromResult(Json($$"""{"enabled":{{(ServiceMode && path.EndsWith("service-mode", StringComparison.Ordinal) ? "true" : "false")}},"changedAt":"2026-11-25T09:00:00+00:00"}"""));
 
-            var response = Status == HttpStatusCode.OK ? Json(CustomerJson) : new HttpResponseMessage(Status) { Content = new StringContent("{}") };
+            var body = path.StartsWith("/api/sales-orders/", StringComparison.Ordinal) ? SalesOrderJson : CustomerJson;
+            var response = Status == HttpStatusCode.OK ? Json(body) : new HttpResponseMessage(Status) { Content = new StringContent("{}") };
             if (Reason is not null)
                 response.ReasonPhrase = Reason;
             return Task.FromResult(response);
