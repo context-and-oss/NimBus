@@ -163,7 +163,10 @@ grant and holds that authority.
 Apply the topology with `nb topology apply` and upgrade the Resolver and the
 Workers before you narrow the roles: a Worker on an older SDK sends replies
 straight to the requester's topic and keeps working only while it holds Send
-there.
+there. Keep that order: topology first, then the Resolver, then the Workers. A
+responder on the current SDK sends its reply to its own topic, so against a
+namespace that does not yet have the `{requesterId}-reply` forwarders its replies
+are lost and the requester times out.
 
 Then point the client at the namespace by host name, with no key:
 

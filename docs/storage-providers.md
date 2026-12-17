@@ -144,8 +144,31 @@ the ids of the latest 32 terminal responses applied to it (Cosmos: the document'
 migration `0037`). A late copy of an older attempt's response, which keeps its
 original id, therefore cannot overwrite a newer attempt's outcome, and a duplicate
 delivery changes nothing; a response to a newer attempt has a new id and applies.
-The rule compares no timestamps. Spec 030 §5.8 has the details and the residual
-case it does not cover.
+Non-terminal writes keep the list, so a late copy is also refused while a
+resubmission has the row `Pending`. This works because `ScheduleRedelivery` and the
+Resolver dead-letter replay re-send a copy with its original `MessageId`. The rule
+compares no timestamp, sequence number or `RetryCount`, and the wire format is
+unchanged. [ADR-019](adr/019-terminal-response-stale-write-guard.md) records why
+the guard is built this way.
+
+What the guard does not cover:
+
+- If an `ErrorResponse`'s first delivery was never applied (its status write threw
+  and the Resolver rescheduled it) and a policy retry completed in the meantime,
+  the late copy still applies. Nothing on the row or the wire orders a policy
+  retry's response against an earlier attempt the row never recorded. Operator
+  resubmissions are covered, because an operator resubmits only a recorded failure.
+- A copy of a terminal response older than the row's latest 32 applies.
+- A Cosmos write that does not read the row (the unguarded upsert for
+  `MessageType.Unknown` and `DeadLettered`) drops the remembered ids.
+- If a `Failed` write is applied but the Resolver dies before it sends the alert,
+  the redelivery is refused as a duplicate and that failure is never alerted.
+- A late `PendingHandoffResponse` over a `Failed`, `DeadLettered` or `Unsupported`
+  row still applies, because those statuses must stay open for a policy retry's
+  park and for a resubmission's park that overtakes its own `Pending` write. The
+  result is a phantom Pending+Handoff row, which an operator can Skip or Resubmit.
+- A Cosmos Completed document expires after 30 days. A copy replayed after that
+  creates a fresh `Pending` row.
 
 Other terminal writes (a `DeadLettered` projection, or any status written with
 `MessageType.Unknown` by the CLI and test seeds) are unguarded and always apply,

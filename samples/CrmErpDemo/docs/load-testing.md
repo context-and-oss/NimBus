@@ -2,8 +2,9 @@
 
 `CrmErpDemo.LoadTest` puts the demo under load and reports what it sustained, how long a
 transaction took, which queue grew first, and whether anything was lost, duplicated or
-dead-lettered on the way. The design and its reasons are in the
-[load-test plan](../../../docs/plan/2026-11-30-crmerp-load-test.md).
+dead-lettered on the way. It is a .NET console tool rather than k6, which cannot publish or
+receive NimBus messages, or NBomber, whose licence restricts commercial use, and it is not an
+Aspire resource, so it works the same against a local stack and an Azure deployment.
 [docs/throughput-tuning.md](../../../docs/throughput-tuning.md) gives starting points for the
 settings involved. These runs measure them.
 

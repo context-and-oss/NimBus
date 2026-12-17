@@ -10,9 +10,9 @@ filter (§5.1), and firing rules on the Monitor wall and in the MCP worklist (§
 account (§7). Revision 8 (2026-11-30): `fireAfterMinutes`, the time a condition must hold before the
 rule fires (§5.1, §5.4). Target: a 5.x minor.
 Baseline: master `108dd6c2` plus the endpoint alert webhooks delivered in the same pull request as
-this spec ([plan](../../plan/2026-11-16-alert-webhook.md)).
-Related: [Spec 051](../051-operations-agent-support/spec.md) §2 (the webhook this spec reuses),
-[endpoint alert mail plan](../../plan/2026-11-05-endpoint-alert-mail.md).
+this spec.
+Related: the endpoint alert webhook and alert mail this spec reuses
+([docs/notifications.md](../../notifications.md)).
 Scope: a new alert-rule store on all three providers, a rule evaluator in the WebApp, the rule API
 and its page on the endpoint's **Alerts** tab, mail and webhook delivery of alert state changes,
 deploy settings and docs.
@@ -285,7 +285,7 @@ endpoint's failed-messages view filtered like the rule. `AlertMailComposer` gets
 Every notice has a `noticeId` (`<ruleId>:<transitionSeq>:<targetId>`) that stays the same across
 retries, so a receiver can drop a duplicate.
 
-Webhook: the request of Spec 051 §2 (`POST`, `X-NimBus-*` headers, `v1=` HMAC signature, optional
+Webhook: the endpoint alert webhook request (`POST`, `X-NimBus-*` headers, `v1=` HMAC signature, optional
 bearer token for an administrator-listed URL prefix) with a version-2 body. Version 1 bodies stay
 as they are for subscriptions.
 
@@ -420,7 +420,7 @@ Each enabled rule costs one read a minute. With the limit of 20 rules per endpoi
 the limit means 1,000 reads a minute. That is acceptable on SQL Server.
 
 On Cosmos DB, Phase 0 measured a full count (`GetFailedEventHistogram`, 15-minute window) on a live
-serverless account ([plan](../../plan/2026-11-21-spec-053-phase-0.md)): 2.8 RU when nothing matches,
+serverless account: 2.8 RU when nothing matches,
 whatever the container's size, plus about 0.047 RU per matching failure, so about 470 RU for
 10,000 failures in the window. A quiet rule costs about $0.03 a month on serverless. During an
 outage, 20 full-count rules on one endpoint would need about 160 RU/s, competing with message
@@ -430,8 +430,7 @@ is not a proven bound: the Cosmos read loop reads whole service pages, and its p
 than the histogram's. Revision 4 dropped the window, so the read no longer discards candidates at a
 date boundary.
 
-**Measured in Phase 1** on a live serverless account
-([plan](../../plan/2026-11-22-spec-053-phase-1.md)). The backlog read costs about 5 RU at
+**Measured in Phase 1** on a live serverless account. The backlog read costs about 5 RU at
 thresholds up to 5 whether the endpoint has 10 or 10,000 failures, 16–30 RU at threshold 100, and
 120–180 RU at threshold 1,000. A selective error-text filter costs 4.2 RU, or 58.7 RU over 1,000
 failures with 4 KB error texts, which Cosmos scans. Rule bookkeeping: listing 900 rules costs
@@ -445,8 +444,7 @@ Two decisions follow (repo owner, 2026-11-22):
   no write.
 - **Threshold 1–100** (§5.1), so every read stays at about 30 RU or less.
 
-**Measured in Phase 2** on a live serverless account
-([plan](../../plan/2026-11-23-spec-053-phase-2.md)): 200,000 messages over 24 hours on ten
+**Measured in Phase 2** on a live serverless account: 200,000 messages over 24 hours on ten
 endpoints. The failed-attempt count, the completed-since check and the oldest blocking event each
 cost 3.3–5.6 RU in the common case, and the count 8–10 RU at cap 100 over 24 hours. An error-text
 filter that matches nothing scans the window's error texts: 59 RU for 2,000 failures in 24 hours,
@@ -454,8 +452,7 @@ about 0.03 RU each, so a 24-hour error-text rule on an endpoint with 20,000 fail
 about 600 RU a minute; the docs name it. The deferred count reuses the endpoint state count, about
 0.01 RU per event on the endpoint (49.5 RU at 5,000), read once per endpoint per tick.
 
-**Measured in Phase 3** on a live serverless account, the Phase 2 data set
-([plan](../../plan/2026-11-23-spec-053-phase-3.md)). A preview's per-minute read over a day costs
+**Measured in Phase 3** on a live serverless account, the Phase 2 data set. A preview's per-minute read over a day costs
 166–168 RU over about 2,000 failures and 304–312 RU over about 17,000 completed messages. The
 Search rate limit would have allowed about 37,000 RU a minute per user, so the preview has its own
 policy, 10 a minute per user. Listing 1,000 failed attempts for a category rule costs about 52 RU,
@@ -583,8 +580,6 @@ Each phase is its own pull request; a phase's parts are commits in it.
 
 ## 14. Facts verified in Phase 0 (2026-11-21)
 
-Details and the measurement: [Phase 0 plan](../../plan/2026-11-21-spec-053-phase-0.md).
-
 1. **RU charge on Cosmos DB.** Measured on a live serverless account: 2.8 RU with no match at
    10,000 and 100,000 events, 42.6 RU for 873 failures in the window, 472.7 RU (750 ms) for 10,000.
    The charge follows the matching failures, not the container size. Led to the capped read in
@@ -652,6 +647,6 @@ Details and the measurement: [Phase 0 plan](../../plan/2026-11-21-spec-053-phase
 - 2026-11-30, revision 8: the repo owner asked for a threshold that must hold for a time before the
   rule fires, as Azure Monitor alert rules do. `fireAfterMinutes` (0–60, default 0) and
   `state.conditionTrueSinceUtc` mirror the resolve time (§5.1, §5.4); every kind takes it; the
-  preview replays it; the mail names it and the webhook body is unchanged
-  ([plan](../../plan/2026-11-30-alert-rule-fire-after.md)). No storage migration: both fields live
+  preview replays it; the mail names it and the webhook body is unchanged.
+  No storage migration: both fields live
   in the stored JSON, and a rule without them fires at once as before.

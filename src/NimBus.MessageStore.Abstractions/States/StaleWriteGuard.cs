@@ -18,7 +18,8 @@ namespace NimBus.MessageStore;
 /// <c>MessageId</c>s of the terminal responses applied to it (the latest
 /// <see cref="MaxRecordedTerminalResponses"/>), and a copy of one of them is refused. A late copy
 /// of an older attempt's <c>ErrorResponse</c> therefore cannot overwrite the outcome of a newer
-/// attempt. See <c>docs/plan/late-terminal-response-guard.md</c>.</para>
+/// attempt. The rule, its limits and the alternatives rejected are described in
+/// <c>docs/storage-providers.md</c> and ADR-019 (<c>docs/adr/019-terminal-response-stale-write-guard.md</c>).</para>
 ///
 /// <para><strong>Maintenance:</strong> any future <see cref="MessageType"/> that the Resolver
 /// projects as <see cref="ResolutionStatus.Pending"/> or <see cref="ResolutionStatus.Deferred"/>

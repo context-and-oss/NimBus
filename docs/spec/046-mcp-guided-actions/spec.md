@@ -4,13 +4,12 @@ Status: draft, revision 2 (2026-11-13). Revised after a review of revision 1 aga
 review log at the end maps each finding to the section that addresses it. Not yet approved.
 Phase 1 (§3 to §6) is implemented on the same branch (#380), with the amendments listed at the end;
 the client pilot and the per-client connect steps are not done. Plan for phase 1: [2026-11-13-spec-046-mcp-guided-actions.md](../../plan/2026-11-13-spec-046-mcp-guided-actions.md).
-Baseline: master `5556ea82`. Builds on [Spec 035](../035-mcp-operator-access/spec.md),
-[Spec 037](../037-mcp-admin-access/spec.md),
-[Spec 040](../040-mcp-operator-prompts-and-plugin/spec.md),
-[Spec 043](../043-intelligent-failed-message-insights/spec.md) and
-[Spec 044](../044-agent-first/spec.md).
+Baseline: master `5556ea82`. Builds on the operator MCP server
+(`src/NimBus.WebApp/Mcp/`, [docs/mcp-server.md](../../mcp-server.md)): its tools, access policy
+(`McpAccessSettings`), server instructions and prompts; the failed-message insights service
+(`src/NimBus.WebApp/Services/Insights/`); and the agent recording and reporting tools.
 Scope: `NimBus.WebApp` (`Mcp/`, `Services/Insights/`, the **Connect** card in `ClientApp`),
-`tests/NimBus.WebApp.Tests` and `docs/mcp-server.md`. Unchanged: scopes, roles, the Spec 037 access
+`tests/NimBus.WebApp.Tests` and `docs/mcp-server.md`. Unchanged: scopes, roles, the MCP access
 policy and its storage, the operation journal, every storage interface, `api-spec.yaml`, every
 `NimBus__Mcp__*` setting, and the contract of every existing tool argument.
 
@@ -54,7 +53,7 @@ Proposed. Each needs confirming before implementation.
 |---|---|
 | How options reach the user | **Structured `nextActions` in tool results** (§3). It works in every client and needs nothing from the protocol beyond structured content. The client's own question UI renders the choice. |
 | Starting point | **One new read tool, `nimbus_get_worklist`** (§4), for endpoint Readers. It returns open failures grouped by cause, each with ids and `nextActions`. |
-| Worklist data | **The Spec 043 failure occurrences**, filtered per caller to readable endpoints. No new store query and no per-message reads. |
+| Worklist data | **The failure occurrences of the Insights service**, filtered per caller to readable endpoints. No new store query and no per-message reads. |
 | Prompt arguments | **Completions** for `endpointId`, `period`, `action` and `unattended` (§5). `eventId` is not completed. |
 | Who builds the options | **The server, from fixed text and ids.** A label never contains error text, log text or payload values. |
 | What an option may offer | **Only what the caller could run now.** Options come from the same checks as `eligibleActions`. An option is a hint: every tool it names still authorizes, audits and rate-limits the call. |
@@ -140,7 +139,7 @@ Revision 1 scanned each endpoint with the message search. That can't work: a sea
 error text, so a cause needs one details read per message, and each details read writes an audit
 row.
 
-The Spec 043 Insights service already has what is needed. It reads every failed attempt in a window
+The Insights service (`FailedInsightsService`) already has what is needed. It reads every failed attempt in a window
 with one store query (`GetFailedMessageInsights(from, to)`), caches the result for all callers
 under single-flight, and normalizes each row's error into a pattern. Each row has the endpoint,
 event type, event id, session id, failed attempt's message id, time and publishing endpoint.
@@ -190,11 +189,11 @@ group:
 - **Freshness.** The occurrence read is cached for the metrics TTL (30 seconds). Status and
   `messageVersion` are read live, so an option never rests on a stale state.
 - **Whole-group resubmit is not offered.** The only batch path stays `nimbus_prepare_action` with
-  `ticketId` (Spec 044 Phase 3), so a group must be reported under a ticket first. See §10,
+  `ticketId` (`nimbus_find_reports`, prepare by ticket), so a group must be reported under a ticket first. See §10,
   question 2.
 
 **Access:** endpoint Reader, per endpoint. Annotations as the other read tools (`ReadOnly`,
-`Idempotent`, not `OpenWorld`). Like them it has no switch in the Spec 037 policy; the policy's
+`Idempotent`, not `OpenWorld`). Like them it has no switch in the MCP access policy; the policy's
 hidden endpoints and people, client and workload rules apply. `endpointId` for an endpoint the
 caller can't read answers `[EndpointNotFound]`.
 
@@ -339,12 +338,13 @@ Acceptance: in each client that passed the pilot, connected to a deployment with
   Reconsider after phase 2.
 - **MCP resources.** Nothing here needs them.
 - **New change actions.** No bulk skip, no resubmit by group, no deferred or handoff recovery.
-  (Spec 035 Phase 3 later added handoff, deferred and payload-edit recovery, with their own
+  (The operator MCP server later added handoff, deferred and payload-edit recovery, with their own
   options: `nimbus_get_message` offers them in place of `open_web_ui` when the caller may run them;
-  see [Spec 035, Phase 3 as built](../035-mcp-operator-access/spec.md#phase-3-as-built).)
+  see `OperatorActionTools.Recovery.cs` and docs/mcp-server.md.)
 - **Usage telemetry.** The activity view in Settings → MCP access (`/api/v1/admin/mcp/activity`)
   already reports agent calls.
-- **A client-side package.** Spec 040 §4.4 stands.
+- **A client-side package.** NimBus ships no client plugin or package: guidance reaches every
+  client through the server's instructions and prompts.
 
 ## 10. Open questions
 
@@ -361,10 +361,10 @@ Acceptance: in each client that passed the pilot, connected to a deployment with
 
 | # | Finding | Addressed in |
 |---|---|---|
-| 1 | The worklist scanned endpoints with the message search, whose rows carry no error text; grouping by cause would have cost a details read, and an audit row, per message. | §4.1: built on the Spec 043 occurrence read. |
+| 1 | The worklist scanned endpoints with the message search, whose rows carry no error text; grouping by cause would have cost a details read, and an audit row, per message. | §4.1: built on the Insights occurrence read. |
 | 2 | Occurrences are failed attempts, not open messages, so a naive group would list failures already recovered. | §4.1: live status check per group; §4.2: `checked`, `open`, `resolvedGroups`. |
 | 3 | The worklist could miss failures older than the period, and unsupported and deferred messages. | §4.2 `totals` and `olderFailuresLikely`; §4.3. |
-| 4 | Revision 1 said the worklist obeys the Spec 037 tool switches. Read tools have none. | §4.3 Access. |
+| 4 | Revision 1 said the worklist obeys the MCP access policy's tool switches. Read tools have none. | §4.3 Access. |
 | 5 | Adding the `nextActions` rule to rule 2 of the instructions could push a safety phrase past 2,048 characters. | §3.4: a new rule 7 after them. |
 | 6 | `[AllowedValues]` completions might change how an empty prompt argument is handled, and filtering `action` per caller didn't fit a static attribute. | §5: one handler, no attribute, `action` unfiltered. |
 | 7 | Completions count against the 60-per-minute request limit. | §5 Rate limit; §10 question 4. |

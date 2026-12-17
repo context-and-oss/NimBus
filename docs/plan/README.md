@@ -2,25 +2,22 @@
 
 ## Purpose
 
-This directory coordinates five independently executable refactoring plans. Each plan preserves current behavior, starts with characterization or architecture tests, and uses small RED-GREEN-REFACTOR increments. The plans incorporate the source-verified findings in [REVIEW.md](REVIEW.md).
+This directory coordinates the refactoring plans that are still open. Each plan preserves current behavior, starts with characterization or architecture tests, and uses small RED-GREEN-REFACTOR increments. The plans incorporate the source-verified findings in [REVIEW.md](REVIEW.md).
 
 ## Plans
 
-1. [Narrow WebApp storage dependencies](01-narrow-webapp-storage-dependencies.md) — complete
-2. [Decompose storage-provider implementations](02-decompose-storage-provider-implementations.md) — complete
-3. [Decompose WebApp event components](03-decompose-webapp-event-components.md)
-4. [Modularize CLI composition](04-modularize-cli-composition.md) — Phases 1, 2 and 4 complete (v4.0.0 code-quality plan); Phases 3 and 5 open
-5. [Harden `StrictMessageHandler` lifecycle ordering](05-decompose-strict-message-handler.md) — complete
+3. [Decompose WebApp event components](03-decompose-webapp-event-components.md) — not started
+4. [Modularize CLI composition](04-modularize-cli-composition.md) — Phases 1, 2 and 4 complete (shipped in v4.0.0); Phases 3 (shared option parsers) and 5 (CLI dependencies) open
 
-Plan 4's Phases 1, 2 and 4 are carried out by the [v4.0.0 code-quality plan](archive/2026-09-24-v4-code-quality.md).
+Plans 1, 2 and 5 are complete and have been removed; the code is now the reference for them. The numbering is kept so REVIEW.md still lines up.
 
 ## Archive
 
-[`archive/`](archive/) holds the completed plans and plan reviews from September and October 2026, and the July 2026 performance-improvements handover note. They are kept as historical records.
+[`archive/`](archive/) holds the withdrawn implementation plan for spec 036 (one Cosmos DB tracking container) and its review. Spec 036 is deferred, so they are kept with it.
 
 ## Recommended sequence
 
-Plan 1 must precede Plan 2 so consumers narrow their dependencies before provider internals move. Plans 3 and 4 are independent of the storage work and may run in parallel in separate worktrees. Plan 5's ordering-test work is also independent. Its optional deferred-sequence extraction requires the explicit trigger and decision gate defined in that plan rather than completion of the other refactors.
+Plans 3 and 4 are independent of each other and may run in parallel in separate worktrees.
 
 ## Delivery rules
 
@@ -34,7 +31,7 @@ Plan 1 must precede Plan 2 so consumers narrow their dependencies before provide
 
 ## Completion order
 
-The five plans are complete only when their individual exit criteria pass and the final integration gate succeeds:
+Each plan is complete only when their individual exit criteria pass and the final integration gate succeeds:
 
 ```powershell
 dotnet restore src/NimBus.slnx

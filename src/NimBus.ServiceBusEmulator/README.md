@@ -53,3 +53,13 @@ The emulator supports the NimBus topic/subscription surface: SQL rules and SET a
 Explicit receivers can lock an empty session id immediately. Transactional completion outside the supported dead-letter replay path is rejected with `amqp:not-implemented` instead of leaving the SDK waiting for settlement.
 
 NimBus detects `UseDevelopmentEmulator=true`, so local `Deferred` subscriptions retain the existing one-hour development TTL profile even though the emulator itself does not impose Azure's emulator TTL cap.
+
+## Known gaps
+
+- `TcpMultiplexer.DisposeAsync` stops the listener and the accept loop but does not wait for connections that are still being proxied.
+- The admin plane reads an entity status it does not recognise (for example `Disabled`) as `Active`, instead of rejecting it with `400`. Only `Active`, `ReceiveDisabled` and `SendDisabled` are modelled.
+- `Peek` returns only active messages. Azure also returns messages that are currently locked.
+
+## Design
+
+Why NimBus has its own emulator, and why both planes share one port, is recorded in [ADR-020](../../docs/adr/020-in-repo-service-bus-emulator.md).
