@@ -95,4 +95,43 @@ public sealed class ErpApiClient(HttpClient http) : IErpApiClient
             ct);
         return true;
     }
+
+    public async Task ReserveOrderStockAsync(Guid orderId, ReserveStockPayload payload, CancellationToken ct)
+    {
+        var response = await http.PutAsJsonAsync($"/api/sales-orders/{orderId}/reservation", payload, ct);
+        await response.EnsureSuccessOrThrowAsync(
+            $"Reserve {payload.Quantity} of {payload.Sku} for order {orderId}",
+            ApiName,
+            ct);
+    }
+
+    public async Task IssueOrderInvoiceAsync(Guid orderId, IssueInvoicePayload payload, CancellationToken ct)
+    {
+        var response = await http.PutAsJsonAsync($"/api/sales-orders/{orderId}/invoice", payload, ct);
+        await response.EnsureSuccessOrThrowAsync(
+            $"Invoice order {orderId} to CRM account {payload.AccountId}",
+            ApiName,
+            ct);
+    }
+
+    public async Task ReleaseOrderStockAsync(Guid orderId, ReleaseStockPayload payload, CancellationToken ct)
+    {
+        var response = await http.PutAsJsonAsync($"/api/sales-orders/{orderId}/release", payload, ct);
+        await response.EnsureSuccessOrThrowAsync(
+            $"Release the stock reserved for order {orderId}",
+            ApiName,
+            ct);
+    }
+
+    public async Task<ErpSalesOrderRecord?> GetSalesOrderAsync(Guid orderId, CancellationToken ct)
+    {
+        var response = await http.GetAsync($"/api/sales-orders/{orderId}", ct);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+            return null;
+        await response.EnsureSuccessOrThrowAsync(
+            $"Get ERP sales order {orderId}",
+            ApiName,
+            ct);
+        return await response.Content.ReadFromJsonAsync<ErpSalesOrderRecord>(cancellationToken: ct);
+    }
 }

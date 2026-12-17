@@ -86,10 +86,14 @@ public static class AdminEndpoints
             await using var transaction = await db.Database.BeginTransactionAsync();
             var contacts = await DemoReset.TruncateAsync(db, "[dbo].[Contacts]");
             var customers = await DemoReset.TruncateAsync(db, "[dbo].[Customers]");
+            var salesOrders = await DemoReset.TruncateAsync(db, "[dbo].[SalesOrders]");
             var audits = await DemoReset.TruncateAsync(db, "[dbo].[Audits]");
             var outboxRows = await DemoReset.TruncateAsync(db, "[nimbus].[OutboxMessages]");
+            // The products stay; their stock goes back to what the demo opens with.
+            await DemoReset.TruncateAsync(db, "[dbo].[Items]");
+            await db.SeedItemsAsync();
             await transaction.CommitAsync();
-            return Results.Ok(new DataResetResponse(customers, contacts, audits, outboxRows));
+            return Results.Ok(new DataResetResponse(customers, contacts, audits, outboxRows, salesOrders));
         });
     }
 }
@@ -100,4 +104,4 @@ public record ErrorModeRequest(bool Enabled, string? Reason = null, double? Fail
 public record ErrorModeResponse(bool Enabled, string Reason, double FailureRate, DateTimeOffset ChangedAt);
 public record ProcessingDelayRequest(bool Enabled, int DelayMs);
 public record ProcessingDelayResponse(bool Enabled, int DelayMs, DateTimeOffset ChangedAt);
-public record DataResetResponse(int Customers, int Contacts, int Audits, int OutboxRows);
+public record DataResetResponse(int Customers, int Contacts, int Audits, int OutboxRows, int SalesOrders);

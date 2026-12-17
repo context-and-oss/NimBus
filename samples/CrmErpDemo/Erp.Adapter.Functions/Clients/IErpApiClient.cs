@@ -15,7 +15,30 @@ public interface IErpApiClient
 
     /// <summary>Places the ERP customer linked to a CRM account on credit hold; false when no customer exists.</summary>
     Task<bool> PlaceCreditHoldByCrmIdAsync(Guid crmAccountId, string? reason, CancellationToken ct);
+
+    /// <summary>Asks ERP to reserve stock for an order. ERP answers with an event; a repeat changes nothing.</summary>
+    Task ReserveOrderStockAsync(Guid orderId, ReserveStockPayload payload, CancellationToken ct);
+
+    /// <summary>Asks ERP to invoice an order whose stock is reserved. ERP answers with an event; a repeat changes nothing.</summary>
+    Task IssueOrderInvoiceAsync(Guid orderId, IssueInvoicePayload payload, CancellationToken ct);
+
+    /// <summary>Asks ERP to put an order's reserved stock back on hand. ERP answers with an event; a repeat changes nothing.</summary>
+    Task ReleaseOrderStockAsync(Guid orderId, ReleaseStockPayload payload, CancellationToken ct);
+
+    /// <summary>ERP's side of a sales order, for the adapter MCP server; null when ERP has none for the order.</summary>
+    Task<ErpSalesOrderRecord?> GetSalesOrderAsync(Guid orderId, CancellationToken ct);
 }
+
+// CorrelationId is the command's: ERP answers in the same conversation, so the whole order
+// reads as one in nimbus-ops.
+public record ReserveStockPayload(string Sku, int Quantity, string? CorrelationId);
+public record IssueInvoicePayload(Guid AccountId, decimal UnitPrice, string? CorrelationId);
+public record ReleaseStockPayload(string? Reason, string? CorrelationId);
+
+/// <summary>ERP's side of a sales order as erp-api returns it from <c>GET /api/sales-orders/{orderId}</c>.</summary>
+public sealed record ErpSalesOrderRecord(
+    Guid Id, Guid? CustomerId, Guid? CrmAccountId, string Sku, int Quantity, string Status, string? StatusReason,
+    string? InvoiceNumber, decimal? Amount, DateTimeOffset CreatedAt, DateTimeOffset? UpdatedAt);
 
 public record CustomerUpsertPayload(Guid? ErpCustomerId, string LegalName, string? TaxId, string CountryCode);
 // CrmAccountId carries the CRM account id from the inbound event. The ERP API
