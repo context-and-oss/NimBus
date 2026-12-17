@@ -22,6 +22,12 @@ public enum TrafficActionKind
 
     /// <summary>Deletes an existing contact.</summary>
     ContactDelete,
+
+    /// <summary>
+    /// The user's part in the order process: a CRM user places a sales order, an ERP user
+    /// receives goods for the item that is lowest, so the orders keep finding stock.
+    /// </summary>
+    OrderActivity,
 }
 
 /// <summary>Performs simulated user actions against one demo API.</summary>
@@ -36,7 +42,8 @@ public interface ITrafficActions
 public static class TrafficMix
 {
     // Everyday use, as crm-web's browser simulator did: biased toward creates so the data stays
-    // populated, deletes occasional.
+    // populated, deletes occasional. About one action in fifteen belongs to the order process;
+    // each order is nine messages, so more would crowd out the entity sync.
     private static readonly (TrafficActionKind Kind, int Weight)[] Everyday =
     [
         (TrafficActionKind.AccountCreate, 25),
@@ -45,6 +52,7 @@ public static class TrafficMix
         (TrafficActionKind.ContactCreate, 25),
         (TrafficActionKind.ContactUpdate, 15),
         (TrafficActionKind.ContactDelete, 5),
+        (TrafficActionKind.OrderActivity, 7),
     ];
 
     // An import only creates records.

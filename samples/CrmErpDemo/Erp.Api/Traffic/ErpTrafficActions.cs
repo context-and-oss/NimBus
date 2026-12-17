@@ -5,13 +5,18 @@ namespace Erp.Api.Traffic;
 /// <summary>
 /// A simulated ERP user: creates, edits and deletes customers and contacts through erp-api's own
 /// routes, so every action publishes its <c>ErpCustomer*</c>/<c>ErpContact*</c> event through the
-/// outbox exactly as one made in erp-web does.
+/// outbox exactly as one made in erp-web does. It also receives goods, which publishes nothing
+/// and keeps the simulated orders from running the stock out.
 /// </summary>
 public sealed class ErpTrafficActions(HttpClient http, LoopbackAddress loopback, IConfiguration configuration)
     : LoopbackTrafficActions(http, loopback, configuration)
 {
+    /// <summary>The units one simulated goods receipt adds.</summary>
+    public const int RestockQuantity = 25;
+
     private const string Customers = "/api/customers";
     private const string Contacts = "/api/contacts";
+    private const string Items = "/api/items";
 
     /// <inheritdoc />
     protected override IReadOnlyList<string> Countries => DemoFakeData.ErpCountries;
@@ -24,7 +29,9 @@ public sealed class ErpTrafficActions(HttpClient http, LoopbackAddress loopback,
         TrafficActionKind.AccountDelete => DeleteCustomerAsync(cancellationToken),
         TrafficActionKind.ContactCreate => CreateContactAsync(cancellationToken),
         TrafficActionKind.ContactUpdate => UpdateContactAsync(cancellationToken),
-        _ => DeleteContactAsync(cancellationToken),
+        TrafficActionKind.ContactDelete => DeleteContactAsync(cancellationToken),
+        TrafficActionKind.OrderActivity => RestockAsync(cancellationToken),
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "ERP has no simulated action of this kind."),
     };
 
     private async Task<string> CreateCustomerAsync(CancellationToken cancellationToken)
@@ -84,7 +91,20 @@ public sealed class ErpTrafficActions(HttpClient http, LoopbackAddress loopback,
         return $"Deleted contact {target.FirstName} {target.LastName}";
     }
 
+    // A goods receipt for the item that is lowest, as a purchaser watching the stock would.
+    private async Task<string> RestockAsync(CancellationToken cancellationToken)
+    {
+        var items = await ListAsync<ItemRow>(Items, cancellationToken).ConfigureAwait(false);
+        if (items.MinBy(item => item.OnHand) is not { } lowest)
+            return "No items to restock";
+
+        await WriteAsync<ItemRow>(HttpMethod.Post, $"{Items}/{lowest.Sku}/restock", new { Quantity = RestockQuantity }, cancellationToken).ConfigureAwait(false);
+        return $"Received {RestockQuantity} x {lowest.Name}";
+    }
+
     private sealed record CustomerRow(Guid Id, string LegalName);
+
+    private sealed record ItemRow(string Sku, string Name, int OnHand);
 
     private sealed record ContactRow(Guid Id, string FirstName, string LastName, Guid? CustomerId);
 }
