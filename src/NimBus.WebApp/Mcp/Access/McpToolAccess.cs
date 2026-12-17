@@ -23,7 +23,17 @@ public static class McpToolAccess
         ["nimbus_resubmit_with_changes"] = OperatorAction.ResubmitWithChanges,
         // It changes no message, but like recording a classification it is not a read.
         ["nimbus_request_approval"] = OperatorAction.RequestApproval,
+        // Endpoint setup: Owner-level settings, for a person's agent only.
+        ["nimbus_set_endpoint_ownership"] = OperatorAction.SetEndpointOwnership,
+        ["nimbus_subscribe_endpoint_alerts"] = OperatorAction.ManageAlertSubscriptions,
+        ["nimbus_unsubscribe_endpoint_alerts"] = OperatorAction.ManageAlertSubscriptions,
     };
+
+    /// <summary>
+    /// Lists an endpoint's alert subscriptions. It changes nothing, but it shows webhook addresses
+    /// only Owners see, so it is hidden with the setup tools.
+    /// </summary>
+    public const string ListSubscriptionsTool = "nimbus_list_endpoint_alert_subscriptions";
 
     /// <summary>The actions <c>nimbus_prepare_action</c> previews.</summary>
     public static readonly IReadOnlyList<OperatorAction> PreparedActions =
@@ -49,8 +59,13 @@ public static class McpToolAccess
             return policy.ClientMayChange(caller) && PreparedActions.Any(policy.AllowsAction);
         }
 
+        // Endpoint setup is never for a workload or an agent key, whatever the switch says.
+        if (string.Equals(tool, ListSubscriptionsTool, StringComparison.Ordinal))
+            return !caller.IsWorkload && policy.ClientMayChange(caller) && policy.Settings.Capabilities.SetupEndpoints;
+
         return !ChangeTools.TryGetValue(tool, out var action)
-            || (policy.ClientMayChange(caller) && policy.AllowsAction(action));
+            || (policy.ClientMayChange(caller) && policy.AllowsAction(action)
+                && !(OperatorActionAccess.IsSetup(action) && caller.IsWorkload));
     }
 
     /// <summary>The <c>tools/list</c> filter.</summary>

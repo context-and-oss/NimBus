@@ -37,6 +37,18 @@ public enum OperatorAction
     /// and the decision to a person. It changes no message.
     /// </summary>
     RequestApproval,
+
+    /// <summary>
+    /// Change an endpoint's ownership record. Endpoint setup: a person's agent with Owner on the
+    /// endpoint, never a workload.
+    /// </summary>
+    SetEndpointOwnership,
+
+    /// <summary>
+    /// Create, delete or list an endpoint's webhook alert subscriptions. Endpoint setup: a
+    /// person's agent with Owner on the endpoint, never a workload.
+    /// </summary>
+    ManageAlertSubscriptions,
 }
 
 /// <summary>
@@ -92,6 +104,7 @@ public sealed class OperatorActionAccess
         OperatorAction.ResubmitWithChanges => McpOperatorPermissions.EditScope,
         // A person's agent that may edit a payload may also ask another person to.
         OperatorAction.RequestApproval => McpOperatorPermissions.EditScope,
+        OperatorAction.SetEndpointOwnership or OperatorAction.ManageAlertSubscriptions => McpOperatorPermissions.SetupScope,
         _ => throw new ArgumentOutOfRangeException(nameof(action), action, null),
     };
 
@@ -115,8 +128,17 @@ public sealed class OperatorActionAccess
         OperatorAction.SkipDeferredTracking => "skip_deferred_tracking",
         OperatorAction.ResubmitWithChanges => "resubmit_with_changes",
         OperatorAction.RequestApproval => "request_approval",
+        OperatorAction.SetEndpointOwnership => "set_endpoint_ownership",
+        OperatorAction.ManageAlertSubscriptions => "manage_alert_subscriptions",
         _ => action.ToString().ToLowerInvariant(),
     };
+
+    /// <summary>
+    /// Whether <paramref name="action"/> sets an endpoint up: Owner-level, for a person's
+    /// delegated agent only.
+    /// </summary>
+    public static bool IsSetup(OperatorAction action)
+        => action is OperatorAction.SetEndpointOwnership or OperatorAction.ManageAlertSubscriptions;
 
     /// <summary>
     /// True when the access policy allows <paramref name="action"/> for the caller's client
@@ -242,8 +264,9 @@ public sealed class OperatorActionAccess
     }
 
     /// <summary>
-    /// The actions the caller holds the scope for and may take on at least one endpoint, as
-    /// Contributor there or site-wide.
+    /// The actions the caller holds the scope for and may take on at least one endpoint: as
+    /// Contributor there or site-wide, and for endpoint setup as a person who is Owner on an
+    /// endpoint agents may change, or site Owner.
     /// </summary>
     public async Task<IReadOnlyList<string>> PermittedActionsAsync(bool classificationAvailable)
     {
@@ -253,14 +276,65 @@ public sealed class OperatorActionAccess
         if (!contributorSomewhere)
             return [];
 
+        var ownerSomewhere = access.SiteRole >= AccessRole.Owner
+            || access.EndpointRoles.Any(grant => grant.Value >= AccessRole.Owner && MayChangeOn(grant.Key));
+
         return Enum.GetValues<OperatorAction>()
             .Where(action => action != OperatorAction.Classify || classificationAvailable)
             // An edited payload also needs PiiReader.
             .Where(action => action != OperatorAction.ResubmitWithChanges || access.IsPiiReader)
             .Where(action => action != OperatorAction.RequestApproval || ApprovalsAvailable)
+            .Where(action => !IsSetup(action) || (ownerSomewhere && !IsWorkloadCaller))
             .Where(HasScope)
             .Select(NameOf)
             .ToList();
+    }
+
+    /// <summary>
+    /// Throws, and audits the refusal, unless the caller may take the endpoint setup
+    /// <paramref name="action"/> on <paramref name="endpointId"/>: a person, not a workload or
+    /// an MCP agent key; a policy that turned endpoint setup on for the caller's client, shows
+    /// the endpoint and allows changes on it; the delegated <c>nimbus.setup</c> scope (not in
+    /// local development); and Owner on the endpoint, or site Owner, by the current
+    /// access-control lists. A hidden endpoint answers <c>[EndpointNotFound]</c>; every other
+    /// refusal <c>[PermissionDenied]</c>.
+    /// </summary>
+    public async Task RequireSetupAsync(OperatorAction action, string endpointId)
+    {
+        if (!IsSetup(action))
+            throw new ArgumentOutOfRangeException(nameof(action), action, "Not an endpoint setup action.");
+        ArgumentException.ThrowIfNullOrWhiteSpace(endpointId);
+
+        var name = NameOf(action);
+        // A second fence: agent keys are capped below Owner, and no app role admits these tools.
+        if (IsWorkloadCaller)
+        {
+            await RecordAsync(McpRefusalReason.Workload, action, endpointId).ConfigureAwait(false);
+            throw OperatorToolErrors.PermissionDenied($"{name} is for a person's agent. Workload tokens and agent keys cannot set endpoints up.");
+        }
+
+        if (!PolicyAllows(action))
+        {
+            await RecordAsync(McpRefusalReason.Tool, action, endpointId: null).ConfigureAwait(false);
+            throw OperatorToolErrors.PermissionDenied($"{name} is turned off by an administrator.");
+        }
+
+        if (_policies.Current!.IsHidden(endpointId))
+            throw OperatorToolErrors.EndpointNotFound(endpointId);
+
+        await RequireChangeAllowedOnAsync(action, endpointId).ConfigureAwait(false);
+
+        if (!HoldsDelegatedScope(action))
+        {
+            await RecordAsync(McpRefusalReason.Scope, action, endpointId: null).ConfigureAwait(false);
+            throw OperatorToolErrors.PermissionDenied($"{name} requires the delegated {ScopeOf(action)} scope. Workload (app-only) tokens cannot use it.");
+        }
+
+        if (!await _authorization.HasRoleFreshAsync(AccessRole.Owner, endpointId).ConfigureAwait(false))
+        {
+            await RecordAsync(McpRefusalReason.Role, action, endpointId).ConfigureAwait(false);
+            throw OperatorToolErrors.PermissionDenied($"{name} requires Owner on endpoint '{endpointId}', or site Owner.");
+        }
     }
 
     /// <summary>True when the caller holds the scope and Contributor on <paramref name="endpointId"/>.</summary>

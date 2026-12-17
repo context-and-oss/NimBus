@@ -141,6 +141,8 @@ internal sealed class McpTestHost : IAsyncDisposable
                     services.AddSingleton<IOperatorOperationStore>(store);
                     // Approval requests.
                     services.AddSingleton<IApprovalRequestStore>(store);
+                    // Alert subscriptions, for the endpoint setup tools.
+                    services.AddSingleton<ISubscriptionStore>(store);
                     services.AddSingleton<RecordingManagerClient>();
                     services.AddSingleton<IManagerClient>(sp => sp.GetRequiredService<RecordingManagerClient>());
                     services.AddSingleton<RecordingAuditLog>();
@@ -313,15 +315,22 @@ internal sealed class McpTestHost : IAsyncDisposable
     private sealed class StubAuthorization(StubAccess access, IHttpContextAccessor http) : IEndpointAuthorizationService
     {
         public Task<bool> HasRoleAsync(AccessRole required, string? endpointId = null)
-            => Task.FromResult(Grants(required, endpointId, access.Contributor));
+            => Task.FromResult(Grants(required, endpointId, access.Contributor, access.Owners));
 
         public Task<bool> HasRoleFreshAsync(AccessRole required, string endpointId)
-            => Task.FromResult(Grants(required, endpointId, access.ContributorFresh ?? access.Contributor));
+            => Task.FromResult(Grants(required, endpointId, access.ContributorFresh ?? access.Contributor, access.OwnersFresh ?? access.Owners));
 
-        private bool Grants(AccessRole required, string? endpointId, bool contributor)
+        private bool Grants(AccessRole required, string? endpointId, bool contributor, IReadOnlyCollection<string> owners)
         {
+            // A site Owner holds every role everywhere.
+            if (access.SiteOwner)
+                return true;
+
             if (endpointId is null)
                 return required <= AccessRole.Reader && access.SiteReader;
+
+            if (owners.Contains(endpointId, StringComparer.OrdinalIgnoreCase))
+                return true;
 
             var readable = ReadableEndpoints.Contains(endpointId, StringComparer.OrdinalIgnoreCase);
             return readable && (required <= AccessRole.Reader || (contributor && required <= AccessRole.Contributor));
@@ -330,14 +339,20 @@ internal sealed class McpTestHost : IAsyncDisposable
         public Task<bool> CanReadPiiAsync() => Task.FromResult(access.PiiReader);
 
         public Task<CurrentUserAccess> GetCurrentUserAccessAsync()
-            => Task.FromResult(new CurrentUserAccess
+        {
+            var roles = ReadableEndpoints.ToDictionary(
+                id => id, _ => access.Contributor ? AccessRole.Contributor : AccessRole.Reader, StringComparer.OrdinalIgnoreCase);
+            foreach (var owned in access.Owners)
+                roles[owned] = AccessRole.Owner;
+
+            return Task.FromResult(new CurrentUserAccess
             {
                 ObjectId = "33333333-3333-3333-3333-333333333333",
-                SiteRole = access.SiteReader ? AccessRole.Reader : AccessRole.None,
+                SiteRole = access.SiteOwner ? AccessRole.Owner : access.SiteReader ? AccessRole.Reader : AccessRole.None,
                 IsPiiReader = access.PiiReader,
-                EndpointRoles = ReadableEndpoints.ToDictionary(
-                    id => id, _ => access.Contributor ? AccessRole.Contributor : AccessRole.Reader, StringComparer.OrdinalIgnoreCase),
+                EndpointRoles = roles,
             });
+        }
 
         // The real name resolution, so a token without a name claim is named as in production.
         public string? GetCurrentUserName() => PrincipalNames.Resolve(http.HttpContext?.User) ?? "Agent Operator";
@@ -349,6 +364,9 @@ internal sealed class McpTestHost : IAsyncDisposable
         /// <summary>Site-wide Reader, the floor for cross-endpoint search and metrics.</summary>
         public bool SiteReader { get; init; }
 
+        /// <summary>Site Owner: every role on every endpoint.</summary>
+        public bool SiteOwner { get; init; }
+
         /// <summary>PiiReader: may see raw payloads.</summary>
         public bool PiiReader { get; init; }
 
@@ -357,6 +375,28 @@ internal sealed class McpTestHost : IAsyncDisposable
 
         /// <summary>The fresh access-control answer, when it differs from the cached grant.</summary>
         public bool? ContributorFresh { get; init; }
+
+        /// <summary>Endpoints the caller is Owner on, which implies every lower role there.</summary>
+        public IReadOnlyCollection<string> Owners { get; init; } = [];
+
+        /// <summary>The fresh access-control answer for <see cref="Owners"/>, when it differs from the cached grant.</summary>
+        public IReadOnlyCollection<string>? OwnersFresh { get; init; }
+    }
+
+    /// <summary>
+    /// Registers <paramref name="store"/> as every store the MCP tools use, alert subscriptions
+    /// included, and <paramref name="webhooks"/> when given, for the endpoint setup tools.
+    /// </summary>
+    public static void UseStore(IServiceCollection services, InMemoryMessageStore store, NimBus.Alerts.AlertWebhookOptions? webhooks = null)
+    {
+        services.AddSingleton(store);
+        services.AddSingleton<IMessageTrackingStore>(store);
+        services.AddSingleton<IEndpointMetadataStore>(store);
+        services.AddSingleton<IOperatorOperationStore>(store);
+        services.AddSingleton<IApprovalRequestStore>(store);
+        services.AddSingleton<ISubscriptionStore>(store);
+        if (webhooks is not null)
+            services.AddSingleton(webhooks);
     }
 
     /// <summary>Records the commands the coordinator publishes.</summary>

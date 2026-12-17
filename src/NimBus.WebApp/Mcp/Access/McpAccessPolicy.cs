@@ -27,6 +27,9 @@ public enum McpRefusalReason
 
     /// <summary>An MCP agent key, while the Owner has not allowed keys or workloads.</summary>
     Key,
+
+    /// <summary>The caller lacks the endpoint role the action needs, such as Owner for endpoint setup.</summary>
+    Role,
 }
 
 /// <summary>
@@ -130,6 +133,7 @@ public sealed class McpAccessPolicy
         OperatorAction.SettleHandoff => Settings.Capabilities.SettleHandoffs,
         OperatorAction.ReprocessDeferred or OperatorAction.SkipDeferredTracking => Settings.Capabilities.RecoverDeferred,
         OperatorAction.ResubmitWithChanges => Settings.Capabilities.EditPayloads,
+        OperatorAction.SetEndpointOwnership or OperatorAction.ManageAlertSubscriptions => Settings.Capabilities.SetupEndpoints,
         // No capability switch: for a workload the Owner's own switch decides.
         OperatorAction.RequestApproval => true,
         _ => false,

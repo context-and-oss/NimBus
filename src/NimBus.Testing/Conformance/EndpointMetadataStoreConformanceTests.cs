@@ -397,7 +397,8 @@ public abstract class EndpointMetadataStoreConformanceTests
         Assert.IsTrue(defaults.Enabled);
         Assert.IsTrue(defaults.Capabilities.Skip);
         Assert.IsFalse(
-            defaults.Capabilities.SettleHandoffs || defaults.Capabilities.RecoverDeferred || defaults.Capabilities.EditPayloads,
+            defaults.Capabilities.SettleHandoffs || defaults.Capabilities.RecoverDeferred || defaults.Capabilities.EditPayloads
+                || defaults.Capabilities.SetupEndpoints,
             "The recovery capabilities are off until an Owner turns them on.");
         Assert.IsFalse(defaults.AllowWorkloadClassification, "Workload recording is off until an Owner turns it on.");
         Assert.IsFalse(defaults.AllowWorkloadResubmit, "Unattended resubmits are off until an Owner turns them on.");
@@ -427,6 +428,7 @@ public abstract class EndpointMetadataStoreConformanceTests
         Assert.IsTrue(stored.Capabilities.SettleHandoffs);
         Assert.IsFalse(stored.Capabilities.RecoverDeferred);
         Assert.IsTrue(stored.Capabilities.EditPayloads);
+        Assert.IsTrue(stored.Capabilities.SetupEndpoints);
         Assert.IsFalse(stored.AllowWorkloads);
         Assert.IsTrue(stored.AllowWorkloadClassification);
         Assert.IsTrue(stored.AllowWorkloadResubmit);
@@ -501,7 +503,7 @@ public abstract class EndpointMetadataStoreConformanceTests
         UpdatedBy = "owner@example.com",
         UpdatedAtUtc = T0,
         Enabled = false,
-        Capabilities = new McpCapabilitySettings { Payloads = false, Report = true, Classify = false, Resubmit = true, Skip = false, SettleHandoffs = true, RecoverDeferred = false, EditPayloads = true },
+        Capabilities = new McpCapabilitySettings { Payloads = false, Report = true, Classify = false, Resubmit = true, Skip = false, SettleHandoffs = true, RecoverDeferred = false, EditPayloads = true, SetupEndpoints = true },
         AllowWorkloads = false,
         AllowWorkloadClassification = true,
         AllowWorkloadResubmit = true,

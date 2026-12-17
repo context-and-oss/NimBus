@@ -46,6 +46,7 @@ const AGENT_NEVER: Partial<Record<CapabilityKey, string>> = {
   settleHandoffs: "Agents never settle a handoff. It stays with a person.",
   recoverDeferred: "Agents never recover deferred messages. It stays with a person.",
   editPayloads: "Agents never resubmit an edited payload. It stays with a person.",
+  setupEndpoints: "Agents never set endpoints up. It stays with a person's agent and the person's Owner role.",
 };
 const AGENT_SWITCH_COUNT = Object.keys(AGENT_SWITCHES).length;
 
@@ -53,6 +54,7 @@ const CAPABILITY_GROUPS: { label: string; tone: string; observe?: boolean; keys:
   { label: "Read", tone: "text-status-info-ink", observe: true, keys: ["payloads"] },
   { label: "Annotate · changes nothing on the bus", tone: "text-status-success-ink", keys: ["report", "classify"] },
   { label: "Change messages", tone: "text-status-warning-ink", keys: ["resubmit", "skip", "settleHandoffs", "recoverDeferred", "editPayloads"] },
+  { label: "Endpoint setup · Owner-level settings", tone: "text-nimbus-purple", keys: ["setupEndpoints"] },
 ];
 const settingsUrl = "/api/v1/admin/mcp/settings";
 const turnOffUrl = "/api/v1/admin/mcp/turn-off";
