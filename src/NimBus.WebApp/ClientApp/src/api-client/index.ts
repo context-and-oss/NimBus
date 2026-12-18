@@ -2352,6 +2352,13 @@ export class Client extends ApiClientBase {
             result501 = ProblemDetails.fromJS(resultData501);
             return throwException("The storage provider cannot store alert rules", status, _responseText, _headers, result501);
             });
+        } else if (status === 503) {
+            return response.text().then((_responseText) => {
+            let result503: any = null;
+            let resultData503 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result503 = ProblemDetails.fromJS(resultData503);
+            return throwException("The audit log could not record the change, so it was not made.", status, _responseText, _headers, result503);
+            });
         } else if (status !== 200 && status !== 204) {
             return response.text().then((_responseText) => {
             return throwException("An unexpected server error occurred.", status, _responseText, _headers);
@@ -2514,6 +2521,13 @@ export class Client extends ApiClientBase {
             result501 = ProblemDetails.fromJS(resultData501);
             return throwException("The storage provider cannot store alert rules", status, _responseText, _headers, result501);
             });
+        } else if (status === 503) {
+            return response.text().then((_responseText) => {
+            let result503: any = null;
+            let resultData503 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result503 = ProblemDetails.fromJS(resultData503);
+            return throwException("The audit log could not record the change, so it was not made.", status, _responseText, _headers, result503);
+            });
         } else if (status !== 200 && status !== 204) {
             return response.text().then((_responseText) => {
             return throwException("An unexpected server error occurred.", status, _responseText, _headers);
@@ -2583,6 +2597,13 @@ export class Client extends ApiClientBase {
             let resultData501 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
             result501 = ProblemDetails.fromJS(resultData501);
             return throwException("The storage provider cannot store alert rules", status, _responseText, _headers, result501);
+            });
+        } else if (status === 503) {
+            return response.text().then((_responseText) => {
+            let result503: any = null;
+            let resultData503 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result503 = ProblemDetails.fromJS(resultData503);
+            return throwException("The audit log could not record the change, so it was not made.", status, _responseText, _headers, result503);
             });
         } else if (status !== 200 && status !== 204) {
             return response.text().then((_responseText) => {

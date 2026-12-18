@@ -91,6 +91,7 @@ public static class McpOperatorServiceCollectionExtensions
             .WithTools<OperatorWorklistTools>(ToolSerializerOptions)
             .WithTools<OperatorApprovalTools>(ToolSerializerOptions)
             .WithTools<OperatorEndpointSetupTools>(ToolSerializerOptions)
+            .WithTools<OperatorAlertRuleTools>(ToolSerializerOptions)
             .WithTools<OperatorConfigurationTools>(ToolSerializerOptions)
             .WithPrompts([typeof(OperatorPrompts)])
             .WithCompleteHandler(OperatorPromptCompletions.HandleAsync)
@@ -122,6 +123,12 @@ public static class McpOperatorServiceCollectionExtensions
         services.TryAddSingleton<NimBus.WebApp.Services.EndpointOwnershipEditor>();
         services.TryAddSingleton(sp => NimBus.WebApp.Services.EndpointAlertSubscriptionRules.OptionsFrom(sp.GetRequiredService<IConfiguration>()));
         services.TryAddSingleton<NimBus.WebApp.Services.EndpointAlertSubscriptionRules>();
+        services.TryAddSingleton(NimBus.WebApp.Services.AlertRules.AlertRuleServiceCollectionExtensions.CreateDelivery);
+        services.TryAddScoped(sp => new NimBus.WebApp.Services.AlertRules.AlertRuleEditor(
+            sp.GetRequiredService<NimBus.WebApp.Services.AlertRules.AlertRuleDelivery>(),
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetService<NimBus.MessageStore.Abstractions.IAlertSignalStore>(),
+            sp.GetService<NimBus.Extensions.IntegrationIntelligence.FailureClassificationReader>()));
         services.TryAddSingleton(TimeProvider.System);
         services.AddDataProtection();
         // The approval tools file requests through the same service the inbox decides them with.

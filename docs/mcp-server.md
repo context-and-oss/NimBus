@@ -53,6 +53,9 @@ The endpoint is off unless it is enabled. It replaces the earlier stdio server `
 | `nimbus_subscribe_endpoint_alerts` | Subscribes an HTTPS webhook under a configured `BearerTokens` prefix to an endpoint's alerts. Idempotent by trimmed URL; never returns a signing secret | Delegated `nimbus.setup`, endpoint Owner (or site Owner), `SigningKey` configured and **Set up endpoints** switch; never a workload |
 | `nimbus_unsubscribe_endpoint_alerts` | Removes an alert subscription (any type) on an endpoint, by its author or a site Owner. Repeating for an already-gone id returns `removed: false` | Delegated `nimbus.setup`, endpoint Owner (or site Owner) and **Set up endpoints** switch; never a workload |
 | `nimbus_list_endpoint_alert_subscriptions` | Lists all alert subscriptions on an endpoint, omitting payload filters and marking each webhook's `authentication` (`entra` or `signature`). Takes no mutation permit | Delegated `nimbus.setup`, endpoint Owner (or site Owner) and **Set up endpoints** switch; never a workload |
+| `nimbus_create_endpoint_alert_rule` | Creates an alert rule on an endpoint with 1–10 HTTPS webhook targets under `BearerTokens` prefixes (mail targets stay Web UI-only). Idempotent by trimmed case-insensitive name; never returns a signing secret | Delegated `nimbus.setup`, endpoint Owner (or site Owner), `SigningKey` configured and **Set up endpoints** switch; never a workload |
+| `nimbus_update_endpoint_alert_rule` | Updates (including enabling/disabling) an alert rule by partial merge, guarded by `ruleVersion` from `nimbus_get_endpoint_configuration`. Existing targets (including mail targets) can be kept untouched by `{ id }` or removed; new/changed webhook targets must be under a `BearerTokens` prefix | Delegated `nimbus.setup`, endpoint Owner (or site Owner) and **Set up endpoints** switch; never a workload |
+| `nimbus_delete_endpoint_alert_rule` | Deletes an alert rule guarded by `ruleVersion`. Missing rules return `removed: false`; deleting a Firing rule sends best-effort `rule_deleted` notices | Delegated `nimbus.setup`, endpoint Owner (or site Owner) and **Set up endpoints** switch; never a workload |
 
 Results never contain stack traces, except `nimbus_get_failure_evidence` with `includeStackTrace`
 when the adapter stores one and an Owner allows it (see
@@ -316,16 +319,18 @@ may mark messages reported** switch is on.
 
 ## Setting up an endpoint
 
-An endpoint Owner's own agent can onboard an endpoint — recording its ownership and subscribing an
-operations agent's wake-up webhook — once a site Owner turns on **Set up endpoints** in
+An endpoint Owner's own agent can onboard an endpoint — recording its ownership, subscribing an
+operations agent's wake-up webhook, and managing its alert rules — once a site Owner turns on
+**Set up endpoints** in
 [Settings → MCP access](#managing-access-in-the-webapp). Setup tools require a delegated token with
 the `nimbus.setup` scope and Owner on the endpoint (or site Owner). Workloads and MCP agent keys
 can never call them.
 
 1. **Check capabilities.** Call `nimbus_get_capabilities`. When you may set up at least one
-   endpoint, `permittedActions` includes `set_endpoint_ownership` and `manage_alert_subscriptions`,
-   and `features.alertWebhookPrefixes` lists the `BearerTokens` URL prefixes accepted for MCP
-   webhook subscriptions (prefixes only; audiences are never returned).
+   endpoint, `permittedActions` includes `set_endpoint_ownership`, `manage_alert_subscriptions` and
+   `manage_alert_rules`, and `features.alertWebhookPrefixes` lists the `BearerTokens` URL prefixes
+   accepted for MCP webhook subscriptions and alert-rule targets (prefixes only; audiences are
+   never returned).
 2. **Read and update ownership.** Call `nimbus_get_endpoint` to read the current ownership block
    and its `ownershipVersion` (an endpoint with no stored record returns an empty ownership block
    with the canonical empty-record `ownershipVersion`). Show the proposed change to the person and
@@ -342,10 +347,18 @@ can never call them.
    `existing: true` and writes nothing. Use `nimbus_list_endpoint_alert_subscriptions` to inspect
    subscriptions (with `authentication: "entra"` or `"signature"`, payload filters omitted) and
    `nimbus_unsubscribe_endpoint_alerts` to remove one.
-4. **Verify with the receiver.** MCP never derives, stores or returns a `nbwh_…` signing secret:
-   the receiver authenticates MCP-made subscriptions by the Resolver's Entra bearer token (checking
-   issuer, audience, the Resolver's client id and app role). Trigger a test failure on the endpoint
-   and confirm the receiver accepts the `POST` with `Authorization: Bearer …`.
+4. **Create, update, or delete alert rules.** Call `nimbus_get_endpoint_configuration` to read the
+   endpoint's alert rules and each rule's `ruleVersion` (a hash of the definition, unaffected by
+   evaluator state writes). Show the proposed change to the person and ask before calling
+   `nimbus_create_endpoint_alert_rule`, `nimbus_update_endpoint_alert_rule`, or
+   `nimbus_delete_endpoint_alert_rule`. Every target added or changed over MCP must be an HTTPS
+   webhook URL under `features.alertWebhookPrefixes`; mail targets stay Web UI-only (existing mail
+   targets can be kept untouched by `{ id }` or removed). Every write is audited as
+   `AlertRuleCreated`, `AlertRuleUpdated`, or `AlertRuleDeleted` before the store write.
+5. **Verify with the receiver.** MCP never derives, stores or returns a `nbwh_…` signing secret:
+   the receiver authenticates MCP-made subscriptions and alert-rule webhooks by the sender's Entra
+   bearer token (checking issuer, audience, client id and app role). Trigger a test failure on the
+   endpoint and confirm the receiver accepts the `POST` with `Authorization: Bearer …`.
 
 ## Unattended resubmits
 
@@ -595,7 +608,7 @@ The policy covers:
 | Serve the MCP endpoint | When off, every call gets `503 [Disabled]`. The protected-resource metadata keeps working. |
 | Raw payloads, mark reported, classify, resubmit, skip | A switched-off tool is removed from `tools/list` and from `permittedActions`; a direct call gets `[PermissionDenied] … turned off by an administrator`. The read tools have no switch. |
 | Settle pending handoffs, recover deferred messages, resubmit with an edited payload | The same, for `nimbus_settle_handoff`, for `nimbus_reprocess_deferred` and `nimbus_skip_deferred_tracking`, and for `nimbus_resubmit_with_changes`. Off by default, also in a policy saved before the switches existed: nothing changes on upgrade until an Owner turns one on. |
-| Set up endpoints | The same, for `nimbus_set_endpoint_ownership`, `nimbus_subscribe_endpoint_alerts`, `nimbus_unsubscribe_endpoint_alerts` and `nimbus_list_endpoint_alert_subscriptions`. Off by default, also in a policy saved before it existed. For a person's agent with Owner on the endpoint only; never workloads or agent keys. |
+| Set up endpoints | The same, for `nimbus_set_endpoint_ownership`, `nimbus_subscribe_endpoint_alerts`, `nimbus_unsubscribe_endpoint_alerts`, `nimbus_list_endpoint_alert_subscriptions`, `nimbus_create_endpoint_alert_rule`, `nimbus_update_endpoint_alert_rule` and `nimbus_delete_endpoint_alert_rule`. Off by default, also in a policy saved before it existed. For a person's agent with Owner on the endpoint only; never workloads or agent keys. |
 | Unattended workloads | Whether app-only (`Nimbus.Workload.Observe`) tokens are accepted for the read tools. |
 | Classify failures, Agents column | Whether workloads with the `Nimbus.Workload.Classify` app role may call `nimbus_record_classification`. Off by default; effective only while workload tokens are accepted and **Classify failures** is on. |
 | Mark reported, Agents column | Whether workloads with the `Nimbus.Workload.Annotate` app role may call `nimbus_set_message_reported`. Off by default. |
@@ -781,10 +794,11 @@ In the tenant that signs in your operators:
      `nimbus.edit`, PiiReader), and each tool also needs its switch in
      [Settings → MCP access](#managing-access-in-the-webapp).
    - `nimbus.setup` (optional): use `nimbus_set_endpoint_ownership`,
-     `nimbus_subscribe_endpoint_alerts`, `nimbus_unsubscribe_endpoint_alerts` and
-     `nimbus_list_endpoint_alert_subscriptions`. Only adds to the Owner role on the endpoint (or
-     site Owner), never has a workload app role, and also needs **Set up endpoints** in
-     [Settings → MCP access](#managing-access-in-the-webapp).
+     `nimbus_subscribe_endpoint_alerts`, `nimbus_unsubscribe_endpoint_alerts`,
+     `nimbus_list_endpoint_alert_subscriptions`, `nimbus_create_endpoint_alert_rule`,
+     `nimbus_update_endpoint_alert_rule` and `nimbus_delete_endpoint_alert_rule`. Only adds to the
+     Owner role on the endpoint (or site Owner), never has a workload app role, and also needs
+     **Set up endpoints** in [Settings → MCP access](#managing-access-in-the-webapp).
    - If you leave any scope out, list the
      ones the registration does define in `NimBus__Mcp__Entra__Scopes`
      ([step 2](#2-configure-the-webapp)). MCP clients ask Entra for every scope NimBus advertises,

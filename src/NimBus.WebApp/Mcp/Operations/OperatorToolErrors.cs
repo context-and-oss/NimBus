@@ -55,6 +55,10 @@ public static class OperatorToolErrors
     public static McpException StaleEndpoint(string detail)
         => new($"[StaleEndpoint] {detail} Nothing was written. Read the endpoint again with nimbus_get_endpoint.");
 
+    /// <summary>The alert rule changed or disappeared since the caller read it. Nothing was written.</summary>
+    public static McpException StaleAlertRule(string detail)
+        => new($"[StaleEndpoint] {detail} Nothing was written. Read the rule again with nimbus_get_endpoint_configuration.");
+
     /// <summary>
     /// An approval request NimBus refuses. The text carries the reason and its
     /// facts as <c>key=value;</c> pairs after the code, so a caller can branch on them:

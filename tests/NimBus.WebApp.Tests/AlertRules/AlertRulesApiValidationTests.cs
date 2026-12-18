@@ -287,11 +287,12 @@ public sealed partial class AlertRulesApiTests
         var result = await Sut(store: store).PostEndpointAlertRuleAsync(Request(), Endpoint);
 
         CollectionAssert.Contains(Problem(result.Result, 409, "Conflict"), "A rule with this id already exists. Try again.");
-        Assert.AreEqual(0, _audit.Logged.Count, "No success audit.");
+        Assert.AreEqual(1, _audit.Logged.Count, "Required audit row is written before the store attempt.");
+        Assert.AreEqual(MessageAuditType.AlertRuleCreated, _audit.Logged.Single().Type);
     }
 
     [TestMethod]
-    public async Task Update_answers_409_after_three_failed_version_checks_and_audits_nothing()
+    public async Task Update_answers_409_after_three_failed_version_checks_and_audits_once()
     {
         var created = Ok(await Sut().PostEndpointAlertRuleAsync(Request(), Endpoint));
         _audit.Logged.Clear();
@@ -302,7 +303,8 @@ public sealed partial class AlertRulesApiTests
         CollectionAssert.Contains(Problem(result.Result, 409, "Conflict"), "The rule kept changing while it was being saved. Try again.");
         Assert.AreEqual(3, store.SaveAttempts);
         Assert.AreEqual(3, store.Reads, "Each attempt reads the rule again.");
-        Assert.AreEqual(0, _audit.Logged.Count);
+        Assert.AreEqual(1, _audit.Logged.Count, "Required audit row is written once before the first store attempt.");
+        Assert.AreEqual(MessageAuditType.AlertRuleUpdated, _audit.Logged.Single().Type);
         Assert.AreEqual(3, (await _store.GetAlertRule(Endpoint, created.Rule.Id))!.Condition.Threshold);
     }
 
@@ -321,7 +323,7 @@ public sealed partial class AlertRulesApiTests
     }
 
     [TestMethod]
-    public async Task Delete_answers_409_after_three_failed_deletes_and_audits_nothing()
+    public async Task Delete_answers_409_after_three_failed_deletes_and_audits_once()
     {
         var created = Ok(await Sut().PostEndpointAlertRuleAsync(Request(), Endpoint));
         _audit.Logged.Clear();
@@ -331,7 +333,8 @@ public sealed partial class AlertRulesApiTests
 
         CollectionAssert.Contains(Problem(result, 409, "Conflict"), "The rule kept changing while it was being deleted. Try again.");
         Assert.AreEqual(3, store.DeleteAttempts);
-        Assert.AreEqual(0, _audit.Logged.Count);
+        Assert.AreEqual(1, _audit.Logged.Count, "Required audit row is written once before the first delete attempt.");
+        Assert.AreEqual(MessageAuditType.AlertRuleDeleted, _audit.Logged.Single().Type);
         Assert.IsNotNull(await _store.GetAlertRule(Endpoint, created.Rule.Id));
     }
 

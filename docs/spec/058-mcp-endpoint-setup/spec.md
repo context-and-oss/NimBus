@@ -503,3 +503,135 @@ seconds.
   `src/NimBus.MessageStore.Abstractions/States/EndpointAlertWebhook.cs`,
   `States/McpAccessSettings.cs`, `States/EndpointMetadata.cs`, `MessageAuditEntity.cs`,
   `ISubscriptionStore.cs`, `IEndpointMetadataStore.cs`.
+
+## Amendment: alert-rule writes (2026-12-17)
+
+Extends this spec to cover creating, updating (including enabling and disabling) and deleting
+endpoint alert rules over MCP, reusing its scope (`nimbus.setup`), switch (**Set up endpoints**,
+`McpCapabilitySettings.SetupEndpoints`), delegated Owner-only access model, bearer-token webhook
+fence, and required pre-write audit pattern.
+
+### Decisions
+
+1. **Mail targets stay UI-only.** A target added or changed over MCP is always a webhook under a
+   `NimBus:Alerts:Webhook:BearerTokens` prefix. A mail address is personal data and has no
+   administrator-listed destination fence, so an agent must not route notices to a mail address it
+   names. Existing mail targets (or webhook targets outside every prefix) created in the Web UI are
+   kept untouched when a rule is edited over MCP (`{ id }`) and may be removed by omitting their id.
+   MCP target inputs carry no `type` and no `address` field.
+2. **`ruleVersion` is a definition hash, not the store's `Version`.** The evaluator bumps
+   `AlertRule.Version` on every state write (including each changed backlog read), so the raw store
+   version would go stale on an active rule while a person confirms. `ruleVersion` is
+   `base64url(SHA-256)` over the canonical JSON of the definition: rule id, name, enabled,
+   condition, `fireAfterMinutes`, `resolveAfterMinutes`, and each target's id, type, address and
+   URL. The store's `Version` still guards every write atomically via
+   `TrySaveAlertRuleDefinition(updated, current.Version)` and
+   `DeleteAlertRule(endpointId, ruleId, current.Version)`.
+3. **One switch, one scope.** No new policy field and no new scope: `SetupEndpoints` and
+   `nimbus.setup`.
+
+### Access and capabilities
+
+- New `OperatorAction.ManageAlertRules` (`manage_alert_rules`), mapped to `nimbus.setup` and
+  `McpCapabilitySettings.SetupEndpoints`, included in `OperatorActionAccess.IsSetup`.
+- The three tools are registered in `McpToolAccess.ChangeTools` with
+  `OperatorAction.ManageAlertRules`, so they are hidden from `tools/list` and refused on direct
+  calls when the switch is off, the client may not change, or the caller is a workload or MCP agent
+  key.
+- Every tool calls `OperatorActionAccess.RequireSetupAsync(OperatorAction.ManageAlertRules, endpoint)`
+  and acquires an `OperatorMutationLimiter` permit.
+- `nimbus_get_capabilities` includes `manage_alert_rules` in `permittedActions` and returns
+  `features.alertWebhookPrefixes` whenever the caller may manage alert subscriptions or alert rules.
+
+### Tools
+
+```
+nimbus_create_endpoint_alert_rule(
+  endpointId: string,
+  name: string,                        // 1–100 characters
+  condition: { kind, eventTypes?, statuses?, errorTextContains?, categories?,
+               threshold?, windowMinutes?, minutes?, deferredThreshold? },
+  targets: [{ url: string }],          // 1–10 webhook URLs, each under a BearerTokens prefix
+  reason: string,                      // 1–500 characters, recorded in the audit row
+  enabled?: bool = true,
+  fireAfterMinutes?: int = 0,
+  resolveAfterMinutes?: int = 5)
+→ { endpointId, rule, existing: bool }
+
+nimbus_update_endpoint_alert_rule(
+  endpointId: string,
+  ruleId: string,
+  ruleVersion: string,                 // from nimbus_get_endpoint_configuration
+  reason: string,
+  name?: string, enabled?: bool,
+  condition?: { … },                   // replaces the whole condition
+  fireAfterMinutes?: int, resolveAfterMinutes?: int,
+  targets?: [{ id?: string, url?: string }])   // replaces the whole list
+→ { endpointId, rule, changed: [field…], unchanged: bool }
+
+nimbus_delete_endpoint_alert_rule(endpointId, ruleId, ruleVersion, reason)
+→ { endpointId, ruleId, removed: bool }
+```
+
+- `rule` is `EndpointAlertRuleInfo` (targets with addresses/URLs and current state) plus
+  `ruleVersion`. No result has a `secrets` or `signingSecret` field, no code path derives a signing
+  secret, and no tool accepts a secret parameter.
+- **Create:** every target URL must pass `EndpointAlertWebhook.IsValidUrl` and
+  `AlertWebhookOptions.CarriesBearerToken`. `condition.kind` is required; an omitted `threshold`
+  defaults to 1. Idempotent by trimmed case-insensitive rule name: an existing rule with the same
+  name is returned with `existing: true` without writing or auditing. Enforces the 20-rules limit.
+- **Update:** partial merge (omitted/null fields keep stored values; `condition` and `targets`
+  replace their whole stored value). Targets: `{ id }` keeps the stored target untouched (including
+  mail or non-prefix webhook targets); `{ url }` adds a webhook target; `{ id, url }` updates a
+  stored webhook target's URL while keeping its id (unchanged URL is kept; unknown id, empty entry,
+  or `{ id, url }` on a mail target returns `[InvalidArgument]`); omitted stored targets are
+  removed. Merged definition is validated as a whole (1–10 targets). No-op updates return
+  `unchanged: true` without writing or auditing. Condition changes or disabling resolve a Firing
+  rule (`rule_changed` / `rule_disabled`) and reset state through the shared service.
+- **Delete:** missing rule returns `removed: false` without writing or auditing. Deleting a Firing
+  rule sends best-effort `rule_deleted` resolved notices.
+- **Concurrency:** update and delete verify `ruleVersion` against the stored definition before
+  writing; mismatch or missing rule on update returns `[StaleEndpoint]` directing the caller to
+  `nimbus_get_endpoint_configuration`. Writes retry up to three times when the store rejects a
+  version race caused by an evaluator state write (definition hash still matches); a changed
+  definition or exhausted retries return `[StaleEndpoint]`. Create uses
+  `TrySaveAlertRuleDefinition(rule, expectedVersion: null)` and returns `[SourceUnavailable]` on
+  refusal.
+
+### Shared validation and required audit
+
+- Validation, condition mapping, target id assignment, rule creation/update/state reset, delete
+  notification, audit view and `ruleVersion` live in `Services/AlertRules/AlertRuleEditor.cs` and
+  are called by both REST (`AlertRulesImplementation`) and MCP.
+- Both REST and MCP write `AlertRuleCreated`, `AlertRuleUpdated` and `AlertRuleDeleted` via
+  `LogRequiredAuditAsync` **before** the store write. Audit failure stores nothing and answers 503
+  on REST (documented in `api-spec.yaml`) and `[AuditUnavailable]` over MCP.
+- Audit rows record targets as `{ id, type, urlHost }` (`urlHost` is scheme and host only for
+  webhooks, null for mail; never mail addresses, URL paths/queries, or secrets), plus `channel`
+  (`ui` or `mcp`) and over MCP `clientId` and `reason`.
+- `McpActivityService` maps the three audit types to `create_endpoint_alert_rule`,
+  `update_endpoint_alert_rule` and `delete_endpoint_alert_rule`.
+
+### Guided actions
+
+- `nimbus_get_endpoint_configuration` returns `ruleVersion` on each alert rule for a delegated
+  endpoint Owner (null otherwise).
+- When `NoAlertRules` or `NoSilenceRule` fires and the caller may run
+  `OperatorAction.ManageAlertRules` on the endpoint and alert webhooks are configured with at least
+  one `BearerTokens` prefix, `OperatorNextActions.ForEndpointConfiguration` adds one
+  `create_alert_rule` action (`nimbus_create_endpoint_alert_rule`, arguments `{ endpointId }`,
+  needs `["name", "condition", "targets", "reason"]`, `confirm: true`, fixed label in
+  `Labels.All`) before the Alerts tab `open_web_ui` fallback.
+
+### Error codes
+
+| Code | When |
+|---|---|
+| `[PermissionDenied]` | Workload or agent key, switch off, client may not change, endpoint outside "change only on", missing `nimbus.setup`, not Owner |
+| `[EndpointNotFound]` | Unknown or hidden endpoint |
+| `[RateLimited]` | Mutation limit exceeded |
+| `[InvalidArgument]` | Validation failure, missing reason/`ruleVersion`, URL outside every prefix, invalid target entry, more than 20 rules |
+| `[StaleEndpoint]` | `ruleVersion` mismatch, rule gone on update, or retries exhausted |
+| `[AuditUnavailable]` | Required audit row could not be written |
+| `[FeatureUnavailable]` | No `IAlertRuleStore` registered, or webhook target added while alert webhooks are not configured |
+| `[SourceUnavailable]` | Store refused a create |

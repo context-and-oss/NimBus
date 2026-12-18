@@ -692,3 +692,11 @@ target while alert webhooks are off. Rules need a storage provider with the aler
 the occurrence, blocked-session and silence conditions also need its alert signal reads; Cosmos DB,
 SQL Server and the in-memory store have both. On a provider without the signal reads the form
 offers only the failure backlog.
+
+**Alert rules over MCP.** An endpoint Owner's agent can create, update, enable/disable and delete
+alert rules over MCP (`nimbus_create_endpoint_alert_rule`, `nimbus_update_endpoint_alert_rule`,
+`nimbus_delete_endpoint_alert_rule`) when **Set up endpoints** is on. Every target added or
+changed over MCP must be a webhook URL under an administrator-configured `BearerTokens` prefix,
+and its signing secret is never derived or returned — the receiver authenticates requests by the
+WebApp's Entra bearer token. Mail targets stay Web UI-only (existing mail targets can be kept
+untouched by id or removed during an MCP update, never added or edited).

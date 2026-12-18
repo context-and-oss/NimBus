@@ -5,6 +5,7 @@ using NimBus.MessageStore.States;
 using NimBus.WebApp.Mcp.Access;
 using NimBus.WebApp.Mcp.Operations;
 using NimBus.WebApp.Services;
+using NimBus.WebApp.Services.AlertRules;
 
 namespace NimBus.WebApp.Mcp.Tools;
 
@@ -20,6 +21,7 @@ public sealed partial class OperatorConfigurationTools
     private readonly IHttpContextAccessor _httpContextAccessor;
     private readonly McpOperatorRuntime _runtime;
     private readonly ILogger<OperatorConfigurationTools> _logger;
+    private readonly EndpointAlertSubscriptionRules _subscriptionRules;
     private readonly IEndpointMetadataStore? _metadata;
     private readonly IAlertRuleStore? _alertRules;
 
@@ -31,6 +33,7 @@ public sealed partial class OperatorConfigurationTools
         IHttpContextAccessor httpContextAccessor,
         McpOperatorRuntime runtime,
         ILogger<OperatorConfigurationTools> logger,
+        EndpointAlertSubscriptionRules subscriptionRules,
         IEnumerable<IEndpointMetadataStore> metadata,
         IEnumerable<IAlertRuleStore> alertRules)
     {
@@ -40,6 +43,7 @@ public sealed partial class OperatorConfigurationTools
         _httpContextAccessor = httpContextAccessor;
         _runtime = runtime;
         _logger = logger;
+        _subscriptionRules = subscriptionRules;
         _metadata = metadata.LastOrDefault();
         _alertRules = alertRules.LastOrDefault();
     }
@@ -83,6 +87,11 @@ public sealed partial class OperatorConfigurationTools
             .MaySetupAsync(OperatorAction.SetEndpointOwnership, endpoint)
             .ConfigureAwait(false);
 
+        var canCreateAlertRule = alertRuleStoreAvailable
+            && _subscriptionRules.WebhooksConfigured
+            && _subscriptionRules.Options.GetBearerTokenPrefixes().Count > 0
+            && await _actionAccess.MaySetupAsync(OperatorAction.ManageAlertRules, endpoint).ConfigureAwait(false);
+
         var nextActions = OperatorNextActions.ForEndpointConfiguration(
             endpoint,
             ownership?.OwnershipVersion,
@@ -90,7 +99,8 @@ public sealed partial class OperatorConfigurationTools
             canSetOwnership,
             ownershipPageUrl,
             alertsPageUrl,
-            heartbeatPageUrl);
+            heartbeatPageUrl,
+            canCreateAlertRule);
 
         return new EndpointConfigurationResult(
             _catalog.Environment,
@@ -137,7 +147,7 @@ public sealed partial class OperatorConfigurationTools
         }
     }
 
-    private static EndpointAlertRuleInfo ToAlertRuleInfo(AlertRule rule, bool canSeeTargetAddresses) => new(
+    internal static EndpointAlertRuleInfo ToAlertRuleInfo(AlertRule rule, bool canSeeTargetAddresses) => new(
         rule.RuleId,
         rule.Name,
         rule.Enabled,
@@ -168,7 +178,8 @@ public sealed partial class OperatorConfigurationTools
         rule.CreatedBy,
         OperatorProjection.Utc(rule.CreatedAtUtc),
         rule.UpdatedBy,
-        OperatorProjection.Utc(rule.UpdatedAtUtc));
+        OperatorProjection.Utc(rule.UpdatedAtUtc),
+        canSeeTargetAddresses ? AlertRuleEditor.RuleVersion(rule) : null);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Endpoint metadata for {EndpointId} could not be read")]
     private static partial void LogMetadataUnavailable(ILogger logger, Exception exception, string endpointId);
@@ -211,6 +222,7 @@ public sealed record EndpointConfigurationResult(
 /// <param name="CreatedAtUtc">When the rule was created.</param>
 /// <param name="UpdatedBy">Who last updated the rule.</param>
 /// <param name="UpdatedAtUtc">When the rule was last updated.</param>
+/// <param name="RuleVersion">Canonical definition hash for optimistic concurrency on updates and deletes; populated only for delegated endpoint Owners, otherwise null.</param>
 public sealed record EndpointAlertRuleInfo(
     string Id,
     string Name,
@@ -223,7 +235,8 @@ public sealed record EndpointAlertRuleInfo(
     string? CreatedBy,
     DateTime CreatedAtUtc,
     string? UpdatedBy,
-    DateTime UpdatedAtUtc);
+    DateTime UpdatedAtUtc,
+    string? RuleVersion = null);
 
 /// <summary>An alert rule's condition.</summary>
 /// <param name="Kind">Condition kind (e.g. failure_backlog, failure_occurrences, blocked_session, silence).</param>
