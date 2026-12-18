@@ -78,6 +78,9 @@ public sealed class McpActivityService
         MessageAuditType.UpdateEndpointMetadata,
         MessageAuditType.AlertSubscriptionCreated,
         MessageAuditType.AlertSubscriptionDeleted,
+        MessageAuditType.AlertRuleCreated,
+        MessageAuditType.AlertRuleUpdated,
+        MessageAuditType.AlertRuleDeleted,
     ];
 
     private readonly IMessageTrackingStore _store;
@@ -155,6 +158,9 @@ public sealed class McpActivityService
         MessageAuditType.UpdateEndpointMetadata => "set_endpoint_ownership",
         MessageAuditType.AlertSubscriptionCreated => "subscribe_endpoint_alerts",
         MessageAuditType.AlertSubscriptionDeleted => "unsubscribe_endpoint_alerts",
+        MessageAuditType.AlertRuleCreated => "create_endpoint_alert_rule",
+        MessageAuditType.AlertRuleUpdated => "update_endpoint_alert_rule",
+        MessageAuditType.AlertRuleDeleted => "delete_endpoint_alert_rule",
         _ => type.ToString(),
     };
 

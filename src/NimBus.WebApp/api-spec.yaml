@@ -1271,6 +1271,13 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
+        '503':
+          description: >-
+            The audit log could not record the change, so it was not made.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
   '/api/v1/endpoint/{endpointId}/alert-rules/preview':
     parameters:
       - schema:
@@ -1388,6 +1395,13 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
+        '503':
+          description: >-
+            The audit log could not record the change, so it was not made.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
     delete:
       summary: Delete an alert rule
       description: >-
@@ -1419,6 +1433,13 @@ paths:
                 $ref: '#/components/schemas/ProblemDetails'
         '501':
           description: The storage provider cannot store alert rules
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '503':
+          description: >-
+            The audit log could not record the change, so it was not made.
           content:
             application/problem+json:
               schema:

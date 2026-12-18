@@ -123,8 +123,8 @@ export interface CapabilityInfo {
 
 /** The tools that only read, without nimbus_prepare_action or the toggleable config-read tools. They have no switch. */
 export const READ_TOOL_COUNT = 18;
-/** Every tool counted by listedToolCount: the 18 always-on read tools, 3 toggleable config-read tools, nimbus_prepare_action and the twelve that change or configure something. */
-export const TOTAL_TOOL_COUNT = 34;
+/** Every tool counted by listedToolCount: the 18 always-on read tools, 3 toggleable config-read tools, nimbus_prepare_action and the fifteen that change or configure something. */
+export const TOTAL_TOOL_COUNT = 37;
 
 export const CAPABILITIES: CapabilityInfo[] = [
   { key: "payloads", label: "Raw payloads", hint: "May contain personal data", risk: "data", riskText: "data", tools: ["nimbus_get_message · includePayload"],
@@ -161,10 +161,18 @@ export const CAPABILITIES: CapabilityInfo[] = [
     scope: "nimbus.edit", role: "Contributor + PiiReader",
     description: "Replay a failed message with a payload the agent edited. The event type can't change, masked values are refused, and the audit row records which fields changed, not their values.",
     note: "The endpoint processes what the agent sends in place of the stored payload. Agents should show the changed fields and ask first, but NimBus can't verify that a person approved them." },
-  { key: "setupEndpoints", label: "Set up endpoints", hint: "Ownership and webhook alert subscriptions", risk: "medium", riskText: "medium",
-    tools: ["nimbus_set_endpoint_ownership", "nimbus_subscribe_endpoint_alerts", "nimbus_unsubscribe_endpoint_alerts", "nimbus_list_endpoint_alert_subscriptions"],
+  { key: "setupEndpoints", label: "Set up endpoints", hint: "Ownership, alert subscriptions and alert rules", risk: "medium", riskText: "medium",
+    tools: [
+      "nimbus_set_endpoint_ownership",
+      "nimbus_subscribe_endpoint_alerts",
+      "nimbus_unsubscribe_endpoint_alerts",
+      "nimbus_list_endpoint_alert_subscriptions",
+      "nimbus_create_endpoint_alert_rule",
+      "nimbus_update_endpoint_alert_rule",
+      "nimbus_delete_endpoint_alert_rule",
+    ],
     scope: "nimbus.setup", role: "Owner",
-    description: "Lets a person's agent change an endpoint's ownership and its webhook alert subscriptions, with the person's Owner role. Never workloads.",
+    description: "Lets a person's agent change an endpoint's ownership, webhook alert subscriptions and alert rules, with the person's Owner role. Never workloads.",
     note: "Ownership values guide other agents: where they file defects, link tickets and connect. Agents should show the change and ask first; every change is audited with its before and after." },
 ];
 
@@ -380,5 +388,5 @@ export function listedToolCount(s: McpSettings, d: McpDeployment): number {
   const preparable = [c.resubmit, c.skip, c.settleHandoffs, c.recoverDeferred, c.editPayloads].some(Boolean);
   return READ_TOOL_COUNT + (capabilityEnabled(c, "readConfiguration") ? 3 : 0)
     + [c.report, c.classify, c.resubmit, c.skip, c.settleHandoffs, c.editPayloads].filter(Boolean).length
-    + (c.recoverDeferred ? 2 : 0) + (preparable ? 1 : 0) + (c.setupEndpoints ? 4 : 0);
+    + (c.recoverDeferred ? 2 : 0) + (preparable ? 1 : 0) + (c.setupEndpoints ? 7 : 0);
 }
