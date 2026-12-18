@@ -894,6 +894,7 @@ public sealed class OperatorAlertRuleToolsTests
         var host = await McpTestHost.StartEntraAsync(settings, services =>
         {
             services.AddSingleton(access);
+            services.AddSingleton<IAlertSignalStore>(sp => sp.GetRequiredService<InMemoryMessageStore>());
             configureServices?.Invoke(services);
         });
 
