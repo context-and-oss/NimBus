@@ -810,7 +810,7 @@ public sealed record AgentKeySummaryItem(
     string KeyId,
     string Prefix,
     string AgentId,
-    string Name,
+    string? Name,
     string Use,
     string Status,
     DateTime CreatedAtUtc,
