@@ -592,6 +592,80 @@ public class McpAccessSettingsTests
     }
 
     [TestMethod]
+    public async Task Read_configuration_defaults_on_survives_old_json_and_omitted_put_and_widens_when_re_enabled()
+    {
+        // Default is true, and legacy persisted Newtonsoft JSON without the property deserializes as true.
+        Assert.IsTrue(new McpAccessSettings().Capabilities.ReadConfiguration);
+        var fromLegacyJson = Newtonsoft.Json.JsonConvert.DeserializeObject<McpAccessSettings>(
+            """{"enabled":true,"capabilities":{"payloads":true,"report":true,"classify":true,"resubmit":true,"skip":false}}""")!;
+        Assert.IsTrue(fromLegacyJson.Capabilities.ReadConfiguration);
+
+        // Diff classification: turning off narrows, turning back on widens.
+        var on = new McpAccessSettings();
+        var off = on.Clone();
+        off.Capabilities.ReadConfiguration = false;
+        var narrow = McpAccessRules.Changes(on, off).Single();
+        Assert.AreEqual(("Stop reading configuration", false), (narrow.Text, narrow.Widens));
+        var widen = McpAccessRules.Changes(off, on).Single();
+        Assert.AreEqual(("Allow reading configuration", true), (widen.Text, widen.Widens));
+
+        // API mapping: null readConfiguration from an older client preserves true.
+        var apiWithNull = McpAccessApiMapper.ToApi(on);
+        apiWithNull.Capabilities.ReadConfiguration = null;
+        Assert.IsTrue(McpAccessApiMapper.FromApi(apiWithNull).Capabilities.ReadConfiguration);
+
+        // Full API round-trip: PUT omitting readConfiguration keeps it true; turning it off narrows; turning back on requires confirmation.
+        var store = new InMemoryMessageStore();
+        var audit = new RecordingAudit();
+        using var host = await CreateApiHostAsync(store, audit, owner: true);
+        var client = host.GetTestClient();
+        var state = await GetStateAsync(client);
+        Assert.IsTrue(state["saved"]!["capabilities"]!["readConfiguration"]!.GetValue<bool>());
+
+        // Older client omits readConfiguration on PUT while toggling something else (e.g. report=false).
+        var legacyPut = state["saved"]!.DeepClone();
+        legacyPut["capabilities"]!.AsObject().Remove("readConfiguration");
+        legacyPut["capabilities"]!["report"] = false;
+        using (var savedLegacy = await SendAsync(client, HttpMethod.Put, "/api/admin/mcp/settings", state,
+            new JsonObject { ["revision"] = null, ["settings"] = legacyPut, ["confirmWidening"] = false }))
+        {
+            Assert.AreEqual(HttpStatusCode.OK, savedLegacy.StatusCode, await savedLegacy.Content.ReadAsStringAsync());
+            Assert.IsTrue((await store.GetMcpAccessSettings()).Capabilities.ReadConfiguration);
+        }
+
+        // Turning readConfiguration off narrows (no confirmation needed).
+        state = await GetStateAsync(client);
+        var turnOff = state["saved"]!.DeepClone();
+        turnOff["capabilities"]!["readConfiguration"] = false;
+        using (var savedOff = await SendAsync(client, HttpMethod.Put, "/api/admin/mcp/settings", state,
+            new JsonObject { ["revision"] = state["saved"]!["revision"]!.GetValue<string>(), ["settings"] = turnOff, ["confirmWidening"] = false }))
+        {
+            Assert.AreEqual(HttpStatusCode.OK, savedOff.StatusCode, await savedOff.Content.ReadAsStringAsync());
+            Assert.IsFalse((await store.GetMcpAccessSettings()).Capabilities.ReadConfiguration);
+        }
+
+        // Turning readConfiguration back on widens (requires confirmation).
+        state = await GetStateAsync(client);
+        var turnOn = state["saved"]!.DeepClone();
+        turnOn["capabilities"]!["readConfiguration"] = true;
+        using (var unconfirmed = await SendAsync(client, HttpMethod.Put, "/api/admin/mcp/settings", state,
+            new JsonObject { ["revision"] = state["saved"]!["revision"]!.GetValue<string>(), ["settings"] = turnOn.DeepClone(), ["confirmWidening"] = false }))
+        {
+            Assert.AreEqual(HttpStatusCode.BadRequest, unconfirmed.StatusCode);
+            var problem = JsonNode.Parse(await unconfirmed.Content.ReadAsStringAsync())!;
+            Assert.AreEqual("ConfirmationRequired", problem["code"]!.GetValue<string>());
+            Assert.IsTrue(problem["changes"]!.AsArray().Any(c => c!["text"]!.GetValue<string>() == "Allow reading configuration" && c["widens"]!.GetValue<bool>()));
+        }
+
+        using (var confirmed = await SendAsync(client, HttpMethod.Put, "/api/admin/mcp/settings", state,
+            new JsonObject { ["revision"] = state["saved"]!["revision"]!.GetValue<string>(), ["settings"] = turnOn, ["confirmWidening"] = true }))
+        {
+            Assert.AreEqual(HttpStatusCode.OK, confirmed.StatusCode, await confirmed.Content.ReadAsStringAsync());
+            Assert.IsTrue((await store.GetMcpAccessSettings()).Capabilities.ReadConfiguration);
+        }
+    }
+
+    [TestMethod]
     public async Task Api_turn_off_saves_and_audits()
     {
         var store = new InMemoryMessageStore();

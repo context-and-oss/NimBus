@@ -73,6 +73,9 @@ public sealed class McpAccessPolicy
     /// <summary>Whether raw payloads may be returned.</summary>
     public bool AllowsPayloads => Settings.Capabilities.Payloads;
 
+    /// <summary>Whether the Owner-only configuration read tools are available.</summary>
+    public bool AllowsConfigurationReads => Settings.Capabilities.ReadConfiguration;
+
     /// <summary>
     /// Whether workloads with the <c>Nimbus.Workload.Classify</c> app role may record classifications: the
     /// Owner allowed it and workload tokens are accepted.

@@ -24,6 +24,7 @@ internal static class McpAccessApiMapper
             RecoverDeferred = s.Capabilities.RecoverDeferred,
             EditPayloads = s.Capabilities.EditPayloads,
             SetupEndpoints = s.Capabilities.SetupEndpoints,
+            ReadConfiguration = s.Capabilities.ReadConfiguration,
         },
         AllowWorkloads = s.AllowWorkloads,
         AllowWorkloadClassification = s.AllowWorkloadClassification,
@@ -78,6 +79,8 @@ internal static class McpAccessApiMapper
                 RecoverDeferred = a.Capabilities.RecoverDeferred,
                 EditPayloads = a.Capabilities.EditPayloads,
                 SetupEndpoints = a.Capabilities.SetupEndpoints,
+                // An older client omits readConfiguration, which binds as null: preserve the on-by-default switch.
+                ReadConfiguration = a.Capabilities.ReadConfiguration ?? true,
             },
         AllowWorkloads = a.AllowWorkloads,
         AllowWorkloadClassification = a.AllowWorkloadClassification,

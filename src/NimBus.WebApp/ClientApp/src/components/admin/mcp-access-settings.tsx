@@ -8,7 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "components/ui/card";
 import { Modal, ModalBody, ModalFooter, ModalHeader } from "components/ui/modal";
 import { cn } from "lib/utils";
 import {
-  CAPABILITIES, PERSONAS, READ_TOOL_COUNT, TOTAL_TOOL_COUNT, WORKLOAD_RESUBMITS_PER_DAY, WORKLOAD_RESUBMITS_PER_MESSAGE, describeChanges, listedToolCount, mcpEndpointState, previewAccess, validate,
+  CAPABILITIES, PERSONAS, READ_TOOL_COUNT, TOTAL_TOOL_COUNT, WORKLOAD_RESUBMITS_PER_DAY, WORKLOAD_RESUBMITS_PER_MESSAGE, capabilityEnabled, describeChanges, listedToolCount, mcpEndpointState, previewAccess, validate,
   type ApprovedClient, type CapabilityKey, type McpActivity, type McpChange, type McpProblem, type McpSettings, type McpState, type Persona,
   isApprovalWebhook,
 } from "./mcp-access-model";
@@ -42,6 +42,7 @@ const AGENT_SWITCHES: Partial<Record<CapabilityKey, { field: AgentField; label: 
 };
 const AGENT_NEVER: Partial<Record<CapabilityKey, string>> = {
   payloads: "Agents never read payloads. Only a signed-in PiiReader gets them.",
+  readConfiguration: "Agents never read configuration. Access lists, platform settings and topology drift stay with a person's agent and the person's Owner role.",
   skip: "Agents never skip. Skip always stays with a person.",
   settleHandoffs: "Agents never settle a handoff. It stays with a person.",
   recoverDeferred: "Agents never recover deferred messages. It stays with a person.",
@@ -51,7 +52,7 @@ const AGENT_NEVER: Partial<Record<CapabilityKey, string>> = {
 const AGENT_SWITCH_COUNT = Object.keys(AGENT_SWITCHES).length;
 
 const CAPABILITY_GROUPS: { label: string; tone: string; observe?: boolean; keys: CapabilityKey[] }[] = [
-  { label: "Read", tone: "text-status-info-ink", observe: true, keys: ["payloads"] },
+  { label: "Read", tone: "text-status-info-ink", observe: true, keys: ["payloads", "readConfiguration"] },
   { label: "Annotate · changes nothing on the bus", tone: "text-status-success-ink", keys: ["report", "classify"] },
   { label: "Change messages", tone: "text-status-warning-ink", keys: ["resubmit", "skip", "settleHandoffs", "recoverDeferred", "editPayloads"] },
   { label: "Endpoint setup · Owner-level settings", tone: "text-nimbus-purple", keys: ["setupEndpoints"] },
@@ -250,7 +251,7 @@ export default function McpAccessSettings() {
                   <span className="rounded bg-muted px-2 py-0.5">4 Message state</span>
                 </p>
                 <p className="m-0 flex flex-wrap gap-2 text-xs">
-                  <span className="rounded-full border border-border bg-background px-3 py-1"><b>{CAPABILITIES.filter(c => draft.capabilities[c.key]).length}</b> of {CAPABILITIES.length} on for operators</span>
+                  <span className="rounded-full border border-border bg-background px-3 py-1"><b>{CAPABILITIES.filter(c => capabilityEnabled(draft.capabilities, c.key)).length}</b> of {CAPABILITIES.length} on for operators</span>
                   <span className="rounded-full border border-border bg-background px-3 py-1"><b>{Object.values(AGENT_SWITCHES).filter(a => draft[a.field]).length}</b> of {AGENT_SWITCH_COUNT} on for agents</span>
                 </p>
               </div>
@@ -600,7 +601,7 @@ function CapabilityTable({ draft, saved, classifyAvailable, selected, agentsLock
 }) {
   const inPanel = useInPanel();
   const cap = CAPABILITIES.find(c => c.key === selected);
-  const capOn = !!cap && Boolean(draft.capabilities[cap.key]);
+  const capOn = !!cap && capabilityEnabled(draft.capabilities, cap.key);
   const tools = (names: string[]) => (
     <InspectorBlock label="Tools it enables">
       <p className="m-0 flex flex-wrap gap-1 font-mono text-[11px]">{names.map(t => <span key={t} className="rounded bg-muted px-1.5">{t}</span>)}</p>
@@ -632,9 +633,8 @@ function CapabilityTable({ draft, saved, classifyAvailable, selected, agentsLock
 
   const alwaysOn = <span className="whitespace-nowrap text-xs font-semibold text-status-success-ink">Always on</span>;
   const capabilityRow = (c: (typeof CAPABILITIES)[number]) => {
-    const on = Boolean(draft.capabilities[c.key]);
-    // A missing switch is off, as on the server.
-    const changed = on !== Boolean(saved.capabilities[c.key]);
+    const on = capabilityEnabled(draft.capabilities, c.key);
+    const changed = on !== capabilityEnabled(saved.capabilities, c.key);
     const agent = AGENT_SWITCHES[c.key];
     return (
       <tr key={c.key} className={selectableRowClass(selected === c.key)}>

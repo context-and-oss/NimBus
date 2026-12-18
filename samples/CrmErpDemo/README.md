@@ -720,6 +720,8 @@ machine.
 
 The Azure deployment turns alert webhooks on with its generated `alert-webhook-signing-key` and calls only public `https` receivers.
 
+A receiver that authenticates NimBus by its Entra token instead of the signing secret needs two more deploy parameters, both kept in the deployment state once given: `Parameters__alert_webhook_token_url_prefix` (an `https` URL; requests at or below it carry the token) and `Parameters__alert_webhook_token_audience` (the receiver's application ID URI, such as `api://<client id>`). The Resolver and nimbus-ops then send their managed identities' tokens to that receiver, and each identity needs whatever app role the receiver asks for. Alert subscriptions created over MCP must use a URL under that prefix. See [Alert webhook configuration](../../docs/notifications.md).
+
 ### Failure reasons (Integration Intelligence showcase)
 
 Error mode throws a *selectable* failure so the NimBus WebApp's

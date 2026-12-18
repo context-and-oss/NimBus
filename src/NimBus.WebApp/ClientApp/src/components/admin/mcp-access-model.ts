@@ -25,6 +25,8 @@ export interface McpSettings {
     editPayloads?: boolean;
     /** Endpoint setup for a person's agent with Owner. Off unless a site Owner turns it on; a missing value is off. */
     setupEndpoints?: boolean;
+    /** Owner-only configuration read tools for a person's agent. On by default; a missing value is on. */
+    readConfiguration?: boolean;
   };
   allowWorkloads: boolean;
   /** Workloads with the Nimbus.Workload.Classify app role may record classifications. Effective only with allowWorkloads. */
@@ -107,6 +109,11 @@ export interface McpActivity {
 
 export type CapabilityKey = keyof McpSettings["capabilities"];
 
+/** Whether `key` is switched on in `caps`. `readConfiguration` defaults to on when omitted; every other optional switch defaults to off. */
+export function capabilityEnabled(caps: McpSettings["capabilities"], key: CapabilityKey): boolean {
+  return key === "readConfiguration" ? (caps.readConfiguration ?? true) : Boolean(caps[key]);
+}
+
 export interface CapabilityInfo {
   key: CapabilityKey; label: string; risk: "data" | "low" | "medium" | "high"; riskText: string;
   tools: string[]; scope: string; role: string; description: string; note?: string;
@@ -114,16 +121,21 @@ export interface CapabilityInfo {
   hint: string;
 }
 
-/** The tools that only read, without nimbus_prepare_action. They have no switch. */
-export const READ_TOOL_COUNT = 16;
-/** Every tool the server registers: the read tools, nimbus_prepare_action and the fifteen that change or configure something. */
-export const TOTAL_TOOL_COUNT = 32;
+/** The tools that only read, without nimbus_prepare_action or the toggleable config-read tools. They have no switch. */
+export const READ_TOOL_COUNT = 18;
+/** Every tool counted by listedToolCount: the 18 always-on read tools, 3 toggleable config-read tools, nimbus_prepare_action and the fifteen that change or configure something. */
+export const TOTAL_TOOL_COUNT = 37;
 
 export const CAPABILITIES: CapabilityInfo[] = [
   { key: "payloads", label: "Raw payloads", hint: "May contain personal data", risk: "data", riskText: "data", tools: ["nimbus_get_message · includePayload"],
     scope: "nimbus.payload.read", role: "PiiReader",
     description: "Return the stored event payload when an agent asks for it. Without this, agents see status, errors and history only.",
     note: "Payloads go into the agent's model context and may leave your tenant with the AI provider. Only callers who are PiiReader on the endpoint get them." },
+  { key: "readConfiguration", label: "Read configuration", hint: "Access lists, platform settings and topology drift", risk: "data", riskText: "data",
+    tools: ["nimbus_list_access", "nimbus_get_platform_settings", "nimbus_get_topology_drift"],
+    scope: "nimbus.observe", role: "Owner",
+    description: "Lets a person's agent read access lists, platform settings and topology drift, with the person's Owner role. Never workloads. On by default; turning it off leaves nimbus_get_endpoint_configuration available.",
+    note: "Access lists carry email addresses and object IDs that enter the agent's model context. Switch this off if agents should not read access lists, platform settings or topology drift." },
   { key: "report", label: "Mark reported", hint: "Link a failed message to a ticket", risk: "low", riskText: "low", tools: ["nimbus_set_message_reported"],
     scope: "nimbus.annotate", role: "Contributor",
     description: "Set or clear the \"reported\" marker, optionally with an external ticket ID." },
@@ -194,11 +206,12 @@ export function describeChanges(a: McpSettings, b: McpSettings): McpChange[] {
     settleHandoffs: "settling pending handoffs", recoverDeferred: "recovering deferred messages",
     editPayloads: "resubmitting with an edited payload",
     setupEndpoints: "setting up endpoints",
+    readConfiguration: "reading configuration",
   };
   for (const key of Object.keys(names) as CapabilityKey[]) {
-    // A missing switch is off, as on the server.
-    const was = Boolean(a.capabilities[key]);
-    const now = Boolean(b.capabilities[key]);
+    // readConfiguration defaults to on when omitted; every other optional switch defaults to off.
+    const was = capabilityEnabled(a.capabilities, key);
+    const now = capabilityEnabled(b.capabilities, key);
     if (was !== now) add(`${now ? "Allow" : "Stop"} ${names[key]}`, now);
   }
   if (a.allowWorkloads !== b.allowWorkloads) add(b.allowWorkloads ? "Accept workload (app-only) tokens" : "Refuse workload (app-only) tokens", b.allowWorkloads);
@@ -373,6 +386,7 @@ export function listedToolCount(s: McpSettings, d: McpDeployment): number {
   const c = s.capabilities;
   // Recovering deferred messages lists two tools. nimbus_prepare_action is listed while it can preview anything.
   const preparable = [c.resubmit, c.skip, c.settleHandoffs, c.recoverDeferred, c.editPayloads].some(Boolean);
-  return READ_TOOL_COUNT + [c.report, c.classify, c.resubmit, c.skip, c.settleHandoffs, c.editPayloads].filter(Boolean).length
+  return READ_TOOL_COUNT + (capabilityEnabled(c, "readConfiguration") ? 3 : 0)
+    + [c.report, c.classify, c.resubmit, c.skip, c.settleHandoffs, c.editPayloads].filter(Boolean).length
     + (c.recoverDeferred ? 2 : 0) + (preparable ? 1 : 0) + (c.setupEndpoints ? 7 : 0);
 }

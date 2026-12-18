@@ -9,6 +9,11 @@ public interface IAdminService
 {
     Task<PlatformConfig> GetPlatformConfigAsync(IPlatform platform);
     Task<TopologyAuditResult> AuditTopologyAsync(string endpointName);
+    /// <summary>
+    /// Compares expected catalog topology against the actual Service Bus namespace for
+    /// <paramref name="endpointName"/>, reporting both missing and deprecated subscriptions and rules.
+    /// </summary>
+    Task<TopologyDriftResult> GetTopologyDriftAsync(string endpointName);
     Task<TopologyCleanupResult> RemoveDeprecatedTopologyAsync(string endpointName);
     Task<BulkResubmitPreview> PreviewFailedMessagesAsync(string endpointId);
     /// <summary>
