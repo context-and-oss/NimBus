@@ -132,10 +132,26 @@ beforeEach(() => {
   mocks.getAdminCostSummary.mockReset().mockResolvedValue(sampleSummary());
   mocks.postAdminCostRefresh.mockReset().mockResolvedValue(sampleSummary());
   mocks.putAdminCostFilter.mockReset().mockResolvedValue(sampleSummary());
+  const fetchMock = vi.fn(async (url: RequestInfo | URL) => {
+    if (String(url).endsWith("/api/v1/admin/cost/status")) {
+      const payload = await mocks.getAdminCostStatus();
+      return new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({}), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  window.fetch = fetchMock as unknown as typeof fetch;
 });
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   resetCostStatusCacheForTests();
 });
 

@@ -92,10 +92,10 @@
   --color-delegate-blue: #3a6fb0;
 
   --font-sans:
-    Manrope, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto,
+    "Manrope Variable", Manrope, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto,
     Helvetica Neue, sans-serif;
   --font-mono:
-    JetBrains Mono, ui-monospace, SF Mono, Menlo, Monaco, Consolas,
+    "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SF Mono, Menlo, Monaco, Consolas,
     Liberation Mono, Courier New, monospace;
 
   --shadow-nb-sm:

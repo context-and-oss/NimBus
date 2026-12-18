@@ -170,19 +170,7 @@ public partial class Startup
                 ?? typeof(object)) != null ? "/account/login" : "/login";
             var fallbackOptions = new StaticFileOptions
             {
-                OnPrepareResponse = ctx =>
-                {
-                    // index.html references content-hashed bundles; it MUST NOT be
-                    // cached, or a browser holding a stale copy will request asset
-                    // hashes that no longer exist after a deploy (blank page / 404s).
-                    ctx.Context.Response.GetTypedHeaders().CacheControl =
-                        new CacheControlHeaderValue { NoCache = true, NoStore = true, MustRevalidate = true };
-
-                    if (!ctx.Context.User.Identity!.IsAuthenticated)
-                    {
-                        ctx.Context.Response.Redirect(loginPath);
-                    }
-                },
+                OnPrepareResponse = ctx => PrepareSpaResponse(ctx.Context, loginPath),
             };
 
             // The SPA (index.html included) lives only under ClientApp/build/public —
@@ -213,6 +201,26 @@ public partial class Startup
             endpoints.MapFallbackToFile("Monitor", "index.html", monitorShellOptions);
             endpoints.MapFallbackToFile("index.html", fallbackOptions);
         });
+    }
+
+    internal static void PrepareSpaResponse(HttpContext context, string loginPath)
+    {
+        // A cached index.html may reference asset hashes removed by a deploy.
+        context.Response.GetTypedHeaders().CacheControl =
+            new CacheControlHeaderValue { NoCache = true, NoStore = true, MustRevalidate = true };
+
+        if (context.User.Identity?.IsAuthenticated != true)
+        {
+            context.Response.Redirect(loginPath);
+            return;
+        }
+
+        // Start sidebar reads while the browser downloads the app. Match the
+        // credentials mode in prefetch.js so fetch consumes the preloads.
+        // The token-capable Monitor shell has its own fallback without these hints.
+        context.Response.Headers.Link =
+            "</api/v1/endpoint/status/count>; rel=preload; as=fetch; crossorigin=use-credentials, " +
+            "</api/v1/access-control/me>; rel=preload; as=fetch; crossorigin=use-credentials";
     }
 
     /// <summary>

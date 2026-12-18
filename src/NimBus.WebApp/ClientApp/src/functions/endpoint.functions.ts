@@ -1,8 +1,4 @@
-import {
-  EndpointStatusCount,
-  EndpointSubscription,
-  IEndpointStatusCount,
-} from "api-client";
+import type { EndpointStatusCountSummary } from "lib/failure-counts";
 
 export enum EndpointStatus {
   Healthy = "Healthy",
@@ -15,7 +11,7 @@ export enum EndpointStatus {
 }
 
 export const getEndpointStatus = (
-  props: IEndpointStatusCount,
+  props: EndpointStatusCountSummary,
 ): EndpointStatus => {
   if (props.storageStatus === "unavailable") {
     return EndpointStatus.StorageUnavailable;

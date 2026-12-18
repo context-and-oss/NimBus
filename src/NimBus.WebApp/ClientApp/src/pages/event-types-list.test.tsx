@@ -40,6 +40,21 @@ beforeEach(() => {
       platformVersion: "1.0.1",
     }),
   );
+  const fetchMock = vi.fn(async (url: RequestInfo | URL) => {
+    if (String(url).endsWith("/api/v1/app/stats")) {
+      const payload = await mocks.getApiAppStats();
+      return new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({}), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  window.fetch = fetchMock as unknown as typeof fetch;
   mocks.getEventTypes.mockReset().mockResolvedValue([
     Object.assign(new api.EventType(), {
       id: "orders.created",
@@ -56,6 +71,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
 

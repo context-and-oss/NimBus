@@ -88,8 +88,12 @@ public partial class Startup
             options.Providers.Add<GzipCompressionProvider>();
             options.MimeTypes = ResponseCompressionDefaults.MimeTypes.Concat(AdditionalCompressedMimeTypes);
         });
-        services.Configure<BrotliCompressionProviderOptions>(o => o.Level = CompressionLevel.Optimal);
-        services.Configure<GzipCompressionProviderOptions>(o => o.Level = CompressionLevel.Optimal);
+        // Static SPA assets already use precompressed `.br`/`.gz` files emitted at build time
+        // (PrecompressedStaticFileMiddleware). Dynamic compression only runs on live API JSON
+        // responses, where CompressionLevel.Fastest cuts per-request CPU latency significantly
+        // with nearly identical compressed payload size.
+        services.Configure<BrotliCompressionProviderOptions>(o => o.Level = CompressionLevel.Fastest);
+        services.Configure<GzipCompressionProviderOptions>(o => o.Level = CompressionLevel.Fastest);
 
         services.AddSignalR();
 

@@ -1,4 +1,3 @@
-import { useRef, useEffect } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { cn } from "lib/utils";
 
@@ -10,7 +9,6 @@ interface IPage {
   titleAdornment?: React.ReactNode;
   subtitle?: React.ReactNode;
   actions?: React.ReactNode;
-  offsetDimensionsHandler?: (height: number, width: number) => void;
   children: React.ReactNode;
   backbutton?: boolean;
   backUrl?: string;
@@ -36,7 +34,6 @@ const BackArrow = () => (
 );
 
 const Page: React.FC<IPage> = (props) => {
-  const ref = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -52,15 +49,6 @@ const Page: React.FC<IPage> = (props) => {
       navigate(props.backUrl, { state: { tabIndex: props.backIndex } });
     }
   };
-
-  useEffect(() => {
-    if (ref.current && props.offsetDimensionsHandler !== undefined) {
-      props.offsetDimensionsHandler(
-        ref.current.offsetWidth,
-        ref.current.offsetHeight,
-      );
-    }
-  }, [ref.current, ref.current?.clientHeight]);
 
   return (
     <div className="flex flex-col flex-1 min-h-0 px-7 py-7 gap-6">
@@ -103,7 +91,7 @@ const Page: React.FC<IPage> = (props) => {
           <div className="flex gap-2 items-center">{props.actions}</div>
         )}
       </header>
-      <div ref={ref} className="flex flex-1 min-h-0">
+      <div className="flex flex-1 min-h-0">
         {props.children}
       </div>
     </div>

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useAccess } from "hooks/use-access";
+import { scheduleIdle } from "lib/schedule-idle";
 import {
   AGENT_KEY_ANOMALIES_URL,
   type AgentApiAnomalyReportData,
@@ -69,7 +70,9 @@ export function useAgentAnomaliesPoll(options: { enabled?: boolean; pollMs?: num
       }
     };
 
-    void load();
+    const cancelIdle = scheduleIdle(() => {
+      if (active) void load();
+    });
 
     const timer =
       pollMs > 0
@@ -80,6 +83,7 @@ export function useAgentAnomaliesPoll(options: { enabled?: boolean; pollMs?: num
 
     return () => {
       active = false;
+      cancelIdle();
       controllerRef.current?.abort();
       controllerRef.current = null;
       if (timer !== undefined) window.clearInterval(timer);

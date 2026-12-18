@@ -2,12 +2,24 @@ import * as React from "react";
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { Tooltip } from "components/ui/tooltip";
 import { Badge } from "components/ui/badge";
-import * as api from "api-client";
 import {
   EndpointStatus,
   getEndpointStatus,
 } from "functions/endpoint.functions";
-import DataTable, { ITableRow, ITableHeadCell } from "components/data-table";
+import { fetchJson } from "lib/fetch-json";
+import {
+  consumeBootstrapPrefetch,
+  consumeBootstrapPrefetchData,
+} from "lib/bootstrap-prefetch";
+import { formatRelativeTime } from "lib/relative-time";
+import type { EndpointStatusCountSummary } from "lib/failure-counts";
+import {
+  fetchEndpointStatusCounts,
+  getCachedEndpointStatusCounts,
+  updateCachedEndpointStatusCount,
+} from "lib/endpoint-status-store";
+import LightDataTable from "components/data-table/light-table";
+import type { ITableRow, ITableHeadCell } from "components/data-table/types";
 import Page from "components/page";
 import EndpointRowActions from "components/endpoint-list/endpoint-row-actions";
 import EndpointStatusIcon from "components/endpoint-list/endpoint-status-icon";
@@ -44,12 +56,13 @@ type State = {
   endpointIds: string[];
   // Loaded endpoint statuses keyed by endpoint id. Acts as an accumulating
   // cache so checking/unchecking never refetches a status we already hold.
-  statusById: Record<string, api.EndpointStatusCount>;
+  statusById: Record<string, EndpointStatusCountSummary>;
   loading: boolean;
   // The set of endpoint ids whose checkbox is ticked. Empty means "show all".
   checked: string[];
   // Endpoints with a firing alert rule. Empty when the lookup fails.
   firing: string[];
+  firingLoaded: boolean;
 };
 
 type Action =
@@ -57,41 +70,29 @@ type Action =
       type: "initialLoaded";
       endpointIds: string[];
       checked: string[];
-      endpoints: api.EndpointStatusCount[];
+      endpoints: EndpointStatusCountSummary[];
     }
   | {
       type: "checkedUpdated";
       checked: string[];
-      endpoints: api.EndpointStatusCount[];
+      endpoints: EndpointStatusCountSummary[];
     }
-  | { type: "endpointRefreshed"; endpoint: api.EndpointStatusCount }
+  | { type: "endpointRefreshed"; endpoint: EndpointStatusCountSummary }
   | { type: "firingLoaded"; firing: string[] }
   | { type: "setLoading"; loading: boolean };
 
-export function mapMomentInEndpointStatus(
-  endpointStatus: api.EndpointStatusCount,
-): api.EndpointStatusCount {
-  // Plain ISO JSON and hydrated DTOs can both pass through here. Serialize DTO
-  // dates to ISO before parsing so Moment never reparses its display string.
-  return api.EndpointStatusCount.fromJS(
-    endpointStatus.toJSON?.() ?? endpointStatus,
-  );
-}
-
-// Immutably merge freshly fetched statuses into an existing id->status map,
-// preserving the Moment fields already hydrated by the generated client.
+// Immutably merge freshly fetched statuses into an existing id->status map.
 function mergeStatuses(
-  existing: Record<string, api.EndpointStatusCount>,
-  endpoints: api.EndpointStatusCount[],
-): Record<string, api.EndpointStatusCount> {
+  existing: Record<string, EndpointStatusCountSummary>,
+  endpoints: EndpointStatusCountSummary[],
+): Record<string, EndpointStatusCountSummary> {
   if (endpoints.length === 0) {
     return existing;
   }
   const next = { ...existing };
   for (const endpoint of endpoints) {
-    const mapped = mapMomentInEndpointStatus(endpoint);
-    if (mapped.endpointId) {
-      next[mapped.endpointId] = mapped;
+    if (endpoint.endpointId) {
+      next[endpoint.endpointId] = endpoint;
     }
   }
   return next;
@@ -120,7 +121,7 @@ function reducer(state: State, action: Action): State {
         loading: false,
       };
     case "firingLoaded":
-      return { ...state, firing: action.firing };
+      return { ...state, firing: action.firing, firingLoaded: true };
     case "setLoading":
       return { ...state, loading: action.loading };
   }
@@ -210,18 +211,38 @@ function mapStatusToIcon(status: EndpointStatus): React.JSX.Element {
 }
 
 function createInitialState(): State {
+  const persisted = readPersistedFilter();
+  const cached = getCachedEndpointStatusCounts();
+  const hydratedFiring = consumeBootstrapPrefetchData<string[]>("firing");
+  const firingLoaded = hydratedFiring !== null;
+  const initialFiring = Array.isArray(hydratedFiring) ? hydratedFiring : [];
+  if (cached) {
+    const endpointIds = cached
+      .map((c) => c.endpointId)
+      .filter((id): id is string => Boolean(id));
+    const known = new Set(endpointIds);
+    const validChecked = persisted.filter((id) => known.has(id));
+    return {
+      endpointIds,
+      statusById: mergeStatuses({}, cached),
+      loading: false,
+      checked: validChecked,
+      firing: initialFiring,
+      firingLoaded,
+    };
+  }
   return {
     endpointIds: [],
     statusById: {},
     loading: true,
-    checked: readPersistedFilter(),
-    firing: [],
+    checked: persisted,
+    firing: initialFiring,
+    firingLoaded,
   };
 }
 
 export default function EndpointsList() {
   const [state, dispatch] = useReducer(reducer, undefined, createInitialState);
-  const clientRef = useRef<api.Client | null>(null);
   const stateRef = useRef<State>(state);
 
   useEffect(() => {
@@ -232,29 +253,57 @@ export default function EndpointsList() {
     let cancelled = false;
     migrateLegacyFilterCookie();
 
-    const client = new api.Client(api.CookieAuth());
-    clientRef.current = client;
-
     // The Firing markers are a hint: a failed lookup leaves the list without them.
-    client
-      .getAlertRulesFiring()
-      .then((result) => {
-        if (!cancelled) {
-          dispatch({
-            type: "firingLoaded",
-            firing: Array.isArray(result) ? result : [],
-          });
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          dispatch({ type: "firingLoaded", firing: [] });
-        }
-      });
+    // Skip when already hydrated synchronously from /prefetch.js.
+    if (!stateRef.current.firingLoaded) {
+      const prefetchedFiring = consumeBootstrapPrefetch<string[]>("firing");
+      (prefetchedFiring ?? fetchJson<string[]>("/api/v1/alert-rules/firing"))
+        .then((result) => {
+          if (!cancelled) {
+            dispatch({
+              type: "firingLoaded",
+              firing: Array.isArray(result) ? result : [],
+            });
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            dispatch({ type: "firingLoaded", firing: [] });
+          }
+        });
+    }
+
+    // Already hydrated synchronously on initial render from /prefetch.js or cache.
+    if (!stateRef.current.loading) {
+      const { checked } = stateRef.current;
+      if (checked.length !== readPersistedFilter().length) persistFilter(checked);
+      return () => {
+        cancelled = true;
+      };
+    }
 
     async function loadInitial(): Promise<void> {
       const persisted = readPersistedFilter();
-      const resolvedIds = await client.getEndpointsAll();
+
+      let resolvedIds: string[];
+      let endpoints: EndpointStatusCountSummary[];
+      try {
+        // Shares the single-flight GET /api/v1/endpoint/status/count request
+        // with the Sidebar and bootstrap prefetch — no GET /endpoints -> POST
+        // /status/count waterfall needed.
+        endpoints = await fetchEndpointStatusCounts();
+        resolvedIds = endpoints
+          .map((e) => e.endpointId)
+          .filter((id): id is string => Boolean(id));
+      } catch {
+        resolvedIds = await fetchJson<string[]>("/api/v1/endpoint/endpoints")
+          .then((ids) => (Array.isArray(ids) ? ids : []))
+          .catch(() => []);
+        endpoints = resolvedIds.map((id) => ({
+          endpointId: id,
+          storageStatus: "unavailable",
+        }));
+      }
 
       if (cancelled) {
         return;
@@ -266,27 +315,6 @@ export default function EndpointsList() {
       const validChecked = persisted.filter((id) => known.has(id));
       if (validChecked.length !== persisted.length) {
         persistFilter(validChecked);
-      }
-
-      const filteredEndpointIds: string[] =
-        validChecked.length > 0 ? validChecked : resolvedIds;
-
-      let endpoints: api.EndpointStatusCount[];
-      try {
-        endpoints =
-          await client.postApiEndpointStatusCount(filteredEndpointIds);
-      } catch {
-        endpoints = filteredEndpointIds.map(
-          (id) =>
-            new api.EndpointStatusCount({
-              endpointId: id,
-              storageStatus: "unavailable",
-            }),
-        );
-      }
-
-      if (cancelled) {
-        return;
       }
 
       dispatch({
@@ -320,11 +348,16 @@ export default function EndpointsList() {
       const visibleIds =
         nextChecked.length > 0 ? nextChecked : current.endpointIds;
       const missing = visibleIds.filter((id) => !(id in current.statusById));
-      let fetched: api.EndpointStatusCount[] = [];
+      let fetched: EndpointStatusCountSummary[] = [];
       if (missing.length > 0) {
-        const client = clientRef.current ?? new api.Client(api.CookieAuth());
-        clientRef.current = client;
-        fetched = await client.postApiEndpointStatusCount(missing);
+        fetched = await fetchJson<EndpointStatusCountSummary[]>(
+          "/api/v1/endpoint/status/count",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(missing),
+          },
+        );
       }
 
       persistFilter(nextChecked);
@@ -346,10 +379,10 @@ export default function EndpointsList() {
   }, []);
 
   const refreshEndpoint = useCallback(async (endpointId: string) => {
-    const client = new api.Client(api.CookieAuth());
-    clientRef.current = client;
-
-    const endpoint = await client.getEndpointStatusCountId(endpointId);
+    const endpoint = await fetchJson<EndpointStatusCountSummary>(
+      `/api/v1/endpoint/${encodeURIComponent(endpointId)}/status/count`,
+    );
+    updateCachedEndpointStatusCount(endpoint);
     dispatch({ type: "endpointRefreshed", endpoint });
   }, []);
 
@@ -358,17 +391,18 @@ export default function EndpointsList() {
     // the whole list when nothing is checked. Rows are re-sorted by the table.
     const visibleIds =
       state.checked.length > 0 ? state.checked : state.endpointIds;
+    const firing = new Set(state.firing);
     return visibleIds
       .map((id) => state.statusById[id])
       .filter(
-        (status): status is api.EndpointStatusCount => status !== undefined,
+        (status): status is EndpointStatusCountSummary => status !== undefined,
       )
       .map((endpointStatus) => {
         const endpointId = endpointStatus.endpointId || "";
         const failedEventsCount = endpointStatus.failedCount || 0;
         const deferredEventsCount = endpointStatus.deferredCount || 0;
         const pendingEventsCount = endpointStatus.pendingCount || 0;
-        const lastUpdated = endpointStatus.eventTime?.fromNow() || "";
+        const lastUpdated = formatRelativeTime(endpointStatus.eventTime);
         const endpointStatusValue = getEndpointStatus(endpointStatus);
 
         return {
@@ -383,7 +417,7 @@ export default function EndpointsList() {
                     <span className="text-delegate-blue-600 dark:text-delegate-blue-400 font-bold hover:underline">
                       {endpointId}
                     </span>
-                    {state.firing.includes(endpointId) && (
+                    {firing.has(endpointId) && (
                       <Tooltip content="An alert rule is firing" position="top">
                         <Badge variant="error" size="sm">
                           Firing
@@ -436,7 +470,7 @@ export default function EndpointsList() {
                 value: (
                   <EndpointRowActions
                     endpointId={endpointId}
-                    subscriptionStatus={endpointStatus.subscriptionStatus}
+                    subscriptionStatus={endpointStatus.subscriptionStatus ?? undefined}
                     failed={failedEventsCount}
                     deferred={deferredEventsCount}
                     pending={pendingEventsCount}
@@ -466,7 +500,7 @@ export default function EndpointsList() {
 
   return (
     <Page title="Endpoints">
-      <DataTable
+      <LightDataTable
         headCells={HEAD_CELLS}
         rows={tableData}
         noDataMessage="No endpoints available"

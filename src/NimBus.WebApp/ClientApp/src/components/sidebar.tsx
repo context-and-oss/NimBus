@@ -1,14 +1,20 @@
 import { useEffect, useState } from "react";
 import { NavLink } from "react-router-dom";
-import * as api from "api-client";
+import type * as api from "api-client";
 import { cn } from "lib/utils";
-import { failureBacklog } from "functions/failed-messages.functions";
+import { fetchJson } from "lib/fetch-json";
+import { scheduleIdle } from "lib/schedule-idle";
+import { failureBacklog, pausedEndpointsCount } from "lib/failure-counts";
+import {
+  fetchEndpointStatusCounts,
+  getCachedEndpointStatusCounts,
+  subscribeEndpointStatusCounts,
+} from "lib/endpoint-status-store";
 import { useEnv } from "hooks/app-status";
-import { useAccess } from "hooks/use-access";
+import { isOwnerRole, useAccess } from "hooks/use-access";
 import { useAgentAnomalies } from "hooks/use-agent-anomalies";
 import { useCostStatus } from "hooks/use-cost-status";
 import SidebarUserFooter from "components/sidebar-user-footer";
-import { useSimulationStatus } from "components/simulate/simulation-utils";
 
 interface NavItem {
   name: string;
@@ -350,6 +356,41 @@ const NAV: NavGroup[] = [
   },
 ];
 
+const useSidebarSimulationStatus = (
+  enabled: boolean,
+): api.SimulationStatus | undefined => {
+  const [status, setStatus] = useState<api.SimulationStatus | undefined>();
+  useEffect(() => {
+    if (!enabled) {
+      setStatus(undefined);
+      return;
+    }
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const next = await fetchJson<api.SimulationStatus>(
+          "/api/v1/admin/simulation",
+        );
+        if (!cancelled) setStatus(next);
+      } catch {
+        // Fail-soft: hide the Simulate link when status cannot be read.
+      }
+    };
+    const cancelIdle = scheduleIdle(() => {
+      if (!cancelled) void load();
+    });
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, SIMULATION_POLL_MS);
+    return () => {
+      cancelled = true;
+      cancelIdle();
+      window.clearInterval(timer);
+    };
+  }, [enabled]);
+  return status;
+};
+
 // Render-side gating only — the server enforces every role check. Operations,
 // Topology and Settings are site-Owner surfaces; Access Control also serves
 // endpoint Owners. Items stay
@@ -359,16 +400,11 @@ const useVisibleNav = (): NavGroup[] => {
   const { access } = useAccess();
   const canManageSite = access?.canManageAccessControl ?? false;
   const ownsEndpoint =
-    access?.endpointRoles?.some(
-      (r) => r.role === api.EndpointRoleInfoRole.Owner,
-    ) ?? false;
+    access?.endpointRoles?.some((r) => isOwnerRole(r.role)) ?? false;
 
   // The simulator's status is fetched only for site Owners; everyone else
   // never calls the admin API from the sidebar.
-  const { status: simulation } = useSimulationStatus({
-    enabled: canManageSite,
-    pollMs: SIMULATION_POLL_MS,
-  });
+  const simulation = useSidebarSimulationStatus(canManageSite);
   const showSimulate =
     canManageSite && !!simulation?.allowed && !!simulation?.enabled;
 
@@ -404,34 +440,46 @@ const SIMULATION_POLL_MS = 15_000;
 
 const FAILED_POLL_MS = 60_000;
 
-// Unresolved failures (Failed + DeadLettered + Unsupported) across all endpoints, for the
-// Failed item's attention badge. Fail-soft: no badge when the counts can't be read.
-// Endpoints whose receive is disabled. A null subscriptionStatus is
-// "unknown" (the metadata probe failed), never paused. Send status is not in this
-// payload, so send-paused endpoints show on the Operations page only.
-const pausedEndpoints = (counts: api.EndpointStatusCount[]): number =>
-  counts.filter((c) => c.subscriptionStatus === "disabled").length;
-
-// One poll feeds both the Failed and the Operations badge.
+// One poll feeds both the Failed and the Operations badge — and shares its
+// single-flight response with the Endpoints landing page.
 const useFailedBacklog = (): { failed?: number; paused?: number } => {
-  const [count, setCount] = useState<{ failed?: number; paused?: number }>({});
+  const [count, setCount] = useState<{ failed?: number; paused?: number }>(
+    () => {
+      const cached = getCachedEndpointStatusCounts();
+      return cached
+        ? {
+            failed: failureBacklog(cached),
+            paused: pausedEndpointsCount(cached),
+          }
+        : {};
+    },
+  );
   useEffect(() => {
     let cancelled = false;
-    const load = async () => {
+    const apply = (counts: readonly { failedCount?: number; subscriptionStatus?: string | null }[]) => {
+      if (!cancelled) {
+        setCount({
+          failed: failureBacklog(counts),
+          paused: pausedEndpointsCount(counts),
+        });
+      }
+    };
+    const unsubscribe = subscribeEndpointStatusCounts(apply);
+    const load = async (force = false) => {
       try {
-        const counts = await new api.Client(
-          api.CookieAuth(),
-        ).getEndpointStatusCountAll();
-        if (cancelled || !Array.isArray(counts)) return;
-        setCount({ failed: failureBacklog(counts), paused: pausedEndpoints(counts) });
+        const counts = await fetchEndpointStatusCounts({ force });
+        if (Array.isArray(counts)) apply(counts);
       } catch {
         // No badge rather than a broken sidebar.
       }
     };
-    void load();
-    const timer = window.setInterval(load, FAILED_POLL_MS);
+    void load(false);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void load(true);
+    }, FAILED_POLL_MS);
     return () => {
       cancelled = true;
+      unsubscribe();
       window.clearInterval(timer);
     };
   }, []);
@@ -450,7 +498,9 @@ const useWaitingApprovals = (): WaitingApprovals => {
     let cancelled = false;
     const load = async () => {
       try {
-        const list = await new api.Client(api.CookieAuth()).getApprovals("pending");
+        const list = await fetchJson<api.ApprovalList>(
+          "/api/v1/approvals?state=pending",
+        );
         if (!cancelled)
           setState({
             waiting: typeof list?.pending === "number" ? list.pending : undefined,
@@ -460,10 +510,15 @@ const useWaitingApprovals = (): WaitingApprovals => {
         if (!cancelled) setState({ mcpEnabled: false });
       }
     };
-    void load();
-    const timer = window.setInterval(load, FAILED_POLL_MS);
+    const cancelIdle = scheduleIdle(() => {
+      if (!cancelled) void load();
+    });
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, FAILED_POLL_MS);
     return () => {
       cancelled = true;
+      cancelIdle();
       window.clearInterval(timer);
     };
   }, []);

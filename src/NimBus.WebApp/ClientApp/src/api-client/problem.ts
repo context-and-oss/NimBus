@@ -1,5 +1,21 @@
 // Reading the RFC 7807 problem every /api error carries (application/problem+json).
-import * as api from "./index";
+// Avoid importing ./index (the 29k-line NSwag client + moment.js) just for the
+// SwaggerException marker check so shell components can import problem helpers
+// without pulling the generated client into the entry bundle.
+
+interface SwaggerExceptionLike {
+  isSwaggerException: true;
+  result?: unknown;
+  response?: string;
+}
+
+function isSwaggerException(error: unknown): error is SwaggerExceptionLike {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { isSwaggerException?: unknown }).isSwaggerException === true
+  );
+}
 
 const MAX_DETAIL_LENGTH = 500;
 
@@ -31,7 +47,7 @@ function parse(body: unknown): ApiProblem | undefined {
 
 /** The problem in a rejected generated-client call, or in a raw error body. Undefined when there is none. */
 export function problemOf(error: unknown): ApiProblem | undefined {
-  if (error && typeof error === "object" && api.SwaggerException.isSwaggerException(error)) {
+  if (isSwaggerException(error)) {
     return parse(error.result) ?? parse(error.response);
   }
   return parse(error);
@@ -65,7 +81,7 @@ export function problemDetail(body: unknown): string | undefined {
 
 /** A message for a rejected generated-client call: the server's detail, else the error's own message. */
 export function errorMessage(error: unknown): string {
-  const detail = api.SwaggerException.isSwaggerException(error)
+  const detail = isSwaggerException(error)
     ? problemDetail(error.result) ?? problemDetail(error.response)
     : undefined;
   if (detail) return detail;

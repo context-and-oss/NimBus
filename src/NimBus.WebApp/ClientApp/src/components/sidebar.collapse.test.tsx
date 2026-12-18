@@ -3,19 +3,14 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter } from "react-router-dom";
 import Sidebar, { SIDEBAR_COLLAPSED_KEY } from "./sidebar";
 import { simulationStatus } from "../test-utils/simulation-fixtures";
+import { resetEndpointStatusStoreForTests } from "lib/endpoint-status-store";
 
 const mocks = vi.hoisted(() => ({
-  getAdminSimulation: vi.fn(),
+  simulationCalls: vi.fn(),
 }));
 
-vi.mock("api-client", async () => {
-  const actual: typeof import("api-client") = await vi.importActual("api-client");
-  class FakeClient {
-    getAdminSimulation = mocks.getAdminSimulation;
-  }
-  return { ...actual, Client: FakeClient, CookieAuth: () => ({}) };
-});
-vi.mock("hooks/use-access", () => ({
+vi.mock("hooks/use-access", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("hooks/use-access")>()),
   useAccess: () => ({ access: { canManageAccessControl: true, endpointRoles: [] } }),
 }));
 vi.mock("hooks/app-status", () => ({ useEnv: () => "dev" }));
@@ -29,17 +24,42 @@ const renderSidebar = () =>
   );
 
 beforeEach(() => {
+  resetEndpointStatusStoreForTests();
   window.localStorage.removeItem(SIDEBAR_COLLAPSED_KEY);
-  mocks.getAdminSimulation.mockReset().mockResolvedValue(simulationStatus({ enabled: false }));
+  mocks.simulationCalls.mockReset();
+  const fetchMock = vi.fn((url: RequestInfo | URL) => {
+    const path = String(url);
+    if (path.endsWith("/api/v1/admin/simulation")) {
+      mocks.simulationCalls();
+      return Promise.resolve(
+        new Response(JSON.stringify(simulationStatus({ enabled: false })), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    }
+    return Promise.resolve(
+      new Response(JSON.stringify(path.endsWith("/api/v1/endpoint/status/count") ? [] : {}), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  window.fetch = fetchMock as unknown as typeof fetch;
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  resetEndpointStatusStoreForTests();
+});
 
 // The icon-only sidebar gives wide pages such as Settings the room its labels take.
 describe("Sidebar collapse", () => {
   it("starts expanded and collapses to icons that keep their names", async () => {
     renderSidebar();
-    await waitFor(() => expect(mocks.getAdminSimulation).toHaveBeenCalled());
+    await waitFor(() => expect(mocks.simulationCalls).toHaveBeenCalled());
     expect(screen.getByText("A nimbus for your Azure cloud.")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
@@ -56,7 +76,7 @@ describe("Sidebar collapse", () => {
   it("remembers the choice for the next page load", async () => {
     window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, "true");
     renderSidebar();
-    await waitFor(() => expect(mocks.getAdminSimulation).toHaveBeenCalled());
+    await waitFor(() => expect(mocks.simulationCalls).toHaveBeenCalled());
 
     expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeTruthy();
 

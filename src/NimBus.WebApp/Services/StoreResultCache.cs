@@ -199,3 +199,19 @@ public static class EndpointStateCountCache
     /// <param name="endpointId">The endpoint.</param>
     public static string CacheKey(string endpointId) => $"endpoint-state-count:{endpointId}";
 }
+
+/// <summary>
+/// Short-TTL cache for per-endpoint Service Bus receive-enabled status resolved from
+/// endpoint metadata and admin REST probes. Caches known and unknown (<see langword="null"/>)
+/// results alike so environments without a reachable admin REST endpoint (emulator or transient
+/// outage) do not block every page load re-probing Service Bus; mutating routes invalidate the
+/// entry immediately so enable/disable toggles stay visible on the very next refresh.
+/// </summary>
+public static class EndpointSubscriptionStatusCache
+{
+    /// <summary>Cache lifetime for resolved subscription status flags.</summary>
+    public static readonly TimeSpan Ttl = TimeSpan.FromSeconds(30);
+
+    /// <summary>Cache key for <paramref name="endpointId"/>'s subscription status.</summary>
+    public static string CacheKey(string endpointId) => $"endpoint-subscription-status:{endpointId.ToLowerInvariant()}";
+}

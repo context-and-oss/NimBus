@@ -52,6 +52,13 @@ public partial class EndpointImplementation : IEndpointApiController
     private const int InitialEvents = 40;
     private const int PagingEvents = 40;
 
+    // Async storage and Service Bus admin calls are network I/O bound, not CPU bound.
+    // Capping by ProcessorCount (4, or 2 on a small App Service) serialized large endpoint lists.
+    private static readonly ParallelOptions IoBoundParallelOptions = new()
+    {
+        MaxDegreeOfParallelism = Math.Clamp(System.Environment.ProcessorCount * 4, 8, 16),
+    };
+
     public EndpointImplementation(
         IHttpContextAccessor contextAccessor,
         IPlatform platform,
@@ -118,8 +125,7 @@ public partial class EndpointImplementation : IEndpointApiController
 
         try
         {
-            var countOptions = new ParallelOptions { MaxDegreeOfParallelism = Math.Min(System.Environment.ProcessorCount, 4) };
-            await Parallel.ForEachAsync(Enumerable.Range(0, endpointIds.Count), countOptions, async (i, _) =>
+            await Parallel.ForEachAsync(Enumerable.Range(0, endpointIds.Count), IoBoundParallelOptions, async (i, _) =>
             {
                 endpointStateCounts[i] = await messageStore.DownloadEndpointStateCount(endpointIds[i]);
             });
@@ -250,25 +256,12 @@ public partial class EndpointImplementation : IEndpointApiController
     public async Task<ActionResult<IEnumerable<EndpointStatusCount>>> GetEndpointStatusCountAllAsync()
     {
         var endpointIds = await GetVisibleEndpointIdsAsync();
-
-        // Each status download is an independent Cosmos round-trip; probe them
-        // concurrently (bounded) instead of serially so the all-endpoints view
-        // isn't O(endpoints) × latency. Mirrors PostApiEndpointStatusCountAsync.
-        var result = new ConcurrentBag<EndpointStatusCount>();
-        var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Min(System.Environment.ProcessorCount, 4) };
-        await Parallel.ForEachAsync(endpointIds, options, async (endpointId, _) =>
-        {
-            result.Add(await DownloadStatusOrStubAsync(endpointId));
-        });
-
-        var counts = result.ToList();
-        await StampSubscriptionStatusAsync(counts);
+        var counts = await DownloadCountsWithSubscriptionStatusAsync(endpointIds);
         return new OkObjectResult(counts);
     }
 
     public async Task<ActionResult<IEnumerable<EndpointStatusCount>>> PostApiEndpointStatusCountAsync(IEnumerable<string> body)
     {
-        var result = new ConcurrentBag<EndpointStatusCount>();
         var endpointIds = new List<string>();
         foreach (var id in body as string[] ?? body.ToArray())
         {
@@ -279,16 +272,33 @@ public partial class EndpointImplementation : IEndpointApiController
             }
         }
 
-        var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Min(System.Environment.ProcessorCount, 4) };
-
-        await Parallel.ForEachAsync(endpointIds, options, async (endpointId, _) =>
-        {
-            result.Add(await DownloadStatusOrStubAsync(endpointId));
-        });
-
-        var counts = result.ToList();
-        await StampSubscriptionStatusAsync(counts);
+        var counts = await DownloadCountsWithSubscriptionStatusAsync(endpointIds);
         return new OkObjectResult(counts);
+    }
+
+    private async Task<List<EndpointStatusCount>> DownloadCountsWithSubscriptionStatusAsync(List<string> endpointIds)
+    {
+        if (endpointIds.Count == 0)
+        {
+            return [];
+        }
+
+        // State counts (UnresolvedEvents) and subscription status (EndpointMetadata + Service Bus
+        // probe) are independent I/O paths: run both concurrently so wall-clock latency is max()
+        // rather than sum(), and preserve input order via a pre-sized array.
+        var counts = new EndpointStatusCount[endpointIds.Count];
+        var countsTask = Parallel.ForEachAsync(
+            Enumerable.Range(0, endpointIds.Count),
+            IoBoundParallelOptions,
+            async (i, _) =>
+            {
+                counts[i] = await DownloadStatusOrStubAsync(endpointIds[i]);
+            });
+        var subscriptionStatusTask = ResolveCachedSubscriptionStatusesAsync(endpointIds);
+
+        await Task.WhenAll(countsTask, subscriptionStatusTask);
+        ApplyResolvedSubscriptionStatuses(counts, await subscriptionStatusTask);
+        return [.. counts];
     }
 
     // Cached below the per-user role filtering, which happens at the call sites above.
@@ -494,6 +504,8 @@ public partial class EndpointImplementation : IEndpointApiController
         await serviceBusManagement.DeleteSubscription(endpointName, endpointName);
         await topologyRebuilder.EnsureSubscriptionAsync(
             endpointName, TopologyDescriptor.EndpointSubscription(endpointName));
+        _storeResultCache.Remove(EndpointStateCountCache.CacheKey(endpointName));
+        _storeResultCache.Remove(EndpointSubscriptionStatusCache.CacheKey(endpointName));
 
         await _auditLogService.LogAuditAsync(MessageAuditType.PurgeMessages, _context,
             endpointId: endpointName);
@@ -799,6 +811,7 @@ public partial class EndpointImplementation : IEndpointApiController
                         throw new InvalidOperationException($"Could not save subscription status for endpoint '{endpointId}' due to concurrent metadata writes.");
                     }
 
+                    _storeResultCache.Remove(EndpointSubscriptionStatusCache.CacheKey(endpointId));
                     await _auditLogService.LogAuditAsync(MessageAuditType.EnableEndpoint, _context,
                         endpointId: endpointId);
                     if (await endpointManagement.IsEndpointActive(endpointId))
@@ -814,6 +827,7 @@ public partial class EndpointImplementation : IEndpointApiController
                         throw new InvalidOperationException($"Could not save subscription status for endpoint '{endpointId}' due to concurrent metadata writes.");
                     }
 
+                    _storeResultCache.Remove(EndpointSubscriptionStatusCache.CacheKey(endpointId));
                     await _auditLogService.LogAuditAsync(MessageAuditType.DisableEndpoint, _context,
                         endpointId: endpointId);
                     if (!await endpointManagement.IsEndpointActive(endpointId))
@@ -994,8 +1008,7 @@ public partial class EndpointImplementation : IEndpointApiController
         // list doesn't block for many seconds. Each call mutates its own metadata
         // object, so there's no shared state to guard.
         var pendingStatus = metadataList.Where(m => m.SubscriptionStatus == null);
-        var statusOptions = new ParallelOptions { MaxDegreeOfParallelism = Math.Min(System.Environment.ProcessorCount, 4) };
-        await Parallel.ForEachAsync(pendingStatus, statusOptions, async (endpointMetadata, _) =>
+        await Parallel.ForEachAsync(pendingStatus, IoBoundParallelOptions, async (endpointMetadata, _) =>
         {
             await SetSubscriptionStatusMetadata(endpointMetadata);
         });
@@ -1003,14 +1016,79 @@ public partial class EndpointImplementation : IEndpointApiController
         return metadataList;
     }
 
+    private sealed record CachedSubscriptionStatus(bool? IsEnabled);
+
+    /// <summary>
+    /// Resolves receive-enabled flags for <paramref name="endpointIds"/> through the short-TTL
+    /// per-endpoint cache. On cache hits this avoids both the metadata store (and SQL heartbeat
+    /// join) and repeated Service Bus admin probes; on misses a single lazy batch query loads
+    /// stored metadata for the request and only unknown endpoints probe Service Bus concurrently.
+    /// </summary>
+    private async Task<Dictionary<string, bool?>> ResolveCachedSubscriptionStatusesAsync(List<string> endpointIds)
+    {
+        var lazyBatchMetadata = new Lazy<Task<Dictionary<string, EndpointMetadata>>>(async () =>
+        {
+            var metadataList = await _metadataStore.GetMetadatas(endpointIds)
+                ?? endpointIds.Select(x => new EndpointMetadata { EndpointId = x }).ToList();
+            var map = new Dictionary<string, EndpointMetadata>(StringComparer.OrdinalIgnoreCase);
+            foreach (var metadata in metadataList)
+            {
+                if (!string.IsNullOrEmpty(metadata.EndpointId))
+                {
+                    map[metadata.EndpointId] = metadata;
+                }
+            }
+            return map;
+        });
+
+        var resolved = new ConcurrentDictionary<string, bool?>(StringComparer.OrdinalIgnoreCase);
+        await Parallel.ForEachAsync(endpointIds, IoBoundParallelOptions, async (endpointId, _) =>
+        {
+            var cached = await _storeResultCache.GetOrCreateAsync(
+                EndpointSubscriptionStatusCache.CacheKey(endpointId),
+                EndpointSubscriptionStatusCache.Ttl,
+                async () =>
+                {
+                    var batch = await lazyBatchMetadata.Value;
+                    var metadata = batch.TryGetValue(endpointId, out var stored)
+                        ? stored
+                        : new EndpointMetadata { EndpointId = endpointId };
+
+                    if (metadata.SubscriptionStatus == null)
+                    {
+                        await SetSubscriptionStatusMetadata(metadata);
+                    }
+
+                    return new CachedSubscriptionStatus(metadata.SubscriptionStatus);
+                });
+
+            resolved[endpointId] = cached.IsEnabled;
+        });
+
+        return new Dictionary<string, bool?>(resolved, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static void ApplyResolvedSubscriptionStatuses(
+        IEnumerable<EndpointStatusCount> counts,
+        IReadOnlyDictionary<string, bool?> statuses)
+    {
+        foreach (var count in counts)
+        {
+            if (count.EndpointId is { Length: > 0 } endpointId
+                && statuses.TryGetValue(endpointId, out var isEnabled)
+                && isEnabled is { } known)
+            {
+                count.SubscriptionStatus = known ? "active" : "disabled";
+            }
+        }
+    }
+
     /// <summary>
     /// Stamps EndpointStatusCount.SubscriptionStatus onto freshly built counts.
     /// The receive-enabled flag lives on endpoint metadata, not on the state-count
     /// aggregate, so every count path has to join it in — without this the field
     /// is always null on the wire and the endpoints list can never show an
-    /// endpoint as Disabled or its subscription as missing. Resolved outside the
-    /// state-count cache so flipping receive is visible on the next refresh
-    /// rather than whenever that TTL happens to lapse.
+    /// endpoint as Disabled or its subscription as missing.
     /// </summary>
     private async Task StampSubscriptionStatusAsync(IReadOnlyCollection<EndpointStatusCount> counts)
     {
@@ -1027,8 +1105,8 @@ public partial class EndpointImplementation : IEndpointApiController
         // Only a status the metadata actually knows is reported. A null flag means "unknown", not
         // "missing": the emulator has no reachable admin REST port and real Azure has outages,
         // and claiming "not-found" would label a healthy endpoint as Subscription Missing.
-        var metadataList = await ResolveMetadataWithSubscriptionStatusAsync(endpointIds);
-        EndpointStatusProjection.ApplySubscriptionStatus(counts, metadataList);
+        var statuses = await ResolveCachedSubscriptionStatusesAsync(endpointIds);
+        ApplyResolvedSubscriptionStatuses(counts, statuses);
     }
 
 
