@@ -11,9 +11,11 @@ payload. It applies the same authorization, redaction and audit as the Web UI.
 - **Transport:** Streamable HTTP, stateless, protocol revisions up to 2026-07-28
   (`ModelContextProtocol.AspNetCore`).
 - **Access:** read tools for every caller with the observe permission. Tools that change a message
-  are for interactive, delegated callers only (see [Changing messages](#changing-messages)). The
-  only configuration tools are endpoint ownership and webhook alert subscriptions, for an endpoint
-  Owner's own agent; access, policy and keys stay in the Web UI.
+  are for interactive, delegated callers only (see [Changing messages](#changing-messages)). An
+  endpoint's configuration, access lists, platform settings and topology drift can be read
+  (see [Configuration](#configuration)); the only configuration write tools are endpoint ownership
+  and webhook alert subscriptions, for an endpoint Owner's own agent. Access changes, policy
+  changes and keys stay in the Web UI.
 
 The endpoint is off unless it is enabled. It replaces the earlier stdio server `NimBus.Mcp`
 (see [Migrating from NimBus.Mcp](#migrating-from-nimbusmcp)).
@@ -53,6 +55,10 @@ The endpoint is off unless it is enabled. It replaces the earlier stdio server `
 | `nimbus_subscribe_endpoint_alerts` | Subscribes an HTTPS webhook under a configured `BearerTokens` prefix to an endpoint's alerts. Idempotent by trimmed URL; never returns a signing secret | Delegated `nimbus.setup`, endpoint Owner (or site Owner), `SigningKey` configured and **Set up endpoints** switch; never a workload |
 | `nimbus_unsubscribe_endpoint_alerts` | Removes an alert subscription (any type) on an endpoint, by its author or a site Owner. Repeating for an already-gone id returns `removed: false` | Delegated `nimbus.setup`, endpoint Owner (or site Owner) and **Set up endpoints** switch; never a workload |
 | `nimbus_list_endpoint_alert_subscriptions` | Lists all alert subscriptions on an endpoint, omitting payload filters and marking each webhook's `authentication` (`entra` or `signature`). Takes no mutation permit | Delegated `nimbus.setup`, endpoint Owner (or site Owner) and **Set up endpoints** switch; never a workload |
+| `nimbus_get_endpoint_configuration` | One endpoint's configuration snapshot: ownership (as `nimbus_get_endpoint` returns it, with `ownershipVersion`), heartbeat on/off, alert rules (definitions and current state), subscription status, seven advisory setup findings and [options](#options-in-results). Webhook alert subscriptions stay in `nimbus_list_endpoint_alert_subscriptions` | Endpoint Reader (workloads and agent keys see alert-rule definitions and state, never target mail addresses or webhook URLs; delegated endpoint Owners see target addresses and URLs) |
+| `nimbus_list_access` | Access-control lists (readers, contributors, owners, piiReaders) for the site or for one endpoint (with effective site grants), flagging `agent:*` entries and marking labels bounded and untrusted | Delegated `nimbus.observe`, **Read configuration** switch, and site Owner (for site access) or endpoint Owner / site Owner (for one endpoint); never a workload or agent key |
+| `nimbus_get_platform_settings` | Read-only summary of platform settings: heartbeat schedule, audit logging, MCP access policy (without the approval webhook URL), agent API keys (counts, last use and open anomalies, never secrets) and Azure cost visibility status | Delegated `nimbus.observe`, **Read configuration** switch and site Owner; never a workload or agent key |
+| `nimbus_get_topology_drift` | Compares the platform catalog against the live Service Bus namespace for one endpoint or all visible endpoints: missing and deprecated subscriptions and rules, plus the `nb topology apply` command and [options](#options-in-results). Changes nothing on the bus | Delegated `nimbus.observe`, **Read configuration** switch and site Owner; never a workload or agent key |
 
 Results never contain stack traces, except `nimbus_get_failure_evidence` with `includeStackTrace`
 when the adapter stores one and an Owner allows it (see
@@ -87,6 +93,8 @@ them as a numbered choice, with the client's own question UI where it has one.
 | `nimbus_prepare_action` | Run the prepared action; `needs` lists `reason` and `idempotencyKey`, plus `outcome` for a settlement and `eventContent` for an edited resubmit |
 | `nimbus_resubmit_message`, `nimbus_skip_message` | Check the operation. A resubmit by ticket has none: each item carries its own `operationId` |
 | `nimbus_get_operation` | Check again while it runs; read the message again after `Failed` or `NotSent`; the Web UI after `OutcomeUnknown`; nothing after `Succeeded` |
+| `nimbus_get_endpoint_configuration` | Per finding, the Web UI page that fixes it, plus `nimbus_set_endpoint_ownership` (with `ownershipVersion`) for ownership findings when **Set up endpoints** is enabled for the caller |
+| `nimbus_get_topology_drift` | Run `nb topology apply` to reconcile the Service Bus namespace with the catalog, or open a pull request to the contracts repository when the catalog is out of date |
 
 - An option is offered only when the caller could run it now: it comes from the same checks as
   `eligibleActions` (role, scope, the access policy and the message's state). Each tool it names
@@ -130,6 +138,7 @@ for a server added as `nimbus`, and takes the arguments space-separated, in the 
 | `recover-message` | `endpointId`, `eventId`, `action` (optional: `resubmit`, `skip`, `settle_handoff`, `reprocess_deferred`, `skip_deferred_tracking` or `resubmit_with_changes`) | Investigates, previews the action with `nimbus_prepare_action`, and runs it only after the user confirms and agrees the audit reason | Yes, after confirmation |
 | `failure-report` | `period` (optional, as `triage`) | A short incident-style summary of failures across the site. Without a site-wide Reader role it covers only the endpoints you can read | No |
 | `handle-failures` | `endpointId` (optional), `period` (optional, as `triage`) | Classifies every unclassified failed and dead-lettered message, records each classification, then acts on the outcome: retries transient failures after the user confirms, drafts data-quality reports for source owners, opens a bug with a draft fix in the adapter's repository (with the user's own tools, never the NimBus repository), or hands the rest to a person | Records classifications; resubmits only after confirmation |
+| `review-endpoint-setup` | `endpointId` | Reads one endpoint's configuration (`nimbus_get_endpoint_configuration`), explains each advisory finding, checks recent message volume (`nimbus_get_message_volume`) to suggest alert rules, and lists what to change | No |
 
 `recover-message` is listed only while `nimbus_prepare_action` is available to the caller: a site
 Owner can remove it by switching off every action it previews, or by denying the client changes, in
@@ -313,6 +322,58 @@ filed and resubmit them after the fix:
 
 A workload marks messages reported with the `Nimbus.Workload.Annotate` app role while the Owner's **Workloads
 may mark messages reported** switch is on.
+
+## Configuration
+
+Four read-only tools let an agent inspect how NimBus is configured without changing anything. All
+four require `nimbus.observe`, count against the normal MCP request limit, and write no audit row
+on success (refusals are audited as `McpAccessRefused`).
+
+- **`nimbus_get_endpoint_configuration`** returns one endpoint's ownership block (matching
+  `nimbus_get_endpoint`, including `ownershipVersion`), heartbeat status, alert rules (definitions
+  and current state), subscription status, advisory setup findings, and guided `nextActions`. Any
+  caller with endpoint Reader can call it, including workloads and MCP agent keys; alert-rule
+  target mail addresses and webhook URLs are shown only to a delegated endpoint Owner (or site
+  Owner) and redacted for Readers, workloads and agent keys.
+- **`nimbus_list_access`** returns the site's access-control lists (`readers`, `contributors`,
+  `owners`, `piiReaders`) when `endpointId` is omitted, or one endpoint's lists together with the
+  `effectiveSiteGrants` that apply to it. Entries starting with `agent:` are flagged `isAgent: true`,
+  and display labels are bounded to 100 characters and marked untrusted data. Requires a delegated
+  token and site Owner (for site access) or endpoint Owner / site Owner (for one endpoint).
+- **`nimbus_get_platform_settings`** returns a read-only summary of heartbeat settings, audit
+  logging settings (disabled, configurable and always-recorded types), MCP access settings (omitting
+  the approval notification webhook URL), agent API keys (counts, active/revoked/expired breakdown,
+  last use and open anomalies, never secrets), and Azure cost visibility status. Requires a
+  delegated token and site Owner.
+- **`nimbus_get_topology_drift`** compares the platform catalog against the live Service Bus
+  namespace for one endpoint or all visible endpoints, reporting both missing subscriptions/rules
+  (expected by the catalog, absent in Service Bus) and deprecated subscriptions/rules (present in
+  Service Bus, absent from the catalog), along with the `nb topology apply` command and guided
+  `nextActions` (including opening a pull request to the contracts repository when the catalog is
+  out of date). It changes nothing on the bus. Requires a delegated token and site Owner.
+
+`nimbus_list_access`, `nimbus_get_platform_settings` and `nimbus_get_topology_drift` are gated by
+the **Read configuration** switch (`ReadConfiguration`, on by default) in
+[Settings → MCP access](#managing-access-in-the-webapp). Switching it off hides those three tools
+from `tools/list` and refuses direct calls with `[PermissionDenied]` (audited as
+`McpAccessRefused`), while leaving `nimbus_get_endpoint_configuration` unaffected. Workloads and
+MCP agent keys are always refused on those three tools with `[PermissionDenied]`.
+
+### Endpoint setup findings
+
+`nimbus_get_endpoint_configuration` derives seven advisory findings on the server so an agent (or
+the `review-endpoint-setup` prompt) can highlight onboarding gaps. Each finding includes a code, a
+sentence explaining what is missing, and the Web UI page that fixes it:
+
+| Code | When it appears |
+| --- | --- |
+| `NoOwner` | No owner, team or owner email is recorded |
+| `NoContacts` | No technical contacts are recorded |
+| `NoTicketLink` | No ticket link template is recorded |
+| `NoAlertRules` | The endpoint has no alert rules |
+| `NoSilenceRule` | The endpoint has no enabled silence alert rule (firing when messages stop arriving) |
+| `HeartbeatOff` | Heartbeat is explicitly turned off on the endpoint |
+| `NoRepository` | No adapter repository URL is recorded |
 
 ## Setting up an endpoint
 
@@ -595,6 +656,7 @@ The policy covers:
 | Serve the MCP endpoint | When off, every call gets `503 [Disabled]`. The protected-resource metadata keeps working. |
 | Raw payloads, mark reported, classify, resubmit, skip | A switched-off tool is removed from `tools/list` and from `permittedActions`; a direct call gets `[PermissionDenied] … turned off by an administrator`. The read tools have no switch. |
 | Settle pending handoffs, recover deferred messages, resubmit with an edited payload | The same, for `nimbus_settle_handoff`, for `nimbus_reprocess_deferred` and `nimbus_skip_deferred_tracking`, and for `nimbus_resubmit_with_changes`. Off by default, also in a policy saved before the switches existed: nothing changes on upgrade until an Owner turns one on. |
+| Read configuration | Hides `nimbus_list_access`, `nimbus_get_platform_settings` and `nimbus_get_topology_drift` from `tools/list` and refuses direct calls when off. On by default, also in a policy saved before the switch existed. Does not affect `nimbus_get_endpoint_configuration`. For a person's agent with Owner only; never workloads or agent keys. |
 | Set up endpoints | The same, for `nimbus_set_endpoint_ownership`, `nimbus_subscribe_endpoint_alerts`, `nimbus_unsubscribe_endpoint_alerts` and `nimbus_list_endpoint_alert_subscriptions`. Off by default, also in a policy saved before it existed. For a person's agent with Owner on the endpoint only; never workloads or agent keys. |
 | Unattended workloads | Whether app-only (`Nimbus.Workload.Observe`) tokens are accepted for the read tools. |
 | Classify failures, Agents column | Whether workloads with the `Nimbus.Workload.Classify` app role may call `nimbus_record_classification`. Off by default; effective only while workload tokens are accepted and **Classify failures** is on. |

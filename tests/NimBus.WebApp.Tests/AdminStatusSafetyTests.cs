@@ -476,6 +476,7 @@ public sealed class AdminStatusSafetyTests
 
         public Task<PlatformConfig> GetPlatformConfigAsync(IPlatform platform) => Unexpected<PlatformConfig>();
         public Task<TopologyAuditResult> AuditTopologyAsync(string endpointName) => Unexpected<TopologyAuditResult>();
+        public Task<TopologyDriftResult> GetTopologyDriftAsync(string endpointName) => Unexpected<TopologyDriftResult>();
         public Task<TopologyCleanupResult> RemoveDeprecatedTopologyAsync(string endpointName) => Unexpected<TopologyCleanupResult>();
         public Task<BulkResubmitPreview> PreviewFailedMessagesAsync(string endpointId) => Unexpected<BulkResubmitPreview>();
         public Task<BulkOperationResult> BulkResubmitFailedAsync(string endpointId, System.Threading.CancellationToken cancellationToken) => Unexpected<BulkOperationResult>();

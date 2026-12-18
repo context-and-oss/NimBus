@@ -95,6 +95,94 @@ public sealed class TopologyAuditDynamicForwardTests
         Assert.IsTrue(orphan.IsDeprecated);
     }
 
+    [TestMethod]
+    public async Task GetTopologyDrift_ReportsBothMissingAndDeprecated_AndMatchesAuditOnDeprecated()
+    {
+        var platform = new DynamicForwardPlatform(
+            new[] { new DynamicForward(SourceEndpoint, DynamicEventTypeId, TargetEndpoint) },
+            new TestEndpoint(SourceEndpoint),
+            new TestEndpoint(TargetEndpoint));
+
+        // Actual namespace has AgentDyn sub (missing its rule!) plus an orphan sub/rule,
+        // and lacks the endpoint's own subscriptions (e.g. reply, resolver, etc.).
+        var broker = new FakeAdminClient(new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            [$"AgentDyn-{TargetEndpoint}"] = new List<string>(),
+            ["orphan-sub"] = new List<string> { "orphan-rule" },
+        });
+
+        var admin = BuildAdminService(platform, broker);
+        var audit = await admin.AuditTopologyAsync(SourceEndpoint);
+        var drift = await admin.GetTopologyDriftAsync(SourceEndpoint);
+
+        Assert.IsTrue(drift.TopicExists);
+        Assert.IsTrue(drift.HasDrift);
+        Assert.AreEqual(SourceEndpoint.ToLowerInvariant(), drift.TopicName);
+
+        // Missing: the reply subscription and the dynamic rule on AgentDyn.
+        CollectionAssert.Contains(drift.MissingSubscriptions.ToList(), $"{SourceEndpoint.ToLowerInvariant()}-reply");
+        Assert.IsTrue(drift.MissingRules.Any(r =>
+            r.SubscriptionName == $"agentdyn-{TargetEndpoint.ToLowerInvariant()}" &&
+            r.RuleName == $"dyn-{DynamicEventTypeId.ToLowerInvariant()}"));
+
+        // Deprecated must match AuditTopologyAsync exactly.
+        var auditDeprecatedSubs = audit.Subscriptions.Where(s => s.IsDeprecated).Select(s => s.Name).OrderBy(n => n).ToList();
+        var driftDeprecatedSubs = drift.DeprecatedSubscriptions.OrderBy(n => n).ToList();
+        CollectionAssert.AreEqual(auditDeprecatedSubs, driftDeprecatedSubs);
+
+        var auditDeprecatedRules = audit.Subscriptions
+            .SelectMany(s => s.Rules.Where(r => r.IsDeprecated).Select(r => (Subscription: s.Name, Rule: r.Name)))
+            .OrderBy(x => x.Subscription)
+            .ThenBy(x => x.Rule)
+            .ToList();
+        var driftDeprecatedRules = drift.DeprecatedRules
+            .Select(r => (Subscription: r.SubscriptionName, Rule: r.RuleName))
+            .OrderBy(x => x.Subscription)
+            .ThenBy(x => x.Rule)
+            .ToList();
+        CollectionAssert.AreEqual(auditDeprecatedRules, driftDeprecatedRules);
+    }
+
+    [TestMethod]
+    public async Task GetTopologyDrift_WhenTopicIsMissing_ReportsTopicNotExistsAndAllExpectedAsMissing()
+    {
+        var platform = new DynamicForwardPlatform(
+            Array.Empty<DynamicForward>(),
+            new TestEndpoint(SourceEndpoint));
+
+        var broker = new MissingTopicAdminClient();
+        var drift = await BuildAdminService(platform, broker).GetTopologyDriftAsync(SourceEndpoint);
+
+        Assert.IsFalse(drift.TopicExists);
+        Assert.IsTrue(drift.HasDrift);
+        Assert.AreEqual(0, drift.DeprecatedSubscriptions.Count);
+        Assert.AreEqual(0, drift.DeprecatedRules.Count);
+        Assert.IsTrue(drift.MissingSubscriptions.Count > 0);
+        CollectionAssert.Contains(drift.MissingSubscriptions.ToList(), $"{SourceEndpoint.ToLowerInvariant()}-reply");
+        Assert.IsTrue(drift.MissingRules.Any(r => r.SubscriptionName == $"{SourceEndpoint.ToLowerInvariant()}-reply" && r.RuleName == "replyfilter"));
+    }
+
+    [TestMethod]
+    public async Task GetTopologyDrift_WhenNamespaceMatchesCatalog_ReportsNoDrift()
+    {
+        var endpoint = new TestEndpoint(SourceEndpoint);
+        var platform = new DynamicForwardPlatform(Array.Empty<DynamicForward>(), endpoint);
+        var expected = NimBus.ServiceBus.Provisioning.TopologyDescriptor.ForEndpointTopic(endpoint, platform);
+        var actual = expected.ToDictionary(
+            s => s.Name,
+            s => s.Rules.Select(r => r.Name).ToList(),
+            StringComparer.OrdinalIgnoreCase);
+
+        var drift = await BuildAdminService(platform, new FakeAdminClient(actual)).GetTopologyDriftAsync(SourceEndpoint);
+
+        Assert.IsTrue(drift.TopicExists);
+        Assert.IsFalse(drift.HasDrift);
+        Assert.AreEqual(0, drift.MissingSubscriptions.Count);
+        Assert.AreEqual(0, drift.MissingRules.Count);
+        Assert.AreEqual(0, drift.DeprecatedSubscriptions.Count);
+        Assert.AreEqual(0, drift.DeprecatedRules.Count);
+    }
+
     private static AdminService BuildAdminService(IPlatform platform, ServiceBusAdministrationClient admin) =>
         new AdminService(
             platform,
@@ -108,6 +196,12 @@ public sealed class TopologyAuditDynamicForwardTests
             rawCosmosClient: null);
 
     // ── Fake ServiceBusAdministrationClient (pageable read surface only) ──────
+
+    private sealed class MissingTopicAdminClient : ServiceBusAdministrationClient
+    {
+        public override AsyncPageable<SubscriptionProperties> GetSubscriptionsAsync(string topicName, CancellationToken cancellationToken = default)
+            => throw new ServiceBusException("Topic not found.", ServiceBusFailureReason.MessagingEntityNotFound);
+    }
 
     private sealed class FakeAdminClient : ServiceBusAdministrationClient
     {

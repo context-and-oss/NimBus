@@ -9284,6 +9284,10 @@ components:
         setupEndpoints:
           type: boolean
           description: The endpoint setup tools (ownership and webhook alert subscriptions) for a person's agent with the person's Owner role, never workloads. Off unless a site Owner turns it on; a missing value is off.
+        readConfiguration:
+          type: boolean
+          nullable: true
+          description: The Owner-only configuration read tools (nimbus_list_access, nimbus_get_platform_settings, nimbus_get_topology_drift) for a person's agent, never workloads. On by default; an omitted value preserves true.
     McpPeopleMode:
       title: McpPeopleMode
       type: string

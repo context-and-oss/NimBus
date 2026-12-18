@@ -122,6 +122,12 @@ public static class OperatorNextActions
         /// <summary>Open the Heartbeat settings page in the Web UI.</summary>
         public const string OpenHeartbeatSettings = "Open heartbeat settings in the NimBus Web UI";
 
+        /// <summary>Reconcile Service Bus topology with the platform catalog.</summary>
+        public const string ApplyTopology = "Run `nb topology apply` to reconcile the Service Bus namespace with the catalog";
+
+        /// <summary>Update the contracts repository when the catalog is behind the namespace.</summary>
+        public const string OpenContractsPr = "Open a pull request to the contracts repository if the catalog is out of date";
+
         /// <summary>Every label, for tests and documentation.</summary>
         public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
         {
@@ -130,6 +136,7 @@ public static class OperatorNextActions
             SettleHandoff, ReprocessDeferred, SkipDeferredTracking, ResubmitWithChanges,
             RunSettleHandoff, RunReprocessDeferred, RunSkipDeferredTracking, RunResubmitWithChanges,
             SetEndpointOwnership, OpenEndpointOwnership, OpenEndpointAlerts, OpenHeartbeatSettings,
+            ApplyTopology, OpenContractsPr,
         };
     }
 
@@ -298,6 +305,24 @@ public static class OperatorNextActions
             actions.Add(new NextAction("open_web_ui", Labels.OpenHeartbeatSettings, Kinds.Read, null, Args(), [], false, heartbeatPageUrl));
 
         return actions.Take(MaxActions).ToList();
+    }
+
+    /// <summary>
+    /// The options for <c>nimbus_get_topology_drift</c>: run <c>nb topology apply</c> when the
+    /// namespace is out of date, or open a pull request to the contracts repository when the
+    /// catalog is out of date. Empty when there is no drift.
+    /// </summary>
+    /// <param name="hasDrift">True when any inspected endpoint reported missing or deprecated topology.</param>
+    public static IReadOnlyList<NextAction> ForTopologyDrift(bool hasDrift)
+    {
+        if (!hasDrift)
+            return [];
+
+        return
+        [
+            new NextAction("apply_topology", Labels.ApplyTopology, Kinds.Change, null, Args(("command", "nb topology apply")), [], true),
+            new NextAction("update_contracts", Labels.OpenContractsPr, Kinds.Change, null, Args(), [], true),
+        ];
     }
 
     /// <summary>The option after <c>nimbus_prepare_action</c>: run it.</summary>

@@ -22910,6 +22910,7 @@ namespace NimBus.WebApp.ManagementApi
         private bool _recoverDeferred;
         private bool _editPayloads;
         private bool _setupEndpoints;
+        private bool? _readConfiguration;
 
         [Newtonsoft.Json.JsonProperty("payloads", Required = Newtonsoft.Json.Required.DisallowNull, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public bool Payloads    {
@@ -23035,6 +23036,22 @@ namespace NimBus.WebApp.ManagementApi
                 if (_setupEndpoints != value)
                 {
                     _setupEndpoints = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The Owner-only configuration read tools (nimbus_list_access, nimbus_get_platform_settings, nimbus_get_topology_drift) for a person's agent, never workloads. On by default; an omitted value preserves true.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("readConfiguration", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? ReadConfiguration    {
+            get { return _readConfiguration; }
+            set
+            {
+                if (_readConfiguration != value)
+                {
+                    _readConfiguration = value;
                     RaisePropertyChanged();
                 }
             }
