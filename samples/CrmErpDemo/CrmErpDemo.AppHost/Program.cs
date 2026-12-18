@@ -364,6 +364,22 @@ if (isPublish)
     foreach (var runtime in new IResourceBuilder<IResourceWithEnvironment>[] { resolver, nimbusOps })
         runtime.WithEnvironment("NimBus__Alerts__Webhook__SigningKey", alertWebhookSigningKey);
 
+    // Alert webhooks that also carry NimBus's Entra token (docs/notifications.md): requests to a URL
+    // at or below alert-webhook-token-url-prefix get a managed-identity token for
+    // alert-webhook-token-audience, from the Resolver for subscription deliveries and from nimbus-ops
+    // for rule notices. Only when the deploy supplies both; the signature is sent either way.
+    if (HasParameter("alert-webhook-token-url-prefix") && HasParameter("alert-webhook-token-audience"))
+    {
+        var tokenUrlPrefix = builder.AddParameter("alert-webhook-token-url-prefix");
+        var tokenAudience = builder.AddParameter("alert-webhook-token-audience");
+        foreach (var runtime in new IResourceBuilder<IResourceWithEnvironment>[] { resolver, nimbusOps })
+        {
+            runtime
+                .WithEnvironment("NimBus__Alerts__Webhook__BearerTokens__0__UrlPrefix", tokenUrlPrefix)
+                .WithEnvironment("NimBus__Alerts__Webhook__BearerTokens__0__Audience", tokenAudience);
+        }
+    }
+
     // The operator MCP endpoint at nimbus-ops /mcp (docs/mcp-server.md): agents sign in through the
     // deployment's Entra MCP app registration or present an agent API key. Served only when the
     // deploy supplies the registration (ops-mcp-tenant-id, ops-mcp-client-id); without it /mcp is
