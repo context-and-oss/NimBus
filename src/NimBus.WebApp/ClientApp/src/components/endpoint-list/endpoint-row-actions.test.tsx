@@ -2,25 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import * as api from "api-client";
 import { ToastProvider } from "components/ui";
 import EndpointRowActions from "./endpoint-row-actions";
 
 const apiMocks = vi.hoisted(() => ({
   postEndpointSubscriptionstatus: vi.fn(),
-  getEndpointAccessControl: vi.fn(),
 }));
-
-vi.mock("api-client", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("api-client")>();
-  return {
-    ...actual,
-    CookieAuth: vi.fn(() => ({})),
-    Client: vi.fn(function () {
-      return apiMocks;
-    }),
-  };
-});
 
 // The row derives what it may offer from the current user's resolved access —
 // stub it rather than the /accesscontrol/me round trip behind it.
@@ -80,11 +67,26 @@ const openMenu = () =>
 describe("EndpointRowActions", () => {
   beforeEach(() => {
     asOwnerOfAlice();
-    apiMocks.postEndpointSubscriptionstatus.mockResolvedValue(undefined);
+    apiMocks.postEndpointSubscriptionstatus.mockReset();
+    const fetchMock = vi.fn((url: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(url);
+      const match = path.match(/\/api\/v1\/endpoint\/([^/]+)\/subscriptionstatus$/);
+      if (match && (init?.method ?? "GET").toUpperCase() === "POST") {
+        apiMocks.postEndpointSubscriptionstatus(
+          decodeURIComponent(match[1]),
+          JSON.parse(String(init?.body ?? '""')),
+        );
+        return Promise.resolve(new Response("ok", { status: 200 }));
+      }
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    window.fetch = fetchMock as unknown as typeof fetch;
   });
 
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
     vi.clearAllMocks();
   });
 

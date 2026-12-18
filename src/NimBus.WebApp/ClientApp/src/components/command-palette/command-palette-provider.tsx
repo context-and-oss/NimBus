@@ -1,6 +1,11 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { CommandPaletteContext } from "./command-palette-context";
-import { CommandPalette } from "./command-palette";
+
+// Defer parsing and mounting the command palette modal (and its search catalog
+// logic) until the user first opens it via Cmd/Ctrl+K or the topbar button.
+const LazyCommandPalette = lazy(() =>
+  import("./command-palette").then((m) => ({ default: m.CommandPalette })),
+);
 
 interface CommandPaletteProviderProps {
   children: ReactNode;
@@ -26,10 +31,17 @@ export const CommandPaletteProvider: React.FC<CommandPaletteProviderProps> = ({
   disabled = false,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [hasOpened, setHasOpened] = useState(false);
 
-  const open = useCallback(() => setIsOpen(true), []);
+  const open = useCallback(() => {
+    setHasOpened(true);
+    setIsOpen(true);
+  }, []);
   const close = useCallback(() => setIsOpen(false), []);
-  const toggle = useCallback(() => setIsOpen((v) => !v), []);
+  const toggle = useCallback(() => {
+    setHasOpened(true);
+    setIsOpen((v) => !v);
+  }, []);
 
   useEffect(() => {
     if (disabled) return;
@@ -62,7 +74,11 @@ export const CommandPaletteProvider: React.FC<CommandPaletteProviderProps> = ({
   return (
     <CommandPaletteContext.Provider value={value}>
       {children}
-      {!disabled && <CommandPalette isOpen={isOpen} onClose={close} />}
+      {!disabled && hasOpened && (
+        <Suspense fallback={null}>
+          <LazyCommandPalette isOpen={isOpen} onClose={close} />
+        </Suspense>
+      )}
     </CommandPaletteContext.Provider>
   );
 };

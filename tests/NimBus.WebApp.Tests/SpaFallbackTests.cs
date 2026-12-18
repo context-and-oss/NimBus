@@ -122,16 +122,7 @@ public class SpaFallbackTests
                         var fallbackOptions = new StaticFileOptions
                         {
                             FileProvider = new PhysicalFileProvider(_spaRoot),
-                            OnPrepareResponse = ctx =>
-                            {
-                                ctx.Context.Response.GetTypedHeaders().CacheControl =
-                                    new CacheControlHeaderValue { NoCache = true, NoStore = true, MustRevalidate = true };
-
-                                if (!ctx.Context.User.Identity!.IsAuthenticated)
-                                {
-                                    ctx.Context.Response.Redirect(LoginPath);
-                                }
-                            },
+                            OnPrepareResponse = ctx => Startup.PrepareSpaResponse(ctx.Context, LoginPath),
                         };
 
                         var monitorShellOptions = new StaticFileOptions
@@ -180,6 +171,32 @@ public class SpaFallbackTests
         Assert.IsTrue(
             cacheControl.Extensions.Any(e => e.Name == "immutable"),
             "Hashed assets must carry the `immutable` cache extension.");
+    }
+
+    /// <summary>Preload sidebar data only where the signed-in sidebar will consume it.</summary>
+    [TestMethod]
+    [DataRow("/", true, true)]
+    [DataRow("/Endpoints", true, true)]
+    [DataRow("/Metrics", true, true)]
+    [DataRow("/", false, false)]
+    [DataRow("/Monitor", false, false)]
+    [DataRow("/Monitor", true, false)]
+    [DataRow("/assets/index-abc123.js", true, false)]
+    public async Task Only_authenticated_shells_with_a_sidebar_preload_its_data(
+        string path, bool authenticated, bool preload)
+    {
+        using var host = BuildTestHost();
+        using var response = await GetAsync(host, path, authenticated);
+
+        if (!preload)
+        {
+            Assert.IsFalse(response.Headers.Contains("Link"));
+            return;
+        }
+
+        var links = string.Join(", ", response.Headers.GetValues("Link"));
+        Assert.Contains("</api/v1/endpoint/status/count>; rel=preload; as=fetch; crossorigin=use-credentials", links, StringComparison.Ordinal);
+        Assert.Contains("</api/v1/access-control/me>; rel=preload; as=fetch; crossorigin=use-credentials", links, StringComparison.Ordinal);
     }
 
     /// <summary>A deep-link client-side route (no matching file or endpoint) falls back

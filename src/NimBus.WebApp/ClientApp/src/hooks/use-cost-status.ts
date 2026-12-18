@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import type * as api from "api-client";
+import { fetchJson } from "lib/fetch-json";
+import { scheduleIdle } from "lib/schedule-idle";
 
 // Module-level cache: Azure cost enablement is host configuration and doesn't
 // flip mid-session. Sharing one fetch lets the sidebar, command palette, and
@@ -13,9 +15,9 @@ async function fetchCostStatus(): Promise<api.AzureCostFeatureStatus | null> {
 
   pendingRequest = (async () => {
     try {
-      const apiMod = await import("api-client");
-      const client = new apiMod.Client(apiMod.CookieAuth());
-      const result = await client.getAdminCostStatus();
+      const result = await fetchJson<api.AzureCostFeatureStatus>(
+        "/api/v1/admin/cost/status",
+      );
       cachedStatus = result;
       return result;
     } catch {
@@ -61,13 +63,17 @@ export function useCostStatus(enabled: boolean): {
       return;
     }
     let cancelled = false;
-    fetchCostStatus().then((res) => {
+    const cancelIdle = scheduleIdle(() => {
       if (cancelled) return;
-      setStatus(res);
-      setLoaded(true);
+      fetchCostStatus().then((res) => {
+        if (cancelled) return;
+        setStatus(res);
+        setLoaded(true);
+      });
     });
     return () => {
       cancelled = true;
+      cancelIdle();
     };
   }, [enabled]);
 

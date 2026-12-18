@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { scheduleIdle } from "lib/schedule-idle";
 
 export interface CurrentUser {
   isAuthenticated: boolean;
@@ -40,11 +41,15 @@ export const useCurrentUser = (): { user: CurrentUser | null } => {
 
   useEffect(() => {
     let cancelled = false;
-    fetchCurrentUser().then((data) => {
-      if (!cancelled && data) setUser(data);
+    const cancelIdle = scheduleIdle(() => {
+      if (cancelled) return;
+      fetchCurrentUser().then((data) => {
+        if (!cancelled && data) setUser(data);
+      });
     });
     return () => {
       cancelled = true;
+      cancelIdle();
     };
   }, []);
 

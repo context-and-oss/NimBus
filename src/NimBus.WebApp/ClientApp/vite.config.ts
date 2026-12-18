@@ -1,5 +1,5 @@
 /// <reference types="vitest" />
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { compression } from 'vite-plugin-compression2';
@@ -20,10 +20,31 @@ const apiTarget =
   process.env.services__webapp__http__0 ||
   'https://localhost:18443';
 
+function nonBlockingStylesheet(): Plugin {
+  return {
+    name: 'nimbus-non-blocking-stylesheet',
+    apply: 'build',
+    transformIndexHtml(html) {
+      // Promote the built app stylesheet to preload + media="print" so the
+      // inline boot shell in index.html paints immediately (FCP) without
+      // waiting for the full stylesheet. /prefetch.js and main.tsx flip
+      // media="all" once loaded (before React mounts) so there is zero FOUC
+      // and zero inline JS (keeping strict CSP script-src 'self').
+      return html.replace(
+        /<link rel="stylesheet" crossorigin href="(\/assets\/[^"]+\.css)">/g,
+        '<link rel="preload" as="style" crossorigin href="$1">' +
+          '<link rel="stylesheet" crossorigin href="$1" media="print" data-nb-css="1">' +
+          '<noscript><link rel="stylesheet" crossorigin href="$1"></noscript>',
+      );
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    nonBlockingStylesheet(),
     // Emit `.br` + `.gz` siblings for every text asset (js/css/html/svg/json)
     // over 1 KB. The PrecompressedStaticFileMiddleware in Startup.cs serves
     // the precompressed file when the client's Accept-Encoding allows it;
@@ -74,27 +95,37 @@ export default defineConfig({
   },
   build: {
     outDir: 'build/public',
+    // Never inline font files as data: URIs into CSS (violates font-src 'self'
+    // CSP and bloats the render-blocking stylesheet with unused unicode subsets).
+    assetsInlineLimit: (filePath) =>
+      /\.(woff2?|ttf|otf|eot)$/i.test(filePath) ? false : 4096,
     // Don't ship source maps in production builds (they were ~351MB of .map
     // files served from wwwroot). Still emitted for an explicit dev build
     // (`vite build --mode development`).
     sourcemap: process.env.NODE_ENV !== 'production',
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks(id) {
-          if (/node_modules[\\/](react|react-dom|react-router-dom)[\\/]/.test(id)) {
-            return 'vendor';
-          }
-          // The NSwag-generated api-client (and moment, which only it pulls in)
-          // is dynamic-imported from the entry chain; pin its chunk name and
-          // composition so it stays cache-stable across deploys.
-          if (/[\\/]src[\\/]api-client[\\/]/.test(id) || /node_modules[\\/]moment[\\/]/.test(id)) {
-            return 'api';
-          }
-          // Keep page-specific heavy libs out of the eager vendor/main chunk so
-          // they only load with the route that uses them (Failed / Metrics).
-          if (/node_modules[\\/]recharts[\\/]/.test(id)) {
-            return 'charts';
-          }
+        // Explicit priority-ordered groups so Rolldown never hoists React into
+        // the lazy `charts` chunk (which previously forced 430 KB of Recharts
+        // onto every initial page load via modulepreload).
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vendor',
+              priority: 30,
+              test: /[\\/]node_modules[\\/](react|react-dom|scheduler|react-router|react-router-dom|@remix-run[\\/]router)[\\/]/,
+            },
+            {
+              name: 'api',
+              priority: 20,
+              test: /[\\/]src[\\/]api-client[\\/]index\.ts$|[\\/]node_modules[\\/]moment[\\/]/,
+            },
+            {
+              name: 'charts',
+              priority: 10,
+              test: /[\\/]node_modules[\\/](recharts|recharts-scale|d3-[^\\/]+|victory-vendor|decimal\.js-light|es-toolkit)[\\/]/,
+            },
+          ],
         },
       },
     },

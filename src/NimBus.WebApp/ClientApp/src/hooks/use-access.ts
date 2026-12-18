@@ -1,5 +1,10 @@
 import { useEffect, useState } from "react";
-import * as api from "api-client";
+import type * as api from "api-client";
+import { fetchJson } from "lib/fetch-json";
+import {
+  consumeBootstrapPrefetch,
+  consumeBootstrapPrefetchData,
+} from "lib/bootstrap-prefetch";
 
 // Module-level cache (mirrors use-current-user): the resolved access rarely
 // changes during a page's lifetime, so every consumer shares one
@@ -12,12 +17,31 @@ export const invalidateAccess = (): void => {
   cachedAccess = undefined;
 };
 
+const getHydratedAccess = (): api.CurrentUserAccessInfo | null | undefined => {
+  if (cachedAccess !== undefined) return cachedAccess;
+  const hydrated = consumeBootstrapPrefetchData<api.CurrentUserAccessInfo>(
+    "access",
+  );
+  if (hydrated) {
+    cachedAccess = hydrated;
+    return cachedAccess;
+  }
+  return undefined;
+};
+
 const fetchAccess = (): Promise<api.CurrentUserAccessInfo | null> => {
-  if (cachedAccess !== undefined) return Promise.resolve(cachedAccess);
+  const existing = getHydratedAccess();
+  if (existing !== undefined) return Promise.resolve(existing);
   if (pendingRequest) return pendingRequest;
 
-  pendingRequest = new api.Client(api.CookieAuth())
-    .getAccessControlMe()
+  const prefetched = consumeBootstrapPrefetch<api.CurrentUserAccessInfo>(
+    "access",
+  );
+
+  pendingRequest = (
+    prefetched ??
+    fetchJson<api.CurrentUserAccessInfo>("/api/v1/access-control/me")
+  )
     .then((data) => {
       cachedAccess = data;
       return data;
@@ -28,6 +52,11 @@ const fetchAccess = (): Promise<api.CurrentUserAccessInfo | null> => {
     });
 
   return pendingRequest;
+};
+
+/** Starts loading the caller's access early so sidebar Manage links resolve without waiting for mount. */
+export const prefetchAccess = (): void => {
+  void fetchAccess();
 };
 
 /**
@@ -74,10 +103,15 @@ export const canContributeTo = (
 /** The current user's resolved access, or null while loading / on error. */
 export const useAccess = (): { access: api.CurrentUserAccessInfo | null } => {
   const [access, setAccess] = useState<api.CurrentUserAccessInfo | null>(
-    cachedAccess ?? null,
+    () => getHydratedAccess() ?? null,
   );
 
   useEffect(() => {
+    // The prefetch may have completed between the initial render and this effect.
+    if (cachedAccess !== undefined) {
+      setAccess(cachedAccess);
+      return;
+    }
     let cancelled = false;
     fetchAccess().then((data) => {
       if (!cancelled && data) setAccess(data);
