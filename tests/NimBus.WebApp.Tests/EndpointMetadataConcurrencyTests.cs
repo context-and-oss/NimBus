@@ -335,7 +335,9 @@ public sealed class EndpointMetadataConcurrencyTests
             auth,
             NullLogger<EndpointImplementation>.Instance,
             audit,
-            InterfaceFake<IStoreResultCache>.Create().Instance,
+            InterfaceFake<IStoreResultCache>.Create()
+                .On(nameof(IStoreResultCache.Remove), _ => null)
+                .Instance,
             new PayloadRedaction(NimBus.Core.Messages.PII.NullEventJsonMasker.Instance));
     }
 

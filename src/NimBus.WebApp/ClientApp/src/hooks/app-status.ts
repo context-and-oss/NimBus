@@ -1,21 +1,36 @@
 import { useEffect, useState } from "react";
-// Type-only import: the api-client module (345KB, pulls in moment) must not
-// land in the eager entry chunk — the runtime module is loaded on demand
-// inside getApplicationStatus via dynamic import.
+// Type-only import: the api-client module (pulls in moment) must not
+// land in the eager entry chunk — shell calls use the lightweight fetchJson helper.
 import type * as api from "api-client";
+import { fetchJson } from "lib/fetch-json";
+import { scheduleIdle } from "lib/schedule-idle";
 
 // Module-level cache for static app status (never changes during runtime)
 let cachedStatus: api.ApplicationStatus | null = null;
 let pendingRequest: Promise<api.ApplicationStatus> | null = null;
 
 export const useEnv = () => {
-  const [result, setResult] = useState<string | undefined>(undefined);
+  const [result, setResult] = useState<string | undefined>(
+    () => cachedStatus?.env,
+  );
   useEffect(() => {
-    const fetchData = async () => {
-      const data = await getApplicationStatus();
-      setResult(data?.env);
+    if (cachedStatus?.env) {
+      setResult(cachedStatus.env);
+      return;
+    }
+    let cancelled = false;
+    const cancelIdle = scheduleIdle(() => {
+      if (cancelled) return;
+      getApplicationStatus()
+        .then((data) => {
+          if (!cancelled) setResult(data?.env);
+        })
+        .catch(console.error);
+    });
+    return () => {
+      cancelled = true;
+      cancelIdle();
     };
-    fetchData().catch(console.error);
   }, []);
   return result;
 };
@@ -39,9 +54,7 @@ export const getApplicationStatus = async () => {
   // the answer for the rest of the page's lifetime; the next call retries.
   pendingRequest = (async () => {
     try {
-      const apiMod = await import("api-client");
-      const client = new apiMod.Client(apiMod.CookieAuth());
-      const status = await client.getApiAppStats();
+      const status = (await fetchJson<api.ApplicationStatus>("/api/v1/app/stats")) ?? ({} as api.ApplicationStatus);
       // GH#93: /api/app/stats returns an EMPTY status object to unauthenticated
       // callers. Caching that would pin blank badges for the page's lifetime, so
       // only a populated answer is cached — the next call then retries. For an
@@ -139,8 +152,7 @@ export const useEndpointTicketLinkTemplate = (endpointId: string | undefined) =>
   useEffect(() => {
     if (!endpointId) return;
     let active = true;
-    import("api-client")
-      .then((apiMod) => new apiMod.Client(apiMod.CookieAuth()).getMetadataEndpoint(endpointId))
+    fetchJson<api.Metadata>(`/api/v1/metadata/${encodeURIComponent(endpointId)}`)
       .then((metadata) => {
         if (active) setOwn(metadata?.ticketLinkTemplate ?? undefined);
       })

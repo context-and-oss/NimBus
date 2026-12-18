@@ -1,5 +1,5 @@
-import { useState } from "react";
-import * as api from "api-client";
+import { lazy, Suspense, useState } from "react";
+import { fetchVoid } from "lib/fetch-json";
 import {
   Button,
   DropdownItem,
@@ -12,14 +12,17 @@ import {
   useToast,
 } from "components/ui";
 import { isOwnerRole, useAccess } from "hooks/use-access";
-import EndpointAlertsModal from "./endpoint-alerts-modal";
-import EndpointAccessModal from "./endpoint-access-modal";
 import {
   BellIcon,
   MoreHorizontalIcon,
   PowerIcon,
   ShieldCheckIcon,
 } from "./icons";
+
+// Modals are only opened from the per-row overflow menu; lazy-loading them keeps
+// api-client, Combobox, RoleCard, and event-types out of the Endpoints list load path.
+const EndpointAlertsModal = lazy(() => import("./endpoint-alerts-modal"));
+const EndpointAccessModal = lazy(() => import("./endpoint-access-modal"));
 
 interface IEndpointRowActionsProps {
   endpointId: string;
@@ -38,7 +41,6 @@ interface IEndpointRowActionsProps {
 // (alerts, access). Every action here is Owner-gated server side, so the
 // row only offers what the current user may actually do.
 export default function EndpointRowActions(props: IEndpointRowActionsProps) {
-  const [client] = useState(() => new api.Client(api.CookieAuth()));
   const { addToast } = useToast();
   const { access } = useAccess();
 
@@ -88,8 +90,14 @@ export default function EndpointRowActions(props: IEndpointRowActionsProps) {
 
   const setSubscriptionStatus = (action: "enable" | "disable") => {
     props.startLoading();
-    return client
-      .postEndpointSubscriptionstatus(endpointId, action)
+    return fetchVoid(
+      `/api/v1/endpoint/${encodeURIComponent(endpointId)}/subscriptionstatus`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(action),
+      },
+    )
       .then(async () => {
         await refreshRow();
         return true;
@@ -182,56 +190,62 @@ export default function EndpointRowActions(props: IEndpointRowActionsProps) {
       )}
 
       {/* Disable confirmation */}
-      <Modal isOpen={disableOpen} onClose={() => setDisableOpen(false)}>
-        <ModalHeader onClose={() => setDisableOpen(false)}>
-          <span className="inline-flex items-center gap-2">
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-nb-sm bg-status-warning-50 text-status-warning">
-              <PowerIcon className="h-4 w-4" />
+      {disableOpen && (
+        <Modal isOpen={disableOpen} onClose={() => setDisableOpen(false)}>
+          <ModalHeader onClose={() => setDisableOpen(false)}>
+            <span className="inline-flex items-center gap-2">
+              <span className="inline-flex h-7 w-7 items-center justify-center rounded-nb-sm bg-status-warning-50 text-status-warning">
+                <PowerIcon className="h-4 w-4" />
+              </span>
+              Disable {endpointId}?
             </span>
-            Disable {endpointId}?
-          </span>
-        </ModalHeader>
-        <ModalBody>
-          <p className="text-sm text-muted-foreground m-0">
-            The subscription goes to{" "}
-            <span className="font-mono">ReceiveDisabled</span> and the endpoint
-            stops processing. Pending messages stay queued; configuration is
-            preserved.
-          </p>
-          <div className="mt-3 flex flex-col gap-1 rounded-nb-md border border-border bg-background px-3 py-2.5">
-            {impactRow("Pending messages", fmt(props.pending))}
-            {impactRow("Deferred messages", fmt(props.deferred))}
-            {impactRow("Failed messages", fmt(props.failed))}
-          </div>
-        </ModalBody>
-        <ModalFooter>
-          <Button
-            variant="ghost"
-            colorScheme="gray"
-            onClick={() => setDisableOpen(false)}
-          >
-            Cancel
-          </Button>
-          <Button colorScheme="primary" onClick={confirmDisable}>
-            Disable endpoint
-          </Button>
-        </ModalFooter>
-      </Modal>
-
-      {canManage && (
-        <EndpointAlertsModal
-          endpointId={endpointId}
-          isOpen={alertsOpen}
-          onClose={() => setAlertsOpen(false)}
-        />
+          </ModalHeader>
+          <ModalBody>
+            <p className="text-sm text-muted-foreground m-0">
+              The subscription goes to{" "}
+              <span className="font-mono">ReceiveDisabled</span> and the endpoint
+              stops processing. Pending messages stay queued; configuration is
+              preserved.
+            </p>
+            <div className="mt-3 flex flex-col gap-1 rounded-nb-md border border-border bg-background px-3 py-2.5">
+              {impactRow("Pending messages", fmt(props.pending))}
+              {impactRow("Deferred messages", fmt(props.deferred))}
+              {impactRow("Failed messages", fmt(props.failed))}
+            </div>
+          </ModalBody>
+          <ModalFooter>
+            <Button
+              variant="ghost"
+              colorScheme="gray"
+              onClick={() => setDisableOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button colorScheme="primary" onClick={confirmDisable}>
+              Disable endpoint
+            </Button>
+          </ModalFooter>
+        </Modal>
       )}
 
-      {canManage && (
-        <EndpointAccessModal
-          endpointId={endpointId}
-          isOpen={accessOpen}
-          onClose={() => setAccessOpen(false)}
-        />
+      {canManage && alertsOpen && (
+        <Suspense fallback={null}>
+          <EndpointAlertsModal
+            endpointId={endpointId}
+            isOpen={alertsOpen}
+            onClose={() => setAlertsOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {canManage && accessOpen && (
+        <Suspense fallback={null}>
+          <EndpointAccessModal
+            endpointId={endpointId}
+            isOpen={accessOpen}
+            onClose={() => setAccessOpen(false)}
+          />
+        </Suspense>
       )}
     </span>
   );

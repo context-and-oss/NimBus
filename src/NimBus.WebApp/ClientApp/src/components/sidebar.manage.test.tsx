@@ -4,20 +4,17 @@ import { MemoryRouter } from "react-router-dom";
 import * as api from "api-client";
 import Sidebar from "./sidebar";
 import { simulationStatus } from "../test-utils/simulation-fixtures";
+import { resetEndpointStatusStoreForTests } from "lib/endpoint-status-store";
 
 const mocks = vi.hoisted(() => ({
   access: { current: null as Record<string, unknown> | null },
-  getAdminSimulation: vi.fn(),
+  simulationCalls: vi.fn(),
 }));
 
-vi.mock("api-client", async () => {
-  const actual: typeof import("api-client") = await vi.importActual("api-client");
-  class FakeClient {
-    getAdminSimulation = mocks.getAdminSimulation;
-  }
-  return { ...actual, Client: FakeClient, CookieAuth: () => ({}) };
-});
-vi.mock("hooks/use-access", () => ({ useAccess: () => ({ access: mocks.access.current }) }));
+vi.mock("hooks/use-access", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("hooks/use-access")>()),
+  useAccess: () => ({ access: mocks.access.current }),
+}));
 vi.mock("hooks/app-status", () => ({ useEnv: () => "dev" }));
 vi.mock("components/sidebar-user-footer", () => ({ default: () => null }));
 
@@ -35,10 +32,35 @@ const MANAGE_PAGES = {
 };
 
 beforeEach(() => {
-  mocks.getAdminSimulation.mockReset().mockResolvedValue(simulationStatus({ enabled: false }));
+  resetEndpointStatusStoreForTests();
+  mocks.simulationCalls.mockReset();
+  const fetchMock = vi.fn((url: RequestInfo | URL) => {
+    const path = String(url);
+    if (path.endsWith("/api/v1/admin/simulation")) {
+      mocks.simulationCalls();
+      return Promise.resolve(
+        new Response(JSON.stringify(simulationStatus({ enabled: false })), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    }
+    return Promise.resolve(
+      new Response(JSON.stringify(path.endsWith("/api/v1/endpoint/status/count") ? [] : {}), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  window.fetch = fetchMock as unknown as typeof fetch;
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  resetEndpointStatusStoreForTests();
+});
 
 // The Admin page is split into three site-Owner pages.
 describe("Sidebar Manage pages", () => {
@@ -46,7 +68,7 @@ describe("Sidebar Manage pages", () => {
     mocks.access.current = { canManageAccessControl: true, endpointRoles: [] };
     renderSidebar();
 
-    await waitFor(() => expect(mocks.getAdminSimulation).toHaveBeenCalled());
+    await waitFor(() => expect(mocks.simulationCalls).toHaveBeenCalled());
     for (const [name, href] of Object.entries(MANAGE_PAGES)) {
       expect(screen.getByRole("link", { name }).getAttribute("href")).toBe(href);
     }

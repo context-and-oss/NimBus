@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { useTheme } from "hooks/use-theme";
 import { useCommandPalette } from "components/command-palette";
@@ -99,18 +100,41 @@ function useBreadcrumbs(): Crumb[] {
   }
 }
 
+// Resolve the browser's IANA time zone lazily after initial mount: calling
+// Intl.DateTimeFormat().resolvedOptions() synchronously during module load
+// initializes ICU timezone tables on the critical path.
+let resolvedTimeZone: string | null = null;
+function getLocalTimeZone(): string {
+  if (resolvedTimeZone !== null) return resolvedTimeZone;
+  try {
+    resolvedTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  } catch {
+    resolvedTimeZone = "Local";
+  }
+  return resolvedTimeZone;
+}
+
+const IS_MAC =
+  typeof navigator !== "undefined" &&
+  /Mac|iPhone|iPad/.test(navigator.platform);
+const SHORTCUT_LABEL = IS_MAC ? "⌘K" : "Ctrl K";
+
 const Topbar = () => {
   const crumbs = useBreadcrumbs();
   const { resolvedTheme, setTheme } = useTheme();
   const { open: openCommandPalette } = useCommandPalette();
+  const [timeZone, setTimeZone] = useState<string>(resolvedTimeZone ?? "Local");
+
+  useEffect(() => {
+    if (resolvedTimeZone === null) {
+      setTimeZone(getLocalTimeZone());
+    }
+  }, []);
 
   const toggleTheme = () =>
     setTheme(resolvedTheme === "dark" ? "light" : "dark");
 
-  const isMac =
-    typeof navigator !== "undefined" &&
-    /Mac|iPhone|iPad/.test(navigator.platform);
-  const shortcutLabel = isMac ? "⌘K" : "Ctrl K";
+  const shortcutLabel = SHORTCUT_LABEL;
 
   return (
     <header
@@ -148,7 +172,7 @@ const Topbar = () => {
         className="text-xs text-muted-foreground"
         title="All timestamps use your local time zone unless labelled otherwise"
       >
-        Local time ({Intl.DateTimeFormat().resolvedOptions().timeZone})
+        Local time ({timeZone})
       </span>
 
       {/* ⌘K command-palette trigger — recommendation §10 from the design

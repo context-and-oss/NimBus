@@ -1,13 +1,7 @@
 import * as React from "react";
-const { useEffect, useState } = React;
 import { cn } from "lib/utils";
 import { useEnv } from "hooks/app-status";
-
-interface CurrentUser {
-  isAuthenticated: boolean;
-  email?: string;
-  displayName?: string;
-}
+import { useCurrentUser } from "hooks/use-current-user";
 
 const initialsFor = (email: string | undefined, displayName: string | undefined): string => {
   const source = (displayName ?? email ?? "").trim();
@@ -43,39 +37,9 @@ interface SidebarUserFooterProps {
 }
 
 const SidebarUserFooter: React.FC<SidebarUserFooterProps> = ({ compact = false }) => {
-  const [user, setUser] = useState<CurrentUser | null>(null);
-  const [endpointMissing, setEndpointMissing] = useState(false);
+  const { user } = useCurrentUser();
   const env = useEnv();
 
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/api/v1/auth/me", {
-      credentials: "include",
-      headers: { Accept: "application/json" },
-    })
-      .then((res) => {
-        if (cancelled) return;
-        if (res.status === 404) {
-          // Identity not wired in (e.g. Entra-only deployment). Hide quietly.
-          setEndpointMissing(true);
-          return null;
-        }
-        if (!res.ok) return null;
-        return res.json();
-      })
-      .then((data: CurrentUser | null) => {
-        if (cancelled) return;
-        if (data) setUser(data);
-      })
-      .catch(() => {
-        // Network blip or unauthenticated — leave footer in initial state.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  if (endpointMissing) return null;
   if (!user || !user.isAuthenticated) return null;
 
   const initials = initialsFor(user.email, user.displayName);

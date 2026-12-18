@@ -12,6 +12,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NimBus.Core;
 using NimBus.Core.Endpoints;
 using NimBus.Core.Events;
+using NimBus.Management.ServiceBus;
 using NimBus.MessageStore;
 using NimBus.MessageStore.Abstractions;
 using NimBus.MessageStore.States;
@@ -89,6 +90,58 @@ public sealed class EndpointStatusCountSubscriptionStatusTests
         Assert.IsNull(CountsOf(result)["ep-unknown"]);
     }
 
+    [TestMethod]
+    public async Task GetEndpointStatusCountAllAsync_runs_state_counts_and_metadata_reads_concurrently()
+    {
+        var store = new OverlapTrackingStore();
+        await store.SetEndpointMetadata(new EndpointMetadata { EndpointId = "ep-1", SubscriptionStatus = true });
+        var sut = CreateSut(store, "ep-1");
+
+        var result = await sut.GetEndpointStatusCountAllAsync();
+
+        Assert.AreEqual("active", CountsOf(result)["ep-1"]);
+        Assert.IsTrue(store.ObservedOverlap,
+            "State-count and subscription-metadata queries must execute concurrently rather than sequentially.");
+    }
+
+    [TestMethod]
+    public async Task GetEndpointStatusCountAllAsync_caches_subscription_status_and_negative_caches_unknown_probes()
+    {
+        var store = new MetadataCountingStore();
+        await store.SetEndpointMetadata(new EndpointMetadata { EndpointId = "ep-active", SubscriptionStatus = true });
+        var cache = new StoreResultCache(new MemoryCache(new MemoryCacheOptions()));
+        var sut = CreateSut(store, cache, serviceBusManagement: null!, "ep-active", "ep-unknown");
+
+        var first = CountsOf(await sut.GetEndpointStatusCountAllAsync());
+        var second = CountsOf(await sut.GetEndpointStatusCountAllAsync());
+
+        Assert.AreEqual("active", first["ep-active"]);
+        Assert.IsNull(first["ep-unknown"]);
+        Assert.AreEqual("active", second["ep-active"]);
+        Assert.IsNull(second["ep-unknown"]);
+        Assert.AreEqual(1, store.GetMetadatasCalls,
+            "Second read within the TTL must reuse cached subscription status (including unknown probes) without re-querying metadata.");
+    }
+
+    [TestMethod]
+    public async Task PostEndpointSubscriptionstatusAsync_invalidates_cached_subscription_status()
+    {
+        var store = await StoreWithAsync(("ep-toggle", true));
+        var cache = new StoreResultCache(new MemoryCache(new MemoryCacheOptions()));
+        var sb = new FakeSubscriptionServiceBusManagement();
+        var sut = CreateSut(store, cache, sb, "ep-toggle");
+
+        // Warm the cache with "active".
+        Assert.AreEqual("active", CountsOf(await sut.GetEndpointStatusCountAllAsync())["ep-toggle"]);
+
+        // Disable via the controller; cache must invalidate immediately.
+        var disableResult = await sut.PostEndpointSubscriptionstatusAsync("disable", "ep-toggle");
+        Assert.IsInstanceOfType<OkObjectResult>(disableResult);
+
+        Assert.AreEqual("disabled", CountsOf(await sut.GetEndpointStatusCountAllAsync())["ep-toggle"],
+            "Toggling receive must invalidate the subscription-status cache so the next read reflects the new state immediately.");
+    }
+
     private static Dictionary<string, string?> CountsOf(
         ActionResult<IEnumerable<EndpointStatusCount>> result)
     {
@@ -99,6 +152,13 @@ public sealed class EndpointStatusCountSubscriptionStatusTests
     }
 
     private static EndpointImplementation CreateSut(InMemoryMessageStore store, params string[] endpointIds)
+        => CreateSut(store, new StoreResultCache(new MemoryCache(new MemoryCacheOptions())), serviceBusManagement: null!, endpointIds);
+
+    private static EndpointImplementation CreateSut(
+        InMemoryMessageStore store,
+        IStoreResultCache cache,
+        IServiceBusManagement serviceBusManagement,
+        params string[] endpointIds)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Environment"] = "dev" })
@@ -111,12 +171,93 @@ public sealed class EndpointStatusCountSubscriptionStatusTests
             store,
             store,
             store,
-            serviceBusManagement: null!,
+            serviceBusManagement,
             new AllowAllAuthorizationService(),
             NullLogger<EndpointImplementation>.Instance,
             new NoOpAuditLogService(),
-            new StoreResultCache(new MemoryCache(new MemoryCacheOptions())),
+            cache,
             PayloadRedactionTests.NewRedaction());
+    }
+
+    private sealed class OverlapTrackingStore : InMemoryMessageStore
+    {
+        private readonly TaskCompletionSource _stateCountStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _metadataStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private bool _observedOverlap;
+
+        public bool ObservedOverlap => Volatile.Read(ref _observedOverlap);
+
+        public override async Task<EndpointStateCount> DownloadEndpointStateCount(string endpointId)
+        {
+            _stateCountStarted.TrySetResult();
+            if (await Task.WhenAny(_metadataStarted.Task, Task.Delay(500)) == _metadataStarted.Task)
+            {
+                Volatile.Write(ref _observedOverlap, true);
+            }
+
+            return await base.DownloadEndpointStateCount(endpointId);
+        }
+
+        public override async Task<List<EndpointMetadata>?> GetMetadatas(IEnumerable<string> endpointIds)
+        {
+            _metadataStarted.TrySetResult();
+            if (await Task.WhenAny(_stateCountStarted.Task, Task.Delay(500)) == _stateCountStarted.Task)
+            {
+                Volatile.Write(ref _observedOverlap, true);
+            }
+
+            return await base.GetMetadatas(endpointIds);
+        }
+    }
+
+    private sealed class MetadataCountingStore : InMemoryMessageStore
+    {
+        private int _getMetadatasCalls;
+
+        public int GetMetadatasCalls => Volatile.Read(ref _getMetadatasCalls);
+
+        public override Task<List<EndpointMetadata>?> GetMetadatas(IEnumerable<string> endpointIds)
+        {
+            Interlocked.Increment(ref _getMetadatasCalls);
+            return base.GetMetadatas(endpointIds);
+        }
+    }
+
+    private sealed class FakeSubscriptionServiceBusManagement : IServiceBusManagement
+    {
+        private bool _active = true;
+
+        public Task EnableSubscription(string topicName, string subscriptionName)
+        {
+            _active = true;
+            return Task.CompletedTask;
+        }
+
+        public Task DisableSubscription(string topicName, string subscriptionName)
+        {
+            _active = false;
+            return Task.CompletedTask;
+        }
+
+        public Task<bool> IsSubscriptionActive(string topicName, string subscriptionName) => Task.FromResult(_active);
+        public Task<SubscriptionState> GetSubscriptionState(string topicName, string subscriptionName) => Task.FromResult(_active ? SubscriptionState.Active : SubscriptionState.Disabled);
+        public Task<TopicSendState> GetTopicSendState(string topicName) => Task.FromResult(TopicSendState.Enabled);
+        public Task EnableTopicSend(string topicName) => Task.CompletedTask;
+        public Task DisableTopicSend(string topicName) => Task.CompletedTask;
+        public Task CreateCustomRule(string t, string s, string r, string f, string? a) => throw new NotSupportedException();
+        public Task CreateSubscription(string t, string s) => throw new NotSupportedException();
+        public Task DeleteRule(string t, string s, string r) => throw new NotSupportedException();
+        public Task DeleteSubscription(string t, string s) => throw new NotSupportedException();
+        public Task DeleteTopic(string t) => throw new NotSupportedException();
+        public Task UpdateForwardTo(string t, string s, string f) => throw new NotSupportedException();
+        public Task UpdateSubscription(string t, string s, Azure.Messaging.ServiceBus.Administration.EntityStatus status, string? f, bool c) => throw new NotSupportedException();
+        public Task UpdateSubscription(string t, string s, Azure.Messaging.ServiceBus.Administration.EntityStatus status, string? f, bool c, string? m) => throw new NotSupportedException();
+        public Task<Azure.Messaging.ServiceBus.Administration.SubscriptionProperties?> GetSubscription(string t, string s) => throw new NotSupportedException();
+        public IAsyncEnumerable<Azure.Messaging.ServiceBus.Administration.TopicProperties> ListTopicsAsync() => throw new NotSupportedException();
+        public IAsyncEnumerable<Azure.Messaging.ServiceBus.Administration.SubscriptionProperties> ListSubscriptionsAsync(string t) => throw new NotSupportedException();
+        public IAsyncEnumerable<Azure.Messaging.ServiceBus.Administration.RuleProperties> ListRulesAsync(string t, string s) => throw new NotSupportedException();
+        public IAsyncEnumerable<Azure.Messaging.ServiceBus.Administration.TopicRuntimeProperties> ListTopicRuntimePropertiesAsync() => throw new NotSupportedException();
+        public IAsyncEnumerable<Azure.Messaging.ServiceBus.Administration.SubscriptionRuntimeProperties> ListSubscriptionRuntimePropertiesAsync(string t) => throw new NotSupportedException();
     }
 
     // The single-endpoint route audits every read, so it needs a real service

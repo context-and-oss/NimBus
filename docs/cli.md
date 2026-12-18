@@ -515,7 +515,7 @@ Combines `infra apply` → `topology apply` → `deploy apps` → optional `auth
 | `-i`, `--interactive` | Launch the interactive setup wizard even when required options are supplied. |
 | `-y`, `--yes` | Skip confirmation prompts in interactive mode. |
 | `--create-resource-group` | Create `--resource-group` in `--location` if it does not exist yet (also on `nb infra apply`). |
-| `--create-network` | With `--storage-provider sqlserver --sql-mode provision` (public mode): deploy `deploy/bicep/deploy.network.bicep` to create a starter VNet, delegated `snet-resolver` and `snet-webapp` subnets with `Microsoft.Sql` service endpoints, and a NAT Gateway (also on `nb infra apply`). |
+| `--create-network` | With `--storage-provider sqlserver --sql-mode provision` (public mode): deploy `deploy/bicep/deploy.network.bicep` to create a starter VNet, delegated `snet-resolver` and `snet-webapp` subnets with `Microsoft.Sql` service endpoints, and a NAT Gateway (also on `nb infra apply`). Pass it on every run: a later run deploys the same network again and keeps the apps in its subnets. |
 | `--vnet-address-prefix` | With `--create-network`: IPv4 CIDR block `/8`–`/23` for the starter VNet (default `10.42.0.0/22`, also on `nb infra apply`). |
 | `--auth` | WebApp sign-in bootstrap: `none` (default) \| `entra-auto` (secretless Managed Identity FIC) \| `identity` (SQL Server username/password). |
 | `--admin-user-oid` | With `--auth entra-auto`: initial Site Owner user OID (repeatable; defaults to the signed-in user). |

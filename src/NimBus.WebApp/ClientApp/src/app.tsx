@@ -5,20 +5,21 @@ import Topbar from "components/topbar";
 import Footer from "components/footer";
 import AgentAnomalyBanner from "components/agent-anomaly-banner";
 import Loading from "components/loading/loading";
+import EndpointsList from "pages/endpoints-list";
 import { Navigation } from "models/navigation";
 import { ToastProvider } from "components/ui/toast";
 import { CommandPaletteProvider } from "components/command-palette";
 import { ThemeProvider } from "hooks/use-theme";
 import { AgentAnomaliesProvider } from "hooks/use-agent-anomalies";
-import { isDashboardTokenMode } from "lib/monitor-access";
+import { isDashboardTokenMode, isMonitorPath } from "lib/monitor-token";
 
-// Pages are route-level code-split: the initial bundle carries only the shell
-// (sidebar/topbar/footer) and whichever route the user lands on. Each page —
-// and its heavy, page-specific deps (such as recharts on Failed and Metrics) —
-// is fetched on demand when its route is first visited.
+// Secondary pages are route-level code-split so heavy page-specific deps
+// (such as recharts on Failed and Metrics, or api-client on detail/admin views)
+// only load on demand. EndpointsList is the default landing route (`/` and
+// `/Endpoints`), so it is eagerly bundled to avoid a lazy-route waterfall on
+// initial page load.
 const EndpointDetails = lazy(() => import("pages/endpoint-details"));
 const EventDetails = lazy(() => import("pages/event-details"));
-const EndpointsList = lazy(() => import("pages/endpoints-list"));
 const EventTypesList = lazy(() => import("pages/event-types-list"));
 const EventTypeDetails = lazy(() => import("pages/event-type-details"));
 const MessagesList = lazy(() => import("pages/messages-list"));
@@ -181,11 +182,6 @@ const navigation: Navigation = [
   },
 ];
 
-// Routes that should render full-bleed without the sidebar/topbar/footer.
-// The wall display is meant to be opened on a kiosk PC and read from across
-// a room — every pixel of chrome would just be lost real estate.
-const FULLSCREEN_ROUTES = ["/Monitor"];
-
 function App() {
   // A wall opened with a dashboard token may call the Monitor feed and nothing else, so the
   // palette (which loads the caller's access on mount) stays off.
@@ -203,11 +199,7 @@ function App() {
 
 function AppShell() {
   const location = useLocation();
-  const isFullscreen = FULLSCREEN_ROUTES.some(
-    (r) =>
-      location.pathname === r ||
-      location.pathname.toLowerCase() === r.toLowerCase(),
-  );
+  const isFullscreen = isMonitorPath(location.pathname);
 
   const routes = (
     <Suspense

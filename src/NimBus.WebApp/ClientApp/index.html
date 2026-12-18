@@ -7,10 +7,53 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#F4F2EA" />
     <title>NimBus</title>
+    <script async src="/prefetch.js"></script>
+    <style>
+      body { margin: 0; }
+      .nb-boot { background: #F4F2EA; color: #1A1713; font-family: system-ui, -apple-system, sans-serif; }
+      @media (prefers-color-scheme: dark) {
+        .nb-boot { background: #141210; color: #F4F2EA; }
+        .nb-boot-top { border-color: #2A2620 !important; background: #141210 !important; }
+        .nb-boot-card { background: #1C1916 !important; border-color: #2A2620 !important; }
+        .nb-boot-bar { background: #2A2620 !important; }
+      }
+      .nb-boot { display: flex; min-height: 100vh; }
+      .nb-boot-side { width: 232px; flex-shrink: 0; background: #1A1713; border-right: 1px solid #2A2620; padding: 20px 16px; box-sizing: border-box; color: #F4F2EA; }
+      .nb-boot-brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; letter-spacing: -0.02em; }
+      .nb-boot-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+      .nb-boot-top { height: 57px; border-bottom: 1px solid #E5E0D3; padding: 0 28px; display: flex; align-items: center; font-size: 12px; font-weight: 600; box-sizing: border-box; }
+      .nb-boot-body { padding: 24px 28px; }
+      .nb-boot-h1 { margin: 0 0 18px; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
+      .nb-boot-card { height: 320px; background: #FFFFFF; border: 1px solid #E5E0D3; border-radius: 8px; padding: 16px; box-sizing: border-box; }
+      .nb-boot-bar { height: 14px; background: #ECE8DC; border-radius: 4px; margin-bottom: 14px; }
+    </style>
   </head>
   <body>
     <noscript>You need to enable JavaScript to run this app.</noscript>
-    <div id="root"></div>
+    <div id="root">
+      <div class="nb-boot" aria-hidden="true">
+        <aside class="nb-boot-side">
+          <div class="nb-boot-brand">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+              <path d="M6.5 18.5h10.2a4.3 4.3 0 0 0 .8-8.52A5.5 5.5 0 0 0 6.9 8.7 3.8 3.8 0 0 0 6.5 18.5Z" stroke="#E06D32" stroke-width="1.8" stroke-linejoin="round" />
+            </svg>
+            <span>NimBus<span style="color:#E06D32">.</span></span>
+          </div>
+        </aside>
+        <div class="nb-boot-main">
+          <div class="nb-boot-top">NimBus</div>
+          <div class="nb-boot-body">
+            <div class="nb-boot-h1">&nbsp;</div>
+            <div class="nb-boot-card">
+              <div class="nb-boot-bar" style="width: 32%"></div>
+              <div class="nb-boot-bar" style="width: 100%"></div>
+              <div class="nb-boot-bar" style="width: 92%"></div>
+              <div class="nb-boot-bar" style="width: 86%"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
