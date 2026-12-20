@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net;
 using System.Threading.Tasks;
 using Microsoft.Azure.Cosmos;
+using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -121,7 +122,8 @@ public sealed class CosmosDbEndpointMetadataConditionalWriteTests
         }
 
         var waits = new List<TimeSpan>();
-        var store = StoreOver(container, waits);
+        var logger = new CapturingLogger();
+        var store = StoreOver(container, waits, logger);
 
         // Transient, so a caller that retries storage failures retries this one: the Resolver
         // redelivers the heartbeat answer instead of dead-lettering it.
@@ -132,7 +134,10 @@ public sealed class CosmosDbEndpointMetadataConditionalWriteTests
             EndpointHeartbeatStatus = HeartbeatStatus.On,
         }, EndpointId));
 
-        Assert.AreEqual(HttpStatusCode.PreconditionFailed, ((CosmosException)ex.InnerException!).StatusCode);
+        AssertNoCosmosDetail(ex, logger);
+        var entry = logger.Entries.Single(e => e.Level == LogLevel.Warning);
+        Assert.IsTrue(entry.Values.Any(v => Equals(v.Value, EndpointId)), "The entry names the endpoint.");
+        Assert.IsTrue(entry.Values.Any(v => Equals(v.Value, 412)), "The entry carries the HTTP status code.");
         Assert.AreEqual(10, container.ReadCount);
         Assert.AreEqual(9, waits.Count, "One wait before each new try, and none after the last.");
         for (var i = 0; i < waits.Count; i++)
@@ -210,25 +215,14 @@ public sealed class CosmosDbEndpointMetadataConditionalWriteTests
     [TestMethod]
     public async Task SweepTimedOutHeartbeats_waits_before_it_rereads_after_a_412()
     {
-        var cutoff = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
-        JObject Stale(string etag) => JObject.FromObject(new
-        {
-            id = EndpointId,
-            _etag = etag,
-            Heartbeats = new[]
-            {
-                new Heartbeat { MessageId = "hb-old", StartTime = cutoff.AddMinutes(-10), EndpointHeartbeatStatus = HeartbeatStatus.Pending },
-            },
-        });
-
         var container = new RecordingCosmosContainerAdapter();
-        container.ScriptedQueryResults.Enqueue(new[] { Stale("\"e0\"") });
+        container.ScriptedQueryResults.Enqueue(new[] { Probe("\"e0\"", HeartbeatStatus.Pending) });
         container.ScriptedUpsertFailures.Enqueue(RecordingCosmosContainerAdapter.PreconditionFailed());
-        container.ScriptedReads.Enqueue((Stale("\"e1\""), "\"e1\""));
+        container.ScriptedReads.Enqueue((Probe("\"e1\"", HeartbeatStatus.Pending), "\"e1\""));
         var waits = new List<TimeSpan>();
         var store = StoreOver(container, waits);
 
-        var swept = await store.SweepTimedOutHeartbeats(cutoff);
+        var swept = await store.SweepTimedOutHeartbeats(SweepCutoff);
 
         CollectionAssert.AreEqual(new[] { EndpointId }, swept);
         Assert.AreEqual("\"e0\"", container.CapturedRequestOptions[0]!.IfMatchEtag);
@@ -242,44 +236,114 @@ public sealed class CosmosDbEndpointMetadataConditionalWriteTests
     [TestMethod]
     public async Task SweepTimedOutHeartbeats_leaves_a_probe_that_was_answered_while_it_waited()
     {
-        var cutoff = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
-        JObject Probe(string etag, HeartbeatStatus status) => JObject.FromObject(new
-        {
-            id = EndpointId,
-            _etag = etag,
-            Heartbeats = new[]
-            {
-                new Heartbeat { MessageId = "hb-old", StartTime = cutoff.AddMinutes(-10), EndpointHeartbeatStatus = status },
-            },
-        });
-
         var container = new RecordingCosmosContainerAdapter();
         container.ScriptedQueryResults.Enqueue(new[] { Probe("\"e0\"", HeartbeatStatus.Pending) });
         container.ScriptedUpsertFailures.Enqueue(RecordingCosmosContainerAdapter.PreconditionFailed());
         container.ScriptedReads.Enqueue((Probe("\"e1\"", HeartbeatStatus.On), "\"e1\""));
         var store = StoreOver(container, new List<TimeSpan>());
 
-        var swept = await store.SweepTimedOutHeartbeats(cutoff);
+        var swept = await store.SweepTimedOutHeartbeats(SweepCutoff);
 
         Assert.AreEqual(0, swept.Count);
         Assert.AreEqual(0, container.UpsertedItems.Count, "The answer that arrived first stands.");
         Assert.AreEqual(1, container.CapturedRequestOptions.Count);
     }
 
-    /// <summary>The store over one container, recording the waits it asks for instead of sleeping.</summary>
-    private static CosmosDbEndpointMetadataStore StoreOver(RecordingCosmosContainerAdapter container, List<TimeSpan> waits) =>
-        StoreOver(container, delay =>
+    [TestMethod]
+    public async Task SweepTimedOutHeartbeats_reports_a_transient_failure_when_it_loses_ten_tries()
+    {
+        var container = new RecordingCosmosContainerAdapter();
+        container.ScriptedQueryResults.Enqueue(new[] { Probe("\"e0\"", HeartbeatStatus.Pending) });
+        for (var i = 1; i <= 10; i++)
         {
-            waits.Add(delay);
-            return Task.CompletedTask;
-        });
+            container.ScriptedUpsertFailures.Enqueue(RecordingCosmosContainerAdapter.PreconditionFailed());
+            if (i < 10)
+            {
+                container.ScriptedReads.Enqueue((Probe($"\"e{i}\"", HeartbeatStatus.Pending), $"\"e{i}\""));
+            }
+        }
 
-    private static CosmosDbEndpointMetadataStore StoreOver(RecordingCosmosContainerAdapter container, Func<TimeSpan, Task> wait) =>
+        var waits = new List<TimeSpan>();
+        var logger = new CapturingLogger();
+        var store = StoreOver(container, waits, logger);
+
+        var ex = await Assert.ThrowsExactlyAsync<StorageProviderTransientException>(() => store.SweepTimedOutHeartbeats(SweepCutoff));
+
+        AssertNoCosmosDetail(ex, logger);
+        Assert.AreEqual(1, logger.Entries.Count(e => e.Level == LogLevel.Warning));
+        Assert.AreEqual(10, container.CapturedRequestOptions.Count);
+        Assert.AreEqual(9, waits.Count);
+    }
+
+    private static readonly DateTime SweepCutoff = new(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+
+    /// <summary>The metadata document with one probe that was sent ten minutes before <see cref="SweepCutoff"/>.</summary>
+    private static JObject Probe(string etag, HeartbeatStatus status) => JObject.FromObject(new
+    {
+        id = EndpointId,
+        _etag = etag,
+        Heartbeats = new[]
+        {
+            new Heartbeat { MessageId = "hb-old", StartTime = SweepCutoff.AddMinutes(-10), EndpointHeartbeatStatus = status },
+        },
+    });
+
+    /// <summary>
+    /// A Cosmos exception's message can carry account, host and database details, so neither the
+    /// exception that leaves the store nor a log entry may hold it.
+    /// </summary>
+    private static void AssertNoCosmosDetail(StorageProviderTransientException exception, CapturingLogger logger)
+    {
+        // The text of RecordingCosmosContainerAdapter.PreconditionFailed().
+        const string cosmosText = "etag mismatch";
+        Assert.IsNull(exception.InnerException);
+        Assert.IsFalse(exception.ToString().Contains(cosmosText, StringComparison.Ordinal));
+        foreach (var entry in logger.Entries)
+        {
+            Assert.IsNull(entry.Exception, "The Cosmos exception must not be attached to a log entry.");
+            Assert.IsFalse(entry.Message.Contains(cosmosText, StringComparison.Ordinal));
+        }
+    }
+
+    /// <summary>The store over one container, recording the waits it asks for instead of sleeping.</summary>
+    private static CosmosDbEndpointMetadataStore StoreOver(RecordingCosmosContainerAdapter container, List<TimeSpan> waits, ILogger? logger = null) =>
+        StoreOver(
+            container,
+            delay =>
+            {
+                waits.Add(delay);
+                return Task.CompletedTask;
+            },
+            logger);
+
+    private static CosmosDbEndpointMetadataStore StoreOver(RecordingCosmosContainerAdapter container, Func<TimeSpan, Task> wait, ILogger? logger = null) =>
         new(
             () => Task.FromResult<ICosmosContainerAdapter>(container),
             () => Task.FromResult<ICosmosContainerAdapter>(container),
-            logger: null,
+            logger,
             wait);
+
+    private sealed record CapturedEntry(
+        LogLevel Level,
+        string Message,
+        Exception? Exception,
+        IReadOnlyList<KeyValuePair<string, object?>> Values);
+
+    private sealed class CapturingLogger : ILogger
+    {
+        public List<CapturedEntry> Entries { get; } = new();
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => Entries.Add(new CapturedEntry(
+                logLevel,
+                formatter(state, exception),
+                exception,
+                state as IReadOnlyList<KeyValuePair<string, object?>> ?? Array.Empty<KeyValuePair<string, object?>>()));
+    }
 
     [TestMethod]
     public async Task SetHeartbeat_outlasts_a_writer_that_wins_five_races_in_a_row()
