@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using NimBus.Core.Messages;
 using NimBus.MessageStore.Abstractions;
 using NimBus.MessageStore.States;
 
@@ -13,20 +14,60 @@ namespace NimBus.MessageStore;
 
 internal sealed partial class CosmosDbEndpointMetadataStore : IEndpointMetadataStore
 {
-    private const int MaxConditionalWriteAttempts = 5;
+    // A read-modify-write of the metadata document that loses the ETag race re-reads and tries
+    // again, up to this many times in all.
+    private const int MaxConditionalWriteAttempts = 10;
+
+    // How often EnableHeartbeatOnEndpoint goes from a patch that found no document to a create
+    // that found one. It needs no wait: once another writer has created the document, the next
+    // patch finds it.
+    private const int MaxPatchOrCreateAttempts = 5;
+
+    // The wait before each new try: 2-4 ms after the first loss, doubling to 0.5-1 s before the
+    // tenth try. For one document that is about 2 s of waiting at worst, on top of its reads and
+    // writes. Trying again at once is not enough: a writer whose read-then-replace cycle is as
+    // long as this one's wins every round, so the random part is what takes the two out of step,
+    // and the growing part lets a burst of other writes finish. MaxDelay keeps a single wait at
+    // about a second if the number of tries is ever raised.
+    private static readonly RetryPolicy ConflictBackoff = new()
+    {
+        Strategy = BackoffStrategy.Exponential,
+        BaseDelay = TimeSpan.FromMilliseconds(2),
+        MaxDelay = TimeSpan.FromMilliseconds(1024),
+        Jitter = JitterMode.Full,
+    };
+
     private readonly Func<Task<ICosmosContainerAdapter>> _getMetadataContainer;
     private readonly Func<Task<ICosmosContainerAdapter>> _getSettingsContainer;
     private readonly ILogger _logger;
+    private readonly Func<TimeSpan, Task> _wait;
 
     public CosmosDbEndpointMetadataStore(
         Func<Task<ICosmosContainerAdapter>> getMetadataContainer,
         Func<Task<ICosmosContainerAdapter>> getSettingsContainer,
-        ILogger? logger)
+        ILogger? logger,
+        Func<TimeSpan, Task>? wait = null)
     {
         _getMetadataContainer = getMetadataContainer;
         _getSettingsContainer = getSettingsContainer;
         _logger = logger ?? NullLogger.Instance;
+        _wait = wait ?? (static delay => Task.Delay(delay));
     }
+
+    /// <summary>Waits before the try that follows <paramref name="lostAttempts"/> lost ETag races.</summary>
+    private Task WaitBeforeRetryAsync(int lostAttempts) => _wait(ConflictBackoff.GetDelay(lostAttempts - 1));
+
+    // Losing every try is contention on the document, not a fault in the write, so the caller is
+    // told it may try again, as it is for a lock timeout from another provider. Neither the log
+    // entry nor the exception carries the Cosmos exception: its message can hold account, host
+    // and database details that must not leave the provider.
+    private StorageProviderTransientException ConflictsExhausted(string endpointId, HttpStatusCode statusCode)
+    {
+        LogCosmosMetadataWriteConflictsExhausted(_logger, endpointId, (int)statusCode, MaxConditionalWriteAttempts);
+        return new StorageProviderTransientException(
+            $"The metadata of endpoint '{endpointId}' changed concurrently on each of {MaxConditionalWriteAttempts} tries to write it.");
+    }
+
     public async Task<EndpointMetadata?> GetEndpointMetadata(string endpointId)
     {
         var container = await _getMetadataContainer();
@@ -191,7 +232,7 @@ internal sealed partial class CosmosDbEndpointMetadataStore : IEndpointMetadataS
                         partitionKey);
                     return;
                 }
-                catch (CosmosException createEx) when (createEx.StatusCode == HttpStatusCode.Conflict && attempt < MaxConditionalWriteAttempts)
+                catch (CosmosException createEx) when (createEx.StatusCode == HttpStatusCode.Conflict && attempt < MaxPatchOrCreateAttempts)
                 {
                     // Another writer created the document in between; loop back to patch it.
                 }
@@ -244,9 +285,15 @@ internal sealed partial class CosmosDbEndpointMetadataStore : IEndpointMetadataS
                 LogCosmosUpsertResponseHeartbeatUpsertId(_logger, endpointId, response.StatusCode);
                 return true;
             }
-            catch (CosmosException e) when (e.StatusCode is HttpStatusCode.PreconditionFailed or HttpStatusCode.Conflict && attempt < MaxConditionalWriteAttempts)
+            catch (CosmosException e) when (e.StatusCode is HttpStatusCode.PreconditionFailed or HttpStatusCode.Conflict)
             {
-                // Concurrent update to the metadata document; re-read and re-apply.
+                if (attempt >= MaxConditionalWriteAttempts)
+                {
+                    throw ConflictsExhausted(endpointId, e.StatusCode);
+                }
+
+                // Concurrent update to the metadata document; wait, then re-read and re-apply.
+                await WaitBeforeRetryAsync(attempt);
             }
             catch (CosmosException e)
             {
@@ -296,8 +343,14 @@ internal sealed partial class CosmosDbEndpointMetadataStore : IEndpointMetadataS
                     swept.Add(metadata.EndpointId);
                     break;
                 }
-                catch (CosmosException e) when (e.StatusCode is HttpStatusCode.PreconditionFailed or HttpStatusCode.Conflict && attempt < MaxConditionalWriteAttempts)
+                catch (CosmosException e) when (e.StatusCode is HttpStatusCode.PreconditionFailed or HttpStatusCode.Conflict)
                 {
+                    if (attempt >= MaxConditionalWriteAttempts)
+                    {
+                        throw ConflictsExhausted(metadata.EndpointId, e.StatusCode);
+                    }
+
+                    await WaitBeforeRetryAsync(attempt);
                     var refreshed = await GetEndpointMetadata(metadata.EndpointId);
                     if (refreshed is null) break;
                     metadata = refreshed;
@@ -724,6 +777,9 @@ internal sealed partial class CosmosDbEndpointMetadataStore : IEndpointMetadataS
 
     [LoggerMessage(Level = LogLevel.Error, Message = "COSMOS UPSERT-ERROR: Heartbeat sweep. Id: {EndpointId}, HttpStatusCode: {StatusCode}")]
     private static partial void LogCosmosUpsertErrorHeartbeatSweepId(ILogger logger, Exception exception, string endpointId, HttpStatusCode statusCode);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "COSMOS CONFLICT: Endpoint metadata changed on every try to write it. Id: {EndpointId}, HttpStatusCode: {StatusCode}, Attempts: {Attempts}")]
+    private static partial void LogCosmosMetadataWriteConflictsExhausted(ILogger logger, string endpointId, int statusCode, int attempts);
 
     [LoggerMessage(Level = LogLevel.Trace, Message = "COSMOS UPSERT-RESPONSE: HeartbeatSettings upsert. Id: {Id}, HttpStatusCode: {StatusCode}")]
     private static partial void LogCosmosUpsertResponseHeartbeatSettingsUpsertId(ILogger logger, string id, HttpStatusCode statusCode);
