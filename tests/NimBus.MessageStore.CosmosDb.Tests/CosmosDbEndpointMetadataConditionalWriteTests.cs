@@ -126,4 +126,39 @@ public sealed class CosmosDbEndpointMetadataConditionalWriteTests
         Assert.AreEqual(HttpStatusCode.PreconditionFailed, ex.StatusCode);
         Assert.AreEqual(5, exhaustingContainer.ReadCount);
     }
+
+    [TestMethod]
+    public async Task SetHeartbeat_outlasts_a_writer_that_wins_five_races_in_a_row()
+    {
+        // The failure seen on the live store: another writer whose read-then-replace cycle is as
+        // long as the heartbeat's replaces the document just before each heartbeat replace, five
+        // times running, and is then done.
+        const int lostRaces = 5;
+        var adapter = new RecordingCosmosClientAdapter();
+        var container = adapter.Container(MetadataContainer);
+        for (var i = 0; i <= lostRaces; i++)
+        {
+            container.ScriptedReads.Enqueue((JObject.FromObject(new { id = EndpointId, EndpointOwner = $"Owner-{i}", _etag = $"\"e{i}\"" }), $"\"e{i}\""));
+            if (i < lostRaces)
+            {
+                container.ScriptedUpsertFailures.Enqueue(RecordingCosmosContainerAdapter.PreconditionFailed());
+            }
+        }
+
+        var client = new CosmosDbClient(adapter);
+
+        var ok = await client.SetHeartbeat(new Heartbeat
+        {
+            MessageId = "hb-1",
+            StartTime = DateTime.UtcNow,
+            EndpointHeartbeatStatus = HeartbeatStatus.On,
+        }, EndpointId);
+
+        Assert.IsTrue(ok);
+        Assert.AreEqual(lostRaces + 1, container.ReadCount);
+        Assert.AreEqual($"\"e{lostRaces}\"", container.CapturedRequestOptions[^1]!.IfMatchEtag);
+        var written = (EndpointMetadata)container.UpsertedItems.Single()!;
+        Assert.AreEqual($"Owner-{lostRaces}", written.EndpointOwner, "The heartbeat is applied to the other writer's last version, not over it.");
+        Assert.IsTrue(written.Heartbeats!.Any(h => h.MessageId == "hb-1"));
+    }
 }
