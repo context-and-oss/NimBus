@@ -184,10 +184,16 @@ internal sealed class RecordingCosmosContainerAdapter : ICosmosContainerAdapter
         return new EmptyFeedIterator<T>();
     }
 
+    /// <summary>Scripted results for the query-text overload, consumed in order, one page of
+    /// documents per query. When the queue is empty the query returns nothing.</summary>
+    public Queue<IReadOnlyList<JObject>> ScriptedQueryResults { get; } = new();
+
     public FeedIterator<T> GetItemQueryIterator<T>(string queryText)
     {
         QueryCount++;
-        return new EmptyFeedIterator<T>();
+        return ScriptedQueryResults.Count > 0
+            ? new ConformanceFeedIterator<T>(ScriptedQueryResults.Dequeue().Select(document => document.ToObject<T>()!).ToList())
+            : new EmptyFeedIterator<T>();
     }
 
     public FeedIterator<T> GetItemQueryIterator<T>(string queryText, string? continuationToken = null, QueryRequestOptions? requestOptions = null)

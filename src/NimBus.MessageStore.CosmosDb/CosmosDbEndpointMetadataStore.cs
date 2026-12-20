@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using NimBus.Core.Messages;
 using NimBus.MessageStore.Abstractions;
 using NimBus.MessageStore.States;
 
@@ -13,20 +14,41 @@ namespace NimBus.MessageStore;
 
 internal sealed partial class CosmosDbEndpointMetadataStore : IEndpointMetadataStore
 {
-    private const int MaxConditionalWriteAttempts = 5;
+    // A read-modify-write of the metadata document that loses the ETag race re-reads and tries
+    // again, up to this many times in all.
+    private const int MaxConditionalWriteAttempts = 10;
+
+    // The wait before each new try: 2-4 ms after the first loss, doubling to 0.5-1 s before the
+    // last try, about 2 s in all at worst. Trying again at once is not enough: a writer whose
+    // read-then-replace cycle is as long as this one's wins every round, so the random part is
+    // what takes the two out of step, and the growing part lets a burst of other writes finish.
+    private static readonly RetryPolicy ConflictBackoff = new()
+    {
+        Strategy = BackoffStrategy.Exponential,
+        BaseDelay = TimeSpan.FromMilliseconds(2),
+        Jitter = JitterMode.Full,
+    };
+
     private readonly Func<Task<ICosmosContainerAdapter>> _getMetadataContainer;
     private readonly Func<Task<ICosmosContainerAdapter>> _getSettingsContainer;
     private readonly ILogger _logger;
+    private readonly Func<TimeSpan, Task> _wait;
 
     public CosmosDbEndpointMetadataStore(
         Func<Task<ICosmosContainerAdapter>> getMetadataContainer,
         Func<Task<ICosmosContainerAdapter>> getSettingsContainer,
-        ILogger? logger)
+        ILogger? logger,
+        Func<TimeSpan, Task>? wait = null)
     {
         _getMetadataContainer = getMetadataContainer;
         _getSettingsContainer = getSettingsContainer;
         _logger = logger ?? NullLogger.Instance;
+        _wait = wait ?? (static delay => Task.Delay(delay));
     }
+
+    /// <summary>Waits before the try that follows <paramref name="lostAttempts"/> lost ETag races.</summary>
+    private Task WaitBeforeRetryAsync(int lostAttempts) => _wait(ConflictBackoff.GetDelay(lostAttempts - 1));
+
     public async Task<EndpointMetadata?> GetEndpointMetadata(string endpointId)
     {
         var container = await _getMetadataContainer();
@@ -246,7 +268,8 @@ internal sealed partial class CosmosDbEndpointMetadataStore : IEndpointMetadataS
             }
             catch (CosmosException e) when (e.StatusCode is HttpStatusCode.PreconditionFailed or HttpStatusCode.Conflict && attempt < MaxConditionalWriteAttempts)
             {
-                // Concurrent update to the metadata document; re-read and re-apply.
+                // Concurrent update to the metadata document; wait, then re-read and re-apply.
+                await WaitBeforeRetryAsync(attempt);
             }
             catch (CosmosException e)
             {
@@ -298,6 +321,7 @@ internal sealed partial class CosmosDbEndpointMetadataStore : IEndpointMetadataS
                 }
                 catch (CosmosException e) when (e.StatusCode is HttpStatusCode.PreconditionFailed or HttpStatusCode.Conflict && attempt < MaxConditionalWriteAttempts)
                 {
+                    await WaitBeforeRetryAsync(attempt);
                     var refreshed = await GetEndpointMetadata(metadata.EndpointId);
                     if (refreshed is null) break;
                     metadata = refreshed;
