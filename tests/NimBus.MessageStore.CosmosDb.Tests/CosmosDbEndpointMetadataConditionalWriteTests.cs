@@ -8,6 +8,7 @@ using Microsoft.Azure.Cosmos;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using NimBus.MessageStore.Abstractions;
 using NimBus.MessageStore.States;
 
 namespace NimBus.MessageStore.CosmosDb.Tests;
@@ -110,7 +111,7 @@ public sealed class CosmosDbEndpointMetadataConditionalWriteTests
     }
 
     [TestMethod]
-    public async Task SetHeartbeat_waits_longer_before_each_new_try_and_throws_after_ten()
+    public async Task SetHeartbeat_waits_longer_before_each_new_try_and_reports_a_transient_failure_after_ten()
     {
         var container = new RecordingCosmosContainerAdapter();
         for (var i = 0; i < 10; i++)
@@ -122,14 +123,16 @@ public sealed class CosmosDbEndpointMetadataConditionalWriteTests
         var waits = new List<TimeSpan>();
         var store = StoreOver(container, waits);
 
-        var ex = await Assert.ThrowsExactlyAsync<CosmosException>(() => store.SetHeartbeat(new Heartbeat
+        // Transient, so a caller that retries storage failures retries this one: the Resolver
+        // redelivers the heartbeat answer instead of dead-lettering it.
+        var ex = await Assert.ThrowsExactlyAsync<StorageProviderTransientException>(() => store.SetHeartbeat(new Heartbeat
         {
             MessageId = "hb-2",
             StartTime = DateTime.UtcNow,
             EndpointHeartbeatStatus = HeartbeatStatus.On,
         }, EndpointId));
 
-        Assert.AreEqual(HttpStatusCode.PreconditionFailed, ex.StatusCode);
+        Assert.AreEqual(HttpStatusCode.PreconditionFailed, ((CosmosException)ex.InnerException!).StatusCode);
         Assert.AreEqual(10, container.ReadCount);
         Assert.AreEqual(9, waits.Count, "One wait before each new try, and none after the last.");
         for (var i = 0; i < waits.Count; i++)
@@ -138,6 +141,70 @@ public sealed class CosmosDbEndpointMetadataConditionalWriteTests
             var shortest = TimeSpan.FromMilliseconds(2 * Math.Pow(2, i));
             Assert.IsTrue(waits[i] >= shortest && waits[i] <= shortest * 2, $"Wait {i + 1} was {waits[i]}.");
         }
+    }
+
+    [TestMethod]
+    public async Task SetHeartbeat_does_not_reread_until_the_wait_is_over()
+    {
+        var container = new RecordingCosmosContainerAdapter();
+        container.ScriptedReads.Enqueue((JObject.FromObject(new { id = EndpointId, EndpointOwner = "Alice", _etag = "\"e1\"" }), "\"e1\""));
+        container.ScriptedUpsertFailures.Enqueue(RecordingCosmosContainerAdapter.PreconditionFailed());
+        container.ScriptedReads.Enqueue((JObject.FromObject(new { id = EndpointId, EndpointOwner = "Bob", _etag = "\"e2\"" }), "\"e2\""));
+        var waitIsOver = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var store = StoreOver(container, _ => waitIsOver.Task);
+
+        var write = store.SetHeartbeat(new Heartbeat
+        {
+            MessageId = "hb-1",
+            StartTime = DateTime.UtcNow,
+            EndpointHeartbeatStatus = HeartbeatStatus.On,
+        }, EndpointId);
+
+        Assert.IsFalse(write.IsCompleted);
+        Assert.AreEqual(1, container.ReadCount, "The document is read again only after the wait.");
+
+        waitIsOver.SetResult();
+
+        Assert.IsTrue(await write);
+        Assert.AreEqual(2, container.ReadCount);
+        Assert.AreEqual("\"e2\"", container.CapturedRequestOptions[^1]!.IfMatchEtag);
+    }
+
+    [TestMethod]
+    public async Task SetHeartbeat_adds_the_heartbeat_to_a_document_another_writer_created_first()
+    {
+        var container = new RecordingCosmosContainerAdapter();
+        container.EnqueueReadFailure(RecordingCosmosContainerAdapter.NotFound());
+        container.ScriptedCreateFailures.Enqueue(RecordingCosmosContainerAdapter.Conflict());
+        container.ScriptedReads.Enqueue((JObject.FromObject(new
+        {
+            id = EndpointId,
+            EndpointOwner = "Winner",
+            IsHeartbeatEnabled = false,
+            _etag = "\"e1\"",
+            Heartbeats = new[]
+            {
+                new Heartbeat { MessageId = "hb-other", StartTime = DateTime.UtcNow.AddMinutes(-1), EndpointHeartbeatStatus = HeartbeatStatus.On },
+            },
+        }), "\"e1\""));
+        var waits = new List<TimeSpan>();
+        var store = StoreOver(container, waits);
+
+        var ok = await store.SetHeartbeat(new Heartbeat
+        {
+            MessageId = "hb-1",
+            StartTime = DateTime.UtcNow,
+            EndpointHeartbeatStatus = HeartbeatStatus.On,
+        }, EndpointId);
+
+        Assert.IsTrue(ok);
+        Assert.AreEqual(1, waits.Count);
+        Assert.AreEqual(0, container.CreatedItems.Count);
+        Assert.AreEqual("\"e1\"", container.CapturedRequestOptions.Single()!.IfMatchEtag);
+        var written = (EndpointMetadata)container.UpsertedItems.Single()!;
+        Assert.AreEqual("Winner", written.EndpointOwner);
+        Assert.AreEqual(false, written.IsHeartbeatEnabled);
+        CollectionAssert.AreEquivalent(new[] { "hb-other", "hb-1" }, written.Heartbeats!.Select(h => h.MessageId).ToList());
     }
 
     [TestMethod]
@@ -172,17 +239,47 @@ public sealed class CosmosDbEndpointMetadataConditionalWriteTests
         Assert.AreEqual(HeartbeatStatus.Off, written.Heartbeats!.Single().EndpointHeartbeatStatus);
     }
 
+    [TestMethod]
+    public async Task SweepTimedOutHeartbeats_leaves_a_probe_that_was_answered_while_it_waited()
+    {
+        var cutoff = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        JObject Probe(string etag, HeartbeatStatus status) => JObject.FromObject(new
+        {
+            id = EndpointId,
+            _etag = etag,
+            Heartbeats = new[]
+            {
+                new Heartbeat { MessageId = "hb-old", StartTime = cutoff.AddMinutes(-10), EndpointHeartbeatStatus = status },
+            },
+        });
+
+        var container = new RecordingCosmosContainerAdapter();
+        container.ScriptedQueryResults.Enqueue(new[] { Probe("\"e0\"", HeartbeatStatus.Pending) });
+        container.ScriptedUpsertFailures.Enqueue(RecordingCosmosContainerAdapter.PreconditionFailed());
+        container.ScriptedReads.Enqueue((Probe("\"e1\"", HeartbeatStatus.On), "\"e1\""));
+        var store = StoreOver(container, new List<TimeSpan>());
+
+        var swept = await store.SweepTimedOutHeartbeats(cutoff);
+
+        Assert.AreEqual(0, swept.Count);
+        Assert.AreEqual(0, container.UpsertedItems.Count, "The answer that arrived first stands.");
+        Assert.AreEqual(1, container.CapturedRequestOptions.Count);
+    }
+
     /// <summary>The store over one container, recording the waits it asks for instead of sleeping.</summary>
     private static CosmosDbEndpointMetadataStore StoreOver(RecordingCosmosContainerAdapter container, List<TimeSpan> waits) =>
+        StoreOver(container, delay =>
+        {
+            waits.Add(delay);
+            return Task.CompletedTask;
+        });
+
+    private static CosmosDbEndpointMetadataStore StoreOver(RecordingCosmosContainerAdapter container, Func<TimeSpan, Task> wait) =>
         new(
             () => Task.FromResult<ICosmosContainerAdapter>(container),
             () => Task.FromResult<ICosmosContainerAdapter>(container),
             logger: null,
-            wait: delay =>
-            {
-                waits.Add(delay);
-                return Task.CompletedTask;
-            });
+            wait);
 
     [TestMethod]
     public async Task SetHeartbeat_outlasts_a_writer_that_wins_five_races_in_a_row()
@@ -191,8 +288,7 @@ public sealed class CosmosDbEndpointMetadataConditionalWriteTests
         // long as the heartbeat's replaces the document just before each heartbeat replace, five
         // times running, and is then done.
         const int lostRaces = 5;
-        var adapter = new RecordingCosmosClientAdapter();
-        var container = adapter.Container(MetadataContainer);
+        var container = new RecordingCosmosContainerAdapter();
         for (var i = 0; i <= lostRaces; i++)
         {
             container.ScriptedReads.Enqueue((JObject.FromObject(new { id = EndpointId, EndpointOwner = $"Owner-{i}", _etag = $"\"e{i}\"" }), $"\"e{i}\""));
@@ -202,9 +298,10 @@ public sealed class CosmosDbEndpointMetadataConditionalWriteTests
             }
         }
 
-        var client = new CosmosDbClient(adapter);
+        var waits = new List<TimeSpan>();
+        var store = StoreOver(container, waits);
 
-        var ok = await client.SetHeartbeat(new Heartbeat
+        var ok = await store.SetHeartbeat(new Heartbeat
         {
             MessageId = "hb-1",
             StartTime = DateTime.UtcNow,
@@ -212,6 +309,7 @@ public sealed class CosmosDbEndpointMetadataConditionalWriteTests
         }, EndpointId);
 
         Assert.IsTrue(ok);
+        Assert.AreEqual(lostRaces, waits.Count, "It waits after each lost race, which is what lets the other writer finish.");
         Assert.AreEqual(lostRaces + 1, container.ReadCount);
         Assert.AreEqual($"\"e{lostRaces}\"", container.CapturedRequestOptions[^1]!.IfMatchEtag);
         var written = (EndpointMetadata)container.UpsertedItems.Single()!;

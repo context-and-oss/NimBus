@@ -18,14 +18,22 @@ internal sealed partial class CosmosDbEndpointMetadataStore : IEndpointMetadataS
     // again, up to this many times in all.
     private const int MaxConditionalWriteAttempts = 10;
 
+    // How often EnableHeartbeatOnEndpoint goes from a patch that found no document to a create
+    // that found one. It needs no wait: once another writer has created the document, the next
+    // patch finds it.
+    private const int MaxPatchOrCreateAttempts = 5;
+
     // The wait before each new try: 2-4 ms after the first loss, doubling to 0.5-1 s before the
-    // last try, about 2 s in all at worst. Trying again at once is not enough: a writer whose
-    // read-then-replace cycle is as long as this one's wins every round, so the random part is
-    // what takes the two out of step, and the growing part lets a burst of other writes finish.
+    // tenth try. For one document that is about 2 s of waiting at worst, on top of its reads and
+    // writes. Trying again at once is not enough: a writer whose read-then-replace cycle is as
+    // long as this one's wins every round, so the random part is what takes the two out of step,
+    // and the growing part lets a burst of other writes finish. MaxDelay keeps a single wait at
+    // about a second if the number of tries is ever raised.
     private static readonly RetryPolicy ConflictBackoff = new()
     {
         Strategy = BackoffStrategy.Exponential,
         BaseDelay = TimeSpan.FromMilliseconds(2),
+        MaxDelay = TimeSpan.FromMilliseconds(1024),
         Jitter = JitterMode.Full,
     };
 
@@ -48,6 +56,11 @@ internal sealed partial class CosmosDbEndpointMetadataStore : IEndpointMetadataS
 
     /// <summary>Waits before the try that follows <paramref name="lostAttempts"/> lost ETag races.</summary>
     private Task WaitBeforeRetryAsync(int lostAttempts) => _wait(ConflictBackoff.GetDelay(lostAttempts - 1));
+
+    // Losing every try is contention on the document, not a fault in the write, so the caller is
+    // told it may try again, as it is for a lock timeout from another provider.
+    private static StorageProviderTransientException ConflictsExhausted(string endpointId, CosmosException last) =>
+        new($"The metadata of endpoint '{endpointId}' changed concurrently on each of {MaxConditionalWriteAttempts} tries to write it.", last);
 
     public async Task<EndpointMetadata?> GetEndpointMetadata(string endpointId)
     {
@@ -213,7 +226,7 @@ internal sealed partial class CosmosDbEndpointMetadataStore : IEndpointMetadataS
                         partitionKey);
                     return;
                 }
-                catch (CosmosException createEx) when (createEx.StatusCode == HttpStatusCode.Conflict && attempt < MaxConditionalWriteAttempts)
+                catch (CosmosException createEx) when (createEx.StatusCode == HttpStatusCode.Conflict && attempt < MaxPatchOrCreateAttempts)
                 {
                     // Another writer created the document in between; loop back to patch it.
                 }
@@ -266,8 +279,14 @@ internal sealed partial class CosmosDbEndpointMetadataStore : IEndpointMetadataS
                 LogCosmosUpsertResponseHeartbeatUpsertId(_logger, endpointId, response.StatusCode);
                 return true;
             }
-            catch (CosmosException e) when (e.StatusCode is HttpStatusCode.PreconditionFailed or HttpStatusCode.Conflict && attempt < MaxConditionalWriteAttempts)
+            catch (CosmosException e) when (e.StatusCode is HttpStatusCode.PreconditionFailed or HttpStatusCode.Conflict)
             {
+                if (attempt >= MaxConditionalWriteAttempts)
+                {
+                    LogCosmosUpsertErrorHeartbeatUpsertId(_logger, e, endpointId, e.StatusCode);
+                    throw ConflictsExhausted(endpointId, e);
+                }
+
                 // Concurrent update to the metadata document; wait, then re-read and re-apply.
                 await WaitBeforeRetryAsync(attempt);
             }
@@ -319,8 +338,14 @@ internal sealed partial class CosmosDbEndpointMetadataStore : IEndpointMetadataS
                     swept.Add(metadata.EndpointId);
                     break;
                 }
-                catch (CosmosException e) when (e.StatusCode is HttpStatusCode.PreconditionFailed or HttpStatusCode.Conflict && attempt < MaxConditionalWriteAttempts)
+                catch (CosmosException e) when (e.StatusCode is HttpStatusCode.PreconditionFailed or HttpStatusCode.Conflict)
                 {
+                    if (attempt >= MaxConditionalWriteAttempts)
+                    {
+                        LogCosmosUpsertErrorHeartbeatSweepId(_logger, e, metadata.EndpointId, e.StatusCode);
+                        throw ConflictsExhausted(metadata.EndpointId, e);
+                    }
+
                     await WaitBeforeRetryAsync(attempt);
                     var refreshed = await GetEndpointMetadata(metadata.EndpointId);
                     if (refreshed is null) break;
