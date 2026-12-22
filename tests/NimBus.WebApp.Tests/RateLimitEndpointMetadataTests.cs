@@ -196,7 +196,8 @@ public class RateLimitEndpointMetadataTests
     public void Surfaces_that_must_not_be_throttled_carry_no_policy()
     {
         // The routes that must stay unlimited, plus the named negatives. Set equality above implies these, but
-        // spelling them out is what a reviewer reads.
+        // spelling them out is what a reviewer reads. This host maps no fallback; those are checked on
+        // the real pipeline, in AuthorizationSweepTests.
         string[] mustBeFree =
         [
             "POST api/v1/agent/publish",
@@ -227,15 +228,6 @@ public class RateLimitEndpointMetadataTests
             {
                 Assert.IsNull(endpoint.Policy, $"{candidate} must not be rate limited, but carries '{endpoint.Policy}'.");
             }
-        }
-
-        // The hub, the health probes and the SPA fallback specifically.
-        foreach (var endpoint in _endpoints.Where(e =>
-                     e.Route.Contains("hubs/gridevents", StringComparison.OrdinalIgnoreCase)
-                     || e.Route is "health" or "alive" or "ready"
-                     || e.Route.Length == 0))
-        {
-            Assert.IsNull(endpoint.Policy, $"'{endpoint.Route}' must stay unthrottled — a real-time client must not consume receive permits.");
         }
     }
 

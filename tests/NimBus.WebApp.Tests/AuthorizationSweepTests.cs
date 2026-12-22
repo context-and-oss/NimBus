@@ -23,6 +23,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Authorization;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.AspNetCore.TestHost;
@@ -225,6 +226,24 @@ public class AuthorizationSweepTests
         CollectionAssert.AreEqual(new[] { "api/{**path}" }, unversioned);
     }
 
+    // Serving the SPA must not draw on a named budget, and a removed route answers 404 rather than
+    // the 429 of some policy. The global per-caller limit still applies to /api.
+    [TestMethod]
+    [DataRow("api/{**path}")]
+    [DataRow("Monitor")]
+    [DataRow("{*path:nonfile}")]
+    public void The_fallbacks_carry_no_rate_limiting_policy(string route)
+    {
+        var endpoints = _host.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>().ToArray();
+        Assert.IsTrue(endpoints.Any(e => e.Metadata.GetMetadata<EnableRateLimitingAttribute>() is not null),
+            "The case is meaningless unless this host attaches the policies.");
+
+        var fallback = endpoints.Where(e => e.RoutePattern.RawText?.TrimStart('/') == route).ToArray();
+
+        Assert.HasCount(1, fallback, $"{route} is not mapped.");
+        Assert.IsNull(fallback[0].Metadata.GetMetadata<EnableRateLimitingAttribute>());
+    }
+
     // The unversioned routes were removed in 6.0.0. A script or monitor still calling one must get
     // an API error it can act on, never the SPA's index.html with 200 or a sign-in redirect.
     [TestMethod]
@@ -304,12 +323,15 @@ public class AuthorizationSweepTests
         CollectionAssert.DoesNotContain(exposed, "Link");
     }
 
+    // One route of a generated controller, one of a hand-written one.
     [TestMethod]
-    public async Task A_served_v1_route_carries_no_deprecation_headers()
+    [DataRow("/api/v1/app/stats")]
+    [DataRow("/api/v1/auth/me")]
+    public async Task A_served_v1_route_carries_no_deprecation_headers(string path)
     {
         using var client = CreateHttpsClient();
 
-        using var response = await client.GetAsync("/api/v1/auth/me");
+        using var response = await client.GetAsync(path);
 
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
         AssertNoDeprecationHeaders(response);
