@@ -286,6 +286,23 @@ public class ErrorTextRedactionTests
     }
 
     [TestMethod]
+    public async Task A_failed_message_read_withholds_the_text_of_the_error_groups()
+    {
+        var h = await Harness.CreateAsync(pii: false);
+        h.Store.FailHistory = true;
+
+        var result = (await h.Failed.PostFailedErrorGroupsAsync(new Api.FailedErrorGroupsRequest { Filter = new Api.FailedSearchFilter() })).Value!;
+
+        var json = Newtonsoft.Json.JsonConvert.SerializeObject(result);
+        Assert.IsFalse(json.Contains(Secret, StringComparison.Ordinal), json);
+        var patterns = result.Groups.SelectMany(g => g.SubGroups).ToList();
+        var events = patterns.SelectMany(p => p.Events).ToList();
+        CollectionAssert.AreEquivalent(new[] { FailedId, DeadId, UnsupportedId }, events.Select(e => e.EventId).ToArray());
+        foreach (var text in result.Groups.Select(g => g.ExampleErrorText).Concat(patterns.Select(p => p.ExampleErrorText)).Concat(events.Select(e => e.ErrorText)))
+            Assert.AreEqual(ErrorTextScrubber.UnverifiedMarker, text);
+    }
+
+    [TestMethod]
     public async Task A_type_without_sensitive_members_needs_no_read_and_keeps_its_text()
     {
         var h = await Harness.CreateAsync(pii: false);
