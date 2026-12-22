@@ -156,7 +156,7 @@ public sealed class EndpointUpdateBroadcasterTests
         var fixture = new Fixture();
         var cache = new SignallingCache(fixture.Cache);
         using var broadcaster = new EndpointUpdateBroadcaster(
-            fixture.Hub, fixture.Store, cache, fixture.Time, NullLogger<EndpointUpdateBroadcaster>.Instance, Interval);
+            fixture.Hub, fixture.Store, cache, fixture.Time, NullLogger<EndpointUpdateBroadcaster>.Instance, Interval, fixture.Connections);
         await broadcaster.RequestAsync(Endpoint);
         Assert.AreEqual(1, fixture.Store.Reads(Endpoint));
 
@@ -210,7 +210,7 @@ public sealed class EndpointUpdateBroadcasterTests
         await fixture.Broadcaster.RequestAsync(Endpoint);
         Assert.AreEqual(0, fixture.Store.Reads(Endpoint));
 
-        fixture.Connections.Add("conn-1");
+        fixture.Connections.RegisterForTesting("conn-1", HubConnectionPermissions.SiteReader);
         await fixture.Broadcaster.RequestAsync(Endpoint);
         Assert.AreEqual(1, fixture.Store.Reads(Endpoint));
         Assert.AreEqual(1, fixture.Proxy.SentMethods.Count);
@@ -243,16 +243,33 @@ public sealed class EndpointUpdateBroadcasterTests
         Assert.AreEqual(1, fixture.Proxy.SentMethods.Count);
 
         // Reconnecting later still broadcasts cleanly.
-        fixture.Connections.Add("reconnected-client");
+        fixture.Connections.RegisterForTesting("reconnected-client", HubConnectionPermissions.SiteReader);
         await fixture.Broadcaster.RequestAsync(Endpoint);
         Assert.AreEqual(2, fixture.Store.Reads(Endpoint));
         Assert.AreEqual(4, LastStatus(fixture.Proxy).FailedCount);
     }
 
     [TestMethod]
+    public async Task Endpoint_with_no_authorized_subscribers_skips_recount_even_when_another_endpoint_has_a_reader()
+    {
+        var fixture = new Fixture(connectedClients: 0);
+        fixture.Connections.RegisterForTesting("reader-ep-1", HubConnectionPermissions.ForEndpoints("ep-1"));
+
+        await fixture.Broadcaster.RequestAsync("ep-2");
+
+        Assert.AreEqual(0, fixture.Store.Reads("ep-2"), "Endpoints with no authorized subscribers must skip store recounts.");
+        Assert.AreEqual(0, fixture.Proxy.SentMethods.Count);
+
+        await fixture.Broadcaster.RequestAsync("ep-1");
+        Assert.AreEqual(1, fixture.Store.Reads("ep-1"));
+        Assert.AreEqual(1, fixture.Proxy.SentMethods.Count);
+        CollectionAssert.AreEqual(new[] { "reader-ep-1" }, fixture.Hub.SentTargets[0].ToArray());
+    }
+
+    [TestMethod]
     public void Connection_tracker_handles_duplicate_adds_and_removes_without_underflow()
     {
-        var tracker = new GridEventsHubConnectionTracker();
+        using var tracker = CreateRegistry();
         Assert.IsFalse(tracker.HasConnectedClients);
         Assert.AreEqual(0, tracker.ConnectedCount);
 
@@ -260,12 +277,12 @@ public sealed class EndpointUpdateBroadcasterTests
         Assert.IsFalse(tracker.HasConnectedClients);
         Assert.AreEqual(0, tracker.ConnectedCount);
 
-        tracker.Add("c1");
-        tracker.Add("c1");
+        tracker.RegisterForTesting("c1", HubConnectionPermissions.SiteReader);
+        tracker.RegisterForTesting("c1", HubConnectionPermissions.SiteReader);
         Assert.AreEqual(1, tracker.ConnectedCount);
         Assert.IsTrue(tracker.HasConnectedClients);
 
-        tracker.Add("c2");
+        tracker.RegisterForTesting("c2", HubConnectionPermissions.ForEndpoints("ep-1"));
         Assert.AreEqual(2, tracker.ConnectedCount);
 
         tracker.Remove("c1");
@@ -278,6 +295,17 @@ public sealed class EndpointUpdateBroadcasterTests
         Assert.IsFalse(tracker.HasConnectedClients);
     }
 
+    private static GridEventsHubConnectionRegistry CreateRegistry()
+    {
+        var store = new InMemoryMessageStore();
+        var snapshots = new AccessControlSnapshotProvider(store, NullLogger<AccessControlSnapshotProvider>.Instance);
+        var resolver = new EndpointAccessResolver(
+            new FakePlatform("ep-1", "ep-2"),
+            new ConfigurationBuilder().Build(),
+            NullLogger<EndpointAccessResolver>.Instance);
+        return new GridEventsHubConnectionRegistry(snapshots, resolver, NullLogger<GridEventsHubConnectionRegistry>.Instance);
+    }
+
     private static EndpointStatusCount LastStatus(RecordingClientProxy proxy) =>
         (EndpointStatusCount)proxy.SentArgs[^1][0]!;
 
@@ -286,14 +314,15 @@ public sealed class EndpointUpdateBroadcasterTests
         public Fixture(int connectedClients = 1)
         {
             Hub = new FakeHubContext(Proxy);
+            Connections = CreateRegistry();
             if (connectedClients == 1)
             {
-                Connections.Add("initial-client");
+                Connections.RegisterForTesting("initial-client", HubConnectionPermissions.SiteReader);
             }
             else
             {
                 for (var i = 0; i < connectedClients; i++)
-                    Connections.Add($"client-{i}");
+                    Connections.RegisterForTesting($"client-{i}", HubConnectionPermissions.SiteReader);
             }
 
             Broadcaster = new EndpointUpdateBroadcaster(
@@ -303,13 +332,14 @@ public sealed class EndpointUpdateBroadcasterTests
         public FakeTimeProvider Time { get; } = new();
         public RecordingClientProxy Proxy { get; } = new();
         public FakeHubContext Hub { get; }
-        public GridEventsHubConnectionTracker Connections { get; } = new();
+        public GridEventsHubConnectionRegistry Connections { get; }
         public CountingStore Store { get; } = new();
         public StoreResultCache Cache { get; } = new(new MemoryCache(new MemoryCacheOptions()));
         public EndpointUpdateBroadcaster Broadcaster { get; }
 
         public StorageHookImplementation Hook() => new(
             Hub,
+            Connections,
             NullLogger<StorageHookImplementation>.Instance,
             Broadcaster,
             new FakePlatform("ep-1", "ep-2"),

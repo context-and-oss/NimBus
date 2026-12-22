@@ -22,10 +22,13 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using NimBus.Core;
+using NimBus.Testing.Conformance;
 using NimBus.WebApp.Constants;
 using NimBus.WebApp.Hubs;
 using NimBus.WebApp.ManagementApi;
 using NimBus.WebApp.RateLimiting;
+using NimBus.WebApp.Services;
 
 namespace NimBus.WebApp.Tests;
 
@@ -511,10 +514,19 @@ public class RateLimitEnforcementTests
                         services.AddRouting();
                         services.AddSignalR();
                         services.AddHealthChecks();
+                        services.AddSingleton<IConfiguration>(configuration);
+                        services.AddSingleton<IPlatform>(new StorageHookWebhookKeyTests.FakePlatform("ep-1"));
+                        services.AddSingleton<NimBus.MessageStore.Abstractions.IAccessControlStore>(new InMemoryMessageStore());
+                        services.AddSingleton<IAccessControlSnapshotProvider, AccessControlSnapshotProvider>();
+                        services.AddSingleton<IEndpointAccessResolver, EndpointAccessResolver>();
+                        services.AddSingleton<GridEventsHubConnectionRegistry>();
+                        services.AddSingleton<IGridEventsHubConnectionRegistry>(sp => sp.GetRequiredService<GridEventsHubConnectionRegistry>());
+                        services.AddSingleton<IGridEventsHubConnectionTracker>(sp => sp.GetRequiredService<GridEventsHubConnectionRegistry>());
                         services
                             .AddAuthentication(TestAuthScheme)
                             .AddScheme<AuthenticationSchemeOptions, HeaderAuthHandler>(TestAuthScheme, _ => { });
                         services.AddAuthorization();
+                        services.AddNimBusGridEventsHubAuthorization();
                         services.AddNimBusRateLimiting(configuration);
                         services.AddControllers().AddApplicationPart(typeof(ApplicationApiController).Assembly);
                     });
@@ -749,6 +761,7 @@ public class RateLimitEnforcementTests
                 [
                     new Claim(ClaimTypes.NameIdentifier, user.ToString()),
                     new Claim(ClaimTypes.Name, user.ToString()),
+                    new Claim("groups", EndpointAuthorizationService.AdminMarkerClaimValue),
                 ],
                 Scheme.Name);
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name)));

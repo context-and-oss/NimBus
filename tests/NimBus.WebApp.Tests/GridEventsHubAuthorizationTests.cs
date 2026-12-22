@@ -18,15 +18,15 @@ namespace NimBus.WebApp.Tests;
 public sealed class GridEventsHubAuthorizationTests
 {
     // Verify the [Authorize] attribute is applied at the
-    // class level, with no policy override (the default policy is the
-    // RequireAuthenticatedUser policy used everywhere else in the WebApp).
+    // class level with the named AnyRole policy (authenticated + at least one readable role).
     [TestMethod]
     public void GridEventsHub_HasClassLevelAuthorizeAttribute()
     {
         var attr = typeof(GridEventsHub).GetCustomAttribute<AuthorizeAttribute>(inherit: false);
         Assert.IsNotNull(attr, "GridEventsHub must carry a class-level [Authorize] attribute.");
-        Assert.IsNull(attr!.Policy, "No named policy expected — RequireAuthenticatedUser (default) is sufficient.");
-        Assert.IsNull(attr.Roles, "No role requirements expected.");
+        Assert.AreEqual(GridEventsHubPolicies.AnyRole, attr!.Policy,
+            "GridEventsHub must require the named AnyRole policy so signed-in users without a NimBus role are refused.");
+        Assert.IsNull(attr.Roles, "Role authorization is evaluated via the policy handler, not static ASP.NET roles.");
     }
 
     // Anonymous POST to the SignalR negotiate endpoint returns 401.
@@ -80,13 +80,21 @@ public sealed class GridEventsHubAuthorizationTests
         await connection.StartAsync();
         Assert.AreEqual(HubConnectionState.Connected, connection.State,
             "Authenticated SignalR connection must reach Connected.");
+
+        // Wait briefly for server-side OnConnectedAsync registration to finish after handshake.
+        var connectDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (!harness.ConnectionTracker.HasConnectedClients && DateTime.UtcNow < connectDeadline)
+            await Task.Delay(25);
+
         Assert.IsTrue(harness.ConnectionTracker.HasConnectedClients,
             "Connecting to GridEventsHub must register the active connection.");
         Assert.AreEqual(1, harness.ConnectionTracker.ConnectedCount);
 
-        // Broadcast through the real IHubContext — proves end-to-end
-        // delivery to the authenticated client.
-        await harness.HubContext.Clients.All.SendAsync(EventSignalNames.EndpointUpdate, "endpoint-1");
+        // Broadcast through the real IHubContext using the authorized recipients list — proves
+        // end-to-end scoped delivery to the authenticated authorized client.
+        var recipients = harness.ConnectionTracker.GetConnectionIdsForEndpoint("endpoint-1");
+        Assert.AreEqual(1, recipients.Count);
+        await harness.HubContext.Clients.Clients(recipients).SendAsync(EventSignalNames.EndpointUpdate, "endpoint-1");
 
         var completed = await Task.WhenAny(received.Task, Task.Delay(TimeSpan.FromSeconds(5)));
         Assert.AreSame(received.Task, completed,

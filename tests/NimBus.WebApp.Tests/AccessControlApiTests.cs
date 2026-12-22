@@ -16,6 +16,7 @@ using NimBus.MessageStore;
 using NimBus.MessageStore.States;
 using NimBus.Testing.Conformance;
 using NimBus.WebApp.Controllers.ApiContract;
+using NimBus.WebApp.Hubs;
 using NimBus.WebApp.ManagementApi;
 using NimBus.WebApp.Services;
 using AccessRole = NimBus.WebApp.Services.AccessRole;
@@ -68,7 +69,16 @@ public class AccessControlApiTests
             new ConfigurationBuilder().Build(),
             _snapshotProvider);
 
-        return new AccessControlImplementation(_store, authz, _snapshotProvider, _audit, platform, accessor);
+        var resolver = new EndpointAccessResolver(
+            platform,
+            new ConfigurationBuilder().Build(),
+            NullLogger<EndpointAccessResolver>.Instance);
+        var hubRegistry = new GridEventsHubConnectionRegistry(
+            _snapshotProvider,
+            resolver,
+            NullLogger<GridEventsHubConnectionRegistry>.Instance);
+
+        return new AccessControlImplementation(_store, authz, _snapshotProvider, _audit, platform, accessor, hubRegistry);
     }
 
     private EndpointAuthorizationService CreateAuthz(ClaimsPrincipal principal)
