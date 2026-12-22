@@ -33,11 +33,12 @@ function indent(json: string): string | undefined {
       // Decodes escapes such as \u00e6 that need not be escaped.
       out += JSON.stringify(JSON.parse(json.slice(start, pos)));
     } else if (char === "{" || char === "[") {
+      if (depth === MAX_DEPTH) return undefined;
       while (isWhitespace(json[pos])) pos++;
       if (json[pos] === "}" || json[pos] === "]") {
         out += char + json[pos++];
       } else {
-        if (++depth > MAX_DEPTH) return undefined;
+        depth++;
         out += char + newLine();
       }
     } else if (char === "}" || char === "]") {

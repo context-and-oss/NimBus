@@ -73,6 +73,19 @@ describe("prettyJson", () => {
     );
   });
 
+  it.each(["", "0"])(
+    "indents 1000 levels and returns 1001 unchanged around '%s'",
+    (innermost) => {
+      const nest = (levels: number) =>
+        "[".repeat(levels) + innermost + "]".repeat(levels);
+      expect(
+        prettyJson(nest(1000)) ===
+          JSON.stringify(JSON.parse(nest(1000)), null, 2),
+      ).toBe(true);
+      expect(prettyJson(nest(1001)) === nest(1001)).toBe(true);
+    },
+  );
+
   it("returns input nested too deeply to indent unchanged", () => {
     const raw = "[".repeat(100_000) + "]".repeat(100_000);
     expect(prettyJson(raw) === raw).toBe(true);
