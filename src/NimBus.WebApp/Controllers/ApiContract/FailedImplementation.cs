@@ -103,7 +103,7 @@ public class FailedImplementation : IFailedApiController
             await EventRowEnrichment.AttachAsync(_messageStore, _logger, endpointEvents.Key, endpointEvents.ToList());
 
         if (!await _authorizationService.CanReadPiiAsync())
-            _payloadRedaction.Redact(events);
+            await _payloadRedaction.RedactAsync(events, _messageStore);
 
         return new SearchResponse
         {
@@ -157,7 +157,8 @@ public class FailedImplementation : IFailedApiController
         var (enrichment, assessed) = await AssessAsync(grouped);
 
         // Without saved classifications there is nothing to group by but the error.
-        var result = BuildErrorGroups(grouped, truncated, assessed == null ? InsightsPerspective.ErrorPattern : body.GroupBy, assessed);
+        var result = BuildErrorGroups(grouped, truncated, assessed == null ? InsightsPerspective.ErrorPattern : body.GroupBy, assessed,
+            await _authorizationService.CanReadPiiAsync() ? null : await ScrubErrorTextsAsync(grouped));
         var refsByEndpoint = (result.Groups ?? [])
             .SelectMany(g => g.SubGroups ?? [])
             .SelectMany(s => s.Events ?? [])
@@ -443,14 +444,16 @@ public class FailedImplementation : IFailedApiController
     /// <summary>
     /// Groups failures by <paramref name="perspective"/> (the error category, or the likely cause,
     /// recovery guidance or fault origin in <paramref name="assessed"/>), then by normalized
-    /// pattern, keeping each pattern's failures, newest first.
+    /// pattern, keeping each pattern's failures, newest first. <paramref name="scrubbedTexts"/>
+    /// replaces the failures' own text for a caller who may not see it as stored.
     /// </summary>
     internal static FailedErrorGroups BuildErrorGroups(IReadOnlyList<UnresolvedEvent> failures, bool truncated,
-        InsightsPerspective perspective = InsightsPerspective.ErrorPattern, IReadOnlyDictionary<UnresolvedEvent, Assessment>? assessed = null)
+        InsightsPerspective perspective = InsightsPerspective.ErrorPattern, IReadOnlyDictionary<UnresolvedEvent, Assessment>? assessed = null,
+        IReadOnlyDictionary<UnresolvedEvent, string?>? scrubbedTexts = null)
     {
         if (assessed == null) perspective = InsightsPerspective.ErrorPattern;
         var rows = failures
-            .Select(e => (Event: e, ErrorText: ErrorTextOf(e)))
+            .Select(e => (Event: e, ErrorText: scrubbedTexts == null ? ErrorTextOf(e) : scrubbedTexts[e]))
             .OrderByDescending(r => r.Event.UpdatedAt)
             .ToList();
 
@@ -516,6 +519,21 @@ public class FailedImplementation : IFailedApiController
         };
     }
 
+    /// <summary>
+    /// Each failure's grouping text for a caller without PiiReader. Needs only the row's ids, type
+    /// and error text, newest first, so the failures read first are the ones shown first.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<UnresolvedEvent, string?>> ScrubErrorTextsAsync(IEnumerable<UnresolvedEvent> failures)
+    {
+        var rows = failures.OrderByDescending(e => e.UpdatedAt).ToList();
+        var texts = await _payloadRedaction.ScrubErrorTextsAsync(
+            rows.Select(e => (new ErrorTextSubject(e.EndpointId, e.EventId, e.EventTypeId), OwnErrorTextOf(e))).ToList(), _messageStore);
+        var scrubbed = new Dictionary<UnresolvedEvent, string?>(rows.Count, ReferenceEqualityComparer.Instance);
+        for (var i = 0; i < rows.Count; i++)
+            scrubbed[rows[i]] = texts[i] ?? ErrorTextOf(rows[i]);
+        return scrubbed;
+    }
+
     private static FailedEventRef EventRef(UnresolvedEvent e, string? errorText, Assessment? assessment) => new()
     {
         EventId = e.EventId,
@@ -549,14 +567,17 @@ public class FailedImplementation : IFailedApiController
     /// has none (no handler ran), so it groups under <see cref="UnsupportedErrorText"/>.
     /// </summary>
     internal static string? ErrorTextOf(UnresolvedEvent e) =>
+        OwnErrorTextOf(e) ?? (e.ResolutionStatus == StoreResolutionStatus.Unsupported ? UnsupportedErrorText : null);
+
+    // Without the fallback, which NimBus wrote itself.
+    private static string? OwnErrorTextOf(UnresolvedEvent e) =>
         new[]
         {
             e.MessageContent?.ErrorContent?.ErrorText,
             e.DeadLetterErrorDescription,
             e.DeadLetterReason,
             e.Reason,
-        }.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t))
-        ?? (e.ResolutionStatus == StoreResolutionStatus.Unsupported ? UnsupportedErrorText : null);
+        }.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t));
 
     private static List<string> DistinctValues(IEnumerable<string?> values) =>
         values.Where(v => !string.IsNullOrEmpty(v)).Distinct(StringComparer.Ordinal).ToList()!;

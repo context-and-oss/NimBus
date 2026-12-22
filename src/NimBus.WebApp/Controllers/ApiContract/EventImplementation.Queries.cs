@@ -26,7 +26,7 @@ public partial class EventImplementation
             {
                 var message = Mapper.MessageFromMessageEntity(messageEntity);
                 if (!await authorizationService.CanReadPiiAsync())
-                    payloadRedaction.Redact(message);
+                    await payloadRedaction.RedactAsync([message], messageStore);
                 return message;
             }
             return new NotFoundObjectResult("Event Message not found");
@@ -56,7 +56,7 @@ public partial class EventImplementation
                 return new NotFoundObjectResult("Unresolved failed not found");
             var result = Mapper.EventFromMessageStoreEvent(unresolvedEvent);
             if (!await authorizationService.CanReadPiiAsync())
-                payloadRedaction.Redact(result);
+                await payloadRedaction.RedactAsync([result], messageStore);
             return result;
         }
         catch (Exception e)
@@ -116,7 +116,7 @@ public partial class EventImplementation
             }
 
             if (!await authorizationService.CanReadPiiAsync())
-                payloadRedaction.Redact(result);
+                await payloadRedaction.RedactAsync([result], messageStore);
 
             return result;
         }
@@ -199,7 +199,7 @@ public partial class EventImplementation
     private async Task<EventDetails> RedactDetailsForNonPiiReadersAsync(EventDetails details)
     {
         if (!await authorizationService.CanReadPiiAsync())
-            payloadRedaction.Redact(details);
+            await payloadRedaction.RedactAsync(new[] { details.FailedMessage, details.OriginatingMessage }.Where(m => m != null).ToList(), messageStore);
         return details;
     }
 
@@ -214,14 +214,14 @@ public partial class EventImplementation
         if (!await authorizationService.HasRoleAsync(AccessRole.Reader, endpointId))
             return new ForbidResult();
 
-        var logs = new List<EventLogEntry>();
+        var logs = new List<(EventLogEntry Entry, string? WrittenBy)>();
         try
         {
             logs = (await applicationInsightsService.GetLogs(id))
                 .Where(l => string.Equals(l.To, endpointId, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(l.From, endpointId, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(l.EndpointId, endpointId, StringComparison.OrdinalIgnoreCase))
-                .Select(Mapper.EventLogEntryFromLogEntry)
+                .Select(l => (Mapper.EventLogEntryFromLogEntry(l), l.EndpointId))
                 .ToList();
         }
         catch (Exception e)
@@ -230,9 +230,9 @@ public partial class EventImplementation
         }
 
         if (!await authorizationService.CanReadPiiAsync())
-            logs.ForEach(l => payloadRedaction.Redact(l));
+            await payloadRedaction.RedactAsync(logs, endpointId, id, messageStore);
 
-        return logs;
+        return logs.Select(l => l.Entry).ToList();
     }
 
     public async Task<ActionResult<IEnumerable<Message>>> GetEventDetailsHistoryIdAsync(string id, string endpointId)
@@ -247,9 +247,11 @@ public partial class EventImplementation
             return new ForbidResult();
 
         var histories = new List<Message>();
+        List<MessageEntity> stored = [];
         try
         {
-            histories = (await messageStore.GetEventHistory(id))
+            stored = (await messageStore.GetEventHistory(id)).ToList();
+            histories = stored
                 .Where(x => x.EndpointId.Equals(endpointId, StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(a => a.EnqueuedTimeUtc)
                 .Select(Mapper.MessageFromMessageEntity)
@@ -261,7 +263,7 @@ public partial class EventImplementation
         }
 
         if (!await authorizationService.CanReadPiiAsync())
-            histories.ForEach(m => payloadRedaction.Redact(m));
+            payloadRedaction.Redact(histories, stored);
 
         return histories;
     }
@@ -321,7 +323,7 @@ public partial class EventImplementation
                 .ToList();
 
             if (!await authorizationService.CanReadPiiAsync())
-                payloadRedaction.Redact(events);
+                await payloadRedaction.RedactAsync(events, messageStore);
 
             return events;
         }
@@ -354,7 +356,7 @@ public partial class EventImplementation
                 return new NotFoundObjectResult("Event not found");
             var mapped = Mapper.EventFromMessageStoreEvent(result);
             if (!await authorizationService.CanReadPiiAsync())
-                payloadRedaction.Redact(mapped);
+                await payloadRedaction.RedactAsync([mapped], messageStore);
             return mapped;
         }
         catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
@@ -385,7 +387,7 @@ public partial class EventImplementation
                 return new NotFoundObjectResult("Event not found");
             var mapped = Mapper.EventFromMessageStoreEvent(result);
             if (!await authorizationService.CanReadPiiAsync())
-                payloadRedaction.Redact(mapped);
+                await payloadRedaction.RedactAsync([mapped], messageStore);
             return mapped;
         }
         catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)

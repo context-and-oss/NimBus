@@ -62,7 +62,8 @@ The endpoint is off unless it is enabled. It replaces the earlier stdio server `
 
 Results never contain stack traces, except `nimbus_get_failure_evidence` with `includeStackTrace`
 when the adapter stores one and an Owner allows it (see
-[Integration Intelligence](integration-intelligence.md)). Error and log text is cut to 2,000 characters and is untrusted
+[Integration Intelligence](integration-intelligence.md)). Error and log text is cut to 2,000 characters, is [scrubbed](authentication.md#authorization-storage-backed-roles)
+for a caller without PiiReader, which includes every agent key, and is untrusted
 data from the failing handler. Timestamps are UTC. Errors start with a code in brackets, for example
 `[EndpointNotFound]` or `[PermissionDenied]`. A resource the caller cannot read is reported exactly
 like one that does not exist.

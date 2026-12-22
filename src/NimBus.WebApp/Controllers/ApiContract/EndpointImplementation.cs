@@ -171,10 +171,7 @@ public partial class EndpointImplementation : IEndpointApiController
             var res = events.ToDictionary(e => e.EventId, Mapper.EventFromMessageStoreEvent);
 
             if (!await _authorizationService.CanReadPiiAsync())
-            {
-                foreach (var e in res.Values)
-                    _payloadRedaction.Redact(e);
-            }
+                await _payloadRedaction.RedactAsync(res.Values, messageStore);
 
             return new OkObjectResult(res);
         }
@@ -199,7 +196,7 @@ public partial class EndpointImplementation : IEndpointApiController
             var endpoint = await messageStore.DownloadEndpointStatePaging(endpointName, InitialEvents, "");
             var status = Mapper.EndpointStatusFromEndpointState(endpoint!);
             if (!await _authorizationService.CanReadPiiAsync())
-                _payloadRedaction.Redact(status);
+                await _payloadRedaction.RedactAsync(status.EnrichedUnresolvedEvents.ToList(), messageStore);
             return new OkObjectResult(status);
         }
         return new NotFoundObjectResult("Endpoint not found");
@@ -243,7 +240,7 @@ public partial class EndpointImplementation : IEndpointApiController
             var endpoint = await messageStore.DownloadEndpointStatePaging(endpointName, PagingEvents, body.Token);
             var status = Mapper.EndpointStatusFromEndpointState(endpoint!);
             if (!await _authorizationService.CanReadPiiAsync())
-                _payloadRedaction.Redact(status);
+                await _payloadRedaction.RedactAsync(status.EnrichedUnresolvedEvents.ToList(), messageStore);
             return new OkObjectResult(status);
         }
         return new NotFoundObjectResult("Endpoint not found");
@@ -334,10 +331,7 @@ public partial class EndpointImplementation : IEndpointApiController
             var res = events.ToDictionary(e => e.EventId, Mapper.EventFromMessageStoreEvent);
 
             if (!await _authorizationService.CanReadPiiAsync())
-            {
-                foreach (var e in res.Values)
-                    _payloadRedaction.Redact(e);
-            }
+                await _payloadRedaction.RedactAsync(res.Values, messageStore);
 
             return new OkObjectResult(res);
         }
@@ -405,7 +399,7 @@ public partial class EndpointImplementation : IEndpointApiController
             var endpoint = await messageStore.DownloadEndpointStatePaging(endpointName, PagingEvents, body.Token);
             var status = Mapper.EndpointStatusFromEndpointState(endpoint!);
             if (!await _authorizationService.CanReadPiiAsync())
-                _payloadRedaction.Redact(status);
+                await _payloadRedaction.RedactAsync(status.EnrichedUnresolvedEvents.ToList(), messageStore);
             return new OkObjectResult(status);
         }
         return new NotFoundObjectResult("Endpoint not found");

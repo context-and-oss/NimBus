@@ -655,7 +655,8 @@ public sealed partial class FailedImplementationTests
         public Task<bool> HasRoleAsync(AccessRole required, string? endpointId = null) =>
             Task.FromResult(required == AccessRole.Reader && endpointId != null && _readable.Contains(endpointId));
 
-        public Task<bool> CanReadPiiAsync() => Task.FromResult(false);
+        // The seeded rows have no stored messages, so for anyone else their error text would be withheld.
+        public Task<bool> CanReadPiiAsync() => Task.FromResult(true);
 
         public Task<CurrentUserAccess> GetCurrentUserAccessAsync() => Task.FromResult(new CurrentUserAccess());
 

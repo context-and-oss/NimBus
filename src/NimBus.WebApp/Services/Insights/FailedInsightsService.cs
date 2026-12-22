@@ -202,6 +202,7 @@ public sealed class FailedInsightsService : IFailedInsightsQuery
     private readonly IStoreResultCache _cache;
     private readonly IEndpointAuthorizationService _authorization;
     private readonly IInsightsEnrichmentSource _enrichment;
+    private readonly PayloadRedaction _redaction;
     private readonly FailedInsightsOptions _options;
     private readonly TimeProvider _clock;
 
@@ -212,6 +213,7 @@ public sealed class FailedInsightsService : IFailedInsightsQuery
         IStoreResultCache cache,
         IEndpointAuthorizationService authorization,
         IInsightsEnrichmentSource enrichment,
+        PayloadRedaction redaction,
         IOptions<FailedInsightsOptions> options,
         TimeProvider? clock = null)
     {
@@ -220,6 +222,7 @@ public sealed class FailedInsightsService : IFailedInsightsQuery
         _cache = cache;
         _authorization = authorization;
         _enrichment = enrichment;
+        _redaction = redaction;
         _options = options.Value;
         _clock = clock ?? TimeProvider.System;
     }
@@ -268,8 +271,10 @@ public sealed class FailedInsightsService : IFailedInsightsQuery
 
         // The cached read holds every endpoint's rows; this caller's filter is applied after it.
         var occurrences = await ReadOccurrencesAsync(window).WaitAsync(cancellationToken).ConfigureAwait(false);
-        var rows = occurrences.Rows
+        var readable = occurrences.Rows
             .Where(r => r.Info.EndpointId is not null && wanted.Contains(r.Info.EndpointId))
+            .ToList();
+        var rows = (await ForCallerAsync(readable, null).ConfigureAwait(false)).Rows
             .Select(r => new FailureOccurrence(r.Info.EndpointId, r.Info.EventTypeId, r.Info.EventId, r.Info.SessionId, r.Info.MessageId,
                 r.Info.EnqueuedTimeUtc, r.Pattern))
             .ToList();
@@ -302,10 +307,11 @@ public sealed class FailedInsightsService : IFailedInsightsQuery
         var window = remaining.Take(pageSize + 1).ToList();
         var page = window.Take(pageSize).ToList();
         var statuses = await ReadCurrentStatusAsync(page, cancellationToken).ConfigureAwait(false);
+        var patterns = await PatternsForCallerAsync(page).ConfigureAwait(false);
         var last = page.LastOrDefault();
         return new FailedInsightsPageResult<InsightOccurrencePage>(FailedInsightsQueryStatus.Ok, new InsightOccurrencePage
         {
-            Occurrences = page.Select(r => Occurrence(r, scope.Assessed, statuses)).ToList(),
+            Occurrences = page.Select((r, i) => Occurrence(r, patterns[i], scope.Assessed, statuses)).ToList(),
             ContinuationToken = window.Count > pageSize && last is not null
                 ? OccurrenceCursor.After(last.Info, scopeHash).Encode()
                 : null,
@@ -348,7 +354,7 @@ public sealed class FailedInsightsService : IFailedInsightsQuery
                 GroupKey = p.Key,
                 NormalizedPattern = p.Rows[0].Pattern,
                 Count = p.Rows.Count,
-                ExampleErrorText = p.Rows[0].Info.ErrorText,
+                ExampleErrorText = p.Rows[0].ErrorText,
             }).ToList(),
             ContinuationToken = window.Count > pageSize ? new PatternCursor(page[^1].Rows.Count, page[^1].Key, scopeHash).Encode() : null,
             OccurrencesReadAt = scope.Occurrences.ReadAt.UtcDateTime,
@@ -437,7 +443,7 @@ public sealed class FailedInsightsService : IFailedInsightsQuery
 
     private static string StoredId(string? eventId, string? sessionId) => $"{eventId}_{sessionId}";
 
-    private static InsightOccurrence Occurrence(OccurrenceRow row, Dictionary<OccurrenceRow, Assessment>? assessed,
+    private static InsightOccurrence Occurrence(OccurrenceRow row, string pattern, Dictionary<OccurrenceRow, Assessment>? assessed,
         Dictionary<(string, string), string> statuses)
     {
         var assessment = assessed?.GetValueOrDefault(row);
@@ -450,7 +456,7 @@ public sealed class FailedInsightsService : IFailedInsightsQuery
             EventTypeId = row.Info.EventTypeId,
             FailedAt = row.Info.EnqueuedTimeUtc,
             ErrorPatternKey = row.PatternKey,
-            NormalizedPattern = row.Pattern,
+            NormalizedPattern = pattern,
             AnalysisState = assessment?.State switch
             {
                 CoverageState.Classified => InsightAnalysisState.Classified,
@@ -497,8 +503,8 @@ public sealed class FailedInsightsService : IFailedInsightsQuery
             ? await EnrichAsync(window, endpointId, rows, refresh, cancellationToken).ConfigureAwait(false)
             : (InsightsEnrichmentStatus.Disabled, null);
 
-        var assessed = read is null ? null : Assess(rows, read.Result.Snapshots);
-        return (FailedInsightsQueryStatus.Ok, new Scope(window, occurrences, endpointId, rows, status, read, assessed));
+        var (shown, assessed) = await ForCallerAsync(rows, read is null ? null : Assess(rows, read.Result.Snapshots)).ConfigureAwait(false);
+        return (FailedInsightsQueryStatus.Ok, new Scope(window, occurrences, endpointId, shown, status, read, assessed));
     }
 
     /// <summary>
@@ -545,13 +551,58 @@ public sealed class FailedInsightsService : IFailedInsightsQuery
                         duplicates++;
                         continue;
                     }
-                    var category = ErrorPatternNormalizer.ExtractCategory(info.ErrorText);
-                    var pattern = ErrorPatternNormalizer.Normalize(info.ErrorText);
-                    kept.Add(new OccurrenceRow(info, category, Key("ec", category), pattern, Key("ep", pattern)));
+                    kept.Add(Row(info, info.ErrorText));
                 }
                 if (duplicates > 0) NimBusIntelligenceTelemetry.InsightsDuplicateIdentities.Add(duplicates);
                 return new OccurrenceSet(readAt, kept);
             });
+
+    /// <summary>
+    /// The rows as the caller may see them. The cached rows hold the error text as stored. For a
+    /// caller without PiiReader every (endpoint, event type, pattern) takes the text of its newest row,
+    /// scrubbed with that row's own event, and category, pattern and group keys follow from
+    /// it: a key is a hash of the text, so it must not be made from the stored one.
+    /// Failures assessed differently don't share a text: each group shows one of its own.
+    /// </summary>
+    private async Task<(IReadOnlyList<OccurrenceRow> Rows, Dictionary<OccurrenceRow, Assessment>? Assessed)> ForCallerAsync(
+        IReadOnlyList<OccurrenceRow> rows, Dictionary<OccurrenceRow, Assessment>? assessed)
+    {
+        if (rows.Count == 0 || await _authorization.CanReadPiiAsync().ConfigureAwait(false)) return (rows, assessed);
+
+        // Rows are oldest first. Most frequent pattern first: those are read before the limit on reads is reached.
+        var patterns = rows.GroupBy(TextKey).OrderByDescending(g => g.Count()).ToList();
+        var texts = await _redaction.ScrubErrorTextsAsync(patterns.Select(g => (Subject(g.Last()), g.Last().Info.ErrorText)).ToList(), _events).ConfigureAwait(false);
+        var shown = patterns.Select((g, i) => (g.Key, Text: texts[i])).ToDictionary(p => p.Key, p => p.Text);
+        var result = rows.Select(r => Row(r.Info, shown[TextKey(r)])).ToList();
+        return (result, assessed is null ? null : new Dictionary<OccurrenceRow, Assessment>(
+            result.Select((r, i) => KeyValuePair.Create(r, assessed[rows[i]])), ReferenceEqualityComparer.Instance));
+
+        (string?, string?, string, string?, string?, string?) TextKey(OccurrenceRow row)
+        {
+            var assessment = assessed?[row];
+            return (row.Info.EndpointId?.ToUpperInvariant(), row.Info.EventTypeId, row.PatternKey, assessment?.CauseKey, assessment?.GuidanceKey, assessment?.OriginKey);
+        }
+    }
+
+    /// <summary>
+    /// The pattern of each row of an occurrence page. A page shows single failures, so for a caller
+    /// without PiiReader each one's stored text is scrubbed with its own event's values.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> PatternsForCallerAsync(IReadOnlyList<OccurrenceRow> page)
+    {
+        if (await _authorization.CanReadPiiAsync().ConfigureAwait(false)) return page.Select(r => r.Pattern).ToList();
+        var texts = await _redaction.ScrubErrorTextsAsync(page.Select(r => (Subject(r), r.Info.ErrorText)).ToList(), _events).ConfigureAwait(false);
+        return texts.Select(ErrorPatternNormalizer.Normalize).ToList();
+    }
+
+    private static ErrorTextSubject Subject(OccurrenceRow row) => new(row.Info.EndpointId, row.Info.EventId, row.Info.EventTypeId);
+
+    private static OccurrenceRow Row(FailedMessageInfo info, string? errorText)
+    {
+        var category = ErrorPatternNormalizer.ExtractCategory(errorText);
+        var pattern = ErrorPatternNormalizer.Normalize(errorText);
+        return new OccurrenceRow(info, errorText, category, Key("ec", category), pattern, Key("ep", pattern));
+    }
 
     private async Task<(InsightsEnrichmentStatus Status, EnrichmentRead? Read)> EnrichAsync(
         MetricsWindow window, string? endpointId, IReadOnlyList<OccurrenceRow> scoped, bool refresh, CancellationToken cancellationToken)
@@ -629,7 +680,7 @@ public sealed class FailedInsightsService : IFailedInsightsQuery
                     Endpoints = Distinct(rows.Select(r => r.Info.EndpointId)),
                     EventTypes = Distinct(rows.Select(r => r.Info.EventTypeId)),
                     LatestOccurrence = rows.Max(r => r.Info.EnqueuedTimeUtc),
-                    ExampleErrorText = rows[0].Info.ErrorText,
+                    ExampleErrorText = rows[0].ErrorText,
                     SubGroups = rows
                         .GroupBy(r => r.PatternKey, StringComparer.Ordinal)
                         .Select(sg =>
@@ -644,7 +695,7 @@ public sealed class FailedInsightsService : IFailedInsightsQuery
                                 Endpoints = Distinct(subRows.Select(r => r.Info.EndpointId)),
                                 EventTypes = Distinct(subRows.Select(r => r.Info.EventTypeId)),
                                 LatestOccurrence = subRows.Max(r => r.Info.EnqueuedTimeUtc),
-                                ExampleErrorText = subRows[0].Info.ErrorText,
+                                ExampleErrorText = subRows[0].ErrorText,
                             };
                         })
                         .OrderByDescending(sg => sg.Count).ThenBy(sg => sg.GroupKey, StringComparer.Ordinal)
@@ -686,7 +737,7 @@ public sealed class FailedInsightsService : IFailedInsightsQuery
                         GroupKey = p.Key,
                         NormalizedPattern = p.Rows[0].Pattern,
                         Count = p.Rows.Count,
-                        ExampleErrorText = p.Rows[0].Info.ErrorText,
+                        ExampleErrorText = p.Rows[0].ErrorText,
                     }).ToList(),
                     MorePatterns = Math.Max(0, patterns.Count - _options.TopPatternsPerGroup),
                 };
@@ -703,7 +754,13 @@ public sealed class FailedInsightsService : IFailedInsightsQuery
     internal static string Key(string prefix, string text)
         => $"{prefix}:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..32].ToLowerInvariant()}";
 
-    internal sealed record OccurrenceRow(FailedMessageInfo Info, string Category, string CategoryKey, string Pattern, string PatternKey);
+    /// <param name="Info">The failure as stored; its error text is not for a caller without PiiReader.</param>
+    /// <param name="ErrorText">The error text to show.</param>
+    /// <param name="Category">Category of the shown text.</param>
+    /// <param name="CategoryKey">Group key of the category.</param>
+    /// <param name="Pattern">Pattern of the shown text.</param>
+    /// <param name="PatternKey">Group key of the pattern.</param>
+    internal sealed record OccurrenceRow(FailedMessageInfo Info, string? ErrorText, string Category, string CategoryKey, string Pattern, string PatternKey);
 
     internal sealed record OccurrenceSet(DateTimeOffset ReadAt, IReadOnlyList<OccurrenceRow> Rows);
 

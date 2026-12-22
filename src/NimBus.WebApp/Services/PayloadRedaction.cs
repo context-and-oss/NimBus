@@ -1,11 +1,18 @@
 using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using NimBus.Core;
 using NimBus.Core.Messages.PII;
+using NimBus.Extensions.IntegrationIntelligence.Evidence;
+using NimBus.MessageStore;
+using NimBus.MessageStore.Abstractions;
 using NimBus.WebApp.ManagementApi;
 
 namespace NimBus.WebApp.Services;
 
 /// <summary>
-/// Field-level payload masking for non-PiiReader responses. Only values annotated
+/// Field-level payload masking for non-PiiReader responses, and scrubbing of the error text,
+/// stack traces and log lines that may quote a masked value. Only values annotated
 /// <see cref="SensitiveAttribute"/> on the event class are masked; every other field
 /// stays readable so operators can still triage a failure without PII access.
 /// Applied server-side at DTO-mapping time so raw sensitive values never cross the
@@ -21,55 +28,128 @@ namespace NimBus.WebApp.Services;
 public class PayloadRedaction
 {
     private readonly IEventJsonMasker _masker;
+    private readonly ErrorTextScrubber _scrubber;
 
-    public PayloadRedaction(IEventJsonMasker masker) => _masker = masker ?? NullEventJsonMasker.Instance;
-
-    public Event? Redact(Event? e)
+    /// <summary>Creates the redaction.</summary>
+    /// <param name="masker">Masks payloads and names their sensitive values.</param>
+    /// <param name="platform">Spares event types without sensitive members the store read.</param>
+    /// <param name="credentials">The failure evidence's redactor, with the keys an administrator added.</param>
+    public PayloadRedaction(IEventJsonMasker masker, IPlatform? platform = null, IntelligenceDataRedactor? credentials = null)
     {
-        var content = e?.MessageContent?.EventContent;
-        if (content != null && !string.IsNullOrEmpty(content.EventJson))
-            content.EventJson = _masker.Mask(content.EventTypeId, content.EventJson);
-        return e;
+        _masker = masker ?? NullEventJsonMasker.Instance;
+        _scrubber = new ErrorTextScrubber(_masker, platform, credentials);
     }
 
-    public IEnumerable<Event> Redact(IEnumerable<Event> events)
+    /// <summary>Scrubs the events' error text and masks their payloads.</summary>
+    public async Task RedactAsync(IReadOnlyCollection<Event> events, IMessageTrackingStore store)
     {
+        var values = await _scrubber.ReadSensitiveValuesAsync(store, events.Where(HasErrorText).Select(Subject)).ConfigureAwait(false);
         foreach (var e in events)
-            Redact(e);
-        return events;
-    }
-
-    public EndpointStatus? Redact(EndpointStatus? status)
-    {
-        if (status?.EnrichedUnresolvedEvents != null)
         {
-            foreach (var e in status.EnrichedUnresolvedEvents)
-                Redact(e);
+            if (HasErrorText(e))
+                Scrub(e, values[Subject(e)]);
+            var content = e.MessageContent?.EventContent;
+            if (content != null && !string.IsNullOrEmpty(content.EventJson))
+                content.EventJson = _masker.Mask(content.EventTypeId, content.EventJson);
         }
-
-        return status;
     }
 
-    public Message? Redact(Message? m)
+    /// <summary>Scrubs the messages' error text and masks their payloads.</summary>
+    public async Task RedactAsync(IReadOnlyCollection<Message> messages, IMessageTrackingStore store)
     {
-        if (m != null && !string.IsNullOrEmpty(m.EventContent))
+        var values = await _scrubber.ReadSensitiveValuesAsync(store, messages.Where(HasErrorText).Select(Subject)).ConfigureAwait(false);
+        foreach (var m in messages)
+            Redact(m, values.GetValueOrDefault(Subject(m)));
+    }
+
+    /// <summary>As <see cref="RedactAsync(IReadOnlyCollection{Message}, IMessageTrackingStore)"/>, for one event whose messages are already read.</summary>
+    public void Redact(IReadOnlyCollection<Message> messages, IReadOnlyList<MessageEntity> history)
+    {
+        foreach (var m in messages)
+            Redact(m, HasErrorText(m) ? _scrubber.SensitiveValues(Subject(m), history) : null);
+    }
+
+    /// <summary>
+    /// Scrubs the text of one event's log lines and masks their payloads. The endpoint that wrote a
+    /// line may have handled another payload than the endpoint it is shown for, so the writer's
+    /// values must be readable, and those of the other endpoints on the line are replaced as well.
+    /// </summary>
+    /// <param name="logs">The lines, each with the endpoint that wrote it when the log says so.</param>
+    /// <param name="endpointId">The endpoint the lines are shown for.</param>
+    /// <param name="eventId">The event the lines are about.</param>
+    /// <param name="store">The store that holds the event's messages.</param>
+    public async Task RedactAsync(IReadOnlyCollection<(EventLogEntry Entry, string? WrittenBy)> logs, string endpointId, string eventId, IMessageTrackingStore store)
+    {
+        string Writer((EventLogEntry Entry, string? WrittenBy) log) =>
+            new[] { log.WrittenBy, log.Entry.To }.FirstOrDefault(id => !string.IsNullOrWhiteSpace(id)) ?? endpointId;
+        ErrorTextSubject Under(string? endpoint) => new(endpoint, eventId, null);
+
+        var values = await _scrubber.ReadSensitiveValuesAsync(store,
+            logs.SelectMany(log => new[] { Writer(log), log.Entry.From, log.Entry.To, endpointId }).Select(Under)).ConfigureAwait(false);
+        foreach (var log in logs)
+        {
+            var entry = log.Entry;
+            var written = values[Under(Writer(log))];
+            entry.Text = _scrubber.ScrubText(entry.Text, written is null ? null
+                : new[] { entry.From, entry.To, endpointId }.SelectMany(id => values[Under(id)] ?? []).Union(written).ToList());
+            if (!string.IsNullOrEmpty(entry.Payload))
+                entry.Payload = _masker.Mask(entry.EventType, entry.Payload);
+        }
+    }
+
+    /// <summary>
+    /// Each error text scrubbed with the values of the event it belongs to, in the same order. The
+    /// first <see cref="ErrorTextScrubber.MaxEventReads"/> events are read, so put the ones that matter most first.
+    /// </summary>
+    public async Task<IReadOnlyList<string?>> ScrubErrorTextsAsync(
+        IReadOnlyList<(ErrorTextSubject Subject, string? Text)> texts, IMessageTrackingStore store)
+    {
+        var values = await _scrubber.ReadSensitiveValuesAsync(store,
+            texts.Where(t => !string.IsNullOrWhiteSpace(t.Text)).Select(t => t.Subject)).ConfigureAwait(false);
+        return texts.Select(t => _scrubber.ScrubText(t.Text, values.GetValueOrDefault(t.Subject))).ToList();
+    }
+
+    private void Redact(Message m, IReadOnlyCollection<string>? values)
+    {
+        Scrub(m.ErrorContent, values);
+        if (!string.IsNullOrEmpty(m.EventContent))
             m.EventContent = _masker.Mask(m.EventTypeId, m.EventContent);
-        return m;
     }
 
-    public EventDetails? Redact(EventDetails? details)
+    private void Scrub(Event e, IReadOnlyCollection<string>? values)
     {
-        Redact(details?.FailedMessage);
-        Redact(details?.OriginatingMessage);
-        return details;
+        e.DeadLetterReason = _scrubber.ScrubText(e.DeadLetterReason, values);
+        e.DeadLetterErrorDescription = _scrubber.ScrubText(e.DeadLetterErrorDescription, values);
+        e.Reason = _scrubber.ScrubText(e.Reason, values);
+        if (e.MessageContent?.ErrorContent is not { } error) return;
+        error.ErrorText = _scrubber.ScrubText(error.ErrorText, values);
+        error.ErrorType = _scrubber.ScrubText(error.ErrorType, values);
+        error.ExceptionSource = _scrubber.ScrubText(error.ExceptionSource, values);
+        error.ExceptionStackTrace = _scrubber.ScrubStackTrace(error.ExceptionStackTrace, values);
     }
 
-    public EventLogEntry Redact(EventLogEntry log)
+    private void Scrub(MessageErrorContent? error, IReadOnlyCollection<string>? values)
     {
-        if (!string.IsNullOrEmpty(log.Payload))
-            log.Payload = _masker.Mask(log.EventType, log.Payload);
-        return log;
+        if (error is null) return;
+        error.ErrorText = _scrubber.ScrubText(error.ErrorText, values);
+        error.ErrorType = _scrubber.ScrubText(error.ErrorType, values);
+        error.ExceptionSource = _scrubber.ScrubText(error.ExceptionSource, values);
+        error.ExceptionStackTrace = _scrubber.ScrubStackTrace(error.ExceptionStackTrace, values);
     }
+
+    private static ErrorTextSubject Subject(Event e) => new(e.EndpointId, e.EventId, e.EventTypeId);
+
+    private static ErrorTextSubject Subject(Message m) => new(m.EndpointId, m.EventId, m.EventTypeId);
+
+    // Most rows of a list have no error, and those need no read.
+    private static bool HasErrorText(Event e) =>
+        AnyText(e.DeadLetterReason, e.DeadLetterErrorDescription, e.Reason, e.MessageContent?.ErrorContent?.ErrorText,
+            e.MessageContent?.ErrorContent?.ErrorType, e.MessageContent?.ErrorContent?.ExceptionSource, e.MessageContent?.ErrorContent?.ExceptionStackTrace);
+
+    private static bool HasErrorText(Message m) =>
+        AnyText(m.ErrorContent?.ErrorText, m.ErrorContent?.ErrorType, m.ErrorContent?.ExceptionSource, m.ErrorContent?.ExceptionStackTrace);
+
+    private static bool AnyText(params string?[] texts) => texts.Any(text => !string.IsNullOrWhiteSpace(text));
 
     public static EndpointSubscription RedactSubscription(EndpointSubscription subscription)
     {

@@ -234,7 +234,7 @@ public class WorklistToolsTests
         // The real Insights service; its site-Reader check is denied, which the worklist must not need.
         var insights = new FailedInsightsService(store, store, FailedInsightsServiceTests.NewCache(),
             new FailedInsightsServiceTests.Authorization(siteReader: false), new FailedInsightsServiceTests.FakeEnrichment { IsEnabled = false },
-            Options.Create(new FailedInsightsOptions()));
+            PayloadRedactionTests.NewRedaction(), Options.Create(new FailedInsightsOptions()));
 
         return await McpTestHost.StartLocalDevelopmentAsync(services =>
         {

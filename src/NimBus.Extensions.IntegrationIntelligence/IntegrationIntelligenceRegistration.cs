@@ -66,6 +66,8 @@ public static class IntegrationIntelligenceRegistration
         var readable = options.Enabled && bindingErrors.Count == 0 && hasStorage && hasHostAdapter;
         var recordable = readable && validationErrors.Length == 0;
         services.AddSingleton(options);
+        // In every mode: the WebApp scrubs error text with it too.
+        services.AddSingleton(_ => new IntelligenceDataRedactor(options));
         services.AddSingleton(new IntegrationIntelligenceActivation(options.Enabled, validationErrors) { Readable = readable, Recordable = recordable });
         services.AddControllers().ConfigureApplicationPartManager(manager =>
             manager.FeatureProviders.Add(new IntegrationIntelligenceFeatureProvider(options.Enabled, readable, hasHostAdapter)));
@@ -113,7 +115,6 @@ public static class IntegrationIntelligenceRegistration
         }
 
         // Recordable mode: evidence for agents, and recording.
-        services.AddSingleton(_ => new IntelligenceDataRedactor(options));
         services.AddScoped(sp => new FailureEvidenceBuilder(
             sp.GetRequiredService<NimBus.MessageStore.Abstractions.IMessageTrackingStore>(),
             sp.GetRequiredService<NimBus.Core.Messages.PII.IEventJsonMasker>(),

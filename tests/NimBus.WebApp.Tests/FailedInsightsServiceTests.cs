@@ -643,12 +643,13 @@ public sealed partial class FailedInsightsServiceTests
     internal static FailedInsightsService Service(InMemoryMessageStore store, IInsightsEnrichmentSource enrichment, IStoreResultCache? cache = null,
         IEndpointAuthorizationService? authorization = null, FailedInsightsOptions? options = null, TimeProvider? clock = null)
         => new(store, store, cache ?? NewCache(), authorization ?? new Authorization(true), enrichment,
+            new PayloadRedaction(NimBus.Core.Messages.PII.NullEventJsonMasker.Instance),
             Options.Create(options ?? new FailedInsightsOptions()), clock ?? new FixedClock(Now));
 
     /// <summary>A MetricsImplementation wired to a real FailedInsightsService with intelligence off.</summary>
     internal static MetricsImplementation Metrics(InMemoryMessageStore store, IStoreResultCache cache, IEndpointAuthorizationService authorization)
         => new(store, cache, authorization, new FailedInsightsService(store, store, cache, authorization,
-            new FakeEnrichment { IsEnabled = false }, Options.Create(new FailedInsightsOptions())));
+            new FakeEnrichment { IsEnabled = false }, PayloadRedactionTests.NewRedaction(), Options.Create(new FailedInsightsOptions())));
 
     private static async Task<FailedInsightsOverview> Build(InMemoryMessageStore store, IInsightsEnrichmentSource enrichment, string? endpointId = null,
         IStoreResultCache? cache = null, FailedInsightsOptions? options = null, bool enrich = true, bool refresh = false)

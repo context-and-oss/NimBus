@@ -40,7 +40,7 @@ public class MessageImplementation : IMessageApiController
 
         var messages = result.Messages.Select(Mapper.MessageFromMessageEntity).ToList();
         if (!await _authorizationService.CanReadPiiAsync())
-            messages.ForEach(m => _payloadRedaction.Redact(m));
+            await _payloadRedaction.RedactAsync(messages, _messageStore);
 
         return new MessageSearchResponse
         {
