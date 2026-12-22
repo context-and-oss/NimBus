@@ -16,7 +16,7 @@ namespace NimBus.WebApp;
 /// build — MVC discovers its controllers whether or not Identity is wired in.
 /// Those controllers take SignInManager/UserManager, which only
 /// AddNimBusIdentity registers, so on an Entra-only (or auth-less) deployment
-/// GET /api/auth/me answered 500 "Unable to resolve service for type
+/// GET /api/v1/auth/me answered 500 "Unable to resolve service for type
 /// SignInManager&lt;NimBusUser&gt;". The SPA reads a 404 on that route as
 /// "identity is not wired in" and hides the account UI quietly
 /// (sidebar-user-footer.tsx), so dropping the routes is what the client

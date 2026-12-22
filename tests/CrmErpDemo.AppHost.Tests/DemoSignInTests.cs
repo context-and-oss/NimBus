@@ -62,12 +62,31 @@ public sealed class DemoSignInTests
 
         using var login = await client.GetAsync("/account/login");
         Assert.AreEqual(HttpStatusCode.OK, login.StatusCode);
-        using var me = await client.GetAsync("/api/auth/me");
+        using var me = await client.GetAsync("/api/v1/auth/me");
         Assert.AreEqual(HttpStatusCode.OK, me.StatusCode);
         var user = await me.Content.ReadFromJsonAsync<CurrentUser>();
         Assert.IsFalse(user!.IsAuthenticated);
         using var health = await client.GetAsync("/health");
         Assert.AreEqual(HttpStatusCode.OK, health.StatusCode);
+    }
+
+    // The apps' own web UI fallback would answer an unknown auth route with index.html and 200,
+    // which the frontends read as "sign-in is off".
+    [TestMethod]
+    [DataRow("GET", "/api/auth/me", true)]
+    [DataRow("GET", "/api/auth/me", false)]
+    [DataRow("POST", "/api/auth/logout", true)]
+    public async Task An_auth_route_without_the_version_is_a_404_problem_that_names_v1(string method, string path, bool withKey)
+    {
+        await using var app = await StartAsync();
+        using var client = app.GetTestClient();
+        if (withKey) client.DefaultRequestHeaders.Add(DemoSignIn.ServiceKeyHeader, ServiceKey);
+
+        using var response = await client.SendAsync(new HttpRequestMessage(new HttpMethod(method), path));
+
+        Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.AreEqual("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        Assert.Contains("/api/v1/auth", await response.Content.ReadAsStringAsync());
     }
 
     [TestMethod]

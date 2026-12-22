@@ -11,7 +11,7 @@ namespace NimBus.Extensions.Identity.Controllers;
 /// for non-SPA contexts; this controller is the SPA-friendly counterpart.
 /// </summary>
 [ApiController]
-[Route("api/auth")]
+[Route("api/v1/auth")]
 public class AuthApiController : ControllerBase
 {
     private readonly SignInManager<NimBusUser> _signInManager;
