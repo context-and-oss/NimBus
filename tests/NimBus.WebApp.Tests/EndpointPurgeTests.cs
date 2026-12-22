@@ -67,16 +67,150 @@ public sealed class EndpointPurgeTests
         Assert.IsFalse(audit.Types.Contains(MessageAuditType.PurgeMessages));
     }
 
+    [TestMethod]
+    [DataRow("prod", "Environment=prod")]
+    [DataRow("production", "Environment=production")]
+    [DataRow("Production", "Environment=Production")]
+    [DataRow("prd", "Environment=prd")]
+    [DataRow(" PRD ", "Environment=PRD")]
+    [DataRow("live", "Environment=live")]
+    [DataRow("stag", "Environment=stag")]
+    [DataRow("staging", "Environment=staging")]
+    [DataRow("stg", "Environment=stg")]
+    [DataRow("prod-eu", "Environment=prod-eu")]
+    [DataRow("test", "Environment=test")]
+    [DataRow("qa", "Environment=qa")]
+    [DataRow("local", "Environment=local")]
+    [DataRow("sbdev", "Environment=sbdev")]
+    [DataRow("custom", "Environment=custom")]
+    [DataRow("", "Environment=(missing)")]
+    [DataRow("   ", "Environment=(missing)")]
+    public async Task Endpoint_owner_is_blocked_from_purging_outside_development_environments(
+        string environment, string expectedAuditData)
+    {
+        var serviceBus = new FakeServiceBusManagement();
+        var rebuilder = new OrderRecordingRebuilder(serviceBus);
+        var audit = new RecordingAuditLogService();
+        var store = await SeedStoreAsync("ep-1");
+        var sut = CreateSut(serviceBus, rebuilder, "ep-1", audit, environment: environment, isSiteOwner: false, store: store);
+
+        var result = await sut.PostEndpointPurgeAsync("ep-1");
+
+        Assert.IsInstanceOfType<NotFoundObjectResult>(result);
+        Assert.IsNotNull(await store.GetEvent("ep-1", "evt-1"), "Blocked purge must leave stored tracking records intact.");
+        Assert.IsEmpty(serviceBus.DeletedSubscriptions, "Purge must not delete the subscription when blocked by the environment guard.");
+        Assert.IsEmpty(rebuilder.Rebuilt);
+        Assert.HasCount(1, audit.Entries);
+        Assert.AreEqual(MessageAuditType.PurgeMessages, audit.Entries[0].Type);
+        Assert.IsTrue(audit.Entries[0].AccessDenied);
+        Assert.AreEqual("ep-1", audit.Entries[0].EndpointId);
+        Assert.AreEqual(expectedAuditData, audit.Entries[0].Data);
+    }
+
+    [TestMethod]
+    public async Task Endpoint_owner_is_blocked_without_throwing_when_environment_is_missing()
+    {
+        var serviceBus = new FakeServiceBusManagement();
+        var rebuilder = new OrderRecordingRebuilder(serviceBus);
+        var audit = new RecordingAuditLogService();
+        var store = await SeedStoreAsync("ep-1");
+        var sut = CreateSut(serviceBus, rebuilder, "ep-1", audit, environment: null, isSiteOwner: false, store: store);
+
+        var result = await sut.PostEndpointPurgeAsync("ep-1");
+
+        Assert.IsInstanceOfType<NotFoundObjectResult>(result);
+        Assert.IsNotNull(await store.GetEvent("ep-1", "evt-1"), "Blocked purge must leave stored tracking records intact.");
+        Assert.IsEmpty(serviceBus.DeletedSubscriptions, "Purge must fail closed when Environment is not configured.");
+        Assert.IsEmpty(rebuilder.Rebuilt);
+        Assert.HasCount(1, audit.Entries);
+        Assert.AreEqual(MessageAuditType.PurgeMessages, audit.Entries[0].Type);
+        Assert.IsTrue(audit.Entries[0].AccessDenied);
+        Assert.AreEqual("ep-1", audit.Entries[0].EndpointId);
+        Assert.AreEqual("Environment=(missing)", audit.Entries[0].Data);
+    }
+
+    [TestMethod]
+    [DataRow("dev")]
+    [DataRow("DEV")]
+    [DataRow(" dev ")]
+    [DataRow("development")]
+    [DataRow("Development")]
+    [DataRow("  Development  ")]
+    public async Task Endpoint_owner_can_purge_in_development_environments(string environment)
+    {
+        var serviceBus = new FakeServiceBusManagement();
+        var rebuilder = new OrderRecordingRebuilder(serviceBus);
+        var audit = new RecordingAuditLogService();
+        var store = await SeedStoreAsync("ep-1");
+        var sut = CreateSut(serviceBus, rebuilder, "ep-1", audit, environment: environment, isSiteOwner: false, store: store);
+
+        var result = await sut.PostEndpointPurgeAsync("ep-1");
+
+        Assert.IsInstanceOfType<OkObjectResult>(result);
+        Assert.IsNull(await store.GetEvent("ep-1", "evt-1"), "Allowed purge must delete stored tracking records.");
+        CollectionAssert.AreEqual(new[] { ("ep-1", "ep-1") }, serviceBus.DeletedSubscriptions);
+        Assert.HasCount(1, rebuilder.Rebuilt);
+        Assert.HasCount(1, audit.Entries);
+        Assert.AreEqual(MessageAuditType.PurgeMessages, audit.Entries[0].Type);
+        Assert.IsFalse(audit.Entries[0].AccessDenied);
+    }
+
+    [TestMethod]
+    [DataRow("production")]
+    [DataRow("prd")]
+    [DataRow("live")]
+    [DataRow("staging")]
+    [DataRow(null)]
+    public async Task Site_owner_can_purge_in_protected_and_missing_environments(string? environment)
+    {
+        var serviceBus = new FakeServiceBusManagement();
+        var rebuilder = new OrderRecordingRebuilder(serviceBus);
+        var audit = new RecordingAuditLogService();
+        var store = await SeedStoreAsync("ep-1");
+        var sut = CreateSut(serviceBus, rebuilder, "ep-1", audit, environment: environment, isSiteOwner: true, store: store);
+
+        var result = await sut.PostEndpointPurgeAsync("ep-1");
+
+        Assert.IsInstanceOfType<OkObjectResult>(result);
+        Assert.IsNull(await store.GetEvent("ep-1", "evt-1"));
+        CollectionAssert.AreEqual(new[] { ("ep-1", "ep-1") }, serviceBus.DeletedSubscriptions);
+        Assert.HasCount(1, rebuilder.Rebuilt);
+        Assert.HasCount(1, audit.Entries);
+        Assert.AreEqual(MessageAuditType.PurgeMessages, audit.Entries[0].Type);
+        Assert.IsFalse(audit.Entries[0].AccessDenied);
+    }
+
+    private static async Task<InMemoryMessageStore> SeedStoreAsync(string endpointId)
+    {
+        var store = new InMemoryMessageStore();
+        await store.UploadPendingMessage("evt-1", "sess-1", endpointId, new UnresolvedEvent
+        {
+            EventId = "evt-1",
+            SessionId = "sess-1",
+            EndpointId = endpointId,
+        });
+        return store;
+    }
+
     private static EndpointImplementation CreateSut(
         FakeServiceBusManagement serviceBus,
         ITopologyRebuilder rebuilder,
         string endpointId,
-        RecordingAuditLogService? audit = null)
+        RecordingAuditLogService? audit = null,
+        string? environment = "dev",
+        bool isSiteOwner = true,
+        InMemoryMessageStore? store = null)
     {
+        var settings = new Dictionary<string, string?>();
+        if (environment is not null)
+        {
+            settings["Environment"] = environment;
+        }
+
         var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["Environment"] = "dev" })
+            .AddInMemoryCollection(settings)
             .Build();
-        var store = new InMemoryMessageStore();
+        store ??= new InMemoryMessageStore();
         var httpContext = new DefaultHttpContext
         {
             RequestServices = new ServiceCollection().AddSingleton(rebuilder).BuildServiceProvider(),
@@ -90,7 +224,7 @@ public sealed class EndpointPurgeTests
             store,
             store,
             serviceBus,
-            new OwnerAuthorizationService(),
+            new OwnerAuthorizationService(isSiteOwner),
             NullLogger<EndpointImplementation>.Instance,
             audit ?? new RecordingAuditLogService(),
             new StoreResultCache(new MemoryCache(new MemoryCacheOptions())),
@@ -113,6 +247,7 @@ public sealed class EndpointPurgeTests
     private sealed class RecordingAuditLogService : IAuditLogService
     {
         public List<MessageAuditType> Types { get; } = new();
+        public List<(MessageAuditType Type, bool AccessDenied, string? EndpointId, string? Data)> Entries { get; } = new();
 
         public Task LogAuditAsync(
             MessageAuditType type, HttpContext context, bool accessDenied = false, string? data = null,
@@ -120,18 +255,24 @@ public sealed class EndpointPurgeTests
             string? auditorNameOverride = null, CancellationToken cancellationToken = default)
         {
             Types.Add(type);
+            Entries.Add((type, accessDenied, endpointId, data));
             return Task.CompletedTask;
         }
     }
 
-    private sealed class OwnerAuthorizationService : IEndpointAuthorizationService
+    private sealed class OwnerAuthorizationService(bool isSiteOwner) : IEndpointAuthorizationService
     {
-        public Task<bool> HasRoleAsync(AccessRole required, string? endpointId = null) => Task.FromResult(true);
+        public Task<bool> HasRoleAsync(AccessRole required, string? endpointId = null) =>
+            Task.FromResult(endpointId is not null || isSiteOwner);
 
         public Task<bool> CanReadPiiAsync() => Task.FromResult(true);
 
         public Task<CurrentUserAccess> GetCurrentUserAccessAsync() =>
-            Task.FromResult(new CurrentUserAccess { SiteRole = AccessRole.Owner, IsPiiReader = true });
+            Task.FromResult(new CurrentUserAccess
+            {
+                SiteRole = isSiteOwner ? AccessRole.Owner : AccessRole.None,
+                IsPiiReader = true,
+            });
 
         public string GetCurrentUserName() => "test-user";
     }
