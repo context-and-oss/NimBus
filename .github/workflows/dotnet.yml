@@ -15,6 +15,14 @@ on:
   merge_group:
   workflow_dispatch:
 
+env:
+  # The one test project that solution-tests leaves out and emulator-tests runs. Both jobs read
+  # it from here, so what one leaves out is always what the other runs.
+  EMULATOR_TEST_PROJECT: tests/NimBus.ServiceBusEmulator.Tests/NimBus.ServiceBusEmulator.Tests.csproj
+
+# The jobs run in parallel. The last one, "ci", is the required check and fails unless every job
+# it needs succeeded: a new job that must block a merge has to be added to its "needs" and to
+# the list it checks.
 jobs:
   # Compiles and lints the deployment templates (deploy/bicep) and the sample .bicepparam
   # files. bicepconfig.json sets the linter rules to error and the script fails on compiler
@@ -31,10 +39,74 @@ jobs:
     - name: Build and lint the templates and parameter files
       run: .github/scripts/validate-bicep.sh "$HOME/.azure/bin/bicep"
 
-  build:
-    # The context-and-oss org ruleset requires a status check named exactly "ci".
-    name: ci
+  frontend-tests:
+    name: frontend-tests
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - name: Setup Node.js
+      uses: actions/setup-node@v7
+      with:
+        node-version: 22
+        cache: npm
+        cache-dependency-path: src/NimBus.WebApp/ClientApp/package-lock.json
+    - name: WebApp client tests
+      id: frontend-test
+      # The ClientApp's Vitest suite. The generated API client (src/api-client/index.ts) is
+      # committed, so the tests do not need the NSwag step of the .NET build. test:ci writes
+      # only a junit file, so the default reporter is added to print the results, and any
+      # failure, in the job log.
+      run: |
+        npm --prefix src/NimBus.WebApp/ClientApp ci
+        npm --prefix src/NimBus.WebApp/ClientApp run test:ci -- --reporter=default
+    - name: Frontend test summary
+      # Writes the Vitest JUnit counts and each failed test's name to the job summary page.
+      if: ${{ !cancelled() && (steps.frontend-test.outcome == 'success' || steps.frontend-test.outcome == 'failure') }}
+      run: python3 .github/scripts/junit-summary.py "Frontend tests (Vitest)" src/NimBus.WebApp/ClientApp/test-results.xml >> "$GITHUB_STEP_SUMMARY"
+    - name: Upload frontend test results
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: frontend-test-results
+        path: src/NimBus.WebApp/ClientApp/test-results.xml
+        if-no-files-found: ignore
 
+  # The Service Bus emulator suite takes over five minutes, part of it waiting out the production
+  # retry backoff, and needs no service container.
+  emulator-tests:
+    name: emulator-tests
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
+      with:
+        global-json-file: global.json
+    - name: Restore dependencies
+      # In Release for the NuGet audit, as in solution-tests.
+      run: dotnet restore "$EMULATOR_TEST_PROJECT" -p:Configuration=Release
+    - name: Build
+      run: dotnet build "$EMULATOR_TEST_PROJECT" --no-restore --configuration Release
+    - name: Test
+      run: |
+        dotnet test "$EMULATOR_TEST_PROJECT" --no-build --configuration Release --verbosity normal \
+          --logger trx --results-directory TestResults \
+          --collect "Code Coverage;Format=cobertura"
+    - name: The emulator tests must have run
+      run: .github/scripts/check-test-projects-ran.sh TestResults --only "$EMULATOR_TEST_PROJECT"
+    - name: Upload coverage data
+      if: ${{ !cancelled() }}
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        name: cobertura-emulator-tests
+        path: TestResults/**/*.cobertura.xml
+        if-no-files-found: ignore
+        retention-days: 1
+
+  # Builds the whole solution and runs every other test project, with the stores they need.
+  solution-tests:
+    name: solution-tests
     runs-on: ubuntu-latest
 
     services:
@@ -103,28 +175,10 @@ jobs:
         node-version: 22
         cache: npm
         cache-dependency-path: src/NimBus.WebApp/ClientApp/package-lock.json
-    - name: WebApp client tests
-      id: frontend-test
-      # The ClientApp's Vitest suite. It runs in this job, not its own, so the required "ci"
-      # check covers it, and before the .NET build so a frontend failure shows up in minutes.
-      # The generated API client (src/api-client/index.ts) is committed, so the tests do not
-      # need the NSwag step of the build. The .NET build's own npm install then finds the
-      # clean npm ci tree already in place. test:ci writes only a junit file, so the default
-      # reporter is added to print the results, and any failure, in the job log.
-      run: |
-        npm --prefix src/NimBus.WebApp/ClientApp ci
-        npm --prefix src/NimBus.WebApp/ClientApp run test:ci -- --reporter=default
-    - name: Frontend test summary
-      # Writes the Vitest JUnit counts and each failed test's name to the job summary page.
-      if: ${{ !cancelled() && (steps.frontend-test.outcome == 'success' || steps.frontend-test.outcome == 'failure') }}
-      run: python3 .github/scripts/junit-summary.py "Frontend tests (Vitest)" src/NimBus.WebApp/ClientApp/test-results.xml >> "$GITHUB_STEP_SUMMARY"
-    - name: Upload frontend test results
-      if: always()
-      uses: actions/upload-artifact@v7
-      with:
-        name: frontend-test-results
-        path: src/NimBus.WebApp/ClientApp/test-results.xml
-        if-no-files-found: ignore
+    - name: Install the ClientApp packages
+      # A clean install from the lockfile for the ClientApp build inside the .NET build. With it in
+      # place MSBuild skips the WebApp's own "npm install", which could rewrite a stale lockfile.
+      run: npm --prefix src/NimBus.WebApp/ClientApp ci
     - name: Restore dependencies
       # Restore in Release: NuGet audit findings (NU1901-NU1904) are raised during
       # restore and are only promoted to errors under Release's TreatWarningsAsErrors.
@@ -143,35 +197,35 @@ jobs:
       run: |
         timeout 300 bash -c 'until curl -sf http://localhost:8080/ready >/dev/null \
           || curl -sfk https://localhost:8080/ready >/dev/null; do sleep 5; done'
+    - name: Leave the emulator tests to their own job
+      # By project, on a copy of the solution, so every other project in it is tested here
+      # without a list to maintain. "dotnet sln remove" also succeeds when it finds nothing to
+      # remove, so compare what the two solutions list.
+      run: |
+        cp src/NimBus.slnx src/NimBus.ci-tests.slnx
+        dotnet sln src/NimBus.ci-tests.slnx remove "$EMULATOR_TEST_PROJECT"
+        projects() { dotnet sln "$1" list | tr '\\' '/' | sort; }
+        removed=$(comm -3 <(projects src/NimBus.slnx) <(projects src/NimBus.ci-tests.slnx))
+        if [ "$removed" != "../$EMULATOR_TEST_PROJECT" ]; then
+          echo "::error::Expected to leave out only $EMULATOR_TEST_PROJECT, but left out: ${removed:-nothing}"
+          exit 1
+        fi
     - name: Test
       run: |
-        dotnet test src/NimBus.slnx --no-build --configuration Release --verbosity normal \
+        dotnet test src/NimBus.ci-tests.slnx --no-build --configuration Release --verbosity normal \
           --logger trx --results-directory TestResults \
           --collect "Code Coverage;Format=cobertura"
-    - name: Resolver and SDK coverage report
-      # Informational, not a gate (issue #136): merges the Cobertura files every test
-      # project wrote — Resolver and SDK code is exercised from several of them — and
-      # publishes the Resolver/SDK summary to the job page plus the full report as an
-      # artifact.
-      if: always()
-      continue-on-error: true
-      run: |
-        dotnet tool install dotnet-reportgenerator-globaltool --version 5.5.11 --tool-path .tools
-        .tools/reportgenerator \
-          -reports:"TestResults/**/*.cobertura.xml" \
-          -targetdir:CoverageReport \
-          -reporttypes:"MarkdownSummaryGithub;HtmlInline" \
-          "-assemblyfilters:+NimBus.Resolver;+NimBus.SDK" \
-          "-filefilters:-*.g.cs"
-        cat CoverageReport/SummaryGithub.md >> "$GITHUB_STEP_SUMMARY"
-    - name: Upload coverage report
-      if: always()
+    - name: Every other test project must have run
+      run: .github/scripts/check-test-projects-ran.sh TestResults --all-except "$EMULATOR_TEST_PROJECT"
+    - name: Upload coverage data
+      if: ${{ !cancelled() }}
       continue-on-error: true
       uses: actions/upload-artifact@v7
       with:
-        name: coverage-resolver-sdk
-        path: CoverageReport
+        name: cobertura-solution-tests
+        path: TestResults/**/*.cobertura.xml
         if-no-files-found: ignore
+        retention-days: 1
     - name: Cosmos DB conformance must not skip
       # The evidence gate for the Cosmos provider: a suite that skips itself reports green
       # without having conformed to anything. It reads the trx the run above already
@@ -252,3 +306,81 @@ jobs:
           fi
         done
         exit $failed
+
+  # Informational, not a gate (issue #136), so "ci" does not need it: merges the Cobertura files
+  # every test project wrote — Resolver and SDK code is exercised from several of them — and
+  # publishes the Resolver/SDK summary to the run page plus the full report as an artifact.
+  coverage:
+    name: coverage
+    needs: [emulator-tests, solution-tests]
+    if: ${{ !cancelled() }}
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    steps:
+    # The report shows the source lines.
+    - uses: actions/checkout@v7
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
+      with:
+        global-json-file: global.json
+    # By name and into a folder each: a pattern that matches only one artifact unpacks it without
+    # its folder, and the check below could not tell which one is missing.
+    - name: Download the coverage data of emulator-tests
+      continue-on-error: true
+      uses: actions/download-artifact@v8
+      with:
+        name: cobertura-emulator-tests
+        path: TestResults/emulator-tests
+    - name: Download the coverage data of solution-tests
+      continue-on-error: true
+      uses: actions/download-artifact@v8
+      with:
+        name: cobertura-solution-tests
+        path: TestResults/solution-tests
+    - name: Resolver and SDK coverage report
+      continue-on-error: true
+      # Data can be missing when a test job failed early or an upload did, or because it expired
+      # before a rerun. The report is then too low, so it says so.
+      run: |
+        for job in emulator-tests solution-tests; do
+          if [ -z "$(find "TestResults/$job" -name '*.cobertura.xml' -print -quit 2>/dev/null)" ]; then
+            echo "::warning::No coverage data from $job; the Resolver and SDK coverage report is incomplete."
+            echo "> **Incomplete:** no coverage data from \`$job\`, so the numbers below are too low." >> "$GITHUB_STEP_SUMMARY"
+          fi
+        done
+        dotnet tool install dotnet-reportgenerator-globaltool --version 5.5.11 --tool-path .tools
+        .tools/reportgenerator \
+          -reports:"TestResults/**/*.cobertura.xml" \
+          -targetdir:CoverageReport \
+          -reporttypes:"MarkdownSummaryGithub;HtmlInline" \
+          "-assemblyfilters:+NimBus.Resolver;+NimBus.SDK" \
+          "-filefilters:-*.g.cs"
+        cat CoverageReport/SummaryGithub.md >> "$GITHUB_STEP_SUMMARY"
+    - name: Upload coverage report
+      if: ${{ !cancelled() }}
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        name: coverage-resolver-sdk
+        path: CoverageReport
+        if-no-files-found: ignore
+
+  ci:
+    # The context-and-oss org ruleset requires a status check named exactly "ci". GitHub counts a
+    # required check whose job was skipped as passed, and a job is skipped when one it needs
+    # fails, so this one always runs and accepts nothing but success.
+    name: ci
+    needs: [frontend-tests, emulator-tests, solution-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+    - name: Every needed job must have succeeded
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+      run: |
+        jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+        jq -e '(keys == ["emulator-tests", "frontend-tests", "solution-tests"])
+          and all(.[]; .result == "success")' <<<"$NEEDS" >/dev/null || {
+          echo "::error::A needed job is missing, failed, was cancelled or was skipped."
+          exit 1
+        }

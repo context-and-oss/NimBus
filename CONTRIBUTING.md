@@ -43,7 +43,7 @@ aspire run
 dotnet run --project src/NimBus.AppHost
 ```
 
-CI (`.github/workflows/dotnet.yml`) runs `restore` → `build --configuration Release` → `test` on every PR to `master`, including the SQL Server message-store conformance suite in a service container. **Reproduce failures locally by building Release**, since that's where compiler warnings become errors:
+CI (`.github/workflows/dotnet.yml`) runs `restore` → `build --configuration Release` → `test` on every PR to `master`, including the SQL Server and Cosmos DB message-store conformance suites in service containers. The ClientApp tests, the Service Bus emulator tests and all other .NET tests run in parallel jobs; the required check `ci` passes only when all of them succeed. Give each test project a folder of its own and add it to `src/NimBus.slnx`: CI tells by the folder whether a project's tests ran, and fails when they did not. **Reproduce failures locally by building Release**, since that's where compiler warnings become errors:
 
 ```bash
 dotnet build src/NimBus.slnx --configuration Release
