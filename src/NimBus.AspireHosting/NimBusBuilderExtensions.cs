@@ -19,7 +19,7 @@ namespace Aspire.Hosting;
 /// var nimbus = builder.AddNimBus&lt;AcmePlatform&gt;("nimbus")
 ///     .WithMcp();
 ///
-/// nimbus.AddEndpoint("billing", "../Acme.Billing/Acme.Billing.csproj");
+/// nimbus.AddEndpoint("billing", "../Acme.Billing/Acme.Billing.csproj", o =&gt; o.Endpoint(nameof(BillingEndpoint)));
 /// </code>
 /// </example>
 /// <remarks>
@@ -32,7 +32,7 @@ namespace Aspire.Hosting;
 /// SQL container and tool-exec resources are skipped; instead <c>AddNimBus</c> hooks into Aspire 17's
 /// deployment pipeline to deploy the NimBus platform via <c>nb setup</c> and binds the platform's
 /// Azure Service Bus namespace as an existing resource so endpoints deploy to Azure Container Apps
-/// with Managed Identity and least-privilege Service Bus RBAC.
+/// with Managed Identity and Service Bus roles on their own topic and subscriptions only.
 /// </remarks>
 public static partial class NimBusBuilderExtensions
 {
@@ -108,6 +108,7 @@ public static partial class NimBusBuilderExtensions
             resource.RefreshExistingServiceBusAnnotation();
 
             NimBusDeploymentPipeline.Attach(nimbus);
+            NimBusEndpointRoles.Attach(resource);
             return nimbus;
         }
 
@@ -557,8 +558,15 @@ public static partial class NimBusBuilderExtensions
     /// <param name="nimbus">The NimBus stack.</param>
     /// <param name="name">The resource name.</param>
     /// <param name="projectPath">The project file, absolute or relative to the AppHost directory.</param>
-    /// <param name="configure">Optional extras, such as <see cref="NimBusReferenceOptions.Database"/>.</param>
+    /// <param name="configure">
+    /// The endpoint the project hosts (<see cref="NimBusReferenceOptions.Endpoint"/>), which a deployment
+    /// to Azure Service Bus needs, and extras such as <see cref="NimBusReferenceOptions.Database"/>.
+    /// </param>
     /// <returns>The endpoint project.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The endpoint asks for the database and the store is Cosmos DB, or in publish/deploy mode it names
+    /// no endpoint while the stack uses Azure Service Bus.
+    /// </exception>
     public static IResourceBuilder<DotnetProjectResource> AddEndpoint(
         this IResourceBuilder<NimBusResource> nimbus,
         string name,
@@ -570,7 +578,7 @@ public static partial class NimBusBuilderExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(projectPath);
 
         // Check before the project is added, so a rejected endpoint leaves nothing behind.
-        var options = ReferenceOptions(nimbus.Resource, configure);
+        var options = ReferenceOptions(nimbus.Resource, name, hosted: [], configure);
         return Connect(nimbus.ApplicationBuilder.AddDotnetProject(name, projectPath), nimbus.Resource, options);
     }
 
@@ -583,9 +591,15 @@ public static partial class NimBusBuilderExtensions
     /// <typeparam name="T">The endpoint's resource type: a project, Functions project, container or executable.</typeparam>
     /// <param name="builder">The endpoint.</param>
     /// <param name="nimbus">The NimBus stack.</param>
-    /// <param name="configure">Optional extras, such as <see cref="NimBusReferenceOptions.Database"/>.</param>
+    /// <param name="configure">
+    /// The endpoint the app hosts (<see cref="NimBusReferenceOptions.Endpoint"/>), which a deployment to
+    /// Azure Service Bus needs, and extras such as <see cref="NimBusReferenceOptions.Database"/>.
+    /// </param>
     /// <returns>The endpoint, for chaining.</returns>
-    /// <exception cref="InvalidOperationException">The endpoint asks for the database and the store is Cosmos DB.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The endpoint asks for the database and the store is Cosmos DB, or in publish/deploy mode it names
+    /// no endpoint while the stack uses Azure Service Bus.
+    /// </exception>
     public static IResourceBuilder<T> WithReference<T>(
         this IResourceBuilder<T> builder,
         IResourceBuilder<NimBusResource> nimbus,
@@ -595,16 +609,23 @@ public static partial class NimBusBuilderExtensions
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(nimbus);
 
-        return Connect(builder, nimbus.Resource, ReferenceOptions(nimbus.Resource, configure));
+        var hosted = nimbus.Resource.EndpointIds.GetValueOrDefault(builder.Resource, []);
+        return Connect(builder, nimbus.Resource, ReferenceOptions(nimbus.Resource, builder.Resource.Name, hosted, configure));
     }
 
     /// <summary>Builds an endpoint's options and checks the stack can give it what they ask for.</summary>
-    private static NimBusReferenceOptions ReferenceOptions(NimBusResource resource, Action<NimBusReferenceOptions>? configure)
+    private static NimBusReferenceOptions ReferenceOptions(
+        NimBusResource resource,
+        string appName,
+        IReadOnlyList<string> hosted,
+        Action<NimBusReferenceOptions>? configure)
     {
         var options = new NimBusReferenceOptions();
         configure?.Invoke(options);
         if (options.IncludesDatabase)
             resource.EnsureValid(databaseConsumers: resource.DatabaseConsumers + 1);
+        if (resource is { IsPublishMode: true, AzureServiceBus: not null })
+            NimBusResource.EnsureNamesEndpoint(appName, [.. hosted, .. options.EndpointIds]);
 
         return options;
     }
@@ -614,6 +635,9 @@ public static partial class NimBusBuilderExtensions
     {
         if (resource.IsPublishMode)
         {
+            resource.EndpointIds[builder.Resource] = resource.EndpointIds.GetValueOrDefault(builder.Resource, [])
+                .Union(options.EndpointIds, StringComparer.OrdinalIgnoreCase)
+                .ToList();
             resource.WirePublishEndpointServiceBus(builder.Resource);
             builder.WithReferenceRelationship(resource);
             resource.Dependents.Add(builder.Resource);

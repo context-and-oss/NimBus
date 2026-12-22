@@ -26,6 +26,23 @@ public class InitCommandTests
     }
 
     [TestMethod]
+    [DataRow("5.14.0", false)]
+    [DataRow("5.15.0", false)]
+    [DataRow("5.15.1", true)]
+    [DataRow("6.0.0-preview.1", true)]
+    public void Scaffold_starter_names_each_apps_endpoint_when_the_pinned_package_can(string nimbusVersion, bool namesEndpoints)
+    {
+        ProjectScaffolder.Scaffold(new InitOptions(
+            "Acme.Orders", _tempDir, InitMode.Starter, InitCiProvider.GitHub, NimBusVersion: nimbusVersion));
+
+        var appHostProgram = File.ReadAllText(Path.Combine(_tempDir, "src", "Acme.Orders.AppHost", "Program.cs"));
+        Assert.AreEqual(namesEndpoints, appHostProgram.Contains(
+            "\"../Acme.Orders.Publisher/Acme.Orders.Publisher.csproj\", o => o.Endpoint(\"StorefrontEndpoint\"))", StringComparison.Ordinal));
+        Assert.AreEqual(namesEndpoints, appHostProgram.Contains(
+            "\"../Acme.Orders.Subscriber/Acme.Orders.Subscriber.csproj\", o => o.Endpoint(\"BillingEndpoint\"));", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
     public void Scaffold_starter_creates_contracts_publisher_subscriber_and_addnimbus_apphost()
     {
         var result = ProjectScaffolder.Scaffold(new InitOptions(
@@ -73,6 +90,8 @@ public class InitCommandTests
         Assert.Contains("nimbus.AddEndpoint(\"publisher\"", appHostProgram, StringComparison.Ordinal);
         Assert.Contains(".WithExternalHttpEndpoints()", appHostProgram, StringComparison.Ordinal);
         Assert.Contains("nimbus.AddEndpoint(\"subscriber\"", appHostProgram, StringComparison.Ordinal);
+
+        Assert.DoesNotContain(".Endpoint(", appHostProgram, StringComparison.Ordinal);
 
         var workflow = File.ReadAllText(Path.Combine(_tempDir, ".github", "workflows", "deploy-nimbus.yml"));
         Assert.Contains("--version 5.13.0", workflow, StringComparison.Ordinal);

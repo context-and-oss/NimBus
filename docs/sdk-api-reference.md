@@ -896,6 +896,18 @@ var healthChecks = services.AddHealthChecks()
 healthChecks.AddCosmosDbHealthCheck();  // calls ReadAccountAsync
 ```
 
+An app whose identity holds roles on its own endpoint only cannot read the Resolver's
+subscription, so register the check on the endpoint's own instead:
+
+```csharp
+services.AddHealthChecks()
+    .AddServiceBusHealthCheck(o =>
+    {
+        o.EntityPath = "BillingEndpoint";
+        o.SubscriptionName = "DeferredProcessor";
+    });
+```
+
 The SQL Server provider registers `SqlServerMessageStoreHealthCheck` with
 `AddSqlServerMessageStore()`; add it with `AddCheck<SqlServerMessageStoreHealthCheck>(...)`.
 
