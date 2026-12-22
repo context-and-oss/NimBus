@@ -162,7 +162,13 @@ public partial class Startup
             {
                 Predicate = r => r.Tags.Contains("ready")
             });
-            endpoints.MapHub<GridEventsHub>(Constants.AppEndpoints.GridEventHub);
+            endpoints.MapHub<GridEventsHub>(Constants.AppEndpoints.GridEventHub, options =>
+            {
+                // Close long-lived connections when the backing authentication ticket expires
+                // (e.g. Identity or Entra cookie expiry) so claim-based grants cannot outlive
+                // the session indefinitely.
+                options.CloseOnAuthenticationExpiration = true;
+            });
             endpoints.MapNimBusOperatorMcp();
             endpoints.MapControllers();
             var loginPath = app.ApplicationServices.GetService(

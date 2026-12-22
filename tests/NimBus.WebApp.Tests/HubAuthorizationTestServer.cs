@@ -11,13 +11,17 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using NimBus.Core;
 using NimBus.Extensions.Identity;
+using NimBus.Testing.Conformance;
 using NimBus.WebApp.Constants;
 using NimBus.WebApp.Hubs;
+using NimBus.WebApp.Services;
 
 namespace NimBus.WebApp.Tests;
 
@@ -68,7 +72,14 @@ internal sealed class HubAuthorizationTestServer : IAsyncDisposable
                     services.AddLogging(b => b.SetMinimumLevel(LogLevel.Warning));
                     services.AddRouting();
                     services.AddSignalR();
-                    services.AddSingleton<IGridEventsHubConnectionTracker, GridEventsHubConnectionTracker>();
+                    services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+                    services.AddSingleton<IPlatform>(new StorageHookWebhookKeyTests.FakePlatform("endpoint-1"));
+                    services.AddSingleton<NimBus.MessageStore.Abstractions.IAccessControlStore>(new InMemoryMessageStore());
+                    services.AddSingleton<IAccessControlSnapshotProvider, AccessControlSnapshotProvider>();
+                    services.AddSingleton<IEndpointAccessResolver, EndpointAccessResolver>();
+                    services.AddSingleton<GridEventsHubConnectionRegistry>();
+                    services.AddSingleton<IGridEventsHubConnectionRegistry>(sp => sp.GetRequiredService<GridEventsHubConnectionRegistry>());
+                    services.AddSingleton<IGridEventsHubConnectionTracker>(sp => sp.GetRequiredService<GridEventsHubConnectionRegistry>());
 
                     // Policy scheme picks the stub handler when the
                     // X-Test-Auth header is present, otherwise falls back to
@@ -93,6 +104,7 @@ internal sealed class HubAuthorizationTestServer : IAsyncDisposable
                         .AddScheme<AuthenticationSchemeOptions, StubAuthenticatedHandler>(TestAuthScheme, _ => { });
 
                     services.AddAuthorization();
+                    services.AddNimBusGridEventsHubAuthorization();
                 });
                 web.Configure(app =>
                 {
@@ -176,6 +188,7 @@ internal sealed class HubAuthorizationTestServer : IAsyncDisposable
             {
                 new Claim(ClaimTypes.NameIdentifier, "test-user"),
                 new Claim(ClaimTypes.Name, "Test User"),
+                new Claim("groups", EndpointAuthorizationService.AdminMarkerClaimValue),
             }, Scheme.Name);
             var principal = new ClaimsPrincipal(identity);
             var ticket = new AuthenticationTicket(principal, Scheme.Name);

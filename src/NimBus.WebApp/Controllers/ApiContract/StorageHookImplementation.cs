@@ -27,6 +27,7 @@ public partial class StorageHookImplementation : IStorageHookApiController
     public const string WebhookKeyHeaderName = "X-Webhook-Key";
 
     private readonly IHubContext<GridEventsHub> _hubContext;
+    private readonly IGridEventsHubConnectionTracker _connectionTracker;
     private readonly ILogger<StorageHookImplementation> _logger;
     private readonly IEndpointUpdateBroadcaster _endpointUpdates;
     private readonly IPlatform _platform;
@@ -36,6 +37,7 @@ public partial class StorageHookImplementation : IStorageHookApiController
 
     public StorageHookImplementation(
         IHubContext<GridEventsHub> gridEventsHubContext,
+        IGridEventsHubConnectionTracker connectionTracker,
         ILogger<StorageHookImplementation> logger,
         IEndpointUpdateBroadcaster endpointUpdates,
         IPlatform platform,
@@ -43,12 +45,13 @@ public partial class StorageHookImplementation : IStorageHookApiController
         IHostEnvironment hostEnvironment,
         IConfiguration configuration)
     {
-        _hubContext = gridEventsHubContext;
-        _logger = logger;
-        _endpointUpdates = endpointUpdates;
-        _platform = platform;
-        _httpContextAccessor = httpContextAccessor;
-        _hostEnvironment = hostEnvironment;
+        _hubContext = gridEventsHubContext ?? throw new ArgumentNullException(nameof(gridEventsHubContext));
+        _connectionTracker = connectionTracker ?? throw new ArgumentNullException(nameof(connectionTracker));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _endpointUpdates = endpointUpdates ?? throw new ArgumentNullException(nameof(endpointUpdates));
+        _platform = platform ?? throw new ArgumentNullException(nameof(platform));
+        _httpContextAccessor = httpContextAccessor ?? throw new ArgumentNullException(nameof(httpContextAccessor));
+        _hostEnvironment = hostEnvironment ?? throw new ArgumentNullException(nameof(hostEnvironment));
         _webhookKey = configuration.GetValue<string>("EventGrid:WebhookKey") ?? string.Empty;
     }
 
@@ -84,7 +87,9 @@ public partial class StorageHookImplementation : IStorageHookApiController
         if (!EndpointVerificationService.EndpointExists(_platform, endpointId))
             return new BadRequestResult();
 
-        await _hubContext.Clients.All.SendAsync(Constants.EventSignalNames.HeartbeatUpdate, endpointId);
+        var recipients = _connectionTracker.GetConnectionIdsForEndpoint(endpointId);
+        if (recipients.Count > 0)
+            await _hubContext.Clients.Clients(recipients).SendAsync(Constants.EventSignalNames.HeartbeatUpdate, endpointId);
         return new OkResult();
     }
 
@@ -106,7 +111,9 @@ public partial class StorageHookImplementation : IStorageHookApiController
         if (!string.Equals(serviceId, NimBus.Core.Messages.Constants.ResolverId, StringComparison.OrdinalIgnoreCase))
             return new BadRequestResult();
 
-        await _hubContext.Clients.All.SendAsync(Constants.EventSignalNames.ServiceHealthUpdate, serviceId);
+        var recipients = _connectionTracker.GetSiteReaderConnectionIds();
+        if (recipients.Count > 0)
+            await _hubContext.Clients.Clients(recipients).SendAsync(Constants.EventSignalNames.ServiceHealthUpdate, serviceId);
         return new OkResult();
     }
 
