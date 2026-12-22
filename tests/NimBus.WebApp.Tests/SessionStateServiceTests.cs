@@ -90,6 +90,55 @@ public sealed class SessionStateServiceTests
         Assert.AreEqual("not json", view.StateJson);
     }
 
+    // ───────── State stored by a 5.x subscriber ─────────
+
+    // 5.x writes DeferredSequenceNumbers into every state: the sequence numbers of messages parked
+    // with the Service Bus defer API.
+    private const string LegacyStateJson =
+        "{\"DeferredSequenceNumbers\":[101,102],\"BlockedByEventId\":\"evt-1\",\"BlockedByMessageId\":null," +
+        "\"DeferredCount\":0,\"NextDeferralSequence\":0,\"ReplayedThroughSequence\":null," +
+        "\"DrainRequestedForSequence\":null,\"DrainRequestedAtUtc\":null}";
+
+    [TestMethod]
+    public async Task Get_StateWithLegacyDeferredSequenceNumbers_CountsThem()
+    {
+        _bus.SetState(Endpoint, "s-1", BinaryData.FromString(LegacyStateJson));
+
+        var view = await Sut.GetAsync(Endpoint, "s-1");
+
+        Assert.IsTrue(view.Readable);
+        Assert.AreEqual(2, view.LegacyDeferredCount);
+        Assert.AreEqual(LegacyStateJson, view.StateJson);
+    }
+
+    [TestMethod]
+    public async Task Change_ClearBlock_KeepsTheLegacyDeferredSequenceNumbers()
+    {
+        _bus.SetState(Endpoint, "s-1", BinaryData.FromString(LegacyStateJson));
+
+        var outcome = await Change("s-1", SessionStateChangeRequestAction.ClearBlock);
+
+        Assert.AreEqual(SessionStateChangeStatus.Changed, outcome.Status);
+        Assert.IsFalse(outcome.View!.Blocked);
+        Assert.AreEqual(2, outcome.View.LegacyDeferredCount);
+        StringAssert.Contains(outcome.View.StateJson, "\"DeferredSequenceNumbers\":[101,102]", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task Change_Replace_AcceptsAnEditOfStateWithLegacyDeferredSequenceNumbers()
+    {
+        _bus.SetState(Endpoint, "s-1", BinaryData.FromString(LegacyStateJson));
+
+        var outcome = await Change(
+            "s-1",
+            SessionStateChangeRequestAction.Replace,
+            stateJson: LegacyStateJson.Replace("evt-1", "evt-2", StringComparison.Ordinal));
+
+        Assert.AreEqual(SessionStateChangeStatus.Changed, outcome.Status);
+        Assert.AreEqual("evt-2", outcome.View!.BlockedByEventId);
+        Assert.AreEqual(2, outcome.View.LegacyDeferredCount);
+    }
+
     // ───────── Change ─────────
 
     [TestMethod]

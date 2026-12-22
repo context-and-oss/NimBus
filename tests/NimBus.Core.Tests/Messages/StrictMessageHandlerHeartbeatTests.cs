@@ -303,7 +303,6 @@ public class StrictMessageHandlerHeartbeatTests
         public Task SendDeferralResponse(IMessageContext mc, SessionBlockedException ex, CancellationToken ct = default) { _trace?.Add("response-deferral"); DeferralCalls++; return Task.CompletedTask; }
         public Task SendRetryResponse(IMessageContext mc, int delay, CancellationToken ct = default) => Task.CompletedTask;
         public Task SendUnsupportedResponse(IMessageContext mc, CancellationToken ct = default) { UnsupportedCalls++; return Task.CompletedTask; }
-        public Task SendContinuationRequestToSelf(IMessageContext mc, CancellationToken ct = default) => Task.CompletedTask;
         public Task SendToDeferredSubscription(IMessageContext mc, int seq, CancellationToken ct = default) { _trace?.Add("response-deferred-forward"); SendToDeferredSubscriptionCalls++; return Task.CompletedTask; }
         public Task SendProcessDeferredRequest(IMessageContext mc, CancellationToken ct = default) => Task.CompletedTask;
         public Task SendPendingHandoffResponse(IMessageContext mc, HandoffMetadata handoff, CancellationToken ct = default) => Task.CompletedTask;

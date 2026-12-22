@@ -41,20 +41,6 @@ public sealed partial class HandoffSettlementService : IHandoffSettlementService
         _logger = logger;
     }
 
-    /// <summary>Initialises the service with the message store, audit log, and logger.</summary>
-    /// <remarks>
-    /// The service gets a private <see cref="HandoffSettlementTracker"/>, so settlements in
-    /// flight are not shared with other instances or with agent receive.
-    /// </remarks>
-    [Obsolete("Pass the shared HandoffSettlementTracker singleton. This constructor will be removed in the next major version.")]
-    public HandoffSettlementService(
-        IMessageTrackingStore store,
-        IAuditLogService audit,
-        ILogger<HandoffSettlementService> logger)
-        : this(store, audit, new HandoffSettlementTracker(TimeProvider.System), logger)
-    {
-    }
-
     /// <inheritdoc/>
     public async Task<IActionResult> SettleAsync(
         string endpointId,

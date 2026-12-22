@@ -2,9 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.UI.Services;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using NimBus.Extensions.Identity.Data;
 using System.Text.Encodings.Web;
 
@@ -25,19 +23,7 @@ public partial class AccountController : Controller
     private static readonly Lazy<string> DummyPasswordHash = new(
         () => new PasswordHasher<NimBusUser>().HashPassword(new NimBusUser(), Guid.NewGuid().ToString("N")));
 
-    /// <summary>Creates the controller without a logger.</summary>
-    [Obsolete("Use the constructor that takes an ILogger<AccountController>. This overload logs nothing and will be removed in the next major version.")]
-    public AccountController(
-        UserManager<NimBusUser> userManager,
-        SignInManager<NimBusUser> signInManager,
-        IEmailSender emailSender,
-        NimBusIdentityOptions options)
-        : this(userManager, signInManager, emailSender, options, NullLogger<AccountController>.Instance)
-    {
-    }
-
     /// <summary>Creates the controller.</summary>
-    [ActivatorUtilitiesConstructor]
     public AccountController(
         UserManager<NimBusUser> userManager,
         SignInManager<NimBusUser> signInManager,

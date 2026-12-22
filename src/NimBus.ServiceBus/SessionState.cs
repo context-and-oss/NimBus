@@ -3,6 +3,7 @@ using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Generic;
 using System.Text;
+using System.Text.Json.Serialization;
 
 namespace NimBus.Core.Messages;
 
@@ -11,12 +12,15 @@ public class SessionState
     private List<long> _legacyDeferredSequenceNumbers = new();
 
     /// <summary>
-    /// Legacy: sequence numbers of messages parked with the Azure Service Bus defer API, which
-    /// NimBus no longer writes or drains. The value still round-trips so legacy
-    /// state is not lost, but it no longer blocks the session.
+    /// Sequence numbers of messages parked with the Azure Service Bus defer API. NimBus no longer
+    /// parks messages that way or drains them, but stored state keeps the numbers under the member
+    /// name NimBus 5.x reads and writes, so they survive a rewrite and an operator's edit may
+    /// contain them. They don't block the session.
     /// </summary>
-    [Obsolete("Legacy Service Bus defer state; no longer written or drained. Drain legacy deferred messages with the nb CLI. Removed in the next major version.")]
-    public List<long> DeferredSequenceNumbers
+    [JsonInclude]
+    [JsonPropertyName("DeferredSequenceNumbers")]
+    [JsonProperty("DeferredSequenceNumbers")]
+    internal List<long> LegacyDeferredSequenceNumbers
     {
         get => _legacyDeferredSequenceNumbers;
         set => _legacyDeferredSequenceNumbers = value ?? new List<long>();
@@ -168,8 +172,8 @@ public class SessionState
 
     /// <summary>
     /// Parses session state JSON strictly, as an operator edit must be: the text must be a JSON
-    /// object whose members are all <see cref="SessionState"/> properties, and the result must
-    /// pass <see cref="Validate"/>.
+    /// object with only the members that stored session state has, and the result must pass
+    /// <see cref="Validate"/>.
     /// </summary>
     /// <param name="json">The session state JSON.</param>
     /// <param name="state">The parsed state, or <see langword="null"/> when parsing fails.</param>

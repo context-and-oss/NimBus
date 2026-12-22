@@ -23,9 +23,6 @@ internal sealed class CosmosDbMetricsStore : IMetricsStore
         _getMessagesContainer = getMessagesContainer;
     }
 
-    [Obsolete("Use GetEndpointMetrics(from, to). This overload will be removed in v6.")]
-    public Task<EndpointMetricsResult> GetEndpointMetrics(DateTime from) => GetEndpointMetrics(from, DateTime.UtcNow);
-
     public async Task<EndpointMetricsResult> GetEndpointMetrics(DateTime from, DateTime to)
     {
         var container = await _getMessagesContainer();
@@ -64,9 +61,6 @@ internal sealed class CosmosDbMetricsStore : IMetricsStore
             Failed = await failedTask
         };
     }
-
-    [Obsolete("Use GetEndpointLatencyMetrics(from, to). This overload will be removed in v6.")]
-    public Task<EndpointLatencyMetricsResult> GetEndpointLatencyMetrics(DateTime from) => GetEndpointLatencyMetrics(from, DateTime.UtcNow);
 
     public async Task<EndpointLatencyMetricsResult> GetEndpointLatencyMetrics(DateTime from, DateTime to)
     {
@@ -143,9 +137,6 @@ internal sealed class CosmosDbMetricsStore : IMetricsStore
         return new EndpointLatencyMetricsResult { Latencies = grouped.Values.ToList() };
     }
 
-    [Obsolete("Use GetFailedMessageInsights(from, to). This overload will be removed in v6.")]
-    public Task<List<FailedMessageInfo>> GetFailedMessageInsights(DateTime from) => GetFailedMessageInsights(from, DateTime.UtcNow);
-
     public async Task<List<FailedMessageInfo>> GetFailedMessageInsights(DateTime from, DateTime to)
     {
         var container = await _getMessagesContainer();
@@ -188,10 +179,6 @@ internal sealed class CosmosDbMetricsStore : IMetricsStore
 
         return results;
     }
-
-    [Obsolete("Use GetTimeSeriesMetrics(from, to, substringLength, bucketLabel). This overload will be removed in v6.")]
-    public Task<TimeSeriesResult> GetTimeSeriesMetrics(DateTime from, int substringLength, string bucketLabel)
-        => GetTimeSeriesMetrics(from, DateTime.UtcNow, substringLength, bucketLabel);
 
     public async Task<TimeSeriesResult> GetTimeSeriesMetrics(DateTime from, DateTime to, int substringLength, string bucketLabel)
     {
@@ -243,10 +230,6 @@ internal sealed class CosmosDbMetricsStore : IMetricsStore
 
         return new TimeSeriesResult { BucketSize = bucketLabel, DataPoints = dataPoints };
     }
-
-    [Obsolete("Use GetEventTypeTimeSeriesMetrics(from, to, substringLength, bucketLabel). This overload will be removed in v6.")]
-    public Task<EventTypeTimeSeriesResult> GetEventTypeTimeSeriesMetrics(DateTime from, int substringLength, string bucketLabel)
-        => GetEventTypeTimeSeriesMetrics(from, DateTime.UtcNow, substringLength, bucketLabel);
 
     public async Task<EventTypeTimeSeriesResult> GetEventTypeTimeSeriesMetrics(DateTime from, DateTime to, int substringLength, string bucketLabel)
     {

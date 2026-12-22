@@ -577,7 +577,6 @@ public partial class StrictMessageHandlerTests
         await sut.Handle(ctx);
 
         Assert.AreEqual(0, response.ProcessDeferredCalls, "FIFO siblings must keep deferring while the handoff is pending");
-        Assert.AreEqual(0, response.ContinuationCalls);
     }
 
     [TestMethod]
@@ -1163,7 +1162,6 @@ public partial class StrictMessageHandlerTests
 
         await sut.Handle(ctx);
 
-        Assert.AreEqual(0, response.ContinuationCalls);
         Assert.AreEqual(1, response.ProcessDeferredCalls);
     }
 
@@ -1888,7 +1886,6 @@ public partial class StrictMessageHandlerTests
         Assert.AreEqual(0, handler.HandleCalls);
         Assert.AreEqual(0, ctx.UnblockSessionCalls);
         Assert.AreEqual(0, response.ProcessDeferredCalls);
-        Assert.AreEqual(0, response.ContinuationCalls);
         Assert.AreEqual(1, response.DuplicateCalls);
         Assert.AreEqual(1, ctx.CompletedCalls);
     }
@@ -2784,7 +2781,6 @@ public partial class StrictMessageHandlerTests
         public int SkipCalls { get; private set; }
         public int RetryCalls { get; private set; }
         public int UnsupportedCalls { get; private set; }
-        public int ContinuationCalls { get; private set; }
         public int SendToDeferredSubscriptionCalls { get; private set; }
         public int ProcessDeferredCalls { get; private set; }
         public int DeadLetterCalls { get; private set; }
@@ -2824,7 +2820,6 @@ public partial class StrictMessageHandlerTests
         public Task SendDeferralResponse(IMessageContext mc, SessionBlockedException ex, CancellationToken ct = default) { _trace?.Record($"{GetTraceName(mc)}.response-deferral", ct); DeferralCalls++; return Task.CompletedTask; }
         public Task SendRetryResponse(IMessageContext mc, int delay, CancellationToken ct = default) { _trace?.Record($"{GetTraceName(mc)}.response-retry", ct); RetryCalls++; LastRetryDelayMinutes = delay; return Task.CompletedTask; }
         public Task SendUnsupportedResponse(IMessageContext mc, CancellationToken ct = default) { _trace?.Record($"{GetTraceName(mc)}.response-unsupported", ct); UnsupportedCalls++; return Task.CompletedTask; }
-        public Task SendContinuationRequestToSelf(IMessageContext mc, CancellationToken ct = default) { _trace?.Record($"{GetTraceName(mc)}.response-continuation", ct); ContinuationCalls++; return Task.CompletedTask; }
         public Task SendToDeferredSubscription(IMessageContext mc, int seq, CancellationToken ct = default) { _trace?.Record($"{GetTraceName(mc)}.response-deferred-forward", ct); SendToDeferredSubscriptionCalls++; return Task.CompletedTask; }
         public Task SendProcessDeferredRequest(IMessageContext mc, CancellationToken ct = default) { _trace?.Record($"{GetTraceName(mc)}.response-process-deferred", ct); ProcessDeferredCalls++; return Task.CompletedTask; }
         public Task SendPendingHandoffResponse(IMessageContext mc, HandoffMetadata handoff, CancellationToken ct = default)

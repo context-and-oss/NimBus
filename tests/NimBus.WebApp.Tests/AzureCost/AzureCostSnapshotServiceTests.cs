@@ -428,13 +428,11 @@ public class AzureCostSnapshotServiceTests
 
     private sealed class FakeMetricsStore(EndpointMetricsResult result) : IMetricsStore
     {
-        public Task<EndpointMetricsResult> GetEndpointMetrics(DateTime from) => Task.FromResult(result);
         public Task<EndpointMetricsResult> GetEndpointMetrics(DateTime from, DateTime to) => Task.FromResult(result);
-        public Task<EndpointLatencyMetricsResult> GetEndpointLatencyMetrics(DateTime from) => Task.FromResult(new EndpointLatencyMetricsResult());
         public Task<EndpointLatencyMetricsResult> GetEndpointLatencyMetrics(DateTime from, DateTime to) => Task.FromResult(new EndpointLatencyMetricsResult());
-        public Task<List<FailedMessageInfo>> GetFailedMessageInsights(DateTime from) => Task.FromResult(new List<FailedMessageInfo>());
-        public Task<TimeSeriesResult> GetTimeSeriesMetrics(DateTime from, int substringLength, string bucketLabel) => Task.FromResult(new TimeSeriesResult());
-        public Task<EventTypeTimeSeriesResult> GetEventTypeTimeSeriesMetrics(DateTime from, int substringLength, string bucketLabel) => Task.FromResult(new EventTypeTimeSeriesResult());
+        public Task<List<FailedMessageInfo>> GetFailedMessageInsights(DateTime from, DateTime to) => Task.FromResult(new List<FailedMessageInfo>());
+        public Task<TimeSeriesResult> GetTimeSeriesMetrics(DateTime from, DateTime to, int substringLength, string bucketLabel) => Task.FromResult(new TimeSeriesResult());
+        public Task<EventTypeTimeSeriesResult> GetEventTypeTimeSeriesMetrics(DateTime from, DateTime to, int substringLength, string bucketLabel) => Task.FromResult(new EventTypeTimeSeriesResult());
     }
 
     private sealed class FakeTimeProvider(DateTimeOffset initial) : TimeProvider

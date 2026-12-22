@@ -1,4 +1,4 @@
-#pragma warning disable CA1707, CA1515, CA2007, CS0618
+#pragma warning disable CA1707, CA1515, CA2007
 using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -532,9 +532,7 @@ public class MessageContextTests
         // v4 no longer drains messages parked with the Service Bus defer API, so a leftover
         // legacy sequence must not block the session forever.
         var session = new FakeServiceBusSession();
-#pragma warning disable CS0618 // Pins the behavior of the obsolete legacy state.
-        session.State.DeferredSequenceNumbers.Add(100);
-#pragma warning restore CS0618
+        session.State.LegacyDeferredSequenceNumbers.Add(100);
         var ctx = CreateMessageContext(session: session);
 
         Assert.IsFalse(await ctx.IsSessionBlocked());
@@ -985,9 +983,8 @@ public class MessageContextTests
     public async Task HasDeferredMessages_WhenLegacySequences_ReturnsTrue()
     {
         var session = new FakeServiceBusSession();
-#pragma warning disable CS0618 // Legacy state still counts, so it is not silently dropped.
-        session.State.DeferredSequenceNumbers.Add(100);
-#pragma warning restore CS0618
+        // Legacy state still counts, so it is not silently dropped.
+        session.State.LegacyDeferredSequenceNumbers.Add(100);
         var ctx = CreateMessageContext(session: session);
 
         Assert.IsTrue(await ctx.HasDeferredMessages());
@@ -1359,9 +1356,6 @@ public class MessageContextTests
 
         public Task SendDeferralResponse(IMessageContext messageContext, SessionBlockedException exception, CancellationToken cancellationToken = default) =>
             throw new AssertFailedException("Unexpected deferral response.");
-
-        public Task SendContinuationRequestToSelf(IMessageContext deferredMessageContext, CancellationToken cancellationToken = default) =>
-            throw new AssertFailedException("Unexpected continuation request.");
 
         public Task SendRetryResponse(IMessageContext messageContext, int messageDelayMinutes, CancellationToken cancellationToken = default) =>
             throw new AssertFailedException("Unexpected retry response.");

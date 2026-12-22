@@ -1,10 +1,11 @@
-#pragma warning disable CA1707, CA2007, CS0618
+#pragma warning disable CA1707, CA2007
 using Azure.Messaging.ServiceBus;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NimBus.Core.Events;
 using NimBus.SDK;
 using NimBus.SDK.EventHandlers;
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -60,24 +61,41 @@ public class SubscriberClientTests
 
     // ── Handle delegates to adapter ─────────────────────────────────────
 
-    // Characterization test: pins the defective v4 behaviour of the obsolete two-argument
-    // overload. ServiceBusSessionMessageActions cannot complete the message, so after the
-    // handler succeeds a dead-letter ErrorResponse is sent and the failure is swallowed.
-    // Replaced when the overload is removed in v5.
     [TestMethod]
-    public async Task Handle_WithSessionActions_CannotSettle_SendsDeadLetterResponse()
+    public async Task Handle_WithMessageAndSessionActions_RunsTheHandlerAndCompletesTheMessage()
     {
         var client = new RecordingServiceBusClient();
         var sut = await SubscriberClient.CreateAsync(client, "orders");
         var handler = new FakeTestEventHandler();
         sut.RegisterHandler<TestEvent>(() => handler);
         var message = CreateValidTestEventMessage();
+        var messageActions = new SettlementRecordingMessageActions();
 
-        await sut.Handle(message, new StateCapableSessionActions());
+        await sut.Handle(message, messageActions, new StateCapableSessionActions());
+
+        Assert.AreEqual(1, handler.HandleCalls);
+        var response = client.Sender.SentMessages.Single();
+        Assert.AreEqual("ResolutionResponse", response.ApplicationProperties["MessageType"]);
+        Assert.IsFalse(response.ApplicationProperties.ContainsKey("DeadLetterReason"));
+        Assert.AreSame(message, messageActions.Completed.Single());
+        Assert.IsEmpty(messageActions.DeadLettered);
+    }
+
+    [TestMethod]
+    public async Task Handle_WhenEverySettlementFails_SendsTheDeadLetterReasonAsAnApplicationProperty()
+    {
+        var client = new RecordingServiceBusClient();
+        var sut = await SubscriberClient.CreateAsync(client, "orders");
+        var handler = new FakeTestEventHandler();
+        sut.RegisterHandler<TestEvent>(() => handler);
+        var messageActions = new SettlementRecordingMessageActions { SettlementException = new InvalidOperationException("cannot settle") };
+
+        await sut.Handle(CreateValidTestEventMessage(), messageActions, new StateCapableSessionActions());
 
         Assert.AreEqual(1, handler.HandleCalls);
         Assert.IsNotEmpty(client.Sender.SentMessages);
         var last = client.Sender.SentMessages[^1];
+        Assert.AreEqual("ErrorResponse", last.ApplicationProperties["MessageType"]);
         Assert.IsTrue(last.ApplicationProperties.TryGetValue("DeadLetterReason", out var reason), "The last sent message should carry DeadLetterReason.");
         Assert.AreEqual("Failed to handle message.", reason);
     }

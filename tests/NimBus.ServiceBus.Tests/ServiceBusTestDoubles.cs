@@ -33,6 +33,31 @@ internal sealed class StateCapableSessionActions : ServiceBusSessionMessageActio
         Task.CompletedTask;
 }
 
+/// <summary>
+/// Message actions that record what was completed and dead-lettered, or fail every settlement with
+/// <see cref="SettlementException"/>.
+/// </summary>
+internal sealed class SettlementRecordingMessageActions : ServiceBusMessageActions
+{
+    public List<ServiceBusReceivedMessage> Completed { get; } = [];
+
+    public List<ServiceBusReceivedMessage> DeadLettered { get; } = [];
+
+    public Exception? SettlementException { get; init; }
+
+    public override Task CompleteMessageAsync(ServiceBusReceivedMessage message, CancellationToken cancellationToken = default)
+    {
+        Completed.Add(message);
+        return SettlementException is null ? Task.CompletedTask : Task.FromException(SettlementException);
+    }
+
+    public override Task DeadLetterMessageAsync(ServiceBusReceivedMessage message, Dictionary<string, object>? propertiesToModify = null, string? deadLetterReason = null, string? deadLetterErrorDescription = null, CancellationToken cancellationToken = default)
+    {
+        DeadLettered.Add(message);
+        return SettlementException is null ? Task.CompletedTask : Task.FromException(SettlementException);
+    }
+}
+
 internal sealed class RecordingServiceBusClient : ServiceBusClient
 {
     public RecordingServiceBusSessionReceiver SessionReceiver { get; } = new();

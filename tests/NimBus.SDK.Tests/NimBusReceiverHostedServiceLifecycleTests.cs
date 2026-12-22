@@ -512,9 +512,6 @@ public partial class NimBusReceiverHostedServiceTests
 
         public void Release() => _release.TrySetResult();
 
-        public Task Handle(ServiceBusReceivedMessage message, ServiceBusSessionMessageActions sessionActions, CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
-
         public Task Handle(ServiceBusReceivedMessage message, ServiceBusMessageActions messageActions, ServiceBusSessionMessageActions sessionActions, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
 
@@ -533,9 +530,6 @@ public partial class NimBusReceiverHostedServiceTests
         private int _handledMessages;
 
         public int HandledMessages => Volatile.Read(ref _handledMessages);
-
-        public Task Handle(ServiceBusReceivedMessage message, ServiceBusSessionMessageActions sessionActions, CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
 
         public Task Handle(ServiceBusReceivedMessage message, ServiceBusMessageActions messageActions, ServiceBusSessionMessageActions sessionActions, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;

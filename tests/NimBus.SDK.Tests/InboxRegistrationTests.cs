@@ -284,11 +284,6 @@ public sealed class InboxRegistrationTests
 
         public Task Handle(
             ServiceBusReceivedMessage message,
-            Microsoft.Azure.Functions.Worker.ServiceBusSessionMessageActions sessionActions,
-            CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-        public Task Handle(
-            ServiceBusReceivedMessage message,
             Microsoft.Azure.Functions.Worker.ServiceBusMessageActions messageActions,
             Microsoft.Azure.Functions.Worker.ServiceBusSessionMessageActions sessionActions,
             CancellationToken cancellationToken = default) => Task.CompletedTask;

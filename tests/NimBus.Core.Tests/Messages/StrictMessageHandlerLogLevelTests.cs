@@ -135,7 +135,6 @@ public sealed class StrictMessageHandlerLogLevelTests
         public Task SendErrorResponse(IMessageContext messageContext, Exception exception, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task SendDeadLetterResponse(IMessageContext messageContext, string reason, Exception? exception, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task SendDeferralResponse(IMessageContext messageContext, SessionBlockedException exception, CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task SendContinuationRequestToSelf(IMessageContext deferredMessageContext, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task SendUnsupportedResponse(IMessageContext messageContext, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task SendSkipResponse(IMessageContext messageContext, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task SendRetryResponse(IMessageContext messageContext, int messageDelayMinutes, CancellationToken cancellationToken = default) => Task.CompletedTask;
