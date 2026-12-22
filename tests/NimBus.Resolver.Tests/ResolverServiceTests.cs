@@ -1098,11 +1098,11 @@ public class ResolverServiceTests
         public Task<IEnumerable<MessageAuditEntity>> GetMessageAudits(string eventId) => throw new NotSupportedException();
         public Task ArchiveFailedEvent(string eventId, string sessionId, string endpointId) => throw new NotSupportedException();
         public Task<EventErasureResult> EraseEventCopyAsync(EventErasureRequest request, System.Threading.CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<EndpointMetricsResult> GetEndpointMetrics(DateTime from) => throw new NotSupportedException();
-        public Task<EndpointLatencyMetricsResult> GetEndpointLatencyMetrics(DateTime from) => throw new NotSupportedException();
-        public Task<List<FailedMessageInfo>> GetFailedMessageInsights(DateTime from) => throw new NotSupportedException();
-        public Task<TimeSeriesResult> GetTimeSeriesMetrics(DateTime from, int substringLength, string bucketLabel) => throw new NotSupportedException();
-        public Task<EventTypeTimeSeriesResult> GetEventTypeTimeSeriesMetrics(DateTime from, int substringLength, string bucketLabel) => throw new NotSupportedException();
+        public Task<EndpointMetricsResult> GetEndpointMetrics(DateTime from, DateTime to) => throw new NotSupportedException();
+        public Task<EndpointLatencyMetricsResult> GetEndpointLatencyMetrics(DateTime from, DateTime to) => throw new NotSupportedException();
+        public Task<List<FailedMessageInfo>> GetFailedMessageInsights(DateTime from, DateTime to) => throw new NotSupportedException();
+        public Task<TimeSeriesResult> GetTimeSeriesMetrics(DateTime from, DateTime to, int substringLength, string bucketLabel) => throw new NotSupportedException();
+        public Task<EventTypeTimeSeriesResult> GetEventTypeTimeSeriesMetrics(DateTime from, DateTime to, int substringLength, string bucketLabel) => throw new NotSupportedException();
 
         public Task StoreMessage(MessageEntity message)
         {

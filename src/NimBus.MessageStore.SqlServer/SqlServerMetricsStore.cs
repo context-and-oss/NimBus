@@ -35,9 +35,6 @@ internal sealed class SqlServerMetricsStore : IMetricsStore
         return parameters;
     }
 
-    [Obsolete("Use GetEndpointMetrics(from, to). This overload will be removed in v6.")]
-    public Task<EndpointMetricsResult> GetEndpointMetrics(DateTime from) => GetEndpointMetrics(from, DateTime.UtcNow);
-
     public async Task<EndpointMetricsResult> GetEndpointMetrics(DateTime from, DateTime to)
     {
         var sql = $@"
@@ -79,9 +76,6 @@ GROUP BY
         }
         return result;
     }
-
-    [Obsolete("Use GetEndpointLatencyMetrics(from, to). This overload will be removed in v6.")]
-    public Task<EndpointLatencyMetricsResult> GetEndpointLatencyMetrics(DateTime from) => GetEndpointLatencyMetrics(from, DateTime.UtcNow);
 
     public Task<EndpointLatencyMetricsResult> GetEndpointLatencyMetrics(DateTime from, DateTime to)
     {
@@ -145,9 +139,6 @@ GROUP BY EndpointId, EventTypeId";
                 MaxMs = max ?? 0,
             };
 
-    [Obsolete("Use GetFailedMessageInsights(from, to). This overload will be removed in v6.")]
-    public Task<List<FailedMessageInfo>> GetFailedMessageInsights(DateTime from) => GetFailedMessageInsights(from, DateTime.UtcNow);
-
     public async Task<List<FailedMessageInfo>> GetFailedMessageInsights(DateTime from, DateTime to)
     {
         await using var conn = await _ctx.Open();
@@ -168,10 +159,6 @@ GROUP BY EndpointId, EventTypeId";
             Window(from, to), commandTimeout: _ctx.CommandTimeout);
         return rows.ToList();
     }
-
-    [Obsolete("Use GetTimeSeriesMetrics(from, to, substringLength, bucketLabel). This overload will be removed in v6.")]
-    public Task<TimeSeriesResult> GetTimeSeriesMetrics(DateTime from, int substringLength, string bucketLabel)
-        => GetTimeSeriesMetrics(from, DateTime.UtcNow, substringLength, bucketLabel);
 
     public async Task<TimeSeriesResult> GetTimeSeriesMetrics(DateTime from, DateTime to, int substringLength, string bucketLabel)
     {
@@ -233,10 +220,6 @@ GROUP BY EndpointId, EventTypeId";
             DataPoints = buckets.Values.OrderBy(b => b.Timestamp).ToList(),
         };
     }
-
-    [Obsolete("Use GetEventTypeTimeSeriesMetrics(from, to, substringLength, bucketLabel). This overload will be removed in v6.")]
-    public Task<EventTypeTimeSeriesResult> GetEventTypeTimeSeriesMetrics(DateTime from, int substringLength, string bucketLabel)
-        => GetEventTypeTimeSeriesMetrics(from, DateTime.UtcNow, substringLength, bucketLabel);
 
     public async Task<EventTypeTimeSeriesResult> GetEventTypeTimeSeriesMetrics(DateTime from, DateTime to, int substringLength, string bucketLabel)
     {

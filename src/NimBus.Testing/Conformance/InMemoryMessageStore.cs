@@ -1638,10 +1638,6 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
         RoundTripMs = source.RoundTripMs,
     };
 
-    [Obsolete("Use GetEndpointMetrics(from, to). This overload will be removed in v6.")]
-    public virtual Task<EndpointMetricsResult> GetEndpointMetrics(DateTime from)
-        => GetEndpointMetrics(from, DateTime.UtcNow);
-
     public virtual Task<EndpointMetricsResult> GetEndpointMetrics(DateTime from, DateTime to)
     {
         var messages = _messages.Values.Where(m => m.EnqueuedTimeUtc >= from && m.EnqueuedTimeUtc < to).ToList();
@@ -1652,10 +1648,6 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
             Failed = CountByEndpointAndEventType(messages.Where(m => m.MessageType == MessageType.ErrorResponse), published: false),
         });
     }
-
-    [Obsolete("Use GetEndpointLatencyMetrics(from, to). This overload will be removed in v6.")]
-    public virtual Task<EndpointLatencyMetricsResult> GetEndpointLatencyMetrics(DateTime from)
-        => GetEndpointLatencyMetrics(from, DateTime.UtcNow);
 
     // The outcome messages that carry queue and processing timings.
     private static readonly HashSet<MessageType> LatencyOutcomeTypes =
@@ -1684,10 +1676,6 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
         return Task.FromResult(new EndpointLatencyMetricsResult { Latencies = latencies });
     }
 
-    [Obsolete("Use GetFailedMessageInsights(from, to). This overload will be removed in v6.")]
-    public Task<List<FailedMessageInfo>> GetFailedMessageInsights(DateTime from)
-        => GetFailedMessageInsights(from, DateTime.UtcNow);
-
     public virtual Task<List<FailedMessageInfo>> GetFailedMessageInsights(DateTime from, DateTime to)
     {
         var results = _messages.Values
@@ -1707,10 +1695,6 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
 
         return Task.FromResult(results);
     }
-
-    [Obsolete("Use GetTimeSeriesMetrics(from, to, substringLength, bucketLabel). This overload will be removed in v6.")]
-    public virtual Task<TimeSeriesResult> GetTimeSeriesMetrics(DateTime from, int substringLength, string bucketLabel)
-        => GetTimeSeriesMetrics(from, DateTime.UtcNow, substringLength, bucketLabel);
 
     public virtual Task<TimeSeriesResult> GetTimeSeriesMetrics(DateTime from, DateTime to, int substringLength, string bucketLabel)
     {
@@ -1746,10 +1730,6 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
             DataPoints = buckets.Values.OrderBy(b => b.Timestamp).ToList(),
         });
     }
-
-    [Obsolete("Use GetEventTypeTimeSeriesMetrics(from, to, substringLength, bucketLabel). This overload will be removed in v6.")]
-    public virtual Task<EventTypeTimeSeriesResult> GetEventTypeTimeSeriesMetrics(DateTime from, int substringLength, string bucketLabel)
-        => GetEventTypeTimeSeriesMetrics(from, DateTime.UtcNow, substringLength, bucketLabel);
 
     public virtual Task<EventTypeTimeSeriesResult> GetEventTypeTimeSeriesMetrics(DateTime from, DateTime to, int substringLength, string bucketLabel)
     {
