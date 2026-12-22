@@ -184,6 +184,9 @@ internal sealed class InstrumentingMessageTrackingStoreDecorator : IMessageTrack
     public Task<SearchResponse> GetFailedEventsAcrossEndpoints(EventFilter filter, IReadOnlyCollection<string> endpointIds, string? continuationToken, int maxItemCount) =>
         InstrumentAsync(nameof(GetFailedEventsAcrossEndpoints), () => _inner.GetFailedEventsAcrossEndpoints(filter, endpointIds, continuationToken, maxItemCount));
 
+    public Task<FailedEventErrors> GetFailedEventErrors(EventFilter filter, IReadOnlyCollection<string> endpointIds, int maxCount) =>
+        InstrumentAsync(nameof(GetFailedEventErrors), () => _inner.GetFailedEventErrors(filter, endpointIds, maxCount));
+
     public Task<FailedEventHistogram> GetFailedEventHistogram(EventFilter filter, IReadOnlyCollection<string> endpointIds, DateTime fromUtc, DateTime toUtc, TimeSpan bucketSize) =>
         InstrumentAsync(nameof(GetFailedEventHistogram), () => _inner.GetFailedEventHistogram(filter, endpointIds, fromUtc, toUtc, bucketSize));
 
