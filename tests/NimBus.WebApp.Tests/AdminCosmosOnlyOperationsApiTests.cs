@@ -30,6 +30,7 @@ public sealed class AdminCosmosOnlyOperationsApiTests
 {
     private const string Endpoint = "Crm";
     private const string CosmosOnly = "supported only when the Cosmos DB storage provider is active";
+    private const string ValidCosmosConnection = "AccountEndpoint=https://target.documents.azure.com:443/;AccountKey=S3cr3tK3y==";
 
     [TestMethod]
     public async Task Delete_by_To_preview_answers_400_on_a_store_without_Cosmos()
@@ -98,7 +99,7 @@ public sealed class AdminCosmosOnlyOperationsApiTests
 
         var preview = (OkObjectResult)(await controller.PostAdminDeleteByToPreviewAsync(new DeleteByToRequest { ToField = Endpoint })).Result!;
         var delete = (OkObjectResult)(await controller.PostAdminDeleteByToAsync(new DeleteByToRequest { ToField = Endpoint })).Result!;
-        var copy = (OkObjectResult)(await controller.PostAdminCopyAsync(Endpoint, new CopyRequest { TargetConnectionString = "x" })).Result!;
+        var copy = (OkObjectResult)(await controller.PostAdminCopyAsync(Endpoint, new CopyRequest { TargetConnectionString = ValidCosmosConnection })).Result!;
 
         Assert.AreEqual(4, ((CountResponse)preview.Value!).Count);
         Assert.AreEqual(4, ((BulkOperationResult)delete.Value!).Succeeded);
@@ -116,7 +117,7 @@ public sealed class AdminCosmosOnlyOperationsApiTests
 
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => controller.PostAdminDeleteByToPreviewAsync(new DeleteByToRequest { ToField = Endpoint }));
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => controller.PostAdminDeleteByToAsync(new DeleteByToRequest { ToField = Endpoint }));
-        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => controller.PostAdminCopyAsync(Endpoint, new CopyRequest { TargetConnectionString = "x" }));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => controller.PostAdminCopyAsync(Endpoint, new CopyRequest { TargetConnectionString = ValidCosmosConnection }));
     }
 
     private static string BadRequestMessage(IActionResult? result)
@@ -131,21 +132,33 @@ public sealed class AdminCosmosOnlyOperationsApiTests
     private static AdminImplementation NonCosmosController(bool owner = true, IAuditLogService? audit = null)
     {
         var store = new InMemoryMessageStore();
+        var capabilities = new NoCrossAccountCopy();
         var adminService = new AdminService(
             platform: Platform,
             messageStore: store,
-            capabilities: new NoCrossAccountCopy(),
+            capabilities: capabilities,
             sbAdmin: null!,
             sbClient: null!,
             managerClient: null!,
             subscriptionAdmin: null!,
             logger: NullLogger<AdminService>.Instance);
-        return Controller(adminService, owner, store, audit);
+        return Controller(adminService, owner, store, audit, capabilities);
     }
 
-    private static AdminImplementation Controller(IAdminService adminService, bool owner = true, InMemoryMessageStore? store = null, IAuditLogService? audit = null)
+    private static AdminImplementation Controller(
+        IAdminService adminService,
+        bool owner = true,
+        InMemoryMessageStore? store = null,
+        IAuditLogService? audit = null,
+        IStorageProviderCapabilities? capabilities = null)
     {
-        var claims = owner ? new[] { new Claim("groups", "EIP_Management") } : Array.Empty<Claim>();
+        var claims = owner
+            ? new[]
+            {
+                new Claim("groups", "EIP_Management"),
+                new Claim(ClaimTypes.Role, EndpointAuthorizationService.PiiReaderRoleName),
+            }
+            : Array.Empty<Claim>();
         var accessor = new HttpContextAccessor
         {
             HttpContext = new DefaultHttpContext
@@ -160,6 +173,8 @@ public sealed class AdminCosmosOnlyOperationsApiTests
             NullLogger<EndpointAuthorizationService>.Instance,
             configuration,
             new AccessControlSnapshotProvider(store ?? new InMemoryMessageStore(), NullLogger<AccessControlSnapshotProvider>.Instance));
+        var copyTargetValidator = new AdminCopyTargetValidator((_, _) =>
+            Task.FromResult(new[] { System.Net.IPAddress.Parse("20.38.107.1") }));
 
         return new AdminImplementation(
             accessor,
@@ -169,7 +184,9 @@ public sealed class AdminCosmosOnlyOperationsApiTests
             configuration,
             audit ?? new NoAudit(),
             authorization,
-            heartbeatService: null!);
+            heartbeatService: null!,
+            storageCapabilities: capabilities,
+            copyTargetValidator: copyTargetValidator);
     }
 
     private sealed class NoCrossAccountCopy : IStorageProviderCapabilities
