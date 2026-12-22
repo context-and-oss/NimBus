@@ -45,9 +45,9 @@ public class NimBusReceiverOptions
     /// message, and each one keeps its slot for this long after its last message. With short
     /// sessions, throughput is therefore about <see cref="MaxConcurrentSessions"/> / (handler time
     /// + this timeout): with a fast handler, 8 sessions come to about 7 messages per second at the
-    /// default, and to roughly 0.3 at 30 seconds. Raise it only for long-lived sessions whose
-    /// messages arrive further apart than this, where holding the session is cheaper than accepting
-    /// it again.
+    /// default, and to roughly 0.3 at 30 seconds. Raise it only for long-lived sessions that
+    /// often stay drained longer than this before their next message, where holding the session is
+    /// cheaper than accepting it again.
     /// </remarks>
     public TimeSpan SessionIdleTimeout { get; set; } = TimeSpan.FromSeconds(1);
 

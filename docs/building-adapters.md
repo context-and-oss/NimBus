@@ -297,7 +297,7 @@ builder.Services.AddNimBusReceiver(opts =>
 | `SubscriptionName` | Required | Subscription within the topic |
 | `MaxConcurrentSessions` | `8` | Number of sessions processed concurrently. Increase this for busy endpoints. |
 | `MaxAutoLockRenewalDuration` | `5 min` | Maximum lock renewal duration for long-running handlers |
-| `SessionIdleTimeout` | `1 s` | How long a drained session is held before the receiver releases it and takes another. Short, because most sessions hold one message (an event without a session key gets a session of its own): 8 sessions handle about 7 such messages per second at 1 s, and roughly 0.3 at 30 s. Raise it only for long-lived sessions whose messages arrive further apart: each release costs [another session accept](throughput-tuning.md#sessionidletimeout) |
+| `SessionIdleTimeout` | `1 s` | How long a drained session is held before the receiver releases it and takes another. Short, because most sessions hold one message (an event without a session key gets a session of its own): 8 sessions handle about 7 such messages per second at 1 s, and roughly 0.3 at 30 s. Raise it only for long-lived sessions that often stay drained longer than this before their next message: each release then costs [another session accept](throughput-tuning.md#sessionidletimeout) |
 | `PrefetchCount` | `0` | Messages fetched ahead of processing. Opt-in: a large win for small, fast-handler workloads, but prefetched messages hold their locks, so leave it at `0` for handlers slower than ~1 s |
 
 Per-session ordering is preserved. `MaxConcurrentSessions` only increases
