@@ -14,7 +14,7 @@ namespace NimBus.Resolver;
 /// state transition it calls <see cref="NotifyEndpointStateChangedAsync"/>;
 /// this implementation POSTs the endpoint id to the management WebApp's
 /// storage-hook webhook — the same route the Cosmos Change Feed → Event Grid
-/// path uses (<c>api/storagehook/cosmos/{endpointId}</c>). The WebApp then
+/// path uses (<c>api/v1/storagehook/cosmos/{endpointId}</c>). The WebApp then
 /// downloads the authoritative counts and broadcasts an <c>endpointupdate</c>
 /// over GridEventsHub, so the live Flow / Monitor pages update for storage
 /// providers that have no Change Feed (e.g. SQL Server).
@@ -59,7 +59,7 @@ public sealed partial class HttpEndpointStateChangeNotifier : IMessageStateChang
         => PostStorageHookAsync("cosmos", endpointId, cancellationToken);
 
     /// <summary>
-    /// Pushes an endpoint's heartbeat change to <c>api/storagehook/heartbeat/{endpointId}</c>
+    /// Pushes an endpoint's heartbeat change to <c>api/v1/storagehook/heartbeat/{endpointId}</c>
     /// so the WebApp broadcasts a <c>heartbeatupdate</c> to the Heartbeat page and Settings → Heartbeat probing.
     /// </summary>
     /// <param name="endpointId">The endpoint whose heartbeat state changed.</param>
@@ -69,7 +69,7 @@ public sealed partial class HttpEndpointStateChangeNotifier : IMessageStateChang
 
     /// <summary>
     /// Pushes a platform service's liveness change to
-    /// <c>api/storagehook/servicehealth/{serviceId}</c>. Only the Resolver reports
+    /// <c>api/v1/storagehook/servicehealth/{serviceId}</c>. Only the Resolver reports
     /// through this route today.
     /// </summary>
     /// <param name="serviceId">The platform service whose liveness changed.</param>
@@ -83,7 +83,7 @@ public sealed partial class HttpEndpointStateChangeNotifier : IMessageStateChang
             return;
 
         // Relative path resolves against HttpClient.BaseAddress (the WebApp origin).
-        var requestUri = $"api/storagehook/{route}/{Uri.EscapeDataString(id)}";
+        var requestUri = $"api/v1/storagehook/{route}/{Uri.EscapeDataString(id)}";
 
         try
         {
