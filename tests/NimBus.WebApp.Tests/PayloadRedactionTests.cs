@@ -48,7 +48,7 @@ public class PayloadRedactionTests
     private const string OrderJson = "{\"Cpr\":\"010101-1234\",\"OrderId\":\"A-1\"}";
 
     [TestMethod]
-    public void Redact_event_masks_only_sensitive_fields_and_keeps_type_id()
+    public async Task Redact_event_masks_only_sensitive_fields_and_keeps_type_id()
     {
         var e = new Event
         {
@@ -58,7 +58,7 @@ public class PayloadRedactionTests
             },
         };
 
-        NewRedaction().Redact(e);
+        await NewRedaction().RedactAsync([e], new InMemoryMessageStore());
 
         var parsed = JObject.Parse(e.MessageContent.EventContent.EventJson);
         Assert.AreEqual("***", (string?)parsed["Cpr"], "The [Sensitive] field must be masked.");
@@ -67,7 +67,7 @@ public class PayloadRedactionTests
     }
 
     [TestMethod]
-    public void Redact_event_fails_closed_when_event_type_is_unresolvable()
+    public async Task Redact_event_fails_closed_when_event_type_is_unresolvable()
     {
         var e = new Event
         {
@@ -77,7 +77,7 @@ public class PayloadRedactionTests
             },
         };
 
-        NewRedaction().Redact(e);
+        await NewRedaction().RedactAsync([e], new InMemoryMessageStore());
 
         Assert.AreEqual(
             EventJsonMasker.UnknownTypeMarker,
@@ -86,27 +86,23 @@ public class PayloadRedactionTests
     }
 
     [TestMethod]
-    public void Redact_is_null_safe_and_leaves_empty_payloads_untouched()
+    public async Task Redact_leaves_empty_payloads_untouched()
     {
         var redaction = NewRedaction();
 
-        Assert.IsNull(redaction.Redact((Event?)null));
-        Assert.IsNull(redaction.Redact((Message?)null));
-        Assert.IsNull(redaction.Redact((EventDetails?)null));
-        Assert.IsNull(redaction.Redact((EndpointStatus?)null));
-
         var noPayload = new Event { MessageContent = new MessageContent { EventContent = new EventContent() } };
-        redaction.Redact(noPayload);
+        await redaction.RedactAsync([noPayload], new InMemoryMessageStore());
         Assert.IsNull(noPayload.MessageContent.EventContent.EventJson);
     }
 
     [TestMethod]
-    public void Redact_message_and_details_and_status_and_log_and_subscription()
+    public async Task Redact_message_and_details_and_status_and_log_and_subscription()
     {
         var redaction = NewRedaction();
+        var store = new InMemoryMessageStore();
 
         var message = new Message { EventTypeId = nameof(OrderPlaced), EventContent = OrderJson };
-        redaction.Redact(message);
+        await redaction.RedactAsync([message], store);
         Assert.AreEqual("***", (string?)JObject.Parse(message.EventContent)["Cpr"]);
         Assert.AreEqual("A-1", (string?)JObject.Parse(message.EventContent)["OrderId"]);
 
@@ -115,7 +111,7 @@ public class PayloadRedactionTests
             FailedMessage = new Message { EventTypeId = nameof(OrderPlaced), EventContent = OrderJson },
             OriginatingMessage = new Message { EventTypeId = nameof(OrderPlaced), EventContent = OrderJson },
         };
-        redaction.Redact(details);
+        await redaction.RedactAsync([details.FailedMessage, details.OriginatingMessage], store);
         Assert.AreEqual("***", (string?)JObject.Parse(details.FailedMessage.EventContent)["Cpr"]);
         Assert.AreEqual("***", (string?)JObject.Parse(details.OriginatingMessage.EventContent)["Cpr"]);
 
@@ -132,12 +128,12 @@ public class PayloadRedactionTests
                 },
             },
         };
-        redaction.Redact(status);
+        await redaction.RedactAsync(status.EnrichedUnresolvedEvents.ToList(), store);
         var statusJson = status.EnrichedUnresolvedEvents.Single().MessageContent.EventContent.EventJson;
         Assert.AreEqual("***", (string?)JObject.Parse(statusJson)["Cpr"]);
 
         var log = new EventLogEntry { EventType = nameof(OrderPlaced), Payload = OrderJson };
-        redaction.Redact(log);
+        await redaction.RedactAsync([(log, "Crm")], "Crm", "evt-1", store);
         Assert.AreEqual("***", (string?)JObject.Parse(log.Payload)["Cpr"]);
 
         // Subscription filters are operator-authored fragments with no event type to
@@ -148,7 +144,7 @@ public class PayloadRedactionTests
     }
 
     [TestMethod]
-    public void Redact_adds_marker_so_a_masked_payload_is_detectable_on_resubmit()
+    public async Task Redact_adds_marker_so_a_masked_payload_is_detectable_on_resubmit()
     {
         var e = new Event
         {
@@ -158,7 +154,7 @@ public class PayloadRedactionTests
             },
         };
 
-        NewRedaction().Redact(e);
+        await NewRedaction().RedactAsync([e], new InMemoryMessageStore());
 
         var masker = new EventJsonMasker(new MaskingPlatform());
         Assert.IsTrue(

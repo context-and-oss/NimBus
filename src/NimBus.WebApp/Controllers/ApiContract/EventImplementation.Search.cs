@@ -80,7 +80,7 @@ public partial class EventImplementation
             await EventRowEnrichment.AttachAsync(messageStore, logger, endpointId, events);
 
             if (!canReadPii)
-                payloadRedaction.Redact(events);
+                await payloadRedaction.RedactAsync(events, messageStore);
 
             return new SearchResponse
             {

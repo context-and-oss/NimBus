@@ -38,6 +38,7 @@ public sealed partial class OperatorActionTools
     private readonly NimBus.WebApp.Services.IEndpointAuthorizationService _authorization;
     private readonly IOperatorRecoveryCommands _recovery;
     private readonly NimBus.Core.Messages.PII.IEventJsonMasker _masker;
+    private readonly NimBus.WebApp.Services.PayloadRedaction _redaction;
     private readonly McpOperatorRuntime _runtime;
 
     /// <summary>Creates the tools for one request.</summary>
@@ -57,10 +58,12 @@ public sealed partial class OperatorActionTools
         NimBus.WebApp.Services.IEndpointAuthorizationService authorization,
         IOperatorRecoveryCommands recovery,
         NimBus.Core.Messages.PII.IEventJsonMasker masker,
+        NimBus.WebApp.Services.PayloadRedaction redaction,
         McpOperatorRuntime runtime)
     {
         _recovery = recovery;
         _masker = masker;
+        _redaction = redaction;
         _runtime = runtime;
         _audit = audit;
         _journal = journal;
@@ -386,11 +389,22 @@ public sealed partial class OperatorActionTools
 
         var page = await _store.FindEventReportsPage(endpoint, ticket, take, token).ConfigureAwait(false);
         var reports = page.Reports;
-        var rows = new List<ReportRow>(reports.Count);
+        var events = new List<NimBus.MessageStore.UnresolvedEvent?>(reports.Count);
         foreach (var report in reports)
+            events.Add(await _store.GetEvent(endpoint, report.EventId).ConfigureAwait(false));
+
+        IReadOnlyList<string?> errorTexts = events.Select(e => e?.MessageContent?.ErrorContent?.ErrorText).ToList();
+        if (!await _authorization.CanReadPiiAsync().ConfigureAwait(false))
         {
-            var row = await _store.GetEvent(endpoint, report.EventId).ConfigureAwait(false);
-            var errorText = row?.MessageContent?.ErrorContent?.ErrorText;
+            errorTexts = await _redaction.ScrubErrorTextsAsync(
+                events.Select((e, i) => (new NimBus.WebApp.Services.ErrorTextSubject(endpoint, e?.EventId, e?.EventTypeId), errorTexts[i])).ToList(),
+                _store).ConfigureAwait(false);
+        }
+
+        var rows = new List<ReportRow>(reports.Count);
+        for (var i = 0; i < reports.Count; i++)
+        {
+            var (report, row, errorText) = (reports[i], events[i], errorTexts[i]);
             rows.Add(new ReportRow(
                 report.EventId,
                 report.TicketId,

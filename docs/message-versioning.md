@@ -120,7 +120,8 @@ Migrate in this order:
    [Failed messages](webapp-failed-messages.md) page by event type to check. A stored event is
    resubmitted with its original event type, and without a handler it becomes `Unsupported`. The
    WebApp also needs the class to mask `[Sensitive]` fields: for a type missing from the catalog,
-   operators without the PiiReader role see `[REDACTED:unknown-type]` in place of the payload.
+   operators without the PiiReader role see `[REDACTED:unknown-type]` in place of the payload and
+   `[REDACTED:unverified-text]` in place of its error text.
 5. **Stop publishing the old type** when no endpoint consumes it, then remove the class.
 
 ## Check contracts in CI

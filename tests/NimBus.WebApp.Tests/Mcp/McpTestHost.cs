@@ -167,6 +167,7 @@ internal sealed class McpTestHost : IAsyncDisposable
                         NullLogger.Instance));
                     services.AddScoped<IOperatorRecoveryCommands, OperatorRecoveryCommands>();
                     services.AddSingleton<NimBus.Core.Messages.PII.IEventJsonMasker>(NimBus.Core.Messages.PII.NullEventJsonMasker.Instance);
+                    services.AddSingleton<PayloadRedaction>();
 
                     // The REST implementations the read tools delegate to. Unconfigured
                     // fakes by default; tests replace them through configureServices.
