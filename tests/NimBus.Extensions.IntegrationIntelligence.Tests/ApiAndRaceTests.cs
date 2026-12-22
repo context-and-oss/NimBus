@@ -25,9 +25,9 @@ public sealed class ApiAndRaceTests
         var source = new ServiceFixture();
         using var host = await CreateHost(store.First, source.Messages);
         using var client = host.GetTestClient();
-        Assert.AreEqual(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/integration-intelligence/status?endpointId=endpoint")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/integration-intelligence/status?endpointId=endpoint")).StatusCode);
         client.DefaultRequestHeaders.Add("Test-Role", "none");
-        Assert.AreEqual(HttpStatusCode.Forbidden, (await client.GetAsync("/api/integration-intelligence/status?endpointId=endpoint")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await client.GetAsync("/api/v1/integration-intelligence/status?endpointId=endpoint")).StatusCode);
         SetRole(client, "reader");
         Assert.AreEqual(HttpStatusCode.OK, (await client.GetAsync(Route)).StatusCode);
         SetRole(client, "contributor");
@@ -38,7 +38,7 @@ public sealed class ApiAndRaceTests
         Assert.AreEqual(HttpStatusCode.Forbidden, (await client.GetAsync(Route)).StatusCode);
     }
 
-    private const string Route = "/api/integration-intelligence/failures/event/failure/classification";
+    private const string Route = "/api/v1/integration-intelligence/failures/event/failure/classification";
 
     private static void SetRole(HttpClient client, string role)
     {

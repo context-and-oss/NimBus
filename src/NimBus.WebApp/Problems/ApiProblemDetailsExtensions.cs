@@ -27,16 +27,19 @@ public static class ApiProblemDetailsExtensions
     }
 
     /// <summary>
-    /// Answers every unmatched <c>/api</c> route with 404, ahead of the SPA fallback that would
-    /// otherwise return <c>index.html</c> with 200. The middleware adds the problem body.
+    /// Answers every unmatched <c>/api</c> route with a 404 problem, ahead of the SPA fallback that
+    /// would otherwise return <c>index.html</c> with 200. A path outside <c>/api/v1</c> may be one of
+    /// the unversioned routes served before 6.0.0, so its problem says where the API is.
     /// </summary>
     public static IEndpointConventionBuilder MapNimBusApiNotFound(this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
         return endpoints.MapFallback("/api/{**path}", context =>
         {
-            context.Response.StatusCode = StatusCodes.Status404NotFound;
-            return Task.CompletedTask;
+            var detail = context.Request.Path.StartsWithSegments("/api/v1", StringComparison.OrdinalIgnoreCase)
+                ? null
+                : "The REST API is served under /api/v1. The unversioned /api routes were removed in NimBus 6.0.0.";
+            return ApiProblems.WriteAsync(context, ApiProblems.Create(context, StatusCodes.Status404NotFound, detail));
         });
     }
 }

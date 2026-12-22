@@ -158,7 +158,7 @@ public sealed class CookieAntiforgeryTests
         var context = new DefaultHttpContext { RequestServices = _services, User = user };
         context.Request.Method = method;
         context.Request.Scheme = "https";
-        context.Request.Path = "/api/admin/endpoint/crm/delete-all";
+        context.Request.Path = "/api/v1/admin/endpoint/crm/delete-all";
         if (cookies.Length > 0)
             context.Request.Headers.Cookie = string.Join("; ", cookies.Select(cookie => $"{cookie.Name}={cookie.Value}"));
         return context;

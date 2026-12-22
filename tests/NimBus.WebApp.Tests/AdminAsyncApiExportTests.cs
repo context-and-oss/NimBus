@@ -16,7 +16,7 @@ using AsyncApiFormat = NimBus.Core.Events.AsyncApiFormat;
 
 namespace NimBus.WebApp.Tests;
 
-// Covers the admin AsyncAPI export endpoint (GET /api/admin/asyncapi):
+// Covers the admin AsyncAPI export endpoint (GET /api/v1/admin/asyncapi):
 // authorization (403 before any serialization), default/explicit/invalid format
 // handling, the reuse of the shared NimBus.ServiceBus.AsyncApi exporter, and the
 // file-response metadata (attachment filename + content type).

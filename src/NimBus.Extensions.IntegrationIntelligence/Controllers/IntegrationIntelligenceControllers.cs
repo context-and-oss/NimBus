@@ -9,7 +9,7 @@ namespace NimBus.Extensions.IntegrationIntelligence.Controllers;
 /// <summary>Returns feature capability for a specific endpoint.</summary>
 [ApiController]
 [Authorize]
-[Route("api/integration-intelligence/status")]
+[Route("api/v1/integration-intelligence/status")]
 public sealed partial class IntegrationIntelligenceStatusController : ControllerBase
 {
     private readonly IntegrationIntelligenceStatusService _status;
@@ -62,7 +62,7 @@ public sealed partial class IntegrationIntelligenceStatusController : Controller
 /// </summary>
 [ApiController]
 [Authorize]
-[Route("api/integration-intelligence/failures/{eventId}/{messageId}/classification")]
+[Route("api/v1/integration-intelligence/failures/{eventId}/{messageId}/classification")]
 public sealed class IntegrationIntelligenceReadController : ControllerBase
 {
     private readonly FailureClassificationReader _reader;

@@ -55,7 +55,7 @@ export const getApplicationStatus = async () => {
   pendingRequest = (async () => {
     try {
       const status = (await fetchJson<api.ApplicationStatus>("/api/v1/app/stats")) ?? ({} as api.ApplicationStatus);
-      // GH#93: /api/app/stats returns an EMPTY status object to unauthenticated
+      // GH#93: /api/v1/app/stats returns an EMPTY status object to unauthenticated
       // callers. Caching that would pin blank badges for the page's lifetime, so
       // only a populated answer is cached — the next call then retries. For an
       // authenticated caller these are always set, so no real cache is lost.

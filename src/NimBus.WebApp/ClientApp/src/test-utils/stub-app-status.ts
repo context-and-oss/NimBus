@@ -7,7 +7,7 @@
 import { act } from "@testing-library/react";
 import { vi } from "vitest";
 
-/** An authenticated /api/app/stats body: every field populated. */
+/** An authenticated /api/v1/app/stats body: every field populated. */
 export const FULL_STATUS = {
   env: "ProdCanary",
   nimbusVersion: "3.2.1",
@@ -18,7 +18,7 @@ export const FULL_STATUS = {
 };
 
 /**
- * The anonymous /api/app/stats body, byte-faithful to what the server emits:
+ * The anonymous /api/v1/app/stats body, byte-faithful to what the server emits:
  * System.Text.Json serializes the nulled properties of an empty ApplicationStatus
  * as explicit nulls, plus the DTO's [JsonExtensionData] bag.
  */
@@ -42,7 +42,7 @@ export const EMPTY_STATUS = {
  * the second call throw "Body is unusable".
  *
  * Requests to any other URL get `{}` so unrelated fetches in a component render
- * (e.g. SidebarUserFooter's /api/auth/me) never receive a status body.
+ * (e.g. SidebarUserFooter's /api/v1/auth/me) never receive a status body.
  */
 export const stubStatusFetch = (body: () => unknown) => {
   const mock = vi.fn((url: RequestInfo | URL) =>

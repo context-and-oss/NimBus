@@ -437,7 +437,7 @@ const EventDetails = (props: EventDetailsProps) => {
         ),
       },
       {
-        // Fetches its own rows from /api/audits/search rather than reusing the
+        // Fetches its own rows from /api/v1/audits/search rather than reusing the
         // page's `audits`: that endpoint carries the Data and Access Denied
         // columns the per-event MessageAudit shape does not, and supports
         // paging past the first 30.

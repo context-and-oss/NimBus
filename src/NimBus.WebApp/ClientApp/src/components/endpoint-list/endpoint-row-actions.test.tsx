@@ -22,7 +22,7 @@ vi.mock("hooks/use-access", async (importOriginal) => ({
 
 // Role values are spelled the way the SERVER sends them — PascalCase CLR names
 // ("Owner"), not the lowercase values the OpenAPI spec and generated client
-// declare. Verified live against /api/access-control/me. Keep these as-is: they
+// declare. Verified live against /api/v1/access-control/me. Keep these as-is: they
 // are the regression guard for that mismatch.
 const asOwnerOfAlice = () => {
   access.current = {

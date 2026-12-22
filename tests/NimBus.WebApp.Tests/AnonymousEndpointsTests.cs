@@ -23,8 +23,8 @@ namespace NimBus.WebApp.Tests;
 
 /// <summary>
 /// Verifies that the anonymous exemption on the NSwag-generated controllers is
-/// scoped to exactly the intended actions: /api/app/stats stays anonymous (for
-/// health probes), /api/me requires authentication despite living on the same
+/// scoped to exactly the intended actions: /api/v1/app/stats stays anonymous (for
+/// health probes), /api/v1/me requires authentication despite living on the same
 /// controller, and the storage-hook webhook stays anonymous (key-gated).
 /// Mirrors the production setup: global AuthorizeFilter requiring an
 /// authenticated user plus the AllowAnonymousActionsConvention.
@@ -90,7 +90,7 @@ public class AnonymousEndpointsTests
     public async Task App_stats_is_reachable_anonymously()
     {
         using var client = _server.CreateClient();
-        using var response = await client.GetAsync("/api/app/stats");
+        using var response = await client.GetAsync("/api/v1/app/stats");
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
     }
 
@@ -98,7 +98,7 @@ public class AnonymousEndpointsTests
     public async Task Me_requires_authentication()
     {
         using var client = _server.CreateClient();
-        using var response = await client.GetAsync("/api/me");
+        using var response = await client.GetAsync("/api/v1/me");
         Assert.AreEqual(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
@@ -107,7 +107,7 @@ public class AnonymousEndpointsTests
     {
         using var client = _server.CreateClient();
         client.DefaultRequestHeaders.Add(TestAuthHeader, "yes");
-        using var response = await client.GetAsync("/api/me");
+        using var response = await client.GetAsync("/api/v1/me");
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
     }
 
@@ -115,7 +115,7 @@ public class AnonymousEndpointsTests
     public async Task Storage_hook_webhook_is_reachable_anonymously()
     {
         using var client = _server.CreateClient();
-        using var response = await client.PostAsync("/api/storagehook/cosmos/ep-1", content: null);
+        using var response = await client.PostAsync("/api/v1/storagehook/cosmos/ep-1", content: null);
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
     }
 

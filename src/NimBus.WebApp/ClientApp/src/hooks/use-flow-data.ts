@@ -151,7 +151,7 @@ function toSnapshot(raw: unknown): StatusSnapshot | undefined {
  *    broadcasts drift the counters). Its snapshots flow through the
  *    same pipeline so corrections animate naturally; it skips a tick when
  *    fallback polling already covered the window.
- *  - Counters seed from /api/metrics/overview for the selected period and
+ *  - Counters seed from /api/v1/metrics/overview for the selected period and
  *    advance with derived deltas. Period change re-seeds the counters only —
  *    prevRef tracks status counts, which are unrelated to the metrics window.
  *  - While `paused`, derived activity buffers (bounded) instead of advancing

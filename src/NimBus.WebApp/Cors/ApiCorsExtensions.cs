@@ -31,7 +31,7 @@ public static class ApiCorsExtensions
     /// <summary>Response headers a cross-origin caller may read.</summary>
     public static readonly IReadOnlyList<string> ExposedHeaders =
     [
-        "Retry-After", "Deprecation", "Link", "Location", "Content-Disposition",
+        "Retry-After", "Location", "Content-Disposition",
     ];
 
     /// <summary>

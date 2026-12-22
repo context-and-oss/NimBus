@@ -8,10 +8,10 @@ namespace NimBus.WebApp.RateLimiting;
 /// </summary>
 public static class RateLimitPolicyNames
 {
-    /// <summary>Concurrency limiter guarding the <c>GET /api/agent/receive</c> long poll.</summary>
+    /// <summary>Concurrency limiter guarding the <c>GET /api/v1/agent/receive</c> long poll.</summary>
     public const string AgentReceive = "nimbus-agent-receive";
 
-    /// <summary>Fixed-window limiter guarding the <c>/api/admin/*</c> bulk operations.</summary>
+    /// <summary>Fixed-window limiter guarding the <c>/api/v1/admin/*</c> bulk operations.</summary>
     public const string Admin = "nimbus-admin";
 
     /// <summary>Fixed-window limiter guarding the message and audit search endpoints.</summary>

@@ -15,7 +15,7 @@ public static class DashboardTokenServiceCollectionExtensions
     /// Registers the <see cref="DashboardTokenDefaults.SchemeName"/> scheme and puts the
     /// <see cref="DashboardTokenDefaults.PolicyName"/> policy on the Monitor feed. The scheme is
     /// never a default: every other endpoint keeps authenticating with the default scheme only, so
-    /// a token admits nothing but <c>/api/monitor/feed/*</c>.
+    /// a token admits nothing but <c>/api/v1/monitor/feed/*</c>.
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <returns>The service collection.</returns>

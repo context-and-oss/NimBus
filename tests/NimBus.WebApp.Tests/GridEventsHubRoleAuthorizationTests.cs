@@ -1300,11 +1300,11 @@ public sealed class GridEventsHubRoleAuthorizationTests
             using var anonResp = await anonClient.PostAsync(url, new StringContent(string.Empty));
             Assert.AreEqual(HttpStatusCode.Unauthorized, anonResp.StatusCode, $"[{mode}] Anonymous negotiate must return 401.");
 
-            // 2. Valid Agent API key authenticates on /api/agent/catalog (200) but is excluded from GridEventsHub (401)
+            // 2. Valid Agent API key authenticates on /api/v1/agent/catalog (200) but is excluded from GridEventsHub (401)
             using var agentClient = server.CreateClient();
             agentClient.DefaultRequestHeaders.Add(AgentApiKeyDefaults.HeaderName, validAgentKey);
-            using var agentCatalogResp = await agentClient.GetAsync("/api/agent/catalog");
-            Assert.AreEqual(HttpStatusCode.OK, agentCatalogResp.StatusCode, $"[{mode}] Precondition: valid agent key must authenticate on /api/agent/catalog.");
+            using var agentCatalogResp = await agentClient.GetAsync("/api/v1/agent/catalog");
+            Assert.AreEqual(HttpStatusCode.OK, agentCatalogResp.StatusCode, $"[{mode}] Precondition: valid agent key must authenticate on /api/v1/agent/catalog.");
             using var agentHubResp = await agentClient.PostAsync(url, new StringContent(string.Empty));
             Assert.AreEqual(HttpStatusCode.Unauthorized, agentHubResp.StatusCode, $"[{mode}] Valid agent API key must not authenticate to GridEventsHub.");
 

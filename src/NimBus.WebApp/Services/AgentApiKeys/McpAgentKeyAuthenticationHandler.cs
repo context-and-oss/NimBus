@@ -67,7 +67,7 @@ public sealed partial class McpAgentKeyAuthenticationHandler : AuthenticationHan
         if (_keys.LastReadAtUtc is not { } lastRead || now - lastRead > McpAgentKeyDefaults.StalenessBound)
             return Refuse("key list is stale", keyId);
 
-        // A key issued for the agent API is refused like an unknown key: it opens /api/agent/* only.
+        // A key issued for the agent API is refused like an unknown key: it opens /api/v1/agent/* only.
         var key = settings.Keys.FirstOrDefault(k => string.Equals(k.KeyId, keyId, StringComparison.Ordinal));
         if (key is null || key.Use != AgentApiKeyUse.Mcp || !AgentApiKeyFormat.SecretMatches(secret, key.SecretHash))
             return Refuse("unknown key", keyId);

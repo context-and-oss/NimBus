@@ -38,7 +38,7 @@ public sealed class IntelligenceActivationTests
         Assert.IsTrue(host.Services.GetRequiredService<FailureClassificationOptions>().IncludeEventPayload);
         var routes = host.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>().Select(e => e.RoutePattern.RawText).ToList();
         Assert.IsTrue(routes.Any(route => route!.Contains("/classification", StringComparison.Ordinal)));
-        CollectionAssert.Contains(routes, "api/admin/failure-intelligence");
+        CollectionAssert.Contains(routes, "api/v1/admin/failure-intelligence");
     }
 
     [TestMethod]
@@ -50,8 +50,11 @@ public sealed class IntelligenceActivationTests
     {
         using var host = await CreateHost(branch, false, "not-a-number");
         using var client = host.GetTestClient();
-        foreach (var route in new[] { "/api/integration-intelligence/status?endpointId=endpoint", "/api/integration-intelligence/failures/event/message/classification" })
+        foreach (var route in new[] { "/api/v1/integration-intelligence/status?endpointId=endpoint", "/api/v1/integration-intelligence/failures/event/message/classification" })
             Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync(route)).StatusCode);
+        Assert.IsFalse(host.Services.GetRequiredService<EndpointDataSource>().Endpoints
+                .Any(e => e.Metadata.GetMetadata<ControllerActionDescriptor>()?.ControllerTypeInfo.Assembly == typeof(IntegrationIntelligenceReadController).Assembly),
+            "A disabled extension leaves no action behind, whatever its path.");
         Assert.IsNull(host.Services.GetService<IFailureClassificationStore>());
     }
 
@@ -60,9 +63,9 @@ public sealed class IntelligenceActivationTests
     {
         using var host = await CreateHost("local", true, "not-a-number");
         var routes = host.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>().Select(e => e.RoutePattern.RawText).ToList();
-        CollectionAssert.Contains(routes, "api/integration-intelligence/status");
+        CollectionAssert.Contains(routes, "api/v1/integration-intelligence/status");
         Assert.IsFalse(routes.Any(r => r!.Contains("/classification", StringComparison.Ordinal)));
-        CollectionAssert.Contains(routes, "api/app/stats");
+        CollectionAssert.Contains(routes, "api/v1/app/stats");
         var activation = host.Services.GetRequiredService<IntegrationIntelligenceActivation>();
         Assert.IsFalse(activation.Readable);
         Assert.IsNull(host.Services.GetService<IFailureClassificationStore>());

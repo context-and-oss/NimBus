@@ -8,7 +8,7 @@ import {
   stubStatusFetch,
 } from "../test-utils/stub-app-status";
 
-// GH#93: /api/app/stats answers anonymous callers with an empty status object,
+// GH#93: /api/v1/app/stats answers anonymous callers with an empty status object,
 // so the hooks that feed the sidebar badge, the footer and the ticket deep link
 // must tolerate every field being null/absent — and must not pin that empty
 // answer in the module-level cache.

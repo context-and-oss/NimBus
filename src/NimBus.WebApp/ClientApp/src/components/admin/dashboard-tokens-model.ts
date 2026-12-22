@@ -1,6 +1,6 @@
 import { isAntiforgeryRefusal, type ApiProblem } from "api-client/problem";
 
-// Settings → Dashboard tokens: the shapes of /api/admin/dashboard-tokens and the rules the
+// Settings → Dashboard tokens: the shapes of /api/v1/admin/dashboard-tokens and the rules the
 // panel checks before sending. The server enforces the same rules.
 
 export type DashboardTokenStatus = "active" | "revoked" | "expired";

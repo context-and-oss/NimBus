@@ -11,7 +11,7 @@ import DataTable, {
 export interface IBlockedListing {
   events: BlockedEvent[];
   onPageChange?: () => void;
-  // skip/take match the server-side pagination contract on /api/event/blocked/{endpointId}/{sessionId}.
+  // skip/take match the server-side pagination contract on /api/v1/event/blocked/{endpointId}/{sessionId}.
   fetchBlockedEvents: (skip: number, take: number) => void;
   totalItems: number;
   // Fallback endpointId — blocked events are siblings on the same session, so

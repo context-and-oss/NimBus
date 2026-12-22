@@ -309,8 +309,8 @@ public sealed partial class FailedInsightsServiceTests
         }).StartAsync();
         using var client = host.GetTestServer().CreateClient();
 
-        using var ok = await client.GetAsync($"/api/metrics/failed-insights/occurrences?from={From:O}&to={To:O}&perspective=cause&groupKey=transient_dependency");
-        using var bad = await client.GetAsync($"/api/metrics/failed-insights/occurrences?from={From:O}&to={To:O}&perspective=cause&groupKey=transient_dependency&pageSize=500");
+        using var ok = await client.GetAsync($"/api/v1/metrics/failed-insights/occurrences?from={From:O}&to={To:O}&perspective=cause&groupKey=transient_dependency");
+        using var bad = await client.GetAsync($"/api/v1/metrics/failed-insights/occurrences?from={From:O}&to={To:O}&perspective=cause&groupKey=transient_dependency&pageSize=500");
 
         Assert.AreEqual(HttpStatusCode.OK, ok.StatusCode);
         using var json = JsonDocument.Parse(await ok.Content.ReadAsStringAsync());

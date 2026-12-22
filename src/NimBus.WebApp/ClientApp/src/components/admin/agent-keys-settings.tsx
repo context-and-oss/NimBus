@@ -58,7 +58,7 @@ const STATUS: Record<AgentKeyStatus, { label: string; variant: BadgeVariant }> =
 };
 
 const USE_OPTIONS = [
-  { value: "agentApi", label: "Agent API (/api/agent/*)" },
+  { value: "agentApi", label: "Agent API (/api/v1/agent/*)" },
   { value: "mcp", label: "MCP (/mcp, as a workload)" },
 ];
 
@@ -74,7 +74,7 @@ const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "Ne
 
 /**
  * Settings → Agent keys. A site Owner issues each agent its own key, for the
- * agent API (/api/agent/*) or for the operator MCP endpoint (/mcp, as an unattended workload),
+ * agent API (/api/v1/agent/*) or for the operator MCP endpoint (/mcp, as an unattended workload),
  * sees when it was last used, and rotates, revokes or removes it. A key is shown once, when it is
  * issued; nimbus-ops keeps only its hash.
  */
@@ -305,7 +305,7 @@ export default function AgentKeysSettings({
         count={state.keys.length}
         intro={
           <>
-            An Agent API key lets an agent built on NimBus.Agents call /api/agent/*; give it to the
+            An Agent API key lets an agent built on NimBus.Agents call /api/v1/agent/*; give it to the
             agent as <code className="font-mono">NimBus__Agent__ApiKey</code>. An MCP key lets a hosted
             agent that can only send a fixed secret use the operator MCP endpoint as an unattended
             workload: it never skips messages or reads payloads. Every key names its agent in the audit

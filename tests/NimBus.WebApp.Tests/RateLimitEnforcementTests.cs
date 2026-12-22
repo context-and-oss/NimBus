@@ -146,7 +146,7 @@ public class RateLimitEnforcementTests
         await using var host = await Host(new() { ["RateLimiting:Admin:PermitLimit"] = "2" });
         using var client = host.AuthenticatedClient();
 
-        foreach (var route in new[] { "/api/admin/endpoint/ep-1/bulk-resubmit", "/api/admin/endpoint/ep-1/purge" })
+        foreach (var route in new[] { "/api/v1/admin/endpoint/ep-1/bulk-resubmit", "/api/v1/admin/endpoint/ep-1/purge" })
         {
             await using var scoped = await Host(new() { ["RateLimiting:Admin:PermitLimit"] = "2" });
             using var scopedClient = scoped.AuthenticatedClient();
@@ -170,12 +170,12 @@ public class RateLimitEnforcementTests
         await using var host = await Host(new() { ["RateLimiting:Admin:PermitLimit"] = "1" });
         using var client = host.AuthenticatedClient();
 
-        using (var first = await client.PostAsync("/api/admin/endpoint/ep-1/purge", EmptyJson()))
+        using (var first = await client.PostAsync("/api/v1/admin/endpoint/ep-1/purge", EmptyJson()))
         {
             Assert.AreNotEqual(HttpStatusCode.TooManyRequests, first.StatusCode);
         }
 
-        using var rejected = await client.PostAsync("/api/admin/endpoint/ep-1/purge", EmptyJson());
+        using var rejected = await client.PostAsync("/api/v1/admin/endpoint/ep-1/purge", EmptyJson());
         var body = await rejected.Content.ReadAsStringAsync();
 
         Assert.AreEqual(HttpStatusCode.TooManyRequests, rejected.StatusCode);
@@ -199,23 +199,23 @@ public class RateLimitEnforcementTests
 
         for (var i = 0; i < 2; i++)
         {
-            using var warmup = await userA.PostAsync("/api/admin/endpoint/ep-1/purge", EmptyJson());
+            using var warmup = await userA.PostAsync("/api/v1/admin/endpoint/ep-1/purge", EmptyJson());
             Assert.AreNotEqual(HttpStatusCode.TooManyRequests, warmup.StatusCode);
         }
 
-        using (var exhausted = await userA.PostAsync("/api/admin/endpoint/ep-1/purge", EmptyJson()))
+        using (var exhausted = await userA.PostAsync("/api/v1/admin/endpoint/ep-1/purge", EmptyJson()))
         {
             Assert.AreEqual(HttpStatusCode.TooManyRequests, exhausted.StatusCode, "user-a has spent its allowance.");
         }
 
-        using var other = await userB.PostAsync("/api/admin/endpoint/ep-1/purge", EmptyJson());
+        using var other = await userB.PostAsync("/api/v1/admin/endpoint/ep-1/purge", EmptyJson());
         Assert.AreNotEqual(HttpStatusCode.TooManyRequests, other.StatusCode, "user-b must have its own budget.");
     }
 
     [TestMethod]
     public async Task Search_rejects_requests_beyond_the_window_allowance()
     {
-        foreach (var route in new[] { "/api/messages/search", "/api/audits/search" })
+        foreach (var route in new[] { "/api/v1/messages/search", "/api/v1/audits/search" })
         {
             await using var host = await Host(new() { ["RateLimiting:Search:PermitLimit"] = "2" });
             using var client = host.AuthenticatedClient();
@@ -239,12 +239,12 @@ public class RateLimitEnforcementTests
         await using var host = await Host(new() { ["RateLimiting:Search:PermitLimit"] = "1" });
         using var client = host.AuthenticatedClient();
 
-        using (var allowed = await client.PostAsync("/api/messages/search", EmptyJson()))
+        using (var allowed = await client.PostAsync("/api/v1/messages/search", EmptyJson()))
         {
             Assert.AreNotEqual(HttpStatusCode.TooManyRequests, allowed.StatusCode);
         }
 
-        using var rejected = await client.PostAsync("/api/messages/search", EmptyJson());
+        using var rejected = await client.PostAsync("/api/v1/messages/search", EmptyJson());
         Assert.AreEqual(HttpStatusCode.TooManyRequests, rejected.StatusCode);
         Assert.IsNotNull(rejected.Headers.RetryAfter, "A fixed window knows when the caller may retry.");
         Assert.IsTrue((await rejected.Content.ReadAsStringAsync()).Length > 0, "A bodyless 429 shows a human at a browser nothing.");
@@ -314,11 +314,11 @@ public class RateLimitEnforcementTests
 
         for (var i = 0; i < 2; i++)
         {
-            using var allowed = await userA.GetAsync("/api/agent/catalog");
+            using var allowed = await userA.GetAsync("/api/v1/agent/catalog");
             Assert.AreEqual(HttpStatusCode.OK, allowed.StatusCode, $"Request {i + 1} is under the global allowance.");
         }
 
-        using (var rejected = await userA.GetAsync("/api/agent/catalog"))
+        using (var rejected = await userA.GetAsync("/api/v1/agent/catalog"))
         {
             Assert.AreEqual(HttpStatusCode.TooManyRequests, rejected.StatusCode, "The third request exceeds the global allowance.");
             using var problem = System.Text.Json.JsonDocument.Parse(await rejected.Content.ReadAsStringAsync());
@@ -326,7 +326,7 @@ public class RateLimitEnforcementTests
             Assert.IsNotNull(rejected.Headers.RetryAfter);
         }
 
-        using var other = await userB.GetAsync("/api/agent/catalog");
+        using var other = await userB.GetAsync("/api/v1/agent/catalog");
         Assert.AreEqual(HttpStatusCode.OK, other.StatusCode, "Each caller has its own global budget.");
     }
 
@@ -340,12 +340,12 @@ public class RateLimitEnforcementTests
         });
         using var client = host.AuthenticatedClient();
 
-        using (var first = await client.PostAsync("/api/messages/search", EmptyJson()))
+        using (var first = await client.PostAsync("/api/v1/messages/search", EmptyJson()))
         {
             Assert.AreEqual(HttpStatusCode.OK, first.StatusCode);
         }
 
-        using var rejected = await client.PostAsync("/api/messages/search", EmptyJson());
+        using var rejected = await client.PostAsync("/api/v1/messages/search", EmptyJson());
         Assert.AreEqual(HttpStatusCode.TooManyRequests, rejected.StatusCode);
         using var problem = System.Text.Json.JsonDocument.Parse(await rejected.Content.ReadAsStringAsync());
         Assert.AreEqual(RateLimitPolicyNames.Global, problem.RootElement.GetProperty("policy").GetString(),
@@ -380,7 +380,7 @@ public class RateLimitEnforcementTests
 
         for (var i = 0; i < 3; i++)
         {
-            using var response = await client.GetAsync("/api/agent/catalog");
+            using var response = await client.GetAsync("/api/v1/agent/catalog");
             Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
         }
     }
@@ -437,29 +437,29 @@ public class RateLimitEnforcementTests
 
         for (var i = 0; i < 6; i++)
         {
-            using var config = await client.GetAsync("/api/admin/platform-config");
-            Assert.AreNotEqual(HttpStatusCode.TooManyRequests, config.StatusCode, $"Admin request {i + 1} of 7 was throttled.");
+            using var config = await client.GetAsync("/api/v1/admin/platform-config");
+            Assert.AreEqual(HttpStatusCode.OK, config.StatusCode, $"Admin request {i + 1} of 7 was not served.");
         }
 
-        using (var topology = await client.GetAsync("/api/admin/topology/ep-1"))
+        using (var topology = await client.GetAsync("/api/v1/admin/topology/ep-1"))
         {
-            Assert.AreNotEqual(HttpStatusCode.TooManyRequests, topology.StatusCode, "Admin request 7 of 7 was throttled.");
+            Assert.AreEqual(HttpStatusCode.OK, topology.StatusCode, "Admin request 7 of 7 was not served.");
         }
 
         for (var i = 0; i < 30; i++)
         {
-            using var search = await client.PostAsync("/api/messages/search", EmptyJson());
-            Assert.AreNotEqual(HttpStatusCode.TooManyRequests, search.StatusCode, $"Message search {i + 1} of 30 was throttled.");
+            using var search = await client.PostAsync("/api/v1/messages/search", EmptyJson());
+            Assert.AreEqual(HttpStatusCode.OK, search.StatusCode, $"Message search {i + 1} of 30 was not served.");
         }
 
         for (var i = 0; i < 5; i++)
         {
-            using var audits = await client.PostAsync("/api/audits/search", EmptyJson());
-            Assert.AreNotEqual(HttpStatusCode.TooManyRequests, audits.StatusCode, $"Audit search {i + 1} of 5 was throttled.");
+            using var audits = await client.PostAsync("/api/v1/audits/search", EmptyJson());
+            Assert.AreEqual(HttpStatusCode.OK, audits.StatusCode, $"Audit search {i + 1} of 5 was not served.");
         }
     }
 
-    private const string ReceiveUrl = "/api/agent/receive?eventTypeId=OrderPlaced&waitSeconds=60";
+    private const string ReceiveUrl = "/api/v1/agent/receive?eventTypeId=OrderPlaced&waitSeconds=60";
 
     private static StringContent EmptyJson() => new("{}", Encoding.UTF8, "application/json");
 

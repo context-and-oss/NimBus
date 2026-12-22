@@ -187,7 +187,7 @@ internal sealed class SourceBuildArtifactSource : IDeploymentArtifactSource
 
     /// <summary>
     /// Stamps the published assemblies with the latest git tag so the WebApp footer (and
-    /// /api/app/stats platformVersion) reports a real version instead of the
+    /// /api/v1/app/stats platformVersion) reports a real version instead of the
     /// Directory.Build.props 0.0.0 placeholder.
     /// </summary>
     public async Task<string?> GetVersionAsync(CancellationToken cancellationToken)

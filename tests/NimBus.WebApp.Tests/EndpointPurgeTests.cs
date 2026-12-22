@@ -23,7 +23,7 @@ using NimBus.WebApp.Services;
 namespace NimBus.WebApp.Tests;
 
 /// <summary>
-/// <c>POST /api/endpoint/{endpointName}/purge</c> discards the endpoint subscription's backlog
+/// <c>POST /api/v1/endpoint/{endpointName}/purge</c> discards the endpoint subscription's backlog
 /// by recreating the subscription. It must come back exactly as provisioning declares it:
 /// rebuilt from <see cref="TopologyDescriptor.EndpointSubscription"/>, not from a hand-kept copy
 /// of its rules that can drift from what <c>nb topology apply</c> creates.

@@ -35,7 +35,7 @@ public interface IEndpointAuthorizationService
     /// </summary>
     Task<bool> CanReadPiiAsync();
 
-    /// <summary>The current principal's full resolved access (for /api/access-control/me and UI gating).</summary>
+    /// <summary>The current principal's full resolved access (for /api/v1/access-control/me and UI gating).</summary>
     Task<CurrentUserAccess> GetCurrentUserAccessAsync();
 
     /// <summary>Gets the current user's display name / email from claims.</summary>

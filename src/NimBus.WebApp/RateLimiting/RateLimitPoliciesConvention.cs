@@ -64,7 +64,7 @@ internal sealed class RateLimitPoliciesConvention : IApplicationModelConvention
     {
         var type = controller.ControllerType;
 
-        // /api/admin/* is precisely these controllers' actions — matched at
+        // /api/v1/admin/* is precisely these controllers' actions — matched at
         // controller scope deliberately, less the named Settings reads, and
         // asserted in both directions by RateLimitEndpointMetadataTests so a
         // future route move breaks the test instead of silently widening or
