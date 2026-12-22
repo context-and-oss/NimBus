@@ -7,7 +7,6 @@ using NimBus.Core;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
-using NimBus.MessageStore.States;
 
 namespace NimBus.WebApp.Services;
 
@@ -27,9 +26,6 @@ public partial class EndpointAuthorizationService : IEndpointAuthorizationServic
 
     /// <summary>Role name honored from token claims for PII reveal (Entra app-role parity).</summary>
     public const string PiiReaderRoleName = "PiiReader";
-
-    private const string OidClaimType = "oid";
-    private const string OidLongClaimType = "http://schemas.microsoft.com/identity/claims/objectidentifier";
 
     private readonly IHttpContextAccessor _httpContextAccessor;
     private readonly IPlatform _platform;
@@ -109,107 +105,8 @@ public partial class EndpointAuthorizationService : IEndpointAuthorizationServic
             return new CurrentUserAccess();
         }
 
-        // An MCP agent key is matched as its agent only, never as an Owner or
-        // PiiReader, and never through the compat admin marker or code-defined role assignments.
-        if (AgentApiKeys.McpAgentKeyDefaults.Read(user) is { } key)
-            return await ResolveAgentKeyAsync(key);
-
-        var emails = ResolveEmails(user);
-        var objectId = user.FindFirst(OidClaimType)?.Value ?? user.FindFirst(OidLongClaimType)?.Value;
-        var identifiers = objectId == null ? emails : emails.Append(objectId).ToList();
-
-        // Compat grants come from claims/config alone so a store outage or an
-        // empty store can never lock out configured administrators.
-        var compatSiteRole = ResolveCompatSiteRole(user);
-
         var snapshot = await _snapshotProvider.GetSnapshotAsync();
-        var storeSiteRole = ResolveRole(snapshot.Site, identifiers);
-        var siteRole = Max(compatSiteRole, storeSiteRole);
-
-        var endpointRoles = new Dictionary<string, AccessRole>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (endpointId, acl) in snapshot.Endpoints)
-        {
-            var role = ResolveRole(acl, identifiers);
-            if (role != AccessRole.None)
-                endpointRoles[endpointId] = role;
-        }
-
-        // Code-defined endpoint RoleAssignments (oid match) keep their historical
-        // management rights as endpoint Owner.
-        if (objectId != null)
-        {
-            foreach (var endpoint in _platform.Endpoints)
-            {
-                if (endpoint.RoleAssignments.Any(ra =>
-                        ra.PrincipalId.Equals(objectId, StringComparison.OrdinalIgnoreCase)))
-                {
-                    endpointRoles[endpoint.Id] = AccessRole.Owner;
-                }
-            }
-        }
-
-        // PII reveal: store grant or an Entra-issued PiiReader app role. Never
-        // implied by Owner/compat (masked by default everywhere,
-        // including local dev). The explicit dev opt-in flag is safe to read
-        // unconditionally: Startup fail-fasts when it is set outside Development.
-        var isPiiReader = MatchesAny(snapshot.Site?.PiiReaders, identifiers)
-            || user.IsInRole(PiiReaderRoleName)
-            || _configuration.GetValue<bool>("Authorization:GrantPiiReaderInDevelopment", false);
-
-        return new CurrentUserAccess
-        {
-            Email = emails.FirstOrDefault(),
-            ObjectId = objectId,
-            SiteRole = siteRole,
-            IsPiiReader = isPiiReader,
-            EndpointRoles = endpointRoles,
-        };
-    }
-
-    private async Task<CurrentUserAccess> ResolveAgentKeyAsync(AgentApiKeys.McpAgentKeyCaller key)
-    {
-        IReadOnlyCollection<string> identifiers = [key.Principal];
-
-        // BypassEndpointAuthorization is refused outside Development, and the MCP hard limits
-        // (no skip, no payloads) hold regardless.
-        var siteRole = _configuration.GetValue<bool>("BypassEndpointAuthorization", false) ? AccessRole.Owner : AccessRole.None;
-        var snapshot = await _snapshotProvider.GetSnapshotAsync();
-        siteRole = Max(siteRole, CapForAgentKey(ResolveRole(snapshot.Site, identifiers)));
-
-        var endpointRoles = new Dictionary<string, AccessRole>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (endpointId, acl) in snapshot.Endpoints)
-        {
-            var role = CapForAgentKey(ResolveRole(acl, identifiers));
-            if (role != AccessRole.None)
-                endpointRoles[endpointId] = role;
-        }
-
-        return new CurrentUserAccess
-        {
-            SiteRole = siteRole,
-            IsPiiReader = false,
-            EndpointRoles = endpointRoles,
-        };
-    }
-
-    // An agent: entry on an Owner list is refused by the API; one that slipped in grants nothing.
-    private static AccessRole CapForAgentKey(AccessRole role) => role == AccessRole.Owner ? AccessRole.None : role;
-
-    private AccessRole ResolveCompatSiteRole(ClaimsPrincipal user)
-    {
-        if (_configuration.GetValue<bool>("BypassEndpointAuthorization", false))
-        {
-            LogEndpointAuthorizationBypassed(_logger);
-            return AccessRole.Owner;
-        }
-
-        // Restrict the match to the "groups" claim type so non-group claims
-        // (e.g. scp, preferred_username) whose value happens to contain the
-        // marker cannot elevate privileges.
-        var claims = user.Identities.FirstOrDefault()?.Claims;
-        return claims != null && claims.Any(c => c.Type == "groups" && c.Value == AdminMarkerClaimValue)
-            ? AccessRole.Owner
-            : AccessRole.None;
+        return EndpointAccessResolver.Resolve(user, snapshot, _platform, _configuration, _logger);
     }
 
     /// <summary>
@@ -219,50 +116,10 @@ public partial class EndpointAuthorizationService : IEndpointAuthorizationServic
     public static IReadOnlyList<string> ResolveIdentifiers(ClaimsPrincipal user)
     {
         ArgumentNullException.ThrowIfNull(user);
-        var emails = ResolveEmails(user);
-        var objectId = user.FindFirst(OidClaimType)?.Value ?? user.FindFirst(OidLongClaimType)?.Value;
+        var emails = EndpointAccessResolver.ResolveEmails(user);
+        var objectId = EndpointAccessResolver.ResolveObjectId(user);
         return objectId == null ? emails : emails.Append(objectId).ToList();
     }
-
-    private static List<string> ResolveEmails(ClaimsPrincipal user)
-    {
-        // An ACL entry may have been granted against any of the claims in which the identity
-        // system states who signed in. ClaimTypes.Name is one of those: the Identity user name
-        // (the account's email) and Entra's unique_name map to it.
-        //
-        // The display name ("name") is not. It is free text chosen by whoever creates or invites
-        // the account, so an account named after an Owner's email would inherit that Owner's
-        // grants. Identity sign-ins carry a "name" too (NimBusClaimsTransformation), from the
-        // display name the user registered with.
-        var candidateTypes = new[]
-        {
-            ClaimTypes.Email, "email", ClaimTypes.Upn, "upn", "preferred_username", ClaimTypes.Name,
-        };
-
-        return candidateTypes
-            .SelectMany(type => user.FindAll(type))
-            .Select(c => c.Value.Trim())
-            .Where(v => v.Contains('@', StringComparison.Ordinal))
-            .Select(v => v.ToLowerInvariant())
-            .Distinct()
-            .ToList();
-    }
-
-    private static AccessRole ResolveRole(AccessControlList? acl, IReadOnlyCollection<string> identifiers)
-    {
-        if (acl == null)
-            return AccessRole.None;
-        if (MatchesAny(acl.Owners, identifiers)) return AccessRole.Owner;
-        if (MatchesAny(acl.Contributors, identifiers)) return AccessRole.Contributor;
-        if (MatchesAny(acl.Readers, identifiers)) return AccessRole.Reader;
-        return AccessRole.None;
-    }
-
-    private static bool MatchesAny(IEnumerable<string>? entries, IReadOnlyCollection<string> identifiers)
-        => entries != null && entries.Any(entry =>
-            identifiers.Contains(entry.Trim(), StringComparer.OrdinalIgnoreCase));
-
-    private static AccessRole Max(AccessRole a, AccessRole b) => a >= b ? a : b;
 
     /// <inheritdoc/>
     public string? GetCurrentUserName()
@@ -282,7 +139,4 @@ public partial class EndpointAuthorizationService : IEndpointAuthorizationServic
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Authorization check failed: no authenticated user principal available")]
     private static partial void LogAuthorizationCheckFailedNoAuthenticatedUser(ILogger logger);
-
-    [LoggerMessage(Level = LogLevel.Debug, Message = "Endpoint authorization bypassed - BypassEndpointAuthorization is enabled")]
-    private static partial void LogEndpointAuthorizationBypassed(ILogger logger);
 }

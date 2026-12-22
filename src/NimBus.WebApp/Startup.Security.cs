@@ -249,12 +249,17 @@ public partial class Startup
         // Singleton so storage-hook bursts (one call per Resolver write or Change Feed batch)
         // share one per-endpoint throttle; the hook controller itself is transient.
         services.TryAddSingleton(TimeProvider.System);
-        services.TryAddSingleton<IGridEventsHubConnectionTracker, GridEventsHubConnectionTracker>();
-        services.AddSingleton<IEndpointUpdateBroadcaster, EndpointUpdateBroadcaster>();
         // The ACL snapshot cache must be a singleton (the consuming
         // authorization service is scoped, so a shorter lifetime would never
         // hit); the authorization service memoizes one resolution per request.
         services.AddSingleton<IAccessControlSnapshotProvider, AccessControlSnapshotProvider>();
+        services.AddSingleton<IEndpointAccessResolver, EndpointAccessResolver>();
+        services.TryAddSingleton<GridEventsHubConnectionRegistry>();
+        services.TryAddSingleton<IGridEventsHubConnectionRegistry>(sp => sp.GetRequiredService<GridEventsHubConnectionRegistry>());
+        services.TryAddSingleton<IGridEventsHubConnectionTracker>(sp => sp.GetRequiredService<GridEventsHubConnectionRegistry>());
+        services.AddNimBusGridEventsHubAuthorization();
+        services.AddHostedService<GridEventsHubReconciliationService>();
+        services.AddSingleton<IEndpointUpdateBroadcaster, EndpointUpdateBroadcaster>();
         services.AddScoped<IEndpointAuthorizationService, EndpointAuthorizationService>();
         // Centralized audit-write contract. Scoped to the request's
         // audit workflow; its narrow store dependency resolves to the selected
