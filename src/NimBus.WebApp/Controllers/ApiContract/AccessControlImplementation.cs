@@ -1,14 +1,18 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Newtonsoft.Json;
 using NimBus.Core;
 using NimBus.MessageStore;
 using NimBus.MessageStore.Abstractions;
 using NimBus.MessageStore.States;
+using NimBus.WebApp.Hubs;
 using NimBus.WebApp.ManagementApi;
 using NimBus.WebApp.Services;
 using AccessRole = NimBus.WebApp.Services.AccessRole;
@@ -23,12 +27,18 @@ namespace NimBus.WebApp.Controllers.ApiContract;
 /// </summary>
 public partial class AccessControlImplementation : IAccessControlApiController
 {
+    /// <summary>Maximum time a role-mutation API request waits for live-hub reconciliation before continuing.</summary>
+    internal static readonly TimeSpan DefaultReconciliationTimeout = TimeSpan.FromSeconds(5);
+
     private readonly IAccessControlStore _store;
     private readonly IEndpointAuthorizationService _authorizationService;
     private readonly IAccessControlSnapshotProvider _snapshotProvider;
     private readonly IAuditLogService _auditLogService;
     private readonly IPlatform _platform;
     private readonly HttpContext _context;
+    private readonly IGridEventsHubConnectionRegistry _hubConnectionRegistry;
+    private readonly ILogger<AccessControlImplementation> _logger;
+    private readonly TimeSpan _reconciliationTimeout;
 
     public AccessControlImplementation(
         IAccessControlStore store,
@@ -36,7 +46,23 @@ public partial class AccessControlImplementation : IAccessControlApiController
         IAccessControlSnapshotProvider snapshotProvider,
         IAuditLogService auditLogService,
         IPlatform platform,
-        IHttpContextAccessor contextAccessor)
+        IHttpContextAccessor contextAccessor,
+        IGridEventsHubConnectionRegistry hubConnectionRegistry,
+        ILogger<AccessControlImplementation>? logger = null)
+        : this(store, authorizationService, snapshotProvider, auditLogService, platform, contextAccessor, hubConnectionRegistry, logger, DefaultReconciliationTimeout)
+    {
+    }
+
+    internal AccessControlImplementation(
+        IAccessControlStore store,
+        IEndpointAuthorizationService authorizationService,
+        IAccessControlSnapshotProvider snapshotProvider,
+        IAuditLogService auditLogService,
+        IPlatform platform,
+        IHttpContextAccessor contextAccessor,
+        IGridEventsHubConnectionRegistry hubConnectionRegistry,
+        ILogger<AccessControlImplementation>? logger,
+        TimeSpan reconciliationTimeout)
     {
         _store = store;
         _authorizationService = authorizationService;
@@ -44,6 +70,10 @@ public partial class AccessControlImplementation : IAccessControlApiController
         _auditLogService = auditLogService;
         _platform = platform;
         _context = contextAccessor.HttpContext!;
+        _hubConnectionRegistry = hubConnectionRegistry ?? throw new ArgumentNullException(nameof(hubConnectionRegistry));
+        _logger = logger ?? NullLogger<AccessControlImplementation>.Instance;
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(reconciliationTimeout, TimeSpan.Zero);
+        _reconciliationTimeout = reconciliationTimeout;
     }
 
     public async Task<ActionResult<AccessControlSet>> GetAccessControlAsync()
@@ -145,7 +175,9 @@ public partial class AccessControlImplementation : IAccessControlApiController
         await _store.SetSiteAccessControl(acl);
 
         _snapshotProvider.Invalidate();
-        await _auditLogService.LogAuditAsync(auditType, _context, data: AuditData("site", body));
+        var auditTask = _auditLogService.LogAuditAsync(auditType, _context, data: AuditData("site", body));
+        var reconcileTask = ReconcileHubConnectionsAsync();
+        await Task.WhenAll(auditTask, reconcileTask);
         return new OkObjectResult(ToSet(acl));
     }
 
@@ -183,8 +215,10 @@ public partial class AccessControlImplementation : IAccessControlApiController
         await _store.SetEndpointAccessControl(endpointId, acl);
 
         _snapshotProvider.Invalidate();
-        await _auditLogService.LogAuditAsync(auditType, _context,
+        var auditTask = _auditLogService.LogAuditAsync(auditType, _context,
             endpointId: endpointId, data: AuditData(endpointId, body));
+        var reconcileTask = ReconcileHubConnectionsAsync();
+        await Task.WhenAll(auditTask, reconcileTask);
         return new OkObjectResult(ToSet(acl));
     }
 
@@ -244,4 +278,21 @@ public partial class AccessControlImplementation : IAccessControlApiController
         PiiReaders = acl.PiiReaders ?? new List<string>(),
         Labels = acl.Labels ?? new Dictionary<string, string>(),
     };
+
+    private async Task ReconcileHubConnectionsAsync()
+    {
+        try
+        {
+            await _hubConnectionRegistry.ReconcileOrFailClosedAsync(_reconciliationTimeout).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // Never let live-hub reconciliation fail the API response;
+            // the periodic reconciler retries on its next interval.
+            LogHubReconciliationAfterMutationFailed(_logger, ex);
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to reconcile open GridEventsHub connections immediately after access-control mutation; the periodic reconciler will retry.")]
+    private static partial void LogHubReconciliationAfterMutationFailed(ILogger logger, Exception exception);
 }

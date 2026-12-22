@@ -181,16 +181,25 @@ public class StorageHookWebhookKeyTests
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(configValues).Build();
 
         var hub = new FakeHubContext(proxy);
+        var store = new InMemoryMessageStore();
+        var platform = new FakePlatform(KnownEndpointId);
+        var snapshots = new AccessControlSnapshotProvider(store, NullLogger<AccessControlSnapshotProvider>.Instance);
+        var resolver = new EndpointAccessResolver(platform, configuration, NullLogger<EndpointAccessResolver>.Instance);
+        var connections = new GridEventsHubConnectionRegistry(snapshots, resolver, NullLogger<GridEventsHubConnectionRegistry>.Instance);
+        connections.RegisterForTesting("site-reader", HubConnectionPermissions.SiteReader);
+
         return new StorageHookImplementation(
             hub,
+            connections,
             NullLogger<StorageHookImplementation>.Instance,
             new EndpointUpdateBroadcaster(
                 hub,
-                new InMemoryMessageStore(),
+                store,
                 new StoreResultCache(new MemoryCache(new MemoryCacheOptions())),
                 TimeProvider.System,
-                NullLogger<EndpointUpdateBroadcaster>.Instance),
-            new FakePlatform(KnownEndpointId),
+                NullLogger<EndpointUpdateBroadcaster>.Instance,
+                connections),
+            platform,
             new HttpContextAccessor { HttpContext = httpContext },
             new FakeHostEnvironment(environment),
             configuration);
@@ -208,27 +217,41 @@ public class StorageHookWebhookKeyTests
 
     internal sealed class FakeHubContext : IHubContext<GridEventsHub>
     {
-        public FakeHubContext(RecordingClientProxy proxy) => Clients = new FakeHubClients(proxy);
+        private readonly FakeHubClients _clients;
 
-        public IHubClients Clients { get; }
+        public FakeHubContext(RecordingClientProxy proxy) => _clients = new FakeHubClients(proxy);
+
+        public IHubClients Clients => _clients;
+        public IReadOnlyList<IReadOnlyList<string>> SentTargets => _clients.SentTargets;
         public IGroupManager Groups => throw new NotSupportedException();
     }
 
     internal sealed class FakeHubClients : IHubClients
     {
         private readonly RecordingClientProxy _proxy;
+        private readonly object _gate = new();
+        private readonly List<IReadOnlyList<string>> _sentTargets = new();
 
         public FakeHubClients(RecordingClientProxy proxy) => _proxy = proxy;
 
-        public IClientProxy All => _proxy;
-        public IClientProxy AllExcept(IReadOnlyList<string> excludedConnectionIds) => _proxy;
-        public IClientProxy Client(string connectionId) => _proxy;
-        public IClientProxy Clients(IReadOnlyList<string> connectionIds) => _proxy;
-        public IClientProxy Group(string groupName) => _proxy;
-        public IClientProxy GroupExcept(string groupName, IReadOnlyList<string> excludedConnectionIds) => _proxy;
-        public IClientProxy Groups(IReadOnlyList<string> groupNames) => _proxy;
-        public IClientProxy User(string userId) => _proxy;
-        public IClientProxy Users(IReadOnlyList<string> userIds) => _proxy;
+        public IReadOnlyList<IReadOnlyList<string>> SentTargets
+        {
+            get { lock (_gate) return [.. _sentTargets]; }
+        }
+
+        public IClientProxy All => throw new InvalidOperationException("Broadcasters must never target Clients.All.");
+        public IClientProxy AllExcept(IReadOnlyList<string> excludedConnectionIds) => throw new InvalidOperationException("Broadcasters must not target Clients.AllExcept.");
+        public IClientProxy Client(string connectionId) => throw new InvalidOperationException("Unexpected Clients.Client call.");
+        public IClientProxy Clients(IReadOnlyList<string> connectionIds)
+        {
+            lock (_gate) _sentTargets.Add([.. connectionIds]);
+            return _proxy;
+        }
+        public IClientProxy Group(string groupName) => throw new InvalidOperationException("Unexpected Clients.Group call.");
+        public IClientProxy GroupExcept(string groupName, IReadOnlyList<string> excludedConnectionIds) => throw new InvalidOperationException("Unexpected Clients.GroupExcept call.");
+        public IClientProxy Groups(IReadOnlyList<string> groupNames) => throw new InvalidOperationException("Unexpected Clients.Groups call.");
+        public IClientProxy User(string userId) => throw new InvalidOperationException("Unexpected Clients.User call.");
+        public IClientProxy Users(IReadOnlyList<string> userIds) => throw new InvalidOperationException("Unexpected Clients.Users call.");
     }
 
     internal sealed class RecordingClientProxy : IClientProxy

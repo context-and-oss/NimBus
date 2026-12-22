@@ -236,10 +236,12 @@ decisions; its plan comes first (its §12). This spec doesn't restate the design
   Adding one to `IEndpointMetadataStore` on all three providers stays a follow-up.
 - Required audit rows before each write, shared with REST.
 
-**Alert-rule writes** come after Spec 058, in its pattern: the same scope and switch, Owner-level,
+**Alert-rule writes** follow Spec 058 in its pattern: the same scope and switch, Owner-level,
 version-guarded (the store already saves rules with `expectedVersion`), and webhook targets under a
-`BearerTokens` prefix only, as Spec 058 §12 anticipates. They need their own short spec or an
-amendment to Spec 058. Until then, `NoAlertRules` and `NoSilenceRule` point to the WebApp.
+`BearerTokens` prefix only, as Spec 058 §12 anticipates. They are specified in
+[Spec 058's alert-rule writes amendment](../058-mcp-endpoint-setup/spec.md#amendment-alert-rule-writes-2026-12-17),
+which wires `NoAlertRules` and `NoSilenceRule` in `nimbus_get_endpoint_configuration` to offer
+`nimbus_create_endpoint_alert_rule` while keeping the WebApp link as fallback.
 
 ## 8. Phases 3 to 5
 

@@ -139,26 +139,14 @@ public class FailedImplementation : IFailedApiController
         var (scope, refused) = await ResolveScopeAsync(body?.Filter, auditData);
         if (refused != null) return refused;
 
-        var filter = ToEventFilter(body!.Filter);
-        var failures = new List<UnresolvedEvent>();
-        string? token = null;
-        do
-        {
-            var page = await _messageStore.GetFailedEventsAcrossEndpoints(filter, scope!, token, PaginationLimits.MaxPageSize);
-            failures.AddRange(page.Events);
-            token = page.ContinuationToken;
-        }
-        while (!string.IsNullOrEmpty(token) && failures.Count < ErrorGroupCap);
-
+        var failures = await _messageStore.GetFailedEventErrors(ToEventFilter(body!.Filter), scope!, ErrorGroupCap);
         await _auditLogService.LogAuditAsync(MessageAuditType.SearchEvents, _httpContextAccessor.HttpContext!, data: auditData);
 
-        var truncated = failures.Count > ErrorGroupCap || !string.IsNullOrEmpty(token);
-        var grouped = failures.Take(ErrorGroupCap).ToList();
-        var (enrichment, assessed) = await AssessAsync(grouped);
+        var (enrichment, assessed) = await AssessAsync(failures.Events);
 
         // Without saved classifications there is nothing to group by but the error.
-        var result = BuildErrorGroups(grouped, truncated, assessed == null ? InsightsPerspective.ErrorPattern : body.GroupBy, assessed,
-            await _authorizationService.CanReadPiiAsync() ? null : await ScrubErrorTextsAsync(grouped));
+        var result = BuildErrorGroups(failures.Events, failures.Truncated, assessed == null ? InsightsPerspective.ErrorPattern : body.GroupBy, assessed,
+            await _authorizationService.CanReadPiiAsync() ? null : await ScrubErrorTextsAsync(failures.Events));
         var refsByEndpoint = (result.Groups ?? [])
             .SelectMany(g => g.SubGroups ?? [])
             .SelectMany(s => s.Events ?? [])
@@ -177,7 +165,7 @@ public class FailedImplementation : IFailedApiController
     /// the rules Failed Message Insights uses. The failures are ones the caller may already read,
     /// so the shared, cached classification read holds nothing the caller could not see.
     /// </summary>
-    private async Task<(InsightsEnrichmentStatus Status, Dictionary<UnresolvedEvent, Assessment>? Assessed)> AssessAsync(List<UnresolvedEvent> failures)
+    private async Task<(InsightsEnrichmentStatus Status, Dictionary<UnresolvedEvent, Assessment>? Assessed)> AssessAsync(IReadOnlyList<UnresolvedEvent> failures)
     {
         if (!_enrichment.IsEnabled) return (InsightsEnrichmentStatus.Disabled, null);
         if (failures.Count > _insightsOptions.EnrichmentCeiling) return (InsightsEnrichmentStatus.LimitExceeded, null);

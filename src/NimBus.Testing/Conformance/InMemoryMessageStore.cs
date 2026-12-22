@@ -343,10 +343,7 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
     {
         var pageSize = PaginationLimits.Resolve(maxItemCount);
         var offset = int.TryParse(continuationToken, out var parsed) && parsed > 0 ? parsed : 0;
-        var page = FailedEventsQuery(filter, endpointIds)
-            .OrderByDescending(e => e.UpdatedAt)
-            .ThenByDescending(e => e.EndpointId, StringComparer.Ordinal)
-            .ThenByDescending(CompositeEventId, StringComparer.Ordinal)
+        var page = NewestFirst(FailedEventsQuery(filter, endpointIds))
             .Skip(offset)
             .Take(pageSize + 1)
             .ToList();
@@ -357,6 +354,42 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
             ContinuationToken = hasMore ? (offset + pageSize).ToString(System.Globalization.CultureInfo.InvariantCulture) : null!,
         });
     }
+
+    /// <inheritdoc cref="IMessageTrackingStore.GetFailedEventErrors"/>
+    public virtual Task<FailedEventErrors> GetFailedEventErrors(
+        EventFilter filter,
+        IReadOnlyCollection<string> endpointIds,
+        int maxCount)
+    {
+        var matches = NewestFirst(FailedEventsQuery(filter, endpointIds)).ToList();
+        var events = matches
+            .Take(maxCount)
+            // Only the promised properties, so a test notices a caller that reads any other.
+            .Select(e => new UnresolvedEvent
+            {
+                EventId = e.EventId,
+                SessionId = e.SessionId,
+                EndpointId = e.EndpointId,
+                EventTypeId = e.EventTypeId,
+                LastMessageId = e.LastMessageId,
+                ResolutionStatus = e.ResolutionStatus,
+                UpdatedAt = e.UpdatedAt,
+                Reason = e.Reason,
+                DeadLetterReason = e.DeadLetterReason,
+                DeadLetterErrorDescription = e.DeadLetterErrorDescription,
+                MessageContent = new MessageContent
+                {
+                    ErrorContent = e.MessageContent?.ErrorContent is { } error ? new ErrorContent { ErrorText = error.ErrorText } : null,
+                },
+            })
+            .ToList();
+        return Task.FromResult(new FailedEventErrors { Events = events, Truncated = maxCount > 0 && matches.Count > maxCount });
+    }
+
+    private static IEnumerable<UnresolvedEvent> NewestFirst(IEnumerable<UnresolvedEvent> events) => events
+        .OrderByDescending(e => e.UpdatedAt)
+        .ThenByDescending(e => e.EndpointId, StringComparer.Ordinal)
+        .ThenByDescending(CompositeEventId, StringComparer.Ordinal);
 
     public virtual Task<FailedEventHistogram> GetFailedEventHistogram(
         EventFilter filter,

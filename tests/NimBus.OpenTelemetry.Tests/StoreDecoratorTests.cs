@@ -242,6 +242,30 @@ public sealed class StoreDecoratorTests
         Assert.AreEqual("CountEventsByFilter", TagsOf(First(duration))[MessagingAttributes.NimBusStoreOperation]);
     }
 
+    [TestMethod]
+    public async Task Decorator_forwards_GetFailedEventErrors_to_inner_store()
+    {
+        var inner = new FixedErrorsStore();
+        var sut = NimBusOpenTelemetryDecorators.InstrumentMessageTrackingStore(inner, "test");
+
+        var errors = await sut.GetFailedEventErrors(new NimBus.MessageStore.EventFilter(), ["ep-1"], 7);
+
+        // The inner override answered, not the interface default (which would page the empty store).
+        Assert.AreEqual("from-inner", errors.Events.Single().EventId);
+        Assert.AreEqual(7, inner.MaxCount);
+    }
+
+    private sealed class FixedErrorsStore : InMemoryMessageStore
+    {
+        public int MaxCount { get; private set; }
+
+        public override Task<FailedEventErrors> GetFailedEventErrors(NimBus.MessageStore.EventFilter filter, IReadOnlyCollection<string> endpointIds, int maxCount)
+        {
+            MaxCount = maxCount;
+            return Task.FromResult(new FailedEventErrors { Events = [new UnresolvedEvent { EventId = "from-inner" }] });
+        }
+    }
+
     private sealed class FixedCountStore : InMemoryMessageStore, IMessageTrackingStore
     {
         private readonly EventFilterCount _result;

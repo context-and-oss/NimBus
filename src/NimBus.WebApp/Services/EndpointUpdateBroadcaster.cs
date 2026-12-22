@@ -28,8 +28,8 @@ public interface IEndpointUpdateBroadcaster
 
 /// <summary>
 /// Singleton <see cref="IEndpointUpdateBroadcaster"/>. Each endpoint gets at most one recount
-/// and one broadcast to all clients per <see cref="DefaultInterval"/>, however many writes
-/// the Resolver applies. The recount goes through
+/// and one scoped broadcast to authorized subscribers per <see cref="DefaultInterval"/>, however
+/// many writes the Resolver applies. The recount goes through
 /// <see cref="IStoreResultCache.RefreshAsync{T}"/> under the endpoint status count's cache key,
 /// so it also refreshes what the endpoint status API and the Monitor read, and it joins a
 /// refresh another caller already queued instead of adding a query.
@@ -44,7 +44,7 @@ public sealed partial class EndpointUpdateBroadcaster : IEndpointUpdateBroadcast
     private readonly IStoreResultCache _cache;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<EndpointUpdateBroadcaster> _logger;
-    private readonly IGridEventsHubConnectionTracker? _connectionTracker;
+    private readonly IGridEventsHubConnectionTracker _connectionTracker;
     private readonly TimeSpan _interval;
     private readonly object _gate = new();
     private readonly Dictionary<string, Slot> _slots = new(StringComparer.Ordinal);
@@ -57,8 +57,9 @@ public sealed partial class EndpointUpdateBroadcaster : IEndpointUpdateBroadcast
     /// <param name="timeProvider">The clock.</param>
     /// <param name="logger">The logger.</param>
     /// <param name="connectionTracker">
-    /// Optional tracker of connected <see cref="GridEventsHub"/> clients. When supplied and no
-    /// clients are connected, recounts and broadcasts are skipped.
+    /// Mandatory tracker of connected authorized <see cref="GridEventsHub"/> clients. Used as a
+    /// process-local optimization to skip recounts when nobody on this instance can read the
+    /// endpoint, and as the per-broadcast authorization boundary selecting recipient connections.
     /// </param>
     public EndpointUpdateBroadcaster(
         IHubContext<GridEventsHub> hubContext,
@@ -66,7 +67,7 @@ public sealed partial class EndpointUpdateBroadcaster : IEndpointUpdateBroadcast
         IStoreResultCache cache,
         TimeProvider timeProvider,
         ILogger<EndpointUpdateBroadcaster> logger,
-        IGridEventsHubConnectionTracker? connectionTracker = null)
+        IGridEventsHubConnectionTracker connectionTracker)
         : this(hubContext, messageStore, cache, timeProvider, logger, DefaultInterval, connectionTracker)
     {
     }
@@ -78,19 +79,19 @@ public sealed partial class EndpointUpdateBroadcaster : IEndpointUpdateBroadcast
         TimeProvider timeProvider,
         ILogger<EndpointUpdateBroadcaster> logger,
         TimeSpan interval,
-        IGridEventsHubConnectionTracker? connectionTracker = null)
+        IGridEventsHubConnectionTracker connectionTracker)
     {
         _hubContext = hubContext ?? throw new ArgumentNullException(nameof(hubContext));
         _messageStore = messageStore ?? throw new ArgumentNullException(nameof(messageStore));
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-        _connectionTracker = connectionTracker;
+        _connectionTracker = connectionTracker ?? throw new ArgumentNullException(nameof(connectionTracker));
         ArgumentOutOfRangeException.ThrowIfLessThan(interval, TimeSpan.Zero);
         _interval = interval;
     }
 
-    private bool HasConnectedClients => _connectionTracker?.HasConnectedClients ?? true;
+    private bool HasSubscribers(string endpointId) => _connectionTracker.HasSubscribersForEndpoint(endpointId);
 
     /// <summary>The broadcast running or last run for <paramref name="endpointId"/>; tests await it.</summary>
     internal Task CurrentBroadcast(string endpointId)
@@ -104,7 +105,7 @@ public sealed partial class EndpointUpdateBroadcaster : IEndpointUpdateBroadcast
     {
         ArgumentException.ThrowIfNullOrEmpty(endpointId);
 
-        if (!HasConnectedClients)
+        if (!HasSubscribers(endpointId))
             return Task.CompletedTask;
 
         lock (_gate)
@@ -185,7 +186,7 @@ public sealed partial class EndpointUpdateBroadcaster : IEndpointUpdateBroadcast
         {
             if (_disposed || slot.State != SlotState.Armed)
                 return;
-            if (!HasConnectedClients)
+            if (!HasSubscribers(slot.EndpointId))
             {
                 slot.State = SlotState.Idle;
                 slot.Pending = false;
@@ -202,7 +203,7 @@ public sealed partial class EndpointUpdateBroadcaster : IEndpointUpdateBroadcast
         await Task.Yield();
         try
         {
-            if (!HasConnectedClients)
+            if (!HasSubscribers(slot.EndpointId))
                 return;
 
             // RefreshAsync never joins a read that has already begun, so this count is read
@@ -211,8 +212,15 @@ public sealed partial class EndpointUpdateBroadcaster : IEndpointUpdateBroadcast
                 EndpointStateCountCache.CacheKey(slot.EndpointId),
                 EndpointStateCountCache.Ttl,
                 () => _messageStore.DownloadEndpointStateCount(slot.EndpointId)).ConfigureAwait(false);
+
+            // Re-read authorized recipients after the async store recount so a connection
+            // revoked or disconnected while the query was running receives nothing.
+            var recipients = _connectionTracker.GetConnectionIdsForEndpoint(slot.EndpointId);
+            if (recipients.Count == 0)
+                return;
+
             var endpointStatus = Mapper.EndpointStatusCountFromEndpointStateCount(state);
-            await _hubContext.Clients.All.SendAsync(Constants.EventSignalNames.EndpointUpdate, endpointStatus).ConfigureAwait(false);
+            await _hubContext.Clients.Clients(recipients).SendAsync(Constants.EventSignalNames.EndpointUpdate, endpointStatus).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -224,7 +232,7 @@ public sealed partial class EndpointUpdateBroadcaster : IEndpointUpdateBroadcast
             lock (_gate)
             {
                 slot.State = SlotState.Idle;
-                if (slot.Pending && !_disposed && HasConnectedClients)
+                if (slot.Pending && !_disposed && HasSubscribers(slot.EndpointId))
                     _ = ScheduleLocked(slot);
                 else
                     slot.Pending = false;

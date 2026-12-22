@@ -49,6 +49,12 @@ public enum OperatorAction
     /// person's agent with Owner on the endpoint, never a workload.
     /// </summary>
     ManageAlertSubscriptions,
+
+    /// <summary>
+    /// Create, update or delete an endpoint's alert rules. Endpoint setup: a person's agent
+    /// with Owner on the endpoint, never a workload.
+    /// </summary>
+    ManageAlertRules,
 }
 
 /// <summary>
@@ -104,7 +110,7 @@ public sealed class OperatorActionAccess
         OperatorAction.ResubmitWithChanges => McpOperatorPermissions.EditScope,
         // A person's agent that may edit a payload may also ask another person to.
         OperatorAction.RequestApproval => McpOperatorPermissions.EditScope,
-        OperatorAction.SetEndpointOwnership or OperatorAction.ManageAlertSubscriptions => McpOperatorPermissions.SetupScope,
+        OperatorAction.SetEndpointOwnership or OperatorAction.ManageAlertSubscriptions or OperatorAction.ManageAlertRules => McpOperatorPermissions.SetupScope,
         _ => throw new ArgumentOutOfRangeException(nameof(action), action, null),
     };
 
@@ -130,6 +136,7 @@ public sealed class OperatorActionAccess
         OperatorAction.RequestApproval => "request_approval",
         OperatorAction.SetEndpointOwnership => "set_endpoint_ownership",
         OperatorAction.ManageAlertSubscriptions => "manage_alert_subscriptions",
+        OperatorAction.ManageAlertRules => "manage_alert_rules",
         _ => action.ToString().ToLowerInvariant(),
     };
 
@@ -138,7 +145,7 @@ public sealed class OperatorActionAccess
     /// delegated agent only.
     /// </summary>
     public static bool IsSetup(OperatorAction action)
-        => action is OperatorAction.SetEndpointOwnership or OperatorAction.ManageAlertSubscriptions;
+        => action is OperatorAction.SetEndpointOwnership or OperatorAction.ManageAlertSubscriptions or OperatorAction.ManageAlertRules;
 
     /// <summary>
     /// True when the access policy allows <paramref name="action"/> for the caller's client

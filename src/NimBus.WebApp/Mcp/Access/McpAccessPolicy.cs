@@ -136,7 +136,7 @@ public sealed class McpAccessPolicy
         OperatorAction.SettleHandoff => Settings.Capabilities.SettleHandoffs,
         OperatorAction.ReprocessDeferred or OperatorAction.SkipDeferredTracking => Settings.Capabilities.RecoverDeferred,
         OperatorAction.ResubmitWithChanges => Settings.Capabilities.EditPayloads,
-        OperatorAction.SetEndpointOwnership or OperatorAction.ManageAlertSubscriptions => Settings.Capabilities.SetupEndpoints,
+        OperatorAction.SetEndpointOwnership or OperatorAction.ManageAlertSubscriptions or OperatorAction.ManageAlertRules => Settings.Capabilities.SetupEndpoints,
         // No capability switch: for a workload the Owner's own switch decides.
         OperatorAction.RequestApproval => true,
         _ => false,

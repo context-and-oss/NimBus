@@ -251,6 +251,45 @@ public interface IMessageTrackingStore
         int maxItemCount);
 
     /// <summary>
+    /// Reads what is needed to group failures by error: the newest <paramref name="maxCount"/> of
+    /// the rows <see cref="GetFailedEventsAcrossEndpoints"/> returns for the same arguments, in the
+    /// same order, without paging. Only these properties are filled: <c>EventId</c>,
+    /// <c>SessionId</c>, <c>EndpointId</c>, <c>EventTypeId</c>, <c>LastMessageId</c>,
+    /// <c>ResolutionStatus</c>, <c>UpdatedAt</c>, <c>Reason</c>, <c>DeadLetterReason</c>,
+    /// <c>DeadLetterErrorDescription</c> and the full
+    /// <c>MessageContent.ErrorContent.ErrorText</c>; any other may be missing.
+    /// <paramref name="maxCount"/> is not limited to a page size; zero or less returns no rows.
+    /// <see cref="FailedEventErrors.Truncated"/> tells whether there were more.
+    /// The default implementation pages through <see cref="GetFailedEventsAcrossEndpoints"/>, so a
+    /// provider that does not override it still answers correctly.
+    /// </summary>
+    async Task<FailedEventErrors> GetFailedEventErrors(
+        EventFilter filter,
+        IReadOnlyCollection<string> endpointIds,
+        int maxCount)
+    {
+        if (maxCount <= 0) return new FailedEventErrors();
+
+        var failures = new List<UnresolvedEvent>();
+        // The size stays the same from page to page: a continuation token may depend on it.
+        var pageSize = Math.Min(maxCount, PaginationLimits.MaxPageSize);
+        string? continuationToken = null;
+        while (failures.Count < maxCount)
+        {
+            var page = await GetFailedEventsAcrossEndpoints(filter, endpointIds, continuationToken, pageSize).ConfigureAwait(false);
+            failures.AddRange(page.Events);
+            continuationToken = page.ContinuationToken;
+            if (string.IsNullOrEmpty(continuationToken)) break;
+        }
+
+        return new FailedEventErrors
+        {
+            Events = failures.Take(maxCount).ToList(),
+            Truncated = failures.Count > maxCount || !string.IsNullOrEmpty(continuationToken),
+        };
+    }
+
+    /// <summary>
     /// Counts the unresolved failures matched by
     /// <see cref="GetFailedEventsAcrossEndpoints"/> whose <c>UpdatedAt</c> falls in
     /// [<paramref name="fromUtc"/>, <paramref name="toUtc"/>), grouped into buckets of

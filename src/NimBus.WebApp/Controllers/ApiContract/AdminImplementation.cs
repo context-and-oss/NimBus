@@ -12,6 +12,7 @@ using Newtonsoft.Json;
 using NimBus.Core;
 using NimBus.Extensions.IntegrationIntelligence.Storage;
 using NimBus.MessageStore;
+using NimBus.MessageStore.Abstractions;
 using NimBus.ServiceBus.AsyncApi;
 using NimBus.ServiceBus.Provisioning;
 using NimBus.WebApp.ManagementApi;
@@ -37,6 +38,8 @@ public partial class AdminImplementation : IAdminApiController
     private readonly IAuditSettingsProvider? _auditSettings;
     private readonly ISessionStateService? _sessionStates;
     private readonly BulkResubmitGuard _bulkResubmitGuard;
+    private readonly IStorageProviderCapabilities? _storageCapabilities;
+    private readonly IAdminCopyTargetValidator _copyTargetValidator;
 
     public AdminImplementation(
         IHttpContextAccessor contextAccessor,
@@ -51,7 +54,9 @@ public partial class AdminImplementation : IAdminApiController
         ICosmosContainerAdmin? containerAdmin = null,
         IAuditSettingsProvider? auditSettings = null,
         ISessionStateService? sessionStates = null,
-        BulkResubmitGuard? bulkResubmitGuard = null)
+        BulkResubmitGuard? bulkResubmitGuard = null,
+        IStorageProviderCapabilities? storageCapabilities = null,
+        IAdminCopyTargetValidator? copyTargetValidator = null)
     {
         _adminService = adminService;
         _subscriptionAdminService = subscriptionAdminService;
@@ -66,6 +71,8 @@ public partial class AdminImplementation : IAdminApiController
         _auditSettings = auditSettings;
         _sessionStates = sessionStates;
         _bulkResubmitGuard = bulkResubmitGuard ?? BulkResubmitGuard.Shared;
+        _storageCapabilities = storageCapabilities;
+        _copyTargetValidator = copyTargetValidator ?? AdminCopyTargetValidator.Default;
     }
 
     public async Task<ActionResult<PlatformConfig>> GetAdminPlatformConfigAsync()
@@ -905,38 +912,71 @@ public partial class AdminImplementation : IAdminApiController
 
     public async Task<ActionResult<CopyResult>> PostAdminCopyAsync(string endpointId, CopyRequest body)
     {
-        // The target connection string is a secret: no part of it goes into either record.
-        if (!await IsSiteOwnerAsync())
+        // Copying carries raw, unmasked event payloads, so the caller must hold both site Owner
+        // and PiiReader. On denial, record no part of the caller-supplied connection string.
+        if (!await IsSiteOwnerAsync() || !await _authorizationService.CanReadPiiAsync())
         {
             await _auditLogService.LogAuditAsync(MessageAuditType.CopyEndpointData, _context,
                 accessDenied: true, endpointId: endpointId);
             return new ForbidResult();
         }
 
-        if (!EndpointVerificationService.EndpointExists(_platform, endpointId)) return new NotFoundObjectResult("Endpoint not found");
+        if (!EndpointVerificationService.EndpointExists(_platform, endpointId))
+            return new NotFoundObjectResult("Endpoint not found");
 
-        var statuses = body.Statuses?.ToList() ?? new();
+        if (_storageCapabilities is { SupportsCrossAccountCopy: false })
+        {
+            return new BadRequestObjectResult(
+                $"{nameof(IAdminService.CopyEndpointDataAsync)} is supported only when the Cosmos DB storage provider is active. " +
+                "Operators using the SQL Server provider should use SQL Server backup/restore tooling instead.");
+        }
+
+        ValidatedAdminCopyTarget validatedTarget;
+        try
+        {
+            validatedTarget = await _copyTargetValidator.ValidateAsync(
+                body?.TargetConnectionString,
+                _context.RequestAborted);
+        }
+        catch (AdminCopyTargetException exception)
+        {
+            return new BadRequestObjectResult(exception.Message);
+        }
+
+        var statuses = body?.Statuses?.ToList() ?? new();
+        var canonicalConnectionString = $"AccountEndpoint={validatedTarget.EndpointUri.AbsoluteUri};AccountKey={validatedTarget.AccountKey}";
         CopyResult result;
         try
         {
             result = await _adminService.CopyEndpointDataAsync(
-                endpointId, body.TargetConnectionString,
-                body.From, body.To,
-                statuses, body.BatchSize);
+                endpointId, canonicalConnectionString,
+                body?.From, body?.To,
+                statuses, body?.BatchSize);
         }
         catch (NotSupportedException exception)
         {
             return new BadRequestObjectResult(exception.Message);
         }
+        catch (AdminCopyTargetException exception)
+        {
+            return new BadRequestObjectResult(exception.Message);
+        }
+        catch (Exception exception) when (AdminCopyTargetValidator.IsBlockedTargetException(exception))
+        {
+            return new BadRequestObjectResult(AdminCopyTargetValidator.BlockedTargetMessage);
+        }
 
+        // Put targetHost immediately after action so 4 KB audit truncation can never drop it.
+        // Never log the AccountKey or raw connection string.
         await _auditLogService.LogAuditAsync(MessageAuditType.CopyEndpointData, _context,
             endpointId: endpointId,
             data: JsonConvert.SerializeObject(new
             {
                 action = "copy-endpoint-data",
-                from = body.From,
-                to = body.To,
-                statuses,
+                targetHost = validatedTarget.TargetHost,
+                from = body?.From,
+                to = body?.To,
+                statuses = statuses.Take(20).ToList(),
                 eventsCopied = result.EventsCopied,
                 messagesCopied = result.MessagesCopied,
             }));

@@ -48,6 +48,7 @@ public sealed partial class HeartbeatService : IHeartbeatService
     private readonly ILogger<HeartbeatService> _logger;
     private readonly IHubContext<GridEventsHub>? _hubContext;
     private readonly IHeartbeatHistoryStore? _historyStore;
+    private readonly IGridEventsHubConnectionTracker? _connectionTracker;
 
     /// <summary>Creates the heartbeat service.</summary>
     /// <param name="platform">The compile-time endpoint catalog that defines who gets probed.</param>
@@ -57,6 +58,7 @@ public sealed partial class HeartbeatService : IHeartbeatService
     /// <param name="logger">Diagnostics.</param>
     /// <param name="hubContext">SignalR hub for live operator updates; optional so the service is testable headless.</param>
     /// <param name="historyStore">Durable history capability; optional for backward-compatible third-party stores.</param>
+    /// <param name="connectionTracker">Authorized connection tracker required whenever <paramref name="hubContext"/> is supplied.</param>
     public HeartbeatService(
         IPlatform platform,
         IEndpointMetadataStore metadataStore,
@@ -64,13 +66,16 @@ public sealed partial class HeartbeatService : IHeartbeatService
         IHeartbeatMessageSender sender,
         ILogger<HeartbeatService> logger,
         IHubContext<GridEventsHub>? hubContext = null,
-        IHeartbeatHistoryStore? historyStore = null)
+        IHeartbeatHistoryStore? historyStore = null,
+        IGridEventsHubConnectionTracker? connectionTracker = null)
     {
         ArgumentNullException.ThrowIfNull(platform);
         ArgumentNullException.ThrowIfNull(metadataStore);
         ArgumentNullException.ThrowIfNull(serviceHealthStore);
         ArgumentNullException.ThrowIfNull(sender);
         ArgumentNullException.ThrowIfNull(logger);
+        if (hubContext is not null && connectionTracker is null)
+            throw new ArgumentNullException(nameof(connectionTracker), "A GridEventsHub connection tracker is required when hub broadcasts are enabled.");
 
         _platform = platform;
         _store = metadataStore;
@@ -79,6 +84,7 @@ public sealed partial class HeartbeatService : IHeartbeatService
         _logger = logger;
         _hubContext = hubContext;
         _historyStore = historyStore;
+        _connectionTracker = connectionTracker;
     }
 
     /// <inheritdoc />
@@ -94,7 +100,7 @@ public sealed partial class HeartbeatService : IHeartbeatService
         settings.TimeoutSeconds = Math.Clamp(settings.TimeoutSeconds, MinimumTimeoutSeconds, settings.IntervalSeconds);
 
         await _store.SetHeartbeatSettings(settings);
-        await BroadcastHeartbeatUpdateAsync();
+        await BroadcastSiteHeartbeatUpdateAsync();
         // Read back rather than echoing the request: LastSentAtUtc is owned by the
         // send claim and the store keeps its own value when the write carries none.
         return await _store.GetHeartbeatSettings();
@@ -158,7 +164,7 @@ public sealed partial class HeartbeatService : IHeartbeatService
                 var endpoints = string.Join(", ", sweptEndpoints);
                 LogSweptEndpoints(sweptEndpoints.Count, endpoints);
             }
-            await BroadcastHeartbeatUpdateAsync();
+            await BroadcastHeartbeatUpdateAsync(sweptEndpoints);
         }
 
         var sweptServices = await _serviceHealthStore.SweepTimedOutServiceProbes(cutoff);
@@ -179,7 +185,7 @@ public sealed partial class HeartbeatService : IHeartbeatService
     public async Task SetEndpointEnabledAsync(string endpointId, bool enabled)
     {
         await _store.EnableHeartbeatOnEndpoint(endpointId, enabled);
-        await BroadcastHeartbeatUpdateAsync();
+        await BroadcastHeartbeatUpdateAsync(endpointId);
     }
 
     /// <inheritdoc />
@@ -249,7 +255,7 @@ public sealed partial class HeartbeatService : IHeartbeatService
             (winner, candidate) => winner.IsHeartbeatEnabled == false ? winner : candidate,
             "endpoint metadata");
 
-        var sent = 0;
+        var sentEndpoints = new List<string>();
         foreach (var endpoint in probeable.OrderBy(endpoint => endpoint.Id, StringComparer.OrdinalIgnoreCase))
         {
             if (metadataByEndpoint.TryGetValue(endpoint.Id, out var metadata) && metadata.IsHeartbeatEnabled == false)
@@ -273,16 +279,16 @@ public sealed partial class HeartbeatService : IHeartbeatService
             // returns, and it settles the row this write creates.
             await _store.SetHeartbeat(heartbeat, endpoint.Id);
             await _sender.SendAsync(endpoint.Id, CreateHeartbeatMessage(endpoint.Id, messageId, now, HeartbeatSessionId));
-            sent++;
+            sentEndpoints.Add(endpoint.Id);
         }
 
-        if (sent > 0)
+        if (sentEndpoints.Count > 0)
         {
-            LogSentHeartbeats(sent);
-            await BroadcastHeartbeatUpdateAsync();
+            LogSentHeartbeats(sentEndpoints.Count);
+            await BroadcastHeartbeatUpdateAsync(sentEndpoints);
         }
 
-        return sent;
+        return sentEndpoints.Count;
     }
 
     /// <inheritdoc />
@@ -454,17 +460,52 @@ public sealed partial class HeartbeatService : IHeartbeatService
             },
         };
 
-    // The hub has no endpoint groups, so both signals go to every connected
-    // operator and the client re-reads the affected view.
-    private Task BroadcastHeartbeatUpdateAsync()
-        => _hubContext is null
+    // Scope every heartbeat and service-health hint to connections currently authorized for the
+    // affected endpoint(s) or site-wide view. Keep the zero-argument hint contract intact so
+    // endpoint identities are never exposed in a shared payload.
+    private Task BroadcastHeartbeatUpdateAsync(string endpointId)
+    {
+        if (_hubContext is null || _connectionTracker is null)
+            return Task.CompletedTask;
+
+        var recipients = _connectionTracker.GetConnectionIdsForEndpoint(endpointId);
+        return recipients.Count == 0
             ? Task.CompletedTask
-            : _hubContext.Clients.All.SendAsync(SignalNames.HeartbeatUpdate);
+            : _hubContext.Clients.Clients(recipients).SendAsync(SignalNames.HeartbeatUpdate);
+    }
+
+    private Task BroadcastHeartbeatUpdateAsync(IEnumerable<string> endpointIds)
+    {
+        if (_hubContext is null || _connectionTracker is null)
+            return Task.CompletedTask;
+
+        var recipients = _connectionTracker.GetConnectionIdsForEndpoints(endpointIds);
+        return recipients.Count == 0
+            ? Task.CompletedTask
+            : _hubContext.Clients.Clients(recipients).SendAsync(SignalNames.HeartbeatUpdate);
+    }
+
+    private Task BroadcastSiteHeartbeatUpdateAsync()
+    {
+        if (_hubContext is null || _connectionTracker is null)
+            return Task.CompletedTask;
+
+        var recipients = _connectionTracker.GetSiteReaderConnectionIds();
+        return recipients.Count == 0
+            ? Task.CompletedTask
+            : _hubContext.Clients.Clients(recipients).SendAsync(SignalNames.HeartbeatUpdate);
+    }
 
     private Task BroadcastServiceHealthUpdateAsync()
-        => _hubContext is null
+    {
+        if (_hubContext is null || _connectionTracker is null)
+            return Task.CompletedTask;
+
+        var recipients = _connectionTracker.GetSiteReaderConnectionIds();
+        return recipients.Count == 0
             ? Task.CompletedTask
-            : _hubContext.Clients.All.SendAsync(SignalNames.ServiceHealthUpdate);
+            : _hubContext.Clients.Clients(recipients).SendAsync(SignalNames.ServiceHealthUpdate);
+    }
 
     [LoggerMessage(EventId = 1, Level = LogLevel.Information,
         Message = "Marked timed-out heartbeats Off for {Count} endpoint(s): {Endpoints}")]

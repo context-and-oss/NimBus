@@ -104,14 +104,62 @@ internal sealed partial class SqlServerMessageTrackingStore
     {
         var ids = eventIds.ToArray();
         if (ids.Length == 0) return new List<UnresolvedEvent>();
+
+        // CONCAT keeps SQL Server from seeking on the event id, so on its own it is evaluated for
+        // every event of the endpoint. The event ids the requested ids can stand for narrow the
+        // read to an index seek first; the predicate after it still decides what matches.
+        var candidates = CandidateEventIds(ids);
+        var seek = candidates == null ? string.Empty : "AND EventId IN @Candidates";
+        var parameters = new DynamicParameters();
+        parameters.Add("E", endpointId);
+        parameters.Add("Ids", ids);
+        if (candidates != null) parameters.Add("Candidates", candidates);
+
         await using var conn = await OpenAsync();
         var rows = await conn.QueryAsync(
             $@"SELECT * FROM {T("UnresolvedEvents")}
                WHERE EndpointId = @E
+                 {seek}
                  AND (EventId IN @Ids OR CONCAT(EventId, '_', ISNULL(SessionId, '')) IN @Ids)
                  AND Deleted = 0",
-            new { E = endpointId, Ids = ids }, commandTimeout: _context.CommandTimeout);
+            parameters, commandTimeout: _context.CommandTimeout);
         return rows.Select(MapUnresolvedEventRow).ToList();
+    }
+
+    // SQL Server accepts 2,100 parameters in a request. Two lists of at most 1,000 stay below that,
+    // also when Dapper is set to pad lists.
+    private const int MaxSeekListLength = 1000;
+
+    // An event id and a session id of 200 characters each, and the underscore between them.
+    private const int MaxStoredIdLength = 401;
+
+    /// <summary>
+    /// Every event id that <paramref name="ids"/> can stand for: the id itself, and each part before
+    /// an underscore, because both the event id and the session id may contain underscores. Null
+    /// when the list could leave out a match or would be too long to send.
+    /// </summary>
+    private static HashSet<string>? CandidateEventIds(string[] ids)
+    {
+        if (ids.Length > MaxSeekListLength) return null;
+
+        var candidates = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in ids)
+        {
+            // A collation can treat another character, such as the fullwidth underscore, as an
+            // underscore, so only plain ASCII ids can be split here.
+            if (id == null || id.Length > MaxStoredIdLength || id.AsSpan().ContainsAnyExceptInRange(' ', '~')) return null;
+
+            // From the longest part to the shortest: once a part is known, so are the shorter ones.
+            var part = id;
+            while (candidates.Add(part) && part.LastIndexOf('_') is var end and >= 0)
+            {
+                part = part[..end];
+            }
+
+            if (candidates.Count > MaxSeekListLength) return null;
+        }
+
+        return candidates;
     }
 
     public async Task<IEnumerable<UnresolvedEvent>> GetCompletedEventsOnEndpoint(string endpointId)

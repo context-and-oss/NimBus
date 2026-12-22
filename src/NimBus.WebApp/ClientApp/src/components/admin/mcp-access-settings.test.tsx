@@ -590,9 +590,9 @@ describe("MCP access model", () => {
       // 18 always-on read tools, 3 config-read tools (on by default), report, classify, resubmit and prepare.
       expect(listedToolCount(settings(), deployment())).toBe(25);
       expect(listedToolCount({ ...settings(), capabilities: { ...settings().capabilities, readConfiguration: false } }, deployment())).toBe(22);
-      expect(listedToolCount({ ...settings(), capabilities: { ...settings().capabilities, setupEndpoints: true } }, deployment())).toBe(29);
+      expect(listedToolCount({ ...settings(), capabilities: { ...settings().capabilities, setupEndpoints: true } }, deployment())).toBe(32);
       expect(listedToolCount(everything, deployment())).toBe(TOTAL_TOOL_COUNT);
-      expect(TOTAL_TOOL_COUNT).toBe(34);
+      expect(TOTAL_TOOL_COUNT).toBe(37);
     });
   });
 
@@ -627,14 +627,22 @@ describe("MCP access model", () => {
 
 // Endpoint setup over MCP: a person's agent sets an endpoint up with the person's Owner role. Never workloads.
 describe("MCP access: set up endpoints", () => {
-  const description = "Lets a person's agent change an endpoint's ownership and its webhook alert subscriptions, with the person's Owner role. Never workloads.";
+  const description = "Lets a person's agent change an endpoint's ownership, webhook alert subscriptions and alert rules, with the person's Owner role. Never workloads.";
 
-  it("is a capability with the nimbus.setup scope, the Owner role and the four setup tools", () => {
+  it("is a capability with the nimbus.setup scope, the Owner role and the seven setup tools", () => {
     const setup = CAPABILITIES.find(c => c.key === "setupEndpoints");
 
     expect(setup).toMatchObject({
       label: "Set up endpoints", description, scope: "nimbus.setup", role: "Owner",
-      tools: ["nimbus_set_endpoint_ownership", "nimbus_subscribe_endpoint_alerts", "nimbus_unsubscribe_endpoint_alerts", "nimbus_list_endpoint_alert_subscriptions"],
+      tools: [
+        "nimbus_set_endpoint_ownership",
+        "nimbus_subscribe_endpoint_alerts",
+        "nimbus_unsubscribe_endpoint_alerts",
+        "nimbus_list_endpoint_alert_subscriptions",
+        "nimbus_create_endpoint_alert_rule",
+        "nimbus_update_endpoint_alert_rule",
+        "nimbus_delete_endpoint_alert_rule",
+      ],
     });
   });
 

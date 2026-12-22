@@ -35,7 +35,8 @@ public sealed class AdminCleanupAuditTests
     private const string EndpointId = "endpoint-a";
     private const string UnknownEndpoint = "no-such-endpoint";
     private const string EventId = "event-a";
-    private const string SecretConnectionString = "AccountEndpoint=https://secret-host.example/;AccountKey=S3cr3tK3y==";
+    private const string TargetCosmosHost = "target-account.documents.azure.com";
+    private const string SecretConnectionString = $"AccountEndpoint=https://{TargetCosmosHost}:443/;AccountKey=S3cr3tK3y==";
 
     // ───────── Success records ─────────
 
@@ -152,6 +153,7 @@ public sealed class AdminCleanupAuditTests
         Assert.AreEqual(EndpointId, audit.EndpointId);
         var data = JObject.Parse(audit.Data!);
         Assert.AreEqual("copy-endpoint-data", (string?)data["action"]);
+        Assert.AreEqual(TargetCosmosHost, (string?)data["targetHost"]);
         Assert.AreEqual(from, ((DateTime?)data["from"])?.ToUniversalTime());
         Assert.AreEqual(to, ((DateTime?)data["to"])?.ToUniversalTime());
         CollectionAssert.AreEqual(new[] { "Failed" }, data["statuses"]!.Select(s => (string?)s).ToArray());
@@ -159,7 +161,7 @@ public sealed class AdminCleanupAuditTests
         Assert.AreEqual(9, (int?)data["messagesCopied"]);
     }
 
-    // ───────── The copy target's connection string never reaches the audit log ─────────
+    // ───────── The copy target's key never reaches the audit log; completed audits name only targetHost ─────────
 
     [TestMethod]
     [DataRow(true)]
@@ -172,10 +174,18 @@ public sealed class AdminCleanupAuditTests
 
         var audit = harness.Audit.Logged.Single();
         var data = audit.Data ?? string.Empty;
-        foreach (var fragment in new[] { SecretConnectionString, "secret-host", "S3cr3tK3y", "AccountKey", "AccountEndpoint" })
+        foreach (var fragment in new[] { SecretConnectionString, "S3cr3tK3y", "AccountKey", "AccountEndpoint" })
             Assert.IsFalse(data.Contains(fragment, StringComparison.OrdinalIgnoreCase), $"Audit data leaks '{fragment}': {data}");
-        if (data.Length > 0)
+        if (owner)
+        {
+            Assert.AreEqual(TargetCosmosHost, (string?)JObject.Parse(data)["targetHost"]);
             Assert.IsNull(JObject.Parse(data).Property("targetConnectionString", StringComparison.OrdinalIgnoreCase));
+        }
+        else
+        {
+            Assert.IsFalse(data.Contains(TargetCosmosHost, StringComparison.OrdinalIgnoreCase),
+                "Denied copy audit must not log any caller-supplied destination.");
+        }
     }
 
     // ───────── Access denied ─────────
@@ -363,7 +373,11 @@ public sealed class AdminCleanupAuditTests
 
         public RecordingAudit Audit { get; } = new();
 
-        public AdminImplementation Owner() => Create(new[] { new Claim("groups", "EIP_Management") });
+        public AdminImplementation Owner() => Create(new[]
+        {
+            new Claim("groups", "EIP_Management"),
+            new Claim(ClaimTypes.Role, EndpointAuthorizationService.PiiReaderRoleName),
+        });
 
         public AdminImplementation NonOwner() => Create(Array.Empty<Claim>());
 
@@ -383,6 +397,8 @@ public sealed class AdminCleanupAuditTests
                 NullLogger<EndpointAuthorizationService>.Instance,
                 configuration,
                 new AccessControlSnapshotProvider(new InMemoryMessageStore(), NullLogger<AccessControlSnapshotProvider>.Instance));
+            var copyTargetValidator = new AdminCopyTargetValidator((_, _) =>
+                Task.FromResult(new[] { System.Net.IPAddress.Parse("20.38.107.1") }));
 
             return new AdminImplementation(
                 accessor,
@@ -392,7 +408,8 @@ public sealed class AdminCleanupAuditTests
                 configuration,
                 _auditService,
                 authorization,
-                heartbeatService: null!);
+                heartbeatService: null!,
+                copyTargetValidator: copyTargetValidator);
         }
     }
 

@@ -82,7 +82,8 @@ public sealed class OperatorDiscoveryTools
 
         var isWorkload = user is not null && McpCaller.From(user, _runtime.Mode).IsWorkload;
         var permitted = await _actionAccess.PermittedActionsAsync(_classifications.CanRecord).ConfigureAwait(false);
-        var canManageAlerts = permitted.Contains(OperatorActionAccess.NameOf(OperatorAction.ManageAlertSubscriptions), StringComparer.Ordinal);
+        var canManageAlerts = permitted.Contains(OperatorActionAccess.NameOf(OperatorAction.ManageAlertSubscriptions), StringComparer.Ordinal)
+            || permitted.Contains(OperatorActionAccess.NameOf(OperatorAction.ManageAlertRules), StringComparer.Ordinal);
         var alertWebhookPrefixes = canManageAlerts ? _subscriptionRules.Options.GetBearerTokenPrefixes() : null;
 
         return new CapabilitiesResult(

@@ -459,8 +459,8 @@ public partial class EndpointImplementation : IEndpointApiController
 
     public async Task<IActionResult> PostEndpointPurgeAsync(string endpointName)
     {
-        // Purge requires endpoint Owner everywhere; in prod/staging only a SITE
-        // Owner may purge (mirrors the old EIP_Management-only rule there).
+        // Purge requires endpoint Owner everywhere; outside explicit development
+        // environments ("dev" and "development"), only a SITE Owner may purge.
         if (!await _authorizationService.HasRoleAsync(AccessRole.Owner, endpointName))
         {
             await _auditLogService.LogAuditAsync(MessageAuditType.PurgeMessages, _context,
@@ -468,16 +468,19 @@ public partial class EndpointImplementation : IEndpointApiController
             return new ForbidResult();
         }
 
-        // Validate environment
-        var env = configuration.GetValue<string>("Environment");
+        // Fail closed on any environment outside the development allowlist, including
+        // missing or blank configuration, so production-like names are always protected.
+        var env = configuration["Environment"]?.Trim();
         var isSiteOwner = await _authorizationService.HasRoleAsync(AccessRole.Owner);
-        if (!isSiteOwner && (env!.Equals("prod", StringComparison.OrdinalIgnoreCase) ||
-                             env.Equals("stag", StringComparison.OrdinalIgnoreCase)))
+        var isDevelopment =
+            string.Equals(env, "dev", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(env, "development", StringComparison.OrdinalIgnoreCase);
+        if (!isSiteOwner && !isDevelopment)
         {
             await _auditLogService.LogAuditAsync(MessageAuditType.PurgeMessages, _context,
                 accessDenied: true, endpointId: endpointName,
-                data: $"Environment={env}");
-            return new NotFoundObjectResult("Endpoint cannot be purged in Production and Staging environments");
+                data: $"Environment={(string.IsNullOrEmpty(env) ? "(missing)" : env)}");
+            return new NotFoundObjectResult("Purging this endpoint requires a site Owner in this environment.");
         }
 
         // Validate endpoint

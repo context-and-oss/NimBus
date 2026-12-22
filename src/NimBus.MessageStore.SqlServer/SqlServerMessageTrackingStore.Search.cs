@@ -1,5 +1,6 @@
 using System.Data;
 using Dapper;
+using NimBus.Core.Messages;
 using NimBus.MessageStore.Abstractions;
 using NimBus.MessageStore.States;
 
@@ -102,6 +103,65 @@ OFFSET 0 ROWS FETCH NEXT @Fetch ROWS ONLY";
             ContinuationToken = hasMore ? KeysetToken((object)page[^1], "UpdatedAtUtc") : null!,
         };
     }
+
+    public async Task<FailedEventErrors> GetFailedEventErrors(
+        EventFilter filter,
+        IReadOnlyCollection<string> endpointIds,
+        int maxCount)
+    {
+        var statuses = FailedEventQuery.ResolveStatuses(filter.ResolutionStatus);
+        if (endpointIds.Count == 0 || statuses.Count == 0 || maxCount <= 0)
+            return new FailedEventErrors();
+
+        var (where, p) = BuildFailedEventFilter(filter, endpointIds, statuses);
+        // One row past the maximum tells whether there are more.
+        p.Add("Fetch", (long)maxCount + 1, DbType.Int64);
+
+        // The newest rows are picked by their keys first, so the message content is read and
+        // parsed only for those. The resolver can settle a picked failure before it is read, so the
+        // filter applies again; the outer join keeps such a row, empty, so it still counts as
+        // picked. OPENJSON rather than JSON_VALUE: see BuildEventFilter.
+        var predicate = string.Join(" AND ", where);
+        var sql = $@"
+SELECT e.EventId, e.SessionId, e.EndpointId, e.EventTypeId, e.LastMessageId, e.Status, e.UpdatedAtUtc,
+       e.Reason, e.DeadLetterReason, e.DeadLetterErrorDescription, content.ErrorText
+FROM (
+    SELECT Id AS NewestId
+    FROM {T("UnresolvedEvents")}
+    WHERE {predicate}
+    ORDER BY UpdatedAtUtc DESC, Id DESC
+    OFFSET 0 ROWS FETCH NEXT @Fetch ROWS ONLY
+) AS newest
+LEFT JOIN {T("UnresolvedEvents")} AS e ON e.Id = newest.NewestId AND {predicate}
+OUTER APPLY OPENJSON(e.MessageContentJson) WITH (ErrorText NVARCHAR(MAX) '$.ErrorContent.ErrorText') AS content
+ORDER BY e.UpdatedAtUtc DESC, e.Id DESC";
+
+        await using var conn = await OpenAsync();
+        var rows = (await conn.QueryAsync(sql, p, commandTimeout: _context.CommandTimeout)).ToList();
+        return new FailedEventErrors
+        {
+            Events = rows.Where(row => row.EventId != null).Take(maxCount).Select(MapFailedEventErrorRow).ToList(),
+            Truncated = rows.Count > maxCount,
+        };
+    }
+
+    private static UnresolvedEvent MapFailedEventErrorRow(dynamic row) => new()
+    {
+        EventId = row.EventId,
+        SessionId = row.SessionId,
+        EndpointId = row.EndpointId,
+        EventTypeId = row.EventTypeId,
+        LastMessageId = row.LastMessageId,
+        ResolutionStatus = Enum.TryParse((string)row.Status, out ResolutionStatus status) ? status : ResolutionStatus.Pending,
+        UpdatedAt = row.UpdatedAtUtc,
+        Reason = row.Reason,
+        DeadLetterReason = row.DeadLetterReason,
+        DeadLetterErrorDescription = row.DeadLetterErrorDescription,
+        MessageContent = new MessageContent
+        {
+            ErrorContent = row.ErrorText is string errorText ? new ErrorContent { ErrorText = errorText } : null,
+        },
+    };
 
     public async Task<FailedEventHistogram> GetFailedEventHistogram(
         EventFilter filter,

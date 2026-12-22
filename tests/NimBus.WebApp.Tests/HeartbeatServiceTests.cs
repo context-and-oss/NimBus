@@ -16,6 +16,7 @@ using NimBus.MessageStore.Abstractions;
 using NimBus.MessageStore.States;
 using NimBus.Testing.Conformance;
 using NimBus.WebApp.Hubs;
+using NimBus.WebApp.Services;
 using NimBus.WebApp.Services.Heartbeat;
 using CoreConstants = NimBus.Core.Messages.Constants;
 using CoreHeartbeat = NimBus.Core.Events.Heartbeat;
@@ -549,15 +550,35 @@ public class HeartbeatServiceTests
         IHeartbeatMessageSender? sender = null,
         IHubContext<GridEventsHub>? hubContext = null,
         IPlatform? platform = null,
-        IHeartbeatHistoryStore? historyStore = null)
-        => new(
-            platform ?? new FakePlatform(WorkerA, WorkerB),
+        IHeartbeatHistoryStore? historyStore = null,
+        IGridEventsHubConnectionTracker? connectionTracker = null)
+    {
+        var effectivePlatform = platform ?? new FakePlatform(WorkerA, WorkerB);
+        if (hubContext is not null && connectionTracker is null)
+        {
+            var snapshots = new AccessControlSnapshotProvider(store, NullLogger<AccessControlSnapshotProvider>.Instance);
+            var resolver = new EndpointAccessResolver(
+                effectivePlatform,
+                new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(),
+                NullLogger<EndpointAccessResolver>.Instance);
+            var registry = new GridEventsHubConnectionRegistry(
+                snapshots,
+                resolver,
+                NullLogger<GridEventsHubConnectionRegistry>.Instance);
+            registry.RegisterForTesting("site-reader", HubConnectionPermissions.SiteReader);
+            connectionTracker = registry;
+        }
+
+        return new(
+            effectivePlatform,
             store,
             store,
             sender ?? new RecordingSender(),
             NullLogger<HeartbeatService>.Instance,
             hubContext,
-            historyStore ?? store);
+            historyStore ?? store,
+            connectionTracker);
+    }
 
     private static async Task<StoreHeartbeat> SingleHeartbeatAsync(INimBusMessageStore store, string endpointId)
     {
@@ -679,9 +700,12 @@ public class HeartbeatServiceTests
 
     private sealed class FakeHubContext : IHubContext<GridEventsHub>
     {
-        public FakeHubContext(RecordingClientProxy proxy) => Clients = new FakeHubClients(proxy);
+        private readonly FakeHubClients _clients;
 
-        public IHubClients Clients { get; }
+        public FakeHubContext(RecordingClientProxy proxy) => _clients = new FakeHubClients(proxy);
+
+        public IHubClients Clients => _clients;
+        public IReadOnlyList<IReadOnlyList<string>> SentTargets => _clients.SentTargets;
 
         public IGroupManager Groups => throw new NotSupportedException();
     }
@@ -689,18 +713,25 @@ public class HeartbeatServiceTests
     private sealed class FakeHubClients : IHubClients
     {
         private readonly RecordingClientProxy _proxy;
+        private readonly List<IReadOnlyList<string>> _sentTargets = new();
 
         public FakeHubClients(RecordingClientProxy proxy) => _proxy = proxy;
 
-        public IClientProxy All => _proxy;
-        public IClientProxy AllExcept(IReadOnlyList<string> excludedConnectionIds) => _proxy;
-        public IClientProxy Client(string connectionId) => _proxy;
-        public IClientProxy Clients(IReadOnlyList<string> connectionIds) => _proxy;
-        public IClientProxy Group(string groupName) => _proxy;
-        public IClientProxy GroupExcept(string groupName, IReadOnlyList<string> excludedConnectionIds) => _proxy;
-        public IClientProxy Groups(IReadOnlyList<string> groupNames) => _proxy;
-        public IClientProxy User(string userId) => _proxy;
-        public IClientProxy Users(IReadOnlyList<string> userIds) => _proxy;
+        public IReadOnlyList<IReadOnlyList<string>> SentTargets => _sentTargets;
+
+        public IClientProxy All => throw new InvalidOperationException("HeartbeatService must never target Clients.All.");
+        public IClientProxy AllExcept(IReadOnlyList<string> excludedConnectionIds) => throw new InvalidOperationException("HeartbeatService must not target Clients.AllExcept.");
+        public IClientProxy Client(string connectionId) => throw new InvalidOperationException("Unexpected Clients.Client call.");
+        public IClientProxy Clients(IReadOnlyList<string> connectionIds)
+        {
+            _sentTargets.Add([.. connectionIds]);
+            return _proxy;
+        }
+        public IClientProxy Group(string groupName) => throw new InvalidOperationException("Unexpected Clients.Group call.");
+        public IClientProxy GroupExcept(string groupName, IReadOnlyList<string> excludedConnectionIds) => throw new InvalidOperationException("Unexpected Clients.GroupExcept call.");
+        public IClientProxy Groups(IReadOnlyList<string> groupNames) => throw new InvalidOperationException("Unexpected Clients.Groups call.");
+        public IClientProxy User(string userId) => throw new InvalidOperationException("Unexpected Clients.User call.");
+        public IClientProxy Users(IReadOnlyList<string> userIds) => throw new InvalidOperationException("Unexpected Clients.Users call.");
     }
 
     private sealed class RecordingClientProxy : IClientProxy

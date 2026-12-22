@@ -1062,7 +1062,7 @@ executable, call `WithReference(nimbus)`:
 
 ```csharp
 builder.AddAzureFunctionsProject("erp-adapter", "../Erp.Adapter.Functions/Erp.Adapter.Functions.csproj")
-    .WithReference(nimbus, o => o.Database());
+    .WithReference(nimbus, o => o.Endpoint("ErpEndpoint").Database());
 ```
 
 Either way the endpoint gets the Service Bus as the `servicebus` connection
@@ -1070,7 +1070,14 @@ string, which `AddAzureServiceBusClient("servicebus")` and the SDK read, and as
 `AzureWebJobsServiceBus` for `[ServiceBusTrigger]` functions. It starts only once
 the topology is provisioned. `o => o.Database()` also passes the NimBus SQL
 Server database as the `nimbus` connection string, for an inbox or outbox kept
-there. It is not available with a Cosmos DB store.
+there. It is not available with a Cosmos DB store, and for `aspire deploy` it needs a database
+you pass to `WithSqlServerStore(database)`: the one `nb setup` creates is private to the platform.
+
+`o => o.Endpoint("ErpEndpoint")` names the NimBus endpoint the app hosts, by its id
+in your platform catalog. It is optional for `aspire run`, which only checks that it can be an
+endpoint id, and required for [`aspire deploy`](#service-bus-roles-per-endpoint) to an Azure Service
+Bus. With an external connection string from `AddConnectionString`, it isn't needed and NimBus assigns
+no roles.
 
 ### Change the defaults
 
@@ -1163,9 +1170,9 @@ builder.AddAzureContainerAppEnvironment("aca");
 var nimbus = builder.AddNimBus<AcmePlatform>("nimbus")
     .WithMcp();
 
-nimbus.AddEndpoint("publisher", "../Acme.Publisher/Acme.Publisher.csproj")
+nimbus.AddEndpoint("publisher", "../Acme.Publisher/Acme.Publisher.csproj", o => o.Endpoint("StorefrontEndpoint"))
     .WithExternalHttpEndpoints();
-nimbus.AddEndpoint("subscriber", "../Acme.Subscriber/Acme.Subscriber.csproj");
+nimbus.AddEndpoint("subscriber", "../Acme.Subscriber/Acme.Subscriber.csproj", o => o.Endpoint("BillingEndpoint"));
 
 builder.Build().Run();
 ```
@@ -1178,7 +1185,7 @@ In publish/deploy mode (`builder.ExecutionContext.IsPublishMode`), `AddNimBus<T>
    - `--create-resource-group` (creates the resource group if missing);
    - `--auth entra-auto` (secretless Entra ID app registration bound to the WebApp's System-Assigned Managed Identity via Workload Identity Federation);
    - `--assembly <PlatformAssemblyPath> --platform <PlatformType>` (provisions your Service Bus topology and stages your contracts assembly on the deployed WebApp, or uses `--platform-package` when configured).
-3. **Wires endpoints to Azure Container Apps with Managed Identity and RBAC** — binds the platform's Service Bus namespace (`sb-{solutionId}-{env}`) via `PublishAsExisting`, connects every `AddEndpoint(...)` / `.WithReference(nimbus)` resource with `ConnectionStrings__servicebus` and `AzureWebJobsServiceBus__fullyQualifiedNamespace`, and assigns least-privilege RBAC (`Azure Service Bus Data Sender` + `Azure Service Bus Data Receiver`) to each endpoint's Managed Identity.
+3. **Wires endpoints to Azure Container Apps with Managed Identity and RBAC** — binds the platform's Service Bus namespace (`sb-{solutionId}-{env}`) via `PublishAsExisting`, connects every `AddEndpoint(...)` / `.WithReference(nimbus)` resource with `ConnectionStrings__servicebus` and `AzureWebJobsServiceBus__fullyQualifiedNamespace`, and gives each app's Managed Identity `Azure Service Bus Data Sender` and `Azure Service Bus Data Receiver` on its own endpoint's topic and subscriptions only; see [Service Bus roles per endpoint](#service-bus-roles-per-endpoint).
 
 Preview or deploy with the Aspire CLI:
 
@@ -1187,6 +1194,64 @@ aspire deploy --list-steps        # inspect the pipeline graph without touching 
 aspire publish -o azure-artifacts # emit Bicep/manifest preview (never runs nb setup)
 aspire deploy                     # deploy NimBus platform + Container Apps endpoints
 ```
+
+#### Service Bus roles per endpoint
+
+Name the endpoint each app hosts with `o => o.Endpoint("BillingEndpoint")`, using its id in your
+platform catalog (the endpoint's class name), not the Aspire resource name. Call it once per
+endpoint when an app hosts several. The app's identity then gets the
+[roles a Worker needs](worker-hosting.md#identity-instead-of-keys) on those endpoints and no role on
+the namespace:
+
+- Data Sender on the topic `{endpoint}`
+- Data Receiver on its subscriptions `{endpoint}`, `{endpoint}-reply`, `Deferred` and
+  `DeferredProcessor`
+
+Publishing stops with an error when an app names no endpoint while the stack uses Azure Service Bus.
+A misspelled id fails the deployment, because its topic does not exist, unless it is another
+endpoint's id. The topology must exist in the namespace before the roles are assigned: `aspire deploy`
+applies it first, and with `SkipPlatformDeploy`, or when you deploy the published Bicep yourself, you
+apply it with `nb topology apply`.
+
+`WithServiceBus` changes only the namespace your apps use. `nb setup` deploys the Resolver, the WebApp
+and the topology to the namespace set in `WithAzureDeployment`, so with your own Azure Service Bus set
+`ServiceBusNamespaceName` and `ResourceGroup` there to match it, or set `SkipPlatformDeploy` when you
+deploy that namespace's platform separately.
+
+These roles do not cover:
+
+- **`AddServiceBusHealthCheck()` with its defaults**, which peeks the Resolver's subscription. Point it
+  at [the app's own endpoint](sdk-api-reference.md#health-checks).
+- **Settling another endpoint's handoffs** (`AddNimBusHandoffClient("OtherEndpoint")`), which needs Data
+  Sender on that endpoint's topic. Assign that role yourself, or name the endpoint too, which also lets
+  the app receive its messages.
+- **Subscriptions or queues of your own** outside the NimBus topology.
+
+Roles you add with Aspire's `WithRoleAssignments` apply to the whole namespace, and apps that share one
+identity share all its roles, so avoid both.
+
+**Upgrading a deployment made with 5.14.0 or 5.15.0.** Those versions gave each app both roles on the
+whole namespace. A redeploy adds the new assignments but does not remove the old ones, because Azure
+Resource Manager's incremental deployments leave existing assignments in place. After upgrading:
+
+1. Name every app's endpoint in the AppHost, upgrade the apps' NimBus packages, and run `aspire deploy`.
+2. List each app identity's roles on the namespace itself. The identity is named after the app, such as
+   `billing_identity-…`:
+
+   ```bash
+   namespace=$(az servicebus namespace show -g <resource-group> -n <namespace> --query id -o tsv)
+   principal=$(az identity show -g <resource-group> -n <app-identity> --query principalId -o tsv)
+   az role assignment list --scope "$namespace" --assignee-object-id "$principal" \
+     --query "[].{assignmentId:id, role:roleDefinitionName}" -o table
+   ```
+
+3. Check that the app has its five assignments per endpoint on the topic and subscriptions, then delete
+   its namespace-wide Data Sender and Data Receiver by id: `az role assignment delete --ids <id>`. Keep
+   any role you added on purpose, and leave the assignments of the Resolver's and the WebApp's
+   identities; they work across all endpoints.
+4. Check that the apps still send and receive. Role changes can take several minutes to apply.
+
+Removing an endpoint from an app leaves its assignments behind in the same way; delete those by hand too.
 
 Customize platform deployment settings in `Program.cs` with `.WithAzureDeployment(o => ...)`:
 
