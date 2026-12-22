@@ -569,10 +569,16 @@ Three webhooks that tell the WebApp something changed, so it updates the pages p
   Only the Resolver is accepted.
 
 The Resolver calls all three when `NimBus:Flow:WebAppUrl` is set. An Event Grid subscription you
-created on the Cosmos DB change feed can call the first. They carry the `EventGrid:WebhookKey`
-setting in the `X-Webhook-Key` header instead of a sign-in, and answer 401 without it. A call that
-fails loses only the live update; no message is affected. Internal infrastructure surface; not for
-external callers.
+created on the Cosmos DB change feed can call the first. Instead of a sign-in, a call carries the
+value of the `EventGrid:WebhookKey` setting:
+
+- Send it in the `X-Webhook-Key` header. The query string (`?key=…`) still works, for existing
+  Event Grid subscriptions, and is read only when the header is absent.
+- A missing or wrong key gets 401. So does every call when the setting is empty, except in the
+  Development environment, where calls are then let through with a warning in the log.
+
+A call that fails loses only the live update; no message is affected. Internal infrastructure
+surface; not for external callers.
 
 ## Code generation
 
