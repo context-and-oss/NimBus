@@ -82,6 +82,25 @@ public class SubscriberClientTests
     }
 
     [TestMethod]
+    public async Task Handle_WhenEverySettlementFails_SendsTheDeadLetterReasonAsAnApplicationProperty()
+    {
+        var client = new RecordingServiceBusClient();
+        var sut = await SubscriberClient.CreateAsync(client, "orders");
+        var handler = new FakeTestEventHandler();
+        sut.RegisterHandler<TestEvent>(() => handler);
+        var messageActions = new SettlementRecordingMessageActions { SettlementException = new InvalidOperationException("cannot settle") };
+
+        await sut.Handle(CreateValidTestEventMessage(), messageActions, new StateCapableSessionActions());
+
+        Assert.AreEqual(1, handler.HandleCalls);
+        Assert.IsNotEmpty(client.Sender.SentMessages);
+        var last = client.Sender.SentMessages[^1];
+        Assert.AreEqual("ErrorResponse", last.ApplicationProperties["MessageType"]);
+        Assert.IsTrue(last.ApplicationProperties.TryGetValue("DeadLetterReason", out var reason), "The last sent message should carry DeadLetterReason.");
+        Assert.AreEqual("Failed to handle message.", reason);
+    }
+
+    [TestMethod]
     public async Task Handle_WithSessionReceiver_DelegatesToAdapter()
     {
         var client = new RecordingServiceBusClient();

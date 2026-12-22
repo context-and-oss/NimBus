@@ -1,5 +1,6 @@
 #pragma warning disable CA1707, CA2007
 using System;
+using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Newtonsoft.Json.Linq;
 using NimBus.Core.Messages;
@@ -70,6 +71,30 @@ public class SessionStateLegacyDeferralTests
     public void ToBinaryData_WritesTheMemberA5xSubscriberReads()
     {
         AssertSequenceNumbers("[]", new SessionState { BlockedByEventId = "evt-1" }.ToBinaryData());
+    }
+
+    // 2^53 + 1 is the first integer a double cannot hold, so a detour through one changes the digits.
+    [TestMethod]
+    public void ToBinaryData_KeepsTheDigitsOfASequenceNumberAbove2To53()
+    {
+        AssertSequenceNumbers("[101,9007199254740993]", Read("[101,9007199254740993]").ToBinaryData());
+    }
+
+    // Both literals are the output of the 5.x SessionState.ToBinaryData.
+    [TestMethod]
+    [DataRow("{\"DeferredSequenceNumbers\":[],\"BlockedByEventId\":\"evt-1\",\"BlockedByMessageId\":\"msg-1\"," +
+        "\"DeferredCount\":0,\"NextDeferralSequence\":0,\"ReplayedThroughSequence\":null," +
+        "\"DrainRequestedForSequence\":null,\"DrainRequestedAtUtc\":null}")]
+    [DataRow("{\"DeferredSequenceNumbers\":[101,102],\"BlockedByEventId\":\"evt-1\",\"BlockedByMessageId\":\"msg-1\"," +
+        "\"DeferredCount\":2,\"NextDeferralSequence\":5,\"ReplayedThroughSequence\":2," +
+        "\"DrainRequestedForSequence\":3,\"DrainRequestedAtUtc\":\"2026-12-22T14:05:06.1234567Z\"}")]
+    public void ToBinaryData_StateStoredBy5x_ComesBackByteForByte(string stored)
+    {
+        var bytes = Encoding.UTF8.GetBytes(stored);
+
+        var written = SessionState.FromBinaryData(new BinaryData(bytes)).ToBinaryData();
+
+        CollectionAssert.AreEqual(bytes, written.ToArray(), written.ToString());
     }
 
     [TestMethod]
