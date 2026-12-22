@@ -359,13 +359,13 @@ A SQL Server deployment also passes the secure `sqlConnectionString` (and, with 
 password sign-in, `identityAdminPassword`). Keep secret values out of the `az` process
 arguments and deployment history: write them to a parameters file with owner-only
 permissions (`umask 077`), pass it as `--parameters "@<file>"`, and delete it right after the
-deployment. The `instrumentationKey` parameter is deprecated and ignored; leave it out.
+deployment.
 
 The Service Bus namespace follows the convention `sb-{solutionId}-{environment}.servicebus.windows.net`.
 
 For Cosmos deployments, the template also configures `CosmosAccountResourceId` and grants the WebApp's managed identity Cosmos DB Operator on `MessageDatabase`. The **Topology → Storage** view uses that ARM access to list and delete containers outside the current platform catalog; Cosmos data-plane Entra authentication cannot perform container deletion.
 
-The template also grants the WebApp's managed identity Reader on the Application Insights component (`ai-{solutionId}-{environment}-global-tracelog`), because the event logs endpoint (`GET /api/v1/event/details/{endpointId}/{id}/logs`) queries Application Insights with that identity ([details](authentication.md#application-insights-log-queries)). No API key is involved: the `apiKey` parameter is deprecated and ignored, so leave it out.
+The template also grants the WebApp's managed identity Reader on the Application Insights component (`ai-{solutionId}-{environment}-global-tracelog`), because the event logs endpoint (`GET /api/v1/event/details/{endpointId}/{id}/logs`) queries Application Insights with that identity ([details](authentication.md#application-insights-log-queries)). No API key is involved.
 
 To prevent Azure deployments from inheriting the local `Debug` log level in `src/NimBus.WebApp/appsettings.json`, `deploy.webapp.bicep` explicitly sets `Logging__LogLevel__Default` via the `defaultLogLevel` parameter (default `'Information'`) along with `Warning` defaults for `Logging__LogLevel__Azure`, `Logging__LogLevel__System.Net.Http.HttpClient`, and `Logging__LogLevel__Polly`.
 

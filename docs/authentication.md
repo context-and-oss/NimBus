@@ -392,12 +392,10 @@ Monitoring Reader works too, but it adds permissions the WebApp doesn't need.
   authentication failed`, set `AZURE_TOKEN_CREDENTIALS=dev` so
   `DefaultAzureCredential` skips managed identity and uses your developer
   credential.
-- `AppInsights:ApiKey` is no longer read. `nb infra apply` no longer creates
-  or deletes the `management-app` API key. `deploy.webapp.bicep` still accepts
-  its `apiKey` parameter but ignores it; the parameter is deprecated and is
-  removed in the next major version.
-- An existing `management-app` key can't query any more, and `nb infra apply`
-  now leaves it in place. To remove it, run
+- `AppInsights:ApiKey` is not read, and `deploy.webapp.bicep` takes no API key.
+- An older deployment can still have a `management-app` API key on the
+  component. It can't query any more, and `nb infra apply` leaves it in place.
+  To remove it, run
   `az monitor app-insights api-key delete --app <component> --resource-group <rg> --api-key management-app`.
 - When a query fails, the WebApp logs a `GetEventDetailsLogsIdAsync` warning
   and the endpoint returns an empty list. A 403 usually means the role assignment is missing or
