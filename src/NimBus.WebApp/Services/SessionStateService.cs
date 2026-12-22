@@ -428,9 +428,7 @@ public sealed partial class SessionStateService : ISessionStateService
             ReplayedThroughSequence = state?.ReplayedThroughSequence,
             DrainRequestedForSequence = state?.DrainRequestedForSequence,
             DrainRequestedAtUtc = state?.DrainRequestedAtUtc,
-#pragma warning disable CS0618 // Legacy deferred sequence numbers are shown, never written.
-            LegacyDeferredCount = state?.DeferredSequenceNumbers.Count ?? 0,
-#pragma warning restore CS0618
+            LegacyDeferredCount = state?.LegacyDeferredSequenceNumbers.Count ?? 0,
             Blocked = state?.BlockedByEventId is not null,
             HasUnreplayedMessages = state?.HasUnreplayedMessages() ?? false,
             ActiveMessageCount = inspection.ActiveCount,

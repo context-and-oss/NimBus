@@ -23,7 +23,7 @@ Each Service Bus session maintains state (`SessionState` in `src/NimBus.ServiceB
 | `NextDeferralSequence` | Counter for ordering deferred messages (FIFO) |
 | `ReplayedThroughSequence` | The highest deferral sequence whose replay has reached the endpoint (see [New events wait for the replays](#new-events-wait-for-the-replays)) |
 | `DrainRequestedForSequence`, `DrainRequestedAtUtc` | The pending drain request made by an event parked behind replays |
-| `DeferredSequenceNumbers` | Legacy: in-session deferred message sequence numbers |
+| `DeferredSequenceNumbers` | Legacy, in the stored JSON only: sequence numbers of messages [parked with the Service Bus defer API](#legacy-service-bus-deferral-removed-in-v400) |
 
 ## Message Flow Diagrams
 
@@ -343,8 +343,10 @@ Service Bus defer API and recorded their sequence numbers in session state
 (`DeferredSequenceNumbers`), draining them one at a time with a `ContinuationRequest`
 chain. v4.0.0 removed that drain:
 
-- `SessionState.DeferredSequenceNumbers` is obsolete. It still round-trips, but it no
-  longer blocks the session.
+- Stored session state still has the `DeferredSequenceNumbers` member. NimBus keeps the
+  numbers when it rewrites the state, the WebApp counts them (`legacyDeferredCount`) and an
+  edit in **Session state** may contain them, but they no longer block the session. The
+  `SessionState` class has no public property for them; v6.0.0 removed it.
 - An incoming `ContinuationRequest` is logged and completed without processing.
 - A namespace that ever used the old defer API should drain any legacy Service Bus
   deferred messages with the `nb` CLI before upgrading.
