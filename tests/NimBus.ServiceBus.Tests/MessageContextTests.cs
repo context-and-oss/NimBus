@@ -1360,9 +1360,6 @@ public class MessageContextTests
         public Task SendDeferralResponse(IMessageContext messageContext, SessionBlockedException exception, CancellationToken cancellationToken = default) =>
             throw new AssertFailedException("Unexpected deferral response.");
 
-        public Task SendContinuationRequestToSelf(IMessageContext deferredMessageContext, CancellationToken cancellationToken = default) =>
-            throw new AssertFailedException("Unexpected continuation request.");
-
         public Task SendRetryResponse(IMessageContext messageContext, int messageDelayMinutes, CancellationToken cancellationToken = default) =>
             throw new AssertFailedException("Unexpected retry response.");
 

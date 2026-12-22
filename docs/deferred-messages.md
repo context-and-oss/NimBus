@@ -356,7 +356,7 @@ chain. v4.0.0 removed that drain:
 | Handler logic (block, defer, unblock, continue) | `src/NimBus.Core/Messages/StrictMessageHandler.cs` |
 | Session state model | `src/NimBus.ServiceBus/SessionState.cs` |
 | Session state operations | `src/NimBus.ServiceBus/MessageContext.cs` |
-| Deferral/continuation responses | `src/NimBus.Core/Messages/ResponseService.cs` |
+| Deferral responses | `src/NimBus.Core/Messages/ResponseService.cs` |
 | Batch re-processing | `src/NimBus.ServiceBus/DeferredMessageProcessor.cs` |
 | Resolution state tracking | `src/NimBus.Resolver/Services/ResolverService.cs` |
 | SessionBlockedException | `src/NimBus.Core/Messages/Exceptions/SessionBlockedException.cs` |

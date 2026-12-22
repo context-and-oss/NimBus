@@ -384,52 +384,7 @@ public class ResponseServiceTests
         Assert.AreEqual(MessageType.UnsupportedResponse, msg.MessageType);
     }
 
-    // ── SendContinuationRequestToSelf ───────────────────────────────────
-
-#pragma warning disable CS0618 // Covers the obsolete member until it is removed in the next major.
-    [TestMethod]
-    public async Task SendContinuationRequestToSelf_RoutesToContinuation()
-    {
-        var sender = new RecordingSender();
-        var sut = new ResponseService(sender);
-
-        await sut.SendContinuationRequestToSelf(CreateContext());
-
-        var msg = sender.SentMessages.Single();
-        Assert.AreEqual(Constants.ContinuationId, msg.To);
-        Assert.AreEqual(MessageType.ContinuationRequest, msg.MessageType);
-    }
-
-    [TestMethod]
-    public async Task SendContinuationRequestToSelf_OriginatingMessageIdSelf_UsesMessageId()
-    {
-        var sender = new RecordingSender();
-        var sut = new ResponseService(sender);
-        var ctx = CreateContext(originatingMessageId: Constants.Self, messageId: "msg-1");
-
-        await sut.SendContinuationRequestToSelf(ctx);
-
-        var msg = sender.SentMessages.Single();
-        Assert.AreEqual("msg-1", msg.OriginatingMessageId,
-            "When OriginatingMessageId is 'self', should use MessageId instead");
-    }
-
-    [TestMethod]
-    public async Task SendContinuationRequestToSelf_OriginatingMessageIdNotSelf_PreservesOriginal()
-    {
-        var sender = new RecordingSender();
-        var sut = new ResponseService(sender);
-        var ctx = CreateContext(originatingMessageId: "orig-msg-1", messageId: "msg-1");
-
-        await sut.SendContinuationRequestToSelf(ctx);
-
-        var msg = sender.SentMessages.Single();
-        Assert.AreEqual("orig-msg-1", msg.OriginatingMessageId);
-    }
-
     // ── SendToDeferredSubscription ──────────────────────────────────────
-
-#pragma warning restore CS0618
 
     [TestMethod]
     public async Task SendToDeferredSubscription_RoutesToDeferredWithSequenceAndSessionId()
