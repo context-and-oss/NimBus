@@ -353,9 +353,19 @@ public class ErrorTextRedactionTests
     [DataRow("Cannot open 'C:\\data\\a.json': denied {0}", "Cannot open 'C:\\data\\a.json': denied {0}", DisplayName = "a quoted path before a colon")]
     [DataRow("Invalid format '{0:0}' for count", "Invalid format '{0:0}' for count", DisplayName = "a format string in braces")]
     [DataRow("Invalid scale {\"amount\":1.2300} in response", "Invalid scale {\"amount\":1.2300} in response", DisplayName = "a number with trailing zeros")]
-    [DataRow("Missing required header 'Authorization': no header was supplied.", "Missing required header 'Authorization': no header was supplied.", DisplayName = "a sentence after a quoted header name")]
-    [DataRow("Route {id}: missing header 'Authorization': no header was supplied.", "Route {id}: missing header 'Authorization': no header was supplied.", DisplayName = "a sentence after a placeholder")]
-    [DataRow("Rejected {\"message\":\"Missing header 'Authorization': no header was supplied.\"}", "Rejected {\"message\":\"Missing header 'Authorization': no header was supplied.\"}", DisplayName = "a sentence in a JSON string")]
+    [DataRow("Missing required header 'Authorization': no header was supplied.", "[REDACTED:unverified-text]", DisplayName = "a sentence after a quoted header name is withheld")]
+    [DataRow("Route {id}: missing header 'Authorization': no header was supplied.", "[REDACTED:unverified-text]", DisplayName = "a sentence after a placeholder and a quoted header name is withheld")]
+    [DataRow("Rejected {\"message\":\"Missing header 'Authorization': no header was supplied.\"}", "[REDACTED:unverified-text]", DisplayName = "a sentence after a quoted header name in a JSON string is withheld")]
+    [DataRow("\"apiKey\": abc def ghi", "[REDACTED:unverified-text]", DisplayName = "three words after a quoted key")]
+    [DataRow("'password': correct horse battery staple", "[REDACTED:unverified-text]", DisplayName = "a pass phrase after a quoted key")]
+    [DataRow("'Authorization': received bearer token abc123", "[REDACTED:unverified-text]", DisplayName = "a credential after three words")]
+    [DataRow("Rejected {\"message\":\"Sent header \\u0027Authorization\\u0027: Bearer abc123\"}", "[REDACTED:unverified-text]", DisplayName = "a credential after a header name in escaped apostrophes")]
+    [DataRow("Rejected {\"EventJson\":\"{\\\"message\\\":\\\"Sent header \\\\u0027Authorization\\\\u0027: Bearer abc123\\\"}\"}", "[REDACTED:unverified-text]", DisplayName = "escaped apostrophes in JSON inside a JSON string")]
+    [DataRow("Rejected {\"id\":1234,\"message\":\"Sent header \\u0027Authorization\\u0027: Bearer abc123\"}", "[REDACTED:unverified-text]", DisplayName = "escaped apostrophes in an unreadable body")]
+    [DataRow("Rejected {\"message\":\"Sent header 'Authorization'\\u003A Bearer abc123\"}", "[REDACTED:unverified-text]", DisplayName = "an escaped colon after a quoted header name")]
+    [DataRow("Rejected {\"a\":{\"password\":\"hunter2\"},\"a\":1}", "[REDACTED:unverified-text]", DisplayName = "a credential under a key that is there twice")]
+    [DataRow("Invalid scale {\"amount\":1.2300,\"note\":\"[redacted]\"} in response", "Invalid scale {\"amount\":1.2300,\"note\":\"[redacted]\"} in response", DisplayName = "a number with trailing zeros beside a marker")]
+    [DataRow("Rejected {\"password\":{\"note\":\"[redacted]\",\"pin\":\"1234\"}}", "Rejected {\"password\":\"[redacted]\"}", DisplayName = "a credential that holds a marker")]
     [DataRow("Sent header 'Authorization': Bearer abc123", "[REDACTED:unverified-text]", DisplayName = "a credential after a quoted header name")]
     [DataRow("SaveException: {\"id\":1234,\"apiKey\":my secret pass phrase}", "[REDACTED:unverified-text]", DisplayName = "words as a value in an unreadable body")]
     [DataRow("Sent {\"a\":{\"note\":\"x } y\"},\"apiKey\":\"k-1\"} back", "Sent {\"a\":{\"note\":\"x } y\"},\"apiKey\":\"[redacted]\"} back", DisplayName = "a closing brace inside a string")]
@@ -525,6 +535,15 @@ public class ErrorTextRedactionTests
     public void A_value_with_an_escaped_slash_is_replaced_in_a_body_without_credentials()
         => Assert.AreEqual("Sent {\"path\":\"***\"} back",
             new ErrorTextScrubber(NullEventJsonMasker.Instance, null).ScrubText("Sent {\"path\":\"a\\/b\"} back", ["a/b"]));
+
+    [TestMethod]
+    [DataRow("Sending {\"EventJson\":\"{\\\"Member\\\":\\\"MRN\\\\/123456\\\"}\"}", "Sending {\"EventJson\":\"{\\\"Member\\\":\\\"***\\\"}\"}", DisplayName = "slash in JSON inside a JSON string")]
+    [DataRow("Sending {\"Body\":\"{\\\"EventJson\\\":\\\"{\\\\\\\"Member\\\\\\\":\\\\\\\"MRN\\\\\\\\/123456\\\\\\\"}\\\"}\"}", "Sending {\"Body\":\"{\\\"EventJson\\\":\\\"{\\\\\\\"Member\\\\\\\":\\\\\\\"***\\\\\\\"}\\\"}\"}", DisplayName = "slash two levels deep")]
+    [DataRow("Rejected {\"id\":77,\"Member\":\"MRN\\/123456\"} by the server", "Rejected {\"id\":***,\"Member\":\"***\"} by the server", DisplayName = "slash in a body that cannot be read")]
+    [DataRow("Sending {\"EventJson\":\"{\\\"Member\\\":\\\"O\\\\'Brien\\\"}\"}", "Sending {\"EventJson\":\"{\\\"Member\\\":\\\"***\\\"}\"}", DisplayName = "apostrophe in JSON inside a JSON string")]
+    [DataRow("Rejected {\"id\":77,\"Member\":\"O\\'Brien\"} by the server", "Rejected {\"id\":***,\"Member\":\"***\"} by the server", DisplayName = "apostrophe in a body that cannot be read")]
+    public void A_value_with_an_escaped_slash_or_apostrophe_is_replaced_at_any_depth(string text, string expected)
+        => Assert.AreEqual(expected, new ErrorTextScrubber(NullEventJsonMasker.Instance, null).ScrubText(text, ["77", "MRN/123456", "O'Brien"]));
 
     [TestMethod]
     [DataRow(true)]

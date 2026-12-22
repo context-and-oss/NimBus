@@ -12,6 +12,8 @@ using NimBus.Extensions.IntegrationIntelligence.Evidence;
 using NimBus.MessageStore;
 using NimBus.MessageStore.Abstractions;
 using NimBus.WebApp.Services.Operations;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace NimBus.WebApp.Services;
 
@@ -51,8 +53,12 @@ internal sealed class ErrorTextScrubber
         RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
     // A key with its closing quote and colon, at any depth of JSON in a JSON string, and whether its value is
-    // already redacted, or is a sentence: three words, as in "header 'Authorization': no header was supplied".
-    private static readonly Regex KeyedValue = new("[\"']([^\"']*)[\"']\\s*:(\\s*\\\\*\"\\[redacted\\])?(\\s*\\p{L}\\p{Ll}*(?: \\p{Ll}+){2}\\b)?",
+    // already redacted. Any other value counts, a sentence too: words can be a pass phrase.
+    private static readonly Regex KeyedValue = new("[\"']([^\"']*)[\"']\\s*:(\\s*\\\\*\"\\[redacted\\])?",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
+    // System.Text.Json writes the quotes in a string as \u0022 and \u0027.
+    private static readonly Regex EscapedCharacter = new(@"\\+u([0-9a-fA-F]{4})",
         RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
     // Bounds the work on text full of braces that are not JSON; a credential key after it withholds the text.
@@ -168,10 +174,10 @@ internal sealed class ErrorTextScrubber
     private string? ScrubBodies(string text, IReadOnlyCollection<string> values)
     {
         var scrubbed = new StringBuilder();
+        var decoded = new StringBuilder();
         var outside = new StringBuilder();
         var copied = 0;
         var unreadable = 0;
-        var unreadableKeys = false;
         var start = text.IndexOf('{', StringComparison.Ordinal);
         while (start >= 0 && unreadable < MaxUnreadableBodies)
         {
@@ -179,15 +185,15 @@ internal sealed class ErrorTextScrubber
             if (end > 0 && _credentials.ScrubJson(text[start..end]) is { } json)
             {
                 // Decoded, it can also show a sensitive value that was escaped in the text.
-                var redacted = json.Contains("\"[redacted]\"", StringComparison.Ordinal) || Replace(json, values) != json;
+                var redacted = json != JToken.Parse(text[start..end]).ToString(Formatting.None) || Replace(json, values) != json;
                 scrubbed.Append(text, copied, start - copied).Append(redacted ? json : text[start..end]);
+                decoded.Append(text, copied, start - copied).Append(json);
                 outside.Append(text, copied, start - copied);
                 copied = end;
             }
             else
             {
                 unreadable++;
-                unreadableKeys |= KeyedValue.IsMatch(end > 0 ? text[start..end] : text[start..]);
                 end = start + 1;
             }
 
@@ -195,19 +201,22 @@ internal sealed class ErrorTextScrubber
         }
 
         scrubbed.Append(text, copied, text.Length - copied);
+        decoded.Append(text, copied, text.Length - copied);
         outside.Append(text, copied, text.Length - copied);
         if (text.AsSpan().TrimStart() is ['{' or '[', ..] && QuotedKey.IsMatch(outside.ToString()))
             return null;
 
+        // Decoded, an object can show a key that is escaped as written; as written, one that decoding drops
+        // because the object has the key twice.
         var result = scrubbed.ToString();
-        // System.Text.Json writes a quote in a string as \u0022.
-        // A sentence after a key is prose, unless a body that can't be read may hold it as a value.
-        var sentenceIsValue = unreadableKeys || start >= 0;
-        var leftover = KeyedValue.Matches(Regex.Replace(result, @"\\+u0022", "\"", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)))
-            .Where(match => !match.Groups[2].Success && (sentenceIsValue || !match.Groups[3].Success))
-            .Select(match => match.Groups[1].Value).Distinct(StringComparer.Ordinal);
-        return leftover.Any(IsCredentialKey) ? null : result;
+        return HasCredential(result) || HasCredential(decoded.ToString()) ? null : result;
     }
+
+    // Whether a credential key is followed by anything but a redacted value.
+    private bool HasCredential(string text)
+        => KeyedValue.Matches(EscapedCharacter.Replace(text, match => ((char)Convert.ToInt32(match.Groups[1].Value, 16)).ToString()))
+            .Where(match => !match.Groups[2].Success)
+            .Select(match => match.Groups[1].Value).Distinct(StringComparer.Ordinal).Any(IsCredentialKey);
 
     // The redactor knows the credential keys, an administrator's too, so it is asked about each one.
     private bool IsCredentialKey(string key)
@@ -278,10 +287,10 @@ internal sealed class ErrorTextScrubber
         return text;
     }
 
-    // The character as it is, or escaped as \n or \u000A, with as many backslashes as the nesting gave it.
+    // The character as it is, or escaped as \n, \/, \' or \u000A, with as many backslashes as the nesting gave it.
     private static string AnySpelling(char character)
     {
-        var letter = character switch { '\n' => "n|", '\r' => "r|", '\t' => "t|", '\b' => "b|", '\f' => "f|", '"' => "\"|", _ => "" };
+        var letter = character switch { '\n' => "n|", '\r' => "r|", '\t' => "t|", '\b' => "b|", '\f' => "f|", '"' => "\"|", '/' => "/|", '\'' => "'|", _ => "" };
         var plain = character == '\\' ? @"\\+" : $@"\u{(int)character:x4}";
         return $@"(?:\\+(?:{letter}u(?i:{(int)character:x4}))|{plain})";
     }
