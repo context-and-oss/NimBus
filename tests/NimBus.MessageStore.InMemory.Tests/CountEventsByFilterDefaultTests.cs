@@ -56,6 +56,26 @@ public sealed class CountEventsByFilterDefaultTests
         Assert.AreEqual(1, store.GetEventsByFilterCalls.Count);
     }
 
+    [TestMethod]
+    [DataRow(1200, 1100, DisplayName = "Stops at the maximum, partway through a page")]
+    [DataRow(1000, 1100, DisplayName = "Stops when there are no more rows")]
+    [DataRow(1100, 1100, DisplayName = "Exactly the maximum")]
+    public async Task Default_GetFailedEventErrors_drains_the_paged_failure_search(int rows, int maxCount)
+    {
+        IMessageTrackingStore sut = new PagedOnlyStore(new Dictionary<string, SearchResponse>());
+        for (var i = 0; i < rows; i++)
+            await sut.UploadFailedMessage($"e{i}", "s", "ep", new UnresolvedEvent { EventId = $"e{i}", SessionId = "s", EndpointId = "ep" });
+
+        var result = await sut.GetFailedEventErrors(new EventFilter(), ["ep"], maxCount);
+
+        var errors = result.Events;
+        Assert.AreEqual(rows > maxCount, result.Truncated);
+        Assert.IsFalse((await sut.GetFailedEventErrors(new EventFilter(), ["ep"], -1)).Truncated, "Nothing was asked for.");
+        Assert.HasCount(Math.Min(rows, maxCount), errors);
+        Assert.AreEqual(errors.Count, errors.Select(e => e.EventId).Distinct().Count());
+        CollectionAssert.AreEqual(errors.OrderByDescending(e => e.UpdatedAt).Select(e => e.UpdatedAt).ToList(), errors.Select(e => e.UpdatedAt).ToList());
+    }
+
     private static SearchResponse Page(DateTime cutoff, int total, int older, string? token) => new()
     {
         // The row exactly on the cutoff is not "before" it.

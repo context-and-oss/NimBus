@@ -140,6 +140,27 @@ public sealed partial class FailedImplementationTests
         Assert.IsEmpty(await AllAudits(harness.Inner));
     }
 
+    // ── Error groups ───────────────────────────────────────────────────────
+
+    [TestMethod]
+    [DataRow(FailedImplementation.ErrorGroupCap - 1, false)]
+    [DataRow(FailedImplementation.ErrorGroupCap, false)]
+    [DataRow(FailedImplementation.ErrorGroupCap + 1, true)]
+    public async Task ErrorGroups_read_the_failures_once_and_report_when_there_are_more(int failures, bool truncated)
+    {
+        var harness = await CreateScopedHarness(readable: ["Billing"]);
+        for (var i = 0; i < failures; i++)
+            await Upload(harness.Inner, "Billing", $"b-{i}", StoreResolutionStatus.Failed, $"TimeoutException: attempt {i}");
+
+        var result = (await harness.Controller.PostFailedErrorGroupsAsync(new FailedErrorGroupsRequest { Filter = new FailedSearchFilter() })).Value!;
+
+        Assert.AreEqual(truncated, result.Truncated);
+        Assert.AreEqual(Math.Min(failures, FailedImplementation.ErrorGroupCap), result.Total);
+        Assert.AreEqual(result.Total, result.Groups.Single().SubGroups.Sum(g => g.Events.Count));
+        CollectionAssert.AreEqual(new[] { "Billing" }, harness.Store.Scopes.Single().ToArray(), "One read, scoped to the readable endpoints.");
+        Assert.IsEmpty(harness.Store.PageSizes, "The full rows of the failure search are not read.");
+    }
+
     // ── Store failure ──────────────────────────────────────────────────────
 
     [TestMethod]
@@ -296,7 +317,8 @@ public sealed partial class FailedImplementationTests
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
             ArgumentNullException.ThrowIfNull(targetMethod);
-            if (targetMethod.Name is nameof(IMessageTrackingStore.GetFailedEventsAcrossEndpoints) or nameof(IMessageTrackingStore.GetFailedEventHistogram))
+            if (targetMethod.Name is nameof(IMessageTrackingStore.GetFailedEventsAcrossEndpoints) or nameof(IMessageTrackingStore.GetFailedEventHistogram)
+                or nameof(IMessageTrackingStore.GetFailedEventErrors))
             {
                 Scopes.Add(((IReadOnlyCollection<string>)args![1]!).ToList());
                 if (targetMethod.Name == nameof(IMessageTrackingStore.GetFailedEventsAcrossEndpoints))

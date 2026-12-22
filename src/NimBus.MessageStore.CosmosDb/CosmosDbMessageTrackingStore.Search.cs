@@ -210,11 +210,47 @@ internal sealed partial class CosmosDbMessageTrackingStore
     // Rows the histogram reads across all containers before it reports Truncated.
     internal const int FailedHistogramRowCap = 50_000;
 
-    public async Task<SearchResponse> GetFailedEventsAcrossEndpoints(
+    public Task<SearchResponse> GetFailedEventsAcrossEndpoints(
         EventFilter filter,
         IReadOnlyCollection<string> endpointIds,
         string? continuationToken,
-        int maxItemCount)
+        int maxItemCount) =>
+        ReadFailedEventPageAsync(filter, endpointIds, continuationToken, maxItemCount, ProjectForSearch);
+
+    public async Task<FailedEventErrors> GetFailedEventErrors(
+        EventFilter filter,
+        IReadOnlyCollection<string> endpointIds,
+        int maxCount)
+    {
+        if (maxCount <= 0) return new FailedEventErrors();
+
+        // Every endpoint has its own container, and any of them may hold all of the newest
+        // failures. Reading a page at a time keeps at most one page per endpoint in memory. The
+        // size stays the same from page to page, because the token holds a position in a page.
+        var failures = new List<UnresolvedEvent>();
+        var pageSize = Math.Min(maxCount, PaginationLimits.MaxPageSize);
+        string? continuationToken = null;
+        while (failures.Count < maxCount)
+        {
+            var page = await ReadFailedEventPageAsync(filter, endpointIds, continuationToken, pageSize, ProjectForErrors);
+            failures.AddRange(page.Events);
+            continuationToken = page.ContinuationToken;
+            if (string.IsNullOrEmpty(continuationToken)) break;
+        }
+
+        return new FailedEventErrors
+        {
+            Events = failures.Take(maxCount).ToList(),
+            Truncated = failures.Count > maxCount || !string.IsNullOrEmpty(continuationToken),
+        };
+    }
+
+    private async Task<SearchResponse> ReadFailedEventPageAsync(
+        EventFilter filter,
+        IReadOnlyCollection<string> endpointIds,
+        string? continuationToken,
+        int maxItemCount,
+        Func<IQueryable<EventDbo>, IQueryable<EventDbo>> project)
     {
         var statuses = FailedEventQuery.ResolveStatuses(filter.ResolutionStatus);
         if (endpointIds.Count == 0 || statuses.Count == 0)
@@ -224,7 +260,7 @@ internal sealed partial class CosmosDbMessageTrackingStore
         var cursor = FailedEventPageCursor.Decode(continuationToken);
 
         var buffers = await ForEachEndpointAsync(endpointIds, (endpointId, container) =>
-            ReadFailedEventStreamAsync(endpointId, container, filter, statuses, cursor.PositionOf(endpointId), pageSize),
+            ReadFailedEventStreamAsync(endpointId, container, filter, statuses, cursor.PositionOf(endpointId), pageSize, project),
             endpointId => new SourceBuffer<EventDbo>(endpointId, Array.Empty<BufferedRow<EventDbo>>(), true, null));
 
         var (page, consumed, hasMore) = FailedEventPageCursor.Merge(buffers, pageSize);
@@ -252,7 +288,8 @@ internal sealed partial class CosmosDbMessageTrackingStore
         EventFilter filter,
         List<string> statuses,
         FailedEventPageCursor.SourcePosition position,
-        int need)
+        int need,
+        Func<IQueryable<EventDbo>, IQueryable<EventDbo>> project)
     {
         if (position.Done)
             return new SourceBuffer<EventDbo>(endpointId, Array.Empty<BufferedRow<EventDbo>>(), true, null);
@@ -260,7 +297,7 @@ internal sealed partial class CosmosDbMessageTrackingStore
         var requestOptions = new QueryRequestOptions { MaxItemCount = need + 1 };
         var queryable = container.GetItemLinqQueryable<EventDbo>(false, position.Token, requestOptions);
         var iterator = CosmosExceptionTranslation.Wrap(
-            ProjectForSearch(FailedEventsQuery(queryable, filter, statuses).OrderByDescending(x => x.Event.UpdatedAt))
+            project(FailedEventsQuery(queryable, filter, statuses).OrderByDescending(x => x.Event.UpdatedAt))
                 .ToFeedIterator(),
             _logger);
 
@@ -543,6 +580,32 @@ internal sealed partial class CosmosDbMessageTrackingStore
                 CloudEventSource = x.Event.CloudEventSource,
                 CloudEventType = x.Event.CloudEventType,
                 CloudEventSubject = x.Event.CloudEventSubject,
+            },
+        });
+
+    // What GetFailedEventErrors promises, plus what reading a page needs: the id for the merge, the
+    // status (the authority over Event.ResolutionStatus) and the enqueued time for the date bounds.
+    private static IQueryable<EventDbo> ProjectForErrors(IQueryable<EventDbo> query) =>
+        query.Select(x => new EventDbo
+        {
+            Id = x.Id,
+            Status = x.Status,
+            Event = new UnresolvedEvent
+            {
+                UpdatedAt = x.Event.UpdatedAt,
+                EnqueuedTimeUtc = x.Event.EnqueuedTimeUtc,
+                EventId = x.Event.EventId,
+                SessionId = x.Event.SessionId,
+                EndpointId = x.Event.EndpointId,
+                EventTypeId = x.Event.EventTypeId,
+                LastMessageId = x.Event.LastMessageId,
+                Reason = x.Event.Reason,
+                DeadLetterReason = x.Event.DeadLetterReason,
+                DeadLetterErrorDescription = x.Event.DeadLetterErrorDescription,
+                MessageContent = new MessageContent
+                {
+                    ErrorContent = new ErrorContent { ErrorText = x.Event.MessageContent.ErrorContent!.ErrorText },
+                },
             },
         });
 
