@@ -71,6 +71,7 @@ const sidebars = {
       items: [
         { type: 'doc', id: 'azure-requirements', label: 'Azure requirements' },
         { type: 'doc', id: 'deployment', label: 'Deployment' },
+        { type: 'doc', id: 'upgrading-to-6', label: 'Upgrading to 6.0.0' },
         { type: 'doc', id: 'private-networking', label: 'Private networking' },
         { type: 'doc', id: 'slos', label: 'Service level objectives' },
         { type: 'doc', id: 'authentication', label: 'Authentication and identity' },
