@@ -4,7 +4,7 @@ namespace NimBus.WebApp.Services;
 
 /// <summary>
 /// Tracks which event types an agent has subscribed to so that
-/// <c>/api/agent/receive</c> can filter parked events when no explicit
+/// <c>/api/v1/agent/receive</c> can filter parked events when no explicit
 /// <c>eventTypeId</c> query parameter is supplied.
 /// v1 is in-memory only; durable subscription persistence is out of scope.
 /// </summary>

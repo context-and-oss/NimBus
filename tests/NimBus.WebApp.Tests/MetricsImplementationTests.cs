@@ -172,8 +172,8 @@ public sealed class MetricsImplementationTests
         using var host = await CreateHost(FailedInsightsServiceTests.Metrics(store, NewCache(), new AllowAllAuthorizationService()));
         using var client = host.GetTestServer().CreateClient();
 
-        var ok = await client.GetAsync("/api/metrics/timeseries?period=1d&from=2026-09-20T06:00:00.000Z&to=2026-09-21T15:30:00.000Z");
-        var lone = await client.GetAsync("/api/metrics/timeseries?period=1d&from=2026-09-20T06:00:00.000Z");
+        var ok = await client.GetAsync("/api/v1/metrics/timeseries?period=1d&from=2026-09-20T06:00:00.000Z&to=2026-09-21T15:30:00.000Z");
+        var lone = await client.GetAsync("/api/v1/metrics/timeseries?period=1d&from=2026-09-20T06:00:00.000Z");
 
         Assert.AreEqual(HttpStatusCode.OK, ok.StatusCode);
         Assert.AreEqual(new DateTime(2026, 9, 20, 6, 0, 0, DateTimeKind.Utc), store.TimeSeriesCall!.Value.From);

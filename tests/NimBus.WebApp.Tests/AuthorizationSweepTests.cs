@@ -7,17 +7,23 @@ using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Security.Claims;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Authorization;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.AspNetCore.TestHost;
@@ -26,6 +32,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -62,12 +69,10 @@ public class AuthorizationSweepTests
     [
         // Health probes and status monitors poll this without a session; the body is trimmed for
         // anonymous callers (GH#93). Exempted by AllowAnonymousActionsConvention.
-        new("GET", "api/app/stats"),
         new("GET", "api/v1/app/stats"),
 
         // Called by the Resolver / Change Feed, not a person, and gated by its own webhook key
         // (StorageHookApiController.Anonymous.cs, StorageHookWebhookKeyTests).
-        new("POST", "api/storagehook/cosmos/{endpointId}"),
         new("POST", "api/v1/storagehook/cosmos/{endpointId}"),
 
         // Liveness and readiness probes (Startup.Configure MapHealthChecks): load balancers and
@@ -104,9 +109,7 @@ public class AuthorizationSweepTests
         // The SPA asks who is signed in before it knows whether anyone is; an anonymous caller
         // gets an unauthenticated answer. Logging out without a session is a no-op.
         // AuthApiController marks both [AllowAnonymous].
-        new("GET", "api/auth/me"),
         new("GET", "api/v1/auth/me"),
-        new("POST", "api/auth/logout"),
         new("POST", "api/v1/auth/logout"),
 
         // Microsoft Identity UI (AddMicrosoftIdentityUI, Entra and dual modes): the actions that
@@ -137,6 +140,8 @@ public class AuthorizationSweepTests
         new("GET", "login"),
     ];
 
+    private const string AllowedOrigin = "https://portal.example.com";
+
     private static IHost _host = null!;
     private static readonly ConcurrentDictionary<string, Endpoint?> MatchedEndpoints = new();
     private static int _clientAddress;
@@ -159,6 +164,7 @@ public class AuthorizationSweepTests
             ["NimBus:Mcp:Enabled"] = "true",
             ["NimBus:Mcp:Entra:TenantId"] = "00000000-0000-0000-0000-000000000003",
             ["NimBus:Mcp:Entra:ClientId"] = "00000000-0000-0000-0000-000000000004",
+            ["Cors:AllowedOrigins:0"] = AllowedOrigin,
         };
 
         _host = await new HostBuilder()
@@ -206,6 +212,187 @@ public class AuthorizationSweepTests
     }
 
     [TestMethod]
+    public void Only_the_not_found_fallback_is_routed_under_api_outside_v1()
+    {
+        var api = _host.Services.GetRequiredService<EndpointDataSource>().Endpoints
+            .OfType<RouteEndpoint>()
+            .Where(IsProductionEndpoint)
+            .Select(e => e.RoutePattern.RawText?.TrimStart('/') ?? string.Empty)
+            .Where(route => route.StartsWith("api/", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        var unversioned = api.Where(route => !route.StartsWith("api/v1/", StringComparison.OrdinalIgnoreCase)).ToArray();
+
+        Assert.IsTrue(api.Length - unversioned.Length > 100, "The API endpoints were not discovered.");
+        CollectionAssert.AreEqual(new[] { "api/{**path}" }, unversioned);
+    }
+
+    // Serving the SPA must not draw on a named budget, and a removed route answers 404 rather than
+    // the 429 of some policy. The global per-caller limit still applies to /api.
+    [TestMethod]
+    [DataRow("api/{**path}")]
+    [DataRow("Monitor")]
+    [DataRow("{*path:nonfile}")]
+    public void The_fallbacks_carry_no_rate_limiting_policy(string route)
+    {
+        var endpoints = _host.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>().ToArray();
+        Assert.IsTrue(endpoints.Any(e => e.Metadata.GetMetadata<EnableRateLimitingAttribute>() is not null),
+            "The case is meaningless unless this host attaches the policies.");
+
+        var fallback = endpoints.Where(e => e.RoutePattern.RawText?.TrimStart('/') == route).ToArray();
+
+        Assert.HasCount(1, fallback, $"{route} is not mapped.");
+        Assert.IsNull(fallback[0].Metadata.GetMetadata<EnableRateLimitingAttribute>());
+    }
+
+    // The unversioned routes were removed in 6.0.0. A script or monitor still calling one must get
+    // an API error it can act on, never the SPA's index.html with 200 or a sign-in redirect.
+    [TestMethod]
+    [DataRow("GET", "/api/app/stats")]
+    [DataRow("GET", "/api/auth/me")]
+    [DataRow("GET", "/api/admin/failure-intelligence")]
+    [DataRow("GET", "/api/agent/receive?waitSeconds=1")]
+    [DataRow("POST", "/api/agent/publish")]
+    [DataRow("POST", "/api/storagehook/cosmos/ep-1")]
+    [DataRow("GET", "/api/v10/app/stats")]
+    public async Task A_removed_unversioned_route_is_a_404_problem_that_names_v1(string method, string path)
+    {
+        using var client = CreateHttpsClient();
+        using var request = ApiRequest(method, path);
+
+        using var response = await client.SendAsync(request);
+
+        await AssertRemovedRouteProblemAsync(response);
+    }
+
+    // A signed-in browser session must not get the SPA either, and a write must not stop at the
+    // antiforgery check, whose 400 would hide the reason.
+    [TestMethod]
+    [DataRow("GET", "/api/app/stats")]
+    [DataRow("POST", "/api/messages/search")]
+    public async Task A_signed_in_caller_of_a_removed_route_gets_the_same_answer(string method, string path)
+    {
+        using var client = CreateHttpsClient();
+        client.DefaultRequestHeaders.Add("Cookie", IdentityCookie("operator@example.com"));
+        using var login = await client.GetAsync("/login");
+        Assert.AreEqual("/", login.Headers.Location?.OriginalString, "The case is meaningless unless the cookie signs the caller in.");
+
+        using var request = ApiRequest(method, path);
+        using var response = await client.SendAsync(request);
+
+        await AssertRemovedRouteProblemAsync(response);
+    }
+
+    // Kestrel drops the body of a HEAD answer; the test server does not, so only the status and the
+    // type are asserted.
+    [TestMethod]
+    public async Task A_head_request_on_a_removed_route_is_a_404_problem()
+    {
+        using var client = CreateHttpsClient();
+        using var request = new HttpRequestMessage(HttpMethod.Head, "/api/app/stats");
+
+        using var response = await client.SendAsync(request);
+
+        Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.AreEqual("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        AssertNoDeprecationHeaders(response);
+    }
+
+    // A browser caller on an allowed origin must be able to read why its old URL fails, so the
+    // preflight passes and the problem carries the CORS answer.
+    [TestMethod]
+    public async Task A_cross_origin_browser_can_read_the_answer_of_a_removed_route()
+    {
+        using var client = CreateHttpsClient();
+        using var preflight = new HttpRequestMessage(HttpMethod.Options, "/api/app/stats");
+        preflight.Headers.Add("Origin", AllowedOrigin);
+        preflight.Headers.Add("Access-Control-Request-Method", "GET");
+        preflight.Headers.Add("Access-Control-Request-Headers", "Authorization");
+        using var preflightResponse = await client.SendAsync(preflight);
+
+        Assert.AreEqual(HttpStatusCode.NoContent, preflightResponse.StatusCode);
+        Assert.AreEqual(AllowedOrigin, preflightResponse.Headers.GetValues("Access-Control-Allow-Origin").Single());
+
+        using var request = ApiRequest("GET", "/api/app/stats");
+        request.Headers.Add("Origin", AllowedOrigin);
+        using var response = await client.SendAsync(request);
+
+        await AssertRemovedRouteProblemAsync(response);
+        Assert.AreEqual(AllowedOrigin, response.Headers.GetValues("Access-Control-Allow-Origin").Single());
+        var exposed = response.Headers.GetValues("Access-Control-Expose-Headers").Single().Split(',', StringSplitOptions.TrimEntries);
+        CollectionAssert.DoesNotContain(exposed, "Deprecation");
+        CollectionAssert.DoesNotContain(exposed, "Link");
+    }
+
+    // One route of a generated controller, one of a hand-written one.
+    [TestMethod]
+    [DataRow("/api/v1/app/stats")]
+    [DataRow("/api/v1/auth/me")]
+    public async Task A_served_v1_route_carries_no_deprecation_headers(string path)
+    {
+        using var client = CreateHttpsClient();
+
+        using var response = await client.GetAsync(path);
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        AssertNoDeprecationHeaders(response);
+    }
+
+    [TestMethod]
+    public async Task An_unknown_v1_route_is_a_plain_404_problem()
+    {
+        using var client = CreateHttpsClient();
+
+        using var response = await client.GetAsync("/api/v1/no-such-endpoint");
+
+        Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.AreEqual("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.IsFalse(problem.RootElement.TryGetProperty("detail", out var detail) && detail.ValueKind == JsonValueKind.String,
+            "The caller already uses /api/v1; the hint about the removed routes would mislead.");
+    }
+
+    private static HttpClient CreateHttpsClient()
+    {
+        var client = _host.GetTestServer().CreateClient();
+        client.BaseAddress = new Uri("https://localhost");
+        return client;
+    }
+
+    private static HttpRequestMessage ApiRequest(string method, string path)
+    {
+        var request = new HttpRequestMessage(new HttpMethod(method), path);
+        if (method == "POST")
+            request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+        return request;
+    }
+
+    private static async Task AssertRemovedRouteProblemAsync(HttpResponseMessage response)
+    {
+        Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.AreEqual("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.AreEqual(404, problem.RootElement.GetProperty("status").GetInt32());
+        StringAssert.Contains(problem.RootElement.GetProperty("detail").GetString(), "/api/v1", StringComparison.Ordinal);
+        AssertNoDeprecationHeaders(response);
+    }
+
+    private static void AssertNoDeprecationHeaders(HttpResponseMessage response)
+    {
+        Assert.IsFalse(response.Headers.Contains("Deprecation"));
+        Assert.IsFalse(response.Headers.Contains("Link"));
+    }
+
+    // A session cookie as the Identity sign-in issues it, for the scheme Startup registered.
+    private static string IdentityCookie(string email)
+    {
+        var scheme = IdentityConstants.ApplicationScheme;
+        var options = _host.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme);
+        var identity = new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, email), new Claim(ClaimTypes.Name, email)], scheme);
+        var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), scheme);
+        return $"{options.Cookie.Name}={options.TicketDataFormat.Protect(ticket)}";
+    }
+
+    [TestMethod]
     public async Task Every_endpoint_requires_authentication_except_allowlist()
     {
         var violations = await SweepAsync(AnonymousAllowlist, SignInChallengeList);
@@ -226,16 +413,16 @@ public class AuthorizationSweepTests
         // Drop two anonymous endpoints from the allowlist and add one that routes nowhere: one run
         // must name all three, not stop at the first.
         var allowlist = AnonymousAllowlist
-            .Where(e => e.Pattern is not ("api/auth/me" or "account/forgot-password"))
-            .Append(new AllowlistEntry("GET", "api/no-such-endpoint"))
+            .Where(e => e.Pattern is not ("api/v1/auth/me" or "account/forgot-password"))
+            .Append(new AllowlistEntry("GET", "api/v1/no-such-endpoint"))
             .ToList();
 
         var violations = await SweepAsync(allowlist, SignInChallengeList);
 
-        Assert.IsTrue(violations.Any(v => v.StartsWith("GET api/auth/me ", StringComparison.Ordinal) && v.Contains("→ 200", StringComparison.Ordinal)), string.Join(Environment.NewLine, violations));
+        Assert.IsTrue(violations.Any(v => v.StartsWith("GET api/v1/auth/me ", StringComparison.Ordinal) && v.Contains("→ 200", StringComparison.Ordinal)), string.Join(Environment.NewLine, violations));
         Assert.IsTrue(violations.Any(v => v.StartsWith("GET account/forgot-password ", StringComparison.Ordinal)), string.Join(Environment.NewLine, violations));
         Assert.IsTrue(violations.Any(v => v.StartsWith("POST account/forgot-password ", StringComparison.Ordinal)), string.Join(Environment.NewLine, violations));
-        Assert.IsTrue(violations.Contains("Allowlist entry GET api/no-such-endpoint matches no routed endpoint; remove it"), string.Join(Environment.NewLine, violations));
+        Assert.IsTrue(violations.Contains("Allowlist entry GET api/v1/no-such-endpoint matches no routed endpoint; remove it"), string.Join(Environment.NewLine, violations));
         Assert.HasCount(4, violations, string.Join(Environment.NewLine, violations));
     }
 
@@ -245,11 +432,11 @@ public class AuthorizationSweepTests
         // A sign-in redirect is accepted only from an endpoint on the list. Dropping GET login must
         // report its 302; an entry for an endpoint that answers 401, one for an [AllowAnonymous]
         // action and one that routes nowhere must each be reported as an entry to remove.
-        var anonymous = AnonymousAllowlist.Where(e => e.Pattern != "api/auth/logout").ToList();
+        var anonymous = AnonymousAllowlist.Where(e => e.Pattern != "api/v1/auth/logout").ToList();
         var challenge = new List<AllowlistEntry>
         {
             new("GET", "api/v1/event-types"),
-            new("POST", "api/auth/logout"),
+            new("POST", "api/v1/auth/logout"),
             new("GET", "no-such-page"),
         };
 
@@ -258,7 +445,7 @@ public class AuthorizationSweepTests
 
         Assert.IsTrue(violations.Any(v => v.StartsWith("GET login ", StringComparison.Ordinal) && v.Contains("→ 302", StringComparison.Ordinal)), report);
         Assert.IsTrue(violations.Any(v => v.StartsWith("Sign-in challenge entry GET api/v1/event-types ", StringComparison.Ordinal) && v.Contains("answered 401", StringComparison.Ordinal)), report);
-        Assert.IsTrue(violations.Any(v => v.StartsWith("Sign-in challenge entry POST api/auth/logout ", StringComparison.Ordinal) && v.Contains("[AllowAnonymous]", StringComparison.Ordinal)), report);
+        Assert.IsTrue(violations.Any(v => v.StartsWith("Sign-in challenge entry POST api/v1/auth/logout ", StringComparison.Ordinal) && v.Contains("[AllowAnonymous]", StringComparison.Ordinal)), report);
         Assert.IsTrue(violations.Contains("Sign-in challenge entry GET no-such-page matches no routed endpoint; remove it"), report);
     }
 

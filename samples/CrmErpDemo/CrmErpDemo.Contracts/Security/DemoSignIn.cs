@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -42,7 +43,7 @@ public static class DemoSignIn
     /// </summary>
     public static IServiceCollection AddDemoSignIn(this IServiceCollection services, IConfiguration configuration)
     {
-        // The /account/* pages and /api/auth/* come from NimBus.Extensions.Identity's controllers.
+        // The /account/* pages and /api/v1/auth/* come from NimBus.Extensions.Identity's controllers.
         services.AddControllersWithViews();
         services.AddAuthentication()
             .AddScheme<DemoServiceKeyOptions, DemoServiceKeyAuthenticationHandler>(
@@ -60,6 +61,11 @@ public static class DemoSignIn
         app.UseAuthentication();
         app.UseAuthorization();
         app.MapControllers();
+        // Without this the web UI fallback answers an auth route that isn't served with index.html
+        // and 200, which the frontends read as "sign-in is off".
+        app.MapFallback("/api/auth/{**path}", () => Results.Problem(
+            statusCode: StatusCodes.Status404NotFound,
+            detail: "The sign-in endpoints are served under /api/v1/auth."));
         return app;
     }
 

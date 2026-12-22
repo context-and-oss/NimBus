@@ -125,7 +125,7 @@ public class EventTypeFakeControllerTests
     {
         // The WebApp installs a global AuthorizeFilter inside Startup's
         // ConfigureServices branches so anonymous calls to
-        // /api/event-types/{id}/fake are rejected by MVC before reaching
+        // /api/v1/event-types/{id}/fake are rejected by MVC before reaching
         // EventTypeImplementation. We invoke the same MVC configuration
         // hook Startup uses and assert the AuthorizeFilter ends up in
         // MvcOptions.Filters — proving the gate is wired up.

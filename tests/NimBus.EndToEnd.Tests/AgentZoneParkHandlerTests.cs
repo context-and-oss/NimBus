@@ -37,7 +37,7 @@ public class AgentZoneParkHandlerTests
         var results = await fixture.DeliverAllWithResults();
 
         // Assert — the park handler must emit a PendingHandoffResponse so the agent
-        // REST endpoint (/api/agent/receive) can pull and settle the parked event.
+        // REST endpoint (/api/v1/agent/receive) can pull and settle the parked event.
         Assert.IsTrue(
             fixture.ResponseBus.SentMessages.Any(m => m.MessageType == MessageType.PendingHandoffResponse),
             "AgentZoneParkHandler must emit a PendingHandoffResponse for the parked CrmContactCreated.");

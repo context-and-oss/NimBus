@@ -30,29 +30,29 @@ public sealed class IntelligenceSettingsApiTests
         var audit = new FakeAudit();
         using var host = await CreateHost(store, audit);
         using var client = host.GetTestClient();
-        Assert.AreEqual(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/admin/failure-intelligence")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/admin/failure-intelligence")).StatusCode);
         client.DefaultRequestHeaders.Add("TestRole", "Reader");
-        Assert.AreEqual(HttpStatusCode.Forbidden, (await client.GetAsync("/api/admin/failure-intelligence")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await client.GetAsync("/api/v1/admin/failure-intelligence")).StatusCode);
         Assert.AreEqual(0, store.Reads);
         client.DefaultRequestHeaders.Remove("TestRole");
         client.DefaultRequestHeaders.Add("TestRole", "Owner");
-        var response = await client.GetAsync("/api/admin/failure-intelligence");
+        var response = await client.GetAsync("/api/v1/admin/failure-intelligence");
         var text = await response.Content.ReadAsStringAsync();
         Assert.IsFalse(text.Contains("deployment-secret", StringComparison.Ordinal));
         var state = JsonNode.Parse(text)!;
         var update = new SaveIntelligenceSettings { Revision = "none", Settings = new() { Enabled = true, IncludeEventPayload = true } };
-        Assert.AreEqual(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync("/api/admin/failure-intelligence", update)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync("/api/v1/admin/failure-intelligence", update)).StatusCode);
         client.DefaultRequestHeaders.Add("Cookie", response.Headers.GetValues("Set-Cookie").First().Split(';')[0]);
         client.DefaultRequestHeaders.Add("X-NimBus-CSRF", state["csrfToken"]!.GetValue<string>());
-        Assert.AreEqual(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync("/api/admin/failure-intelligence", update)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync("/api/v1/admin/failure-intelligence", update)).StatusCode);
         update.PayloadSharingAcknowledged = true;
-        var saved = await client.PutAsJsonAsync("/api/admin/failure-intelligence", update);
+        var saved = await client.PutAsJsonAsync("/api/v1/admin/failure-intelligence", update);
         Assert.AreEqual(HttpStatusCode.OK, saved.StatusCode, await saved.Content.ReadAsStringAsync());
         var savedState = JsonNode.Parse(await saved.Content.ReadAsStringAsync())!;
         Assert.IsTrue(savedState["restartRequired"]!.GetValue<bool>());
         Assert.IsFalse(savedState["active"]!["includeEventPayload"]!.GetValue<bool>());
         Assert.IsTrue(savedState["saved"]!["includeEventPayload"]!.GetValue<bool>());
-        Assert.AreEqual(HttpStatusCode.Conflict, (await client.PutAsJsonAsync("/api/admin/failure-intelligence", update)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Conflict, (await client.PutAsJsonAsync("/api/v1/admin/failure-intelligence", update)).StatusCode);
         Assert.AreEqual(1, store.Writes);
         Assert.AreEqual(4, audit.Writes);
         var configuration = host.Services.GetRequiredService<IConfiguration>();
@@ -68,16 +68,16 @@ public sealed class IntelligenceSettingsApiTests
         using var host = await CreateHost(store, new FakeAudit());
         using var client = host.GetTestClient();
         client.DefaultRequestHeaders.Add("TestRole", "Owner");
-        var response = await client.GetAsync("/api/admin/failure-intelligence");
+        var response = await client.GetAsync("/api/v1/admin/failure-intelligence");
         var state = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
         client.DefaultRequestHeaders.Add("Cookie", response.Headers.GetValues("Set-Cookie").First().Split(';')[0]);
         client.DefaultRequestHeaders.Add("X-NimBus-CSRF", state["csrfToken"]!.GetValue<string>());
         var body = JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(new SaveIntelligenceSettings { Settings = new(), Revision = "none" }))!;
         body["BaseUrl"] = "https://must-not-be-stored.example";
-        Assert.AreEqual(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync("/api/admin/failure-intelligence", body)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync("/api/v1/admin/failure-intelligence", body)).StatusCode);
         Assert.AreEqual(0, store.Writes);
         store.Throw = true;
-        response = await client.GetAsync("/api/admin/failure-intelligence");
+        response = await client.GetAsync("/api/v1/admin/failure-intelligence");
         Assert.AreEqual(HttpStatusCode.ServiceUnavailable, response.StatusCode);
         Assert.IsFalse((await response.Content.ReadAsStringAsync()).Contains("secret", StringComparison.Ordinal));
         var failed = IntelligenceSettingsBootstrap.FailClosed(host.Services.GetRequiredService<IConfiguration>());
@@ -88,7 +88,7 @@ public sealed class IntelligenceSettingsApiTests
     public async Task Api_Rejects_A_Provider_Key_And_Reports_No_Credential_State()
     {
         // v5.0.0 removed the built-in provider, its key storage and the key fields of this API.
-        const string url = "/api/admin/failure-intelligence";
+        const string url = "/api/v1/admin/failure-intelligence";
         var store = new FakeStore();
         var audit = new FakeAudit();
         using var host = await CreateHost(store, audit);
@@ -119,7 +119,7 @@ public sealed class IntelligenceSettingsApiTests
     [TestMethod]
     public async Task Put_AuditFailureAfterCommittedSave_ReturnsOkAndLogsWarningWithSavedOutcome()
     {
-        const string url = "/api/admin/failure-intelligence";
+        const string url = "/api/v1/admin/failure-intelligence";
         var store = new FakeStore();
         var auditFailure = new InvalidOperationException("audit sink down");
         var audit = new FakeAudit { Failure = auditFailure };

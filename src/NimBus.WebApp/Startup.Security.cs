@@ -179,19 +179,19 @@ public partial class Startup
             services.AddTransient<IClaimsTransformation, EntraAdminClaimsTransformation>();
         }
 
-        // Agents authenticate to /api/agent/* with an API key in every mode. The key
+        // Agents authenticate to /api/v1/agent/* with an API key in every mode. The key
         // scheme is never a default, so a key admits nothing else.
         services.AddNimBusAgentApiKeys();
 
         // A wall display reads the Monitor feed with a dashboard token in every mode. The token
-        // scheme is never a default either, so a token admits nothing but /api/monitor/feed/*.
+        // scheme is never a default either, so a token admits nothing but /api/v1/monitor/feed/*.
         services.AddNimBusDashboardTokens();
 
         // The NSwag-generated controllers cannot carry per-action attributes,
         // so the stats endpoint's anonymous exemption is applied via an
         // application-model convention instead of a class-level
         // [AllowAnonymous] (which would silently exempt every action on the
-        // controller, e.g. /api/me).
+        // controller, e.g. /api/v1/me).
         services.Configure<Microsoft.AspNetCore.Mvc.MvcOptions>(options =>
             options.Conventions.Add(new AllowAnonymousActionsConvention()));
 
@@ -230,7 +230,7 @@ public partial class Startup
             // The Identity extension's controllers reach MVC as an application
             // part on every build (Razor class library), but their
             // SignInManager/UserManager dependencies exist only when
-            // AddNimBusIdentity ran above. Unregister them so /api/auth/* and
+            // AddNimBusIdentity ran above. Unregister them so /api/v1/auth/* and
             // /account/* 404 — which is what the SPA expects — instead of
             // failing activation with a 500. See
             // IdentityControllersDisabledFeatureProvider.

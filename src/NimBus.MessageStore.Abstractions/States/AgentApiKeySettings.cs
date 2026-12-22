@@ -83,7 +83,7 @@ public class AgentApiKey
 [JsonConverter(typeof(StringEnumConverter))]
 public enum AgentApiKeyUse
 {
-    /// <summary>The agent API, <c>/api/agent/*</c>. Every key stored without a use.</summary>
+    /// <summary>The agent API, <c>/api/v1/agent/*</c>. Every key stored without a use.</summary>
     AgentApi,
 
     /// <summary>The operator MCP endpoint, <c>/mcp</c>, as an unattended workload.</summary>

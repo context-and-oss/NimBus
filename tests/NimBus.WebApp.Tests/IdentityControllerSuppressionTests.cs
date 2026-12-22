@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,7 +21,7 @@ namespace NimBus.WebApp.Tests;
 /// A deployment that never calls AddNimBusIdentity has no
 /// SignInManager/UserManager in the container, but the Identity extension is a
 /// Razor class library so MVC discovers its controllers anyway. Routing
-/// /api/auth/me there produced a 500 on activation; the SPA reads a 404 as
+/// /api/v1/auth/me there produced a 500 on activation; the SPA reads a 404 as
 /// "identity is not wired in". These tests pin the suppression that turns the
 /// 500 back into a 404 — and the control case proves the routes really would
 /// appear without it.
@@ -35,11 +36,12 @@ public class IdentityControllerSuppressionTests
 
         var routes = Routes(host);
 
-        CollectionAssert.DoesNotContain(routes, "api/auth/me", "Identity is not registered, so /api/auth/me must 404 rather than 500 on activation.");
+        CollectionAssert.DoesNotContain(routes, "api/v1/auth/me", "Identity is not registered, so /api/v1/auth/me must 404 rather than 500 on activation.");
+        Assert.IsFalse(IdentityActions(host).Any(), "No action of the Identity assembly may be routed, whatever its path.");
         Assert.IsFalse(
-            routes.Any(r => r.StartsWith("api/auth/", StringComparison.OrdinalIgnoreCase) || r.StartsWith("account/", StringComparison.OrdinalIgnoreCase)),
+            routes.Any(r => r.StartsWith("api/v1/auth/", StringComparison.OrdinalIgnoreCase) || r.StartsWith("account/", StringComparison.OrdinalIgnoreCase)),
             "No controller from the Identity extension may be routed when Identity is not registered.");
-        CollectionAssert.Contains(routes, "api/app/stats", "Suppression must be scoped to the Identity assembly — the app's own controllers stay routed.");
+        CollectionAssert.Contains(routes, "api/v1/app/stats", "Suppression must be scoped to the Identity assembly — the app's own controllers stay routed.");
     }
 
     [TestMethod]
@@ -47,11 +49,18 @@ public class IdentityControllerSuppressionTests
     {
         using var host = await BuildHostAsync(suppressIdentityControllers: false);
 
+        Assert.IsTrue(IdentityActions(host).Any(), "The Identity controllers were not discovered.");
         CollectionAssert.Contains(
             Routes(host),
-            "api/auth/me",
+            "api/v1/auth/me",
             "The Identity application part is added by the Razor SDK on every build — if this ever stops being true the suppression is dead code.");
     }
+
+    private static IEnumerable<ControllerActionDescriptor> IdentityActions(IHost host)
+        => host.Services.GetRequiredService<EndpointDataSource>().Endpoints
+            .Select(e => e.Metadata.GetMetadata<ControllerActionDescriptor>())
+            .OfType<ControllerActionDescriptor>()
+            .Where(a => a.ControllerTypeInfo.Assembly == typeof(AccountController).Assembly);
 
     private static List<string> Routes(IHost host)
         => host.Services.GetRequiredService<EndpointDataSource>().Endpoints

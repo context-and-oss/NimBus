@@ -7,7 +7,7 @@ import { Badge, Button, Tooltip } from "components/ui";
 
 interface IAuditListing {
   /**
-   * Required, not just for filtering: /api/audits/search authorizes an
+   * Required, not just for filtering: /api/v1/audits/search authorizes an
    * endpoint-scoped query against Reader on that endpoint, and demands site
    * Owner when no endpoint is supplied. Passing it keeps this tab usable by
    * anyone who can already read the event.

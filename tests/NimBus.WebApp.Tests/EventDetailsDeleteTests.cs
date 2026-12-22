@@ -13,7 +13,7 @@ using ResolutionStatus = NimBus.MessageStore.ResolutionStatus;
 namespace NimBus.WebApp.Tests;
 
 /// <summary>
-/// Event Details → Delete (<c>DELETE /api/event/invalid/{endpointId}/{eventId}/{sessionId}</c>) must
+/// Event Details → Delete (<c>DELETE /api/v1/event/invalid/{endpointId}/{eventId}/{sessionId}</c>) must
 /// not remove the event its session is blocked on (#288), like Operations → Delete single event.
 /// </summary>
 [TestClass]

@@ -12,7 +12,7 @@ public static class DashboardTokenDefaults
     /// </summary>
     public const string HeaderName = "X-NimBus-Dashboard-Token";
 
-    /// <summary>The authorization policy on <c>/api/monitor/feed/*</c>: the sign-in scheme plus this one.</summary>
+    /// <summary>The authorization policy on <c>/api/v1/monitor/feed/*</c>: the sign-in scheme plus this one.</summary>
     public const string PolicyName = "MonitorFeed";
 
     /// <summary>Claim carrying the token's public id; its presence marks a token caller.</summary>

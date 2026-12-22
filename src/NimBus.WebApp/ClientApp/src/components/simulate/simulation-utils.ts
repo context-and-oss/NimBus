@@ -222,7 +222,7 @@ export const MODE_LABEL: Record<string, string> = {
 export const modeLabel = (mode?: string): string => MODE_LABEL[(mode ?? "healthy").toLowerCase()] ?? mode ?? "Healthy";
 
 /**
- * Loads GET /api/admin/simulation and, when `pollMs` is set, re-reads it on
+ * Loads GET /api/v1/admin/simulation and, when `pollMs` is set, re-reads it on
  * that cadence while the tab is visible.
  */
 export function useSimulationStatus(options: { pollMs?: number; enabled?: boolean } = {}) {

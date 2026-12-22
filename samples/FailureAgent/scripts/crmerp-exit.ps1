@@ -46,7 +46,7 @@ $reasons = @("transient_dependency", "contract_schema", "authentication_configur
 $headers = @{ "api-version" = "2" }
 
 function Get-ErpCounts {
-    Invoke-RestMethod -Method Get -Uri "$NimBusOps/api/endpoint/$endpoint/status/count" -Headers $headers -SkipCertificateCheck
+    Invoke-RestMethod -Method Get -Uri "$NimBusOps/api/v1/endpoint/$endpoint/status/count" -Headers $headers -SkipCertificateCheck
 }
 
 function Set-ErrorMode([bool]$Enabled, [string]$Reason) {

@@ -75,11 +75,12 @@ public sealed class CookieAntiforgeryConventionTests
                      nameof(AdminApiController.PostAdminSessionCleanup),
                  })
         {
-            // One descriptor per route: /api/v1/… and its deprecated /api/… alias.
+            // One descriptor per route, and the write has one route.
             var routes = actions.Where(candidate =>
                 candidate.ControllerTypeInfo.AsType() == typeof(AdminApiController) && candidate.ActionName == name).ToList();
-            Assert.AreEqual(2, routes.Count, name);
-            Assert.IsTrue(routes.All(CarriesFilter), name);
+            Assert.HasCount(1, routes, name);
+            StringAssert.StartsWith(routes[0].AttributeRouteInfo?.Template, "api/v1/admin/", StringComparison.Ordinal);
+            Assert.IsTrue(CarriesFilter(routes[0]), name);
         }
     }
 

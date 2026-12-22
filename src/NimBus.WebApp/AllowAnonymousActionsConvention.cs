@@ -10,11 +10,11 @@ namespace NimBus.WebApp;
 /// attributes, and a class-level [AllowAnonymous] would silently exempt every
 /// action on the controller — including ones added later. This convention
 /// scopes the exemption to exactly the actions that must stay anonymous:
-/// /api/app/stats, which health probes and status monitors call without
+/// /api/v1/app/stats, which health probes and status monitors call without
 /// credentials. Reachability is all that exemption grants — the response body is
 /// deployment detail (environment name, exact version, storage provider, ticket
 /// template), so ApplicationImplementation trims it to an empty status object for
-/// anonymous callers (GH#93). /api/me on the same controller stays behind the
+/// anonymous callers (GH#93). /api/v1/me on the same controller stays behind the
 /// global authorization filter.
 /// </summary>
 internal sealed class AllowAnonymousActionsConvention : IApplicationModelConvention

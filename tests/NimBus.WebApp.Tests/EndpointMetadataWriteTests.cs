@@ -26,7 +26,7 @@ using ApiTechnicalContact = NimBus.WebApp.ManagementApi.TechnicalContact;
 namespace NimBus.WebApp.Tests;
 
 /// <summary>
-/// <c>POST /api/metadata/{endpointId}</c> edits an endpoint's ownership. It writes to the
+/// <c>POST /api/v1/metadata/{endpointId}</c> edits an endpoint's ownership. It writes to the
 /// endpoint in the route only, keeps the heartbeat and subscription state stored on the same
 /// record, validates lengths against the SQL columns and records an audit row first.
 /// </summary>

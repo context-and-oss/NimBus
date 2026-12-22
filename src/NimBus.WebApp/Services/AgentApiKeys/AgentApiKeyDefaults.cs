@@ -15,7 +15,7 @@ public static class AgentApiKeyDefaults
     /// </summary>
     public const string HeaderName = "X-NimBus-Agent-Key";
 
-    /// <summary>The authorization policy on <c>/api/agent/*</c>: the sign-in scheme plus this one.</summary>
+    /// <summary>The authorization policy on <c>/api/v1/agent/*</c>: the sign-in scheme plus this one.</summary>
     public const string PolicyName = "AgentApi";
 
     /// <summary>Claim carrying the agent id the key was issued for.</summary>

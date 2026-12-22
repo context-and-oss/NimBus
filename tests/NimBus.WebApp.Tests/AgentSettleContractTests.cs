@@ -53,7 +53,7 @@ public sealed class AgentSettleContractTests
         using var client = host.GetTestServer().CreateClient();
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
 
-        var response = await client.PostAsync("/api/agent/settle", content);
+        var response = await client.PostAsync("/api/v1/agent/settle", content);
 
         Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.AreEqual(0, handoffs.SettlementCount,

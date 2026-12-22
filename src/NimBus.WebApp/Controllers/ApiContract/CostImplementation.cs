@@ -14,7 +14,7 @@ namespace NimBus.WebApp.Controllers.ApiContract;
 
 /// <summary>
 /// Manage → Cost API (<c>/api/v1/admin/cost/*</c>). Site Owner only, matching every other
-/// <c>/api/admin/*</c> operation. Backed by <see cref="IAzureCostSnapshotService"/>.
+/// <c>/api/v1/admin/*</c> operation. Backed by <see cref="IAzureCostSnapshotService"/>.
 /// </summary>
 public class CostImplementation : Api.ICostApiController
 {

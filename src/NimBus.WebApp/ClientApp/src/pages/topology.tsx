@@ -35,7 +35,7 @@ function topicNote(t: api.ServiceBusTopicOverview): { tone: ChipTone; title: str
 /**
  * The live Service Bus namespace and storage, compared with the declared catalog.
  * Replaces Admin → Topology, Subscriptions and Storage; the AsyncAPI export is a
- * header action. Site Owner only, like every /api/admin/* call it makes.
+ * header action. Site Owner only, like every /api/v1/admin/* call it makes.
  *
  * A workspace: the topics are chips, the view's table takes the width, and the
  * selected row shows in the inspector with its actions, at

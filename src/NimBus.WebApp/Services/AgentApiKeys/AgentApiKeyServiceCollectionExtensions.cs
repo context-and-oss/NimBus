@@ -15,7 +15,7 @@ public static class AgentApiKeyServiceCollectionExtensions
     /// Registers the <see cref="AgentApiKeyDefaults.SchemeName"/> scheme and puts the
     /// <see cref="AgentApiKeyDefaults.PolicyName"/> policy on the agent API. The scheme is never
     /// a default: every other endpoint keeps authenticating with the default scheme only, so a
-    /// key admits nothing but <c>/api/agent/*</c>.
+    /// key admits nothing but <c>/api/v1/agent/*</c>.
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <returns>The service collection.</returns>

@@ -44,7 +44,7 @@ public class AgentKeysApiTests
     {
         await using var api = await Api.StartAsync(owner: false);
 
-        using var response = await api.Client.GetAsync("/api/admin/agent-keys");
+        using var response = await api.Client.GetAsync("/api/v1/admin/agent-keys");
 
         Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode);
     }
@@ -55,7 +55,7 @@ public class AgentKeysApiTests
         await using var api = await Api.StartAsync(owner: false);
         var token = await api.TestTokenAsync();
 
-        using var response = await api.SendAsync(HttpMethod.Post, "/api/admin/agent-keys", token, new { agentId = "enrichment-agent" });
+        using var response = await api.SendAsync(HttpMethod.Post, "/api/v1/admin/agent-keys", token, new { agentId = "enrichment-agent" });
 
         Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode);
         var row = api.Audit.Rows.Single();
@@ -69,7 +69,7 @@ public class AgentKeysApiTests
     {
         await using var api = await Api.StartAsync(owner: true);
 
-        using var response = await api.Client.PostAsJsonAsync("/api/admin/agent-keys", new { agentId = "enrichment-agent" });
+        using var response = await api.Client.PostAsJsonAsync("/api/v1/admin/agent-keys", new { agentId = "enrichment-agent" });
 
         Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.AreEqual(0, (await api.Store.GetAgentApiKeySettings()).Keys.Count);
@@ -81,7 +81,7 @@ public class AgentKeysApiTests
         await using var api = await Api.StartAsync(owner: true);
         var state = await api.GetStateAsync();
 
-        using var response = await api.SendAsync(HttpMethod.Post, "/api/admin/agent-keys", state.Token,
+        using var response = await api.SendAsync(HttpMethod.Post, "/api/v1/admin/agent-keys", state.Token,
             new { agentId = "enrichment-agent", name = "Production enrichment", expiresAtUtc = Now.AddDays(90) });
 
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
@@ -98,7 +98,7 @@ public class AgentKeysApiTests
         // Only the hash is stored, and later reads never return the key.
         var stored = (await api.Store.GetAgentApiKeySettings()).Keys.Single();
         Assert.AreNotEqual(key, stored.SecretHash);
-        var listed = await api.Client.GetStringAsync("/api/admin/agent-keys");
+        var listed = await api.Client.GetStringAsync("/api/v1/admin/agent-keys");
         Assert.IsFalse(listed.Contains(key[(5 + 12 + 1)..], StringComparison.Ordinal), "the secret must never be listed");
 
         // This instance accepts the new key without waiting for its cache.
@@ -123,7 +123,7 @@ public class AgentKeysApiTests
         await using var api = await Api.StartAsync(owner: true);
         var state = await api.GetStateAsync();
 
-        using var response = await api.SendAsync(HttpMethod.Post, "/api/admin/agent-keys", state.Token, new { agentId });
+        using var response = await api.SendAsync(HttpMethod.Post, "/api/v1/admin/agent-keys", state.Token, new { agentId });
 
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
         Assert.AreEqual("enrichment-agent", (await api.Store.GetAgentApiKeySettings()).Keys.Single().AgentId);
@@ -140,7 +140,7 @@ public class AgentKeysApiTests
         await using var api = await Api.StartAsync(owner: true);
         var state = await api.GetStateAsync();
 
-        using var response = await api.SendAsync(HttpMethod.Post, "/api/admin/agent-keys", state.Token, new { agentId });
+        using var response = await api.SendAsync(HttpMethod.Post, "/api/v1/admin/agent-keys", state.Token, new { agentId });
 
         Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.AreEqual("Invalid", JsonNode.Parse(await response.Content.ReadAsStringAsync())!["code"]!.GetValue<string>());
@@ -152,9 +152,9 @@ public class AgentKeysApiTests
         await using var api = await Api.StartAsync(owner: true);
         var state = await api.GetStateAsync();
 
-        using var past = await api.SendAsync(HttpMethod.Post, "/api/admin/agent-keys", state.Token,
+        using var past = await api.SendAsync(HttpMethod.Post, "/api/v1/admin/agent-keys", state.Token,
             new { agentId = "a", expiresAtUtc = Now.AddMinutes(-1) });
-        using var longName = await api.SendAsync(HttpMethod.Post, "/api/admin/agent-keys", state.Token,
+        using var longName = await api.SendAsync(HttpMethod.Post, "/api/v1/admin/agent-keys", state.Token,
             new { agentId = "a", name = new string('x', 101) });
 
         Assert.AreEqual(HttpStatusCode.BadRequest, past.StatusCode);
@@ -168,7 +168,7 @@ public class AgentKeysApiTests
         var state = await api.GetStateAsync();
         var keyId = await api.IssueAsync(state.Token, "enrichment-agent");
 
-        using var response = await api.SendAsync(HttpMethod.Post, $"/api/admin/agent-keys/{keyId}/revoke", state.Token);
+        using var response = await api.SendAsync(HttpMethod.Post, $"/api/v1/admin/agent-keys/{keyId}/revoke", state.Token);
 
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
         var listed = JsonNode.Parse(await response.Content.ReadAsStringAsync())!["keys"]!.AsArray().Single()!;
@@ -185,8 +185,8 @@ public class AgentKeysApiTests
         await using var api = await Api.StartAsync(owner: true);
         var state = await api.GetStateAsync();
 
-        using var revoke = await api.SendAsync(HttpMethod.Post, "/api/admin/agent-keys/abcdefghijkl/revoke", state.Token);
-        using var remove = await api.SendAsync(HttpMethod.Delete, "/api/admin/agent-keys/abcdefghijkl", state.Token);
+        using var revoke = await api.SendAsync(HttpMethod.Post, "/api/v1/admin/agent-keys/abcdefghijkl/revoke", state.Token);
+        using var remove = await api.SendAsync(HttpMethod.Delete, "/api/v1/admin/agent-keys/abcdefghijkl", state.Token);
 
         Assert.AreEqual(HttpStatusCode.NotFound, revoke.StatusCode);
         Assert.AreEqual(HttpStatusCode.NotFound, remove.StatusCode);
@@ -200,7 +200,7 @@ public class AgentKeysApiTests
         await using var api = await Api.StartAsync(owner: true);
         var state = await api.GetStateAsync();
 
-        using var response = await api.SendAsync(HttpMethod.Post, "/api/admin/agent-keys", state.Token, new
+        using var response = await api.SendAsync(HttpMethod.Post, "/api/v1/admin/agent-keys", state.Token, new
         {
             agentId = "sre-agent", use = "mcp", expiresAtUtc = Now.AddDays(90),
             mcp = new { classify = true, annotate = false, resubmit = true, requestsPerWindow = 10 },
@@ -251,7 +251,7 @@ public class AgentKeysApiTests
             _ => new { agentId = "sre-agent", use = "mcp", expiresAtUtc = Now.AddDays(30), mcp = new { requestsPerWindow = 0 } },
         };
 
-        using var response = await api.SendAsync(HttpMethod.Post, "/api/admin/agent-keys", state.Token, body);
+        using var response = await api.SendAsync(HttpMethod.Post, "/api/v1/admin/agent-keys", state.Token, body);
 
         Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode, await response.Content.ReadAsStringAsync());
         Assert.AreEqual(0, (await api.Store.GetAgentApiKeySettings()).Keys.Count);
@@ -262,13 +262,13 @@ public class AgentKeysApiTests
     {
         await using var api = await Api.StartAsync(owner: true);
         var state = await api.GetStateAsync();
-        using var first = await api.SendAsync(HttpMethod.Post, "/api/admin/agent-keys", state.Token, new
+        using var first = await api.SendAsync(HttpMethod.Post, "/api/v1/admin/agent-keys", state.Token, new
         {
             agentId = "sre-agent", name = "SRE", use = "mcp", expiresAtUtc = Now.AddDays(30), mcp = new { resubmit = true },
         });
         var oldId = JsonNode.Parse(await first.Content.ReadAsStringAsync())!["issued"]!["keyId"]!.GetValue<string>();
 
-        using var response = await api.SendAsync(HttpMethod.Post, $"/api/admin/agent-keys/{oldId}/rotate", state.Token, new { });
+        using var response = await api.SendAsync(HttpMethod.Post, $"/api/v1/admin/agent-keys/{oldId}/rotate", state.Token, new { });
 
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
         var issued = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
@@ -291,10 +291,10 @@ public class AgentKeysApiTests
         await using var api = await Api.StartAsync(owner: true);
         var state = await api.GetStateAsync();
         var keyId = await api.IssueAsync(state.Token, "enrichment-agent");
-        (await api.SendAsync(HttpMethod.Post, $"/api/admin/agent-keys/{keyId}/revoke", state.Token)).Dispose();
+        (await api.SendAsync(HttpMethod.Post, $"/api/v1/admin/agent-keys/{keyId}/revoke", state.Token)).Dispose();
 
-        using var unknown = await api.SendAsync(HttpMethod.Post, "/api/admin/agent-keys/abcdefghijkl/rotate", state.Token, new { });
-        using var revoked = await api.SendAsync(HttpMethod.Post, $"/api/admin/agent-keys/{keyId}/rotate", state.Token, new { });
+        using var unknown = await api.SendAsync(HttpMethod.Post, "/api/v1/admin/agent-keys/abcdefghijkl/rotate", state.Token, new { });
+        using var revoked = await api.SendAsync(HttpMethod.Post, $"/api/v1/admin/agent-keys/{keyId}/rotate", state.Token, new { });
 
         Assert.AreEqual(HttpStatusCode.NotFound, unknown.StatusCode);
         Assert.AreEqual(HttpStatusCode.BadRequest, revoked.StatusCode);
@@ -307,12 +307,12 @@ public class AgentKeysApiTests
         var state = await api.GetStateAsync();
         var keyId = await api.IssueAsync(state.Token, "enrichment-agent");
 
-        using var refused = await api.SendAsync(HttpMethod.Delete, $"/api/admin/agent-keys/{keyId}", state.Token);
+        using var refused = await api.SendAsync(HttpMethod.Delete, $"/api/v1/admin/agent-keys/{keyId}", state.Token);
         Assert.AreEqual(HttpStatusCode.BadRequest, refused.StatusCode);
         Assert.AreEqual("StillActive", JsonNode.Parse(await refused.Content.ReadAsStringAsync())!["code"]!.GetValue<string>());
 
-        using var revoked = await api.SendAsync(HttpMethod.Post, $"/api/admin/agent-keys/{keyId}/revoke", state.Token);
-        using var removed = await api.SendAsync(HttpMethod.Delete, $"/api/admin/agent-keys/{keyId}", state.Token);
+        using var revoked = await api.SendAsync(HttpMethod.Post, $"/api/v1/admin/agent-keys/{keyId}/revoke", state.Token);
+        using var removed = await api.SendAsync(HttpMethod.Delete, $"/api/v1/admin/agent-keys/{keyId}", state.Token);
 
         Assert.AreEqual(HttpStatusCode.OK, removed.StatusCode);
         Assert.AreEqual(0, JsonNode.Parse(await removed.Content.ReadAsStringAsync())!["keys"]!.AsArray().Count);
@@ -327,10 +327,10 @@ public class AgentKeysApiTests
         var keyId = await api.IssueAsync(state.Token, "enrichment-agent", expiresAtUtc: Now.AddMinutes(5));
         api.Time.Advance(TimeSpan.FromMinutes(6));
 
-        var listed = JsonNode.Parse(await api.Client.GetStringAsync("/api/admin/agent-keys"))!["keys"]!.AsArray().Single()!;
+        var listed = JsonNode.Parse(await api.Client.GetStringAsync("/api/v1/admin/agent-keys"))!["keys"]!.AsArray().Single()!;
         Assert.AreEqual("expired", listed["status"]!.GetValue<string>());
 
-        using var removed = await api.SendAsync(HttpMethod.Delete, $"/api/admin/agent-keys/{keyId}", state.Token);
+        using var removed = await api.SendAsync(HttpMethod.Delete, $"/api/v1/admin/agent-keys/{keyId}", state.Token);
         Assert.AreEqual(HttpStatusCode.OK, removed.StatusCode);
     }
 
@@ -343,7 +343,7 @@ public class AgentKeysApiTests
         var unused = await api.IssueAsync(state.Token, "b");
         await api.Store.RecordAgentApiKeyUse(used, Now.UtcDateTime.AddMinutes(-3));
 
-        var keys = JsonNode.Parse(await api.Client.GetStringAsync("/api/admin/agent-keys"))!["keys"]!.AsArray();
+        var keys = JsonNode.Parse(await api.Client.GetStringAsync("/api/v1/admin/agent-keys"))!["keys"]!.AsArray();
 
         var usedRow = keys.Single(k => k!["keyId"]!.GetValue<string>() == used)!;
         var unusedRow = keys.Single(k => k!["keyId"]!.GetValue<string>() == unused)!;
@@ -357,7 +357,7 @@ public class AgentKeysApiTests
         await using var api = await Api.StartAsync(owner: true, store: new AlwaysConflictingStore());
         var state = await api.GetStateAsync();
 
-        using var response = await api.SendAsync(HttpMethod.Post, "/api/admin/agent-keys", state.Token, new { agentId = "a" });
+        using var response = await api.SendAsync(HttpMethod.Post, "/api/v1/admin/agent-keys", state.Token, new { agentId = "a" });
 
         Assert.AreEqual(HttpStatusCode.Conflict, response.StatusCode);
         Assert.AreEqual("RevisionConflict", JsonNode.Parse(await response.Content.ReadAsStringAsync())!["code"]!.GetValue<string>());
@@ -468,7 +468,7 @@ public class AgentKeysApiTests
 
         public async Task<(string Token, JsonNode State)> GetStateAsync()
         {
-            using var response = await Client.GetAsync("/api/admin/agent-keys");
+            using var response = await Client.GetAsync("/api/v1/admin/agent-keys");
             Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
             KeepCookies(response);
             var state = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
@@ -484,7 +484,7 @@ public class AgentKeysApiTests
 
         public async Task<string> IssueAsync(string token, string agentId, DateTimeOffset? expiresAtUtc = null)
         {
-            using var response = await SendAsync(HttpMethod.Post, "/api/admin/agent-keys", token, new { agentId, expiresAtUtc });
+            using var response = await SendAsync(HttpMethod.Post, "/api/v1/admin/agent-keys", token, new { agentId, expiresAtUtc });
             Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
             return JsonNode.Parse(await response.Content.ReadAsStringAsync())!["issued"]!["keyId"]!.GetValue<string>();
         }

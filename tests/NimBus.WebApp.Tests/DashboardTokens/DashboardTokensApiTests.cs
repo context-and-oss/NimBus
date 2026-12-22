@@ -36,7 +36,7 @@ namespace NimBus.WebApp.Tests.DashboardTokens;
 public class DashboardTokensApiTests
 {
     private const string TokenRoute = "/test/csrf";
-    private const string Route = "/api/admin/dashboard-tokens";
+    private const string Route = "/api/v1/admin/dashboard-tokens";
     private static readonly DateTimeOffset Now = new(2026, 11, 10, 12, 0, 0, TimeSpan.Zero);
 
     [TestMethod]

@@ -1,7 +1,7 @@
 import * as api from "api-client";
 export { readDashboardToken, isDashboardTokenMode } from "./monitor-token";
 
-/** Header carrying a Monitor dashboard token; the server admits it on /api/monitor/feed/* only. */
+/** Header carrying a Monitor dashboard token; the server admits it on /api/v1/monitor/feed/* only. */
 export const DASHBOARD_TOKEN_HEADER = "X-NimBus-Dashboard-Token";
 
 /**

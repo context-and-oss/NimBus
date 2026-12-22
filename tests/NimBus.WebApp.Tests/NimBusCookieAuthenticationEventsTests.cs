@@ -69,7 +69,7 @@ public sealed class NimBusCookieAuthenticationEventsTests
     [TestMethod]
     public async Task OnRedirectToAccessDenied_ApiPath_Returns403()
     {
-        var ctx = await InvokeRedirectToAccessDeniedAsync("/api/admin");
+        var ctx = await InvokeRedirectToAccessDeniedAsync("/api/v1/admin");
         Assert.AreEqual(StatusCodes.Status403Forbidden, ctx.Response.StatusCode);
     }
 

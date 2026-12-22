@@ -28,7 +28,7 @@ using NimBus.WebApp.Services;
 namespace NimBus.WebApp.Tests;
 
 /// <summary>
-/// GH#93: /api/app/stats stays anonymous for liveness probes, but its payload is
+/// GH#93: /api/v1/app/stats stays anonymous for liveness probes, but its payload is
 /// deployment detail (exact version, backend topology, environment name) that lets
 /// an unauthenticated scanner fingerprint the install. These tests pin both shapes:
 /// anonymous callers get an empty status object, authenticated callers get the full
@@ -114,7 +114,7 @@ public class ApplicationStatusDisclosureTests
     public async Task Anonymous_stats_omits_deployment_detail()
     {
         using var client = _server.CreateClient();
-        using var response = await client.GetAsync("/api/app/stats");
+        using var response = await client.GetAsync("/api/v1/app/stats");
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
 
         var body = await response.Content.ReadAsStringAsync();
@@ -124,7 +124,7 @@ public class ApplicationStatusDisclosureTests
         {
             Assert.IsTrue(
                 !json.TryGetPropertyValue(field, out var value) || value is null,
-                $"Anonymous /api/app/stats must not populate '{field}', but the body was: {body}");
+                $"Anonymous /api/v1/app/stats must not populate '{field}', but the body was: {body}");
         }
 
         // Substring guard: survives a renamed or newly added field that would
@@ -134,7 +134,7 @@ public class ApplicationStatusDisclosureTests
             StringAssert.DoesNotMatch(
                 body,
                 new System.Text.RegularExpressions.Regex(System.Text.RegularExpressions.Regex.Escape(secret)),
-                $"Anonymous /api/app/stats leaked '{secret}': {body}");
+                $"Anonymous /api/v1/app/stats leaked '{secret}': {body}");
         }
     }
 
@@ -143,7 +143,7 @@ public class ApplicationStatusDisclosureTests
     {
         using var client = _server.CreateClient();
         client.DefaultRequestHeaders.Add(TestAuthHeader, "yes");
-        using var response = await client.GetAsync("/api/app/stats");
+        using var response = await client.GetAsync("/api/v1/app/stats");
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
 
         var body = await response.Content.ReadAsStringAsync();
@@ -154,10 +154,10 @@ public class ApplicationStatusDisclosureTests
         Assert.AreEqual(TestTicketLinkTemplate, (string?)json["ticketLinkTemplate"]);
         Assert.IsFalse(
             string.IsNullOrWhiteSpace((string?)json["platformVersion"]),
-            "Authenticated /api/app/stats must still report the platform version.");
+            "Authenticated /api/v1/app/stats must still report the platform version.");
         Assert.IsFalse(
             string.IsNullOrWhiteSpace((string?)json["nimbusVersion"]),
-            "Authenticated /api/app/stats must report the NimBus version.");
+            "Authenticated /api/v1/app/stats must report the NimBus version.");
         // The bundled sample catalog lives in the NimBus assembly; a customer
         // package (e.g. Contoso.Platform) reports its own assembly name here.
         Assert.AreEqual(typeof(PlatformConfiguration).Assembly.GetName().Name, (string?)json["platformName"]);
@@ -170,7 +170,7 @@ public class ApplicationStatusDisclosureTests
     public async Task Anonymous_stats_body_deserializes_as_ApplicationStatus()
     {
         using var client = _server.CreateClient();
-        using var response = await client.GetAsync("/api/app/stats");
+        using var response = await client.GetAsync("/api/v1/app/stats");
         var body = await response.Content.ReadAsStringAsync();
 
         // The generated DTO must tolerate the trimmed body: with the contract's
@@ -193,7 +193,7 @@ public class ApplicationStatusDisclosureTests
 
     private sealed class StubAuthorizationService : IEndpointAuthorizationService
     {
-        // The /api/app/stats path calls none of these.
+        // The /api/v1/app/stats path calls none of these.
         public Task<bool> HasRoleAsync(AccessRole required, string? endpointId = null)
             => throw new NotSupportedException();
 

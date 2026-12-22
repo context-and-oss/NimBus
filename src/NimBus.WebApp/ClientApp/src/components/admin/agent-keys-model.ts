@@ -1,6 +1,6 @@
 import { isAntiforgeryRefusal, type ApiProblem } from "api-client/problem";
 
-// Settings → Agent keys: the shapes of /api/admin/agent-keys and the rules the
+// Settings → Agent keys: the shapes of /api/v1/admin/agent-keys and the rules the
 // panel checks before sending. The server enforces the same rules.
 
 export type AgentKeyStatus = "active" | "revoked" | "expired";
@@ -27,7 +27,7 @@ export interface AgentKeyInfo {
   replaces?: string | null;
 }
 
-/** agentApi opens /api/agent/*; mcp opens /mcp as an unattended workload. */
+/** agentApi opens /api/v1/agent/*; mcp opens /mcp as an unattended workload. */
 export type AgentKeyUse = "agentApi" | "mcp";
 
 /** The most an MCP key may do. Observe is implied; each permission still needs its MCP access switch. */

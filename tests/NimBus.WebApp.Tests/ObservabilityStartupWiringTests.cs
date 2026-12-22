@@ -35,7 +35,7 @@ public sealed class ObservabilityStartupWiringTests
     [DataRow("/HEALTH", false)]
     [DataRow("/", true)]
     [DataRow("/api/v1/admin/health/services", true)]
-    [DataRow("/api/agent/receive", true)]
+    [DataRow("/api/v1/agent/receive", true)]
     public void Startup_configures_AspNetCore_tracing_filter_for_health_probes(string path, bool expectedSampled)
     {
         using var host = BuildHost();

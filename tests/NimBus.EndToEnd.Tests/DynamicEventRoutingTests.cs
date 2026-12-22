@@ -35,7 +35,7 @@ public class DynamicEventRoutingTests
         const string payload = "{\"contactId\":\"C-1\",\"industry\":\"Manufacturing\",\"leadScore\":87}";
 
         // Act — publish a classless event: just an EventTypeId + JSON, the way the future
-        // REST /api/agent/publish will construct the message internally.
+        // REST /api/v1/agent/publish will construct the message internally.
         await fixture.PublishBus.Send(CreateDynamicEventRequest(DynamicEventTypeId, "session-1", payload));
         await fixture.DeliverAll();
 

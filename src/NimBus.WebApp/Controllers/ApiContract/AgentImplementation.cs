@@ -86,7 +86,7 @@ public partial class AgentImplementation : IAgentApiController
         _anomalies = anomalies;
     }
 
-    // ── GET /api/agent/catalog ────────────────────────────────────────────
+    // ── GET /api/v1/agent/catalog ────────────────────────────────────────────
 
     /// <inheritdoc/>
     public async Task<ActionResult<AgentCatalog>> GetAgentCatalogAsync()
@@ -111,7 +111,7 @@ public partial class AgentImplementation : IAgentApiController
         return new OkObjectResult(catalog);
     }
 
-    // ── POST /api/agent/event-types ───────────────────────────────────────
+    // ── POST /api/v1/agent/event-types ───────────────────────────────────────
 
     /// <inheritdoc/>
     public async Task<ActionResult<EventTypeInfo>> PostAgentEventTypesAsync(DefineEventTypeRequest body)
@@ -188,7 +188,7 @@ public partial class AgentImplementation : IAgentApiController
         }
     }
 
-    // ── POST /api/agent/subscribe ─────────────────────────────────────────
+    // ── POST /api/v1/agent/subscribe ─────────────────────────────────────────
 
     /// <inheritdoc/>
     public async Task<IActionResult> PostAgentSubscribeAsync(AgentSubscribeRequest body)
@@ -206,7 +206,7 @@ public partial class AgentImplementation : IAgentApiController
         return new OkResult();
     }
 
-    // ── GET /api/agent/receive ────────────────────────────────────────────
+    // ── GET /api/v1/agent/receive ────────────────────────────────────────────
 
     // NOTE: receive is a *non-claiming* read. A parked event stays Pending+Handoff
     // until it is settled, so two concurrent receives (two agents on the same event
@@ -305,7 +305,7 @@ public partial class AgentImplementation : IAgentApiController
         return new NoContentResult();
     }
 
-    // ── POST /api/agent/publish ───────────────────────────────────────────
+    // ── POST /api/v1/agent/publish ───────────────────────────────────────────
 
     /// <inheritdoc/>
     public async Task<IActionResult> PostAgentPublishAsync(AgentPublishRequest body)
@@ -381,7 +381,7 @@ public partial class AgentImplementation : IAgentApiController
         return new OkResult();
     }
 
-    // ── POST /api/agent/settle ────────────────────────────────────────────
+    // ── POST /api/v1/agent/settle ────────────────────────────────────────────
 
     /// <inheritdoc/>
     public async Task<IActionResult> PostAgentSettleAsync(AgentSettleRequest body)
