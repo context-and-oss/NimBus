@@ -29,6 +29,24 @@ describe("ResubmitEditor", () => {
     expect(input.value).toBe('{\n  "draft": true\n}');
   });
 
+  it("resubmits whole numbers beyond 2^53 digit for digit", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(
+      <ResubmitEditor
+        eventTypeId="Order"
+        eventTypes={[]}
+        payload={'{"orderNumber":9007199254740993}'}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Resubmit" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0].eventContent).toBe(
+      '{\n  "orderNumber": 9007199254740993\n}',
+    );
+  });
+
   it("retains a draft after a rejected command and allows retry", async () => {
     const onSubmit = vi.fn().mockRejectedValue({ status: 503 });
     render(

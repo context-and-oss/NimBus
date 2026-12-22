@@ -28,4 +28,53 @@ describe("prettyJson", () => {
   it("returns an empty string for null", () => {
     expect(prettyJson(null)).toBe("");
   });
+
+  it.each(["9007199254740993", "-9007199254740993", "9223372036854775807"])(
+    "keeps every digit of the whole number %s",
+    (digits) => {
+      expect(prettyJson(digits)).toBe(digits);
+      expect(prettyJson(`{"a":[${digits}]}`)).toBe(
+        `{\n  "a": [\n    ${digits}\n  ]\n}`,
+      );
+    },
+  );
+
+  it.each(["1.0", "1.500", "1e3", "-0", "1E400", "0.12345678901234567890"])(
+    "keeps the spelling of the number %s",
+    (number) => {
+      expect(prettyJson(`[${number}]`)).toBe(`[\n  ${number}\n]`);
+    },
+  );
+
+  it("formats everything but numbers as JSON.stringify does", () => {
+    const raw =
+      ' {"s" : "a \\"quoted\\", {x}: [1] \\\\" ,\r\n\t"\\u00e6\\/":"\\n\\ud83d\\ude00","empty":[{ },[ ],""],"t":true,"f":false,"n":null} ';
+    expect(prettyJson(raw)).toBe(JSON.stringify(JSON.parse(raw), null, 2));
+  });
+
+  it("keeps duplicate keys and the order of integer-like keys", () => {
+    expect(prettyJson('{"b":1,"2":2,"1":3,"b":4}')).toBe(
+      '{\n  "b": 1,\n  "2": 2,\n  "1": 3,\n  "b": 4\n}',
+    );
+  });
+
+  it("formats a string value of several million characters", () => {
+    const raw = JSON.stringify({ a: 'x\n"'.repeat(2_000_000) });
+    // Compared as a boolean: a failing toBe would print both long strings.
+    expect(prettyJson(raw) === JSON.stringify(JSON.parse(raw), null, 2)).toBe(
+      true,
+    );
+  });
+
+  it("indents deeply nested input", () => {
+    const raw = "[".repeat(500) + "1" + "]".repeat(500);
+    expect(prettyJson(raw) === JSON.stringify(JSON.parse(raw), null, 2)).toBe(
+      true,
+    );
+  });
+
+  it("returns input nested too deeply to indent unchanged", () => {
+    const raw = "[".repeat(100_000) + "]".repeat(100_000);
+    expect(prettyJson(raw) === raw).toBe(true);
+  });
 });

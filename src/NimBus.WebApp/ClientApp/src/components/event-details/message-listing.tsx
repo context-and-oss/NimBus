@@ -441,8 +441,7 @@ export default function MessageListing(props: IMessageListingProps) {
     resubmitPayload === "[REDACTED:invalid-json]";
 
   // Pretty-print the payload / hand-off result once, so a keystroke elsewhere
-  // in the subtree doesn't re-run JSON.parse/JSON.stringify over the full
-  // payload on every render.
+  // in the subtree doesn't re-format the full payload on every render.
   const formattedPayload = useMemo(
     () => prettyJson(resubmitPayload),
     [resubmitPayload],
