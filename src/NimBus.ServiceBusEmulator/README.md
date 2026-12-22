@@ -36,10 +36,6 @@ tool package instead:
 var servicebus = builder.AddNimBusServiceBusEmulator("servicebus");
 ```
 
-`AddNimBusServiceBusEmulator<TProject>(name)` and `AddNimBusServiceBusEmulator(name, projectPath)`
-are obsolete: they rest on Aspire's `AddProject`, which Aspire 17 retires. They still work and are
-removed in the next major version.
-
 ## Storage and limits
 
 Messages, locks, and session state are in memory and are lost on restart. Topology is replayed from an atomically written JSON journal before health becomes ready. Override its location with `NIMBUS_SBEMULATOR_TOPOLOGY_PATH`; Aspire scopes the default path by AppHost directory and resource name beneath the operating-system temporary directory so separate AppHosts and worktrees do not share a journal.

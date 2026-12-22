@@ -43,43 +43,6 @@ public static class NimBusServiceBusEmulatorBuilderExtensions
     }
 
     /// <summary>
-    /// Adds the emulator project and a connection-string resource named <paramref name="name"/>.
-    /// </summary>
-    [Obsolete("Aspire 17 retires AddProject and generated project metadata. Use AddNimBusServiceBusEmulatorProject(name, projectPath). This overload will be removed in the next major version.")]
-    public static NimBusServiceBusEmulatorHandle
-        AddNimBusServiceBusEmulator<TProject>(
-            this IDistributedApplicationBuilder builder,
-            string name,
-            int? port = null)
-        where TProject : IProjectMetadata, new()
-    {
-        ArgumentNullException.ThrowIfNull(builder);
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-
-        var (project, connectionString) = Configure(builder, name, builder.AddProject<TProject>($"{name}-emulator"), port);
-        return new(project, connectionString);
-    }
-
-    /// <summary>
-    /// Adds an emulator project by project-file path for AppHosts that do not use generated project metadata.
-    /// </summary>
-    [Obsolete("Aspire 17 retires AddProject. Use AddNimBusServiceBusEmulatorProject(name, projectPath), which returns the Aspire 17 project resource. This overload will be removed in the next major version.")]
-    public static NimBusServiceBusEmulatorHandle
-        AddNimBusServiceBusEmulator(
-            this IDistributedApplicationBuilder builder,
-            string name,
-            string projectPath,
-            int? port = null)
-    {
-        ArgumentNullException.ThrowIfNull(builder);
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        ArgumentException.ThrowIfNullOrWhiteSpace(projectPath);
-
-        var (project, connectionString) = Configure(builder, name, builder.AddProject($"{name}-emulator", projectPath), port);
-        return new(project, connectionString);
-    }
-
-    /// <summary>
     /// Adds the emulator from its NuGet tool package (<c>Akaule.NimBus.ServiceBusEmulator</c>, run with
     /// <c>dotnet tool exec</c>) and a connection-string resource named <paramref name="name"/>. Use it in
     /// an AppHost that has no NimBus source checkout.
