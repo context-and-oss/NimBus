@@ -3151,7 +3151,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Deprecated: the WebApp page that used it was folded into the Failed page, and the operation is removed in the next major version. Use POST /api/v1/failed/error-groups with groupBy for unresolved failures.
+        /// Deprecated: the WebApp page that used it was folded into the Failed page. The operation remains available for as long as /api/v1 is served; a future /api/v2 may leave it out. Use POST /api/v1/failed/error-groups with groupBy for unresolved failures.
         /// </remarks>
 
         /// <param name="from">Custom window start (inclusive). Used with `to` instead of `period`.</param>
@@ -3171,7 +3171,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Newest first. Send the from and to returned by the overview unchanged. A live read, not a snapshot; membership can change between pages. Never starts an analysis. Deprecated: the WebApp page that used it was folded into the Failed page, and the operation is removed in the next major version. Use POST /api/v1/failed/error-groups with groupBy for unresolved failures.
+        /// Newest first. Send the from and to returned by the overview unchanged. A live read, not a snapshot; membership can change between pages. Never starts an analysis. Deprecated: the WebApp page that used it was folded into the Failed page. The operation remains available for as long as /api/v1 is served; a future /api/v2 may leave it out. Use POST /api/v1/failed/error-groups with groupBy for unresolved failures.
         /// </remarks>
 
         /// <param name="from">Window start (inclusive), as returned by the overview.</param>
@@ -3193,7 +3193,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Deprecated: the WebApp page that used it was folded into the Failed page, and the operation is removed in the next major version. Use POST /api/v1/failed/error-groups with groupBy for unresolved failures.
+        /// Deprecated: the WebApp page that used it was folded into the Failed page. The operation remains available for as long as /api/v1 is served; a future /api/v2 may leave it out. Use POST /api/v1/failed/error-groups with groupBy for unresolved failures.
         /// </remarks>
 
 
@@ -3276,7 +3276,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Get failed message insights grouped by error pattern
         /// </summary>
         /// <remarks>
-        /// Deprecated: the WebApp page that used it was folded into the Failed page, and the operation is removed in the next major version. Use POST /api/v1/failed/error-groups with groupBy for unresolved failures.
+        /// Deprecated: the WebApp page that used it was folded into the Failed page. The operation remains available for as long as /api/v1 is served; a future /api/v2 may leave it out. Use POST /api/v1/failed/error-groups with groupBy for unresolved failures.
         /// </remarks>
         /// <param name="from">Custom window start (inclusive). Used with `to` instead of `period`.</param>
         /// <param name="to">Custom window end (exclusive). Used with `from` instead of `period`; the window may span at most 90 days.</param>
@@ -3294,7 +3294,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Page the failure occurrences of one insights group
         /// </summary>
         /// <remarks>
-        /// Newest first. Send the from and to returned by the overview unchanged. A live read, not a snapshot; membership can change between pages. Never starts an analysis. Deprecated: the WebApp page that used it was folded into the Failed page, and the operation is removed in the next major version. Use POST /api/v1/failed/error-groups with groupBy for unresolved failures.
+        /// Newest first. Send the from and to returned by the overview unchanged. A live read, not a snapshot; membership can change between pages. Never starts an analysis. Deprecated: the WebApp page that used it was folded into the Failed page. The operation remains available for as long as /api/v1 is served; a future /api/v2 may leave it out. Use POST /api/v1/failed/error-groups with groupBy for unresolved failures.
         /// </remarks>
         /// <param name="from">Window start (inclusive), as returned by the overview.</param>
         /// <param name="to">Window end (exclusive), as returned by the overview.</param>
@@ -3312,7 +3312,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Page the error patterns of one likely-cause or recovery-guidance group
         /// </summary>
         /// <remarks>
-        /// Deprecated: the WebApp page that used it was folded into the Failed page, and the operation is removed in the next major version. Use POST /api/v1/failed/error-groups with groupBy for unresolved failures.
+        /// Deprecated: the WebApp page that used it was folded into the Failed page. The operation remains available for as long as /api/v1 is served; a future /api/v2 may leave it out. Use POST /api/v1/failed/error-groups with groupBy for unresolved failures.
         /// </remarks>
         /// <param name="perspective">cause or guidance.</param>
         /// <param name="pageSize">1 to 100; default 50.</param>

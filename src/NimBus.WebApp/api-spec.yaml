@@ -4316,7 +4316,7 @@ paths:
   /api/v1/metrics/failed-insights:
     get:
       summary: Get failed message insights grouped by error pattern
-      description: "Deprecated: the WebApp page that used it was folded into the Failed page, and the operation is removed in the next major version. Use POST /api/v1/failed/error-groups with groupBy for unresolved failures."
+      description: "Deprecated: the WebApp page that used it was folded into the Failed page. The operation remains available for as long as /api/v1 is served; a future /api/v2 may leave it out. Use POST /api/v1/failed/error-groups with groupBy for unresolved failures."
       operationId: get-metrics-failed-insights
       parameters:
         - name: period
@@ -4368,7 +4368,7 @@ paths:
   /api/v1/metrics/failed-insights/occurrences:
     get:
       summary: Page the failure occurrences of one insights group
-      description: "Newest first. Send the from and to returned by the overview unchanged. A live read, not a snapshot; membership can change between pages. Never starts an analysis. Deprecated: the WebApp page that used it was folded into the Failed page, and the operation is removed in the next major version. Use POST /api/v1/failed/error-groups with groupBy for unresolved failures."
+      description: "Newest first. Send the from and to returned by the overview unchanged. A live read, not a snapshot; membership can change between pages. Never starts an analysis. Deprecated: the WebApp page that used it was folded into the Failed page. The operation remains available for as long as /api/v1 is served; a future /api/v2 may leave it out. Use POST /api/v1/failed/error-groups with groupBy for unresolved failures."
       operationId: get-metrics-failed-insights-occurrences
       parameters:
         - name: from
@@ -4430,7 +4430,7 @@ paths:
   /api/v1/metrics/failed-insights/patterns:
     get:
       summary: Page the error patterns of one likely-cause or recovery-guidance group
-      description: "Deprecated: the WebApp page that used it was folded into the Failed page, and the operation is removed in the next major version. Use POST /api/v1/failed/error-groups with groupBy for unresolved failures."
+      description: "Deprecated: the WebApp page that used it was folded into the Failed page. The operation remains available for as long as /api/v1 is served; a future /api/v2 may leave it out. Use POST /api/v1/failed/error-groups with groupBy for unresolved failures."
       operationId: get-metrics-failed-insights-patterns
       parameters:
         - name: from

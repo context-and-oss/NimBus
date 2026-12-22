@@ -89,7 +89,7 @@ NimBus 4.x deprecated the built-in TypeSafe provider; 5.0.0 removes it. Stored c
 | `IntegrationIntelligenceActivation.Ready` | `Recordable` |
 | `POST /api/v1/integration-intelligence/failures/{eventId}/{messageId}/classification`, its controller and `IntegrationIntelligenceAuditMiddleware` | None; there is no manual recording |
 | `provider`, `model` and `canAnalyze` in the status response, and the `Ready` and `ProviderNotConfigured` status values | `canRecord`, and the status values `Recordable` and `ReadOnly` |
-| The `apiKey` and `clearApiKey` members of `PUT /api/admin/failure-intelligence`, the `model` and `timeoutSeconds` settings, and `credentialConfigured`, `credentialSource` and `savedApiKey` in its responses | None. A PUT that still sends one of the removed members is rejected with 400 |
+| The `apiKey` and `clearApiKey` members of `PUT /api/v1/admin/failure-intelligence`, the `model` and `timeoutSeconds` settings, and `credentialConfigured`, `credentialSource` and `savedApiKey` in its responses | None. A PUT that still sends one of the removed members is rejected with 400 |
 | MCP `nimbus_classify_failure` and `canAnalyzeWithProvider` in `nimbus_get_capabilities` | `nimbus_get_failure_evidence` and `nimbus_record_classification` |
 | The `RateLimiting:Intelligence` policy | None; the analyze route it limited is gone |
 

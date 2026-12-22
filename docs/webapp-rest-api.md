@@ -14,9 +14,9 @@ are still on the roadmap.
 
 - **Title** in the spec: *NimBus Management API*.
 - **Spec version:** `1.0.0` — see [Versioning + stability](#versioning--stability) below.
-- **Route prefix:** every operation lives under `/api/v1/…`. The unversioned `/api/…` routes still work but are deprecated.
-- **Surface size:** 168 operations across 22 tags (Admin, Event, Endpoint, AccessControl, Agent, AgentKeys, AlertRules, Approvals, Cost, DashboardTokens, McpAccess, Metrics, Monitor, MonitorFeed, EventType, Failed, Simulation, StorageHook, Application, Message, Audit, Heartbeat).
-- **Auth:** ASP.NET Identity cookie *and/or* Microsoft Entra ID (interactive browser flow + bearer-token flow). Effectively all `/api/…` endpoints require an authenticated principal. Two are reachable anonymously by design: `GET /api/v1/app/stats` (a liveness shape that discloses nothing to an anonymous caller — see [Application](#application)) and `POST /api/v1/storagehook/cosmos/{endpointId}` (gated by a shared webhook key rather than a principal). The agent API (`/api/v1/agent/*`) also accepts an agent API key in `X-NimBus-Agent-Key`, which admits nothing else — see [Agent API keys](authentication.md#agent-api-keys). Beyond `/api/…`, `/health`, `/alive` and `/ready` are anonymous.
+- **Route prefix:** every operation lives under `/api/v1/…`, the only prefix. The unversioned `/api/…` routes were removed in NimBus 6.0.0.
+- **Surface size:** 169 operations on 151 paths, across 22 tags (Admin, Event, Endpoint, AccessControl, Agent, AgentKeys, AlertRules, Approvals, Cost, DashboardTokens, McpAccess, Metrics, Monitor, MonitorFeed, EventType, Failed, Simulation, StorageHook, Application, Message, Audit, Heartbeat).
+- **Auth:** ASP.NET Identity cookie *and/or* Microsoft Entra ID (interactive browser flow + bearer-token flow). Effectively all `/api/…` endpoints require an authenticated principal. Four are reachable without one by design: `GET /api/v1/app/stats` (a liveness shape that discloses nothing to an anonymous caller — see [Application](#application)) and the three `POST /api/v1/storagehook/…` hooks (gated by a shared webhook key rather than a principal — see [StorageHook](#storagehook)). With NimBus Identity on, the WebApp also serves `GET /api/v1/auth/me` and `POST /api/v1/auth/logout`, which come from that extension and are not in the spec — see [Authentication](authentication.md). The agent API (`/api/v1/agent/*`) also accepts an agent API key in `X-NimBus-Agent-Key`, which admits nothing else — see [Agent API keys](authentication.md#agent-api-keys). Beyond `/api/…`, `/health`, `/alive` and `/ready` are anonymous.
 - **Schema generation:** NSwag reads `api-spec.yaml` pre-build and emits server contracts (`Controllers/ApiContract.g.cs`) plus a TypeScript client (`ClientApp/src/api-client/index.ts`) — see [Code generation](#code-generation).
 
 ## Audience
@@ -124,13 +124,16 @@ The REST API is versioned in its path. Version 1 is the contract:
 
 - Every operation is served at **`/api/v1/…`**, the paths in `api-spec.yaml`,
   whose `info.version` is `1.0.0`.
-- The unversioned **`/api/…`** routes that existed before 1.0.0 still answer
-  with identical behaviour, but are **deprecated**. Each response from one
-  carries `Deprecation: @1794441600` (RFC 9745: deprecated since 2026-11-12)
-  and `Link: </api/v1/…>; rel="successor-version"` naming the route to move
-  to. They are removed in the next major release of NimBus (deprecated in a
-  minor, removed in the next major, as for every other public API — see
-  [Versioning](versioning.md)).
+- `/api/v1` is the only prefix. The unversioned **`/api/…`** routes that
+  existed before 1.0.0 were deprecated in NimBus 4.12.0 and removed in 6.0.0.
+  A call to one gets a 404 [problem](#errors) whose `detail` points to
+  `/api/v1`: insert `/v1` after `/api`, the rest of the path, the query and
+  the body are the same. A WebApp from 4.12.0 on serves `/api/v1`, so a client
+  can move before the WebApp is upgraded.
+- An agent host built on `NimBus.Agents` calls `/api/v1/agent/*` from 6.0.0 on.
+  Version 5.x calls the removed routes, so upgrade the agent hosts before the
+  WebApp. The Resolver calls the [storage hooks](#storagehook) of the same API:
+  deploy it before the WebApp too.
 
 What may change within v1, without notice beyond the release notes:
 
@@ -145,8 +148,8 @@ What may change within v1, without notice beyond the release notes:
 - Enum values are added only where an operation documents that its enum is
   open; treat an unknown value as "other".
 
-A breaking change ships as **`/api/v2/…`**, with `/api/v1/…` kept, deprecated
-the same way, for at least one major release. The `info.version` of the spec
+A breaking change ships as **`/api/v2/…`**, with `/api/v1/…` deprecated but
+still served for at least one major release. The `info.version` of the spec
 follows SemVer: the minor rises with additive changes, the major with a new
 path version. Pin your client to a released spec version rather than to
 `master`.
@@ -443,8 +446,9 @@ curl -H "Authorization: Bearer $TOKEN" \
 #### Failed insights
 
 > **Deprecated.** The Insights page that used these three operations was folded into the
-> [Failed page](webapp-failed-messages.md#grouping-by-saved-classification). They keep working
-> and are removed in the next major version. For unresolved failures, use
+> [Failed page](webapp-failed-messages.md#grouping-by-saved-classification). They remain
+> deprecated and available for as long as `/api/v1` is served; a future `/api/v2` may leave
+> them out. For unresolved failures, use
 > `POST /api/v1/failed/error-groups` with `groupBy`.
 
 `GET /api/v1/metrics/failed-insights` groups failure occurrences (one per failed attempt) by error
@@ -556,9 +560,19 @@ The traffic simulator under `/api/v1/admin/simulation`: status, `settings`, `con
 
 ### StorageHook
 
-A Cosmos DB change-feed receiver
-(`POST /api/v1/storagehook/cosmos/{endpointId}`) used to project storage events
-into the resolver. Internal infrastructure surface; not for external callers.
+Three webhooks that tell the WebApp something changed, so it updates the pages people have open:
+
+- `POST /api/v1/storagehook/cosmos/{endpointId}`: an endpoint's messages changed. The path
+  says "cosmos" for historical reasons; it serves every storage provider.
+- `POST /api/v1/storagehook/heartbeat/{endpointId}`: an endpoint's heartbeat changed.
+- `POST /api/v1/storagehook/servicehealth/{serviceId}`: a platform service's liveness changed.
+  Only the Resolver is accepted.
+
+The Resolver calls all three when `NimBus:Flow:WebAppUrl` is set. An Event Grid subscription you
+created on the Cosmos DB change feed can call the first. They carry the `EventGrid:WebhookKey`
+setting in the `X-Webhook-Key` header instead of a sign-in, and answer 401 without it. A call that
+fails loses only the live update; no message is affected. Internal infrastructure surface; not for
+external callers.
 
 ## Code generation
 
@@ -616,9 +630,8 @@ in `Cors:AllowedOrigins` (app settings `Cors__AllowedOrigins__0`,
 - **What is allowed:** methods `GET`, `POST`, `PUT`, `PATCH` and `DELETE`;
   request headers `Authorization`, `Content-Type`, `Accept`,
   `Idempotency-Key`, `X-NimBus-Agent-Key` and `X-Agent-Id`. The browser may
-  read `Retry-After`, `Deprecation`, `Link`, `Location` and
-  `Content-Disposition`. Preflights are cached for 10 minutes and answered
-  before sign-in is checked.
+  read `Retry-After`, `Location` and `Content-Disposition`. Preflights are
+  cached for 10 minutes and answered before sign-in is checked.
 - **Validation:** startup fails on an empty entry, `*`, a value that is not
   a bare origin (`scheme://host[:port]`, no path or trailing slash), or an
   `http://` origin outside the Development environment.
