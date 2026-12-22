@@ -20,7 +20,7 @@
     <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks" Version="10.0.14" />
     <PackageReference Include="Microsoft.Identity.Client" Version="4.92.0" />
     <!-- AsyncAPI YAML serialization for NimBus.ServiceBus.AsyncApi.AsyncApiExporter. -->
-    <PackageReference Include="YamlDotNet" Version="18.1.0" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 
   <ItemGroup>
