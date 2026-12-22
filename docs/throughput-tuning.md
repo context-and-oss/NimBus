@@ -182,6 +182,14 @@ roughly 0.3 at 30 s. Raise it, to 30 s for example, only when sessions are
 long-lived and their messages arrive further apart than the timeout, so the
 receiver does not keep accepting the same session again.
 
+A short timeout costs session accepts. With a backlog, slots rotate faster, so the
+receiver accepts more sessions per second. A session whose messages arrive further
+apart than the timeout is accepted again for each of them, for the same traffic.
+Every accept is a call to Service Bus, and the Standard tier bills by operations
+and [throttles under load](#layer-4--namespace-tier). After shortening the timeout,
+watch the namespace's operations and [throttled requests](#what-to-watch), and
+whether the systems behind the handler keep up with the higher rate.
+
 ### `MaxAutoLockRenewalDuration`
 
 Not a throughput dial — it prevents lock loss from causing redelivery. Set above

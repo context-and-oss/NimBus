@@ -14,7 +14,8 @@ include; the text under the ceilings table says which.
 
 ```bash
 # shipped: start below the slowest predicted ceiling (dataplatform-adapter, about 0.025 msg/s)
-NIMBUS_LOADTEST=true NIMBUS_LOADTEST_PRESET=shipped \
+# The hubs inherited the SDK's idle timeout, 30 s at the time and 1 s now, so set it to repeat these runs.
+NIMBUS_LOADTEST=true NIMBUS_LOADTEST_PRESET=shipped LoadTest__Hubs__SessionIdleTimeout=00:00:30 \
   aspire run --apphost samples/CrmErpDemo/CrmErpDemo.AppHost/CrmErpDemo.AppHost.csproj
 # The smoke test's 60 accounts take dataplatform-adapter about 40 minutes to work through.
 dotnet run --project samples/CrmErpDemo/CrmErpDemo.LoadTest -c Release -- run --scenario smoke \
@@ -90,8 +91,9 @@ What these runs can test:
 | erp-adapter (`ErpEndpoint`) | about 6 msg/s | at least 4 msg/s (burst, 40 waiting) | at most 64 msg/s | at least 39.6 msg/s (burst, 1584 waiting) |
 | Resolver (`Resolver`) | about 16 sessions/s | at least 6.4 msg/s (burst, 32 waiting) | at most 64 sessions/s | at least 44.52 msg/s (burst, 5120 waiting) |
 
-The hubs run on the SDK's receiver defaults. These runs were made when the default idle timeout was
-30 s; it is now 1 s, so `shipped` predicts about 7 msg/s for each hub today.
+At `shipped` the hubs inherit the SDK's receiver defaults. In these runs that was an idle timeout of
+30 s. It is 1 s now, so without the override above `shipped` predicts about 7 msg/s for each hub.
+`tuned` sets 64 sessions and 1 s itself, so its columns are not affected.
 
 How to read the observed values:
 
@@ -260,10 +262,10 @@ prediction is `sessions / (handler time + idle timeout)`. The profiles are those
 - **The formula holds in the ten runs that passed.** Each observed ceiling is within 13% below
   its prediction, from 0.44 to 59 messages per second. The two runs with 128 sessions are not
   evidence for it: they lost messages, and load that loses messages is not capacity.
-- **The idle timeout decides, when every message has its own session.** Profile B with its 30 s
-  idle timeout handles one message per second on 32 sessions; with 1 s it handles 24. Profile A's
-  5 s costs four fifths of the ceiling. The profiles' idle timeouts assume sessions that carry
-  several messages.
+- **The idle timeout decides, when every message has its own session.** The profile B
+  variant with a 30 s idle timeout handles one message per second on 32 sessions; with 1 s it
+  handles 24. The profile A variant with 5 s loses four fifths of the ceiling. Timeouts that long
+  suit sessions that carry several messages; these carry one.
 - **Prefetch changed nothing here.** A prefetched message belongs to the session being read, and
   these sessions hold one message each.
 - **128 sessions exhausted the emulator's connection.** Both runs with 128 sink sessions lost 63
