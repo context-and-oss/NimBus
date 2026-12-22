@@ -8,7 +8,7 @@ namespace NimBus.Agents;
 public static class AgentServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers a hosted agent: a typed REST gateway over <c>/api/agent/*</c> plus a background
+    /// Registers a hosted agent: a typed REST gateway over <c>/api/v1/agent/*</c> plus a background
     /// loop that drives <typeparamref name="THandler"/> (subscribe → receive → handle → publish →
     /// settle). The host must call <c>AddServiceDefaults()</c> for service discovery to resolve a
     /// <c>https+http://</c> <see cref="AgentOptions.BaseAddress"/>, or set an absolute URL.

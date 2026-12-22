@@ -35,7 +35,7 @@ public class RestAgentBusGatewayTests
         await gw.SubscribeAsync("CrmContactCreated", CancellationToken.None);
 
         Assert.AreEqual(HttpMethod.Post, h.Requests[0].Method);
-        Assert.AreEqual("/api/agent/subscribe", h.Requests[0].RequestUri!.AbsolutePath);
+        Assert.AreEqual("/api/v1/agent/subscribe", h.Requests[0].RequestUri!.AbsolutePath);
         Assert.AreEqual("CrmContactCreated", (string?)JObject.Parse(h.Bodies[0])["eventTypeId"]);
         Assert.IsTrue(h.Requests[0].Headers.Contains("X-Agent-Id"), "X-Agent-Id header should flow from the client.");
     }
@@ -47,7 +47,7 @@ public class RestAgentBusGatewayTests
 
         await gw.DefineEventTypeAsync("out.v1", "{\"type\":\"object\"}", "Out", "desc", null, CancellationToken.None);
 
-        Assert.AreEqual("/api/agent/event-types", h.Requests[0].RequestUri!.AbsolutePath);
+        Assert.AreEqual("/api/v1/agent/event-types", h.Requests[0].RequestUri!.AbsolutePath);
         var body = JObject.Parse(h.Bodies[0]);
         Assert.AreEqual("out.v1", (string?)body["eventTypeId"]);
         Assert.AreEqual("Out", (string?)body["name"]);
@@ -78,7 +78,7 @@ public class RestAgentBusGatewayTests
 
         Assert.IsNull(msg);
         var uri = h.Requests[0].RequestUri!;
-        Assert.AreEqual("/api/agent/receive", uri.AbsolutePath);
+        Assert.AreEqual("/api/v1/agent/receive", uri.AbsolutePath);
         StringAssert.Contains(uri.Query, "waitSeconds=5", StringComparison.Ordinal);
         StringAssert.Contains(uri.Query, "eventTypeId=CrmContactCreated", StringComparison.Ordinal);
     }
@@ -135,7 +135,7 @@ public class RestAgentBusGatewayTests
 
         await gw.PublishAsync("out.v1", "{\"x\":1}", "sess-9", CancellationToken.None);
 
-        Assert.AreEqual("/api/agent/publish", h.Requests[0].RequestUri!.AbsolutePath);
+        Assert.AreEqual("/api/v1/agent/publish", h.Requests[0].RequestUri!.AbsolutePath);
         var body = JObject.Parse(h.Bodies[0]);
         Assert.AreEqual("out.v1", (string?)body["eventTypeId"]);
         Assert.AreEqual("{\"x\":1}", (string?)body["payload"]);
@@ -159,7 +159,7 @@ public class RestAgentBusGatewayTests
 
         await gw.SettleAsync(Coords, success: true, result: "ok", errorText: null, errorType: null, CancellationToken.None);
 
-        Assert.AreEqual("/api/agent/settle", h.Requests[0].RequestUri!.AbsolutePath);
+        Assert.AreEqual("/api/v1/agent/settle", h.Requests[0].RequestUri!.AbsolutePath);
         var body = JObject.Parse(h.Bodies[0]);
         Assert.AreEqual("complete", (string?)body["outcome"]);
         Assert.AreEqual("ok", (string?)body["result"]);
