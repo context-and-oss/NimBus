@@ -25,7 +25,10 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
   return res.json() as Promise<CurrentUser>;
 }
 
+// Leaves for the sign-in page only when the API ended the session (204). Anything else throws:
+// the cookie is then still valid, and the sign-in page would make it look like a sign-out.
 export async function signOut(): Promise<void> {
-  await fetch('/api/v1/auth/logout', { method: 'POST' });
+  const res = await fetch('/api/v1/auth/logout', { method: 'POST' });
+  if (res.status !== 204) throw new Error(`Sign-out answered ${res.status}`);
   window.location.assign('/account/login');
 }
