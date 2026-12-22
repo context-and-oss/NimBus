@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using NimBus.Core;
 using NimBus.Core.Messages.PII;
@@ -104,10 +105,10 @@ public class PayloadRedaction
     /// first <see cref="ErrorTextScrubber.MaxEventReads"/> events are read, so put the ones that matter most first.
     /// </summary>
     public async Task<IReadOnlyList<string?>> ScrubErrorTextsAsync(
-        IReadOnlyList<(ErrorTextSubject Subject, string? Text)> texts, IMessageTrackingStore store)
+        IReadOnlyList<(ErrorTextSubject Subject, string? Text)> texts, IMessageTrackingStore store, CancellationToken cancellationToken = default)
     {
         var values = await _scrubber.ReadSensitiveValuesAsync(store,
-            texts.Where(t => !string.IsNullOrWhiteSpace(t.Text)).Select(t => t.Subject)).ConfigureAwait(false);
+            texts.Where(t => !string.IsNullOrWhiteSpace(t.Text)).Select(t => t.Subject), cancellationToken).ConfigureAwait(false);
         return texts.Select(t => _scrubber.ScrubText(t.Text, values.GetValueOrDefault(t.Subject))).ToList();
     }
 

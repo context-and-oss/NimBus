@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using NimBus.Core;
 using NimBus.Core.Messages;
@@ -92,10 +93,11 @@ internal sealed class ErrorTextScrubber
 
     /// <summary>
     /// The sensitive values of each subject, null where they could not be read. Reads each event's
-    /// messages once, in the order given, and none for a type that has no sensitive members.
+    /// messages once, in the order given, and none for a type that has no sensitive members. A
+    /// cancelled caller stops waiting, and no further batch of reads is started for it.
     /// </summary>
     public async Task<IReadOnlyDictionary<ErrorTextSubject, IReadOnlyCollection<string>?>> ReadSensitiveValuesAsync(
-        IMessageTrackingStore store, IEnumerable<ErrorTextSubject> subjects)
+        IMessageTrackingStore store, IEnumerable<ErrorTextSubject> subjects, CancellationToken cancellationToken = default)
     {
         var wanted = subjects.Distinct().ToList();
         var eventIds = wanted
@@ -107,7 +109,8 @@ internal sealed class ErrorTextScrubber
         var histories = new Dictionary<string, IReadOnlyList<MessageEntity>?>(StringComparer.Ordinal);
         foreach (var batch in eventIds.Chunk(ReadConcurrency))
         {
-            var read = await Task.WhenAll(batch.Select(id => ReadHistoryAsync(store, id))).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            var read = await Task.WhenAll(batch.Select(id => ReadHistoryAsync(store, id))).WaitAsync(cancellationToken).ConfigureAwait(false);
             for (var i = 0; i < batch.Length; i++)
                 histories[batch[i]] = read[i];
         }
@@ -261,16 +264,30 @@ internal sealed class ErrorTextScrubber
     private static string Replace(string text, IReadOnlyCollection<string> values)
     {
         text = ReplaceSpellings(text, values.Where(value => Number(value) is null && Timestamp(value) is null));
-        text = ReplaceEqual(text, TimestampPattern, Timestamp, values);
-        text = ReplaceEqual(text, NumberPattern, Number, values);
+        text = ReplaceTimestamps(text, values);
+        text = ReplaceNumbers(text, values);
         return ReplaceSpellings(text, values.Where(value => Number(value) is not null));
     }
 
-    private static string ReplaceEqual<T>(string text, Regex pattern, Func<string, T?> parse, IEnumerable<string> values) where T : struct
+    private static string ReplaceTimestamps(string text, IEnumerable<string> values)
     {
-        var parsed = values.Select(parse).OfType<T>().ToHashSet();
-        return parsed.Count == 0 ? text : pattern.Replace(text,
-            match => parse(match.Value) is { } found && parsed.Contains(found) ? EventJsonMasker.DefaultRedactToken : match.Value);
+        var parsed = values.Select(Timestamp).OfType<DateTimeOffset>().ToHashSet();
+        return parsed.Count == 0 ? text : TimestampPattern.Replace(text,
+            match => Timestamp(match.Value) is { } found && parsed.Contains(found) ? EventJsonMasker.DefaultRedactToken : match.Value);
+    }
+
+    // Two whole numbers are compared exactly: a double can't tell 9007199254740993 from 9007199254740992.
+    // With a fraction or an exponent on either side they are compared as doubles, since reading the
+    // payload has already rounded such a value to one.
+    private static string ReplaceNumbers(string text, IReadOnlyCollection<string> values)
+    {
+        var all = values.Select(Number).OfType<double>().ToHashSet();
+        if (all.Count == 0) return text;
+        var whole = values.Select(WholeNumber).OfType<decimal>().ToHashSet();
+        var rounded = values.Where(value => WholeNumber(value) is null).Select(Number).OfType<double>().ToHashSet();
+        return NumberPattern.Replace(text, match => Number(match.Value) is { } number
+            && (WholeNumber(match.Value) is { } exact ? whole.Contains(exact) || rounded.Contains(number) : all.Contains(number))
+                ? EventJsonMasker.DefaultRedactToken : match.Value);
     }
 
     // Longest first, so a value that contains another is replaced whole. Text often quotes a payload as
@@ -297,6 +314,10 @@ internal sealed class ErrorTextScrubber
 
     private static double? Number(string text)
         => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ? number : null;
+
+    // Null for one of more than 28 digits too, which a decimal may not hold.
+    private static decimal? WholeNumber(string text)
+        => decimal.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number) ? number : null;
 
     private static DateTimeOffset? Timestamp(string text)
         => text.Trim('"') is var bare && TimestampPattern.Match(bare).Length == bare.Length

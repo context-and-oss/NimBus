@@ -274,7 +274,7 @@ public sealed class FailedInsightsService : IFailedInsightsQuery
         var readable = occurrences.Rows
             .Where(r => r.Info.EndpointId is not null && wanted.Contains(r.Info.EndpointId))
             .ToList();
-        var rows = (await ForCallerAsync(readable, null).ConfigureAwait(false)).Rows
+        var rows = (await ForCallerAsync(readable, null, cancellationToken).ConfigureAwait(false)).Rows
             .Select(r => new FailureOccurrence(r.Info.EndpointId, r.Info.EventTypeId, r.Info.EventId, r.Info.SessionId, r.Info.MessageId,
                 r.Info.EnqueuedTimeUtc, r.Pattern))
             .ToList();
@@ -307,7 +307,7 @@ public sealed class FailedInsightsService : IFailedInsightsQuery
         var window = remaining.Take(pageSize + 1).ToList();
         var page = window.Take(pageSize).ToList();
         var statuses = await ReadCurrentStatusAsync(page, cancellationToken).ConfigureAwait(false);
-        var patterns = await PatternsForCallerAsync(page).ConfigureAwait(false);
+        var patterns = await PatternsForCallerAsync(page, cancellationToken).ConfigureAwait(false);
         var last = page.LastOrDefault();
         return new FailedInsightsPageResult<InsightOccurrencePage>(FailedInsightsQueryStatus.Ok, new InsightOccurrencePage
         {
@@ -503,7 +503,7 @@ public sealed class FailedInsightsService : IFailedInsightsQuery
             ? await EnrichAsync(window, endpointId, rows, refresh, cancellationToken).ConfigureAwait(false)
             : (InsightsEnrichmentStatus.Disabled, null);
 
-        var (shown, assessed) = await ForCallerAsync(rows, read is null ? null : Assess(rows, read.Result.Snapshots)).ConfigureAwait(false);
+        var (shown, assessed) = await ForCallerAsync(rows, read is null ? null : Assess(rows, read.Result.Snapshots), cancellationToken).ConfigureAwait(false);
         return (FailedInsightsQueryStatus.Ok, new Scope(window, occurrences, endpointId, shown, status, read, assessed));
     }
 
@@ -565,13 +565,13 @@ public sealed class FailedInsightsService : IFailedInsightsQuery
     /// Failures assessed differently don't share a text: each group shows one of its own.
     /// </summary>
     private async Task<(IReadOnlyList<OccurrenceRow> Rows, Dictionary<OccurrenceRow, Assessment>? Assessed)> ForCallerAsync(
-        IReadOnlyList<OccurrenceRow> rows, Dictionary<OccurrenceRow, Assessment>? assessed)
+        IReadOnlyList<OccurrenceRow> rows, Dictionary<OccurrenceRow, Assessment>? assessed, CancellationToken cancellationToken)
     {
         if (rows.Count == 0 || await _authorization.CanReadPiiAsync().ConfigureAwait(false)) return (rows, assessed);
 
         // Rows are oldest first. Most frequent pattern first: those are read before the limit on reads is reached.
         var patterns = rows.GroupBy(TextKey).OrderByDescending(g => g.Count()).ToList();
-        var texts = await _redaction.ScrubErrorTextsAsync(patterns.Select(g => (Subject(g.Last()), g.Last().Info.ErrorText)).ToList(), _events).ConfigureAwait(false);
+        var texts = await _redaction.ScrubErrorTextsAsync(patterns.Select(g => (Subject(g.Last()), g.Last().Info.ErrorText)).ToList(), _events, cancellationToken).ConfigureAwait(false);
         var shown = patterns.Select((g, i) => (g.Key, Text: texts[i])).ToDictionary(p => p.Key, p => p.Text);
         var result = rows.Select(r => Row(r.Info, shown[TextKey(r)])).ToList();
         return (result, assessed is null ? null : new Dictionary<OccurrenceRow, Assessment>(
@@ -588,10 +588,10 @@ public sealed class FailedInsightsService : IFailedInsightsQuery
     /// The pattern of each row of an occurrence page. A page shows single failures, so for a caller
     /// without PiiReader each one's stored text is scrubbed with its own event's values.
     /// </summary>
-    private async Task<IReadOnlyList<string>> PatternsForCallerAsync(IReadOnlyList<OccurrenceRow> page)
+    private async Task<IReadOnlyList<string>> PatternsForCallerAsync(IReadOnlyList<OccurrenceRow> page, CancellationToken cancellationToken)
     {
         if (await _authorization.CanReadPiiAsync().ConfigureAwait(false)) return page.Select(r => r.Pattern).ToList();
-        var texts = await _redaction.ScrubErrorTextsAsync(page.Select(r => (Subject(r), r.Info.ErrorText)).ToList(), _events).ConfigureAwait(false);
+        var texts = await _redaction.ScrubErrorTextsAsync(page.Select(r => (Subject(r), r.Info.ErrorText)).ToList(), _events, cancellationToken).ConfigureAwait(false);
         return texts.Select(ErrorPatternNormalizer.Normalize).ToList();
     }
 

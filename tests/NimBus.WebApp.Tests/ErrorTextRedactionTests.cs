@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.ApplicationInsights.DataContracts;
 using Microsoft.AspNetCore.Http;
@@ -266,8 +267,9 @@ public class ErrorTextRedactionTests
     {
         var h = await Harness.CreateAsync(pii: false);
         await h.SeedAsync("evt-parked", false, h.Store.UploadFailedMessage, payload: null);
-        await h.Store.StoreMessage(Harness.Message("evt-parked", "parked", Msg.MessageType.PendingHandoffResponse, DateTime.UtcNow, null));
-        await h.Store.StoreMessage(Harness.Message("evt-parked", "result", Msg.MessageType.ResolutionResponse, DateTime.UtcNow, null, payload: "record-42"));
+        var start = DateTime.UtcNow.AddMinutes(-5);
+        await h.Store.StoreMessage(Harness.Message("evt-parked", "parked", Msg.MessageType.PendingHandoffResponse, start, null));
+        await h.Store.StoreMessage(Harness.Message("evt-parked", "result", Msg.MessageType.ResolutionResponse, start.AddMinutes(1), null, payload: "record-42"));
 
         var result = (await h.Events.GetEventIdAsync("evt-parked", Endpoint)).Value!;
 
@@ -330,6 +332,52 @@ public class ErrorTextRedactionTests
         Assert.AreEqual("Patient *** has no address", scrubbed[0]);
         Assert.AreEqual(ErrorTextScrubber.UnverifiedMarker, scrubbed[^1]);
     }
+
+    [TestMethod]
+    [DataRow("overview", false)]
+    [DataRow("overview", true)]
+    [DataRow("worklist", false)]
+    [DataRow("occurrence page", false)]
+    public async Task A_cancelled_insights_request_reads_no_later_batch(string surface, bool firstReadHangs)
+    {
+        const int batch = 8;
+        var h = await Harness.CreateAsync(pii: false);
+        var start = DateTime.UtcNow.AddMinutes(-20);
+        for (var i = 0; i < 2 * batch; i++)
+            await h.Store.StoreMessage(Harness.Message($"evt-{i}", "error", Msg.MessageType.ErrorResponse, start.AddSeconds(i), new Msg.ErrorContent { ErrorText = $"Rejected by {(char)('A' + i)}" }));
+        Task Read(CancellationToken token) => surface switch
+        {
+            "overview" => h.Insights.GetOverviewAsync(h.Overview, token),
+            "worklist" => h.Insights.GetOccurrencesForEndpointsAsync(Api.Period._1d, [Endpoint], token),
+            _ => h.InsightsWithCauses.GetOccurrencesAsync(h.Page(Api.InsightsPerspective.Cause, FailedInsightsService.NotAnalyzed), token),
+        };
+        h.Store.HistoryReads = 0;
+        await Read(CancellationToken.None);
+        // The page reads its own ten events after those of the patterns.
+        var before = surface == "occurrence page" ? h.Store.HistoryReads - 10 : 0;
+        Assert.IsTrue(h.Store.HistoryReads > before + batch, "One batch would not show it.");
+        h.Store.HistoryReads = 0;
+        using var cancellation = new CancellationTokenSource();
+        h.Store.OnHistoryRead = () =>
+        {
+            if (h.Store.HistoryReads != before + 1) return Task.CompletedTask;
+            cancellation.Cancel();
+            return firstReadHangs ? new TaskCompletionSource().Task : Task.CompletedTask;
+        };
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => Read(cancellation.Token).WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.AreEqual(before + batch, h.Store.HistoryReads);
+    }
+
+    [TestMethod]
+    [DataRow("9007199254740992", "Order 9007199254740993 failed", "Order 9007199254740993 failed", DisplayName = "another whole number that rounds to the same double")]
+    [DataRow("9007199254740992", "Order 9007199254740992 failed", "Order *** failed", DisplayName = "the same whole number")]
+    [DataRow("9007199254740993", "Order 9.007199254740992E+15 failed", "Order *** failed", DisplayName = "the whole number written as a double")]
+    [DataRow("1.2345678901234567E+19", "Order 12345678901234567890 failed", "Order *** failed", DisplayName = "a whole number the payload held as a double")]
+    [DataRow("0.12345678901234568", "Rate 0.1234567890123456789 failed", "Rate *** failed", DisplayName = "a fraction with more digits than a double keeps")]
+    public void Only_an_equal_number_is_replaced(string value, string text, string expected)
+        => Assert.AreEqual(expected, new ErrorTextScrubber(NullEventJsonMasker.Instance, null).ScrubText(text, [value]));
 
     [TestMethod]
     [DataRow("{\"detail\":\"Jane\\u0020Roe\"}", "{\"detail\":\"***\"}", DisplayName = "escaped in a JSON body")]
@@ -417,9 +465,10 @@ public class ErrorTextRedactionTests
     public async Task A_worklist_row_shows_the_newest_text_of_its_own_endpoint()
     {
         var h = await Harness.CreateAsync(pii: false);
-        foreach (var (endpoint, eventId, name) in new[] { ("ErpEndpoint", "evt-old", "Bo Berg"), ("ErpEndpoint", "evt-b", "Ann Lee"), (Endpoint, "evt-a", "Bo Berg") })
+        var start = DateTime.UtcNow.AddMinutes(-5);
+        foreach (var (endpoint, eventId, name, minute) in new[] { ("ErpEndpoint", "evt-old", "Bo Berg", 0), ("ErpEndpoint", "evt-b", "Ann Lee", 1), (Endpoint, "evt-a", "Bo Berg", 2) })
         {
-            var failed = Harness.Message(eventId, "error", Msg.MessageType.ErrorResponse, DateTime.UtcNow.AddMinutes(-5),
+            var failed = Harness.Message(eventId, "error", Msg.MessageType.ErrorResponse, start.AddMinutes(minute),
                 new Msg.ErrorContent { ErrorText = "Duplicate of Ann Lee" }, payload: $"{{\"Name\":\"{name}\"}}");
             failed.EndpointId = endpoint;
             await h.Store.StoreMessage(failed);
@@ -550,7 +599,8 @@ public class ErrorTextRedactionTests
     [DataRow(false)]
     public void The_payloads_of_a_history_are_read_once_for_all_its_messages(bool readable)
     {
-        var history = Enumerable.Range(0, 5).Select(i => Harness.Message(FailedId, $"error-{i}", Msg.MessageType.ErrorResponse, DateTime.UtcNow, null)).ToList();
+        var start = DateTime.UtcNow.AddMinutes(-5);
+        var history = Enumerable.Range(0, 5).Select(i => Harness.Message(FailedId, $"error-{i}", Msg.MessageType.ErrorResponse, start.AddSeconds(i), null)).ToList();
         var messages = history.Select(_ => new Api.Message
         {
             EndpointId = Endpoint,
@@ -689,10 +739,12 @@ public class ErrorTextRedactionTests
     {
         public int HistoryReads { get; set; }
         public bool FailHistory { get; set; }
+        public Func<Task>? OnHistoryRead { get; set; }
 
         async Task<IEnumerable<MessageEntity>> IMessageTrackingStore.GetEventHistory(string eventId)
         {
             HistoryReads++;
+            if (OnHistoryRead is { } onRead) await onRead();
             return FailHistory ? throw new InvalidOperationException("store down") : await GetEventHistory(eventId);
         }
     }
