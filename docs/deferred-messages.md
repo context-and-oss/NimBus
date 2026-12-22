@@ -344,9 +344,11 @@ Service Bus defer API and recorded their sequence numbers in session state
 chain. v4.0.0 removed that drain:
 
 - Stored session state still has the `DeferredSequenceNumbers` member. NimBus keeps the
-  numbers when it rewrites the state, the WebApp counts them (`legacyDeferredCount`) and an
-  edit in **Session state** may contain them, but they no longer block the session. The
-  `SessionState` class has no public property for them; v6.0.0 removed it.
+  numbers when it rewrites the state while handling messages, and so does an edit in
+  **Session state** that leaves the member in. **Reprocess deferred**, a session purge and a
+  reset to empty clear them on purpose. The WebApp counts the numbers
+  (`legacyDeferredCount`), but they no longer block the session. The `SessionState` class
+  has no public property for them; v6.0.0 removed it.
 - An incoming `ContinuationRequest` is logged and completed without processing.
 - A namespace that ever used the old defer API should drain any legacy Service Bus
   deferred messages with the `nb` CLI before upgrading.
