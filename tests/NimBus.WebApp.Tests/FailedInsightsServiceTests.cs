@@ -629,7 +629,7 @@ public sealed partial class FailedInsightsServiceTests
         }).StartAsync();
         using var client = host.GetTestServer().CreateClient();
 
-        using var response = await client.GetAsync($"/api/metrics/failed-insights?period=1d&from={From:O}&to={To:O}&endpointId=orders&refresh=true");
+        using var response = await client.GetAsync($"/api/v1/metrics/failed-insights?period=1d&from={From:O}&to={To:O}&endpointId=orders&refresh=true");
 
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());

@@ -10,7 +10,7 @@ namespace NimBus.SDK.EventHandlers;
 /// consumer-side counterpart of <see cref="DelegateEventJsonHandler"/> for the Agent
 /// Zone: when an agent-targeted event arrives, the subscriber records it pending, blocks the
 /// session, and completes the Service Bus message so an external agent can pull it later via
-/// REST (<c>/api/agent/receive</c>) and settle it (<c>/settle</c>). No Service Bus lock is held.
+/// REST (<c>/api/v1/agent/receive</c>) and settle it (<c>/settle</c>). No Service Bus lock is held.
 /// </summary>
 /// <remarks>
 /// Reuses the existing pending-handoff plumbing 100%: it constructs an

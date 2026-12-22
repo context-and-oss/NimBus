@@ -465,17 +465,17 @@ public class McpAccessSettingsTests
         using var host = await CreateApiHostAsync(new InMemoryMessageStore(), audit, owner: false);
         var client = host.GetTestClient();
 
-        using var get = await client.GetAsync("/api/admin/mcp/settings");
+        using var get = await client.GetAsync("/api/v1/admin/mcp/settings");
         Assert.AreEqual(HttpStatusCode.Forbidden, get.StatusCode);
 
         // Without a token the antiforgery filter refuses before the Owner check: nothing to audit.
-        using (var unsigned = await client.PutAsJsonAsync("/api/admin/mcp/settings", new { settings = new { enabled = false } }))
+        using (var unsigned = await client.PutAsJsonAsync("/api/v1/admin/mcp/settings", new { settings = new { enabled = false } }))
             Assert.AreEqual(HttpStatusCode.BadRequest, unsigned.StatusCode);
         Assert.AreEqual(0, audit.Rows.Count);
 
         // A non-Owner with a valid token reaches the Owner check, which refuses and audits.
         var token = await GetStateAsync(client, TokenRoute);
-        using var put = await SendAsync(client, HttpMethod.Put, "/api/admin/mcp/settings", token,
+        using var put = await SendAsync(client, HttpMethod.Put, "/api/v1/admin/mcp/settings", token,
             new JsonObject { ["settings"] = new JsonObject { ["enabled"] = false } });
         Assert.AreEqual(HttpStatusCode.Forbidden, put.StatusCode);
         Assert.IsTrue(audit.Rows.Single() is { Type: MessageAuditType.UpdateMcpSettings, Denied: true });
@@ -500,11 +500,11 @@ public class McpAccessSettingsTests
         settings["endpoints"]!["hidden"] = new JsonArray("payrollendpoint");
 
         // No antiforgery header: refused by [AutoValidateAntiforgeryToken], nothing saved.
-        using (var missing = await client.PutAsJsonAsync("/api/admin/mcp/settings", new { revision = (string?)null, settings, confirmWidening = false }))
+        using (var missing = await client.PutAsJsonAsync("/api/v1/admin/mcp/settings", new { revision = (string?)null, settings, confirmWidening = false }))
             Assert.AreEqual(HttpStatusCode.BadRequest, missing.StatusCode);
         Assert.IsNull((await store.GetMcpAccessSettings()).Revision);
 
-        using var saved = await SendAsync(client, HttpMethod.Put, "/api/admin/mcp/settings", state,
+        using var saved = await SendAsync(client, HttpMethod.Put, "/api/v1/admin/mcp/settings", state,
             new JsonObject { ["revision"] = null, ["settings"] = settings, ["confirmWidening"] = false });
         Assert.AreEqual(HttpStatusCode.OK, saved.StatusCode, await saved.Content.ReadAsStringAsync());
         var stored = await store.GetMcpAccessSettings();
@@ -517,7 +517,7 @@ public class McpAccessSettingsTests
         StringAssert.Contains(row.Data, "Hide PayrollEndpoint from agents", StringComparison.Ordinal);
 
         // The same body again carries a revision that is now stale.
-        using var stale = await SendAsync(client, HttpMethod.Put, "/api/admin/mcp/settings", state,
+        using var stale = await SendAsync(client, HttpMethod.Put, "/api/v1/admin/mcp/settings", state,
             new JsonObject { ["revision"] = null, ["settings"] = settings.DeepClone(), ["confirmWidening"] = false });
         Assert.AreEqual(HttpStatusCode.Conflict, stale.StatusCode);
     }
@@ -535,7 +535,7 @@ public class McpAccessSettingsTests
         var settings = state["saved"]!.DeepClone();
         settings["capabilities"]!["skip"] = true;
 
-        using var response = await SendAsync(client, HttpMethod.Put, "/api/admin/mcp/settings", state,
+        using var response = await SendAsync(client, HttpMethod.Put, "/api/v1/admin/mcp/settings", state,
             new JsonObject { ["revision"] = seeded.Revision, ["settings"] = settings, ["confirmWidening"] = false });
 
         Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
@@ -572,7 +572,7 @@ public class McpAccessSettingsTests
         var settings = state["saved"]!.DeepClone();
         settings["capabilities"]!["setupEndpoints"] = true;
 
-        using (var unconfirmed = await SendAsync(client, HttpMethod.Put, "/api/admin/mcp/settings", state,
+        using (var unconfirmed = await SendAsync(client, HttpMethod.Put, "/api/v1/admin/mcp/settings", state,
             new JsonObject { ["revision"] = null, ["settings"] = settings.DeepClone(), ["confirmWidening"] = false }))
         {
             Assert.AreEqual(HttpStatusCode.BadRequest, unconfirmed.StatusCode);
@@ -583,7 +583,7 @@ public class McpAccessSettingsTests
 
         Assert.IsFalse((await store.GetMcpAccessSettings()).Capabilities.SetupEndpoints);
 
-        using var saved = await SendAsync(client, HttpMethod.Put, "/api/admin/mcp/settings", state,
+        using var saved = await SendAsync(client, HttpMethod.Put, "/api/v1/admin/mcp/settings", state,
             new JsonObject { ["revision"] = null, ["settings"] = settings, ["confirmWidening"] = true });
         Assert.AreEqual(HttpStatusCode.OK, saved.StatusCode, await saved.Content.ReadAsStringAsync());
         Assert.IsTrue((await store.GetMcpAccessSettings()).Capabilities.SetupEndpoints);
@@ -626,7 +626,7 @@ public class McpAccessSettingsTests
         var legacyPut = state["saved"]!.DeepClone();
         legacyPut["capabilities"]!.AsObject().Remove("readConfiguration");
         legacyPut["capabilities"]!["report"] = false;
-        using (var savedLegacy = await SendAsync(client, HttpMethod.Put, "/api/admin/mcp/settings", state,
+        using (var savedLegacy = await SendAsync(client, HttpMethod.Put, "/api/v1/admin/mcp/settings", state,
             new JsonObject { ["revision"] = null, ["settings"] = legacyPut, ["confirmWidening"] = false }))
         {
             Assert.AreEqual(HttpStatusCode.OK, savedLegacy.StatusCode, await savedLegacy.Content.ReadAsStringAsync());
@@ -637,7 +637,7 @@ public class McpAccessSettingsTests
         state = await GetStateAsync(client);
         var turnOff = state["saved"]!.DeepClone();
         turnOff["capabilities"]!["readConfiguration"] = false;
-        using (var savedOff = await SendAsync(client, HttpMethod.Put, "/api/admin/mcp/settings", state,
+        using (var savedOff = await SendAsync(client, HttpMethod.Put, "/api/v1/admin/mcp/settings", state,
             new JsonObject { ["revision"] = state["saved"]!["revision"]!.GetValue<string>(), ["settings"] = turnOff, ["confirmWidening"] = false }))
         {
             Assert.AreEqual(HttpStatusCode.OK, savedOff.StatusCode, await savedOff.Content.ReadAsStringAsync());
@@ -648,7 +648,7 @@ public class McpAccessSettingsTests
         state = await GetStateAsync(client);
         var turnOn = state["saved"]!.DeepClone();
         turnOn["capabilities"]!["readConfiguration"] = true;
-        using (var unconfirmed = await SendAsync(client, HttpMethod.Put, "/api/admin/mcp/settings", state,
+        using (var unconfirmed = await SendAsync(client, HttpMethod.Put, "/api/v1/admin/mcp/settings", state,
             new JsonObject { ["revision"] = state["saved"]!["revision"]!.GetValue<string>(), ["settings"] = turnOn.DeepClone(), ["confirmWidening"] = false }))
         {
             Assert.AreEqual(HttpStatusCode.BadRequest, unconfirmed.StatusCode);
@@ -657,7 +657,7 @@ public class McpAccessSettingsTests
             Assert.IsTrue(problem["changes"]!.AsArray().Any(c => c!["text"]!.GetValue<string>() == "Allow reading configuration" && c["widens"]!.GetValue<bool>()));
         }
 
-        using (var confirmed = await SendAsync(client, HttpMethod.Put, "/api/admin/mcp/settings", state,
+        using (var confirmed = await SendAsync(client, HttpMethod.Put, "/api/v1/admin/mcp/settings", state,
             new JsonObject { ["revision"] = state["saved"]!["revision"]!.GetValue<string>(), ["settings"] = turnOn, ["confirmWidening"] = true }))
         {
             Assert.AreEqual(HttpStatusCode.OK, confirmed.StatusCode, await confirmed.Content.ReadAsStringAsync());
@@ -674,7 +674,7 @@ public class McpAccessSettingsTests
         var client = host.GetTestClient();
         var state = await GetStateAsync(client);
 
-        using var response = await SendAsync(client, HttpMethod.Post, "/api/admin/mcp/turn-off", state, null);
+        using var response = await SendAsync(client, HttpMethod.Post, "/api/v1/admin/mcp/turn-off", state, null);
 
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
         Assert.IsFalse((await store.GetMcpAccessSettings()).Enabled);
@@ -744,7 +744,7 @@ public class McpAccessSettingsTests
         return (new McpAccessSettingsService(store, new TestCatalog(), options, TimeProvider.System, [provider]), store, provider);
     }
 
-    private static async Task<JsonNode> GetStateAsync(HttpClient client, string url = "/api/admin/mcp/settings")
+    private static async Task<JsonNode> GetStateAsync(HttpClient client, string url = "/api/v1/admin/mcp/settings")
     {
         using var response = await client.GetAsync(url);
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);

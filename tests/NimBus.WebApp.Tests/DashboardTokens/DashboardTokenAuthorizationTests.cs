@@ -111,9 +111,9 @@ public class DashboardTokenAuthorizationTests
     }
 
     [TestMethod]
-    [DataRow("/api/monitor/feed/status")]
-    [DataRow("/api/monitor/feed/metrics")]
-    [DataRow("/api/monitor/feed/history")]
+    [DataRow("/api/v1/monitor/feed/status")]
+    [DataRow("/api/v1/monitor/feed/metrics")]
+    [DataRow("/api/v1/monitor/feed/history")]
     public async Task A_token_reaches_the_feed(string path)
     {
         using var response = await SendAsync(HttpMethod.Get, path, token: _token);
@@ -122,16 +122,16 @@ public class DashboardTokenAuthorizationTests
     }
 
     [TestMethod]
-    [DataRow("GET", "/api/me")]
-    [DataRow("GET", "/api/monitor/acknowledgements")]
-    [DataRow("PUT", "/api/monitor/acknowledgements/Billing")]
-    [DataRow("DELETE", "/api/monitor/acknowledgements/Billing")]
-    [DataRow("GET", "/api/metrics/overview?period=1h")]
-    [DataRow("GET", "/api/heartbeat/page")]
-    [DataRow("POST", "/api/endpoint/status/count")]
-    [DataRow("GET", "/api/admin/dashboard-tokens")]
-    [DataRow("POST", "/api/admin/dashboard-tokens")]
-    [DataRow("GET", "/api/admin/agent-keys")]
+    [DataRow("GET", "/api/v1/me")]
+    [DataRow("GET", "/api/v1/monitor/acknowledgements")]
+    [DataRow("PUT", "/api/v1/monitor/acknowledgements/Billing")]
+    [DataRow("DELETE", "/api/v1/monitor/acknowledgements/Billing")]
+    [DataRow("GET", "/api/v1/metrics/overview?period=1h")]
+    [DataRow("GET", "/api/v1/heartbeat/page")]
+    [DataRow("POST", "/api/v1/endpoint/status/count")]
+    [DataRow("GET", "/api/v1/admin/dashboard-tokens")]
+    [DataRow("POST", "/api/v1/admin/dashboard-tokens")]
+    [DataRow("GET", "/api/v1/admin/agent-keys")]
     public async Task A_token_reaches_nothing_else(string method, string path)
     {
         using var response = await SendAsync(new HttpMethod(method), path, token: _token);
@@ -142,7 +142,7 @@ public class DashboardTokenAuthorizationTests
     [TestMethod]
     public async Task A_signed_in_person_reaches_the_feed()
     {
-        using var response = await SendAsync(HttpMethod.Get, "/api/monitor/feed/status", signedIn: true);
+        using var response = await SendAsync(HttpMethod.Get, "/api/v1/monitor/feed/status", signedIn: true);
 
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
     }
@@ -150,7 +150,7 @@ public class DashboardTokenAuthorizationTests
     [TestMethod]
     public async Task No_token_and_no_sign_in_is_refused()
     {
-        using var response = await SendAsync(HttpMethod.Get, "/api/monitor/feed/status");
+        using var response = await SendAsync(HttpMethod.Get, "/api/v1/monitor/feed/status");
 
         Assert.AreEqual(HttpStatusCode.Unauthorized, response.StatusCode);
     }
@@ -160,7 +160,7 @@ public class DashboardTokenAuthorizationTests
     {
         foreach (var token in new[] { SecretTokenFormat.Generate(DashboardTokenDefaults.Prefix).Value, _revokedToken, _expiredToken, "nbdt_not-a-token" })
         {
-            using var response = await SendAsync(HttpMethod.Get, "/api/monitor/feed/status", token: token);
+            using var response = await SendAsync(HttpMethod.Get, "/api/v1/monitor/feed/status", token: token);
             Assert.AreEqual(HttpStatusCode.Unauthorized, response.StatusCode);
         }
     }

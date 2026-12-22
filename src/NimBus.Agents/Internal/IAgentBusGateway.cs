@@ -1,6 +1,6 @@
 namespace NimBus.Agents.Internal;
 
-/// <summary>Typed wrapper over the NimBus <c>/api/agent/*</c> REST surface.</summary>
+/// <summary>Typed wrapper over the NimBus <c>/api/v1/agent/*</c> REST surface.</summary>
 internal interface IAgentBusGateway
 {
     /// <summary>Registers the agent's interest in <paramref name="eventTypeId"/> for server-side filtering.</summary>

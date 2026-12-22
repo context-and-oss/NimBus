@@ -9,7 +9,7 @@ import {
 } from "../test-utils/stub-app-status";
 
 // AC4: after signing in, the sidebar must still show the environment badge.
-// useAccess swallows its own failure and SidebarUserFooter's /api/auth/me is
+// useAccess swallows its own failure and SidebarUserFooter's /api/v1/auth/me is
 // answered `{}` by the routed stub, so no extra mock is needed.
 describe("Sidebar environment badge", () => {
   beforeEach(() => {

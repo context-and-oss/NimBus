@@ -46,7 +46,7 @@ export interface FeatureStatus {
   quick?: QuickAction;
 }
 
-/** The fields of GET /api/admin/failure-intelligence a row needs. */
+/** The fields of GET /api/v1/admin/failure-intelligence a row needs. */
 export interface FiSummary {
   active: { enabled: boolean; includeEventPayload: boolean };
   restartRequired: boolean;

@@ -26,7 +26,7 @@ public class HttpEndpointStateChangeNotifierTests
         Assert.AreEqual(HttpMethod.Post, handler.Method);
         // AbsoluteUri preserves the wire-form escaping (ToString() decodes it for display).
         Assert.AreEqual(
-            "http://webapp.local/api/storagehook/cosmos/Crm%20Endpoint",
+            "http://webapp.local/api/v1/storagehook/cosmos/Crm%20Endpoint",
             handler.RequestUri!.AbsoluteUri);
     }
 
@@ -88,7 +88,7 @@ public class HttpEndpointStateChangeNotifierTests
 
         Assert.AreEqual(HttpMethod.Post, handler.Method);
         Assert.AreEqual(
-            "http://webapp.local/api/storagehook/heartbeat/Crm%20Endpoint",
+            "http://webapp.local/api/v1/storagehook/heartbeat/Crm%20Endpoint",
             handler.RequestUri!.AbsoluteUri);
         Assert.AreEqual("s3cret", handler.WebhookKey);
     }
@@ -104,7 +104,7 @@ public class HttpEndpointStateChangeNotifierTests
 
         Assert.AreEqual(HttpMethod.Post, handler.Method);
         Assert.AreEqual(
-            "http://webapp.local/api/storagehook/servicehealth/Resolver",
+            "http://webapp.local/api/v1/storagehook/servicehealth/Resolver",
             handler.RequestUri!.AbsoluteUri);
         Assert.AreEqual("s3cret", handler.WebhookKey);
     }

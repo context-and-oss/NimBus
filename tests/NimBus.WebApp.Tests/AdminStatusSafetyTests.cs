@@ -70,7 +70,7 @@ public sealed class AdminStatusSafetyTests
         using var host = await CreateHost(store);
         using var request = new HttpRequestMessage(
             HttpMethod.Post,
-            $"/api/admin/endpoint/{EndpointId}/{operation}")
+            $"/api/v1/admin/endpoint/{EndpointId}/{operation}")
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json"),
         };
@@ -93,7 +93,7 @@ public sealed class AdminStatusSafetyTests
         using var host = await CreateHost(store, skip.Sut);
         using var request = new HttpRequestMessage(
             HttpMethod.Post,
-            $"/api/admin/endpoint/{EndpointId}/skip")
+            $"/api/v1/admin/endpoint/{EndpointId}/skip")
         {
             Content = new StringContent(
                 "{\"statuses\":[\"Failed\"]}",

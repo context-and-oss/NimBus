@@ -46,7 +46,7 @@ function StatusBadge({ status }: { status?: FeatureStatus }) {
  * Opt-in capabilities as a workspace: one chip per feature
  * with its live state, and the chosen feature's settings below, at
  * /Settings/:feature?tab=:tab. /Settings alone shows the first feature. Site
- * Owner only, like every /api/admin/* call the chips and settings make.
+ * Owner only, like every /api/v1/admin/* call the chips and settings make.
  */
 export default function Settings() {
   const { feature } = useParams();

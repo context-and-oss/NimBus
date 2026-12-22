@@ -10,7 +10,6 @@ using NimBus.WebApp.Controllers;
 using NimBus.WebApp.Controllers.ApiContract;
 using NimBus.WebApp.RateLimiting;
 using NimBus.WebApp.Problems;
-using NimBus.WebApp.Versioning;
 using NimBus.WebApp.Cors;
 using System.Text.Json.Serialization;
 using NimBus.Management.ServiceBus;
@@ -59,9 +58,6 @@ public partial class Startup
 
         // Every /api error result becomes an RFC 7807 problem (see Problems/).
         services.AddNimBusApiProblemDetails();
-
-        // Every API route at /api/v1/… plus its deprecated unversioned alias (see Versioning/).
-        services.AddNimBusApiVersioning();
 
         // Browser callers on the origins in Cors:AllowedOrigins may call /api; none by default.
         services.AddNimBusApiCors(Configuration, Env);

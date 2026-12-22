@@ -10,10 +10,7 @@ namespace NimBus.Agents.Internal;
 /// discovery and whose default headers carry the agent identity (<c>X-Agent-Id</c>). All bodies
 /// are camelCase JSON (Newtonsoft) to match the API contract.
 /// <para>
-/// It calls the unversioned <c>/api/agent/*</c> routes on purpose: they are deprecated in
-/// favour of <c>/api/v1/agent/*</c>, but a WebApp older than API 1.0.0 serves only them, and
-/// this client must keep working against those. Move to <c>/api/v1</c> in the next major, when
-/// the unversioned routes are removed.
+/// It calls <c>/api/v1/agent/*</c>, which a WebApp serves from NimBus 4.12.0 on.
 /// </para>
 /// </summary>
 internal sealed class RestAgentBusGateway : IAgentBusGateway
@@ -24,14 +21,14 @@ internal sealed class RestAgentBusGateway : IAgentBusGateway
 
     public async Task SubscribeAsync(string eventTypeId, CancellationToken ct)
     {
-        using var response = await _http.PostAsync("/api/agent/subscribe", JsonBody(new { eventTypeId }), ct).ConfigureAwait(false);
+        using var response = await _http.PostAsync("/api/v1/agent/subscribe", JsonBody(new { eventTypeId }), ct).ConfigureAwait(false);
         await EnsureSuccessAsync(response, $"Subscribe to '{eventTypeId}'", ct).ConfigureAwait(false);
     }
 
     public async Task DefineEventTypeAsync(string eventTypeId, string jsonSchema, string? name, string? description, string? sessionKeyPath, CancellationToken ct)
     {
         using var response = await _http.PostAsync(
-            "/api/agent/event-types",
+            "/api/v1/agent/event-types",
             JsonBody(new { eventTypeId, jsonSchema, name, description, sessionKeyPath }),
             ct).ConfigureAwait(false);
 
@@ -54,7 +51,7 @@ internal sealed class RestAgentBusGateway : IAgentBusGateway
 
     public async Task<AgentReceivedMessage?> ReceiveAsync(string? eventTypeId, int waitSeconds, CancellationToken ct)
     {
-        var query = $"/api/agent/receive?waitSeconds={waitSeconds}";
+        var query = $"/api/v1/agent/receive?waitSeconds={waitSeconds}";
         if (!string.IsNullOrWhiteSpace(eventTypeId))
             query += $"&eventTypeId={Uri.EscapeDataString(eventTypeId)}";
 
@@ -74,7 +71,7 @@ internal sealed class RestAgentBusGateway : IAgentBusGateway
     public async Task PublishAsync(string eventTypeId, string payloadJson, string? sessionId, CancellationToken ct)
     {
         using var response = await _http.PostAsync(
-            "/api/agent/publish",
+            "/api/v1/agent/publish",
             JsonBody(new { eventTypeId, payload = payloadJson, sessionId }),
             ct).ConfigureAwait(false);
         await EnsureSuccessAsync(response, $"Publish '{eventTypeId}'", ct).ConfigureAwait(false);
@@ -99,7 +96,7 @@ internal sealed class RestAgentBusGateway : IAgentBusGateway
             errorType,
         };
 
-        using var response = await _http.PostAsync("/api/agent/settle", JsonBody(body), ct).ConfigureAwait(false);
+        using var response = await _http.PostAsync("/api/v1/agent/settle", JsonBody(body), ct).ConfigureAwait(false);
         await EnsureSuccessAsync(response, $"Settle '{coordinates.EventId}' ({(success ? "complete" : "fail")})", ct).ConfigureAwait(false);
     }
 

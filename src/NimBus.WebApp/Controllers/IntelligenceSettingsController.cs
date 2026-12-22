@@ -14,7 +14,7 @@ namespace NimBus.WebApp.Controllers;
 [ApiController]
 [Authorize]
 [ApiExplorerSettings(IgnoreApi = true)]
-[Route("api/admin/failure-intelligence")]
+[Route("api/v1/admin/failure-intelligence")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed partial class IntelligenceSettingsController : ControllerBase
 {

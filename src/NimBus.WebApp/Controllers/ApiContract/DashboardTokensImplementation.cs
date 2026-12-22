@@ -10,7 +10,7 @@ using Api = NimBus.WebApp.ManagementApi;
 namespace NimBus.WebApp.Controllers.ApiContract;
 
 /// <summary>
-/// Settings → Dashboard tokens API. Site Owner only, like every other <c>/api/admin/*</c>
+/// Settings → Dashboard tokens API. Site Owner only, like every other <c>/api/v1/admin/*</c>
 /// operation. Writes are always audited, never with the token itself; their <c>X-NimBus-CSRF</c>
 /// antiforgery token is checked by <c>[AutoValidateAntiforgeryToken]</c> on the generated
 /// controller before they get here.

@@ -59,7 +59,7 @@ public class CoalescingEndpointStateChangeNotifierTests
         }
 
         await notifier.WhenSendsCompleteAsync().WaitAsync(Guard);
-        Assert.AreEqual($"/api/storagehook/cosmos/{Endpoint}", handler.RequestUri?.AbsolutePath);
+        Assert.AreEqual($"/api/v1/storagehook/cosmos/{Endpoint}", handler.RequestUri?.AbsolutePath);
     }
 
     [TestMethod]

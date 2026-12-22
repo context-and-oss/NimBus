@@ -73,7 +73,7 @@ describe("AuditListing", () => {
     });
     const request = clientMocks.postAuditsSearch.mock.calls[0][0];
     expect(request.filter.eventId).toBe("evt-1");
-    // Not merely a filter: /api/audits/search demands site Owner when no
+    // Not merely a filter: /api/v1/audits/search demands site Owner when no
     // endpoint is supplied, so omitting it would lock the tab to admins.
     expect(request.filter.endpointId).toBe("BillingEndpoint");
     expect(request.maxItemCount).toBe(30);

@@ -18,7 +18,6 @@ using NimBus.WebApp.Constants;
 using NimBus.WebApp.Hubs;
 using NimBus.WebApp.ManagementApi;
 using NimBus.WebApp.RateLimiting;
-using NimBus.WebApp.Versioning;
 
 namespace NimBus.WebApp.Tests;
 
@@ -61,7 +60,7 @@ public class RateLimitEndpointMetadataTests
     public void Agent_receive_is_the_only_endpoint_on_the_receive_policy()
     {
         CollectionAssert.AreEquivalent(
-            new[] { "GET api/v1/agent/receive", "GET api/agent/receive" },
+            new[] { "GET api/v1/agent/receive" },
             Routes(RateLimitPolicyNames.AgentReceive),
             "The concurrency limiter must bind to exactly the long-poll receive endpoint.");
     }
@@ -80,11 +79,7 @@ public class RateLimitEndpointMetadataTests
     public void Search_policy_binds_to_both_search_endpoints()
     {
         CollectionAssert.AreEquivalent(
-            new[]
-            {
-                "POST api/v1/messages/search", "POST api/v1/audits/search",
-                "POST api/messages/search", "POST api/audits/search",
-            },
+            new[] { "POST api/v1/messages/search", "POST api/v1/audits/search" },
             Routes(RateLimitPolicyNames.Search));
     }
 
@@ -92,7 +87,7 @@ public class RateLimitEndpointMetadataTests
     public void The_alert_rule_preview_has_its_own_tighter_policy()
     {
         CollectionAssert.AreEquivalent(
-            new[] { "POST api/v1/endpoint/{endpointId}/alert-rules/preview", "POST api/endpoint/{endpointId}/alert-rules/preview" },
+            new[] { "POST api/v1/endpoint/{endpointId}/alert-rules/preview" },
             Routes(RateLimitPolicyNames.AlertRulePreview));
         Assert.AreEqual(10, new RateLimitOptions().AlertRulePreview.PermitLimit);
     }
@@ -116,30 +111,27 @@ public class RateLimitEndpointMetadataTests
 
     private static bool IsSettingsRead(string method, string route)
         => method == "GET"
-           && SettingsReads.Any(read =>
-               string.Equals(route, "api/" + read, StringComparison.OrdinalIgnoreCase)
-               || string.Equals(route, "api/v1/" + read, StringComparison.OrdinalIgnoreCase));
+           && SettingsReads.Any(read => string.Equals(route, "api/v1/" + read, StringComparison.OrdinalIgnoreCase));
 
     [TestMethod]
     public void Admin_policy_covers_every_api_admin_route_except_the_settings_reads()
     {
         var onPolicy = Routes(RateLimitPolicyNames.Admin);
         var underAdminPrefix = _endpoints
-            .Where(e => e.Route.StartsWith("api/admin/", StringComparison.OrdinalIgnoreCase)
-                        || e.Route.StartsWith("api/v1/admin/", StringComparison.OrdinalIgnoreCase))
+            .Where(e => e.Route.StartsWith("api/v1/admin/", StringComparison.OrdinalIgnoreCase))
             .Where(e => !IsSettingsRead(e.Method, e.Route))
             .Select(e => e.Method + " " + e.Route)
             .ToArray();
 
-        Assert.IsTrue(underAdminPrefix.Length > 0, "No api/admin/* endpoints were discovered — the host wiring is wrong.");
+        Assert.IsTrue(underAdminPrefix.Length > 0, "No api/v1/admin/* endpoints were discovered — the host wiring is wrong.");
 
         // Bidirectional: no admin route outside the controller, and no controller
-        // route outside api/admin/. A future route move breaks this rather than
+        // route outside api/v1/admin/. A future route move breaks this rather than
         // silently widening or narrowing the policy.
         CollectionAssert.AreEquivalent(
             underAdminPrefix,
             onPolicy,
-            "The admin policy must cover exactly the api/admin/* routes other than the settings reads.");
+            "The admin policy must cover exactly the api/v1/admin/* routes other than the settings reads.");
     }
 
     [TestMethod]
@@ -147,8 +139,7 @@ public class RateLimitEndpointMetadataTests
     {
         var reads = _endpoints.Where(e => IsSettingsRead(e.Method, e.Route)).ToArray();
 
-        // Both the versioned route and its unversioned alias, for every read.
-        Assert.AreEqual(SettingsReads.Length * 2, reads.Length, "A settings read is missing from the endpoint data source.");
+        Assert.AreEqual(SettingsReads.Length, reads.Length, "A settings read is missing from the endpoint data source.");
         foreach (var read in reads)
         {
             Assert.IsNull(
@@ -171,7 +162,7 @@ public class RateLimitEndpointMetadataTests
             "GET api/v1/admin/mcp/activity",
             "PUT api/v1/admin/simulation/settings",
             "PUT api/v1/admin/mcp/settings",
-            "PUT api/admin/failure-intelligence",
+            "PUT api/v1/admin/failure-intelligence",
         ];
 
         foreach (var candidate in mustBeLimited)
@@ -181,8 +172,7 @@ public class RateLimitEndpointMetadataTests
 
         var unlimitedWrites = _endpoints
             .Where(e => e.Method != "GET"
-                        && (e.Route.StartsWith("api/admin/", StringComparison.OrdinalIgnoreCase)
-                            || e.Route.StartsWith("api/v1/admin/", StringComparison.OrdinalIgnoreCase))
+                        && e.Route.StartsWith("api/v1/admin/", StringComparison.OrdinalIgnoreCase)
                         && e.Policy != RateLimitPolicyNames.Admin)
             .Select(e => e.Method + " " + e.Route)
             .ToArray();
@@ -206,21 +196,24 @@ public class RateLimitEndpointMetadataTests
     public void Surfaces_that_must_not_be_throttled_carry_no_policy()
     {
         // The routes that must stay unlimited, plus the named negatives. Set equality above implies these, but
-        // spelling them out is what a reviewer reads.
+        // spelling them out is what a reviewer reads. This host maps no fallback; those are checked on
+        // the real pipeline, in AuthorizationSweepTests.
         string[] mustBeFree =
         [
-            "GET api/agent/publish", "POST api/agent/publish",
-            "POST api/agent/settle",
-            "GET api/agent/catalog",
+            "POST api/v1/agent/publish",
+            "POST api/v1/agent/settle",
+            "GET api/v1/agent/catalog",
             "GET account/login",
             "GET account/register", "POST account/register",
             "GET account/forgot-password",
             "GET account/reset-password",
-            "GET api/auth/me",
-            "POST api/auth/logout",
-            "GET api/me",
-            "GET " + AppEndpoints.GridEventHub.TrimStart('/'),
-            "GET /health", "GET /alive", "GET /ready",
+            "GET api/v1/auth/me",
+            "POST api/v1/auth/logout",
+            "GET api/v1/me",
+            // Mapped without a method restriction.
+            "ANY " + AppEndpoints.GridEventHub.TrimStart('/'),
+            "ANY " + AppEndpoints.GridEventHub.TrimStart('/') + "/negotiate",
+            "ANY health", "ANY alive", "ANY ready",
         ];
 
         foreach (var candidate in mustBeFree)
@@ -229,19 +222,12 @@ public class RateLimitEndpointMetadataTests
                 .Where(e => string.Equals(e.Method + " " + e.Route, candidate, StringComparison.OrdinalIgnoreCase))
                 .ToArray();
 
+            // Without this, a route that moved or never existed would count as unthrottled.
+            Assert.IsTrue(matches.Length > 0, $"{candidate} is not routed.");
             foreach (var endpoint in matches)
             {
                 Assert.IsNull(endpoint.Policy, $"{candidate} must not be rate limited, but carries '{endpoint.Policy}'.");
             }
-        }
-
-        // The hub, the health probes and the SPA fallback specifically.
-        foreach (var endpoint in _endpoints.Where(e =>
-                     e.Route.Contains("hubs/gridevents", StringComparison.OrdinalIgnoreCase)
-                     || e.Route is "health" or "alive" or "ready"
-                     || e.Route.Length == 0))
-        {
-            Assert.IsNull(endpoint.Policy, $"'{endpoint.Route}' must stay unthrottled — a real-time client must not consume receive permits.");
         }
     }
 
@@ -274,7 +260,7 @@ public class RateLimitEndpointMetadataTests
         foreach (var endpoint in source.Endpoints)
         {
             var policy = endpoint.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName;
-            var route = endpoint is RouteEndpoint routeEndpoint ? routeEndpoint.RoutePattern.RawText ?? string.Empty : string.Empty;
+            var route = endpoint is RouteEndpoint routeEndpoint ? routeEndpoint.RoutePattern.RawText?.TrimStart('/') ?? string.Empty : string.Empty;
             var methods = endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods;
 
             if (methods is null || methods.Count == 0)
@@ -315,7 +301,6 @@ public class RateLimitEndpointMetadataTests
                     // MVC resolves application parts from the entry assembly,
                     // which under `dotnet test` is the test host — so both parts
                     // must be added explicitly. Production is unaffected.
-                    services.AddNimBusApiVersioning();
                     services.AddControllers()
                         .AddApplicationPart(typeof(ApplicationApiController).Assembly)
                         .AddApplicationPart(typeof(AccountController).Assembly);

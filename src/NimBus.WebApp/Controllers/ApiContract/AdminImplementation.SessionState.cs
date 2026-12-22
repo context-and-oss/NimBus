@@ -11,7 +11,7 @@ using NimBus.WebApp.Services;
 namespace NimBus.WebApp.Controllers.ApiContract;
 
 // Operations → Session state and Clean up session state (plan 2026-11-03). Site Owner only, like
-// every /api/admin/* action. Reads aren't audited; every write is, and a write whose audit row
+// every /api/v1/admin/* action. Reads aren't audited; every write is, and a write whose audit row
 // can't be recorded doesn't happen.
 public partial class AdminImplementation
 {

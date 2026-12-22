@@ -8,7 +8,7 @@ import {
 
 // Module-level cache (mirrors use-current-user): the resolved access rarely
 // changes during a page's lifetime, so every consumer shares one
-// /api/access-control/me round trip. Mutating pages call invalidateAccess()
+// /api/v1/access-control/me round trip. Mutating pages call invalidateAccess()
 // after a grant/revoke so the next consumer refetches.
 let cachedAccess: api.CurrentUserAccessInfo | null | undefined;
 let pendingRequest: Promise<api.CurrentUserAccessInfo | null> | null = null;

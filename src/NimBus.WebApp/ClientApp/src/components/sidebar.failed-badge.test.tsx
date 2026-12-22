@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 // The Failed item carries the unresolved-failure backlog across endpoints, summed from
-// /api/endpoint/status/count. Every other request is answered `{}`.
+// /api/v1/endpoint/status/count. Every other request is answered `{}`.
 const stubFetch = (counts: unknown) => {
   const mock = vi.fn((url: RequestInfo | URL) =>
     Promise.resolve(

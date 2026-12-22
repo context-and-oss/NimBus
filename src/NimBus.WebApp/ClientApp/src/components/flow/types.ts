@@ -144,9 +144,10 @@ export interface ActivityEntry {
 }
 
 /**
- * Counter keys mirror the demo's gauge strip. Seeded from /api/metrics/overview
+ * Counter keys mirror the demo's gauge strip. Seeded from /api/v1/metrics/overview
  * for the selected period; advanced live by derived events (see derive-deltas);
- * reconciled against /api/endpointstatus/all every RECONCILE_MS.
+ * reconciled every RECONCILE_MS against POST /api/v1/endpoint/status/count for the ids
+ * from GET /api/v1/endpoint/endpoints.
  */
 export interface FlowCounters {
   published: number;

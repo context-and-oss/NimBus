@@ -8,7 +8,7 @@ export interface CurrentUser {
 }
 
 // Module-level cache: the signed-in user doesn't change during a page's
-// lifetime, so every consumer shares one /api/auth/me round trip (the same
+// lifetime, so every consumer shares one /api/v1/auth/me round trip (the same
 // plain-fetch endpoint the sidebar footer uses — not part of the NSwag
 // contract). Errors and 404s (identity not wired in) resolve to null.
 let cachedUser: CurrentUser | null | undefined;

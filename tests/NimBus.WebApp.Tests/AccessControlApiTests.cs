@@ -24,7 +24,7 @@ using AccessRole = NimBus.WebApp.Services.AccessRole;
 namespace NimBus.WebApp.Tests;
 
 /// <summary>
-/// The /api/access-control management surface — grant/revoke
+/// The /api/v1/access-control management surface — grant/revoke
 /// round-trips, dedupe semantics, the endpoint piiReader rejection, Owner
 /// gating with access-denied audits, and immediate effect via cache
 /// invalidation.

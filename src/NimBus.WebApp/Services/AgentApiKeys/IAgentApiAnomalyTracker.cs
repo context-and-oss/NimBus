@@ -21,7 +21,7 @@ public static class AgentApiAnomalyReasons
     /// <summary>Agent request was rejected by a rate limiter (HTTP 429).</summary>
     public const string RateLimited = "rate_limited";
 
-    /// <summary>Agent polled <c>/api/agent/receive</c> in a tight empty-receive loop (HTTP 204).</summary>
+    /// <summary>Agent polled <c>/api/v1/agent/receive</c> in a tight empty-receive loop (HTTP 204).</summary>
     public const string RapidEmptyPolls = "rapid_empty_polls";
 }
 
@@ -119,7 +119,7 @@ public interface IAgentApiAnomalyTracker
     void Record(string? keyId, string? agentId, string? claimedAgentId, string reason, int httpStatus);
 
     /// <summary>
-    /// Records an empty <c>/api/agent/receive</c> response (HTTP 204) for an agent caller.
+    /// Records an empty <c>/api/v1/agent/receive</c> response (HTTP 204) for an agent caller.
     /// Tight polls (<paramref name="waitSeconds"/> &lt;= 1) are recorded immediately as
     /// <see cref="AgentApiAnomalyReasons.RapidEmptyPolls"/>; longer polls are only recorded when
     /// the per-caller empty-receive rate exceeds the high-frequency threshold.

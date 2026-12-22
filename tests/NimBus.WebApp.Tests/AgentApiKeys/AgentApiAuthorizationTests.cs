@@ -104,7 +104,7 @@ public class AgentApiAuthorizationTests
     [TestMethod]
     public async Task A_key_reaches_the_agent_api_as_its_agent()
     {
-        using var response = await SendAsync("/api/agent/catalog", key: _key);
+        using var response = await SendAsync("/api/v1/agent/catalog", key: _key);
 
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
         Assert.AreEqual("agent:enrichment-agent", await response.Content.ReadAsStringAsync());
@@ -113,7 +113,7 @@ public class AgentApiAuthorizationTests
     [TestMethod]
     public async Task A_key_does_not_reach_any_other_api()
     {
-        using var response = await SendAsync("/api/me", key: _key);
+        using var response = await SendAsync("/api/v1/me", key: _key);
 
         Assert.AreEqual(HttpStatusCode.Unauthorized, response.StatusCode);
     }
@@ -121,7 +121,7 @@ public class AgentApiAuthorizationTests
     [TestMethod]
     public async Task A_signed_in_person_still_reaches_the_agent_api()
     {
-        using var response = await SendAsync("/api/agent/catalog", signedIn: true);
+        using var response = await SendAsync("/api/v1/agent/catalog", signedIn: true);
 
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
         Assert.AreEqual("Test User", await response.Content.ReadAsStringAsync());
@@ -130,7 +130,7 @@ public class AgentApiAuthorizationTests
     [TestMethod]
     public async Task A_signed_in_person_still_reaches_other_apis()
     {
-        using var response = await SendAsync("/api/me", signedIn: true);
+        using var response = await SendAsync("/api/v1/me", signedIn: true);
 
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
     }
@@ -138,7 +138,7 @@ public class AgentApiAuthorizationTests
     [TestMethod]
     public async Task No_key_and_no_sign_in_is_refused()
     {
-        using var response = await SendAsync("/api/agent/catalog");
+        using var response = await SendAsync("/api/v1/agent/catalog");
 
         Assert.AreEqual(HttpStatusCode.Unauthorized, response.StatusCode);
     }
@@ -146,7 +146,7 @@ public class AgentApiAuthorizationTests
     [TestMethod]
     public async Task An_invalid_key_is_refused()
     {
-        using var response = await SendAsync("/api/agent/catalog", key: AgentApiKeyFormat.Generate().Key);
+        using var response = await SendAsync("/api/v1/agent/catalog", key: AgentApiKeyFormat.Generate().Key);
 
         Assert.AreEqual(HttpStatusCode.Unauthorized, response.StatusCode);
     }
@@ -154,7 +154,7 @@ public class AgentApiAuthorizationTests
     [TestMethod]
     public async Task A_key_with_its_own_agent_id_header_is_accepted()
     {
-        using var response = await SendAsync("/api/agent/catalog", key: _key, agentIdHeader: "enrichment-agent");
+        using var response = await SendAsync("/api/v1/agent/catalog", key: _key, agentIdHeader: "enrichment-agent");
 
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
     }
@@ -162,7 +162,7 @@ public class AgentApiAuthorizationTests
     [TestMethod]
     public async Task A_key_claiming_another_agent_id_is_forbidden()
     {
-        using var response = await SendAsync("/api/agent/catalog", key: _key, agentIdHeader: "someone-else");
+        using var response = await SendAsync("/api/v1/agent/catalog", key: _key, agentIdHeader: "someone-else");
 
         Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode);
     }
@@ -172,7 +172,7 @@ public class AgentApiAuthorizationTests
     {
         // The agent API ignores a person's X-Agent-Id and records them by name instead
         // (AgentImplementationTests); only a key caller's mismatch is refused here.
-        using var response = await SendAsync("/api/agent/catalog", signedIn: true, agentIdHeader: "someone-else");
+        using var response = await SendAsync("/api/v1/agent/catalog", signedIn: true, agentIdHeader: "someone-else");
 
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
     }
@@ -182,7 +182,7 @@ public class AgentApiAuthorizationTests
     {
         // Only the key scheme's identity counts: the claim on a sign-in identity is a person's,
         // so a mismatching X-Agent-Id is left for the agent API to ignore, not refused here.
-        using var response = await SendAsync("/api/agent/catalog", signedIn: true, signInAgentClaim: "enrichment-agent", agentIdHeader: "someone-else");
+        using var response = await SendAsync("/api/v1/agent/catalog", signedIn: true, signInAgentClaim: "enrichment-agent", agentIdHeader: "someone-else");
 
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
         Assert.AreEqual("Test User", await response.Content.ReadAsStringAsync());

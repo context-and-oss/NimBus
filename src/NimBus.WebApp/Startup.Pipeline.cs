@@ -5,7 +5,6 @@ using NimBus.WebApp.Csrf;
 using NimBus.WebApp.Mcp;
 using NimBus.WebApp.Problems;
 using NimBus.WebApp.RateLimiting;
-using NimBus.WebApp.Versioning;
 using NimBus.WebApp.Cors;
 using NimBus.WebApp.Services.IntegrationIntelligence;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
@@ -64,9 +63,6 @@ public partial class Startup
         app.UseMiddleware<SecurityHeadersMiddleware>();
 
         app.UseRouting();
-
-        // After routing, so the endpoint is known: deprecated /api/… routes announce /api/v1/….
-        app.UseNimBusLegacyApiRouteHeaders();
 
         // Cross-origin calls to /api from Cors:AllowedOrigins, before authentication so a
         // preflight is answered rather than challenged. A no-op when no origin is configured.

@@ -195,7 +195,7 @@ const N = [
  {id:'g-erp',k:'tgt',x:1242,y:96,w:234,h:124,tag:'Target',t:'erp-api + erp DB',l:[
   ['PUT /api/customers/by-crm/{id}','m'],['PUT /api/contacts/upsert/{id}','m'],[''],['Acks with ErpCustomerCreated','mu'],['through the outbox','mu']]},
  {id:'g-agent',k:'tgt',x:1242,y:232,w:234,h:100,tag:'Agent',t:'enrichment-agent',l:[
-  ['Receives, classifies, settles'],['via nimbus-ops /api/agent/*'],['publishes the enriched contact','mu']]},
+  ['Receives, classifies, settles'],['via nimbus-ops /api/v1/agent/*'],['publishes the enriched contact','mu']]},
  {id:'g-hubs',k:'tgt',x:1242,y:346,w:234,h:152,tag:'Target',t:'Regional systems',l:[
   ['The demo hubs log each account;'],['nimbus-ops shows which hub'],['received it'],[''],['Unmatched country → DLQ','warn']]},
  {id:'g-crm',k:'tgt',x:1242,y:512,w:234,h:136,tag:'Target',t:'crm-api + crm DB',l:[
@@ -214,7 +214,7 @@ const N = [
  {id:'a-store',k:'aud',x:878,y:1036,w:326,h:214,tag:'Message store',t:'SQL Server or Cosmos DB',l:[
   ['Events, message history, audit'],['trail, blocked sessions'],[''],['Local: SQL Server container'],['Azure: Azure SQL, managed identity'],[''],['SQL Server is the default','mu']]},
  {id:'a-ops',k:'aud',x:1242,y:1036,w:234,h:214,tag:'Operator WebApp',t:'nimbus-ops',l:[
-  ['Resubmit or skip failed events'],['Audit trail, alerts, MCP server'],['/api/agent/* for agents','m'],[''],['Resubmit re-publishes to the'],['endpoint’s own topic']]},
+  ['Resubmit or skip failed events'],['Audit trail, alerts, MCP server'],['/api/v1/agent/* for agents','m'],[''],['Resubmit re-publishes to the'],['endpoint’s own topic']]},
 ];
 
 const D = {
@@ -300,7 +300,7 @@ const D = {
   ['Endpoints','<code>PUT /api/customers/by-crm/{id}</code>, <code>PUT /api/contacts/upsert/{id}</code>'],['Ack','<code>ErpCustomerCreated</code> with <code>Origin = Crm</code>, session <code>AccountId</code>'],
   ['Orders','<code>PUT /api/sales-orders/{orderId}/reservation</code>, <code>/invoice</code>, <code>/release</code>; each stages its answer in the outbox with the change']]},
  'g-agent':{kind:'Agent',text:'Built on the NimBus.Agents SDK: a loop of receive, classify, publish and settle over the nimbus-ops REST surface. The classifier is Claude when a key is configured, otherwise a deterministic one.',f:[
-  ['REST','<code>/api/agent/subscribe</code>, <code>/receive</code>, <code>/publish</code>, <code>/settle</code>'],['Publishes','<code>crm.contact.enriched.v1</code>, forwarded to DataPlatformEndpoint'],['Auth','agent API key issued in nimbus-ops']]},
+  ['REST','<code>/api/v1/agent/subscribe</code>, <code>/receive</code>, <code>/publish</code>, <code>/settle</code>'],['Publishes','<code>crm.contact.enriched.v1</code>, forwarded to DataPlatformEndpoint'],['Auth','agent API key issued in nimbus-ops']]},
  'g-hubs':{kind:'Target systems',text:'A real hub would update its regional system. The demo hubs only log, because the point of the showcase is which hub received the message: open the hub’s endpoint in nimbus-ops.',f:[['Logs','"{Hub} received new account {AccountId} … in {CountryCode}"']]},
  'g-crm':{kind:'Target system',text:'crm-adapter calls crm-api over a typed HttpClient. ErpCustomerCreated either links an account CRM created or creates one ERP created.',f:[
   ['Endpoints','<code>POST /api/accounts/{id}/link-erp</code>, <code>PUT /api/accounts/external/{erpId}</code>, <code>PUT /api/contacts/upsert/{id}</code>, <code>PUT /api/orders/{id}/status</code>'],['Partner leads','become contacts with a Partner origin badge']]},

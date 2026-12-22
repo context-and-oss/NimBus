@@ -30,10 +30,10 @@ public sealed class RateLimitOptions
     /// </summary>
     public WindowLimits Global { get; set; } = new() { PermitLimit = 600, WindowSeconds = 60 };
 
-    /// <summary>Concurrency limits for <c>GET /api/agent/receive</c>.</summary>
+    /// <summary>Concurrency limits for <c>GET /api/v1/agent/receive</c>.</summary>
     public AgentReceiveLimits AgentReceive { get; set; } = new();
 
-    /// <summary>Fixed-window limits for <c>/api/admin/*</c>.</summary>
+    /// <summary>Fixed-window limits for <c>/api/v1/admin/*</c>.</summary>
     public WindowLimits Admin { get; set; } = new() { PermitLimit = 60, WindowSeconds = 60 };
 
     /// <summary>Fixed-window limits for the message and audit search endpoints.</summary>

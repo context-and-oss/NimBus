@@ -17,7 +17,7 @@ namespace NimBus.WebApp.Controllers.ApiContract;
 // The stats endpoint is intentionally anonymous (health checks / status
 // monitoring); that exemption is applied per-action by
 // AllowAnonymousActionsConvention rather than class-level [AllowAnonymous],
-// so the other actions on ApplicationApiController (e.g. /api/me) stay
+// so the other actions on ApplicationApiController (e.g. /api/v1/me) stay
 // behind the global authorization filter. Its *payload* is authenticated-only
 // though (GH#93): environment name, exact version and backend topology let an
 // unauthenticated scanner fingerprint the deployment, so anonymous callers get

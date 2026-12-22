@@ -1,4 +1,4 @@
-// Settings → MCP access. Types mirror the /api/admin/mcp/* contract in
+// Settings → MCP access. Types mirror the /api/v1/admin/mcp/* contract in
 // api-spec.yaml; the change list and the access preview mirror the server rules
 // (McpAccessRules, McpAccessPolicy) for display only. The server stays authoritative.
 
