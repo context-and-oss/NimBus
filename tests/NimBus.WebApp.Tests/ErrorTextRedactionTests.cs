@@ -351,6 +351,16 @@ public class ErrorTextRedactionTests
     [DataRow("Sending {\"EventJson\":\"{\\\"apiKey\\\":\\\"k-1\\\"}\"}", "[REDACTED:unverified-text]", DisplayName = "a credential in JSON inside a JSON string")]
     [DataRow("Sending {\"id\":1234,\"EventJson\":\"{\\u0022apiKey\\u0022:\\u0022k-1\\u0022}\"}", "[REDACTED:unverified-text]", DisplayName = "a credential in JSON that System.Text.Json quoted")]
     [DataRow("Cannot open 'C:\\data\\a.json': denied {0}", "Cannot open 'C:\\data\\a.json': denied {0}", DisplayName = "a quoted path before a colon")]
+    [DataRow("Invalid format '{0:0}' for count", "Invalid format '{0:0}' for count", DisplayName = "a format string in braces")]
+    [DataRow("Invalid scale {\"amount\":1.2300} in response", "Invalid scale {\"amount\":1.2300} in response", DisplayName = "a number with trailing zeros")]
+    [DataRow("Missing required header 'Authorization': no header was supplied.", "Missing required header 'Authorization': no header was supplied.", DisplayName = "a sentence after a quoted header name")]
+    [DataRow("Route {id}: missing header 'Authorization': no header was supplied.", "Route {id}: missing header 'Authorization': no header was supplied.", DisplayName = "a sentence after a placeholder")]
+    [DataRow("Rejected {\"message\":\"Missing header 'Authorization': no header was supplied.\"}", "Rejected {\"message\":\"Missing header 'Authorization': no header was supplied.\"}", DisplayName = "a sentence in a JSON string")]
+    [DataRow("Sent header 'Authorization': Bearer abc123", "[REDACTED:unverified-text]", DisplayName = "a credential after a quoted header name")]
+    [DataRow("SaveException: {\"id\":1234,\"apiKey\":my secret pass phrase}", "[REDACTED:unverified-text]", DisplayName = "words as a value in an unreadable body")]
+    [DataRow("Sent {\"a\":{\"note\":\"x } y\"},\"apiKey\":\"k-1\"} back", "Sent {\"a\":{\"note\":\"x } y\"},\"apiKey\":\"[redacted]\"} back", DisplayName = "a closing brace inside a string")]
+    [DataRow("Sent {\"a\":[1,{\"b\":2}],\"apiKey\":\"k-1\"} back", "Sent {\"a\":[1,{\"b\":2}],\"apiKey\":\"[redacted]\"} back", DisplayName = "an array with an object")]
+    [DataRow("Sent {\"a\":{\"ok\":true,\"apiKey\":17}} back", "Sent {\"a\":{\"ok\":true,\"apiKey\":\"[redacted]\"}} back", DisplayName = "a credential that is not a string")]
     [DataRow("{PatientId} is missing", "{PatientId} is missing", DisplayName = "brace that is not JSON")]
     [DataRow("{\"apiKey\":\"k-1\", cut", "[REDACTED:unverified-text]", DisplayName = "JSON that does not parse")]
     [DataRow("[Save] Jane Roe failed", "[Save] *** failed", DisplayName = "bracket that is not JSON")]
@@ -509,6 +519,39 @@ public class ErrorTextRedactionTests
         var scrubber = new ErrorTextScrubber(NullEventJsonMasker.Instance, null, new NimBus.Extensions.IntegrationIntelligence.Evidence.IntelligenceDataRedactor(options));
 
         Assert.AreEqual(expected, scrubber.ScrubText(text, ["1234"]));
+    }
+
+    [TestMethod]
+    public void A_value_with_an_escaped_slash_is_replaced_in_a_body_without_credentials()
+        => Assert.AreEqual("Sent {\"path\":\"***\"} back",
+            new ErrorTextScrubber(NullEventJsonMasker.Instance, null).ScrubText("Sent {\"path\":\"a\\/b\"} back", ["a/b"]));
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void The_payloads_of_a_history_are_read_once_for_all_its_messages(bool readable)
+    {
+        var history = Enumerable.Range(0, 5).Select(i => Harness.Message(FailedId, $"error-{i}", Msg.MessageType.ErrorResponse, DateTime.UtcNow, null)).ToList();
+        var messages = history.Select(_ => new Api.Message
+        {
+            EndpointId = Endpoint,
+            EventId = FailedId,
+            EventTypeId = nameof(PatientRegistered),
+            ErrorContent = new Api.MessageErrorContent { ErrorText = ErrorText },
+        }).ToList();
+        var masker = InterfaceFake<IEventJsonMasker>.Create();
+        var reads = 0;
+        masker.On(nameof(IEventJsonMasker.TryCollectSensitiveValues), args =>
+        {
+            reads++;
+            args[2] = readable ? new[] { Secret } : null;
+            return readable;
+        });
+
+        new PayloadRedaction(masker.Instance).Redact(messages, history);
+
+        Assert.AreEqual(readable ? history.Count : 1, reads);
+        Assert.IsTrue(messages.All(m => m.ErrorContent.ErrorText == (readable ? "Patient *** has no address" : ErrorTextScrubber.UnverifiedMarker)));
     }
 
     private static async Task<string> ReadAsync(string surface, bool pii)

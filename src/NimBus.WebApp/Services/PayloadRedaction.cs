@@ -65,8 +65,10 @@ public class PayloadRedaction
     /// <summary>As <see cref="RedactAsync(IReadOnlyCollection{Message}, IMessageTrackingStore)"/>, for one event whose messages are already read.</summary>
     public void Redact(IReadOnlyCollection<Message> messages, IReadOnlyList<MessageEntity> history)
     {
+        var values = messages.Where(HasErrorText).Select(Subject).Distinct()
+            .ToDictionary(subject => subject, subject => _scrubber.SensitiveValues(subject, history));
         foreach (var m in messages)
-            Redact(m, HasErrorText(m) ? _scrubber.SensitiveValues(Subject(m), history) : null);
+            Redact(m, values.GetValueOrDefault(Subject(m)));
     }
 
     /// <summary>

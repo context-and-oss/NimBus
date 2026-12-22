@@ -50,8 +50,9 @@ internal sealed class ErrorTextScrubber
     private static readonly Regex QuotedKey = new("\"\\s*:",
         RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
-    // A key with its closing quote and colon, at any depth of JSON in a JSON string, and whether its value is already redacted.
-    private static readonly Regex KeyedValue = new("[\"']([^\"']*)[\"']\\s*:(\\s*\\\\*\"\\[redacted\\])?",
+    // A key with its closing quote and colon, at any depth of JSON in a JSON string, and whether its value is
+    // already redacted, or is a sentence: three words, as in "header 'Authorization': no header was supplied".
+    private static readonly Regex KeyedValue = new("[\"']([^\"']*)[\"']\\s*:(\\s*\\\\*\"\\[redacted\\])?(\\s*\\p{L}\\p{Ll}*(?: \\p{Ll}+){2}\\b)?",
         RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
     // Bounds the work on text full of braces that are not JSON; a credential key after it withholds the text.
@@ -153,7 +154,7 @@ internal sealed class ErrorTextScrubber
         if (values is null) return UnverifiedMarker;
         try
         {
-            return ScrubBodies(Replace(text, values)) is { } scrubbed ? redactCredentials(Replace(scrubbed, values)) : UnverifiedMarker;
+            return ScrubBodies(Replace(text, values), values) is { } scrubbed ? redactCredentials(Replace(scrubbed, values)) : UnverifiedMarker;
         }
         catch (RegexMatchTimeoutException)
         {
@@ -162,26 +163,31 @@ internal sealed class ErrorTextScrubber
     }
 
     // JSON in the text can hold credentials by key. Each object is redacted on its own, whatever stands
-    // around it. Null when a credential's value is still there, or when the text is itself JSON that can't be read.
-    private string? ScrubBodies(string text)
+    // around it, and kept as written when there is nothing to redact. Null when a credential's value is
+    // still there, or when the text is itself JSON that can't be read.
+    private string? ScrubBodies(string text, IReadOnlyCollection<string> values)
     {
         var scrubbed = new StringBuilder();
         var outside = new StringBuilder();
         var copied = 0;
         var unreadable = 0;
+        var unreadableKeys = false;
         var start = text.IndexOf('{', StringComparison.Ordinal);
         while (start >= 0 && unreadable < MaxUnreadableBodies)
         {
             var end = EndOfObject(text, start);
             if (end > 0 && _credentials.ScrubJson(text[start..end]) is { } json)
             {
-                scrubbed.Append(text, copied, start - copied).Append(json);
+                // Decoded, it can also show a sensitive value that was escaped in the text.
+                var redacted = json.Contains("\"[redacted]\"", StringComparison.Ordinal) || Replace(json, values) != json;
+                scrubbed.Append(text, copied, start - copied).Append(redacted ? json : text[start..end]);
                 outside.Append(text, copied, start - copied);
                 copied = end;
             }
             else
             {
                 unreadable++;
+                unreadableKeys |= KeyedValue.IsMatch(end > 0 ? text[start..end] : text[start..]);
                 end = start + 1;
             }
 
@@ -195,7 +201,10 @@ internal sealed class ErrorTextScrubber
 
         var result = scrubbed.ToString();
         // System.Text.Json writes a quote in a string as \u0022.
-        var leftover = KeyedValue.Matches(Regex.Replace(result, @"\\+u0022", "\"", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100))).Where(match => !match.Groups[2].Success)
+        // A sentence after a key is prose, unless a body that can't be read may hold it as a value.
+        var sentenceIsValue = unreadableKeys || start >= 0;
+        var leftover = KeyedValue.Matches(Regex.Replace(result, @"\\+u0022", "\"", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)))
+            .Where(match => !match.Groups[2].Success && (sentenceIsValue || !match.Groups[3].Success))
             .Select(match => match.Groups[1].Value).Distinct(StringComparer.Ordinal);
         return leftover.Any(IsCredentialKey) ? null : result;
     }
