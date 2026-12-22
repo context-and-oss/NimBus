@@ -6,6 +6,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="NimBus.Alerts.Tests" />
+    <InternalsVisibleTo Include="NimBus.WebApp" />
   </ItemGroup>
 
   <ItemGroup>

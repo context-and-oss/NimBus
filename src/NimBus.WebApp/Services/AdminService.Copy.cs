@@ -20,7 +20,15 @@ public partial class AdminService
         // Reject a reserved id before the source read: it would resolve to one of the
         // store's own containers in both accounts.
         CosmosContainerDefaults.EnsureNotReservedEndpointId(endpointId);
-        using var targetClient = new CosmosClient(targetConnectionString);
+
+        // Defense-in-depth: validate the destination and pin the SDK to Gateway HTTPS mode
+        // through AlertWebhookConnectGuard so direct callers cannot reach private addresses
+        // or follow SDK region discovery to unvalidated hosts.
+        var target = await AdminCopyTargetValidator.Default.ValidateAsync(targetConnectionString);
+        using var targetClient = new CosmosClient(
+            target.EndpointUri.AbsoluteUri,
+            target.AccountKey,
+            AdminCopyTargetValidator.CreateGuardedClientOptions());
         var sourceDb = _rawCosmosClient!.GetDatabase(DatabaseId);
         var targetDb = targetClient.GetDatabase(DatabaseId);
 
