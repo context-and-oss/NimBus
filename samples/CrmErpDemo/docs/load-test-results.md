@@ -90,6 +90,9 @@ What these runs can test:
 | erp-adapter (`ErpEndpoint`) | about 6 msg/s | at least 4 msg/s (burst, 40 waiting) | at most 64 msg/s | at least 39.6 msg/s (burst, 1584 waiting) |
 | Resolver (`Resolver`) | about 16 sessions/s | at least 6.4 msg/s (burst, 32 waiting) | at most 64 sessions/s | at least 44.52 msg/s (burst, 5120 waiting) |
 
+The hubs run on the SDK's receiver defaults. These runs were made when the default idle timeout was
+30 s; it is now 1 s, so `shipped` predicts about 7 msg/s for each hub today.
+
 How to read the observed values:
 
 - **dataplatform-adapter and hub-nordic at `shipped`, and dataplatform-adapter at `tuned`, are

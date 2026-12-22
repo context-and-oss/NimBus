@@ -132,9 +132,10 @@ builder.Services.AddNimBusReceiver(opts =>
     // parallelism with enough headroom that the shared SQL Server isn't fighting
     // itself. Per-session ordering still holds.
     opts.MaxConcurrentSessions = 32;
-    // Most sessions carry one message (one per customer or contact), so a slot that waits
-    // the default 30 s for more caps the adapter at about 32 / 30 s ≈ 1 message a second.
-    // 5 s frees the slot for the next session, see docs/throughput-tuning.md#sessionidletimeout.
+    // SDK default is 1 s. Most sessions carry one message (one per customer or contact) and
+    // hold their slot this long after it, so 5 s caps the adapter at about 32 / 5 s ≈ 6
+    // messages a second. It matches Erp.Adapter.Functions (host.json) and keeps the recorded
+    // load-test results comparable, see docs/throughput-tuning.md#sessionidletimeout.
     opts.SessionIdleTimeout = TimeSpan.FromSeconds(5);
     // Receiver__* overrides the three values above; only the load-test switch sets them.
     ReceiverSettings.Apply(opts, builder.Configuration);

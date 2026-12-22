@@ -8,16 +8,18 @@ namespace NimBus.SDK.Tests;
 /// <summary>
 /// Pins the receiver defaults an adapter gets when it sets nothing. Changing a default changes
 /// what a published receiver does without a compile error, which the versioning policy reserves
-/// for a major version: the idle timeout stays 30 s until then, although 1 s suits the
-/// single-message sessions most adapters have.
+/// for a major version.
 /// </summary>
 [TestClass]
 public sealed class NimBusReceiverOptionsDefaultsTests
 {
     [TestMethod]
-    public void A_drained_session_keeps_its_slot_for_30_seconds_until_the_next_major()
+    public void A_drained_session_releases_its_slot_after_1_second()
     {
-        Assert.AreEqual(TimeSpan.FromSeconds(30), new NimBusReceiverOptions().SessionIdleTimeout);
+        Assert.AreEqual(
+            TimeSpan.FromSeconds(1),
+            new NimBusReceiverOptions().SessionIdleTimeout,
+            "Most sessions hold one message, and a drained session processes nothing while it holds a slot.");
     }
 
     [TestMethod]

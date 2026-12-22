@@ -49,7 +49,7 @@ not any of the numbers below. See
 | --- | --- | --- |
 | `MaxConcurrentSessions` | `8` | The main throughput dial. Configurable. |
 | `MaxAutoLockRenewalDuration` | `5 min` | Configurable. |
-| `SessionIdleTimeout` | `30 s` | Configurable. Set about 1 s when most sessions hold one message; the default becomes 1 s in the next major version. |
+| `SessionIdleTimeout` | `1 s` | Configurable. Raise it only for [long-lived sessions](#sessionidletimeout). |
 | `AutoCompleteMessages` | `false` | Fixed — NimBus settles explicitly. |
 | `MaxConcurrentCallsPerSession` | *not set* → **1** | Deliberate: it is what makes per-session ordering hold ([ADR-001](adr/001-session-based-ordering.md)). Do not raise it. |
 | `PrefetchCount` | `0` | Configurable. Opt-in — off by default because prefetch hurts slow-handler workloads. |
@@ -132,8 +132,8 @@ That holds when sessions stay busy: each slot moves straight to the next
 message of its session. When most sessions hold one message, as they do when
 events have no session key, a slot is also held for `SessionIdleTimeout` after
 each message, so use `target messages/sec × (average handler seconds +
-SessionIdleTimeout)`. The same 100 msg/s then needs ~120 sessions with a 1 s
-`SessionIdleTimeout`, before headroom, and ~3,000 at the 30 s default.
+SessionIdleTimeout)`. The same 100 msg/s then needs ~120 sessions at the 1 s
+default, before headroom, and ~3,000 with a 30 s `SessionIdleTimeout`.
 
 Raise it until one of these binds, then stop:
 
@@ -176,13 +176,11 @@ How long a receiver holds a drained session before it releases it and takes
 another. A slot held on a drained session processes nothing, so with short
 sessions a receiver handles about `MaxConcurrentSessions / (handler time +
 SessionIdleTimeout)` messages per second. Most NimBus sessions are short: an
-event without a session key gets a session of its own. At the 30 s default,
-8 sessions come to roughly 0.3 messages per second, so set about 1 s for such
-workloads. Keep it longer only when sessions are long-lived and their messages
-arrive further apart than the timeout, so the receiver does not keep accepting
-the same session again. Changing a default changes what a receiver does without
-a compile error, so the default stays 30 s until the next major version, which
-makes it 1 s.
+event without a session key gets a session of its own. The default is therefore
+1 s: with a fast handler, 8 sessions come to about 7 messages per second, against
+roughly 0.3 at 30 s. Raise it, to 30 s for example, only when sessions are
+long-lived and their messages arrive further apart than the timeout, so the
+receiver does not keep accepting the same session again.
 
 ### `MaxAutoLockRenewalDuration`
 
@@ -408,7 +406,7 @@ customer/order.
 | --- | --- |
 | `MaxConcurrentSessions` | 16–32 |
 | `PrefetchCount` | 0–50 |
-| `SessionIdleTimeout` | 1 s when most sessions hold one message; 30 s (default) for long-lived ones |
+| `SessionIdleTimeout` | 1 s (default) when most sessions hold one message; about 30 s for long-lived ones |
 | `LockDuration` | 30 s (default) |
 | `MaxAutoLockRenewalDuration` | 5 min (default) |
 | `MaxDeliveryCount` | 10 (default) |
@@ -561,7 +559,7 @@ Alongside them, from Azure Monitor on the namespace: **active message count**
 | `MaxConcurrentSessions` | `NimBusReceiverOptions` / `host.json` | 8 (NimBus) | Configurable | **High** — primary dial |
 | `MaxConcurrentCallsPerSession` | Processor options | 1 | Fixed at 1 | High, but breaks ordering |
 | `PrefetchCount` | `NimBusReceiverOptions` / `host.json` | 0 | Configurable | **High** for small fast messages |
-| `SessionIdleTimeout` | `NimBusReceiverOptions` / `host.json` | 30 s (NimBus; 1 s in the next major) | Configurable | **High** with short sessions — a drained session holds its slot this long |
+| `SessionIdleTimeout` | `NimBusReceiverOptions` / `host.json` | 1 s (NimBus) | Configurable | **High** with short sessions — a drained session holds its slot this long |
 | `MaxAutoLockRenewalDuration` | `NimBusReceiverOptions` | 5 min | Configurable | Indirect — prevents redelivery |
 | Replica count | Host platform | — | — | **High** — horizontal |
 | Batch send | `ISender.Send(IEnumerable<>)` | — | Available, unchunked | **High** on send-heavy paths |
