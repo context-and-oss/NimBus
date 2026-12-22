@@ -1196,8 +1196,8 @@ internal sealed class InfrastructureDeployer
             arguments.Add($"alertWebhookBearerTokens={JsonSerializer.Serialize(webAppAlertWebhookTokens.BearerTokens.Select(token => new { urlPrefix = token.UrlPrefix, audience = token.Audience }))}");
         }
 
-        // No instrumentation key: the parameter is deprecated and ignored, because the WebApp
-        // never exported telemetry with it.
+        // The template takes no instrumentation key: the WebApp registers Application Insights
+        // from the connection string the template sets.
         using var command = new AzureDeploymentCommand(arguments);
         command.AddSecureParameter("sqlConnectionString", sqlConnectionString);
         if (!string.IsNullOrWhiteSpace(options.IdentityAdminEmail))
