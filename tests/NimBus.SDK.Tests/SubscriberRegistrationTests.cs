@@ -1,4 +1,4 @@
-#pragma warning disable CA1707, CA2007, CS0618
+#pragma warning disable CA1707, CA2007
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -397,7 +397,6 @@ public class SubscriberRegistrationTests
     private sealed class FakeSubscriberClient : ISubscriberClient
     {
         public void RegisterHandler<TEvent>(Func<IEventHandler<TEvent>> eventHandlerFactory) where TEvent : IEvent { }
-        public Task Handle(ServiceBusReceivedMessage message, ServiceBusSessionMessageActions sessionActions, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task Handle(ServiceBusReceivedMessage message, ServiceBusMessageActions messageActions, ServiceBusSessionMessageActions sessionActions, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task Handle(ServiceBusReceivedMessage message, ServiceBusSessionReceiver sessionReceiver, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task Handle(ProcessSessionMessageEventArgs args, CancellationToken cancellationToken = default) => Task.CompletedTask;

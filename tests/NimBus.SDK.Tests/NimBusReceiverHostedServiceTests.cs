@@ -896,9 +896,6 @@ public partial class NimBusReceiverHostedServiceTests
 
     private sealed class NoopServiceBusAdapter : IServiceBusAdapter
     {
-        public Task Handle(ServiceBusReceivedMessage message, ServiceBusSessionMessageActions sessionActions, CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
-
         public Task Handle(ServiceBusReceivedMessage message, ServiceBusMessageActions messageActions, ServiceBusSessionMessageActions sessionActions, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
 

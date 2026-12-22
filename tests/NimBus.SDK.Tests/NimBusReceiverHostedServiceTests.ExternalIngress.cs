@@ -266,10 +266,6 @@ public partial class NimBusReceiverHostedServiceTests
         {
         }
 
-        [Obsolete("Mirrors the obsolete interface member.")]
-        public Task Handle(ServiceBusReceivedMessage message, Microsoft.Azure.Functions.Worker.ServiceBusSessionMessageActions sessionActions, CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
-
         public Task Handle(ServiceBusReceivedMessage message, Microsoft.Azure.Functions.Worker.ServiceBusMessageActions messageActions, Microsoft.Azure.Functions.Worker.ServiceBusSessionMessageActions sessionActions, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
 

@@ -1,4 +1,4 @@
-#pragma warning disable CA1707, CA1515, CA2007, CS0618
+#pragma warning disable CA1707, CA1515, CA2007
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NimBus.Core.CloudEvents;
 using NimBus.Core.Messages;

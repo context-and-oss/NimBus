@@ -43,12 +43,17 @@ public class PublicApiContractTests
         CollectionAssert.AreEquivalent(
             new[]
             {
-                $"{nameof(ServiceBusReceivedMessage)}, {nameof(ServiceBusSessionMessageActions)}, {nameof(CancellationToken)}",
                 $"{nameof(ServiceBusReceivedMessage)}, {nameof(ServiceBusMessageActions)}, {nameof(ServiceBusSessionMessageActions)}, {nameof(CancellationToken)}",
                 $"{nameof(ServiceBusReceivedMessage)}, {nameof(ServiceBusSessionReceiver)}, {nameof(CancellationToken)}",
                 $"{nameof(ProcessSessionMessageEventArgs)}, {nameof(CancellationToken)}",
             },
             signatures);
+
+        var isolatedWorkerOverload = typeof(IServiceBusAdapter).GetMethod(
+            nameof(IServiceBusAdapter.Handle),
+            [typeof(ServiceBusReceivedMessage), typeof(ServiceBusMessageActions), typeof(ServiceBusSessionMessageActions), typeof(CancellationToken)]);
+        Assert.IsNotNull(isolatedWorkerOverload);
+        Assert.IsNull(isolatedWorkerOverload.GetCustomAttribute<System.ObsoleteAttribute>(), "The overload for the isolated worker is the supported one.");
     }
 
     [TestMethod]

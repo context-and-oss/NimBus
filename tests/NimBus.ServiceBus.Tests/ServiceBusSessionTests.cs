@@ -1,4 +1,4 @@
-#pragma warning disable CA1707, CS0618
+#pragma warning disable CA1707
 using Azure.Messaging.ServiceBus;
 using Grpc.Core;
 using Microsoft.Azure.Functions.Worker;

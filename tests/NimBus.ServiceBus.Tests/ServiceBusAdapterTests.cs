@@ -9,7 +9,7 @@ using NimBus.ServiceBus;
 using NimBus.Testing;
 using System;
 using System.Collections.Generic;
-using System.Reflection;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -18,32 +18,6 @@ namespace NimBus.ServiceBus.Tests;
 [TestClass]
 public class ServiceBusAdapterTests
 {
-    private const string ExpectedDeprecationMessage =
-        "ServiceBusSessionMessageActions cannot complete or dead-letter messages. Bind ServiceBusMessageActions in the trigger and call Handle(message, messageActions, sessionActions, cancellationToken). This overload will be removed in v6.";
-
-    [TestMethod]
-    public void TwoArgumentHandle_IsObsoleteWithReplacementGuidance()
-    {
-        var twoArgumentSignature = new[] { typeof(ServiceBusReceivedMessage), typeof(ServiceBusSessionMessageActions), typeof(CancellationToken) };
-
-        foreach (var type in new[] { typeof(IServiceBusAdapter), typeof(ServiceBusAdapter), typeof(NimBus.SDK.SubscriberClient) })
-        {
-            var method = type.GetMethod(nameof(IServiceBusAdapter.Handle), twoArgumentSignature);
-            Assert.IsNotNull(method, $"{type.Name} should declare the two-argument Handle overload.");
-
-            var obsolete = method.GetCustomAttribute<ObsoleteAttribute>();
-            Assert.IsNotNull(obsolete, $"{type.Name}.Handle(message, sessionActions, ct) should be [Obsolete].");
-            Assert.AreEqual(ExpectedDeprecationMessage, obsolete.Message, $"{type.Name} deprecation message");
-            Assert.IsFalse(obsolete.IsError, $"{type.Name} deprecation must be a warning, not an error, in v4.x.");
-        }
-
-        var threeArgument = typeof(IServiceBusAdapter).GetMethod(
-            nameof(IServiceBusAdapter.Handle),
-            new[] { typeof(ServiceBusReceivedMessage), typeof(ServiceBusMessageActions), typeof(ServiceBusSessionMessageActions), typeof(CancellationToken) });
-        Assert.IsNotNull(threeArgument);
-        Assert.IsNull(threeArgument.GetCustomAttribute<ObsoleteAttribute>(), "The three-argument overload is the supported replacement.");
-    }
-
     [TestMethod]
     public async Task Handle_WithMessageAndSessionActions_BuildsContextAndInvokesHandler()
     {
@@ -59,39 +33,41 @@ public class ServiceBusAdapterTests
     }
 
     [TestMethod]
-    public async Task Handle_WithSessionActionsOnly_BuildsContextAndInvokesHandler()
-    {
-        var handler = new RecordingMessageHandler();
-        var sut = new ServiceBusAdapter(handler, new RecordingServiceBusClient(), "orders/subscription-a");
-        var message = ServiceBusModelFactory.ServiceBusReceivedMessage(messageId: "message-1", sessionId: "session-1");
-
-#pragma warning disable CS0618 // Exercises the obsolete two-argument overload, kept until v5.
-        await sut.Handle(message, ServiceBusTestDoubles.CreateSessionActions());
-#pragma warning restore CS0618
-
-        Assert.AreEqual(1, handler.CallCount);
-        Assert.IsNotNull(handler.LastContext);
-        Assert.AreEqual("session-1", handler.LastContext.SessionId);
-    }
-
-    // Characterization test: pins the defective v4 behaviour that is the reason the two-argument
-    // overload is deprecated. ServiceBusSessionMessageActions cannot complete the message, so a
-    // successful handler run is followed by a dead-letter ErrorResponse and the failure is
-    // swallowed. Replaced when the overload is removed in v5.
-    [TestMethod]
-    public async Task Handle_WithSessionActionsOnly_CannotSettle_ReportsSuccessfulMessageAsDeadLettered()
+    public async Task Handle_WithMessageAndSessionActions_CompletesAHandledMessage()
     {
         var bus = new InMemoryMessageBus();
         var eventHandler = new CountingEventContextHandler();
         var messageHandler = new StrictMessageHandler(eventHandler, new ResponseService(bus), NullLogger.Instance);
         var sut = new ServiceBusAdapter(messageHandler, new RecordingServiceBusClient(), "orders/subscription-a");
         var message = CreateValidEventRequest();
+        var messageActions = new SettlementRecordingMessageActions();
 
-#pragma warning disable CS0618 // Pins the behaviour of the obsolete two-argument overload, kept until v5.
-        await sut.Handle(message, new StateCapableSessionActions());
-#pragma warning restore CS0618
+        await sut.Handle(message, messageActions, new StateCapableSessionActions());
 
         Assert.AreEqual(1, eventHandler.HandleCalls);
+        Assert.HasCount(1, bus.SentMessages);
+        Assert.AreEqual(MessageType.ResolutionResponse, bus.SentMessages[0].MessageType);
+        Assert.IsNull(bus.SentMessages[0].DeadLetterReason);
+        Assert.AreSame(message, messageActions.Completed.Single());
+        Assert.IsEmpty(messageActions.DeadLettered);
+    }
+
+    // The handler succeeded and its outcome was sent, but neither settlement call reaches the
+    // broker: the resolver hears about the failure and the delivery ends without an exception.
+    [TestMethod]
+    public async Task Handle_WhenEverySettlementFails_ReportsTheDeadLetterAndDoesNotThrow()
+    {
+        var bus = new InMemoryMessageBus();
+        var eventHandler = new CountingEventContextHandler();
+        var messageHandler = new StrictMessageHandler(eventHandler, new ResponseService(bus), NullLogger.Instance);
+        var sut = new ServiceBusAdapter(messageHandler, new RecordingServiceBusClient(), "orders/subscription-a");
+        var messageActions = new SettlementRecordingMessageActions { SettlementException = new InvalidOperationException("cannot settle") };
+
+        await sut.Handle(CreateValidEventRequest(), messageActions, new StateCapableSessionActions());
+
+        Assert.AreEqual(1, eventHandler.HandleCalls);
+        Assert.HasCount(1, messageActions.Completed);
+        Assert.HasCount(1, messageActions.DeadLettered);
         Assert.HasCount(2, bus.SentMessages);
         Assert.AreEqual(MessageType.ResolutionResponse, bus.SentMessages[0].MessageType);
         Assert.IsNull(bus.SentMessages[0].DeadLetterReason);
