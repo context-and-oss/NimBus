@@ -573,7 +573,7 @@ created on the Cosmos DB change feed can call the first. Instead of a sign-in, a
 value of the `EventGrid:WebhookKey` setting:
 
 - Send it in the `X-Webhook-Key` header. The query string (`?key=…`) still works, for existing
-  Event Grid subscriptions, and is read only when the header is absent.
+  Event Grid subscriptions, and is read only when the header is absent or empty.
 - A missing or wrong key gets 401. So does every call when the setting is empty, except in the
   Development environment, where calls are then let through with a warning in the log.
 
