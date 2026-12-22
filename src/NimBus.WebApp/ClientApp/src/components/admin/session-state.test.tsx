@@ -123,6 +123,23 @@ describe("SessionStateCard", () => {
     expect(request.expectedVersion).toBe("v1");
   });
 
+  it("shows and saves whole numbers beyond 2^53 digit for digit", async () => {
+    getMock.mockResolvedValue(
+      view({ stateJson: '{"DeferredSequenceNumbers":[9007199254740993,-9007199254740993]}' }),
+    );
+    postMock.mockResolvedValue(view({ stateVersion: "v2" }));
+    const formatted = '{\n  "DeferredSequenceNumbers": [\n    9007199254740993,\n    -9007199254740993\n  ]\n}';
+
+    await lookUp();
+    expect(screen.getByLabelText("Stored session state").textContent).toBe(formatted);
+    await userEvent.click(screen.getByRole("button", { name: "Edit JSON…" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save state" }));
+    await confirm("Crm/order-1");
+
+    await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
+    expect(postMock.mock.calls[0][0].stateJson).toBe(formatted);
+  });
+
   it("shows the current state when it changed since it was read", async () => {
     getMock.mockResolvedValue(view());
     // The 409 is a problem whose members are the SessionStateView; the client parses it onto .result.
