@@ -113,6 +113,9 @@ public static class OperatorNextActions
         /// <summary>Update endpoint ownership metadata via MCP.</summary>
         public const string SetEndpointOwnership = "Update endpoint ownership metadata";
 
+        /// <summary>Create an alert rule on an endpoint via MCP.</summary>
+        public const string CreateAlertRule = "Create an alert rule on this endpoint";
+
         /// <summary>Open the endpoint's Ownership tab in the Web UI.</summary>
         public const string OpenEndpointOwnership = "Open endpoint ownership in the NimBus Web UI";
 
@@ -135,7 +138,7 @@ public static class OperatorNextActions
             RunResubmit, RunSkip, Check, OpenWebUi,
             SettleHandoff, ReprocessDeferred, SkipDeferredTracking, ResubmitWithChanges,
             RunSettleHandoff, RunReprocessDeferred, RunSkipDeferredTracking, RunResubmitWithChanges,
-            SetEndpointOwnership, OpenEndpointOwnership, OpenEndpointAlerts, OpenHeartbeatSettings,
+            SetEndpointOwnership, CreateAlertRule, OpenEndpointOwnership, OpenEndpointAlerts, OpenHeartbeatSettings,
             ApplyTopology, OpenContractsPr,
         };
     }
@@ -256,6 +259,7 @@ public static class OperatorNextActions
     /// <param name="ownershipPageUrl">The endpoint's Ownership tab in the Web UI.</param>
     /// <param name="alertsPageUrl">The endpoint's Alerts tab in the Web UI.</param>
     /// <param name="heartbeatPageUrl">The Heartbeat settings page in the Web UI.</param>
+    /// <param name="canCreateAlertRule">True when the caller is permitted to run <c>nimbus_create_endpoint_alert_rule</c> on this endpoint and bearer-token webhooks are configured.</param>
     public static IReadOnlyList<NextAction> ForEndpointConfiguration(
         string endpointId,
         string? ownershipVersion,
@@ -263,7 +267,8 @@ public static class OperatorNextActions
         bool canSetOwnership,
         string? ownershipPageUrl,
         string? alertsPageUrl,
-        string? heartbeatPageUrl)
+        string? heartbeatPageUrl,
+        bool canCreateAlertRule = false)
     {
         ArgumentNullException.ThrowIfNull(findings);
         if (findings.Count == 0)
@@ -275,7 +280,7 @@ public static class OperatorNextActions
             || codes.Contains(EndpointConfigurationFindings.Codes.NoSilenceRule);
         var hasHeartbeatFinding = codes.Contains(EndpointConfigurationFindings.Codes.HeartbeatOff);
 
-        var actions = new List<NextAction>(4);
+        var actions = new List<NextAction>(5);
 
         if (canSetOwnership && hasOwnershipFinding && !string.IsNullOrWhiteSpace(ownershipVersion))
         {
@@ -297,6 +302,18 @@ public static class OperatorNextActions
 
         if (hasOwnershipFinding && ownershipPageUrl is not null)
             actions.Add(new NextAction("open_web_ui", Labels.OpenEndpointOwnership, Kinds.Read, null, Args(), [], false, ownershipPageUrl));
+
+        if (canCreateAlertRule && hasAlertsFinding)
+        {
+            actions.Add(Option(
+                "create_alert_rule",
+                Labels.CreateAlertRule,
+                Kinds.Change,
+                "nimbus_create_endpoint_alert_rule",
+                Args(("endpointId", endpointId)),
+                ["name", "condition", "targets", "reason"],
+                confirm: true));
+        }
 
         if (hasAlertsFinding && alertsPageUrl is not null)
             actions.Add(new NextAction("open_web_ui", Labels.OpenEndpointAlerts, Kinds.Read, null, Args(), [], false, alertsPageUrl));

@@ -29,12 +29,14 @@ public class EndpointSetupAccessTests
     private const string Endpoint = "CrmEndpoint";
     private const string SetupScopes = "nimbus.observe nimbus.setup";
 
-    private static readonly OperatorAction[] SetupActions = [OperatorAction.SetEndpointOwnership, OperatorAction.ManageAlertSubscriptions];
+    private static readonly OperatorAction[] SetupActions =
+        [OperatorAction.SetEndpointOwnership, OperatorAction.ManageAlertSubscriptions, OperatorAction.ManageAlertRules];
 
     private static readonly string[] SetupTools =
     [
         "nimbus_set_endpoint_ownership", "nimbus_subscribe_endpoint_alerts", "nimbus_unsubscribe_endpoint_alerts",
         "nimbus_list_endpoint_alert_subscriptions",
+        "nimbus_create_endpoint_alert_rule", "nimbus_update_endpoint_alert_rule", "nimbus_delete_endpoint_alert_rule",
     ];
 
     // ── Policy model, scope and tool visibility ───────────────────────────
@@ -60,6 +62,7 @@ public class EndpointSetupAccessTests
         Assert.AreEqual("nimbus.setup", McpOperatorPermissions.SetupScope);
         Assert.AreEqual("set_endpoint_ownership", OperatorActionAccess.NameOf(OperatorAction.SetEndpointOwnership));
         Assert.AreEqual("manage_alert_subscriptions", OperatorActionAccess.NameOf(OperatorAction.ManageAlertSubscriptions));
+        Assert.AreEqual("manage_alert_rules", OperatorActionAccess.NameOf(OperatorAction.ManageAlertRules));
     }
 
     [TestMethod]
@@ -103,6 +106,9 @@ public class EndpointSetupAccessTests
         Assert.AreEqual(OperatorAction.SetEndpointOwnership, McpToolAccess.ChangeTools["nimbus_set_endpoint_ownership"]);
         Assert.AreEqual(OperatorAction.ManageAlertSubscriptions, McpToolAccess.ChangeTools["nimbus_subscribe_endpoint_alerts"]);
         Assert.AreEqual(OperatorAction.ManageAlertSubscriptions, McpToolAccess.ChangeTools["nimbus_unsubscribe_endpoint_alerts"]);
+        Assert.AreEqual(OperatorAction.ManageAlertRules, McpToolAccess.ChangeTools["nimbus_create_endpoint_alert_rule"]);
+        Assert.AreEqual(OperatorAction.ManageAlertRules, McpToolAccess.ChangeTools["nimbus_update_endpoint_alert_rule"]);
+        Assert.AreEqual(OperatorAction.ManageAlertRules, McpToolAccess.ChangeTools["nimbus_delete_endpoint_alert_rule"]);
     }
 
     // ── Enforcement ───────────────────────────────────────────────────────

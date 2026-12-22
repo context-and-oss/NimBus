@@ -526,7 +526,10 @@ revoke, remove, `anomalies`). See [Agent API keys](authentication.md#agent-api-k
 
 Per-endpoint alert rules: `GET`/`POST /api/v1/endpoint/{endpointId}/alert-rules`,
 `POST …/alert-rules/preview`, `PUT`/`DELETE …/alert-rules/{ruleId}`, and
-`GET /api/v1/alert-rules/firing` for the endpoints with a firing rule. See
+`GET /api/v1/alert-rules/firing` for the endpoints with a firing rule. Creating, updating, or
+deleting a rule writes a required `AlertRuleCreated`, `AlertRuleUpdated`, or `AlertRuleDeleted`
+audit row before modifying the store; when the audit row cannot be written, the API returns `503`
+without modifying the rule. See
 [Alert rules](notifications.md#alert-rules-alerts-tab).
 
 ### Approvals
@@ -705,6 +708,7 @@ controller method that fires each one:
 | `DashboardTokenCreated` / `DashboardTokenRevoked` / `DashboardTokenRemoved` | `DashboardTokensImplementation` — the token id, name and expiry as `Data`, never the token; always recorded |
 | `UpdateEndpointMetadata` | `EndpointImplementation.PostMetadataEndpointAsync` and the MCP tool `nimbus_set_endpoint_ownership` — the endpoint ownership fields before and after as `Data` (over MCP also `channel`, `clientId` and `reason`); always recorded, and the change is refused (503 over REST, `[AuditUnavailable]` over MCP) when the row can't be written |
 | `AlertSubscriptionCreated` / `AlertSubscriptionDeleted` | `EndpointImplementation.PostEndpointSubscribeAsync` / `DeleteEndpointSubscribeAsync` and the MCP tools `nimbus_subscribe_endpoint_alerts` / `nimbus_unsubscribe_endpoint_alerts` — endpoint id, subscription id (delete only), type, frequency, event types, webhook URL scheme and host only (never the full URL path or a mail address), `channel` (`ui` or `mcp`), and over MCP `clientId` and `reason`; always recorded before the store write, refusing with 503 (or `[AuditUnavailable]` over MCP) if the row can't be written. Refused calls are audited with `AccessDenied` set |
+| `AlertRuleCreated` / `AlertRuleUpdated` / `AlertRuleDeleted` | `AlertRulesImplementation` (`POST` / `PUT` / `DELETE …/alert-rules`) and the MCP tools `nimbus_create_endpoint_alert_rule` / `nimbus_update_endpoint_alert_rule` / `nimbus_delete_endpoint_alert_rule` — rule audit view (or `{ before, after }` on update) with each target recorded as `{ id, type, urlHost }` (scheme and host only for webhooks, `null` for mail; never a mail address, URL path/query, or signing secret), `channel` (`ui` or `mcp`), and over MCP `clientId` and `reason`; always recorded before the store write, refusing with 503 (or `[AuditUnavailable]` over MCP) if the row can't be written. Refused calls are audited with `AccessDenied` set |
 | `ReprocessDeferred`   | `EventImplementation.PostReprocessDeferredAsync` and the MCP tool `nimbus_reprocess_deferred` — the channel and session id as `Data` (over MCP also the reason and the deferred count); always recorded, and the reprocess is refused (503) when the row can't be written. The Web UI's row is filed under the endpoint, with no event id |
 
 Resubmit, skip and resubmit-with-changes run through `OperatorCommandCoordinator`, shared with the

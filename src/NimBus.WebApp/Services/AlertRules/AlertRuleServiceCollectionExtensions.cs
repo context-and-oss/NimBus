@@ -26,6 +26,11 @@ public static partial class AlertRuleServiceCollectionExtensions
         // One copy of NimBus:Alerts:Webhook for the REST controllers and MCP, as the Resolver reads it.
         services.TryAddSingleton(sp => EndpointAlertSubscriptionRules.OptionsFrom(sp.GetService<IConfiguration>()));
         services.TryAddSingleton(sp => CreateDelivery(sp));
+        services.TryAddScoped(sp => new AlertRuleEditor(
+            sp.GetRequiredService<AlertRuleDelivery>(),
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetService<IAlertSignalStore>(),
+            sp.GetService<NimBus.Extensions.IntegrationIntelligence.FailureClassificationReader>()));
         services.TryAddScoped(sp => new AlertRuleEvaluator(
             sp.GetRequiredService<IAlertRuleStore>(),
             sp.GetRequiredService<NimBus.MessageStore.Abstractions.IMessageTrackingStore>(),
@@ -47,7 +52,7 @@ public static partial class AlertRuleServiceCollectionExtensions
         return services;
     }
 
-    private static AlertRuleDelivery CreateDelivery(IServiceProvider sp)
+    internal static AlertRuleDelivery CreateDelivery(IServiceProvider sp)
     {
         var configuration = sp.GetService<IConfiguration>();
         var logger = sp.GetService<ILoggerFactory>()?.CreateLogger("NimBus.WebApp.AlertRules") ?? NullLogger.Instance;

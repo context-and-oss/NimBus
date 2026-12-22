@@ -27,6 +27,9 @@ public static class McpToolAccess
         ["nimbus_set_endpoint_ownership"] = OperatorAction.SetEndpointOwnership,
         ["nimbus_subscribe_endpoint_alerts"] = OperatorAction.ManageAlertSubscriptions,
         ["nimbus_unsubscribe_endpoint_alerts"] = OperatorAction.ManageAlertSubscriptions,
+        ["nimbus_create_endpoint_alert_rule"] = OperatorAction.ManageAlertRules,
+        ["nimbus_update_endpoint_alert_rule"] = OperatorAction.ManageAlertRules,
+        ["nimbus_delete_endpoint_alert_rule"] = OperatorAction.ManageAlertRules,
     };
 
     /// <summary>
