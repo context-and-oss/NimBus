@@ -38,7 +38,8 @@ public sealed class InfrastructureDeployerSecretTests
         }
 
         Assert.AreEqual(sqlPassword, azureCli.Deployments[0].SecureParameters["sqlAdminPassword"]);
-        // The deprecated, ignored instrumentationKey is no longer read or passed.
+        // deploy.webapp.bicep declares neither parameter, so passing one fails the deployment.
+        Assert.IsFalse(azureCli.Deployments[1].SecureParameters.ContainsKey("apiKey"));
         Assert.IsFalse(azureCli.Deployments[1].SecureParameters.ContainsKey("instrumentationKey"));
         Assert.DoesNotContain(c => c.Contains("instrumentationKey", StringComparer.Ordinal), azureCli.Commands);
         Assert.Contains(sqlPassword, azureCli.Deployments[1].SecureParameters["sqlConnectionString"], StringComparison.Ordinal);
@@ -107,7 +108,7 @@ public sealed class InfrastructureDeployerSecretTests
     {
         // The Application Insights query API stopped accepting API keys on 2026-03-31. The
         // WebApp queries with its managed identity, so the CLI neither creates nor deletes keys
-        // and no longer passes the deprecated apiKey template parameter.
+        // and passes no apiKey template parameter.
         var azureCli = new RecordingAzureCliRunner();
         var deployer = new InfrastructureDeployer(new CommandContext(Path.GetTempPath()), azureCli);
         var options = new InfrastructureOptions(

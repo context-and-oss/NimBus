@@ -3,23 +3,7 @@ import { defaultMonitorAlertThresholds } from 'templates/monitorThresholds.bicep
 param solutionId string
 param environment string = 'dev'
 param webAppVersion string
-// Deprecated and ignored; removed in the next major version (docs/versioning.md). The
-// Application Insights query API stopped accepting API keys on 2026-03-31, so the WebApp
-// queries with its managed identity (Reader on the component, granted below). Still
-// accepted, and still secure, so callers that pass a key keep deploying.
-@secure()
-@description('Deprecated and ignored. The WebApp queries Application Insights with its managed identity.')
-#disable-next-line no-unused-params
-param apiKey string = ''
 param appInsightsAppId string
-// Deprecated and ignored; removed in the next major version (docs/versioning.md). The WebApp
-// exports no telemetry with it: Application Insights is registered only from a connection
-// string (read below from the component deploy.core.bicep creates). Still accepted, and still
-// secure, so callers that pass a key keep deploying.
-@secure()
-@description('Deprecated and ignored. The WebApp does not use the Application Insights instrumentation key.')
-#disable-next-line no-unused-params
-param instrumentationKey string = ''
 // Cosmos endpoint is optional now: empty when the active provider is SQL Server.
 param cosmosAccountEndpoint string = ''
 // SQL connection string. Empty when the active provider is Cosmos. Exactly one of

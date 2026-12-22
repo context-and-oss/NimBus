@@ -113,7 +113,7 @@ public class BicepTemplateProviderTests
     /// The Application Insights query API stopped accepting API keys on 2026-03-31. The WebApp
     /// queries with its managed identity, which needs Reader on the component (the role
     /// Microsoft documents for Entra-authenticated queries). The Resolver never queries. The
-    /// deprecated apiKey parameter must stay optional, because the CLI no longer passes it.
+    /// template takes no API key, because the CLI passes none and nothing would read it.
     /// </summary>
     [TestMethod]
     public void WebApp_identity_queries_Application_Insights_with_Reader_instead_of_an_api_key()
@@ -131,7 +131,7 @@ public class BicepTemplateProviderTests
         Assert.Contains("grantAppInsightsQueryAccess: ", webApp, StringComparison.Ordinal);
         Assert.DoesNotContain("grantAppInsightsQueryAccess", core, StringComparison.Ordinal);
         Assert.DoesNotContain("AppInsights:ApiKey", webApp, StringComparison.Ordinal);
-        Assert.Contains("param apiKey string = ''", webApp, StringComparison.Ordinal);
+        Assert.DoesNotMatchRegex(@"(?m)^\s*param\s+apiKey\b", webApp);
     }
 
     /// <summary>

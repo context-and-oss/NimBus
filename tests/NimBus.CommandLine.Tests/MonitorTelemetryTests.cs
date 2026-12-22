@@ -225,12 +225,12 @@ public sealed class MonitorTelemetryTests
     }
 
     [TestMethod]
-    public void WebApp_no_longer_gets_the_instrumentation_key_setting()
+    public void WebApp_gets_no_instrumentation_key_setting_or_parameter()
     {
         var webApp = SiteHardeningTests.Template("deploy.webapp.bicep");
 
         Assert.DoesNotContain("APPINSIGHTS_INSTRUMENTATIONKEY", webApp, StringComparison.Ordinal);
-        Assert.Contains("@description('Deprecated and ignored. The WebApp does not use the Application Insights instrumentation key.')", webApp, StringComparison.Ordinal);
+        Assert.DoesNotMatchRegex(@"(?m)^\s*param\s+instrumentationKey\b", webApp);
     }
 
     [TestMethod]

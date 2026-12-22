@@ -22,9 +22,6 @@ namespace NimBus.CommandLine.Tests;
 [TestClass]
 public sealed partial class BicepKeyVaultSecretSyncTests
 {
-    /// <summary>Deprecated, ignored parameters: declared for compatibility, used nowhere.</summary>
-    private static readonly string[] Deprecated = ["apiKey", "instrumentationKey"];
-
     /// <summary>Declarations, besides <c>*SecretValues</c> variables, allowed to hold a secure parameter, and why.</summary>
     private static readonly Dictionary<string, string> AllowedHolders = new(StringComparer.Ordinal)
     {
@@ -40,7 +37,7 @@ public sealed partial class BicepKeyVaultSecretSyncTests
     public void Secure_parameters_reach_app_settings_only_through_the_secrets_module(string template)
     {
         var text = SiteHardeningTests.Template(template);
-        var secureParameters = SecureParameter().Matches(text).Select(m => m.Groups["name"].Value).Except(Deprecated).ToList();
+        var secureParameters = SecureParameter().Matches(text).Select(m => m.Groups["name"].Value).ToList();
         Assert.IsNotEmpty(secureParameters, $"{template} declares no secure parameters.");
 
         foreach (var (declaration, body) in Declarations(text))
@@ -59,11 +56,6 @@ public sealed partial class BicepKeyVaultSecretSyncTests
                     name.EndsWith("SecretValues", StringComparison.Ordinal) || AllowedHolders.ContainsKey(name),
                     $"{template}: '{declaration}' uses the secure parameter '{parameter}'. Route it through a *SecretValues variable and templates/appSecrets.bicep.");
             }
-        }
-
-        foreach (var parameter in Deprecated.Where(parameter => text.Contains($"param {parameter} ", StringComparison.Ordinal)))
-        {
-            Assert.AreEqual(1, Regex.Count(CodeOnly(text), $@"\b{parameter}\b"), $"{template}: the deprecated '{parameter}' must stay unused.");
         }
     }
 
