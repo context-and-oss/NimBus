@@ -51,6 +51,12 @@ an existing Service Bus resource, granted roles and deployed their endpoints the
 8. **`AddNimBus` adds no compute environment.** The AppHost owns its deployment target (Container
    Apps, AKS, App Service), following Aspire's single-compute-environment convention; `nb init`'s
    starter AppHost adds `AddAzureContainerAppEnvironment` itself.
+9. **An app names the endpoint it hosts, and gets Service Bus roles on that endpoint only.** Aspire
+   can assign a role on a whole namespace only, so `NimBusEndpointRoles` writes the topic and
+   subscription assignments into the role module Aspire creates for the app. The Aspire resource name
+   is not the endpoint id, so in publish mode against Azure Service Bus an app without
+   `o => o.Endpoint("…")` is rejected. Guessing the id, or falling back to a namespace role, would let
+   one endpoint act for another.
 
 ## Alternatives considered
 

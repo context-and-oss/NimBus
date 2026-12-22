@@ -456,6 +456,7 @@ internal sealed class ProjectScaffolder
     private static void AddAppHostProject(Dictionary<string, string> files, string name, string platformClassName, string nimbusVersion)
     {
         var projDir = Path.Combine("src", $"{name}.AppHost");
+        var namesEndpoints = CanNameEndpoints(nimbusVersion);
         files[Path.Combine(projDir, $"{name}.AppHost.csproj")] = $$"""
             <Project Sdk="Microsoft.NET.Sdk">
 
@@ -492,13 +493,20 @@ internal sealed class ProjectScaffolder
             var nimbus = builder.AddNimBus<{{platformClassName}}>("nimbus")
                 .WithMcp();
 
-            nimbus.AddEndpoint("publisher", "../{{name}}.Publisher/{{name}}.Publisher.csproj")
+            nimbus.AddEndpoint("publisher", "../{{name}}.Publisher/{{name}}.Publisher.csproj"{{HostedEndpoint("StorefrontEndpoint")}})
                 .WithExternalHttpEndpoints();
-            nimbus.AddEndpoint("subscriber", "../{{name}}.Subscriber/{{name}}.Subscriber.csproj");
+            nimbus.AddEndpoint("subscriber", "../{{name}}.Subscriber/{{name}}.Subscriber.csproj"{{HostedEndpoint("BillingEndpoint")}});
 
             builder.Build().Run();
             """;
+
+        string HostedEndpoint(string endpoint) => namesEndpoints ? $", o => o.Endpoint(\"{endpoint}\")" : string.Empty;
     }
+
+    // NimBusReferenceOptions.Endpoint, which aspire deploy needs to scope an app's Service Bus roles,
+    // is not in the 5.15.0 package or older ones, and --nimbus-version can pin those.
+    private static bool CanNameEndpoints(string nimbusVersion) =>
+        !Version.TryParse(nimbusVersion.Split('-', '+')[0], out var version) || version > new Version(5, 15, 0);
 
     private static string BuildAspireConfig(string name) => $$"""
         {

@@ -118,6 +118,12 @@ public sealed class NimBusResource : Resource
     /// </summary>
     internal Dictionary<IResource, List<IResourceAnnotation>> PublishEndpointServiceBusAnnotations { get; } = [];
 
+    /// <summary>
+    /// The NimBus endpoints each publish-mode app hosts, named with <see cref="NimBusReferenceOptions.Endpoint"/>;
+    /// they decide which topics and subscriptions its identity gets roles on.
+    /// </summary>
+    internal Dictionary<IResource, List<string>> EndpointIds { get; } = [];
+
     /// <summary>The resources <c>AddNimBus</c> created for the current Service Bus; empty when the developer supplied it.</summary>
     internal List<IResource> DefaultServiceBusResources { get; set; } = [];
 
@@ -283,11 +289,12 @@ public sealed class NimBusResource : Resource
 
     /// <summary>
     /// Updates the <see cref="ExistingAzureResourceAnnotation"/> on the publish-mode Service Bus
-    /// resource so it always matches <see cref="AzureDeployment"/>.
+    /// resource <c>AddNimBus</c> created so it always matches <see cref="AzureDeployment"/>. A Service
+    /// Bus the developer passed in keeps the namespace they gave it.
     /// </summary>
     internal void RefreshExistingServiceBusAnnotation()
     {
-        if (AzureServiceBus is not { } azureServiceBus || !ReferenceEquals(ServiceBus?.Resource, azureServiceBus.Resource))
+        if (AzureServiceBus is not { } azureServiceBus || !DefaultServiceBusResources.Contains(azureServiceBus.Resource))
             return;
 
         var serviceBusName = AzureDeployment.ResolveEffectiveServiceBusNamespace(
@@ -316,15 +323,14 @@ public sealed class NimBusResource : Resource
         }
 
         var before = endpointResource.Annotations.ToHashSet(ReferenceEqualityComparer.Instance);
-        if (ServiceBus is IResourceBuilder<AzureServiceBusResource> azureServiceBus)
+        if (AzureServiceBus is { } azureServiceBus)
         {
             var envBuilder = Builder.CreateResourceBuilder((IResourceWithEnvironment)endpointResource);
             envBuilder
                 .WithReference(azureServiceBus, connectionName: "servicebus")
-                .WithRoleAssignments(
-                    azureServiceBus,
-                    ServiceBusBuiltInRole.AzureServiceBusDataSender,
-                    ServiceBusBuiltInRole.AzureServiceBusDataReceiver)
+                // No role on the namespace. Without this, Aspire assigns its default there, Data Owner.
+                // NimBusEndpointRoles adds the roles on the app's own topics and subscriptions.
+                .WithRoleAssignments(azureServiceBus, Array.Empty<ServiceBusBuiltInRole>())
                 .WithEnvironment("AzureWebJobsServiceBus__fullyQualifiedNamespace", azureServiceBus.Resource.HostName);
         }
         else
@@ -335,6 +341,58 @@ public sealed class NimBusResource : Resource
 
         PublishEndpointServiceBusAnnotations[endpointResource] =
             endpointResource.Annotations.Where(a => !before.Contains(a)).ToList();
+    }
+
+    /// <summary>
+    /// Throws when an app that deploys against Azure Service Bus names no endpoint: there is then no
+    /// topic to scope its roles to, and a role on the namespace would reach every other endpoint.
+    /// </summary>
+    internal static void EnsureNamesEndpoint(string appName, IReadOnlyCollection<string> endpointIds)
+    {
+        if (endpointIds.Count > 0)
+            return;
+
+        throw new InvalidOperationException(
+            $"'{appName}' does not say which NimBus endpoint it hosts, so its managed identity cannot be given Service Bus " +
+            "roles on that endpoint's topic only. Name it by its id in the platform catalog: " +
+            $"AddEndpoint(\"{appName}\", projectPath, o => o.Endpoint(\"BillingEndpoint\")), or " +
+            "WithReference(nimbus, o => o.Endpoint(\"BillingEndpoint\")).");
+    }
+
+    /// <summary>
+    /// Throws when <paramref name="serviceBus"/> is not an Azure Service Bus but leads to one: a topic,
+    /// queue or subscription, or a connection string built from it. Aspire follows such a reference to
+    /// the namespace and would assign every app its default role there, Data Owner.
+    /// </summary>
+    internal void EnsureNotIndirectAzureServiceBus(IResource serviceBus)
+    {
+        if (serviceBus is AzureServiceBusResource || FindAzureServiceBus(serviceBus, []) is not { } azure)
+            return;
+
+        throw new InvalidOperationException(
+            $"'{serviceBus.Name}' refers to the Azure Service Bus '{azure.Name}'. " +
+            $"Give '{Name}' the Service Bus itself, the resource AddAzureServiceBus(\"{azure.Name}\") returned.");
+    }
+
+    private static AzureServiceBusResource? FindAzureServiceBus(object value, HashSet<object> visited)
+    {
+        if (value is AzureServiceBusResource serviceBus)
+            return serviceBus;
+        if (!visited.Add(value))
+            return null;
+
+        // The same steps Aspire takes to find the Azure resources an app depends on.
+        var references = new List<object>();
+        if (value is IResourceBuilder<IResource> builder)
+            references.Add(builder.Resource);
+        if (value is IResourceWithParent { Parent: { } parent })
+            references.Add(parent);
+        if (value is IResourceWithConnectionString { ConnectionStringExpression: { } expression })
+            references.Add(expression);
+        if (value is IValueWithReferences withReferences)
+            references.AddRange(withReferences.References);
+
+        return references.Select(reference => FindAzureServiceBus(reference, visited)).FirstOrDefault(found => found is not null);
     }
 
     /// <summary>
@@ -350,11 +408,22 @@ public sealed class NimBusResource : Resource
         if (ReferenceEquals(ServiceBus.Resource, replacement.Resource))
             return;
 
+        var azureServiceBus = replacement.Resource is AzureServiceBusResource azure ? Builder.CreateResourceBuilder(azure) : null;
+        if (IsPublishMode)
+        {
+            EnsureNotIndirectAzureServiceBus(replacement.Resource);
+            if (azureServiceBus is not null)
+            {
+                foreach (var app in PublishEndpointServiceBusAnnotations.Keys)
+                    EnsureNamesEndpoint(app.Name, EndpointIds.GetValueOrDefault(app, []));
+            }
+        }
+
         Swap(ServiceBus.Resource, DefaultServiceBusResources, replacement.Resource);
         ServiceBus = replacement;
         DefaultServiceBusResources = replacementDefaults;
         Emulator = emulator;
-        AzureServiceBus = replacement as IResourceBuilder<AzureServiceBusResource>;
+        AzureServiceBus = azureServiceBus;
 
         if (IsPublishMode && PublishEndpointServiceBusAnnotations.Count > 0)
         {

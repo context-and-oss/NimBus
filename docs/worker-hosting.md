@@ -153,6 +153,10 @@ a Worker send Manager commands (skip, resubmit, handoff settlement) to any other
 endpoint's topic, send straight to the Resolver topic, and receive and settle
 other endpoints' messages.
 
+`aspire deploy` with `AddNimBus` assigns exactly these Service Bus roles for the endpoints each app
+[names](building-adapters.md#service-bus-roles-per-endpoint). Versions 5.14.0 and 5.15.0 assigned them
+at namespace scope, and a redeploy leaves those assignments in place until you delete them.
+
 Data Sender on an endpoint's topic is full authority over that endpoint: the
 holder can publish as it, report outcomes for it and send it Manager commands.
 Grant it only to that endpoint's own Worker and to the platform identities (the

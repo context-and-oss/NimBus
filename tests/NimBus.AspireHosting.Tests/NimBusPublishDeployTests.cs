@@ -13,7 +13,6 @@ using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Azure;
 using Aspire.Hosting.Pipelines;
-using Azure.Provisioning.ServiceBus;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -67,7 +66,7 @@ public sealed class NimBusPublishDeployTests
     {
         var builder = AppModel.CreatePublishBuilder("5.14.0", environment: "staging");
         var nimbus = builder.AddNimBus("nimbus", PlatformAssembly, PlatformType);
-        builder.AddExecutable("publisher", "dotnet", ".").WithReference(nimbus);
+        builder.AddExecutable("publisher", "dotnet", ".").WithReference(nimbus, o => o.Endpoint("StorefrontEndpoint"));
 
         nimbus.WithAzureDeployment(o =>
         {
@@ -94,7 +93,7 @@ public sealed class NimBusPublishDeployTests
         var builder = AppModel.CreatePublishBuilder("5.14.0");
         var nimbus = builder.AddNimBus("nimbus", PlatformAssembly, PlatformType);
 
-        var endpoint = builder.AddExecutable("publisher", "dotnet", ".").WithReference(nimbus);
+        var endpoint = builder.AddExecutable("publisher", "dotnet", ".").WithReference(nimbus, o => o.Endpoint("StorefrontEndpoint"));
 
         var env = await AppModel.EnvironmentOf(endpoint.Resource);
         Assert.AreEqual("{nimbus-servicebus.connectionString}", env["ConnectionStrings__servicebus"]);
@@ -105,10 +104,7 @@ public sealed class NimBusPublishDeployTests
 
         var roleAnnotation = endpoint.Resource.Annotations.OfType<RoleAssignmentAnnotation>().Single();
         Assert.AreSame<IResource>(nimbus.Resource.ServiceBus.Resource, roleAnnotation.Target);
-        var roleIds = roleAnnotation.Roles.Select(r => r.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        Assert.Contains(ServiceBusBuiltInRole.AzureServiceBusDataSender.ToString(), roleIds);
-        Assert.Contains(ServiceBusBuiltInRole.AzureServiceBusDataReceiver.ToString(), roleIds);
-        Assert.DoesNotContain(ServiceBusBuiltInRole.AzureServiceBusDataOwner.ToString(), roleIds);
+        Assert.IsEmpty(roleAnnotation.Roles, "The app gets roles on its endpoint's topic and subscriptions, none on the namespace.");
     }
 
     [TestMethod]
@@ -122,7 +118,7 @@ public sealed class NimBusPublishDeployTests
 
         try
         {
-            var endpoint = nimbus.AddEndpoint("publisher", project);
+            var endpoint = nimbus.AddEndpoint("publisher", project, o => o.Endpoint("StorefrontEndpoint"));
 
             Assert.AreEqual("publisher", endpoint.Resource.Name);
             var env = await AppModel.EnvironmentOf(endpoint.Resource);
@@ -143,12 +139,12 @@ public sealed class NimBusPublishDeployTests
         var nimbus = builder.AddNimBus("nimbus", PlatformAssembly, PlatformType);
         var endpoint = builder.AddExecutable("billing", "dotnet", ".");
 
-        var ex = Assert.ThrowsExactly<InvalidOperationException>(() => endpoint.WithReference(nimbus, o => o.Database()));
+        var ex = Assert.ThrowsExactly<InvalidOperationException>(() => endpoint.WithReference(nimbus, o => o.Endpoint("BillingEndpoint").Database()));
         StringAssert.Contains(ex.Message, "VNet", StringComparison.Ordinal);
 
         var explicitDb = builder.AddConnectionString("app-sql");
         nimbus.WithSqlServerStore(explicitDb);
-        endpoint.WithReference(nimbus, o => o.Database());
+        endpoint.WithReference(nimbus, o => o.Endpoint("BillingEndpoint").Database());
 
         var env = await AppModel.EnvironmentOf(endpoint.Resource);
         Assert.AreEqual("{app-sql.connectionString}", env["ConnectionStrings__nimbus"]);
@@ -195,7 +191,7 @@ public sealed class NimBusPublishDeployTests
     {
         var builder = AppModel.CreatePublishBuilder("5.14.0");
         var nimbus = builder.AddNimBus("nimbus", PlatformAssembly, PlatformType);
-        var endpoint = builder.AddExecutable("publisher", "dotnet", ".").WithReference(nimbus);
+        var endpoint = builder.AddExecutable("publisher", "dotnet", ".").WithReference(nimbus, o => o.Endpoint("StorefrontEndpoint"));
         var customSb = builder.AddConnectionString("custom-sb");
 
         nimbus.WithServiceBus(customSb);
