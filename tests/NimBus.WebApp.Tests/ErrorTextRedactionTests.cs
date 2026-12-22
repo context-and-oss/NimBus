@@ -343,6 +343,14 @@ public class ErrorTextRedactionTests
     [DataRow("Invalid address: {\"street\": \"Vej 1\"}", "Invalid address: ***", DisplayName = "a value that is JSON itself")]
     [DataRow("[null,{\"apiKey\":\"k-1\",\"name\":\"Jane\\u0020Roe\"}]", "[null,{\"apiKey\":\"[redacted]\",\"name\":\"***\"}]", DisplayName = "an array that starts with a value")]
     [DataRow("Permanent failure: SaveException: {\"apiKey\":\"k-1\"}", "Permanent failure: SaveException: {\"apiKey\":\"[redacted]\"}", DisplayName = "a JSON body after the exception's name")]
+    [DataRow("SaveException: {\"id\":1234,\"apiKey\":\"k-1\"}", "[REDACTED:unverified-text]", DisplayName = "a prefixed body left unreadable by a replaced number")]
+    [DataRow("SaveException: {\"apiKey\":\"k-1\"}\n   at Crm.Save()", "SaveException: {\"apiKey\":\"[redacted]\"}\n   at Crm.Save()", DisplayName = "a credential in a body before stack frames")]
+    [DataRow("SaveException: {\"id\":1234,\"apiKey\":\"k-1\"}\n   at Crm.Save()", "[REDACTED:unverified-text]", DisplayName = "an unreadable body before stack frames")]
+    [DataRow("Failed [attempt 2]: {\"apiKey\":\"k-1\"}", "Failed [attempt 2]: {\"apiKey\":\"[redacted]\"}", DisplayName = "a bracket that is not JSON before the body")]
+    [DataRow("Sent {\"id\":1}, got {\"apiKey\":\"k-1\"} back", "Sent {\"id\":1}, got {\"apiKey\":\"[redacted]\"} back", DisplayName = "a second body inside text")]
+    [DataRow("Sending {\"EventJson\":\"{\\\"apiKey\\\":\\\"k-1\\\"}\"}", "[REDACTED:unverified-text]", DisplayName = "a credential in JSON inside a JSON string")]
+    [DataRow("Sending {\"id\":1234,\"EventJson\":\"{\\u0022apiKey\\u0022:\\u0022k-1\\u0022}\"}", "[REDACTED:unverified-text]", DisplayName = "a credential in JSON that System.Text.Json quoted")]
+    [DataRow("Cannot open 'C:\\data\\a.json': denied {0}", "Cannot open 'C:\\data\\a.json': denied {0}", DisplayName = "a quoted path before a colon")]
     [DataRow("{PatientId} is missing", "{PatientId} is missing", DisplayName = "brace that is not JSON")]
     [DataRow("{\"apiKey\":\"k-1\", cut", "[REDACTED:unverified-text]", DisplayName = "JSON that does not parse")]
     [DataRow("[Save] Jane Roe failed", "[Save] *** failed", DisplayName = "bracket that is not JSON")]
@@ -488,6 +496,19 @@ public class ErrorTextRedactionTests
         var scrubbed = await redaction.ScrubErrorTextsAsync([(new ErrorTextSubject(Endpoint, FailedId, null), "{\"TaxId\":\"123\"}")], h.Store);
 
         Assert.AreEqual("{\"TaxId\":\"[redacted]\"}", scrubbed[0]);
+    }
+
+    [TestMethod]
+    [DataRow("SaveException: {\"TaxId\":\"T-1\"}\n   at Crm.Save()", "SaveException: {\"TaxId\":\"[redacted]\"}\n   at Crm.Save()")]
+    [DataRow("SaveException: {\"id\":1234,\"TaxId\":\"T-1\"}\n   at Crm.Save()", "[REDACTED:unverified-text]")]
+    public void The_keys_an_administrator_added_count_in_a_body_inside_text(string text, string expected)
+    {
+        var options = new NimBus.Extensions.IntegrationIntelligence.FailureClassificationOptions();
+        options.Data.AdditionalRedactedKeys = ["TaxId"];
+
+        var scrubber = new ErrorTextScrubber(NullEventJsonMasker.Instance, null, new NimBus.Extensions.IntegrationIntelligence.Evidence.IntelligenceDataRedactor(options));
+
+        Assert.AreEqual(expected, scrubber.ScrubText(text, ["1234"]));
     }
 
     private static async Task<string> ReadAsync(string surface, bool pii)

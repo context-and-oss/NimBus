@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using NimBus.Core;
@@ -48,6 +49,13 @@ internal sealed class ErrorTextScrubber
     // Tells a cut-off JSON body from a "[Category] message" or a "{placeholder} text".
     private static readonly Regex QuotedKey = new("\"\\s*:",
         RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
+    // A key with its closing quote and colon, at any depth of JSON in a JSON string, and whether its value is already redacted.
+    private static readonly Regex KeyedValue = new("[\"']([^\"']*)[\"']\\s*:(\\s*\\\\*\"\\[redacted\\])?",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
+    // Bounds the work on text full of braces that are not JSON; a credential key after it withholds the text.
+    private const int MaxUnreadableBodies = 20;
 
     // System.Text.Json writes the plus of an offset as \u002B.
     private static readonly Regex EscapedPlus = new(@"\\+u002[bB]",
@@ -145,23 +153,71 @@ internal sealed class ErrorTextScrubber
         if (values is null) return UnverifiedMarker;
         try
         {
-            text = Replace(text, values);
-            // A JSON body, on its own or after the exception's name, can hold credentials by key.
-            var start = text.IndexOfAny(['{', '[']);
-            if (start >= 0)
-            {
-                if (_credentials.ScrubJson(text[start..]) is { } json)
-                    text = Replace(text[..start] + json, values);
-                else if (string.IsNullOrWhiteSpace(text[..start]) && QuotedKey.IsMatch(text))
-                    return UnverifiedMarker;
-            }
-
-            return redactCredentials(text);
+            return ScrubBodies(Replace(text, values)) is { } scrubbed ? redactCredentials(Replace(scrubbed, values)) : UnverifiedMarker;
         }
         catch (RegexMatchTimeoutException)
         {
             return UnverifiedMarker;
         }
+    }
+
+    // JSON in the text can hold credentials by key. Each object is redacted on its own, whatever stands
+    // around it. Null when a credential's value is still there, or when the text is itself JSON that can't be read.
+    private string? ScrubBodies(string text)
+    {
+        var scrubbed = new StringBuilder();
+        var outside = new StringBuilder();
+        var copied = 0;
+        var unreadable = 0;
+        var start = text.IndexOf('{', StringComparison.Ordinal);
+        while (start >= 0 && unreadable < MaxUnreadableBodies)
+        {
+            var end = EndOfObject(text, start);
+            if (end > 0 && _credentials.ScrubJson(text[start..end]) is { } json)
+            {
+                scrubbed.Append(text, copied, start - copied).Append(json);
+                outside.Append(text, copied, start - copied);
+                copied = end;
+            }
+            else
+            {
+                unreadable++;
+                end = start + 1;
+            }
+
+            start = text.IndexOf('{', end);
+        }
+
+        scrubbed.Append(text, copied, text.Length - copied);
+        outside.Append(text, copied, text.Length - copied);
+        if (text.AsSpan().TrimStart() is ['{' or '[', ..] && QuotedKey.IsMatch(outside.ToString()))
+            return null;
+
+        var result = scrubbed.ToString();
+        // System.Text.Json writes a quote in a string as \u0022.
+        var leftover = KeyedValue.Matches(Regex.Replace(result, @"\\+u0022", "\"", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100))).Where(match => !match.Groups[2].Success)
+            .Select(match => match.Groups[1].Value).Distinct(StringComparer.Ordinal);
+        return leftover.Any(IsCredentialKey) ? null : result;
+    }
+
+    // The redactor knows the credential keys, an administrator's too, so it is asked about each one.
+    private bool IsCredentialKey(string key)
+        => _credentials.ScrubJson($"{{\"{Regex.Replace(key.TrimEnd('\\'), @"\\+", @"\", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100))}\":0}}")?.EndsWith(":\"[redacted]\"}", StringComparison.Ordinal) == true;
+
+    // The index after the brace that closes the object at start, or -1. Braces in strings don't count.
+    private static int EndOfObject(string text, int start)
+    {
+        var depth = 0;
+        var quoted = false;
+        for (var i = start; i < text.Length; i++)
+        {
+            if (quoted && text[i] == '\\') i++;
+            else if (text[i] == '"') quoted = !quoted;
+            else if (!quoted && text[i] == '{') depth++;
+            else if (!quoted && text[i] == '}' && --depth == 0) return i + 1;
+        }
+
+        return -1;
     }
 
     private bool IsNonSensitive(ErrorTextSubject subject)
