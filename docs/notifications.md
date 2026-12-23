@@ -315,7 +315,7 @@ minutes, hourly, daily or weekly in the WebApp; stored in seconds). Failures ins
 are not sent and not summarized later. Several Resolver instances can process failures at the
 same time, so the Resolver claims the window in the store before it sends: a burst of failures
 notifies once. If nothing could be delivered, the window is released and the next failure tries
-again. A frequency of `0`, which only the REST API can set, notifies about every failure. The
+again. A frequency of `0`, which REST and MCP can set, notifies about every failure. The
 time of the last notification is stored to the minute, so a short window is accurate to about a
 minute.
 
@@ -462,9 +462,11 @@ nb setup --solution-id nimbus --environment prod --resource-group rg-nimbus-prod
   --alert-mail-from alerts@contoso.com
 ```
 
-The Resolver's app settings are replaced on every deploy, so pass the same options every time: a
-run without them turns alert mail off. Deploying the Bicep directly takes the matching `alertMail*`
-parameters ([deployment guide](deployment.md#41-core-infrastructure)). See the [CLI reference](cli.md)
+`nb deploy apps` keeps the Resolver's settings, whereas `nb infra apply` and `nb setup` replace
+them (so pass the same alert-mail options on every infrastructure run, or a run without them turns
+Resolver alert mail off; omitted alert settings can remain on an existing WebApp). Deploying the
+Bicep directly takes the matching `alertMail*` parameters
+([deployment guide](deployment.md#41-core-infrastructure)). See the [CLI reference](cli.md)
 for every option.
 
 ### Webhook configuration
@@ -492,7 +494,8 @@ alert webhooks off; they never stop the Resolver or alert mail.
 WebApp, and allow `http` and private addresses, so a receiver on your own machine works.
 
 **In Azure**, put the key in `NIMBUS_ALERT_WEBHOOK_SIGNING_KEY` and, for a receiver that wants a
-token, pass `--alert-webhook-token` to `nb setup` or `nb infra apply`:
+token, pass `--alert-webhook-token` to `nb setup` or `nb infra apply`. Generate a new key only for
+a new installation; on an existing installation, reuse the current key:
 
 ```bash
 export NIMBUS_ALERT_WEBHOOK_SIGNING_KEY="$(openssl rand -base64 48)"
@@ -500,8 +503,10 @@ nb setup --solution-id nimbus --environment prod --resource-group rg-nimbus-prod
   --alert-webhook-token 'https://<agent host>/api/=https://azuresre.dev'
 ```
 
-Keep the key: a run with another key changes every subscription's secret, and a run without it
-turns alert webhooks off. Deploying the Bicep directly takes `alertWebhookSigningKey` on both
+Keep the key: a run with another key changes every subscription's secret. `nb deploy apps` keeps
+Resolver settings, whereas `nb infra apply` and `nb setup` replace them — a run without the key
+turns Resolver alert webhooks off (omitted alert settings can remain on an existing WebApp).
+Deploying the Bicep directly takes `alertWebhookSigningKey` on both
 templates and `alertWebhookBearerTokens` on both (the WebApp uses them for alert rules and to
 validate MCP webhook subscriptions) ([deployment guide](deployment.md#41-core-infrastructure)).
 Keep `BearerTokens` identical on the Resolver and the WebApp: the WebApp checks prefixes when a
