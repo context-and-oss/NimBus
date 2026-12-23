@@ -961,6 +961,10 @@ public class AccessControlServiceTests
             $"({path} read, store error, InvalidOperationException from CosmosException, error code 503)",
             StringComparison.Ordinal);
         Assert.IsFalse(entry.Message.Contains(UserEmail, StringComparison.OrdinalIgnoreCase), entry.Message);
+        StringAssert.EndsWith(
+            entry.Message,
+            "; the caller of a fresh read gets no stored roles, and the list that other requests use is unchanged",
+            StringComparison.Ordinal);
     }
 
     [TestMethod]
@@ -1000,6 +1004,10 @@ public class AccessControlServiceTests
             Assert.AreEqual(LogLevel.Warning, entry.Level);
             Assert.IsNull(entry.Exception);
             StringAssert.Contains(entry.Message, expected, StringComparison.Ordinal);
+            StringAssert.EndsWith(
+                entry.Message,
+                "; the caller of a fresh read gets no stored roles, and the list that other requests use is unchanged",
+                StringComparison.Ordinal);
         }
     }
 
