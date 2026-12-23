@@ -824,8 +824,11 @@ reason is selected or error mode is off.
 
 An agent files an adapter defect against the endpoint's repository, and names the endpoint's source
 system in a data-quality report. The demo records neither. Set them on the endpoint's page in the
-NimBus WebApp (**Endpoints → ErpEndpoint → Ownership**) and point the repository at a fork you own:
-never at the NimBus repository, where an agent with issue rights would file demo issues.
+NimBus WebApp (**Endpoints → ErpEndpoint → Ownership**). Point the repository at one you own, never at
+the NimBus repository, where an agent with issue rights would file demo issues. An agent that proposes
+fixes needs a repository that holds only the adapter: its code under `src` and its tests under `tests`,
+building and testing from the repository's root, and restoring cleanly in Release. A fork of the NimBus
+repository is not that: the adapter is a small part of it.
 
 The catalog lives in `CrmErpDemo.Contracts/Demo/ErpFailureReasons.cs` and is shared by `Erp.Api`
 (stores and validates the selection, `GET/PUT /api/admin/error-mode` with `reason` and
