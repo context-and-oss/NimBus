@@ -718,6 +718,13 @@ namespace NimBus.WebApp.ManagementApi
 
         System.Threading.Tasks.Task<Microsoft.AspNetCore.Mvc.ActionResult<Event>> GetEventDeadletterEndpointIdEventIdAsync(string endpointId, string eventId, string sessionId);
 
+        /// <summary>
+        /// Search events on an endpoint
+        /// </summary>
+
+        /// <remarks>
+        /// Returns events recorded on the endpoint matching the filter, newest first. Requires Reader on the endpoint; without it the request is refused with 403. A non-blank eventFilter.payload requires PiiReader; without it the request is refused with 403 and the code PayloadSearchRequiresPiiReader.
+        /// </remarks>
 
         /// <param name="body">getByFilterBody</param>
 
@@ -1002,6 +1009,12 @@ namespace NimBus.WebApp.ManagementApi
             return _implementation.GetEventDeadletterEndpointIdEventIdAsync(endpointId, eventId, sessionId);
         }
 
+        /// <summary>
+        /// Search events on an endpoint
+        /// </summary>
+        /// <remarks>
+        /// Returns events recorded on the endpoint matching the filter, newest first. Requires Reader on the endpoint; without it the request is refused with 403. A non-blank eventFilter.payload requires PiiReader; without it the request is refused with 403 and the code PayloadSearchRequiresPiiReader.
+        /// </remarks>
         /// <param name="body">getByFilterBody</param>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPost, Microsoft.AspNetCore.Mvc.Route("api/v1/event/{endpointId}/getByFilter")]
