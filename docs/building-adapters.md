@@ -133,7 +133,10 @@ The marks inside these are not followed. Put `[Sensitive]` on the property that 
 - free-form content: `object`, `JObject`, `Dictionary<string, object>`
 - what the value's run-time class adds to the declared base class or interface, and what an interface
   inherits from another one
-- a value that a custom JSON converter writes in another form than its class
+- a list written with reference tracking (`IsReference`, `ItemIsReference`,
+  `PreserveReferencesHandling`), which Newtonsoft writes as an object with `$id` and `$values`
+- a dictionary with a custom JSON converter, and any other value that a converter writes in another
+  form than its class
 
 A mark on a private property or on `[JsonExtensionData]` has no effect, and a public field is not
 followed. Declare such a value as a public property and mark that.

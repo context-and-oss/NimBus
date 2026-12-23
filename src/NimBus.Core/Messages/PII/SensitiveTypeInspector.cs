@@ -116,8 +116,8 @@ public static class SensitiveTypeInspector
     }
 
     /// <summary>
-    /// The type of the values when Newtonsoft writes <paramref name="type"/> as a dictionary, without
-    /// <see cref="Nullable{T}"/>; otherwise <c>null</c>. Shared with <see cref="EventJsonMasker"/>.
+    /// The type of the values when Newtonsoft itself writes <paramref name="type"/> as a dictionary, without
+    /// <see cref="Nullable{T}"/>; <c>null</c> for any other type and for one with a converter. Shared with <see cref="EventJsonMasker"/>.
     /// </summary>
     internal static Type? GetDictionaryValueType(Type type)
     {
@@ -128,7 +128,7 @@ public static class SensitiveTypeInspector
 
         try
         {
-            var valueType = (ContractResolver.ResolveContract(type) as JsonDictionaryContract)?.DictionaryValueType;
+            var valueType = ContractResolver.ResolveContract(type) is JsonDictionaryContract { Converter: null } contract ? contract.DictionaryValueType : null;
             return valueType == null ? null : Nullable.GetUnderlyingType(valueType) ?? valueType;
         }
         catch

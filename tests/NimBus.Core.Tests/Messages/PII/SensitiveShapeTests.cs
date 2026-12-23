@@ -10,6 +10,7 @@ using NimBus.Core.Endpoints;
 using NimBus.Core.Events;
 using NimBus.Core.Messages.PII;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Converters;
 using Newtonsoft.Json.Linq;
 
 namespace NimBus.Core.Tests.Messages.PII;
@@ -154,6 +155,70 @@ public partial class SensitiveShapeTests
         Assert.AreEqual("***", (string?)masked.SelectToken("M.Owner.Kind"), "The member's own type counts too.");
     }
 
+    public class RedactPin { [Sensitive] public string Pin { get; set; } = ""; }
+    public class PartialPin { [Sensitive(Mode = MaskMode.PartialReveal, Reveal = 4)] public string Pin { get; set; } = ""; }
+    public class HashPin { [Sensitive(Mode = MaskMode.Hash)] public string Pin { get; set; } = ""; }
+
+    public class Pins<TOwner, TValue> : Dictionary<string, TValue> { public TOwner? Owner { get; set; } }
+    public class MarkedOwner : Dictionary<string, RedactPin> { [Sensitive(Mode = MaskMode.PartialReveal, Reveal = 4)] public PartialPin? Owner { get; set; } }
+
+    public class PinsEvent : Event
+    {
+        public Pins<PartialPin, RedactPin>? PartialThenRedact { get; set; }
+        public Pins<RedactPin, PartialPin>? RedactThenPartial { get; set; }
+        public Pins<RedactPin, HashPin>? RedactThenHash { get; set; }
+        public Pins<PartialPin, HashPin>? PartialThenHash { get; set; }
+        public MarkedOwner? MarkedThenRedact { get; set; }
+    }
+
+    [TestMethod]
+    [DataRow("PartialThenRedact", "123456", "***")]
+    [DataRow("RedactThenPartial", "123456", "***")]
+    [DataRow("MarkedThenRedact", "123456", "***")]
+    [DataRow("PartialThenHash", "123456", "**3456", DisplayName = "Without a Redact mark the first one stays")]
+    [DataRow("RedactThenHash", "***", "***", DisplayName = "A value that equals its mask")]
+    public void A_redact_mark_wins_in_an_entry_that_is_read_as_two_types(string member, string pin, string expected)
+    {
+        var json = $$$$"""{"{{{{member}}}}":{"Owner":{"Pin":"{{{{pin}}}}"}}}""";
+
+        var masked = JObject.Parse(MaskerFor(typeof(PinsEvent)).Mask(nameof(PinsEvent), json));
+
+        Assert.AreEqual(expected, (string?)masked.SelectToken(member + ".Owner.Pin"));
+    }
+
+    // Each "Next" is an entry and a property, with two more types at every level.
+    public interface IBranch<A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P>
+        : IReadOnlyDictionary<string, IBranch<B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, string>>
+    {
+        IBranch<B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, int> Next { get; }
+        [Sensitive] string Code { get; }
+    }
+
+    public class BranchEvent : Event
+    {
+        public IBranch<string, string, string, string, string, string, string, string, string, string, string, string, string, string, string, string>? M { get; set; }
+    }
+
+    [TestMethod]
+    [Timeout(20000, CooperativeCancellation = false)]
+    [DataRow(3, 1 + 2 + 4 + 8, DisplayName = "One object is read as up to eight types")]
+    [DataRow(4, null, DisplayName = "One more withholds the payload")]
+    [DataRow(16, null, DisplayName = "also when the types would double sixteen times")]
+    public void The_number_of_types_an_object_is_read_as_is_limited(int levels, int? readings)
+    {
+        var json = """{"Code":"12345678"}""";
+        for (var level = 0; level < levels; level++) json = $$"""{"Code":"12345678","Next":{{json}}}""";
+        json = $$"""{"M":{{json}}}""";
+        var masker = MaskerFor(typeof(BranchEvent));
+
+        // Each reading of an object collects its code.
+        Assert.AreEqual(readings != null, masker.TryCollectSensitiveValues(nameof(BranchEvent), json, out var values));
+        Assert.AreEqual(readings, values?.Count);
+        Assert.AreEqual(readings == null, masker.Mask(nameof(BranchEvent), json) == EventJsonMasker.InvalidJsonMarker);
+        Assert.AreEqual(readings == null, masker.Redact(nameof(BranchEvent), json) == EventJsonMasker.InvalidJsonMarker);
+        Assert.AreEqual(readings == null, masker.ContainsRedactPlaceholder(nameof(BranchEvent), json));
+    }
+
     [TestMethod]
     [Timeout(20000, CooperativeCancellation = false)]
     public void Each_level_of_entries_named_as_a_member_is_read_once_per_type()
@@ -218,6 +283,31 @@ public partial class SensitiveShapeTests
         Assert.IsFalse(masker.ContainsRedactPlaceholder(nameof(Unmarked), json));
     }
 
+    [JsonConverter(typeof(StringEnumConverter))]
+    public class ConvertedItems : Dictionary<string, Item>;
+
+    public class Converted : Event
+    {
+        [JsonConverter(typeof(StringEnumConverter))] public Dictionary<string, Item>? Member { get; set; }
+        [JsonConverter(typeof(StringEnumConverter))] public List<Dictionary<string, Item>>? List { get; set; }
+        public ConvertedItems? Class { get; set; }
+    }
+
+    [TestMethod]
+    [DataRow("""{"Member":{"a":{"Secret":"x"}}}""")]
+    [DataRow("""{"List":[{"a":{"Secret":"x"}}]}""")]
+    [DataRow("""{"Class":{"a":{"Secret":"x"}}}""")]
+    public void What_a_converter_writes_for_a_dictionary_is_not_read_as_its_entries(string json)
+    {
+        var masker = MaskerFor(typeof(Converted));
+
+        Assert.AreEqual(json, masker.Mask(nameof(Converted), json));
+        Assert.AreEqual(json, masker.Redact(nameof(Converted), json));
+        Assert.IsTrue(masker.TryCollectSensitiveValues(nameof(Converted), json, out var values));
+        Assert.AreEqual(0, values.Count);
+        Assert.IsFalse(masker.ContainsRedactPlaceholder(nameof(Converted), json.Replace("\"x\"", "\"***\"", StringComparison.Ordinal)));
+    }
+
     // -------- A name that several members share --------
 
     public class TwoIndexers
@@ -247,6 +337,8 @@ public partial class SensitiveShapeTests
     {
         [Sensitive(Mode = MaskMode.PartialReveal, Reveal = 4)] public string? Name { get; set; }
         [Sensitive(Mode = MaskMode.PartialReveal, Reveal = 2)] public string? NAME { get; set; }
+        [Sensitive(Mode = MaskMode.PartialReveal, Reveal = 4)] public string? Same { get; set; }
+        [Sensitive(Mode = MaskMode.PartialReveal, Reveal = 4)] public string? SAME { get; set; }
         public Item? Contact { get; set; }
         public Place? contact { get; set; }
     }
@@ -268,7 +360,8 @@ public partial class SensitiveShapeTests
     [DataRow("""{"Hiding":{"Open":{"Secret":"12345678"}}}""", "Hiding.Open.Secret", "***", DisplayName = "The marks in the type of the property that hides another")]
     [DataRow("""{"Hiding":{"Open":{"Public":"12345678"}}}""", "Hiding.Open.Public", "12345678", DisplayName = "and not what is unmarked in it")]
     [DataRow("""{"Hiding":{"Late":"12345678"}}""", "Hiding.Late", "***", DisplayName = "A marked property that hides one of another type")]
-    [DataRow("""{"Casing":{"Name":"12345678"}}""", "Casing.Name", "******78", DisplayName = "Of two marks the one that shows least")]
+    [DataRow("""{"Casing":{"Name":"12345678"}}""", "Casing.Name", "***", DisplayName = "Two marks that differ mask the whole value")]
+    [DataRow("""{"Casing":{"Same":"12345678"}}""", "Casing.Same", "****5678", DisplayName = "Two marks that are the same apply")]
     [DataRow("""{"Casing":{"Contact":{"Secret":"12345678"}}}""", "Casing.Contact.Secret", "***", DisplayName = "Without a mark the member in the same casing")]
     [DataRow("""{"Casing":{"contact":{"Secret":"12345678"}}}""", "Casing.contact.Secret", "12345678", DisplayName = "and not the one in another casing")]
     public void A_name_that_several_members_share_is_read(string json, string path, string expected)
@@ -281,6 +374,15 @@ public partial class SensitiveShapeTests
         Assert.IsTrue(masker.TryCollectSensitiveValues(nameof(NamesEvent), json, out var values));
         Assert.AreEqual(masked, values.Contains("12345678"));
         Assert.AreEqual(masked, masker.ContainsRedactPlaceholder(nameof(NamesEvent), json.Replace("12345678", "***", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    public void A_short_value_is_masked_whole_when_two_marks_differ()
+    {
+        var masked = JObject.Parse(MaskerFor(typeof(NamesEvent)).Mask(nameof(NamesEvent), """{"Casing":{"Name":"ABC","NAME":"123456"}}"""));
+
+        Assert.AreEqual("***", (string?)masked["Casing"]!["Name"]);
+        Assert.AreEqual("***", (string?)masked["Casing"]!["NAME"]);
     }
 
     // -------- A text the parser cannot read --------
