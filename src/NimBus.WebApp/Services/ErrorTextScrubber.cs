@@ -262,8 +262,16 @@ internal sealed class ErrorTextScrubber
     // 12.50 and 12.5, or 0.00001 and 1E-05, are one value, and the masker reports a timestamp as a quoted
     // JSON literal in its own spelling, so those two are compared by value; a number also as it is spelled.
     private static string Replace(string text, IReadOnlyCollection<string> values)
-        => SensitiveText.Replace(text, Spellings(text, values.Where(value => Timestamp(value) is null))
-            .Concat(Timestamps(text, values)).Concat(Numbers(text, values)));
+    {
+        var places = Spellings(text, values.Where(value => Number(value) is null && Timestamp(value) is null))
+            .Concat(Timestamps(text, values)).ToList();
+        // The 2.5 in "ref12.5" is a number of its own once "ref1" is taken out, so numbers are looked for there too.
+        var rest = text.ToCharArray();
+        foreach (var (start, length) in places) Array.Fill(rest, '*', start, length);
+
+        return SensitiveText.Replace(text, places.Concat(Numbers(text, values)).Concat(Numbers(new string(rest), values))
+            .Concat(Spellings(text, values.Where(value => Number(value) is not null))));
+    }
 
     private static IEnumerable<(int Start, int Length)> Timestamps(string text, IEnumerable<string> values)
     {

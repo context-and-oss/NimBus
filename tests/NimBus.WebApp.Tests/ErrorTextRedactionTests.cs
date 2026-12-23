@@ -210,6 +210,13 @@ public class ErrorTextRedactionTests
         Assert.AreEqual("Paid *** at *** ok", scrubber.ScrubText("Paid Ann 12.50 at 2026-01-02T03:04:05Z Roe ok", ["Ann 12", "12.5", "05Z Roe", "\"2026-01-02T03:04:05Z\""]));
     }
 
+    [TestMethod]
+    [DataRow("ref12.5 left", "*** left", "ref1", "2.50")]
+    [DataRow("ref12.5 left", "ref*** left", "x", "12.50")]
+    [DataRow("2026-01-02T03:04:05Z7.0 left", "*** left", "\"2026-01-02T03:04:05Z\"", "7")]
+    public void A_number_right_after_another_value_is_replaced_in_any_spelling(string text, string expected, string value, string number)
+        => Assert.AreEqual(expected, new ErrorTextScrubber(NullEventJsonMasker.Instance, platform: null).ScrubText(text, [value, number]));
+
     private const string AnyMarker = "[REDACTED:";
 
     [TestMethod]
