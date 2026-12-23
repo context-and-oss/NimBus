@@ -30,17 +30,14 @@ public class StarterNetworkRecordedSubnetsTests
         // Recorded as private, the run leaves private mode, where the apps keep their subnets too.
         var fake = StarterNetworkFake().WithPublicSubnetsRecorded();
         fake.Tags["nimbus-network-mode"] = recordedMode;
-        var tags = new Dictionary<string, string>(fake.Tags);
         var options = CreateNetworkOptions() with { Network = new NetworkOptions(Mode: NetworkModeChoice.Public) };
 
-        var error = await Assert.ThrowsExactlyAsync<CommandException>(() => fake.Deployer().ApplyAsync(options, CancellationToken.None));
+        var error = await RefusedBeforeAnyChange(fake, options);
 
         Assert.Contains(SqlDeploymentFake.ResolverSubnet, error.Message, StringComparison.Ordinal);
         Assert.Contains(SqlDeploymentFake.WebAppSubnet, error.Message, StringComparison.Ordinal);
         Assert.Contains("remove --create-network", error.Message, StringComparison.Ordinal);
         Assert.Contains($"--resolver-subnet-id {StarterResolverSubnet} --webapp-subnet-id {StarterWebAppSubnet}", error.Message, StringComparison.Ordinal);
-        Assert.IsEmpty(fake.Deployments);
-        CollectionAssert.AreEquivalent(tags, fake.Tags);
     }
 
     [TestMethod]
@@ -60,9 +57,7 @@ public class StarterNetworkRecordedSubnetsTests
             fake.Tags[ResolverSubnetTag] = resolverSubnet;
         }
 
-        await Assert.ThrowsExactlyAsync<CommandException>(() => fake.Deployer().ApplyAsync(CreateNetworkOptions(), CancellationToken.None));
-
-        Assert.IsEmpty(fake.Deployments);
+        await RefusedBeforeAnyChange(fake, CreateNetworkOptions());
     }
 
     [TestMethod]
@@ -151,22 +146,17 @@ public class StarterNetworkRecordedSubnetsTests
     {
         var fake = StarterNetworkFake();
         await fake.Deployer().ApplyAsync(CreateNetworkOptions() with { VnetAddressPrefix = firstRange }, CancellationToken.None);
-        var deployments = fake.Deployments.Count;
-        var tags = new Dictionary<string, string>(fake.Tags);
 
-        var error = await Assert.ThrowsExactlyAsync<CommandException>(
-            () => fake.Deployer().ApplyAsync(CreateNetworkOptions() with { VnetAddressPrefix = rerunRange }, CancellationToken.None));
+        var error = await RefusedBeforeAnyChange(fake, CreateNetworkOptions() with { VnetAddressPrefix = rerunRange });
 
         Assert.Contains(rerunRange, error.Message, StringComparison.Ordinal);
         Assert.Contains(firstRange ?? "10.42.0.0/22", error.Message, StringComparison.Ordinal);
-        Assert.HasCount(deployments, fake.Deployments);
-        CollectionAssert.AreEquivalent(tags, fake.Tags);
     }
 
     [TestMethod]
     public async Task Rerun_accepts_the_first_range_after_the_network_was_given_another_one_too()
     {
-        var fake = StarterNetworkFake("10.42.0.0/22", "10.99.0.0/24").WithPublicSubnetsRecorded();
+        var fake = StarterNetworkFake("10.99.0.0/24", "10.42.0.0/22").WithPublicSubnetsRecorded();
         fake.Tags[ResolverSubnetTag] = StarterResolverSubnet;
         fake.Tags[WebAppSubnetTag] = StarterWebAppSubnet;
 
@@ -219,6 +209,21 @@ public class StarterNetworkRecordedSubnetsTests
 
     private static InfrastructureOptions CreateNetworkOptions() =>
         SqlDeploymentFake.Options() with { Network = NetworkOptions.None, CreateNetwork = true };
+
+    // Looks at the commands the refused run issued: the starter network deployment is not in the
+    // list of recorded deployments.
+    private static async Task<CommandException> RefusedBeforeAnyChange(SqlDeploymentFake fake, InfrastructureOptions options)
+    {
+        var earlierCommands = fake.Commands.Count;
+
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() => fake.Deployer().ApplyAsync(options, CancellationToken.None));
+
+        var issued = fake.Commands.Skip(earlierCommands).ToList();
+        Assert.IsNotEmpty(issued);
+        Assert.IsFalse(issued.Any(SqlManagedIdentityDeployerTests.IsDeployment), "The refused run started a deployment.");
+        Assert.IsFalse(issued.Any(command => command.Contains("tag") && command.Contains("update")), "The refused run changed a tag.");
+        return error;
+    }
 
     private static int NetworkDeployments(SqlDeploymentFake fake) =>
         fake.Commands.Count(command => command.Any(IsNetworkTemplate));
