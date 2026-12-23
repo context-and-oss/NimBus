@@ -292,9 +292,10 @@ internal sealed class ErrorTextScrubber
 
     // Longest first, so a value that contains another is replaced whole. Text often quotes a payload as
     // JSON, and an envelope holds it as JSON in a JSON string, so escaped spellings are matched too.
+    // A value of only asterisks looks like a mask already; replacing it would grow the masks in the text.
     private static string ReplaceSpellings(string text, IEnumerable<string> values)
     {
-        foreach (var value in values.Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length))
+        foreach (var value in values.Where(value => !string.IsNullOrWhiteSpace(value) && value.Trim('*').Length > 0).Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length))
         {
             text = text.Contains('\\', StringComparison.Ordinal)
                 ? Regex.Replace(text, string.Concat(value.Select(AnySpelling)), EventJsonMasker.DefaultRedactToken, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100))

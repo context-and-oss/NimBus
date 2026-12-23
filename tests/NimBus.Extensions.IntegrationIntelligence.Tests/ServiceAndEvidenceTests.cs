@@ -130,6 +130,62 @@ public sealed class ServiceAndEvidenceTests
         Assert.IsNull((await fixture.Evidence.BuildAsync("event", "failure"))!.StackTrace);
     }
 
+    public sealed class OrderPlaced : Core.Events.Event
+    {
+        public Dictionary<string, Contact> Contacts { get; set; } = [];
+    }
+
+    public sealed class Contact
+    {
+        [Sensitive(Mode = MaskMode.PartialReveal, Reveal = 4)]
+        public string Name { get; set; } = "";
+
+        public string Role { get; set; } = "";
+    }
+
+    private sealed class ShopEndpoint : Core.Endpoints.Endpoint
+    {
+        public ShopEndpoint() => Consumes<OrderPlaced>();
+    }
+
+    private sealed class ShopPlatform : Core.Platform
+    {
+        public ShopPlatform() => AddEndpoint(new ShopEndpoint());
+    }
+
+    [TestMethod]
+    public async Task Evidence_Replaces_The_Sensitive_Values_In_A_Dictionary()
+    {
+        var fixture = new ServiceFixture(masker: new Core.Messages.PII.EventJsonMasker(new ShopPlatform()));
+        fixture.Options.IncludeStackTrace = true;
+        fixture.Options.IncludeEventPayload = true;
+        fixture.Options.Data.IncludeRecentFailureHistory = true;
+        var target = Failure(fixture.Source.Message, DateTime.UtcNow, "Jane Roe");
+        fixture.Source.History.Add(Failure(new MessageEntity { MessageId = "earlier", EventId = "event", EndpointId = "endpoint", MessageType = MessageType.ErrorResponse }, DateTime.UtcNow.AddMinutes(-5), "Bo Berg"));
+
+        var input = (await fixture.Evidence.BuildAsync("event", "failure"))!;
+        var rationale = fixture.Evidence.ScrubAgentText(target, "Jane Roe, the buyer, has no address", 200);
+
+        Assert.AreEqual("*** has no address, 5 * 3", input.Exception.Message);
+        Assert.AreEqual("*** has no address, 5 * 3", input.RecentHistory.Single().ErrorMessage);
+        StringAssert.Contains(input.StackTrace, "Save(***)", StringComparison.Ordinal);
+        Assert.AreEqual("***, the buyer, has no address", rationale);
+        StringAssert.Contains(input.EventPayloadJson, """{"buyer":{"Name":"***","Role":"buyer"}""", StringComparison.Ordinal);
+    }
+
+    // The name twice, and a value of asterisks, which must not grow the masks already in the text.
+    private static MessageEntity Failure(MessageEntity row, DateTime at, string name)
+    {
+        row.EventTypeId = nameof(OrderPlaced);
+        row.EnqueuedTimeUtc = at;
+        row.MessageContent = new()
+        {
+            EventContent = new() { EventJson = """{"Contacts":{"buyer":{"Name":"NAME","Role":"buyer"},"owner":{"Name":"NAME","Role":"owner"},"none":{"Name":"*","Role":"none"}}}""".Replace("NAME", name, StringComparison.Ordinal) },
+            ErrorContent = new() { ErrorType = "SaveException", ErrorText = $"{name} has no address, 5 * 3", ExceptionStackTrace = $"   at Crm.Handler.Save({name}) in Handler.cs:line 42" },
+        };
+        return row;
+    }
+
     [TestMethod]
     public async Task Disabled_History_Is_Not_Read_And_Required_State_Has_Hard_Limit()
     {
@@ -198,11 +254,11 @@ internal sealed class ServiceFixture
     public MessageSource Source => (MessageSource)(object)Messages;
     public FailureEvidenceBuilder Evidence { get; }
     public FailureClassificationReader Reader { get; }
-    public ServiceFixture(IFailureClassificationStore? store = null)
+    public ServiceFixture(IFailureClassificationStore? store = null, EventJsonMasker? masker = null)
     {
         store ??= new InMemoryClassificationStore();
         Messages = DispatchProxy.Create<IMessageTrackingStore, MessageSource>();
-        Evidence = new(Messages, new TestMasker(), null, new IntelligenceDataRedactor(), Options);
+        Evidence = new(Messages, masker ?? (IEventJsonMasker)new TestMasker(), masker, new IntelligenceDataRedactor(), Options);
         Reader = new(Host, store, Messages);
     }
 }

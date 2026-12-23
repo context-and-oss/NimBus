@@ -53,6 +53,18 @@ public class ErrorTextRedactionTests
         public string Name { get; set; } = string.Empty;
 
         public string PatientId { get; set; } = string.Empty;
+
+        public Newtonsoft.Json.Linq.JObject? Extra { get; set; }
+
+        public Dictionary<string, Relative>? Relatives { get; set; }
+    }
+
+    public class Relative
+    {
+        [Sensitive]
+        public string Name { get; set; } = string.Empty;
+
+        public string City { get; set; } = string.Empty;
     }
 
     public class StockChanged : NimBus.Core.Events.Event
@@ -131,6 +143,56 @@ public class ErrorTextRedactionTests
 
         StringAssert.Contains(json, Secret, StringComparison.Ordinal);
         Assert.IsFalse(json.Contains("***", StringComparison.Ordinal), json);
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(EverySurface))]
+    public async Task A_reader_gets_an_answer_whatever_names_a_free_form_member_holds(string surface)
+    {
+        var json = await ReadAsync(surface, pii: false, $"{{\"Name\":\"{Secret}\",\"Extra\":{{\"item\":1}}}}");
+
+        Assert.IsFalse(json.Contains(Secret, StringComparison.Ordinal), json);
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(EverySurface))]
+    public async Task A_sensitive_value_in_a_dictionary_is_masked_for_a_reader_and_intact_for_a_pii_reader(string surface)
+    {
+        const string payload = $"{{\"PatientId\":\"P-1\",\"Relatives\":{{\"mother\":{{\"Name\":\"{Secret}\",\"City\":\"Aarhus\"}}}}}}";
+
+        var masked = await ReadAsync(surface, pii: false, payload);
+        var raw = await ReadAsync(surface, pii: true, payload);
+
+        Assert.IsFalse(masked.Contains(Secret, StringComparison.Ordinal), masked);
+        StringAssert.Contains(masked, "***", StringComparison.Ordinal);
+        Assert.IsFalse(masked.Contains(AnyMarker, StringComparison.Ordinal), masked);
+        StringAssert.Contains(raw, Secret, StringComparison.Ordinal);
+        Assert.AreEqual(raw.Contains("Aarhus", StringComparison.Ordinal), masked.Contains("Aarhus", StringComparison.Ordinal), "The city beside the name stays readable.");
+    }
+
+    [TestMethod]
+    public async Task A_dictionary_value_of_any_attempt_is_replaced_also_where_it_is_escaped()
+    {
+        var h = await Harness.CreateAsync(pii: false);
+        const string error = """Rejected {\"relative\":\"Ann \\\"AL\\\" Lee\"} after Bo Berg, code 7, 5 * 3""";
+        await h.SeedAsync("evt-relatives", false, h.Store.UploadFailedMessage, payload: """{"Relatives":{"a":{"Name":"Ann \"AL\" Lee"},"b":{"Name":"Ann \"AL\" Lee"}}}""", error: error);
+        await h.Store.StoreMessage(Harness.Message("evt-relatives", "resubmit", Msg.MessageType.ResubmissionRequest, DateTime.UtcNow, null,
+            payload: """{"Relatives":{"a":{"Name":"Bo Berg"},"b":{"Name":"7"}}}"""));
+
+        var result = (await h.Events.GetEventIdAsync("evt-relatives", Endpoint)).Value!;
+
+        Assert.AreEqual("""Rejected {\"relative\":\"***\"} after ***, code ***, 5 * 3""", result.MessageContent.ErrorContent.ErrorText);
+    }
+
+    [TestMethod]
+    [DataRow("*")]
+    [DataRow("***")]
+    public void A_value_of_asterisks_leaves_the_masks_in_the_text_alone(string value)
+    {
+        var scrubber = new ErrorTextScrubber(NullEventJsonMasker.Instance, platform: null);
+
+        Assert.AreEqual("*** paid 5 * 3", scrubber.ScrubText("Jane Roe paid 5 * 3", [Secret, value, value]));
+        Assert.AreEqual("*** paid 5 * 3", Services.Approvals.ApprovalText.Scrub("Jane Roe paid 5 * 3", [Secret, value, value], 100));
     }
 
     private const string AnyMarker = "[REDACTED:";
@@ -623,9 +685,9 @@ public class ErrorTextRedactionTests
         Assert.IsTrue(messages.All(m => m.ErrorContent.ErrorText == (readable ? "Patient *** has no address" : ErrorTextScrubber.UnverifiedMarker)));
     }
 
-    private static async Task<string> ReadAsync(string surface, bool pii)
+    private static async Task<string> ReadAsync(string surface, bool pii, string payload = PayloadJson)
     {
-        var result = await Surfaces[surface](await Harness.CreateAsync(pii));
+        var result = await Surfaces[surface](await Harness.CreateAsync(pii, payload));
         Assert.IsNotNull(result, $"{surface} returned nothing.");
         return Newtonsoft.Json.JsonConvert.SerializeObject(result);
     }
@@ -675,13 +737,13 @@ public class ErrorTextRedactionTests
         private FailedInsightsService NewInsights(bool enriched) => new(Store, Store, FailedInsightsServiceTests.NewCache(), Authorization,
             enriched ? Enrichment : new FailedInsightsServiceTests.FakeEnrichment { IsEnabled = false }, Redaction, Options.Create(new FailedInsightsOptions()));
 
-        public static async Task<Harness> CreateAsync(bool pii)
+        public static async Task<Harness> CreateAsync(bool pii, string payload = PayloadJson)
         {
             var h = new Harness(pii);
-            await h.SeedAsync(FailedId, deadLettered: false, h.Store.UploadFailedMessage);
-            await h.SeedAsync(DeadId, deadLettered: true, h.Store.UploadDeadletteredMessage);
-            await h.SeedAsync(UnsupportedId, deadLettered: false, h.Store.UploadUnsupportedMessage);
-            await h.SeedAsync(PendingId, deadLettered: false, h.Store.UploadPendingMessage);
+            await h.SeedAsync(FailedId, deadLettered: false, h.Store.UploadFailedMessage, payload);
+            await h.SeedAsync(DeadId, deadLettered: true, h.Store.UploadDeadletteredMessage, payload);
+            await h.SeedAsync(UnsupportedId, deadLettered: false, h.Store.UploadUnsupportedMessage, payload);
+            await h.SeedAsync(PendingId, deadLettered: false, h.Store.UploadPendingMessage, payload);
             return h;
         }
 

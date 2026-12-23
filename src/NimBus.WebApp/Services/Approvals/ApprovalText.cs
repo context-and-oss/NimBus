@@ -61,7 +61,8 @@ public static class ApprovalText
         ArgumentNullException.ThrowIfNull(sensitiveValues);
 
         var scrubbed = text;
-        foreach (var value in sensitiveValues.Where(value => !string.IsNullOrWhiteSpace(value)).OrderByDescending(value => value.Length))
+        // A value of only asterisks looks like a mask already; replacing it would grow the masks in the text.
+        foreach (var value in sensitiveValues.Where(value => !string.IsNullOrWhiteSpace(value) && value.Trim('*').Length > 0).OrderByDescending(value => value.Length))
             scrubbed = scrubbed.Replace(value, EventJsonMasker.DefaultRedactToken, StringComparison.Ordinal);
         return IntelligenceDataRedactor.ScrubText(scrubbed, maxLength) ?? string.Empty;
     }

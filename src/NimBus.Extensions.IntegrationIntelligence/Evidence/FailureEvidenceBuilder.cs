@@ -115,15 +115,17 @@ public sealed class FailureEvidenceBuilder
         var payload = row.MessageContent?.EventContent?.EventJson;
         if (string.IsNullOrWhiteSpace(payload) || text is null
             || !_masker.TryCollectSensitiveValues(row.EventTypeId, payload, out var values)) return null;
-        var scrubbed = text;
-        foreach (var value in values.Where(value => !string.IsNullOrWhiteSpace(value)).OrderByDescending(value => value.Length))
-        {
-            scrubbed = scrubbed.Replace(value, EventJsonMasker.DefaultRedactToken, StringComparison.Ordinal);
-        }
+        var scrubbed = ReplaceValues(text, values);
         if (scrubbed.TrimStart().StartsWith('{') || scrubbed.TrimStart().StartsWith('['))
             scrubbed = _secrets.ScrubJson(scrubbed) ?? string.Empty;
         return IntelligenceDataRedactor.ScrubText(scrubbed, maximumLength ?? _options.MaximumErrorTextLength);
     }
+
+    // Longest first, so a value that contains another is replaced whole. A value of only asterisks looks
+    // like a mask already, and replacing it would grow the masks in the text.
+    private static string ReplaceValues(string text, IReadOnlyCollection<string> values)
+        => values.Where(value => !string.IsNullOrWhiteSpace(value) && value.Trim('*').Length > 0).OrderByDescending(value => value.Length)
+            .Aggregate(text, (scrubbed, value) => scrubbed.Replace(value, EventJsonMasker.DefaultRedactToken, StringComparison.Ordinal));
 
     // Values the event's metadata marks sensitive are replaced in the trace too, failing closed
     // like error text when they can't be read.
@@ -134,9 +136,7 @@ public sealed class FailureEvidenceBuilder
         var payload = row.MessageContent?.EventContent?.EventJson;
         if (string.IsNullOrWhiteSpace(payload) || !_masker.TryCollectSensitiveValues(row.EventTypeId, payload, out var values))
             return null;
-        var scrubbed = trace;
-        foreach (var value in values.Where(value => !string.IsNullOrWhiteSpace(value)).OrderByDescending(value => value.Length))
-            scrubbed = scrubbed.Replace(value, EventJsonMasker.DefaultRedactToken, StringComparison.Ordinal);
+        var scrubbed = ReplaceValues(trace, values);
         return IntelligenceDataRedactor.ScrubStackTrace(scrubbed);
     }
 
@@ -155,9 +155,7 @@ public sealed class FailureEvidenceBuilder
         var payload = row.MessageContent?.EventContent?.EventJson;
         if (string.IsNullOrWhiteSpace(payload) || !_masker.TryCollectSensitiveValues(row.EventTypeId, payload, out var values))
             return null;
-        var scrubbed = text;
-        foreach (var value in values.Where(value => !string.IsNullOrWhiteSpace(value)).OrderByDescending(value => value.Length))
-            scrubbed = scrubbed.Replace(value, EventJsonMasker.DefaultRedactToken, StringComparison.Ordinal);
+        var scrubbed = ReplaceValues(text, values);
         return IntelligenceDataRedactor.ScrubText(scrubbed, maximumLength);
     }
 
