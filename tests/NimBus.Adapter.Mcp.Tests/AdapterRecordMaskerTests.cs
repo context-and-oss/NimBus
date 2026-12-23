@@ -69,6 +69,16 @@ public sealed class AdapterRecordMaskerTests
         Assert.AreEqual("***", (string?)masked["contacts"]![0]!["phone"]);
     }
 
+    public sealed class Tagged
+    {
+        public string Name { get; set; } = "Ada";
+        [Sensitive][Newtonsoft.Json.JsonExtensionData] public Dictionary<string, object> Extra { get; } = new() { ["name"] = "Lovelace" };
+    }
+
+    [TestMethod]
+    public void A_record_that_cannot_be_read_in_full_is_replaced_by_a_marker()
+        => Assert.AreEqual(EventJsonMasker.InvalidJsonMarker, (string?)new AdapterRecordMasker(Salt).Mask(new Tagged()));
+
     [TestMethod]
     public void Dictionary_values_are_masked()
     {
