@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Azure.Cosmos;
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 using NimBus.MessageStore.Abstractions;
 using NimBus.MessageStore.States;
@@ -40,8 +42,8 @@ public interface IAccessControlSnapshotProvider
 
     /// <summary>
     /// Reloads the ACL snapshot directly from the store, bypassing the cache TTL.
-    /// On store failure, returns <see cref="AccessControlSnapshot.Empty"/> (fail-closed) so
-    /// revoked store grants are never preserved across outages.
+    /// On store failure, returns <see cref="AccessControlSnapshot.Empty"/> (fail-closed) so the
+    /// caller never acts on store grants it could not verify.
     /// </summary>
     Task<AccessControlSnapshot> GetFreshSnapshotAsync(CancellationToken cancellationToken = default)
     {
@@ -71,9 +73,13 @@ public sealed partial class AccessControlSnapshotProvider : IAccessControlSnapsh
     /// <summary>Default per-store-call timeout for fresh fail-closed ACL loads.</summary>
     public static readonly TimeSpan DefaultFreshReadTimeout = TimeSpan.FromSeconds(10);
 
+    private const string FailureEffect = "ordinary requests keep the list read last unless it was invalidated, "
+        + "and live-update connections that depend on stored roles are not accepted until a read succeeds";
+
     private readonly IAccessControlStore _store;
     private readonly ILogger<AccessControlSnapshotProvider> _logger;
     private readonly TimeSpan _freshReadTimeout;
+    private readonly TimeProvider _timeProvider;
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
     private readonly CancellationTokenSource _disposeCts = new();
 
@@ -90,12 +96,14 @@ public sealed partial class AccessControlSnapshotProvider : IAccessControlSnapsh
     internal AccessControlSnapshotProvider(
         IAccessControlStore store,
         ILogger<AccessControlSnapshotProvider> logger,
-        TimeSpan freshReadTimeout)
+        TimeSpan freshReadTimeout,
+        TimeProvider? timeProvider = null)
     {
         _store = store;
         _logger = logger;
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(freshReadTimeout, TimeSpan.Zero);
         _freshReadTimeout = freshReadTimeout;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     public async Task<AccessControlSnapshot> GetSnapshotAsync()
@@ -110,7 +118,7 @@ public sealed partial class AccessControlSnapshotProvider : IAccessControlSnapsh
 
         try
         {
-            using var deadlineCts = new CancellationTokenSource(_freshReadTimeout);
+            using var deadlineCts = new CancellationTokenSource(_freshReadTimeout, _timeProvider);
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(deadlineCts.Token, _disposeCts.Token);
             var effectiveToken = linkedCts.Token;
 
@@ -122,12 +130,8 @@ public sealed partial class AccessControlSnapshotProvider : IAccessControlSnapsh
             }
             catch (OperationCanceledException) when (deadlineCts.IsCancellationRequested && !_disposeCts.IsCancellationRequested)
             {
-                LogAccessControlSnapshotRefreshTimedOut(_logger, _freshReadTimeout);
-                var currentGeneration = Volatile.Read(ref _generation);
-                var stale = Volatile.Read(ref _current);
-                return stale != null && stale.Generation == currentGeneration
-                    ? stale.Snapshot
-                    : AccessControlSnapshot.Empty;
+                LogAccessControlSnapshotRefreshTimedOut(_logger, "ordinary", _freshReadTimeout);
+                return KeepLastReadOrEmpty();
             }
 
             try
@@ -144,11 +148,8 @@ public sealed partial class AccessControlSnapshotProvider : IAccessControlSnapsh
 
                     if (deadlineCts.IsCancellationRequested)
                     {
-                        LogAccessControlSnapshotRefreshTimedOut(_logger, _freshReadTimeout);
-                        var stale = Volatile.Read(ref _current);
-                        return stale != null && stale.Generation == generation
-                            ? stale.Snapshot
-                            : AccessControlSnapshot.Empty;
+                        LogAccessControlSnapshotRefreshTimedOut(_logger, "ordinary", _freshReadTimeout);
+                        return KeepLastReadOrEmpty();
                     }
 
                     try
@@ -172,7 +173,7 @@ public sealed partial class AccessControlSnapshotProvider : IAccessControlSnapsh
 
                         Volatile.Write(
                             ref _current,
-                            new CacheEntry(snapshot, DateTime.UtcNow + SuccessTtl, generation));
+                            new CacheEntry(snapshot, UtcNow + SuccessTtl, generation));
                         if (generation == Volatile.Read(ref _generation))
                             return snapshot;
                     }
@@ -182,26 +183,11 @@ public sealed partial class AccessControlSnapshotProvider : IAccessControlSnapsh
                     }
                     catch (Exception ex)
                     {
-                        LogAccessControlSnapshotRefreshFailed(_logger, ex);
-                        var currentGeneration = Volatile.Read(ref _generation);
-                        if (generation != currentGeneration && !deadlineCts.IsCancellationRequested)
+                        LogReadFailed("ordinary", ex);
+                        if (generation != Volatile.Read(ref _generation) && !deadlineCts.IsCancellationRequested)
                             continue;
 
-                        // An explicit invalidation may represent a revoke, so only
-                        // reuse last-known-good when the generation has not changed.
-                        var stale = Volatile.Read(ref _current);
-                        var snapshot = stale != null && stale.Generation == currentGeneration
-                            ? stale.Snapshot
-                            : AccessControlSnapshot.Empty;
-
-                        if (generation == currentGeneration)
-                        {
-                            Volatile.Write(
-                                ref _current,
-                                new CacheEntry(snapshot, DateTime.UtcNow + FailureTtl, generation));
-                        }
-
-                        return snapshot;
+                        return KeepLastReadOrEmpty();
                     }
                 }
             }
@@ -230,7 +216,7 @@ public sealed partial class AccessControlSnapshotProvider : IAccessControlSnapsh
         {
             // One overall deadline covers lock acquisition, both store reads, and generation
             // retries so a stalled ordinary refresh or slow store cannot hang admission or reconciliation.
-            using var deadlineCts = new CancellationTokenSource(_freshReadTimeout);
+            using var deadlineCts = new CancellationTokenSource(_freshReadTimeout, _timeProvider);
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
                 cancellationToken,
                 deadlineCts.Token,
@@ -251,7 +237,7 @@ public sealed partial class AccessControlSnapshotProvider : IAccessControlSnapsh
             }
             catch (OperationCanceledException) when (deadlineCts.IsCancellationRequested)
             {
-                LogAccessControlSnapshotRefreshTimedOut(_logger, _freshReadTimeout);
+                LogAccessControlSnapshotRefreshTimedOut(_logger, "fresh", _freshReadTimeout);
                 return AccessControlSnapshot.Empty;
             }
 
@@ -265,7 +251,7 @@ public sealed partial class AccessControlSnapshotProvider : IAccessControlSnapsh
                         return AccessControlSnapshot.Empty;
                     if (deadlineCts.IsCancellationRequested)
                     {
-                        LogAccessControlSnapshotRefreshTimedOut(_logger, _freshReadTimeout);
+                        LogAccessControlSnapshotRefreshTimedOut(_logger, "fresh", _freshReadTimeout);
                         return AccessControlSnapshot.Empty;
                     }
 
@@ -294,7 +280,7 @@ public sealed partial class AccessControlSnapshotProvider : IAccessControlSnapsh
 
                         Volatile.Write(
                             ref _current,
-                            new CacheEntry(snapshot, DateTime.UtcNow + SuccessTtl, generation));
+                            new CacheEntry(snapshot, UtcNow + SuccessTtl, generation));
                         if (generation == Volatile.Read(ref _generation))
                             return snapshot;
                     }
@@ -308,15 +294,13 @@ public sealed partial class AccessControlSnapshotProvider : IAccessControlSnapsh
                     }
                     catch (Exception ex)
                     {
-                        LogAccessControlSnapshotRefreshFailed(_logger, ex);
+                        LogReadFailed("fresh", ex);
                         if (generation != Volatile.Read(ref _generation) && !deadlineCts.IsCancellationRequested)
                             continue;
 
-                        // Fresh loads always fail closed (including on deadline timeout) so an
-                        // outage never preserves potentially revoked store grants on hub connections.
-                        Volatile.Write(
-                            ref _current,
-                            new CacheEntry(AccessControlSnapshot.Empty, DateTime.UtcNow + FailureTtl, generation));
+                        // This caller fails closed (including on deadline timeout), so a hub connection
+                        // never gets store grants that could not be verified. The shared entry and its
+                        // lifetime stay as they are: ordinary requests keep the list read last.
                         return AccessControlSnapshot.Empty;
                     }
                 }
@@ -370,14 +354,51 @@ public sealed partial class AccessControlSnapshotProvider : IAccessControlSnapsh
         }
     }
 
-    private static bool IsFresh([NotNullWhen(true)] CacheEntry? entry, long generation)
-        => entry != null && entry.Generation == generation && DateTime.UtcNow < entry.ExpiresAtUtc;
+    private DateTime UtcNow => _timeProvider.GetUtcNow().UtcDateTime;
+
+    private bool IsFresh([NotNullWhen(true)] CacheEntry? entry, long generation)
+        => entry != null && entry.Generation == generation && UtcNow < entry.ExpiresAtUtc;
+
+    // The answer to an ordinary request whose read failed or timed out: the list read last, kept for
+    // FailureTtl. An invalidation may represent a revoke, so a list of an older generation is never used.
+    // A request that timed out waiting does not hold the lock, so it must not replace a newer entry.
+    private AccessControlSnapshot KeepLastReadOrEmpty()
+    {
+        var last = Volatile.Read(ref _current);
+        var generation = Volatile.Read(ref _generation);
+        if (!IsFresh(last, generation))
+        {
+            var kept = last?.Generation == generation ? last.Snapshot : AccessControlSnapshot.Empty;
+            Interlocked.CompareExchange(ref _current, new CacheEntry(kept, UtcNow + FailureTtl, generation), last);
+        }
+
+        var current = Volatile.Read(ref _current);
+        return current?.Generation == Volatile.Read(ref _generation) ? current.Snapshot : AccessControlSnapshot.Empty;
+    }
 
     private sealed record CacheEntry(AccessControlSnapshot Snapshot, DateTime ExpiresAtUtc, long Generation);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Access-control snapshot refresh failed; store-granted roles are unavailable until the store recovers")]
-    private static partial void LogAccessControlSnapshotRefreshFailed(ILogger logger, Exception exception);
+    // The exception itself is not logged: a store's message can name accounts, servers or entries.
+    private void LogReadFailed(string readPath, Exception exception)
+    {
+        var category = exception is OperationCanceledException ? "timeout" : "store error";
+        var type = exception.GetType().Name;
+        var innermost = exception.GetBaseException().GetType().Name;
+        LogAccessControlSnapshotRefreshFailed(_logger, readPath, category, type == innermost ? type : $"{type} from {innermost}", ErrorCode(exception));
+    }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Access-control snapshot refresh timed out after {Timeout}; store-granted roles are unavailable until the store recovers")]
-    private static partial void LogAccessControlSnapshotRefreshTimedOut(ILogger logger, TimeSpan timeout);
+    // The store's own number for the failure: the Cosmos DB status code or the SQL Server error number.
+    private static int? ErrorCode(Exception? exception) => exception switch
+    {
+        null => null,
+        CosmosException cosmos => (int)cosmos.StatusCode,
+        SqlException sql => sql.Number,
+        _ => ErrorCode(exception.InnerException),
+    };
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Access-control list could not be read ({ReadPath} read, {FailureCategory}, {ExceptionType}, error code {ErrorCode}); " + FailureEffect)]
+    private static partial void LogAccessControlSnapshotRefreshFailed(ILogger logger, string readPath, string failureCategory, string exceptionType, int? errorCode);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Access-control list could not be read ({ReadPath} read, timeout after {Timeout}); " + FailureEffect)]
+    private static partial void LogAccessControlSnapshotRefreshTimedOut(ILogger logger, string readPath, TimeSpan timeout);
 }

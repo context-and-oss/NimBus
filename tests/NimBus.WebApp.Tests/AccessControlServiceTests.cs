@@ -5,10 +5,12 @@ using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging;
 using System;
+using Microsoft.Extensions.Time.Testing;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NimBus.Core;
 using NimBus.Core.Endpoints;
@@ -29,6 +31,7 @@ namespace NimBus.WebApp.Tests;
 public class AccessControlServiceTests
 {
     private const string UserEmail = "user@example.com";
+    private const string OtherEmail = "other@example.com";
     private const string UserOid = "11111111-1111-1111-1111-111111111111";
 
     private InMemoryMessageStore _store = null!;
@@ -402,6 +405,401 @@ public class AccessControlServiceTests
     }
 
     [TestMethod]
+    public async Task Failed_fresh_read_returns_empty_and_keeps_the_grants_of_new_ordinary_requests()
+    {
+        await SeedSite(readers: new[] { UserEmail });
+        await _store.SetEndpointAccessControl("Storefront", new AccessControlList { Contributors = [UserEmail] });
+        var faultingStore = new FaultableStore(_store);
+        using var provider = new AccessControlSnapshotProvider(faultingStore, NullLogger<AccessControlSnapshotProvider>.Instance);
+        Assert.IsTrue(await CreateService(EmailPrincipal(), snapshotProvider: provider).HasRoleAsync(AccessRole.Reader));
+
+        faultingStore.Fail = true;
+        var fresh = await provider.GetFreshSnapshotAsync();
+
+        Assert.IsNull(fresh.Site, "The caller of the failed fresh read gets no stored grants.");
+        Assert.AreEqual(0, fresh.Endpoints.Count, "The caller of the failed fresh read gets no stored grants.");
+        var ordinary = CreateService(EmailPrincipal(), snapshotProvider: provider);
+        Assert.IsTrue(await ordinary.HasRoleAsync(AccessRole.Reader), "A new ordinary request keeps the site grant.");
+        Assert.IsTrue(await ordinary.HasRoleAsync(AccessRole.Contributor, "Storefront"), "A new ordinary request keeps the endpoint grant.");
+    }
+
+    [TestMethod]
+    public async Task Failed_fresh_read_without_a_list_read_before_keeps_ordinary_access_closed_until_a_read_succeeds()
+    {
+        await SeedSite(readers: new[] { UserEmail });
+        var store = new FaultableStore(_store) { Fail = true };
+        var clock = new HookedTimeProvider();
+        using var provider = CreateProvider(store, clock);
+
+        Assert.IsNull((await provider.GetFreshSnapshotAsync()).Site);
+        Assert.IsFalse(await CreateService(EmailPrincipal(), snapshotProvider: provider).HasRoleAsync(AccessRole.Reader));
+
+        store.Fail = false;
+        clock.Advance(TimeSpan.FromSeconds(5));
+        Assert.IsTrue(await CreateService(EmailPrincipal(), snapshotProvider: provider).HasRoleAsync(AccessRole.Reader));
+    }
+
+    [TestMethod]
+    public async Task Invalidated_list_is_served_by_neither_path_after_a_failed_fresh_read()
+    {
+        await SeedSite(readers: new[] { UserEmail, OtherEmail });
+        var store = new FaultableStore(_store);
+        var clock = new HookedTimeProvider();
+        using var provider = CreateProvider(store, clock);
+        Assert.IsTrue(await CreateService(EmailPrincipal(), snapshotProvider: provider).HasRoleAsync(AccessRole.Reader));
+
+        await SeedSite(readers: new[] { OtherEmail });
+        provider.Invalidate();
+        store.Fail = true;
+
+        Assert.IsNull((await provider.GetFreshSnapshotAsync()).Site);
+        Assert.IsFalse(await CreateService(EmailPrincipal(), snapshotProvider: provider).HasRoleAsync(AccessRole.Reader));
+
+        store.Fail = false;
+        clock.Advance(TimeSpan.FromSeconds(5));
+        Assert.IsFalse(await CreateService(EmailPrincipal(), snapshotProvider: provider).HasRoleAsync(AccessRole.Reader), "The revoke holds after recovery.");
+        Assert.IsTrue(await CreateService(EmailPrincipal(OtherEmail), snapshotProvider: provider).HasRoleAsync(AccessRole.Reader));
+    }
+
+    [TestMethod]
+    public async Task Failed_fresh_reads_neither_renew_nor_extend_the_list_read_last_in_a_long_outage()
+    {
+        await SeedSite(readers: new[] { UserEmail });
+        var store = new FaultableStore(_store);
+        var clock = new HookedTimeProvider();
+        using var provider = CreateProvider(store, clock);
+        await provider.GetSnapshotAsync();
+        store.Fail = true;
+
+        // A failed fresh read at 40 s does not restart the 45 s of the list read at 0 s.
+        clock.Advance(TimeSpan.FromSeconds(40));
+        await provider.GetFreshSnapshotAsync();
+        await AssertOrdinaryAsync(expectedReads: 0);
+        clock.Advance(TimeSpan.FromSeconds(5));
+        await AssertOrdinaryAsync(expectedReads: 1);
+
+        // The fallback is reused for 5 s, and a failed fresh read does not restart those either.
+        clock.Advance(TimeSpan.FromSeconds(4));
+        await provider.GetFreshSnapshotAsync();
+        await AssertOrdinaryAsync(expectedReads: 0);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await AssertOrdinaryAsync(expectedReads: 1);
+
+        // There is no limit on how long the list read last is kept.
+        clock.Advance(TimeSpan.FromDays(1));
+        await provider.GetFreshSnapshotAsync();
+        await AssertOrdinaryAsync(expectedReads: 1);
+
+        async Task AssertOrdinaryAsync(int expectedReads)
+        {
+            var before = store.SiteReads;
+            Assert.IsTrue(await CreateService(EmailPrincipal(), snapshotProvider: provider).HasRoleAsync(AccessRole.Reader));
+            Assert.AreEqual(expectedReads, store.SiteReads - before);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Successful_fresh_read_that_sees_a_revoke_replaces_the_shared_list(bool nothingLeft)
+    {
+        await SeedSite(readers: new[] { UserEmail, OtherEmail });
+        var store = new FaultableStore(_store);
+        using var provider = CreateProvider(store, new HookedTimeProvider());
+        await provider.GetSnapshotAsync();
+
+        // Another instance revokes, so nothing invalidates the list of this one.
+        await SeedSite(readers: nothingLeft ? null : new[] { OtherEmail });
+        Assert.IsTrue(await CreateService(EmailPrincipal(), snapshotProvider: provider).HasRoleAsync(AccessRole.Reader));
+
+        await provider.GetFreshSnapshotAsync();
+        Assert.IsFalse(await CreateService(EmailPrincipal(), snapshotProvider: provider).HasRoleAsync(AccessRole.Reader));
+
+        store.Fail = true;
+        await provider.GetFreshSnapshotAsync();
+        Assert.IsFalse(await CreateService(EmailPrincipal(), snapshotProvider: provider).HasRoleAsync(AccessRole.Reader));
+        Assert.AreEqual(!nothingLeft, await CreateService(EmailPrincipal(OtherEmail), snapshotProvider: provider).HasRoleAsync(AccessRole.Reader));
+    }
+
+    [TestMethod]
+    [DataRow(true, DisplayName = "fresh read first")]
+    [DataRow(false, DisplayName = "ordinary refresh first")]
+    public async Task Fresh_read_that_fails_after_another_read_succeeded_leaves_that_result(bool freshFirst)
+    {
+        await SeedSite(readers: new[] { OtherEmail });
+        var store = new FaultableStore(_store);
+        var clock = new HookedTimeProvider();
+        using var provider = CreateProvider(store, clock);
+        await provider.GetSnapshotAsync();
+        clock.Advance(TimeSpan.FromSeconds(46));
+        await SeedSite(readers: new[] { UserEmail });
+
+        var pause = store.PauseNextSiteRead();
+        var first = freshFirst ? provider.GetFreshSnapshotAsync() : provider.GetSnapshotAsync();
+        await pause.Started.WaitAsync(Guard);
+        var second = provider.GetFreshSnapshotAsync();
+        store.FailAfterReads = 1;
+        pause.Release();
+
+        CollectionAssert.Contains((await first.WaitAsync(Guard)).Site!.Readers, UserEmail);
+        Assert.IsNull((await second.WaitAsync(Guard)).Site);
+        var reads = store.SiteReads;
+        Assert.IsTrue(await CreateService(EmailPrincipal(), snapshotProvider: provider).HasRoleAsync(AccessRole.Reader));
+        Assert.AreEqual(reads, store.SiteReads, "The list of the successful read is still the shared one.");
+    }
+
+    [TestMethod]
+    [DataRow(true, false, DisplayName = "fresh read fails")]
+    [DataRow(false, false, DisplayName = "ordinary read fails")]
+    [DataRow(true, true, DisplayName = "fresh read times out")]
+    [DataRow(false, true, DisplayName = "ordinary read times out")]
+    public async Task Invalidation_while_a_read_is_paused_keeps_the_old_list_out(bool fresh, bool timeOut)
+    {
+        await SeedSite(readers: new[] { UserEmail });
+        var store = new FaultableStore(_store);
+        var clock = new HookedTimeProvider();
+        using var provider = CreateProvider(store, clock);
+        await provider.GetSnapshotAsync();
+        clock.Advance(TimeSpan.FromSeconds(46));
+
+        var pause = store.PauseNextSiteRead();
+        var read = fresh ? provider.GetFreshSnapshotAsync() : provider.GetSnapshotAsync();
+        await pause.Started.WaitAsync(Guard);
+        store.Fail = true;
+        provider.Invalidate();
+        if (timeOut)
+            clock.Advance(AccessControlSnapshotProvider.DefaultFreshReadTimeout);
+        else
+            pause.Release();
+
+        Assert.IsNull((await read.WaitAsync(Guard)).Site);
+        Assert.IsNull((await provider.GetSnapshotAsync()).Site);
+        pause.Release();
+    }
+
+    [TestMethod]
+    public async Task Invalidation_while_an_ordinary_request_waits_for_the_lock_keeps_the_old_list_out()
+    {
+        await SeedSite(readers: new[] { UserEmail });
+        var store = new FaultableStore(_store);
+        var clock = new HookedTimeProvider();
+        using var provider = CreateProvider(store, clock);
+        await provider.GetSnapshotAsync();
+        clock.Advance(TimeSpan.FromSeconds(46));
+
+        var pause = store.PauseNextSiteRead();
+        var holder = provider.GetFreshSnapshotAsync();
+        await pause.Started.WaitAsync(Guard);
+        var waiting = provider.GetSnapshotAsync();
+        provider.Invalidate();
+        store.Fail = true;
+        clock.Advance(AccessControlSnapshotProvider.DefaultFreshReadTimeout);
+
+        Assert.IsNull((await waiting.WaitAsync(Guard)).Site);
+        Assert.IsNull((await holder.WaitAsync(Guard)).Site);
+        pause.Release();
+    }
+
+    [TestMethod]
+    public async Task List_kept_after_a_lock_timeout_is_reused_for_5_seconds_whatever_a_fresh_read_does()
+    {
+        await SeedSite(readers: new[] { UserEmail });
+        var store = new FaultableStore(_store);
+        var clock = new HookedTimeProvider();
+        using var provider = CreateProvider(store, clock);
+        await provider.GetSnapshotAsync();
+        clock.Advance(TimeSpan.FromSeconds(46));
+
+        using var block = new BlockedRead(store);
+        var holder = Task.Run(() => provider.GetFreshSnapshotAsync());
+        await block.Started.WaitAsync(Guard);
+        var waiting = provider.GetSnapshotAsync();
+        clock.Advance(AccessControlSnapshotProvider.DefaultFreshReadTimeout);
+        CollectionAssert.Contains((await waiting.WaitAsync(Guard)).Site!.Readers, UserEmail);
+
+        var next = provider.GetSnapshotAsync();
+        Assert.IsTrue(next.IsCompletedSuccessfully, "The next request does not wait for the lock again.");
+        CollectionAssert.Contains((await next).Site!.Readers, UserEmail);
+
+        // The fresh read that held the lock fails after 4 s, and one more fails right after it.
+        clock.Advance(TimeSpan.FromSeconds(4));
+        store.Fail = true;
+        block.Release();
+        Assert.IsNull((await holder.WaitAsync(Guard)).Site);
+        Assert.IsNull((await provider.GetFreshSnapshotAsync()).Site);
+
+        var reads = store.SiteReads;
+        CollectionAssert.Contains((await provider.GetSnapshotAsync()).Site!.Readers, UserEmail);
+        Assert.AreEqual(reads, store.SiteReads, "The 5 s are not shortened.");
+        clock.Advance(TimeSpan.FromSeconds(1));
+        CollectionAssert.Contains((await provider.GetSnapshotAsync()).Site!.Readers, UserEmail);
+        Assert.AreEqual(reads + 1, store.SiteReads, "The 5 s are not renewed.");
+    }
+
+    [TestMethod]
+    public async Task List_kept_after_a_lock_timeout_does_not_replace_a_list_published_meanwhile()
+    {
+        await SeedSite(readers: new[] { UserEmail });
+        var store = new FaultableStore(_store);
+        var clock = new HookedTimeProvider();
+        var logger = new CapturingLogger();
+        using var provider = CreateProvider(store, clock, logger);
+        await provider.GetSnapshotAsync();
+        clock.Advance(TimeSpan.FromSeconds(46));
+        await SeedSite(readers: new[] { OtherEmail });
+
+        using var block = new BlockedRead(store);
+        var holder = Task.Run(() => provider.GetFreshSnapshotAsync());
+        await block.Started.WaitAsync(Guard);
+        var waiting = provider.GetSnapshotAsync();
+
+        // The timed-out request has picked up the old list when the fresh read publishes the new one.
+        logger.OnLog = () => clock.OnNextRead(() =>
+        {
+            block.Release();
+            Assert.IsTrue(holder.Wait(Guard));
+        });
+        clock.Advance(AccessControlSnapshotProvider.DefaultFreshReadTimeout);
+
+        CollectionAssert.AreEqual(new[] { OtherEmail }, (await waiting.WaitAsync(Guard)).Site!.Readers);
+        clock.Advance(TimeSpan.FromSeconds(44));
+        var reads = store.SiteReads;
+        CollectionAssert.AreEqual(new[] { OtherEmail }, (await provider.GetSnapshotAsync()).Site!.Readers);
+        Assert.AreEqual(reads, store.SiteReads, "The published list keeps its own 45 s.");
+    }
+
+    [TestMethod]
+    public async Task List_kept_after_a_lock_timeout_does_not_survive_an_invalidation()
+    {
+        await SeedSite(readers: new[] { UserEmail });
+        var store = new FaultableStore(_store);
+        var clock = new HookedTimeProvider();
+        using var provider = CreateProvider(store, clock);
+        await provider.GetSnapshotAsync();
+        clock.Advance(TimeSpan.FromSeconds(46));
+
+        using var block = new BlockedRead(store);
+        var holder = Task.Run(() => provider.GetFreshSnapshotAsync());
+        await block.Started.WaitAsync(Guard);
+        var waiting = provider.GetSnapshotAsync();
+        clock.Advance(AccessControlSnapshotProvider.DefaultFreshReadTimeout);
+        CollectionAssert.Contains((await waiting.WaitAsync(Guard)).Site!.Readers, UserEmail);
+
+        provider.Invalidate();
+        store.Fail = true;
+        block.Release();
+        await holder.WaitAsync(Guard);
+        Assert.IsNull((await provider.GetSnapshotAsync()).Site);
+    }
+
+    [TestMethod]
+    public async Task Invalidation_while_the_ordinary_fallback_is_stored_keeps_the_old_list_out()
+    {
+        await SeedSite(readers: new[] { UserEmail });
+        var store = new FaultableStore(_store);
+        var clock = new HookedTimeProvider();
+        using var provider = CreateProvider(store, clock);
+        await provider.GetSnapshotAsync();
+        clock.Advance(TimeSpan.FromSeconds(46));
+
+        // After the failed read, the provider reads the clock once more: to store its fallback.
+        store.Fail = true;
+        store.OnSiteRead = () => clock.OnNextRead(provider.Invalidate);
+
+        Assert.IsNull((await provider.GetSnapshotAsync()).Site);
+    }
+
+    [TestMethod]
+    public async Task Invalidation_when_the_deadline_passes_before_an_ordinary_read_starts_keeps_the_old_list_out()
+    {
+        await SeedSite(readers: new[] { UserEmail });
+        var store = new FaultableStore(_store);
+        var clock = new HookedTimeProvider();
+        var logger = new CapturingLogger();
+        using var provider = CreateProvider(store, clock, logger);
+        await provider.GetSnapshotAsync();
+        clock.Advance(TimeSpan.FromSeconds(46));
+
+        // The clock is read before the lock is taken and again behind it, where the deadline passes.
+        // The warning that follows is the last thing before the fallback is picked.
+        clock.OnNextRead(() => clock.OnNextRead(() => clock.Advance(AccessControlSnapshotProvider.DefaultFreshReadTimeout)));
+        logger.OnLog = provider.Invalidate;
+        var reads = store.SiteReads;
+
+        Assert.IsNull((await provider.GetSnapshotAsync()).Site);
+        Assert.IsNull((await provider.GetSnapshotAsync()).Site);
+        Assert.AreEqual(reads, store.SiteReads, "No read starts after the deadline, and the empty list is kept for 5 s.");
+        Assert.AreEqual(1, logger.Entries.Count);
+    }
+
+    [TestMethod]
+    [DataRow(true, "fresh")]
+    [DataRow(false, "ordinary")]
+    public async Task Failed_read_warns_with_the_path_the_types_and_the_store_code_only(bool fresh, string path)
+    {
+        var store = new FaultableStore(_store)
+        {
+            Fail = true,
+            Error = new InvalidOperationException(
+                $"outer {UserEmail}",
+                new CosmosException($"inner {UserEmail}", System.Net.HttpStatusCode.ServiceUnavailable, 0, "activity", 0)),
+        };
+        var logger = new CapturingLogger();
+        using var provider = CreateProvider(store, new HookedTimeProvider(), logger);
+
+        await (fresh ? provider.GetFreshSnapshotAsync() : provider.GetSnapshotAsync());
+
+        var entry = logger.TakeSingle();
+        Assert.AreEqual(LogLevel.Warning, entry.Level);
+        Assert.IsNull(entry.Exception);
+        StringAssert.Contains(
+            entry.Message,
+            $"({path} read, store error, InvalidOperationException from CosmosException, error code 503)",
+            StringComparison.Ordinal);
+        Assert.IsFalse(entry.Message.Contains(UserEmail, StringComparison.OrdinalIgnoreCase), entry.Message);
+    }
+
+    [TestMethod]
+    [DataRow(true, "fresh")]
+    [DataRow(false, "ordinary")]
+    public async Task Read_that_gets_no_answer_warns_with_the_path_and_timeout(bool fresh, string path)
+    {
+        var store = new FaultableStore(_store);
+        var clock = new HookedTimeProvider();
+        var logger = new CapturingLogger();
+        using var provider = CreateProvider(store, clock, logger);
+
+        // The store does not answer within the read's deadline.
+        var pause = store.PauseNextSiteRead();
+        var read = ReadAsync();
+        await pause.Started.WaitAsync(Guard);
+        clock.Advance(AccessControlSnapshotProvider.DefaultFreshReadTimeout);
+        await read.WaitAsync(Guard);
+        pause.Release();
+        AssertSingleWarning($"({path} read, timeout, TaskCanceledException, ");
+
+        // The list is invalidated during a read that ends with the deadline, so no further read starts.
+        clock.Advance(TimeSpan.FromSeconds(5));
+        store.OnSiteRead = () =>
+        {
+            provider.Invalidate();
+            clock.Advance(AccessControlSnapshotProvider.DefaultFreshReadTimeout);
+        };
+        await ReadAsync().WaitAsync(Guard);
+        AssertSingleWarning($"({path} read, timeout after 00:00:10)");
+
+        Task<AccessControlSnapshot> ReadAsync() => fresh ? provider.GetFreshSnapshotAsync() : provider.GetSnapshotAsync();
+
+        void AssertSingleWarning(string expected)
+        {
+            var entry = logger.TakeSingle();
+            Assert.AreEqual(LogLevel.Warning, entry.Level);
+            Assert.IsNull(entry.Exception);
+            StringAssert.Contains(entry.Message, expected, StringComparison.Ordinal);
+        }
+    }
+
+    [TestMethod]
     public async Task Invalidate_during_in_flight_refresh_does_not_cache_stale_snapshot()
     {
         var store = new PausableAccessControlStore(new AccessControlList
@@ -497,6 +895,94 @@ public class AccessControlServiceTests
 
     // ───────── Test doubles ─────────
 
+    private static readonly TimeSpan Guard = TimeSpan.FromSeconds(10);
+
+    private static AccessControlSnapshotProvider CreateProvider(
+        IAccessControlStore store, TimeProvider clock, ILogger<AccessControlSnapshotProvider>? logger = null)
+        => new(
+            store,
+            logger ?? NullLogger<AccessControlSnapshotProvider>.Instance,
+            AccessControlSnapshotProvider.DefaultFreshReadTimeout,
+            clock);
+
+    /// <summary>A manual clock that can run one action when it is read next.</summary>
+    private sealed class HookedTimeProvider : FakeTimeProvider
+    {
+        private Action? _onNextRead;
+
+        public void OnNextRead(Action action) => _onNextRead = action;
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            Interlocked.Exchange(ref _onNextRead, null)?.Invoke();
+            return base.GetUtcNow();
+        }
+    }
+
+    private sealed class CapturingLogger : ILogger<AccessControlSnapshotProvider>
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<(LogLevel Level, string Message, Exception? Exception)> _entries = new();
+
+        public IReadOnlyCollection<(LogLevel Level, string Message, Exception? Exception)> Entries => _entries;
+
+        public (LogLevel Level, string Message, Exception? Exception) TakeSingle()
+        {
+            var entry = _entries.Single();
+            _entries.Clear();
+            return entry;
+        }
+
+        public Action? OnLog { get; set; }
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            _entries.Enqueue((logLevel, formatter(state, exception), exception));
+            OnLog?.Invoke();
+        }
+    }
+
+    /// <summary>
+    /// Holds the next site read inside the store call, so that the reader keeps the lock past its own deadline.
+    /// </summary>
+    private sealed class BlockedRead : IDisposable
+    {
+        private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly ManualResetEventSlim _released = new();
+
+        public BlockedRead(FaultableStore store) => store.OnSiteRead = () =>
+        {
+            store.OnSiteRead = null;
+            _started.TrySetResult();
+            _released.Wait(Guard);
+        };
+
+        public Task Started => _started.Task;
+
+        public void Release() => _released.Set();
+
+        public void Dispose() => _released.Dispose();
+    }
+
+    private sealed class ReadPause
+    {
+        private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Started => _started.Task;
+
+        public void Release() => _released.TrySetResult();
+
+        public Task WaitAsync()
+        {
+            _started.TrySetResult();
+            return _released.Task;
+        }
+    }
+
     private sealed class PausableAccessControlStore : IAccessControlStore
     {
         private readonly TaskCompletionSource<bool> _firstRefreshPaused =
@@ -552,10 +1038,32 @@ public class AccessControlServiceTests
         private readonly IAccessControlStore _inner;
         public FaultableStore(IAccessControlStore inner) => _inner = inner;
 
+        private ReadPause? _pause;
+        private int _siteReads;
+
         public bool Fail { get; set; }
 
-        public Task<AccessControlList?> GetSiteAccessControl()
-            => Fail ? throw new System.InvalidOperationException("store down") : _inner.GetSiteAccessControl();
+        public Exception Error { get; set; } = new System.InvalidOperationException("store down");
+
+        /// <summary>Lets this many more site reads succeed, then fails every later one.</summary>
+        public int? FailAfterReads { get; set; }
+
+        public Action? OnSiteRead { get; set; }
+
+        public int SiteReads => Volatile.Read(ref _siteReads);
+
+        public ReadPause PauseNextSiteRead() => _pause = new ReadPause();
+
+        public async Task<AccessControlList?> GetSiteAccessControl()
+        {
+            Interlocked.Increment(ref _siteReads);
+            OnSiteRead?.Invoke();
+            if (Interlocked.Exchange(ref _pause, null) is { } pause)
+                await pause.WaitAsync();
+            if (Fail || FailAfterReads-- <= 0)
+                throw Error;
+            return await _inner.GetSiteAccessControl();
+        }
 
         public Task SetSiteAccessControl(AccessControlList accessControl) => _inner.SetSiteAccessControl(accessControl);
 
@@ -563,7 +1071,7 @@ public class AccessControlServiceTests
             => Fail ? throw new System.InvalidOperationException("store down") : _inner.GetEndpointAccessControl(endpointId);
 
         public Task<IReadOnlyList<AccessControlList>> GetEndpointAccessControls()
-            => Fail ? throw new System.InvalidOperationException("store down") : _inner.GetEndpointAccessControls();
+            => Fail ? throw Error : _inner.GetEndpointAccessControls();
 
         public Task SetEndpointAccessControl(string endpointId, AccessControlList accessControl)
             => _inner.SetEndpointAccessControl(endpointId, accessControl);

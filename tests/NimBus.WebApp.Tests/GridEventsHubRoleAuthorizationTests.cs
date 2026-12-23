@@ -1037,6 +1037,39 @@ public sealed class GridEventsHubRoleAuthorizationTests
     }
 
     [TestMethod]
+    public async Task Failed_access_list_read_refuses_new_connections_and_removes_existing_ones_but_keeps_ordinary_access()
+    {
+        var store = new FaultInjectableAccessControlStore();
+        await using var harness = await RoleHubTestHarness.CreateAsync(store);
+        var identity = HubPrincipalIdentity.FromPrincipal(CreatePrincipal(ReaderAUser));
+        var existingAborted = false;
+        Assert.IsTrue(await harness.Registry.RegisterConnectionAsync("conn-existing", identity, () => existingAborted = true));
+        Assert.IsTrue(await OrdinaryReaderAsync());
+
+        store.ThrowOnRead = new InvalidOperationException("Simulated store outage");
+
+        // Admission is refused over HTTP and at registration, so the refused connection is no recipient.
+        await using var refused = harness.BuildHubConnection(ReaderAUser);
+        var ex = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => refused.StartAsync());
+        Assert.AreEqual(HttpStatusCode.Forbidden, ex.StatusCode);
+        Assert.IsFalse(await harness.Registry.RegisterConnectionAsync("conn-refused", identity, () => { }));
+        CollectionAssert.AreEqual(new[] { "conn-existing" }, harness.Registry.GetConnectionIdsForEndpoint(EndpointA).ToArray());
+        Assert.IsTrue(await OrdinaryReaderAsync(), "A refused connection leaves ordinary access as it was.");
+
+        await harness.Registry.ReconcileAsync();
+        Assert.IsTrue(existingAborted);
+        Assert.AreEqual(0, harness.Registry.GetConnectionIdsForEndpoint(EndpointA).Count);
+        Assert.IsTrue(await OrdinaryReaderAsync(), "A failed reconciliation leaves ordinary access as it was.");
+
+        Task<bool> OrdinaryReaderAsync() => new EndpointAuthorizationService(
+            new HttpContextAccessor { HttpContext = new DefaultHttpContext { User = CreatePrincipal(ReaderAUser) } },
+            harness.Host.Services.GetRequiredService<IPlatform>(),
+            NullLogger<EndpointAuthorizationService>.Instance,
+            harness.Host.Services.GetRequiredService<IConfiguration>(),
+            harness.Host.Services.GetRequiredService<IAccessControlSnapshotProvider>()).HasRoleAsync(AccessRole.Reader, EndpointA);
+    }
+
+    [TestMethod]
     public async Task Compat_grants_code_defined_grants_mixed_case_and_whitespace_endpoint_semantics_match_authorization()
     {
         var store = new InMemoryMessageStore();
@@ -1213,66 +1246,7 @@ public sealed class GridEventsHubRoleAuthorizationTests
         var store = new InMemoryMessageStore();
         await store.SetEndpointAccessControl(EndpointA, new AccessControlList { Readers = [ReaderAUser] });
 
-        var settings = new Dictionary<string, string?>
-        {
-            ["NimBus:StorageProvider"] = "sqlserver",
-            ["SqlConnection"] = "Server=localhost;Database=unused;Integrated Security=true;TrustServerCertificate=true",
-            ["ServiceBusNamespace"] = "unit-test",
-        };
-        if (mode is "Identity" or "Dual")
-        {
-            settings["NimBusIdentity:ConnectionString"] = "Server=localhost;Database=unused;Integrated Security=true";
-        }
-        if (mode is "Entra" or "Dual")
-        {
-            settings["AzureAd:Instance"] = "https://login.microsoftonline.com/";
-            settings["AzureAd:TenantId"] = "00000000-0000-0000-0000-000000000002";
-            settings["AzureAd:ClientId"] = "00000000-0000-0000-0000-000000000001";
-        }
-
-        var metadata = new OpenIdConnectConfiguration
-        {
-            Issuer = "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000002/v2.0",
-            AuthorizationEndpoint = "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000002/oauth2/v2.0/authorize",
-            TokenEndpoint = "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000002/oauth2/v2.0/token",
-        };
-
-        var host = await new HostBuilder()
-            .UseEnvironment("Production")
-            .ConfigureAppConfiguration(b => b.AddInMemoryCollection(settings))
-            .ConfigureLogging(b => b.SetMinimumLevel(LogLevel.Critical))
-            .ConfigureWebHost(web =>
-            {
-                web.UseTestServer();
-                web.ConfigureServices((ctx, services) =>
-                {
-                    new Startup(ctx.Configuration, ctx.HostingEnvironment).ConfigureServices(services);
-
-                    // Substitute only external infrastructure; keep real Startup auth schemes,
-                    // cookie events, OIDC 401 override, claims transformations, and hub policies.
-                    foreach (var hosted in services.Where(s => s.ServiceType == typeof(IHostedService)).ToList())
-                        services.Remove(hosted);
-                    services.PostConfigure<HealthCheckServiceOptions>(o => o.Registrations.Clear());
-                    services.AddSingleton<INimBusMessageStore>(store);
-                    services.AddSingleton<IMessageTrackingStore>(store);
-                    services.AddSingleton<IEndpointMetadataStore>(store);
-                    services.AddSingleton<IServiceHealthStore>(store);
-                    services.AddSingleton<IDashboardTokenStore>(store);
-                    services.AddSingleton<IAccessControlStore>(store);
-                    services.AddSingleton<IPlatform>(new FakeRolePlatform(new FakeRoleEndpoint(EndpointA, [])));
-                    if (mode is "Entra" or "Dual")
-                    {
-                        services.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, o =>
-                        {
-                            o.Configuration = metadata;
-                            o.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(metadata);
-                        });
-                    }
-                });
-                web.Configure((ctx, app) =>
-                    new Startup(ctx.Configuration, ctx.HostingEnvironment).Configure(app, ctx.HostingEnvironment));
-            })
-            .StartAsync();
+        var host = await StartSignInModeHostAsync(mode, store);
 
         try
         {
@@ -1316,35 +1290,10 @@ public sealed class GridEventsHubRoleAuthorizationTests
             using var dashHubResp = await dashClient.PostAsync(url, new StringContent(string.Empty));
             Assert.AreEqual(HttpStatusCode.Unauthorized, dashHubResp.StatusCode, $"[{mode}] Valid dashboard token must not authenticate to GridEventsHub.");
 
-            // 4. Real protected authentication cookie through the mode's actual cookie scheme:
-            //    Identity & Dual use IdentityConstants.ApplicationScheme ("NimBus.Identity"),
-            //    Entra uses CookieAuthenticationDefaults.AuthenticationScheme.
-            var cookieScheme = mode == "Entra"
-                ? CookieAuthenticationDefaults.AuthenticationScheme
-                : IdentityConstants.ApplicationScheme;
-            var cookieOpts = host.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(cookieScheme);
-            var cookieName = cookieOpts.Cookie.Name ?? ".AspNetCore.Cookies";
-
-            string ProtectCookie(string email)
-            {
-                var identity = new ClaimsIdentity(
-                    [new Claim(ClaimTypes.NameIdentifier, email), new Claim(ClaimTypes.Email, email), new Claim(ClaimTypes.Name, email)],
-                    cookieScheme);
-                var props = new AuthenticationProperties();
-                if (mode == "Entra")
-                {
-                    // RemoteAuthenticationHandler.HandleAuthenticateAsync requires the cookie's
-                    // .AuthScheme property to match the OpenIdConnect scheme that issued it.
-                    props.Items[".AuthScheme"] = OpenIdConnectDefaults.AuthenticationScheme;
-                }
-
-                var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), props, cookieScheme);
-                return $"{cookieName}={cookieOpts.TicketDataFormat.Protect(ticket)}";
-            }
-
+            // 4. Real protected authentication cookie through the mode's actual cookie scheme.
             // Real cookie for authorized endpoint reader -> 200 with connectionToken
             using var readerClient = server.CreateClient();
-            readerClient.DefaultRequestHeaders.Add("Cookie", ProtectCookie(ReaderAUser));
+            readerClient.DefaultRequestHeaders.Add("Cookie", ProtectCookie(host, mode, ReaderAUser));
             using var readerResp = await readerClient.PostAsync(url, new StringContent(string.Empty));
             Assert.AreEqual(HttpStatusCode.OK, readerResp.StatusCode,
                 $"[{mode}] Real cookie with endpoint Reader role must return 200.");
@@ -1353,7 +1302,7 @@ public sealed class GridEventsHubRoleAuthorizationTests
 
             // Real cookie for signed-in user with no NimBus role -> 403
             using var noRoleClient = server.CreateClient();
-            noRoleClient.DefaultRequestHeaders.Add("Cookie", ProtectCookie(NoRoleUser));
+            noRoleClient.DefaultRequestHeaders.Add("Cookie", ProtectCookie(host, mode, NoRoleUser));
             using var noRoleResp = await noRoleClient.PostAsync(url, new StringContent(string.Empty));
             Assert.AreEqual(HttpStatusCode.Forbidden, noRoleResp.StatusCode,
                 $"[{mode}] Real cookie with no NimBus role must return 403.");
@@ -1365,7 +1314,144 @@ public sealed class GridEventsHubRoleAuthorizationTests
         }
     }
 
+    [TestMethod]
+    [DataRow("Identity")]
+    [DataRow("Entra")]
+    [DataRow("Dual")]
+    [DataRow("Local")]
+    public async Task Failed_access_list_read_refuses_a_store_dependent_connection_and_keeps_ordinary_access_in_every_sign_in_mode(string mode)
+    {
+        var store = new FaultInjectableAccessControlStore();
+        await store.SetEndpointAccessControl(EndpointA, new AccessControlList { Readers = [ReaderAUser, "dev@localhost"] });
+
+        var host = await StartSignInModeHostAsync(mode, store);
+        try
+        {
+            using var client = host.GetTestServer().CreateClient();
+            if (mode is not "Local")
+                client.DefaultRequestHeaders.Add("Cookie", ProtectCookie(host, mode, ReaderAUser));
+
+            Assert.AreEqual(HttpStatusCode.OK, await NegotiateAsync());
+            var before = await client.GetStringAsync("/api/v1/access-control/me");
+            StringAssert.Contains(before, EndpointA, StringComparison.Ordinal);
+
+            store.ThrowOnRead = new InvalidOperationException("Simulated store outage");
+
+            // The local development user holds the administrator claim, which no store read decides.
+            Assert.AreEqual(mode is "Local" ? HttpStatusCode.OK : HttpStatusCode.Forbidden, await NegotiateAsync());
+            Assert.AreEqual(before, await client.GetStringAsync("/api/v1/access-control/me"));
+            var ordinary = await host.Services.GetRequiredService<IAccessControlSnapshotProvider>().GetSnapshotAsync();
+            CollectionAssert.Contains(ordinary.Endpoints[EndpointA].Readers, ReaderAUser);
+
+            async Task<HttpStatusCode> NegotiateAsync()
+            {
+                using var response = await client.PostAsync(
+                    AppEndpoints.GridEventHub + "/negotiate?negotiateVersion=1", new StringContent(string.Empty));
+                return response.StatusCode;
+            }
+        }
+        finally
+        {
+            await host.StopAsync();
+            host.Dispose();
+        }
+    }
+
     // ── Shared test helpers ──────────────────────────────────────────────────
+
+    private static async Task<IHost> StartSignInModeHostAsync(string mode, InMemoryMessageStore store)
+    {
+        var settings = new Dictionary<string, string?>
+        {
+            ["NimBus:StorageProvider"] = "sqlserver",
+            ["SqlConnection"] = "Server=localhost;Database=unused;Integrated Security=true;TrustServerCertificate=true",
+            ["ServiceBusNamespace"] = "unit-test",
+        };
+        if (mode is "Identity" or "Dual")
+        {
+            settings["NimBusIdentity:ConnectionString"] = "Server=localhost;Database=unused;Integrated Security=true";
+        }
+        if (mode is "Entra" or "Dual")
+        {
+            settings["AzureAd:Instance"] = "https://login.microsoftonline.com/";
+            settings["AzureAd:TenantId"] = "00000000-0000-0000-0000-000000000002";
+            settings["AzureAd:ClientId"] = "00000000-0000-0000-0000-000000000001";
+        }
+
+        if (mode is "Local")
+        {
+            settings["EnableLocalDevAuthentication"] = "true";
+        }
+
+        var metadata = new OpenIdConnectConfiguration
+        {
+            Issuer = "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000002/v2.0",
+            AuthorizationEndpoint = "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000002/oauth2/v2.0/authorize",
+            TokenEndpoint = "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000002/oauth2/v2.0/token",
+        };
+
+        return await new HostBuilder()
+            .UseEnvironment(mode is "Local" ? "Development" : "Production")
+            .ConfigureAppConfiguration(b => b.AddInMemoryCollection(settings))
+            .ConfigureLogging(b => b.SetMinimumLevel(LogLevel.Critical))
+            .ConfigureWebHost(web =>
+            {
+                web.UseTestServer();
+                web.ConfigureServices((ctx, services) =>
+                {
+                    new Startup(ctx.Configuration, ctx.HostingEnvironment).ConfigureServices(services);
+
+                    // Substitute only external infrastructure; keep real Startup auth schemes,
+                    // cookie events, OIDC 401 override, claims transformations, and hub policies.
+                    foreach (var hosted in services.Where(s => s.ServiceType == typeof(IHostedService)).ToList())
+                        services.Remove(hosted);
+                    services.PostConfigure<HealthCheckServiceOptions>(o => o.Registrations.Clear());
+                    services.AddSingleton<INimBusMessageStore>(store);
+                    services.AddSingleton<IMessageTrackingStore>(store);
+                    services.AddSingleton<IEndpointMetadataStore>(store);
+                    services.AddSingleton<IServiceHealthStore>(store);
+                    services.AddSingleton<IDashboardTokenStore>(store);
+                    services.AddSingleton<IAccessControlStore>(store);
+                    services.AddSingleton<IPlatform>(new FakeRolePlatform(new FakeRoleEndpoint(EndpointA, [])));
+                    if (mode is "Entra" or "Dual")
+                    {
+                        services.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, o =>
+                        {
+                            o.Configuration = metadata;
+                            o.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(metadata);
+                        });
+                    }
+                });
+                web.Configure((ctx, app) =>
+                    new Startup(ctx.Configuration, ctx.HostingEnvironment).Configure(app, ctx.HostingEnvironment));
+            })
+            .StartAsync();
+    }
+
+    private static string ProtectCookie(IHost host, string mode, string email)
+    {
+        // Identity and Dual use IdentityConstants.ApplicationScheme ("NimBus.Identity"),
+        // Entra uses CookieAuthenticationDefaults.AuthenticationScheme.
+        var cookieScheme = mode == "Entra"
+            ? CookieAuthenticationDefaults.AuthenticationScheme
+            : IdentityConstants.ApplicationScheme;
+        var cookieOpts = host.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(cookieScheme);
+        var cookieName = cookieOpts.Cookie.Name ?? ".AspNetCore.Cookies";
+
+        var identity = new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, email), new Claim(ClaimTypes.Email, email), new Claim(ClaimTypes.Name, email)],
+            cookieScheme);
+        var props = new AuthenticationProperties();
+        if (mode == "Entra")
+        {
+            // RemoteAuthenticationHandler.HandleAuthenticateAsync requires the cookie's
+            // .AuthScheme property to match the OpenIdConnect scheme that issued it.
+            props.Items[".AuthScheme"] = OpenIdConnectDefaults.AuthenticationScheme;
+        }
+
+        var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), props, cookieScheme);
+        return $"{cookieName}={cookieOpts.TicketDataFormat.Protect(ticket)}";
+    }
 
     private static void ConfigureRoleHubServices(IServiceCollection services, InMemoryMessageStore store)
     {
@@ -1461,9 +1547,9 @@ public sealed class GridEventsHubRoleAuthorizationTests
             Registry = host.Services.GetRequiredService<IGridEventsHubConnectionRegistry>();
         }
 
-        public static async Task<RoleHubTestHarness> CreateAsync()
+        public static async Task<RoleHubTestHarness> CreateAsync(InMemoryMessageStore? store = null)
         {
-            var store = new InMemoryMessageStore();
+            store ??= new InMemoryMessageStore();
             await store.SetSiteAccessControl(new AccessControlList
             {
                 Owners = [SiteOwnerUser],
