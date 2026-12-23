@@ -60,6 +60,6 @@ This document is a concise catalog of the current NimBus feature set, grouped in
 | Extension | Brief description | Package/project |
 |---|---|---|
 | Notifications | Sends configurable notifications on lifecycle events (failure/dead-letter by default) through Webhook, Microsoft Teams and Email channels or a custom `INotificationChannel`, with per-channel severity filters and rate limiting. | `NimBus.Extensions.Notifications` |
-| Identity | Adds ASP.NET Core Identity username/password auth for WebApp, with email confirmation/reset flow and optional dual-login with Entra ID. | `NimBus.Extensions.Identity` |
+| Identity | Adds ASP.NET Core Identity username/password auth for WebApp, with email confirmation/reset flow. With Entra ID configured as well, sign-in with Microsoft does not work yet: [use one mode](authentication.md#the-three-auth-providers). | `NimBus.Extensions.Identity` |
 | Entra bearer tokens for HTTP clients | `AddAzureBearerToken(...)` adds a cached Microsoft Entra token to an `IHttpClientFactory` client, for adapters calling Dataverse, Business Central or Finance and Operations. | `Akaule.NimBus.Extensions.Http` |
 | Integration Intelligence | Agents classify a persisted failed or dead-lettered occurrence from bounded, redacted evidence and record the result over MCP; NimBus stores it with provenance and composes deterministic operator guidance. No model runs in NimBus; the built-in provider was removed in v5.0.0. | `Akaule.NimBus.Extensions.IntegrationIntelligence`, `NimBus.WebApp` |
