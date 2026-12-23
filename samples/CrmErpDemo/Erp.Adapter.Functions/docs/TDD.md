@@ -314,7 +314,7 @@ Notable points:
 
 ### 4.2 Echo-loop prevention  <!-- [AUTO] -->
 
-**Origin-prefixed event names** are the primary loop-prevention mechanism in CrmErpDemo. Each event type has exactly one producer (`Crm*` from CRM, `Erp*` from ERP), so an ERP-published event can never round-trip back into an ERP handler — the type system forbids it. The provisioner additionally enforces `user.From IS NULL` on cross-topic forward rules as defense-in-depth against any future symmetric event added by mistake.
+**Origin-prefixed event names** keep the two directions apart: `Crm*` events come from CRM and `Erp*` events from ERP, except `ErpCreditCheckRequested`, which CRM sends. `ErpEndpoint` consumes none of the events ERP publishes. The provisioner sets `user.From IS NULL` on cross-topic forward rules, so a forwarded copy is not forwarded again.
 
 `Erp.Adapter.Functions` handles the six `Crm*` events, the order process and credit-hold commands, and CRM's `ErpCreditCheckRequested`. It never receives an event ERP published, because the `ErpEndpoint` topic's `ErpEndpoint` subscription is filtered to `user.To = 'ErpEndpoint'`, which excludes ERP's own publishes.
 
@@ -326,7 +326,7 @@ The adapter calls `sub.ConfigureRetryPolicies(...)` in `AddNimBusSubscriber("Erp
 |---|---|---|
 | `ErpPricingThrottledException` (HTTP 429 from the pricing service; thrown only by the "Rate limited" error-mode reason) | 3 retries, exponential from 2 s, cap 30 s | The exception carries `Retry-After: 5` through `IRetryAfterHint`, so the waits are 5 s, 5 s and 8 s |
 
-- A retry is a NimBus-scheduled message in the same session. When the three retries are spent the message is recorded as **Failed**, its session stays blocked, and an operator resubmits or skips it.
+- A retry is a NimBus-scheduled message in the same session, which stays blocked meanwhile. Each failed attempt is recorded as **Failed**. When the third retry fails too, an operator resubmits or skips the message.
 - No rule matches any other handler exception, including every failure of `erp-api` itself (§4.4): those are recorded as **Failed** on the first attempt, with no retry.
 - In the E2E profile the same provider also gets the scripted rule from `E2eExecution.AddE2eRetryRule`. Policies configured on the subscriber replace an `IRetryPolicyProvider` registered in DI, so the rule has to be added here.
 - Functions Service Bus extension client retry is configured in `host.json`: exponential, 3 attempts, base 0.8 s, cap 1 m. This applies to Service Bus client operations (lock renewal, completion), **not** to handler invocations.
@@ -531,7 +531,7 @@ See [`events.md`](./events.md) for field tables and per-integration mappings.
 - **Trigger.** `Crm.Api` publishes `CrmContactCreated` / `CrmContactUpdated` / `CrmContactDeleted` after a contact mutation in CRM.
 - **Events.** Three `CrmContact*` events (created/updated/deleted) — see [`events.md`](./events.md).
 - **Direction.** Inbound only (NimBus → ERP).
-- **Echo-loop.** Structurally impossible — CRM-originated contact events are typed `Crm*`, ERP-originated are typed `Erp*`. Handler can only be invoked for CRM-originated events.
+- **Echo-loop.** `ErpEndpoint` consumes only CRM's contact events, and the contact routes this adapter calls publish none.
 - **Missing-reference policy.** The ERP API resolves the inbound `AccountId` (a *CRM* account id) to its local `Customer.Id` via `Customers.CrmAccountId` before persisting the contact. When no customer matches, it stores the contact without a customer and answers 200, so the handler completes.
 - **Deltas from §5.** No handoff branch; pure synchronous upsert / delete. Session key is `ContactId` rather than `AccountId`.
 
