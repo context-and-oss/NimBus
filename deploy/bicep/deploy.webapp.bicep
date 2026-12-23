@@ -501,16 +501,18 @@ module webAppSecrets 'templates/appSecrets.bicep' = {
 // must keep NimBusIdentity__ConnectionString (the WebApp does not start without a sign-in
 // method), and NimBus__Retention__* is the only switch for SQL Server cleanup. They may hold
 // secrets (the identity connection string and bootstrap password, alert signing key and SMTP
-// password, operator-set SMTP passwords), so they also travel in the secure object. A key the
-// template sets in this deployment is left out here and takes the template's value: plain keys
-// through templateManagedKeys, secure keys because they follow preservedExistingSettings in
-// the union below. NimBus__Mcp__* stays on its plain path (preservedOperatorAppSettings), so
-// it is excluded here to keep every key single.
+// password, operator-set SMTP passwords), so they also travel in the secure object. The three
+// hand-set exact keys EventGrid__WebhookKey (storage-hook shared secret), TicketLinkTemplate
+// and RepositoryUrl travel on the same secure path. A key the template sets in this deployment
+// is left out here and takes the template's value: plain keys through templateManagedKeys,
+// secure keys because they follow preservedExistingSettings in the union below. NimBus__Mcp__*
+// stays on its plain path (preservedOperatorAppSettings), so it is excluded here to keep every
+// key single.
 var existingAppSettings = webAppExists ? list(resourceId('Microsoft.Web/sites/config', managementWebAppName, 'appsettings'), '2022-03-01').properties : {}
 var preservedExistingSettings = toObject(
   filter(
     items(existingAppSettings),
-    s => startsWith(s.key, 'AzureAd__') || startsWith(s.key, 'ServiceBusManagement__') || startsWith(s.key, 'Authorization__') || ((startsWith(s.key, 'NimBusIdentity__') || startsWith(s.key, 'NimBus__')) && !startsWith(s.key, 'NimBus__Mcp__') && !contains(templateManagedKeys, s.key))),
+    s => startsWith(s.key, 'AzureAd__') || startsWith(s.key, 'ServiceBusManagement__') || startsWith(s.key, 'Authorization__') || ((startsWith(s.key, 'NimBusIdentity__') || startsWith(s.key, 'NimBus__')) && !startsWith(s.key, 'NimBus__Mcp__') && !contains(templateManagedKeys, s.key)) || ((toLower(s.key) == 'eventgrid__webhookkey' || toLower(s.key) == 'ticketlinktemplate' || toLower(s.key) == 'repositoryurl') && !contains(templateManagedKeys, s.key))),
   s => s.key,
   s => s.value)
 

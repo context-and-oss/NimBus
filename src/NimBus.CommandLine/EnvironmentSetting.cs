@@ -186,13 +186,13 @@ internal sealed partial record LiveEnvironment(bool? SiteExists, string? Value, 
         }
     }
 
-    private static string UnexpectedAnswer(string subject) => $"az returned an unexpected answer for {subject}";
+    internal static string UnexpectedAnswer(string subject) => $"az returned an unexpected answer for {subject}";
 
     /// <summary>
     /// Names the kind of failure and the exit code. The error text itself is not repeated: for
     /// these reads it may quote app settings.
     /// </summary>
-    private static string FailureOf(ProcessResult result, string subject)
+    internal static string FailureOf(ProcessResult result, string subject)
     {
         bool Mentions(params string[] texts) => texts.Any(text => result.StandardError.Contains(text, StringComparison.OrdinalIgnoreCase));
 
