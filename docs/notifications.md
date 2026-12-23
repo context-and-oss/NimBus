@@ -169,6 +169,12 @@ a title or error message containing quotes, backslashes or newlines keeps the re
 JSON — write the placeholder inside a quoted string, e.g. `{"title":"{Title}"}`. The Email channel
 substitutes values verbatim (plain-text body).
 
+**Error text is sent as written.** `{Message}` contains the exception's message, and `{ErrorDetails}`
+its full text with the stack trace. Without a template, every channel sends both. NimBus masks
+nothing in them and applies no NimBus role: whoever receives the notification, such as the members of
+the Teams channel or the mail recipients, reads whatever the exception quoted. Set a template without
+`{Message}` and `{ErrorDetails}` to leave them out; `{Title}` and the ids still tell which event failed.
+
 ### Configuration validation (fail fast)
 
 Each channel validates its required options at registration time (not on first send):
@@ -636,7 +642,10 @@ less, where a cap of 1,000 would cost 120–180 RU per read.
 ### Notices
 
 Each target gets one notice per transition. A notice is saved before it is sent and retried every
-minute, with the same notice id, until it is delivered or 24 hours have passed. Changing a firing
+minute, with the same notice id, until it is delivered or 24 hours have passed. The same notice can
+arrive twice, for example when the WebApp stops after sending it and before saving that it was sent.
+The notice id stays the same, so a webhook receiver can drop the repeat. A mail then arrives twice.
+Changing a firing
 rule's condition, disabling it or deleting it sends a *resolved* notice with the reason
 `rule_changed`, `rule_disabled` or `rule_deleted` (best-effort for a deleted rule).
 
