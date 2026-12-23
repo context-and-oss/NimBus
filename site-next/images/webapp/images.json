@@ -1,0 +1,293 @@
+{
+  "version": "5.15.1",
+  "images": {
+    "event-details-failed": {
+      "id": "event-details-failed",
+      "route": "/Message/Index/ErpEndpoint/7a9c4e12-1042-4c8b-9f31-8b2d4e6f1a01/0",
+      "alt": "Event details for a failed CrmAccountCreated event from CrmEndpoint to ErpEndpoint on account-1042 (Northwind Traders), showing a 30 s ERP timeout, two waiting session updates, masked TaxId, queue and processing times, identifiers, and Skip, Resubmit with changes, and Resubmit buttons.",
+      "sentence": "A retryable handler failure blocks its session, showing the error, queue and processing times, identifiers, and Resubmit, Resubmit with changes, or Skip actions in the header.",
+      "files": {
+        "desktop-dark": {
+          "file": "event-details-failed-desktop-dark.webp",
+          "width": 2040,
+          "height": 1326,
+          "bytes": 118764
+        },
+        "desktop-light": {
+          "file": "event-details-failed-desktop-light.webp",
+          "width": 2040,
+          "height": 1326,
+          "bytes": 120024
+        },
+        "mobile-dark": {
+          "file": "event-details-failed-mobile-dark.webp",
+          "width": 780,
+          "height": 1472,
+          "bytes": 60572
+        },
+        "mobile-light": {
+          "file": "event-details-failed-mobile-light.webp",
+          "width": 780,
+          "height": 1472,
+          "bytes": 61022
+        }
+      }
+    },
+    "event-details-blocked": {
+      "id": "event-details-blocked",
+      "route": "/Message/Index/ErpEndpoint/7a9c4e12-1042-4c8b-9f31-8b2d4e6f1a01/0",
+      "alt": "CrmAccountCreated event details with the Blocked tab open, listing the two deferred CrmAccountUpdated messages waiting in order behind the failure on session account-1042.",
+      "sentence": "Later updates for the same session stay deferred and visible in the Blocked tab until the failing message is resubmitted or skipped.",
+      "files": {
+        "desktop-dark": {
+          "file": "event-details-blocked-desktop-dark.webp",
+          "width": 1710,
+          "height": 810,
+          "bytes": 43240
+        },
+        "desktop-light": {
+          "file": "event-details-blocked-desktop-light.webp",
+          "width": 1710,
+          "height": 810,
+          "bytes": 42886
+        },
+        "mobile-dark": {
+          "file": "event-details-blocked-mobile-dark.webp",
+          "width": 912,
+          "height": 1120,
+          "bytes": 40100
+        },
+        "mobile-light": {
+          "file": "event-details-blocked-mobile-light.webp",
+          "width": 912,
+          "height": 1120,
+          "bytes": 40566
+        }
+      }
+    },
+    "failed-group-by-error": {
+      "id": "failed-group-by-error",
+      "route": "/Failed?view=error",
+      "alt": "Failed messages with the stacked failures-over-time histogram and Group by error table listing HttpRequestException on OrderProcessEndpoint, TimeoutException on ErpEndpoint, and ValidationException on PartnerPortalEndpoint with Resubmit, Skip, and Report buttons.",
+      "sentence": "Unresolved failures across readable endpoints appear with a stacked failures-over-time chart and a Group by error view for bulk recovery or reporting.",
+      "files": {
+        "desktop-dark": {
+          "file": "failed-group-by-error-desktop-dark.webp",
+          "width": 1710,
+          "height": 1545,
+          "bytes": 100498
+        },
+        "desktop-light": {
+          "file": "failed-group-by-error-desktop-light.webp",
+          "width": 1710,
+          "height": 1545,
+          "bytes": 92070
+        },
+        "mobile-dark": {
+          "file": "failed-group-by-error-mobile-dark.webp",
+          "width": 1000,
+          "height": 1910,
+          "bytes": 65778
+        },
+        "mobile-light": {
+          "file": "failed-group-by-error-mobile-light.webp",
+          "width": 1000,
+          "height": 1910,
+          "bytes": 65940
+        }
+      }
+    },
+    "endpoints": {
+      "id": "endpoints",
+      "route": "/Endpoints",
+      "alt": "Endpoints list with sidebar navigation showing CrmEndpoint and DataPlatformEndpoint healthy, ErpEndpoint with 1 failed, 2 deferred, and a Firing alert badge, OrderProcessEndpoint with 2 failed, and PartnerPortalEndpoint with 1 failed.",
+      "sentence": "The Endpoints overview tracks failed, deferred, and pending counts per endpoint alongside firing alert badges and subscription status.",
+      "files": {
+        "desktop-dark": {
+          "file": "endpoints-desktop-dark.webp",
+          "width": 2040,
+          "height": 1290,
+          "bytes": 69190
+        },
+        "desktop-light": {
+          "file": "endpoints-desktop-light.webp",
+          "width": 2040,
+          "height": 1290,
+          "bytes": 72406
+        },
+        "mobile-dark": {
+          "file": "endpoints-mobile-dark.webp",
+          "width": 836,
+          "height": 1160,
+          "bytes": 24236
+        },
+        "mobile-light": {
+          "file": "endpoints-mobile-light.webp",
+          "width": 836,
+          "height": 1160,
+          "bytes": 26282
+        }
+      }
+    },
+    "metrics": {
+      "id": "metrics",
+      "route": "/Metrics",
+      "alt": "Metrics dashboard showing 1,733 total messages, 0.23% failure rate, 276 ms average latency, 30.5 s maximum processing latency, 2 outlier routes, and the 24-hour Activity and failures chart.",
+      "sentence": "Metrics reports throughput, failure rate, queue and processing latency by route, and event volume over time.",
+      "files": {
+        "desktop-dark": {
+          "file": "metrics-desktop-dark.webp",
+          "width": 1710,
+          "height": 963,
+          "bytes": 50892
+        },
+        "desktop-light": {
+          "file": "metrics-desktop-light.webp",
+          "width": 1710,
+          "height": 963,
+          "bytes": 45334
+        },
+        "mobile-dark": {
+          "file": "metrics-mobile-dark.webp",
+          "width": 1260,
+          "height": 1392,
+          "bytes": 52364
+        },
+        "mobile-light": {
+          "file": "metrics-mobile-light.webp",
+          "width": 1260,
+          "height": 1392,
+          "bytes": 52652
+        }
+      }
+    },
+    "access-control": {
+      "id": "access-control",
+      "route": "/AccessControl",
+      "alt": "Access Control for site-wide roles listing Owner, Contributor (including agent:failure-triage), Reader, and the separate PII Reader grant held by adele.vance@example.com, with endpoint scope chips above.",
+      "sentence": "Access Control manages Reader, Contributor, and Owner roles site-wide or per endpoint, with PII Reader granted separately to reveal masked fields.",
+      "files": {
+        "desktop-dark": {
+          "file": "access-control-desktop-dark.webp",
+          "width": 1710,
+          "height": 1110,
+          "bytes": 80048
+        },
+        "desktop-light": {
+          "file": "access-control-desktop-light.webp",
+          "width": 1710,
+          "height": 1110,
+          "bytes": 82480
+        },
+        "mobile-dark": {
+          "file": "access-control-mobile-dark.webp",
+          "width": 960,
+          "height": 1760,
+          "bytes": 80304
+        },
+        "mobile-light": {
+          "file": "access-control-mobile-light.webp",
+          "width": 960,
+          "height": 1760,
+          "bytes": 82168
+        }
+      }
+    },
+    "monitor": {
+      "id": "monitor",
+      "route": "/Monitor",
+      "alt": "Fullscreen Live Monitor wallboard showing 2 of 5 endpoints healthy, 4 unresolved failures, 3 blocked sessions, 1 firing rule, 2 deferred backlog, last-hour and 3-day charts, and the failing-first endpoint table with ACK status.",
+      "sentence": "The Live Monitor wallboard displays fleet health, unresolved failures, blocked sessions, firing alerts, throughput charts, and shared acknowledgements.",
+      "files": {
+        "desktop-dark": {
+          "file": "monitor-desktop-dark.webp",
+          "width": 2160,
+          "height": 1170,
+          "bytes": 82676
+        },
+        "desktop-light": {
+          "file": "monitor-desktop-light.webp",
+          "width": 2160,
+          "height": 1170,
+          "bytes": 89152
+        },
+        "mobile-dark": {
+          "file": "monitor-mobile-dark.webp",
+          "width": 840,
+          "height": 1190,
+          "bytes": 42218
+        },
+        "mobile-light": {
+          "file": "monitor-mobile-light.webp",
+          "width": 840,
+          "height": 1190,
+          "bytes": 44600
+        }
+      }
+    },
+    "flow": {
+      "id": "flow",
+      "route": "/Flow",
+      "alt": "Flow event-type spine mapping publishers (CrmEndpoint, ErpEndpoint, PartnerPortalEndpoint) through event types to subscribers, flagging failures on ErpEndpoint and OrderProcessEndpoint.",
+      "sentence": "The Flow view maps traffic from publishers through event types to subscribers alongside the recent message feed.",
+      "files": {
+        "desktop-dark": {
+          "file": "flow-desktop-dark.webp",
+          "width": 1710,
+          "height": 1178,
+          "bytes": 70970
+        },
+        "desktop-light": {
+          "file": "flow-desktop-light.webp",
+          "width": 1710,
+          "height": 1178,
+          "bytes": 76738
+        },
+        "mobile-dark": {
+          "file": "flow-mobile-dark.webp",
+          "width": 1290,
+          "height": 1570,
+          "bytes": 66970
+        },
+        "mobile-light": {
+          "file": "flow-mobile-light.webp",
+          "width": 1290,
+          "height": 1570,
+          "bytes": 69910
+        }
+      }
+    },
+    "event-details-recovered": {
+      "id": "event-details-recovered",
+      "route": "/Message/Index/ErpEndpoint/7a9c4e12-1042-4c8b-9f31-8b2d4e6f1a01/0",
+      "alt": "Recovered CrmAccountCreated event marked Completed with its chronological Flow timeline showing the initial request, timeout error, operator comment and resubmit audit by Alex Wilber, resubmission request, and completion.",
+      "sentence": "After resubmission succeeds, the event shows Completed and its Flow timeline preserves the original error, operator comment, resubmission, and completion.",
+      "files": {
+        "desktop-dark": {
+          "file": "event-details-recovered-desktop-dark.webp",
+          "width": 1710,
+          "height": 1305,
+          "bytes": 70242
+        },
+        "desktop-light": {
+          "file": "event-details-recovered-desktop-light.webp",
+          "width": 1710,
+          "height": 1305,
+          "bytes": 76730
+        },
+        "mobile-dark": {
+          "file": "event-details-recovered-mobile-dark.webp",
+          "width": 960,
+          "height": 1990,
+          "bytes": 90092
+        },
+        "mobile-light": {
+          "file": "event-details-recovered-mobile-light.webp",
+          "width": 960,
+          "height": 1990,
+          "bytes": 100206
+        }
+      }
+    }
+  }
+}
