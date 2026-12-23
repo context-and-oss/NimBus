@@ -594,6 +594,46 @@ public class ErrorTextRedactionTests
     public void A_value_with_an_escaped_slash_or_apostrophe_is_replaced_at_any_depth(string text, string expected)
         => Assert.AreEqual(expected, new ErrorTextScrubber(NullEventJsonMasker.Instance, null).ScrubText(text, ["77", "MRN/123456", "O'Brien"]));
 
+    // Each backslash of a value matches one or more in the text. With one too few in the text, the search tries
+    // every way to share them out, which no machine finishes: the limit is reached whatever its speed.
+    [TestMethod]
+    [DataRow(true, DisplayName = "stack trace")]
+    [DataRow(false, DisplayName = "error text")]
+    public async Task A_text_whose_search_reaches_the_time_limit_is_withheld_and_logged_without_the_text(bool trace)
+    {
+        var value = "Roe" + new string('\\', 60);
+        var text = $"Saving {value[..^1]} failed";
+        var logger = new CapturingLogger<PayloadRedaction>();
+        var store = new HistoryStore();
+        await store.StoreMessage(Harness.Message(FailedId, "request", Msg.MessageType.EventRequest, DateTime.UtcNow.AddMinutes(-5), null,
+            Newtonsoft.Json.JsonConvert.SerializeObject(new { Name = value })));
+        var error = trace ? new Api.MessageErrorContent { ExceptionStackTrace = text } : new Api.MessageErrorContent { ErrorText = text };
+        var message = new Api.Message { EndpointId = Endpoint, EventId = FailedId, EventTypeId = nameof(PatientRegistered), ErrorContent = error };
+
+        await new PayloadRedaction(new EventJsonMasker(new CrmPlatform()), logger: logger).RedactAsync([message], store);
+
+        Assert.AreEqual(ErrorTextScrubber.UnverifiedMarker, trace ? error.ExceptionStackTrace : error.ErrorText);
+        var entry = logger.Entries.Single();
+        Assert.AreEqual(Microsoft.Extensions.Logging.LogLevel.Warning, entry.Level);
+        StringAssert.Contains(entry.Message, "time limit", StringComparison.Ordinal);
+        Assert.IsFalse(entry.Message.Contains("Roe", StringComparison.Ordinal), entry.Message);
+        Assert.IsNull(entry.Exception, "The exception holds the text and the pattern.");
+    }
+
+    // The limit counts time, not work: a pattern's first use on a busy host needs a good part of a second.
+    [TestMethod]
+    [DataRow(typeof(ErrorTextScrubber))]
+    [DataRow(typeof(NimBus.Extensions.IntegrationIntelligence.Evidence.IntelligenceDataRedactor))]
+    public void Every_pattern_that_scrubs_a_text_has_a_time_limit_of_one_second(Type type)
+    {
+        var patterns = type.GetFields(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)
+            .Where(field => field.FieldType == typeof(System.Text.RegularExpressions.Regex)).ToList();
+
+        Assert.IsTrue(patterns.Count > 0);
+        foreach (var field in patterns)
+            Assert.AreEqual(TimeSpan.FromSeconds(1), ((System.Text.RegularExpressions.Regex)field.GetValue(null)!).MatchTimeout, field.Name);
+    }
+
     [TestMethod]
     [DataRow(true)]
     [DataRow(false)]

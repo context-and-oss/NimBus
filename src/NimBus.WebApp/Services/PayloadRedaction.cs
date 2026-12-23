@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using NimBus.Core;
 using NimBus.Core.Messages.PII;
 using NimBus.Extensions.IntegrationIntelligence.Evidence;
@@ -35,10 +36,11 @@ public class PayloadRedaction
     /// <param name="masker">Masks payloads and names their sensitive values.</param>
     /// <param name="platform">Spares event types without sensitive members the store read.</param>
     /// <param name="credentials">The failure evidence's redactor, with the keys an administrator added.</param>
-    public PayloadRedaction(IEventJsonMasker masker, IPlatform? platform = null, IntelligenceDataRedactor? credentials = null)
+    /// <param name="logger">Logs a text that is withheld because the search in it took too long.</param>
+    public PayloadRedaction(IEventJsonMasker masker, IPlatform? platform = null, IntelligenceDataRedactor? credentials = null, ILogger<PayloadRedaction>? logger = null)
     {
         _masker = masker ?? NullEventJsonMasker.Instance;
-        _scrubber = new ErrorTextScrubber(_masker, platform, credentials);
+        _scrubber = new ErrorTextScrubber(_masker, platform, credentials, logger);
     }
 
     /// <summary>Scrubs the events' error text and masks their payloads.</summary>

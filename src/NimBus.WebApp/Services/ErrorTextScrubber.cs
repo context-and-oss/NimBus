@@ -6,6 +6,8 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NimBus.Core;
 using NimBus.Core.Messages;
 using NimBus.Core.Messages.PII;
@@ -35,7 +37,7 @@ public readonly record struct ErrorTextSubject(string? EndpointId, string? Event
 /// from a later attempt than its error. Fails closed: text whose values can't be read is replaced by
 /// <see cref="UnverifiedMarker"/>.
 /// </remarks>
-internal sealed class ErrorTextScrubber
+internal sealed partial class ErrorTextScrubber
 {
     /// <summary>Shown in place of text that could not be checked for sensitive values.</summary>
     internal const string UnverifiedMarker = "[REDACTED:unverified-text]";
@@ -45,42 +47,48 @@ internal sealed class ErrorTextScrubber
 
     private const int ReadConcurrency = 8;
 
+    // Ends a search that backtracks without end, such as one for a value with many backslashes. It counts time,
+    // not work, and a pattern's first use on a busy host is slow. Declared before the patterns that use it.
+    private static readonly TimeSpan TimeLimit = TimeSpan.FromSeconds(1);
+
     // Their content is a handler's result or a settlement, not the event's payload.
     private static readonly HashSet<MessageType> NotTheEventPayload =
         [MessageType.ResolutionResponse, MessageType.HandoffCompletedRequest, MessageType.HandoffFailedRequest];
 
     // Tells a cut-off JSON body from a "[Category] message" or a "{placeholder} text".
     private static readonly Regex QuotedKey = new("\"\\s*:",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeLimit);
 
     // A key with its closing quote and colon, at any depth of JSON in a JSON string, and whether its value is
     // already redacted. Any other value counts, a sentence too: words can be a pass phrase.
     private static readonly Regex KeyedValue = new("[\"']([^\"']*)[\"']\\s*:(\\s*\\\\*\"\\[redacted\\])?",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeLimit);
 
     // System.Text.Json writes the quotes in a string as \u0022 and \u0027.
     private static readonly Regex EscapedCharacter = new(@"\\+u([0-9a-fA-F]{4})",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeLimit);
 
     // Bounds the work on text full of braces that are not JSON; a credential key after it withholds the text.
     private const int MaxUnreadableBodies = 20;
 
     // System.Text.Json writes the plus of an offset as \u002B.
     private static readonly Regex EscapedPlus = new(@"\\+u002[bB]",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeLimit);
 
     private static readonly Regex TimestampPattern = new(@"\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|(?:[+-]|\\+u002[bB])\d\d:\d\d)?",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeLimit);
 
     private static readonly Regex NumberPattern = new(@"(?<![\d.])-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeLimit);
 
     private readonly IntelligenceDataRedactor _credentials;
+    private readonly ILogger _logger;
     private readonly IEventJsonMasker _masker;
     private readonly Lazy<HashSet<string>> _nonSensitiveTypes;
 
-    public ErrorTextScrubber(IEventJsonMasker masker, IPlatform? platform, IntelligenceDataRedactor? credentials = null)
+    public ErrorTextScrubber(IEventJsonMasker masker, IPlatform? platform, IntelligenceDataRedactor? credentials = null, ILogger? logger = null)
     {
+        _logger = logger ?? NullLogger.Instance;
         _masker = masker;
         _credentials = credentials ?? new IntelligenceDataRedactor();
         _nonSensitiveTypes = new Lazy<HashSet<string>>(() => (platform?.EventTypes ?? [])
@@ -167,6 +175,8 @@ internal sealed class ErrorTextScrubber
         }
         catch (RegexMatchTimeoutException)
         {
+            // Without the exception: it holds the text and the pattern, which can hold a value.
+            LogTimeLimitReached(_logger, TimeLimit.TotalSeconds);
             return UnverifiedMarker;
         }
     }
@@ -223,7 +233,7 @@ internal sealed class ErrorTextScrubber
 
     // The redactor knows the credential keys, an administrator's too, so it is asked about each one.
     private bool IsCredentialKey(string key)
-        => _credentials.ScrubJson($"{{\"{Regex.Replace(key.TrimEnd('\\'), @"\\+", @"\", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100))}\":0}}")?.EndsWith(":\"[redacted]\"}", StringComparison.Ordinal) == true;
+        => _credentials.ScrubJson($"{{\"{Regex.Replace(key.TrimEnd('\\'), @"\\+", @"\", RegexOptions.CultureInvariant, TimeLimit)}\":0}}")?.EndsWith(":\"[redacted]\"}", StringComparison.Ordinal) == true;
 
     // The index after the brace that closes the object at start, or -1. Braces in strings don't count.
     private static int EndOfObject(string text, int start)
@@ -297,7 +307,7 @@ internal sealed class ErrorTextScrubber
         foreach (var value in values.Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length))
         {
             text = text.Contains('\\', StringComparison.Ordinal)
-                ? Regex.Replace(text, string.Concat(value.Select(AnySpelling)), EventJsonMasker.DefaultRedactToken, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100))
+                ? Regex.Replace(text, string.Concat(value.Select(AnySpelling)), EventJsonMasker.DefaultRedactToken, RegexOptions.CultureInvariant, TimeLimit)
                 : text.Replace(value, EventJsonMasker.DefaultRedactToken, StringComparison.Ordinal);
         }
 
@@ -322,6 +332,9 @@ internal sealed class ErrorTextScrubber
     private static DateTimeOffset? Timestamp(string text)
         => text.Trim('"') is var bare && TimestampPattern.Match(bare).Length == bare.Length
             && DateTimeOffset.TryParse(EscapedPlus.Replace(bare, "+"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var timestamp) ? timestamp : null;
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A piece of error or log text was withheld: a search in it reached the time limit of {Seconds} s.")]
+    private static partial void LogTimeLimitReached(ILogger logger, double seconds);
 
     private static string? FirstNonBlank(params string?[] values) => values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
 }
