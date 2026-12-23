@@ -181,7 +181,7 @@ and `NeedsDecision` (7). An order up to the limit goes from AwaitingStock to Awa
 |---|---|---|---|
 | Stock reserved, above the limit | AwaitingAssessment | `AssessOrder` | Assessing |
 | `Approve`, up to the ceiling | AwaitingInvoice | `IssueOrderInvoice` | Reserved |
-| `Approve` above the ceiling, `Refuse`, `HandToPerson` | AwaitingDecision | nothing else | NeedsDecision |
+| `Approve` above the ceiling, `Refuse`, `HandToPerson`, or any answer about [other figures](#edited-messages-the-order-and-the-amount) | AwaitingDecision | nothing else | NeedsDecision |
 | No answer handled within 2 minutes, at the next scan | AwaitingDecision | nothing else | NeedsDecision |
 | A person approves | AwaitingInvoice | `IssueOrderInvoice` | Reserved |
 | A person refuses | Releasing | `ReleaseOrderStock` | Cancelling, then Cancelled |
@@ -201,7 +201,7 @@ All carry `[SessionKey(nameof(OrderId))]`. None of the names is in use in the re
 | Message | Producer → consumer | Fields |
 |---|---|---|
 | `AssessOrder`, command | OrderProcess → AgentZone | OrderId, Sku, Quantity, UnitPrice, Amount, Limit, AnswerBy |
-| `OrderAssessed`, event | AgentZone → OrderProcess | OrderId, Outcome (text), Reason (up to 400 characters), AssessedBy |
+| `OrderAssessed`, event | AgentZone → OrderProcess | OrderId, Outcome (text), Reason (up to 400 characters), AssessedBy, and the figures assessed: Sku, Quantity, UnitPrice, Amount, Limit |
 | `CrmOrderDecided`, event | Crm → OrderProcess | OrderId, Approved, DecidedAt. No name of the person: in Azure it is an email address. |
 | `OrderStatusChanged`, extended | OrderProcess → Crm | plus Assessment (an answer, or `NoAnswer`), AssessmentReason, AssessedBy |
 
@@ -284,11 +284,17 @@ changes. One shared check, in:
 
 **The amount.** ERP invoices the quantity it reserved times the price in the message
 (`Erp.Api/Endpoints/SalesOrderEndpoints.cs:159`), and the workflow compares neither with the order
-(`OrderProcess/Workflow/OrderWorkflow.cs:120`). Two checks make reserved, assessed and invoiced the same:
+(`OrderProcess/Workflow/OrderWorkflow.cs:120`). Three checks make reserved, assessed and invoiced the same:
 
 - **Before the assessment, in the workflow.** `ErpStockReserved` must have the order's SKU and quantity.
   Otherwise the workflow goes to Releasing, with both quantities in the reason. ERP puts back what it holds,
   and the order is cancelled. Nothing is assessed. crm-web shows the reason and no invoice step.
+- **When the answer is handled, in the workflow.** An edited `AssessOrder` can lower quantity and amount
+  together, or raise the limit. The agent finds nothing wrong, since it gets the edited question
+  (`src/NimBus.WebApp/Controllers/ApiContract/AgentImplementation.cs:264`), and approves five desks where ERP
+  holds ten. So `OrderAssessed` repeats the figures the agent assessed. The workflow compares all five with
+  the order it stored and the limit it sent, which it also stores. If one differs, no outcome counts: a
+  person decides, and CRM shows "The agent assessed other figures than the order's" instead of its reason.
 - **Before the invoice, in ERP.** The adapter also passes the SKU and quantity of `IssueOrderInvoice`. ERP
   compares them with its reservation, and the price with `ProductCatalog`, where CRM took it from
   (`Crm.Api/Endpoints/OrderEndpoints.cs:78`). A difference is answered with `ErpInvoiceRefused`, and today's
@@ -336,7 +342,7 @@ A new worker, `OrderAgent`, resource and agent id `order-agent`, built on `NimBu
 `EnrichmentAgent/Program.cs:19` it declares what it takes and gives:
 
 - `Subscribe("AssessOrder")`;
-- `DefineOutput("OrderAssessed", <JSON schema>)`, with the four fields and the three outcomes. NimBus refuses to
+- `DefineOutput("OrderAssessed", <JSON schema>)`, with the fields above and the three outcomes. NimBus refuses to
   publish a type without a registered schema (`AgentImplementation.cs:322`), and a compiled event is not
   registered by itself. The SDK registers it on the first message.
 
@@ -354,7 +360,7 @@ order above the limit goes to a person. So the schema is kept in one constant, w
 - **Tools and credentials:** none.
 - **Out:** structured output with `outcome` and `reason`. The code checks the outcome against the three
   values and cuts the reason to 400 characters. crm-web shows it as text. The code, not the model, sets the
-  event type, the order id, the session and `AssessedBy`.
+  event type, the order id, the session, the figures assessed and `AssessedBy`.
 - **Time:** 20 seconds for the whole call, retries included.
 - **An error, a refusal, a cut-off or a timeout** becomes `HandToPerson`, "The model gave no usable answer".
   The agent does not throw: the API hands out the oldest message first, so one that keeps failing would hold
@@ -395,7 +401,7 @@ added the whole order process, was 4,400.
 
 | PR | What | Lines | The step is |
 |---|---|---|---|
-| 1. Process | Contracts and topology, park handler, workflow, deadline, session, amount and decision checks (also in ERP and both adapters), columns in `orders`, catalog and event docs | 1,900 | off (limit 0) |
+| 1. Process | Contracts and topology, park handler, workflow, deadline, session, amount and decision checks (also in ERP and both adapters), columns in `orders`, catalog and event docs | 2,000 | off (limit 0) |
 | 2. CRM | Adapter, storage and index upgrade, decision route for signed-in people, repeat until sent, order page | 1,500 | off |
 | 3. Agent | `OrderAgent` with the rule, AppHost for local and Azure, e2e, README | 1,300 | on locally; in Azure only with the agent's key |
 | 4. Model | Claude behind the same interface; the agent's own Anthropic key | 500 | unchanged |
@@ -450,6 +456,9 @@ Recovery and edits:
 - Another order's id in each message of the process, in every handler of the table above: neither order changes.
 - An edited quantity in `ReserveOrderStock` or `ErpStockReserved`: no assessment, no invoice, stock back.
 - An edited quantity, SKU or price in `IssueOrderInvoice`: refused, stock back.
+- An edited `AssessOrder`: quantity and amount lowered together (ten desks to five), the SKU and price changed
+  to match, and the limit raised. The agent approves each, and each goes to a person, with no invoice before
+  they decide. ERP then invoices the ten. An answer with one figure missing goes to a person too.
 - An edited `Approved`; an unknown `Outcome`.
 
 CRM, against SQL Server where it matters:
