@@ -219,6 +219,9 @@ these rules:
   storage does not exist.
 - **Optional strings round-trip exactly.** A field written as `null` reads back as `null`,
   and one written as `""` reads back as `""`.
+- **Event ids are compared exactly.** Two ids that differ only in casing are two events, for
+  `GetEvent`, `GetMessage`, `GetEventHistory`, `RemoveMessage` and `EraseEventCopyAsync`. One
+  limit applies on [SQL Server](#event-ids-that-differ-only-in-casing).
 - `GetEvent(endpointId, eventId)` returns the most recently updated row across sessions.
 - `GetEventById` matches the stored id `{EventId}_{SessionId}`.
 - `GetFailedMessage` returns the newest message on the endpoint that carries
@@ -479,6 +482,16 @@ and the audit trail to 365.
 
 Settings → Retention (setting the periods from the WebApp) and pinning them through
 `nb infra apply` come in later phases.
+
+### Event ids that differ only in casing
+
+With a case-insensitive database collation, which is the SQL Server default, two event ids that
+differ only in casing in one session are stored as one tracking row, so a sender that sets its
+own event ids must not rely on casing. The row carries the id and the content of the event that
+was written last. A row that two such ids shared before event ids were compared exactly keeps
+the first id's spelling until its next status write; to find such rows, compare a row's
+`EventId` with the `EventId` of its last message (`LastMessageId`) in `Messages`, using a
+binary collation.
 
 ### Schema layout
 
