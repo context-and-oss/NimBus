@@ -248,7 +248,7 @@ export default function FailedMessages() {
   const [continuationToken, setContinuationToken] = React.useState<string>();
   const [listLoading, setListLoading] = React.useState(false);
   // Kept with the grouping, filter and window they were loaded for: other groups never show
-  // while this tab's own load, and a reload after an action keeps the rows in place.
+  // while this tab's own load, and a reload of the same window keeps the rows in place.
   const [errorGroups, setErrorGroups] = React.useState<{
     groupsKey: string;
     groups: api.FailedErrorGroups;
@@ -306,14 +306,35 @@ export default function FailedMessages() {
   const key = searchKey(applied);
   // Changes to the brushed window (or a legacy bar link) reload the list, not the chart.
   const windowKey = `${applied.bucket}|${applied.windowStart}|${applied.windowEnd}`;
-  const groupsKey = `${view}|${key}|${windowKey}`;
-  const currentGroups =
-    errorGroups?.groupsKey === groupsKey ? errorGroups.groups : undefined;
   const windowFor = React.useCallback(
     (values: FailedFilterValues) =>
       selectedWindow(values) ?? rangeWindow(values, new Date()),
     [],
   );
+  // What the operator asked to see grouped. The groups are loaded for this and for fixed
+  // bounds: a relative period moves with the clock, so each load takes new ones.
+  const groupingKey = `${view}|${key}|${windowKey}`;
+  const groupsWindow = React.useMemo(
+    () => windowFor(applied),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [groupingKey, refresh, windowFor],
+  );
+  const groupsKey = `${groupingKey}|${groupsWindow.from.getTime()}|${groupsWindow.to.getTime()}`;
+  const currentGroups =
+    errorGroups?.groupsKey === groupsKey ? errorGroups.groups : undefined;
+
+  // A report waiting for its confirmation belongs to the search it was started from.
+  React.useEffect(() => setReportModal(undefined), [groupingKey]);
+
+  // The chart and the view are refused separately, and clearing the error text can overtake the
+  // second refusal: the first one already drops what an earlier search loaded.
+  const dropResultsIfRefused = React.useCallback((error: LoadError) => {
+    if (!error.errorTextRefused) return;
+    setEvents([]);
+    setContinuationToken(undefined);
+    setSelected(new Set());
+    setErrorGroups(undefined);
+  }, []);
 
   // Chart: the whole range, without the selected bar.
   React.useEffect(() => {
@@ -339,16 +360,16 @@ export default function FailedMessages() {
       .catch((e) => {
         if (cancelled) return;
         console.error("Failed to load failure histogram", e);
-        setHistogramError(
-          loadErrorOf(e, "Could not load the failure histogram."),
-        );
+        const error = loadErrorOf(e, "Could not load the failure histogram.");
+        setHistogramError(error);
+        dropResultsIfRefused(error);
       })
       .finally(() => !cancelled && setHistogramLoading(false));
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, refresh, client]);
+  }, [key, refresh, client, dropResultsIfRefused]);
 
   // All-time backlog and paused-endpoint flags across endpoints.
   React.useEffect(() => {
@@ -437,7 +458,9 @@ export default function FailedMessages() {
         void loadBlocked(rows, current);
       } catch (e) {
         if (current === ticket.current) {
-          setSearchError(loadErrorOf(e, "The search failed."));
+          const error = loadErrorOf(e, "The search failed.");
+          setSearchError(error);
+          dropResultsIfRefused(error);
           if (!append) setEvents([]);
         }
       } finally {
@@ -451,7 +474,7 @@ export default function FailedMessages() {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [key, windowKey, client, loadBlocked, windowFor],
+    [key, windowKey, client, loadBlocked, windowFor, dropResultsIfRefused],
   );
 
   // List: the range (or the selected bar).
@@ -469,7 +492,7 @@ export default function FailedMessages() {
     setGroupsLoading(true);
     setGroupsError(undefined);
     const body = new api.FailedErrorGroupsRequest();
-    body.filter = toFailedSearchFilter(applied, windowFor(applied));
+    body.filter = toFailedSearchFilter(applied, groupsWindow);
     body.groupBy = GROUPING_PERSPECTIVE[view];
     client
       .postFailedErrorGroups(body)
@@ -481,14 +504,16 @@ export default function FailedMessages() {
       .catch((e) => {
         if (cancelled) return;
         console.error("Failed to group failures", e);
-        setGroupsError(loadErrorOf(e, "Could not group failures."));
+        const error = loadErrorOf(e, "Could not group failures.");
+        setGroupsError(error);
+        dropResultsIfRefused(error);
       })
       .finally(() => !cancelled && setGroupsLoading(false));
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, key, windowKey, refresh, client, windowFor]);
+  }, [groupsKey, refresh, client, dropResultsIfRefused]);
 
   // The details panel is `?open=<endpointId>/<eventId>`, outside the filter values so the
   // sessionStorage mirror never reopens it. Opening adds a history entry, so Back closes it.
@@ -1237,7 +1262,10 @@ export default function FailedMessages() {
   );
   const stamp = (m: moment.Moment | Date | undefined) =>
     m ? moment(m).format("DD/MM/YYYY, HH:mm") : "…";
-  const refreshing = histogramLoading || listLoading || groupsLoading;
+  const refreshing =
+    histogramLoading ||
+    (view === "list" && listLoading) ||
+    (grouped && groupsLoading);
   // One explanation in place of the chart and the view, which are refused separately.
   const errorTextRefusal = applied.errorText
     ? [
@@ -1635,7 +1663,7 @@ export default function FailedMessages() {
           </div>
         ) : grouped ? (
           <FailedErrorGroupsView
-            key={view}
+            key={groupingKey}
             groups={currentGroups}
             isLoading={groupsLoading || !currentGroups}
             grouping={view}

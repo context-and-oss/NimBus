@@ -8,7 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useNavigate } from "react-router-dom";
 import moment from "moment";
 import * as api from "api-client";
 import type { ITableHeadAction, ITableRow } from "components/data-table";
@@ -906,6 +906,164 @@ describe("Failed messages page", () => {
       ).toBeGreaterThan(0);
     },
   );
+
+  // A group with one failure, so its Skip and Report buttons are enabled.
+  const groupWith = (name: string, eventId: string) => {
+    const summary = {
+      count: 1,
+      endpoints: ["Crm"],
+      eventTypes: ["OrderPlaced"],
+      latestOccurrence: moment("2026-09-25T10:00:00Z"),
+      exampleErrorText: name,
+    };
+    return new api.FailedErrorGroups({
+      total: 1,
+      truncated: false,
+      groups: [
+        new api.FailedErrorGroup({
+          ...summary,
+          errorCategory: name,
+          subGroups: [
+            new api.FailedErrorSubGroup({
+              ...summary,
+              normalizedPattern: name,
+              events: [
+                new api.FailedEventRef({
+                  eventId,
+                  lastMessageId: `m-${eventId}`,
+                  endpointId: "Crm",
+                  sessionId: "s1",
+                  eventTypeId: "OrderPlaced",
+                }),
+              ],
+            }),
+          ],
+        }),
+      ],
+    });
+  };
+  const searchFor = (query: string) => {
+    const box = screen.getByLabelText("Search failures");
+    fireEvent.change(box, { target: { value: query } });
+    fireEvent.keyDown(box, { key: "Enter" });
+  };
+
+  it("drops the earlier rows when only the chart has refused the error text yet", async () => {
+    mocks.histogram.mockImplementation((body) =>
+      body.filter?.errorText
+        ? Promise.reject(errorTextRefusal())
+        : Promise.resolve(histogram),
+    );
+    mocks.search.mockImplementation((body) =>
+      body.filter?.sessionId === "s1"
+        ? Promise.resolve(
+            new api.SearchResponse({ events: [event("e1", "Crm", "s1")] }),
+          )
+        : new Promise(() => undefined),
+    );
+    renderPage("/Failed?sessionId=s1");
+    await waitFor(() => expect(listItems()).toHaveLength(1));
+    fireEvent.click(within(listItems()[0]).getByRole("checkbox"));
+    expect(screen.getByText(/1 selected/)).toBeTruthy();
+
+    searchFor("session:s2 Jane");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Clear error text" }),
+    );
+
+    await waitFor(() => expect(mocks.search).toHaveBeenCalledTimes(3));
+    // Only the toolbar's bulk button is left, and nothing is selected for it.
+    const resubmits = screen.getAllByRole("button", { name: "Resubmit" });
+    expect(resubmits).toHaveLength(1);
+    expect((resubmits[0] as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText(/1 selected/)).toBeNull();
+    expect(screen.queryByText("No failures match")).toBeNull();
+  });
+
+  it.each([
+    ["drops the groups of an earlier window", "10:06:00", false],
+    ["keeps the groups in place within the same window", "10:04:30", true],
+  ])("%s while a refresh loads", async (_name, time, kept) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-09-25T10:04:00Z"));
+      mocks.errorGroups.mockResolvedValueOnce(
+        groupWith("EarlierException", "e1"),
+      );
+      mocks.errorGroups.mockReturnValue(new Promise(() => undefined));
+      renderPage("/Failed?view=error&period=1h");
+      await screen.findAllByText(/EarlierException/);
+
+      vi.setSystemTime(new Date(`2026-09-25T${time}Z`));
+      fireEvent.click(screen.getByRole("button", { name: "Refresh failures" }));
+
+      await waitFor(() => expect(mocks.errorGroups).toHaveBeenCalledTimes(2));
+      const [first, second] = mocks.errorGroups.mock.calls.map((c) =>
+        c[0].filter.updatedAtTo.toISOString(),
+      );
+      expect(first === second).toBe(kept);
+      expect(screen.queryAllByText(/EarlierException/).length > 0).toBe(kept);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["Skip", "Report"])(
+    "closes a pending %s of a group when Back changes the search",
+    async (action) => {
+      mocks.errorGroups.mockImplementation((body) =>
+        Promise.resolve(
+          body.filter?.sessionId === "s2"
+            ? groupWith("LaterException", "e2")
+            : groupWith("EarlierException", "e1"),
+        ),
+      );
+      let goBack: () => void = () => undefined;
+      const Back = () => {
+        const navigate = useNavigate();
+        goBack = () => void navigate(-1);
+        return null;
+      };
+      render(
+        <ToastProvider>
+          <MemoryRouter
+            initialEntries={[
+              "/Failed?view=error&sessionId=s1",
+              "/Failed?view=error&sessionId=s2",
+            ]}
+            initialIndex={1}
+          >
+            <Back />
+            <FailedMessages />
+          </MemoryRouter>
+        </ToastProvider>,
+      );
+      await screen.findAllByText(/LaterException/);
+      fireEvent.click(
+        screen.getAllByRole("button", { name: new RegExp(`^${action}`) })[0],
+      );
+      expect(screen.getByRole("dialog")).toBeTruthy();
+
+      act(() => goBack());
+
+      await screen.findAllByText(/EarlierException/);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    },
+  );
+
+  it("stops showing Refreshing once a grouping is left while it loads", async () => {
+    mocks.errorGroups.mockReturnValue(new Promise(() => undefined));
+    renderPage("/Failed?view=error");
+    await waitFor(() => expect(mocks.errorGroups).toHaveBeenCalledTimes(1));
+    const button = () =>
+      screen.getByRole("button", { name: "Refresh failures" }).textContent;
+    expect(button()).toBe("Refreshing…");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Failures" }));
+
+    await waitFor(() => expect(listItems()).toHaveLength(3));
+    await waitFor(() => expect(button()).toBe("Refresh"));
+  });
 
   it("shows no status counts of an earlier filter next to a refused error text search", async () => {
     mocks.histogram.mockImplementation((body) =>
