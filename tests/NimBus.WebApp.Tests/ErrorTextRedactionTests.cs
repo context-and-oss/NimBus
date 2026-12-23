@@ -217,6 +217,70 @@ public class ErrorTextRedactionTests
     public void A_number_right_after_another_value_is_replaced_in_any_spelling(string text, string expected, string value, string number)
         => Assert.AreEqual(expected, new ErrorTextScrubber(NullEventJsonMasker.Instance, platform: null).ScrubText(text, [value, number]));
 
+    [TestMethod]
+    [DataRow("ref11234.5 left", "*** left", DisplayName = "Two other values end inside it")]
+    [DataRow("ref11234.50 left", "*** left", DisplayName = "With the zero it was stored with")]
+    [DataRow("id91234.5x left", "id9***x left", DisplayName = "In the middle of another number")]
+    [DataRow("at C:\\data ref11234.5 left", "at C:\\data *** left", DisplayName = "In a text with a backslash")]
+    public void A_number_is_also_found_as_it_is_written_wherever_it_starts(string text, string expected)
+        => Assert.AreEqual(expected, new ErrorTextScrubber(NullEventJsonMasker.Instance, platform: null).ScrubText(text, ["ref1", "f11", "1234.50"]));
+
+    // Every value occurs at nearly every place in the text.
+    [TestMethod]
+    [Timeout(20000, CooperativeCancellation = false)]
+    [DataRow("", "***", DisplayName = "Without a backslash")]
+    [DataRow("\\", "***\\", DisplayName = "With a backslash after it")]
+    public void Many_values_that_overlap_everywhere_take_little_time_and_memory(string end, string expected)
+    {
+        var text = new string('a', 32_768) + end;
+        var values = Enumerable.Range(1, 512).Select(length => new string('a', length)).ToList();
+        var scrubber = new ErrorTextScrubber(NullEventJsonMasker.Instance, platform: null);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        Assert.AreEqual(expected, scrubber.ScrubText(text, values));
+        Assert.AreEqual(expected, NimBus.Text.SensitiveText.Replace(text, values));
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.IsTrue(allocated < 20_000_000, $"{allocated:N0} bytes");
+    }
+
+    // As the pattern in this test says it; what is replaced for many small texts and values must be the same.
+    [TestMethod]
+    public void Escaped_values_are_found_as_a_pattern_of_their_spellings_finds_them()
+    {
+        const string characters = "\\\\\\nu\n\"/'a5c0";
+        var random = new Random(7);
+        string Any(int length) => string.Concat(Enumerable.Range(0, length).Select(_ => characters[random.Next(characters.Length)]));
+        string Spelled(string value) => string.Concat(value.Select(c => random.Next(4) switch { 0 => $"\\u{(int)c:x4}", 1 => $"\\\\u{(int)c:X4}", 2 when c == '\n' => "\\n", _ => c.ToString() }));
+        static string Spelling(char c)
+        {
+            var letter = c switch { '\n' => "n|", '"' => "\"|", '/' => "/|", '\'' => "'|", _ => "" };
+            return $@"(?:\\+(?:{letter}u(?i:{(int)c:x4}))|{(c == '\\' ? @"\\+" : $@"\u{(int)c:x4}")})";
+        }
+
+        var scrubber = new ErrorTextScrubber(NullEventJsonMasker.Instance, platform: null);
+        for (var round = 0; round < 20_000; round++)
+        {
+            var value = "z" + Any(random.Next(1, 5));
+            var text = Any(random.Next(4)) + Spelled(value) + Any(random.Next(4)) + (round % 2 == 0 ? "z" + Any(5) : "") + "\\ end";
+            var expected = System.Text.RegularExpressions.Regex.IsMatch(text, string.Concat(value.Select(Spelling)), System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+            var scrubbed = scrubber.ScrubText(text, [value]);
+
+            Assert.AreEqual(expected, scrubbed == ErrorTextScrubber.UnverifiedMarker || scrubbed!.Contains("***", StringComparison.Ordinal), $"{value} in {text} gave {scrubbed}");
+        }
+    }
+
+    [TestMethod]
+    [Timeout(30000, CooperativeCancellation = false)]
+    public void A_text_that_takes_too_long_is_withheld()
+    {
+        var text = string.Concat(Enumerable.Repeat("\\u0061", 20_000));
+        var values = Enumerable.Range(1, 2_000).Select(i => "a" + new string('a', i % 40) + i).ToList();
+
+        Assert.AreEqual(ErrorTextScrubber.UnverifiedMarker, new ErrorTextScrubber(NullEventJsonMasker.Instance, platform: null).ScrubText(text, values));
+    }
+
     private const string AnyMarker = "[REDACTED:";
 
     [TestMethod]

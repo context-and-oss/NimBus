@@ -14,36 +14,72 @@ internal static class SensitiveText
 {
     /// <summary><paramref name="text"/> with every occurrence of <paramref name="values"/> replaced; blank values are skipped.</summary>
     internal static string Replace(string text, IEnumerable<string> values)
-        => Replace(text, values.Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.Ordinal).SelectMany(value => Occurrences(text, value)));
-
-    /// <summary>
-    /// <paramref name="text"/> with each of <paramref name="matches"/> replaced. They are all places in
-    /// the text as it was, so replacing one value never hides or uncovers another. Matches that overlap or
-    /// touch become one mask, which also keeps a mask already in the text as it is.
-    /// </summary>
-    internal static string Replace(string text, IEnumerable<(int Start, int Length)> matches)
     {
-        var result = new StringBuilder(text.Length);
-        var end = -1;
-        foreach (var (start, length) in matches.OrderBy(match => match.Start))
+        var places = new SensitivePlaces(text);
+        // A longer value first: most places of the ones inside it are then covered already.
+        foreach (var value in values.Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length))
         {
-            if (start > end)
-            {
-                result.Append(text, Math.Max(end, 0), start - Math.Max(end, 0)).Append(EventJsonMasker.DefaultRedactToken);
-            }
-
-            end = Math.Max(end, start + length);
+            places.CoverAll(value);
         }
 
-        return end < 0 ? text : result.Append(text, end, text.Length - end).ToString();
+        return places.Replace();
+    }
+}
+
+/// <summary>
+/// The places in a text that hold a sensitive value. They are all places in the text as it was, so
+/// replacing one value never hides or uncovers another. One flag for each character, however many places
+/// there are.
+/// </summary>
+internal sealed class SensitivePlaces(string text)
+{
+    private readonly bool[] _covered = new bool[text.Length];
+
+    internal void Cover(int start, int length) => _covered.AsSpan(start, length).Fill(true);
+
+    /// <summary>Covers every place <paramref name="value"/> starts, also inside another.</summary>
+    internal void CoverAll(string value)
+    {
+        // Where the covered characters around start end, and up to where this value covered them.
+        var coveredTo = 0;
+        for (var start = 0; start <= text.Length - value.Length; start++)
+        {
+            start = SkipCovered(start, value.Length, text.Length, ref coveredTo);
+            start = start > text.Length - value.Length ? -1 : text.IndexOf(value, start, StringComparison.Ordinal);
+            if (start < 0) return;
+
+            var from = Math.Max(start, Math.Min(coveredTo, start + value.Length));
+            Cover(from, start + value.Length - from);
+        }
     }
 
-    /// <summary>Every place <paramref name="value"/> starts in <paramref name="text"/>, also inside another.</summary>
-    internal static IEnumerable<(int Start, int Length)> Occurrences(string text, string value)
+    /// <summary>
+    /// The first place from <paramref name="start"/> where <paramref name="length"/> characters are not
+    /// all covered yet, or reach past <paramref name="end"/>. <paramref name="coveredTo"/> is kept
+    /// between calls with a rising start, so that the text is read once.
+    /// </summary>
+    internal int SkipCovered(int start, int length, int end, ref int coveredTo)
     {
-        for (var start = text.IndexOf(value, StringComparison.Ordinal); start >= 0; start = text.IndexOf(value, start + 1, StringComparison.Ordinal))
+        coveredTo = Math.Max(coveredTo, start);
+        var open = _covered.AsSpan(coveredTo).IndexOf(false);
+        coveredTo = open < 0 ? text.Length : coveredTo + open;
+        return Math.Max(start, Math.Min(coveredTo, end) - length + 1);
+    }
+
+    /// <summary>The text with one mask for each stretch of covered characters.</summary>
+    internal string Replace()
+    {
+        var result = new StringBuilder(text.Length);
+        for (var start = 0; start < text.Length;)
         {
-            yield return (start, value.Length);
+            var covered = _covered[start];
+            var length = _covered.AsSpan(start).IndexOf(!covered);
+            if (length < 0) length = text.Length - start;
+            if (covered) result.Append(EventJsonMasker.DefaultRedactToken);
+            else result.Append(text, start, length);
+            start += length;
         }
+
+        return result.ToString();
     }
 }
