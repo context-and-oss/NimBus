@@ -68,8 +68,9 @@ Return the typed object the adapter already uses. Properties marked with NimBus'
 attribute are masked before the record leaves the server, by NimBus's own masker: the same
 `MaskMode` values (`Redact` writes `***`, `PartialReveal` keeps the last `Reveal` characters,
 `Hash` writes a salted SHA-256), the same inheritance from a marked class or complex property, and
-the same walk into nested objects and collection elements. Set `AdapterMcp:PiiHashSalt` to the
-WebApp's `NimBus:PiiHashSalt` to make hashes comparable.
+the same walk into nested objects, collection elements and dictionary values (see
+[Sensitive data in an event](building-adapters.md#sensitive-data-in-an-event)). Set
+`AdapterMcp:PiiHashSalt` to the WebApp's `NimBus:PiiHashSalt` to make hashes comparable.
 
 A record returned as JSON (`JsonElement`, `JsonNode`, `JToken`) has no type to read markers from
 and is returned as it is. Mapping settings are returned as they are too: never put a secret there.
