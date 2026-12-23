@@ -219,6 +219,12 @@ public class AlertRuleNoticeTests
         Assert.AreEqual(
             "5 or more failed events (Failed, DeadLettered) of type OrderPlaced with an error containing \"timeout\"",
             AlertRuleText.DescribeCondition(Condition()));
+        Assert.AreEqual(
+            "5 or more failed events (Failed, DeadLettered) of type OrderPlaced with an error containing \"timeout\", held for 10 min",
+            AlertRuleText.DescribeCondition(Condition(), fireAfterMinutes: 10));
+        Assert.AreEqual(
+            "5 or more failed events (Failed, DeadLettered) of type OrderPlaced with an error text filter, held for 10 min",
+            AlertRuleText.DescribeCondition(Condition(), fireAfterMinutes: 10, includeErrorText: false));
     }
 
     [TestMethod]

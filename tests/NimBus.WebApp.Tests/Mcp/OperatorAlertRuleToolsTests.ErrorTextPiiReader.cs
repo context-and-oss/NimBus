@@ -36,9 +36,10 @@ public sealed partial class OperatorAlertRuleToolsTests
                 services.Replace(ServiceDescriptor.Singleton<IAlertRuleStore>(sp =>
                     counting = new CountingAlertRuleStore(sp.GetRequiredService<InMemoryMessageStore>())));
             });
+        _ = host.Get<IAlertRuleStore>();
         await using var client = await host.CreateClientAsync(McpTestHost.CreateToken(scopes: SetupScopes));
 
-        var args = CreateArgsWithCondition(kind, $"  {ErrorTerm} ", enabled: enabled);
+        var args = CreateArgsWithCondition(kind, $"  {ErrorTerm} ", name: $"Alert for {ErrorTerm}", enabled: enabled);
         var result = await client.CallToolAsync("nimbus_create_endpoint_alert_rule", args);
 
         Assert.IsTrue(result.IsError == true);
@@ -49,13 +50,14 @@ public sealed partial class OperatorAlertRuleToolsTests
         Assert.AreEqual(0, counting!.ListCalls, "Create must refuse before listing rules.");
         Assert.AreEqual(0, counting.SaveCalls);
 
-        var audits = (await host.Get<InMemoryMessageStore>().SearchAudits(
-            new AuditFilter { AuditType = MessageAuditType.AlertRuleCreated }, null, 10)).Audits.ToList();
-        var refusal = audits.Single();
-        Assert.IsTrue(refusal.Audit.AccessDenied);
-        Assert.IsFalse(refusal.Audit.Data!.Contains(ErrorTerm, StringComparison.OrdinalIgnoreCase));
-        var data = JObject.Parse(refusal.Audit.Data);
+        var refusal = host.Get<McpTestHost.RecordingAuditLog>().Rows
+            .Single(r => r.Type == MessageAuditType.AlertRuleCreated);
+        Assert.IsTrue(refusal.Denied);
+        Assert.AreEqual(Endpoint, refusal.EndpointId);
+        Assert.IsFalse(refusal.Data!.Contains(ErrorTerm, StringComparison.OrdinalIgnoreCase));
+        var data = JObject.Parse(refusal.Data);
         Assert.AreEqual("errorTextHash", data.Properties().First().Name);
+        Assert.IsNull(data["name"], "Refusal audit must omit the caller-supplied rule name.");
         Assert.AreEqual(OperatorPayloadEdit.Hash(ErrorTerm), (string?)data["errorTextHash"]);
     }
 
@@ -70,6 +72,7 @@ public sealed partial class OperatorAlertRuleToolsTests
                 services.Replace(ServiceDescriptor.Singleton<IAlertRuleStore>(sp =>
                     counting = new CountingAlertRuleStore(sp.GetRequiredService<InMemoryMessageStore>())));
             });
+        _ = host.Get<IAlertRuleStore>();
         await SeedRuleWithConditionAsync(host.Get<InMemoryMessageStore>(), new AlertRuleCondition
         {
             Kind = AlertRuleConditionKinds.FailureBacklog, Threshold = 3, ErrorTextContains = ErrorTerm,
@@ -99,7 +102,7 @@ public sealed partial class OperatorAlertRuleToolsTests
         var created = await CallJsonAsync(client, "nimbus_create_endpoint_alert_rule", CreateArgsWithCondition(kind, errorText));
 
         Assert.IsFalse(created.GetProperty("existing").GetBoolean());
-        Assert.IsTrue(created.GetProperty("rule").GetProperty("condition").GetProperty("errorTextContains").ValueKind == System.Text.Json.JsonValueKind.Null);
+        Assert.AreEqual(System.Text.Json.JsonValueKind.Null, created.GetProperty("rule").GetProperty("condition").GetProperty("errorTextContains").ValueKind);
     }
 
     [TestMethod]
@@ -114,7 +117,7 @@ public sealed partial class OperatorAlertRuleToolsTests
         var version = created.GetProperty("rule").GetProperty("ruleVersion").GetString()!;
         Assert.AreEqual(ErrorTerm, created.GetProperty("rule").GetProperty("condition").GetProperty("errorTextContains").GetString());
 
-        var updated = await CallJsonAsync(client, "nimbus_update_endpoint_alert_rule", new()
+        var updated = await CallJsonAsync(client, "nimbus_update_endpoint_alert_rule", new Dictionary<string, object?>
         {
             ["endpointId"] = Endpoint,
             ["ruleId"] = ruleId,
@@ -129,7 +132,7 @@ public sealed partial class OperatorAlertRuleToolsTests
         });
         Assert.AreEqual("new-term", updated.GetProperty("rule").GetProperty("condition").GetProperty("errorTextContains").GetString());
 
-        var config = await CallJsonAsync(client, "nimbus_get_endpoint_configuration", new() { ["endpointId"] = Endpoint });
+        var config = await CallJsonAsync(client, "nimbus_get_endpoint_configuration", new Dictionary<string, object?> { ["endpointId"] = Endpoint });
         Assert.AreEqual("new-term", config.GetProperty("alertRules")[0].GetProperty("condition").GetProperty("errorTextContains").GetString());
     }
 
@@ -146,7 +149,7 @@ public sealed partial class OperatorAlertRuleToolsTests
 
         // Omitted condition (toggle enabled + rename) succeeds.
         var version = AlertRuleEditor.RuleVersion(seeded);
-        var disabled = await CallJsonAsync(client, "nimbus_update_endpoint_alert_rule", new()
+        var disabled = await CallJsonAsync(client, "nimbus_update_endpoint_alert_rule", new Dictionary<string, object?>
         {
             ["endpointId"] = Endpoint,
             ["ruleId"] = seeded.RuleId,
@@ -160,7 +163,7 @@ public sealed partial class OperatorAlertRuleToolsTests
         version = disabled.GetProperty("rule").GetProperty("ruleVersion").GetString()!;
 
         // Stale ruleVersion fails with [StaleEndpoint] before the PiiReader check.
-        var stale = await client.CallToolAsync("nimbus_update_endpoint_alert_rule", new()
+        var stale = await client.CallToolAsync("nimbus_update_endpoint_alert_rule", new Dictionary<string, object?>
         {
             ["endpointId"] = Endpoint,
             ["ruleId"] = seeded.RuleId,
@@ -177,7 +180,7 @@ public sealed partial class OperatorAlertRuleToolsTests
         StringAssert.StartsWith(ErrorText(stale), "[StaleEndpoint]", StringComparison.Ordinal);
 
         // Changing counting scope (threshold) while retaining the same term -> refused.
-        var scopeChange = await client.CallToolAsync("nimbus_update_endpoint_alert_rule", new()
+        var scopeChange = await client.CallToolAsync("nimbus_update_endpoint_alert_rule", new Dictionary<string, object?>
         {
             ["endpointId"] = Endpoint,
             ["ruleId"] = seeded.RuleId,
@@ -195,7 +198,7 @@ public sealed partial class OperatorAlertRuleToolsTests
         StringAssert.Contains(ErrorText(scopeChange), ErrorTextSearchPolicy.RefusalCode, StringComparison.Ordinal);
 
         // Case change on the term (ordinal comparison) -> refused.
-        var caseChange = await client.CallToolAsync("nimbus_update_endpoint_alert_rule", new()
+        var caseChange = await client.CallToolAsync("nimbus_update_endpoint_alert_rule", new Dictionary<string, object?>
         {
             ["endpointId"] = Endpoint,
             ["ruleId"] = seeded.RuleId,
@@ -212,17 +215,18 @@ public sealed partial class OperatorAlertRuleToolsTests
         StringAssert.Contains(ErrorText(caseChange), ErrorTextSearchPolicy.RefusalCode, StringComparison.Ordinal);
 
         // Audit rows for refusals hold hash only, never the term.
-        var refusals = (await store.SearchAudits(new AuditFilter { AuditType = MessageAuditType.AlertRuleUpdated }, null, 20))
-            .Audits.Where(a => a.Audit.AccessDenied).ToList();
+        var refusals = host.Get<McpTestHost.RecordingAuditLog>().Rows
+            .Where(r => r.Type == MessageAuditType.AlertRuleUpdated && r.Denied)
+            .ToList();
         Assert.AreEqual(2, refusals.Count);
         foreach (var r in refusals)
         {
-            Assert.IsFalse(r.Audit.Data!.Contains(ErrorTerm, StringComparison.OrdinalIgnoreCase));
-            Assert.AreEqual("errorTextHash", JObject.Parse(r.Audit.Data).Properties().First().Name);
+            Assert.IsFalse(r.Data!.Contains(ErrorTerm, StringComparison.OrdinalIgnoreCase));
+            Assert.AreEqual("errorTextHash", JObject.Parse(r.Data).Properties().First().Name);
         }
 
         // Removing the error text succeeds (even while changing threshold).
-        var removed = await CallJsonAsync(client, "nimbus_update_endpoint_alert_rule", new()
+        var removed = await CallJsonAsync(client, "nimbus_update_endpoint_alert_rule", new Dictionary<string, object?>
         {
             ["endpointId"] = Endpoint,
             ["ruleId"] = seeded.RuleId,
@@ -240,16 +244,17 @@ public sealed partial class OperatorAlertRuleToolsTests
     }
 
     [TestMethod]
-    public async Task Mcp_update_handles_competing_state_write_and_rejects_competing_definition_write()
+    public async Task Mcp_update_handles_competing_state_write_and_refuses_after_competing_error_text_change()
     {
-        RacingAlertRuleStore? racing = null;
+        CountingAlertRuleStore? wrapped = null;
         await using var host = await StartHostAsync(
             new McpTestHost.StubAccess { Owners = [Endpoint], PiiReader = false },
             configureServices: services =>
             {
                 services.Replace(ServiceDescriptor.Singleton<IAlertRuleStore>(sp =>
-                    racing = new RacingAlertRuleStore(sp.GetRequiredService<InMemoryMessageStore>())));
+                    wrapped = new CountingAlertRuleStore(sp.GetRequiredService<InMemoryMessageStore>())));
             });
+        _ = host.Get<IAlertRuleStore>();
         var store = host.Get<InMemoryMessageStore>();
         var seeded = await SeedRuleWithConditionAsync(store, new AlertRuleCondition
         {
@@ -258,8 +263,14 @@ public sealed partial class OperatorAlertRuleToolsTests
         await using var client = await host.CreateClientAsync(McpTestHost.CreateToken(scopes: SetupScopes));
 
         // Evaluator state write during omitted-condition update -> retries and succeeds.
-        racing!.SimulateEvaluatorWriteOnNextSave = true;
-        var ok = await CallJsonAsync(client, "nimbus_update_endpoint_alert_rule", new()
+        wrapped!.OnNextSaveConflict = async (inner, rule) =>
+        {
+            var fresh = (await inner.GetAlertRule(rule.EndpointId, rule.RuleId))!;
+            var state = fresh.State.Clone();
+            state.LastValue = 99;
+            await inner.TrySaveAlertRuleState(rule.EndpointId, rule.RuleId, fresh.Version, state);
+        };
+        var ok = await CallJsonAsync(client, "nimbus_update_endpoint_alert_rule", new Dictionary<string, object?>
         {
             ["endpointId"] = Endpoint,
             ["ruleId"] = seeded.RuleId,
@@ -268,19 +279,56 @@ public sealed partial class OperatorAlertRuleToolsTests
             ["reason"] = "Disable across evaluator tick",
         });
         Assert.IsFalse(ok.GetProperty("rule").GetProperty("enabled").GetBoolean());
+        var oldVersion = ok.GetProperty("rule").GetProperty("ruleVersion").GetString()!;
 
-        // Competing definition write -> next attempt sees stale ruleVersion and refuses.
-        racing.SimulateDefinitionChangeOnNextSave = true;
-        var conflict = await client.CallToolAsync("nimbus_update_endpoint_alert_rule", new()
+        // Competing edit changes only ErrorTextContains -> old ruleVersion becomes stale.
+        wrapped.OnNextSaveConflict = async (inner, rule) =>
+        {
+            var fresh = (await inner.GetAlertRule(rule.EndpointId, rule.RuleId))!;
+            var other = fresh.Clone();
+            other.Condition.ErrorTextContains = "other-term";
+            await inner.TrySaveAlertRuleDefinition(other, fresh.Version);
+        };
+        var staleConflict = await client.CallToolAsync("nimbus_update_endpoint_alert_rule", new Dictionary<string, object?>
         {
             ["endpointId"] = Endpoint,
             ["ruleId"] = seeded.RuleId,
-            ["ruleVersion"] = ok.GetProperty("rule").GetProperty("ruleVersion").GetString()!,
+            ["ruleVersion"] = oldVersion,
             ["enabled"] = true,
-            ["reason"] = "Re-enable during competing edit",
+            ["condition"] = new Dictionary<string, object?>
+            {
+                ["kind"] = AlertRuleConditionKinds.FailureBacklog,
+                ["threshold"] = 3,
+                ["errorTextContains"] = ErrorTerm,
+            },
+            ["reason"] = "Retry after competing text change",
         });
-        Assert.IsTrue(conflict.IsError == true);
-        StringAssert.StartsWith(ErrorText(conflict), "[StaleEndpoint]", StringComparison.Ordinal);
+        Assert.IsTrue(staleConflict.IsError == true);
+        StringAssert.StartsWith(ErrorText(staleConflict), "[StaleEndpoint]", StringComparison.Ordinal);
+
+        // Retrying with the fresh ruleVersion and the old term is refused by the PiiReader check.
+        var config = await CallJsonAsync(client, "nimbus_get_endpoint_configuration", new Dictionary<string, object?> { ["endpointId"] = Endpoint });
+        var freshVersion = config.GetProperty("alertRules")[0].GetProperty("ruleVersion").GetString()!;
+        Assert.AreNotEqual(oldVersion, freshVersion);
+
+        var refused = await client.CallToolAsync("nimbus_update_endpoint_alert_rule", new Dictionary<string, object?>
+        {
+            ["endpointId"] = Endpoint,
+            ["ruleId"] = seeded.RuleId,
+            ["ruleVersion"] = freshVersion,
+            ["enabled"] = true,
+            ["condition"] = new Dictionary<string, object?>
+            {
+                ["kind"] = AlertRuleConditionKinds.FailureBacklog,
+                ["threshold"] = 3,
+                ["errorTextContains"] = ErrorTerm,
+            },
+            ["reason"] = "Restore old term without PiiReader",
+        });
+        Assert.IsTrue(refused.IsError == true);
+        StringAssert.StartsWith(ErrorText(refused), "[PermissionDenied]", StringComparison.Ordinal);
+        StringAssert.Contains(ErrorText(refused), ErrorTextSearchPolicy.RefusalCode, StringComparison.Ordinal);
+        Assert.AreEqual("other-term", (await store.GetAlertRule(Endpoint, seeded.RuleId))!.Condition.ErrorTextContains);
     }
 
     private static Dictionary<string, object?> CreateArgsWithCondition(
@@ -311,7 +359,7 @@ public sealed partial class OperatorAlertRuleToolsTests
                 break;
         }
 
-        return new()
+        return new Dictionary<string, object?>
         {
             ["endpointId"] = Endpoint,
             ["name"] = name,
@@ -348,17 +396,30 @@ public sealed partial class OperatorAlertRuleToolsTests
     {
         public int ListCalls { get; private set; }
         public int SaveCalls { get; private set; }
+        public Func<IAlertRuleStore, AlertRule, Task>? OnNextSaveConflict { get; set; }
         public void Reset() { ListCalls = 0; SaveCalls = 0; }
 
         public Task<AlertRule?> GetAlertRule(string endpointId, string ruleId) => inner.GetAlertRule(endpointId, ruleId);
         public Task<IReadOnlyList<AlertRule>> ListAlertRulesByEndpoint(string endpointId) { ListCalls++; return inner.ListAlertRulesByEndpoint(endpointId); }
         public Task<IReadOnlyList<AlertRule>> ListAlertRulesToEvaluate(int limit) => inner.ListAlertRulesToEvaluate(limit);
         public Task<IReadOnlyList<string>> ListEndpointsWithFiringAlertRules() => inner.ListEndpointsWithFiringAlertRules();
-        public Task<AlertRule?> TrySaveAlertRuleDefinition(AlertRule rule, long? expectedVersion) { SaveCalls++; return inner.TrySaveAlertRuleDefinition(rule, expectedVersion); }
         public Task<long?> TrySaveAlertRuleState(string endpointId, string ruleId, long expectedVersion, AlertRuleState state) => inner.TrySaveAlertRuleState(endpointId, ruleId, expectedVersion, state);
         public Task<bool> DeleteAlertRule(string endpointId, string ruleId, long expectedVersion) => inner.DeleteAlertRule(endpointId, ruleId, expectedVersion);
         public Task<AlertRuleEvaluatorStatus> GetAlertRuleEvaluatorStatus() => inner.GetAlertRuleEvaluatorStatus();
         public Task<bool> TryClaimAlertRuleEvaluatorTick(DateTime dueBefore, DateTime nowUtc, string instanceId) => inner.TryClaimAlertRuleEvaluatorTick(dueBefore, nowUtc, instanceId);
         public Task<bool> CompleteAlertRuleEvaluatorTick(DateTime claimedAtUtc, DateTime completedAtUtc) => inner.CompleteAlertRuleEvaluatorTick(claimedAtUtc, completedAtUtc);
+
+        public async Task<AlertRule?> TrySaveAlertRuleDefinition(AlertRule rule, long? expectedVersion)
+        {
+            if (OnNextSaveConflict is { } hook && expectedVersion is not null)
+            {
+                OnNextSaveConflict = null;
+                await hook(inner, rule);
+                return null;
+            }
+
+            SaveCalls++;
+            return await inner.TrySaveAlertRuleDefinition(rule, expectedVersion);
+        }
     }
 }

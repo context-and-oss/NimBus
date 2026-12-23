@@ -83,6 +83,16 @@ public sealed class AlertRuleErrorTextPiiReaderTests
 
         Assert.IsNotNull(preview);
         Assert.IsTrue(h.Store.MatchingReads > 0);
+        if (kind == AlertRuleConditionKinds.FailureBacklog)
+        {
+            CollectionAssert.AreEqual(new[] { Term }, h.Store.BacklogErrorTexts);
+        }
+        else
+        {
+            CollectionAssert.AreEqual(new[] { Term }, h.Store.OccurrenceCountErrorTexts);
+            CollectionAssert.AreEqual(new[] { Term }, h.Store.ReplayErrorTexts);
+        }
+
         Assert.AreEqual(0, h.Audit.Logged.Count);
     }
 
@@ -112,8 +122,10 @@ public sealed class AlertRuleErrorTextPiiReaderTests
     public async Task Create_with_error_text_requires_pii_reader_even_when_disabled(string kind, bool enabled)
     {
         var h = new Harness(pii: false, role: AccessRole.Owner);
+        var request = RuleRequest(kind, $" {Term} ", enabled: enabled);
+        request.Name = $"Alert for {Term}";
 
-        var result = await h.Api.PostEndpointAlertRuleAsync(RuleRequest(kind, $" {Term} ", enabled: enabled), Endpoint);
+        var result = await h.Api.PostEndpointAlertRuleAsync(request, Endpoint);
 
         AssertRefused(result.Result);
         Assert.AreEqual(0, h.Store.ListRuleCalls, "Create must refuse before listing rules.");
@@ -451,6 +463,7 @@ public sealed class AlertRuleErrorTextPiiReaderTests
         Assert.IsFalse(row.Data!.Contains(term, StringComparison.OrdinalIgnoreCase), "Refusal audit must never store the error text term.");
         var parsed = JObject.Parse(row.Data);
         Assert.AreEqual("errorTextHash", parsed.Properties().First().Name, "errorTextHash must come first so it survives truncation.");
+        Assert.IsNull(parsed["name"], "Refusal audit must omit the caller-supplied rule name.");
         Assert.AreEqual(OperatorPayloadEdit.Hash(term), (string?)parsed["errorTextHash"]);
     }
 
@@ -545,6 +558,9 @@ public sealed class AlertRuleErrorTextPiiReaderTests
         public int MatchingReads { get; private set; }
         public int ListRuleCalls { get; private set; }
         public int SaveCalls { get; private set; }
+        public List<string?> BacklogErrorTexts { get; } = [];
+        public List<string?> OccurrenceCountErrorTexts { get; } = [];
+        public List<string?> ReplayErrorTexts { get; } = [];
         public Func<InMemoryMessageStore, AlertRule, Task>? OnNextSaveConflict { get; set; }
 
         public void ResetCounts()
@@ -552,12 +568,16 @@ public sealed class AlertRuleErrorTextPiiReaderTests
             MatchingReads = 0;
             ListRuleCalls = 0;
             SaveCalls = 0;
+            BacklogErrorTexts.Clear();
+            OccurrenceCountErrorTexts.Clear();
+            ReplayErrorTexts.Clear();
         }
 
         public override Task<SearchResponse> GetFailedEventsAcrossEndpoints(
             EventFilter filter, IReadOnlyCollection<string> endpointIds, string? continuationToken, int maxItemCount)
         {
             MatchingReads++;
+            BacklogErrorTexts.Add(filter.ErrorText);
             return base.GetFailedEventsAcrossEndpoints(filter, endpointIds, continuationToken, maxItemCount);
         }
 
@@ -565,6 +585,7 @@ public sealed class AlertRuleErrorTextPiiReaderTests
             string endpointId, DateTime fromUtc, DateTime toUtc, IReadOnlyCollection<string>? eventTypes, string? errorTextContains, int cap)
         {
             MatchingReads++;
+            OccurrenceCountErrorTexts.Add(errorTextContains);
             return base.CountFailedAttempts(endpointId, fromUtc, toUtc, eventTypes, errorTextContains, cap);
         }
 
@@ -572,6 +593,7 @@ public sealed class AlertRuleErrorTextPiiReaderTests
             string endpointId, MessageType type, DateTime fromUtc, DateTime toUtc, IReadOnlyCollection<string>? eventTypes, string? errorTextContains)
         {
             MatchingReads++;
+            ReplayErrorTexts.Add(errorTextContains);
             return base.CountMessagesPerMinute(endpointId, type, fromUtc, toUtc, eventTypes, errorTextContains);
         }
 
