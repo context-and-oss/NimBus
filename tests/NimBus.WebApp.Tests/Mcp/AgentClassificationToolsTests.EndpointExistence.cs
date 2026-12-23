@@ -1,12 +1,14 @@
 #pragma warning disable CA1707, CA2007
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using ModelContextProtocol.Protocol;
 using NimBus.Extensions.IntegrationIntelligence;
 using NimBus.Extensions.IntegrationIntelligence.Controllers;
 using NimBus.MessageStore;
@@ -105,6 +107,37 @@ public partial class AgentClassificationToolsTests
             new Dictionary<string, object?> { ["endpointId"] = endpointId, ["eventId"] = EventId });
 
         AssertError(result, "EndpointNotFound");
+    }
+
+    [TestMethod]
+    [DataRow("nimbus_get_failure_evidence", false, "PermissionDenied", DisplayName = "Evidence, endpoint not enabled for classification")]
+    [DataRow("nimbus_record_classification", false, "PermissionDenied", DisplayName = "Recording, endpoint not enabled for classification")]
+    [DataRow("nimbus_get_failure_evidence", true, "ActionNotAllowed", DisplayName = "Evidence, attempt no longer failed")]
+    [DataRow("nimbus_record_classification", true, "ActionNotAllowed", DisplayName = "Recording, attempt no longer failed")]
+    public async Task A_refusal_is_the_same_with_and_without_saved_settings(string tool, bool resolved, string code)
+    {
+        var refusals = new List<string>();
+        foreach (var savedSettings in new[] { true, false })
+        {
+            var recording = tool == "nimbus_record_classification";
+            await using var host = await StartAsync(new McpTestHost.StubAccess { Contributor = recording }, webAppHost: true);
+            await SeedFailureAsync(host, resolved ? ResolutionStatus.Completed : ResolutionStatus.Failed);
+            if (savedSettings)
+                await host.Get<InMemoryMessageStore>().SetEndpointMetadata(new EndpointMetadata { EndpointId = Endpoint });
+            if (!resolved)
+                host.Get<FailureClassificationOptions>().AllowedEndpoints = ["ErpEndpoint"];
+            await using var client = await host.CreateClientAsync();
+
+            var result = await client.CallToolAsync(tool, recording
+                ? Answers()
+                : new() { ["endpointId"] = Endpoint, ["eventId"] = EventId, ["messageId"] = Attempt });
+
+            Assert.IsTrue(result.IsError);
+            refusals.Add(string.Join(" ", result.Content.OfType<TextContentBlock>().Select(c => c.Text)));
+        }
+
+        StringAssert.Contains(refusals[0], $"[{code}]", StringComparison.Ordinal, "With saved settings.");
+        Assert.AreEqual(refusals[0], refusals[1], "Without saved settings.");
     }
 
     private static void AssertAnswer(IActionResult answer, int status, string? code)

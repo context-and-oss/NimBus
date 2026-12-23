@@ -46,13 +46,14 @@ public sealed class WebAppIntegrationIntelligenceHostAdapter : IIntegrationIntel
         }
         catch (EndpointNotFoundException)
         {
-            // No saved settings: the catalog decides below.
+            // No metadata row: the catalog decides below.
         }
 
-        // An endpoint has a metadata row only once someone saves a setting for it, so the catalog
-        // counts too. Callers answer "not found" from this check before they check access: the
-        // catalog alone would turn that into "forbidden" for a caller without access, and so tell
-        // them that the endpoint exists. Hence only a caller who may read it finds it this way.
+        // An endpoint has no metadata row until a setting is saved for it, a heartbeat is recorded
+        // or its subscriptions are probed, so the catalog counts too. Callers answer "not found"
+        // from this check before they check access: the catalog alone would turn that into
+        // "forbidden" for a caller without access, and so tell them that the endpoint exists.
+        // Hence only a caller who may read it finds it this way.
         return _platform.Endpoints.Any(endpoint => endpoint.Id.Equals(endpointId, StringComparison.OrdinalIgnoreCase))
             && await HasReaderAsync(endpointId, cancellationToken).ConfigureAwait(false);
     }
