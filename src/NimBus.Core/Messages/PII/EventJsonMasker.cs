@@ -64,7 +64,7 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
         {
             var root = JObject.Parse(eventJson);
             bool maskedAny = false;
-            MaskObject(root, clrType, inheritedSensitive: null, ref maskedAny);
+            MaskObject(root, clrType, SensitiveTypeInspector.GetDictionaryValueType(clrType), inheritedSensitive: null, ref maskedAny);
             if (maskedAny)
             {
                 root[PiiMaskedMarker] = true;
@@ -96,7 +96,7 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
         {
             var root = JObject.Parse(eventJson);
             var redactedAny = false;
-            RedactObject(root, clrType, inheritedSensitive: null, ref redactedAny);
+            RedactObject(root, clrType, SensitiveTypeInspector.GetDictionaryValueType(clrType), inheritedSensitive: null, ref redactedAny);
             if (redactedAny)
             {
                 root[PiiMaskedMarker] = true;
@@ -133,7 +133,7 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
         // on unresolvable types as a separate guard.
         var clrType = ResolveType(eventTypeId);
         if (clrType == null) return false;
-        try { return ScanForRedactToken(root, clrType, inheritedSensitive: null); }
+        try { return ScanForRedactToken(root, clrType, SensitiveTypeInspector.GetDictionaryValueType(clrType), inheritedSensitive: null); }
         catch (Exception) { return true; } // As above.
     }
 
@@ -173,7 +173,7 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
         {
             var root = JObject.Parse(eventJson);
             var collected = new List<string>();
-            CollectSensitiveValues(root, clrType, inheritedSensitive: null, collected);
+            CollectSensitiveValues(root, clrType, SensitiveTypeInspector.GetDictionaryValueType(clrType), inheritedSensitive: null, collected);
             values = collected;
             return true;
         }
@@ -185,7 +185,7 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
         }
     }
 
-    private void CollectSensitiveValues(JObject obj, Type clrType, SensitiveAttribute? inheritedSensitive, List<string> collected)
+    private void CollectSensitiveValues(JObject obj, Type clrType, Type? entryType, SensitiveAttribute? inheritedSensitive, List<string> collected)
     {
         if (obj == null || clrType == null) return;
 
@@ -193,7 +193,6 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
         JsonObjectContract? contract = null;
         try { contract = _contractResolver.ResolveContract(clrType) as JsonObjectContract; }
         catch { contract = null; }
-        var entryType = EntryType(obj, clrType);
 
         foreach (var jProp in obj.Properties())
         {
@@ -208,9 +207,9 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
             }
             else
             {
-                foreach (var (nested, type) in NestedObjects(jProp.Value, clrProp?.PropertyType, entryType))
+                foreach (var (nested, type, entries) in NestedObjects(jProp, contract, clrProp?.PropertyType, entryType))
                 {
-                    CollectSensitiveValues(nested, type, inheritedSensitive: null, collected);
+                    CollectSensitiveValues(nested, type, entries, inheritedSensitive: null, collected);
                 }
             }
         }
@@ -245,14 +244,13 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
         }
     }
 
-    private bool ScanForRedactToken(JObject obj, Type clrType, SensitiveAttribute? inheritedSensitive)
+    private bool ScanForRedactToken(JObject obj, Type clrType, Type? entryType, SensitiveAttribute? inheritedSensitive)
     {
         if (obj == null || clrType == null) return false;
         var classAttr = inheritedSensitive ?? clrType.GetCustomAttribute<SensitiveAttribute>(inherit: true);
         JsonObjectContract? contract = null;
         try { contract = _contractResolver.ResolveContract(clrType) as JsonObjectContract; }
         catch { contract = null; }
-        var entryType = EntryType(obj, clrType);
 
         foreach (var jProp in obj.Properties())
         {
@@ -264,9 +262,9 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
                 return true;
             }
 
-            foreach (var (nested, type) in NestedObjects(jProp.Value, clrProp?.PropertyType, entryType))
+            foreach (var (nested, type, entries) in NestedObjects(jProp, contract, clrProp?.PropertyType, entryType))
             {
-                if (ScanForRedactToken(nested, type, effective)) return true;
+                if (ScanForRedactToken(nested, type, entries, effective)) return true;
             }
         }
         return false;
@@ -355,17 +353,9 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
     private static bool IsMarker(JProperty jProp, Type? entryType)
         => jProp.Name == PiiMaskedMarker && (entryType == null || jProp.Value is not JContainer);
 
-    // The type of the entries where obj is read as a dictionary. What a converter on the member writes is not.
-    private static Type? EntryType(JObject obj, Type clrType)
-        => (obj.Parent is JArray list ? list : (JToken)obj).Annotation<JsonConverter>() == null
-            ? SensitiveTypeInspector.GetDictionaryValueType(clrType)
-            : null;
-
     private static (PropertyInfo? Property, SensitiveAttribute? Mark) FindProperty(Type clrType, JsonObjectContract? contract, JProperty jProp)
     {
         var jsonProp = contract?.Properties.GetClosestMatchProperty(jProp.Name);
-        if (jsonProp?.Converter != null) jProp.Value.AddAnnotation(jsonProp.Converter);
-
         var found = jsonProp?.UnderlyingName == null ? default : FindProperty(clrType, jsonProp.UnderlyingName);
         return found.Property == null ? FindProperty(clrType, jProp.Name) : found;
     }
@@ -393,29 +383,33 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
     }
 
     /// <summary>
-    /// The objects in a member's value, each with the type it is read as. An entry of a dictionary class
+    /// The objects in a member's value, each with the type it is read as and, when that is a dictionary, the
+    /// type of its entries; what a converter on the member wrote has no entries. An entry of a dictionary class
     /// whose key is also the name of one of that class's own properties is read as both types.
     /// </summary>
-    private static IEnumerable<(JObject Value, Type Type)> NestedObjects(JToken value, Type? memberType, Type? entryType)
+    private static IEnumerable<(JObject Value, Type Type, Type? EntryType)> NestedObjects(JProperty jProp, JsonObjectContract? contract, Type? memberType, Type? entryType)
     {
-        foreach (var type in new[] { memberType, entryType })
+        var value = jProp.Value;
+        var converted = contract?.Properties.GetClosestMatchProperty(jProp.Name)?.Converter != null;
+        foreach (var (type, isConverted) in new[] { (memberType, converted), (entryType, false) })
         {
             var objectType = value is JArray && type != null ? SensitiveTypeInspector.GetEnumerableElementType(type) : type;
             if (objectType == null) continue;
+            var reading = Tuple.Create(objectType, isConverted ? null : SensitiveTypeInspector.GetDictionaryValueType(objectType));
 
             foreach (var item in value is JArray array ? array.OfType<JObject>() : new[] { value }.OfType<JObject>())
             {
                 // Once per type, or the work would double with each level of such entries.
-                var readAs = item.Annotations<Type>().ToList();
-                if (readAs.Contains(objectType)) continue;
+                var readAs = item.Annotations<Tuple<Type, Type?>>().ToList();
+                if (readAs.Contains(reading)) continue;
                 if (readAs.Count == MaxTypesPerObject) throw new InvalidOperationException("An object in the payload can be read as too many types.");
-                item.AddAnnotation(objectType);
-                yield return (item, objectType);
+                item.AddAnnotation(reading);
+                yield return (item, reading.Item1, reading.Item2);
             }
         }
     }
 
-    private void MaskObject(JObject obj, Type clrType, SensitiveAttribute? inheritedSensitive, ref bool maskedAny)
+    private void MaskObject(JObject obj, Type clrType, Type? entryType, SensitiveAttribute? inheritedSensitive, ref bool maskedAny)
     {
         if (obj == null || clrType == null)
         {
@@ -432,7 +426,6 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
         {
             contract = null;
         }
-        var entryType = EntryType(obj, clrType);
 
         foreach (var jProp in obj.Properties().ToList())
         {
@@ -450,15 +443,15 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
             // The marks in an entry count too when its key names a marked property of the dictionary class.
             if (effective == null || propAttr != null)
             {
-                foreach (var (nested, type) in NestedObjects(jProp.Value, effective == null ? clrProp?.PropertyType : null, entryType))
+                foreach (var (nested, type, entries) in NestedObjects(jProp, contract, effective == null ? clrProp?.PropertyType : null, entryType))
                 {
-                    MaskObject(nested, type, inheritedSensitive: null, ref maskedAny);
+                    MaskObject(nested, type, entries, inheritedSensitive: null, ref maskedAny);
                 }
             }
         }
     }
 
-    private void RedactObject(JObject obj, Type clrType, SensitiveAttribute? inheritedSensitive, ref bool redactedAny)
+    private void RedactObject(JObject obj, Type clrType, Type? entryType, SensitiveAttribute? inheritedSensitive, ref bool redactedAny)
     {
         if (obj == null || clrType == null)
         {
@@ -475,7 +468,6 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
         {
             contract = null;
         }
-        var entryType = EntryType(obj, clrType);
 
         foreach (var jProp in obj.Properties().ToList())
         {
@@ -492,9 +484,9 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
             }
             else
             {
-                foreach (var (nested, type) in NestedObjects(jProp.Value, clrProp?.PropertyType, entryType))
+                foreach (var (nested, type, entries) in NestedObjects(jProp, contract, clrProp?.PropertyType, entryType))
                 {
-                    RedactObject(nested, type, inheritedSensitive: null, ref redactedAny);
+                    RedactObject(nested, type, entries, inheritedSensitive: null, ref redactedAny);
                 }
             }
         }

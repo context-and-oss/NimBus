@@ -308,6 +308,44 @@ public partial class SensitiveShapeTests
         Assert.IsFalse(masker.ContainsRedactPlaceholder(nameof(Converted), json.Replace("\"x\"", "\"***\"", StringComparison.Ordinal)));
     }
 
+    /// <summary>Writes the number of secrets, under the name the secret has in an <see cref="Item"/>.</summary>
+    public sealed class CountConverter : JsonConverter<Dictionary<string, Item>>
+    {
+        public override Dictionary<string, Item>? ReadJson(JsonReader reader, Type objectType, Dictionary<string, Item>? existingValue, bool hasExistingValue, JsonSerializer serializer)
+            => throw new NotSupportedException();
+        public override void WriteJson(JsonWriter writer, Dictionary<string, Item>? value, JsonSerializer serializer)
+            => new JObject(value!.Keys.Select(key => new JProperty(key, new JObject { ["Secret"] = "one" }))).WriteTo(writer);
+    }
+
+    public class Counted : Event { [JsonConverter(typeof(CountConverter))] public Dictionary<string, Item> M { get; set; } = new() { ["a"] = new("a") }; }
+
+    [TestMethod]
+    public void What_a_dictionary_converter_wrote_is_returned_as_it_is()
+    {
+        var json = JsonConvert.SerializeObject(new Counted());
+        var masker = MaskerFor(typeof(Counted));
+
+        Assert.AreEqual("""{"M":{"a":{"Secret":"one"}}}""", json);
+        Assert.AreEqual(json, masker.Mask(nameof(Counted), json));
+        Assert.AreEqual(json, masker.Redact(nameof(Counted), json));
+        Assert.IsTrue(masker.TryCollectSensitiveValues(nameof(Counted), json, out var values));
+        Assert.AreEqual(0, values.Count);
+        Assert.IsFalse(masker.ContainsRedactPlaceholder(nameof(Counted), json.Replace("one", "***", StringComparison.Ordinal)));
+    }
+
+    // The entry "Owner" is also read as the class's own property, whose members have converters.
+    public class EnumDay { [JsonConverter(typeof(StringEnumConverter))] public DayOfWeek Day { get; set; } }
+    public class CountedDay { [JsonConverter(typeof(CountConverter))] public Dictionary<string, Item>? Day { get; set; } }
+    public class ItemsOfDay { public Dictionary<string, Item> Day { get; set; } = new() { ["a"] = new("a") }; }
+    public class EnumDayOwner : Event { public Pins<EnumDay, ItemsOfDay> M { get; set; } = new() { ["Owner"] = new() }; }
+    public class CountedDayOwner : Event { public Pins<CountedDay, ItemsOfDay> M { get; set; } = new() { ["Owner"] = new() }; }
+
+    [TestMethod]
+    [DataRow(typeof(EnumDayOwner))]
+    [DataRow(typeof(CountedDayOwner))]
+    public void A_converter_counts_only_for_the_member_that_has_it(Type type)
+        => AssertEveryValueIsFound(type, JsonConvert.SerializeObject(Activator.CreateInstance(type)));
+
     // -------- A name that several members share --------
 
     public class TwoIndexers
