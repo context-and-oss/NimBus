@@ -156,8 +156,9 @@ public class ApprovalDecisionTests
 
         // The evidence for the country code is "DK"; the person types another value, and leaves
         // the other fields with evidence or without an input alone.
+        // The number is long, so that no random id in the audit rows contains it by chance.
         var detail = Value(await AsPersonAsync(host, (api, _) => api.PostApprovalApproveAsync(id,
-            Decision("Checked against the CRM.", ("$.CountryCode", " DE "), ("$.Employees", "250"), ("$.IsActive", ""), ("$.Address.City", "  ")))));
+            Decision("Checked against the CRM.", ("$.CountryCode", " DE "), ("$.Employees", "48151623"), ("$.IsActive", ""), ("$.Address.City", "  ")))));
 
         Assert.AreEqual("Approved", detail.State);
         Assert.AreEqual("Reviewer Rita", detail.DecidedBy);
@@ -173,7 +174,7 @@ public class ApprovalDecisionTests
         var original = JObject.Parse(Payload);
         Assert.AreEqual("DE", (string?)sent["CountryCode"]);
         Assert.AreEqual(JTokenType.Integer, sent["Employees"]!.Type);
-        Assert.AreEqual(250, (int)sent["Employees"]!);
+        Assert.AreEqual(48151623, (int)sent["Employees"]!);
         sent["CountryCode"] = "XX";
         sent["Employees"] = 10;
         Assert.IsTrue(JToken.DeepEquals(original, sent), sent.ToString());
@@ -199,7 +200,7 @@ public class ApprovalDecisionTests
         foreach (var row in new[] { decided, resubmit })
         {
             Assert.IsFalse(row.Data!.Contains("\"DE\"", StringComparison.Ordinal), row.Data);
-            Assert.IsFalse(row.Data.Contains("250", StringComparison.Ordinal), row.Data);
+            Assert.IsFalse(row.Data.Contains("48151623", StringComparison.Ordinal), row.Data);
         }
 
         // The caller reads the decision, the note and the operation, and the operation's outcome.
