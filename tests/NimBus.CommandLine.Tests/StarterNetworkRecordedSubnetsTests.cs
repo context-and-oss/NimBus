@@ -216,14 +216,37 @@ public class StarterNetworkRecordedSubnetsTests
     [TestMethod]
     public async Task Rerun_accepts_the_first_range_after_the_network_was_given_another_one_too()
     {
-        var fake = StarterNetworkFake("10.99.0.0/24", "10.42.0.0/22").WithPublicSubnetsRecorded();
-        fake.Tags[ResolverSubnetTag] = StarterResolverSubnet;
-        fake.Tags[WebAppSubnetTag] = StarterWebAppSubnet;
+        var fake = RecordedStarterPair("10.99.0.0/24", "10.42.0.0/22");
 
         await fake.Deployer().ApplyAsync(CreateNetworkOptions() with { VnetAddressPrefix = "10.42.0.0/22" }, CancellationToken.None);
 
         Assert.AreEqual(0, NetworkDeployments(fake));
         Assert.AreEqual(StarterWebAppSubnet, fake.SiteSubnets[SqlDeploymentFake.WebApp]);
+    }
+
+    [TestMethod]
+    public async Task Rerun_with_a_range_says_so_when_the_network_reports_no_address_space()
+    {
+        var fake = RecordedStarterPair();
+
+        var error = await RefusedBeforeAnyChange(fake, CreateNetworkOptions() with { VnetAddressPrefix = "10.42.0.0/22" });
+
+        Assert.Contains($"Azure reported no address space for the starter network '{StarterVnet}'", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("()", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("pass a range", error.Message, StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    [DataRow("10.42.0.0/22", "Could not read the address space of the starter network '" + StarterVnet + "'")]
+    [DataRow(null, "Could not read the subnet '" + StarterResolverSubnet + "'")]
+    public async Task Rerun_stops_when_the_recorded_starter_network_cannot_be_read(string? range, string expected)
+    {
+        var fake = RecordedStarterPair();
+        fake.FailWhen = args => args.Contains("network") && args.Contains("show");
+
+        var error = await RefusedBeforeAnyChange(fake, CreateNetworkOptions() with { VnetAddressPrefix = range });
+
+        Assert.Contains(expected, error.Message, StringComparison.Ordinal);
     }
 
     [TestMethod]
@@ -290,6 +313,14 @@ public class StarterNetworkRecordedSubnetsTests
 
     private static bool IsNetworkTemplate(string argument) =>
         argument.EndsWith("deploy.network.bicep", StringComparison.OrdinalIgnoreCase);
+
+    private static SqlDeploymentFake RecordedStarterPair(params string[] addressSpace)
+    {
+        var fake = StarterNetworkFake(addressSpace).WithPublicSubnetsRecorded();
+        fake.Tags[ResolverSubnetTag] = StarterResolverSubnet;
+        fake.Tags[WebAppSubnetTag] = StarterWebAppSubnet;
+        return fake;
+    }
 
     // The customer subnets the fake already has, plus the starter network: its deployment sets the
     // address space that a later read of the virtual network answers.

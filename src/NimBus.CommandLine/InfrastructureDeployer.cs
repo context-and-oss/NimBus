@@ -2190,6 +2190,12 @@ internal sealed class InfrastructureDeployer
         var existing = addressSpace.RootElement.ValueKind == JsonValueKind.Array
             ? addressSpace.RootElement.EnumerateArray().Select(prefix => prefix.GetString()).OfType<string>().ToList()
             : new List<string>();
+        if (existing.Count == 0)
+        {
+            throw new CommandException(
+                $"Azure reported no address space for the starter network '{vnetId}', so --vnet-address-prefix could not be compared with it and nothing was deployed. " +
+                "Check the network, or remove --vnet-address-prefix to skip the comparison.");
+        }
 
         var requested = AzureBootstrapService.ComputeStarterNetworkPrefixes(requestedPrefix).VnetPrefix;
         if (!existing.Contains(requested, StringComparer.OrdinalIgnoreCase))
