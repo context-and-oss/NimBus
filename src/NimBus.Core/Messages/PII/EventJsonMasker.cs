@@ -43,57 +43,11 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
     }
 
     public string Mask(string eventTypeId, string eventJson)
-    {
-        if (string.IsNullOrEmpty(eventJson))
-        {
-            return eventJson;
-        }
-
-        var clrType = ResolveType(eventTypeId);
-        if (clrType == null)
-        {
-            return UnknownTypeMarker;
-        }
-
-        JObject root;
-        try
-        {
-            root = JObject.Parse(eventJson);
-        }
-        catch (JsonException)
-        {
-            return InvalidJsonMarker;
-        }
-
-        return ReplaceSensitive(root, clrType, (leaf, mark) => MaskString(RawText(leaf), mark));
-    }
+        => ReplaceSensitive(eventTypeId, eventJson, (leaf, mark) => MaskString(RawText(leaf), mark));
 
     /// <inheritdoc />
     public string Redact(string eventTypeId, string eventJson)
-    {
-        if (string.IsNullOrEmpty(eventJson))
-        {
-            return eventJson;
-        }
-
-        var clrType = ResolveType(eventTypeId);
-        if (clrType == null)
-        {
-            return UnknownTypeMarker;
-        }
-
-        JObject root;
-        try
-        {
-            root = JObject.Parse(eventJson);
-        }
-        catch (JsonException)
-        {
-            return InvalidJsonMarker;
-        }
-
-        return ReplaceSensitive(root, clrType, (_, _) => DefaultRedactToken);
-    }
+        => ReplaceSensitive(eventTypeId, eventJson, (_, _) => DefaultRedactToken);
 
     public bool ContainsRedactPlaceholder(string eventTypeId, string eventJson)
     {
@@ -101,7 +55,11 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
 
         JObject root;
         try { root = JObject.Parse(eventJson); }
-        catch (JsonException) { return false; }
+        catch (JsonException)
+        {
+            // Not JSON, or nested too deep to read: a mask is then found by its text alone.
+            return eventJson.Contains(DefaultRedactToken, StringComparison.Ordinal) || eventJson.Contains(PiiMaskedMarker, StringComparison.Ordinal);
+        }
 
         // Primary detection: the sidecar marker. Catches all three MaskMode values.
         var marker = root[PiiMaskedMarker];
@@ -116,8 +74,8 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
         // on unresolvable types as a separate guard.
         var clrType = ResolveType(eventTypeId);
         if (clrType == null) return false;
-        return PayloadWalk.FindSensitive(root, clrType).Keys
-            .Any(leaf => leaf.Type == JTokenType.String && (string?)leaf == DefaultRedactToken);
+        return FindSensitive(eventJson, clrType, out _) is not { } sensitive
+            || sensitive.Keys.Any(leaf => leaf.Type == JTokenType.String && (string?)leaf == DefaultRedactToken);
     }
 
     public string StripMaskedMarker(string eventJson)
@@ -146,30 +104,29 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
         }
 
         var clrType = ResolveType(eventTypeId);
-        if (clrType == null)
-        {
-            values = null;
-            return false;
-        }
-
-        JObject root;
-        try
-        {
-            root = JObject.Parse(eventJson);
-        }
-        catch (JsonException)
-        {
-            values = null;
-            return false;
-        }
-
-        values = PayloadWalk.FindSensitive(root, clrType).Keys.Select(RawText).Where(value => value.Length > 0).ToList();
-        return true;
+        values = clrType == null ? null
+            : FindSensitive(eventJson, clrType, out _)?.Keys.Select(RawText).Where(value => value.Length > 0).ToList();
+        return values != null;
     }
 
-    private static string ReplaceSensitive(JObject root, Type eventType, Func<JToken, SensitiveAttribute, string> mask)
+    private string ReplaceSensitive(string eventTypeId, string eventJson, Func<JToken, SensitiveAttribute, string> mask)
     {
-        var sensitive = PayloadWalk.FindSensitive(root, eventType);
+        if (string.IsNullOrEmpty(eventJson))
+        {
+            return eventJson;
+        }
+
+        var clrType = ResolveType(eventTypeId);
+        if (clrType == null)
+        {
+            return UnknownTypeMarker;
+        }
+
+        if (FindSensitive(eventJson, clrType, out var root) is not { } sensitive)
+        {
+            return InvalidJsonMarker;
+        }
+
         foreach (var (leaf, mark) in sensitive)
         {
             // Set in place: replacing a token searches its array for it.
@@ -184,6 +141,31 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
 
         return root.ToString(Formatting.None);
     }
+
+    /// <summary>
+    /// The sensitive values in <paramref name="eventJson"/>; null when it cannot be read, or not in
+    /// full, and must be withheld as a whole.
+    /// </summary>
+    private static IReadOnlyDictionary<JToken, SensitiveAttribute>? FindSensitive(string eventJson, Type eventType, out JObject root)
+    {
+        try
+        {
+            root = JObject.Parse(eventJson, NoDuplicateNames);
+        }
+        catch (JsonException)
+        {
+            // A name that occurs twice keeps one of its values only, and the other can be a sensitive one.
+            // It is written when extension data has the name of a member.
+            try { root = JObject.Parse(eventJson); }
+            catch (JsonException) { root = new JObject(); return null; }
+
+            if (SensitiveTypeInspector.ContainsSensitiveData(eventType)) return null;
+        }
+
+        return PayloadWalk.FindSensitive(root, eventType, eventJson.Length);
+    }
+
+    private static readonly JsonLoadSettings NoDuplicateNames = new() { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error };
 
     /// <summary>The value as a mask or a text shows it: a string without its quotes, anything else as JSON.</summary>
     internal static string RawText(JToken leaf)
@@ -215,6 +197,7 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
         {
             var t = et?.GetEventClassType();
             if (t == null) continue;
+            // Past the queue's last stop nothing is checked; a PartialReveal without Reveal then masks all of the value.
             types.Start(t);
             while (types.TryTake(out var type)) ValidateType(type, types);
         }

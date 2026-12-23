@@ -44,7 +44,7 @@ public class MaskingBaselineTests
     [DataRow(typeof(MarkedExtensionEvent), """{"display_name":"a","Name":"12345678"}""", "Name", "***", DisplayName = "An extension entry named as a renamed property")]
     [DataRow(typeof(MarkedExtensionEvent), """{"display_name":"12345678","Name":"a"}""", "display_name", "12345678", DisplayName = "The renamed property beside it stays")]
     [DataRow(typeof(MarkedExtensionEvent), """{"display_name":"a","DISPLAY_NAME":"12345678"}""", "DISPLAY_NAME", "***", DisplayName = "An extension entry that differs in casing only")]
-    [DataRow(typeof(MarkedExtensionEvent), """{"Display_Name":"12345678"}""", "Display_Name", "12345678", DisplayName = "A serialized member in another casing stays")]
+    [DataRow(typeof(MarkedExtensionEvent), """{"Display_Name":"12345678"}""", "Display_Name", "***", DisplayName = "An extension entry named as an omitted member, in another casing")]
     [DataRow(typeof(MarkedExtensionEvent), """{"Dropped":"12345678"}""", "Dropped", "***", DisplayName = "An extension entry named as an ignored property")]
     [DataRow(typeof(MarkedClassExtensionEvent), """{"M":{"other":"12345678"}}""", "M.other", "***", DisplayName = "Extension data in a marked class takes the stricter mark")]
     public void Every_reading_of_a_name_is_masked(Type type, string json, string path, string expected)
@@ -106,6 +106,11 @@ public class MaskingBaselineTests
                     var (mask, redaction) = after[value];
                     if (Shown(value, mask) > Shown(group.Name) || redaction != "***" || !collected.Contains(value))
                         problems.Add($"{type.Name} {value}: was {group.Name}, is {mask}, {redaction}, collected {collected.Contains(value)} in {payload}");
+
+                    var leftover = JObject.Parse(payload);
+                    foreach (var leaf in leftover.Descendants().OfType<JValue>().Where(leaf => leaf.Type == JTokenType.String && (string?)leaf == value).ToList()) leaf.Value = "***";
+                    if (!masker.ContainsRedactPlaceholder(type.Name, leftover.ToString(Formatting.None)))
+                        problems.Add($"{type.Name} {value}: a mask in its place is not found in {payload}");
                 }
             }
         }

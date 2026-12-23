@@ -26,12 +26,18 @@ public static class SensitiveTypeInspector
             return false;
         }
 
-        return Cache.GetOrAdd(type, Inspect);
+        return Cache.GetOrAdd(type, static t => Inspect(t, TypeQueue.MaxTypes));
     }
 
-    private static bool Inspect(Type root)
+    /// <summary>
+    /// As <see cref="ContainsSensitiveData"/>, but gives up sooner: true also for a type that leads to
+    /// more than a few hundred others without a mark among them.
+    /// </summary>
+    internal static bool MayHoldSensitiveData(Type type) => Inspect(type, maxTypes: 300);
+
+    private static bool Inspect(Type root, int maxTypes)
     {
-        var types = new TypeQueue();
+        var types = new TypeQueue(maxTypes);
         Add(root);
 
         while (types.TryTake(out var type))
@@ -41,20 +47,7 @@ public static class SensitiveTypeInspector
                 return true;
             }
 
-            // Indexers as well, which a payload does not hold but a type can be marked at.
-            foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
-            {
-                if (property.GetCustomAttribute<SensitiveAttribute>(inherit: true) != null)
-                {
-                    return true;
-                }
-
-                Add(property.PropertyType);
-            }
-
-            // The members and entries a payload of the type can hold.
-            var shape = PayloadShape.Of(type);
-            foreach (var member in shape.Members)
+            foreach (var member in PayloadShape.Of(type).Members)
             {
                 if (member.Mark != null)
                 {
@@ -63,16 +56,16 @@ public static class SensitiveTypeInspector
 
                 Add(member.Type);
             }
-
-            Add(shape.ElementType);
         }
 
-        return false;
+        // With types left out there is no telling, and what is taken for sensitive is only checked more.
+        return types.IsCutShort;
 
         void Add(Type? type)
         {
             type = type == null ? null : Nullable.GetUnderlyingType(type) ?? type;
-            if (type != null && type != typeof(string) && !type.IsPrimitive && !type.IsEnum)
+            // A type of the runtime itself has no mark and leads to one only through its type arguments.
+            if (type != null && !type.IsEnum && (type.IsArray || type.IsGenericType || type.Assembly != typeof(object).Assembly))
             {
                 types.Add(type);
             }
@@ -85,30 +78,17 @@ public static class SensitiveTypeInspector
     /// Shared with <see cref="EventJsonMasker"/>.
     /// </summary>
     internal static Type? GetEnumerableElementType(Type type)
+        => type == null ? null : GetEnumerableElementTypes(type).FirstOrDefault();
+
+    /// <summary>Every element type of <paramref name="type"/>: a class can be an enumerable of several.</summary>
+    internal static IReadOnlyList<Type> GetEnumerableElementTypes(Type type)
     {
-        if (type == null || type == typeof(string))
-        {
-            return null;
-        }
+        if (type == typeof(string)) return [];
+        if (type.IsArray) return [type.GetElementType()!];
 
-        if (type.IsArray)
-        {
-            return type.GetElementType();
-        }
-
-        foreach (var iface in new[] { type }.Concat(type.GetInterfaces()))
-        {
-            if (iface.IsGenericType && iface.GetGenericTypeDefinition() == typeof(IEnumerable<>))
-            {
-                return iface.GetGenericArguments()[0];
-            }
-        }
-
-        if (typeof(IEnumerable).IsAssignableFrom(type))
-        {
-            return typeof(object);
-        }
-
-        return null;
+        var elementTypes = type.GetInterfaces().Prepend(type)
+            .Where(candidate => candidate.IsGenericType && candidate.GetGenericTypeDefinition() == typeof(IEnumerable<>))
+            .Select(candidate => candidate.GetGenericArguments()[0]).Distinct().ToList();
+        return elementTypes.Count == 0 && typeof(IEnumerable).IsAssignableFrom(type) ? [typeof(object)] : elementTypes;
     }
 }

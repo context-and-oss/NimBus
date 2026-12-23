@@ -156,7 +156,7 @@ public partial class SensitiveShapeTests
         typeof(DictionaryOfObjects), typeof(DictionaryInterface), typeof(DictionaryByNumber), typeof(DictionaryByGuid),
         typeof(DictionaryByEnum), typeof(ImmutableDictionaryOfObjects), typeof(DictionaryOfLists), typeof(NestedDictionaries),
         typeof(ListOfDictionaries), typeof(JaggedArrayOfDictionaries), typeof(DictionaryOfStructs), typeof(DictionaryOfSensitiveClass),
-        typeof(DictionaryKeyNamedAsMember), typeof(DictionaryKeyNamedAsMarker), typeof(DictionaryWrittenAsPairs), typeof(ListOfPairs),
+        typeof(DictionaryKeyNamedAsMember), typeof(DictionaryKeyNamedAsMarker), typeof(ListOfPairs),
         typeof(SensitiveDictionaryOfStrings), typeof(SensitiveClassWithDictionary), typeof(ListOfObjects), typeof(ListOfLists), typeof(TwoDimensionalArray),
         typeof(StructMember), typeof(NullableStructMember), typeof(ListOfStructs), typeof(ListOfNullableStructs), typeof(RecordMember),
         typeof(ReadOnlyMember), typeof(SnakeCaseMember), typeof(TupleMember), typeof(ValueTupleMember), typeof(RenamedMember),
@@ -164,7 +164,10 @@ public partial class SensitiveShapeTests
         typeof(ScalarSensitiveClass), typeof(ListOfScalarSensitiveClass), typeof(SensitiveListClass), typeof(FieldMember),
         typeof(NonPublicMember), typeof(SensitiveExtensionData), typeof(SensitiveObjectMember), typeof(SensitiveTokenMember),
         typeof(SensitiveDictionaryOfAnything),
-    }.Select(type => new object[] { type });
+    }.Concat(RoundTripShapes.All).Select(type => new object[] { type });
+
+    // A name in another casing than a member's can be an entry of the extension data, so with a mark on that it is masked.
+    public static IEnumerable<object[]> ShapesInAnyCasing => ResolvableShapes.Where(shape => !((Type)shape[0]).Name.Contains("Extension", StringComparison.Ordinal));
 
     [TestMethod]
     [DynamicData(nameof(ResolvableShapes))]
@@ -172,7 +175,7 @@ public partial class SensitiveShapeTests
         => AssertEveryValueIsFound(type, JsonConvert.SerializeObject(Activator.CreateInstance(type)));
 
     [TestMethod]
-    [DynamicData(nameof(ResolvableShapes))]
+    [DynamicData(nameof(ShapesInAnyCasing))]
     public void Every_sensitive_value_is_found_in_another_casing(Type type)
     {
         var root = JObject.Parse(JsonConvert.SerializeObject(Activator.CreateInstance(type)));
