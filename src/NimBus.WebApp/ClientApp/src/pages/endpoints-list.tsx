@@ -331,8 +331,6 @@ export default function EndpointsList() {
 
     // Already hydrated synchronously on initial render from /prefetch.js or cache.
     if (!stateRef.current.loading) {
-      const { checked } = stateRef.current;
-      if (checked.length !== readPersistedFilter().length) persistFilter(checked);
       return () => {
         cancelled = true;
       };
@@ -369,13 +367,11 @@ export default function EndpointsList() {
         return;
       }
 
-      // Drop ids the catalog no longer knows about, otherwise a stale saved
-      // filter keeps requesting ghost endpoints (and can hide every row).
+      // Ignore ids the catalog does not know, otherwise a stale saved filter
+      // requests ghost endpoints (and can hide every row). They stay saved: the
+      // answer may be incomplete.
       const known = new Set(resolvedIds);
       const validChecked = persisted.filter((id) => known.has(id));
-      if (validChecked.length !== persisted.length) {
-        persistFilter(validChecked);
-      }
 
       endpoints ??= await readSelectedCounts(resolvedIds, validChecked);
       if (cancelled) {
@@ -418,7 +414,11 @@ export default function EndpointsList() {
         fetched = await postStatusCounts(missing);
       }
 
-      persistFilter(nextChecked);
+      // Saved ids this page does not know are not the user's to untick here, so
+      // they stay saved. Removing the last tick means "show all" and clears them too.
+      const known = new Set(current.endpointIds);
+      const unknown = readPersistedFilter().filter((id) => !known.has(id));
+      persistFilter(nextChecked.length > 0 ? [...nextChecked, ...unknown] : []);
       dispatch({
         type: "checkedUpdated",
         checked: nextChecked,

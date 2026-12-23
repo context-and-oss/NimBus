@@ -215,12 +215,12 @@ describe("EndpointsList", () => {
 });
 
 describe("EndpointsList filter persistence", () => {
-  it("cleans stale filters even when the data arrived before mount", async () => {
+  it("ignores an unknown saved id without deleting it when the data arrived before mount", async () => {
     window.localStorage.setItem(FILTER_STORAGE_KEY, "ep2,gone");
     await fetchEndpointStatusCounts();
     await mount();
     expect(rowIds()).toEqual(["ep2"]);
-    expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep2");
+    expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep2,gone");
     expect(mocks.statusCountCalls).toHaveBeenCalledTimes(1);
   });
 
@@ -296,13 +296,67 @@ describe("EndpointsList filter persistence", () => {
     }
   });
 
-  it("drops persisted ids the catalog no longer knows about", async () => {
+  it("ignores persisted ids the catalog does not know without deleting them", async () => {
     window.localStorage.setItem(FILTER_STORAGE_KEY, "ep1,gone");
 
     await mount();
 
     expect(captured.checked).toEqual(["ep1"]);
-    expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep1");
+    expect(rowIds()).toEqual(["ep1"]);
+    expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep1,gone");
+  });
+
+  it("keeps the saved filter when the list comes back empty and applies it on the next visit", async () => {
+    window.localStorage.setItem(FILTER_STORAGE_KEY, "ep1,ep2");
+    const statusCounts = mocks.statusCounts.current;
+    mocks.statusCounts.current = [];
+    await mount();
+    expect(rowIds()).toEqual([]);
+    expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep1,ep2");
+
+    cleanup();
+    resetEndpointStatusStoreForTests();
+    mocks.statusCounts.current = statusCounts;
+    await mount();
+    expect(rowIds()).toEqual(["ep1", "ep2"]);
+  });
+
+  it("shows every endpoint when none of the saved ids is known", async () => {
+    window.localStorage.setItem(FILTER_STORAGE_KEY, "gone,gone-too");
+
+    await mount();
+
+    expect(captured.checked).toEqual([]);
+    expect(rowIds()).toEqual(["ep1", "ep2", "ep3"]);
+  });
+
+  it("keeps an unknown saved id when another endpoint is ticked or unticked", async () => {
+    window.localStorage.setItem(FILTER_STORAGE_KEY, "ep1,gone");
+    await mount();
+
+    await act(async () => {
+      await captured.onCheck!("ep2", true);
+    });
+    expect(captured.checked).toEqual(["ep1", "ep2"]);
+    expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep1,ep2,gone");
+
+    await act(async () => {
+      await captured.onCheck!("ep1", false);
+    });
+    expect(captured.checked).toEqual(["ep2"]);
+    expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep2,gone");
+  });
+
+  it("clears the whole saved filter when the last shown tick is removed", async () => {
+    window.localStorage.setItem(FILTER_STORAGE_KEY, "ep1,gone");
+    await mount();
+
+    await act(async () => {
+      await captured.onCheck!("ep1", false);
+    });
+
+    expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBeNull();
+    expect(rowIds()).toEqual(["ep1", "ep2", "ep3"]);
   });
 });
 
@@ -383,7 +437,7 @@ describe("EndpointsList when the endpoints cannot be read", () => {
       expect(rowIds()).toEqual(["ep1"]);
       expect(failedCount("ep1")).toBe(3);
       expect(storageAvailable("ep1")).toBe(true);
-      expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep1");
+      expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep1,gone");
     });
 
     it("lists the selected endpoints as unavailable when that request fails too", async () => {
