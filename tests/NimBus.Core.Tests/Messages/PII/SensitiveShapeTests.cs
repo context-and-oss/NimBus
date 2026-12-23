@@ -240,6 +240,18 @@ public partial class SensitiveShapeTests
         Assert.IsFalse(masker.ContainsRedactPlaceholder(type, json));
     }
 
+    [TestMethod]
+    [Timeout(20000, CooperativeCancellation = false)]
+    public void A_generic_type_that_grows_inside_a_dictionary_value_is_masked_and_inspected_to_an_end()
+    {
+        const string json = """{"Rows":{"a":{"Child":null}}}""";
+        var type = typeof(SensitiveTypeInspectorTests.ChainInDictionaryEvent);
+
+        // The constructor checks the marks of every event type.
+        Assert.AreEqual(json, MaskerFor(type).Mask(type.Name, json));
+        Assert.IsTrue(SensitiveTypeInspector.ContainsSensitiveData(type));
+    }
+
     // -------- What stays as it was --------
 
     public class SensitiveKeys : Event { [Sensitive] public Dictionary<string, string> M { get; set; } = new() { ["key-a"] = "secret-a" }; }

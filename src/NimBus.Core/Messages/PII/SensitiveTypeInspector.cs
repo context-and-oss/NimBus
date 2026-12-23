@@ -39,7 +39,8 @@ public static class SensitiveTypeInspector
             return false;
         }
 
-        if (type.GetCustomAttribute<SensitiveAttribute>(inherit: true) != null)
+        // The limit ends a generic type that grows as it nests. What is not inspected counts as sensitive.
+        if (seen.Count > MaxTypes || type.GetCustomAttribute<SensitiveAttribute>(inherit: true) != null)
         {
             return true;
         }
@@ -77,10 +78,8 @@ public static class SensitiveTypeInspector
         return false;
     }
 
-    // The limit ends a generic type that grows as it nests. What is not inspected counts as sensitive.
     private static bool InspectDictionaryValues(Type type, HashSet<Type> seen)
-        => GetDictionaryValueType(type) is { } valueType && !seen.Contains(valueType)
-            && (seen.Count >= MaxTypes || Inspect(valueType, seen));
+        => GetDictionaryValueType(type) is { } valueType && Inspect(valueType, seen);
 
     /// <summary>
     /// The element type of an enumerable <paramref name="type"/> (<see cref="object"/> for a
