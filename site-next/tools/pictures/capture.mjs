@@ -1,164 +1,179 @@
 #!/usr/bin/env node
-// Captures real dark & light desktop and 390px-readable phone screenshots of the
-// released NimBus v5.15.1 WebApp from a built ClientApp directory.
-//
-// Usage:
-//   node site-next/tools/pictures/capture.mjs --build C:/Git/NimBus-v5151/src/NimBus.WebApp/ClientApp/build/public
-//   node site-next/tools/pictures/capture.mjs --build <path> --only event-details-failed
+// Captures NimBus v5.15.1 WebApp screenshots against the real v5.15.1 ASP.NET Core host.
+// Usage: node site-next/tools/pictures/capture.mjs --host-dll <PictureHost.dll> --nimbus-source <v5.15.1-dir> [--only <id>] [--out <dir>]
 
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { launchBrowser } from "./browser.mjs";
-import { startMockServer } from "./mock-server.mjs";
-import { SHOTS } from "./shots.mjs";
+import { buildShots } from "./shots.mjs";
 
-const MAX_BYTES = 150 * 1024;
-const TARGET_BYTES = 80 * 1024;
-const THEMES = ["dark", "light"];
+const MAX_BYTES = 160 * 1024;
+const VARIANTS = [
+  { key: "desktop-dark", layout: "desktop", theme: "dark" },
+  { key: "desktop-light", layout: "desktop", theme: "light" },
+  { key: "mobile-dark", layout: "mobile", theme: "dark" },
+  { key: "mobile-light", layout: "mobile", theme: "light" },
+];
 
 function parseArgs(argv) {
   const args = {
-    build: process.env.NIMBUS_CLIENTAPP_BUILD ?? "",
-    out: path.resolve(import.meta.dirname, "../../images/webapp"),
+    hostDll: process.env.NIMBUS_PICTURE_HOST_DLL || "",
+    nimbusSource: process.env.NIMBUS_SOURCE || "",
+    outDir: path.resolve(import.meta.dirname, "../../images/webapp"),
     only: null,
   };
   for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === "--build") args.build = argv[++i];
-    else if (a === "--out") args.out = path.resolve(argv[++i]);
-    else if (a === "--only") args.only = new Set(argv[++i].split(",").map((s) => s.trim()).filter(Boolean));
-    else throw new Error(`Unknown argument: ${a}`);
+    if (argv[i] === "--host-dll" && argv[i + 1]) args.hostDll = argv[++i];
+    else if (argv[i] === "--nimbus-source" && argv[i + 1]) args.nimbusSource = argv[++i];
+    else if (argv[i] === "--out" && argv[i + 1]) args.outDir = path.resolve(argv[++i]);
+    else if (argv[i] === "--only" && argv[i + 1]) args.only = argv[++i];
   }
-  if (!args.build) {
-    throw new Error("Pass --build <path/to/ClientApp/build/public> (or set NIMBUS_CLIENTAPP_BUILD).");
+  if (!args.hostDll || !fs.existsSync(args.hostDll)) throw new Error(`--host-dll missing: '${args.hostDll}'`);
+  if (!args.nimbusSource || !fs.existsSync(path.join(args.nimbusSource, "src", "NimBus.WebApp", "ClientApp", "build", "public"))) {
+    throw new Error(`--nimbus-source must contain built ClientApp/build/public: '${args.nimbusSource}'`);
   }
   return args;
 }
 
-async function captureWithBudget(browser, options) {
-  let quality = 80;
-  let result = await browser.capture({ ...options, quality });
-  while (result.buffer.length > MAX_BYTES && quality > 50) {
-    quality -= 8;
-    result = await browser.capture({ ...options, quality });
-  }
-  if (result.buffer.length > MAX_BYTES) {
-    throw new Error(
-      `File exceeds ${MAX_BYTES} byte budget (${result.buffer.length} bytes even at quality ${quality})`,
-    );
-  }
-  return { ...result, quality };
+async function startHost(hostDll, nimbusSource) {
+  const proc = spawn("dotnet", [hostDll, "--nimbus-source", nimbusSource], { stdio: ["ignore", "pipe", "pipe"] });
+  let stdout = "";
+  let stderr = "";
+  const info = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { proc.kill(); reject(new Error(`Host timed out.\n${stdout}\n${stderr}`)); }, 45_000);
+    proc.stdout.on("data", (c) => {
+      stdout += c.toString("utf8");
+      const m = stdout.match(/^READY (http:\/\/127\.0\.0\.1:\d+) ([0-9a-f-]+) ([0-9a-f-]+) ([0-9a-f-]+)\s*$/mi);
+      if (m) { clearTimeout(timer); resolve({ baseUrl: m[1], primaryEventId: m[2], primaryFailedMessageId: m[3], primarySessionId: m[4] }); }
+    });
+    proc.stderr.on("data", (c) => { stderr += c.toString("utf8"); });
+    proc.once("exit", (code) => { clearTimeout(timer); reject(new Error(`Host exited (${code}).\n${stdout}\n${stderr}`)); });
+  });
+  return {
+    ...info,
+    getStderr: () => stderr.trim(),
+    async stop() {
+      proc.kill();
+      await new Promise((r) => { const t = setTimeout(r, 2000); proc.once("exit", () => { clearTimeout(t); r(); }); });
+    },
+  };
 }
 
-async function main() {
-  const args = parseArgs(process.argv.slice(2));
-  const selected = args.only ? SHOTS.filter((s) => args.only.has(s.id)) : SHOTS;
-  if (selected.length === 0) {
-    throw new Error("No matching shots selected.");
+async function apiJson(baseUrl, route, init) {
+  const r = await fetch(`${baseUrl}${route}`, init);
+  const text = await r.text();
+  if (!r.ok) throw new Error(`API ${init?.method ?? "GET"} ${route} -> ${r.status}: ${text.slice(0, 300)}`);
+  return text ? JSON.parse(text) : null;
+}
+
+async function serverTotals(baseUrl) {
+  const metrics = await apiJson(baseUrl, "/api/v1/metrics/overview?period=1d");
+  const monitor = await apiJson(baseUrl, "/api/v1/monitor/feed/status");
+  return {
+    handled: (metrics.handled || []).reduce((s, r) => s + r.count, 0),
+    failedAttempts: (metrics.failed || []).reduce((s, r) => s + r.count, 0),
+    // EndpointStatusCount.failedCount already sums failed + deadlettered + unsupported (Mapper.cs).
+    unresolved: (monitor.endpoints || []).reduce((s, e) => s + (e.status?.failedCount ?? 0), 0),
+    blocked: (monitor.endpoints || []).reduce((s, e) => s + (e.blockedSessionCount ?? 0), 0),
+  };
+}
+
+async function captureUnderBudget(browser, opts) {
+  let last = null;
+  for (const quality of [88, 82, 76, 70, 62]) {
+    last = await browser.capture({ ...opts, quality });
+    if (last.buffer.length <= MAX_BYTES) return { ...last, quality };
+  }
+  throw new Error(`${opts.url} exceeded ${MAX_BYTES} bytes even at q=62 (${last.buffer.length} bytes)`);
+}
+
+const args = parseArgs(process.argv.slice(2));
+const host = await startHost(args.hostDll, args.nimbusSource);
+const browser = await launchBrowser();
+console.log(`Host: ${host.baseUrl} | Engine: ${browser.engine}`);
+
+const stagedFiles = new Map();
+const manifestImages = [];
+
+try {
+  const pre = await serverTotals(host.baseUrl);
+  console.log(`Pre-recovery: handled=${pre.handled}, failedAttempts=${pre.failedAttempts}, unresolved=${pre.unresolved}, blockedSessions=${pre.blocked}`);
+  if (pre.failedAttempts !== 4 || pre.unresolved !== 4 || pre.blocked !== 4) {
+    throw new Error(`Expected 4/4/4 pre-recovery, got ${pre.failedAttempts}/${pre.unresolved}/${pre.blocked}`);
   }
 
-  fs.mkdirSync(args.out, { recursive: true });
-  const server = await startMockServer(path.resolve(args.build));
-  const browser = await launchBrowser();
-  console.log(`Server: ${server.baseUrl} | Engine: ${browser.engine}`);
+  const allShots = buildShots(host);
+  const shots = args.only ? allShots.filter((s) => s.id === args.only) : allShots;
+  if (shots.length === 0) throw new Error(`No shot matched --only '${args.only}'`);
 
-  const manifestPath = path.join(args.out, "images.json");
-  const existingManifest = fs.existsSync(manifestPath)
-    ? JSON.parse(fs.readFileSync(manifestPath, "utf8"))
-    : { version: "5.15.1", images: {} };
-
-  const renderedFailedTotals = {};
-
-  try {
-    for (const shot of selected) {
-      server.setMode(shot.mode);
-      const frozenNowIso = server.getModeData().nowIso;
-      const entry = {
-        id: shot.id,
-        route: shot.route,
-        alt: shot.alt,
-        sentence: shot.sentence,
-        files: {},
+  const runShot = async (shot, expectedFailed) => {
+    const files = {};
+    const dimensions = {};
+    for (const v of VARIANTS) {
+      const cfg = shot[v.layout];
+      const fileName = `${shot.id}-${v.key}.webp`;
+      const result = await captureUnderBudget(browser, {
+        url: `${host.baseUrl}${shot.route}`, viewport: cfg.viewport, dpr: cfg.dpr,
+        theme: v.theme, collapsed: cfg.collapsed, readyFn: shot.readyFn,
+        actionFn: shot.actionFn, postReadyFn: shot.postReadyFn,
+        clipFn: cfg.clipFn, clipArg: cfg.clipArg, extractFn: shot.extractFailedFn,
+      });
+      if (v.layout === "mobile" && Math.round(result.width / cfg.dpr) !== 390) {
+        throw new Error(`${fileName}: mobile CSS width must be 390, got ${result.width / cfg.dpr}`);
+      }
+      if (shot.extractFailedFn && result.extracted !== null && result.extracted !== expectedFailed) {
+        throw new Error(`Consistency check failed on ${fileName}: got ${result.extracted}, expected ${expectedFailed}`);
+      }
+      stagedFiles.set(fileName, result.buffer);
+      files[v.key] = fileName;
+      dimensions[v.key] = {
+        width: result.width, height: result.height, bytes: result.buffer.length,
+        cssWidth: Math.round(result.width / cfg.dpr), cssHeight: Math.round(result.height / cfg.dpr),
       };
-
-      for (const form of ["desktop", "mobile"]) {
-        const spec = shot[form];
-        for (const theme of THEMES) {
-          server.takeUnhandled();
-          const fileName = `${shot.id}-${form}-${theme}.webp`;
-          const filePath = path.join(args.out, fileName);
-
-          const res = await captureWithBudget(browser, {
-            url: `${server.baseUrl}${shot.route}`,
-            viewport: spec.viewport,
-            dpr: spec.dpr,
-            theme,
-            collapsed: spec.collapsed,
-            frozenNowIso,
-            readyFn: shot.readyFn,
-            actionFn: shot.actionFn,
-            postReadyFn: shot.postReadyFn,
-            clipFn: spec.clipFn,
-            clipArg: spec.clipArg,
-            extractFn: form === "desktop" && theme === "dark" ? shot.extractFailedFn : undefined,
-          });
-
-          if (form === "desktop" && theme === "dark" && shot.extractFailedFn) {
-            if (typeof res.extracted !== "number" || !Number.isFinite(res.extracted)) {
-              throw new Error(`Consistency check could not read failed total from rendered DOM of ${shot.id}`);
-            }
-            renderedFailedTotals[shot.id] = res.extracted;
-          }
-
-          const unhandled = server.takeUnhandled();
-          if (unhandled.length > 0) {
-            throw new Error(
-              `Shot ${fileName} requested unmocked API route(s):\n  ${unhandled.join("\n  ")}`,
-            );
-          }
-
-          fs.writeFileSync(filePath, res.buffer);
-          const kb = (res.buffer.length / 1024).toFixed(1);
-          const flag = res.buffer.length > TARGET_BYTES ? " (>80 KB)" : "";
-          console.log(`  ok ${fileName}  ${res.width}x${res.height}  ${kb} KB (q=${res.quality})${flag}`);
-
-          entry.files[`${form}-${theme}`] = {
-            file: fileName,
-            width: res.width,
-            height: res.height,
-            bytes: res.buffer.length,
-          };
-        }
-      }
-
-      existingManifest.images[shot.id] = entry;
+      console.log(`  ${fileName.padEnd(42)} ${result.width}x${result.height} (${dimensions[v.key].cssWidth}x${dimensions[v.key].cssHeight} CSS) ${(result.buffer.length / 1024).toFixed(1)} KB q=${result.quality} failed=${result.extracted ?? "-"}`);
     }
+    manifestImages.push({ id: shot.id, route: shot.route, mode: shot.mode, alt: shot.alt, mobileAlt: shot.mobileAlt, sentence: shot.sentence, files, dimensions });
+  };
 
-    // Verify every rendered screen reports the exact same unresolved-failure total.
-    const counts = Object.values(renderedFailedTotals);
-    if (counts.length > 1) {
-      const unique = new Set(counts);
-      if (unique.size !== 1) {
-        throw new Error(
-          `Rendered DOM failed totals disagree across screens: ${JSON.stringify(renderedFailedTotals)}`,
-        );
-      }
-      console.log(`Consistency OK across rendered screens: ${JSON.stringify(renderedFailedTotals)}`);
-    }
+  for (const shot of shots.filter((s) => s.mode === "incident")) await runShot(shot, pre.unresolved);
 
-    fs.writeFileSync(manifestPath, JSON.stringify(existingManifest, null, 2) + "\n");
-    console.log(`Wrote ${manifestPath}`);
-  } finally {
-    const unhandled = server.takeUnhandled();
-    if (unhandled.length > 0) {
-      console.error("Unhandled API routes during run:\n  " + unhandled.join("\n  "));
+  const recoveredShots = shots.filter((s) => s.mode === "recovered");
+  let recoveryViaApi = false;
+  if (recoveredShots.length > 0) {
+    await apiJson(host.baseUrl, `/api/v1/event/audit/${host.primaryEventId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ comment: "ERP connection pool recovered; resubmitting Northwind Traders account." }),
+    });
+    await apiJson(host.baseUrl, `/api/v1/event/resubmit/${host.primaryEventId}/${host.primaryFailedMessageId}`, { method: "POST" });
+    recoveryViaApi = true;
+    await new Promise((r) => setTimeout(r, 5500));
+
+    const post = await serverTotals(host.baseUrl);
+    console.log(`Post-recovery: historicalFailedAttempts=${post.failedAttempts}, unresolved=${post.unresolved}, blockedSessions=${post.blocked}`);
+    if (post.failedAttempts !== 4 || post.unresolved !== 3 || post.blocked !== 3) {
+      throw new Error(`Expected 4/3/3 post-recovery, got ${post.failedAttempts}/${post.unresolved}/${post.blocked}`);
     }
-    await browser.close();
-    await server.close();
+    for (const shot of recoveredShots) await runShot(shot, post.unresolved);
   }
-}
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+  fs.mkdirSync(args.outDir, { recursive: true });
+  for (const [fileName, buffer] of stagedFiles) fs.writeFileSync(path.join(args.outDir, fileName), buffer);
+  if (!args.only) {
+    const manifest = {
+      tag: "v5.15.1",
+      source: "NimBus.WebApp (real server + InMemoryMessageStore + CrmErpDemo.Contracts)",
+      user: { name: "Alex Wilber", email: "alex.wilber@example.com", siteRole: "Owner", isPiiReader: false },
+      recoveryViaApi,
+      images: manifestImages,
+    };
+    fs.writeFileSync(path.join(args.outDir, "images.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+  }
+  console.log(`Published ${stagedFiles.size} WebP images${args.only ? "" : " and images.json"} to ${args.outDir}`);
+} finally {
+  await browser.close();
+  await host.stop();
+  const err = host.getStderr();
+  if (err) console.log("Host stderr:", err.slice(0, 600));
+}

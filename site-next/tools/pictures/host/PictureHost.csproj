@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <SkipSpaBuild>true</SkipSpaBuild>
+    <IsPackable>false</IsPackable>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <Target Name="RequireNimBusSource" BeforeTargets="PrepareForBuild;Restore">
+    <Error Condition="'$(NimBusSource)' == '' or !Exists('$(NimBusSource)/src/NimBus.WebApp/NimBus.WebApp.csproj')"
+           Text="Pass -p:NimBusSource=&lt;path&gt; pointing at a checkout of the target NimBus release tag." />
+  </Target>
+
+  <ItemGroup Condition="'$(NimBusSource)' != '' and Exists('$(NimBusSource)/src/NimBus.WebApp/NimBus.WebApp.csproj')">
+    <ProjectReference Include="$(NimBusSource)/src/NimBus.WebApp/NimBus.WebApp.csproj"
+                      AdditionalProperties="SkipSpaBuild=true" />
+    <ProjectReference Include="$(NimBusSource)/src/NimBus.Resolver/NimBus.Resolver.csproj" />
+    <ProjectReference Include="$(NimBusSource)/src/NimBus.Testing/NimBus.Testing.csproj" />
+    <ProjectReference Include="$(NimBusSource)/samples/CrmErpDemo/CrmErpDemo.Contracts/CrmErpDemo.Contracts.csproj" />
+  </ItemGroup>
+
+</Project>
