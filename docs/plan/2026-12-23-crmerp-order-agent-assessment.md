@@ -14,17 +14,19 @@ Paths are relative to `samples/CrmErpDemo/` unless they start with `src/`, `test
 | # | Question | Recommendation |
 |---|---|---|
 | 1 | Is a step decided by a fixed rule enough to show "an AI agent as participant", or must the model be in the first version that is shown? | **The model must be in it**, without purchasing history ([costs](#rule-or-model)) |
+| 1b | If the model: today's Anthropic key also makes `enrichment-agent` send contact names, e-mail addresses and phone numbers to the model. Accept that, or switch the two agents on separately? | **Separately**: `order-agent` gets its own key setting ([why](#rule-or-model)) |
 | 2 | NimBus lists the agent as `AgentZoneEndpoint` and names `order-agent` only on the audit entry. Accept, or change NimBus? | **Accept** ([the alternative](#the-agents-name)) |
 | 3 | The limit above which an order is assessed | **15,000**, a setting |
 | 4 | Assess before or after ERP reserves the stock? | **After**: only orders that can be delivered are assessed |
 | 5 | The stock stays held while a person decides, with no end. Accept? | **Yes**, in a demo. **Reset demo data** puts it back. |
 | 6 | The agent's answers | **Approve, Refuse, HandToPerson** |
 | 7 | Must a person confirm a refusal? | **Yes.** The agent never cancels an order. |
-| 8 | No answer from the agent | **After 2 minutes a person decides.** Never approved automatically. |
+| 8 | No answer from the agent | **An answer counts for 2 minutes. After that a person decides.** Never approved automatically. |
 | 9 | A ceiling above which the agent's approval does not count and a person decides | **75,000**, a setting |
 | 10 | Any agent key in the Agent Zone could answer for `order-agent`. Rely on that not happening, or add a check to NimBus? | **Rely on it** ([why](#who-may-do-what-in-the-agent-zone)) |
+| 11 | Who may approve or refuse in CRM? Today's sign-in admits any demo user, and any program with the demo service key | **A signed-in person only**, any demo user ([how](#who-wins)) |
 
-Implementation choice, no decision needed: the model is `claude-haiku-5-5`, at an estimated 0.03 cents per order.
+If the model is chosen, it is `claude-haiku-5-5`, at an estimated $0.00027 per call. An order normally takes one call.
 
 ### Rule or model
 
@@ -36,6 +38,13 @@ Implementation choice, no decision needed: the model is `claude-haiku-5-5`, at a
 
 The rule is built in each case: it answers when there is no key, and in every automated test. History can be
 added later as optional fields if the model's reasons read thin.
+
+**One key or two (1b).** `ANTHROPIC_API_KEY` goes to `enrichment-agent` today (`CrmErpDemo.AppHost/Program.cs:669`
+and `:674`), and its prompt holds the contact's name, e-mail and phone
+(`EnrichmentAgent/Classification/ClaudeContactClassifier.cs:91`). Sharing it costs nothing to build, but showing
+the order step would then send every new contact to the model too, at a cost of its own. A separate setting,
+`ORDER_AGENT_ANTHROPIC_API_KEY`, is about 20 lines in PR 4 and changes nothing for contacts. The same key can
+be put in both.
 
 ## What a viewer sees
 
@@ -74,7 +83,9 @@ Resolver, *Completed*. `AssessOrder` has four:
 
 crm-web shows the steps *Order placed*, *Reserve stock*, *Agent assessment*, *Issue invoice*, and a panel
 with the answer, the reason and `order-agent (rule)` or `order-agent (claude-haiku-5-5)`. erp-web shows
-**Reserved** while the order waits, then **Invoiced**.
+**Stock reserved** while the order waits, then **Invoiced**. A status that is soon replaced may never be seen:
+the order page reads every second (`Crm.Web/src/pages/OrderForm.tsx:123`), the lists every three
+(`Erp.Web/src/pages/SalesOrdersList.tsx:19`). The messages in nimbus-ops show every step.
 
 ### How long it takes
 
@@ -114,7 +125,7 @@ CRM must show them differently:
 | Starts with | `CrmOrderDecided` | `IssueOrderInvoice`, `ErpInvoiceRefused` |
 | Then | `OrderStatusChanged` (Cancelling), `ReleaseOrderStock`, `ErpStockReleased`, `OrderStatusChanged` (Cancelled) | the same |
 | crm-web steps | *Refused by a person*, *Release stock*. No invoice step. | *Invoice refused*, *Release stock* |
-| erp-web | Reserved → Released | Reserved → Invoice refused → Released |
+| erp-web | *Stock reserved*, *Stock released* | *Stock reserved*, *Invoice refused* (may be missed), *Stock released* |
 
 ### Repeat and reset
 
@@ -171,7 +182,7 @@ and `NeedsDecision` (7). An order up to the limit goes from AwaitingStock to Awa
 | Stock reserved, above the limit | AwaitingAssessment | `AssessOrder` | Assessing |
 | `Approve`, up to the ceiling | AwaitingInvoice | `IssueOrderInvoice` | Reserved |
 | `Approve` above the ceiling, `Refuse`, `HandToPerson` | AwaitingDecision | nothing else | NeedsDecision |
-| No answer before the deadline | AwaitingDecision | nothing else | NeedsDecision |
+| No answer handled within 2 minutes, at the next scan | AwaitingDecision | nothing else | NeedsDecision |
 | A person approves | AwaitingInvoice | `IssueOrderInvoice` | Reserved |
 | A person refuses | Releasing | `ReleaseOrderStock` | Cancelling, then Cancelled |
 
@@ -217,8 +228,15 @@ nothing and sends nothing. The `rowversion` settles a simultaneous write, and th
 4. crm-api has no outbox (`Crm.Api/Program.cs:36`), so a background check repeats an unsent decision until it
    is sent, always with the stored decision, time and id. order-process ignores repeats.
 
-Without Service Bus crm-api runs with a publisher that does nothing (`Crm.Api/Program.cs:42`). The route then
-returns 503 and stores nothing.
+Without Service Bus crm-api runs with a publisher that sends nothing and reports success
+(`Crm.Api/Program.cs:42`). The route then returns 503 and stores nothing, and the background check is not
+registered. A decision stored earlier stays unsent, and goes out at the first start with Service Bus.
+
+**Who may decide:** crm-api's sign-in admits a demo user or the demo service key
+(`CrmErpDemo.Contracts/Security/DemoSignIn.cs:53`), which the adapters and the partner portal hold. The
+decision route gets a policy of its own, for a signed-in user only: about 40 lines in PR 2. No role is
+added. Locally there is no sign-in, and whoever opens the page decides. The alternative is to accept today's
+access, and then a program with the key could answer as "a person".
 
 ### Repeats, failures and resubmits
 
@@ -229,9 +247,7 @@ returns 503 and stores nothing.
 - `Outcome` is text, and an unknown value counts as HandToPerson. As an enum it would fail before the handler
   runs (`src/NimBus.SDK/EventHandlers/EventJsonHandler.cs:33`).
 - **An edited resubmit** keeps the session but can carry any JSON (`src/NimBus.Manager/ManagerClient.cs:124`),
-  and the handlers find the workflow by the order id in it (`OrderProcess/Handlers/OrderProcessHandlers.cs:21`).
-  So `OrderProcessManager` refuses any message whose order id is not its session id. That one check covers
-  today's messages too. The agent checks the same and settles such a question as failed, without an answer.
+  and every handler acts on the order id in it. See [Edited messages](#edited-messages-the-order-and-the-amount).
 - **An edited decision** must not contradict CRM. The id a message was first published with stays on a resubmit
   as its originating id, which the editor cannot change. order-process compares `Approved` with the
   `approve` or `refuse` in that id, and fails the message when they differ or when no such id came along. The
@@ -239,13 +255,47 @@ returns 503 and stores nothing.
 - **A failed `OrderAssessed`** blocks the order's session on OrderProcessEndpoint. The deadline still moves the
   order to a person, but their `CrmOrderDecided` waits as Deferred until an operator resubmits or skips the
   failed message.
-- **A failed `CrmOrderDecided`** is resubmitted like any other. If it is skipped, the order would wait for
-  good. So while CRM still shows NeedsDecision, the page offers **Send again**, which publishes the stored
-  decision with the same id.
+- **A failed `CrmOrderDecided`** blocks the session too. Resubmit it, or skip it. While CRM still shows
+  NeedsDecision, the page offers **Send again**, which publishes the stored decision with the same id. That
+  helps only when the failed message is resubmitted or skipped: until then the new one waits behind it.
+- **A failed `OrderStatusChanged` (NeedsDecision)** leaves CRM without the buttons, and the stock held.
+  Resubmit it, do not skip it: NimBus does not resubmit a skipped message
+  (`src/NimBus.WebApp/Services/Operations/OperatorCommandCoordinator.cs:53`). If it was skipped, publish
+  `OrderStatusChanged` again with the same content, with **Compose** on its event type page in nimbus-ops
+  (`src/NimBus.WebApp/Controllers/ApiContract/EventImplementation.OperatorActions.cs:147`). The README says so.
 - **Someone settles `AssessOrder` in nimbus-ops.** *Complete* or *Fail* does not move the order; the
   deadline does. After *Fail* the message is Failed, and a resubmit parks it again.
 - **The agent receives `AssessOrder` after `AnswerBy`:** it settles with `AgentResult.Done` and a note, with
   no model call and no answer.
+
+### Edited messages: the order and the amount
+
+Both gaps exist in the demo today, without this step. PR 1 closes them, unless a separate fix does so first.
+
+**The order.** The order id in a message must equal its session id. Otherwise the message fails and nothing
+changes. One shared check, in:
+
+| Where | Messages |
+|---|---|
+| `OrderProcessManager`, start and advance | everything order-process receives |
+| ERP adapter: the reserve, invoice and release handlers (`Erp.Adapter.Functions/Handlers/IssueOrderInvoiceHandler.cs:24`, `Erp.Adapter.Functions/Handlers/ReleaseOrderStockHandler.cs:23`) | the three commands |
+| CRM adapter (`Crm.Adapter/Handlers/OrderStatusChangedHandler.cs:18`) | `OrderStatusChanged` |
+| `agent-zone`'s park handler, PR 1, and the agent, PR 3 | `AssessOrder`. The agent settles it as failed, without an answer. |
+
+**The amount.** ERP invoices the quantity it reserved times the price in the message
+(`Erp.Api/Endpoints/SalesOrderEndpoints.cs:159`), and the workflow compares neither with the order
+(`OrderProcess/Workflow/OrderWorkflow.cs:120`). Two checks make reserved, assessed and invoiced the same:
+
+- **Before the assessment, in the workflow.** `ErpStockReserved` must have the order's SKU and quantity.
+  Otherwise the workflow goes to Releasing, with both quantities in the reason. ERP puts back what it holds,
+  and the order is cancelled. Nothing is assessed. crm-web shows the reason and no invoice step.
+- **Before the invoice, in ERP.** The adapter also passes the SKU and quantity of `IssueOrderInvoice`. ERP
+  compares them with its reservation, and the price with `ProductCatalog`, where CRM took it from
+  (`Crm.Api/Endpoints/OrderEndpoints.cs:78`). A difference is answered with `ErpInvoiceRefused`, and today's
+  path releases the stock.
+
+These checks catch a wrong edit. They do not stop an operator who composes a whole new command, such as
+`IssueOrderInvoice` for an order that still waits. That needs Contributor on OrderProcessEndpoint, as today.
 
 ### The deadline
 
@@ -258,12 +308,15 @@ New scope, about 250 lines with tests. A background service in order-process:
   stored on the workflow (`OrderProcess/Workflow/OrderProcessManager.cs:72`). A failure is logged and tried
   at the next scan.
 
+So two minutes is the cutoff for an answer, not the moment the person is asked. That follows with the next scan
+that succeeds and the dispatch of the status to CRM.
+
 After the hand-over `AssessOrder` stays Pending and *overdue* until the agent returns and settles it.
 
 **The deadline NimBus shows** has to be wired: `MarkPendingHandoff` takes a duration
 (`src/NimBus.SDK/EventHandlers/IEventHandlerContext.cs:68`), counted from the moment of parking
-(`src/NimBus.Core/Messages/ResponseService.cs:179`). The park handler passes the time left until `AnswerBy`,
-or zero when it has passed. Then a resubmit does not start a new two minutes.
+(`src/NimBus.Core/Messages/ResponseService.cs:179`). The park handler passes `AnswerBy` minus
+now, also when that is negative. Then a resubmit shows the original deadline, not a new one.
 
 **Why not a scheduled message,** as `docs/orchestration.md:421` recommends: a timeout is a message to
 oneself. NimBus addresses a published message by its event type (`src/NimBus.SDK/PublisherClient.cs:463`),
@@ -308,8 +361,9 @@ order above the limit goes to a person. So the schema is kept in one constant, w
   up the rest. It does not switch to the rule silently either.
 
 `claude-haiku-5-5`, effort low, at most 1,024 tokens. An estimated 700 tokens in and 400 out cost about
-$0.0003, from list prices, not measured. The agent logs order id, amount, outcome, assessor, duration and
-token counts; never a key, the prompt or the raw answer.
+$0.00027 per call, from list prices, not measured. A resubmit or a question handed out twice is another call.
+The agent logs order id, amount, outcome, assessor, duration and token counts; never a key, the prompt or the
+raw answer.
 
 ### Who may do what in the Agent Zone
 
@@ -341,10 +395,10 @@ added the whole order process, was 4,400.
 
 | PR | What | Lines | The step is |
 |---|---|---|---|
-| 1. Process | Contracts and topology, park handler, workflow, deadline, session and decision checks, columns in `orders`, catalog and event docs | 1,600 | off (limit 0) |
-| 2. CRM | Adapter, storage and index upgrade, decision route, repeat until sent, order page | 1,400 | off |
+| 1. Process | Contracts and topology, park handler, workflow, deadline, session, amount and decision checks (also in ERP and both adapters), columns in `orders`, catalog and event docs | 1,900 | off (limit 0) |
+| 2. CRM | Adapter, storage and index upgrade, decision route for signed-in people, repeat until sent, order page | 1,500 | off |
 | 3. Agent | `OrderAgent` with the rule, AppHost for local and Azure, e2e, README | 1,300 | on locally; in Azure only with the agent's key |
-| 4. Model | Claude behind the same interface; the shared Anthropic key | 500 | unchanged |
+| 4. Model | Claude behind the same interface; the agent's own Anthropic key | 500 | unchanged |
 
 **The last PR that implements this plan removes this file:** PR 4, or PR 3 if decision 1 is "the rule only".
 
@@ -387,22 +441,32 @@ Recovery and edits:
 
 - A failed `OrderAssessed`, then a deferred `CrmOrderDecided`, then resubmit, and the same with skip: one
   invoice or one release.
-- A failed `CrmOrderDecided`, resubmitted; and skipped, then **Send again**.
-- `AssessOrder` resubmitted before and after the deadline: the shown deadline does not move, and there is no
+- A failed `CrmOrderDecided`: resubmitted; skipped, then **Send again**; and **Send again** first, which waits
+  until the failed one is skipped.
+- A failed `OrderStatusChanged` (NeedsDecision): resubmitted; and skipped, then composed again. CRM offers the
+  decision, and the order ends with an invoice or a release.
+- `AssessOrder` resubmitted before and after the deadline: the shown deadline stays `AnswerBy`, and there is no
   model call after it.
-- Another order's id in each edited message; an edited `Approved`; an unknown `Outcome`.
+- Another order's id in each message of the process, in every handler of the table above: neither order changes.
+- An edited quantity in `ReserveOrderStock` or `ErpStockReserved`: no assessment, no invoice, stock back.
+- An edited quantity, SKU or price in `IssueOrderInvoice`: refused, stock back.
+- An edited `Approved`; an unknown `Outcome`.
 
 CRM, against SQL Server where it matters:
 
 - Two opposite decisions at once: one stored, one 409, audit rows kept.
-- Publishing fails several times, then works; crm-api restarts in between; no Service Bus gives 503.
+- Publishing fails several times, then works; crm-api restarts in between.
+- No Service Bus: 503, no background check, and an unsent decision is still unsent after a restart. With Service
+  Bus back it is sent.
+- With sign-in on: the service key is refused on the decision route, and a demo user is not.
 - Existing `orders` and `crm` databases get the columns and the index.
 
 Agent and AppHost:
 
 - An empty schema registry, the same schema again, and a different existing one.
 - The rule's three branches; the model's error, refusal, cut-off, timeout and unknown outcome, with a fake client.
-- With and without the agent key when publishing; no Anthropic key in the E2E profile.
+- With and without the agent key when publishing; no Anthropic key in the E2E profile. The order agent's
+  Anthropic key does not reach `enrichment-agent`, and the other way round.
 
 End to end (`e2e/tests/22-order-process.spec.ts`, with the rule):
 
@@ -424,13 +488,13 @@ rehearse [What a viewer sees](#what-a-viewer-sees) by hand three times, with a r
 
 ## Running it without keys, and in Azure
 
-**Locally** no key is needed: the development sign-in admits `order-agent`, and without `ANTHROPIC_API_KEY`
-the rule answers. With `NIMBUS_IDENTITY` on there is no such sign-in, and the AppHost passes no agent key, so
-neither agent works today. The order then goes to a person.
+**Locally** no key is needed: the development sign-in admits `order-agent`, and without
+`ORDER_AGENT_ANTHROPIC_API_KEY` the rule answers. With `NIMBUS_IDENTITY` on there is no such sign-in, and the
+AppHost passes no agent key, so neither agent works today. The order then goes to a person.
 
-**In a live demonstration** the wait for the agent always ends: a model call after 20 seconds, anything else at
-the deadline. What can still wait is what waits today, a failed message until an operator acts, and an order
-until a person decides.
+**In a live demonstration** a model call ends after 20 seconds, and an answer counts for two minutes. The order
+then goes to a person as soon as order-process, its database and Service Bus work. What can still wait is what
+waits today, a failed message until an operator acts, and an order until a person decides.
 
 **First time in Azure:**
 
@@ -440,11 +504,12 @@ until a person decides.
 4. Deploy again with `Parameters__order_agent_key`. The step is on.
 
 **Every later deploy carries** `Parameters__order_agent_key`, `Parameters__enrichment_agent_key`,
-`Parameters__anthropic_api_key` when used, and `ORDER_ASSESSMENT_LIMIT` when it is not 15,000. Without the
-Anthropic key the rule answers. Without the agent's key the step is off for new orders.
+`Parameters__order_agent_anthropic_api_key` and `Parameters__anthropic_api_key` when used, and
+`ORDER_ASSESSMENT_LIMIT` when it is not 15,000. Without the order agent's Anthropic key the rule answers.
+Without the agent's key the step is off for new orders.
 
-- `WithOptionalSecret` declares a parameter on each call (`CrmErpDemo.AppHost/Program.cs:805`), so the
-  Anthropic key must be declared once and shared by both agents.
+- `WithOptionalSecret` declares a parameter on each call (`CrmErpDemo.AppHost/Program.cs:805`), so the two
+  Anthropic keys are two parameters. If decision 1b is "accept", one must be declared once and shared.
 - An expired or revoked key needs a new one and another deploy. A restart alone does not help.
 - `scripts/demo-power.ps1 on` starts every app except `enrichment-agent`, so `order-agent` too. Check that it
   runs before a demonstration.
@@ -453,7 +518,8 @@ Anthropic key the rule answers. Without the agent's key the step is off for new 
 ## Before building
 
 - v6.0.0 is released, and there is an issue for this work (`CONTRIBUTING.md:9`).
-- `claude-haiku-5-5` with structured output and effort works in the `Anthropic` package version the demo uses.
+- If decision 1 is the model: `claude-haiku-5-5` with structured output and effort works in the `Anthropic`
+  package version the demo uses.
 
 ## Not included
 
