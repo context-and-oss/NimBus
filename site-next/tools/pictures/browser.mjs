@@ -1,5 +1,6 @@
-// Playwright-only browser driver (loaded from website/). Blocks service workers
-// and aborts/fails on any HTTP request or WebSocket leaving 127.0.0.1:<port>.
+// Playwright-only browser driver (loaded from website/). Blocks service workers,
+// aborts/fails on any traffic leaving 127.0.0.1:<port>, renders at deviceScaleFactor=2,
+// and reads the actual pixel dimensions from the encoded WebP header.
 
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -15,6 +16,27 @@ function loadWebsitePlaywright() {
   } catch (err) {
     throw new Error(`Playwright not installed in website/. Run 'npm --prefix website ci' first. (${err.message})`);
   }
+}
+
+export function readWebpDimensions(buf) {
+  if (buf.toString("ascii", 0, 4) !== "RIFF" || buf.toString("ascii", 8, 12) !== "WEBP") {
+    throw new Error("Invalid WebP header");
+  }
+  const chunk = buf.toString("ascii", 12, 16);
+  if (chunk === "VP8 ") {
+    return { width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff };
+  }
+  if (chunk === "VP8L") {
+    const bits = buf.readUInt32LE(21);
+    return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+  }
+  if (chunk === "VP8X") {
+    return {
+      width: (buf[24] | (buf[25] << 8) | (buf[26] << 16)) + 1,
+      height: (buf[27] | (buf[28] << 8) | (buf[29] << 16)) + 1,
+    };
+  }
+  throw new Error(`Unsupported WebP chunk '${chunk}'`);
 }
 
 function initScript({ theme, collapsed, allowedOrigin }) {
@@ -93,20 +115,20 @@ export async function launchBrowser() {
         }));
 
         const extracted = extractFn ? await page.evaluate(extractFn) : undefined;
-        const clip = clipFn ? await page.evaluate(clipFn, clipArg) : undefined;
+        const clip = clipFn ? await page.evaluate(clipFn, clipArg) : { x: 0, y: 0, width: viewport.width, height: viewport.height };
         const cdp = await context.newCDPSession(page);
         const { data } = await cdp.send("Page.captureScreenshot", {
-          format: "webp", quality, fromSurface: true, ...(clip ? { clip: { ...clip, scale: 1 } } : {}),
+          format: "webp",
+          quality,
+          fromSurface: true,
+          clip: { x: clip.x, y: clip.y, width: clip.width, height: clip.height, scale: dpr },
         });
         if (foreignTraffic.length > 0) throw new Error(`Outbound traffic left ${allowedOrigin}: ${foreignTraffic.join("; ")}`);
         if (errors.length > 0) throw new Error(`Page runtime errors: ${errors.join("; ")}`);
 
-        return {
-          buffer: Buffer.from(data, "base64"),
-          width: Math.round((clip ? clip.width : viewport.width) * dpr),
-          height: Math.round((clip ? clip.height : viewport.height) * dpr),
-          extracted,
-        };
+        const buffer = Buffer.from(data, "base64");
+        const { width, height } = readWebpDimensions(buffer);
+        return { buffer, width, height, cssWidth: Math.round(clip.width), cssHeight: Math.round(clip.height), extracted };
       } finally {
         await context.close();
       }

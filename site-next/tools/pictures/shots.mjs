@@ -1,14 +1,15 @@
 // Declarative shot definitions for the real v5.15.1 WebApp served by PictureHost.
-// Pictures 1 and 4 keep the desktop sidebar; the other desktop views crop to the content
-// column while keeping the page title. All mobile cuts are 390 CSS px wide (780px @ 2x)
-// and carry crop-specific alt text whenever they show less than the desktop view.
+// Every shot renders at deviceScaleFactor=2 (phone cuts: 390 CSS px = 780 real px).
+// Pictures 1 and 4 keep the desktop sidebar; Endpoints cuts above the footer line.
+// Flow omits a phone cut; Metrics mobile cuts to the Activity & failures chart card alone.
 
 function contentClip(opts) {
   const maxHeight = typeof opts === "number" ? opts : opts?.maxHeight ?? 800;
   const fixedWidth = typeof opts === "object" ? opts?.width : null;
+  const xOffset = typeof opts === "object" ? opts?.xOffset ?? 0 : 0;
   const aside = document.querySelector("aside");
   const header = document.querySelector("header");
-  const x = aside ? Math.round(aside.getBoundingClientRect().right) : 0;
+  const x = (aside ? Math.round(aside.getBoundingClientRect().right) : 0) + xOffset;
   const y = header ? Math.round(header.getBoundingClientRect().bottom) : 0;
   const width = fixedWidth ?? Math.max(320, window.innerWidth - x);
   const main = document.querySelector("main");
@@ -16,12 +17,32 @@ function contentClip(opts) {
   return { x, y, width, height: Math.min(maxHeight, Math.max(400, mainBottom - y)) };
 }
 
-const mobile390 = (viewportHeight, maxHeight) => ({
-  viewport: { width: 454, height: viewportHeight },
+function aboveFooterClip(fallbackHeight) {
+  const footer = document.querySelector("footer");
+  const top = footer ? Math.floor(footer.getBoundingClientRect().top) - 2 : fallbackHeight;
+  return { x: 0, y: 0, width: window.innerWidth, height: Math.min(window.innerHeight, Math.max(400, top)) };
+}
+
+function metricsActivityCardClip() {
+  const aside = document.querySelector("aside");
+  const x = aside ? Math.round(aside.getBoundingClientRect().right) : 0;
+  const cards = Array.from(document.querySelectorAll("main > div, main section, main div"));
+  const card = cards.find((el) => {
+    const r = el.getBoundingClientRect();
+    return r.width >= 300 && r.width <= 420 && r.height >= 260 && r.height <= 600
+      && (el.textContent || "").includes("Activity & failures") && el.querySelector("svg");
+  });
+  if (!card) return { x, y: 300, width: 390, height: 420 };
+  const r = card.getBoundingClientRect();
+  return { x, y: Math.max(0, Math.floor(r.top) - 10), width: 390, height: Math.ceil(r.height) + 20 };
+}
+
+const mobile390 = (viewportHeight, maxHeight, opts = {}) => ({
+  viewport: { width: opts.viewportWidth ?? 454, height: viewportHeight },
   dpr: 2,
   collapsed: true,
   clipFn: contentClip,
-  clipArg: { width: 390, maxHeight },
+  clipArg: { width: 390, maxHeight, xOffset: opts.xOffset ?? 0 },
 });
 
 const sidebarFailedBadge = () => {
@@ -36,7 +57,7 @@ export function buildShots({ primaryEventId }) {
       id: "event-details-failed",
       mode: "incident",
       route: eventRoute,
-      desktop: { viewport: { width: 1360, height: 884 }, dpr: 1.5, collapsed: false },
+      desktop: { viewport: { width: 1360, height: 884 }, dpr: 2, collapsed: false },
       mobile: mobile390(1250, 1080),
       readyFn: () => {
         const t = document.body.innerText || "";
@@ -54,25 +75,37 @@ export function buildShots({ primaryEventId }) {
       id: "event-details-blocked",
       mode: "incident",
       route: eventRoute,
-      desktop: { viewport: { width: 1204, height: 900 }, dpr: 1.5, collapsed: true, clipFn: contentClip, clipArg: 540 },
+      desktop: { viewport: { width: 1204, height: 900 }, dpr: 2, collapsed: true, clipFn: contentClip, clipArg: 540 },
       mobile: mobile390(960, 560),
       readyFn: () => {
         const t = document.body.innerText || "";
         const tab = Array.from(document.querySelectorAll('button, [role="tab"]')).find((el) => (el.textContent || "").includes("Blocked"));
         return t.includes("CrmAccountCreated") && t.includes("2 later events are waiting behind it") && Boolean(tab && !tab.disabled);
       },
-      actionFn: () => Array.from(document.querySelectorAll('button, [role="tab"]')).find((el) => (el.textContent || "").includes("Blocked"))?.click(),
-      postReadyFn: () => (document.body.innerText || "").includes("CrmAccountUpdated") && document.querySelectorAll("main table tbody tr").length >= 2,
+      actionFn: () => {
+        Array.from(document.querySelectorAll('button, [role="tab"]')).find((el) => (el.textContent || "").includes("Blocked"))?.click();
+      },
+      postReadyFn: () => {
+        const rows = document.querySelectorAll("main table tbody tr");
+        if (rows.length < 2 || !(document.body.innerText || "").includes("CrmAccountUpdated")) return false;
+        // On 390px mobile, scroll the Blocked table wrapper to the right so Event Type and Added show complete columns.
+        if (window.innerWidth <= 500) {
+          let el = document.querySelector("main table")?.parentElement;
+          while (el && el.scrollWidth <= el.clientWidth) el = el.parentElement;
+          if (el) el.scrollLeft = el.scrollWidth;
+        }
+        return true;
+      },
       extractFailedFn: sidebarFailedBadge,
       alt: "CrmAccountCreated event details with the Blocked tab open, listing the two deferred CrmAccountUpdated messages waiting in order behind the failure on Northwind Traders' session.",
-      mobileAlt: "Mobile view of the CrmAccountCreated Blocked tab showing the header recovery actions and the two deferred event IDs waiting behind the failure.",
+      mobileAlt: "Mobile view of the CrmAccountCreated Blocked tab showing the header actions and the two deferred CrmAccountUpdated rows with their timestamps.",
       sentence: "Later messages for the same session are deferred and listed in the Blocked tab until the blocking failure is resubmitted or skipped.",
     },
     {
       id: "failed-group-by-error",
       mode: "incident",
       route: "/Failed?view=error",
-      desktop: { viewport: { width: 1204, height: 1300 }, dpr: 1.5, collapsed: true, clipFn: contentClip, clipArg: 980 },
+      desktop: { viewport: { width: 1204, height: 1300 }, dpr: 2, collapsed: true, clipFn: contentClip, clipArg: 980 },
       mobile: mobile390(1300, 860),
       readyFn: () => {
         const t = document.body.innerText || "";
@@ -91,8 +124,8 @@ export function buildShots({ primaryEventId }) {
       id: "endpoints",
       mode: "incident",
       route: "/Endpoints",
-      desktop: { viewport: { width: 1360, height: 880 }, dpr: 1.5, collapsed: false },
-      mobile: mobile390(1000, 640),
+      desktop: { viewport: { width: 1360, height: 880 }, dpr: 2, collapsed: false, clipFn: aboveFooterClip, clipArg: 810 },
+      mobile: mobile390(1000, 640, { viewportWidth: 494, xOffset: 10 }),
       readyFn: () => {
         const t = document.body.innerText || "";
         return t.includes("ErpEndpoint") && t.includes("OrderProcessEndpoint")
@@ -100,15 +133,15 @@ export function buildShots({ primaryEventId }) {
       },
       extractFailedFn: sidebarFailedBadge,
       alt: "Endpoints list with sidebar navigation showing all eight CrmErpDemo endpoints, with ErpEndpoint reporting 1 failed, 2 deferred, and a Firing alert badge, OrderProcessEndpoint reporting 2 failed, and UnroutedHubEndpoint reporting 1 dead-lettered.",
-      mobileAlt: "Mobile view of the Endpoints table listing all eight CrmErpDemo endpoints with failed and deferred counts and the Firing alert badge on ErpEndpoint.",
+      mobileAlt: "Mobile view of the Endpoints table listing all eight CrmErpDemo endpoints with their Failed and Deferred counts and the Firing alert badge on ErpEndpoint.",
       sentence: "The Endpoints overview tracks failed, dead-lettered, deferred, and pending counts per endpoint alongside firing alert badges and subscription status.",
     },
     {
       id: "metrics",
       mode: "incident",
       route: "/Metrics",
-      desktop: { viewport: { width: 1204, height: 1400 }, dpr: 1.5, collapsed: true, clipFn: contentClip, clipArg: 642 },
-      mobile: mobile390(1200, 845),
+      desktop: { viewport: { width: 1204, height: 1400 }, dpr: 2, collapsed: true, clipFn: contentClip, clipArg: 642 },
+      mobile: { viewport: { width: 454, height: 1200 }, dpr: 2, collapsed: true, clipFn: metricsActivityCardClip },
       readyFn: () => {
         const t = (document.body.innerText || "").toLowerCase();
         return t.includes("total messages") && t.includes("failure rate") && t.includes("avg latency")
@@ -119,14 +152,14 @@ export function buildShots({ primaryEventId }) {
         return m ? Number.parseInt(m[1].replace(/,/g, ""), 10) : null;
       },
       alt: "Metrics dashboard showing 24-hour message volume, failure rate, average and maximum processing latency, outlier route count, and the Activity and failures chart computed by the server.",
-      mobileAlt: "Mobile view of the Metrics dashboard showing the 24-hour KPI cards above the complete Activity and failures chart.",
+      mobileAlt: "Mobile view of the Metrics Activity and failures card showing 24-hour published, handled, and failed volume by hour.",
       sentence: "Metrics reports throughput, failure rate, queue and processing latency by route, and event volume over time.",
     },
     {
       id: "access-control",
       mode: "incident",
       route: "/AccessControl",
-      desktop: { viewport: { width: 1204, height: 1000 }, dpr: 1.5, collapsed: true, clipFn: contentClip, clipArg: 740 },
+      desktop: { viewport: { width: 1204, height: 1000 }, dpr: 2, collapsed: true, clipFn: contentClip, clipArg: 740 },
       mobile: mobile390(1200, 840),
       readyFn: () => {
         const t = document.body.innerText || "";
@@ -142,7 +175,7 @@ export function buildShots({ primaryEventId }) {
       id: "monitor",
       mode: "incident",
       route: "/Monitor",
-      desktop: { viewport: { width: 1440, height: 820 }, dpr: 1.5, collapsed: false },
+      desktop: { viewport: { width: 1440, height: 820 }, dpr: 2, collapsed: false },
       mobile: { viewport: { width: 390, height: 1200 }, dpr: 2, collapsed: true, clipFn: () => ({ x: 0, y: 0, width: 390, height: 812 }) },
       readyFn: () => {
         const t = document.body.innerText || "";
@@ -162,8 +195,9 @@ export function buildShots({ primaryEventId }) {
       id: "flow",
       mode: "incident",
       route: "/Flow",
-      desktop: { viewport: { width: 1204, height: 1300 }, dpr: 1.5, collapsed: true, clipFn: contentClip, clipArg: 970 },
-      mobile: mobile390(1200, 760),
+      desktop: { viewport: { width: 1204, height: 1300 }, dpr: 2, collapsed: true, clipFn: contentClip, clipArg: 970 },
+      mobile: null,
+      mobileNote: "Omitted on narrow screens: the multi-column Flow spine needs horizontal space; pages fall back to another view on mobile.",
       readyFn: () => {
         const t = document.body.innerText || "";
         const liveBadge = Array.from(document.querySelectorAll("main span")).some(
@@ -174,29 +208,35 @@ export function buildShots({ primaryEventId }) {
       },
       extractFailedFn: sidebarFailedBadge,
       alt: "Live Flow event-type spine with a connected Live badge mapping publishers through event types to all eight subscribers across the last hour, highlighting the failing ErpEndpoint and OrderProcessEndpoint nodes.",
-      mobileAlt: "Mobile view of the Live Flow page showing the connected Live SignalR badge, window and endpoint filters, and the publisher side of the event-type traffic map.",
+      mobileAlt: null,
       sentence: "The Flow view maps live traffic from publishers through event types to subscribers alongside the recent message feed.",
     },
     {
       id: "event-details-recovered",
       mode: "recovered",
       route: eventRoute,
-      desktop: { viewport: { width: 1204, height: 1000 }, dpr: 1.5, collapsed: true, clipFn: contentClip, clipArg: 560 },
-      mobile: mobile390(1000, 560),
+      desktop: { viewport: { width: 1204, height: 1120 }, dpr: 2, collapsed: true, clipFn: contentClip, clipArg: 850 },
+      mobile: mobile390(1200, 820),
       readyFn: () => {
         const t = document.body.innerText || "";
-        const tab = Array.from(document.querySelectorAll('button, [role="tab"]')).find((el) => (el.textContent || "").trim() === "Audit");
+        const tab = Array.from(document.querySelectorAll('button, [role="tab"]')).find((el) => (el.textContent || "").trim().startsWith("Flow"));
         return t.includes("CrmAccountCreated") && t.includes("Completed") && Boolean(tab && !tab.disabled);
       },
-      actionFn: () => Array.from(document.querySelectorAll('button, [role="tab"]')).find((el) => (el.textContent || "").trim() === "Audit")?.click(),
+      actionFn: () => {
+        if (window.innerWidth > 500) {
+          Array.from(document.querySelectorAll('button, [role="tab"]')).find((el) => (el.textContent || "").trim().startsWith("Flow"))?.click();
+        }
+      },
       postReadyFn: () => {
         const t = document.body.innerText || "";
-        return t.toLowerCase().includes("resubmit") && t.includes("Alex Wilber") && t.includes("WebApp");
+        return window.innerWidth > 500
+          ? t.includes("Event Request") && t.includes("Error") && t.includes("Resubmission") && t.includes("Completed")
+          : t.includes("Completed") && t.includes("Northwind Traders") && t.includes("TIMING");
       },
       extractFailedFn: sidebarFailedBadge,
-      alt: "Recovered CrmAccountCreated event marked Completed with Blocked 0 and the Audit tab open, showing the resubmit audit entry recorded by Alex Wilber with its timestamp and command metadata.",
-      mobileAlt: "Mobile view of the recovered CrmAccountCreated event marked Completed with Blocked 0 and the Audit tab showing the timestamp and resubmit audit type.",
-      sentence: "After resubmission succeeds, the event settles as Completed with Blocked at zero and its Audit tab records the resubmit action with timestamp and metadata while Metrics retains the earlier failure.",
+      alt: "Recovered CrmAccountCreated event marked Completed with Blocked 0 and the Flow tab open, tracing the original Event Request, the ERP timeout Error, Alex Wilber's Resubmit, the Resubmission, and the final Completed response.",
+      mobileAlt: "Mobile view of the recovered CrmAccountCreated event marked Completed with Flow 5, Blocked 0, the masked JSON payload, and the green Completed timing card.",
+      sentence: "After resubmission succeeds, the event settles as Completed with Blocked at zero and its Flow timeline records the request, error, resubmission, and completion while Metrics retains the earlier failure.",
     },
   ];
 }

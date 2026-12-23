@@ -8,7 +8,7 @@ import path from "node:path";
 import { launchBrowser } from "./browser.mjs";
 import { buildShots } from "./shots.mjs";
 
-const MAX_BYTES = 160 * 1024;
+const MAX_BYTES = 150 * 1024;
 const VARIANTS = [
   { key: "desktop-dark", layout: "desktop", theme: "dark" },
   { key: "desktop-light", layout: "desktop", theme: "light" },
@@ -41,7 +41,7 @@ async function startHost(hostDll, nimbusSource) {
   let stdout = "";
   let stderr = "";
   const info = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { proc.kill(); reject(new Error(`Host timed out.\n${stdout}\n${stderr}`)); }, 45_000);
+    const timer = setTimeout(() => { proc.kill(); reject(new Error(`Host timed out.\n${stdout}\n${stderr}`)); }, 60_000);
     proc.stdout.on("data", (c) => {
       stdout += c.toString("utf8");
       const m = stdout.match(/^READY (http:\/\/127\.0\.0\.1:\d+) ([0-9a-f-]+) ([0-9a-f-]+) ([0-9a-f-]+)\s*$/mi);
@@ -81,11 +81,11 @@ async function serverTotals(baseUrl) {
 
 async function captureUnderBudget(browser, opts) {
   let last = null;
-  for (const quality of [88, 82, 76, 70, 62]) {
+  for (const quality of [86, 80, 74, 68, 60, 52, 44]) {
     last = await browser.capture({ ...opts, quality });
     if (last.buffer.length <= MAX_BYTES) return { ...last, quality };
   }
-  throw new Error(`${opts.url} exceeded ${MAX_BYTES} bytes even at q=62 (${last.buffer.length} bytes)`);
+  throw new Error(`${opts.url} exceeded ${MAX_BYTES} bytes even at q=44 (${last.buffer.length} bytes)`);
 }
 
 const args = parseArgs(process.argv.slice(2));
@@ -98,7 +98,7 @@ const manifestImages = [];
 
 try {
   const pre = await serverTotals(host.baseUrl);
-  console.log(`Pre-recovery: handled=${pre.handled}, failedAttempts=${pre.failedAttempts}, unresolved=${pre.unresolved}, blockedSessions=${pre.blocked}`);
+  console.log(`Pre-recovery (24h): handled=${pre.handled}, failedAttempts=${pre.failedAttempts}, unresolved=${pre.unresolved}, blockedSessions=${pre.blocked}`);
   if (pre.failedAttempts !== 4 || pre.unresolved !== 4 || pre.blocked !== 4) {
     throw new Error(`Expected 4/4/4 pre-recovery, got ${pre.failedAttempts}/${pre.unresolved}/${pre.blocked}`);
   }
@@ -112,6 +112,7 @@ try {
     const dimensions = {};
     for (const v of VARIANTS) {
       const cfg = shot[v.layout];
+      if (!cfg) continue;
       const fileName = `${shot.id}-${v.key}.webp`;
       const result = await captureUnderBudget(browser, {
         url: `${host.baseUrl}${shot.route}`, viewport: cfg.viewport, dpr: cfg.dpr,
@@ -119,8 +120,11 @@ try {
         actionFn: shot.actionFn, postReadyFn: shot.postReadyFn,
         clipFn: cfg.clipFn, clipArg: cfg.clipArg, extractFn: shot.extractFailedFn,
       });
-      if (v.layout === "mobile" && Math.round(result.width / cfg.dpr) !== 390) {
-        throw new Error(`${fileName}: mobile CSS width must be 390, got ${result.width / cfg.dpr}`);
+      if (result.width !== result.cssWidth * cfg.dpr) {
+        throw new Error(`${fileName}: expected ${result.cssWidth * cfg.dpr} real px (${cfg.dpr}x), got ${result.width}x${result.height}`);
+      }
+      if (v.layout === "mobile" && result.cssWidth !== 390) {
+        throw new Error(`${fileName}: mobile CSS width must be 390, got ${result.cssWidth}`);
       }
       if (shot.extractFailedFn && result.extracted !== null && result.extracted !== expectedFailed) {
         throw new Error(`Consistency check failed on ${fileName}: got ${result.extracted}, expected ${expectedFailed}`);
@@ -129,11 +133,13 @@ try {
       files[v.key] = fileName;
       dimensions[v.key] = {
         width: result.width, height: result.height, bytes: result.buffer.length,
-        cssWidth: Math.round(result.width / cfg.dpr), cssHeight: Math.round(result.height / cfg.dpr),
+        cssWidth: result.cssWidth, cssHeight: result.cssHeight,
       };
-      console.log(`  ${fileName.padEnd(42)} ${result.width}x${result.height} (${dimensions[v.key].cssWidth}x${dimensions[v.key].cssHeight} CSS) ${(result.buffer.length / 1024).toFixed(1)} KB q=${result.quality} failed=${result.extracted ?? "-"}`);
+      console.log(`  ${fileName.padEnd(42)} ${result.width}x${result.height} (${result.cssWidth}x${result.cssHeight} CSS) ${(result.buffer.length / 1024).toFixed(1)} KB q=${result.quality} failed=${result.extracted ?? "-"}`);
     }
-    manifestImages.push({ id: shot.id, route: shot.route, mode: shot.mode, alt: shot.alt, mobileAlt: shot.mobileAlt, sentence: shot.sentence, files, dimensions });
+    const entry = { id: shot.id, route: shot.route, mode: shot.mode, alt: shot.alt, mobileAlt: shot.mobileAlt, sentence: shot.sentence, files, dimensions };
+    if (shot.mobileNote) entry.mobileNote = shot.mobileNote;
+    manifestImages.push(entry);
   };
 
   for (const shot of shots.filter((s) => s.mode === "incident")) await runShot(shot, pre.unresolved);
@@ -141,17 +147,13 @@ try {
   const recoveredShots = shots.filter((s) => s.mode === "recovered");
   let recoveryViaApi = false;
   if (recoveredShots.length > 0) {
-    await apiJson(host.baseUrl, `/api/v1/event/audit/${host.primaryEventId}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ comment: "ERP connection pool recovered; resubmitting Northwind Traders account." }),
-    });
+    // Plain resubmission through the real WebApp API (no comment).
     await apiJson(host.baseUrl, `/api/v1/event/resubmit/${host.primaryEventId}/${host.primaryFailedMessageId}`, { method: "POST" });
     recoveryViaApi = true;
     await new Promise((r) => setTimeout(r, 5500));
 
     const post = await serverTotals(host.baseUrl);
-    console.log(`Post-recovery: historicalFailedAttempts=${post.failedAttempts}, unresolved=${post.unresolved}, blockedSessions=${post.blocked}`);
+    console.log(`Post-recovery (24h): historicalFailedAttempts=${post.failedAttempts}, unresolved=${post.unresolved}, blockedSessions=${post.blocked}`);
     if (post.failedAttempts !== 4 || post.unresolved !== 3 || post.blocked !== 3) {
       throw new Error(`Expected 4/3/3 post-recovery, got ${post.failedAttempts}/${post.unresolved}/${post.blocked}`);
     }

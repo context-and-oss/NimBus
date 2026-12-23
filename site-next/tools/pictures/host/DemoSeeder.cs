@@ -24,7 +24,9 @@ internal static class DemoSeeder
         ("Tailspin Toys AG", "CH"), ("Litware Industrial", "FI"), ("Proseware Solutions", "AT"), ("Alpine Ski House", "CH"),
     ];
     private static readonly string[] Skus = ["CHAIR-01", "DESK-04", "LAMP-12", "CABINET-07"];
-    private static readonly int[] HourlyCycles = [18, 15, 13, 11, 10, 10, 14, 20, 28, 36, 42, 46, 44, 46, 48, 44, 38, 34, 30, 28, 34, 42, 50, 60];
+
+    // Smooth 24-hour business-day rhythm (relative hour 0..23); ends at a normal evening rate with no last-hour spike.
+    private static readonly int[] DayProfile = [16, 13, 11, 9, 8, 9, 12, 18, 26, 34, 40, 44, 42, 43, 45, 41, 36, 32, 29, 27, 26, 28, 29, 28];
 
     public static async Task<SeededDemoInfo> SeedAsync(InMemoryMessageStore store, SettableTimeProvider clock)
     {
@@ -32,16 +34,44 @@ internal static class DemoSeeder
         var resolver = new ResolverService(store, metadataStore: store, serviceHealthStore: store);
         var now = clock.GetUtcNow().UtcDateTime;
 
-        for (var h = 0; h < 24; h++)
+        // Seed 3 full days (72 hours) so Monitor's Last 3 Days chart shows three natural daily waves.
+        for (var h = 0; h < 72; h++)
         {
-            var hourStart = now.AddHours(-(24 - h));
-            var cycles = HourlyCycles[h];
-            for (var c = 0; c < cycles; c++)
+            var hourStart = now.AddHours(-(72 - h));
+            var baseCycles = DayProfile[h % 24];
+            if (h < 48)
             {
-                var t = h == 23
-                    ? now.AddMinutes(-(60 - c)).AddSeconds(12)
-                    : hourStart.AddSeconds((int)((c + 0.5) * 3590 / cycles));
-                await SeedHealthyCycleAsync(resolver, store, rng, t, c);
+                // Older two days are slightly thinner so seeding stays fast while showing full 3-day rhythm.
+                var cycles = Math.Max(4, (int)Math.Round(baseCycles * (h < 24 ? 0.55 : 0.65)));
+                var offsets = Enumerable.Range(0, cycles).Select(_ => rng.Next(5, 3585)).OrderBy(x => x).ToArray();
+                foreach (var sec in offsets)
+                    await SeedOrganicEventGroupAsync(resolver, store, rng, hourStart.AddSeconds(sec));
+            }
+            else if (h < 71)
+            {
+                var jitter = rng.Next(-2, 3);
+                var cycles = Math.Max(6, baseCycles + jitter);
+                var offsets = Enumerable.Range(0, cycles).Select(_ => rng.Next(5, 3585)).OrderBy(x => x).ToArray();
+                foreach (var sec in offsets)
+                    await SeedOrganicEventGroupAsync(resolver, store, rng, hourStart.AddSeconds(sec));
+            }
+            else
+            {
+                // Current hour (last 60 min): irregular seeded gaps so the per-minute chart looks organic, never a zigzag.
+                for (var m = 0; m < 60; m++)
+                {
+                    var roll = rng.NextDouble();
+                    var count = m >= 57 ? (roll < 0.65 ? 1 : 2)
+                        : roll < 0.62 ? 0
+                        : roll < 0.92 ? 1 : 2;
+                    for (var k = 0; k < count; k++)
+                    {
+                        var sec = m == 59 ? rng.Next(2, 35) : rng.Next(2, 56);
+                        var t = now.AddMinutes(-(60 - m)).AddSeconds(sec);
+                        if (t < now.AddSeconds(-8))
+                            await SeedOrganicEventGroupAsync(resolver, store, rng, t);
+                    }
+                }
             }
         }
 
@@ -113,34 +143,38 @@ internal static class DemoSeeder
         return new SeededDemoInfo(primaryReq.EventId, primaryFailedMsgId, primarySessionId, deferredRequests);
     }
 
-    private static async Task SeedHealthyCycleAsync(ResolverService resolver, InMemoryMessageStore store, Random rng, DateTime t, int index)
+    private static async Task SeedOrganicEventGroupAsync(ResolverService resolver, InMemoryMessageStore store, Random rng, DateTime t)
     {
-        var company = Companies[index % Companies.Length];
+        var company = Companies[rng.Next(Companies.Length)];
         var accountId = NextGuid(rng);
-        var hub = RegionalHubs.ForCountry(company.Country).EndpointId;
-        var accCreated = new CrmAccountCreated { AccountId = accountId, LegalName = company.Name, TaxId = $"{company.Country}{10000000 + rng.Next(89999999)}", CountryCode = company.Country, CreatedAt = new DateTimeOffset(t, TimeSpan.Zero) };
-        await DeliverSuccessAsync(resolver, store, rng, "CrmEndpoint", "ErpEndpoint", nameof(CrmAccountCreated), accountId.ToString(), accCreated, t, rng.Next(24, 88), rng.Next(65, 220), company.Country);
-        await DeliverSuccessAsync(resolver, store, rng, "CrmEndpoint", hub, nameof(CrmAccountCreated), accountId.ToString(), accCreated, t.AddMilliseconds(40), rng.Next(18, 60), rng.Next(32, 95), company.Country);
+        var kind = rng.NextDouble();
 
-        var erpCustomer = new ErpCustomerCreated { Origin = CustomerOrigin.Crm, AccountId = accountId, ErpCustomerId = NextGuid(rng), CustomerNumber = $"C-{100000 + rng.Next(99999)}", LegalName = company.Name, TaxId = accCreated.TaxId, CountryCode = company.Country };
-        await DeliverSuccessAsync(resolver, store, rng, "ErpEndpoint", "CrmEndpoint", nameof(ErpCustomerCreated), accountId.ToString(), erpCustomer, t.AddSeconds(1), rng.Next(22, 74), rng.Next(45, 140));
-        await DeliverSuccessAsync(resolver, store, rng, "ErpEndpoint", "DataPlatformEndpoint", nameof(ErpCustomerCreated), accountId.ToString(), erpCustomer, t.AddSeconds(1), rng.Next(20, 68), rng.Next(38, 110));
-
-        if (index % 2 == 0)
+        if (kind < 0.45)
+        {
+            var hub = RegionalHubs.ForCountry(company.Country).EndpointId;
+            var accCreated = new CrmAccountCreated { AccountId = accountId, LegalName = company.Name, TaxId = $"{company.Country}{10000000 + rng.Next(89999999)}", CountryCode = company.Country, CreatedAt = new DateTimeOffset(t, TimeSpan.Zero) };
+            await DeliverSuccessAsync(resolver, store, rng, "CrmEndpoint", "ErpEndpoint", nameof(CrmAccountCreated), accountId.ToString(), accCreated, t, rng.Next(24, 88), rng.Next(65, 220), company.Country);
+            await DeliverSuccessAsync(resolver, store, rng, "CrmEndpoint", hub, nameof(CrmAccountCreated), accountId.ToString(), accCreated, t.AddMilliseconds(40), rng.Next(18, 60), rng.Next(32, 95), company.Country);
+            var erpCustomer = new ErpCustomerCreated { Origin = CustomerOrigin.Crm, AccountId = accountId, ErpCustomerId = NextGuid(rng), CustomerNumber = $"C-{100000 + rng.Next(99999)}", LegalName = company.Name, TaxId = accCreated.TaxId, CountryCode = company.Country };
+            await DeliverSuccessAsync(resolver, store, rng, "ErpEndpoint", "CrmEndpoint", nameof(ErpCustomerCreated), accountId.ToString(), erpCustomer, t.AddSeconds(1), rng.Next(22, 74), rng.Next(45, 140));
+            await DeliverSuccessAsync(resolver, store, rng, "ErpEndpoint", "DataPlatformEndpoint", nameof(ErpCustomerCreated), accountId.ToString(), erpCustomer, t.AddSeconds(1), rng.Next(20, 68), rng.Next(38, 110));
+        }
+        else if (kind < 0.80)
         {
             var orderId = NextGuid(rng);
-            var placed = new CrmOrderPlaced { OrderId = orderId, AccountId = accountId, ErpCustomerId = erpCustomer.ErpCustomerId, Sku = Skus[index % Skus.Length], Quantity = 1 + (index % 5), UnitPrice = 495m, PlacedAt = new DateTimeOffset(t.AddSeconds(2), TimeSpan.Zero) };
-            await DeliverSuccessAsync(resolver, store, rng, "CrmEndpoint", "OrderProcessEndpoint", nameof(CrmOrderPlaced), orderId.ToString(), placed, t.AddSeconds(2), rng.Next(20, 70), rng.Next(50, 150));
-            await DeliverSuccessAsync(resolver, store, rng, "OrderProcessEndpoint", "ErpEndpoint", nameof(ReserveOrderStock), orderId.ToString(), new ReserveOrderStock { OrderId = orderId, Sku = placed.Sku, Quantity = placed.Quantity }, t.AddSeconds(3), rng.Next(25, 80), rng.Next(70, 190));
-            await DeliverSuccessAsync(resolver, store, rng, "ErpEndpoint", "OrderProcessEndpoint", nameof(ErpStockReserved), orderId.ToString(), new ErpStockReserved { OrderId = orderId, Sku = placed.Sku, Quantity = placed.Quantity, ReservedAt = new DateTimeOffset(t.AddSeconds(4), TimeSpan.Zero) }, t.AddSeconds(4), rng.Next(22, 75), rng.Next(55, 160));
-            await DeliverSuccessAsync(resolver, store, rng, "OrderProcessEndpoint", "ErpEndpoint", nameof(IssueOrderInvoice), orderId.ToString(), new IssueOrderInvoice { OrderId = orderId, AccountId = accountId, ErpCustomerId = erpCustomer.ErpCustomerId, Sku = placed.Sku, Quantity = placed.Quantity, UnitPrice = placed.UnitPrice }, t.AddSeconds(5), rng.Next(26, 85), rng.Next(80, 230));
+            var sku = Skus[rng.Next(Skus.Length)];
+            var qty = 1 + rng.Next(5);
+            var erpCustId = NextGuid(rng);
+            await DeliverSuccessAsync(resolver, store, rng, "CrmEndpoint", "OrderProcessEndpoint", nameof(CrmOrderPlaced), orderId.ToString(), new CrmOrderPlaced { OrderId = orderId, AccountId = accountId, ErpCustomerId = erpCustId, Sku = sku, Quantity = qty, UnitPrice = 495m, PlacedAt = new DateTimeOffset(t, TimeSpan.Zero) }, t, rng.Next(20, 70), rng.Next(50, 150));
+            await DeliverSuccessAsync(resolver, store, rng, "OrderProcessEndpoint", "ErpEndpoint", nameof(ReserveOrderStock), orderId.ToString(), new ReserveOrderStock { OrderId = orderId, Sku = sku, Quantity = qty }, t.AddSeconds(1), rng.Next(25, 80), rng.Next(70, 190));
+            await DeliverSuccessAsync(resolver, store, rng, "ErpEndpoint", "OrderProcessEndpoint", nameof(ErpStockReserved), orderId.ToString(), new ErpStockReserved { OrderId = orderId, Sku = sku, Quantity = qty, ReservedAt = new DateTimeOffset(t.AddSeconds(2), TimeSpan.Zero) }, t.AddSeconds(2), rng.Next(22, 75), rng.Next(55, 160));
+            await DeliverSuccessAsync(resolver, store, rng, "OrderProcessEndpoint", "ErpEndpoint", nameof(IssueOrderInvoice), orderId.ToString(), new IssueOrderInvoice { OrderId = orderId, AccountId = accountId, ErpCustomerId = erpCustId, Sku = sku, Quantity = qty, UnitPrice = 495m }, t.AddSeconds(3), rng.Next(26, 85), rng.Next(80, 230));
         }
-
-        if (index % 4 == 0)
+        else
         {
             var contactId = NextGuid(rng);
             var contact = new CrmContactCreated { ContactId = contactId, AccountId = accountId, FirstName = "Alex", LastName = "Wilber", Email = "contact@example.com", Phone = "+45 31 12 34 56" };
-            await DeliverSuccessAsync(resolver, store, rng, "CrmEndpoint", "AgentZoneEndpoint", nameof(CrmContactCreated), contactId.ToString(), contact, t.AddSeconds(6), rng.Next(19, 55), rng.Next(40, 110));
+            await DeliverSuccessAsync(resolver, store, rng, "CrmEndpoint", "AgentZoneEndpoint", nameof(CrmContactCreated), contactId.ToString(), contact, t, rng.Next(19, 55), rng.Next(40, 110));
         }
     }
 

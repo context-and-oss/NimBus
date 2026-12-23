@@ -11,7 +11,7 @@
   "images": [
     {
       "id": "event-details-failed",
-      "route": "/Message/Index/ErpEndpoint/52bd12da-e6c2-4d0b-879a-b55b607365ad/0",
+      "route": "/Message/Index/ErpEndpoint/ce083f5d-75c5-456e-9ed3-2e7c826849ff/0",
       "mode": "incident",
       "alt": "Event details with sidebar navigation for a failed CrmAccountCreated event from CrmEndpoint to ErpEndpoint for Northwind Traders, showing the 30 s ERP pricing timeout, two waiting session updates, masked TaxId with $piiMasked, queue and processing times, routing and GUID identifiers, and Skip, Resubmit with changes, and Resubmit actions.",
       "mobileAlt": "Mobile view of the failed CrmAccountCreated event for Northwind Traders on ErpEndpoint, showing the Failed status, Skip, Resubmit with changes, and Resubmit buttons, the 30 s ERP pricing timeout, the banner noting two waiting session events, and the masked JSON payload with TaxId ******5678 and $piiMasked.",
@@ -24,30 +24,30 @@
       },
       "dimensions": {
         "desktop-dark": {
-          "width": 2040,
-          "height": 1326,
-          "bytes": 102528,
+          "width": 2720,
+          "height": 1768,
+          "bytes": 145598,
           "cssWidth": 1360,
           "cssHeight": 884
         },
         "desktop-light": {
-          "width": 2040,
-          "height": 1326,
-          "bytes": 103238,
+          "width": 2720,
+          "height": 1768,
+          "bytes": 148978,
           "cssWidth": 1360,
           "cssHeight": 884
         },
         "mobile-dark": {
           "width": 780,
           "height": 2160,
-          "bytes": 59654,
+          "bytes": 126778,
           "cssWidth": 390,
           "cssHeight": 1080
         },
         "mobile-light": {
           "width": 780,
           "height": 2160,
-          "bytes": 58898,
+          "bytes": 129082,
           "cssWidth": 390,
           "cssHeight": 1080
         }
@@ -55,10 +55,10 @@
     },
     {
       "id": "event-details-blocked",
-      "route": "/Message/Index/ErpEndpoint/52bd12da-e6c2-4d0b-879a-b55b607365ad/0",
+      "route": "/Message/Index/ErpEndpoint/ce083f5d-75c5-456e-9ed3-2e7c826849ff/0",
       "mode": "incident",
       "alt": "CrmAccountCreated event details with the Blocked tab open, listing the two deferred CrmAccountUpdated messages waiting in order behind the failure on Northwind Traders' session.",
-      "mobileAlt": "Mobile view of the CrmAccountCreated Blocked tab showing the header recovery actions and the two deferred event IDs waiting behind the failure.",
+      "mobileAlt": "Mobile view of the CrmAccountCreated Blocked tab showing the header actions and the two deferred CrmAccountUpdated rows with their timestamps.",
       "sentence": "Later messages for the same session are deferred and listed in the Blocked tab until the blocking failure is resubmitted or skipped.",
       "files": {
         "desktop-dark": "event-details-blocked-desktop-dark.webp",
@@ -68,30 +68,30 @@
       },
       "dimensions": {
         "desktop-dark": {
-          "width": 1710,
-          "height": 810,
-          "bytes": 36212,
+          "width": 2280,
+          "height": 1080,
+          "bytes": 78260,
           "cssWidth": 1140,
           "cssHeight": 540
         },
         "desktop-light": {
-          "width": 1710,
-          "height": 810,
-          "bytes": 35206,
+          "width": 2280,
+          "height": 1080,
+          "bytes": 79498,
           "cssWidth": 1140,
           "cssHeight": 540
         },
         "mobile-dark": {
           "width": 780,
           "height": 1120,
-          "bytes": 20920,
+          "bytes": 42694,
           "cssWidth": 390,
           "cssHeight": 560
         },
         "mobile-light": {
           "width": 780,
           "height": 1120,
-          "bytes": 21082,
+          "bytes": 43312,
           "cssWidth": 390,
           "cssHeight": 560
         }
@@ -112,30 +112,30 @@
       },
       "dimensions": {
         "desktop-dark": {
-          "width": 1710,
-          "height": 1470,
-          "bytes": 80096,
+          "width": 2280,
+          "height": 1960,
+          "bytes": 133478,
           "cssWidth": 1140,
           "cssHeight": 980
         },
         "desktop-light": {
-          "width": 1710,
-          "height": 1470,
-          "bytes": 71560,
+          "width": 2280,
+          "height": 1960,
+          "bytes": 132952,
           "cssWidth": 1140,
           "cssHeight": 980
         },
         "mobile-dark": {
           "width": 780,
           "height": 1720,
-          "bytes": 30138,
+          "bytes": 59150,
           "cssWidth": 390,
           "cssHeight": 860
         },
         "mobile-light": {
           "width": 780,
           "height": 1720,
-          "bytes": 28598,
+          "bytes": 59628,
           "cssWidth": 390,
           "cssHeight": 860
         }
@@ -146,7 +146,7 @@
       "route": "/Endpoints",
       "mode": "incident",
       "alt": "Endpoints list with sidebar navigation showing all eight CrmErpDemo endpoints, with ErpEndpoint reporting 1 failed, 2 deferred, and a Firing alert badge, OrderProcessEndpoint reporting 2 failed, and UnroutedHubEndpoint reporting 1 dead-lettered.",
-      "mobileAlt": "Mobile view of the Endpoints table listing all eight CrmErpDemo endpoints with failed and deferred counts and the Firing alert badge on ErpEndpoint.",
+      "mobileAlt": "Mobile view of the Endpoints table listing all eight CrmErpDemo endpoints with their Failed and Deferred counts and the Firing alert badge on ErpEndpoint.",
       "sentence": "The Endpoints overview tracks failed, dead-lettered, deferred, and pending counts per endpoint alongside firing alert badges and subscription status.",
       "files": {
         "desktop-dark": "endpoints-desktop-dark.webp",
@@ -156,30 +156,30 @@
       },
       "dimensions": {
         "desktop-dark": {
-          "width": 2040,
-          "height": 1320,
-          "bytes": 59212,
+          "width": 2720,
+          "height": 1620,
+          "bytes": 117544,
           "cssWidth": 1360,
-          "cssHeight": 880
+          "cssHeight": 810
         },
         "desktop-light": {
-          "width": 2040,
-          "height": 1320,
-          "bytes": 60560,
+          "width": 2720,
+          "height": 1620,
+          "bytes": 123776,
           "cssWidth": 1360,
-          "cssHeight": 880
+          "cssHeight": 810
         },
         "mobile-dark": {
           "width": 780,
           "height": 1280,
-          "bytes": 15438,
+          "bytes": 31244,
           "cssWidth": 390,
           "cssHeight": 640
         },
         "mobile-light": {
           "width": 780,
           "height": 1280,
-          "bytes": 16434,
+          "bytes": 34636,
           "cssWidth": 390,
           "cssHeight": 640
         }
@@ -190,7 +190,7 @@
       "route": "/Metrics",
       "mode": "incident",
       "alt": "Metrics dashboard showing 24-hour message volume, failure rate, average and maximum processing latency, outlier route count, and the Activity and failures chart computed by the server.",
-      "mobileAlt": "Mobile view of the Metrics dashboard showing the 24-hour KPI cards above the complete Activity and failures chart.",
+      "mobileAlt": "Mobile view of the Metrics Activity and failures card showing 24-hour published, handled, and failed volume by hour.",
       "sentence": "Metrics reports throughput, failure rate, queue and processing latency by route, and event volume over time.",
       "files": {
         "desktop-dark": "metrics-desktop-dark.webp",
@@ -200,32 +200,32 @@
       },
       "dimensions": {
         "desktop-dark": {
-          "width": 1710,
-          "height": 963,
-          "bytes": 41174,
+          "width": 2280,
+          "height": 1284,
+          "bytes": 69434,
           "cssWidth": 1140,
           "cssHeight": 642
         },
         "desktop-light": {
-          "width": 1710,
-          "height": 963,
-          "bytes": 35680,
+          "width": 2280,
+          "height": 1284,
+          "bytes": 69332,
           "cssWidth": 1140,
           "cssHeight": 642
         },
         "mobile-dark": {
           "width": 780,
-          "height": 1690,
-          "bytes": 27874,
+          "height": 854,
+          "bytes": 19378,
           "cssWidth": 390,
-          "cssHeight": 845
+          "cssHeight": 427
         },
         "mobile-light": {
           "width": 780,
-          "height": 1690,
-          "bytes": 26984,
+          "height": 854,
+          "bytes": 19052,
           "cssWidth": 390,
-          "cssHeight": 845
+          "cssHeight": 427
         }
       }
     },
@@ -244,30 +244,30 @@
       },
       "dimensions": {
         "desktop-dark": {
-          "width": 1710,
-          "height": 1110,
-          "bytes": 55862,
+          "width": 2280,
+          "height": 1480,
+          "bytes": 125616,
           "cssWidth": 1140,
           "cssHeight": 740
         },
         "desktop-light": {
-          "width": 1710,
-          "height": 1110,
-          "bytes": 55374,
+          "width": 2280,
+          "height": 1480,
+          "bytes": 130998,
           "cssWidth": 1140,
           "cssHeight": 740
         },
         "mobile-dark": {
           "width": 780,
           "height": 1680,
-          "bytes": 36154,
+          "bytes": 78278,
           "cssWidth": 390,
           "cssHeight": 840
         },
         "mobile-light": {
           "width": 780,
           "height": 1680,
-          "bytes": 36778,
+          "bytes": 80400,
           "cssWidth": 390,
           "cssHeight": 840
         }
@@ -288,30 +288,30 @@
       },
       "dimensions": {
         "desktop-dark": {
-          "width": 2160,
-          "height": 1230,
-          "bytes": 71324,
+          "width": 2880,
+          "height": 1640,
+          "bytes": 133446,
           "cssWidth": 1440,
           "cssHeight": 820
         },
         "desktop-light": {
-          "width": 2160,
-          "height": 1230,
-          "bytes": 77332,
+          "width": 2880,
+          "height": 1640,
+          "bytes": 146468,
           "cssWidth": 1440,
           "cssHeight": 820
         },
         "mobile-dark": {
           "width": 780,
           "height": 1624,
-          "bytes": 33514,
+          "bytes": 70878,
           "cssWidth": 390,
           "cssHeight": 812
         },
         "mobile-light": {
           "width": 780,
           "height": 1624,
-          "bytes": 35496,
+          "bytes": 76242,
           "cssWidth": 390,
           "cssHeight": 812
         }
@@ -322,52 +322,37 @@
       "route": "/Flow",
       "mode": "incident",
       "alt": "Live Flow event-type spine with a connected Live badge mapping publishers through event types to all eight subscribers across the last hour, highlighting the failing ErpEndpoint and OrderProcessEndpoint nodes.",
-      "mobileAlt": "Mobile view of the Live Flow page showing the connected Live SignalR badge, window and endpoint filters, and the publisher side of the event-type traffic map.",
+      "mobileAlt": null,
       "sentence": "The Flow view maps live traffic from publishers through event types to subscribers alongside the recent message feed.",
       "files": {
         "desktop-dark": "flow-desktop-dark.webp",
-        "desktop-light": "flow-desktop-light.webp",
-        "mobile-dark": "flow-mobile-dark.webp",
-        "mobile-light": "flow-mobile-light.webp"
+        "desktop-light": "flow-desktop-light.webp"
       },
       "dimensions": {
         "desktop-dark": {
-          "width": 1710,
-          "height": 1455,
-          "bytes": 71692,
+          "width": 2280,
+          "height": 1940,
+          "bytes": 130316,
           "cssWidth": 1140,
           "cssHeight": 970
         },
         "desktop-light": {
-          "width": 1710,
-          "height": 1455,
-          "bytes": 75300,
+          "width": 2280,
+          "height": 1940,
+          "bytes": 140592,
           "cssWidth": 1140,
           "cssHeight": 970
-        },
-        "mobile-dark": {
-          "width": 780,
-          "height": 1520,
-          "bytes": 16350,
-          "cssWidth": 390,
-          "cssHeight": 760
-        },
-        "mobile-light": {
-          "width": 780,
-          "height": 1520,
-          "bytes": 17008,
-          "cssWidth": 390,
-          "cssHeight": 760
         }
-      }
+      },
+      "mobileNote": "Omitted on narrow screens: the multi-column Flow spine needs horizontal space; pages fall back to another view on mobile."
     },
     {
       "id": "event-details-recovered",
-      "route": "/Message/Index/ErpEndpoint/52bd12da-e6c2-4d0b-879a-b55b607365ad/0",
+      "route": "/Message/Index/ErpEndpoint/ce083f5d-75c5-456e-9ed3-2e7c826849ff/0",
       "mode": "recovered",
-      "alt": "Recovered CrmAccountCreated event marked Completed with Blocked 0 and the Audit tab open, showing the resubmit audit entry recorded by Alex Wilber with its timestamp and command metadata.",
-      "mobileAlt": "Mobile view of the recovered CrmAccountCreated event marked Completed with Blocked 0 and the Audit tab showing the timestamp and resubmit audit type.",
-      "sentence": "After resubmission succeeds, the event settles as Completed with Blocked at zero and its Audit tab records the resubmit action with timestamp and metadata while Metrics retains the earlier failure.",
+      "alt": "Recovered CrmAccountCreated event marked Completed with Blocked 0 and the Flow tab open, tracing the original Event Request, the ERP timeout Error, Alex Wilber's Resubmit, the Resubmission, and the final Completed response.",
+      "mobileAlt": "Mobile view of the recovered CrmAccountCreated event marked Completed with Flow 5, Blocked 0, the masked JSON payload, and the green Completed timing card.",
+      "sentence": "After resubmission succeeds, the event settles as Completed with Blocked at zero and its Flow timeline records the request, error, resubmission, and completion while Metrics retains the earlier failure.",
       "files": {
         "desktop-dark": "event-details-recovered-desktop-dark.webp",
         "desktop-light": "event-details-recovered-desktop-light.webp",
@@ -376,32 +361,32 @@
       },
       "dimensions": {
         "desktop-dark": {
-          "width": 1710,
-          "height": 840,
-          "bytes": 22816,
+          "width": 2280,
+          "height": 1700,
+          "bytes": 117196,
           "cssWidth": 1140,
-          "cssHeight": 560
+          "cssHeight": 850
         },
         "desktop-light": {
-          "width": 1710,
-          "height": 840,
-          "bytes": 22864,
+          "width": 2280,
+          "height": 1700,
+          "bytes": 123236,
           "cssWidth": 1140,
-          "cssHeight": 560
+          "cssHeight": 850
         },
         "mobile-dark": {
           "width": 780,
-          "height": 1120,
-          "bytes": 15766,
+          "height": 1640,
+          "bytes": 65256,
           "cssWidth": 390,
-          "cssHeight": 560
+          "cssHeight": 820
         },
         "mobile-light": {
           "width": 780,
-          "height": 1120,
-          "bytes": 15690,
+          "height": 1640,
+          "bytes": 66800,
           "cssWidth": 390,
-          "cssHeight": 560
+          "cssHeight": 820
         }
       }
     }
