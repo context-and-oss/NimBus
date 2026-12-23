@@ -71,6 +71,47 @@ public class ErrorTextRedactionTests
         public string Name { get; set; }
     }
 
+    public class PatientImported : NimBus.Core.Events.Event
+    {
+        [Newtonsoft.Json.JsonIgnore]
+        public ImportDetails? Details { get; set; }
+    }
+
+    /// <summary>Two members share a JSON name, so the contract can't be resolved.</summary>
+    public class ImportDetails
+    {
+        [Newtonsoft.Json.JsonProperty("label")]
+        public string First { get; set; } = string.Empty;
+
+        [Newtonsoft.Json.JsonProperty("label")]
+        public string Second { get; set; } = string.Empty;
+    }
+
+    private sealed class ImportEndpoint : NimBus.Core.Endpoints.Endpoint
+    {
+        public ImportEndpoint() { Consumes<PatientImported>(); Consumes<PayloadSearchPolicyMaskedShapeTests.ExpandingGenericProperty>(); }
+    }
+
+    private sealed class ImportPlatform : NimBus.Core.Platform
+    {
+        public ImportPlatform() { AddEndpoint(new ImportEndpoint()); }
+    }
+
+    [TestMethod]
+    [DataRow(nameof(PatientImported))]
+    [DataRow(nameof(PayloadSearchPolicyMaskedShapeTests.ExpandingGenericProperty))]
+    public async Task A_contract_that_cannot_be_classified_has_its_text_checked_against_the_stored_payload(string eventTypeId)
+    {
+        var platform = new ImportPlatform();
+        var scrubber = new ErrorTextScrubber(new EventJsonMasker(platform), platform);
+        var unresolved = new ErrorTextSubject("ImportEndpoint", "evt-none", eventTypeId);
+
+        var values = await scrubber.ReadSensitiveValuesAsync(new InMemoryMessageStore(), [unresolved]);
+
+        Assert.IsNull(values[unresolved], "Not taken for a type without sensitive members: no stored payload, so not checked.");
+        Assert.AreEqual(ErrorTextScrubber.UnverifiedMarker, scrubber.ScrubText(ErrorText, values[unresolved]));
+    }
+
     private sealed class CrmEndpoint : NimBus.Core.Endpoints.Endpoint
     {
         public CrmEndpoint() { Consumes<PatientRegistered>(); Consumes<StockChanged>(); Consumes<PatientMoved>(); }

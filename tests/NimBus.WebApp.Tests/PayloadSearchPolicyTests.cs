@@ -11,6 +11,8 @@ using NimBus.Testing.Conformance;
 using NimBus.WebApp.Controllers.ApiContract;
 using Api = NimBus.WebApp.ManagementApi;
 using System.Reflection;
+using System.Runtime.Serialization;
+using Newtonsoft.Json;
 using NimBus.MessageStore.Abstractions;
 using EventFilter = NimBus.MessageStore.EventFilter;
 
@@ -104,6 +106,70 @@ public class PayloadSearchPolicyTests
         Assert.IsNull(PayloadSearchPolicy.GetNonSensitiveReceivedTypes(new EmptyReceiver()));
     }
 
+    [TestMethod]
+    [DataRow(typeof(JsonIgnoredEvent))]
+    [DataRow(typeof(IgnoreDataMemberEvent))]
+    [DataRow(typeof(OptInEvent))]
+    [DataRow(typeof(DataContractEvent))]
+    [DataRow(typeof(NonSerializedEvent))]
+    [DataRow(typeof(ShouldSerializeEvent))]
+    [DataRow(typeof(NestedJsonIgnoredEvent))]
+    public void Sensitive_member_that_is_no_longer_serialized_requires_pii(Type eventType)
+    {
+        var receiver = (Endpoint)Activator.CreateInstance(typeof(Receiver<>).MakeGenericType(eventType))!;
+
+        Assert.IsNull(PayloadSearchPolicy.GetNonSensitiveReceivedTypes(receiver));
+        Assert.IsFalse(PayloadSearchPolicy.IsNonSensitive(eventType), "Search and error text use one rule.");
+    }
+
+    [TestMethod]
+    public void Member_that_is_no_longer_serialized_and_not_sensitive_is_allowed()
+    {
+        CollectionAssert.AreEqual(new[] { nameof(IgnoredPublicEvent) },
+            PayloadSearchPolicy.GetNonSensitiveReceivedTypes(new Receiver<IgnoredPublicEvent>()));
+        Assert.IsTrue(PayloadSearchPolicy.IsNonSensitive(typeof(IgnoredPublicEvent)));
+    }
+
+    [TestMethod]
+    [DataRow(typeof(JsonIgnoredEvent))]
+    [DataRow(typeof(IgnoreDataMemberEvent))]
+    [DataRow(typeof(OptInEvent))]
+    [DataRow(typeof(DataContractEvent))]
+    [DataRow(typeof(ShouldSerializeEvent))]
+    public void Stored_value_of_a_sensitive_member_that_is_no_longer_serialized_is_masked(Type eventType)
+    {
+        var receiver = (Endpoint)Activator.CreateInstance(typeof(Receiver<>).MakeGenericType(eventType))!;
+        var masker = new EventJsonMasker(new SearchPlatform(receiver));
+
+        var masked = masker.Mask(eventType.Name, """{"Email":"alex@example.com"}""");
+
+        Assert.IsFalse(masked.Contains("alex@example.com", StringComparison.Ordinal), masked);
+    }
+
+    public class JsonIgnoredEvent : Event { [Sensitive, JsonIgnore] public string Email { get; set; } = ""; }
+    public class IgnoreDataMemberEvent : Event { [Sensitive, IgnoreDataMember] public string Email { get; set; } = ""; }
+    [JsonObject(MemberSerialization.OptIn)]
+    public class OptInEvent : Event
+    {
+        [JsonProperty] public string ContactId { get; set; } = "";
+        [Sensitive] public string Email { get; set; } = "";
+    }
+    [DataContract]
+    public class DataContractEvent : Event
+    {
+        [DataMember] public string ContactId { get; set; } = "";
+        [Sensitive] public string Email { get; set; } = "";
+    }
+#pragma warning disable CA1051 // [NonSerialized] applies to fields only.
+    public class NonSerializedEvent : Event { [NonSerialized] public PrivateEvent? Contact; }
+#pragma warning restore CA1051
+    public class ShouldSerializeEvent : Event
+    {
+        [Sensitive] public string Email { get; set; } = "";
+        public bool ShouldSerializeEmail() => false;
+    }
+    public class NestedJsonIgnoredEvent : Event { public JsonIgnoredEvent[] Contacts { get; set; } = []; }
+    public class IgnoredPublicEvent : Event { [JsonIgnore] public string Note { get; set; } = ""; }
     public class PublicEvent : Event { public string ContactId { get; set; } = ""; }
     public class PrivateEvent : Event { [Sensitive] public string Email { get; set; } = ""; }
     public class NestedEvent : Event { public PrivateEvent[] Contacts { get; set; } = []; }

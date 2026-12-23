@@ -30,9 +30,9 @@ public class SearchEventsAuditDataTests
     private PayloadSearchPolicyTests.SearchStore _recording = null!;
 
     private async Task<(ActionResult<Api.SearchResponse> Result, Endpoint Endpoint)> Search(
-        string? payload, bool sensitive = false, bool pii = true, bool reader = true)
+        string? payload, bool sensitive = false, bool pii = true, bool reader = true, Endpoint? receiver = null)
     {
-        Endpoint endpoint = sensitive ? new Receiver<PayloadSearchPolicyTests.PrivateEvent>() : new Receiver<PayloadSearchPolicyTests.PublicEvent>();
+        Endpoint endpoint = receiver ?? (sensitive ? new Receiver<PayloadSearchPolicyTests.PrivateEvent>() : new Receiver<PayloadSearchPolicyTests.PublicEvent>());
         var platform = new SearchPlatform(endpoint);
         _store = new InMemoryMessageStore();
         var trackingStore = DispatchProxy.Create<IMessageTrackingStore, PayloadSearchPolicyTests.SearchStore>();
@@ -102,6 +102,65 @@ public class SearchEventsAuditDataTests
         var (raw, filter, denied) = await SearchAuditRow(endpoint.Id);
         Assert.IsTrue(denied);
         AssertHashedOnly(raw, filter);
+    }
+
+    [TestMethod]
+    public async Task Reader_search_is_denied_and_audited_when_a_sensitive_member_is_no_longer_serialized()
+    {
+        var (result, endpoint) = await Search(Term, pii: false, receiver: new Receiver<PayloadSearchPolicyTests.JsonIgnoredEvent>());
+
+        Assert.IsInstanceOfType<ObjectResult>(result.Result);
+        Assert.AreEqual(403, ((ObjectResult)result.Result!).StatusCode);
+        Assert.IsNull(_recording.Filter, "The store is not searched.");
+        var (raw, filter, denied) = await SearchAuditRow(endpoint.Id);
+        Assert.IsTrue(denied);
+        AssertHashedOnly(raw, filter);
+    }
+
+    [TestMethod]
+    public Task Reader_search_is_denied_and_audited_when_a_contract_cannot_be_resolved()
+        => Reader_search_is_denied_and_audited(new Receiver<PayloadSearchPolicyMaskedShapeTests.ContractWithUnserializedMemberOfDuplicateJsonNames>());
+
+    [TestMethod]
+    public Task Reader_search_is_denied_and_audited_when_a_generic_member_expands_without_end()
+        => Reader_search_is_denied_and_audited(new Receiver<PayloadSearchPolicyMaskedShapeTests.ExpandingGenericProperty>());
+
+    private async Task Reader_search_is_denied_and_audited(Endpoint receiver)
+    {
+        var (result, endpoint) = await Search(Term, pii: false, receiver: receiver);
+
+        Assert.IsInstanceOfType<ObjectResult>(result.Result);
+        Assert.AreEqual(403, ((ObjectResult)result.Result!).StatusCode);
+        Assert.IsNull(_recording.Filter, "The store is not searched.");
+        var (raw, filter, denied) = await SearchAuditRow(endpoint.Id);
+        Assert.IsTrue(denied);
+        AssertHashedOnly(raw, filter);
+    }
+
+    [TestMethod]
+    public async Task PiiReader_search_is_answered_when_a_sensitive_member_is_no_longer_serialized()
+    {
+        var (result, endpoint) = await Search(Term, pii: true, receiver: new Receiver<PayloadSearchPolicyTests.JsonIgnoredEvent>());
+
+        Assert.IsNotNull(result.Value);
+        Assert.AreEqual(Term, _recording.Filter!.Payload);
+        Assert.AreEqual(0, _recording.Filter.EventTypeId!.Count, "A PiiReader's search is not narrowed to the catalog's types.");
+        var (_, _, denied) = await SearchAuditRow(endpoint.Id);
+        Assert.IsFalse(denied);
+    }
+
+    [TestMethod]
+    [DataRow("", true)]
+    [DataRow("   ", true)]
+    [DataRow("\t\r\n", true)]
+    [DataRow("   ", false)]
+    public async Task Blank_term_is_not_sent_to_the_store(string payload, bool pii)
+    {
+        var (result, _) = await Search(payload, sensitive: true, pii: pii);
+
+        Assert.IsNotNull(result.Value);
+        Assert.IsNull(_recording.Filter!.Payload);
+        Assert.AreEqual(0, _recording.Filter.EventTypeId!.Count, "Without a term the search is not narrowed.");
     }
 
     [TestMethod]
