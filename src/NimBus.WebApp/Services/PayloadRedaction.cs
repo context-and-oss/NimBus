@@ -1,7 +1,9 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using NimBus.Core;
 using NimBus.Core.Messages.PII;
 using NimBus.Extensions.IntegrationIntelligence.Evidence;
@@ -35,31 +37,45 @@ public class PayloadRedaction
     /// <param name="masker">Masks payloads and names their sensitive values.</param>
     /// <param name="platform">Spares event types without sensitive members the store read.</param>
     /// <param name="credentials">The failure evidence's redactor, with the keys an administrator added.</param>
-    public PayloadRedaction(IEventJsonMasker masker, IPlatform? platform = null, IntelligenceDataRedactor? credentials = null)
+    /// <param name="logger">Logs a text that is withheld because the search in it took too long.</param>
+    /// <param name="clock">Measures the time the texts of one call take.</param>
+    public PayloadRedaction(IEventJsonMasker masker, IPlatform? platform = null, IntelligenceDataRedactor? credentials = null,
+        ILogger<PayloadRedaction>? logger = null, TimeProvider? clock = null)
     {
         _masker = masker ?? NullEventJsonMasker.Instance;
-        _scrubber = new ErrorTextScrubber(_masker, platform, credentials);
+        _scrubber = new ErrorTextScrubber(_masker, platform, credentials, logger, clock);
+    }
+
+    // For one call: its texts share one time budget.
+    private PayloadRedaction(PayloadRedaction shared)
+    {
+        _masker = shared._masker;
+        _scrubber = shared._scrubber.ForCall();
     }
 
     /// <summary>Scrubs the events' error text and hand-off reasons and masks their payloads.</summary>
     public async Task RedactAsync(IReadOnlyCollection<Event> events, IMessageTrackingStore store)
     {
         var values = await _scrubber.ReadSensitiveValuesAsync(store, SubjectsToRead(events)).ConfigureAwait(false);
+        var call = new PayloadRedaction(this);
         foreach (var e in events)
         {
-            Scrub(e, values.GetValueOrDefault(Subject(e)));
+            call.Scrub(e, values.GetValueOrDefault(Subject(e)));
             var content = e.MessageContent?.EventContent;
             if (content != null && !string.IsNullOrEmpty(content.EventJson))
                 content.EventJson = _masker.Mask(content.EventTypeId, content.EventJson);
         }
+
+        // After every error text, which would otherwise be withheld when the reasons use up the time.
+        foreach (var e in events)
+            e.HandoffReason = call._scrubber.ScrubText(e.HandoffReason, values.GetValueOrDefault(Subject(e)));
     }
 
     /// <summary>Scrubs the messages' error text and hand-off reasons and masks their payloads.</summary>
     public async Task RedactAsync(IReadOnlyCollection<Message> messages, IMessageTrackingStore store)
     {
         var values = await _scrubber.ReadSensitiveValuesAsync(store, SubjectsToRead(messages)).ConfigureAwait(false);
-        foreach (var m in messages)
-            Redact(m, values.GetValueOrDefault(Subject(m)));
+        Redact(messages, values);
     }
 
     /// <summary>As <see cref="RedactAsync(IReadOnlyCollection{Message}, IMessageTrackingStore)"/>, for one event whose messages are already read.</summary>
@@ -67,8 +83,7 @@ public class PayloadRedaction
     {
         var values = SubjectsToRead(messages).Distinct()
             .ToDictionary(subject => subject, subject => _scrubber.SensitiveValues(subject, history));
-        foreach (var m in messages)
-            Redact(m, values.GetValueOrDefault(Subject(m)));
+        Redact(messages, values);
     }
 
     /// <summary>
@@ -88,11 +103,12 @@ public class PayloadRedaction
 
         var values = await _scrubber.ReadSensitiveValuesAsync(store,
             logs.SelectMany(log => new[] { Writer(log), log.Entry.From, log.Entry.To, endpointId }).Select(Under)).ConfigureAwait(false);
+        var call = new PayloadRedaction(this);
         foreach (var log in logs)
         {
             var entry = log.Entry;
             var written = values[Under(Writer(log))];
-            entry.Text = _scrubber.ScrubText(entry.Text, written is null ? null
+            entry.Text = call._scrubber.ScrubText(entry.Text, written is null ? null
                 : new[] { entry.From, entry.To, endpointId }.SelectMany(id => values[Under(id)] ?? []).Union(written).ToList());
             if (!string.IsNullOrEmpty(entry.Payload))
                 entry.Payload = _masker.Mask(entry.EventType, entry.Payload);
@@ -108,15 +124,23 @@ public class PayloadRedaction
     {
         var values = await _scrubber.ReadSensitiveValuesAsync(store,
             texts.Where(t => !string.IsNullOrWhiteSpace(t.Text)).Select(t => t.Subject), cancellationToken).ConfigureAwait(false);
-        return texts.Select(t => _scrubber.ScrubText(t.Text, values.GetValueOrDefault(t.Subject))).ToList();
+        var call = new PayloadRedaction(this);
+        return texts.Select(t => call._scrubber.ScrubText(t.Text, values.GetValueOrDefault(t.Subject))).ToList();
     }
 
-    private void Redact(Message m, IReadOnlyCollection<string>? values)
+    private void Redact(IReadOnlyCollection<Message> messages, IReadOnlyDictionary<ErrorTextSubject, IReadOnlyCollection<string>?> values)
     {
-        Scrub(m.ErrorContent, values);
-        m.HandoffReason = _scrubber.ScrubText(m.HandoffReason, values);
-        if (!string.IsNullOrEmpty(m.EventContent))
-            m.EventContent = _masker.Mask(m.EventTypeId, m.EventContent);
+        var call = new PayloadRedaction(this);
+        foreach (var m in messages)
+        {
+            call.Scrub(m.ErrorContent, values.GetValueOrDefault(Subject(m)));
+            if (!string.IsNullOrEmpty(m.EventContent))
+                m.EventContent = _masker.Mask(m.EventTypeId, m.EventContent);
+        }
+
+        // After every error text, as for the events.
+        foreach (var m in messages)
+            m.HandoffReason = call._scrubber.ScrubText(m.HandoffReason, values.GetValueOrDefault(Subject(m)));
     }
 
     private void Scrub(Event e, IReadOnlyCollection<string>? values)
@@ -124,7 +148,6 @@ public class PayloadRedaction
         e.DeadLetterReason = _scrubber.ScrubText(e.DeadLetterReason, values);
         e.DeadLetterErrorDescription = _scrubber.ScrubText(e.DeadLetterErrorDescription, values);
         e.Reason = _scrubber.ScrubText(e.Reason, values);
-        e.HandoffReason = _scrubber.ScrubText(e.HandoffReason, values);
         if (e.MessageContent?.ErrorContent is not { } error) return;
         error.ErrorText = _scrubber.ScrubText(error.ErrorText, values);
         error.ErrorType = _scrubber.ScrubText(error.ErrorType, values);
