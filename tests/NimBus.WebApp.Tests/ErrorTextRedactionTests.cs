@@ -185,14 +185,29 @@ public class ErrorTextRedactionTests
     }
 
     [TestMethod]
-    [DataRow("*")]
-    [DataRow("***")]
-    public void A_value_of_asterisks_leaves_the_masks_in_the_text_alone(string value)
+    [DataRow("Ann Lee Jones left", "*** left", "Ann Lee", "Lee Jones", DisplayName = "Two values that overlap")]
+    [DataRow("Ann Lee Jones left", "*** left", "Lee", "Ann Lee Jones", DisplayName = "A value inside another")]
+    [DataRow("anana left", "*** left", "ana", "q", DisplayName = "A value that overlaps itself")]
+    [DataRow("Pin **** for Ann", "Pin *** for ***", "****", "Ann", DisplayName = "A value of asterisks")]
+    [DataRow("*** paid 5 * 3 to Ann", "*** paid 5 *** 3 to ***", "*", "Ann", DisplayName = "A mask already in the text stays as it is")]
+    [DataRow("*** and Ann", "*** and ***", "***", "Ann", DisplayName = "A value that is the mask")]
+    public void Each_place_a_sensitive_value_takes_in_a_text_becomes_one_mask(string text, string expected, string value, string other)
     {
         var scrubber = new ErrorTextScrubber(NullEventJsonMasker.Instance, platform: null);
 
-        Assert.AreEqual("*** paid 5 * 3", scrubber.ScrubText("Jane Roe paid 5 * 3", [Secret, value, value]));
-        Assert.AreEqual("*** paid 5 * 3", Services.Approvals.ApprovalText.Scrub("Jane Roe paid 5 * 3", [Secret, value, value], 100));
+        Assert.AreEqual(expected, scrubber.ScrubText(text, [value, other, value]));
+        Assert.AreEqual(expected, scrubber.ScrubText(text, [other, value]));
+        Assert.AreEqual(expected + @" C:\x", scrubber.ScrubText(text + @" C:\x", [value, other]), "Text with a backslash is matched by pattern.");
+        Assert.AreEqual(expected, Services.Approvals.ApprovalText.Scrub(text, [value, other, value], 100));
+        Assert.AreEqual(expected, Services.Approvals.ApprovalText.Scrub(text, [other, value], 100));
+    }
+
+    [TestMethod]
+    public void A_value_that_overlaps_a_number_or_a_timestamp_becomes_one_mask_with_it()
+    {
+        var scrubber = new ErrorTextScrubber(NullEventJsonMasker.Instance, platform: null);
+
+        Assert.AreEqual("Paid *** at *** ok", scrubber.ScrubText("Paid Ann 12.50 at 2026-01-02T03:04:05Z Roe ok", ["Ann 12", "12.5", "05Z Roe", "\"2026-01-02T03:04:05Z\""]));
     }
 
     private const string AnyMarker = "[REDACTED:";

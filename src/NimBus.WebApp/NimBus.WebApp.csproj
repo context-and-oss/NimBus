@@ -16,6 +16,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\Shared\SensitiveText.cs" Link="Shared\SensitiveText.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Transitive from the OpenTelemetry/Azure stack at 2.55.0. Http.Resilience
          applies AddStandardResilienceHandler globally through ServiceDefaults, and
          Microsoft documents 2.63 and earlier as incompatible with it. Nothing here

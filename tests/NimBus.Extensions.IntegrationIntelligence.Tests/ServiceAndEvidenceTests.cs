@@ -173,14 +173,27 @@ public sealed class ServiceAndEvidenceTests
         StringAssert.Contains(input.EventPayloadJson, """{"buyer":{"Name":"***","Role":"buyer"}""", StringComparison.Ordinal);
     }
 
-    // The name twice, and a value of asterisks, which must not grow the masks already in the text.
+    [TestMethod]
+    [DataRow("Ann Lee Jones left", "*** left", DisplayName = "Two values that overlap")]
+    [DataRow("Pin **** used", "Pin *** used", DisplayName = "A value of asterisks")]
+    [DataRow("Pin *** used", "Pin *** used", DisplayName = "A mask already in the text")]
+    public void Each_place_a_sensitive_value_takes_in_a_text_becomes_one_mask(string text, string expected)
+    {
+        var fixture = new ServiceFixture(masker: new Core.Messages.PII.EventJsonMasker(new ShopPlatform()));
+        var row = Failure(fixture.Source.Message, DateTime.UtcNow, "Ann Lee");
+        row.MessageContent!.EventContent!.EventJson = """{"Contacts":{"a":{"Name":"Ann Lee"},"b":{"Name":"Lee Jones"},"c":{"Name":"****"}}}""";
+
+        Assert.AreEqual(expected, fixture.Evidence.ScrubAgentText(row, text, 200));
+    }
+
+    // The name twice.
     private static MessageEntity Failure(MessageEntity row, DateTime at, string name)
     {
         row.EventTypeId = nameof(OrderPlaced);
         row.EnqueuedTimeUtc = at;
         row.MessageContent = new()
         {
-            EventContent = new() { EventJson = """{"Contacts":{"buyer":{"Name":"NAME","Role":"buyer"},"owner":{"Name":"NAME","Role":"owner"},"none":{"Name":"*","Role":"none"}}}""".Replace("NAME", name, StringComparison.Ordinal) },
+            EventContent = new() { EventJson = """{"Contacts":{"buyer":{"Name":"NAME","Role":"buyer"},"owner":{"Name":"NAME","Role":"owner"}}}""".Replace("NAME", name, StringComparison.Ordinal) },
             ErrorContent = new() { ErrorType = "SaveException", ErrorText = $"{name} has no address, 5 * 3", ExceptionStackTrace = $"   at Crm.Handler.Save({name}) in Handler.cs:line 42" },
         };
         return row;

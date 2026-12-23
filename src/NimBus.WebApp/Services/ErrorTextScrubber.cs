@@ -12,6 +12,7 @@ using NimBus.Core.Messages.PII;
 using NimBus.Extensions.IntegrationIntelligence.Evidence;
 using NimBus.MessageStore;
 using NimBus.MessageStore.Abstractions;
+using NimBus.Text;
 using NimBus.WebApp.Services.Operations;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -258,51 +259,49 @@ internal sealed class ErrorTextScrubber
         }
     }
 
-    // Texts first, since they can contain a timestamp or a number, and digits last, since they can be
-    // part of one. 12.50 and 12.5, or 0.00001 and 1E-05, are one value, and the masker reports a
-    // timestamp as a quoted JSON literal in its own spelling, so those two are compared by value.
+    // 12.50 and 12.5, or 0.00001 and 1E-05, are one value, and the masker reports a timestamp as a quoted
+    // JSON literal in its own spelling, so those two are compared by value; a number also as it is spelled.
     private static string Replace(string text, IReadOnlyCollection<string> values)
-    {
-        text = ReplaceSpellings(text, values.Where(value => Number(value) is null && Timestamp(value) is null));
-        text = ReplaceTimestamps(text, values);
-        text = ReplaceNumbers(text, values);
-        return ReplaceSpellings(text, values.Where(value => Number(value) is not null));
-    }
+        => SensitiveText.Replace(text, Spellings(text, values.Where(value => Timestamp(value) is null))
+            .Concat(Timestamps(text, values)).Concat(Numbers(text, values)));
 
-    private static string ReplaceTimestamps(string text, IEnumerable<string> values)
+    private static IEnumerable<(int Start, int Length)> Timestamps(string text, IEnumerable<string> values)
     {
         var parsed = values.Select(Timestamp).OfType<DateTimeOffset>().ToHashSet();
-        return parsed.Count == 0 ? text : TimestampPattern.Replace(text,
-            match => Timestamp(match.Value) is { } found && parsed.Contains(found) ? EventJsonMasker.DefaultRedactToken : match.Value);
+        return parsed.Count == 0 ? [] : TimestampPattern.Matches(text)
+            .Where(match => Timestamp(match.Value) is { } found && parsed.Contains(found)).Select(match => (match.Index, match.Length));
     }
 
     // Two whole numbers are compared exactly: a double can't tell 9007199254740993 from 9007199254740992.
     // With a fraction or an exponent on either side they are compared as doubles, since reading the
     // payload has already rounded such a value to one.
-    private static string ReplaceNumbers(string text, IReadOnlyCollection<string> values)
+    private static IEnumerable<(int Start, int Length)> Numbers(string text, IReadOnlyCollection<string> values)
     {
         var all = values.Select(Number).OfType<double>().ToHashSet();
-        if (all.Count == 0) return text;
+        if (all.Count == 0) return [];
         var whole = values.Select(WholeNumber).OfType<decimal>().ToHashSet();
         var rounded = values.Where(value => WholeNumber(value) is null).Select(Number).OfType<double>().ToHashSet();
-        return NumberPattern.Replace(text, match => Number(match.Value) is { } number
-            && (WholeNumber(match.Value) is { } exact ? whole.Contains(exact) || rounded.Contains(number) : all.Contains(number))
-                ? EventJsonMasker.DefaultRedactToken : match.Value);
+        return NumberPattern.Matches(text).Where(match => Number(match.Value) is { } number
+            && (WholeNumber(match.Value) is { } exact ? whole.Contains(exact) || rounded.Contains(number) : all.Contains(number)))
+            .Select(match => (match.Index, match.Length));
     }
 
-    // Longest first, so a value that contains another is replaced whole. Text often quotes a payload as
-    // JSON, and an envelope holds it as JSON in a JSON string, so escaped spellings are matched too.
-    // A value of only asterisks looks like a mask already; replacing it would grow the masks in the text.
-    private static string ReplaceSpellings(string text, IEnumerable<string> values)
+    // Text often quotes a payload as JSON, and an envelope holds it as JSON in a JSON string, so escaped
+    // spellings are matched too.
+    private static IEnumerable<(int Start, int Length)> Spellings(string text, IEnumerable<string> values)
     {
-        foreach (var value in values.Where(value => !string.IsNullOrWhiteSpace(value) && value.Trim('*').Length > 0).Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length))
+        foreach (var value in values.Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.Ordinal))
         {
-            text = text.Contains('\\', StringComparison.Ordinal)
-                ? Regex.Replace(text, string.Concat(value.Select(AnySpelling)), EventJsonMasker.DefaultRedactToken, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100))
-                : text.Replace(value, EventJsonMasker.DefaultRedactToken, StringComparison.Ordinal);
-        }
+            if (!text.Contains('\\', StringComparison.Ordinal))
+            {
+                foreach (var place in SensitiveText.Occurrences(text, value)) yield return place;
+                continue;
+            }
 
-        return text;
+            var spelling = new Regex(string.Concat(value.Select(AnySpelling)), RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+            for (var match = spelling.Match(text); match.Success; match = spelling.Match(text, match.Index + 1))
+                yield return (match.Index, match.Length);
+        }
     }
 
     // The character as it is, or escaped as \n, \/, \' or \u000A, with as many backslashes as the nesting gave it.
