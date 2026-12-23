@@ -206,7 +206,8 @@ Skip this subsection if you only update packages and run `nb deploy apps`.
   threshold overrides, `--sql-mode external` with `NIMBUS_SQL_CONNECTION_STRING`, `--sql-server-name`,
   and alert mail and webhook options with their secrets (`NIMBUS_ALERT_MAIL_SMTP_PASSWORD`,
   `NIMBUS_ALERT_WEBHOOK_SIGNING_KEY`; pass `--alert-mail-include-error-text false` with SMTP options to
-  keep error text off during upgrade/rollback). With Aspire, keep them in `AdditionalArguments`.
+  keep error text off during upgrade/rollback). With Aspire, keep extra CLI options in
+  `AdditionalArguments` and set the secrets as environment variables where `aspire deploy` runs.
 - **Record first:** note the Resolver's app settings and both plan sizes. If you export settings to a
   file, keep it outside the repo and shared folders (it contains secrets) and delete it afterwards.
 - **What `nb` checks on the first run (in order):**
