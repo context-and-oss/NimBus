@@ -73,8 +73,9 @@ public sealed partial class AccessControlSnapshotProvider : IAccessControlSnapsh
     /// <summary>Default per-store-call timeout for fresh fail-closed ACL loads.</summary>
     public static readonly TimeSpan DefaultFreshReadTimeout = TimeSpan.FromSeconds(10);
 
-    private const string FailureEffect = "the caller of a fresh read gets no stored roles, "
-        + "and the list that other requests use is unchanged";
+    private const string FailureEffect = "unless a retry succeeds, a fresh read gives its caller no stored roles "
+        + "and leaves the cached list as it is, and an ordinary read keeps the list read last, or gives no stored roles "
+        + "if there is none or access was changed on this instance since";
 
     private readonly IAccessControlStore _store;
     private readonly ILogger<AccessControlSnapshotProvider> _logger;

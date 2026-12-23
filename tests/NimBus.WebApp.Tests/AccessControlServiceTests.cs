@@ -498,16 +498,34 @@ public class AccessControlServiceTests
         using var provider = CreateProvider(store, clock);
         await provider.GetSnapshotAsync();
 
-        using var block = new BlockedRead(store);
-        var first = Task.Run(() => FreshAsync());
-        await block.Started.WaitAsync(Guard);
-        var second = lockHeld ? FreshAsync() : null;
-        clock.Advance(AccessControlSnapshotProvider.DefaultFreshReadTimeout);
-        if (second is not null)
-            Assert.IsFalse(await second.WaitAsync(Guard));
-        store.Fail = true;
-        block.Release();
-        Assert.IsFalse(await first.WaitAsync(Guard));
+        if (lockHeld)
+        {
+            using var block = new BlockedRead(store);
+            var holder = Task.Run(() => FreshAsync());
+            await block.Started.WaitAsync(Guard);
+            var waiting = FreshAsync();
+            clock.Advance(AccessControlSnapshotProvider.DefaultFreshReadTimeout);
+            Assert.IsFalse(await waiting.WaitAsync(Guard));
+            store.Fail = true;
+            block.Release();
+            Assert.IsFalse(await holder.WaitAsync(Guard));
+        }
+        else
+        {
+            var pause = store.PauseNextSiteRead();
+            try
+            {
+                var check = FreshAsync();
+                await pause.Started.WaitAsync(Guard);
+                clock.Advance(AccessControlSnapshotProvider.DefaultFreshReadTimeout);
+                Assert.IsFalse(await check.WaitAsync(Guard), "The check is refused while the store still has not answered.");
+                store.Fail = true;
+            }
+            finally
+            {
+                pause.Release();
+            }
+        }
 
         // The list was read at 0 s and it is 10 s now: it is used without a read until 45 s.
         clock.Advance(TimeSpan.FromSeconds(34));
@@ -963,7 +981,7 @@ public class AccessControlServiceTests
         Assert.IsFalse(entry.Message.Contains(UserEmail, StringComparison.OrdinalIgnoreCase), entry.Message);
         StringAssert.EndsWith(
             entry.Message,
-            "; the caller of a fresh read gets no stored roles, and the list that other requests use is unchanged",
+            FailureEffect,
             StringComparison.Ordinal);
     }
 
@@ -1006,7 +1024,7 @@ public class AccessControlServiceTests
             StringAssert.Contains(entry.Message, expected, StringComparison.Ordinal);
             StringAssert.EndsWith(
                 entry.Message,
-                "; the caller of a fresh read gets no stored roles, and the list that other requests use is unchanged",
+                FailureEffect,
                 StringComparison.Ordinal);
         }
     }
@@ -1109,6 +1127,10 @@ public class AccessControlServiceTests
 
     private static readonly TimeSpan Guard = TimeSpan.FromSeconds(10);
 
+    private const string FailureEffect = "; unless a retry succeeds, a fresh read gives its caller no stored roles "
+        + "and leaves the cached list as it is, and an ordinary read keeps the list read last, or gives no stored roles "
+        + "if there is none or access was changed on this instance since";
+
     private static AccessControlSnapshotProvider CreateProvider(
         IAccessControlStore store, TimeProvider clock, ILogger<AccessControlSnapshotProvider>? logger = null)
         => new(
@@ -1164,17 +1186,27 @@ public class AccessControlServiceTests
     {
         private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly ManualResetEventSlim _released = new();
+        private volatile bool _guardRanOut;
 
         public BlockedRead(FaultableStore store) => store.OnSiteRead = () =>
         {
             store.OnSiteRead = null;
             _started.TrySetResult();
-            _released.Wait(Guard);
+            if (!_released.Wait(Guard))
+            {
+                _guardRanOut = true;
+                throw new TimeoutException("The blocked read was not released in time.");
+            }
         };
 
         public Task Started => _started.Task;
 
-        public void Release() => _released.Set();
+        // The provider handles the exception above like any failed read, so the test has to fail here.
+        public void Release()
+        {
+            Assert.IsFalse(_guardRanOut, "The blocked read went on before it was released.");
+            _released.Set();
+        }
 
         public void Dispose() => _released.Dispose();
     }

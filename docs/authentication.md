@@ -330,12 +330,13 @@ container `accesscontrol` / SQL table `AccessControl`) and take effect
 immediately on the mutating instance (≤45s elsewhere).
 
 While the access store cannot be read, an instance keeps using the list it read last for ordinary
-requests. Live-update connections, and operator actions that check the role with a fresh read (such
+requests, unless access was changed on this instance since; then stored roles are refused until a
+read succeeds. Live-update connections, and operator actions that check the role with a fresh read (such
 as resubmit, skip, report and approval decisions), are refused for stored roles during that time. A
 change made on another instance reaches it with its next successful read. Each failed read logs the
 warning `Access-control list could not be read` with the read path (`ordinary` or `fresh`), whether
-it was a store error or a timeout, the exception type and, where available, the Cosmos DB status
-code or SQL Server error number.
+it was a store error or a timeout, the exception type (a timeout before the read started has none)
+and, where available, the Cosmos DB status code or SQL Server error number.
 
 Searching an endpoint's events by payload text requires PII Reader, unless every event contract the
 endpoint receives is verified to have no `[Sensitive]` member. A sensitive member counts even when it
