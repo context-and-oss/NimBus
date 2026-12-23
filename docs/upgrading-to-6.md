@@ -9,18 +9,19 @@ and tightens who may do what in the WebApp. Topology and message format stay as 
 
 ## Who has to do what, at a glance
 
-The last column is the number of the [search](#find-out-whether-you-are-affected) that finds it.
+The last column has the number of the [search](#find-out-whether-you-are-affected) that finds it, and the
+hits that need no change.
 
-| Change | Affects | If you do nothing | Search |
+| Change | Affects | If you do nothing | Search, and hits to ignore |
 |---|---|---|---|
-| [The unversioned `/api/…` routes are gone](#rest-api-only-apiv1) | Scripts, monitors, gateway rules, Event Grid subscriptions, agent hosts | The call gets 404 | 1, 2 |
-| [The extension packages moved their routes](#hosts-of-the-identity-and-integration-intelligence-packages) | Your own apps that host Identity or Integration Intelligence | Their clients don't find the route | 3 |
-| [Deprecated members are removed](#removed-members) | Code that uses or implements them | The build fails | 4–8 |
-| [Store interfaces changed](#custom-stores-and-test-stores) | Custom message stores, some tests | The build fails, or a test sees other data | 8 |
+| [The unversioned `/api/…` routes are gone](#rest-api-only-apiv1) | Scripts, monitors, gateway rules, Event Grid subscriptions, agent hosts | The call gets 404 | 1, 2. Ignore other systems' addresses, such as your own `/api/admin` |
+| [The extension packages moved their routes](#hosts-of-the-identity-and-integration-intelligence-packages) | Your own apps that host Identity or Integration Intelligence | Their clients don't find the route | 3. Ignore an extension that is switched off; it serves no routes |
+| [Deprecated members are removed](#removed-members) | Code that uses or implements them | The build fails | 4–8. Ignore: 4, `DeferredSequenceNumbers` in stored JSON; 5, calls with `from` and `to`; 6, triggers that also pass `ServiceBusMessageActions` on; 7, the call without a type argument that has a name only or a port second |
+| [Store interfaces changed](#custom-stores-and-test-stores) | Custom message stores, some tests | The build fails, or behavior differs | 8. Ignore code that takes a store and calls none of the three heartbeat methods |
 | [A SQL Server script is new](#sql-server-script-0039) | Hosts that only verify the schema | The host does not start | 9 |
 | [`SessionIdleTimeout` is 1 s, was 30 s](#sessionidletimeout-is-1-s) | Every Worker that does not set it | More throughput, more session accepts | 10 |
-| [Two Bicep parameters are removed](#bicep-parameters-apikey-and-instrumentationkey) | Your own Bicep call, an old `nb` | The deployment fails | 11 |
-| [Each app names its endpoint in the AppHost](#aspire-each-app-names-its-endpoint) | AppHosts deployed with `aspire deploy` | Publish and deploy stop with an error | 12 |
+| [Two Bicep parameters are removed](#bicep-parameters-apikey-and-instrumentationkey) | Your own Bicep call, an old `nb` | The deployment fails | 11. Ignore the `instrumentationKey` output of Application Insights, and its use |
+| [Each app names its endpoint in the AppHost](#aspire-each-app-names-its-endpoint) | AppHosts deployed with `aspire deploy` | Publish and deploy stop with an error | 12. Ignore references to other resources |
 | [`Environment` decides who may purge](#set-environment-in-production) | Every installation; the default is `dev` | A production named `dev` gets development rules | 13 |
 | [Roles, error text, agents](#roles-and-settings-that-behave-differently) | WebApp users, agents, API clients | 403, or a placeholder instead of text | – |
 
@@ -29,11 +30,13 @@ The last column is the number of the [search](#find-out-whether-you-are-affected
 - **From 5.15.0:** this page is written for this step. No infrastructure or topology change is needed.
 - **From an older 5.x:** first do the actions of every release you skip; read the *Compatibility*
   section of each in the [release history](https://github.com/context-and-oss/NimBus/releases). Then do
-  step 2 below, which brings the infrastructure and the topology up to date. Without it a Cosmos DB
-  installation from before 5.5.0 lacks the container for alert rules, one from before 5.8.0 the
-  container for approval requests, and the apps cannot create them. If you can, go to 5.15.0 first and
-  check that it runs.
+  step 2 below. Without it a Cosmos DB installation from before 5.5.0 lacks the container for alert
+  rules, one from before 5.8.0 the container for approval requests, and apps that use a managed identity
+  cannot create them. If you can, go to 5.15.0 first and check that it runs.
 - **A WebApp older than 4.12.0** does not serve `/api/v1`. Bring it to 5.15.0 first.
+- **Did you ever run a version before 4.0.0?** Look at `legacyDeferredCount` in the session state of your
+  sessions. It counts messages from that time that NimBus no longer processes. Decide what happens to them
+  before you clear any state; the purge commands of `nb` remove them without processing them.
 - **Write down** how you deploy: solution id, environment name, resource group, storage provider, and
   the package, version and feed of your platform catalog. You need all of them below.
 
@@ -59,34 +62,22 @@ git grep -nw 'ServiceBusSessionMessageActions'
 # 7 emulator in an AppHost
 git grep -nw 'AddNimBusServiceBusEmulator'
 # 8 stores, adapters, controllers of your own
-git grep -nwE 'INimBusMessageStore|IMetricsStore|IEndpointMetadataStore|IResponseService|IServiceBusAdapter|ISubscriberClient|AccountController|InMemoryMessageStore|SetHeartbeat|SweepTimedOutHeartbeats'
+git grep -nwE 'INimBusMessageStore|IMetricsStore|IEndpointMetadataStore|IResponseService|IServiceBusAdapter|ISubscriberClient|AccountController|InMemoryMessageStore|SetHeartbeat|SweepTimedOutHeartbeats|EnableHeartbeatOnEndpoint'
 # 9 SQL Server store and schema verification
 git grep -nwE 'AddSqlServerMessageStore|VerifyOnly'
 # 10 receivers
 git grep -nwE 'AddNimBusReceiver|NimBusReceiverOptions|NimBusReceiverHostedService|SessionIdleTimeout'
 # 11 Bicep parameters
 git grep -nwE 'apiKey|instrumentationKey' -- '*.bicep' '*.bicepparam' '*.json' '*.yml' '*.yaml' '*.ps1' '*.sh'
-# 12 AppHost endpoints, Service Bus, health checks, handoff clients
-git grep -nE '\.AddEndpoint\(|WithReference\(nimbus|WithServiceBus|AddServiceBusHealthCheck|AddNimBusHandoffClient'
+# 12 AppHost, health checks, handoff clients
+git grep -nwE 'AddNimBus|AddEndpoint|WithReference|WithServiceBus|WithAzureDeployment|AddServiceBusHealthCheck|AddNimBusHandoffClient|NIMBUS_TOOL_VERSION|NIMBUS_CLI_PATH'
 # 13 environment name
-git grep -nE '(^|[^A-Za-z])Environment[^A-Za-z]{0,3}[:=]|param environment|environment=|--environment'
+git grep -nE '(^|[^A-Za-z])Environment[^A-Za-z]{0,3}[:=]|WithEnvironment\(.Environment.,|Deployment(:|__)Environment|param environment|environment=|--environment'
 ```
 
-A hit is a place to look at, not yet a problem. These hits need no change:
-
-- **1:** another system's address, such as your own API with an `/api/admin` route.
-- **3:** an extension that is registered but switched off serves no routes.
-- **4:** `DeferredSequenceNumbers` in stored JSON; that member keeps its name.
-- **5:** a call with `from` and `to`.
-- **6:** a trigger that also takes `ServiceBusMessageActions` and passes both on.
-- **7:** a call with a name only, or with a port as second argument.
-- **8:** code that only calls a store or takes it in a constructor.
-- **11:** the `instrumentationKey` output of the Application Insights template; other products' keys.
-
-**What a search cannot show:** a route that is built from parts, such as `baseUrl + "/api"`, a value that
-comes from a pipeline variable or a portal, and an AppHost variable that is not called `nimbus`. So no
-hit is a good sign, not a proof. The compiler finds every use of a removed member; for the rest, use the
-next section.
+**What a search cannot show:** a route that is built from parts, such as `baseUrl + "/api"`, and a value
+that comes from a pipeline variable or a portal. So no hit is a good sign, not a proof. The compiler finds
+every use of a removed member; for the rest, use the next section.
 
 ### Outside a repository
 
@@ -105,7 +96,7 @@ next section.
 - **Gateway rules** in Application Gateway, Front Door, API Management or a firewall can match on
   the path. Look for `/api/`.
 - **Event Grid subscriptions** that call the WebApp, or something in front of it, are always made by
-  hand; NimBus creates none. List them for every subscription and region you use:
+  hand; NimBus creates none. List them for every subscription and region you use, and for `global`:
 
   ```bash
   az eventgrid event-subscription list --location <region> \
@@ -129,8 +120,8 @@ WebApp last. Replace the values in the commands with your own.
    ```
 
 2. **Update infrastructure and topology, if you last applied them with a version before 5.15.0**, also when
-   the apps are newer. Pass every option you passed before. This also creates the missing Cosmos DB containers. If the production is named `dev`,
-   [correct `Environment`](#set-environment-in-production) right after the first command.
+   the apps are newer. Pass every option you passed before. A topology from before 5.9.0 needs it: its
+   forwarding rules changed.
 
    ```bash
    nb infra apply --solution-id acme --environment prod --resource-group rg-acme-prod --storage-provider cosmos
@@ -138,6 +129,15 @@ WebApp last. Replace the values in the commands with your own.
      --storage-provider cosmos --platform-package Acme.Contracts@1.4.0 --platform-feed <feed>
    ```
 
+   - **Is production deployed as `dev` or `development`?** Run the first command with
+     [this script](#set-environment-in-production).
+   - **Settings that get lost:** every `nb infra apply`, `nb setup` and `aspire deploy` removes
+     `EventGrid__WebhookKey` from the WebApp and the Resolver, and `NimBus__Flow__WebAppUrl` from the
+     Resolver. If you have set them, note them before and put them back after it; without them there are no
+     live notifications.
+   - **The right target:** check the subscription with `az account show` and unset
+     `AzureServiceBus_ConnectionString`. If it is set, `nb topology apply` uses that namespace, ignores the
+     resource group and creates no Cosmos DB containers.
 3. **SQL Server with `VerifyOnly` in any host: [apply the new script](#sql-server-script-0039)** before you
    start the first 6.0.0 host.
 4. **Move scripts, monitors, gateway rules and [Event Grid subscriptions](#event-grid) to `/api/v1`.**
@@ -156,16 +156,16 @@ WebApp last. Replace the values in the commands with your own.
    ```
 
    **Always pass `--platform-package` if you have your own catalog.** Without it, `nb` deploys the WebApp
-   with the built-in catalog and clears the `NimBus__PlatformType` and `NimBus__PlatformAssembly`
-   settings; the WebApp then neither lists your endpoints nor knows which of your fields are sensitive.
+   with the built-in catalog, which neither lists your endpoints nor knows which of your fields are
+   sensitive. Add `--platform <type>` if the package has more than one catalog.
    *Check:* the Endpoints page lists your endpoints, and a new message appears.
 9. Reload open browser tabs and go through [After the upgrade](#after-the-upgrade).
 
 **With `aspire deploy`:** do steps 3 and 4 first, then name every app's endpoint, update the packages and
-deploy. Set `PlatformPackage` in `WithAzureDeployment`; without it the same catalog problem occurs. The
-`nb` version follows the `Akaule.NimBus.AspireHosting` package, unless `NIMBUS_TOOL_VERSION` or
-`NIMBUS_CLI_PATH` says otherwise. One run upgrades Resolver and WebApp *before* your own apps, unless
-`SkipPlatformDeploy` is set. A 5.x agent host in the same AppHost gets 404 until its own step is done.
+deploy. Your catalog goes along; the settings named in step 2 get lost here too. The `nb` version is the `version` argument of `AddNimBus`, else
+`NIMBUS_TOOL_VERSION`, else that of the `Akaule.NimBus.AspireHosting` package; `NIMBUS_CLI_PATH` replaces
+the tool. One run upgrades Resolver and WebApp *before* your own apps, so a 5.x agent host in the same
+AppHost gets 404 until its own step is done. With `SkipPlatformDeploy`, do steps 2 and 8 yourself first.
 
 ### When only half is upgraded
 
@@ -173,8 +173,8 @@ deploy. Set `PlatformPackage` in `WithAzureDeployment`; without it the same cata
 |---|---|
 | 5.15.0 and 6.0.0 adapters and Resolver together | They exchange messages; format and topology are the same |
 | 6.0.0 agent host or Resolver, WebApp 4.12.0 to 5.x | Works; that WebApp serves `/api/v1` |
-| 6.0.0 agent host, WebApp before 4.12.0 | The agent cannot subscribe, receive, publish or settle |
-| 5.x agent host, 6.0.0 WebApp | The same. Its events stay pending handoffs until the host is upgraded. An event that was in work when the WebApp changed is handled again and can publish its results twice |
+| 6.0.0 agent host, WebApp before 4.12.0 | The agent cannot subscribe, define its event types, receive, publish or settle |
+| 5.x agent host, 6.0.0 WebApp | The same. Its events stay pending handoffs until the host is upgraded. An event that was in work when the WebApp changed may be handled again and publish its results twice |
 | Resolver 5.x with WebApp 6.0.0, or 6.0.0 with one before 4.12.0 | Messages are handled; live notifications to the WebApp are not delivered |
 
 Without live notifications the Flow page and the Monitor wall still refresh on their own. The
@@ -184,8 +184,12 @@ Heartbeat page and the health cards keep old values until the page is reloaded.
 
 1. Deploy the WebApp of 5.15.0 first, because 5.x agents and scripts may still need the old routes. Use
    `nb` 5.15.0, which deploys its own version, with the same command as in step 8 and `--only webapp`.
-2. Then deploy the Resolver with `--only resolver`.
-3. Adapters, agent hosts and scripts that are already upgraded can stay; they work with 5.15.0.
+   `nb deploy apps` takes a catalog only as a package. If yours comes from a local assembly, package it, or
+   run `aspire deploy` or `nb setup` as before the upgrade, with 5.15.0.
+2. Then deploy the Resolver with `--only resolver`, and reload open browser tabs.
+3. Adapters, agent hosts and scripts that are already upgraded can stay, unless they use the new agent
+   tools or `readConfiguration`. 5.15.0 does not know them and can drop the switch from the saved policy, so
+   check it when you upgrade again.
 
 Leave the database as it is: 5.15.0 works with the new column, also with `VerifyOnly`. Do not delete
 [old role assignments](#after-the-upgrade) before you are sure that you stay on 6.0.0.
@@ -205,10 +209,8 @@ authentication and answer stay the same.
 **A missed caller** gets a 404 problem document with the detail `The REST API is served under /api/v1.
 The unversioned /api routes were removed in NimBus 6.0.0.`
 
-| Caller | Change |
-|---|---|
-| Agent host | Upgrade `Akaule.NimBus.Agents` to 6.0.0; the package has the new addresses |
-| Resolver | Deploy 6.0.0; `NimBus:Flow:WebAppUrl` stays the base address, without a path |
+The packages of 6.0.0 have the new addresses, so agent hosts and the Resolver need no setting changed.
+`NimBus:Flow:WebAppUrl` stays the base address, without a path.
 
 A 5.x agent host logs `Agent loop iteration failed (consecutive errors: …)` as Error, with
 `agent API -> 404` in the exception. A 5.x Resolver logs `WebApp storage-hook … returned …` only at
@@ -224,11 +226,13 @@ validates an address before it delivers to it, and the WebApp does not return th
 
 - If a function, a Logic App or a gateway forwards the events, change the address there. The
   subscription itself stays.
-- A subscription that calls the WebApp directly needs
+- A subscription that calls the WebApp directly and uses the Event Grid schema needs
   [manual validation](https://learn.microsoft.com/en-us/azure/event-grid/end-point-validation-event-grid-events-schema):
-  someone opens the `validationUrl` from the validation event within 10 minutes. The WebApp accepts that
-  event but does not log it. If you cannot get the address, put a forwarder in between that answers the
-  validation.
+  someone opens the `validationUrl` from the validation event within 10 minutes. The WebApp does not log
+  that event, so put a forwarder in between that shows it or answers the validation.
+- With the CloudEvents schema, Event Grid
+  [asks with an `OPTIONS` request](https://learn.microsoft.com/en-us/azure/event-grid/end-point-validation-cloud-events-schema)
+  instead. The WebApp does not answer it, so you need the forwarder.
 
 Create the new subscription next to the old one. Delete the old one when the new one shows the
 provisioning state `Succeeded` and successful deliveries.
@@ -311,7 +315,7 @@ These changes give no compile error:
   `GetFailedEventsAcrossEndpoints` to change the error groups must override `GetFailedEventErrors` too.
 - **`SetHeartbeat` and `SweepTimedOutHeartbeats` of the Cosmos DB store** throw
   `StorageProviderTransientException` when all attempts lose to concurrent writes, no longer
-  `CosmosException`.
+  `CosmosException`. `EnableHeartbeatOnEndpoint` can still throw `CosmosException` then.
 
 ### SQL Server script `0039`
 
@@ -394,13 +398,14 @@ platform catalog:
 ```
 
 `.WithReference(nimbus, o => o.Endpoint("BillingEndpoint"))` does the same for a resource you added
-yourself. Call `Endpoint` once for each endpoint when an app hosts several.
+yourself. Call `Endpoint` once for each endpoint when an app hosts several, and keep an existing
+`.Database()`: `o => o.Endpoint("BillingEndpoint").Database()`.
 
-**A missed app** stops `aspire publish` and `aspire deploy` with `'billing' does not say which NimBus
+**A missed app** in a stack with Azure Service Bus stops `aspire publish` and `aspire deploy` with `'billing' does not say which NimBus
 endpoint it hosts`. `aspire run` works without it. Also check:
 
-- **The id:** at most 44 letters, digits, `.`, `-` or `_`, starting and ending with a letter or digit, and
-  not `Resolver`, `Deferred` or `DeferredProcessor`. Another value throws `ArgumentException`.
+- **The id:** at most 44 characters from `A–Z`, `a–z`, `0–9`, `.`, `-` and `_`, starting and ending with a
+  letter or digit, and not `Resolver`, `Deferred` or `DeferredProcessor` in any casing. Another value throws `ArgumentException`.
 - **`WithServiceBus`:** pass the resource that `AddAzureServiceBus` returned. A topic, queue, subscription
   or connection string made from it stops with `refers to the Azure Service Bus`. `nb setup` deploys to
   the namespace in `WithAzureDeployment`, so set `ServiceBusNamespaceName` and `ResourceGroup` there to
@@ -437,32 +442,24 @@ environment.`, and the attempt is audited.
 |---|---|
 | `nb setup`, `nb infra apply` | `--environment prod` |
 | Bicep | parameter `environment` of both templates; the default is `dev` |
-| `aspire deploy` | `.WithAzureDeployment(o => o.Environment = "prod")`; the default comes from the Aspire environment |
+| `aspire deploy` | `.WithAzureDeployment(o => o.Environment = "prod")`, else the configuration key `NimBus:Deployment:Environment`, else the Aspire environment |
 | Your own host or container | environment variable `Environment` on the WebApp |
 
 **An installation that was deployed as `dev` or `development` and serves production** needs another way.
 The deployment name is also part of the resource names, so another name creates new resources instead of
-changing the ones you have. Keep the deployment name and correct the WebApp's app settings:
+changing the ones you have. Keep the deployment name and correct the WebApp's app settings, together with
+two development diagnostics that the templates switch on for these names. **Every `nb infra apply`,
+`nb setup`, `aspire deploy` and deployment of `deploy.webapp.bicep` writes all three back**, also when a
+later part of it fails, so make the correction part of the same script:
 
 ```bash
-az webapp config appsettings set -g <resource-group> -n <webapp> --output none \
-  --settings Environment=prod ASPNETCORE_DETAILEDERRORS=false ASPNETCORE_CAPTURESTARTUPERRORS=false
-```
-
-The WebApp restarts. The two other settings are development diagnostics that the templates switch on for
-these names.
-
-**Every `nb infra apply`, `nb setup`, `aspire deploy` and deployment of `deploy.webapp.bicep` writes the
-deployment name back**, also when a later part of it fails. Make the correction part of the same script,
-so that it runs in both cases:
-
-```bash
-nb infra apply --solution-id acme --environment dev --resource-group rg-acme-dev   # and your other options
-deployed=$?
+deployed=0
+nb infra apply --solution-id acme --environment dev --resource-group rg-acme-dev || deployed=$?   # add your options
 az webapp config appsettings set -g rg-acme-dev -n <webapp> --output none \
   --settings Environment=prod ASPNETCORE_DETAILEDERRORS=false ASPNETCORE_CAPTURESTARTUPERRORS=false || exit 1
-[ "$(az webapp config appsettings list -g rg-acme-dev -n <webapp> \
-  --query "[?name=='Environment'].value" -o tsv | tr -d '\r')" = "prod" ] || exit 1
+[ "$(az webapp config appsettings list -g rg-acme-dev -n <webapp> -o tsv --query \
+  "length([?(name=='Environment' && value=='prod') || (contains(name, 'ERRORS') && value=='false')])" \
+  | tr -d '\r')" = "3" ] || exit 1
 exit $deployed
 ```
 
@@ -488,7 +485,7 @@ Grant roles under **Manage → Access Control**; see
 
 - **Live updates:** PII Reader alone, agent keys and dashboard tokens do not count. A connection closes
   when the user loses their last role, and after 8 hours. Pages with live
-  data then poll instead.
+  data then poll instead; the Heartbeat page needs a reload.
 - **Copy endpoint data** takes a connection string with `AccountEndpoint` and `AccountKey` only, for a
   public Azure Cosmos DB address (`*.documents.azure.com`, `.us` or `.cn`) on port 443. Another target
   gets 400 with the reason. For an account behind a private endpoint, run
@@ -496,7 +493,7 @@ Grant roles under **Manage → Access Control**; see
 - **Error text** shows `***` for values of `[Sensitive]` members and `[redacted]` for credentials.
   Where NimBus cannot check a text, it shows `[REDACTED:unverified-text]`: the event type is unknown,
   or the event's stored messages are missing or not readable. It reads the messages of at most 500 events
-  for one answer; texts of further events are withheld too. Event types that are known to have no
+  per batch; the texts of further events in it are withheld too. Event types that are known to have no
   `[Sensitive]` member need no such check. Agents on `/mcp`
   see the same. One harmless kind of message is withheld as well: a credential name in quotes directly
   before a colon, such as `Missing required header 'Authorization': no header was supplied.`
@@ -509,10 +506,11 @@ Grant roles under **Manage → Access Control**; see
 - **Read configuration** is a new switch in **Settings → MCP access**. It is on, also in a policy you
   saved earlier. It lets the agent of a signed-in site Owner read access lists, platform settings and
   topology drift, and the agent of an endpoint Owner the access list of that endpoint, with the
-  site-wide grants that apply to it. Agent keys and workloads never get these tools.
+  site-wide grants that apply to it. Agent keys and workloads may see the tools in the list, but every call is refused.
   `nimbus_get_endpoint_configuration`, also new, does not depend on the switch: a Reader of the endpoint
-  can use it. A client that saves the policy over REST must send `readConfiguration`; if it leaves the
-  member out, the switch is set to on.
+  can use it. A client that saves the policy over REST must send the value of
+  `capabilities.readConfiguration` it has read. Leaving it out asks for on; where the switch was off, the
+  save is refused with `ConfirmationRequired`.
 - **Set up endpoints**, where it is already on, now also covers three tools that create, update and
   delete an endpoint's alert rules. They need the delegated scope `nimbus.setup` and the Owner role on the
   endpoint.
@@ -523,7 +521,8 @@ Grant roles under **Manage → Access Control**; see
   `POST /api/v1/metadata/{endpointId}` answers 409 and the agent tool `[StaleEndpoint]`. Read the record
   again, merge your change and repeat it.
 - **Enabling or disabling an endpoint's subscription** can now fail after Service Bus has already changed,
-  when the stored status loses to concurrent writes. Check the status before you repeat the call.
+  when the stored status loses to concurrent writes. Before you repeat the call, ask Service Bus with
+  `GET /api/v1/endpoint/{endpointId}/subscriptionstatus`; the status in endpoint lists is cached for 30 s.
 
 ## After the upgrade
 
@@ -531,8 +530,9 @@ Grant roles under **Manage → Access Control**; see
 
 1. `/ready` on the WebApp answers 200. `/api/v1/app/stats`, opened as a signed-in user, shows version
    6.0.0, your own catalog and the right `env`.
-2. The hooks are delivered. The Flow page is no proof, because it also polls. Look in the WebApp's HTTP
-   logs for `POST /api/v1/storagehook/…` with status 200:
+2. If `NimBus__Flow__WebAppUrl` or an Event Grid subscription is set up, the notifications arrive. The Flow
+   page is no proof, because it also polls. Look in the WebApp's HTTP logs for `POST` with status 200 on
+   each `/api/v1/storagehook/…` route you expect:
 
    ```kusto
    AppServiceHTTPLogs
@@ -565,10 +565,8 @@ Grant roles under **Manage → Access Control**; see
 
 - **Stored data:** messages, audits and settings stay. Script `0039` only adds a column.
 - **Session state:** blocked sessions and messages that NimBus has deferred continue after the upgrade.
-  An installation that ran a version before 4.0.0 can still have messages that were parked with the
-  Service Bus defer API. As in 5.x, NimBus keeps their numbers in `DeferredSequenceNumbers` but does not
-  process them. `legacyDeferredCount` in the session state API counts them; see
-  [Legacy Service Bus deferral](deferred-messages.md#legacy-service-bus-deferral-removed-in-v400).
+  The [parked messages from before 4.0.0](deferred-messages.md#legacy-service-bus-deferral-removed-in-v400)
+  stay as they are, in 6.0.0 as in 5.x.
 - **Topology:** 6.0.0 adds no topic, subscription or rule to those of 5.15.0.
 - **Message format:** 5.15.0 and 6.0.0 apps exchange messages in both directions.
 - **`/api/v1`:** paths and answers of a caller that already uses it stay the same, apart from the
