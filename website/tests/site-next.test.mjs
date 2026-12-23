@@ -2,7 +2,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import http from "node:http";
 import os from "node:os";
@@ -201,16 +201,18 @@ test("pages.yml keeps site-next out of production and verifies _site before uplo
   const uploadIdx = lines.findIndex(l => l.includes("actions/upload-pages-artifact@"));
   assert.ok(endIdx < uploadIdx, "Verify step must run before upload-pages-artifact");
 
-  // No run: step may sit between the Verify step and upload-pages-artifact.
-  const betweenVerifyAndUpload = lines.slice(endIdx + 1, uploadIdx).filter(l => !/^\s*#/.test(l));
-  assert.equal(
-    betweenVerifyAndUpload.some(l => /^\s*(?:-\s+)?run:/.test(l)),
-    false,
-    "no run step may appear between the _site verification step and upload-pages-artifact"
-  );
+  // Only configure-pages and upload-pages-artifact may follow the Verify step in build.
+  const deployStart = lines.findIndex((l, i) => i > uploadIdx && /^  deploy:/.test(l));
+  const afterVerifySteps = lines
+    .slice(endIdx + 1, deployStart)
+    .filter(l => /^      - /.test(l))
+    .map(l => l.slice(8).trim());
+  assert.equal(afterVerifySteps.length, 2, `only configure-pages and upload-pages-artifact may follow Verify, found: ${afterVerifySteps.join(", ")}`);
+  assert.match(afterVerifySteps[0], /^uses:\s*actions\/configure-pages@/);
+  assert.match(afterVerifySteps[1], /^uses:\s*actions\/upload-pages-artifact@/);
 
   // Upload path must be exactly _site and excluded on PRs; deploy job excluded on PRs.
-  const uploadBlock = lines.slice(uploadIdx, lines.findIndex((l, i) => i > uploadIdx && /^  deploy:/.test(l))).join("\n");
+  const uploadBlock = lines.slice(uploadIdx, deployStart).join("\n");
   assert.match(uploadBlock, /if:\s*github\.event_name != 'pull_request'/);
   const uploadPath = uploadBlock.match(/^\s*path:\s*["']?([^"'\r\n]+?)["']?\s*$/m)?.[1];
   assert.equal(uploadPath, "_site", "upload-pages-artifact path must be _site");
@@ -250,6 +252,17 @@ test("pages.yml keeps site-next out of production and verifies _site before uplo
   const folder = runCheck();
   assert.notEqual(folder.status, 0, "_site/site-next directory must fail");
   assert.match(folder.stdout + folder.stderr, /::error::/);
+  await rm(path.join(tmp, "_site", "site-next"), { recursive: true, force: true });
+
+  // A symlink (or directory junction on Windows) inside _site pointing to a marked page must fail.
+  const outside = path.join(tmp, "staged-outside");
+  await mkdir(outside, { recursive: true });
+  await writeFile(path.join(outside, "page.html"), `<!doctype html><head>${STAGE_MARKER}</head>`);
+  const linkPath = path.join(tmp, "_site", "preview");
+  await symlink(outside, linkPath, process.platform === "win32" ? "junction" : "dir");
+  const linked = runCheck();
+  assert.notEqual(linked.status, 0, "symlink inside _site to a marked page must fail");
+  assert.match(linked.stdout + linked.stderr, /::error::/);
 });
 
 test("site-next README is concise and documents local preview and removal at switch", async () => {
@@ -472,15 +485,16 @@ async function checkContrast(page, label, focusSelectors = []) {
           [r, g, b].map(v => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
             .reduce((acc, v, idx) => acc + v * [0.2126, 0.7152, 0.0722][idx], 0);
         const offset = parseFloat(s.outlineOffset);
-        const fg = parse(s.outlineColor);
+        const fgRaw = parse(s.outlineColor);
         const bg = effBg(offset < 0 ? el : el.parentElement);
+        const fg = fgRaw && fgRaw.a > 0 ? (fgRaw.a < 1 ? composite(fgRaw, bg) : fgRaw) : null;
         const cr = fg ? (Math.max(lum(fg), lum(bg)) + 0.05) / (Math.min(lum(fg), lum(bg)) + 0.05) : 0;
-        return { matched, style: s.outlineStyle, width: parseFloat(s.outlineWidth), offset, cr: Number(cr.toFixed(2)) };
+        return { matched, style: s.outlineStyle, width: parseFloat(s.outlineWidth), offset, alpha: fgRaw?.a ?? 0, cr: Number(cr.toFixed(2)) };
       }, [...remaining]);
 
       if (active) {
         remaining.delete(active.matched);
-        if (active.style === "none" || active.width < 2 || active.cr < 3.0) focusBad.push(active);
+        if (active.style === "none" || active.width < 2 || active.alpha === 0 || active.cr < 3.0) focusBad.push(active);
         if (active.matched === ".code-panel pre" && active.offset >= 0) focusBad.push({ ...active, error: "expected inset outline" });
       }
     }

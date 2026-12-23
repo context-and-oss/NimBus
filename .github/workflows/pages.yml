@@ -60,7 +60,7 @@ jobs:
           cp -r website/build _site/docs
       - name: Verify site-next is not in _site
         run: |
-          if [ -e _site/site-next ] || grep -rIl 'name="nimbus-stage" content="unpublished"' _site; then
+          if [ -e _site/site-next ] || grep -RIl 'name="nimbus-stage" content="unpublished"' _site; then
             echo "::error::Unpublished site-next content found in _site"
             exit 1
           fi
