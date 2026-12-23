@@ -402,6 +402,20 @@ describe("EndpointsList when the endpoints cannot be read", () => {
     expect(mocks.firingCalls).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    ["not lists", {}],
+    ["lists with an empty entry", [null]],
+  ])("treats successful answers that are %s as an error, not as an empty list", async (_, answer) => {
+    mocks.statusCounts.current = answer as never;
+    mocks.catalog.current = answer as never;
+
+    renderList();
+
+    expect(await screen.findByRole("alert")).toBeDefined();
+    expect(screen.queryByTestId("data-table-stub")).toBeNull();
+    expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep1");
+  });
+
   it("shows the error again when the retry fails too", async () => {
     mocks.statusCountFails.current = true;
     mocks.catalogFails.current = true;

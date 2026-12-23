@@ -8,7 +8,7 @@ import {
   EndpointStatus,
   getEndpointStatus,
 } from "functions/endpoint.functions";
-import { fetchJson } from "lib/fetch-json";
+import { fetchJson, requireList } from "lib/fetch-json";
 import {
   consumeBootstrapPrefetch,
   consumeBootstrapPrefetchData,
@@ -221,16 +221,18 @@ function persistFilter(checked: string[]): void {
   }
 }
 
-function postStatusCounts(
+async function postStatusCounts(
   endpointIds: string[],
 ): Promise<EndpointStatusCountSummary[]> {
-  return fetchJson<EndpointStatusCountSummary[]>(
-    "/api/v1/endpoint/status/count",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(endpointIds),
-    },
+  return requireList(
+    await fetchJson<EndpointStatusCountSummary[]>(
+      "/api/v1/endpoint/status/count",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(endpointIds),
+      },
+    ),
   );
 }
 
@@ -351,8 +353,9 @@ export default function EndpointsList() {
           .filter((id): id is string => Boolean(id));
       } catch {
         try {
-          const ids = await fetchJson<string[]>("/api/v1/endpoint/endpoints");
-          resolvedIds = Array.isArray(ids) ? ids : [];
+          resolvedIds = requireList(
+            await fetchJson<string[]>("/api/v1/endpoint/endpoints"),
+          );
         } catch {
           // Unknown is not empty: without a catalog no saved filter can be
           // called stale, so leave the filter alone and offer a retry.
