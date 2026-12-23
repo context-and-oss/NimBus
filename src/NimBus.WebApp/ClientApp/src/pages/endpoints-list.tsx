@@ -221,6 +221,39 @@ function persistFilter(checked: string[]): void {
   }
 }
 
+function postStatusCounts(
+  endpointIds: string[],
+): Promise<EndpointStatusCountSummary[]> {
+  return fetchJson<EndpointStatusCountSummary[]>(
+    "/api/v1/endpoint/status/count",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(endpointIds),
+    },
+  );
+}
+
+// The all-endpoints request fails as a whole when one endpoint's counts cannot
+// be read, so ask for the selected endpoints on their own before calling them
+// unavailable. Endpoints outside the selection get no row here.
+async function readSelectedCounts(
+  endpointIds: string[],
+  selected: string[],
+): Promise<EndpointStatusCountSummary[]> {
+  if (selected.length > 0) {
+    try {
+      return await postStatusCounts(selected);
+    } catch {
+      // Fall through to the unavailable rows.
+    }
+  }
+  return (selected.length > 0 ? selected : endpointIds).map((id) => ({
+    endpointId: id,
+    storageStatus: "unavailable",
+  }));
+}
+
 function mapStatusToIcon(status: EndpointStatus): React.JSX.Element {
   return (
     <Tooltip content={status} position="top">
@@ -309,7 +342,7 @@ export default function EndpointsList() {
       const persisted = readPersistedFilter();
 
       let resolvedIds: string[];
-      let endpoints: EndpointStatusCountSummary[];
+      let endpoints: EndpointStatusCountSummary[] | null = null;
       try {
         // Shares the single-flight GET /api/v1/endpoint/status/count request
         // with the Sidebar and bootstrap prefetch — no GET /endpoints -> POST
@@ -330,10 +363,6 @@ export default function EndpointsList() {
           }
           return;
         }
-        endpoints = resolvedIds.map((id) => ({
-          endpointId: id,
-          storageStatus: "unavailable",
-        }));
       }
 
       if (cancelled) {
@@ -346,6 +375,11 @@ export default function EndpointsList() {
       const validChecked = persisted.filter((id) => known.has(id));
       if (validChecked.length !== persisted.length) {
         persistFilter(validChecked);
+      }
+
+      endpoints ??= await readSelectedCounts(resolvedIds, validChecked);
+      if (cancelled) {
+        return;
       }
 
       dispatch({
@@ -381,14 +415,7 @@ export default function EndpointsList() {
       const missing = visibleIds.filter((id) => !(id in current.statusById));
       let fetched: EndpointStatusCountSummary[] = [];
       if (missing.length > 0) {
-        fetched = await fetchJson<EndpointStatusCountSummary[]>(
-          "/api/v1/endpoint/status/count",
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(missing),
-          },
-        );
+        fetched = await postStatusCounts(missing);
       }
 
       persistFilter(nextChecked);

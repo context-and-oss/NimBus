@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   firingFails: { current: false },
   statusCountFails: { current: false },
   catalogFails: { current: false },
+  postFails: { current: false },
+  postFailedCount: { current: 0 },
   catalog: { current: [] as string[] },
   statusCountCalls: vi.fn(),
   postStatusCountCalls: vi.fn(),
@@ -75,6 +77,8 @@ beforeEach(() => {
   mocks.firingFails.current = false;
   mocks.statusCountFails.current = false;
   mocks.catalogFails.current = false;
+  mocks.postFails.current = false;
+  mocks.postFailedCount.current = 0;
   mocks.catalog.current = ["ep1", "ep2", "ep3"];
   mocks.statusCounts.current = ["ep1", "ep2", "ep3"].map((id) => ({
     endpointId: id,
@@ -102,12 +106,15 @@ beforeEach(() => {
     if (path.endsWith("/api/v1/endpoint/status/count") && method === "POST") {
       const ids = JSON.parse(String(init?.body ?? "[]")) as string[];
       mocks.postStatusCountCalls(ids);
+      if (mocks.postFails.current) {
+        return Promise.resolve(new Response("", { status: 503 }));
+      }
       return Promise.resolve(
         new Response(
           JSON.stringify(
             ids.map((id) => ({
               endpointId: id,
-              failedCount: 0,
+              failedCount: mocks.postFailedCount.current,
               deferredCount: 0,
               pendingCount: 0,
             })),
@@ -353,15 +360,52 @@ describe("EndpointsList when the endpoints cannot be read", () => {
     expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep1");
   });
 
-  it("still lists the endpoints as unavailable when only the status request fails", async () => {
-    window.localStorage.setItem(FILTER_STORAGE_KEY, "ep1,gone");
-    mocks.statusCountFails.current = true;
+  describe("but the catalog can", () => {
+    const failedCount = (id: string) =>
+      captured.rows?.find((r) => r.id === id)?.data.get("failed")?.value;
+    const storageAvailable = (id: string) =>
+      (
+        captured.rows?.find((r) => r.id === id)?.data.get("actions")
+          ?.value as React.ReactElement<{ storageAvailable: boolean }>
+      ).props.storageAvailable;
 
-    await mount();
+    beforeEach(() => {
+      mocks.statusCountFails.current = true;
+    });
 
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(rowIds()).toEqual(["ep1"]);
-    expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep1");
+    it("requests the counts of the selected endpoints on their own", async () => {
+      window.localStorage.setItem(FILTER_STORAGE_KEY, "ep1,gone");
+      mocks.postFailedCount.current = 3;
+
+      await mount();
+
+      expect(mocks.postStatusCountCalls.mock.calls).toEqual([[["ep1"]]]);
+      expect(rowIds()).toEqual(["ep1"]);
+      expect(failedCount("ep1")).toBe(3);
+      expect(storageAvailable("ep1")).toBe(true);
+      expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep1");
+    });
+
+    it("lists the selected endpoints as unavailable when that request fails too", async () => {
+      mocks.postFails.current = true;
+
+      await mount();
+
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(rowIds()).toEqual(["ep1"]);
+      expect(storageAvailable("ep1")).toBe(false);
+      expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep1");
+    });
+
+    it("lists every endpoint as unavailable without a saved filter", async () => {
+      window.localStorage.clear();
+
+      await mount();
+
+      expect(mocks.postStatusCountCalls).not.toHaveBeenCalled();
+      expect(rowIds()).toEqual(["ep1", "ep2", "ep3"]);
+      expect(storageAvailable("ep3")).toBe(false);
+    });
   });
 });
 
