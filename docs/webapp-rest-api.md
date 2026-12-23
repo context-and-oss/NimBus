@@ -16,7 +16,7 @@ are still on the roadmap.
 - **Spec version:** `1.0.0` — see [Versioning + stability](#versioning--stability) below.
 - **Route prefix:** every operation lives under `/api/v1/…`, the only prefix. The unversioned `/api/…` routes were removed in NimBus 6.0.0.
 - **Surface size:** 169 operations on 151 paths, across 22 tags (Admin, Event, Endpoint, AccessControl, Agent, AgentKeys, AlertRules, Approvals, Cost, DashboardTokens, McpAccess, Metrics, Monitor, MonitorFeed, EventType, Failed, Simulation, StorageHook, Application, Message, Audit, Heartbeat).
-- **Auth:** ASP.NET Identity cookie *and/or* Microsoft Entra ID (interactive browser flow + bearer-token flow). Effectively all `/api/…` endpoints require an authenticated principal. Four are reachable without one by design: `GET /api/v1/app/stats` (a liveness shape that discloses nothing to an anonymous caller — see [Application](#application)) and the three `POST /api/v1/storagehook/…` hooks (gated by a shared webhook key rather than a principal — see [StorageHook](#storagehook)). With NimBus Identity on, the WebApp also serves `GET /api/v1/auth/me` and `POST /api/v1/auth/logout`, which come from that extension and are not in the spec — see [Authentication](authentication.md). The agent API (`/api/v1/agent/*`) also accepts an agent API key in `X-NimBus-Agent-Key`, which admits nothing else — see [Agent API keys](authentication.md#agent-api-keys). Beyond `/api/…`, `/health`, `/alive` and `/ready` are anonymous.
+- **Auth:** ASP.NET Identity cookie *and/or* Microsoft Entra ID (interactive browser flow; [a bearer token is not accepted yet](#4-external--entra-id-bearer-token)). Effectively all `/api/…` endpoints require an authenticated principal. Four are reachable without one by design: `GET /api/v1/app/stats` (a liveness shape that discloses nothing to an anonymous caller — see [Application](#application)) and the three `POST /api/v1/storagehook/…` hooks (gated by a shared webhook key rather than a principal — see [StorageHook](#storagehook)). With NimBus Identity on, the WebApp also serves `GET /api/v1/auth/me` and `POST /api/v1/auth/logout`, which come from that extension and are not in the spec — see [Authentication](authentication.md). The agent API (`/api/v1/agent/*`) also accepts an agent API key in `X-NimBus-Agent-Key`, which admits nothing else — see [Agent API keys](authentication.md#agent-api-keys). Beyond `/api/…`, `/health`, `/alive` and `/ready` are anonymous.
 - **Schema generation:** NSwag reads `api-spec.yaml` pre-build and emits server contracts (`Controllers/ApiContract.g.cs`) plus a TypeScript client (`ClientApp/src/api-client/index.ts`) — see [Code generation](#code-generation).
 
 ## Audience
@@ -25,13 +25,13 @@ Two distinct audiences share the same surface:
 
 1. **Operators driving the WebApp SPA.** The React app under
    `src/NimBus.WebApp/ClientApp/` calls every endpoint here, authenticated by
-   the same cookie or bearer token the user signs in with.
+   the cookie the user's sign-in gives.
 
 2. **External HTTP callers.** CI scripts, partner automation, internal tools
-   reaching across service boundaries. Today external use works *server-to-server*
-   with an Entra ID access token; see [Calling from outside the SPA](#calling-from-outside-the-spa)
-   for the supported shape and [What's not external-ready yet](#whats-not-external-ready-yet)
-   for the rough edges.
+   reaching across service boundaries. Today they can use only the routes that take a key or token
+   of their own, such as the agent routes; an Entra ID access token is not accepted yet. See
+   [Calling from outside the SPA](#calling-from-outside-the-spa) and
+   [What's not external-ready yet](#whats-not-external-ready-yet).
 
 ## Authentication
 
@@ -58,21 +58,30 @@ authenticated browsers carry the standard ASP.NET cookie.
 
 ### 3. Dual — Identity *and* Entra ID
 
-Both schemes registered concurrently. A policy scheme
-named `"Az"` inspects each request and forwards to the right handler:
-
-- Request carries `Authorization: Bearer …` → JWT bearer.
-- Request carries the `NimBus.Identity` cookie → ASP.NET Identity scheme.
-- Otherwise → OpenID Connect challenge.
-
-With both modes configured, the limit described under
+Both schemes are registered, but the password scheme is the default, so only a password session is
+accepted. The limit described under
 [the auth providers](authentication.md#the-three-auth-providers) applies.
+
+A policy scheme named `"Az"` is registered to forward each request to the JWT bearer, Identity or
+OpenID Connect handler. It is not the default scheme, so the REST API does not use it yet.
 
 ### 4. External — Entra ID bearer token
 
-External callers use the JWT bearer arm of the same scheme. Acquire an Entra
+> **Not accepted yet.** With Entra ID sign-in configured, the REST API answers a request that signs in
+> with `Authorization: Bearer …` with 401, because the interactive sign-in scheme is the default one.
+> This holds with Entra ID alone and with both modes configured.
+
+What works today:
+
+- the web UI's session;
+- an [agent API key](authentication.md#agent-api-keys), on the agent routes (`/api/v1/agent/*`);
+- a [dashboard token](authentication.md#dashboard-tokens), on the Monitor feed (`/api/v1/monitor/feed/*`).
+
+For the MCP server, see [its own guide](mcp-server.md).
+
+This is the intended shape, for when bearer tokens are accepted. The caller acquires an Entra
 ID access token via the OAuth 2.0 client-credentials flow (or on-behalf-of for
-delegated automation), then attach it to every request:
+delegated automation), then attaches it to every request:
 
 ```http
 GET /api/v1/endpoint/status/count HTTP/1.1
@@ -95,8 +104,8 @@ production.
 
 ## Calling from outside the SPA
 
-The supported external shape today is server-to-server with an Entra ID bearer
-token. A minimal `curl`:
+The REST API [does not accept an Entra ID bearer token yet](#4-external--entra-id-bearer-token): the
+call below is answered 401. It shows the intended server-to-server shape:
 
 ```bash
 TOKEN=$(curl -s -X POST \
@@ -654,8 +663,9 @@ without caveats:
 
 1. **API-key / service-principal auth — agents only.** Agents have
    Owner-issued, revocable API keys for `/api/v1/agent/*`.
-   The rest of the API still
-   needs a signed-in person or an Entra ID token; a general integrator key
+   Apart from the Monitor feed's dashboard tokens, the rest of the API still
+   needs a signed-in person: an Entra ID token
+   [is not accepted yet](#4-external--entra-id-bearer-token). A general integrator key
    with a role and endpoint scope is planned.
 
 Closed since the first version of this list: the
