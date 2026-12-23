@@ -148,7 +148,7 @@ public sealed partial class OperatorMessageTools
         [Description("Resolution statuses to include: Pending, Deferred, Failed, Resolved, DeadLettered, Unsupported, Completed, Skipped. Omit for all.")] string[]? statuses = null,
         [Description("Only messages of this event type id.")] string? eventTypeId = null,
         [Description("Only messages in this session.")] string? sessionId = null,
-        [Description("Only the message with this event id.")] string? eventId = null,
+        [Description("Only messages whose event id starts with this, ignoring casing.")] string? eventId = null,
         [Description("Only messages updated at or after this UTC time (ISO 8601).")] DateTime? updatedFrom = null,
         [Description("Only messages updated at or before this UTC time (ISO 8601).")] DateTime? updatedTo = null,
         [Description("Page size, 1-200. Default 50.")] int? limit = null,
@@ -248,10 +248,7 @@ public sealed partial class OperatorMessageTools
             throw OperatorToolErrors.PermissionDenied("Payloads require the PiiReader role and, for Entra callers, the nimbus.payload.read scope.");
 
         var id = eventId.Trim();
-        var page = await _queries.SearchAsync(endpoint, new EventFilter { EndpointId = endpoint, EventId = id }, 1, null,
-            () => OperatorToolErrors.MessageNotFound(endpoint, id)).ConfigureAwait(false);
-        var tracked = page.Events?.FirstOrDefault(e => string.Equals(e.EventId, id, StringComparison.Ordinal))
-            ?? throw OperatorToolErrors.MessageNotFound(endpoint, id);
+        var tracked = await _queries.FindEventAsync(endpoint, id).ConfigureAwait(false);
 
         MessageError? latestError = null;
         PayloadInfo? payload = null;

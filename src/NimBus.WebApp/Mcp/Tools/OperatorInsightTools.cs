@@ -324,9 +324,7 @@ public sealed class OperatorInsightTools
         if (attempt is not null)
             return attempt;
 
-        var page = await _queries.SearchAsync(endpoint, new EventFilter { EndpointId = endpoint, EventId = id }, 1, null,
-            () => OperatorToolErrors.MessageNotFound(endpoint, id)).ConfigureAwait(false);
-        return page.Events?.FirstOrDefault(e => string.Equals(e.EventId, id, StringComparison.Ordinal))?.LastMessageId
+        return (await _queries.FindEventAsync(endpoint, id).ConfigureAwait(false)).LastMessageId
             ?? throw OperatorToolErrors.MessageNotFound(endpoint, id);
     }
 

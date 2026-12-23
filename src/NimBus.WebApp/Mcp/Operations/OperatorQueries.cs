@@ -64,6 +64,31 @@ public sealed class OperatorQueries
             notFound ?? (() => OperatorToolErrors.EndpointNotFound(endpointId)));
     }
 
+    /// <summary>The tracked message with exactly this event id, without its payload.</summary>
+    /// <param name="endpointId">Canonical endpoint id.</param>
+    /// <param name="eventId">The event id, compared with its casing.</param>
+    public async Task<Event> FindEventAsync(string endpointId, string eventId)
+    {
+        Exception NotFound() => OperatorToolErrors.MessageNotFound(endpointId, eventId);
+
+        // The search writes the audit row of this lookup, so it always runs.
+        var page = await SearchAsync(endpointId, new EventFilter { EndpointId = endpointId, EventId = eventId }, 1, null, NotFound).ConfigureAwait(false);
+        var found = page.Events?.FirstOrDefault() ?? throw NotFound();
+        if (string.Equals(found.EventId, eventId, StringComparison.Ordinal))
+            return found;
+
+        // The search matches the start of an id and returns the newest match, so a newer evt-10
+        // takes the place of evt-1. Some databases ignore casing in the exact read as well.
+        found = Unwrap(await _events.GetEventIdAsync(eventId, endpointId).ConfigureAwait(false), NotFound);
+        if (!string.Equals(found.EventId, eventId, StringComparison.Ordinal))
+            throw NotFound();
+
+        // Search results carry no payload; the exact read does.
+        if (found.MessageContent?.EventContent is { } content)
+            content.EventJson = null;
+        return found;
+    }
+
     /// <summary>The failed and originating messages of one event.</summary>
     public async Task<EventDetails> GetEventDetailsAsync(string endpointId, string eventId)
         => Unwrap(await _events.GetEventDetailsIdAsync(eventId, endpointId).ConfigureAwait(false),
