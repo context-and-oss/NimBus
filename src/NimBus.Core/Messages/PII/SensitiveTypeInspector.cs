@@ -9,10 +9,11 @@ namespace NimBus.Core.Messages.PII;
 
 /// <summary>
 /// Answers "can payloads of this event type ever carry sensitive data?" by
-/// walking the CLR type for <see cref="SensitiveAttribute"/> markers — the
-/// same class/property/nested-object/collection-element walk
-/// <see cref="EventJsonMasker"/> performs when masking, so the two always
-/// agree on what counts as sensitive.
+/// walking the CLR type for <see cref="SensitiveAttribute"/> markers: the
+/// class, its members, nested objects, collection elements and dictionary
+/// values, as <see cref="EventJsonMasker"/> follows them when masking. It
+/// answers from the declared types, so an unmarked member typed as
+/// <see cref="object"/> or a JSON token does not count.
 /// </summary>
 public static class SensitiveTypeInspector
 {
@@ -30,7 +31,8 @@ public static class SensitiveTypeInspector
 
     private static bool Inspect(Type type, HashSet<Type> seen)
     {
-        if (type == null || type == typeof(string) || !seen.Add(type))
+        type = Nullable.GetUnderlyingType(type) ?? type;
+        if (type == typeof(string) || type.IsPrimitive || type.IsEnum || !seen.Add(type))
         {
             return false;
         }
@@ -48,19 +50,17 @@ public static class SensitiveTypeInspector
             }
 
             var propType = p.PropertyType;
-            if (propType != typeof(string) && propType.IsClass && Inspect(propType, seen))
-            {
-                return true;
-            }
-
-            var element = GetEnumerableElementType(propType);
-            if (element != null && element != typeof(object) && Inspect(element, seen))
+            if (Inspect(propType, seen))
             {
                 return true;
             }
         }
 
-        return false;
+        // The properties above, plus what a payload holds beside them: fields, serialized non-public and
+        // inherited interface members, dictionary values and collection elements.
+        var shape = PayloadShape.Of(type);
+        return shape.Members.Any(member => member.Mark != null || (member.Type != null && Inspect(member.Type, seen)))
+            || (shape.ElementType != null && Inspect(shape.ElementType, seen));
     }
 
     /// <summary>
