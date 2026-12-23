@@ -51,6 +51,10 @@ internal sealed partial class ErrorTextScrubber
     // not work, and a pattern's first use on a busy host is slow. Declared before the patterns that use it.
     private static readonly TimeSpan TimeLimit = TimeSpan.FromSeconds(1);
 
+    // For all texts of one call: searches that each end just within their own limit add up too. Measure before
+    // lowering it: a full page (500 stack traces) took 4 s on a busy host.
+    private static readonly TimeSpan CallTimeLimit = TimeSpan.FromSeconds(10);
+
     // Their content is a handler's result or a settlement, not the event's payload.
     private static readonly HashSet<MessageType> NotTheEventPayload =
         [MessageType.ResolutionResponse, MessageType.HandoffCompletedRequest, MessageType.HandoffFailedRequest];
@@ -81,13 +85,17 @@ internal sealed partial class ErrorTextScrubber
     private static readonly Regex NumberPattern = new(@"(?<![\d.])-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?",
         RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeLimit);
 
+    private readonly TimeProvider _clock;
     private readonly IntelligenceDataRedactor _credentials;
     private readonly ILogger _logger;
     private readonly IEventJsonMasker _masker;
     private readonly Lazy<HashSet<string>> _nonSensitiveTypes;
+    private TimeSpan _spent;
+    private long _started;
 
-    public ErrorTextScrubber(IEventJsonMasker masker, IPlatform? platform, IntelligenceDataRedactor? credentials = null, ILogger? logger = null)
+    public ErrorTextScrubber(IEventJsonMasker masker, IPlatform? platform, IntelligenceDataRedactor? credentials = null, ILogger? logger = null, TimeProvider? clock = null)
     {
+        _clock = clock ?? TimeProvider.System;
         _logger = logger ?? NullLogger.Instance;
         _masker = masker;
         _credentials = credentials ?? new IntelligenceDataRedactor();
@@ -98,6 +106,9 @@ internal sealed partial class ErrorTextScrubber
             .Select(types => types.Key)
             .ToHashSet(StringComparer.Ordinal));
     }
+
+    /// <summary>A scrubber for the texts of one call, which share one time budget. Not for use by two threads at once.</summary>
+    public ErrorTextScrubber ForCall() => (ErrorTextScrubber)MemberwiseClone();
 
     /// <summary>
     /// The sensitive values of each subject, null where they could not be read. Reads each event's
@@ -168,7 +179,8 @@ internal sealed partial class ErrorTextScrubber
     private string? Scrub(string? text, IReadOnlyCollection<string>? values, Func<string, string?> redactCredentials)
     {
         if (string.IsNullOrWhiteSpace(text)) return text;
-        if (values is null) return UnverifiedMarker;
+        if (values is null || _spent >= CallTimeLimit) return UnverifiedMarker;
+        _started = _clock.GetTimestamp();
         try
         {
             return ScrubBodies(Replace(text, values), values) is { } scrubbed ? redactCredentials(Replace(scrubbed, values)) : UnverifiedMarker;
@@ -178,6 +190,15 @@ internal sealed partial class ErrorTextScrubber
             // Without the exception: it holds the text and the pattern, which can hold a value.
             LogTimeLimitReached(_logger, TimeLimit.TotalSeconds);
             return UnverifiedMarker;
+        }
+        catch (TimeoutException) // The call's time was used up between two values.
+        {
+            return UnverifiedMarker;
+        }
+        finally
+        {
+            _spent += _clock.GetElapsedTime(_started);
+            if (_spent >= CallTimeLimit) LogCallTimeLimitReached(_logger, CallTimeLimit.TotalSeconds);
         }
     }
 
@@ -271,7 +292,7 @@ internal sealed partial class ErrorTextScrubber
     // Texts first, since they can contain a timestamp or a number, and digits last, since they can be
     // part of one. 12.50 and 12.5, or 0.00001 and 1E-05, are one value, and the masker reports a
     // timestamp as a quoted JSON literal in its own spelling, so those two are compared by value.
-    private static string Replace(string text, IReadOnlyCollection<string> values)
+    private string Replace(string text, IReadOnlyCollection<string> values)
     {
         text = ReplaceSpellings(text, values.Where(value => Number(value) is null && Timestamp(value) is null));
         text = ReplaceTimestamps(text, values);
@@ -302,10 +323,11 @@ internal sealed partial class ErrorTextScrubber
 
     // Longest first, so a value that contains another is replaced whole. Text often quotes a payload as
     // JSON, and an envelope holds it as JSON in a JSON string, so escaped spellings are matched too.
-    private static string ReplaceSpellings(string text, IEnumerable<string> values)
+    private string ReplaceSpellings(string text, IEnumerable<string> values)
     {
         foreach (var value in values.Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length))
         {
+            if (_spent + _clock.GetElapsedTime(_started) >= CallTimeLimit) throw new TimeoutException();
             text = text.Contains('\\', StringComparison.Ordinal)
                 ? Regex.Replace(text, string.Concat(value.Select(AnySpelling)), EventJsonMasker.DefaultRedactToken, RegexOptions.CultureInvariant, TimeLimit)
                 : text.Replace(value, EventJsonMasker.DefaultRedactToken, StringComparison.Ordinal);
@@ -335,6 +357,9 @@ internal sealed partial class ErrorTextScrubber
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "A piece of error or log text was withheld: a search in it reached the time limit of {Seconds} s.")]
     private static partial void LogTimeLimitReached(ILogger logger, double seconds);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The rest of the error and log text of a call was withheld: the searches in it used up the {Seconds} s for one call.")]
+    private static partial void LogCallTimeLimitReached(ILogger logger, double seconds);
 
     private static string? FirstNonBlank(params string?[] values) => values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
 }

@@ -321,10 +321,11 @@ event's `[Sensitive]` fields are replaced by `***` in them, credential-shaped va
 and file paths in a stack trace are cut to the file name. The values are read from the event's stored
 messages. Text that can't be checked is shown as `[REDACTED:unverified-text]`: the event type is
 missing from the catalog, no payload is stored, the page needs the messages of more than 500
-events, or a search in the text takes longer than a second, which is logged as a warning. Event types
-without `[Sensitive]` fields keep their text. The scrubber finds values as they are in the payload: a
-value an adapter reformats (upper-cased, cut, a date in another format) is not recognized, so keep
-personal data out of exceptions and logs.
+events, or the search takes too long: more than a second for one search, or ten for all the text of
+one page. That is logged as a warning. In the text of event types without `[Sensitive]` fields, only
+credential-shaped values and file paths are changed. The scrubber finds values as they are in the
+payload: a value an adapter reformats (upper-cased, cut, a date in another format) is not recognized,
+so keep personal data out of exceptions and logs.
 
 An email entry matches a user whose sign-in name or email is that
 address: the `email`, `upn`, `preferred_username` and `unique_name`

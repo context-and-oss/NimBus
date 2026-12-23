@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -37,20 +38,30 @@ public class PayloadRedaction
     /// <param name="platform">Spares event types without sensitive members the store read.</param>
     /// <param name="credentials">The failure evidence's redactor, with the keys an administrator added.</param>
     /// <param name="logger">Logs a text that is withheld because the search in it took too long.</param>
-    public PayloadRedaction(IEventJsonMasker masker, IPlatform? platform = null, IntelligenceDataRedactor? credentials = null, ILogger<PayloadRedaction>? logger = null)
+    /// <param name="clock">Measures the time the texts of one call take.</param>
+    public PayloadRedaction(IEventJsonMasker masker, IPlatform? platform = null, IntelligenceDataRedactor? credentials = null,
+        ILogger<PayloadRedaction>? logger = null, TimeProvider? clock = null)
     {
         _masker = masker ?? NullEventJsonMasker.Instance;
-        _scrubber = new ErrorTextScrubber(_masker, platform, credentials, logger);
+        _scrubber = new ErrorTextScrubber(_masker, platform, credentials, logger, clock);
+    }
+
+    // For one call: its texts share one time budget.
+    private PayloadRedaction(PayloadRedaction shared)
+    {
+        _masker = shared._masker;
+        _scrubber = shared._scrubber.ForCall();
     }
 
     /// <summary>Scrubs the events' error text and masks their payloads.</summary>
     public async Task RedactAsync(IReadOnlyCollection<Event> events, IMessageTrackingStore store)
     {
         var values = await _scrubber.ReadSensitiveValuesAsync(store, events.Where(HasErrorText).Select(Subject)).ConfigureAwait(false);
+        var call = new PayloadRedaction(this);
         foreach (var e in events)
         {
             if (HasErrorText(e))
-                Scrub(e, values[Subject(e)]);
+                call.Scrub(e, values[Subject(e)]);
             var content = e.MessageContent?.EventContent;
             if (content != null && !string.IsNullOrEmpty(content.EventJson))
                 content.EventJson = _masker.Mask(content.EventTypeId, content.EventJson);
@@ -61,8 +72,9 @@ public class PayloadRedaction
     public async Task RedactAsync(IReadOnlyCollection<Message> messages, IMessageTrackingStore store)
     {
         var values = await _scrubber.ReadSensitiveValuesAsync(store, messages.Where(HasErrorText).Select(Subject)).ConfigureAwait(false);
+        var call = new PayloadRedaction(this);
         foreach (var m in messages)
-            Redact(m, values.GetValueOrDefault(Subject(m)));
+            call.Redact(m, values.GetValueOrDefault(Subject(m)));
     }
 
     /// <summary>As <see cref="RedactAsync(IReadOnlyCollection{Message}, IMessageTrackingStore)"/>, for one event whose messages are already read.</summary>
@@ -70,8 +82,9 @@ public class PayloadRedaction
     {
         var values = messages.Where(HasErrorText).Select(Subject).Distinct()
             .ToDictionary(subject => subject, subject => _scrubber.SensitiveValues(subject, history));
+        var call = new PayloadRedaction(this);
         foreach (var m in messages)
-            Redact(m, values.GetValueOrDefault(Subject(m)));
+            call.Redact(m, values.GetValueOrDefault(Subject(m)));
     }
 
     /// <summary>
@@ -91,11 +104,12 @@ public class PayloadRedaction
 
         var values = await _scrubber.ReadSensitiveValuesAsync(store,
             logs.SelectMany(log => new[] { Writer(log), log.Entry.From, log.Entry.To, endpointId }).Select(Under)).ConfigureAwait(false);
+        var call = new PayloadRedaction(this);
         foreach (var log in logs)
         {
             var entry = log.Entry;
             var written = values[Under(Writer(log))];
-            entry.Text = _scrubber.ScrubText(entry.Text, written is null ? null
+            entry.Text = call._scrubber.ScrubText(entry.Text, written is null ? null
                 : new[] { entry.From, entry.To, endpointId }.SelectMany(id => values[Under(id)] ?? []).Union(written).ToList());
             if (!string.IsNullOrEmpty(entry.Payload))
                 entry.Payload = _masker.Mask(entry.EventType, entry.Payload);
@@ -111,7 +125,8 @@ public class PayloadRedaction
     {
         var values = await _scrubber.ReadSensitiveValuesAsync(store,
             texts.Where(t => !string.IsNullOrWhiteSpace(t.Text)).Select(t => t.Subject), cancellationToken).ConfigureAwait(false);
-        return texts.Select(t => _scrubber.ScrubText(t.Text, values.GetValueOrDefault(t.Subject))).ToList();
+        var call = new PayloadRedaction(this);
+        return texts.Select(t => call._scrubber.ScrubText(t.Text, values.GetValueOrDefault(t.Subject))).ToList();
     }
 
     private void Redact(Message m, IReadOnlyCollection<string>? values)

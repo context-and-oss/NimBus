@@ -615,9 +615,121 @@ public class ErrorTextRedactionTests
         Assert.AreEqual(ErrorTextScrubber.UnverifiedMarker, trace ? error.ExceptionStackTrace : error.ErrorText);
         var entry = logger.Entries.Single();
         Assert.AreEqual(Microsoft.Extensions.Logging.LogLevel.Warning, entry.Level);
-        StringAssert.Contains(entry.Message, "time limit", StringComparison.Ordinal);
-        Assert.IsFalse(entry.Message.Contains("Roe", StringComparison.Ordinal), entry.Message);
+        Assert.AreEqual("A piece of error or log text was withheld: a search in it reached the time limit of 1 s.", entry.Message);
         Assert.IsNull(entry.Exception, "The exception holds the text and the pattern.");
+    }
+
+    // Moves on by a tenth of a second each time it is read, so no test waits for a budget to be used up.
+    private sealed class SteppingClock : TimeProvider
+    {
+        private long _now;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => _now += TimeSpan.TicksPerSecond / 10;
+    }
+
+    private sealed class CountedValues(params string[] values) : IReadOnlyCollection<string>
+    {
+        public int Reads { get; private set; }
+        public int Count => values.Length;
+        public IEnumerator<string> GetEnumerator()
+        {
+            Reads++;
+            return values.AsEnumerable().GetEnumerator();
+        }
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    [TestMethod]
+    public void Once_the_time_of_a_call_is_used_up_its_other_texts_are_withheld_without_a_search()
+    {
+        var logger = new CapturingLogger<PayloadRedaction>();
+        var scrubber = new ErrorTextScrubber(NullEventJsonMasker.Instance, null, null, logger, new SteppingClock());
+        var call = scrubber.ForCall();
+        var values = new CountedValues(Secret);
+
+        Assert.AreEqual("Patient *** has no address", call.ScrubText(ErrorText, values));
+        for (var i = 0; i < 100 && call.ScrubText(ErrorText, values) != ErrorTextScrubber.UnverifiedMarker; i++)
+        {
+        }
+
+        var reads = values.Reads;
+        Assert.AreEqual(ErrorTextScrubber.UnverifiedMarker, call.ScrubText(ErrorText, values));
+        Assert.AreEqual(ErrorTextScrubber.UnverifiedMarker, call.ScrubStackTrace(StackTrace, values));
+        Assert.AreEqual(reads, values.Reads, "A text was searched after the time was used up.");
+        var entry = logger.Entries.Single();
+        Assert.AreEqual(Microsoft.Extensions.Logging.LogLevel.Warning, entry.Level);
+        Assert.AreEqual("The rest of the error and log text of a call was withheld: the searches in it used up the 10 s for one call.", entry.Message);
+        Assert.IsNull(entry.Exception);
+        Assert.AreEqual("Patient *** has no address", scrubber.ForCall().ScrubText(ErrorText, values), "The next call has its own time.");
+    }
+
+    [TestMethod]
+    public void A_text_with_many_values_is_withheld_when_the_time_of_the_call_is_used_up_between_them()
+    {
+        var logger = new CapturingLogger<PayloadRedaction>();
+        var values = Enumerable.Range(0, 200).Select(i => $"Jane Roe {i}x").ToArray();
+
+        Assert.AreEqual(ErrorTextScrubber.UnverifiedMarker,
+            new ErrorTextScrubber(NullEventJsonMasker.Instance, null, null, logger, new SteppingClock()).ForCall().ScrubText(ErrorText, values));
+        Assert.AreEqual("The rest of the error and log text of a call was withheld: the searches in it used up the 10 s for one call.", logger.Entries.Single().Message);
+    }
+
+    // Each entry point returns the scrubbed texts of 100 rows about one event.
+    private static readonly Dictionary<string, Func<PayloadRedaction, HistoryStore, Task<IEnumerable<string?>>>> EntryPoints = new()
+    {
+        ["events"] = async (redaction, store) =>
+        {
+            var events = Rows(() => new Api.Event { EndpointId = Endpoint, EventId = FailedId, EventTypeId = nameof(PatientRegistered), Reason = ErrorText });
+            await redaction.RedactAsync(events, store);
+            return events.Select(e => e.Reason);
+        },
+        ["messages"] = async (redaction, store) =>
+        {
+            var messages = Rows(NewMessage);
+            await redaction.RedactAsync(messages, store);
+            return messages.Select(m => m.ErrorContent.ErrorText);
+        },
+        ["messages of a read history"] = async (redaction, store) =>
+        {
+            var messages = Rows(NewMessage);
+            redaction.Redact(messages, (await store.GetEventHistory(FailedId)).ToList());
+            return messages.Select(m => m.ErrorContent.ErrorText);
+        },
+        ["log lines"] = async (redaction, store) =>
+        {
+            var lines = Rows(() => new Api.EventLogEntry { Text = ErrorText });
+            await redaction.RedactAsync(lines.Select(line => (line, (string?)Endpoint)).ToList(), Endpoint, FailedId, store);
+            return lines.Select(line => line.Text);
+        },
+        ["error texts"] = async (redaction, store) =>
+            await redaction.ScrubErrorTextsAsync(Rows(() => (new ErrorTextSubject(Endpoint, FailedId, nameof(PatientRegistered)), (string?)ErrorText)), store),
+    };
+
+    public static IEnumerable<object[]> EveryEntryPoint => EntryPoints.Keys.Select(name => new object[] { name });
+
+    private static List<T> Rows<T>(Func<T> row) => Enumerable.Range(0, 100).Select(_ => row()).ToList();
+
+    private static Api.Message NewMessage() => new()
+    {
+        EndpointId = Endpoint, EventId = FailedId, EventTypeId = nameof(PatientRegistered), ErrorContent = new Api.MessageErrorContent { ErrorText = ErrorText },
+    };
+
+    [TestMethod]
+    [DynamicData(nameof(EveryEntryPoint))]
+    public async Task The_texts_of_one_call_share_its_time_and_the_next_call_has_its_own(string entryPoint)
+    {
+        var store = new HistoryStore();
+        await store.StoreMessage(Harness.Message(FailedId, "request", Msg.MessageType.EventRequest, DateTime.UtcNow.AddMinutes(-5), null, PayloadJson));
+        var redaction = new PayloadRedaction(new EventJsonMasker(new CrmPlatform()), clock: new SteppingClock());
+
+        for (var call = 0; call < 2; call++)
+        {
+            var texts = (await EntryPoints[entryPoint](redaction, store)).ToList();
+
+            Assert.AreEqual("Patient *** has no address", texts[0]);
+            Assert.AreEqual(ErrorTextScrubber.UnverifiedMarker, texts[^1]);
+        }
     }
 
     // The limit counts time, not work: a pattern's first use on a busy host needs a good part of a second.
