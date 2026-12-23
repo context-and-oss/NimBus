@@ -187,9 +187,9 @@ Heartbeat page and the health cards keep old values until the page is reloaded.
    `nb deploy apps` takes a catalog only as a package. If yours comes from a local assembly, package it, or
    run `aspire deploy` or `nb setup` as before the upgrade, with 5.15.0.
 2. Then deploy the Resolver with `--only resolver`, and reload open browser tabs.
-3. Adapters, agent hosts and scripts that are already upgraded can stay, unless they use the new agent
-   tools or `readConfiguration`. 5.15.0 does not know them and can drop the switch from the saved policy, so
-   check it when you upgrade again.
+3. Upgraded adapters, agent hosts and scripts can stay, unless they use the new agent tools or
+   `readConfiguration`, which 5.15.0 does not know and can drop from the saved policy. Keep a copy of the
+   policy, and check what people and agents may do after going back and after upgrading again.
 
 Leave the database as it is: 5.15.0 works with the new column, also with `VerifyOnly`. Do not delete
 [old role assignments](#after-the-upgrade) before you are sure that you stay on 6.0.0.
@@ -457,15 +457,15 @@ deployed=0
 nb infra apply --solution-id acme --environment dev --resource-group rg-acme-dev || deployed=$?   # add your options
 az webapp config appsettings set -g rg-acme-dev -n <webapp> --output none \
   --settings Environment=prod ASPNETCORE_DETAILEDERRORS=false ASPNETCORE_CAPTURESTARTUPERRORS=false || exit 1
-[ "$(az webapp config appsettings list -g rg-acme-dev -n <webapp> -o tsv --query \
-  "length([?(name=='Environment' && value=='prod') || (contains(name, 'ERRORS') && value=='false')])" \
-  | tr -d '\r')" = "3" ] || exit 1
+correct=$(az webapp config appsettings list -g rg-acme-dev -n <webapp> -o tsv --query "length([?
+  (name=='Environment' && value=='prod') || (name=='ASPNETCORE_DETAILEDERRORS' && value=='false') ||
+  (name=='ASPNETCORE_CAPTURESTARTUPERRORS' && value=='false')])") || exit 1
+[ "${correct%$'\r'}" = "3" ] || exit 1
 exit $deployed
 ```
 
-Between the deployment and the correction the WebApp runs with the development rules, so do this in a
-maintenance window, and let people in again when `env` in `/api/v1/app/stats` shows `prod`.
-`nb deploy apps` does not change these settings.
+Until the correction the WebApp runs with the development rules, so use a maintenance window, and let people
+in again when `env` in `/api/v1/app/stats` shows `prod`. `nb deploy apps` leaves these settings alone.
 
 The templates also choose defaults by the deployment name. For `dev` and `development` they create no
 Azure Monitor alert rules and use plan size B1 for a new installation. For production, pass
@@ -508,9 +508,9 @@ Grant roles under **Manage → Access Control**; see
   topology drift, and the agent of an endpoint Owner the access list of that endpoint, with the
   site-wide grants that apply to it. Agent keys and workloads may see the tools in the list, but every call is refused.
   `nimbus_get_endpoint_configuration`, also new, does not depend on the switch: a Reader of the endpoint
-  can use it. A client that saves the policy over REST must send the value of
-  `capabilities.readConfiguration` it has read. Leaving it out asks for on; where the switch was off, the
-  save is refused with `ConfirmationRequired`.
+  can use it. A client that saves the policy over REST must copy `capabilities.readConfiguration` from the
+  saved policy into the settings it sends. Leaving it out means on: where the switch was off, a save with
+  `confirmWidening` turns it on, and one without gets 400 `ConfirmationRequired`.
 - **Set up endpoints**, where it is already on, now also covers three tools that create, update and
   delete an endpoint's alert rules. They need the delegated scope `nimbus.setup` and the Owner role on the
   endpoint.
@@ -521,8 +521,8 @@ Grant roles under **Manage → Access Control**; see
   `POST /api/v1/metadata/{endpointId}` answers 409 and the agent tool `[StaleEndpoint]`. Read the record
   again, merge your change and repeat it.
 - **Enabling or disabling an endpoint's subscription** can now fail after Service Bus has already changed,
-  when the stored status loses to concurrent writes. Before you repeat the call, ask Service Bus with
-  `GET /api/v1/endpoint/{endpointId}/subscriptionstatus`; the status in endpoint lists is cached for 30 s.
+  when the stored status loses to concurrent writes. Endpoint lists can then stay wrong, beyond their 30 s
+  cache. Before you repeat the call, ask `GET /api/v1/endpoint/{endpointId}/subscriptionstatus`.
 
 ## After the upgrade
 
