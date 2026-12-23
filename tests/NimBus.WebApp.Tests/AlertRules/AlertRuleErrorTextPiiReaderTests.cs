@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
@@ -375,14 +376,28 @@ public sealed class AlertRuleErrorTextPiiReaderTests
         h.Time.Advance(TimeSpan.FromMinutes(1));
         await h.Evaluator.RunTickAsync(CancellationToken.None);
 
-        Assert.IsTrue(h.Mail.Sent.Count > 0, "Queued mail notice should have been retried.");
-        Assert.IsTrue(h.Webhooks.Sent.Count > 0, "Queued webhook notice should have been retried.");
+        var firingMail = h.Mail.Sent.Single(m =>
+            m.To == "ops@example.com" && m.Subject.StartsWith("[NimBus] Firing:", StringComparison.Ordinal));
+        StringAssert.Contains(firingMail.TextBody, "with an error text filter", StringComparison.Ordinal);
+        Assert.IsFalse(firingMail.TextBody.Contains(Term, StringComparison.OrdinalIgnoreCase));
+        Assert.IsFalse(firingMail.TextBody.Contains("NewSecretTerm", StringComparison.OrdinalIgnoreCase));
+        Assert.IsFalse(WebUtility.HtmlDecode(firingMail.HtmlBody).Contains("NewSecretTerm", StringComparison.OrdinalIgnoreCase));
+        Assert.IsFalse(firingMail.TextBody.Contains("errorText=", StringComparison.OrdinalIgnoreCase));
+
+        var (firingNotice, _) = h.Webhooks.Sent.Single(w =>
+            w.Target.Url == "https://hooks.example.com/a" && w.Notice.Status == AlertRuleStatus.Firing);
+        Assert.AreEqual(AlertRuleText.NoticeId(rule.RuleId, 1, "t1"), firingNotice.NoticeId);
+        Assert.IsNotNull(firingNotice.WebUiUrl);
+        Assert.IsFalse(firingNotice.WebUiUrl!.Contains("errorText=", StringComparison.OrdinalIgnoreCase));
+        Assert.IsFalse(firingNotice.WebUiUrl.Contains(Term, StringComparison.OrdinalIgnoreCase));
+        Assert.IsFalse(firingNotice.WebUiUrl.Contains("NewSecretTerm", StringComparison.OrdinalIgnoreCase));
+
         foreach (var mail in h.Mail.Sent)
         {
             StringAssert.Contains(mail.TextBody, "with an error text filter", StringComparison.Ordinal);
             Assert.IsFalse(mail.TextBody.Contains(Term, StringComparison.OrdinalIgnoreCase));
             Assert.IsFalse(mail.TextBody.Contains("NewSecretTerm", StringComparison.OrdinalIgnoreCase));
-            Assert.IsFalse(mail.HtmlBody.Contains("NewSecretTerm", StringComparison.OrdinalIgnoreCase));
+            Assert.IsFalse(WebUtility.HtmlDecode(mail.HtmlBody).Contains("NewSecretTerm", StringComparison.OrdinalIgnoreCase));
             Assert.IsFalse(mail.TextBody.Contains("errorText=", StringComparison.OrdinalIgnoreCase));
         }
 

@@ -150,7 +150,9 @@ public class AlertRuleNoticeTests
         StringAssert.Contains(mail.TextBody, "ERP timeouts is firing on ErpEndpoint");
         StringAssert.Contains(mail.TextBody, "5 or more failed events (Failed, DeadLettered) of type OrderPlaced with an error text filter");
         Assert.IsFalse(mail.TextBody.Contains("\"timeout\"", StringComparison.OrdinalIgnoreCase), "Mail must not repeat the error text term.");
-        Assert.IsFalse(mail.HtmlBody.Contains("\"timeout\"", StringComparison.OrdinalIgnoreCase), "HTML mail must not repeat the error text term.");
+        var decodedHtml = WebUtility.HtmlDecode(mail.HtmlBody);
+        StringAssert.Contains(decodedHtml, "with an error text filter", StringComparison.Ordinal);
+        Assert.IsFalse(decodedHtml.Contains("\"timeout\"", StringComparison.OrdinalIgnoreCase), "HTML mail must not repeat the error text term.");
         StringAssert.Contains(mail.TextBody, "at least 5");
         StringAssert.Contains(mail.TextBody, "2026-11-23 09:14:00 UTC");
         StringAssert.Contains(mail.TextBody, "https://nimbus.example.com/Failed?endpointId=ErpEndpoint");
