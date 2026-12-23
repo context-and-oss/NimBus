@@ -12,45 +12,59 @@ namespace NimBus.CommandLine;
 /// </summary>
 internal sealed class ServiceBusTopologyProvisioner
 {
-    private readonly AzureCliRunner _az;
+    private readonly IAzureCliRunner _az;
     private readonly Func<TopologyOptions, CancellationToken, Task<string>> _connectionStringProvider;
     private readonly Func<string, ServiceBusAdministrationClient> _clientFactory;
     private readonly Func<IPlatform> _platformFactory;
+    private readonly Action<string> _log;
 
     /// <param name="platformFactory">
     /// Catalog to provision. Null keeps the built-in platform; `nb topology apply --assembly`
     /// supplies a customer's own catalog, which is the only way to provision endpoints that
     /// are not compiled into this CLI.
     /// </param>
-    internal ServiceBusTopologyProvisioner(AzureCliRunner az, Func<IPlatform>? platformFactory = null)
+    internal ServiceBusTopologyProvisioner(
+        IAzureCliRunner az,
+        Func<IPlatform>? platformFactory = null,
+        Func<string, ServiceBusAdministrationClient>? clientFactory = null,
+        Action<string>? log = null)
         : this(
             az,
             static (options, cancellationToken, runner) => ReadConnectionStringAsync(runner, options, cancellationToken),
-            static connectionString => new ServiceBusAdministrationClient(connectionString),
-            platformFactory ?? (static () => new PlatformConfiguration()))
+            clientFactory ?? (static connectionString => new ServiceBusAdministrationClient(connectionString)),
+            platformFactory ?? (static () => new PlatformConfiguration()),
+            log)
     {
     }
 
-    internal ServiceBusTopologyProvisioner(AzureCliRunner az, string connectionString, Func<IPlatform>? platformFactory = null)
+    internal ServiceBusTopologyProvisioner(
+        IAzureCliRunner az,
+        string connectionString,
+        Func<IPlatform>? platformFactory = null,
+        Func<string, ServiceBusAdministrationClient>? clientFactory = null,
+        Action<string>? log = null)
         : this(
             az,
             (_, _, _) => Task.FromResult(connectionString),
-            static value => new ServiceBusAdministrationClient(value),
-            platformFactory ?? (static () => new PlatformConfiguration()))
+            clientFactory ?? (static value => new ServiceBusAdministrationClient(value)),
+            platformFactory ?? (static () => new PlatformConfiguration()),
+            log)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
     }
 
     internal ServiceBusTopologyProvisioner(
-        AzureCliRunner az,
-        Func<TopologyOptions, CancellationToken, AzureCliRunner, Task<string>> connectionStringProvider,
+        IAzureCliRunner az,
+        Func<TopologyOptions, CancellationToken, IAzureCliRunner, Task<string>> connectionStringProvider,
         Func<string, ServiceBusAdministrationClient> clientFactory,
-        Func<IPlatform> platformFactory)
+        Func<IPlatform> platformFactory,
+        Action<string>? log = null)
     {
         _az = az;
         _connectionStringProvider = (options, cancellationToken) => connectionStringProvider(options, cancellationToken, _az);
         _clientFactory = clientFactory;
         _platformFactory = platformFactory;
+        _log = log ?? CliOutput.WriteLine;
     }
 
     internal async Task ApplyAsync(TopologyOptions options, CancellationToken cancellationToken)
@@ -64,7 +78,7 @@ internal sealed class ServiceBusTopologyProvisioner
             _clientFactory(connectionString),
             _platformFactory,
             CoreProvisioner.IsEmulator(connectionString),
-            CliOutput.WriteLine);
+            _log);
 
         try
         {
@@ -92,7 +106,7 @@ internal sealed class ServiceBusTopologyProvisioner
         }
     }
 
-    private static async Task<string> ReadConnectionStringAsync(AzureCliRunner az, TopologyOptions options, CancellationToken cancellationToken)
+    private static async Task<string> ReadConnectionStringAsync(IAzureCliRunner az, TopologyOptions options, CancellationToken cancellationToken)
     {
         await az.EnsureLoggedInAsync(cancellationToken).ConfigureAwait(false);
 
