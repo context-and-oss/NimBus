@@ -179,7 +179,7 @@ public sealed class EventImplementationResubmitPiiGateTests
     [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
-    public async Task A_payload_that_cannot_be_read_is_resubmitted_as_it_is(bool canReadPii)
+    public async Task A_payload_that_cannot_be_checked_is_resubmitted_only_for_a_pii_reader(bool canReadPii)
     {
         const string content = """{"OrderId":"/Date(253402300800000)/"}""";
         var (sut, manager) = await CreateSutAsync(canReadPii, storedEventTypeId: nameof(OrderWithContacts));
@@ -187,8 +187,8 @@ public sealed class EventImplementationResubmitPiiGateTests
         var result = await sut.PostResubmitWithChangesEventIdsAsync(
             new ResubmitWithChanges { EventContent = content }, EventId, TerminalMessageId);
 
-        Assert.IsInstanceOfType<OkResult>(result);
-        Assert.AreEqual(content, manager.EventJson);
+        Assert.AreEqual(canReadPii, result is OkResult);
+        Assert.AreEqual(canReadPii ? content : null, manager.EventJson);
     }
 
     // ---------------- Harness ----------------

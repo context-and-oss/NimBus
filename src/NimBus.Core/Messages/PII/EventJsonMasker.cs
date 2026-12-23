@@ -117,7 +117,8 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
 
         JObject root;
         try { root = JObject.Parse(eventJson); }
-        catch (Exception) { return false; }
+        catch (JsonException) { return false; }
+        catch (Exception) { return true; } // JSON the parser gives up on: nothing shows that no mask is left in it.
 
         // Primary detection: the sidecar marker. Catches all three MaskMode values.
         var marker = root[PiiMaskedMarker];

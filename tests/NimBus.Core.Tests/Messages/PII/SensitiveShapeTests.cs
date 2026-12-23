@@ -286,16 +286,16 @@ public partial class SensitiveShapeTests
     // -------- A text the parser cannot read --------
 
     [TestMethod]
-    [DataRow("{\"M\":{\"a\":", DisplayName = "Not JSON")]
-    [DataRow("{\"Reference\":\"/Date(253402300800000)/\"}", DisplayName = "A text in the form of a date after the year 9999")]
-    public void A_payload_the_parser_cannot_read_is_withheld(string json)
+    [DataRow("{\"M\":{\"a\":", false, DisplayName = "Not JSON")]
+    [DataRow("{\"Reference\":\"/Date(253402300800000)/\"}", true, DisplayName = "A text in the form of a date after the year 9999")]
+    public void A_payload_the_parser_cannot_read_is_withheld(string json, bool mayHoldMask)
     {
         var masker = MaskerFor(typeof(DictionaryOfObjects));
 
         Assert.AreEqual(EventJsonMasker.InvalidJsonMarker, masker.Mask(nameof(DictionaryOfObjects), json));
         Assert.AreEqual(EventJsonMasker.InvalidJsonMarker, masker.Redact(nameof(DictionaryOfObjects), json));
         Assert.IsFalse(masker.TryCollectSensitiveValues(nameof(DictionaryOfObjects), json, out _));
-        Assert.IsFalse(masker.ContainsRedactPlaceholder(nameof(DictionaryOfObjects), json));
+        Assert.AreEqual(mayHoldMask, masker.ContainsRedactPlaceholder(nameof(DictionaryOfObjects), json));
         Assert.AreEqual(json, masker.StripMaskedMarker(json));
     }
 

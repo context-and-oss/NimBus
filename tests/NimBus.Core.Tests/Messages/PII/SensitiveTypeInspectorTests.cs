@@ -137,8 +137,8 @@ public class SensitiveTypeInspectorTests
     }
 
     [TestMethod]
-    public void A_dictionary_whose_generic_value_type_grows_as_it_nests_ends()
+    public void A_dictionary_whose_generic_value_type_grows_as_it_nests_counts_as_sensitive()
     {
-        Assert.IsFalse(SensitiveTypeInspector.ContainsSensitiveData(typeof(GrowingEvent)));
+        Assert.IsTrue(SensitiveTypeInspector.ContainsSensitiveData(typeof(GrowingEvent)));
     }
 }
