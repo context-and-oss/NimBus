@@ -834,15 +834,15 @@ internal sealed class InfrastructureDeployer
                 // A name with an invisible or look-alike character must not pass for another resource.
                 complete &= name == name.Trim() && name.All(ch => char.IsAscii(ch) && !char.IsControl(ch));
                 names.Add(name);
+                if (string.Equals(LiveEnvironment.StringOf(element, "type"), "Microsoft.Web/serverfarms", StringComparison.OrdinalIgnoreCase))
+                {
+                    planNames.Add(name);
+                }
+
                 var location = LiveEnvironment.StringOf(element, "location");
                 if (!string.IsNullOrWhiteSpace(location))
                 {
                     locations[name] = location;
-                }
-
-                if (string.Equals(LiveEnvironment.StringOf(element, "type"), "Microsoft.Web/serverfarms", StringComparison.OrdinalIgnoreCase))
-                {
-                    planNames.Add(name);
                 }
             }
         }
@@ -860,7 +860,6 @@ internal sealed class InfrastructureDeployer
         // The generic `az resource list` does not reliably populate sku, so ask the
         // Web resource provider directly; one call covers both NimBus plans.
         var plans = new Dictionary<string, ExistingAppServicePlan>(StringComparer.OrdinalIgnoreCase);
-        var duplicates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var subject = $"the App Service plans in '{resourceGroupName}'";
         var result = await _az.TryRunAsync(
             new[]
@@ -874,20 +873,20 @@ internal sealed class InfrastructureDeployer
 
         if (!result.Succeeded)
         {
-            return new PlanDiscoveryResult(plans, duplicates, LiveEnvironment.FailureOf(result, subject));
+            return new PlanDiscoveryResult(plans, LiveEnvironment.FailureOf(result, subject));
         }
 
         if (string.IsNullOrWhiteSpace(result.StandardOutput))
         {
-            return new PlanDiscoveryResult(plans, duplicates, LiveEnvironment.UnexpectedAnswer(subject));
+            return new PlanDiscoveryResult(plans, LiveEnvironment.UnexpectedAnswer(subject));
         }
 
         try
         {
-            using var doc = JsonDocument.Parse(result.StandardOutput, LiveEnvironment.UniqueProperties);
+            using var doc = JsonDocument.Parse(result.StandardOutput);
             if (doc.RootElement.ValueKind != JsonValueKind.Array)
             {
-                return new PlanDiscoveryResult(plans, duplicates, LiveEnvironment.UnexpectedAnswer(subject));
+                return new PlanDiscoveryResult(plans, LiveEnvironment.UnexpectedAnswer(subject));
             }
 
             foreach (var element in doc.RootElement.EnumerateArray())
@@ -901,29 +900,19 @@ internal sealed class InfrastructureDeployer
 
                 var skuName = LiveEnvironment.StringOf(element, "skuName")?.Trim() ?? string.Empty;
                 var tier = LiveEnvironment.StringOf(element, "tier")?.Trim() ?? string.Empty;
-                if (duplicates.Contains(name))
-                {
-                    continue;
-                }
-
-                if (!plans.TryAdd(name, new ExistingAppServicePlan(skuName, tier)))
-                {
-                    plans.Remove(name);
-                    duplicates.Add(name);
-                }
+                plans[name] = new ExistingAppServicePlan(skuName, tier);
             }
 
-            return new PlanDiscoveryResult(plans, duplicates, Problem: null);
+            return new PlanDiscoveryResult(plans, Problem: null);
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
-            return new PlanDiscoveryResult(plans, duplicates, LiveEnvironment.UnexpectedAnswer(subject));
+            return new PlanDiscoveryResult(plans, LiveEnvironment.UnexpectedAnswer(subject));
         }
     }
 
     private static string DescribePlanLookupFailure(PlanDiscoveryResult discovery, string planName, string property) =>
         discovery.Problem is not null ? discovery.Problem
-        : discovery.DuplicateNames.Contains(planName) ? $"'{planName}' appeared more than once in the answer"
         : !discovery.Plans.ContainsKey(planName) ? $"'{planName}' was not returned by 'az appservice plan list'"
         : $"'{planName}' had no {property} in the answer";
 
@@ -1692,7 +1681,6 @@ internal sealed class InfrastructureDeployer
 
     private sealed record PlanDiscoveryResult(
         Dictionary<string, ExistingAppServicePlan> Plans,
-        HashSet<string> DuplicateNames,
         string? Problem);
 
     private sealed record ExistingStorageAccount(string SkuName, string Kind, string? NetworkAcls);

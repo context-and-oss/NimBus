@@ -122,6 +122,10 @@ public class WebAppSettingsPreservationTemplateTests
     [DataRow("RepositoryUrl")]
     public void Preserved_hand_set_keys_travel_only_through_the_secure_path_and_never_in_an_output(string key)
     {
+        Assert.Contains($"toLower(s.key) == '{key.ToLowerInvariant()}'", Variable("preservedExistingSettings"), StringComparison.Ordinal);
+        Assert.Contains("var webAppSecretSettings = union(preservedExistingSettings, ", WebAppEntry, StringComparison.Ordinal);
+        Assert.Contains("secretSettings: webAppSecretSettings", WebAppEntry, StringComparison.Ordinal);
+
         var plain = Variable("preservedOperatorAppSettings") + Variable("webappsettingsFinal");
         Assert.IsFalse(plain.Contains(key, StringComparison.OrdinalIgnoreCase), $"'{key}' must not travel in plain settings.");
 
@@ -183,6 +187,8 @@ public class WebAppSettingsPreservationTemplateTests
 
         Assert.IsNotEmpty(writtenKeys, "Expected to extract template-owned WebApp app setting names.");
         Assert.IsFalse(writtenKeys.Contains(normalizedKey), $"Template writes '{key}' itself; it must not be treated as a hand-set key.");
+        Assert.Contains($"toLower(s.key) == '{key.ToLowerInvariant()}'", Variable("preservedExistingSettings"), StringComparison.Ordinal);
+        Assert.Contains("var webAppSecretSettings = union(preservedExistingSettings, ", WebAppEntry, StringComparison.Ordinal);
         Assert.Contains("var templateManagedKeys = map(webappsettings, managed => managed.name)", WebAppEntry, StringComparison.Ordinal);
     }
 }

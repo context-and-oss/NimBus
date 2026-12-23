@@ -36,12 +36,10 @@ public sealed class PlanLookupTests
     [DataRow("blank")]
     [DataRow("malformed")]
     [DataRow("object")]
-    [DataRow("duplicate-property")]
     [DataRow("plan-missing")]
     [DataRow("sku-null")]
     [DataRow("sku-blank")]
     [DataRow("sku-missing")]
-    [DataRow("duplicate-plan")]
     public async Task ApplyAsync_StopsWhenExistingManagementPlanSkuCannotBeRead(string fault)
     {
         var cli = CreateRunner(
@@ -73,12 +71,10 @@ public sealed class PlanLookupTests
     [DataRow("blank")]
     [DataRow("malformed")]
     [DataRow("object")]
-    [DataRow("duplicate-property")]
     [DataRow("plan-missing")]
     [DataRow("tier-null")]
     [DataRow("tier-blank")]
     [DataRow("tier-missing")]
-    [DataRow("duplicate-plan")]
     public async Task ApplyAsync_StopsWhenExistingCorePlanTierCannotBeRead(string fault)
     {
         var cli = CreateRunner(
@@ -226,19 +222,42 @@ public sealed class PlanLookupTests
             new { name = CorePlan, location = "westeurope", type = PlanResourceType },
         });
 
+        const string missingMgmtSkuAnswer = """[{"name":"asp-nimbus-dev-core","skuName":"EP1","tier":"ElasticPremium"},{"name":"asp-nimbus-dev-management","skuName":null,"tier":"Standard"}]""";
+        const string missingCoreTierAnswer = """[{"name":"asp-nimbus-dev-management","skuName":"S1","tier":"Standard"},{"name":"asp-nimbus-dev-core","skuName":"EP1","tier":null}]""";
+
+        var cliMissingMgmtSkuWithoutOption = CreateRunner(
+            resourceListJson: resources,
+            planListFault: null,
+            planListJson: missingMgmtSkuAnswer);
+        var mgmtError = await Assert.ThrowsExactlyAsync<CommandException>(
+            () => Deployer(cliMissingMgmtSkuWithoutOption).ApplyAsync(Options(), CancellationToken.None));
+        Assert.Contains(ManagementPlan, mgmtError.Message, StringComparison.Ordinal);
+        Assert.Contains("--management-plan-sku", mgmtError.Message, StringComparison.Ordinal);
+        Assert.IsEmpty(cliMissingMgmtSkuWithoutOption.Deployments);
+
         var cliMissingMgmtSku = CreateRunner(
             resourceListJson: resources,
             planListFault: null,
-            planListJson: """[{"name":"asp-nimbus-dev-core","skuName":"EP1","tier":"ElasticPremium"},{"name":"asp-nimbus-dev-management","skuName":null,"tier":"Standard"}]""");
+            planListJson: missingMgmtSkuAnswer);
 
         await Deployer(cliMissingMgmtSku).ApplyAsync(Options(managementPlanSku: "P1v3"), CancellationToken.None);
         Assert.AreEqual("ElasticPremium", SqlDeploymentFake.Parameter(cliMissingMgmtSku.Deployments[0], "resolverPlan"));
         Assert.AreEqual("P1v3", SqlDeploymentFake.Parameter(cliMissingMgmtSku.Deployments[0], "managementPlanSku"));
 
+        var cliMissingCoreTierWithoutOption = CreateRunner(
+            resourceListJson: resources,
+            planListFault: null,
+            planListJson: missingCoreTierAnswer);
+        var coreError = await Assert.ThrowsExactlyAsync<CommandException>(
+            () => Deployer(cliMissingCoreTierWithoutOption).ApplyAsync(Options(), CancellationToken.None));
+        Assert.Contains(CorePlan, coreError.Message, StringComparison.Ordinal);
+        Assert.Contains("--resolver-plan", coreError.Message, StringComparison.Ordinal);
+        Assert.IsEmpty(cliMissingCoreTierWithoutOption.Deployments);
+
         var cliMissingCoreTier = CreateRunner(
             resourceListJson: resources,
             planListFault: null,
-            planListJson: """[{"name":"asp-nimbus-dev-management","skuName":"S1","tier":"Standard"},{"name":"asp-nimbus-dev-core","skuName":"EP1","tier":null}]""");
+            planListJson: missingCoreTierAnswer);
 
         await Deployer(cliMissingCoreTier).ApplyAsync(Options(resolverPlan: ResolverPlanChoice.ElasticPremium), CancellationToken.None);
         Assert.AreEqual("ElasticPremium", SqlDeploymentFake.Parameter(cliMissingCoreTier.Deployments[0], "resolverPlan"));
@@ -256,7 +275,7 @@ public sealed class PlanLookupTests
                 new { name = "asp-unrelated", location = "westeurope", type = PlanResourceType },
             }),
             planListFault: null,
-            planListJson: """[null, {"id":"nameless"}, "unexpected", {"name":"asp-unrelated","skuName":null,"tier":null}, {"name":"asp-unrelated","skuName":"","tier":""}, {"name":"asp-nimbus-dev-management","skuName":"S1","tier":"Standard"}, {"name":"asp-nimbus-dev-core","skuName":"EP1","tier":"ElasticPremium"}]""");
+            planListJson: """[null, {"id":"nameless"}, "unexpected", {"name":"asp-unrelated","skuName":"B1","skuName":"S1","tier":null}, {"name":"asp-nimbus-dev-management","skuName":"S1","tier":"Standard"}, {"name":"asp-nimbus-dev-core","skuName":"EP1","tier":"ElasticPremium"}]""");
 
         await Deployer(cliWithTargets).ApplyAsync(Options(), CancellationToken.None);
         Assert.AreEqual("S1", SqlDeploymentFake.Parameter(cliWithTargets.Deployments[0], "managementPlanSku"));
@@ -273,6 +292,28 @@ public sealed class PlanLookupTests
         await Deployer(cliWithoutTargets).ApplyAsync(Options(), CancellationToken.None);
         Assert.AreEqual("B1", SqlDeploymentFake.Parameter(cliWithoutTargets.Deployments[0], "managementPlanSku"));
         Assert.AreEqual("FlexConsumption", SqlDeploymentFake.Parameter(cliWithoutTargets.Deployments[0], "resolverPlan"));
+    }
+
+    [TestMethod]
+    public async Task ApplyAsync_RecordsPlanPresenceBeforeReadingLocation()
+    {
+        var cli = new RecordingAzureCliRunner
+        {
+            FailWhen = arguments => IsPlanList(arguments) || arguments is ["rest", ..],
+            ErrorFor = arguments => arguments is ["rest", ..]
+                ? """ERROR: Not Found({"error":{"code":"ResourceNotFound","message":"The Resource 'Microsoft.Web/sites/webapp-nimbus-dev-management' under resource group 'rg-nimbus-dev' was not found."}})"""
+                : "ERROR: (AuthorizationFailed) cannot read plans. AccountKey=plan-secret-marker",
+            Responder = arguments => arguments is ["resource", "list", ..]
+                ? """[{"name":"asp-nimbus-dev-management","type":"Microsoft.Web/serverfarms","location":"\ud800"}]"""
+                : null,
+        };
+
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(
+            () => Deployer(cli).ApplyAsync(Options(), CancellationToken.None));
+
+        Assert.Contains(ManagementPlan, error.Message, StringComparison.Ordinal);
+        Assert.Contains("--management-plan-sku", error.Message, StringComparison.Ordinal);
+        Assert.IsEmpty(cli.Deployments);
     }
 
     [TestMethod]
@@ -344,12 +385,10 @@ public sealed class PlanLookupTests
         "blank" => "   ",
         "malformed" => "WARNING: not json",
         "object" => "{}",
-        "duplicate-property" => """[{"name":"asp-nimbus-dev-management","skuName":"S1","skuName":"B1","tier":"Standard"}]""",
         "plan-missing" => """[{"name":"asp-other","skuName":"S1","tier":"Standard"}]""",
         "sku-null" => """[{"name":"asp-nimbus-dev-management","skuName":null,"tier":"Standard"}]""",
         "sku-blank" => """[{"name":"asp-nimbus-dev-management","skuName":"  ","tier":"Standard"}]""",
         "sku-missing" => """[{"name":"asp-nimbus-dev-management","tier":"Standard"}]""",
-        "duplicate-plan" => """[{"name":"asp-nimbus-dev-management","skuName":"S1","tier":"Standard"},{"name":"asp-nimbus-dev-management","skuName":"B1","tier":"Basic"}]""",
         _ => throw new ArgumentOutOfRangeException(nameof(fault), fault, null),
     };
 
@@ -359,12 +398,10 @@ public sealed class PlanLookupTests
         "blank" => "   ",
         "malformed" => "WARNING: not json",
         "object" => "{}",
-        "duplicate-property" => """[{"name":"asp-nimbus-dev-core","skuName":"EP1","tier":"ElasticPremium","tier":"FlexConsumption"}]""",
         "plan-missing" => """[{"name":"asp-other","skuName":"S1","tier":"Standard"}]""",
         "tier-null" => """[{"name":"asp-nimbus-dev-core","skuName":"EP1","tier":null}]""",
         "tier-blank" => """[{"name":"asp-nimbus-dev-core","skuName":"EP1","tier":"  "}]""",
         "tier-missing" => """[{"name":"asp-nimbus-dev-core","skuName":"EP1"}]""",
-        "duplicate-plan" => """[{"name":"asp-nimbus-dev-core","skuName":"EP1","tier":"ElasticPremium"},{"name":"asp-nimbus-dev-core","skuName":"FC1","tier":"FlexConsumption"}]""",
         _ => throw new ArgumentOutOfRangeException(nameof(fault), fault, null),
     };
 
