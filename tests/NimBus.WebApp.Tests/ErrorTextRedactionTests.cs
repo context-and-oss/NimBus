@@ -924,6 +924,30 @@ public class ErrorTextRedactionTests
         Assert.AreEqual(ErrorTextScrubber.UnverifiedMarker, reasons[^1]);
     }
 
+    // Every row has an error text and the first one a reason too: no time is left for it.
+    [TestMethod]
+    [DataRow("events")]
+    [DataRow("messages")]
+    [DataRow("messages of a read history")]
+    public async Task No_hand_off_reason_is_searched_once_the_error_texts_used_up_the_time_of_a_call(string rows)
+    {
+        var store = new HistoryStore();
+        await store.StoreMessage(Harness.Message(FailedId, "request", Msg.MessageType.EventRequest, DateTime.UtcNow.AddMinutes(-5), null, PayloadJson));
+        var redaction = new PayloadRedaction(new EventJsonMasker(new CrmPlatform()), clock: ReadClock.Stepping());
+        var events = Rows(NewHandedOffEvent);
+        events.ForEach(e => e.Reason = ErrorText);
+        var messages = Rows(NewMessage);
+        messages[0].HandoffReason = ErrorText;
+
+        if (rows == "events") await redaction.RedactAsync(events, store);
+        else if (rows == "messages") await redaction.RedactAsync(messages, store);
+        else redaction.Redact(messages, (await store.GetEventHistory(FailedId)).ToList());
+
+        Assert.AreEqual("Patient *** has no address", rows == "events" ? events[0].Reason : messages[0].ErrorContent.ErrorText);
+        Assert.AreEqual(ErrorTextScrubber.UnverifiedMarker, rows == "events" ? events[^1].Reason : messages[^1].ErrorContent.ErrorText);
+        Assert.AreEqual(ErrorTextScrubber.UnverifiedMarker, rows == "events" ? events[0].HandoffReason : messages[0].HandoffReason);
+    }
+
     // The limit counts time, not work: a pattern's first use on a busy host needs a good part of a second.
     [TestMethod]
     [DataRow(typeof(ErrorTextScrubber))]
