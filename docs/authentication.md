@@ -331,9 +331,11 @@ event's `[Sensitive]` fields are replaced by `***` in them, credential-shaped va
 and file paths in a stack trace are cut to the file name. The values are read from the event's stored
 messages. Text that can't be checked is shown as `[REDACTED:unverified-text]`: the event type is
 missing from the catalog, no payload is stored, or the page needs the messages of more than 500
-events. Event types without `[Sensitive]` fields keep their text. The scrubber finds values as they
+events. Event types without `[Sensitive]` fields keep their text, except for credential-shaped values, file
+paths in a stack trace and, for a type whose fields can't all be classified, text past those 500 events. The scrubber finds values as they
 are in the payload: a value an adapter reformats (upper-cased, cut, a date in another format) is not
 recognized, so keep personal data out of exceptions and logs.
+The reason of a [pending handoff](pending-handoff.md#operator-surface-nimbuswebapp) is shown under the same rule; past the 500 events it is withheld before an error text is. Events of a type that is known to hold no `[Sensitive]` field need no read and don't count towards the 500. A type whose fields can't all be classified, such as one with an `object`, an interface that is not a collection, or a dictionary without text keys, is read even if it holds none.
 
 Searching failed messages by error text requires PII Reader too, for every role, because the search
 matches the text as stored. The other filters of the Failed page do not require it.

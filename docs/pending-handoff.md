@@ -280,7 +280,11 @@ The management UI treats handoff entries as first-class:
   (`PendingHandoffResponse`, `HandoffCompletedRequest`,
   `HandoffFailedRequest`) so the lifecycle is visible at a glance.
 - The message detail pane shows `HandoffReason`, `ExternalJobId`, and
-  `ExpectedBy` when `PendingSubStatus = "Handoff"`.
+  `ExpectedBy` when `PendingSubStatus = "Handoff"`. The reason is free text a handler wrote, so it
+  follows the [rule for error text](authentication.md#authorization-storage-backed-roles): without PII
+  Reader, the values of the event's `[Sensitive]` fields show as `***` in it, and a reason that can't be
+  checked, such as one of an event type missing from the catalog, shows as `[REDACTED:unverified-text]`.
+  `ExternalJobId` is an identifier and is shown as stored, so keep personal data out of it.
 - Resubmit / Skip remain available on a failed handoff (after
   `FailAsync`) — the same controls used for any other Failed entry.
 
