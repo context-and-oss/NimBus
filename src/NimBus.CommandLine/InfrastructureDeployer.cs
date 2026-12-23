@@ -201,10 +201,10 @@ internal sealed class InfrastructureDeployer
         }
 
         var publicSqlNetwork = provisionsSql && networkMode == NetworkModeChoice.Public;
-        // With --create-network the starter network deployment below supplies the subnets on
-        // every run. Reading back the ones an earlier run recorded would present them as
-        // explicit subnet options, which --create-network refuses. Other recorded subnets are
-        // the customer's, and the starter network must not replace them.
+        // With --create-network the starter network supplies the subnets, below. Reading back the
+        // recorded ones here would present them as explicit subnet options, which --create-network
+        // refuses. Recorded subnets that are not the starter network's are the customer's, and the
+        // starter network must not replace them.
         if (publicSqlNetwork && options.CreateNetwork)
         {
             RefuseToReplaceRecordedSubnets(stored?.Network, resourceGroup.Id, options.ResourceGroupName, names);
@@ -298,21 +298,37 @@ internal sealed class InfrastructureDeployer
                 ?? resourceGroup.Location;
             if (options.CreateNetwork)
             {
-                var starterLocation = LocationOf(existingLocations, names.ResolverFunctionAppName)
-                    ?? LocationOf(existingLocations, names.WebAppName)
-                    ?? sqlLocation;
-                var (createdResolverSubnetId, createdWebAppSubnetId) = await DeployStarterNetworkAsync(
-                    options,
-                    names,
-                    resolverPlan,
-                    starterLocation,
-                    cancellationToken).ConfigureAwait(false);
-
-                network = network with
+                // A recorded pair is the starter network's own (checked above). Its template declares
+                // the whole network, so deploying it again could undo what was added since.
+                if (stored?.Network is { ResolverSubnetId: { } recordedResolverSubnetId, WebAppSubnetId: { } recordedWebAppSubnetId })
                 {
-                    ResolverSubnetId = createdResolverSubnetId,
-                    WebAppSubnetId = createdWebAppSubnetId,
-                };
+                    await CheckStarterNetworkRangeAsync(options.VnetAddressPrefix, NetworkSelection.VnetIdOf(recordedResolverSubnetId), names, cancellationToken).ConfigureAwait(false);
+                    CliOutput.WriteLine($"Using the starter network '{StarterVnetName(names)}' from an earlier run; it is not deployed again, so changes made to it stay.");
+                    network = network with
+                    {
+                        ResolverSubnetId = recordedResolverSubnetId,
+                        WebAppSubnetId = recordedWebAppSubnetId,
+                    };
+                }
+                else
+                {
+                    var starterLocation = LocationOf(existingLocations, names.ResolverFunctionAppName)
+                        ?? LocationOf(existingLocations, names.WebAppName)
+                        ?? sqlLocation;
+                    var (createdResolverSubnetId, createdWebAppSubnetId) = await DeployStarterNetworkAsync(
+                        options,
+                        names,
+                        resolverPlan,
+                        starterLocation,
+                        cancellationToken).ConfigureAwait(false);
+
+                    network = network with
+                    {
+                        ResolverSubnetId = createdResolverSubnetId,
+                        WebAppSubnetId = createdWebAppSubnetId,
+                    };
+                }
+
                 NetworkSelection.ValidateOptions(network, appSubnetsInPublicMode: true);
             }
 
@@ -2107,8 +2123,8 @@ internal sealed class InfrastructureDeployer
     /// </summary>
     private static void RefuseToReplaceRecordedSubnets(NetworkOptions? recorded, string resourceGroupId, string resourceGroupName, DeploymentNames names)
     {
-        // The names deploy.network.bicep gives the starter VNet and its subnets.
-        var starterSubnets = $"{resourceGroupId}/providers/Microsoft.Network/virtualNetworks/vnet-{names.SolutionId}-{names.Environment}/subnets/";
+        // The subnet names deploy.network.bicep uses.
+        var starterSubnets = $"{resourceGroupId}/providers/Microsoft.Network/virtualNetworks/{StarterVnetName(names)}/subnets/";
         var starterResolverSubnetId = starterSubnets + "snet-resolver";
         var starterWebAppSubnetId = starterSubnets + "snet-webapp";
 
@@ -2129,6 +2145,39 @@ internal sealed class InfrastructureDeployer
                 $"--create-network would move this deployment off the subnets recorded on '{resourceGroupName}' ({string.Join(" and ", others)}), so nothing was deployed. " +
                 "To keep them, remove --create-network (in an Aspire AppHost: CreateNetwork = false); the recorded subnets are then used. " +
                 $"To move to an existing starter network, replace --create-network with --resolver-subnet-id {starterResolverSubnetId} --webapp-subnet-id {starterWebAppSubnetId}.");
+        }
+    }
+
+    /// <summary>The name deploy.network.bicep gives the starter VNet.</summary>
+    private static string StarterVnetName(DeploymentNames names) => $"vnet-{names.SolutionId}-{names.Environment}";
+
+    /// <summary>
+    /// An existing starter network keeps its address space, so a --vnet-address-prefix it does not
+    /// have stops the run instead of being ignored. Without the option there is nothing to compare.
+    /// </summary>
+    private async Task CheckStarterNetworkRangeAsync(string? requestedPrefix, string vnetId, DeploymentNames names, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(requestedPrefix))
+        {
+            return;
+        }
+
+        using var addressSpace = await _az.CaptureJsonAsync(
+            new[] { "network", "vnet", "show", "--ids", vnetId, "--query", "addressSpace.addressPrefixes", "--output", "json" },
+            cancellationToken,
+            $"Could not read the address space of the starter network '{vnetId}'.").ConfigureAwait(false);
+        var existing = addressSpace.RootElement.ValueKind == JsonValueKind.Array
+            ? addressSpace.RootElement.EnumerateArray().Select(prefix => prefix.GetString()).OfType<string>().ToList()
+            : new List<string>();
+
+        var requested = AzureBootstrapService.ComputeStarterNetworkPrefixes(requestedPrefix).VnetPrefix;
+        if (!existing.Contains(requested, StringComparer.OrdinalIgnoreCase))
+        {
+            var existingRanges = string.Join(", ", existing);
+            throw new CommandException(
+                $"--vnet-address-prefix {requested} differs from the address space of the starter network '{StarterVnetName(names)}' ({existingRanges}), " +
+                "which exists already and is not deployed again, so nothing was deployed. " +
+                $"Remove --vnet-address-prefix, or pass a range the network has ({existingRanges}).");
         }
     }
 
@@ -2164,7 +2213,7 @@ internal sealed class InfrastructureDeployer
         }
 
         CliOutput.WriteLine(
-            $"Deploying starter VNet 'vnet-{names.SolutionId}-{names.Environment}' ({vnetPrefix}) with delegated subnets and NAT Gateway...");
+            $"Deploying starter VNet '{StarterVnetName(names)}' ({vnetPrefix}) with delegated subnets and NAT Gateway...");
 
         using var outputs = await _az.CaptureJsonAsync(
             args,

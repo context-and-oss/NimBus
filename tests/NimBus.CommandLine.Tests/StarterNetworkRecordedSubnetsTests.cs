@@ -1,14 +1,16 @@
 #pragma warning disable CA1707, CA2007
 
+using System.Text.Json;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace NimBus.CommandLine.Tests;
 
 /// <summary>
 /// --create-network on a deployment that already recorded its app subnets: the starter network's
-/// own pair may be deployed again, any other subnet stops the run before anything changes.
+/// own pair is used as it is, any other subnet stops the run before anything changes.
 /// </summary>
 [TestClass]
+[DoNotParallelize]
 public class StarterNetworkRecordedSubnetsTests
 {
     private const string ResolverSubnetTag = "nimbus-network-resolver-subnet";
@@ -73,8 +75,9 @@ public class StarterNetworkRecordedSubnetsTests
 
         await fake.Deployer().ApplyAsync(CreateNetworkOptions(), CancellationToken.None);
 
-        Assert.AreEqual(StarterResolverSubnet, fake.SiteSubnets[SqlDeploymentFake.ResolverApp]);
-        Assert.AreEqual(StarterWebAppSubnet, fake.SiteSubnets[SqlDeploymentFake.WebApp]);
+        Assert.AreEqual(StarterResolverSubnet, fake.SiteSubnets[SqlDeploymentFake.ResolverApp], ignoreCase: true);
+        Assert.AreEqual(StarterWebAppSubnet, fake.SiteSubnets[SqlDeploymentFake.WebApp], ignoreCase: true);
+        Assert.AreEqual(0, NetworkDeployments(fake));
     }
 
     [TestMethod]
@@ -99,6 +102,112 @@ public class StarterNetworkRecordedSubnetsTests
     }
 
     [TestMethod]
+    [DataRow("10.80.0.0/22", "10.80.0.0/22")]
+    [DataRow("10.80.0.0/22", " 10.80.1.7/22 ")]
+    [DataRow("10.80.0.0/22", null)]
+    [DataRow(null, null)]
+    [DataRow(null, "10.42.0.0/22")]
+    public async Task Rerun_with_the_same_address_range_or_none_uses_the_starter_network_without_deploying_it(string? firstRange, string? rerunRange)
+    {
+        var fake = StarterNetworkFake();
+        await fake.Deployer().ApplyAsync(CreateNetworkOptions() with { VnetAddressPrefix = firstRange }, CancellationToken.None);
+        Assert.AreEqual(1, NetworkDeployments(fake));
+
+        await fake.Deployer().ApplyAsync(CreateNetworkOptions() with { VnetAddressPrefix = rerunRange }, CancellationToken.None);
+
+        Assert.AreEqual(1, NetworkDeployments(fake));
+        Assert.AreEqual(2, fake.CoreDeployments.Count());
+        Assert.AreEqual(StarterResolverSubnet, SqlDeploymentFake.Parameter(fake.CoreDeployments.Last(), "resolverSubnetId"));
+        Assert.AreEqual(StarterWebAppSubnet, SqlDeploymentFake.Parameter(fake.WebAppDeployments.Last(), "managementSubnetId"));
+    }
+
+    [TestMethod]
+    public async Task Rerun_says_in_one_line_that_the_starter_network_is_not_deployed_again()
+    {
+        var fake = StarterNetworkFake();
+        await fake.Deployer().ApplyAsync(CreateNetworkOptions(), CancellationToken.None);
+        var output = new StringWriter();
+        var originalOut = Console.Out;
+        Console.SetOut(output);
+        try
+        {
+            await fake.Deployer().ApplyAsync(CreateNetworkOptions(), CancellationToken.None);
+        }
+        finally
+        {
+            Console.SetOut(originalOut);
+        }
+
+        var line = output.ToString().Split(Environment.NewLine).Single(l => l.Contains("starter", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("'vnet-nimbus-dev'", line, StringComparison.Ordinal);
+        Assert.Contains("not deployed again", line, StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    [DataRow("10.80.0.0/22", "10.90.0.0/22")]
+    [DataRow("10.80.0.0/22", "10.80.0.0/21")]
+    [DataRow(null, "10.80.0.0/22")]
+    public async Task Rerun_with_another_address_range_is_refused_before_anything_is_deployed(string? firstRange, string rerunRange)
+    {
+        var fake = StarterNetworkFake();
+        await fake.Deployer().ApplyAsync(CreateNetworkOptions() with { VnetAddressPrefix = firstRange }, CancellationToken.None);
+        var deployments = fake.Deployments.Count;
+        var tags = new Dictionary<string, string>(fake.Tags);
+
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(
+            () => fake.Deployer().ApplyAsync(CreateNetworkOptions() with { VnetAddressPrefix = rerunRange }, CancellationToken.None));
+
+        Assert.Contains(rerunRange, error.Message, StringComparison.Ordinal);
+        Assert.Contains(firstRange ?? "10.42.0.0/22", error.Message, StringComparison.Ordinal);
+        Assert.HasCount(deployments, fake.Deployments);
+        CollectionAssert.AreEquivalent(tags, fake.Tags);
+    }
+
+    [TestMethod]
+    public async Task Rerun_accepts_the_first_range_after_the_network_was_given_another_one_too()
+    {
+        var fake = StarterNetworkFake("10.42.0.0/22", "10.99.0.0/24").WithPublicSubnetsRecorded();
+        fake.Tags[ResolverSubnetTag] = StarterResolverSubnet;
+        fake.Tags[WebAppSubnetTag] = StarterWebAppSubnet;
+
+        await fake.Deployer().ApplyAsync(CreateNetworkOptions() with { VnetAddressPrefix = "10.42.0.0/22" }, CancellationToken.None);
+
+        Assert.AreEqual(0, NetworkDeployments(fake));
+        Assert.AreEqual(StarterWebAppSubnet, fake.SiteSubnets[SqlDeploymentFake.WebApp]);
+    }
+
+    [TestMethod]
+    public async Task First_run_interrupted_before_the_subnets_are_recorded_deploys_the_starter_network_again()
+    {
+        var fake = StarterNetworkFake();
+        fake.InterruptWhen = args => args.Contains("tag", StringComparer.Ordinal) && args.Contains("update", StringComparer.Ordinal);
+        await Assert.ThrowsExactlyAsync<CommandException>(() => fake.Deployer().ApplyAsync(CreateNetworkOptions(), CancellationToken.None));
+        Assert.AreEqual(1, NetworkDeployments(fake));
+        Assert.IsEmpty(fake.CoreDeployments);
+
+        fake.InterruptWhen = null;
+        await fake.Deployer().ApplyAsync(CreateNetworkOptions(), CancellationToken.None);
+
+        Assert.AreEqual(2, NetworkDeployments(fake));
+        Assert.AreEqual(StarterWebAppSubnet, fake.SiteSubnets[SqlDeploymentFake.WebApp]);
+    }
+
+    [TestMethod]
+    public async Task Removing_the_two_recorded_subnet_tags_deploys_the_starter_network_again()
+    {
+        var fake = StarterNetworkFake();
+        await fake.Deployer().ApplyAsync(CreateNetworkOptions(), CancellationToken.None);
+        fake.Tags.Remove(ResolverSubnetTag);
+        fake.Tags.Remove(WebAppSubnetTag);
+
+        await fake.Deployer().ApplyAsync(CreateNetworkOptions(), CancellationToken.None);
+
+        Assert.AreEqual(2, NetworkDeployments(fake));
+        Assert.AreEqual(StarterResolverSubnet, fake.Tags[ResolverSubnetTag]);
+        Assert.AreEqual(StarterWebAppSubnet, fake.Tags[WebAppSubnetTag]);
+    }
+
+    [TestMethod]
     public void Network_bicep_template_uses_the_names_the_refusal_compares_with()
     {
         var template = File.ReadAllText(new CommandContext(null).NetworkBicepPath);
@@ -111,16 +220,33 @@ public class StarterNetworkRecordedSubnetsTests
     private static InfrastructureOptions CreateNetworkOptions() =>
         SqlDeploymentFake.Options() with { Network = NetworkOptions.None, CreateNetwork = true };
 
-    // The customer subnets the fake already has, plus the starter network deployment and its subnets.
-    private static SqlDeploymentFake StarterNetworkFake()
+    private static int NetworkDeployments(SqlDeploymentFake fake) =>
+        fake.Commands.Count(command => command.Any(IsNetworkTemplate));
+
+    private static bool IsNetworkTemplate(string argument) =>
+        argument.EndsWith("deploy.network.bicep", StringComparison.OrdinalIgnoreCase);
+
+    // The customer subnets the fake already has, plus the starter network: its deployment sets the
+    // address space that a later read of the virtual network answers.
+    private static SqlDeploymentFake StarterNetworkFake(params string[] addressSpace)
     {
+        const string RangeParameter = "vnetAddressPrefix=";
         var fake = new SqlDeploymentFake();
         fake.Subnets[StarterResolverSubnet] = new FakeSubnet("snet-resolver", "Microsoft.App/environments", new[] { "Microsoft.Sql" }, "westeurope");
         fake.Subnets[StarterWebAppSubnet] = new FakeSubnet("snet-webapp", "Microsoft.Web/serverFarms", new[] { "Microsoft.Sql" }, "westeurope");
         var respond = fake.Cli.Responder;
-        fake.Cli.Responder = args => args.Any(a => a.EndsWith("deploy.network.bicep", StringComparison.OrdinalIgnoreCase))
-            ? $$"""{ "resolverSubnetId": { "value": "{{StarterResolverSubnet}}" }, "webAppSubnetId": { "value": "{{StarterWebAppSubnet}}" } }"""
-            : respond?.Invoke(args);
+        fake.Cli.Responder = args =>
+        {
+            if (args.Any(IsNetworkTemplate))
+            {
+                addressSpace = [args.Single(a => a.StartsWith(RangeParameter, StringComparison.Ordinal))[RangeParameter.Length..]];
+                return $$"""{ "resolverSubnetId": { "value": "{{StarterResolverSubnet}}" }, "webAppSubnetId": { "value": "{{StarterWebAppSubnet}}" } }""";
+            }
+
+            return SqlDeploymentFake.ValueOf(args, "--ids") == StarterVnet && SqlDeploymentFake.ValueOf(args, "--query") == "addressSpace.addressPrefixes"
+                ? JsonSerializer.Serialize(addressSpace)
+                : respond?.Invoke(args);
+        };
         return fake;
     }
 }
