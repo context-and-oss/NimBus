@@ -327,7 +327,7 @@ or webhook never delays or dead-letters a message. Failures are logged under
 
 The subject is `[NimBus] {Endpoint}: {EventType} failed` (or `was dead-lettered`). The
 mail has a plain-text and an HTML part with the endpoint, event type, event ID, session ID, status,
-time, and links to the event and the endpoint in the WebApp. The error text (cut to 500 characters)
+time, and, when `WebAppUrl` is set, links to the event and the endpoint in the WebApp. The error text (cut to 500 characters)
 is included only when `IncludeErrorText` is set to `true` on the Resolver; by default it is left
 out and the mail points the reader to the event in NimBus instead. The event payload is never
 included.
