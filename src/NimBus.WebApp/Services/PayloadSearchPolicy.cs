@@ -3,27 +3,24 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
 using Newtonsoft.Json.Serialization;
-using NimBus.Core.Endpoints;
 using NimBus.Core.Messages.PII;
 
 namespace NimBus.WebApp.Services;
 
 internal static class PayloadSearchPolicy
 {
-    /// <summary>
-    /// The ids of the event types <paramref name="endpoint"/> receives when every one of them is
-    /// non-sensitive by <see cref="IsNonSensitive(Type?)"/>; null when one is not, or it receives none.
-    /// </summary>
-    internal static string[]? GetNonSensitiveReceivedTypes(IEndpoint endpoint)
-    {
-        var events = endpoint.EventTypesConsumed.ToArray();
-        if (events.Length == 0) return null;
-        if (!events.All(e => IsNonSensitive(e.GetEventClassType())))
-            return null;
+    /// <summary>The problem's code when a payload search is refused; the endpoint page recognizes the refusal by it.</summary>
+    internal const string RefusalCode = "PayloadSearchRequiresPiiReader";
 
-        return events.Select(e => e.Id).Distinct(StringComparer.Ordinal).ToArray();
-    }
+    /// <summary>The problem's detail when a payload search is refused.</summary>
+    internal const string RefusalDetail =
+        "Searching message content requires PiiReader. A site Owner can grant it on the Access Control page. Clear the payload filter to continue with your other filters.";
+
+    /// <summary>True for a PiiReader, and for anyone when <paramref name="term"/> is blank.</summary>
+    internal static async Task<bool> IsAllowedAsync(IEndpointAuthorizationService authorization, string? term)
+        => string.IsNullOrWhiteSpace(term) || await authorization.CanReadPiiAsync().ConfigureAwait(false);
 
     /// <summary>
     /// Whether <paramref name="type"/> provably has no sensitive member; false when its shape can't

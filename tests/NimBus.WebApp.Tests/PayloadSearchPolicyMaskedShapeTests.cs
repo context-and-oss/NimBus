@@ -12,8 +12,9 @@ using Endpoint = NimBus.Core.Endpoints.Endpoint;
 namespace NimBus.WebApp.Tests;
 
 /// <summary>
-/// Where the payload search rule says that a contract has no sensitive member, the masker masks nothing
-/// in a stored payload of that contract. Each case is one shape of contract, named for the shape.
+/// Where <see cref="PayloadSearchPolicy.IsNonSensitive(Type?)"/> says that a contract has no sensitive
+/// member, the masker masks nothing in a stored payload of that contract. Each case is one shape of
+/// contract, named for the shape.
 /// </summary>
 [TestClass]
 public class PayloadSearchPolicyMaskedShapeTests
@@ -39,8 +40,7 @@ public class PayloadSearchPolicyMaskedShapeTests
     {
         Assert.IsFalse(Mask(eventType, storedPayload).Contains(Secret, StringComparison.Ordinal), "The masker masks this shape.");
 
-        Assert.IsNull(PayloadSearchPolicy.GetNonSensitiveReceivedTypes(NewReceiver(eventType)));
-        Assert.IsFalse(PayloadSearchPolicy.IsNonSensitive(eventType), "Search and error text use one rule.");
+        Assert.IsFalse(PayloadSearchPolicy.IsNonSensitive(eventType));
     }
 
     [TestMethod]
@@ -50,7 +50,6 @@ public class PayloadSearchPolicyMaskedShapeTests
 
         Assert.IsTrue(Mask(eventType, Email).Contains(Secret, StringComparison.Ordinal), "The masker finds the derived property.");
 
-        CollectionAssert.AreEqual(new[] { eventType.Name }, PayloadSearchPolicy.GetNonSensitiveReceivedTypes(NewReceiver(eventType)));
         Assert.IsTrue(PayloadSearchPolicy.IsNonSensitive(eventType));
     }
 
@@ -70,7 +69,6 @@ public class PayloadSearchPolicyMaskedShapeTests
     [DataRow(typeof(ContractWithUnserializedMemberOfDuplicateJsonNames))]
     public void Contract_that_cannot_be_resolved_requires_pii(Type eventType)
     {
-        Assert.IsNull(PayloadSearchPolicy.GetNonSensitiveReceivedTypes(NewReceiver(eventType)));
         Assert.IsFalse(PayloadSearchPolicy.IsNonSensitive(eventType));
     }
 
@@ -79,14 +77,12 @@ public class PayloadSearchPolicyMaskedShapeTests
     [DataRow(typeof(BranchingExpandingGenericProperty))]
     public void Generic_member_that_expands_without_end_requires_pii(Type eventType)
     {
-        Assert.IsNull(PayloadSearchPolicy.GetNonSensitiveReceivedTypes(NewReceiver(eventType)));
         Assert.IsFalse(PayloadSearchPolicy.IsNonSensitive(eventType));
     }
 
     [TestMethod]
     public void Generic_field_that_expands_without_end_requires_pii()
     {
-        Assert.IsNull(PayloadSearchPolicy.GetNonSensitiveReceivedTypes(NewReceiver(typeof(ExpandingGenericField))));
         Assert.IsFalse(PayloadSearchPolicy.IsNonSensitive(typeof(ExpandingGenericField)));
     }
 
@@ -94,7 +90,7 @@ public class PayloadSearchPolicyMaskedShapeTests
     [DataRow(typeof(PlainFrameworkMembers))]
     [DataRow(typeof(PlainSelfReference))]
     public void Plain_shape_is_allowed(Type eventType)
-        => CollectionAssert.AreEqual(new[] { eventType.Name }, PayloadSearchPolicy.GetNonSensitiveReceivedTypes(NewReceiver(eventType)));
+        => Assert.IsTrue(PayloadSearchPolicy.IsNonSensitive(eventType));
 
     private static string Mask(Type eventType, string payload)
         => new EventJsonMasker(new ReceiverPlatform(NewReceiver(eventType))).Mask(eventType.Name, payload);

@@ -329,10 +329,9 @@ Entra object IDs. Grants are stored in the message store (Cosmos
 container `accesscontrol` / SQL table `AccessControl`) and take effect
 immediately on the mutating instance (≤45s elsewhere).
 
-Searching an endpoint's events by payload text requires PII Reader, unless every event contract the
-endpoint receives is verified to have no `[Sensitive]` member. A sensitive member counts even when it
-is no longer serialized (for example `[JsonIgnore]`), because older payloads can hold it. A contract
-that can't be verified, such as one with an `object` member, requires PII Reader too.
+Searching an endpoint's events by payload text requires PII Reader on every endpoint, for every role
+(including Owners), because the search matches the payload as stored. Every other filter works without
+PII Reader. A site Owner can grant PII Reader on the Access Control page.
 
 To retire a sensitive member of an event class, keep it public with `[Sensitive]` and stop serializing
 it (`[JsonIgnore]` from `Newtonsoft.Json`) for as long as stored payloads can hold it. Keep its JSON

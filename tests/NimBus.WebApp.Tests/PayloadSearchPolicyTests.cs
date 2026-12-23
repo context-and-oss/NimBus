@@ -54,8 +54,7 @@ public class PayloadSearchPolicyTests
         else
         {
             Assert.IsNotNull(result.Value);
-            if (!pii)
-                CollectionAssert.AreEqual(new[] { nameof(PublicEvent) }, recordingStore.Filter!.EventTypeId);
+            Assert.IsTrue(recordingStore.Filter!.EventTypeId is null or { Count: 0 });
         }
     }
 
@@ -85,25 +84,18 @@ public class PayloadSearchPolicyTests
     }
 
     [TestMethod]
-    public void Non_sensitive_receiver_is_allowed()
+    public void Non_sensitive_event_type_is_classified_as_non_sensitive()
     {
-        CollectionAssert.AreEqual(new[] { nameof(PublicEvent) },
-            PayloadSearchPolicy.GetNonSensitiveReceivedTypes(new Receiver<PublicEvent>()));
+        Assert.IsTrue(PayloadSearchPolicy.IsNonSensitive(typeof(PublicEvent)));
     }
 
     [TestMethod]
-    public void Sensitive_nested_and_unknown_shapes_require_pii()
+    public void Sensitive_nested_and_unknown_shapes_are_not_non_sensitive()
     {
-        Assert.IsNull(PayloadSearchPolicy.GetNonSensitiveReceivedTypes(new Receiver<PrivateEvent>()));
-        Assert.IsNull(PayloadSearchPolicy.GetNonSensitiveReceivedTypes(new Receiver<NestedEvent>()));
-        Assert.IsNull(PayloadSearchPolicy.GetNonSensitiveReceivedTypes(new Receiver<DynamicEvent>()));
-    }
-
-    [TestMethod]
-    public void Mixed_and_empty_receivers_require_pii()
-    {
-        Assert.IsNull(PayloadSearchPolicy.GetNonSensitiveReceivedTypes(new MixedReceiver()));
-        Assert.IsNull(PayloadSearchPolicy.GetNonSensitiveReceivedTypes(new EmptyReceiver()));
+        Assert.IsFalse(PayloadSearchPolicy.IsNonSensitive(typeof(PrivateEvent)));
+        Assert.IsFalse(PayloadSearchPolicy.IsNonSensitive(typeof(NestedEvent)));
+        Assert.IsFalse(PayloadSearchPolicy.IsNonSensitive(typeof(DynamicEvent)));
+        Assert.IsFalse(PayloadSearchPolicy.IsNonSensitive(null));
     }
 
     [TestMethod]
@@ -114,19 +106,14 @@ public class PayloadSearchPolicyTests
     [DataRow(typeof(NonSerializedEvent))]
     [DataRow(typeof(ShouldSerializeEvent))]
     [DataRow(typeof(NestedJsonIgnoredEvent))]
-    public void Sensitive_member_that_is_no_longer_serialized_requires_pii(Type eventType)
+    public void Sensitive_member_that_is_no_longer_serialized_is_not_non_sensitive(Type eventType)
     {
-        var receiver = (Endpoint)Activator.CreateInstance(typeof(Receiver<>).MakeGenericType(eventType))!;
-
-        Assert.IsNull(PayloadSearchPolicy.GetNonSensitiveReceivedTypes(receiver));
-        Assert.IsFalse(PayloadSearchPolicy.IsNonSensitive(eventType), "Search and error text use one rule.");
+        Assert.IsFalse(PayloadSearchPolicy.IsNonSensitive(eventType));
     }
 
     [TestMethod]
-    public void Member_that_is_no_longer_serialized_and_not_sensitive_is_allowed()
+    public void Member_that_is_no_longer_serialized_and_not_sensitive_is_classified_as_non_sensitive()
     {
-        CollectionAssert.AreEqual(new[] { nameof(IgnoredPublicEvent) },
-            PayloadSearchPolicy.GetNonSensitiveReceivedTypes(new Receiver<IgnoredPublicEvent>()));
         Assert.IsTrue(PayloadSearchPolicy.IsNonSensitive(typeof(IgnoredPublicEvent)));
     }
 
@@ -178,9 +165,4 @@ public class PayloadSearchPolicyTests
     {
         public Receiver() { Consumes<T>(); }
     }
-    private sealed class MixedReceiver : Endpoint
-    {
-        public MixedReceiver() { Consumes<PublicEvent>(); Consumes<PrivateEvent>(); }
-    }
-    private sealed class EmptyReceiver : Endpoint { }
 }
