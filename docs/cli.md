@@ -298,7 +298,8 @@ namespace, and refuses a direct public → private switch of an existing deploym
 without `--skip-transition`. Before deploying, it records the full network setup as tags on
 the resource group, so a rerun without network options reproduces it. `--network-mode public`
 on a deployment with a record reopens public access, then removes the apps' VNet
-integration and deletes the private endpoints and DNS resources tagged
+integration (kept with a provisioned SQL server, which admits only the apps' subnets) and
+deletes the private endpoints and DNS resources tagged
 `nimbus-deployment={solution-id}-{environment}`. Details and the migration runbook:
 [Private networking](private-networking.md).
 
@@ -352,8 +353,9 @@ the next run with `--create-network` deploys the template again. The template de
 network, so pass the same `--vnet-address-prefix` as on the first run, and expect that Azure may
 drop what the template does not declare, such as other service endpoints or subnets.
 
-With only one of the two tags the run is refused: restore the other one, or pass both
-`--resolver-subnet-id` and `--webapp-subnet-id` instead of the flag.
+With only one of the two tags the run is refused. If both apps are in the starter network, restore
+the other tag with the id of its subnet. Otherwise remove `--create-network` and
+`--vnet-address-prefix`, and pass both `--resolver-subnet-id` and `--webapp-subnet-id`.
 
 ---
 
@@ -536,7 +538,7 @@ Combines `infra apply` → `topology apply` → `deploy apps` → optional `auth
 | `-i`, `--interactive` | Launch the interactive setup wizard even when required options are supplied. |
 | `-y`, `--yes` | Skip confirmation prompts in interactive mode. |
 | `--create-resource-group` | Create `--resource-group` in `--location` if it does not exist yet (also on `nb infra apply`). |
-| `--create-network` | With `--storage-provider sqlserver --sql-mode provision` (public mode): deploy `deploy/bicep/deploy.network.bicep` to create a starter VNet, delegated `snet-resolver` and `snet-webapp` subnets with `Microsoft.Sql` service endpoints, and a NAT Gateway (also on `nb infra apply`). Pass it on every run: while the resource group records both starter subnets, a later run keeps the apps in them and [does not deploy the network again](#rerunning-with---create-network). Refused when the resource group records other app subnets, or only one: pass `--resolver-subnet-id` and `--webapp-subnet-id` instead to keep those. |
+| `--create-network` | With `--storage-provider sqlserver --sql-mode provision` (public mode): deploy `deploy/bicep/deploy.network.bicep` to create a starter VNet, delegated `snet-resolver` and `snet-webapp` subnets with `Microsoft.Sql` service endpoints, and a NAT Gateway (also on `nb infra apply`). Pass it on every run: while the resource group records both starter subnets, a later run keeps the apps in them and [does not deploy the network again](#rerunning-with---create-network). Refused when the resource group records other app subnets, or only one: to keep those, pass `--resolver-subnet-id` and `--webapp-subnet-id` instead, and remove `--vnet-address-prefix` too. |
 | `--vnet-address-prefix` | With `--create-network`: IPv4 CIDR block `/8`–`/23` for the starter VNet (default `10.42.0.0/22`, also on `nb infra apply`). On a later run that uses the recorded starter subnets it may be left out, and a range the existing starter VNet does not have is refused. |
 | `--auth` | WebApp sign-in bootstrap: `none` (default) \| `entra-auto` (secretless Managed Identity FIC) \| `identity` (SQL Server username/password). |
 | `--admin-user-oid` | With `--auth entra-auto`: initial Site Owner user OID (repeatable; defaults to the signed-in user). |

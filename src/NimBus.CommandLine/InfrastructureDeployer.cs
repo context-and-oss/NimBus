@@ -2130,19 +2130,6 @@ internal sealed class InfrastructureDeployer
             ? string.Empty
             : " Then also remove --vnet-address-prefix (in an AppHost, clear VnetAddressPrefix): it is refused without --create-network.";
 
-        if ((recorded.ResolverSubnetId is null) != (recorded.WebAppSubnetId is null))
-        {
-            var (recordedTag, missingTag) = recorded.WebAppSubnetId is null
-                ? (NetworkIntent.ResolverSubnetTag, NetworkIntent.WebAppSubnetTag)
-                : (NetworkIntent.WebAppSubnetTag, NetworkIntent.ResolverSubnetTag);
-            throw new CommandException(
-                $"The resource group '{options.ResourceGroupName}' has the tag {recordedTag} ('{recorded.ResolverSubnetId ?? recorded.WebAppSubnetId}') but not {missingTag}, " +
-                "so --create-network cannot tell which subnets the apps use, and nothing was deployed. " +
-                "Restore the missing tag with the id of that app's subnet, or replace --create-network with both --resolver-subnet-id and --webapp-subnet-id." +
-                inAppHost + withoutRange +
-                $" Only to deploy the starter network as its template declares it and put both apps in it, remove {recordedTag} too and keep the options as they are.");
-        }
-
         // The subnet names deploy.network.bicep uses.
         var starterSubnets = $"{resourceGroupId}/providers/Microsoft.Network/virtualNetworks/{StarterVnetName(names)}/subnets/";
         var starterResolverSubnetId = starterSubnets + "snet-resolver";
@@ -2157,6 +2144,24 @@ internal sealed class InfrastructureDeployer
         if (recorded.WebAppSubnetId is { } webApp && !string.Equals(webApp, starterWebAppSubnetId, StringComparison.OrdinalIgnoreCase))
         {
             others.Add($"the WebApp's '{webApp}'");
+        }
+
+        if ((recorded.ResolverSubnetId is null) != (recorded.WebAppSubnetId is null))
+        {
+            var (recordedTag, missingTag, missingStarterSubnetId) = recorded.WebAppSubnetId is null
+                ? (NetworkIntent.ResolverSubnetTag, NetworkIntent.WebAppSubnetTag, starterWebAppSubnetId)
+                : (NetworkIntent.WebAppSubnetTag, NetworkIntent.ResolverSubnetTag, starterResolverSubnetId);
+
+            // Restoring the tag helps only when that completes the starter network's own pair.
+            var restore = others.Count == 0
+                ? $"If the other app is in the starter network too, restore the tag {missingTag} with '{missingStarterSubnetId}'. Otherwise replace"
+                : "The recorded subnet is not the starter network's. To keep it, replace";
+            throw new CommandException(
+                $"The resource group '{options.ResourceGroupName}' has the tag {recordedTag} ('{recorded.ResolverSubnetId ?? recorded.WebAppSubnetId}') but not {missingTag}, " +
+                "so --create-network cannot tell which subnets the apps use, and nothing was deployed. " +
+                $"{restore} --create-network with both --resolver-subnet-id and --webapp-subnet-id." +
+                inAppHost + withoutRange +
+                $" Only to deploy the starter network as its template declares it and put both apps in it, remove {recordedTag} too and keep the options as they are.");
         }
 
         if (others.Count > 0)
@@ -2200,11 +2205,10 @@ internal sealed class InfrastructureDeployer
         var requested = AzureBootstrapService.ComputeStarterNetworkPrefixes(requestedPrefix).VnetPrefix;
         if (!existing.Contains(requested, StringComparer.OrdinalIgnoreCase))
         {
-            var existingRanges = string.Join(", ", existing);
             throw new CommandException(
-                $"--vnet-address-prefix {requested} differs from the address space of the starter network '{StarterVnetName(names)}' ({existingRanges}), " +
+                $"--vnet-address-prefix {requested} differs from the address space of the starter network '{StarterVnetName(names)}' ({string.Join(", ", existing)}), " +
                 "which exists already and is not deployed again, so nothing was deployed. " +
-                $"Remove --vnet-address-prefix, or pass a range the network has ({existingRanges}).");
+                "Remove --vnet-address-prefix (in an Aspire AppHost, clear VnetAddressPrefix).");
         }
     }
 

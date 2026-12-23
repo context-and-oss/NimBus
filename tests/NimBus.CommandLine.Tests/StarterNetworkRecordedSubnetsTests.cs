@@ -55,11 +55,11 @@ public class StarterNetworkRecordedSubnetsTests
     }
 
     [TestMethod]
-    [DataRow(ResolverSubnetTag, StarterResolverSubnet, WebAppSubnetTag)]
-    [DataRow(WebAppSubnetTag, StarterWebAppSubnet, ResolverSubnetTag)]
-    [DataRow(ResolverSubnetTag, SqlDeploymentFake.ResolverSubnet, WebAppSubnetTag)]
-    [DataRow(WebAppSubnetTag, SqlDeploymentFake.WebAppSubnet, ResolverSubnetTag)]
-    public async Task CreateNetwork_refuses_an_incomplete_record_and_names_the_missing_tag(string recordedTag, string recordedSubnet, string missingTag)
+    [DataRow(ResolverSubnetTag, StarterResolverSubnet, WebAppSubnetTag, StarterWebAppSubnet)]
+    [DataRow(WebAppSubnetTag, StarterWebAppSubnet, ResolverSubnetTag, StarterResolverSubnet)]
+    [DataRow(ResolverSubnetTag, SqlDeploymentFake.ResolverSubnet, WebAppSubnetTag, null)]
+    [DataRow(WebAppSubnetTag, SqlDeploymentFake.WebAppSubnet, ResolverSubnetTag, null)]
+    public async Task CreateNetwork_refuses_an_incomplete_record_and_names_the_missing_tag(string recordedTag, string recordedSubnet, string missingTag, string? restoredSubnet)
     {
         var fake = StarterNetworkFake().WithPublicSubnetsRecorded();
         fake.Tags[recordedTag] = recordedSubnet;
@@ -68,9 +68,20 @@ public class StarterNetworkRecordedSubnetsTests
         var error = await RefusedBeforeAnyChange(fake, CreateNetworkOptions());
 
         Assert.Contains($"has the tag {recordedTag} ('{recordedSubnet}') but not {missingTag}", error.Message, StringComparison.Ordinal);
-        Assert.Contains("Restore the missing tag", error.Message, StringComparison.Ordinal);
         Assert.Contains($"remove {recordedTag} too", error.Message, StringComparison.Ordinal);
-        Assert.Contains("replace --create-network with both --resolver-subnet-id and --webapp-subnet-id", error.Message, StringComparison.Ordinal);
+        Assert.Contains("replace --create-network with both --resolver-subnet-id and --webapp-subnet-id", error.Message, StringComparison.OrdinalIgnoreCase);
+
+        if (restoredSubnet is null)
+        {
+            // No value of the missing tag makes this the starter network's pair.
+            Assert.DoesNotContain("restore", error.Message, StringComparison.OrdinalIgnoreCase);
+            return;
+        }
+
+        Assert.Contains($"restore the tag {missingTag} with '{restoredSubnet}'", error.Message, StringComparison.OrdinalIgnoreCase);
+        fake.Tags[missingTag] = restoredSubnet;
+        await fake.Deployer().ApplyAsync(CreateNetworkOptions(), CancellationToken.None);
+        Assert.AreEqual(0, NetworkDeployments(fake));
     }
 
     [TestMethod]
@@ -222,6 +233,19 @@ public class StarterNetworkRecordedSubnetsTests
 
         Assert.AreEqual(0, NetworkDeployments(fake));
         Assert.AreEqual(StarterWebAppSubnet, fake.SiteSubnets[SqlDeploymentFake.WebApp]);
+    }
+
+    [TestMethod]
+    public async Task The_range_refusal_names_all_ranges_and_advises_only_to_drop_the_option()
+    {
+        // nb itself does not accept the /24, so passing a range of this network is no advice.
+        var fake = RecordedStarterPair("10.99.0.0/24", "10.42.0.0/22");
+
+        var error = await RefusedBeforeAnyChange(fake, CreateNetworkOptions() with { VnetAddressPrefix = "10.80.0.0/22" });
+
+        Assert.Contains("(10.99.0.0/24, 10.42.0.0/22)", error.Message, StringComparison.Ordinal);
+        Assert.Contains("Remove --vnet-address-prefix", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("pass a range", error.Message, StringComparison.Ordinal);
     }
 
     [TestMethod]
