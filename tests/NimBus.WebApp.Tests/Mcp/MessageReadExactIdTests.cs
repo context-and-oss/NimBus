@@ -169,6 +169,68 @@ public sealed class MessageReadExactIdTests
     }
 
     [TestMethod]
+    [DataRow("nimbus_get_message")]
+    [DataRow("nimbus_get_classification")]
+    [DataRow("nimbus_get_failure_evidence")]
+    public async Task A_history_that_can_not_be_read_verifies_nothing(string tool)
+    {
+        // As a PiiReader nothing is scrubbed, so the first history read is the check of the ids.
+        var store = new IgnoresCasingStore { AfterFirstHistoryRead = () => throw new InvalidOperationException("The history is unavailable (test).") };
+        await using var host = await StartAsync(piiReader: true, store: store);
+        await SeedAsync(host, [Id, Longer]);
+
+        var (result, text) = await CallAsync(host, tool, Endpoint, Id);
+
+        Assert.IsTrue(result.IsError, JsonSerializer.Serialize(result.StructuredContent));
+        StringAssert.Contains(text, "[MessageNotFound]", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    [DataRow(true, false, DisplayName = "A message in the history")]
+    [DataRow(false, true, DisplayName = "A tracked event")]
+    public async Task Evidence_is_not_built_from_an_id_in_another_casing_stored_after_the_lookup(bool message, bool tracked)
+    {
+        var store = new IgnoresCasingStore();
+        await using var host = await StartAsync(piiReader: true, store: store);
+        await SeedAsync(host, [Id], session: "s1");
+        await SeedAsync(host, [Longer]);
+        store.AfterFirstHistoryRead = () => SeedAsync(host, [OtherCasing], enqueuedAfter: TimeSpan.FromMinutes(-5), session: "s1", message: message, tracked: tracked);
+
+        var (result, text) = await CallAsync(host, "nimbus_get_failure_evidence", Endpoint, Id);
+
+        Assert.IsTrue(result.IsError, JsonSerializer.Serialize(result.StructuredContent));
+        StringAssert.Contains(text, "[MessageNotFound]", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    [DataRow("nimbus_get_message")]
+    [DataRow("nimbus_get_classification")]
+    [DataRow("nimbus_get_failure_evidence")]
+    public async Task A_classification_saved_for_an_id_in_another_casing_is_not_used(string tool)
+    {
+        await using var host = await StartAsync(store: new IgnoresCasingStore(), saved: Saved(OtherCasing));
+        await SeedAsync(host, [Id, Longer]);
+
+        var (result, text) = await CallAsync(host, tool, Endpoint, Id);
+
+        Assert.IsTrue(result.IsError, JsonSerializer.Serialize(result.StructuredContent));
+        StringAssert.Contains(text, "[MessageNotFound]", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task The_guidance_saved_for_the_message_itself_puts_resubmit_first()
+    {
+        await using var host = await StartAsync(store: new IgnoresCasingStore(), saved: Saved(Id));
+        await SeedAsync(host, [Id, Longer]);
+
+        var (result, text) = await CallAsync(host, "nimbus_get_message", Endpoint, Id);
+
+        Assert.IsFalse(result.IsError == true, text);
+        var first = JsonSerializer.SerializeToElement(result.StructuredContent).GetProperty("nextActions")[0];
+        Assert.AreEqual("resubmit", first.GetProperty("id").GetString());
+    }
+
+    [TestMethod]
     [DataRow(false, DisplayName = "Without PiiReader: scrubbed")]
     [DataRow(true, DisplayName = "PiiReader: as stored")]
     public async Task Sensitive_values_are_masked_as_for_a_message_without_such_a_neighbour(bool piiReader)
@@ -252,11 +314,11 @@ public sealed class MessageReadExactIdTests
         return (result, string.Join(" ", result.Content.OfType<TextContentBlock>().Select(c => c.Text)));
     }
 
-    private static Task<McpTestHost> StartAsync(bool piiReader = false, InMemoryMessageStore? store = null) => McpTestHost.StartLocalDevelopmentAsync(services =>
+    private static Task<McpTestHost> StartAsync(bool piiReader = false, InMemoryMessageStore? store = null, FailureClassification? saved = null) => McpTestHost.StartLocalDevelopmentAsync(services =>
     {
         store ??= new InMemoryMessageStore();
         McpTestHost.UseStore(services, store);
-        services.AddSingleton(new McpTestHost.StubAccess { PiiReader = piiReader });
+        services.AddSingleton(new McpTestHost.StubAccess { PiiReader = piiReader, Contributor = saved is not null });
         services.AddSingleton<IEventJsonMasker>(new NameMasker());
         services.AddScoped<IEventApiController>(sp => new EventImplementation(null!, sp.GetRequiredService<IPlatform>(), null!, null!,
             NullLogger<EventImplementation>.Instance, store, sp.GetRequiredService<IEndpointAuthorizationService>(), null!, null!,
@@ -265,7 +327,7 @@ public sealed class MessageReadExactIdTests
 
         var options = new FailureClassificationOptions { Enabled = true, IntelligenceEnabled = true };
         var classifications = InterfaceFake<IFailureClassificationStore>.Create()
-            .On(nameof(IFailureClassificationStore.GetLatestAsync), _ => Task.FromResult<FailureClassification?>(null))
+            .On(nameof(IFailureClassificationStore.GetLatestAsync), _ => Task.FromResult(saved))
             .On(nameof(IFailureClassificationStore.GetLatestOperationAsync), _ => Task.FromResult<ClassificationOperation?>(null))
             .Instance;
         services.AddSingleton(options);
@@ -275,9 +337,18 @@ public sealed class MessageReadExactIdTests
             new FailureEvidenceBuilder(store, new NameMasker(), null, new IntelligenceDataRedactor(options), options), store));
     });
 
+    private static FailureClassification Saved(string eventId) => new()
+    {
+        Id = "c-1", FailureMessageId = $"err-{Id}", Revision = 1, EventId = eventId, EventTypeId = EventType, EndpointId = Endpoint,
+        Provider = FailureClassificationProviders.Agent, Model = "test", QuestionSetVersion = 2,
+        Category = "transient_dependency", CategoryConfidence = 0.9, CategoryProbabilities = new Dictionary<string, double> { ["transient_dependency"] = 0.9 },
+        RetryLikelihood = 0.9, ChangeRequiredLikelihood = 0.1, ExternalDependencyLikelihood = 0.8,
+        Guidance = FailureGuidance.RetryMayHelp, EventPayloadIncluded = false, RequestedBy = "agent", CreatedAtUtc = DateTimeOffset.UtcNow,
+    };
+
     /// <summary>Stores one failed message per id. The store stamps each write, so the last id is the newest.</summary>
     private static async Task SeedAsync(McpTestHost host, IReadOnlyList<string> eventIds, string endpointId = Endpoint,
-        TimeSpan enqueuedAfter = default, string? session = null)
+        TimeSpan enqueuedAfter = default, string? session = null, bool message = true, bool tracked = true)
     {
         var store = host.Get<InMemoryMessageStore>();
         await store.SetEndpointMetadata(new EndpointMetadata { EndpointId = endpointId });
@@ -291,12 +362,13 @@ public sealed class MessageReadExactIdTests
                 EventContent = new EventContent { EventTypeId = EventType, EventJson = $"{{\"name\":\"{Sensitive}\"}}" },
                 ErrorContent = new ErrorContent { ErrorType = "TestException", ErrorText = $"Failure of {eventId}" },
             };
-            await store.StoreMessage(new MessageEntity
+            if (message) await store.StoreMessage(new MessageEntity
             {
                 EventId = eventId, MessageId = $"err-{eventId}", OriginatingMessageId = $"req-{eventId}", EndpointId = endpointId, SessionId = sessionId,
                 MessageType = MessageType.ErrorResponse, EnqueuedTimeUtc = enqueued, EventTypeId = EventType,
                 From = endpointId, To = "Resolver", MessageContent = content,
             });
+            if (!tracked) continue;
             await store.UploadFailedMessage(eventId, sessionId, endpointId, new UnresolvedEvent
             {
                 EventId = eventId, SessionId = sessionId, EndpointId = endpointId, LastMessageId = $"err-{eventId}",
@@ -331,6 +403,9 @@ public sealed class MessageReadExactIdTests
     /// <summary>Reads by event id as a database with a case-insensitive collation does.</summary>
     private sealed class IgnoresCasingStore : InMemoryMessageStore, IMessageTrackingStore
     {
+        /// <summary>Runs once, when the first history read has its rows.</summary>
+        public Func<Task>? AfterFirstHistoryRead { get; set; }
+
         public override async Task<UnresolvedEvent?> GetEvent(string endpointId, string eventId)
             => (await BothCasings(eventId, id => base.GetEvent(endpointId, id))).MaxBy(row => row!.UpdatedAt);
 
@@ -341,7 +416,13 @@ public sealed class MessageReadExactIdTests
             => (await BothCasings(eventId, id => GetFailedMessage(id, endpointId))).MaxBy(message => message!.EnqueuedTimeUtc);
 
         async Task<IEnumerable<MessageEntity>> IMessageTrackingStore.GetEventHistory(string eventId)
-            => (await BothCasings(eventId, GetEventHistory)).SelectMany(messages => messages).OrderBy(message => message.EnqueuedTimeUtc);
+        {
+            var history = (await BothCasings(eventId, GetEventHistory)).SelectMany(messages => messages).OrderBy(message => message.EnqueuedTimeUtc).ToList();
+            var after = AfterFirstHistoryRead;
+            AfterFirstHistoryRead = null;
+            if (after is not null) await after();
+            return history;
+        }
 
         private static async Task<List<T>> BothCasings<T>(string eventId, Func<string, Task<T>> read)
             => (await Task.WhenAll(read(eventId.ToLowerInvariant()), read(eventId.ToUpperInvariant()))).Where(found => found is not null).ToList();

@@ -78,11 +78,26 @@ public sealed class OperatorQueries
             return new FoundEvent(found, ByExactRead: false);
 
         // The search matches the start of an id and returns the newest match, so a newer evt-10
-        // takes the place of evt-1. A database may ignore casing in every read by event id, so
-        // the event and its messages must all carry the requested id.
-        found = Unwrap(await _events.GetEventIdAsync(eventId, endpointId).ConfigureAwait(false), NotFound);
+        // takes the place of evt-1.
+        return new FoundEvent(await ReadExactAsync(endpointId, eventId).ConfigureAwait(false), ByExactRead: true);
+    }
+
+    /// <summary>
+    /// Reads the event by its id, without its payload, or throws <c>[MessageNotFound]</c>. A
+    /// database may ignore casing in a read by event id, so the event and every message in its
+    /// history on the endpoint must carry exactly this id.
+    /// </summary>
+    /// <param name="endpointId">Canonical endpoint id.</param>
+    /// <param name="eventId">The event id, compared with its casing.</param>
+    public async Task<Event> ReadExactAsync(string endpointId, string eventId)
+    {
+        Exception NotFound() => OperatorToolErrors.MessageNotFound(endpointId, eventId);
+
+        var found = Unwrap(await _events.GetEventIdAsync(eventId, endpointId).ConfigureAwait(false), NotFound);
         var history = await GetEventHistoryAsync(endpointId, eventId).ConfigureAwait(false);
+        // A history that could not be read comes back empty, and an event has at least one message.
         if (!string.Equals(found.EventId, eventId, StringComparison.Ordinal)
+            || history.Count == 0
             || history.Any(message => !string.Equals(message.EventId, eventId, StringComparison.Ordinal)))
         {
             throw NotFound();
@@ -91,7 +106,7 @@ public sealed class OperatorQueries
         // Search results carry no payload; the exact read does.
         if (found.MessageContent?.EventContent is { } content)
             content.EventJson = null;
-        return new FoundEvent(found, ByExactRead: true);
+        return found;
     }
 
     /// <summary>The failed and originating messages of one event.</summary>

@@ -256,6 +256,11 @@ public sealed class OperatorInsightTools
             || found?.Owns(input.EventId) == false || found?.Owns(evidence.Latest?.EventId) == false)
             throw OperatorToolErrors.MessageNotFound(endpoint, id);
 
+        // The evidence is built from its own reads and does not name their event ids, so the
+        // stored event and history are checked once more after it.
+        if (found?.ByExactRead == true)
+            await _queries.ReadExactAsync(endpoint, id).ConfigureAwait(false);
+
         var latest = evidence.Latest is { } saved && string.Equals(saved.EndpointId, endpoint, StringComparison.OrdinalIgnoreCase)
             ? ClassificationInfo.From(saved)
             : null;

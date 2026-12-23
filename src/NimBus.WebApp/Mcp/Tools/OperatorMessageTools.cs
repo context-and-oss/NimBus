@@ -290,7 +290,7 @@ public sealed partial class OperatorMessageTools
 
             messageVersion = target.Version.Encode();
             eligibleActions = await _actionAccess.EligibleActionsAsync(target.Row, endpoint, _classifications.CanRecord).ConfigureAwait(false);
-            guidance = await GuidanceAsync(endpoint, target.Row, eligibleActions, cancellationToken).ConfigureAwait(false);
+            guidance = await GuidanceAsync(endpoint, found, target.Row, eligibleActions, cancellationToken).ConfigureAwait(false);
         }
 
         var webUiUrl = WebUiUrl(endpoint, id);
@@ -453,7 +453,7 @@ public sealed partial class OperatorMessageTools
     /// The saved guidance of a failed message's latest attempt, to order its options. Read only when a resubmit is on offer, since only then does it change the order.
     /// A read that fails orders nothing: the message stays readable.
     /// </summary>
-    private async Task<string?> GuidanceAsync(string endpoint, NimBus.MessageStore.UnresolvedEvent row, IReadOnlyList<string> eligibleActions,
+    private async Task<string?> GuidanceAsync(string endpoint, FoundEvent found, NimBus.MessageStore.UnresolvedEvent row, IReadOnlyList<string> eligibleActions,
         CancellationToken cancellationToken)
     {
         if (!_classifications.IsAvailable || string.IsNullOrEmpty(row.LastMessageId)
@@ -463,18 +463,23 @@ public sealed partial class OperatorMessageTools
             return null;
         }
 
+        NimBus.Extensions.IntegrationIntelligence.FailureClassification? saved;
         try
         {
-            var saved = await _classifications.GetLatestAsync(row.EventId, row.LastMessageId, cancellationToken).ConfigureAwait(false);
-            return saved is not null && string.Equals(saved.EndpointId, endpoint, StringComparison.OrdinalIgnoreCase)
-                ? saved.Guidance.ToString()
-                : null;
+            saved = await _classifications.GetLatestAsync(row.EventId, row.LastMessageId, cancellationToken).ConfigureAwait(false);
         }
         catch (ModelContextProtocol.McpException ex)
         {
             LogGuidanceUnavailable(_logger, ex, endpoint);
             return null;
         }
+
+        if (!found.Owns(saved?.EventId))
+            throw OperatorToolErrors.MessageNotFound(endpoint, row.EventId);
+
+        return saved is not null && string.Equals(saved.EndpointId, endpoint, StringComparison.OrdinalIgnoreCase)
+            ? saved.Guidance.ToString()
+            : null;
     }
 
     private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
