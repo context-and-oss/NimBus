@@ -145,6 +145,18 @@ internal static class NetworkIntent
     }
 
     /// <summary>
+    /// The app subnets the resource group records, each null when its tag is missing. Read without
+    /// the mode tag, so a record that lost that tag still tells which subnets the apps are in.
+    /// </summary>
+    public static (string? ResolverSubnetId, string? WebAppSubnetId) RecordedAppSubnets(IReadOnlyDictionary<string, string> tags)
+    {
+        ArgumentNullException.ThrowIfNull(tags);
+
+        var lookup = new Dictionary<string, string>(tags, StringComparer.OrdinalIgnoreCase);
+        return (Get(lookup, ResolverSubnetTag), Get(lookup, WebAppSubnetTag));
+    }
+
+    /// <summary>
     /// Whether this run leaves private mode or finishes an interrupted exit from it: a
     /// public target, and a record that is either non-public or still marked pending.
     /// </summary>

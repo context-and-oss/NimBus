@@ -205,9 +205,10 @@ internal sealed class InfrastructureDeployer
         // recorded ones here would present them as explicit subnet options, which --create-network
         // refuses. Recorded subnets that are not the starter network's are the customer's, and the
         // starter network must not replace them.
+        var recordedSubnets = NetworkIntent.RecordedAppSubnets(resourceGroup.Tags);
         if (publicSqlNetwork && options.CreateNetwork)
         {
-            RefuseToReplaceRecordedSubnets(stored?.Network, resourceGroup.Id, options.ResourceGroupName, names);
+            RefuseToReplaceRecordedSubnets(recordedSubnets, resourceGroup.Id, options.ResourceGroupName, names);
         }
         else if (publicSqlNetwork)
         {
@@ -300,7 +301,7 @@ internal sealed class InfrastructureDeployer
             {
                 // A recorded pair is the starter network's own (checked above). Its template declares
                 // the whole network, so deploying it again could undo what was added since.
-                if (stored?.Network is { ResolverSubnetId: { } recordedResolverSubnetId, WebAppSubnetId: { } recordedWebAppSubnetId })
+                if (recordedSubnets is ({ } recordedResolverSubnetId, { } recordedWebAppSubnetId))
                 {
                     await CheckStarterNetworkRangeAsync(options.VnetAddressPrefix, NetworkSelection.VnetIdOf(recordedResolverSubnetId), names, cancellationToken).ConfigureAwait(false);
                     CliOutput.WriteLine($"Using the starter network '{StarterVnetName(names)}' from an earlier run; it is not deployed again, so changes made to it stay.");
@@ -2121,7 +2122,7 @@ internal sealed class InfrastructureDeployer
     /// network's own. The core deployment points the SQL server's rules at the new subnets before
     /// the WebApp joins them, so a silent switch could also cut the WebApp off from its database.
     /// </summary>
-    private static void RefuseToReplaceRecordedSubnets(NetworkOptions? recorded, string resourceGroupId, string resourceGroupName, DeploymentNames names)
+    private static void RefuseToReplaceRecordedSubnets((string? ResolverSubnetId, string? WebAppSubnetId) recorded, string resourceGroupId, string resourceGroupName, DeploymentNames names)
     {
         // The subnet names deploy.network.bicep uses.
         var starterSubnets = $"{resourceGroupId}/providers/Microsoft.Network/virtualNetworks/{StarterVnetName(names)}/subnets/";
@@ -2129,12 +2130,12 @@ internal sealed class InfrastructureDeployer
         var starterWebAppSubnetId = starterSubnets + "snet-webapp";
 
         var others = new List<string>();
-        if (recorded?.ResolverSubnetId is { } resolver && !string.Equals(resolver, starterResolverSubnetId, StringComparison.OrdinalIgnoreCase))
+        if (recorded.ResolverSubnetId is { } resolver && !string.Equals(resolver, starterResolverSubnetId, StringComparison.OrdinalIgnoreCase))
         {
             others.Add($"the Resolver's '{resolver}'");
         }
 
-        if (recorded?.WebAppSubnetId is { } webApp && !string.Equals(webApp, starterWebAppSubnetId, StringComparison.OrdinalIgnoreCase))
+        if (recorded.WebAppSubnetId is { } webApp && !string.Equals(webApp, starterWebAppSubnetId, StringComparison.OrdinalIgnoreCase))
         {
             others.Add($"the WebApp's '{webApp}'");
         }

@@ -13,6 +13,7 @@ namespace NimBus.CommandLine.Tests;
 [DoNotParallelize]
 public class StarterNetworkRecordedSubnetsTests
 {
+    private const string ModeTag = "nimbus-network-mode";
     private const string ResolverSubnetTag = "nimbus-network-resolver-subnet";
     private const string WebAppSubnetTag = "nimbus-network-webapp-subnet";
 
@@ -29,7 +30,7 @@ public class StarterNetworkRecordedSubnetsTests
     {
         // Recorded as private, the run leaves private mode, where the apps keep their subnets too.
         var fake = StarterNetworkFake().WithPublicSubnetsRecorded();
-        fake.Tags["nimbus-network-mode"] = recordedMode;
+        fake.Tags[ModeTag] = recordedMode;
         var options = CreateNetworkOptions() with { Network = new NetworkOptions(Mode: NetworkModeChoice.Public) };
 
         var error = await RefusedBeforeAnyChange(fake, options);
@@ -58,6 +59,29 @@ public class StarterNetworkRecordedSubnetsTests
         }
 
         await RefusedBeforeAnyChange(fake, CreateNetworkOptions());
+    }
+
+    [TestMethod]
+    public async Task CreateNetwork_refuses_recorded_customer_subnets_when_the_mode_tag_is_missing()
+    {
+        var fake = StarterNetworkFake().WithPublicSubnetsRecorded();
+        fake.Tags.Remove(ModeTag);
+
+        await RefusedBeforeAnyChange(fake, CreateNetworkOptions());
+    }
+
+    [TestMethod]
+    public async Task Rerun_uses_the_recorded_starter_subnets_when_the_mode_tag_is_missing()
+    {
+        var fake = StarterNetworkFake();
+        await fake.Deployer().ApplyAsync(CreateNetworkOptions(), CancellationToken.None);
+        fake.Tags.Remove(ModeTag);
+
+        await fake.Deployer().ApplyAsync(CreateNetworkOptions(), CancellationToken.None);
+
+        Assert.AreEqual(1, NetworkDeployments(fake));
+        Assert.AreEqual(StarterWebAppSubnet, fake.SiteSubnets[SqlDeploymentFake.WebApp]);
+        Assert.AreEqual("public", fake.Tags[ModeTag]);
     }
 
     [TestMethod]
