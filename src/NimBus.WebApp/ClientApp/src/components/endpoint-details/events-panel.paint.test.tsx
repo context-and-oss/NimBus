@@ -281,7 +281,12 @@ describe("EventsPanel payload URL filters", () => {
       );
       expect(screen.queryByText("No events match your filters")).toBeNull();
       expect(screen.queryByText("private diagnostics")).toBeNull();
-      expect(screen.getByRole("alert").textContent).toContain(String(status));
+      const alertText = screen.getByRole("alert").textContent ?? "";
+      expect(alertText).toContain(String(status));
+      if (status === 403) {
+        expect(alertText).toContain("You need read access to this endpoint.");
+        expect(alertText).not.toContain("PiiReader");
+      }
       expect(
         screen.queryByRole("button", { name: "Clear payload" }),
       ).toBeNull();
@@ -339,11 +344,19 @@ describe("EventsPanel payload URL filters", () => {
         );
       }
 
+      const LocationProbe = () => {
+        const location = useLocation();
+        return (
+          <div data-testid="location">{location.pathname + location.search}</div>
+        );
+      };
+
       render(
         <MemoryRouter
           initialEntries={[restored ? "/" : "/?payload=order-42&sessionId=s-1"]}
         >
           <EventsPanel endpointId="ep-1" />
+          <LocationProbe />
         </MemoryRouter>,
       );
 
@@ -364,6 +377,13 @@ describe("EventsPanel payload URL filters", () => {
       const lastRequest = getByFilterMock.mock.calls.at(-1)![1] as api.SearchRequest;
       expect(lastRequest.eventFilter?.payload).toBeUndefined();
       expect(lastRequest.eventFilter?.sessionId).toBe("s-1");
+      const currentLocation = screen.getByTestId("location").textContent ?? "";
+      expect(currentLocation).not.toContain("payload=");
+      expect(currentLocation).not.toContain("order-42");
+      expect(currentLocation).toContain("sessionId=s-1");
+      const saved = window.sessionStorage.getItem("endpoint-events-filter:ep-1") ?? "";
+      expect(saved).not.toContain("order-42");
+      expect(saved).toContain("s-1");
     },
   );
 

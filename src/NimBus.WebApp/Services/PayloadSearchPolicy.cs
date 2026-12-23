@@ -28,7 +28,7 @@ internal static class PayloadSearchPolicy
     /// </summary>
     internal static bool IsNonSensitive(Type? type) => type != null && Classified.GetOrAdd(type, Classify);
 
-    // A type's answer never changes. A search asks for every event type its endpoint receives.
+    // A type's answer never changes.
     private static readonly ConcurrentDictionary<Type, bool> Classified = new();
 
     // A generic type can expand without end: INode<T> with a member of type INode<INode<T>>. So a walk that

@@ -86,16 +86,19 @@ public partial class EventImplementation
     }
 
     /// <summary>
-    /// The SearchEvents audit Data: the serialized request with the payload search term
-    /// replaced by <c>payloadHash</c>, its SHA-256 (absent for a blank term). The hash comes
-    /// first, because the audit log cuts long Data at the end. Serializes a copy, so the
-    /// request used for the search is left untouched.
+    /// The SearchEvents audit Data: the serialized request with <c>eventFilter</c> moved first
+    /// and the payload search term replaced by <c>payloadHash</c>, its SHA-256 (absent for a
+    /// blank term). Both come first so the hash survives the audit log's 4 KB cut even when a
+    /// continuation token or filter list is long. Serializes a copy, so the request used for
+    /// the search is left untouched.
     /// </summary>
     internal static string SearchAuditData(SearchRequest body)
     {
         var data = JObject.FromObject(body);
-        if (data["eventFilter"] is JObject eventFilter)
+        if (data.Property("eventFilter") is { Value: JObject eventFilter } filterProperty)
         {
+            filterProperty.Remove();
+            data.AddFirst(filterProperty);
             eventFilter.Remove("payload");
             var payload = body.EventFilter?.Payload;
             if (!string.IsNullOrWhiteSpace(payload))

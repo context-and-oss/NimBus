@@ -45,6 +45,7 @@ public class PayloadSearchRequiresPiiReaderTests
         var (audit, data) = await h.SingleAudit();
         Assert.IsTrue(audit.Audit.AccessDenied);
         Assert.AreEqual(endpointId, audit.EndpointId);
+        Assert.AreEqual("position", (string?)data["continuationToken"]);
         AssertRecordsHashOnly(data);
     }
 
@@ -128,6 +129,20 @@ public class PayloadSearchRequiresPiiReaderTests
         Assert.IsFalse(data.Contains(Term, StringComparison.OrdinalIgnoreCase));
     }
 
+    [TestMethod]
+    public async Task The_hash_survives_a_long_continuation_token()
+    {
+        var h = new Harness(AccessRole.Owner, pii: false);
+
+        var result = await h.Search(nameof(PublicEndpoint), Term, continuationToken: new string('t', 5000));
+
+        AssertRefused(result.Result, nameof(PublicEndpoint));
+        var data = await h.SingleAuditData();
+        Assert.IsTrue(data.Length > AuditLogService.DataTruncationLimit, "The token must be long enough to be cut.");
+        StringAssert.Contains(data, $"\"payloadHash\":\"{OperatorPayloadEdit.Hash(Term)}\"", StringComparison.Ordinal);
+        Assert.IsFalse(data.Contains(Term, StringComparison.OrdinalIgnoreCase));
+    }
+
     private static void AssertRefused(ActionResult? result, string endpointId)
     {
         Assert.IsInstanceOfType<ObjectResult>(result);
@@ -142,9 +157,10 @@ public class PayloadSearchRequiresPiiReaderTests
         Assert.IsFalse(problem.Detail.Contains(Term, StringComparison.Ordinal));
     }
 
-    // The audit log cuts long data at the end, so the hash of the term comes first in the filter.
+    // The audit log cuts long data at the end, so eventFilter and the hash of the term come first.
     private static void AssertRecordsHashOnly(JObject data)
     {
+        Assert.AreEqual("eventFilter", data.Properties().First().Name);
         var filter = (JObject)data["eventFilter"]!;
         Assert.AreEqual("payloadHash", filter.Properties().First().Name);
         Assert.AreEqual(OperatorPayloadEdit.Hash(Term), (string?)filter["payloadHash"]);

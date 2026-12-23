@@ -236,9 +236,10 @@ columns back as `""`. SQL Server also dropped the handoff fields (`PendingSubSta
 payload contains the term. The payload is the one stored on the event's row: the event as published
 or as last resubmitted, or the details of a completed hand-off. In the WebApp and REST API,
 searching with a non-blank payload term requires the
-[PII Reader](authentication.md#authorization-storage-backed-roles) role on every endpoint;
-without it the request is refused with 403 (`PayloadSearchRequiresPiiReader`), while all other
-filters remain available. The shared conformance suite pins
+[PII Reader](authentication.md#authorization-storage-backed-roles) role on every endpoint. For
+callers who can read the endpoint, a search without PII Reader is refused with 403
+(`PayloadSearchRequiresPiiReader`), while all other filters remain available; callers without
+endpoint read access receive the ordinary 403 first. The shared conformance suite pins
 these rules for every provider:
 
 - The whole payload is searched, whatever its length, and it is searched as text: property names and
