@@ -849,6 +849,124 @@ describe("Failed messages page", () => {
     },
   );
 
+  it.each([
+    ["a changed session", "session:s2", false],
+    ["a changed session after a refused error text", "session:s2 Jane", true],
+  ])(
+    "never shows the groups of an earlier filter while those of %s load",
+    async (_name, query, refused) => {
+      const groupsOf = (name: string) =>
+        new api.FailedErrorGroups({
+          total: 1,
+          truncated: false,
+          groups: [
+            new api.FailedErrorGroup({
+              errorCategory: name,
+              count: 1,
+              endpoints: ["Crm"],
+              eventTypes: ["OrderPlaced"],
+              latestOccurrence: moment("2026-09-25T10:00:00Z"),
+              exampleErrorText: name,
+              subGroups: [],
+            }),
+          ],
+        });
+      let deliver: (groups: api.FailedErrorGroups) => void = () => undefined;
+      const delayed = new Promise<api.FailedErrorGroups>((resolve) => {
+        deliver = resolve;
+      });
+      mocks.errorGroups.mockImplementation((body) => {
+        if (body.filter?.errorText) return Promise.reject(errorTextRefusal());
+        return body.filter?.sessionId === "s1"
+          ? Promise.resolve(groupsOf("EarlierException"))
+          : delayed;
+      });
+      renderPage("/Failed?view=error&sessionId=s1");
+      await screen.findAllByText(/EarlierException/);
+
+      const box = screen.getByLabelText("Search failures");
+      fireEvent.change(box, { target: { value: query } });
+      fireEvent.keyDown(box, { key: "Enter" });
+      if (refused) {
+        fireEvent.click(
+          await screen.findByRole("button", { name: "Clear error text" }),
+        );
+      }
+
+      await waitFor(() =>
+        expect(mocks.errorGroups).toHaveBeenCalledTimes(refused ? 3 : 2),
+      );
+      expect(screen.queryByText(/EarlierException/)).toBeNull();
+      expect(screen.queryByText("No failures to group")).toBeNull();
+      expect(screen.getByLabelText("Loading error groups")).toBeTruthy();
+
+      deliver(groupsOf("CurrentException"));
+      expect(
+        (await screen.findAllByText(/CurrentException/)).length,
+      ).toBeGreaterThan(0);
+    },
+  );
+
+  it("shows no status counts of an earlier filter next to a refused error text search", async () => {
+    mocks.histogram.mockImplementation((body) =>
+      body.filter?.errorText
+        ? Promise.reject(errorTextRefusal())
+        : Promise.resolve(histogram),
+    );
+    mocks.search.mockImplementation((body) =>
+      body.filter?.errorText
+        ? Promise.reject(errorTextRefusal())
+        : Promise.resolve(new api.SearchResponse({ events: [] })),
+    );
+    renderPage("/Failed?sessionId=s1");
+    fireEvent.click(await screen.findByRole("button", { name: /^Status/ }));
+    const failedOption = () =>
+      screen.getByRole("checkbox", { name: /^Failed/ }).closest("label")
+        ?.textContent;
+    await waitFor(() => expect(failedOption()).toMatch(/^Failed\d+$/));
+
+    const box = screen.getByLabelText("Search failures");
+    fireEvent.change(box, { target: { value: "session:s2 Jane" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+
+    await screen.findByRole("button", { name: "Clear error text" });
+    if (!screen.queryByRole("checkbox", { name: /^Failed/ }))
+      fireEvent.click(screen.getByRole("button", { name: /^Status/ }));
+    expect(failedOption()).toBe("Failed");
+  });
+
+  it("keeps the generic text for a response that is not the refusal", async () => {
+    mocks.search.mockRejectedValueOnce(
+      new api.SwaggerException(
+        "Bad Gateway",
+        502,
+        "<html>proxy-host-17 upstream refused</html>",
+        {},
+        null,
+      ),
+    );
+    mocks.histogram.mockRejectedValueOnce(
+      new api.SwaggerException(
+        "Server Error",
+        500,
+        JSON.stringify({ status: 500, detail: "internal detail" }),
+        {},
+        null,
+      ),
+    );
+    renderPage();
+
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+    const text = screen
+      .getAllByRole("alert")
+      .map((a) => a.textContent)
+      .join(" ");
+    expect(text).toContain("Bad Gateway");
+    expect(text).toContain("Server Error");
+    expect(text).not.toContain("proxy-host-17");
+    expect(text).not.toContain("internal detail");
+  });
+
   it("shows any other 403 on the chart and the list, with Retry", async () => {
     const forbidden = () =>
       new api.SwaggerException(

@@ -169,9 +169,51 @@ public sealed class FailedErrorTextSearchTests
         Assert.AreEqual("s-1", asked.SessionId);
     }
 
+    [TestMethod]
+    [DynamicData(nameof(EveryRoute))]
+    public async Task The_store_and_the_audit_row_use_the_term_without_surrounding_whitespace(string route)
+    {
+        var padded = $"  {Term}\t";
+        var answered = new Harness(pii: true);
+        await Routes[route](answered.Failed, Filter(padded));
+        Assert.AreEqual(Term, answered.Recording.Filters.Single().ErrorText);
+
+        var refused = new Harness(pii: false);
+        await Routes[route](refused.Failed, Filter(padded));
+        var (raw, filter, _) = await refused.SingleAuditAsync();
+        AssertHashedOnly(raw, filter);
+    }
+
     // ── Audit row ──────────────────────────────────────────────────────────
 
-    // A histogram that is answered writes no audit row.
+    [TestMethod]
+    public async Task An_answered_histogram_writes_no_audit_row()
+    {
+        var h = new Harness(pii: true);
+
+        var (_, value) = await Routes[Histogram](h.Failed, Filter(Term));
+
+        Assert.IsNotNull(value);
+        Assert.AreEqual(0, await h.AuditCountAsync());
+    }
+
+    // The audit log cuts Data at a fixed length, so the hash comes before the parts that can grow.
+    [TestMethod]
+    [DynamicData(nameof(EveryRoute))]
+    public async Task The_hash_survives_a_filter_larger_than_an_audit_row(string route)
+    {
+        var h = new Harness(pii: false);
+        var filter = Filter(Term, nameof(PublicEndpoint));
+        filter.EventTypeId = Enumerable.Range(0, 400).Select(i => $"SomeLongEventTypeName{i}").ToList();
+
+        await Routes[route](h.Failed, filter);
+
+        var data = await h.SingleAuditDataAsync();
+        Assert.IsTrue(data.Length > AuditLogService.DataTruncationLimit, "The filter must be large enough to be cut.");
+        StringAssert.Contains(data, $"\"errorTextHash\":\"{OperatorPayloadEdit.Hash(Term)}\"", StringComparison.Ordinal);
+        Assert.IsFalse(data.Contains(Term, StringComparison.OrdinalIgnoreCase));
+    }
+
     [TestMethod]
     [DataRow(Search)]
     [DataRow(ErrorGroups)]
@@ -249,6 +291,13 @@ public sealed class FailedErrorTextSearchTests
 
         public FailedImplementation Failed { get; }
         public FailedImplementationTests.RecordingStore Recording { get; }
+
+        public async Task<int> AuditCountAsync() =>
+            (await _store.SearchAudits(new AuditFilter(), null, 10)).Audits.Count();
+
+        /// <summary>The recorded text, which is no longer valid JSON once it is cut.</summary>
+        public async Task<string> SingleAuditDataAsync() =>
+            (await _store.SearchAudits(new AuditFilter(), null, 10)).Audits.Single().Audit.Data!;
 
         public async Task<(string Raw, JObject Filter, AuditSearchItem Audit)> SingleAuditAsync()
         {

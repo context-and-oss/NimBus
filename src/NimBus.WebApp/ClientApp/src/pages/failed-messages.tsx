@@ -1,6 +1,6 @@
 import * as React from "react";
 import * as api from "api-client";
-import { errorMessage, problemOf } from "api-client/problem";
+import { problemOf } from "api-client/problem";
 import { Link, useSearchParams } from "react-router-dom";
 import Page from "components/page";
 import DataTable, {
@@ -210,11 +210,14 @@ interface LoadError {
   errorTextRefused: boolean;
 }
 
-const loadErrorOf = (error: unknown, fallback: string): LoadError => ({
-  message: error instanceof Error ? errorMessage(error) : fallback,
-  errorTextRefused:
-    problemOf(error)?.code === "ErrorTextSearchRequiresPiiReader",
-});
+// Only the recognized refusal's detail is shown: any other response may carry server or proxy text.
+const loadErrorOf = (error: unknown, fallback: string): LoadError => {
+  const message = error instanceof Error ? error.message : fallback;
+  const problem = problemOf(error);
+  return problem?.code === "ErrorTextSearchRequiresPiiReader"
+    ? { message: problem.detail || message, errorTextRefused: true }
+    : { message, errorTextRefused: false };
+};
 
 export default function FailedMessages() {
   const { applied, applyFilters } = useUrlFilters<FailedFilterValues>(
@@ -244,10 +247,10 @@ export default function FailedMessages() {
   const [events, setEvents] = React.useState<api.Event[]>([]);
   const [continuationToken, setContinuationToken] = React.useState<string>();
   const [listLoading, setListLoading] = React.useState(false);
-  // Kept with the grouping it was loaded for: another grouping's groups never show under
-  // this tab while its own load, and a reload after an action keeps the rows in place.
+  // Kept with the grouping, filter and window they were loaded for: other groups never show
+  // while this tab's own load, and a reload after an action keeps the rows in place.
   const [errorGroups, setErrorGroups] = React.useState<{
-    view: View;
+    groupsKey: string;
     groups: api.FailedErrorGroups;
   }>();
   const [groupsLoading, setGroupsLoading] = React.useState(false);
@@ -303,6 +306,9 @@ export default function FailedMessages() {
   const key = searchKey(applied);
   // Changes to the brushed window (or a legacy bar link) reload the list, not the chart.
   const windowKey = `${applied.bucket}|${applied.windowStart}|${applied.windowEnd}`;
+  const groupsKey = `${view}|${key}|${windowKey}`;
+  const currentGroups =
+    errorGroups?.groupsKey === groupsKey ? errorGroups.groups : undefined;
   const windowFor = React.useCallback(
     (values: FailedFilterValues) =>
       selectedWindow(values) ?? rangeWindow(values, new Date()),
@@ -469,7 +475,7 @@ export default function FailedMessages() {
       .postFailedErrorGroups(body)
       .then((g) => {
         if (cancelled) return;
-        setErrorGroups({ view, groups: g });
+        setErrorGroups({ groupsKey, groups: g });
         setLastUpdated(new Date());
       })
       .catch((e) => {
@@ -1277,7 +1283,7 @@ export default function FailedMessages() {
           value={applied}
           showViewAs={view === "list"}
           statusCounts={
-            totals
+            totals && !errorTextRefusal
               ? {
                   Failed: totals.failed,
                   DeadLettered: totals.deadLettered,
@@ -1630,8 +1636,8 @@ export default function FailedMessages() {
         ) : grouped ? (
           <FailedErrorGroupsView
             key={view}
-            groups={errorGroups?.view === view ? errorGroups.groups : undefined}
-            isLoading={groupsLoading}
+            groups={currentGroups}
+            isLoading={groupsLoading || !currentGroups}
             grouping={view}
             onAct={(action, evs) => executeAct(action, evs)}
             onReport={(evs) => openReportModal(evs)}

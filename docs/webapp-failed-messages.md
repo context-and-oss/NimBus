@@ -124,8 +124,10 @@ redirect here.
 
 The page covers the endpoints you hold **Reader** on. Saved classifications are read only for
 failures on those endpoints. Naming an endpoint you cannot read in the filter is refused
-(403) and audited. Every search and error grouping writes a `SearchEvents` audit row, which holds
-a hash of the error text searched for instead of the text.
+(403) and audited. A search or an error grouping that is answered writes a `SearchEvents` audit
+row, unless a site Owner has switched that type off in **Settings → Audit logging**; the chart
+writes none. A refused request always writes one, for the chart too. The row holds a hash of the
+error text searched for instead of the text.
 
 Searching by **error text** requires **PII Reader**, for every role and every endpoint. Without it
 the page shows one notice in place of the chart and the list, with a **Clear error text** button

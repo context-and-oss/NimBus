@@ -236,6 +236,7 @@ public class FailedImplementation : IFailedApiController
     /// <summary>
     /// The SearchEvents audit Data: the serialized request with the error text term replaced by
     /// <c>errorTextHash</c>, the SHA-256 of the term searched for (absent for a blank term).
+    /// The hash comes first, because the audit log cuts long Data at the end.
     /// Serializes a copy, so the request used for the search is left untouched.
     /// </summary>
     private static string SearchAuditData(object? body, FailedSearchFilter? filter)
@@ -246,7 +247,7 @@ public class FailedImplementation : IFailedApiController
         var recorded = (JObject)data["filter"]!;
         recorded.Remove("errorText");
         if (NullIfBlank(filter.ErrorText) is { } term)
-            recorded["errorTextHash"] = OperatorPayloadEdit.Hash(term);
+            recorded.AddFirst(new JProperty("errorTextHash", OperatorPayloadEdit.Hash(term)));
         return data.ToString(Formatting.None);
     }
 
