@@ -726,9 +726,11 @@ A receiver that authenticates NimBus by its Entra token instead of the signing s
 
 Error mode throws a *selectable* failure so the NimBus WebApp's
 [Integration Intelligence](../../docs/integration-intelligence.md) card has something realistic to
-classify. NimBus stores only the exception's type name and message as failure evidence (no stack
-trace), so each reason's message carries the cues a real failure of that kind would: status codes,
-identifiers, the downstream system, and what would have to change.
+classify. Each reason's message carries the cues a real failure of that kind would: status codes,
+identifiers, the downstream system, and what would have to change. The ERP adapter also stores the
+exception's stack trace, which the WebApp shows under **Technical details**. An agent gets the trace
+with the failure evidence only when it asks for it (`includeStackTrace`) and a site Owner has turned on
+**Settings → Failure intelligence → Agents may see stack traces**, which is off by default.
 
 No written message quotes a field of the message it fails. Whoever classifies a failure, a person
 or an agent, compares the error with the payload and stops trusting the evidence when the two
