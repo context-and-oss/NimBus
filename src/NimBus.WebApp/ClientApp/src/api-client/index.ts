@@ -22280,6 +22280,8 @@ export interface IDeferredReprocessResult {
 
 export class UserInfo implements IUserInfo {
     name?: string | undefined;
+    /** How the caller signed in. Null when no sign-in mode applies. */
+    signInMode?: UserInfoSignInMode | undefined;
 
     [key: string]: any;
 
@@ -22299,6 +22301,7 @@ export class UserInfo implements IUserInfo {
                     this[property] = _data[property];
             }
             this.name = _data["name"];
+            this.signInMode = _data["signInMode"];
         }
     }
 
@@ -22316,6 +22319,7 @@ export class UserInfo implements IUserInfo {
                 data[property] = this[property];
         }
         data["name"] = this.name;
+        data["signInMode"] = this.signInMode;
         return data;
     }
 
@@ -22329,6 +22333,8 @@ export class UserInfo implements IUserInfo {
 
 export interface IUserInfo {
     name?: string | undefined;
+    /** How the caller signed in. Null when no sign-in mode applies. */
+    signInMode?: UserInfoSignInMode | undefined;
 
     [key: string]: any;
 }
@@ -29013,6 +29019,12 @@ export enum DeferredBrokerCheckStatus {
     Present = "Present",
     NotFound = "NotFound",
     Unknown = "Unknown",
+}
+
+export enum UserInfoSignInMode {
+    Identity = "identity",
+    Entra = "entra",
+    LocalDevelopment = "localDevelopment",
 }
 
 export enum RoleEntryRole {

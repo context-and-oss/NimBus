@@ -222,6 +222,13 @@ public partial class Startup
                         await previous(ctx).ConfigureAwait(false);
                     }
                 };
+
+                // The default "/" requires a session, so it would challenge at once and Entra
+                // could sign the person straight in again.
+                if (options.SignedOutRedirectUri == "/")
+                {
+                    options.SignedOutRedirectUri = SignedOutPage.Path;
+                }
             });
         }
 

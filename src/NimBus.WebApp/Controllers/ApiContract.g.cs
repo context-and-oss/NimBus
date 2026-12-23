@@ -21909,6 +21909,7 @@ namespace NimBus.WebApp.ManagementApi
     public partial class UserInfo : System.ComponentModel.INotifyPropertyChanged
     {
         private string _name;
+        private UserInfoSignInMode? _signInMode;
 
         [Newtonsoft.Json.JsonProperty("name", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string Name    {
@@ -21918,6 +21919,23 @@ namespace NimBus.WebApp.ManagementApi
                 if (_name != value)
                 {
                     _name = value;
+                    RaisePropertyChanged();
+                }
+            }
+        }
+
+        /// <summary>
+        /// How the caller signed in. Null when no sign-in mode applies.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty("signInMode", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public UserInfoSignInMode? SignInMode    {
+            get { return _signInMode; }
+            set
+            {
+                if (_signInMode != value)
+                {
+                    _signInMode = value;
                     RaisePropertyChanged();
                 }
             }
@@ -31690,6 +31708,21 @@ namespace NimBus.WebApp.ManagementApi
 
         [System.Runtime.Serialization.EnumMember(Value = @"Unknown")]
         Unknown = 2,
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.7.1.0 (NJsonSchema v11.6.1.0 (Newtonsoft.Json v13.0.0.0))")]
+    public enum UserInfoSignInMode
+    {
+
+        [System.Runtime.Serialization.EnumMember(Value = @"identity")]
+        Identity = 0,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"entra")]
+        Entra = 1,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"localDevelopment")]
+        LocalDevelopment = 2,
 
     }
 

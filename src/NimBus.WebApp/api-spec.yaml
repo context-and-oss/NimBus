@@ -9079,6 +9079,14 @@ components:
         name:
           type: string
           nullable: true
+        signInMode:
+          type: string
+          nullable: true
+          description: How the caller signed in. Null when no sign-in mode applies.
+          enum:
+            - identity
+            - entra
+            - localDevelopment
     AccessControlSet:
       title: AccessControlSet
       type: object
