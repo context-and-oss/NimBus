@@ -1,5 +1,6 @@
 #pragma warning disable CA1707, CA2007
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
@@ -41,12 +42,28 @@ public sealed class EventImplementationResubmitPiiGateTests
         public string OrderId { get; set; } = string.Empty;
     }
 
+    public sealed class OrderWithContacts : NimBus.Core.Events.Event
+    {
+        public string OrderId { get; set; } = string.Empty;
+
+        public Dictionary<string, Contact> Contacts { get; set; } = [];
+    }
+
+    public sealed class Contact
+    {
+        [Sensitive]
+        public string Email { get; set; } = string.Empty;
+
+        public string Role { get; set; } = string.Empty;
+    }
+
     private sealed class GateEndpoint : NimBus.Core.Endpoints.Endpoint
     {
         public GateEndpoint()
         {
             Produces<PayloadRedactionTests.OrderPlaced>();
             Produces<PlainOrder>();
+            Produces<OrderWithContacts>();
         }
     }
 
@@ -140,6 +157,23 @@ public sealed class EventImplementationResubmitPiiGateTests
 
         Assert.IsInstanceOfType<BadRequestObjectResult>(result);
         Assert.IsNull(manager.EventJson, "body.EventTypeId must not be able to bypass the gate.");
+    }
+
+    [TestMethod]
+    [DataRow("""{"Contacts":{"buyer":{"Email":"***","Role":"r"}},"$piiMasked":true}""", false, DisplayName = "As it was masked")]
+    [DataRow("""{"Contacts":{"buyer":{"Email":"***","Role":"r"}}}""", false, DisplayName = "Masked, without the marker")]
+    [DataRow("""{"Contacts":{"buyer":{"Email":"a@example.com","Role":"r"}},"$piiMasked":true}""", false, DisplayName = "Re-entered, with the marker")]
+    [DataRow("""{"Contacts":{"buyer":{"Email":"a@example.com","Role":"r"}}}""", true, DisplayName = "Re-entered")]
+    [DataRow("""{"Contacts":{"buyer":{"Email":"a@example.com","Role":"***"}}}""", true, DisplayName = "*** in a public field")]
+    public async Task A_masked_dictionary_value_must_be_re_entered(string content, bool accepted)
+    {
+        var (sut, manager) = await CreateSutAsync(canReadPii: false, storedEventTypeId: nameof(OrderWithContacts));
+
+        var result = await sut.PostResubmitWithChangesEventIdsAsync(
+            new ResubmitWithChanges { EventContent = content }, EventId, TerminalMessageId);
+
+        Assert.AreEqual(accepted, result is OkResult);
+        Assert.AreEqual(accepted ? content : null, manager.EventJson);
     }
 
     // ---------------- Harness ----------------

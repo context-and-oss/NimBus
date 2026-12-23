@@ -12,6 +12,7 @@ using NimBus.Core.Messages.PII;
 using NimBus.Extensions.IntegrationIntelligence.Evidence;
 using NimBus.MessageStore;
 using NimBus.MessageStore.Abstractions;
+using NimBus.Text;
 using NimBus.WebApp.Services.Operations;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -163,7 +164,8 @@ internal sealed class ErrorTextScrubber
         if (values is null) return UnverifiedMarker;
         try
         {
-            return ScrubBodies(Replace(text, values), values) is { } scrubbed ? redactCredentials(Replace(scrubbed, values)) : UnverifiedMarker;
+            var sensitive = new ValuesToHide(values);
+            return ScrubBodies(sensitive.Replace(text), sensitive) is { } scrubbed ? redactCredentials(sensitive.Replace(scrubbed)) : UnverifiedMarker;
         }
         catch (RegexMatchTimeoutException)
         {
@@ -174,7 +176,7 @@ internal sealed class ErrorTextScrubber
     // JSON in the text can hold credentials by key. Each object is redacted on its own, whatever stands
     // around it, and kept as written when there is nothing to redact. Null when a credential's value is
     // still there, or when the text is itself JSON that can't be read.
-    private string? ScrubBodies(string text, IReadOnlyCollection<string> values)
+    private string? ScrubBodies(string text, ValuesToHide values)
     {
         var scrubbed = new StringBuilder();
         var decoded = new StringBuilder();
@@ -188,7 +190,7 @@ internal sealed class ErrorTextScrubber
             if (end > 0 && _credentials.ScrubJson(text[start..end]) is { } json)
             {
                 // Decoded, it can also show a sensitive value that was escaped in the text.
-                var redacted = json != JToken.Parse(text[start..end]).ToString(Formatting.None) || Replace(json, values) != json;
+                var redacted = json != JToken.Parse(text[start..end]).ToString(Formatting.None) || values.Replace(json) != json;
                 scrubbed.Append(text, copied, start - copied).Append(redacted ? json : text[start..end]);
                 decoded.Append(text, copied, start - copied).Append(json);
                 outside.Append(text, copied, start - copied);
@@ -258,59 +260,158 @@ internal sealed class ErrorTextScrubber
         }
     }
 
-    // Texts first, since they can contain a timestamp or a number, and digits last, since they can be
-    // part of one. 12.50 and 12.5, or 0.00001 and 1E-05, are one value, and the masker reports a
-    // timestamp as a quoted JSON literal in its own spelling, so those two are compared by value.
-    private static string Replace(string text, IReadOnlyCollection<string> values)
+    /// <summary>The sensitive values to take out of one text, and the time that is given for it.</summary>
+    private sealed class ValuesToHide
     {
-        text = ReplaceSpellings(text, values.Where(value => Number(value) is null && Timestamp(value) is null));
-        text = ReplaceTimestamps(text, values);
-        text = ReplaceNumbers(text, values);
-        return ReplaceSpellings(text, values.Where(value => Number(value) is not null));
-    }
+        // Many values in a long text full of escapes can take minutes; the text is then withheld.
+        private const int MaxMilliseconds = 5_000;
 
-    private static string ReplaceTimestamps(string text, IEnumerable<string> values)
-    {
-        var parsed = values.Select(Timestamp).OfType<DateTimeOffset>().ToHashSet();
-        return parsed.Count == 0 ? text : TimestampPattern.Replace(text,
-            match => Timestamp(match.Value) is { } found && parsed.Contains(found) ? EventJsonMasker.DefaultRedactToken : match.Value);
-    }
+        private readonly long _deadline = System.Environment.TickCount64 + MaxMilliseconds;
+        private readonly List<string> _texts;
+        private List<int> _ends = [];
+        private List<int> _next = [];
+        private readonly HashSet<DateTimeOffset> _timestamps;
+        private readonly HashSet<double> _numbers;
+        private readonly HashSet<decimal> _whole;
+        private readonly HashSet<double> _rounded;
 
-    // Two whole numbers are compared exactly: a double can't tell 9007199254740993 from 9007199254740992.
-    // With a fraction or an exponent on either side they are compared as doubles, since reading the
-    // payload has already rounded such a value to one.
-    private static string ReplaceNumbers(string text, IReadOnlyCollection<string> values)
-    {
-        var all = values.Select(Number).OfType<double>().ToHashSet();
-        if (all.Count == 0) return text;
-        var whole = values.Select(WholeNumber).OfType<decimal>().ToHashSet();
-        var rounded = values.Where(value => WholeNumber(value) is null).Select(Number).OfType<double>().ToHashSet();
-        return NumberPattern.Replace(text, match => Number(match.Value) is { } number
-            && (WholeNumber(match.Value) is { } exact ? whole.Contains(exact) || rounded.Contains(number) : all.Contains(number))
-                ? EventJsonMasker.DefaultRedactToken : match.Value);
-    }
-
-    // Longest first, so a value that contains another is replaced whole. Text often quotes a payload as
-    // JSON, and an envelope holds it as JSON in a JSON string, so escaped spellings are matched too.
-    private static string ReplaceSpellings(string text, IEnumerable<string> values)
-    {
-        foreach (var value in values.Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length))
+        public ValuesToHide(IReadOnlyCollection<string> values)
         {
-            text = text.Contains('\\', StringComparison.Ordinal)
-                ? Regex.Replace(text, string.Concat(value.Select(AnySpelling)), EventJsonMasker.DefaultRedactToken, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100))
-                : text.Replace(value, EventJsonMasker.DefaultRedactToken, StringComparison.Ordinal);
+            _timestamps = values.Select(Timestamp).OfType<DateTimeOffset>().ToHashSet();
+            var numbers = values.Where(value => Number(value) is not null).ToList();
+            _numbers = numbers.Select(Number).OfType<double>().ToHashSet();
+            _whole = numbers.Select(WholeNumber).OfType<decimal>().ToHashSet();
+            _rounded = numbers.Where(value => WholeNumber(value) is null).Select(Number).OfType<double>().ToHashSet();
+            // A longer value first: most places of the ones inside it are then covered already.
+            _texts = values.Where(value => Timestamp(value) is null).Concat(numbers.Select(WithoutTrailingZeros))
+                .Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length).ToList();
         }
 
-        return text;
+        /// <summary>
+        /// The text without the values. 12.50 and 12.5, or 0.00001 and 1E-05, are one value, and the masker
+        /// reports a timestamp as a quoted JSON literal in its own spelling, so those two are compared by
+        /// value. A number is also looked for as it is spelled, wherever it starts.
+        /// </summary>
+        /// <exception cref="RegexMatchTimeoutException">It takes too long.</exception>
+        public string Replace(string text)
+        {
+            var places = new SensitivePlaces(text);
+            var escapes = text.Contains('\\', StringComparison.Ordinal);
+            foreach (var value in _texts)
+            {
+                ThrowIfLate();
+                if (escapes) CoverSpellings(text, value, places);
+                else places.CoverAll(value);
+            }
+
+            if (_timestamps.Count > 0) CoverMatches(TimestampPattern, match => Timestamp(match) is { } found && _timestamps.Contains(found));
+            if (_numbers.Count > 0) CoverMatches(NumberPattern, IsSensitiveNumber);
+            return places.Replace();
+
+            void CoverMatches(Regex pattern, Func<string, bool> isSensitive)
+            {
+                foreach (var match in pattern.Matches(text).Where(match => isSensitive(match.Value))) places.Cover(match.Index, match.Length);
+            }
+        }
+
+        // Two whole numbers are compared exactly: a double can't tell 9007199254740993 from 9007199254740992.
+        // With a fraction or an exponent on either side they are compared as doubles, since reading the
+        // payload has already rounded such a value to one.
+        private bool IsSensitiveNumber(string text)
+            => Number(text) is { } number
+                && (WholeNumber(text) is { } exact ? _whole.Contains(exact) || _rounded.Contains(number) : _numbers.Contains(number));
+
+        // Text often quotes a payload as JSON, and an envelope holds it as JSON in a JSON string, so escaped
+        // spellings are matched too.
+        private void CoverSpellings(string text, string value, SensitivePlaces places)
+        {
+            var coveredTo = 0;
+            var backslash = -1;
+            for (var start = 0; start < text.Length; start++)
+            {
+                ThrowIfLate();
+                // Without a backslash the value is as long as it is written, so a covered place can be skipped.
+                if (backslash < start) backslash = IndexOrEnd(text, text.IndexOf('\\', start));
+                start = places.SkipCovered(start, value.Length, backslash, ref coveredTo);
+                if (start >= text.Length) return;
+
+                start = IndexOrEnd(text, text.AsSpan(start).IndexOfAny(value[0], '\\') is >= 0 and var next ? start + next : -1);
+                if (start >= text.Length) return;
+
+                var end = EndOfSpelling(text, start, value);
+                if (end > start) places.Cover(start, end - start);
+                // What starts further on in the same backslashes ends no later.
+                if (text[start] == '\\') start = EndOfBackslashes(text, start) - 1;
+            }
+        }
+
+        // Where the longest spelling of value from start ends, or -1. A character is there as it is, or escaped
+        // as \n, \/, \' or \u000A with as many backslashes as the nesting gave it. A backslash in the value is any
+        // number of them, so after one there can be several places to go on from; they are kept in order.
+        private int EndOfSpelling(string text, int start, string value)
+        {
+            _ends.Clear();
+            _ends.Add(start);
+            foreach (var character in value)
+            {
+                ThrowIfLate();
+                _next.Clear();
+                var read = -1;
+                foreach (var at in _ends)
+                {
+                    // The first place in a stretch of backslashes leads wherever the later ones do.
+                    if (at < read || at >= text.Length) continue;
+                    if (text[at] != '\\')
+                    {
+                        if (text[at] == character) _next.Add(at + 1);
+                        continue;
+                    }
+
+                    read = EndOfBackslashes(text, at);
+                    if (character == '\\') _next.AddRange(Enumerable.Range(at + 1, read - at));
+                    if (read < text.Length && text[read] == ShortEscape(character)) _next.Add(read + 1);
+                    else if (read + 4 < text.Length && text[read] == 'u' && ushort.TryParse(text.AsSpan(read + 1, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var code) && code == character)
+                        _next.Add(read + 5);
+                }
+
+                if (_next.Count == 0) return -1;
+                (_ends, _next) = (_next, _ends);
+                if (_ends.Count > 1) SortDistinct(_ends);
+            }
+
+            return _ends[^1];
+        }
+
+        private static void SortDistinct(List<int> places)
+        {
+            places.Sort();
+            var kept = 1;
+            for (var i = 1; i < places.Count; i++)
+            {
+                if (places[i] != places[kept - 1]) places[kept++] = places[i];
+            }
+
+            places.RemoveRange(kept, places.Count - kept);
+        }
+
+        private static int EndOfBackslashes(string text, int start)
+            => IndexOrEnd(text, text.AsSpan(start).IndexOfAnyExcept('\\') is >= 0 and var length ? start + length : -1);
+
+        private static int IndexOrEnd(string text, int index) => index < 0 ? text.Length : index;
+
+        private static char ShortEscape(char character) => character switch
+        {
+            '\n' => 'n', '\r' => 'r', '\t' => 't', '\b' => 'b', '\f' => 'f', '"' or '/' or '\'' => character, _ => '\\',
+        };
+
+        private void ThrowIfLate()
+        {
+            if (System.Environment.TickCount64 > _deadline) throw new RegexMatchTimeoutException();
+        }
     }
 
-    // The character as it is, or escaped as \n, \/, \' or \u000A, with as many backslashes as the nesting gave it.
-    private static string AnySpelling(char character)
-    {
-        var letter = character switch { '\n' => "n|", '\r' => "r|", '\t' => "t|", '\b' => "b|", '\f' => "f|", '"' => "\"|", '/' => "/|", '\'' => "'|", _ => "" };
-        var plain = character == '\\' ? @"\\+" : $@"\u{(int)character:x4}";
-        return $@"(?:\\+(?:{letter}u(?i:{(int)character:x4}))|{plain})";
-    }
+    private static string WithoutTrailingZeros(string number)
+        => number.Contains('.', StringComparison.Ordinal) && !number.Contains('e', StringComparison.OrdinalIgnoreCase) ? number.TrimEnd('0').TrimEnd('.') : number;
 
     private static double? Number(string text)
         => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ? number : null;

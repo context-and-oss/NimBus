@@ -301,7 +301,16 @@ internal sealed class McpTestHost : IAsyncDisposable
         }
     }
 
-    private sealed class CustomerChanged : Event { }
+    private sealed class CustomerChanged : Event
+    {
+        public Dictionary<string, CustomerContact>? Contacts { get; set; }
+    }
+
+    private sealed class CustomerContact
+    {
+        [NimBus.Core.Messages.PII.Sensitive]
+        public string? Email { get; set; }
+    }
 
     private sealed class CrmEndpoint : CoreEndpoint
     {

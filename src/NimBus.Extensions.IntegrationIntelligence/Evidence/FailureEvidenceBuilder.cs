@@ -3,6 +3,7 @@ using NimBus.Core.Messages;
 using NimBus.Core.Messages.PII;
 using NimBus.MessageStore;
 using NimBus.MessageStore.Abstractions;
+using NimBus.Text;
 
 namespace NimBus.Extensions.IntegrationIntelligence.Evidence;
 
@@ -115,11 +116,7 @@ public sealed class FailureEvidenceBuilder
         var payload = row.MessageContent?.EventContent?.EventJson;
         if (string.IsNullOrWhiteSpace(payload) || text is null
             || !_masker.TryCollectSensitiveValues(row.EventTypeId, payload, out var values)) return null;
-        var scrubbed = text;
-        foreach (var value in values.Where(value => !string.IsNullOrWhiteSpace(value)).OrderByDescending(value => value.Length))
-        {
-            scrubbed = scrubbed.Replace(value, EventJsonMasker.DefaultRedactToken, StringComparison.Ordinal);
-        }
+        var scrubbed = SensitiveText.Replace(text, values);
         if (scrubbed.TrimStart().StartsWith('{') || scrubbed.TrimStart().StartsWith('['))
             scrubbed = _secrets.ScrubJson(scrubbed) ?? string.Empty;
         return IntelligenceDataRedactor.ScrubText(scrubbed, maximumLength ?? _options.MaximumErrorTextLength);
@@ -134,9 +131,7 @@ public sealed class FailureEvidenceBuilder
         var payload = row.MessageContent?.EventContent?.EventJson;
         if (string.IsNullOrWhiteSpace(payload) || !_masker.TryCollectSensitiveValues(row.EventTypeId, payload, out var values))
             return null;
-        var scrubbed = trace;
-        foreach (var value in values.Where(value => !string.IsNullOrWhiteSpace(value)).OrderByDescending(value => value.Length))
-            scrubbed = scrubbed.Replace(value, EventJsonMasker.DefaultRedactToken, StringComparison.Ordinal);
+        var scrubbed = SensitiveText.Replace(trace, values);
         return IntelligenceDataRedactor.ScrubStackTrace(scrubbed);
     }
 
@@ -155,9 +150,7 @@ public sealed class FailureEvidenceBuilder
         var payload = row.MessageContent?.EventContent?.EventJson;
         if (string.IsNullOrWhiteSpace(payload) || !_masker.TryCollectSensitiveValues(row.EventTypeId, payload, out var values))
             return null;
-        var scrubbed = text;
-        foreach (var value in values.Where(value => !string.IsNullOrWhiteSpace(value)).OrderByDescending(value => value.Length))
-            scrubbed = scrubbed.Replace(value, EventJsonMasker.DefaultRedactToken, StringComparison.Ordinal);
+        var scrubbed = SensitiveText.Replace(text, values);
         return IntelligenceDataRedactor.ScrubText(scrubbed, maximumLength);
     }
 

@@ -93,6 +93,61 @@ public sealed class AccountCreated : Event
 }
 ```
 
+### Sensitive data in an event
+
+Mark a property that carries personal data with `[Sensitive]`. Without the PII Reader role, the
+WebApp masks its value in payloads and replaces it in error text, stack traces and logs. It is
+replaced for everyone in failure evidence and, when an approval request is filed, in the request's
+summary, reasons and evidence; a reviewer's note is stored as typed. The attribute's `Mode` sets how a
+payload shows it: `Redact` (`***`, the default), `PartialReveal` (the last `Reveal` characters) or `Hash`.
+
+```csharp
+using NimBus.Core.Messages.PII;
+
+public sealed class ContactPerson
+{
+    [Sensitive]
+    public required string Email { get; init; }
+    public string? Department { get; init; }
+}
+
+public sealed class AccountContactsChanged : Event
+{
+    public required string AccountId { get; init; }
+    public Dictionary<string, ContactPerson> ContactsByRole { get; init; } = [];
+}
+```
+
+NimBus follows the declared types to the marked properties: nested objects, records, structs and
+nullable structs, tuples, arrays and lists, dictionaries, and any nesting of these. In the example
+every `Email` is masked and every `Department` stays readable. A payload name is matched by its
+`[JsonProperty]` name or its property name, in any casing. When it can stand for more than one member,
+such as a property and the base property it hides with `new`, the marks of each count and the one that
+shows least applies.
+
+- **Mark a class** and every value in it is sensitive. A property's own mark wins over its class's.
+  On a list class the mark covers what its elements leave unmarked.
+- **Mark a member** and all of its value is sensitive, whatever is inside.
+- **Mark the member itself when its type does not describe the content**: `object`, `JObject`,
+  `Dictionary<string, object>`, or a base class or interface whose implementations add or rename
+  properties. NimBus reads marks from the declared type only, so a mark on the class of the value at
+  run time does not count.
+- **What a converter writes is masked as a whole** when a marked property can be reached from the type
+  it converts, since NimBus cannot tell which part holds the value. The same goes for a class that
+  implements `ISerializable`. Mark the class itself to choose another `Mode`.
+- **Never use a personal identifier as a dictionary key.** Keys are not masked, not even in a member
+  marked `[Sensitive]`. Use a list of entries with a marked property instead.
+
+A payload that NimBus cannot read in full is withheld as a whole: one that is not JSON or is nested more
+than 64 levels deep, one that has the same name twice in an object when its type has sensitive values, and
+one whose type is so ambiguous that reading it takes too much work.
+
+A masked payload also holds `"$piiMasked": true`. Someone without the PII Reader role who resubmits it
+with changes in the WebApp must enter the real value for every masked one and delete that line; while
+the line or a `***` in a sensitive value is left, the resubmit is refused. A PII Reader sees the real
+values there and is not checked. Over MCP, `nimbus_resubmit_with_changes` needs the PII Reader role and
+checks every caller, since a caller without the `nimbus.payload.read` scope reads masked values too.
+
 ## Common bootstrap
 
 Most adapters start by creating a host and registering an Azure

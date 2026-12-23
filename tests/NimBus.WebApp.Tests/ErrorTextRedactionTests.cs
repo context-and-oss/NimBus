@@ -53,6 +53,18 @@ public class ErrorTextRedactionTests
         public string Name { get; set; } = string.Empty;
 
         public string PatientId { get; set; } = string.Empty;
+
+        public Newtonsoft.Json.Linq.JObject? Extra { get; set; }
+
+        public Dictionary<string, Relative>? Relatives { get; set; }
+    }
+
+    public class Relative
+    {
+        [Sensitive]
+        public string Name { get; set; } = string.Empty;
+
+        public string City { get; set; } = string.Empty;
     }
 
     public class StockChanged : NimBus.Core.Events.Event
@@ -131,6 +143,142 @@ public class ErrorTextRedactionTests
 
         StringAssert.Contains(json, Secret, StringComparison.Ordinal);
         Assert.IsFalse(json.Contains("***", StringComparison.Ordinal), json);
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(EverySurface))]
+    public async Task A_reader_gets_an_answer_whatever_names_a_free_form_member_holds(string surface)
+    {
+        var json = await ReadAsync(surface, pii: false, $"{{\"Name\":\"{Secret}\",\"Extra\":{{\"item\":1}}}}");
+
+        Assert.IsFalse(json.Contains(Secret, StringComparison.Ordinal), json);
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(EverySurface))]
+    public async Task A_sensitive_value_in_a_dictionary_is_masked_for_a_reader_and_intact_for_a_pii_reader(string surface)
+    {
+        const string payload = $"{{\"PatientId\":\"P-1\",\"Relatives\":{{\"mother\":{{\"Name\":\"{Secret}\",\"City\":\"Aarhus\"}}}}}}";
+
+        var masked = await ReadAsync(surface, pii: false, payload);
+        var raw = await ReadAsync(surface, pii: true, payload);
+
+        Assert.IsFalse(masked.Contains(Secret, StringComparison.Ordinal), masked);
+        StringAssert.Contains(masked, "***", StringComparison.Ordinal);
+        Assert.IsFalse(masked.Contains(AnyMarker, StringComparison.Ordinal), masked);
+        StringAssert.Contains(raw, Secret, StringComparison.Ordinal);
+        Assert.AreEqual(raw.Contains("Aarhus", StringComparison.Ordinal), masked.Contains("Aarhus", StringComparison.Ordinal), "The city beside the name stays readable.");
+    }
+
+    [TestMethod]
+    public async Task A_dictionary_value_of_any_attempt_is_replaced_also_where_it_is_escaped()
+    {
+        var h = await Harness.CreateAsync(pii: false);
+        const string error = """Rejected {\"relative\":\"Ann \\\"AL\\\" Lee\"} after Bo Berg, code 7, 5 * 3""";
+        await h.SeedAsync("evt-relatives", false, h.Store.UploadFailedMessage, payload: """{"Relatives":{"a":{"Name":"Ann \"AL\" Lee"},"b":{"Name":"Ann \"AL\" Lee"}}}""", error: error);
+        await h.Store.StoreMessage(Harness.Message("evt-relatives", "resubmit", Msg.MessageType.ResubmissionRequest, DateTime.UtcNow, null,
+            payload: """{"Relatives":{"a":{"Name":"Bo Berg"},"b":{"Name":"7"}}}"""));
+
+        var result = (await h.Events.GetEventIdAsync("evt-relatives", Endpoint)).Value!;
+
+        Assert.AreEqual("""Rejected {\"relative\":\"***\"} after ***, code ***, 5 * 3""", result.MessageContent.ErrorContent.ErrorText);
+    }
+
+    [TestMethod]
+    [DataRow("Ann Lee Jones left", "*** left", "Ann Lee", "Lee Jones", DisplayName = "Two values that overlap")]
+    [DataRow("Ann Lee Jones left", "*** left", "Lee", "Ann Lee Jones", DisplayName = "A value inside another")]
+    [DataRow("anana left", "*** left", "ana", "q", DisplayName = "A value that overlaps itself")]
+    [DataRow("Pin **** for Ann", "Pin *** for ***", "****", "Ann", DisplayName = "A value of asterisks")]
+    [DataRow("*** paid 5 * 3 to Ann", "*** paid 5 *** 3 to ***", "*", "Ann", DisplayName = "A mask already in the text stays as it is")]
+    [DataRow("*** and Ann", "*** and ***", "***", "Ann", DisplayName = "A value that is the mask")]
+    public void Each_place_a_sensitive_value_takes_in_a_text_becomes_one_mask(string text, string expected, string value, string other)
+    {
+        var scrubber = new ErrorTextScrubber(NullEventJsonMasker.Instance, platform: null);
+
+        Assert.AreEqual(expected, scrubber.ScrubText(text, [value, other, value]));
+        Assert.AreEqual(expected, scrubber.ScrubText(text, [other, value]));
+        Assert.AreEqual(expected + @" C:\x", scrubber.ScrubText(text + @" C:\x", [value, other]), "Text with a backslash is matched by pattern.");
+        Assert.AreEqual(expected, Services.Approvals.ApprovalText.Scrub(text, [value, other, value], 100));
+        Assert.AreEqual(expected, Services.Approvals.ApprovalText.Scrub(text, [other, value], 100));
+    }
+
+    [TestMethod]
+    public void A_value_that_overlaps_a_number_or_a_timestamp_becomes_one_mask_with_it()
+    {
+        var scrubber = new ErrorTextScrubber(NullEventJsonMasker.Instance, platform: null);
+
+        Assert.AreEqual("Paid *** at *** ok", scrubber.ScrubText("Paid Ann 12.50 at 2026-01-02T03:04:05Z Roe ok", ["Ann 12", "12.5", "05Z Roe", "\"2026-01-02T03:04:05Z\""]));
+    }
+
+    [TestMethod]
+    [DataRow("ref12.5 left", "*** left", "ref1", "2.50")]
+    [DataRow("ref12.5 left", "ref*** left", "x", "12.50")]
+    [DataRow("2026-01-02T03:04:05Z7.0 left", "*** left", "\"2026-01-02T03:04:05Z\"", "7")]
+    public void A_number_right_after_another_value_is_replaced_in_any_spelling(string text, string expected, string value, string number)
+        => Assert.AreEqual(expected, new ErrorTextScrubber(NullEventJsonMasker.Instance, platform: null).ScrubText(text, [value, number]));
+
+    [TestMethod]
+    [DataRow("ref11234.5 left", "*** left", DisplayName = "Two other values end inside it")]
+    [DataRow("ref11234.50 left", "*** left", DisplayName = "With the zero it was stored with")]
+    [DataRow("id91234.5x left", "id9***x left", DisplayName = "In the middle of another number")]
+    [DataRow("at C:\\data ref11234.5 left", "at C:\\data *** left", DisplayName = "In a text with a backslash")]
+    public void A_number_is_also_found_as_it_is_written_wherever_it_starts(string text, string expected)
+        => Assert.AreEqual(expected, new ErrorTextScrubber(NullEventJsonMasker.Instance, platform: null).ScrubText(text, ["ref1", "f11", "1234.50"]));
+
+    // Every value occurs at nearly every place in the text.
+    [TestMethod]
+    [Timeout(20000, CooperativeCancellation = false)]
+    [DataRow("", "***", DisplayName = "Without a backslash")]
+    [DataRow("\\", "***\\", DisplayName = "With a backslash after it")]
+    public void Many_values_that_overlap_everywhere_take_little_time_and_memory(string end, string expected)
+    {
+        var text = new string('a', 32_768) + end;
+        var values = Enumerable.Range(1, 512).Select(length => new string('a', length)).ToList();
+        var scrubber = new ErrorTextScrubber(NullEventJsonMasker.Instance, platform: null);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        Assert.AreEqual(expected, scrubber.ScrubText(text, values));
+        Assert.AreEqual(expected, NimBus.Text.SensitiveText.Replace(text, values));
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.IsTrue(allocated < 20_000_000, $"{allocated:N0} bytes");
+    }
+
+    // As the pattern in this test says it; what is replaced for many small texts and values must be the same.
+    [TestMethod]
+    public void Escaped_values_are_found_as_a_pattern_of_their_spellings_finds_them()
+    {
+        const string characters = "\\\\\\nu\n\"/'a5c0";
+        var random = new Random(7);
+        string Any(int length) => string.Concat(Enumerable.Range(0, length).Select(_ => characters[random.Next(characters.Length)]));
+        string Spelled(string value) => string.Concat(value.Select(c => random.Next(4) switch { 0 => $"\\u{(int)c:x4}", 1 => $"\\\\u{(int)c:X4}", 2 when c == '\n' => "\\n", _ => c.ToString() }));
+        static string Spelling(char c)
+        {
+            var letter = c switch { '\n' => "n|", '"' => "\"|", '/' => "/|", '\'' => "'|", _ => "" };
+            return $@"(?:\\+(?:{letter}u(?i:{(int)c:x4}))|{(c == '\\' ? @"\\+" : $@"\u{(int)c:x4}")})";
+        }
+
+        var scrubber = new ErrorTextScrubber(NullEventJsonMasker.Instance, platform: null);
+        for (var round = 0; round < 20_000; round++)
+        {
+            var value = "z" + Any(random.Next(1, 5));
+            var text = Any(random.Next(4)) + Spelled(value) + Any(random.Next(4)) + (round % 2 == 0 ? "z" + Any(5) : "") + "\\ end";
+            var expected = System.Text.RegularExpressions.Regex.IsMatch(text, string.Concat(value.Select(Spelling)), System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+            var scrubbed = scrubber.ScrubText(text, [value]);
+
+            Assert.AreEqual(expected, scrubbed == ErrorTextScrubber.UnverifiedMarker || scrubbed!.Contains("***", StringComparison.Ordinal), $"{value} in {text} gave {scrubbed}");
+        }
+    }
+
+    [TestMethod]
+    [Timeout(30000, CooperativeCancellation = false)]
+    public void A_text_that_takes_too_long_is_withheld()
+    {
+        var text = string.Concat(Enumerable.Repeat("\\u0061", 20_000));
+        var values = Enumerable.Range(1, 2_000).Select(i => "a" + new string('a', i % 40) + i).ToList();
+
+        Assert.AreEqual(ErrorTextScrubber.UnverifiedMarker, new ErrorTextScrubber(NullEventJsonMasker.Instance, platform: null).ScrubText(text, values));
     }
 
     private const string AnyMarker = "[REDACTED:";
@@ -623,9 +771,9 @@ public class ErrorTextRedactionTests
         Assert.IsTrue(messages.All(m => m.ErrorContent.ErrorText == (readable ? "Patient *** has no address" : ErrorTextScrubber.UnverifiedMarker)));
     }
 
-    private static async Task<string> ReadAsync(string surface, bool pii)
+    private static async Task<string> ReadAsync(string surface, bool pii, string payload = PayloadJson)
     {
-        var result = await Surfaces[surface](await Harness.CreateAsync(pii));
+        var result = await Surfaces[surface](await Harness.CreateAsync(pii, payload));
         Assert.IsNotNull(result, $"{surface} returned nothing.");
         return Newtonsoft.Json.JsonConvert.SerializeObject(result);
     }
@@ -675,13 +823,13 @@ public class ErrorTextRedactionTests
         private FailedInsightsService NewInsights(bool enriched) => new(Store, Store, FailedInsightsServiceTests.NewCache(), Authorization,
             enriched ? Enrichment : new FailedInsightsServiceTests.FakeEnrichment { IsEnabled = false }, Redaction, Options.Create(new FailedInsightsOptions()));
 
-        public static async Task<Harness> CreateAsync(bool pii)
+        public static async Task<Harness> CreateAsync(bool pii, string payload = PayloadJson)
         {
             var h = new Harness(pii);
-            await h.SeedAsync(FailedId, deadLettered: false, h.Store.UploadFailedMessage);
-            await h.SeedAsync(DeadId, deadLettered: true, h.Store.UploadDeadletteredMessage);
-            await h.SeedAsync(UnsupportedId, deadLettered: false, h.Store.UploadUnsupportedMessage);
-            await h.SeedAsync(PendingId, deadLettered: false, h.Store.UploadPendingMessage);
+            await h.SeedAsync(FailedId, deadLettered: false, h.Store.UploadFailedMessage, payload);
+            await h.SeedAsync(DeadId, deadLettered: true, h.Store.UploadDeadletteredMessage, payload);
+            await h.SeedAsync(UnsupportedId, deadLettered: false, h.Store.UploadUnsupportedMessage, payload);
+            await h.SeedAsync(PendingId, deadLettered: false, h.Store.UploadPendingMessage, payload);
             return h;
         }
 

@@ -9,10 +9,11 @@ namespace NimBus.Core.Messages.PII;
 
 /// <summary>
 /// Answers "can payloads of this event type ever carry sensitive data?" by
-/// walking the CLR type for <see cref="SensitiveAttribute"/> markers — the
-/// same class/property/nested-object/collection-element walk
-/// <see cref="EventJsonMasker"/> performs when masking, so the two always
-/// agree on what counts as sensitive.
+/// walking the CLR type for <see cref="SensitiveAttribute"/> markers: the
+/// class, its members, nested objects, collection elements and dictionary
+/// values, as <see cref="EventJsonMasker"/> follows them when masking. It
+/// answers from the declared types, so an unmarked member typed as
+/// <see cref="object"/> or a JSON token does not count.
 /// </summary>
 public static class SensitiveTypeInspector
 {
@@ -25,42 +26,50 @@ public static class SensitiveTypeInspector
             return false;
         }
 
-        return Cache.GetOrAdd(type, t => Inspect(t, new HashSet<Type>()));
+        return Cache.GetOrAdd(type, static t => Inspect(t, TypeQueue.MaxTypes));
     }
 
-    private static bool Inspect(Type type, HashSet<Type> seen)
+    /// <summary>
+    /// As <see cref="ContainsSensitiveData"/>, but gives up sooner: true also for a type that leads to
+    /// more than a few hundred others without a mark among them.
+    /// </summary>
+    internal static bool MayHoldSensitiveData(Type type) => Inspect(type, maxTypes: 300);
+
+    private static bool Inspect(Type root, int maxTypes)
     {
-        if (type == null || type == typeof(string) || !seen.Add(type))
-        {
-            return false;
-        }
+        var types = new TypeQueue(maxTypes);
+        Add(root);
 
-        if (type.GetCustomAttribute<SensitiveAttribute>(inherit: true) != null)
+        while (types.TryTake(out var type))
         {
-            return true;
-        }
-
-        foreach (var p in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
-        {
-            if (p.GetCustomAttribute<SensitiveAttribute>(inherit: true) != null)
+            if (type.GetCustomAttribute<SensitiveAttribute>(inherit: true) != null)
             {
                 return true;
             }
 
-            var propType = p.PropertyType;
-            if (propType != typeof(string) && propType.IsClass && Inspect(propType, seen))
+            foreach (var member in PayloadShape.Of(type).Members)
             {
-                return true;
-            }
+                if (member.Mark != null)
+                {
+                    return true;
+                }
 
-            var element = GetEnumerableElementType(propType);
-            if (element != null && element != typeof(object) && Inspect(element, seen))
-            {
-                return true;
+                Add(member.Type);
             }
         }
 
-        return false;
+        // With types left out there is no telling, and what is taken for sensitive is only checked more.
+        return types.IsCutShort;
+
+        void Add(Type? type)
+        {
+            type = type == null ? null : Nullable.GetUnderlyingType(type) ?? type;
+            // A type of the runtime itself has no mark and leads to one only through its type arguments.
+            if (type != null && !type.IsEnum && (type.IsArray || type.IsGenericType || type.Assembly != typeof(object).Assembly))
+            {
+                types.Add(type);
+            }
+        }
     }
 
     /// <summary>
@@ -69,30 +78,17 @@ public static class SensitiveTypeInspector
     /// Shared with <see cref="EventJsonMasker"/>.
     /// </summary>
     internal static Type? GetEnumerableElementType(Type type)
+        => type == null ? null : GetEnumerableElementTypes(type).FirstOrDefault();
+
+    /// <summary>Every element type of <paramref name="type"/>: a class can be an enumerable of several.</summary>
+    internal static IReadOnlyList<Type> GetEnumerableElementTypes(Type type)
     {
-        if (type == null || type == typeof(string))
-        {
-            return null;
-        }
+        if (type == typeof(string)) return [];
+        if (type.IsArray) return [type.GetElementType()!];
 
-        if (type.IsArray)
-        {
-            return type.GetElementType();
-        }
-
-        foreach (var iface in new[] { type }.Concat(type.GetInterfaces()))
-        {
-            if (iface.IsGenericType && iface.GetGenericTypeDefinition() == typeof(IEnumerable<>))
-            {
-                return iface.GetGenericArguments()[0];
-            }
-        }
-
-        if (typeof(IEnumerable).IsAssignableFrom(type))
-        {
-            return typeof(object);
-        }
-
-        return null;
+        var elementTypes = type.GetInterfaces().Prepend(type)
+            .Where(candidate => candidate.IsGenericType && candidate.GetGenericTypeDefinition() == typeof(IEnumerable<>))
+            .Select(candidate => candidate.GetGenericArguments()[0]).Distinct().ToList();
+        return elementTypes.Count == 0 && typeof(IEnumerable).IsAssignableFrom(type) ? [typeof(object)] : elementTypes;
     }
 }

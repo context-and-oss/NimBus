@@ -408,6 +408,7 @@ public class OperatorRecoveryToolsTests
     [TestMethod]
     [DataRow(false, "{\"amount\":250}", "PermissionDenied", "requires the PiiReader role")]
     [DataRow(true, "{\"amount\":250,\"$piiMasked\":true}", "InvalidArgument", "masked placeholders")]
+    [DataRow(true, "{\"contacts\":{\"buyer\":{\"email\":\"***\"}}}", "InvalidArgument", "masked placeholders")]
     [DataRow(true, "[1,2]", "InvalidArgument", "must be one JSON object")]
     [DataRow(true, "{\"amount\":100,\"customer\":{\"name\":\"Acme AB\"}}", "InvalidArgument", "does not differ")]
     [DataRow(true, null, "InvalidArgument", "eventContent is required")]

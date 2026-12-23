@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using NimBus.Core.Messages.PII;
 using NimBus.Extensions.IntegrationIntelligence.Evidence;
+using NimBus.Text;
 
 namespace NimBus.WebApp.Services.Approvals;
 
@@ -60,10 +60,7 @@ public static class ApprovalText
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(sensitiveValues);
 
-        var scrubbed = text;
-        foreach (var value in sensitiveValues.Where(value => !string.IsNullOrWhiteSpace(value)).OrderByDescending(value => value.Length))
-            scrubbed = scrubbed.Replace(value, EventJsonMasker.DefaultRedactToken, StringComparison.Ordinal);
-        return IntelligenceDataRedactor.ScrubText(scrubbed, maxLength) ?? string.Empty;
+        return IntelligenceDataRedactor.ScrubText(SensitiveText.Replace(text, sensitiveValues), maxLength) ?? string.Empty;
     }
 
     /// <summary>A reviewer's note as stored: trimmed, without control characters, bounded; null when empty.</summary>

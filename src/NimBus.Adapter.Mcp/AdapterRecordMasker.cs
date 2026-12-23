@@ -65,7 +65,8 @@ internal sealed class AdapterRecordMasker(string? hashSalt)
 
         var masker = _maskers.GetOrAdd(type, static (recordType, salt) => new EventJsonMasker(new RecordCatalog(recordType), salt), _hashSalt);
         var masked = masker.StripMaskedMarker(masker.Mask(RecordCatalog.Id(type), json));
-        return JsonNode.Parse(masked);
+        // The masker answers with a marker, which is not JSON, for a record it cannot read in full.
+        return masked.StartsWith('{') ? JsonNode.Parse(masked) : JsonValue.Create(masked);
     }
 
     /// <summary>An event type catalog holding one record type, for <see cref="EventJsonMasker"/>.</summary>

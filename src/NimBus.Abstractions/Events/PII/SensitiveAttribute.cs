@@ -10,7 +10,9 @@ namespace NimBus.Core.Messages.PII;
 /// </summary>
 /// <remarks>
 /// Applied to a class or a complex property, the marking is inherited by every leaf
-/// beneath it, including nested objects and collection elements.
+/// beneath it, including nested objects, collection elements and dictionary values.
+/// Dictionary keys are never masked. Markings are read from the declared types, so mark
+/// the member itself when its type does not describe the content, such as <see cref="object"/>.
 /// </remarks>
 [AttributeUsage(AttributeTargets.Property | AttributeTargets.Class, Inherited = true, AllowMultiple = false)]
 public sealed class SensitiveAttribute : Attribute
