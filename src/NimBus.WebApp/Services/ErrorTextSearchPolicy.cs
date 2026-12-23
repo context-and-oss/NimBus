@@ -16,6 +16,10 @@ internal static class ErrorTextSearchPolicy
     internal const string RefusalDetail =
         "Searching error text requires PiiReader. A site Owner can grant it on the Access Control page. Clear the error text to continue with your other filters.";
 
+    /// <summary>The problem's detail when an alert-rule error-text match is refused.</summary>
+    internal const string AlertRuleRefusalDetail =
+        "Matching error text in an alert rule requires PiiReader. A site Owner can grant it on the Access Control page. Clear the error text to continue.";
+
     /// <summary>True for a PiiReader, and for anyone when <paramref name="term"/> is blank.</summary>
     internal static async Task<bool> IsAllowedAsync(IEndpointAuthorizationService authorization, string? term)
         => string.IsNullOrWhiteSpace(term) || await authorization.CanReadPiiAsync().ConfigureAwait(false);

@@ -69,7 +69,7 @@ public sealed class OperatorAlertRuleTools
 
     /// <summary>Creates an alert rule on an endpoint with bearer-authenticated webhook targets.</summary>
     [McpServerTool(Name = "nimbus_create_endpoint_alert_rule", Title = "Create a NimBus endpoint alert rule", ReadOnly = false, Idempotent = true, Destructive = false, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Creates an alert rule on an endpoint with 1-10 HTTPS webhook targets under administrator-configured BearerTokens prefixes. Never derives or returns signing secrets. Idempotent by trimmed case-insensitive rule name: if a rule with the same name already exists on the endpoint, returns it with existing true without writing or auditing. Requires the delegated nimbus.setup scope, Owner on the endpoint (or site Owner) and the Set up endpoints switch. Show the change and ask the user before calling.")]
+    [Description("Creates an alert rule on an endpoint with 1-10 HTTPS webhook targets under administrator-configured BearerTokens prefixes. Never derives or returns signing secrets. Idempotent by trimmed case-insensitive rule name: if a rule with the same name already exists on the endpoint, returns it with existing true without writing or auditing. Requires the delegated nimbus.setup scope, Owner on the endpoint (or site Owner) and the Set up endpoints switch; setting condition.errorTextContains also requires PiiReader. Show the change and ask the user before calling.")]
     public async Task<CreateEndpointAlertRuleResult> CreateEndpointAlertRuleAsync(
         [Description("Endpoint id, as returned by nimbus_list_endpoints.")] string endpointId,
         [Description("Rule display name, 1-100 characters.")] string name,
@@ -121,6 +121,20 @@ public sealed class OperatorAlertRuleTools
         if (errors.Count > 0)
             throw OperatorToolErrors.InvalidArgument(string.Join(" ", errors));
 
+        var normalizedCondition = AlertRuleEditor.ToCondition(definition.Condition!);
+        var clientId = McpCaller.From(http.User, _runtime.Mode).ClientId;
+        if (AlertRuleEditor.RequiresPiiReader(normalizedCondition)
+            && !await ErrorTextSearchPolicy.IsAllowedAsync(_authorization, normalizedCondition.ErrorTextContains).ConfigureAwait(false))
+        {
+            await _audit.LogAuditAsync(
+                MessageAuditType.AlertRuleCreated,
+                http,
+                accessDenied: true,
+                data: AlertRuleEditor.SerializeErrorTextRefusalAudit(normalizedCondition.ErrorTextContains!, EndpointAlertSubscriptionRules.McpChannel, name: name.Trim(), clientId: clientId),
+                endpointId: endpoint).ConfigureAwait(false);
+            throw OperatorToolErrors.PermissionDenied($"{ErrorTextSearchPolicy.RefusalCode}: {ErrorTextSearchPolicy.AlertRuleRefusalDetail}");
+        }
+
         var existingRules = await store.ListAlertRulesByEndpoint(endpoint).ConfigureAwait(false);
         var trimmedName = name.Trim();
         var existing = existingRules.FirstOrDefault(r => string.Equals(r.Name.Trim(), trimmedName, StringComparison.OrdinalIgnoreCase));
@@ -137,7 +151,6 @@ public sealed class OperatorAlertRuleTools
 
         var now = _time.GetUtcNow().UtcDateTime;
         var rule = AlertRuleEditor.BuildNewRule(endpoint, definition, ResolveAuthor(http.User), now);
-        var clientId = McpCaller.From(http.User, _runtime.Mode).ClientId;
 
         try
         {
@@ -164,7 +177,7 @@ public sealed class OperatorAlertRuleTools
 
     /// <summary>Updates an endpoint's alert rule by partial merge with optimistic definition version check.</summary>
     [McpServerTool(Name = "nimbus_update_endpoint_alert_rule", Title = "Update a NimBus endpoint alert rule", ReadOnly = false, Idempotent = true, Destructive = false, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Updates an alert rule on an endpoint by partial merge: omitted or null fields keep their stored values; condition and targets replace their whole stored value when provided. Existing targets (including mail targets) can be kept untouched by { id }, new webhook targets added by { url }, and existing webhook targets updated by { id, url }. Requires ruleVersion from nimbus_get_endpoint_configuration, the delegated nimbus.setup scope, Owner on the endpoint (or site Owner) and the Set up endpoints switch. Show the change and ask the user before calling.")]
+    [Description("Updates an alert rule on an endpoint by partial merge: omitted or null fields keep their stored values; condition and targets replace their whole stored value when provided. Existing targets (including mail targets) can be kept untouched by { id }, new webhook targets added by { url }, and existing webhook targets updated by { id, url }. Requires ruleVersion from nimbus_get_endpoint_configuration, the delegated nimbus.setup scope, Owner on the endpoint (or site Owner) and the Set up endpoints switch; setting, changing or altering the counting condition of a rule with condition.errorTextContains also requires PiiReader. Show the change and ask the user before calling.")]
     public async Task<UpdateEndpointAlertRuleResult> UpdateEndpointAlertRuleAsync(
         [Description("Endpoint id, as returned by nimbus_list_endpoints.")] string endpointId,
         [Description("Alert rule id, as returned by nimbus_get_endpoint_configuration.")] string ruleId,
@@ -223,6 +236,19 @@ public sealed class OperatorAlertRuleTools
             var errors = _editor.Validate(definition, requireConditionKind: condition is not null);
             if (errors.Count > 0)
                 throw OperatorToolErrors.InvalidArgument(string.Join(" ", errors));
+
+            var candidateCondition = AlertRuleEditor.ToCondition(definition.Condition!);
+            if (AlertRuleEditor.RequiresPiiReader(candidateCondition, current.Condition)
+                && !await ErrorTextSearchPolicy.IsAllowedAsync(_authorization, candidateCondition.ErrorTextContains).ConfigureAwait(false))
+            {
+                await _audit.LogAuditAsync(
+                    MessageAuditType.AlertRuleUpdated,
+                    http,
+                    accessDenied: true,
+                    data: AlertRuleEditor.SerializeErrorTextRefusalAudit(candidateCondition.ErrorTextContains!, EndpointAlertSubscriptionRules.McpChannel, ruleId: trimmedRuleId, clientId: clientId),
+                    endpointId: endpoint).ConfigureAwait(false);
+                throw OperatorToolErrors.PermissionDenied($"{ErrorTextSearchPolicy.RefusalCode}: {ErrorTextSearchPolicy.AlertRuleRefusalDetail}");
+            }
 
             var now = _time.GetUtcNow().UtcDateTime;
             var updated = AlertRuleEditor.ApplyUpdate(current, definition, author, now);

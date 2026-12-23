@@ -351,7 +351,13 @@ recognized, so keep personal data out of exceptions and logs.
 The reason of a [pending handoff](pending-handoff.md#operator-surface-nimbuswebapp) is shown under the same rule; past the 500 events it is withheld before an error text is. Events of a type that is known to hold no `[Sensitive]` field need no read and don't count towards the 500. A type whose fields can't all be classified, such as one with an `object`, an interface that is not a collection, or a dictionary without text keys, is read even if it holds none.
 
 Searching failed messages by error text requires PII Reader too, for every role, because the search
-matches the text as stored. The other filters of the Failed page do not require it.
+matches the text as stored. The other filters of the Failed page do not require it. Alert rules
+follow the same rule: previewing a draft with an error text filter, creating a rule with one, or
+setting, changing, or altering the counting condition of a rule that keeps one requires PII Reader
+over both REST and MCP. An Owner without PII Reader can still rename, enable or disable, change
+timing or targets, delete, or clear the error text filter on an existing rule. The filter text is
+readable rule configuration (seen by endpoint Readers and in rule audit rows), so keep personal
+data out of it; outbound mail and webhook notices omit it.
 
 The data of an audit row is shown to Owners. For the audit types whose data can hold message content
 (`CompleteHandoff`, `FailHandoff`, `ResubmitWithChanges`, `Compose` and `SearchEvents`) an Owner

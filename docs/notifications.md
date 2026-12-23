@@ -541,6 +541,15 @@ Each rule has one condition and two times:
 Unsupported), optionally only some statuses, some event types, or those whose error text contains
 a phrase (case-insensitive). There is no time window.
 
+Matching error text in an alert rule follows the rule for error text search: creating a rule with
+**Error text contains**, setting or changing it, changing any other part of the counting condition
+of a rule that keeps it, or previewing a draft with it requires **PII Reader** (a site Owner can
+grant it on Access Control). An Owner without PII Reader can still rename, enable or disable,
+change timing or targets, delete, or clear the error text filter on an existing rule. The filter
+text itself is part of the rule's configuration — visible to endpoint Readers in the Rules table
+and MCP configuration/worklist reads, and to Owners in rule audit rows — so keep personal data
+out of it.
+
 - **Resolved means cleared.** The backlog goes down only when failed events are resubmitted and
   complete, skipped, or deleted. Five failures that stay failed keep the rule firing, however old
   they are.
@@ -619,7 +628,8 @@ get no replay: deleted events leave no trace in history, and there is no record 
 counts, so a replay would be a guess. Rules with categories get no replay either, because
 classifications arrive after the failure.
 
-Anyone who can read the endpoint can preview. A preview reads a day of the endpoint's messages of
+Anyone who can read the endpoint can preview, except that previewing a draft with an error text
+filter requires **PII Reader**. A preview reads a day of the endpoint's messages of
 one type, about 170 RU on Cosmos DB over 2,000 failures and 310 RU over 17,000 completed messages, so
 it has its own rate limit: 10 a minute per user by default (`RateLimiting:AlertRulePreview`).
 
@@ -650,8 +660,9 @@ can drop the repeat. A mail then arrives twice. Changing a firing rule's conditi
 
 **Mail:** the subject is `[NimBus] Firing: {Rule} on {Endpoint}` or `[NimBus] Resolved: …`. The
 mail names the rule, the endpoint, the condition in words (with "held for N min" for a rule with
-[fire after](#fire-after)), the value (the count, or the minutes blocked or silent), since when, and for a resolved notice why, with a link to the endpoint's failed
-events (failure conditions) or the endpoint itself (blocked session, silence). It never carries
+[fire after](#fire-after), and "with an error text filter" without repeating the text when an
+error text filter is set), the value (the count, or the minutes blocked or silent), since when, and for a resolved notice why, with a link to the endpoint's failed
+events (failure conditions, without `errorText=` in the query) or the endpoint itself (blocked session, silence). It never carries
 error text or a payload.
 
 **Webhook:** a signed `POST` like a subscription's (see [Webhook alerts](#webhook-alerts)), with
