@@ -2260,7 +2260,7 @@ public abstract partial class MessageTrackingStoreConformanceTests
         CollectionAssert.AreEquivalent(new[] { Id("fg2") }, byMessageId.Events.Select(e => e.EventId).ToList());
     }
 
-    // The payload filter matches the event's JSON as published, and no other part of the stored
+    // The payload filter matches the EventJson the event's row holds, and no other part of the stored
     // message. Terms keep the payload's casing: whether casing matters differs per provider.
     [TestMethod]
     public async Task The_payload_filter_matches_the_event_json_only()
@@ -2272,7 +2272,7 @@ public abstract partial class MessageTrackingStoreConformanceTests
         failure.MessageContent.EventContent = new EventContent
         {
             EventTypeId = "OrderPlaced",
-            EventJson = "{\"customer\":\"Northwind\",\"remark\":\"a \\\"rush\\\" order\",\"note\":\"" + new string('x', 5000) + " at the end\"}",
+            EventJson = "{\"customer\":\"Northwind\",\"remark\":\"a \\\"rush\\\" order\",\"note\":\"" + new string('x', 9000) + " at the end\"}",
         };
         await store.UploadFailedMessage(Id("fp1"), "s1", a, failure);
         await store.UploadFailedMessage(Id("fp2"), "s2", a, FailureEvent(a, Id("fp2"), "s2", "Northwind is not configured"));
