@@ -35,6 +35,7 @@ public class HandoffReasonRedactionTests
     private const string PendingId = "evt-pending";
     private const string FailedId = "evt-failed";
     private const string DeadId = "evt-dead";
+    private const string DeadResolvedId = "evt-dead-resolved";
     private const string UnsupportedId = "evt-unsupported";
 
     public class PatientImported : NimBus.Core.Events.Event
@@ -48,9 +49,15 @@ public class HandoffReasonRedactionTests
         public string Name { get; set; } = string.Empty;
     }
 
+    /// <summary>Holds no sensitive field, but a dictionary without text keys can't be classified.</summary>
+    public class WardsCounted : NimBus.Core.Events.Event
+    {
+        public Dictionary<int, string> Wards { get; set; } = [];
+    }
+
     private sealed class ClinicEndpoint : NimBus.Core.Endpoints.Endpoint
     {
-        public ClinicEndpoint() { Consumes<PatientImported>(); Consumes<ImportScheduled>(); }
+        public ClinicEndpoint() { Consumes<PatientImported>(); Consumes<ImportScheduled>(); Consumes<WardsCounted>(); }
     }
 
     private sealed class ClinicPlatform : NimBus.Core.Platform
@@ -81,6 +88,7 @@ public class HandoffReasonRedactionTests
         ["message"] = async h => Of((await h.Events.GetEventIdsAsync(PendingId, $"{PendingId}-response")).Value!),
         ["event details"] = async h => Of((await h.Events.GetEventDetailsIdAsync(FailedId, Endpoint)).Value!),
         ["dead-letter details"] = async h => Of((await h.Events.GetEventDetailsIdAsync(DeadId, Endpoint)).Value!),
+        ["dead-letter details of a resolved event"] = async h => Of((await h.Events.GetEventDetailsIdAsync(DeadResolvedId, Endpoint)).Value!),
         ["event history"] = async h => Of((await h.Events.GetEventDetailsHistoryIdAsync(PendingId, Endpoint)).Value!),
         ["message search"] = async h => Of((await new MessageImplementation(h.Store, h.Authorization, h.Redaction)
             .PostMessagesSearchAsync(new Api.MessageSearchRequest())).Value!.Messages),
@@ -108,6 +116,53 @@ public class HandoffReasonRedactionTests
 
         // The history route reads the history itself, to list it.
         Assert.AreEqual(route == "event history" ? 1 : 0, h.Store.HistoryReads.Count);
+    }
+
+    [TestMethod]
+    public async Task A_credential_in_the_reason_is_redacted_for_a_type_without_sensitive_fields()
+    {
+        var h = await Harness.CreateAsync(pii: false);
+        var message = new Api.Message
+        {
+            EndpointId = Endpoint, EventId = PendingId, EventTypeId = nameof(ImportScheduled), HandoffReason = "Waiting for the import, password=hunter2",
+        };
+
+        await h.Redaction.RedactAsync([message], h.Store);
+
+        Assert.AreEqual("Waiting for the import, password=[redacted]", message.HandoffReason);
+        Assert.AreEqual(0, h.Store.HistoryReads.Count);
+    }
+
+    [TestMethod]
+    public async Task A_type_that_cannot_be_classified_is_read_and_keeps_the_reason_up_to_the_read_limit()
+    {
+        var h = await Harness.CreateAsync(pii: false);
+        var messages = Enumerable.Range(0, ErrorTextScrubber.MaxEventReads + 1).Select(i => new Api.Message
+        {
+            EndpointId = Endpoint, EventId = $"evt-{i:0000}", EventTypeId = nameof(WardsCounted), HandoffReason = Reason,
+        }).ToList();
+        foreach (var m in messages)
+            await h.Store.StoreMessage(Harness.Message(m.EventId, "request", Msg.MessageType.EventRequest, DateTime.UtcNow, nameof(WardsCounted)));
+
+        await h.Redaction.RedactAsync(messages, h.Store);
+
+        Assert.IsTrue(messages.SkipLast(1).All(m => m.HandoffReason == Reason));
+        Assert.AreEqual(ErrorTextScrubber.UnverifiedMarker, messages[^1].HandoffReason);
+        Assert.AreEqual(ErrorTextScrubber.MaxEventReads, h.Store.HistoryReads.Count);
+    }
+
+    [TestMethod]
+    [DataRow(FailedId, $"{FailedId}-response", "")]
+    [DataRow(DeadId, $"{DeadId}-response", "Deadlettered Event")]
+    [DataRow(DeadResolvedId, $"{DeadResolvedId}-request", "")]
+    public async Task Each_details_route_reads_its_own_message(string eventId, string messageId, string errorText)
+    {
+        var h = await Harness.CreateAsync(pii: true);
+
+        var message = (await h.Events.GetEventDetailsIdAsync(eventId, Endpoint)).Value!.FailedMessage;
+
+        Assert.AreEqual(messageId, message.MessageId);
+        Assert.AreEqual(errorText, message.ErrorContent?.ErrorText ?? string.Empty);
     }
 
     [TestMethod]
@@ -210,6 +265,7 @@ public class HandoffReasonRedactionTests
             await h.SeedAsync(PendingId, eventTypeId, Msg.MessageType.PendingHandoffResponse, h.Store.UploadPendingMessage);
             await h.SeedAsync(FailedId, eventTypeId, Msg.MessageType.ErrorResponse, h.Store.UploadFailedMessage);
             await h.SeedAsync(DeadId, eventTypeId, Msg.MessageType.ErrorResponse, h.Store.UploadDeadletteredMessage);
+            await h.SeedAsync(DeadResolvedId, eventTypeId, Msg.MessageType.ResolutionResponse, h.Store.UploadDeadletteredMessage);
             await h.SeedAsync(UnsupportedId, eventTypeId, Msg.MessageType.UnsupportedResponse, h.Store.UploadUnsupportedMessage);
             h.Store.HistoryReads.Clear();
             return h;
@@ -239,8 +295,8 @@ public class HandoffReasonRedactionTests
             var at = DateTime.UtcNow.AddMinutes(-30);
             await Store.StoreMessage(Message(eventId, "request", Msg.MessageType.EventRequest, at, eventTypeId));
             var response = Message(eventId, "response", type, at.AddMinutes(1), eventTypeId);
-            // The details route finds a failed message by its error content.
-            if (type == Msg.MessageType.ErrorResponse) response.MessageContent!.ErrorContent = new Msg.ErrorContent();
+            // The details route finds a failed message by its error content, and looks for a dead-lettered one after that.
+            if (eventId == FailedId) response.MessageContent!.ErrorContent = new Msg.ErrorContent();
             await Store.StoreMessage(response);
             await upload(eventId, Session, Endpoint, new UnresolvedEvent
             {
