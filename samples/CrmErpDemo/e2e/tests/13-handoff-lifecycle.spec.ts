@@ -49,9 +49,13 @@ for (const direction of directions) {
         await flow.script(["pending"]); await flow.update("external");
         const [pending] = await flow.status("Pending");
         await flow.update("tail"); await flow.status("Deferred");
-        await harness.nimbus.settleHandoff(flow.endpoint, pending, "fail", "E2E external rejection");
+        // This caller has no PiiReader role, so error text shows the event's [Sensitive] TaxId (the
+        // revision, "external") as ***. One case puts it in the reason; the others keep it out.
+        const reason = "E2E partner rejection";
+        const namesTaxId = recovery === "skip";
+        await harness.nimbus.settleHandoff(flow.endpoint, pending, "fail", namesTaxId ? `${reason} of external` : reason);
         const [failed] = await flow.status("Failed");
-        expect(JSON.stringify(failed)).toContain("E2E external rejection");
+        expect(failed.messageContent?.errorContent?.errorText).toBe(namesTaxId ? `${reason} of ***` : reason);
         expect(failed.pendingSubStatus).toBeFalsy();
         expect((await flow.target())?.legalName).toBe(flow.name);
         expect(await flow.control.attempts(flow.session)).toHaveLength(1);
