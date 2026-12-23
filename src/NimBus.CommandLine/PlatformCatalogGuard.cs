@@ -226,8 +226,12 @@ internal static class PlatformCatalogGuard
             ? "To keep your catalog, pass --platform-package <Id@Version> (with --platform-feed <URL> if it lives on a private feed) or --assembly <PATH> (with --platform <TYPE> if it exposes more than one)."
             : "To keep your catalog, pass --platform-package <Id@Version> (with --platform-feed <URL> if it lives on a private feed, and --platform <TYPE> if the package exposes more than one).";
 
+        var assemblyLogHint = supportsAssembly
+            ? "after an --assembly deployment, it names the assembly instead"
+            : "after a local-assembly deployment, it names the assembly instead";
+
         return $"Refusing to deploy the built-in catalog to '{webAppName}': the WebApp currently uses a custom platform catalog ({found}). Nothing was deployed by this command.{Environment.NewLine}" +
-            $"{keep} Look for 'Using platform' or 'Staged the WebApp' in the log of the last successful deployment to find the package ID and version (or the assembly name after an --assembly deployment).{Environment.NewLine}" +
+            $"{keep} Look for 'Using platform' or 'Staged the WebApp' in the log of the last successful deployment to find the package ID and version ({assemblyLogHint}).{Environment.NewLine}" +
             $"To replace it with NimBus's built-in catalog and clear those settings, pass {UseBuiltInCatalogOption}. Replacing the catalog also removes the PII masking that your catalog defines.";
     }
 
