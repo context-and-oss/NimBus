@@ -162,6 +162,7 @@ public sealed class EventImplementationResubmitPiiGateTests
     [TestMethod]
     [DataRow("""{"Contacts":{"buyer":{"Email":"***","Role":"r"}},"$piiMasked":true}""", false, DisplayName = "As it was masked")]
     [DataRow("""{"Contacts":{"buyer":{"Email":"***","Role":"r"}}}""", false, DisplayName = "Masked, without the marker")]
+    [DataRow("""{"Contacts":{"buyer":{"Email":"a@example.com","Role":"r"}},"$piiMasked":true}""", false, DisplayName = "Re-entered, with the marker")]
     [DataRow("""{"Contacts":{"buyer":{"Email":"a@example.com","Role":"r"}}}""", true, DisplayName = "Re-entered")]
     [DataRow("""{"Contacts":{"buyer":{"Email":"a@example.com","Role":"***"}}}""", true, DisplayName = "*** in a public field")]
     public async Task A_masked_dictionary_value_must_be_re_entered(string content, bool accepted)
