@@ -293,14 +293,16 @@ describe("EventsPanel payload URL filters", () => {
     },
   );
 
-  const payloadSearchRefusal = () => {
-    const problem = {
+  const serverRefusalDetail =
+    "Server explanation: payload search needs PiiReader granted by an administrator.";
+
+  const payloadSearchRefusal = (detail?: string) => {
+    const problem: Record<string, unknown> = {
       status: 403,
       title: "Forbidden",
       code: "PayloadSearchRequiresPiiReader",
-      detail:
-        "Searching message content requires PiiReader. A site Owner can grant it on the Access Control page. Clear the payload filter to continue with your other filters.",
     };
+    if (detail !== undefined) problem.detail = detail;
     return new api.SwaggerException(
       "Forbidden",
       403,
@@ -320,7 +322,7 @@ describe("EventsPanel payload URL filters", () => {
       getByFilterMock.mockImplementation(
         (_endpointId: string, body: api.SearchRequest) =>
           body.eventFilter?.payload
-            ? Promise.reject(payloadSearchRefusal())
+            ? Promise.reject(payloadSearchRefusal(serverRefusalDetail))
             : Promise.resolve({
                 events: [
                   Object.assign(new api.Event(), {
@@ -362,8 +364,7 @@ describe("EventsPanel payload URL filters", () => {
 
       const alert = await screen.findByRole("alert");
       expect(alert.textContent).toContain("You can't search by payload");
-      expect(alert.textContent).toContain("requires PiiReader");
-      expect(alert.textContent).toContain("on the Access Control page");
+      expect(alert.textContent).toContain(serverRefusalDetail);
       expect(screen.queryByText("No events match your filters")).toBeNull();
 
       fireEvent.click(
@@ -386,6 +387,26 @@ describe("EventsPanel payload URL filters", () => {
       expect(saved).toContain("s-1");
     },
   );
+
+  it("falls back to the page explanation when a payload search refusal omits detail", async () => {
+    window.sessionStorage.clear();
+    getByFilterMock.mockRejectedValue(payloadSearchRefusal());
+
+    render(
+      <MemoryRouter initialEntries={["/?payload=order-42"]}>
+        <EventsPanel endpointId="ep-1" />
+      </MemoryRouter>,
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("You can't search by payload");
+    expect(alert.textContent).toContain(
+      "Searching message content requires PiiReader. A site Owner can grant it on the Access Control page. Clear the payload filter to continue with your other filters.",
+    );
+    expect(
+      within(alert).getByRole("button", { name: "Clear payload" }),
+    ).toBeDefined();
+  });
 
   it.each([
     [
