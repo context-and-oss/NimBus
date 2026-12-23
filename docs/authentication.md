@@ -201,11 +201,10 @@ sign-in, the button POSTs to `/api/v1/auth/logout` and goes to
 library, which ends the NimBus session and the Entra session and then shows
 `/signed-out`, a page that does not start a new sign-in. For Entra to return
 there, add `https://<webapp-host>/signout-callback-oidc` as a web redirect URI
-of the app registration, next to the sign-in callback; without it, by
-Microsoft's documentation, the person stays on Microsoft's own signed-out page.
-`AzureAd:SignedOutRedirectUri` sets another landing page; with `/` the person
-is sent to sign in again. The local-dev bypass has no session to end, so the
-footer is hidden.
+of the app registration, next to the sign-in callback: Microsoft requires the
+return address to be registered. `AzureAd:SignedOutRedirectUri` sets another
+landing page; with `/` the person is sent to sign in again. The local-dev bypass
+has no session to end, so the footer is hidden.
 
 ### Cookie
 
