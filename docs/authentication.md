@@ -340,6 +340,10 @@ The reason of a [pending handoff](pending-handoff.md#operator-surface-nimbusweba
 Searching failed messages by error text requires PII Reader too, for every role, because the search
 matches the text as stored. The other filters of the Failed page do not require it.
 
+The data of an audit row is shown to Owners. For the audit types whose data can hold message content
+(`CompleteHandoff`, `FailHandoff`, `ResubmitWithChanges`, `Compose` and `SearchEvents`) an Owner
+needs PII Reader as well; without it the row is shown without its data.
+
 An email entry matches a user whose sign-in name or email is that
 address: the `email`, `upn`, `preferred_username` and `unique_name`
 claims of an Entra token, or the account's email for an Identity user.
