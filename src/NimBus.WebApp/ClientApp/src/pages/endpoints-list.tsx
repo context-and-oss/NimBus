@@ -397,6 +397,9 @@ export default function EndpointsList() {
           resolvedIds = requireList(
             await fetchJson<string[]>("/api/v1/endpoint/endpoints"),
           );
+          if (!resolvedIds.every((id) => typeof id === "string" && id !== "")) {
+            throw new TypeError("The list has an invalid endpoint id");
+          }
         } catch {
           // Unknown is not empty: without a catalog no saved filter can be
           // called stale, so leave the filter alone and offer a retry.
@@ -521,13 +524,12 @@ export default function EndpointsList() {
         const answer = await fetchJson<EndpointStatusCountSummary | null>(
           `/api/v1/endpoint/${encodeURIComponent(endpointId)}/status/count`,
         );
-        if (!answer) {
-          throw new TypeError("The answer is empty");
+        if (answer?.endpointId !== endpointId) {
+          throw new TypeError("The answer is not about this endpoint");
         }
         if (isNewest(endpointId)) {
-          const endpoint = { ...answer, endpointId };
-          updateCachedEndpointStatusCount(endpoint);
-          dispatch({ type: "countsRead", endpoints: [endpoint] });
+          updateCachedEndpointStatusCount(answer);
+          dispatch({ type: "countsRead", endpoints: [answer] });
         }
       } catch (error) {
         // A newer request reports on this endpoint itself.
