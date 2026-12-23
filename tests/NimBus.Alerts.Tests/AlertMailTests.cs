@@ -1,5 +1,6 @@
 #pragma warning disable CA1707, CA1515, CA2007
 using System.Net.Mime;
+using Microsoft.Extensions.Configuration;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NimBus.MessageStore;
 using NimBus.MessageStore.States;
@@ -12,14 +13,23 @@ namespace NimBus.Alerts.Tests;
 public class AlertMailTests
 {
     private const string Endpoint = "AnalyticsEndpoint";
+    private const string OmittedNote = "The error text is left out of this mail. Open the event in NimBus to read it.";
 
-    private static AlertMailOptions Options(string? webAppUrl = null, bool includeErrorText = true) => new()
+    private static AlertMailOptions Options(string? webAppUrl = null, bool? includeErrorText = null)
     {
-        From = "nimbus@example.com",
-        WebAppUrl = webAppUrl,
-        IncludeErrorText = includeErrorText,
-        Smtp = { Host = "smtp.example.com" },
-    };
+        var options = new AlertMailOptions
+        {
+            From = "nimbus@example.com",
+            WebAppUrl = webAppUrl,
+            Smtp = { Host = "smtp.example.com" },
+        };
+        if (includeErrorText is { } include)
+        {
+            options.IncludeErrorText = include;
+        }
+
+        return options;
+    }
 
     private static EndpointSubscription Subscription(int frequency = 86400, List<string>? eventTypes = null) => new()
     {
@@ -86,14 +96,70 @@ public class AlertMailTests
             StringAssert.Contains(body, "event-1", StringComparison.Ordinal);
             StringAssert.Contains(body, "session-1", StringComparison.Ordinal);
             StringAssert.Contains(body, "2026-11-05 10:15:30 UTC", StringComparison.Ordinal);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("https://nimbus.example.com")]
+    public void Default_options_leave_the_error_text_out_of_subject_and_both_bodies(string? webAppUrl)
+    {
+        var options = Options(webAppUrl: webAppUrl);
+        Assert.IsFalse(options.IncludeErrorText);
+
+        var mail = Compose(options, context: Context(errorText: "Sensitive error details"));
+
+        Assert.IsFalse(mail.Subject.Contains("Sensitive error details", StringComparison.Ordinal), mail.Subject);
+        foreach (var body in new[] { mail.HtmlBody, mail.TextBody })
+        {
+            Assert.IsFalse(body.Contains("Sensitive error details", StringComparison.Ordinal), body);
+            StringAssert.Contains(body, OmittedNote, StringComparison.Ordinal);
+        }
+
+        if (webAppUrl is not null)
+        {
+            StringAssert.Contains(mail.HtmlBody, "https://nimbus.example.com/Message/Index/AnalyticsEndpoint/event-1", StringComparison.Ordinal);
+            StringAssert.Contains(mail.TextBody, "https://nimbus.example.com/Message/Index/AnalyticsEndpoint/event-1", StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.IsFalse(mail.HtmlBody.Contains("href", StringComparison.Ordinal));
+            Assert.IsFalse(mail.TextBody.Contains("http", StringComparison.Ordinal));
+        }
+    }
+
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("")]
+    [DataRow("   ")]
+    public void With_no_error_text_the_omission_note_is_left_out(string? errorText)
+    {
+        var mail = Compose(context: Context(errorText: errorText));
+
+        foreach (var body in new[] { mail.HtmlBody, mail.TextBody })
+        {
+            Assert.IsFalse(body.Contains(OmittedNote, StringComparison.Ordinal), body);
+            Assert.IsFalse(body.Contains("Error:", StringComparison.Ordinal), body);
+            Assert.IsFalse(body.Contains("<b>Error</b>", StringComparison.Ordinal), body);
+        }
+    }
+
+    [TestMethod]
+    public void With_IncludeErrorText_enabled_both_bodies_carry_the_error_text()
+    {
+        var mail = Compose(Options(includeErrorText: true));
+
+        foreach (var body in new[] { mail.HtmlBody, mail.TextBody })
+        {
             StringAssert.Contains(body, "Handler threw", StringComparison.Ordinal);
+            Assert.IsFalse(body.Contains(OmittedNote, StringComparison.Ordinal), body);
         }
     }
 
     [TestMethod]
     public void The_html_body_encodes_every_value()
     {
-        var mail = Compose(context: Context(errorText: "<script>alert('x')</script>", eventTypeId: "Order<b>"));
+        var mail = Compose(Options(includeErrorText: true), context: Context(errorText: "<script>alert('x')</script>", eventTypeId: "Order<b>"));
 
         Assert.IsFalse(mail.HtmlBody.Contains("<script>", StringComparison.Ordinal), mail.HtmlBody);
         Assert.IsFalse(mail.HtmlBody.Contains("Order<b>", StringComparison.Ordinal), mail.HtmlBody);
@@ -103,7 +169,7 @@ public class AlertMailTests
     [TestMethod]
     public void Long_error_text_is_truncated()
     {
-        var mail = Compose(context: Context(errorText: new string('x', 600)));
+        var mail = Compose(Options(includeErrorText: true), context: Context(errorText: new string('x', 600)));
 
         foreach (var body in new[] { mail.HtmlBody, mail.TextBody })
         {
@@ -119,6 +185,8 @@ public class AlertMailTests
 
         Assert.IsFalse(mail.HtmlBody.Contains("Handler threw", StringComparison.Ordinal));
         Assert.IsFalse(mail.TextBody.Contains("Handler threw", StringComparison.Ordinal));
+        StringAssert.Contains(mail.HtmlBody, OmittedNote, StringComparison.Ordinal);
+        StringAssert.Contains(mail.TextBody, OmittedNote, StringComparison.Ordinal);
     }
 
     [TestMethod]
@@ -203,6 +271,41 @@ public class AlertMailTests
     }
 
     // ── Options ────────────────────────────────────────────────────────────────────────
+
+    [TestMethod]
+    public void IncludeErrorText_defaults_to_false_when_bound_from_configuration_with_the_key_absent()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [$"{AlertMailOptions.SectionName}:Smtp:Host"] = "smtp.example.com",
+                [$"{AlertMailOptions.SectionName}:From"] = "nimbus@example.com",
+            })
+            .Build();
+
+        var options = configuration.GetSection(AlertMailOptions.SectionName).Get<AlertMailOptions>();
+
+        Assert.IsNotNull(options);
+        Assert.IsFalse(options.IncludeErrorText);
+    }
+
+    [TestMethod]
+    public void IncludeErrorText_can_be_enabled_from_configuration()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [$"{AlertMailOptions.SectionName}:Smtp:Host"] = "smtp.example.com",
+                [$"{AlertMailOptions.SectionName}:From"] = "nimbus@example.com",
+                [$"{AlertMailOptions.SectionName}:IncludeErrorText"] = "true",
+            })
+            .Build();
+
+        var options = configuration.GetSection(AlertMailOptions.SectionName).Get<AlertMailOptions>();
+
+        Assert.IsNotNull(options);
+        Assert.IsTrue(options.IncludeErrorText);
+    }
 
     [TestMethod]
     public void Mail_is_configured_only_with_both_a_host_and_a_sender()

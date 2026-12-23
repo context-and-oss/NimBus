@@ -327,8 +327,10 @@ or webhook never delays or dead-letters a message. Failures are logged under
 
 The subject is `[NimBus] {Endpoint}: {EventType} failed` (or `was dead-lettered`). The
 mail has a plain-text and an HTML part with the endpoint, event type, event ID, session ID, status,
-time, the error text (cut to 500 characters), and links to the event and the endpoint in the
-WebApp. The event payload is never included.
+time, and, when `WebAppUrl` is set, links to the event and the endpoint in the WebApp. The error text (cut to 500 characters)
+is included only when `IncludeErrorText` is set to `true` on the Resolver; by default it is left
+out and the mail points the reader to the event in NimBus instead. The event payload is never
+included.
 
 ### Webhook alerts
 
@@ -434,7 +436,7 @@ Alert mail is off until both `Smtp:Host` and `From` are set. Settings live under
 | `FromName` | `NimBus` | Sender display name |
 | `WebAppUrl` | (unset) | Public WebApp URL for the links; no links when unset |
 | `Timeout` | `00:00:10` | Per delivery |
-| `IncludeErrorText` | `true` | Set `false` if error text may contain personal data |
+| `IncludeErrorText` | `false` | Set `true` on the Resolver to send the error text (cut to 500 characters). It is sent unmasked: sensitive values are not replaced. |
 
 The Resolver logs at startup whether alert mail is on. Invalid settings (an invalid `From`, a port
 outside 1–65535, a non-positive `Timeout`, a relative `WebAppUrl`) are logged as an error and leave
