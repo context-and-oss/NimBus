@@ -449,11 +449,19 @@ where it comes from:
 - When `nb` cannot establish whether the WebApp exists or what its value is, it stops before it
   deploys anything. Fix the cause, or state the value with `--environment-setting`. The message
   names the kind of failure and the exit code of `az`, not its error text, which may quote app
-  settings.
+  settings. When no read shows whether the WebApp exists, `nb` stops even with the option: an
+  existing WebApp deployed as a new one would lose its sign-in settings.
 
-The two reads need `Microsoft.Web/sites/read`, `Microsoft.Web/sites/config/read` and
-`Microsoft.Web/sites/config/list/action` on the resource group. Contributor includes them; add
+These reads need the following permissions on the resource group. Contributor includes them; add
 them to a custom role that lacks them.
+
+| Read | Permission |
+|---|---|
+| The WebApps in the resource group (`az webapp list`) | `Microsoft.Web/sites/read` |
+| The WebApp by name, when that list leaves it out and the resource list shows it or could not be read (one `GET` of the site with `az rest`) | `Microsoft.Web/sites/read` |
+| The `Environment` app setting (`az webapp config appsettings list`) | `Microsoft.Web/sites/config/list/action`, `Microsoft.Web/sites/config/read`, `Microsoft.Web/sites/read` |
+
+`nb` does not read the publishing profile or its credentials for this.
 
 `nb` releases without the option write the `--environment` value on every run. Update a pipeline
 that pins its `nb` version, as the generated ones do, before you set another value.
