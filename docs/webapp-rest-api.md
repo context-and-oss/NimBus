@@ -37,7 +37,7 @@ Two distinct audiences share the same surface:
 
 Authentication is configured in
 [`src/NimBus.WebApp/Startup.Security.cs`](../src/NimBus.WebApp/Startup.Security.cs). Which
-branch runs depends on configuration; the four supported shapes are:
+branch runs depends on configuration. There are four shapes, and not all of them work yet:
 
 ### 1. Operator — Identity cookie
 
