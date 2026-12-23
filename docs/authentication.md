@@ -324,6 +324,7 @@ missing from the catalog, no payload is stored, or the page needs the messages o
 events. Event types without `[Sensitive]` fields keep their text. The scrubber finds values as they
 are in the payload: a value an adapter reformats (upper-cased, cut, a date in another format) is not
 recognized, so keep personal data out of exceptions and logs.
+The reason of a [pending handoff](pending-handoff.md#operator-surface-nimbuswebapp) is shown under the same rule; past the 500 events it is withheld before an error text is.
 
 An email entry matches a user whose sign-in name or email is that
 address: the `email`, `upn`, `preferred_username` and `unique_name`
