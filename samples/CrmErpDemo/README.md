@@ -726,10 +726,10 @@ A receiver that authenticates NimBus by its Entra token instead of the signing s
 
 Error mode throws a *selectable* failure so the NimBus WebApp's
 [Integration Intelligence](../../docs/integration-intelligence.md) card has something realistic to
-classify. Each reason's message carries the cues a real failure of that kind would: status codes,
-identifiers, the downstream system, and what would have to change. The ERP adapter also stores the
-exception's stack trace, which the WebApp shows under **Technical details**. An agent gets the trace
-with the failure evidence only when it asks for it (`includeStackTrace`) and a site Owner has turned on
+classify. Except for the generic default, each reason's message carries the cues a real failure of that
+kind would: status codes, identifiers, the downstream system, and what would have to change. The ERP
+adapter also stores the exception's stack trace, which the WebApp shows under **Technical details**. An
+agent gets the trace with the failure evidence only when it asks for it (`includeStackTrace`) and a site Owner has turned on
 **Settings → Failure intelligence → Agents may see stack traces**, which is off by default.
 
 No written message quotes a field of the message it fails. Whoever classifies a failure, a person
@@ -822,11 +822,12 @@ account event. Its country table has no entry for Finland, so an account in `FI`
 through. The defect is deliberate and marked as such in the file; nothing calls it while another
 reason is selected or error mode is off.
 
-An agent files an adapter defect against the endpoint's repository, and names the endpoint's source
-system in a data-quality report. The demo records neither. Set them on the endpoint's page in the
-NimBus WebApp (**Endpoints → ErpEndpoint → Ownership**). Point the repository at one you own, never at
-the NimBus repository, where an agent with issue rights would file demo issues. An agent that proposes
-fixes needs a repository that holds only the adapter: its code under `src` and its tests under `tests`,
+An agent files an adapter defect against the failing endpoint's repository, and names the source system
+of the endpoint that sent the message in a data-quality report. The demo records neither. In the NimBus
+WebApp, set the repository on **Endpoints → ErpEndpoint → Ownership** and the source system on
+**Endpoints → CrmEndpoint → Ownership**. Point the repository at one you own, never at the NimBus
+repository, where an agent with issue rights would file demo issues. For an agent that proposes fixes, a
+repository that holds only the adapter is recommended: its code under `src` and its tests under `tests`,
 building and testing from the repository's root, and restoring cleanly in Release. A fork of the NimBus
 repository is not that: the adapter is a small part of it.
 
@@ -1205,8 +1206,7 @@ only.
 
 An order is one product and one quantity, from five fixed products that both APIs read from
 `CrmErpDemo.Contracts/Demo/ProductCatalog.cs`. The process manager has no deadlines: an order
-whose answer never comes waits. The demo leaves them out; the outbox can hold a message until a due
-time, as [Orchestration](../../docs/orchestration.md) describes.
+whose answer never comes waits.
 **Reset demo data** clears the orders in CRM and ERP and puts the stock back; it leaves the
 finished workflows in the `orders` database, which nothing reads again.
 
@@ -1319,9 +1319,9 @@ token, and asks what that system holds. NimBus forwards nothing.
 
 | Tool | What the ERP adapter answers |
 |---|---|
-| `adapter_get_record` | Entity `customer`, keyed by the CRM account id: the ERP customer created from that account (`GET /api/customers/by-crm/{id}`), with `taxId` masked as on the CRM events (last four characters). Entity `salesOrder`, keyed by the order id: ERP's side of the order (`GET /api/sales-orders/{id}`) |
+| `adapter_get_record` | Entity `customer`, keyed by the CRM account id: the ERP customer created from that account (`GET /api/customers/by-crm/{id}`), with `taxId` masked as on the CRM events (at most its last four characters show). Entity `salesOrder`, keyed by the order id: ERP's side of the order (`GET /api/sales-orders/{id}`) |
 | `adapter_get_mapping` | For each event type the adapter handles (`CrmAccount*`, `CrmContact*`, `ErpCreditCheckRequested`, `PlaceCustomerOnCreditHold`, `ReserveOrderStock`, `IssueOrderInvoice`, `ReleaseOrderStock`), which payload field goes to which ERP field, and the rules the adapter runs with |
-| `adapter_get_last_call` | What erp-api answered to this adapter instance's most recent call for that customer or sales order: status, outcome, reason phrase. The log is in memory and per instance |
+| `adapter_get_last_call` | The last call to erp-api this adapter instance logged for that customer or sales order: its outcome, with the status and reason phrase when erp-api answered. The log is in memory and per instance |
 | `adapter_get_health` | Unreachable while ERP is in service mode or erp-api does not answer, with the reason; the commit the adapter was built from |
 
 It is served by an HTTP trigger (`Functions/AdapterMcpFunction.cs`) that hands the request's

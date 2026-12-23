@@ -33,9 +33,11 @@ public sealed record ErpFailureReason(
 /// NimBus records the exception's type name and message as the failure evidence
 /// (<c>ErrorContent.ErrorType</c> / <c>ErrorText</c>), so each reason's message
 /// carries the cues a real failure of that kind would: status codes, identifiers, the
-/// downstream system, and what would have to change. That is what Integration Intelligence
+/// downstream system, and what would have to change. <see cref="Default"/> is the exception: it
+/// gives no cues, on purpose. That is what Integration Intelligence
 /// classifies. The ERP adapter also stores the stack trace, which an agent gets only on request
-/// and when a site Owner allows it. Reason ids match the classification category they are meant to land in, except
+/// and when a site Owner allows it. Reason ids match the classification category they are meant to
+/// land in, except <see cref="Default"/>, which is meant to land in <c>unknown</c>, and
 /// <see cref="Throttled"/>, which is a second transient failure with an id of its own.
 /// </para>
 /// <para>
