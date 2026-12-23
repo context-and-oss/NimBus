@@ -246,6 +246,22 @@ public partial class SensitiveShapeTests
         CollectionAssert.AreEquivalent(new[] { "4711", "1", "South" }, values.ToList());
     }
 
+    public class AnyScalar : Event { [Sensitive] public object? M { get; set; } }
+
+    [TestMethod]
+    [DataRow("\"2026-01-02T03:04:05Z\"", DisplayName = "A timestamp")]
+    [DataRow("true", DisplayName = "A boolean")]
+    [DataRow("12.50", DisplayName = "A fraction")]
+    [DataRow("new Date(12)", DisplayName = "A constructor")]
+    [DataRow("undefined", DisplayName = "An undefined value")]
+    public void A_value_of_any_kind_is_masked_as_a_string(string value)
+    {
+        var masker = MaskerFor(typeof(AnyScalar));
+
+        foreach (var output in new[] { masker.Mask(nameof(AnyScalar), $"{{\"M\":[{value}]}}"), masker.Redact(nameof(AnyScalar), $"{{\"M\":[{value}]}}") })
+            Assert.AreEqual("""{"M":["***"],"$piiMasked":true}""", output);
+    }
+
     // -------- Which mark applies --------
 
     [Sensitive(Mode = MaskMode.PartialReveal, Reveal = 4)]

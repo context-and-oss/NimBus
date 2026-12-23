@@ -1,6 +1,5 @@
 using System;
 using System.Diagnostics.CodeAnalysis;
-using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -66,13 +65,7 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
             return InvalidJsonMarker;
         }
 
-        bool maskedAny = false;
-        Walk(root, clrType, (token, mark) => MaskToken(token, mark, ref maskedAny));
-        if (maskedAny)
-        {
-            root[PiiMaskedMarker] = true;
-        }
-        return root.ToString(Formatting.None);
+        return ReplaceSensitive(root, clrType, (leaf, mark) => MaskString(RawText(leaf), mark));
     }
 
     /// <inheritdoc />
@@ -99,14 +92,7 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
             return InvalidJsonMarker;
         }
 
-        var redactedAny = false;
-        Walk(root, clrType, (token, _) => RedactToken(token, ref redactedAny));
-        if (redactedAny)
-        {
-            root[PiiMaskedMarker] = true;
-        }
-
-        return root.ToString(Formatting.None);
+        return ReplaceSensitive(root, clrType, (_, _) => DefaultRedactToken);
     }
 
     public bool ContainsRedactPlaceholder(string eventTypeId, string eventJson)
@@ -130,13 +116,8 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
         // on unresolvable types as a separate guard.
         var clrType = ResolveType(eventTypeId);
         if (clrType == null) return false;
-        var found = false;
-        Walk(root, clrType, (token, _) =>
-        {
-            found = found || TokenContainsRedact(token);
-            return token;
-        });
-        return found;
+        return PayloadWalk.FindSensitive(root, clrType).Keys
+            .Any(leaf => leaf.Type == JTokenType.String && (string?)leaf == DefaultRedactToken);
     }
 
     public string StripMaskedMarker(string eventJson)
@@ -182,65 +163,31 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
             return false;
         }
 
-        var collected = new List<string>();
-        Walk(root, clrType, (token, _) =>
-        {
-            CollectLeafValues(token, collected);
-            return token;
-        });
-        values = collected;
+        values = PayloadWalk.FindSensitive(root, clrType).Keys.Select(RawText).Where(value => value.Length > 0).ToList();
         return true;
     }
 
-    private static void CollectLeafValues(JToken token, List<string> collected)
+    private static string ReplaceSensitive(JObject root, Type eventType, Func<JToken, SensitiveAttribute, string> mask)
     {
-        if (token == null || token.Type == JTokenType.Null) return;
-
-        if (token is JObject obj)
+        var sensitive = PayloadWalk.FindSensitive(root, eventType);
+        foreach (var (leaf, mark) in sensitive)
         {
-            foreach (var child in obj.Properties())
-            {
-                CollectLeafValues(child.Value, collected);
-            }
-            return;
+            // Set in place: replacing a token searches its array for it.
+            if (leaf is JValue value) value.Value = mask(leaf, mark);
+            else leaf.Replace(new JValue(mask(leaf, mark)));
         }
 
-        if (token is JArray arr)
+        if (sensitive.Count > 0)
         {
-            foreach (var item in arr)
-            {
-                CollectLeafValues(item, collected);
-            }
-            return;
+            root[PiiMaskedMarker] = true;
         }
 
-        var raw = token.Type == JTokenType.String ? (string?)token : token.ToString(Formatting.None);
-        if (!string.IsNullOrEmpty(raw))
-        {
-            collected.Add(raw);
-        }
+        return root.ToString(Formatting.None);
     }
 
-    private static bool TokenContainsRedact(JToken token)
-    {
-        if (token == null) return false;
-        if (token.Type == JTokenType.String && (string?)token == DefaultRedactToken) return true;
-        if (token is JObject o)
-        {
-            foreach (var c in o.Properties())
-            {
-                if (TokenContainsRedact(c.Value)) return true;
-            }
-        }
-        if (token is JArray a)
-        {
-            foreach (var c in a)
-            {
-                if (TokenContainsRedact(c)) return true;
-            }
-        }
-        return false;
-    }
+    /// <summary>The value as a mask or a text shows it: a string without its quotes, anything else as JSON.</summary>
+    internal static string RawText(JToken leaf)
+        => (leaf.Type == JTokenType.String ? (string?)leaf : leaf.ToString(Formatting.None)) ?? string.Empty;
 
     private Dictionary<string, Type> BuildTypeCache()
     {
@@ -300,137 +247,8 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
         }
     }
 
-    /// <summary>
-    /// Follows a payload beside its event type and calls <paramref name="apply"/> once for each value a
-    /// mark covers, putting what it returns in the value's place. Masking, redaction, collection and the
-    /// placeholder scan all run through here, so they reach the same values.
-    /// </summary>
-    private static void Walk(JObject root, Type eventType, Func<JToken, SensitiveAttribute, JToken> apply)
-        => Visit(root, eventType, inherited: null, apply);
-
-    private static JToken Visit(JToken token, Type type, SensitiveAttribute? inherited, Func<JToken, SensitiveAttribute, JToken> apply)
+    private string MaskString(string value, SensitiveAttribute attr)
     {
-        var shape = PayloadShape.Of(type);
-        var mark = shape.Mark ?? inherited;
-        if (shape.IsUndescribed)
-            return Apply(token, mark ?? UndescribedMark, apply);
-
-        switch (token)
-        {
-            case JObject obj:
-                foreach (var property in obj.Properties())
-                {
-                    if (IsMaskedMarker(property)) continue;
-
-                    // A member's own mark wins over its class's, and covers all of the member's value.
-                    var member = shape.Find(property.Name);
-                    var value = (member.Mark ?? mark) is { } effective ? apply(property.Value, effective)
-                        : member.Type is null ? Apply(property.Value, UndescribedMark, apply)
-                        : Visit(property.Value, member.Type, inherited: null, apply);
-                    if (!ReferenceEquals(value, property.Value)) property.Value = value;
-                }
-
-                return obj;
-
-            // An array of arrays keeps the type until one has elements of another type, as in a
-            // two-dimensional array. The elements' own marks win over the collection's.
-            case JArray array:
-                for (var i = 0; i < array.Count; i++)
-                {
-                    var item = Visit(array[i], shape.ElementType ?? type, mark, apply);
-                    if (!ReferenceEquals(item, array[i])) array[i] = item;
-                }
-
-                return array;
-
-            default:
-                return Apply(token, mark, apply);
-        }
-    }
-
-    private static JToken Apply(JToken token, SensitiveAttribute? mark, Func<JToken, SensitiveAttribute, JToken> apply)
-        => mark is null ? token : apply(token, mark);
-
-    // What applies to an unmarked value its declared type says nothing about, such as an object, a JSON
-    // token or a name the class does not declare: no mark, so the value stays as it is.
-    private static SensitiveAttribute? UndescribedMark => null;
-
-    // The sidecar this class writes, not a member or a dictionary key of the same name.
-    private static bool IsMaskedMarker(JProperty property)
-        => property.Name == PiiMaskedMarker && property.Value.Type == JTokenType.Boolean && property.Parent?.Parent is null;
-
-    [return: NotNullIfNotNull(nameof(token))]
-    private static JToken? RedactToken(JToken? token, ref bool redactedAny)
-    {
-        if (token == null || token.Type == JTokenType.Null)
-        {
-            return token;
-        }
-
-        if (token is JObject obj)
-        {
-            foreach (var child in obj.Properties().ToList())
-            {
-                child.Value = RedactToken(child.Value, ref redactedAny);
-            }
-
-            return obj;
-        }
-
-        if (token is JArray array)
-        {
-            for (var i = 0; i < array.Count; i++)
-            {
-                array[i] = RedactToken(array[i], ref redactedAny);
-            }
-
-            return array;
-        }
-
-        redactedAny = true;
-        return new JValue(DefaultRedactToken);
-    }
-
-    [return: NotNullIfNotNull(nameof(token))]
-    private JToken? MaskToken(JToken? token, SensitiveAttribute attr, ref bool maskedAny)
-    {
-        if (token == null || token.Type == JTokenType.Null)
-        {
-            return token;
-        }
-
-        if (token is JObject obj)
-        {
-            foreach (var child in obj.Properties().ToList())
-            {
-                child.Value = MaskToken(child.Value, attr, ref maskedAny);
-            }
-            return obj;
-        }
-
-        if (token is JArray arr)
-        {
-            for (int i = 0; i < arr.Count; i++)
-            {
-                arr[i] = MaskToken(arr[i], attr, ref maskedAny);
-            }
-            return arr;
-        }
-
-        // Leaf value with a non-null sensitive attribute — mark and mask.
-        maskedAny = true;
-        var raw = token.Type == JTokenType.String ? (string?)token : token.ToString(Formatting.None);
-        return new JValue(MaskString(raw, attr));
-    }
-
-    [return: NotNullIfNotNull(nameof(value))]
-    private string? MaskString(string? value, SensitiveAttribute attr)
-    {
-        if (value == null)
-        {
-            return null;
-        }
-
         switch (attr.Mode)
         {
             case MaskMode.PartialReveal:
