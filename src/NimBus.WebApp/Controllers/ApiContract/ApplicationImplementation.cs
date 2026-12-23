@@ -2,7 +2,11 @@ using NimBus.Core;
 using NimBus.MessageStore.Abstractions;
 using NimBus.WebApp.ManagementApi;
 using NimBus.WebApp.Services;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using System;
@@ -94,6 +98,25 @@ public class ApplicationImplementation : IApplicationApiController
     public Task<ActionResult<UserInfo>> GetMeAsync()
     {
         var name = _authService.GetCurrentUserName();
-        return Task.FromResult<ActionResult<UserInfo>>(new OkObjectResult(new UserInfo { Name = name }));
+        return Task.FromResult<ActionResult<UserInfo>>(new OkObjectResult(new UserInfo
+        {
+            Name = name,
+            SignInMode = GetSignInMode(_httpContextAccessor.HttpContext),
+        }));
     }
+
+    /// <summary>
+    /// The sign-in mode of the scheme that authenticated this request. Read from the
+    /// authentication result rather than from configuration, so with Identity and Entra ID both
+    /// configured the answer is how this caller signed in.
+    /// </summary>
+    internal static UserInfoSignInMode? GetSignInMode(HttpContext? context) =>
+        context?.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult?.Ticket?.AuthenticationScheme switch
+        {
+            // IdentityConstants.ApplicationScheme is a static field, not a constant.
+            var scheme when scheme == IdentityConstants.ApplicationScheme => UserInfoSignInMode.Identity,
+            OpenIdConnectDefaults.AuthenticationScheme or JwtBearerDefaults.AuthenticationScheme => UserInfoSignInMode.Entra,
+            LocalDevAuthHandler.SchemeName => UserInfoSignInMode.LocalDevelopment,
+            _ => null,
+        };
 }

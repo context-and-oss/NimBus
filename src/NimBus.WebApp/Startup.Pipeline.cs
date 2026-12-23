@@ -166,6 +166,7 @@ public partial class Startup
                 options.CloseOnAuthenticationExpiration = true;
             });
             endpoints.MapNimBusOperatorMcp();
+            endpoints.MapGet(SignedOutPage.Path, SignedOutPage.WriteAsync).AllowAnonymous();
             endpoints.MapControllers();
             var loginPath = app.ApplicationServices.GetService(
                 Type.GetType("NimBus.Extensions.Identity.INimBusIdentityMarker, NimBus.Extensions.Identity")

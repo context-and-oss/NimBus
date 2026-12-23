@@ -192,12 +192,19 @@ Idempotency means the bootstrap is fire-and-forget:
 | GET | `/api/v1/auth/me` | SPA-facing current-user JSON (200 + `isAuthenticated`) |
 | POST | `/api/v1/auth/logout` | SPA-facing logout (204) |
 
-The management WebApp's sidebar shows the signed-in user's email plus
-a sign-out icon button in its footer when `/api/v1/auth/me` reports an
-authenticated session. The button POSTs to `/api/v1/auth/logout` and
-hard-navigates to `/account/login` so cookie state on the next page is
-clean. On Entra-only slots the endpoint returns 404 and the footer is
-hidden — the sidebar looks the same as before.
+The management WebApp's sidebar shows the signed-in user and a sign-out
+icon button in its footer. `GET /api/v1/me` names the user and how they
+signed in, and the sign-out follows from that. For a username/password
+sign-in, the button POSTs to `/api/v1/auth/logout` and goes to
+`/account/login`. For an Entra ID sign-in, it opens
+`/MicrosoftIdentity/Account/SignOut`, a GET route of the Microsoft sign-in
+library, which ends the NimBus session and the Entra session and then shows
+`/signed-out`, a page that does not start a new sign-in. For Entra to return
+there, add `https://<webapp-host>/signout-callback-oidc` as a web redirect URI
+of the app registration, next to the sign-in callback: Microsoft requires the
+return address to be registered. `AzureAd:SignedOutRedirectUri` sets another
+landing page; with `/` the person is sent to sign in again. The local-dev bypass
+has no session to end, so the footer is hidden.
 
 ### Cookie
 
