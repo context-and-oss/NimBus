@@ -25,7 +25,7 @@ for (const direction of directions) {
 
     test("pending is observable, becomes overdue, and completion invokes no handler", async ({ harness }) => {
       const flow = await harness.createFlow(direction);
-      await flow.script(["pending"]); await flow.update("external");
+      await flow.script(["pending"]); await flow.update("parked");
       const [pending] = await flow.status("Pending");
       expect(pending.pendingSubStatus).toBe("Handoff");
       expect(pending.handoffReason).toBe("E2E external work");
@@ -39,7 +39,7 @@ for (const direction of directions) {
       const completed = await flow.status("Completed", 2); await flow.targetRevision("after");
       expect(completed.find(event => event.eventId === pending.eventId)?.pendingSubStatus).toBeFalsy();
       expect((await flow.control.attempts(flow.session)).map(attempt => attempt.action)).toEqual(["pending", "continue"]);
-      expect((await flow.audit()).some(row => row.newValue === `${flow.name}-external`)).toBe(false);
+      expect((await flow.audit()).some(row => row.newValue === `${flow.name}-parked`)).toBe(false);
       await flow.clean();
     });
 
