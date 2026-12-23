@@ -151,10 +151,16 @@ internal sealed class InfrastructureDeployer
         var inResourceList = resourceNames?.Contains(names.WebAppName);
         var liveEnvironment = await LiveEnvironment.ReadAsync(_az, resourceGroup.Id, options.ResourceGroupName, names.WebAppName, inResourceList, cancellationToken).ConfigureAwait(false);
 
-        // The template preserves settings of an existing site only when it is told of one.
-        var webAppExists = liveEnvironment.SiteExists ?? inResourceList ?? throw new CommandException(
-            $"Could not establish whether the WebApp exists, so nothing was deployed: {liveEnvironment.Problem}. " +
-            $"Deploying an existing WebApp as a new one would drop its sign-in settings, so {EnvironmentSetting.Option} does not replace this check. Fix that and rerun.");
+        // The template preserves settings of an existing site only when it is told of one. A resource
+        // list that does not show the site is no proof here: permissions can shorten it.
+        if (liveEnvironment.SiteExists is null && inResourceList != true)
+        {
+            throw new CommandException(
+                $"Could not establish whether the WebApp exists, so nothing was deployed: {liveEnvironment.Problem}. " +
+                $"Deploying an existing WebApp as a new one would drop its sign-in settings, so {EnvironmentSetting.Option} does not replace this check. Fix that and rerun.");
+        }
+
+        var webAppExists = liveEnvironment.SiteExists ?? true;
         var environmentSetting = EnvironmentSetting.Resolve(
             explicitEnvironmentSetting,
             names.Environment,

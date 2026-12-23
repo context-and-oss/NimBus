@@ -27,25 +27,21 @@ internal sealed partial record LiveEnvironment(bool? SiteExists, string? Value, 
     /// </summary>
     /// <param name="inResourceList">
     /// Whether the generic resource list shows the site; null when that list could not be read. The
-    /// site counts as absent when both lists leave it out. Otherwise it is read by name, because
-    /// 'az webapp list' leaves out a site without a kind.
+    /// site counts as absent when both lists could be read and leave it out. Otherwise it is read by
+    /// name: 'az webapp list' leaves out a site without a kind, and permissions can shorten the
+    /// resource list.
     /// </param>
     public static async Task<LiveEnvironment> ReadAsync(IAzureCliRunner az, string resourceGroupId, string resourceGroupName, string webAppName, bool? inResourceList, CancellationToken cancellationToken)
     {
-        var (sites, sitesProblem) = await ReadAsync(
+        var (sites, _) = await ReadAsync(
             az,
             ["webapp", "list", "--resource-group", resourceGroupName, "--query", NamesQuery, "--output", "json"],
             $"the WebApps in '{resourceGroupName}'",
             root => NamesOf(root, IsSiteName),
             cancellationToken).ConfigureAwait(false);
-        if (sites is null)
+        if (sites?.Contains(webAppName, StringComparer.OrdinalIgnoreCase) != true)
         {
-            return Unreadable(sitesProblem!);
-        }
-
-        if (!sites.Contains(webAppName, StringComparer.OrdinalIgnoreCase))
-        {
-            if (inResourceList == false)
+            if (sites is not null && inResourceList == false)
             {
                 return Absent;
             }

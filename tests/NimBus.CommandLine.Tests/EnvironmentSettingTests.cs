@@ -161,6 +161,67 @@ public sealed class EnvironmentSettingTests
         Assert.AreEqual("true", SqlDeploymentFake.Parameter(azure.WebAppDeployment, "webAppExists"));
     }
 
+    /// <summary>The resource list is complete here and does not show the site: permissions can shorten it.</summary>
+    [TestMethod]
+    [DataRow("list-fails")]
+    [DataRow("list-malformed")]
+    [DataRow("list-object")]
+    [DataRow("list-nameless")]
+    [DataRow("list-null")]
+    [DataRow("list-blank")]
+    [DataRow("list-name-with-space")]
+    [DataRow("list-name-with-hyphen-first")]
+    [DataRow("list-duplicate-member")]
+    [DataRow("list-undecodable")]
+    public async Task A_web_app_list_that_cannot_be_read_is_settled_by_a_read_by_name(string fault)
+    {
+        foreach (var option in new[] { null, "prod" })
+        {
+            var azure = new FakeSite { Exists = true, Environment = "prod", Fault = fault };
+
+            await azure.ApplyAsync(Options(option));
+
+            Assert.AreEqual(1, azure.Cli.Commands.Count(IsSiteRead));
+            Assert.IsTrue(azure.Cli.Deployments.All(d => SqlDeploymentFake.Parameter(d, "environmentSetting") == "prod"));
+            Assert.AreEqual("true", SqlDeploymentFake.Parameter(azure.WebAppDeployment, "webAppExists"));
+        }
+    }
+
+    [TestMethod]
+    [DataRow("list-fails")]
+    [DataRow("list-malformed")]
+    [DataRow("list-object")]
+    [DataRow("list-nameless")]
+    [DataRow("list-null")]
+    [DataRow("list-blank")]
+    [DataRow("list-name-with-space")]
+    [DataRow("list-name-with-hyphen-first")]
+    [DataRow("list-duplicate-member")]
+    [DataRow("list-undecodable")]
+    public async Task No_list_outvotes_two_failed_reads_of_the_site(string fault)
+    {
+        var azure = new FakeSite { Exists = true, Environment = "prod", Fault = fault, SiteFault = "site-fails" };
+
+        foreach (var option in new[] { null, "prod" })
+        {
+            var error = await Assert.ThrowsExactlyAsync<CommandException>(() => azure.ApplyAsync(Options(option)));
+            Assert.Contains("whether the WebApp exists", error.Message, StringComparison.Ordinal);
+            Assert.IsEmpty(azure.Cli.Deployments);
+            Assert.DoesNotContain(command => command.Contains("tag") && command.Contains("update"), azure.Cli.Commands);
+        }
+    }
+
+    [TestMethod]
+    public async Task A_missing_site_is_absent_when_the_web_app_list_fails()
+    {
+        var azure = new FakeSite { Fault = "list-fails" };
+
+        await azure.ApplyAsync(Options());
+
+        Assert.AreEqual(1, azure.Cli.Commands.Count(IsSiteRead));
+        Assert.AreEqual("false", SqlDeploymentFake.Parameter(azure.WebAppDeployment, "webAppExists"));
+    }
+
     [TestMethod]
     [DataRow("site")]
     [DataRow("fails")]
@@ -203,12 +264,12 @@ public sealed class EnvironmentSettingTests
     /// site would lose the settings the template otherwise preserves.
     /// </summary>
     [TestMethod]
-    [DataRow("fails", "site-fails")]
-    [DataRow("malformed", "site-fails")]
+    [DataRow("fails", "list-misses-site")]
+    [DataRow("malformed", "list-misses-site")]
     [DataRow("fails", "list-fails")]
     public async Task A_run_that_cannot_tell_whether_the_site_exists_stops_even_with_the_option(string resourceList, string fault)
     {
-        var azure = new FakeSite { Exists = true, Environment = "prod", ResourceList = resourceList, Fault = fault };
+        var azure = new FakeSite { Exists = true, Environment = "prod", ResourceList = resourceList, Fault = fault, SiteFault = "site-fails" };
 
         foreach (var option in new[] { null, "prod" })
         {
@@ -263,7 +324,7 @@ public sealed class EnvironmentSettingTests
     [DataRow("site-fails", "AccountKey=made-up-secret", "exit code 1")]
     public async Task The_error_output_of_az_is_not_printed(string fault, string standardError, string category)
     {
-        var azure = new FakeSite { Exists = true, Environment = "prod", ResourceList = "site", Fault = fault, StandardError = standardError };
+        var azure = new FakeSite { Exists = true, Environment = "prod", ResourceList = "site", Fault = fault, SiteFault = "site-fails", StandardError = standardError };
 
         var error = await Assert.ThrowsExactlyAsync<CommandException>(() => azure.ApplyAsync(Options()));
         Assert.Contains(category, error.Message, StringComparison.Ordinal);
@@ -297,16 +358,6 @@ public sealed class EnvironmentSettingTests
     }
 
     [TestMethod]
-    [DataRow("list-fails")]
-    [DataRow("list-malformed")]
-    [DataRow("list-object")]
-    [DataRow("list-nameless")]
-    [DataRow("list-null")]
-    [DataRow("list-blank")]
-    [DataRow("list-name-with-space")]
-    [DataRow("list-name-with-hyphen-first")]
-    [DataRow("list-duplicate-member")]
-    [DataRow("list-undecodable")]
     [DataRow("settings-fail")]
     [DataRow("settings-malformed")]
     [DataRow("settings-object")]
@@ -325,7 +376,7 @@ public sealed class EnvironmentSettingTests
     [DataRow("value-undecodable")]
     [DataRow("value-blank")]
     [DataRow("value-reference")]
-    public async Task An_unreadable_site_or_value_stops_before_anything_is_deployed(string fault)
+    public async Task An_unreadable_value_stops_before_anything_is_deployed(string fault)
     {
         var azure = new FakeSite { Exists = true, Environment = "prod", Fault = fault };
 
@@ -688,6 +739,9 @@ public sealed class EnvironmentSettingTests
 
         public string? Fault { get; set; }
 
+        /// <summary>The fault of the read by name, when <see cref="Fault"/> is another one.</summary>
+        public string? SiteFault { get; set; }
+
         public RecordedDeployment WebAppDeployment => Cli.Deployments.Last(d => d.Arguments.Any(a => a.EndsWith("deploy.webapp.bicep", StringComparison.Ordinal)));
 
         public Task ApplyAsync(InfrastructureOptions options) =>
@@ -712,7 +766,7 @@ public sealed class EnvironmentSettingTests
             var site = $"Microsoft.Web/sites/{_webApp}";
             var group = $"rg-nimbus-{_name}";
 
-            return Fault switch
+            return (SiteFault ?? Fault) switch
             {
                 "site-fails" => "ERROR: simulated failure",
                 "site-denied-in-a-misleading-scope" => Error("Forbidden", "AuthorizationFailed", $"No access over scope '/subscriptions/0/resourceGroups/rg-ResourceNotFound': The Resource '{site}' under resource group '{group}' was not found."),

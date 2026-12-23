@@ -458,7 +458,7 @@ them to a custom role that lacks them.
 | Read | Permission |
 |---|---|
 | The WebApps in the resource group (`az webapp list`) | `Microsoft.Web/sites/read` |
-| The WebApp by name, when that list leaves it out and the resource list shows it or could not be read (one `GET` of the site with `az rest`) | `Microsoft.Web/sites/read` |
+| The WebApp by name, when that list fails, or leaves it out and the resource list shows it or could not be read (one `GET` of the site with `az rest`) | `Microsoft.Web/sites/read` |
 | The `Environment` app setting (`az webapp config appsettings list`) | `Microsoft.Web/sites/config/list/action`, `Microsoft.Web/sites/config/read`, `Microsoft.Web/sites/read` |
 
 `nb` does not read the publishing profile or its credentials for this.
