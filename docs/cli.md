@@ -388,9 +388,9 @@ nb topology apply --solution-id nimbus --environment dev --resource-group rg-nim
 
 | Option | Required | Description |
 |---|---|---|
-| `--solution-id` | Yes | Solution identifier |
-| `--environment` | Yes | Environment name |
-| `--resource-group` | Yes | Resource group with the Service Bus namespace |
+| `--solution-id` | Conditional | Solution identifier (required without `--sb-connection-string` or `AzureServiceBus_ConnectionString`) |
+| `--environment` | Conditional | Environment name (required without `--sb-connection-string` or `AzureServiceBus_ConnectionString`) |
+| `--resource-group` | Conditional | Resource group with the Service Bus namespace (required without `--sb-connection-string` or `AzureServiceBus_ConnectionString`) |
 | `--platform-package` | No | NuGet package containing **your** catalog, as `Id@Version`. Required to provision a catalog that is not compiled into this CLI. |
 | `--platform-feed` | No | Feed serving that package |
 | `-a`, `--assembly` | No | Local assembly exposing a public parameterless `IPlatform` — the same thing from a build output instead of a feed |
@@ -399,6 +399,17 @@ nb topology apply --solution-id nimbus --environment dev --resource-group rg-nim
 | `--resource-name-postfix` | No | The postfix passed to `nb infra apply`. Defaults to the one recorded on the resource group. |
 | `--dns-wait` | No | Private deployments: minutes to wait for this machine to resolve the Service Bus private endpoint (default 10; `0` checks once). |
 | `--recreate-subscription` | No | `<topic>/<subscription>`: authorises deleting and recreating that existing subscription when its session setting differs from the catalog. Repeatable; names match case-insensitively. See [Session setting changes](#session-setting-changes). |
+
+**Target namespace.** Pass either the resource-group options (`--solution-id`, `--environment`,
+`--resource-group`, optionally `--service-bus-namespace-name` and `--resource-name-postfix`) or a
+Service Bus connection string with a shared access key or signature (`-sbc` / `--sb-connection-string`,
+or `AzureServiceBus_ConnectionString`; a bare Entra ID namespace is not supported on this command).
+Combining a connection string (option or environment variable) with any of those five target options
+stops with exit code `1` before touching Azure or Service Bus; `-sbc` overrides
+`AzureServiceBus_ConnectionString` when no target options are passed. `--dns-wait` and
+`--storage-provider` do not name a target and stay without effect when a connection string is used.
+Before it changes the topology, `nb topology apply` (and the topology step of `nb setup`) prints the
+target Service Bus host name and where it came from, never a key.
 
 On a private deployment the command first checks that this machine resolves the Service Bus
 private endpoint, and stops with the failing host names if it does not

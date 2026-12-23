@@ -17,6 +17,7 @@ internal sealed class ServiceBusTopologyProvisioner
     private readonly Func<string, ServiceBusAdministrationClient> _clientFactory;
     private readonly Func<IPlatform> _platformFactory;
     private readonly Action<string> _log;
+    private readonly string? _sourceDescription;
 
     /// <param name="platformFactory">
     /// Catalog to provision. Null keeps the built-in platform; `nb topology apply --assembly`
@@ -33,7 +34,8 @@ internal sealed class ServiceBusTopologyProvisioner
             static (options, cancellationToken, runner) => ReadConnectionStringAsync(runner, options, cancellationToken),
             clientFactory ?? (static connectionString => new ServiceBusAdministrationClient(connectionString)),
             platformFactory ?? (static () => new PlatformConfiguration()),
-            log)
+            log,
+            sourceDescription: null)
     {
     }
 
@@ -42,13 +44,15 @@ internal sealed class ServiceBusTopologyProvisioner
         string connectionString,
         Func<IPlatform>? platformFactory = null,
         Func<string, ServiceBusAdministrationClient>? clientFactory = null,
-        Action<string>? log = null)
+        Action<string>? log = null,
+        string? sourceDescription = null)
         : this(
             az,
             (_, _, _) => Task.FromResult(connectionString),
             clientFactory ?? (static value => new ServiceBusAdministrationClient(value)),
             platformFactory ?? (static () => new PlatformConfiguration()),
-            log)
+            log,
+            sourceDescription)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
     }
@@ -58,13 +62,15 @@ internal sealed class ServiceBusTopologyProvisioner
         Func<TopologyOptions, CancellationToken, IAzureCliRunner, Task<string>> connectionStringProvider,
         Func<string, ServiceBusAdministrationClient> clientFactory,
         Func<IPlatform> platformFactory,
-        Action<string>? log = null)
+        Action<string>? log = null,
+        string? sourceDescription = null)
     {
         _az = az;
         _connectionStringProvider = (options, cancellationToken) => connectionStringProvider(options, cancellationToken, _az);
         _clientFactory = clientFactory;
         _platformFactory = platformFactory;
         _log = log ?? CliOutput.WriteLine;
+        _sourceDescription = sourceDescription;
     }
 
     internal async Task ApplyAsync(TopologyOptions options, CancellationToken cancellationToken)
@@ -73,9 +79,31 @@ internal sealed class ServiceBusTopologyProvisioner
         ValidateRecreateSubscriptions(options.RecreateSubscriptions);
 
         var connectionString = await _connectionStringProvider(options, cancellationToken).ConfigureAwait(false);
+        var targetSource = ResolveTargetSource(options);
+        _log(TopologyTargetSelection.FormatTargetLine(connectionString, targetSource));
+
+        ServiceBusAdministrationClient client;
+        try
+        {
+            client = _clientFactory(connectionString);
+        }
+        catch (Exception exception) when (exception is FormatException or ArgumentException)
+        {
+            if (TopologyTargetSelection.IsBareNamespace(connectionString))
+            {
+                throw new CommandException(
+                    "nb topology apply needs a Service Bus connection string with a shared access key or signature, " +
+                    "or --solution-id, --environment and --resource-group. " +
+                    $"The value {targetSource} is only a namespace name ('{connectionString.Trim()}').");
+            }
+
+            throw new CommandException(
+                $"The Service Bus connection string ({targetSource}) is not valid: target could not be read. " +
+                "Provide a connection string with an endpoint and a shared access key or signature, or --solution-id, --environment, and --resource-group.");
+        }
 
         var core = new CoreProvisioner(
-            _clientFactory(connectionString),
+            client,
             _platformFactory,
             CoreProvisioner.IsEmulator(connectionString),
             _log);
@@ -89,6 +117,12 @@ internal sealed class ServiceBusTopologyProvisioner
             throw new CommandException(exception.Message);
         }
     }
+
+    private string ResolveTargetSource(TopologyOptions options) =>
+        _sourceDescription
+        ?? (string.IsNullOrWhiteSpace(options.ResourceGroupName)
+            ? "connection string"
+            : TopologyTargetSelection.FormatResourceGroupSource(options.ResourceGroupName));
 
     /// <summary>
     /// Fails unless every <c>--recreate-subscription</c> value is one topic name and one

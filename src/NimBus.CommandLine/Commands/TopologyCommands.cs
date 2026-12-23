@@ -85,6 +85,19 @@ internal static class TopologyCommands
 
                 applyCommand.OnExecuteAsync(async cancellationToken =>
                 {
+                    var target = TopologyTargetSelection.Resolve(
+                        hasConnectionOption: sbConnectionString.HasValue(),
+                        connectionOptionValue: sbConnectionString.Value(),
+                        environmentConnectionString: deps.GetEnvironmentVariable(CommandRunner.SbConnectionStringEnvName),
+                        hasSolutionId: solutionId.HasValue(),
+                        solutionId: solutionId.Value(),
+                        hasEnvironment: environment.HasValue(),
+                        environment: environment.Value(),
+                        hasResourceGroup: resourceGroup.HasValue(),
+                        resourceGroup: resourceGroup.Value(),
+                        hasServiceBusNamespaceName: topologyNamespaceName.HasValue(),
+                        hasResourceNamePostfix: topologyPostfix.HasValue());
+
                     if (!string.IsNullOrWhiteSpace(topologyNamespaceName.Value()))
                     {
                         NetworkSelection.ValidateServiceBusNamespaceName(topologyNamespaceName.Value()!.Trim());
@@ -97,26 +110,21 @@ internal static class TopologyCommands
                     var az = deps.CreateAzureCli();
                     var platformFactory = await ResolvePlatformFactoryAsync(
                         topologyAssembly.Value(), topologyPackage.Value(), topologyFeed.Value(), topologyPlatform.Value(), cancellationToken).ConfigureAwait(false);
-                    var suppliedConnection = sbConnectionString.Value()
-                        ?? deps.GetEnvironmentVariable(CommandRunner.SbConnectionStringEnvName);
                     ServiceBusTopologyProvisioner provisioner;
                     TopologyOptions options;
-                    var runsAgainstResourceGroup = string.IsNullOrWhiteSpace(suppliedConnection);
-                    if (!runsAgainstResourceGroup)
+                    if (!target.UsesResourceGroup)
                     {
-                        provisioner = new ServiceBusTopologyProvisioner(az, suppliedConnection!, platformFactory, deps.CreateAdminClient, deps.Log);
+                        provisioner = new ServiceBusTopologyProvisioner(
+                            az,
+                            target.ConnectionString!,
+                            platformFactory,
+                            deps.CreateAdminClient,
+                            deps.Log,
+                            target.SourceDescription);
                         options = new TopologyOptions(string.Empty, string.Empty, string.Empty, RecreateSubscriptions: recreate);
                     }
                     else
                     {
-                        if (string.IsNullOrWhiteSpace(solutionId.Value()) ||
-                            string.IsNullOrWhiteSpace(environment.Value()) ||
-                            string.IsNullOrWhiteSpace(resourceGroup.Value()))
-                        {
-                            throw new InvalidOperationException(
-                                "Provide --sb-connection-string (or AzureServiceBus_ConnectionString), or all of --solution-id, --environment, and --resource-group.");
-                        }
-
                         provisioner = new ServiceBusTopologyProvisioner(az, platformFactory, deps.CreateAdminClient, deps.Log);
                         options = new TopologyOptions(solutionId.Value()!, environment.Value()!, resourceGroup.Value()!, topologyNamespaceName.Value(), dnsWait, topologyPostfix.Value(), recreate);
                     }
@@ -127,7 +135,7 @@ internal static class TopologyCommands
                     // because the deployed apps' Entra data-plane tokens cannot create
                     // containers lazily. Connection-string runs have no resource group
                     // to target, and the SQL provider has no per-endpoint containers.
-                    if (runsAgainstResourceGroup && ParseStorageProvider(storageProvider.Value()) == StorageProviderChoice.Cosmos)
+                    if (target.UsesResourceGroup && ParseStorageProvider(storageProvider.Value()) == StorageProviderChoice.Cosmos)
                     {
                         await new EndpointContainerProvisioner(az, platformFactory).ApplyAsync(options, cancellationToken).ConfigureAwait(false);
                     }
