@@ -229,6 +229,22 @@ Before v4.0.0, SQL Server and the in-memory store threw `EndpointNotFoundExcepti
 columns back as `""`. SQL Server also dropped the handoff fields (`PendingSubStatus`,
 `HandoffReason`, `ExternalJobId`, `ExpectedBy`) from message history rows.
 
+## Payload search
+
+**Payload contains** on the endpoint page, `EventFilter.Payload` in code, finds events whose
+payload contains the term. The shared conformance suite pins these rules for every provider:
+
+- The search matches the event's JSON as it was published, whatever its length. Error text, stack
+  traces and the other fields stored with the message are not searched.
+- The term is matched as typed. `"customer":"Northwind"` finds that property and value; quotes and
+  backslashes need no extra escaping, and there are no wildcards.
+
+Casing is the one difference: SQL Server follows the database's collation, which ignores casing by
+default, and Cosmos DB is case-sensitive.
+
+No index covers the payload, so narrow the search with a time range, an event type or a status on an
+endpoint with many events.
+
 ## Cosmos DB
 
 Add the package and register:

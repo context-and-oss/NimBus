@@ -2260,6 +2260,43 @@ public abstract partial class MessageTrackingStoreConformanceTests
         CollectionAssert.AreEquivalent(new[] { Id("fg2") }, byMessageId.Events.Select(e => e.EventId).ToList());
     }
 
+    // The payload filter matches the event's JSON as published, and no other part of the stored
+    // message. Terms keep the payload's casing: whether casing matters differs per provider.
+    [TestMethod]
+    public async Task The_payload_filter_matches_the_event_json_only()
+    {
+        var store = CreateStore();
+        var a = Id("fp-a");
+        var failure = FailureEvent(a, Id("fp1"), "s1", "TimeoutException: ledger offline");
+        failure.MessageContent.ErrorContent!.ExceptionStackTrace = "at Billing.LedgerClient.Post()";
+        failure.MessageContent.EventContent = new EventContent
+        {
+            EventTypeId = "OrderPlaced",
+            EventJson = "{\"customer\":\"Northwind\",\"remark\":\"a \\\"rush\\\" order\",\"note\":\"" + new string('x', 5000) + " at the end\"}",
+        };
+        await store.UploadFailedMessage(Id("fp1"), "s1", a, failure);
+        await store.UploadFailedMessage(Id("fp2"), "s2", a, FailureEvent(a, Id("fp2"), "s2", "Northwind is not configured"));
+
+        async Task Matches(string term, string because, params string[] expected)
+        {
+            var filter = new EventFilter { EndPointId = a, Payload = term };
+            var listed = await store.GetEventsByFilter(filter, null!, 50);
+            CollectionAssert.AreEquivalent(expected, listed.Events.Select(e => e.EventId).ToList(), "GetEventsByFilter: " + because);
+            var failed = await store.GetFailedEventsAcrossEndpoints(filter, new[] { a }, null, 50);
+            CollectionAssert.AreEquivalent(expected, failed.Events.Select(e => e.EventId).ToList(), "GetFailedEventsAcrossEndpoints: " + because);
+        }
+
+        await Matches("Northwind", "a value in the payload matches, the same word in an error text does not.", Id("fp1"));
+        await Matches("\"customer\":\"Northwind\"", "a term with quotes matches as typed.", Id("fp1"));
+        await Matches("\\\"rush\\\"", "a term with backslashes matches as typed.", Id("fp1"));
+        await Matches("North%", "a percent sign is not a wildcard.");
+        await Matches("North_ind", "an underscore is not a wildcard.");
+        await Matches("at the end", "a long payload is searched to its end.", Id("fp1"));
+        await Matches("ledger offline", "the error text is not part of the payload.");
+        await Matches("LedgerClient", "the stack trace is not part of the payload.");
+        await Matches("EventJson", "the stored property names are not part of the payload.");
+    }
+
     [TestMethod]
     public async Task GetFailedEventHistogram_counts_per_bucket_endpoint_and_status()
     {

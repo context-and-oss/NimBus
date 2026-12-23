@@ -80,7 +80,14 @@ public class EventFilter
     public string? To { get; set; }
     public string? From { get; set; }
     public List<string>? ResolutionStatus { get; set; }
+
+    /// <summary>
+    /// Substring match on the event's JSON as published
+    /// (<c>MessageContent.EventContent.EventJson</c>), and on no other part of the stored message.
+    /// Whether casing matters depends on the provider.
+    /// </summary>
     public string? Payload { get; set; }
+
     public MessageType? MessageType { get; set; }
 
     /// <summary>

@@ -13,9 +13,9 @@ namespace NimBus.MessageStore.SqlServer.Tests;
 /// <summary>
 /// SQL Server payload search (GetEventsByFilter with <c>Payload</c>) must treat
 /// the user's term as a literal substring — LIKE metacharacters (<c>% _ [ \</c>)
-/// in the term must not act as wildcards (GH#92). Provider-specific rather than
-/// conformance-based because the in-memory store does not implement the Payload
-/// filter. Skipped automatically when <c>NIMBUS_SQL_TEST_CONNECTION</c> is unset.
+/// in the term must not act as wildcards (GH#92) — and must ignore casing, which
+/// the conformance suite leaves to each provider. Skipped automatically when
+/// <c>NIMBUS_SQL_TEST_CONNECTION</c> is unset.
 /// </summary>
 [TestClass]
 public sealed class SqlServerPayloadSearchTests
@@ -111,14 +111,39 @@ public sealed class SqlServerPayloadSearchTests
     {
         var store = CreateStore();
         var endpointId = Scope("ep-bs");
-        // EventJson containing "name" quotes: serialized MessageContentJson contains the
-        // two-character sequences \" around name, so the term below exists literally.
-        var literal = await SeedAsync(store, endpointId, Scope("e-lit"), "{\"name\":\"x\"}");
+        // The payload itself holds an escaped quote; the other one holds the same word in plain quotes.
+        var literal = await SeedAsync(store, endpointId, Scope("e-lit"), "{\"note\":\"the \\\"name\\\" field\"}");
+        await SeedAsync(store, endpointId, Scope("e-plain"), "{\"name\":\"x\"}");
 
         var matches = await SearchAsync(store, endpointId, "\\\"name\\\"");
 
         CollectionAssert.AreEqual(new[] { literal }, matches,
-            "A term containing backslashes must match the literal backslash sequence in the stored JSON.");
+            "A term containing backslashes must match the literal backslash sequence in the payload, not the escaping of the stored column.");
+    }
+
+    [TestMethod]
+    public async Task Payload_quoted_term_matches_as_typed()
+    {
+        var store = CreateStore();
+        var endpointId = Scope("ep-qt");
+        var literal = await SeedAsync(store, endpointId, Scope("e-lit"), "{\"name\":\"x\"}");
+        await SeedAsync(store, endpointId, Scope("e-other"), "{\"name\":\"y\"}");
+
+        var matches = await SearchAsync(store, endpointId, "\"name\":\"x\"");
+
+        CollectionAssert.AreEqual(new[] { literal }, matches);
+    }
+
+    [TestMethod]
+    public async Task Payload_term_ignores_casing()
+    {
+        var store = CreateStore();
+        var endpointId = Scope("ep-ci");
+        var literal = await SeedAsync(store, endpointId, Scope("e-lit"), "{\"customer\":\"Northwind\"}");
+
+        var matches = await SearchAsync(store, endpointId, "northWIND");
+
+        CollectionAssert.AreEqual(new[] { literal }, matches);
     }
 
     [TestMethod]
@@ -131,6 +156,6 @@ public sealed class SqlServerPayloadSearchTests
         var matches = await SearchAsync(store, endpointId, "needle-7f3");
 
         CollectionAssert.AreEqual(new[] { literal }, matches,
-            "A plain term must still match anywhere in MessageContentJson (contains, not prefix, semantics).");
+            "A plain term must still match anywhere in the payload (contains, not prefix, semantics).");
     }
 }

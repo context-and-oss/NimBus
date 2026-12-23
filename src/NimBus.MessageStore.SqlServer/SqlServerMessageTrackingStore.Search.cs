@@ -247,10 +247,19 @@ GROUP BY DATEDIFF_BIG(millisecond, @WindowFrom, UpdatedAtUtc) / @BucketMs, Endpo
         if (filter.EnqueuedAtTo.HasValue) { where.Add("EnqueuedTimeUtc <= @EnqueuedAtTo"); p.Add("EnqueuedAtTo", filter.EnqueuedAtTo.Value); }
         if (filter.MessageType.HasValue) { where.Add("MessageType = @MessageType"); p.Add("MessageType", filter.MessageType.Value.ToString()); }
         if (filter.EventTypeId is { Count: > 0 }) { where.Add("EventTypeId IN @EventTypeIds"); p.Add("EventTypeIds", filter.EventTypeId); }
-        if (!string.IsNullOrEmpty(filter.Payload)) { where.Add(@"MessageContentJson LIKE @Payload ESCAPE '\'"); p.Add("Payload", "%" + LikePrefix(filter.Payload)); }
 
+        // Free-text filters read their own value out of the stored content, so a term matches the
+        // text as written and nothing else in the message.
         // OPENJSON ... WITH NVARCHAR(MAX) rather than JSON_VALUE: JSON_VALUE returns NULL in
-        // lax mode for values over 4000 characters, which long error texts exceed.
+        // lax mode for values over 4000 characters, which payloads and long error texts exceed.
+        if (!string.IsNullOrEmpty(filter.Payload))
+        {
+            where.Add(@"EXISTS (SELECT 1 FROM OPENJSON(MessageContentJson, '$.EventContent')
+                WITH (EventJson NVARCHAR(MAX) '$.EventJson') AS ev
+                WHERE ev.EventJson LIKE @Payload ESCAPE '\')");
+            p.Add("Payload", "%" + LikePrefix(filter.Payload));
+        }
+
         if (!string.IsNullOrEmpty(filter.ErrorText))
         {
             where.Add(@"EXISTS (SELECT 1 FROM OPENJSON(MessageContentJson, '$.ErrorContent')
