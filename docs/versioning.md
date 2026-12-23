@@ -4,7 +4,8 @@ NimBus packages (`Akaule.NimBus.*`) follow [SemVer 2.0](https://semver.org/):
 
 - **Major** — breaking changes: removed/changed public API, or behavior changes a
   consumer could observe without a compile error (called out explicitly in the
-  release notes under ⚠️ Breaking).
+  release notes under ⚠️ Breaking). For the step from 5.x, see
+  [Upgrading to 6.0.0](upgrading-to-6.md).
 - **Minor** — new features and non-breaking additions. Deprecations land here:
   the old surface gets `[Obsolete]` with a message naming the replacement.
 - **Patch** — fixes only.
