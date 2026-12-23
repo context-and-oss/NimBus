@@ -148,7 +148,11 @@ public class AlertRuleNoticeTests
         Assert.AreEqual("team@example.com", mail.To);
         Assert.AreEqual("[NimBus] Firing: ERP timeouts on ErpEndpoint", mail.Subject);
         StringAssert.Contains(mail.TextBody, "ERP timeouts is firing on ErpEndpoint");
-        StringAssert.Contains(mail.TextBody, "5 or more failed events (Failed, DeadLettered) of type OrderPlaced with an error containing \"timeout\"");
+        StringAssert.Contains(mail.TextBody, "5 or more failed events (Failed, DeadLettered) of type OrderPlaced with an error text filter");
+        Assert.IsFalse(mail.TextBody.Contains("\"timeout\"", StringComparison.OrdinalIgnoreCase), "Mail must not repeat the error text term.");
+        var decodedHtml = WebUtility.HtmlDecode(mail.HtmlBody);
+        StringAssert.Contains(decodedHtml, "with an error text filter", StringComparison.Ordinal);
+        Assert.IsFalse(decodedHtml.Contains("\"timeout\"", StringComparison.OrdinalIgnoreCase), "HTML mail must not repeat the error text term.");
         StringAssert.Contains(mail.TextBody, "at least 5");
         StringAssert.Contains(mail.TextBody, "2026-11-23 09:14:00 UTC");
         StringAssert.Contains(mail.TextBody, "https://nimbus.example.com/Failed?endpointId=ErpEndpoint");
@@ -163,7 +167,7 @@ public class AlertRuleNoticeTests
         var held = composer.ComposeRuleNotice(Notice() with { FireAfterMinutes = 10 }, "team@example.com");
         var atOnce = composer.ComposeRuleNotice(Notice(), "team@example.com");
 
-        StringAssert.Contains(held.TextBody, "with an error containing \"timeout\", held for 10 min");
+        StringAssert.Contains(held.TextBody, "with an error text filter, held for 10 min");
         StringAssert.Contains(held.HtmlBody, "held for 10 min");
         Assert.IsFalse(atOnce.TextBody.Contains("held for", StringComparison.Ordinal), "A rule that fires at once has no hold to name.");
     }
@@ -200,14 +204,29 @@ public class AlertRuleNoticeTests
     }
 
     [TestMethod]
-    public void The_failed_messages_link_carries_the_rule_filters_encoded()
+    public void The_failed_messages_link_carries_the_rule_filters_without_error_text()
     {
         var url = AlertRuleText.FailedMessagesUrl("https://nimbus.example.com/", "Erp Endpoint", Condition());
 
         Assert.AreEqual(
-            "https://nimbus.example.com/Failed?endpointId=Erp%20Endpoint&period=30d&status=Failed&status=DeadLettered&eventTypeId=OrderPlaced&errorText=timeout",
+            "https://nimbus.example.com/Failed?endpointId=Erp%20Endpoint&period=30d&status=Failed&status=DeadLettered&eventTypeId=OrderPlaced",
             url);
+        Assert.IsFalse(url!.Contains("errorText=", StringComparison.OrdinalIgnoreCase));
         Assert.IsNull(AlertRuleText.FailedMessagesUrl(null, "ErpEndpoint", Condition()));
+    }
+
+    [TestMethod]
+    public void DescribeCondition_keeps_the_term_for_in_app_configuration_reads()
+    {
+        Assert.AreEqual(
+            "5 or more failed events (Failed, DeadLettered) of type OrderPlaced with an error containing \"timeout\"",
+            AlertRuleText.DescribeCondition(Condition()));
+        Assert.AreEqual(
+            "5 or more failed events (Failed, DeadLettered) of type OrderPlaced with an error containing \"timeout\", held for 10 min",
+            AlertRuleText.DescribeCondition(Condition(), fireAfterMinutes: 10));
+        Assert.AreEqual(
+            "5 or more failed events (Failed, DeadLettered) of type OrderPlaced with an error text filter, held for 10 min",
+            AlertRuleText.DescribeCondition(Condition(), fireAfterMinutes: 10, includeErrorText: false));
     }
 
     [TestMethod]

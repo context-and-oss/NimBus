@@ -29,6 +29,11 @@ vi.mock("hooks/event-types", () => ({
   getEventTypesByEndpoint: vi.fn(() => Promise.resolve({ consumes: [], produces: [] })),
 }));
 
+const accessState = vi.hoisted(() => ({ isPiiReader: true }));
+vi.mock("hooks/use-access", () => ({
+  useAccess: () => ({ access: { isPiiReader: accessState.isPiiReader } }),
+}));
+
 const clipboard = vi.hoisted(() => ({ copyToClipboard: vi.fn(() => Promise.resolve()) }));
 vi.mock("lib/clipboard", () => clipboard);
 
@@ -142,6 +147,7 @@ const openMenu = async (user: ReturnType<typeof userEvent.setup>, name: string, 
 beforeEach(() => {
   for (const mock of Object.values(apiMocks)) mock.mockReset();
   clipboard.copyToClipboard.mockClear();
+  accessState.isPiiReader = true;
   apiMocks.getEndpointAlertRules.mockResolvedValue(list());
 });
 
@@ -1019,5 +1025,116 @@ describe("AlertRulesSection preview", () => {
       JSON.parse(JSON.stringify(apiMocks.postEndpointAlertRulePreview.mock.calls[1][1])).condition.threshold,
     ).toBe(8);
     await waitFor(() => expect(within(preview(dialog)).queryByText(stale)).toBeNull());
+  });
+});
+
+describe("AlertRulesSection error text PII Reader gating", () => {
+  it("disables the error text field with an explanation on a new rule for an Owner without PII Reader", async () => {
+    const user = userEvent.setup();
+    accessState.isPiiReader = false;
+    renderSection();
+    const dialog = await openNewRule(user);
+
+    const input = within(dialog).getByLabelText("Error text contains") as HTMLInputElement;
+    expect(input.disabled).toBe(true);
+    expect(within(dialog).getByText(/PII Reader/i)).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: "Clear" })).toBeNull();
+    // Preview still works when error text is empty.
+    expect(within(preview(dialog)).getByRole("button", { name: "Preview" })).toBeTruthy();
+  });
+
+  it("blocks preview with no numbers when editing a rule with error text without PII Reader, and Clear restores preview and saves without it", async () => {
+    const user = userEvent.setup();
+    accessState.isPiiReader = false;
+    apiMocks.putEndpointAlertRule.mockResolvedValue(api.AlertRuleSaved.fromJS({ rule: ruleJson(), secrets: [] }));
+    apiMocks.postEndpointAlertRulePreview.mockResolvedValue(previewJson());
+    renderSection();
+
+    await openMenu(user, "ERP timeouts", "Edit…");
+    const dialog = screen.getByRole("dialog", { name: "Edit rule ERP timeouts" });
+
+    const input = within(dialog).getByLabelText("Error text contains") as HTMLInputElement;
+    expect(input.disabled).toBe(true);
+    expect(input.value).toBe("timeout");
+    const fieldSection = input.closest("div")!.parentElement!;
+    expect(within(fieldSection).getByText(/Access Control/i)).toBeTruthy();
+
+    // Preview region explains why preview is unavailable and shows no Preview button or numbers.
+    const panel = preview(dialog);
+    expect(within(panel).getByText(/PII Reader/i)).toBeTruthy();
+    expect(within(panel).queryByRole("button", { name: /Preview|Refresh/ })).toBeNull();
+    expect(within(panel).queryByText(/Would (not )?fire now/)).toBeNull();
+    expect(within(panel).queryByText("3")).toBeNull();
+    expect(apiMocks.postEndpointAlertRulePreview).not.toHaveBeenCalled();
+
+    // Clicking Clear removes the error text, hides Clear, and enables Preview again.
+    await user.click(within(dialog).getByRole("button", { name: "Clear" }));
+    expect(input.value).toBe("");
+    expect(within(dialog).queryByRole("button", { name: "Clear" })).toBeNull();
+    await user.click(within(preview(dialog)).getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(apiMocks.postEndpointAlertRulePreview).toHaveBeenCalledTimes(1));
+
+    // Saving sends no errorTextContains.
+    await user.click(within(dialog).getByRole("button", { name: "Save rule" }));
+    await waitFor(() => expect(apiMocks.putEndpointAlertRule).toHaveBeenCalledTimes(1));
+    const [, , body] = apiMocks.putEndpointAlertRule.mock.calls[0];
+    expect(JSON.parse(JSON.stringify(body)).condition.errorTextContains).toBeUndefined();
+  });
+
+  it("allows renaming a rule with error text without PII Reader while keeping the complete condition unchanged", async () => {
+    const user = userEvent.setup();
+    accessState.isPiiReader = false;
+    apiMocks.putEndpointAlertRule.mockResolvedValue(api.AlertRuleSaved.fromJS({ rule: ruleJson({ name: "Renamed timeouts" }), secrets: [] }));
+    renderSection();
+
+    await openMenu(user, "ERP timeouts", "Edit…");
+    const dialog = screen.getByRole("dialog", { name: "Edit rule ERP timeouts" });
+    await user.clear(within(dialog).getByLabelText("Name"));
+    await user.type(within(dialog).getByLabelText("Name"), "Renamed timeouts");
+    await user.click(within(dialog).getByRole("button", { name: "Save rule" }));
+
+    await waitFor(() => expect(apiMocks.putEndpointAlertRule).toHaveBeenCalledTimes(1));
+    const [endpointId, ruleId, body] = apiMocks.putEndpointAlertRule.mock.calls[0];
+    expect(endpointId).toBe("ErpEndpoint");
+    expect(ruleId).toBe("r1");
+    expect(JSON.parse(JSON.stringify(body)).name).toBe("Renamed timeouts");
+    expect(JSON.parse(JSON.stringify(body)).condition).toEqual({
+      kind: "failure_backlog",
+      eventTypes: ["OrderPlaced"],
+      statuses: ["Failed", "DeadLettered"],
+      errorTextContains: "timeout",
+      categories: [],
+      threshold: 5,
+    });
+  });
+
+  it("drops earlier preview numbers when error text becomes blocked without PII Reader, and allows preview on non-counted kinds", async () => {
+    const user = userEvent.setup();
+    apiMocks.getEndpointAlertRules.mockResolvedValue(list({ availableKinds: ALL_KINDS }));
+    apiMocks.postEndpointAlertRulePreview.mockResolvedValue(previewJson());
+    const { rerender } = renderSection();
+
+    await openMenu(user, "ERP timeouts", "Edit…");
+    const dialog = screen.getByRole("dialog", { name: "Edit rule ERP timeouts" });
+    await user.click(within(preview(dialog)).getByRole("button", { name: "Preview" }));
+    const loaded = preview(dialog);
+    await within(loaded).findByText("Would fire now");
+    expect(within(loaded).getByText("3")).toBeTruthy();
+
+    // Access changes to non-PiiReader: preview unmounts so no stale numbers remain.
+    accessState.isPiiReader = false;
+    rerender(
+      <ToastProvider>
+        <AlertRulesSection endpointId="ErpEndpoint" />
+      </ToastProvider>,
+    );
+    const blocked = preview(dialog);
+    expect(within(blocked).queryByText("Would fire now")).toBeNull();
+    expect(within(blocked).queryByText("3")).toBeNull();
+    expect(within(blocked).getByText(/PII Reader/i)).toBeTruthy();
+
+    // Switching to silence (ignores error text) restores preview even without PII Reader.
+    await user.selectOptions(within(dialog).getByLabelText("Condition"), "silence");
+    expect(within(preview(dialog)).getByRole("button", { name: "Preview" })).toBeTruthy();
   });
 });

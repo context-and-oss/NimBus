@@ -16,6 +16,7 @@ import {
 } from "components/ui";
 import { Combobox, type ComboboxOption } from "components/ui/combobox";
 import { getEventTypesByEndpoint } from "hooks/event-types";
+import { useAccess } from "hooks/use-access";
 import { copyToClipboard } from "lib/clipboard";
 import AlertRulePreviewPanel from "./alert-rule-preview";
 import {
@@ -150,6 +151,8 @@ export default function AlertRuleFormModal(props: AlertRuleFormModalProps) {
   } = props;
   const editing = !!rule;
   const { addToast } = useToast();
+  const { access } = useAccess();
+  const canFilterErrorText = !!access?.isPiiReader;
   const [client] = useState(() => new api.Client(api.CookieAuth()));
   const [draft, setDraft] = useState<RuleDraft>(() => (rule ? draftFromRule(rule) : emptyDraft()));
   const [submitted, setSubmitted] = useState(false);
@@ -307,6 +310,8 @@ export default function AlertRuleFormModal(props: AlertRuleFormModalProps) {
     (k) => availableKinds.includes(k) || (rule !== undefined && kindOf(rule.condition) === k),
   ).map((k) => ({ value: k, label: KIND_LABELS[k] }));
   const counted = draft.kind === "failure_backlog" || draft.kind === "failure_occurrences";
+  const hasErrorText = draft.errorTextContains.trim() !== "";
+  const previewBlockedByErrorText = counted && !canFilterErrorText && hasErrorText;
   const fireField = (
     <NumberField
       id="alert-rule-fire"
@@ -513,17 +518,35 @@ export default function AlertRuleFormModal(props: AlertRuleFormModalProps) {
 
               <div>
                 <Label htmlFor="alert-rule-error-text">Error text contains</Label>
-                <Input
-                  id="alert-rule-error-text"
-                  className="mt-1"
-                  value={draft.errorTextContains}
-                  maxLength={ERROR_TEXT_MAX}
-                  placeholder="timeout"
-                  error={!!errors.errorTextContains}
-                  onChange={(e) => update({ errorTextContains: e.currentTarget.value })}
-                />
+                <div className="mt-1 flex items-center gap-2">
+                  <Input
+                    id="alert-rule-error-text"
+                    value={draft.errorTextContains}
+                    maxLength={ERROR_TEXT_MAX}
+                    placeholder="timeout"
+                    disabled={!canFilterErrorText}
+                    error={!!errors.errorTextContains}
+                    onChange={(e) => update({ errorTextContains: e.currentTarget.value })}
+                  />
+                  {!canFilterErrorText && hasErrorText && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => update({ errorTextContains: "" })}
+                    >
+                      Clear
+                    </Button>
+                  )}
+                </div>
                 <FieldError id="alert-rule-error-text-error" text={errors.errorTextContains} />
-                <Hint>Optional. Counts only failures whose error text contains this, ignoring case.</Hint>
+                <Hint>
+                  {canFilterErrorText
+                    ? "Optional. Counts only failures whose error text contains this, ignoring case."
+                    : hasErrorText
+                      ? "Changing the error text filter or this condition requires PII Reader. A site Owner can grant it on the Access Control page. You can still rename, disable, change targets or timing, or clear the error text."
+                      : "Matching error text requires PII Reader. A site Owner can grant it on the Access Control page."}
+                </Hint>
               </div>
 
               {categoryOptions.length > 0 && (
@@ -561,7 +584,22 @@ export default function AlertRuleFormModal(props: AlertRuleFormModalProps) {
             </>
           )}
 
-          <AlertRulePreviewPanel endpointId={endpointId} draft={draft} />
+          {previewBlockedByErrorText ? (
+            <section
+              aria-labelledby="alert-rule-preview-title"
+              className="flex flex-col gap-2 rounded-md border border-border px-3 py-2.5"
+            >
+              <p id="alert-rule-preview-title" className="m-0 text-sm font-medium text-foreground">
+                Preview
+              </p>
+              <p className="m-0 text-xs text-muted-foreground">
+                Previewing a rule with an error text filter requires PII Reader. A site Owner can grant it on the Access
+                Control page. Clear the error text to preview without it.
+              </p>
+            </section>
+          ) : (
+            <AlertRulePreviewPanel endpointId={endpointId} draft={draft} />
+          )}
 
           <div className="flex items-center gap-3">
             <Toggle aria-label="Enabled" checked={draft.enabled} onChange={(enabled) => update({ enabled })} />

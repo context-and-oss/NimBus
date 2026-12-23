@@ -329,6 +329,15 @@ Entra object IDs. Grants are stored in the message store (Cosmos
 container `accesscontrol` / SQL table `AccessControl`) and take effect
 immediately on the mutating instance (≤45s elsewhere).
 
+While the access store cannot be read, an instance keeps using the list it read last for ordinary
+requests, unless access was changed on this instance since; then stored roles are refused until a
+read succeeds. Live-update connections, and operator actions that check the role with a fresh read (such
+as resubmit, skip, report and approval decisions), are refused for stored roles during that time. A
+change made on another instance reaches it with its next successful read. Each failed read logs the
+warning `Access-control list could not be read` with the read path (`ordinary` or `fresh`), whether
+it was a store error or a timeout, the exception type (a timeout before the read started has none)
+and, where available, the Cosmos DB status code or SQL Server error number.
+
 Searching an endpoint's events by payload text requires PII Reader on every endpoint, for every role
 (including Owners). Every other filter works without PII Reader. A site Owner can grant PII Reader on
 the Access Control page.
@@ -342,15 +351,24 @@ Error text, stack traces and log lines can quote a payload. Without PII Reader, 
 event's `[Sensitive]` fields are replaced by `***` in them, credential-shaped values are redacted
 and file paths in a stack trace are cut to the file name. The values are read from the event's stored
 messages. Text that can't be checked is shown as `[REDACTED:unverified-text]`: the event type is
-missing from the catalog, no payload is stored, or the page needs the messages of more than 500
-events. Event types without `[Sensitive]` fields keep their text, except for credential-shaped values, file
-paths in a stack trace and, for a type whose fields can't all be classified, text past those 500 events. The scrubber finds values as they
+missing from the catalog, no payload is stored, the page needs the messages of more than 500
+events, or the search takes too long: more than a second for one search, or ten for all the text of
+one call. A page that reads its text in two calls, such as the occurrences in Insights, has ten
+seconds for each. That is logged as a warning. Event types without `[Sensitive]` fields keep their
+text, except for credential-shaped values, file paths in a stack trace, text that takes too long to
+search, text with JSON in it that can't be checked, for example because it is cut off, and, for a type whose fields can't all be classified, text past those 500 events. The scrubber finds values as they
 are in the payload: a value an adapter reformats (upper-cased, cut, a date in another format) is not
 recognized, so keep personal data out of exceptions and logs.
-The reason of a [pending handoff](pending-handoff.md#operator-surface-nimbuswebapp) is shown under the same rule; past the 500 events it is withheld before an error text is. Events of a type that is known to hold no `[Sensitive]` field need no read and don't count towards the 500. A type whose fields can't all be classified, such as one with an `object`, an interface that is not a collection, or a dictionary without text keys, is read even if it holds none.
+The reason of a [pending handoff](pending-handoff.md#operator-surface-nimbuswebapp) is shown under the same rule. It counts towards the same 500 events and ten seconds, and past either it is withheld before an error text is. Events of a type that is known to hold no `[Sensitive]` field need no read and don't count towards the 500. A type whose fields can't all be classified, such as one with an `object`, an interface that is not a collection, or a dictionary without text keys, is read even if it holds none.
 
 Searching failed messages by error text requires PII Reader too, for every role, because the search
-matches the text as stored. The other filters of the Failed page do not require it.
+matches the text as stored. The other filters of the Failed page do not require it. Alert rules
+follow the same rule: previewing a draft with an error text filter (in the WebApp or over the REST
+API), and creating a rule with one or setting, changing, or altering the counting condition of a
+rule that keeps one (over REST or MCP), require PII Reader. An Owner without PII Reader can still
+rename, enable or disable, change timing or targets, delete, or clear the error text filter on an
+existing rule. The filter text is readable rule configuration (seen by endpoint Readers and in rule
+audit rows), so keep personal data out of it; outbound mail and webhook notices omit it.
 
 The data of an audit row is shown to Owners. For the audit types whose data can hold message content
 (`CompleteHandoff`, `FailHandoff`, `ResubmitWithChanges`, `Compose` and `SearchEvents`) an Owner

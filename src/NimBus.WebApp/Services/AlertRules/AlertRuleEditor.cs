@@ -4,10 +4,12 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using NimBus.Alerts;
 using NimBus.Extensions.IntegrationIntelligence;
 using NimBus.MessageStore.Abstractions;
 using NimBus.MessageStore.States;
+using NimBus.WebApp.Mcp.Operations;
 using Api = NimBus.WebApp.ManagementApi;
 
 namespace NimBus.WebApp.Services.AlertRules;
@@ -336,7 +338,7 @@ public sealed class AlertRuleEditor
         updated.UpdatedBy = author;
         updated.UpdatedAtUtc = now;
 
-        var conditionChanged = JsonConvert.SerializeObject(current.Condition) != JsonConvert.SerializeObject(updated.Condition);
+        var conditionChanged = !ConditionsEqual(current.Condition, updated.Condition);
         var disabled = current.Enabled && !updated.Enabled;
         if (conditionChanged || disabled)
         {
@@ -413,6 +415,51 @@ public sealed class AlertRuleEditor
                 right.GetProperty(name).GetRawText(),
                 StringComparison.Ordinal))
             .ToList();
+    }
+
+    /// <summary>
+    /// Whether two conditions are identical under ordinal comparison of every field, including
+    /// <see cref="AlertRuleCondition.ErrorTextContains"/>.
+    /// </summary>
+    internal static bool ConditionsEqual(AlertRuleCondition left, AlertRuleCondition right)
+        => string.Equals(
+            JsonConvert.SerializeObject(left),
+            JsonConvert.SerializeObject(right),
+            StringComparison.Ordinal);
+
+    /// <summary>
+    /// Whether using <paramref name="candidate"/> (already normalized by <see cref="ToCondition(AlertRuleConditionInput)"/>)
+    /// requires <c>PiiReader</c>: true whenever it carries an error text filter unless updating an
+    /// existing rule whose normalized counting condition is unchanged.
+    /// </summary>
+    internal static bool RequiresPiiReader(AlertRuleCondition candidate, AlertRuleCondition? current = null)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+        return !string.IsNullOrWhiteSpace(candidate.ErrorTextContains)
+            && (current is null || !ConditionsEqual(ToCondition(FromStored(current)), candidate));
+    }
+
+    /// <summary>
+    /// Serializes the audit payload for a refused error-text match: puts the SHA-256 hash of
+    /// <paramref name="normalizedTerm"/> first so it survives truncation, and never records the term
+    /// or caller-supplied rule name.
+    /// </summary>
+    internal static string SerializeErrorTextRefusalAudit(
+        string normalizedTerm,
+        string channel,
+        string? action = null,
+        string? ruleId = null,
+        string? clientId = null)
+    {
+        var data = new JObject
+        {
+            ["errorTextHash"] = OperatorPayloadEdit.Hash(normalizedTerm),
+            ["channel"] = channel,
+        };
+        if (action is not null) data["action"] = action;
+        if (ruleId is not null) data["ruleId"] = ruleId;
+        if (clientId is not null) data["clientId"] = clientId;
+        return data.ToString(Formatting.None);
     }
 
     /// <summary>

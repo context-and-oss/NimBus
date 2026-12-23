@@ -64,6 +64,32 @@ public static class AlertRuleText
     /// </summary>
     /// <param name="condition">The condition.</param>
     public static string DescribeCondition(AlertRuleCondition condition)
+        => DescribeCondition(condition, includeErrorText: true);
+
+    /// <summary>
+    /// The condition in words with the time it must hold before the rule fires, for example
+    /// <c>5 or more failed events, held for 10 min</c>; just the condition when the rule fires at once.
+    /// </summary>
+    /// <param name="condition">The condition.</param>
+    /// <param name="fireAfterMinutes">The rule's fire-after time.</param>
+    public static string DescribeCondition(AlertRuleCondition condition, int fireAfterMinutes)
+        => DescribeCondition(condition, fireAfterMinutes, includeErrorText: true);
+
+    /// <summary>
+    /// The condition in words with the fire-after time. When <paramref name="includeErrorText"/> is
+    /// false (for outbound notices), an error text filter is noted as
+    /// <c>with an error text filter</c> without repeating the literal text.
+    /// </summary>
+    /// <param name="condition">The condition.</param>
+    /// <param name="fireAfterMinutes">The rule's fire-after time.</param>
+    /// <param name="includeErrorText">Whether to repeat <see cref="AlertRuleCondition.ErrorTextContains"/> verbatim.</param>
+    public static string DescribeCondition(AlertRuleCondition condition, int fireAfterMinutes, bool includeErrorText)
+    {
+        var text = DescribeCondition(condition, includeErrorText);
+        return fireAfterMinutes > 0 ? $"{text}, held for {Duration(fireAfterMinutes)}" : text;
+    }
+
+    private static string DescribeCondition(AlertRuleCondition condition, bool includeErrorText)
     {
         ArgumentNullException.ThrowIfNull(condition);
 
@@ -72,7 +98,7 @@ public static class AlertRuleText
         {
             case AlertRuleConditionKinds.FailureOccurrences:
                 text.Append(CultureInfo.InvariantCulture, $"{condition.Threshold} or more {(condition.Threshold == 1 ? "failure" : "failures")} in {Duration(condition.WindowMinutes)}");
-                AppendFilters(text, condition, statuses: false);
+                AppendFilters(text, condition, statuses: false, includeErrorText);
                 return text.ToString();
             case AlertRuleConditionKinds.BlockedSession:
                 var parts = new List<string>();
@@ -92,21 +118,9 @@ public static class AlertRuleText
             default:
                 text.Append(condition.Threshold.ToString(CultureInfo.InvariantCulture));
                 text.Append(condition.Threshold == 1 ? " or more failed event" : " or more failed events");
-                AppendFilters(text, condition, statuses: true);
+                AppendFilters(text, condition, statuses: true, includeErrorText);
                 return text.ToString();
         }
-    }
-
-    /// <summary>
-    /// The condition in words with the time it must hold before the rule fires, for example
-    /// <c>5 or more failed events, held for 10 min</c>; just the condition when the rule fires at once.
-    /// </summary>
-    /// <param name="condition">The condition.</param>
-    /// <param name="fireAfterMinutes">The rule's fire-after time.</param>
-    public static string DescribeCondition(AlertRuleCondition condition, int fireAfterMinutes)
-    {
-        var text = DescribeCondition(condition);
-        return fireAfterMinutes > 0 ? $"{text}, held for {Duration(fireAfterMinutes)}" : text;
     }
 
     /// <summary>What a notice's value is: failed events, failures in the window, or minutes.</summary>
@@ -163,7 +177,8 @@ public static class AlertRuleText
     }
 
     /// <summary>
-    /// The WebApp's Failed view for <paramref name="endpointId"/>, filtered like the rule, or null
+    /// The WebApp's Failed view for <paramref name="endpointId"/>, filtered like the rule (omitting
+    /// <c>errorText</c>, which requires PII Reader and is kept out of outbound notices), or null
     /// when <paramref name="webAppUrl"/> is not set. A backlog has no window, so the link asks for
     /// the widest period the view offers; occurrences ask for the period that covers their window.
     /// </summary>
@@ -190,10 +205,6 @@ public static class AlertRuleText
         }
 
         query.AddRange(condition.EventTypes.Select(t => "eventTypeId=" + Uri.EscapeDataString(t)));
-        if (!string.IsNullOrWhiteSpace(condition.ErrorTextContains))
-        {
-            query.Add("errorText=" + Uri.EscapeDataString(condition.ErrorTextContains));
-        }
 
         return webAppUrl.TrimEnd('/') + "/Failed?" + string.Join("&", query);
     }
@@ -228,7 +239,7 @@ public static class AlertRuleText
         _ => "3d",
     };
 
-    private static void AppendFilters(StringBuilder text, AlertRuleCondition condition, bool statuses)
+    private static void AppendFilters(StringBuilder text, AlertRuleCondition condition, bool statuses, bool includeErrorText)
     {
         if (statuses && condition.Statuses is { Count: > 0 } statusList)
         {
@@ -242,7 +253,9 @@ public static class AlertRuleText
 
         if (!string.IsNullOrWhiteSpace(condition.ErrorTextContains))
         {
-            text.Append(CultureInfo.InvariantCulture, $" with an error containing \"{condition.ErrorTextContains}\"");
+            text.Append(includeErrorText
+                ? string.Create(CultureInfo.InvariantCulture, $" with an error containing \"{condition.ErrorTextContains}\"")
+                : " with an error text filter");
         }
 
         if (condition.Categories is { Count: > 0 } categories)

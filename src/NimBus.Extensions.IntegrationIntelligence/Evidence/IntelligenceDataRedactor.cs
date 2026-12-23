@@ -19,19 +19,23 @@ public sealed class IntelligenceDataRedactor
         "authorization", "apiKey", "connectionString", "cookie", "bearer", "sharedAccessKey",
     };
 
+    // Ends a search that takes too long on an unusual text. It counts time, not work, and a pattern's first use
+    // on a busy host is slow. Declared before the patterns that use it.
+    private static readonly TimeSpan TimeLimit = TimeSpan.FromSeconds(1);
+
     private static readonly Regex SecretPattern = new(
         "(?i)(Authorization\\s*:\\s*Bearer\\s*|SharedAccessKey\\s*[=:]\\s*|Password\\s*[=:]\\s*|AccountKey\\s*[=:]\\s*)([^\\s,;]+)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeLimit);
 
     private static readonly Regex ExceptionDumpPattern = new(
         "(?m)^\\s*at\\s+[^\\r\\n]+$|--- End of (?:inner exception|stack trace)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeLimit);
 
     // " in C:\src\Adapter\Mapper.cs:line 42" → " in Mapper.cs:line 42": the file and line help an
     // agent find the code; the build machine's directory layout does not.
     private static readonly Regex StackTraceFilePattern = new(
         @"(?m) in (?:[^\r\n]*[\\/])?([^\\/\r\n]+?):line (\d+)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeLimit);
 
     /// <summary>The longest scrubbed stack trace.</summary>
     public const int MaximumStackTraceLength = 8000;

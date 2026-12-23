@@ -477,6 +477,7 @@ nb deploy apps --solution-id nimbus --environment dev --resource-group rg-nimbus
 | `--platform-package` | No | NuGet package containing your catalog, as `Id@Version`. Its assemblies are deployed with the WebApp. |
 | `--platform-feed` | No | Feed serving that package |
 | `--platform` | No | `IPlatform` type name when the package exposes more than one |
+| `--use-built-in-catalog` | No | Replace a live custom platform catalog on the WebApp with NimBus's built-in catalog and clear `NimBus__PlatformType` / `NimBus__PlatformAssembly`. Cannot be combined with `--platform-package` or `--only resolver`. |
 | `--from-source` | No | Build the applications from a repository clone instead of deploying the released artifacts |
 | `--repo-root` | No | Repository root for a source build. Implies `--from-source`. |
 | `--resource-name-postfix` | No | The postfix passed to `nb infra apply`. Defaults to the one recorded on the resource group. |
@@ -499,6 +500,19 @@ The cached artifact is never modified, and an assembly the WebApp already ships 
 rather than replacing a tested binary. **The Resolver needs none of this** — it holds no
 catalog, so one released `resolver.zip` is correct for every platform and adding endpoints
 never requires redeploying it.
+
+**Protecting a live custom catalog.** When you deploy the WebApp without `--platform-package`,
+`nb deploy apps` reads the WebApp's `NimBus__PlatformType` app setting before touching DNS
+preflight, artifacts, or the Resolver. If `NimBus__PlatformType` has a non-blank value (in any
+letter case), or if the live state cannot be read and confirmed absent, the command refuses
+with exit code `1` and deploys nothing. Look for `Using platform` or `Staged the WebApp` in
+the log of the previous successful deployment to find the package ID and version to pass with
+`--platform-package` (after an `nb setup --assembly` deployment, that log line names the
+assembly instead). To intentionally revert an installation to NimBus's built-in catalog,
+pass `--use-built-in-catalog`: that deploys the built-in zip and deletes the exact spellings
+of `NimBus__PlatformType` and `NimBus__PlatformAssembly` found on the site (which also removes
+the PII masking your custom catalog defines). Without `--use-built-in-catalog`, neither
+setting is deleted. `--only resolver` does not touch the WebApp and is not guarded.
 
 By default the CLI downloads the Resolver and WebApp built for **its own version** and
 zip-deploys them, so the deploying machine needs neither the .NET SDK nor Node.js, and
@@ -547,14 +561,16 @@ Combines `infra apply` → `topology apply` → `deploy apps` → optional `auth
 | `--admin-user-oid` | With `--auth entra-auto`: initial Site Owner user OID (repeatable; defaults to the signed-in user). |
 | `--admin-group-oid` | With `--auth entra-auto`: initial Site Owner group OID (repeatable). |
 
-Accepts all options from the individual commands, including `--environment-setting`, `--storage-provider`, `--sql-mode`, `--sql-admin-login`, `--sql-entra-admin`, `--sql-entra-only`, `--sql-server-name`, `--resource-name-postfix`, `--func-storage-account-name`, `--resolver-plan`, `--resolver-max-sessions`, `--resolver-max-instances`, `--resolver-always-ready`, `--management-plan-sku`, the private networking options, the `--monitor-*` options, `--key-vault`, `--key-vault-id`, the `--alert-mail-*` options, `--alert-webhook-token`, `--assembly`, and `--from-source`. On a private deployment the topology and app steps each check first that this machine resolves the private endpoints, so the check runs after the infrastructure step has created them. SQL, bootstrap-admin, SMTP and alert webhook secrets use the environment variables documented under `nb infra apply`.
+Accepts all options from the individual commands, including `--environment-setting`, `--storage-provider`, `--sql-mode`, `--sql-admin-login`, `--sql-entra-admin`, `--sql-entra-only`, `--sql-server-name`, `--resource-name-postfix`, `--func-storage-account-name`, `--resolver-plan`, `--resolver-max-sessions`, `--resolver-max-instances`, `--resolver-always-ready`, `--management-plan-sku`, the private networking options, the `--monitor-*` options, `--key-vault`, `--key-vault-id`, the `--alert-mail-*` options, `--alert-webhook-token`, `--assembly`, `--use-built-in-catalog`, and `--from-source`. On a private deployment the topology and app steps each check first that this machine resolves the private endpoints, so the check runs after the infrastructure step has created them. SQL, bootstrap-admin, SMTP and alert webhook secrets use the environment variables documented under `nb infra apply`.
 
 Like the individual commands, this needs no repository clone. Deploying your own event
-catalog means passing `--platform-package`: the topology step provisions your endpoints and
-the app step deploys the catalog with the WebApp. `--assembly` feeds only the topology step;
-the app step then deploys the WebApp with its built-in catalog and clears any
-`NimBus__PlatformType` / `NimBus__PlatformAssembly` settings, so the management UI does not
-show your endpoints.
+catalog means passing `--platform-package` (or `--assembly` for a local build): the topology
+step provisions your endpoints and the app step stages your catalog with the WebApp and sets
+`NimBus__PlatformType` / `NimBus__PlatformAssembly`. Running `nb setup` without
+`--platform-package` or `--assembly` against an existing WebApp that already has a non-blank
+`NimBus__PlatformType` refuses right after login — before registering resource providers,
+applying infrastructure, or provisioning demo topology — unless you pass
+`--use-built-in-catalog`.
 
 ---
 

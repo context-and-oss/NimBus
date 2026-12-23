@@ -31,8 +31,11 @@ public sealed class AlertMailOptions
     /// <summary>How long one delivery may take. Default: 10 seconds.</summary>
     public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(10);
 
-    /// <summary>Whether the mail includes the (truncated) error text. Default: true.</summary>
-    public bool IncludeErrorText { get; set; } = true;
+    /// <summary>
+    /// Whether the mail includes the (truncated) error text. Default: <c>false</c>.
+    /// Setting this to <c>true</c> sends unmasked error text to the mailbox; sensitive values are not replaced.
+    /// </summary>
+    public bool IncludeErrorText { get; set; }
 
     /// <summary>Whether both an SMTP host and a sender address are set.</summary>
     public bool IsConfigured => !string.IsNullOrWhiteSpace(Smtp.Host) && !string.IsNullOrWhiteSpace(From);

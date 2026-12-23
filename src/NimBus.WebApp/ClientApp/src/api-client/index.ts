@@ -13021,7 +13021,7 @@ export class AlertRuleCondition implements IAlertRuleCondition {
     eventTypes?: string[];
     /** Statuses to count (backlog only; Failed, DeadLettered, Unsupported); empty counts all three. */
     statuses?: string[];
-    /** A case-insensitive substring the error text must contain (backlog and occurrences). */
+    /** A case-insensitive substring the error text must contain (backlog and occurrences). Setting, changing or previewing it requires PiiReader. Shown as part of the rule's configuration to endpoint Readers and in rule audit rows, so no personal data belongs in it. */
     errorTextContains?: string | undefined;
     /** The count at which the rule fires (backlog and occurrences). */
     threshold?: number;
@@ -13128,7 +13128,7 @@ export interface IAlertRuleCondition {
     eventTypes?: string[];
     /** Statuses to count (backlog only; Failed, DeadLettered, Unsupported); empty counts all three. */
     statuses?: string[];
-    /** A case-insensitive substring the error text must contain (backlog and occurrences). */
+    /** A case-insensitive substring the error text must contain (backlog and occurrences). Setting, changing or previewing it requires PiiReader. Shown as part of the rule's configuration to endpoint Readers and in rule audit rows, so no personal data belongs in it. */
     errorTextContains?: string | undefined;
     /** The count at which the rule fires (backlog and occurrences). */
     threshold?: number;

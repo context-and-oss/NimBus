@@ -10,12 +10,16 @@ namespace NimBus.Alerts;
 
 /// <summary>
 /// Writes the subject and bodies of an endpoint alert mail. Every value is HTML-encoded in the
-/// HTML body; the event payload is never included because it may hold personal data.
+/// HTML body; the event payload is never included, and error text is left out unless
+/// <see cref="AlertMailOptions.IncludeErrorText"/> is enabled.
 /// </summary>
 public sealed class AlertMailComposer
 {
     /// <summary>The longest error text a mail carries; longer text is cut and marked with an ellipsis.</summary>
     public const int MaxErrorTextLength = 500;
+
+    private const string ErrorTextOmittedNote =
+        "The error text is left out of this mail. Open the event in NimBus to read it.";
 
     private static readonly (int Seconds, string Name)[] FrequencyUnits =
     [
@@ -44,7 +48,9 @@ public sealed class AlertMailComposer
         var outcome = deadLettered ? "was dead-lettered" : "failed";
         var status = deadLettered ? "Dead-lettered" : "Failed";
         var time = context.OccurredAtUtc.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " UTC";
+        var hasErrorText = !string.IsNullOrWhiteSpace(context.ErrorText);
         var errorText = _options.IncludeErrorText ? Truncate(context.ErrorText) : null;
+        var errorTextOmitted = !_options.IncludeErrorText && hasErrorText;
         var (eventUrl, endpointUrl) = Links(context);
         var footer = Footer(subscription);
 
@@ -62,8 +68,8 @@ public sealed class AlertMailComposer
         return new AlertMail(
             subscription.Mail ?? string.Empty,
             subject,
-            HtmlBody(context.EndpointId, eventType, outcome, facts, errorText, eventUrl, endpointUrl, footer),
-            TextBody(context.EndpointId, eventType, outcome, facts, errorText, eventUrl, endpointUrl, footer));
+            HtmlBody(context.EndpointId, eventType, outcome, facts, errorText, errorTextOmitted, eventUrl, endpointUrl, footer),
+            TextBody(context.EndpointId, eventType, outcome, facts, errorText, errorTextOmitted, eventUrl, endpointUrl, footer));
     }
 
     /// <summary>
@@ -81,7 +87,7 @@ public sealed class AlertMailComposer
         var firing = notice.Status == AlertRuleStatus.Firing;
         var since = DateTime.SpecifyKind(notice.SinceUtc, DateTimeKind.Utc)
             .ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " UTC";
-        var condition = AlertRuleText.DescribeCondition(notice.Condition, notice.FireAfterMinutes);
+        var condition = AlertRuleText.DescribeCondition(notice.Condition, notice.FireAfterMinutes, includeErrorText: false);
         var headline = firing
             ? $"{notice.RuleName} is firing on {notice.EndpointId}"
             : $"{notice.RuleName} resolved on {notice.EndpointId}";
@@ -172,6 +178,7 @@ public sealed class AlertMailComposer
         string outcome,
         (string Label, string? Value)[] facts,
         string? errorText,
+        bool errorTextOmitted,
         string? eventUrl,
         string? endpointUrl,
         string footer)
@@ -194,6 +201,11 @@ public sealed class AlertMailComposer
             html.Append(CultureInfo.InvariantCulture,
                 $"<pre style=\"white-space:pre-wrap;background:#f6f8fa;padding:8px;margin-top:0\">{E(errorText)}</pre>");
         }
+        else if (errorTextOmitted)
+        {
+            html.Append(CultureInfo.InvariantCulture,
+                $"<p style=\"color:#59636e\">{E(ErrorTextOmittedNote)}</p>");
+        }
 
         if (eventUrl is not null && endpointUrl is not null)
         {
@@ -212,6 +224,7 @@ public sealed class AlertMailComposer
         string outcome,
         (string Label, string? Value)[] facts,
         string? errorText,
+        bool errorTextOmitted,
         string? eventUrl,
         string? endpointUrl,
         string footer)
@@ -229,6 +242,11 @@ public sealed class AlertMailComposer
             text.AppendLine();
             text.AppendLine("Error:");
             text.AppendLine(errorText);
+        }
+        else if (errorTextOmitted)
+        {
+            text.AppendLine();
+            text.AppendLine(ErrorTextOmittedNote);
         }
 
         if (eventUrl is not null && endpointUrl is not null)

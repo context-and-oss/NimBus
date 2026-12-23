@@ -263,6 +263,8 @@ internal sealed record TopologyOptions(
     string? ResourceNamePostfix = null,
     IReadOnlyList<string>? RecreateSubscriptions = null);
 
+internal sealed record PrecheckedPlatformCatalog(string WebAppName, IReadOnlyList<string> SettingsToDelete);
+
 internal sealed record AppDeploymentOptions(
     string SolutionId,
     string Environment,
@@ -270,7 +272,9 @@ internal sealed record AppDeploymentOptions(
     string Configuration,
     AppDeploymentTarget Target = AppDeploymentTarget.All,
     TimeSpan? DnsWait = null,
-    string? ResourceNamePostfix = null);
+    string? ResourceNamePostfix = null,
+    bool UseBuiltInCatalog = false,
+    PrecheckedPlatformCatalog? PrecheckedCatalog = null);
 
 /// <summary>Which application(s) `nb deploy apps` builds and deploys.</summary>
 internal enum AppDeploymentTarget

@@ -1317,7 +1317,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Owner of the endpoint or Site Owner. Phase 1 rules watch the failure backlog: the events on the endpoint that are failed now. The response carries each webhook target's signing secret, once.
+        /// Owner of the endpoint or Site Owner. Phase 1 rules watch the failure backlog: the events on the endpoint that are failed now. Setting a non-blank condition.errorTextContains on a counted condition requires PiiReader; without it the request is refused with 403 and the code ErrorTextSearchRequiresPiiReader. The response carries each webhook target's signing secret, once.
         /// </remarks>
 
 
@@ -1331,7 +1331,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Anyone who can read the endpoint. Evaluates a draft condition without saving it: its value now and, for failure_occurrences and silence, when it would have fired in the last 24 hours, replayed from message history with the draft's resolve time. Backlog and blocked-session rules, and rules with categories, get no replay.
+        /// Anyone who can read the endpoint. Evaluates a draft condition without saving it: its value now and, for failure_occurrences and silence, when it would have fired in the last 24 hours, replayed from message history with the draft's resolve time. Backlog and blocked-session rules, and rules with categories, get no replay. A non-blank condition.errorTextContains on a counted condition requires PiiReader; without it the request is refused with 403 and the code ErrorTextSearchRequiresPiiReader.
         /// </remarks>
 
 
@@ -1345,7 +1345,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Owner of the endpoint or Site Owner. Targets sent with an existing id keep that id and their signing secret; new webhook targets get a secret, returned once. Changing the condition of a Firing rule, or disabling it, resolves it: its targets get a resolved notice with the reason rule_changed or rule_disabled.
+        /// Owner of the endpoint or Site Owner. Targets sent with an existing id keep that id and their signing secret; new webhook targets get a secret, returned once. Changing the condition of a Firing rule, or disabling it, resolves it: its targets get a resolved notice with the reason rule_changed or rule_disabled. Setting or changing condition.errorTextContains, or changing the counting condition while retaining one, requires PiiReader; without it the request is refused with 403 and the code ErrorTextSearchRequiresPiiReader. Removing errorTextContains or editing non-condition fields (name, enabled, timing, targets) does not require PiiReader.
         /// </remarks>
 
 
@@ -1410,7 +1410,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Create an alert rule
         /// </summary>
         /// <remarks>
-        /// Owner of the endpoint or Site Owner. Phase 1 rules watch the failure backlog: the events on the endpoint that are failed now. The response carries each webhook target's signing secret, once.
+        /// Owner of the endpoint or Site Owner. Phase 1 rules watch the failure backlog: the events on the endpoint that are failed now. Setting a non-blank condition.errorTextContains on a counted condition requires PiiReader; without it the request is refused with 403 and the code ErrorTextSearchRequiresPiiReader. The response carries each webhook target's signing secret, once.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPost, Microsoft.AspNetCore.Mvc.Route("api/v1/endpoint/{endpointId}/alert-rules")]
@@ -1424,7 +1424,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Preview an alert rule
         /// </summary>
         /// <remarks>
-        /// Anyone who can read the endpoint. Evaluates a draft condition without saving it: its value now and, for failure_occurrences and silence, when it would have fired in the last 24 hours, replayed from message history with the draft's resolve time. Backlog and blocked-session rules, and rules with categories, get no replay.
+        /// Anyone who can read the endpoint. Evaluates a draft condition without saving it: its value now and, for failure_occurrences and silence, when it would have fired in the last 24 hours, replayed from message history with the draft's resolve time. Backlog and blocked-session rules, and rules with categories, get no replay. A non-blank condition.errorTextContains on a counted condition requires PiiReader; without it the request is refused with 403 and the code ErrorTextSearchRequiresPiiReader.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPost, Microsoft.AspNetCore.Mvc.Route("api/v1/endpoint/{endpointId}/alert-rules/preview")]
@@ -1438,7 +1438,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Change an alert rule
         /// </summary>
         /// <remarks>
-        /// Owner of the endpoint or Site Owner. Targets sent with an existing id keep that id and their signing secret; new webhook targets get a secret, returned once. Changing the condition of a Firing rule, or disabling it, resolves it: its targets get a resolved notice with the reason rule_changed or rule_disabled.
+        /// Owner of the endpoint or Site Owner. Targets sent with an existing id keep that id and their signing secret; new webhook targets get a secret, returned once. Changing the condition of a Firing rule, or disabling it, resolves it: its targets get a resolved notice with the reason rule_changed or rule_disabled. Setting or changing condition.errorTextContains, or changing the counting condition while retaining one, requires PiiReader; without it the request is refused with 403 and the code ErrorTextSearchRequiresPiiReader. Removing errorTextContains or editing non-condition fields (name, enabled, timing, targets) does not require PiiReader.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPut, Microsoft.AspNetCore.Mvc.Route("api/v1/endpoint/{endpointId}/alert-rules/{ruleId}")]
@@ -8992,7 +8992,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// A case-insensitive substring the error text must contain (backlog and occurrences).
+        /// A case-insensitive substring the error text must contain (backlog and occurrences). Setting, changing or previewing it requires PiiReader. Shown as part of the rule's configuration to endpoint Readers and in rule audit rows, so no personal data belongs in it.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("errorTextContains", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         [System.ComponentModel.DataAnnotations.StringLength(200)]

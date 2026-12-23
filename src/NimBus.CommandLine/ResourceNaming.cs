@@ -149,6 +149,27 @@ internal static partial class ResourceNaming
         string resourceGroupName,
         string? explicitServiceBusNamespaceName,
         string? explicitPostfix,
+        CancellationToken cancellationToken) =>
+        (await ResolveDeployedTargetAsync(
+            az,
+            solutionId,
+            environment,
+            resourceGroupName,
+            explicitServiceBusNamespaceName,
+            explicitPostfix,
+            cancellationToken).ConfigureAwait(false)).Names;
+
+    /// <summary>
+    /// Same as <see cref="ResolveDeployedNamesAsync"/>, also returning the resource group's ARM
+    /// resource ID from the same <c>az group show</c> read.
+    /// </summary>
+    public static async Task<(DeploymentNames Names, string ResourceGroupId)> ResolveDeployedTargetAsync(
+        IAzureCliRunner az,
+        string solutionId,
+        string environment,
+        string resourceGroupName,
+        string? explicitServiceBusNamespaceName,
+        string? explicitPostfix,
         CancellationToken cancellationToken)
     {
         var namespaceName = string.IsNullOrWhiteSpace(explicitServiceBusNamespaceName) ? null : explicitServiceBusNamespaceName.Trim();
@@ -156,7 +177,8 @@ internal static partial class ResourceNaming
 
         // A failed read must stop the command: treating it as "no tags" would address the
         // un-postfixed names, which may be a different, older deployment.
-        var tags = (await ResourceGroupTags.ReadAsync(az, resourceGroupName, cancellationToken).ConfigureAwait(false)).Tags;
+        var resourceGroup = await ResourceGroupTags.ReadAsync(az, resourceGroupName, cancellationToken).ConfigureAwait(false);
+        var tags = resourceGroup.Tags;
         if (namespaceName is null
             && tags.TryGetValue(NetworkIntent.ServiceBusNamespaceTag, out var recordedNamespace)
             && !string.IsNullOrWhiteSpace(recordedNamespace))
@@ -167,7 +189,7 @@ internal static partial class ResourceNaming
 
         postfix = ResolvePostfix(postfix, tags, resourceGroupName);
 
-        return NamingConventions.Build(solutionId, environment, namespaceName, postfix);
+        return (NamingConventions.Build(solutionId, environment, namespaceName, postfix), resourceGroup.Id);
     }
 
     /// <summary>
