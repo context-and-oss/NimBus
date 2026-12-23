@@ -94,6 +94,7 @@ public sealed class TopologyApplyTargetTests
         Assert.Contains("--solution-id", error.Message, StringComparison.Ordinal);
         Assert.Contains("--environment", error.Message, StringComparison.Ordinal);
         Assert.Contains("--resource-group", error.Message, StringComparison.Ordinal);
+        Assert.Contains("when the storage provider is Cosmos DB", error.Message, StringComparison.Ordinal);
         AssertNoSecret(error.Message, ShellSecret);
         AssertNothingContacted(harness);
     }
@@ -232,22 +233,48 @@ public sealed class TopologyApplyTargetTests
     }
 
     [TestMethod]
-    public async Task SharedAccessSignatureConnectionString_NamesHostWithoutLeakingToken()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task TrailingSemicolonSpaceConnectionString_TrimmedOnceAndAcceptedByRealClientWithoutNetwork(bool useOption)
     {
-        const string sasToken = "SharedAccessSignature sr=sb%3A%2F%2Fsb-sas.servicebus.windows.net&sig=TopSecretSig123&se=9999999999&skn=Root";
-        const string sasConnectionString = $"Endpoint=sb://sb-sas.servicebus.windows.net/;SharedAccessSignature={sasToken}";
-        var harness = new TestHarness();
+        const string host = "does-not-exist.invalid";
+        const string secret = "TrailingSecret123=";
+        const string untrimmed = $"Endpoint=sb://{host}/;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey={secret}; ";
+        var expectedTrimmed = untrimmed.Trim();
 
-        var exitCode = await harness.ExecuteAsync("topology", "apply", "--sb-connection-string", sasConnectionString);
+        // Proves the real ServiceBusAdministrationClient constructor accepts the trimmed value
+        // synchronously in memory without contacting any network endpoint.
+        var realClient = new ServiceBusAdministrationClient(expectedTrimmed);
+        Assert.IsNotNull(realClient);
+
+        var harness = useOption
+            ? new TestHarness(validateWithRealAdminClient: true)
+            : new TestHarness(envConnectionString: untrimmed, validateWithRealAdminClient: true);
+
+        string[] args = useOption
+            ? ["topology", "apply", "--sb-connection-string", untrimmed]
+            : ["topology", "apply"];
+
+        var exitCode = await harness.ExecuteAsync(args);
 
         Assert.AreEqual(0, exitCode);
         Assert.IsEmpty(harness.AzureCli.Commands);
-        AssertTargetLineBeforeServiceBus(harness, "Applying Service Bus topology to 'sb-sas.servicebus.windows.net' (from --sb-connection-string).");
-        foreach (var line in harness.Logs)
-        {
-            Assert.DoesNotContain("TopSecretSig123", line, StringComparison.Ordinal);
-            Assert.DoesNotContain("SharedAccessSignature", line, StringComparison.Ordinal);
-        }
+        Assert.AreEqual(expectedTrimmed, Assert.ContainsSingle(harness.ConnectionStringsPassedToAdminClient));
+        var expectedSource = useOption ? "from --sb-connection-string" : $"from {CommandRunner.SbConnectionStringEnvName}";
+        AssertTargetLineBeforeServiceBus(harness, $"Applying Service Bus topology to '{host}' ({expectedSource}).");
+        AssertNoSecretInLogs(harness, secret);
+
+        // Refusal uses the exact same trimmed string and prints the host without any secret.
+        var conflictHarness = useOption
+            ? new TestHarness()
+            : new TestHarness(envConnectionString: untrimmed);
+        string[] conflictArgs = useOption
+            ? ["topology", "apply", "--sb-connection-string", untrimmed, "--resource-group", "rg-acme-dev"]
+            : ["topology", "apply", "--resource-group", "rg-acme-dev"];
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() => conflictHarness.ExecuteAsync(conflictArgs));
+        Assert.Contains(host, error.Message, StringComparison.Ordinal);
+        AssertNoSecret(error.Message, secret);
+        AssertNothingContacted(conflictHarness);
     }
 
     [TestMethod]
@@ -257,9 +284,15 @@ public sealed class TopologyApplyTargetTests
     [DataRow(true, "TopSecretLeakedValue999")]
     [DataRow(false, "Endpoint=private-marker")]
     [DataRow(true, "Endpoint=private-marker")]
+    [DataRow(false, "Endpoint=private-marker;SharedAccessSignature=TopSecretSig123")]
+    [DataRow(true, "Endpoint=private-marker;SharedAccessSignature=TopSecretSig123")]
+    [DataRow(false, "Endpoint=sb://sb-sas.servicebus.windows.net/;SharedAccessSignature=SharedAccessSignature sr=sb%3A%2F%2Fsb-sas.servicebus.windows.net&sig=TopSecretSig123&se=9999999999&skn=Root")]
+    [DataRow(true, "Endpoint=sb://sb-sas.servicebus.windows.net/;SharedAccessSignature=SharedAccessSignature sr=sb%3A%2F%2Fsb-sas.servicebus.windows.net&sig=TopSecretSig123&se=9999999999&skn=Root")]
     [DataRow(false, "Endpoint=sb://private-marker/;SharedAccessKeyName=RootManageSharedAccessKey")]
     [DataRow(true, "Endpoint=sb://private-marker/;SharedAccessKeyName=RootManageSharedAccessKey")]
-    public async Task MalformedOrIncompleteConnectionString_OnRefusal_WritesTargetCouldNotBeReadWithoutLeakingValue(bool useOption, string malformedValue)
+    [DataRow(false, "=broken")]
+    [DataRow(true, "=broken")]
+    public async Task MalformedOrUnacceptedConnectionString_OnRefusal_WritesTargetCouldNotBeReadWithoutLeakingValue(bool useOption, string malformedValue)
     {
         var harness = useOption
             ? new TestHarness()
@@ -271,11 +304,9 @@ public sealed class TopologyApplyTargetTests
 
         var error = await Assert.ThrowsExactlyAsync<CommandException>(() => harness.ExecuteAsync(args));
 
+        Assert.IsNull(error.InnerException);
         Assert.Contains("target could not be read", error.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain("TopSecretLeakedValue999", error.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain("SharedAccessKey", error.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain("not-an-endpoint", error.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain("private-marker", error.Message, StringComparison.Ordinal);
+        AssertNoForbiddenFragments(error.Message);
         AssertNothingContacted(harness);
     }
 
@@ -286,9 +317,15 @@ public sealed class TopologyApplyTargetTests
     [DataRow(true, "TopSecretLeakedValue999")]
     [DataRow(false, "Endpoint=private-marker")]
     [DataRow(true, "Endpoint=private-marker")]
+    [DataRow(false, "Endpoint=private-marker;SharedAccessSignature=TopSecretSig123")]
+    [DataRow(true, "Endpoint=private-marker;SharedAccessSignature=TopSecretSig123")]
+    [DataRow(false, "Endpoint=sb://sb-sas.servicebus.windows.net/;SharedAccessSignature=SharedAccessSignature sr=sb%3A%2F%2Fsb-sas.servicebus.windows.net&sig=TopSecretSig123&se=9999999999&skn=Root")]
+    [DataRow(true, "Endpoint=sb://sb-sas.servicebus.windows.net/;SharedAccessSignature=SharedAccessSignature sr=sb%3A%2F%2Fsb-sas.servicebus.windows.net&sig=TopSecretSig123&se=9999999999&skn=Root")]
     [DataRow(false, "Endpoint=sb://private-marker/;SharedAccessKeyName=RootManageSharedAccessKey")]
     [DataRow(true, "Endpoint=sb://private-marker/;SharedAccessKeyName=RootManageSharedAccessKey")]
-    public async Task MalformedOrIncompleteConnectionString_DirectRun_WritesTargetCouldNotBeReadWithoutLeakingValueInLogOrError(bool useOption, string malformed)
+    [DataRow(false, "=broken")]
+    [DataRow(true, "=broken")]
+    public async Task MalformedOrUnacceptedConnectionString_DirectRunWithRealClient_FailsWithoutTargetLineOrLeakingValue(bool useOption, string malformed)
     {
         var harness = useOption
             ? new TestHarness(useRealAdminClientFactory: true)
@@ -300,24 +337,49 @@ public sealed class TopologyApplyTargetTests
 
         var error = await Assert.ThrowsExactlyAsync<CommandException>(() => harness.ExecuteAsync(args));
 
-        var expectedSource = useOption ? "from --sb-connection-string" : $"from {CommandRunner.SbConnectionStringEnvName}";
-        Assert.Contains(
-            line => line.Contains("target could not be read", StringComparison.Ordinal) && line.Contains(expectedSource, StringComparison.Ordinal),
-            harness.Logs);
+        Assert.IsNull(error.InnerException);
+        Assert.IsEmpty(harness.Logs, "Target line must not be printed when the administration client cannot be built.");
         Assert.Contains("target could not be read", error.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain("TopSecretLeakedValue999", error.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain("SharedAccessKey", error.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain("not-an-endpoint", error.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain("private-marker", error.Message, StringComparison.Ordinal);
-        foreach (var line in harness.Logs)
-        {
-            Assert.DoesNotContain("TopSecretLeakedValue999", line, StringComparison.Ordinal);
-            Assert.DoesNotContain("SharedAccessKey", line, StringComparison.Ordinal);
-            Assert.DoesNotContain("not-an-endpoint", line, StringComparison.Ordinal);
-            Assert.DoesNotContain("private-marker", line, StringComparison.Ordinal);
-        }
-
+        Assert.DoesNotContain("signature", error.Message, StringComparison.OrdinalIgnoreCase);
+        AssertNoForbiddenFragments(error.Message);
         Assert.IsEmpty(harness.AzureCli.Commands);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task OverlongSharedAccessKeyName_RejectedByRealClientInBothRefusalAndDirectRunWithoutLeakingValue(bool useOption)
+    {
+        var overlongKeyName = new string('k', 257);
+        var overlongConnectionString =
+            $"Endpoint=sb://sb-overlong.servicebus.windows.net/;SharedAccessKeyName={overlongKeyName};SharedAccessKey=OverlongSecret123=";
+
+        // Refusal path
+        var refusalHarness = useOption
+            ? new TestHarness()
+            : new TestHarness(envConnectionString: overlongConnectionString);
+        string[] refusalArgs = useOption
+            ? ["topology", "apply", "--sb-connection-string", overlongConnectionString, "--resource-group", "rg-acme-dev"]
+            : ["topology", "apply", "--resource-group", "rg-acme-dev"];
+        var refusalError = await Assert.ThrowsExactlyAsync<CommandException>(() => refusalHarness.ExecuteAsync(refusalArgs));
+        Assert.IsNull(refusalError.InnerException);
+        Assert.Contains("target could not be read", refusalError.Message, StringComparison.Ordinal);
+        AssertNoOverlongFragments(refusalError.Message);
+        AssertNothingContacted(refusalHarness);
+
+        // Direct run with real ServiceBusAdministrationClient constructor
+        var directHarness = useOption
+            ? new TestHarness(useRealAdminClientFactory: true)
+            : new TestHarness(envConnectionString: overlongConnectionString, useRealAdminClientFactory: true);
+        string[] directArgs = useOption
+            ? ["topology", "apply", "--sb-connection-string", overlongConnectionString]
+            : ["topology", "apply"];
+        var directError = await Assert.ThrowsExactlyAsync<CommandException>(() => directHarness.ExecuteAsync(directArgs));
+        Assert.IsNull(directError.InnerException);
+        Assert.IsEmpty(directHarness.Logs);
+        Assert.Contains("target could not be read", directError.Message, StringComparison.Ordinal);
+        AssertNoOverlongFragments(directError.Message);
+        Assert.IsEmpty(directHarness.AzureCli.Commands);
     }
 
     [TestMethod]
@@ -337,7 +399,7 @@ public sealed class TopologyApplyTargetTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task BareNamespace_DirectRun_FailsWithTruthfulMessage(bool useOption)
+    public async Task BareNamespace_DirectRun_FailsWithTruthfulMessageWithoutPrintingTargetLine(bool useOption)
     {
         var harness = useOption
             ? new TestHarness(useRealAdminClientFactory: true)
@@ -350,13 +412,13 @@ public sealed class TopologyApplyTargetTests
         var error = await Assert.ThrowsExactlyAsync<CommandException>(() => harness.ExecuteAsync(args));
 
         var expectedSource = useOption ? "from --sb-connection-string" : $"from {CommandRunner.SbConnectionStringEnvName}";
-        Assert.Contains(
-            line => string.Equals(line, $"Applying Service Bus topology to '{ShellHost}' ({expectedSource}).", StringComparison.Ordinal),
-            harness.Logs);
+        Assert.IsNull(error.InnerException);
+        Assert.IsEmpty(harness.Logs, "Target line must not be printed when the administration client cannot be built.");
         Assert.Contains(ShellHost, error.Message, StringComparison.Ordinal);
         Assert.Contains(expectedSource, error.Message, StringComparison.Ordinal);
         Assert.Contains("is only a namespace name", error.Message, StringComparison.Ordinal);
-        Assert.Contains("shared access key or signature", error.Message, StringComparison.Ordinal);
+        Assert.Contains("shared access key", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("signature", error.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("--resource-group", error.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("target could not be read", error.Message, StringComparison.Ordinal);
         Assert.IsEmpty(harness.AzureCli.Commands);
@@ -453,15 +515,39 @@ public sealed class TopologyApplyTargetTests
 
     private static int AssertTargetLineBeforeServiceBus(TestHarness harness, string expectedLine)
     {
+        var clientBuiltIndex = harness.Timeline.FindIndex(entry => string.Equals(entry, "client-built", StringComparison.Ordinal));
         var targetIndex = harness.Timeline.FindIndex(entry => string.Equals(entry, $"log:{expectedLine}", StringComparison.Ordinal));
         Assert.IsTrue(
             targetIndex >= 0,
             $"Expected target line '{expectedLine}'. Actual logs:{Environment.NewLine}{string.Join(Environment.NewLine, harness.Logs)}");
+        Assert.IsTrue(
+            clientBuiltIndex >= 0 && clientBuiltIndex < targetIndex,
+            "Administration client must be built before the target line is printed.");
 
         var firstServiceBusIndex = harness.Timeline.FindIndex(entry => entry.StartsWith("sb:", StringComparison.Ordinal));
         Assert.IsTrue(firstServiceBusIndex >= 0, "Expected at least one Service Bus call.");
         Assert.IsTrue(targetIndex < firstServiceBusIndex, "Target line must come before the first Service Bus call.");
         return targetIndex;
+    }
+
+    private static void AssertNoForbiddenFragments(string text)
+    {
+        Assert.DoesNotContain("TopSecretLeakedValue999", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("SharedAccessKey", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("SharedAccessSignature", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("TopSecretSig123", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("sb-sas.servicebus.windows.net", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("not-an-endpoint", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("private-marker", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("broken", text, StringComparison.Ordinal);
+    }
+
+    private static void AssertNoOverlongFragments(string text)
+    {
+        Assert.DoesNotContain("sb-overlong.servicebus.windows.net", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("kkkk", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("OverlongSecret123", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("SharedAccessKey", text, StringComparison.Ordinal);
     }
 
     private static void AssertNoSecret(string text, string secret)
@@ -482,11 +568,16 @@ public sealed class TopologyApplyTargetTests
     {
         private readonly string? _envConnectionString;
         private readonly bool _useRealAdminClientFactory;
+        private readonly bool _validateWithRealAdminClient;
 
-        public TestHarness(string? envConnectionString = null, bool useRealAdminClientFactory = false)
+        public TestHarness(
+            string? envConnectionString = null,
+            bool useRealAdminClientFactory = false,
+            bool validateWithRealAdminClient = false)
         {
             _envConnectionString = envConnectionString;
             _useRealAdminClientFactory = useRealAdminClientFactory;
+            _validateWithRealAdminClient = validateWithRealAdminClient;
             AzureCli = new RecordingAzureCliRunner
             {
                 OnCommand = args => Timeline.Add($"az-write:{string.Join(' ', args)}"),
@@ -513,9 +604,20 @@ public sealed class TopologyApplyTargetTests
         public ServiceBusAdministrationClient CreateAdminClient(string connectionString)
         {
             ConnectionStringsPassedToAdminClient.Add(connectionString);
-            return _useRealAdminClientFactory
-                ? new ServiceBusAdministrationClient(connectionString)
-                : AdminClient;
+            if (_useRealAdminClientFactory)
+            {
+                var client = new ServiceBusAdministrationClient(connectionString);
+                Timeline.Add("client-built");
+                return client;
+            }
+
+            if (_validateWithRealAdminClient)
+            {
+                _ = new ServiceBusAdministrationClient(connectionString);
+            }
+
+            Timeline.Add("client-built");
+            return AdminClient;
         }
 
         public void ConfigureResourceGroupLookup(string resourceGroupName, string serviceBusConnectionString)

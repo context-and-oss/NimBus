@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Azure.Messaging.ServiceBus;
+using Azure.Messaging.ServiceBus.Administration;
 
 namespace NimBus.CommandLine;
 
@@ -73,12 +74,12 @@ internal static partial class TopologyTargetSelection
                     SourceDescription: FormatResourceGroupSource(resourceGroup));
             }
 
-            connectionString = connectionOptionValue;
+            connectionString = connectionOptionValue.Trim();
             source = TopologyConnectionSource.Option;
         }
         else if (!string.IsNullOrWhiteSpace(environmentConnectionString))
         {
-            connectionString = environmentConnectionString;
+            connectionString = environmentConnectionString.Trim();
             source = TopologyConnectionSource.EnvironmentVariable;
         }
 
@@ -122,9 +123,10 @@ internal static partial class TopologyTargetSelection
         $"resource group '{resourceGroupName}'";
 
     /// <summary>
-    /// Formats the target line printed before <c>nb topology apply</c> or <c>nb setup</c> makes
-    /// any change in Azure or on the Service Bus namespace. Only ever prints the parsed host
-    /// name — never a key or any part of an unparseable value.
+    /// Formats the target line printed before <c>nb topology apply</c> (and the topology step of
+    /// <c>nb setup</c>) changes the topology. Only ever prints the parsed host name for a value
+    /// accepted by <see cref="ServiceBusAdministrationClient"/> — never a key or any part of an
+    /// unparseable value.
     /// </summary>
     internal static string FormatTargetLine(string? connectionString, string sourceDescription)
     {
@@ -135,11 +137,11 @@ internal static partial class TopologyTargetSelection
     }
 
     /// <summary>
-    /// Extracts the host name from a complete Service Bus connection string (endpoint plus shared
-    /// access key name and key, or a shared access signature) or a bare Azure Service Bus
-    /// namespace matching <see cref="ServiceBusNamespacePattern"/>. Returns <see langword="null"/>
-    /// on any incomplete or unparseable value so callers never echo keys, raw connection strings,
-    /// or fragments of half-formed values.
+    /// Extracts the host name from a Service Bus connection string accepted by
+    /// <see cref="ServiceBusAdministrationClient"/> (endpoint plus shared access key name and key)
+    /// or a bare Azure Service Bus namespace matching <see cref="ServiceBusNamespacePattern"/>.
+    /// Returns <see langword="null"/> on any value the administration client rejects so callers
+    /// never echo keys, raw connection strings, or fragments of half-formed values.
     /// </summary>
     internal static string? TryExtractTargetHost(string? connectionString)
     {
@@ -149,23 +151,9 @@ internal static partial class TopologyTargetSelection
         }
 
         var trimmed = connectionString.Trim();
-        try
+        if (TryAcceptByAdministrationClient(trimmed, out var host))
         {
-            var properties = ServiceBusConnectionStringProperties.Parse(trimmed);
-            var hasSharedAccessKey = !string.IsNullOrWhiteSpace(properties.SharedAccessKeyName)
-                && !string.IsNullOrWhiteSpace(properties.SharedAccessKey);
-            var hasSharedAccessSignature = !string.IsNullOrWhiteSpace(properties.SharedAccessSignature);
-            var host = properties.Endpoint?.Host;
-            if ((hasSharedAccessKey || hasSharedAccessSignature) && !string.IsNullOrWhiteSpace(host))
-            {
-                return host;
-            }
-        }
-        catch (FormatException)
-        {
-        }
-        catch (ArgumentException)
-        {
+            return host;
         }
 
         return IsBareNamespace(trimmed) ? trimmed : null;
@@ -173,6 +161,31 @@ internal static partial class TopologyTargetSelection
 
     internal static bool IsBareNamespace(string? value) =>
         !string.IsNullOrWhiteSpace(value) && ServiceBusNamespacePattern().IsMatch(value.Trim());
+
+    private static bool TryAcceptByAdministrationClient(string connectionString, out string? host)
+    {
+        host = null;
+        try
+        {
+            // ServiceBusAdministrationClient's constructor validates the connection string
+            // synchronously in memory without opening a connection or contacting Azure.
+            _ = new ServiceBusAdministrationClient(connectionString);
+            var properties = ServiceBusConnectionStringProperties.Parse(connectionString);
+            var hasSharedAccessKey = !string.IsNullOrWhiteSpace(properties.SharedAccessKeyName)
+                && !string.IsNullOrWhiteSpace(properties.SharedAccessKey);
+            var parsedHost = properties.Endpoint?.Host;
+            if (hasSharedAccessKey && !string.IsNullOrWhiteSpace(parsedHost))
+            {
+                host = parsedHost;
+                return true;
+            }
+        }
+        catch (Exception exception) when (exception is FormatException or ArgumentException or IndexOutOfRangeException)
+        {
+        }
+
+        return false;
+    }
 
     private static List<string> CollectTargetOptions(
         bool hasSolutionId,
@@ -204,7 +217,7 @@ internal static partial class TopologyTargetSelection
         return source == TopologyConnectionSource.EnvironmentVariable
             ? new CommandException(
                 $"Cannot combine environment variable '{CommandRunner.SbConnectionStringEnvName}' {targetSummary} with {optionsList}. " +
-                $"Unset {CommandRunner.SbConnectionStringEnvName} to target the resource group (which also creates Cosmos DB containers), " +
+                $"Unset {CommandRunner.SbConnectionStringEnvName} to target the resource group (which also creates Cosmos DB containers when the storage provider is Cosmos DB), " +
                 "or drop the target options to use the connection string.")
             : new CommandException(
                 $"Cannot combine {OptionLabel} {targetSummary} with {optionsList}. " +

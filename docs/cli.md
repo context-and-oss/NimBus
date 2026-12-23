@@ -402,7 +402,7 @@ nb topology apply --solution-id nimbus --environment dev --resource-group rg-nim
 
 **Target namespace.** Pass either the resource-group options (`--solution-id`, `--environment`,
 `--resource-group`, optionally `--service-bus-namespace-name` and `--resource-name-postfix`) or a
-Service Bus connection string with a shared access key or signature (`-sbc` / `--sb-connection-string`,
+Service Bus connection string with a shared access key (`-sbc` / `--sb-connection-string`,
 or `AzureServiceBus_ConnectionString`; a bare Entra ID namespace is not supported on this command).
 Combining a connection string (option or environment variable) with any of those five target options
 stops with exit code `1` before touching Azure or Service Bus; `-sbc` overrides

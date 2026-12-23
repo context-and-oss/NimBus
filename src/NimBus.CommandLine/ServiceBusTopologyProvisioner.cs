@@ -78,29 +78,30 @@ internal sealed class ServiceBusTopologyProvisioner
         // A malformed value fails before the namespace is contacted.
         ValidateRecreateSubscriptions(options.RecreateSubscriptions);
 
-        var connectionString = await _connectionStringProvider(options, cancellationToken).ConfigureAwait(false);
+        var connectionString = (await _connectionStringProvider(options, cancellationToken).ConfigureAwait(false)).Trim();
         var targetSource = ResolveTargetSource(options);
-        _log(TopologyTargetSelection.FormatTargetLine(connectionString, targetSource));
 
         ServiceBusAdministrationClient client;
         try
         {
             client = _clientFactory(connectionString);
         }
-        catch (Exception exception) when (exception is FormatException or ArgumentException)
+        catch (Exception exception) when (exception is FormatException or ArgumentException or IndexOutOfRangeException)
         {
             if (TopologyTargetSelection.IsBareNamespace(connectionString))
             {
                 throw new CommandException(
-                    "nb topology apply needs a Service Bus connection string with a shared access key or signature, " +
+                    "nb topology apply needs a Service Bus connection string with a shared access key, " +
                     "or --solution-id, --environment and --resource-group. " +
-                    $"The value {targetSource} is only a namespace name ('{connectionString.Trim()}').");
+                    $"The value {targetSource} is only a namespace name ('{connectionString}').");
             }
 
             throw new CommandException(
                 $"The Service Bus connection string ({targetSource}) is not valid: target could not be read. " +
-                "Provide a connection string with an endpoint and a shared access key or signature, or --solution-id, --environment, and --resource-group.");
+                "Provide a connection string with an endpoint and a shared access key, or --solution-id, --environment, and --resource-group.");
         }
+
+        _log(TopologyTargetSelection.FormatTargetLine(connectionString, targetSource));
 
         var core = new CoreProvisioner(
             client,
