@@ -691,8 +691,9 @@ public abstract partial class MessageTrackingStoreConformanceTests
             if (requestFirst)
             {
                 Assert.IsTrue(await UploadFailureRequest(store, endpointId, eventId, "hf-1"));
-                Assert.IsNull(await store.GetPendingHandoffByExternalJobId(endpointId, externalJobId),
+                Assert.IsNull((await store.GetPendingEvent(endpointId, eventId, "s1"))!.PendingSubStatus,
                     "the settlement request clears the handoff marker");
+                Assert.IsNull(await store.GetPendingHandoffByExternalJobId(endpointId, externalJobId));
                 Assert.IsTrue(await UploadFailureRequest(store, endpointId, eventId, "hf-1"), "redelivered before its answer");
             }
 

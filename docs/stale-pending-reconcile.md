@@ -70,8 +70,10 @@ Only `Repairable` is ever repaired automatically. Everything else is a decision 
   `SkipRequest` whose `SkipResponse` came back reads `LatestTerminalIsSkip`, and one with no
   terminal at all reads `NoTerminal`). Settle those through the normal resubmit/skip path.
 - **A finished event left `Pending` by a late handoff failure has no repair.** Resubmit and
-  Skip are refused for a plain `Pending` row, and the reconcile lists it as `LaterControlMessage`.
-  From 6.0.0 on, a late `HandoffFailedRequest` no longer causes this.
+  Skip are refused for a plain `Pending` row, and the reconcile never repairs it. An event that had
+  completed usually reads `LaterControlMessage`; one that had failed or been skipped reads
+  `LatestTerminalIsError` or `LatestTerminalIsSkip`. From 6.0.0 on, a late `HandoffFailedRequest`
+  no longer reopens a settled row that still exists.
 - **Rows written by a late `RetryRequest` or `ContinuationRequest` copy are not listed at all.**
   The candidate types are fixed at five (`StalePendingReconciler.CandidateRowTypes`), and those two are not among
   them. They would only ever classify `LaterControlMessage`, so nothing is repaired that should not
