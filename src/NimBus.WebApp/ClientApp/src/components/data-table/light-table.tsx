@@ -260,7 +260,10 @@ export default function LightDataTable({
           <EndpointFilter
             endpointIds={endpointIds}
             checkedEndpointIds={checkedEndpointIds}
-            checked={checked}
+            checked={(id, state) => {
+              checked(id, state);
+              setPageIndex(0);
+            }}
           />
         )}
       </div>

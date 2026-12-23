@@ -95,4 +95,23 @@ describe("endpoint-status-store", () => {
     expect(recovered).toEqual([{ endpointId: "Crm", failedCount: 0 }]);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it.each(["{}", "", "[null]"])(
+    "rejects a successful answer that is not a list of endpoints (%j) and does not cache it",
+    async (body) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(() => Promise.resolve(new Response(body, { status: 200 }))),
+      );
+
+      await expect(fetchEndpointStatusCounts()).rejects.toThrow("not a list");
+      expect(getCachedEndpointStatusCounts()).toBeNull();
+    },
+  );
+
+  it("does not keep a prefetched list with an empty entry", () => {
+    window.__nimbusPrefetch = { statusCountData: [null] };
+
+    expect(getCachedEndpointStatusCounts()).toBeNull();
+  });
 });

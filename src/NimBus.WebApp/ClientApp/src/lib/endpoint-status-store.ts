@@ -1,4 +1,4 @@
-import { fetchJson } from "lib/fetch-json";
+import { fetchJson, isList, requireList } from "lib/fetch-json";
 import {
   consumeBootstrapPrefetch,
   consumeBootstrapPrefetchData,
@@ -31,7 +31,7 @@ export function getCachedEndpointStatusCounts(): EndpointStatusCountSummary[] | 
   const hydrated = consumeBootstrapPrefetchData<EndpointStatusCountSummary[]>(
     "statusCount",
   );
-  if (Array.isArray(hydrated)) {
+  if (isList(hydrated)) {
     cachedCounts = hydrated;
     cachedAt = Date.now();
     return cachedCounts;
@@ -92,7 +92,7 @@ export function fetchEndpointStatusCounts(options?: {
     fetchJson<EndpointStatusCountSummary[]>("/api/v1/endpoint/status/count")
   )
     .then((data) => {
-      const list = Array.isArray(data) ? data : [];
+      const list = requireList(data);
       cachedCounts = list;
       cachedAt = Date.now();
       notify(list);

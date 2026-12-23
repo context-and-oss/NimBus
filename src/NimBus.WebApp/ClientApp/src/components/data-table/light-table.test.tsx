@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
 import { MemoryRouter } from "react-router-dom";
 import LightDataTable from "./light-table";
 import type { ITableHeadCell, ITableRow } from "./types";
@@ -50,6 +51,49 @@ describe("LightDataTable", () => {
       target: { value: "bill" },
     });
     expect(renderedNames()).toEqual(["Billing"]);
+  });
+
+  it("goes back to the first page when the endpoint selection changes", () => {
+    const ids = ["ep0", "ep1", "ep2", "ep3", "ep4", "ep5", "ep6", "ep7"];
+    const Selectable = () => {
+      const [ticked, setTicked] = useState(ids);
+      return (
+        <LightDataTable
+          headCells={HEAD_CELLS}
+          rows={ticked.map((id) => makeRow(id, 0))}
+          orderBy="name"
+          dataRowsPerPage={2}
+          endpointIds={ids}
+          checkedEndpointIds={ticked}
+          checked={(id, on) =>
+            setTicked((now) =>
+              on ? [...now, id] : now.filter((other) => other !== id),
+            )
+          }
+        />
+      );
+    };
+    render(
+      <MemoryRouter>
+        <Selectable />
+      </MemoryRouter>,
+    );
+    const pageLabel = () => screen.getByText(/^Page \d+ of \d+$/).textContent;
+    for (let i = 0; i < 3; i++) {
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    }
+    expect(pageLabel()).toBe("Page 4 of 4");
+
+    fireEvent.click(screen.getByRole("button", { name: /Filter Endpoints/i }));
+    for (const id of ["ep7", "ep6", "ep5", "ep4"]) {
+      fireEvent.click(screen.getByLabelText(id));
+    }
+    expect(pageLabel()).toBe("Page 1 of 2");
+
+    // No old page number is left behind: a longer list still starts at page 1.
+    fireEvent.click(screen.getByLabelText("ep4"));
+    fireEvent.click(screen.getByLabelText("ep5"));
+    expect(pageLabel()).toBe("Page 1 of 3");
   });
 
   it("toggles the Filter Endpoints dropdown checkboxes", () => {
