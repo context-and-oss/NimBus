@@ -22,7 +22,7 @@ namespace NimBus.WebApp.Tests;
 public class PayloadSearchPolicyTests
 {
     [TestMethod]
-    [DataRow(false, false, true, false, 200)]
+    [DataRow(false, false, true, false, 403)]
     [DataRow(true, false, true, false, 403)]
     [DataRow(true, true, true, false, 200)]
     [DataRow(false, false, false, false, 403)]

@@ -282,6 +282,88 @@ describe("EventsPanel payload URL filters", () => {
       expect(screen.queryByText("No events match your filters")).toBeNull();
       expect(screen.queryByText("private diagnostics")).toBeNull();
       expect(screen.getByRole("alert").textContent).toContain(String(status));
+      expect(
+        screen.queryByRole("button", { name: "Clear payload" }),
+      ).toBeNull();
+    },
+  );
+
+  const payloadSearchRefusal = () => {
+    const problem = {
+      status: 403,
+      title: "Forbidden",
+      code: "PayloadSearchRequiresPiiReader",
+      detail:
+        "Searching message content requires PiiReader. A site Owner can grant it on the Access Control page. Clear the payload filter to continue with your other filters.",
+    };
+    return new api.SwaggerException(
+      "Forbidden",
+      403,
+      JSON.stringify(problem),
+      {},
+      api.ProblemDetails.fromJS(problem),
+    );
+  };
+
+  it.each([
+    ["a link", false],
+    ["a saved filter", true],
+  ])(
+    "explains a refused payload search from %s and clears only the payload filter",
+    async (_name, restored) => {
+      window.sessionStorage.clear();
+      getByFilterMock.mockImplementation(
+        (_endpointId: string, body: api.SearchRequest) =>
+          body.eventFilter?.payload
+            ? Promise.reject(payloadSearchRefusal())
+            : Promise.resolve({
+                events: [
+                  Object.assign(new api.Event(), {
+                    eventId: "evt-kept",
+                    sessionId: "s-1",
+                    eventTypeId: "OrderPlaced",
+                    lastMessageId: "msg-kept",
+                    resolutionStatus: api.ResolutionStatus.Completed,
+                  }),
+                ],
+                continuationToken: undefined,
+              }),
+      );
+      if (restored) {
+        window.sessionStorage.setItem(
+          "endpoint-events-filter:ep-1",
+          JSON.stringify({
+            payload: "order-42",
+            sessionId: "s-1",
+          }),
+        );
+      }
+
+      render(
+        <MemoryRouter
+          initialEntries={[restored ? "/" : "/?payload=order-42&sessionId=s-1"]}
+        >
+          <EventsPanel endpointId="ep-1" />
+        </MemoryRouter>,
+      );
+
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toContain("You can't search by payload");
+      expect(alert.textContent).toContain("requires PiiReader");
+      expect(alert.textContent).toContain("on the Access Control page");
+      expect(screen.queryByText("No events match your filters")).toBeNull();
+
+      fireEvent.click(
+        within(alert).getByRole("button", { name: "Clear payload" }),
+      );
+
+      await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+      await waitFor(() =>
+        expect(screen.getByText("OrderPlaced")).toBeTruthy(),
+      );
+      const lastRequest = getByFilterMock.mock.calls.at(-1)![1] as api.SearchRequest;
+      expect(lastRequest.eventFilter?.payload).toBeUndefined();
+      expect(lastRequest.eventFilter?.sessionId).toBe("s-1");
     },
   );
 
