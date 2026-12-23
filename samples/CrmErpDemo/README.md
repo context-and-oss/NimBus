@@ -1319,9 +1319,9 @@ token, and asks what that system holds. NimBus forwards nothing.
 
 | Tool | What the ERP adapter answers |
 |---|---|
-| `adapter_get_record` | Entity `customer`, keyed by the CRM account id: the ERP customer created from that account (`GET /api/customers/by-crm/{id}`), with `taxId` masked as on the CRM events (last four characters) |
-| `adapter_get_mapping` | For each event type the adapter handles (`CrmAccount*`, `CrmContact*`, `ErpCreditCheckRequested`, `PlaceCustomerOnCreditHold`), which payload field goes to which ERP field, and the rules the adapter runs with |
-| `adapter_get_last_call` | What erp-api answered to this adapter instance's most recent call for that customer: status, outcome, reason phrase. The log is in memory and per instance |
+| `adapter_get_record` | Entity `customer`, keyed by the CRM account id: the ERP customer created from that account (`GET /api/customers/by-crm/{id}`), with `taxId` masked as on the CRM events (last four characters). Entity `salesOrder`, keyed by the order id: ERP's side of the order (`GET /api/sales-orders/{id}`) |
+| `adapter_get_mapping` | For each event type the adapter handles (`CrmAccount*`, `CrmContact*`, `ErpCreditCheckRequested`, `PlaceCustomerOnCreditHold`, `ReserveOrderStock`, `IssueOrderInvoice`, `ReleaseOrderStock`), which payload field goes to which ERP field, and the rules the adapter runs with |
+| `adapter_get_last_call` | What erp-api answered to this adapter instance's most recent call for that customer or sales order: status, outcome, reason phrase. The log is in memory and per instance |
 | `adapter_get_health` | Unreachable while ERP is in service mode or erp-api does not answer, with the reason; the commit the adapter was built from |
 
 It is served by an HTTP trigger (`Functions/AdapterMcpFunction.cs`) that hands the request's
