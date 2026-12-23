@@ -42,7 +42,8 @@ public static class StaleWriteGuard
         t is MessageType.EventRequest or MessageType.DeferralResponse or MessageType.Unknown;
 
     /// <summary>
-    /// True for operator or manager intent — the message types that may reopen a settled row.
+    /// True for operator or manager intent — the message types that may reopen a settled row,
+    /// except <see cref="MessageType.HandoffFailedRequest"/>, which only applies to an unsettled one.
     /// </summary>
     public static bool IsControlRequest(MessageType t) =>
         t is MessageType.ResubmissionRequest or MessageType.SkipRequest or MessageType.RetryRequest
@@ -189,7 +190,13 @@ public static class StaleWriteGuard
             MessageType.PendingHandoffResponse =>
                 current.ResolutionStatus is not (ResolutionStatus.Completed or ResolutionStatus.Skipped),
 
-            // Control requests: operator intent stays unconditional past the ancestor check.
+            // The endpoint answers a failed handoff only while that event blocks its session. A late
+            // one gets no answer, so a settled row it reopened would stay Pending. A valid failure
+            // still lands: its ErrorResponse is a terminal write.
+            MessageType.HandoffFailedRequest =>
+                incomingStatus != ResolutionStatus.Pending || !IsTerminal(current.ResolutionStatus),
+
+            // Other control requests: operator intent stays unconditional past the ancestor check.
             _ => true,
         };
     }

@@ -501,17 +501,23 @@ Since 3.7.0 the store decides, not arrival order (the
 [stale-write guard](storage-providers.md#status-writes-the-stale-write-guard)):
 
 - **Control requests** — `ResubmissionRequest`, `SkipRequest`, `RetryRequest`,
-  `ContinuationRequest`, `HandoffCompletedRequest`, `HandoffFailedRequest` — are
-  operator or manager intent and reopen a settled row, exactly as Resubmit and Skip
-  always have. The one exception is a rescheduled or replayed copy of a request the
-  row already answers; that is refused.
+  `ContinuationRequest`, `HandoffCompletedRequest` — are operator or manager intent
+  and reopen a settled row, exactly as Resubmit and Skip always have. The one
+  exception is a rescheduled or replayed copy of a request the row already answers;
+  that is refused.
+- **A failed handoff settlement** (`HandoffFailedRequest`) only applies to a row that is
+  not settled. The endpoint sends no answer when the event no longer blocks its session,
+  so a settled row that a late one reopened would stay `Pending`. A valid failure settles
+  the row through its `ErrorResponse`.
 - **A request copy or a deferral** (`EventRequest`, `DeferralResponse`) only
   refreshes a row that is still in the request stage. It never replaces a settled
   row, a handoff park, or a control request's projection.
 - **A handoff park** (`PendingHandoffResponse`) is refused over `Completed` and
   `Skipped` only; `Failed`, `DeadLettered` and `Unsupported` stay open because a
   policy retry parks a handoff straight from a failed row.
-- **Terminal writes** are unguarded and always apply.
+- **Terminal writes** apply over any row, with two exceptions: a copy of a terminal response
+  the row has already applied, and the skip an inbox sends for a duplicate delivery, which
+  never rewrites a settled row.
 
 Two consequences for reading the Flow tab:
 

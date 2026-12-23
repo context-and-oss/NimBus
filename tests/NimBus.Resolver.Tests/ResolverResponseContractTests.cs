@@ -173,6 +173,71 @@ public class ResolverResponseContractTests
         Assert.AreEqual(Publisher, row.From);
     }
 
+    // ── Settling a hand-off, and settling an event that is already settled ─────────────
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task HandoffFailure_RecordsFailedInEitherArrivalOrder(bool requestFirst)
+    {
+        var pipeline = new Pipeline(ParkForErp);
+        var eventId = await pipeline.PublishAndProcess(new ContractOrderPlaced("session-fails"));
+
+        var (request, answers) = await pipeline.Settle(eventId, "session-fails", fail: true);
+        await pipeline.Resolve(requestFirst ? request : answers.Single());
+        await pipeline.Resolve(requestFirst ? answers.Single() : request);
+
+        var row = (await pipeline.Store.GetEvent(Subscriber, eventId))!;
+        Assert.AreEqual(ResolutionStatus.Failed, row.ResolutionStatus);
+        StringAssert.Contains(row.MessageContent?.ErrorContent?.ErrorText, "ERP rejected the batch", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    [DataRow(false, DisplayName = "an event that never was a hand-off")]
+    [DataRow(true, DisplayName = "a hand-off that was completed")]
+    public async Task LateHandoffFailure_LeavesACompletedEventCompleted(bool handedOff)
+    {
+        var pipeline = new Pipeline(handedOff ? ParkForErp : (_, _) => Task.CompletedTask);
+        var eventId = await pipeline.PublishAndProcess(new ContractOrderPlaced("session-late"));
+        if (handedOff)
+        {
+            var (request, answers) = await pipeline.Settle(eventId, "session-late", fail: false);
+            await pipeline.Resolve(request);
+            await pipeline.Resolve(answers.Single());
+        }
+
+        var (lateRequest, lateAnswers) = await pipeline.Settle(eventId, "session-late", fail: true);
+        await pipeline.Resolve(lateRequest);
+
+        Assert.AreEqual(0, lateAnswers.Count, "The endpoint has no blocked event to fail, so it sends no answer.");
+        var row = (await pipeline.Store.GetEvent(Subscriber, eventId))!;
+        Assert.AreEqual(ResolutionStatus.Completed, row.ResolutionStatus);
+        CollectionAssert.Contains(await pipeline.HistoryTypes(eventId), MessageType.HandoffFailedRequest, "The late request stays in the history.");
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task LateHandoffCompletionThenFailure_LeavesACompletedEventCompleted(bool completionAnsweredFirst)
+    {
+        var pipeline = new Pipeline((_, _) => Task.CompletedTask);
+        var eventId = await pipeline.PublishAndProcess(new ContractOrderPlaced("session-both"));
+
+        var (completion, answers) = await pipeline.Settle(eventId, "session-both", fail: false);
+        var (failure, _) = await pipeline.Settle(eventId, "session-both", fail: true);
+        await pipeline.Resolve(completion);
+        await pipeline.Resolve(completionAnsweredFirst ? answers.Single() : failure);
+        await pipeline.Resolve(completionAnsweredFirst ? failure : answers.Single());
+
+        Assert.AreEqual(ResolutionStatus.Completed, (await pipeline.Store.GetEvent(Subscriber, eventId))!.ResolutionStatus);
+    }
+
+    private static Task ParkForErp(ContractOrderPlaced message, IEventHandlerContext context)
+    {
+        context.MarkPendingHandoff("Awaiting ERP batch");
+        return Task.CompletedTask;
+    }
+
     // ── The pipeline ───────────────────────────────────────────────────────────────────
 
     public sealed class ContractOrderPlaced : Event
@@ -307,6 +372,37 @@ public class ResolverResponseContractTests
                     [nameof(UserPropertyName.NimBusSource)] = Subscriber,
                 }));
             }
+        }
+
+        /// <summary>
+        /// Settles a hand-off through the SDK client. Returns the request and the subscriber's
+        /// answers as the Resolver receives them, so a test chooses the order they are recorded in.
+        /// </summary>
+        public async Task<(IServiceBusMessage Request, List<IServiceBusMessage> Answers)> Settle(string eventId, string sessionId, bool fail)
+        {
+            var settlementBus = new CapturingSender();
+            var client = new HandoffClient(settlementBus, new HandoffClientOptions { Endpoint = Subscriber });
+            var handoff = new HandoffSettlement(eventId, sessionId, "attempt-1", nameof(ContractOrderPlaced), "correlation-1", Constants.Self);
+            if (fail)
+                await client.FailAsync(handoff, "ERP rejected the batch");
+            else
+                await client.CompleteAsync(handoff);
+
+            var request = ToWire(settlementBus.Sent.Single(), new Dictionary<string, object>
+            {
+                [nameof(UserPropertyName.NimBusSource)] = Subscriber,
+            });
+            var alreadySent = _subscriberBus.Sent.Count;
+            await _subscriber.Handle(new MessageContext(request, SessionFor(sessionId)));
+
+            var answers = _subscriberBus.Sent.Skip(alreadySent).Where(m => m.To == Constants.ResolverId)
+                .Select(m => ToWire(m, new Dictionary<string, object>
+                {
+                    ["From"] = Subscriber,
+                    [nameof(UserPropertyName.NimBusSource)] = Subscriber,
+                }))
+                .ToList();
+            return (request, answers);
         }
 
         public Task Resolve(IServiceBusMessage wireMessage) =>

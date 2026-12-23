@@ -204,7 +204,9 @@ WHEN MATCHED AND NOT (
                               OR target.MessageType IN ('EventRequest','DeferralResponse','Unknown')) THEN 1 ELSE 0 END
               WHEN @MessageType = 'PendingHandoffResponse' THEN
                    CASE WHEN target.Status NOT IN ('Completed','Skipped') THEN 1 ELSE 0 END
-              ELSE 1                                                                                 -- control requests
+              WHEN @MessageType = 'HandoffFailedRequest' AND @Status = 'Pending' THEN                -- a late one gets no answer that would settle the row again
+                   CASE WHEN target.Status NOT IN ('Completed','Skipped','Failed','DeadLettered','Unsupported') THEN 1 ELSE 0 END
+              ELSE 1                                                                                 -- other control requests
             END = 1
         )
 ) THEN UPDATE SET

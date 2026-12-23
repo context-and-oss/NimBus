@@ -135,6 +135,7 @@ What it refuses:
 | `EventRequest`, `DeferralResponse` (a request-stage write) | terminal, or written by a control request or a handoff park |
 | `PendingHandoffResponse` (a handoff park) | `Completed` or `Skipped` |
 | `ResubmissionRequest`, `SkipRequest`, `RetryRequest`, `ContinuationRequest`, `HandoffCompletedRequest`, `HandoffFailedRequest` (control requests) | one whose `ParentMessageId` is this message's own id — the row already holds this message's outcome |
+| `HandoffFailedRequest`, in addition | terminal — the endpoint does not answer a failure for an event that no longer blocks its session, so nothing would settle the row again |
 
 A terminal response — an `ErrorResponse`, `ResolutionResponse`, `SkipResponse` or
 `UnsupportedResponse` that leaves the row terminal — is refused when the row has
