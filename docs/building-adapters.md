@@ -129,11 +129,18 @@ shows least applies.
   On a list class the mark covers what its elements leave unmarked.
 - **Mark a member** and all of its value is sensitive, whatever is inside.
 - **Mark the member itself when its type does not describe the content**: `object`, `JObject`,
-  `Dictionary<string, object>`, a base class or interface whose implementations add properties, or a
-  type with a converter that writes another structure. NimBus reads marks from the declared type
-  only, so a mark on the class of the value at run time does not count.
+  `Dictionary<string, object>`, or a base class or interface whose implementations add or rename
+  properties. NimBus reads marks from the declared type only, so a mark on the class of the value at
+  run time does not count.
+- **What a converter writes is masked as a whole** when a marked property can be reached from the type
+  it converts, since NimBus cannot tell which part holds the value. The same goes for a class that
+  implements `ISerializable`. Mark the class itself to choose another `Mode`.
 - **Never use a personal identifier as a dictionary key.** Keys are not masked, not even in a member
   marked `[Sensitive]`. Use a list of entries with a marked property instead.
+
+A payload that NimBus cannot read in full is withheld as a whole: one that is not JSON or is nested more
+than 64 levels deep, one that has the same name twice in an object when its type has sensitive values, and
+one whose type is so ambiguous that reading it takes too much work.
 
 A masked payload also holds `"$piiMasked": true`. Someone without the PII Reader role who resubmits it
 with changes in the WebApp must enter the real value for every masked one and delete that line; while
