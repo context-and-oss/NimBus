@@ -93,6 +93,44 @@ public sealed class AccountCreated : Event
 }
 ```
 
+### Sensitive data in an event
+
+Mark a property that carries personal data with `[Sensitive]`. Without the PII Reader role, the
+WebApp masks its value in payloads and replaces it in error text, stack traces and logs; approval
+texts and failure evidence have it replaced for everyone. The attribute's `Mode` sets how a payload
+shows it: `Redact` (`***`, the default), `PartialReveal` (the last `Reveal` characters) or `Hash`.
+
+```csharp
+using NimBus.Core.Messages.PII;
+
+public sealed class ContactPerson
+{
+    [Sensitive]
+    public required string Email { get; init; }
+    public string? Department { get; init; }
+}
+
+public sealed class AccountContactsChanged : Event
+{
+    public required string AccountId { get; init; }
+    public Dictionary<string, ContactPerson> ContactsByRole { get; init; } = [];
+}
+```
+
+NimBus follows the declared types to the marked properties: nested objects, records, structs and
+nullable structs, tuples, arrays and lists, dictionaries, and any nesting of these. In the example
+every `Email` is masked and every `Department` stays readable. A payload name is matched by its
+`[JsonProperty]` name or its property name, in any casing.
+
+- **Mark a class** and every value in it is sensitive. A property's own mark wins over its class's.
+- **Mark a member** and all of its value is sensitive, whatever is inside.
+- **Mark the member itself when its type does not describe the content**: `object`, `JObject`,
+  `Dictionary<string, object>`, a base class or interface whose implementations add properties, or a
+  type with a converter that writes another structure. NimBus reads marks from the declared type
+  only, so a mark on the class of the value at run time does not count.
+- **Never use a personal identifier as a dictionary key.** Keys are not masked, not even in a member
+  marked `[Sensitive]`. Use a list of entries with a marked property instead.
+
 ## Common bootstrap
 
 Most adapters start by creating a host and registering an Azure
