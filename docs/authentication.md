@@ -316,6 +316,15 @@ Entra object IDs. Grants are stored in the message store (Cosmos
 container `accesscontrol` / SQL table `AccessControl`) and take effect
 immediately on the mutating instance (≤45s elsewhere).
 
+Searching an endpoint's events by payload text requires PII Reader, unless every event contract the
+endpoint receives is verified to have no `[Sensitive]` member. A sensitive member counts even when it
+is no longer serialized (for example `[JsonIgnore]`), because older payloads can hold it. A contract
+that can't be verified, such as one with an `object` member, requires PII Reader too.
+
+To retire a sensitive member of an event class, keep it public with `[Sensitive]` and stop serializing
+it (`[JsonIgnore]` from `Newtonsoft.Json`) for as long as stored payloads can hold it: a member that
+is removed or made non-public is no longer masked in them.
+
 Error text, stack traces and log lines can quote a payload. Without PII Reader, the values of the
 event's `[Sensitive]` fields are replaced by `***` in them, credential-shaped values are redacted
 and file paths in a stack trace are cut to the file name. The values are read from the event's stored
