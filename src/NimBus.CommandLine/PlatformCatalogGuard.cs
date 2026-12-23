@@ -30,39 +30,58 @@ internal static class PlatformCatalogGuard
 
     /// <summary>
     /// Pre-bootstrap check for <c>nb setup</c>: runs right after login and before provider
-    /// registration. Resolves the target WebApp name (including any recorded postfix) and refuses
-    /// when a custom catalog is live or the state cannot be established.
+    /// registration. Resolves the target WebApp name (including any recorded postfix), refuses
+    /// when a custom catalog is live or the state cannot be established, and on an explicit
+    /// reset discovers the exact setting spellings to delete so the later app step does not
+    /// query Azure again.
     /// </summary>
-    public static async Task EnsureSetupAllowedAsync(
+    public static async Task<PrecheckedPlatformCatalog> EnsureSetupAllowedAsync(
         IAzureCliRunner az,
         string solutionId,
         string environment,
         string resourceGroupName,
         string? explicitPostfix,
+        bool useBuiltInCatalog,
         CancellationToken cancellationToken)
     {
+        var rgAction = useBuiltInCatalog
+            ? $"read resource group '{resourceGroupName}' to discover its WebApp's platform catalog settings"
+            : $"read resource group '{resourceGroupName}' to check whether its WebApp uses a custom platform catalog";
         var rgResult = await az.TryRunAsync(
             ["group", "show", "--name", resourceGroupName, "--query", "{id:id, location:location, tags:tags}", "--output", "json"],
             cancellationToken).ConfigureAwait(false);
         if (!rgResult.Succeeded)
         {
-            if (IsResourceGroupMissing(rgResult.StandardError, resourceGroupName)) return;
+            if (IsResourceGroupMissing(rgResult.StandardError, resourceGroupName))
+            {
+                var fallbackNames = NamingConventions.Build(solutionId, environment, serviceBusNamespaceName: null, ResourceNaming.NormalizePostfix(explicitPostfix));
+                return new PrecheckedPlatformCatalog(fallbackNames.WebAppName, Array.Empty<string>());
+            }
 
             var problem = LiveEnvironment.FailureOf(rgResult, $"resource group '{resourceGroupName}'");
-            throw new CommandException(BuildUnreadableMessage($"read resource group '{resourceGroupName}' to check whether its WebApp uses a custom platform catalog", problem, supportsAssembly: true, useBuiltInCatalog: false));
+            throw new CommandException(BuildUnreadableMessage(rgAction, problem, supportsAssembly: true, useBuiltInCatalog));
         }
 
         var rgInfo = LiveEnvironment.Parse(rgResult.StandardOutput, ResourceGroupTags.Parse);
         if (rgInfo is null)
         {
             var problem = LiveEnvironment.UnexpectedAnswer($"resource group '{resourceGroupName}'");
-            throw new CommandException(BuildUnreadableMessage($"read resource group '{resourceGroupName}' to check whether its WebApp uses a custom platform catalog", problem, supportsAssembly: true, useBuiltInCatalog: false));
+            throw new CommandException(BuildUnreadableMessage(rgAction, problem, supportsAssembly: true, useBuiltInCatalog));
         }
 
         var postfix = ResourceNaming.ResolvePostfix(explicitPostfix, rgInfo.Tags, resourceGroupName);
         var names = NamingConventions.Build(solutionId, environment, serviceBusNamespaceName: null, postfix);
 
-        await EnsureDeploymentAllowedAsync(az, rgInfo.Id, resourceGroupName, names.WebAppName, useBuiltInCatalog: false, supportsAssembly: true, cancellationToken).ConfigureAwait(false);
+        var settingsToDelete = await EnsureDeploymentAllowedAsync(
+            az,
+            rgInfo.Id,
+            resourceGroupName,
+            names.WebAppName,
+            useBuiltInCatalog,
+            supportsAssembly: true,
+            cancellationToken).ConfigureAwait(false);
+
+        return new PrecheckedPlatformCatalog(names.WebAppName, settingsToDelete);
     }
 
     /// <summary>
@@ -189,8 +208,10 @@ internal static class PlatformCatalogGuard
         foreach (var item in root.EnumerateArray())
         {
             var name = LiveEnvironment.StringOf(item, "name");
+            if (name is null || !expected.Contains(name)) return null;
+
             var value = LiveEnvironment.StringOf(item, "value");
-            if (name is null || value is null || !expected.Contains(name) || !values.TryAdd(name, value)) return null;
+            if (value is null || !values.TryAdd(name, value)) return null;
         }
 
         return values.Count == expectedKeys.Length ? values : null;

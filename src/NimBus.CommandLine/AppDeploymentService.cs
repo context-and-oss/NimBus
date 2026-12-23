@@ -43,17 +43,22 @@ internal sealed class AppDeploymentService
 
         // Refuse before DNS preflight, artifact retrieval, or touching the Resolver when a
         // WebApp deployment without a custom catalog would replace an installation's own one.
+        // When nb setup already ran the guard for this exact WebApp before changing Azure,
+        // reuse its result instead of reading a second time.
         IReadOnlyList<string> settingsToDelete = Array.Empty<string>();
         if (deployWebApp && _platformPackage is null)
         {
-            settingsToDelete = await PlatformCatalogGuard.EnsureDeploymentAllowedAsync(
-                _az,
-                resourceGroupId,
-                options.ResourceGroupName,
-                names.WebAppName,
-                options.UseBuiltInCatalog,
-                supportsAssembly: false,
-                cancellationToken).ConfigureAwait(false);
+            settingsToDelete = options.PrecheckedCatalog is { } prechecked
+                && string.Equals(prechecked.WebAppName, names.WebAppName, StringComparison.OrdinalIgnoreCase)
+                ? prechecked.SettingsToDelete
+                : await PlatformCatalogGuard.EnsureDeploymentAllowedAsync(
+                    _az,
+                    resourceGroupId,
+                    options.ResourceGroupName,
+                    names.WebAppName,
+                    options.UseBuiltInCatalog,
+                    supportsAssembly: false,
+                    cancellationToken).ConfigureAwait(false);
         }
 
         // Deployments go through each app's Kudu/scm site, which a private deployment only
@@ -191,16 +196,15 @@ internal sealed class AppDeploymentService
                 return;
             }
 
-            var deleteArgs = new List<string>(8 + settingsToDelete.Count)
-            {
+            string[] deleteArgs =
+            [
                 "webapp", "config", "appsettings", "delete",
                 "--resource-group", options.ResourceGroupName,
                 "--name", names.WebAppName,
                 "--setting-names",
-            };
-            deleteArgs.AddRange(settingsToDelete);
-            deleteArgs.Add("--output");
-            deleteArgs.Add("none");
+                .. settingsToDelete,
+                "--output", "none",
+            ];
 
             await _az.EnsureSuccessAsync(
                 deleteArgs,

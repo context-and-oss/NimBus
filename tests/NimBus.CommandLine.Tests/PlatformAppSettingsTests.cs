@@ -29,7 +29,14 @@ public sealed class PlatformAppSettingsTests
     [TestMethod]
     public async Task DeployingWithoutAPlatformPackage_WhenNoCustomCatalogIsLive_DeploysAndDeletesNothing()
     {
-        var az = new FakeAppDeploymentCli();
+        var az = new FakeAppDeploymentCli
+        {
+            Settings =
+            [
+                ("AzureAd__ClientSecret", "super-secret"),
+                ("NimBus:PlatformType", "Ignored.ColonPlatform"),
+            ],
+        };
         var service = new AppDeploymentService(az, new StubArtifacts(), platformPackage: null);
 
         await service.DeployAsync(Options, CancellationToken.None);
@@ -37,6 +44,7 @@ public sealed class PlatformAppSettingsTests
         Assert.Contains(call => call.StartsWith("webapp deploy", StringComparison.Ordinal), az.Calls);
         Assert.DoesNotContain(call => call.Contains("appsettings delete", StringComparison.Ordinal), az.Calls);
         Assert.DoesNotContain(call => call.Contains("appsettings set", StringComparison.Ordinal), az.Calls);
+        CollectionAssert.AreEqual(new[] { LiveEnvironment.NamesQuery }, az.SettingsListQueries.ToList());
     }
 
     [TestMethod]
@@ -46,6 +54,8 @@ public sealed class PlatformAppSettingsTests
         {
             Settings =
             [
+                ("AzureAd__ClientSecret", "super-secret"),
+                ("NimBus:PlatformType", "Ignored.ColonPlatform"),
                 ("NimBus__PlatformType", "Acme.Contracts.AcmePlatform"),
                 ("NimBus__PlatformAssembly", "Acme.Contracts.dll"),
             ],
@@ -68,6 +78,15 @@ public sealed class PlatformAppSettingsTests
         Assert.Contains("--use-built-in-catalog", ex.Message, StringComparison.Ordinal);
         Assert.Contains("masking", ex.Message, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("--assembly", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("super-secret", ex.Message, StringComparison.Ordinal);
+
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                LiveEnvironment.NamesQuery,
+                "[?name=='NimBus__PlatformType' || name=='NimBus__PlatformAssembly'].{name:name, value:value}",
+            },
+            az.SettingsListQueries.ToList());
 
         Assert.AreEqual(0, artifacts.CallCount, "No artifact should be downloaded or built on refusal.");
         Assert.DoesNotContain(call => call.Contains("--query tags", StringComparison.Ordinal), az.Calls);
@@ -75,6 +94,36 @@ public sealed class PlatformAppSettingsTests
         Assert.DoesNotContain(call => call.StartsWith("functionapp", StringComparison.Ordinal), az.Calls);
         Assert.DoesNotContain(call => call.StartsWith("webapp deploy", StringComparison.Ordinal), az.Calls);
         Assert.DoesNotContain(call => call.Contains("appsettings delete", StringComparison.Ordinal), az.Calls);
+    }
+
+    [TestMethod]
+    public async Task DeployingWithoutAPlatformPackage_OnPrivateNetwork_RefusesBeforeDnsPreflight()
+    {
+        var dnsChecks = 0;
+        var az = new FakeAppDeploymentCli
+        {
+            ResourceGroupTagsJson = """{"nimbus-network-mode":"private"}""",
+            Settings = [("NimBus__PlatformType", "Acme.Contracts.AcmePlatform")],
+        };
+        var dnsCheck = new PrivateEndpointDnsCheck(
+            az,
+            resolve: (_, _) =>
+            {
+                dnsChecks++;
+                throw new InvalidOperationException("DNS preflight must not run when the catalog guard refuses.");
+            },
+            delay: (_, _) => Task.CompletedTask);
+        var artifacts = new StubArtifacts();
+        var service = new AppDeploymentService(az, artifacts, platformPackage: null, dnsCheck: dnsCheck);
+
+        var ex = await Assert.ThrowsExactlyAsync<CommandException>(
+            () => service.DeployAsync(Options with { Target = AppDeploymentTarget.All }, CancellationToken.None));
+
+        Assert.Contains("Refusing to deploy the built-in catalog", ex.Message, StringComparison.Ordinal);
+        Assert.AreEqual(0, dnsChecks);
+        Assert.AreEqual(0, artifacts.CallCount);
+        Assert.DoesNotContain(call => call.Contains("--query tags", StringComparison.Ordinal), az.Calls);
+        Assert.DoesNotContain(call => call.StartsWith("network private-endpoint", StringComparison.Ordinal), az.Calls);
     }
 
     [TestMethod]
@@ -91,6 +140,13 @@ public sealed class PlatformAppSettingsTests
 
         Assert.Contains("Acme.Contracts.AcmePlatform", ex.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("NimBus__PlatformAssembly=", ex.Message, StringComparison.Ordinal);
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                LiveEnvironment.NamesQuery,
+                "[?name=='NimBus__PlatformType'].{name:name, value:value}",
+            },
+            az.SettingsListQueries.ToList());
         Assert.DoesNotContain(call => call.StartsWith("webapp deploy", StringComparison.Ordinal), az.Calls);
     }
 
@@ -184,15 +240,16 @@ public sealed class PlatformAppSettingsTests
     }
 
     [TestMethod]
-    public async Task DeployingWithUseBuiltInCatalog_WhenOwnCatalogIsLive_DeploysClearsSettingsAndLogsIt()
+    public async Task DeployingWithUseBuiltInCatalog_WhenOwnCatalogIsLive_QueriesNamesOnlyAndDeletesExactCatalogKeysOnly()
     {
         var az = new FakeAppDeploymentCli
         {
             Settings =
             [
+                ("AzureAd__ClientSecret", "super-secret"),
+                ("NimBus:PlatformType", "Ignored.ColonPlatform"),
                 ("NimBus__PlatformType", "Acme.Contracts.AcmePlatform"),
                 ("NimBus__PlatformAssembly", "Acme.Contracts.dll"),
-                ("AzureAd__ClientSecret", "super-secret"),
             ],
         };
         var service = new AppDeploymentService(az, new StubArtifacts(), platformPackage: null);
@@ -201,14 +258,25 @@ public sealed class PlatformAppSettingsTests
             service.DeployAsync(Options with { UseBuiltInCatalog = true }, CancellationToken.None));
 
         Assert.Contains(call => call.StartsWith("webapp deploy", StringComparison.Ordinal), az.Calls);
-        var deleteCall = Assert.ContainsSingle(call => call.Contains("appsettings delete", StringComparison.Ordinal), az.Calls);
-        Assert.Contains("NimBus__PlatformType", deleteCall, StringComparison.Ordinal);
-        Assert.Contains("NimBus__PlatformAssembly", deleteCall, StringComparison.Ordinal);
-        // Reset discovers spellings by name only and never queries setting values.
-        Assert.DoesNotContain(call => call.Contains("[?name==", StringComparison.Ordinal), az.Calls);
+        CollectionAssert.AreEqual(new[] { LiveEnvironment.NamesQuery }, az.SettingsListQueries.ToList());
+
+        var deleteArgs = Assert.ContainsSingle(cmd => cmd is ["webapp", "config", "appsettings", "delete", ..], az.Commands);
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                "webapp", "config", "appsettings", "delete",
+                "--resource-group", DefaultResourceGroup,
+                "--name", DefaultWebApp,
+                "--setting-names", "NimBus__PlatformType", "NimBus__PlatformAssembly",
+                "--output", "none",
+            },
+            deleteArgs.ToList());
+
         Assert.Contains("built-in catalog", output, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("NimBus__PlatformType", output, StringComparison.Ordinal);
         Assert.Contains("NimBus__PlatformAssembly", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("AzureAd__ClientSecret", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("NimBus:PlatformType", output, StringComparison.Ordinal);
     }
 
     [TestMethod]
@@ -218,6 +286,7 @@ public sealed class PlatformAppSettingsTests
         {
             Settings =
             [
+                ("AzureAd__ClientSecret", "super-secret"),
                 ("NIMBUS__PLATFORMTYPE", "Acme.Contracts.AcmePlatform"),
                 ("nimbus__platformtype", "Acme.Contracts.Other"),
                 ("nimbus__PlatformAssembly", "Acme.Contracts.dll"),
@@ -228,10 +297,17 @@ public sealed class PlatformAppSettingsTests
         var output = await CaptureConsoleOutAsync(() =>
             service.DeployAsync(Options with { UseBuiltInCatalog = true }, CancellationToken.None));
 
-        var deleteCall = Assert.ContainsSingle(call => call.Contains("appsettings delete", StringComparison.Ordinal), az.Calls);
-        Assert.Contains("NIMBUS__PLATFORMTYPE", deleteCall, StringComparison.Ordinal);
-        Assert.Contains("nimbus__platformtype", deleteCall, StringComparison.Ordinal);
-        Assert.Contains("nimbus__PlatformAssembly", deleteCall, StringComparison.Ordinal);
+        var deleteArgs = Assert.ContainsSingle(cmd => cmd is ["webapp", "config", "appsettings", "delete", ..], az.Commands);
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                "webapp", "config", "appsettings", "delete",
+                "--resource-group", DefaultResourceGroup,
+                "--name", DefaultWebApp,
+                "--setting-names", "NIMBUS__PLATFORMTYPE", "nimbus__platformtype", "nimbus__PlatformAssembly",
+                "--output", "none",
+            },
+            deleteArgs.ToList());
         Assert.Contains("NIMBUS__PLATFORMTYPE", output, StringComparison.Ordinal);
         Assert.Contains("nimbus__PlatformAssembly", output, StringComparison.Ordinal);
     }
@@ -264,14 +340,15 @@ public sealed class PlatformAppSettingsTests
     [DataRow("value-gone")]
     [DataRow("value-wrong-name")]
     [DataRow("value-duplicate-member")]
-    public async Task DeployingWithoutAPlatformPackage_WhenSettingsReadIsMalformedOrAmbiguous_StopsBeforeDeploying(string fault)
+    public async Task DeployingWithoutAPlatformPackage_WhenSettingsReadIsMalformedOrAmbiguous_StopsWithUnreadableDiagnostic(string fault)
     {
+        // Blank values in the fixture ensure accepting malformed data would otherwise allow deployment.
         var az = new FakeAppDeploymentCli
         {
             Settings =
             [
-                ("NimBus__PlatformType", "Acme.Contracts.AcmePlatform"),
-                ("NimBus__PlatformAssembly", "Acme.Contracts.dll"),
+                ("NimBus__PlatformType", string.Empty),
+                ("NimBus__PlatformAssembly", string.Empty),
             ],
             Fault = fault,
         };
@@ -281,6 +358,8 @@ public sealed class PlatformAppSettingsTests
         var ex = await Assert.ThrowsExactlyAsync<CommandException>(
             () => service.DeployAsync(Options with { Target = AppDeploymentTarget.All }, CancellationToken.None));
 
+        Assert.Contains($"Could not check whether '{DefaultWebApp}' uses a custom platform catalog", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Refusing to deploy", ex.Message, StringComparison.Ordinal);
         Assert.Contains("Nothing was deployed by this command", ex.Message, StringComparison.Ordinal);
         Assert.Contains("--platform-package", ex.Message, StringComparison.Ordinal);
         Assert.Contains("--use-built-in-catalog", ex.Message, StringComparison.Ordinal);
@@ -308,6 +387,7 @@ public sealed class PlatformAppSettingsTests
         var ex = await Assert.ThrowsExactlyAsync<CommandException>(
             () => service.DeployAsync(Options with { Target = AppDeploymentTarget.All }, CancellationToken.None));
 
+        Assert.Contains($"Could not check whether '{DefaultWebApp}' uses a custom platform catalog", ex.Message, StringComparison.Ordinal);
         Assert.Contains("Nothing was deployed by this command", ex.Message, StringComparison.Ordinal);
         Assert.Contains("--platform-package", ex.Message, StringComparison.Ordinal);
         Assert.Contains("--use-built-in-catalog", ex.Message, StringComparison.Ordinal);
@@ -329,6 +409,7 @@ public sealed class PlatformAppSettingsTests
         var ex = await Assert.ThrowsExactlyAsync<CommandException>(
             () => service.DeployAsync(Options, CancellationToken.None));
 
+        Assert.Contains($"Could not check whether '{DefaultWebApp}' uses a custom platform catalog", ex.Message, StringComparison.Ordinal);
         Assert.Contains("permission denied", ex.Message, StringComparison.Ordinal);
         Assert.Contains("exit code 1", ex.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("made-up-secret-value", ex.Message, StringComparison.Ordinal);
@@ -433,26 +514,121 @@ public sealed class PlatformAppSettingsTests
             ],
         };
 
-        var ex = await Assert.ThrowsExactlyAsync<CommandException>(() =>
-            SetupCommand.EnsureCatalogAndProvidersAsync(
-                az,
-                solutionId: "acme",
-                environment: "test",
-                resourceGroupName: DefaultResourceGroup,
-                resourceNamePostfix: null,
-                hasCustomCatalog: false,
-                useBuiltInCatalog: false,
-                storageProvider: StorageProviderChoice.Cosmos,
-                usesStarterNetwork: false,
-                explicitResolverPlan: null,
-                CancellationToken.None));
+        var ex = await Assert.ThrowsExactlyAsync<CommandException>(() => RunSetupPreflightAsync(az));
 
         Assert.Contains("Acme.Contracts.AcmePlatform", ex.Message, StringComparison.Ordinal);
         Assert.Contains("Acme.Contracts.dll", ex.Message, StringComparison.Ordinal);
         Assert.Contains("--assembly <PATH>", ex.Message, StringComparison.Ordinal);
         Assert.Contains("Nothing was deployed by this command", ex.Message, StringComparison.Ordinal);
+        Assert.AreEqual("account show", az.Calls[0]);
         Assert.DoesNotContain(call => call.StartsWith("provider ", StringComparison.Ordinal), az.Calls);
         Assert.DoesNotContain(call => call.StartsWith("group exists", StringComparison.Ordinal), az.Calls);
+    }
+
+    [TestMethod]
+    public async Task SetupPreBootstrapGuard_RunsOnceBeforeProvidersAndAppStepDoesNotReadAgain()
+    {
+        var az = new FakeAppDeploymentCli();
+
+        var prechecked = await RunSetupPreflightAsync(az);
+
+        Assert.IsNotNull(prechecked);
+        Assert.AreEqual(DefaultWebApp, prechecked.WebAppName);
+        Assert.IsEmpty(prechecked.SettingsToDelete);
+
+        // Exact order: login -> group show -> appsettings list -> provider list.
+        var loginIndex = az.Calls.FindIndex(c => c == "account show");
+        var settingsIndex = az.Calls.FindIndex(c => c.Contains("appsettings list", StringComparison.Ordinal));
+        var providerIndex = az.Calls.FindIndex(c => c.StartsWith("provider list", StringComparison.Ordinal));
+        Assert.IsTrue(loginIndex >= 0 && loginIndex < settingsIndex && settingsIndex < providerIndex, "Guard must run after login and before provider registration.");
+
+        // Simulate a transient failure later: the app step reuses the prechecked result and does not read again.
+        az.Fault = "settings-denied";
+        var service = new AppDeploymentService(az, new StubArtifacts(), platformPackage: null);
+        await service.DeployAsync(Options with { PrecheckedCatalog = prechecked }, CancellationToken.None);
+
+        Assert.AreEqual(1, az.Calls.Count(c => c.Contains("appsettings list", StringComparison.Ordinal)));
+        Assert.Contains(call => call.StartsWith("webapp deploy", StringComparison.Ordinal), az.Calls);
+        Assert.DoesNotContain(call => call.Contains("appsettings delete", StringComparison.Ordinal), az.Calls);
+    }
+
+    [TestMethod]
+    public async Task SetupPreBootstrapGuard_WithUseBuiltInCatalog_DiscoversBeforeProvidersAndAppStepDeletesWithoutReReading()
+    {
+        var az = new FakeAppDeploymentCli
+        {
+            Settings =
+            [
+                ("AzureAd__ClientSecret", "super-secret"),
+                ("NIMBUS__PLATFORMTYPE", "Acme.Contracts.AcmePlatform"),
+                ("nimbus__platformassembly", "Acme.Contracts.dll"),
+            ],
+        };
+
+        var prechecked = await RunSetupPreflightAsync(az, useBuiltInCatalog: true);
+
+        Assert.IsNotNull(prechecked);
+        CollectionAssert.AreEqual(new[] { "NIMBUS__PLATFORMTYPE", "nimbus__platformassembly" }, prechecked.SettingsToDelete.ToList());
+        var settingsIndex = az.Calls.FindIndex(c => c.Contains("appsettings list", StringComparison.Ordinal));
+        var providerIndex = az.Calls.FindIndex(c => c.StartsWith("provider list", StringComparison.Ordinal));
+        Assert.IsTrue(settingsIndex > 0 && settingsIndex < providerIndex, "Reset discovery must run before provider registration.");
+        CollectionAssert.AreEqual(new[] { LiveEnvironment.NamesQuery }, az.SettingsListQueries.ToList());
+
+        // App step reuses discovered spellings and never queries appsettings list again.
+        az.Fault = "settings-denied";
+        var service = new AppDeploymentService(az, new StubArtifacts(), platformPackage: null);
+        await service.DeployAsync(Options with { UseBuiltInCatalog = true, PrecheckedCatalog = prechecked }, CancellationToken.None);
+
+        Assert.AreEqual(1, az.Calls.Count(c => c.Contains("appsettings list", StringComparison.Ordinal)));
+        var deleteArgs = Assert.ContainsSingle(cmd => cmd is ["webapp", "config", "appsettings", "delete", ..], az.Commands);
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                "webapp", "config", "appsettings", "delete",
+                "--resource-group", DefaultResourceGroup,
+                "--name", DefaultWebApp,
+                "--setting-names", "NIMBUS__PLATFORMTYPE", "nimbus__platformassembly",
+                "--output", "none",
+            },
+            deleteArgs.ToList());
+    }
+
+    [TestMethod]
+    public async Task SetupPreBootstrapGuard_WithUseBuiltInCatalog_WhenDiscoveryFails_StopsBeforeProviderRegistration()
+    {
+        var az = new FakeAppDeploymentCli { Fault = "settings-denied" };
+
+        var ex = await Assert.ThrowsExactlyAsync<CommandException>(() => RunSetupPreflightAsync(az, useBuiltInCatalog: true));
+
+        Assert.Contains("Could not read the platform catalog settings", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("Nothing was deployed by this command", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(call => call.StartsWith("provider ", StringComparison.Ordinal), az.Calls);
+    }
+
+    [TestMethod]
+    [DataRow("package")]
+    [DataRow("assembly")]
+    public async Task SetupPreBootstrapGuard_WithSuppliedCatalog_BypassesGuardBeforeAndDuringAppStep(string source)
+    {
+        var az = new FakeAppDeploymentCli
+        {
+            Settings = [("NimBus__PlatformType", "Acme.Contracts.AcmePlatform")],
+        };
+
+        var prechecked = await RunSetupPreflightAsync(az, hasCustomCatalog: true);
+
+        Assert.IsNull(prechecked);
+        Assert.DoesNotContain(call => call.Contains("appsettings list", StringComparison.Ordinal), az.Calls);
+        Assert.Contains(call => call.StartsWith("provider list", StringComparison.Ordinal), az.Calls);
+
+        var assemblyPath = typeof(PlatformAppSettingsTests).Assembly.Location;
+        var platformPackage = PlatformPackage.FromAssembly(assemblyPath, nameof(PublicLoaderTestPlatform));
+        var service = new AppDeploymentService(az, new StubArtifacts(createValidZip: true), platformPackage);
+        await service.DeployAsync(Options, CancellationToken.None);
+
+        Assert.DoesNotContain(call => call.Contains("appsettings list", StringComparison.Ordinal), az.Calls);
+        Assert.Contains(call => call.Contains("appsettings set", StringComparison.Ordinal), az.Calls);
+        Assert.IsNotNull(source);
     }
 
     [TestMethod]
@@ -463,19 +639,11 @@ public sealed class PlatformAppSettingsTests
     {
         var az = new FakeAppDeploymentCli { Fault = fault };
 
-        await SetupCommand.EnsureCatalogAndProvidersAsync(
-            az,
-            solutionId: "acme",
-            environment: "test",
-            resourceGroupName: DefaultResourceGroup,
-            resourceNamePostfix: null,
-            hasCustomCatalog: false,
-            useBuiltInCatalog: false,
-            storageProvider: StorageProviderChoice.Cosmos,
-            usesStarterNetwork: false,
-            explicitResolverPlan: null,
-            CancellationToken.None);
+        var prechecked = await RunSetupPreflightAsync(az);
 
+        Assert.IsNotNull(prechecked);
+        Assert.AreEqual(DefaultWebApp, prechecked.WebAppName);
+        Assert.IsEmpty(prechecked.SettingsToDelete);
         Assert.Contains(call => call.StartsWith("provider list", StringComparison.Ordinal), az.Calls);
     }
 
@@ -493,20 +661,9 @@ public sealed class PlatformAppSettingsTests
                 : null,
         };
 
-        var ex = await Assert.ThrowsExactlyAsync<CommandException>(() =>
-            SetupCommand.EnsureCatalogAndProvidersAsync(
-                az,
-                solutionId: "acme",
-                environment: "test",
-                resourceGroupName: DefaultResourceGroup,
-                resourceNamePostfix: null,
-                hasCustomCatalog: false,
-                useBuiltInCatalog: false,
-                storageProvider: StorageProviderChoice.Cosmos,
-                usesStarterNetwork: false,
-                explicitResolverPlan: null,
-                CancellationToken.None));
+        var ex = await Assert.ThrowsExactlyAsync<CommandException>(() => RunSetupPreflightAsync(az));
 
+        Assert.Contains($"Could not read resource group '{DefaultResourceGroup}'", ex.Message, StringComparison.Ordinal);
         Assert.Contains("Nothing was deployed by this command", ex.Message, StringComparison.Ordinal);
         Assert.Contains("--platform-package", ex.Message, StringComparison.Ordinal);
         Assert.Contains("--assembly", ex.Message, StringComparison.Ordinal);
@@ -525,19 +682,7 @@ public sealed class PlatformAppSettingsTests
             Settings = [("NimBus__PlatformType", "Acme.Contracts.AcmePlatform")],
         };
 
-        var ex = await Assert.ThrowsExactlyAsync<CommandException>(() =>
-            SetupCommand.EnsureCatalogAndProvidersAsync(
-                az,
-                solutionId: "acme",
-                environment: "test",
-                resourceGroupName: DefaultResourceGroup,
-                resourceNamePostfix: null,
-                hasCustomCatalog: false,
-                useBuiltInCatalog: false,
-                storageProvider: StorageProviderChoice.Cosmos,
-                usesStarterNetwork: false,
-                explicitResolverPlan: null,
-                CancellationToken.None));
+        var ex = await Assert.ThrowsExactlyAsync<CommandException>(() => RunSetupPreflightAsync(az));
 
         Assert.Contains("webapp-acme-test-management-avk", ex.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(call => call.StartsWith("provider ", StringComparison.Ordinal), az.Calls);
@@ -558,6 +703,24 @@ public sealed class PlatformAppSettingsTests
 
         Assert.Contains("--use-built-in-catalog", ex.Message, StringComparison.Ordinal);
     }
+
+    private static Task<PrecheckedPlatformCatalog?> RunSetupPreflightAsync(
+        IAzureCliRunner az,
+        bool hasCustomCatalog = false,
+        bool useBuiltInCatalog = false,
+        string? resourceNamePostfix = null) =>
+        SetupCommand.EnsureCatalogAndProvidersAsync(
+            az,
+            solutionId: "acme",
+            environment: "test",
+            resourceGroupName: DefaultResourceGroup,
+            resourceNamePostfix: resourceNamePostfix,
+            hasCustomCatalog: hasCustomCatalog,
+            useBuiltInCatalog: useBuiltInCatalog,
+            storageProvider: StorageProviderChoice.Cosmos,
+            usesStarterNetwork: false,
+            explicitResolverPlan: null,
+            CancellationToken.None);
 
     private static async Task<string> CaptureConsoleOutAsync(Func<Task> action)
     {
@@ -628,6 +791,13 @@ public sealed class PlatformAppSettingsTests
     {
         public List<string> Calls { get; } = new();
 
+        public List<IReadOnlyList<string>> Commands { get; } = new();
+
+        public IEnumerable<string> SettingsListQueries =>
+            Commands
+                .Where(c => c is ["webapp", "config", "appsettings", "list", ..])
+                .Select(c => c[Array.IndexOf(c.ToArray(), "--query") + 1]);
+
         public bool SiteExists { get; set; } = true;
 
         public bool WebProviderUnregistered { get; set; }
@@ -642,32 +812,36 @@ public sealed class PlatformAppSettingsTests
 
         public string? StandardError { get; set; }
 
-        public Task EnsureLoggedInAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task EnsureLoggedInAsync(CancellationToken cancellationToken)
+        {
+            Record(["account", "show"]);
+            return Task.CompletedTask;
+        }
 
         public Task EnsureExtensionAsync(string extensionName, CancellationToken cancellationToken) => Task.CompletedTask;
 
         public Task EnsureSuccessAsync(IReadOnlyList<string> arguments, CancellationToken cancellationToken, string failureMessage)
         {
-            Calls.Add(string.Join(' ', arguments));
+            Record(arguments);
             return Task.CompletedTask;
         }
 
         public Task EnsureSuccessAsync(IReadOnlyList<string> arguments, string? workingDirectory, CancellationToken cancellationToken, string failureMessage)
         {
-            Calls.Add(string.Join(' ', arguments));
+            Record(arguments);
             return Task.CompletedTask;
         }
 
         public Task<string> CaptureValueAsync(IReadOnlyList<string> arguments, CancellationToken cancellationToken, string failureMessage)
         {
-            Calls.Add(string.Join(' ', arguments));
+            Record(arguments);
             // Plan tier lookup: anything that is not Flex keeps the deployment path simple.
             return Task.FromResult("Basic");
         }
 
         public Task<JsonDocument> CaptureJsonAsync(IReadOnlyList<string> arguments, CancellationToken cancellationToken, string failureMessage)
         {
-            Calls.Add(string.Join(' ', arguments));
+            Record(arguments);
             if (arguments.Contains("group", StringComparer.Ordinal))
             {
                 return Task.FromResult(JsonDocument.Parse(
@@ -679,10 +853,16 @@ public sealed class PlatformAppSettingsTests
 
         public Task<ProcessResult> TryRunAsync(IReadOnlyList<string> arguments, CancellationToken cancellationToken)
         {
-            Calls.Add(string.Join(' ', arguments));
+            Record(arguments);
 
             if (arguments is ["group", "show", ..])
             {
+                var queryIndex = Array.IndexOf(arguments.ToArray(), "--query");
+                if (queryIndex >= 0 && arguments[queryIndex + 1] == "tags")
+                {
+                    return Task.FromResult(new ProcessResult(0, ResourceGroupTagsJson, string.Empty));
+                }
+
                 return Task.FromResult(HandleGroupShow());
             }
 
@@ -704,6 +884,13 @@ public sealed class PlatformAppSettingsTests
             }
 
             return Task.FromResult(new ProcessResult(0, string.Empty, string.Empty));
+        }
+
+        private void Record(IReadOnlyList<string> arguments)
+        {
+            var copy = arguments.ToArray();
+            Commands.Add(copy);
+            Calls.Add(string.Join(' ', copy));
         }
 
         private ProcessResult HandleGroupShow() => Fault switch
@@ -759,10 +946,10 @@ public sealed class PlatformAppSettingsTests
 
             return Fault switch
             {
-                "value-null" => new ProcessResult(0, """[{"name":"NimBus__PlatformType","value":null},{"name":"NimBus__PlatformAssembly","value":"Acme.Contracts.dll"}]""", string.Empty),
+                "value-null" => new ProcessResult(0, """[{"name":"NimBus__PlatformType","value":null},{"name":"NimBus__PlatformAssembly","value":""}]""", string.Empty),
                 "value-gone" => new ProcessResult(0, "[]", string.Empty),
-                "value-wrong-name" => new ProcessResult(0, """[{"name":"Other","value":"x"},{"name":"NimBus__PlatformAssembly","value":"Acme.Contracts.dll"}]""", string.Empty),
-                "value-duplicate-member" => new ProcessResult(0, """[{"name":"NimBus__PlatformType","value":"a","value":"b"},{"name":"NimBus__PlatformAssembly","value":"Acme.Contracts.dll"}]""", string.Empty),
+                "value-wrong-name" => new ProcessResult(0, """[{"name":"Other","value":""},{"name":"NimBus__PlatformAssembly","value":""}]""", string.Empty),
+                "value-duplicate-member" => new ProcessResult(0, """[{"name":"NimBus__PlatformType","value":"","value":""},{"name":"NimBus__PlatformAssembly","value":""}]""", string.Empty),
                 _ => new ProcessResult(
                     0,
                     JsonSerializer.Serialize(
