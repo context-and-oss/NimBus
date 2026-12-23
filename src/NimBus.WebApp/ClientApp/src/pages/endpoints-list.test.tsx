@@ -436,6 +436,19 @@ describe("EndpointsList when the endpoints cannot be read", () => {
     expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep1");
   });
 
+  it.each([[""], [5]])(
+    "treats a list of endpoints with the invalid id %j as an error",
+    async (id) => {
+      mocks.statusCountFails.current = true;
+      mocks.catalog.current = ["ep1", id] as never;
+
+      renderList();
+
+      expect(await screen.findByRole("alert")).toBeDefined();
+      expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep1");
+    },
+  );
+
   it("shows the error again when the retry fails too", async () => {
     mocks.statusCountFails.current = true;
     mocks.catalogFails.current = true;

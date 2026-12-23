@@ -10,7 +10,10 @@ import {
 import { MemoryRouter } from "react-router-dom";
 import { ToastProvider } from "components/ui";
 import { invalidateAccess } from "hooks/use-access";
-import { resetEndpointStatusStoreForTests } from "lib/endpoint-status-store";
+import {
+  getCachedEndpointStatusCounts,
+  resetEndpointStatusStoreForTests,
+} from "lib/endpoint-status-store";
 import EndpointsList from "./endpoints-list";
 
 // These tests use the real table and its real checkboxes. Every request for
@@ -30,7 +33,7 @@ type Held = {
 let reveals: Held[];
 let rowReads: Held[];
 let toggles: Held[];
-let disabled: string[];
+let disabled: string[] = [];
 
 const row = (id: string, failedCount: number) => ({
   endpointId: id,
@@ -374,6 +377,21 @@ describe("EndpointsList when requests for one endpoint overlap", () => {
     await settle(() => rowReads[0].answer({ Beta: 1 }));
 
     expect(failed("Beta")).toBe("8");
+  });
+
+  it.each([
+    ["names another endpoint", row("Alpha", 1)],
+    ["names no endpoint", { failedCount: 1 }],
+  ])("treats a row's own answer that %s as a failed read", async (_, answer) => {
+    await switchOnBeta();
+    await settle(() => toggles[0].send("ok"));
+    const shared = getCachedEndpointStatusCounts();
+
+    await settle(() => rowReads[0].send(answer));
+
+    expect(["Alpha", "Beta"].map(failed)).toEqual(["5", "6"]);
+    expect(getCachedEndpointStatusCounts()).toEqual(shared);
+    expect(screen.getByText(/the list could not be refreshed/)).toBeDefined();
   });
 
   it("does not let an older reveal replace a row's own newer answer", async () => {
