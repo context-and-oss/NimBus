@@ -19,7 +19,11 @@ based on what's configured:
 | **Local-dev bypass** | `EnableLocalDevAuthentication=true` AND the host is Development | One-keystroke local runs; never use in production |
 | **Username / password** ([`NimBus.Extensions.Identity`](sdk-api-reference.md#identity-extension)) | `NimBusIdentity:ConnectionString` is set | SQL-backed deployments where Entra registration isn't available, plus all local sign-in testing |
 | **Microsoft Entra ID** | `AzureAd:ClientId` is set | Organisations already on Entra; recommended default for production |
-| **Dual (Identity + Entra)** | Both Identity and Entra are configured | Migration windows where some users live in Identity and some in Entra |
+| **Dual (Identity + Entra)** | Both Identity and Entra are configured | Not usable for Entra users yet, see below |
+
+> **Use one mode.** With both Identity and Entra configured, sign-in with Microsoft does not work
+> yet: the password scheme is the default, and an Entra session is not accepted. Configure either
+> `NimBusIdentity:ConnectionString` or `AzureAd:ClientId`.
 
 The selection ladder lives in `Startup.cs:60–165`. The fallback redirect
 (`Startup.cs:400–412`) sends unauthenticated requests to
@@ -274,7 +278,9 @@ anonymous storage hook (`src/NimBus.WebApp/Csrf/`). Why it is built this way:
   with plain `AddControllers()`, where its services are not registered. The filter acts only on an
   unsafe method that carries a sign-in cookie.
 - **Cookie names come from each registered cookie scheme's options**, so ASP.NET Identity's
-  `NimBus.Identity` cookie and the Entra web app's chunked `.AspNetCore.Cookies` are both recognised.
+  `NimBus.Identity` cookie and the Entra web app's chunked `.AspNetCore.Cookies` both make a write
+  need the token. This check does not sign anyone in: see [the auth providers](#the-three-auth-providers)
+  for which sessions are accepted.
 - **The token cookie is issued on authenticated API `GET`s, not with `index.html`**, so it works under
   the Vite dev server, which serves the shell itself, and follows a change of user without a reload.
 - **CodeQL's `cs/web/missing-token-validation` alerts stay open by design.** The query recognises

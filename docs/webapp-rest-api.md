@@ -65,6 +65,9 @@ named `"Az"` inspects each request and forwards to the right handler:
 - Request carries the `NimBus.Identity` cookie → ASP.NET Identity scheme.
 - Otherwise → OpenID Connect challenge.
 
+With both modes configured, the limit described under
+[the auth providers](authentication.md#the-three-auth-providers) applies.
+
 ### 4. External — Entra ID bearer token
 
 External callers use the JWT bearer arm of the same scheme. Acquire an Entra
