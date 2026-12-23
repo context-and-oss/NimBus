@@ -44,21 +44,31 @@ public class StarterNetworkRecordedSubnetsTests
     [TestMethod]
     [DataRow(SqlDeploymentFake.ResolverSubnet, StarterWebAppSubnet)]
     [DataRow(StarterResolverSubnet, SqlDeploymentFake.WebAppSubnet)]
-    [DataRow(null, SqlDeploymentFake.WebAppSubnet)]
-    public async Task CreateNetwork_refuses_when_one_recorded_subnet_is_not_the_starter_networks(string? resolverSubnet, string webAppSubnet)
+    public async Task CreateNetwork_refuses_when_one_recorded_subnet_is_not_the_starter_networks(string resolverSubnet, string webAppSubnet)
     {
         var fake = StarterNetworkFake().WithPublicSubnetsRecorded();
+        fake.Tags[ResolverSubnetTag] = resolverSubnet;
         fake.Tags[WebAppSubnetTag] = webAppSubnet;
-        if (resolverSubnet is null)
-        {
-            fake.Tags.Remove(ResolverSubnetTag);
-        }
-        else
-        {
-            fake.Tags[ResolverSubnetTag] = resolverSubnet;
-        }
 
         await RefusedBeforeAnyChange(fake, CreateNetworkOptions());
+    }
+
+    [TestMethod]
+    [DataRow(ResolverSubnetTag, StarterResolverSubnet, WebAppSubnetTag)]
+    [DataRow(WebAppSubnetTag, StarterWebAppSubnet, ResolverSubnetTag)]
+    [DataRow(ResolverSubnetTag, SqlDeploymentFake.ResolverSubnet, WebAppSubnetTag)]
+    [DataRow(WebAppSubnetTag, SqlDeploymentFake.WebAppSubnet, ResolverSubnetTag)]
+    public async Task CreateNetwork_refuses_an_incomplete_record_and_names_the_missing_tag(string recordedTag, string recordedSubnet, string missingTag)
+    {
+        var fake = StarterNetworkFake().WithPublicSubnetsRecorded();
+        fake.Tags[recordedTag] = recordedSubnet;
+        fake.Tags.Remove(missingTag);
+
+        var error = await RefusedBeforeAnyChange(fake, CreateNetworkOptions());
+
+        Assert.Contains($"has the tag {recordedTag} ('{recordedSubnet}') but not {missingTag}", error.Message, StringComparison.Ordinal);
+        Assert.Contains("Restore the missing tag", error.Message, StringComparison.Ordinal);
+        Assert.Contains($"remove {recordedTag} too", error.Message, StringComparison.Ordinal);
     }
 
     [TestMethod]

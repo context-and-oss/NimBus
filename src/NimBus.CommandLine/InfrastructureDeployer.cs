@@ -2119,11 +2119,23 @@ internal sealed class InfrastructureDeployer
 
     /// <summary>
     /// Stops --create-network when the resource group records app subnets other than the starter
-    /// network's own. The core deployment points the SQL server's rules at the new subnets before
+    /// network's own, or only one subnet, which does not tell what the other app uses. The core deployment points the SQL server's rules at the new subnets before
     /// the WebApp joins them, so a silent switch could also cut the WebApp off from its database.
     /// </summary>
     private static void RefuseToReplaceRecordedSubnets((string? ResolverSubnetId, string? WebAppSubnetId) recorded, string resourceGroupId, string resourceGroupName, DeploymentNames names)
     {
+        if (recorded.ResolverSubnetId is null != recorded.WebAppSubnetId is null)
+        {
+            var (recordedTag, missingTag) = recorded.WebAppSubnetId is null
+                ? (NetworkIntent.ResolverSubnetTag, NetworkIntent.WebAppSubnetTag)
+                : (NetworkIntent.WebAppSubnetTag, NetworkIntent.ResolverSubnetTag);
+            throw new CommandException(
+                $"The resource group '{resourceGroupName}' has the tag {recordedTag} ('{recorded.ResolverSubnetId ?? recorded.WebAppSubnetId}') but not {missingTag}, " +
+                "so --create-network cannot tell which subnets the apps use, and nothing was deployed. " +
+                "Restore the missing tag with the id of that app's subnet. " +
+                $"Only to deploy the starter network as its template declares it and put both apps in it, remove {recordedTag} too.");
+        }
+
         // The subnet names deploy.network.bicep uses.
         var starterSubnets = $"{resourceGroupId}/providers/Microsoft.Network/virtualNetworks/{StarterVnetName(names)}/subnets/";
         var starterResolverSubnetId = starterSubnets + "snet-resolver";

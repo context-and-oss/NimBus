@@ -42,8 +42,8 @@ internal static class NetworkIntent
     public const int MaxTagValueLength = 256;
 
     private const string PrivateEndpointSubnetTag = "nimbus-network-pe-subnet";
-    private const string ResolverSubnetTag = "nimbus-network-resolver-subnet";
-    private const string WebAppSubnetTag = "nimbus-network-webapp-subnet";
+    public const string ResolverSubnetTag = "nimbus-network-resolver-subnet";
+    public const string WebAppSubnetTag = "nimbus-network-webapp-subnet";
     private const string DnsModeTag = "nimbus-network-dns";
     private const string DnsZoneScopeTag = "nimbus-network-dns-zone-scope";
     private const string DnsLinkVnetTagPrefix = "nimbus-network-dns-link-vnet-";
