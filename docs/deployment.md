@@ -430,11 +430,12 @@ production.
 | Demo endpoints Alice, Bob and Charlie in the endpoint lists, the Monitor and the MCP tools | `dev`, `sbdev`: listed | Not listed |
 | [Simulation](webapp-simulate.md#where-it-may-run) | `prod`, `production`, `prd`, `live`: always blocked | Allowed only when `NimBus:Simulation:AllowedEnvironments` lists it |
 | The CrmErpDemo load-test tool | `prod`, `production`, `prd`, `live`: refuses to run | Runs |
-| Role assignments a catalog declares with `AssignRole` | `SBDev`, `Dev`, `Test`, `UAT`, `Education`, `Stag`, `Prod`: selects the assignments for that environment | Selects none (`production` and `staging` match nothing) |
+| The Service Bus assignment script the WebApp generates for an endpoint | `SBDev`, `Dev`, `Test`, `UAT`, `Education`, `Stag`, `Prod`: covers the catalog's `AssignRole` entries for that environment | Covers none (`production` and `staging` match nothing) |
 
 A misspelled production value, such as `prodd`, still needs a site Owner to purge and still has
-alerts on. It loses the fixed block on simulation and load tests, and its role assignments
-match nothing. The value is also shown in the WebApp, the Monitor and the MCP results.
+alerts on. It loses the fixed block on simulation and load tests, and the generated assignment
+script covers no `AssignRole` entry. The endpoint Owner role those entries give in the WebApp does
+not depend on the value. The value is also shown in the WebApp, the Monitor and the MCP results.
 
 **Later runs.** `nb` reads the live setting before it deploys and prints the value it uses and
 where it comes from:
@@ -446,22 +447,28 @@ where it comes from:
   is `dev` or `development`. `--environment-setting dev` on an installation with another name
   therefore lasts one run; pass it on every run.
 - When `nb` cannot establish whether the WebApp exists or what its value is, it stops before it
-  deploys anything. Fix the cause, or state the value with `--environment-setting`.
+  deploys anything. Fix the cause, or state the value with `--environment-setting`. The message
+  names the kind of failure and the exit code of `az`, not its error text, which may quote app
+  settings.
+
+The two reads need `Microsoft.Web/sites/read`, `Microsoft.Web/sites/config/read` and
+`Microsoft.Web/sites/config/list/action` on the resource group. Contributor includes them; add
+them to a custom role that lacks them.
 
 `nb` releases without the option write the `--environment` value on every run. Update a pipeline
 that pins its `nb` version, as the generated ones do, before you set another value.
 
-**The first run that leaves a development value** changes the following. `nb` lists it before it
-deploys:
+**The first run that leaves a development value** (`dev` or `development`) changes the following.
+`nb` lists what applies before it deploys:
 
 - The WebApp restarts.
 - Purging an endpoint needs a site Owner.
-- The demo endpoints are no longer listed, and simulation is blocked unless
-  `AllowedEnvironments` lists the value (never for a production name).
+- Simulation is blocked unless `AllowedEnvironments` lists the value (never for a production name).
+- The demo endpoints are no longer listed, when the value was `dev` and the new one is not `sbdev`.
 - The two `ASPNETCORE_*` settings above are removed.
 - MCP action previews that are still open must be prepared again.
-- 15 [platform alert rules](slos.md#platform-alert-rules) are created, 13 with an external SQL
-  Server, and Azure bills them. Without `--monitor-action-group` or `--monitor-alert-email` they
+- 15 [platform alert rules](slos.md#platform-alert-rules) are on, 13 with an external SQL Server.
+  Those that do not exist yet are created, and Azure bills them. Without `--monitor-action-group` or `--monitor-alert-email` they
   notify nobody. `--monitor-alerts off` leaves them out when it is passed on this run and on
   every later one; passing it later does not delete rules that exist.
 
@@ -479,6 +486,9 @@ To read the value in force:
 az webapp config appsettings list --resource-group rg-nimbus-dev \
   --name webapp-nimbus-dev-management --query "[?name=='Environment'].value" -o tsv
 ```
+
+The query compares names with case; the WebApp does not. An empty answer can also mean that the
+setting was entered in another case, such as `ENVIRONMENT`. `nb` finds it in any case.
 
 ## Azure Monitor
 
