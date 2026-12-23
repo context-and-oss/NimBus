@@ -323,13 +323,22 @@ export default function FailedMessages() {
   const currentGroups =
     errorGroups?.groupsKey === groupsKey ? errorGroups.groups : undefined;
 
-  // A report waiting for its confirmation belongs to the search it was started from.
-  React.useEffect(() => setReportModal(undefined), [groupingKey]);
+  // A report waiting for its confirmation belongs to the results it was started from.
+  const reportKey = grouped ? groupsKey : groupingKey;
+  React.useEffect(() => setReportModal(undefined), [reportKey]);
+
+  // Counts the searches, so an action that fails later puts its rows back only into the list
+  // they came from.
+  const searchGeneration = React.useRef(0);
+  React.useEffect(() => {
+    searchGeneration.current += 1;
+  }, [key, windowKey]);
 
   // The chart and the view are refused separately, and clearing the error text can overtake the
   // second refusal: the first one already drops what an earlier search loaded.
   const dropResultsIfRefused = React.useCallback((error: LoadError) => {
     if (!error.errorTextRefused) return;
+    searchGeneration.current += 1;
     setEvents([]);
     setContinuationToken(undefined);
     setSelected(new Set());
@@ -556,6 +565,7 @@ export default function FailedMessages() {
         `${t.endpointId ?? ""}/${t.eventId ?? ""}`;
       const keys = new Set(valid.map(targetKey));
       const removedByKey = new Map<string, api.Event>();
+      const generation = searchGeneration.current;
       setEvents((prev) => {
         for (const e of prev) {
           const k = failureIdOf(e);
@@ -597,7 +607,11 @@ export default function FailedMessages() {
         });
         // Restore any rows whose request failed (e.g. 403/503) keyed by endpoint+event so
         // multi-endpoint failures of the same eventId never collide.
-        if (failedKeys.size > 0 && removedByKey.size > 0) {
+        if (
+          failedKeys.size > 0 &&
+          removedByKey.size > 0 &&
+          generation === searchGeneration.current
+        ) {
           setEvents((prev) => {
             const existing = new Set(prev.map(failureIdOf));
             const restored = [...failedKeys]
@@ -1664,6 +1678,7 @@ export default function FailedMessages() {
         ) : grouped ? (
           <FailedErrorGroupsView
             key={groupingKey}
+            resultsKey={groupsKey}
             groups={currentGroups}
             isLoading={groupsLoading || !currentGroups}
             grouping={view}

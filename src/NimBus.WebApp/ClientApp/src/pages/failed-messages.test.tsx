@@ -1051,6 +1051,97 @@ describe("Failed messages page", () => {
     },
   );
 
+  it.each([
+    ["a changed session", "session:s2", false],
+    ["a changed session after a refused error text", "session:s2 Jane", true],
+  ])(
+    "does not restore a rejected Resubmit into the list of %s",
+    async (_name, query, refused) => {
+      mocks.histogram.mockImplementation((body) =>
+        body.filter?.errorText
+          ? Promise.reject(errorTextRefusal())
+          : Promise.resolve(histogram),
+      );
+      let answered = false;
+      mocks.search.mockImplementation((body) => {
+        if (body.filter?.errorText || answered)
+          return new Promise(() => undefined);
+        const later = body.filter?.sessionId === "s2";
+        answered = later;
+        return Promise.resolve(
+          new api.SearchResponse({
+            events: [
+              later ? event("e2", "Crm", "s2") : event("e1", "Crm", "s1"),
+            ],
+          }),
+        );
+      });
+      let rejectResubmit: (reason: Error) => void = () => undefined;
+      mocks.resubmit.mockReturnValue(
+        new Promise((_resolve, reject) => {
+          rejectResubmit = reject;
+        }),
+      );
+      // An empty list shows no list element at all.
+      const rowResubmits = () => {
+        const list = screen.queryByRole("list", { name: "Failures" });
+        return list
+          ? within(list).queryAllByRole("button", { name: "Resubmit" })
+          : [];
+      };
+      renderPage("/Failed?sessionId=s1");
+      await waitFor(() => expect(rowResubmits()).toHaveLength(1));
+      fireEvent.click(rowResubmits()[0]);
+      await waitFor(() => expect(rowResubmits()).toHaveLength(0));
+
+      searchFor(query);
+      if (refused) {
+        fireEvent.click(
+          await screen.findByRole("button", { name: "Clear error text" }),
+        );
+      }
+      await waitFor(() => expect(rowResubmits()).toHaveLength(1));
+      const loads = mocks.search.mock.calls.length;
+      rejectResubmit(new Error("Storage offline"));
+
+      // The rejection reloads the list; that load is still pending here.
+      await waitFor(() =>
+        expect(mocks.search).toHaveBeenCalledTimes(loads + 1),
+      );
+      expect(rowResubmits()).toHaveLength(1);
+    },
+  );
+
+  it.each(["Skip", "Report"])(
+    "closes a pending %s of a group when a refresh moves the window",
+    async (action) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date("2026-09-25T10:04:00Z"));
+        mocks.errorGroups
+          .mockResolvedValueOnce(groupWith("EarlierException", "e1"))
+          .mockResolvedValueOnce(groupWith("LaterException", "e2"));
+        renderPage("/Failed?view=error&period=1h");
+        await screen.findAllByText(/EarlierException/);
+        const refresh = screen.getByRole("button", {
+          name: "Refresh failures",
+        });
+        fireEvent.click(
+          screen.getAllByRole("button", { name: new RegExp(`^${action}`) })[0],
+        );
+        expect(screen.getByRole("dialog")).toBeTruthy();
+
+        vi.setSystemTime(new Date("2026-09-25T10:06:00Z"));
+        fireEvent.click(refresh);
+
+        await screen.findAllByText(/LaterException/);
+        expect(screen.queryByRole("dialog")).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("stops showing Refreshing once a grouping is left while it loads", async () => {
     mocks.errorGroups.mockReturnValue(new Promise(() => undefined));
     renderPage("/Failed?view=error");
