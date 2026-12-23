@@ -118,6 +118,20 @@ public class SearchEventsAuditDataTests
     }
 
     [TestMethod]
+    public async Task Reader_search_is_denied_and_audited_when_a_contract_cannot_be_resolved()
+    {
+        var (result, endpoint) = await Search(Term, pii: false,
+            receiver: new Receiver<PayloadSearchPolicyMaskedShapeTests.ContractWithUnserializedMemberOfDuplicateJsonNames>());
+
+        Assert.IsInstanceOfType<ObjectResult>(result.Result);
+        Assert.AreEqual(403, ((ObjectResult)result.Result!).StatusCode);
+        Assert.IsNull(_recording.Filter, "The store is not searched.");
+        var (raw, filter, denied) = await SearchAuditRow(endpoint.Id);
+        Assert.IsTrue(denied);
+        AssertHashedOnly(raw, filter);
+    }
+
+    [TestMethod]
     public async Task PiiReader_search_is_answered_when_a_sensitive_member_is_no_longer_serialized()
     {
         var (result, endpoint) = await Search(Term, pii: true, receiver: new Receiver<PayloadSearchPolicyTests.JsonIgnoredEvent>());

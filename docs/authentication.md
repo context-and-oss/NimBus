@@ -322,8 +322,9 @@ is no longer serialized (for example `[JsonIgnore]`), because older payloads can
 that can't be verified, such as one with an `object` member, requires PII Reader too.
 
 To retire a sensitive member of an event class, keep it public with `[Sensitive]` and stop serializing
-it (`[JsonIgnore]` from `Newtonsoft.Json`) for as long as stored payloads can hold it: a member that
-is removed or made non-public is no longer masked in them.
+it (`[JsonIgnore]` from `Newtonsoft.Json`) for as long as stored payloads can hold it. Keep its JSON
+name too: a `[JsonProperty("contact_email")]` stays next to `[JsonIgnore]`. A member that is removed,
+made non-public or no longer has the stored name is not masked in those payloads.
 
 Error text, stack traces and log lines can quote a payload. Without PII Reader, the values of the
 event's `[Sensitive]` fields are replaced by `***` in them, credential-shaped values are redacted
