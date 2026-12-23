@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Options;
+using NimBus.Core;
 using NimBus.Extensions.IntegrationIntelligence;
 using NimBus.MessageStore;
 using NimBus.MessageStore.Abstractions;
@@ -13,6 +14,7 @@ public sealed class WebAppIntegrationIntelligenceHostAdapter : IIntegrationIntel
 {
     private readonly IEndpointAuthorizationService _authorization;
     private readonly IEndpointMetadataStore _endpoints;
+    private readonly IPlatform _platform;
     private readonly IAuditLogService _audit;
     private readonly IHttpContextAccessor _httpContext;
 
@@ -20,11 +22,13 @@ public sealed class WebAppIntegrationIntelligenceHostAdapter : IIntegrationIntel
     public WebAppIntegrationIntelligenceHostAdapter(
         IEndpointAuthorizationService authorization,
         IEndpointMetadataStore endpoints,
+        IPlatform platform,
         IAuditLogService audit,
         IHttpContextAccessor httpContext)
     {
         _authorization = authorization;
         _endpoints = endpoints;
+        _platform = platform;
         _audit = audit;
         _httpContext = httpContext;
     }
@@ -37,12 +41,20 @@ public sealed class WebAppIntegrationIntelligenceHostAdapter : IIntegrationIntel
     {
         try
         {
-            return await _endpoints.GetEndpointMetadata(endpointId).ConfigureAwait(false) is not null;
+            if (await _endpoints.GetEndpointMetadata(endpointId).ConfigureAwait(false) is not null)
+                return true;
         }
         catch (EndpointNotFoundException)
         {
-            return false;
+            // No saved settings: the catalog decides below.
         }
+
+        // An endpoint has a metadata row only once someone saves a setting for it, so the catalog
+        // counts too. Callers answer "not found" from this check before they check access: the
+        // catalog alone would turn that into "forbidden" for a caller without access, and so tell
+        // them that the endpoint exists. Hence only a caller who may read it finds it this way.
+        return _platform.Endpoints.Any(endpoint => endpoint.Id.Equals(endpointId, StringComparison.OrdinalIgnoreCase))
+            && await HasReaderAsync(endpointId, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />

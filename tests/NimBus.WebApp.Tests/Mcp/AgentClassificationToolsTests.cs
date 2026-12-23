@@ -21,6 +21,7 @@ using NimBus.MessageStore;
 using NimBus.MessageStore.Abstractions;
 using NimBus.MessageStore.States;
 using NimBus.Testing.Conformance;
+using NimBus.WebApp.Services.IntegrationIntelligence;
 using Event = NimBus.WebApp.ManagementApi.Event;
 using EventDetails = NimBus.WebApp.ManagementApi.EventDetails;
 using IEventApiController = NimBus.WebApp.ManagementApi.IEventApiController;
@@ -34,7 +35,7 @@ namespace NimBus.WebApp.Tests.Mcp;
 /// and finds what is classified, through the real recorder with no provider configured.
 /// </summary>
 [TestClass]
-public class AgentClassificationToolsTests
+public partial class AgentClassificationToolsTests
 {
     private const string Endpoint = "CrmEndpoint";
     private const string EventId = "evt-1";
@@ -425,7 +426,7 @@ public class AgentClassificationToolsTests
     };
 
     private static Task<McpTestHost> StartAsync(McpTestHost.StubAccess access, IFailureClassificationStore? store = null, bool recorder = true,
-        Action<McpAccessSettings>? policy = null, bool entra = false)
+        Action<McpAccessSettings>? policy = null, bool entra = false, bool webAppHost = false)
     {
         var messages = new InMemoryMessageStore();
         var events = InterfaceFake<IEventApiController>.Create();
@@ -449,7 +450,10 @@ public class AgentClassificationToolsTests
             services.AddSingleton<IEndpointMetadataStore>(messages);
             services.AddSingleton(events.Instance);
             services.AddSingleton(options);
-            services.AddSingleton<IIntegrationIntelligenceHost, AllowingHost>();
+            if (webAppHost)
+                services.AddScoped<IIntegrationIntelligenceHost, WebAppIntegrationIntelligenceHostAdapter>();
+            else
+                services.AddSingleton<IIntegrationIntelligenceHost, AllowingHost>();
             services.AddSingleton(store);
             services.AddScoped(sp => new FailureClassificationReader(sp.GetRequiredService<IIntegrationIntelligenceHost>(), store, messages));
             if (recorder)
