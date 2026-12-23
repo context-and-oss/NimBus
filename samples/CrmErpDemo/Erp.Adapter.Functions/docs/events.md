@@ -12,7 +12,7 @@
 
 > **Scope.** Field-level schemas and mapping tables for every event the `Erp.Adapter.Functions` consumes (or that flows through the `ErpEndpoint` topic on its outbound path). The adapter does not own outbound publishing — `Erp.Api` writes outbox rows in its entity transactions and dispatches them; the `Erp*` events it publishes are documented here for completeness because the endpoint contract declares them. This document changes in the same pull request as the event class or mapping code.
 
-> **Naming convention.** Every event carries an origin prefix: `Crm*` events are produced by CRM, `Erp*` events are produced by ERP, except `ErpCreditCheckRequested`, a request CRM sends to ERP. Each event has exactly one producer, so cross-system loops are structurally impossible. The provisioner additionally enforces `user.From IS NULL` on cross-topic forward rules as defense-in-depth.
+> **Naming convention.** Event names carry an origin prefix: `Crm*` events are produced by CRM, `Erp*` events are produced by ERP, except `ErpCreditCheckRequested`, a request CRM sends to ERP. The provisioner sets `user.From IS NULL` on cross-topic forward rules, so a forwarded copy is not forwarded again.
 
 ---
 
@@ -186,7 +186,7 @@ classDiagram
 #### Validation rules
 
 - `AccountId`, `LegalName`, `CountryCode` are `[Required]`, checked by the publisher before it sends.
-- ERP accepts only an ISO 3166-1 alpha-2 `CountryCode`. It answers any other value with 422, and the message fails.
+- ERP accepts only an ISO 3166-1 alpha-2 `CountryCode`. The upsert route answers any other value with 422, and the message fails. In handoff mode the job checks the country and fails the handoff.
 
 ---
 
@@ -343,7 +343,7 @@ classDiagram
 
 **Direction.** **Published** by `Erp.Api` via outbox. See [`Crm.Adapter/docs/events.md#erpcustomerupdated`](../../Crm.Adapter/docs/events.md#erpcustomerupdated) for consumer mappings.
 
-**Trigger (in ERP).** `PUT /api/customers/{id}`, dispatched via outbox. An update that came from CRM publishes nothing.
+**Trigger (in ERP).** `PUT /api/customers/{id}`, dispatched via outbox. A CRM update of an existing customer publishes nothing.
 
 **Session key.** `[SessionKey(nameof(AccountId))]`.
 
@@ -502,7 +502,7 @@ After registration, the handler calls `context.MarkPendingHandoff(reason: "Await
 
 #### 3.1.5 `CrmContactCreated` / `CrmContactUpdated` → `PUT /api/contacts/upsert/{ContactId}`
 
-`Handlers/CrmContactCreatedHandler.cs`, `Handlers/CrmContactUpdatedHandler.cs` + `Clients/ErpApiClient.cs`. Both handlers use the same idempotent upsert endpoint.
+`Handlers/CrmContactCreatedHandler.cs`, `Handlers/CrmContactUpdatedHandler.cs` + `Clients/ErpApiClient.cs`. Both handlers use the same upsert endpoint.
 
 | Event field | Event type | → | HTTP target | Target type | Resolution |
 |---|---|---|---|---|---|
