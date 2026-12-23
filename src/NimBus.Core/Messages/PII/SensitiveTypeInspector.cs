@@ -26,41 +26,57 @@ public static class SensitiveTypeInspector
             return false;
         }
 
-        return Cache.GetOrAdd(type, t => Inspect(t, new HashSet<Type>()));
+        return Cache.GetOrAdd(type, Inspect);
     }
 
-    private static bool Inspect(Type type, HashSet<Type> seen)
+    private static bool Inspect(Type root)
     {
-        type = Nullable.GetUnderlyingType(type) ?? type;
-        if (type == typeof(string) || type.IsPrimitive || type.IsEnum || !seen.Add(type))
-        {
-            return false;
-        }
+        var types = new TypeQueue();
+        Add(root);
 
-        if (type.GetCustomAttribute<SensitiveAttribute>(inherit: true) != null)
+        while (types.TryTake(out var type))
         {
-            return true;
-        }
-
-        foreach (var p in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
-        {
-            if (p.GetCustomAttribute<SensitiveAttribute>(inherit: true) != null)
+            if (type.GetCustomAttribute<SensitiveAttribute>(inherit: true) != null)
             {
                 return true;
             }
 
-            var propType = p.PropertyType;
-            if (Inspect(propType, seen))
+            // Indexers as well, which a payload does not hold but a type can be marked at.
+            foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
             {
-                return true;
+                if (property.GetCustomAttribute<SensitiveAttribute>(inherit: true) != null)
+                {
+                    return true;
+                }
+
+                Add(property.PropertyType);
             }
+
+            // The members and entries a payload of the type can hold.
+            var shape = PayloadShape.Of(type);
+            foreach (var member in shape.Members)
+            {
+                if (member.Mark != null)
+                {
+                    return true;
+                }
+
+                Add(member.Type);
+            }
+
+            Add(shape.ElementType);
         }
 
-        // The properties above, plus what a payload holds beside them: fields, serialized non-public and
-        // inherited interface members, dictionary values and collection elements.
-        var shape = PayloadShape.Of(type);
-        return shape.Members.Any(member => member.Mark != null || (member.Type != null && Inspect(member.Type, seen)))
-            || (shape.ElementType != null && Inspect(shape.ElementType, seen));
+        return false;
+
+        void Add(Type? type)
+        {
+            type = type == null ? null : Nullable.GetUnderlyingType(type) ?? type;
+            if (type != null && type != typeof(string) && !type.IsPrimitive && !type.IsEnum)
+            {
+                types.Add(type);
+            }
+        }
     }
 
     /// <summary>

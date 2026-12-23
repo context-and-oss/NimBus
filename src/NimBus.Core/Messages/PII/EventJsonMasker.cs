@@ -263,18 +263,18 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
 
     private void ValidateAttributes()
     {
-        var seen = new HashSet<Type>();
+        var types = new TypeQueue();
         foreach (var et in _platform.EventTypes)
         {
             var t = et?.GetEventClassType();
             if (t == null) continue;
-            ValidateType(t, seen);
+            types.Start(t);
+            while (types.TryTake(out var type)) ValidateType(type, types);
         }
     }
 
-    private static void ValidateType(Type t, HashSet<Type> seen)
+    private static void ValidateType(Type t, TypeQueue types)
     {
-        if (t == null || !seen.Add(t)) return;
         foreach (var p in t.GetProperties(BindingFlags.Public | BindingFlags.Instance))
         {
             var attr = p.GetCustomAttribute<SensitiveAttribute>(inherit: true);
@@ -290,12 +290,12 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
             if (propType == typeof(string)) continue;
             if (propType.IsClass)
             {
-                ValidateType(propType, seen);
+                types.Add(propType);
             }
             var element = SensitiveTypeInspector.GetEnumerableElementType(propType);
             if (element != null && element != typeof(object))
             {
-                ValidateType(element, seen);
+                types.Add(element);
             }
         }
     }

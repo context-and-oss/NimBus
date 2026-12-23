@@ -123,4 +123,62 @@ public class SensitiveTypeInspectorTests
     {
         Assert.IsFalse(SensitiveTypeInspector.ContainsSensitiveData(typeof(CyclicPlainEvent)));
     }
+
+    // -------- Generic types that grow as they nest --------
+
+    public interface INode<T>
+    {
+        INode<List<T>> Next { get; }
+        INode<T[]> Other { get; }
+        T Value { get; }
+    }
+
+    public class Wrapped<T>
+    {
+        [Sensitive]
+        public string Secret { get; set; } = null!;
+    }
+
+    public interface IWrapping<T>
+    {
+        IWrapping<Wrapped<T>> Next { get; }
+        T Value { get; }
+    }
+
+    public class GrowingBeforeMarkedEvent : Event
+    {
+        public INode<int> Tree { get; set; } = null!;
+
+        [Sensitive]
+        public string Name { get; set; } = null!;
+    }
+
+    public class GrowingPlainEvent : Event
+    {
+        public INode<int> Tree { get; set; } = null!;
+    }
+
+    public class GrowingIntoMarkedEvent : Event
+    {
+        public IWrapping<int> Tree { get; set; } = null!;
+    }
+
+    public class DeeplyNestedEvent : Event
+    {
+        public List<List<List<List<List<List<List<List<List<List<CollectionItem>>>>>>>>>> Items { get; set; } = null!;
+    }
+
+    [TestMethod]
+    public void A_generic_type_that_grows_as_it_nests_ends()
+    {
+        Assert.IsTrue(SensitiveTypeInspector.ContainsSensitiveData(typeof(GrowingBeforeMarkedEvent)));
+        Assert.IsTrue(SensitiveTypeInspector.ContainsSensitiveData(typeof(GrowingIntoMarkedEvent)));
+        Assert.IsFalse(SensitiveTypeInspector.ContainsSensitiveData(typeof(GrowingPlainEvent)));
+    }
+
+    [TestMethod]
+    public void Deeply_nested_collections_are_followed_to_the_end()
+    {
+        Assert.IsTrue(SensitiveTypeInspector.ContainsSensitiveData(typeof(DeeplyNestedEvent)));
+    }
 }
