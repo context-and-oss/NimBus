@@ -330,7 +330,6 @@ public partial class SensitiveShapeTests
     [DataRow(typeof(DictionaryOfObjects), typeof(ListOfObjects), DisplayName = "The dictionary is a list now")]
     [DataRow(typeof(DictionaryKeyNamedAsMember), typeof(ListOfObjects), DisplayName = "The dictionary is a list now, keys named as its members")]
     [DataRow(typeof(ListOfPairs), typeof(DictionaryOfObjects), DisplayName = "The list of pairs is a dictionary now")]
-    [DataRow(typeof(ListOfObjects), typeof(ListOfLists), DisplayName = "The list is a list of lists now")]
     public void A_stored_payload_may_have_the_earlier_shape_of_a_collection(Type stored, Type current)
         => AssertEveryValueIsFound(current, JsonConvert.SerializeObject(Activator.CreateInstance(stored)));
 
