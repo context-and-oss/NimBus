@@ -38,6 +38,8 @@ namespace NimBus.WebApp.Tests.Simulation;
 [TestCategory("Emulator")]
 public sealed class SimulationEmulatorTests
 {
+    public TestContext TestContext { get; set; } = null!;
+
     private const string WarehouseSession = "sim-StorefrontEndpoint-001";
 
     [TestMethod]
@@ -248,26 +250,29 @@ public sealed class SimulationEmulatorTests
         // Billing's deliveries stay in the handler until its drain has begun, so they can't end before
         // the stop. Another endpoint's delivery says nothing about Billing's drain.
         fixture.Time.HoldBilling();
-        await fixture.Service.StartAsync();
+        await fixture.Service.StartAsync(TestContext.CancellationToken).WaitAsync(TestContext.CancellationToken);
         await WaitUntilAsync(() => Task.FromResult(fixture.Time.Held.Count > 0), TimeSpan.FromSeconds(60), fixture.Describe);
 
-        var inFlightAtStop = fixture.Time.Held;
-        Assert.IsTrue(fixture.Service.InFlightDeliveries >= inFlightAtStop.Count, "The service must count the deliveries inside a handler.");
+        var held = fixture.Time.Held.Count;
+        Assert.IsTrue(fixture.Service.InFlightDeliveries >= held, "The service must count the deliveries inside a handler.");
         var stopRequestedAt = DateTimeOffset.UtcNow;
         var stop = fixture.Service.StopAsync();
+        IReadOnlyList<Activity> inFlightAtStop;
         try
         {
             await Task.WhenAny(fixture.Hosts.BillingDrain, stop).WaitAsync(TimeSpan.FromSeconds(30));
             Assert.IsTrue(
                 fixture.Hosts.BillingDrain.IsCompleted && !(await fixture.Hosts.BillingDrain).IsCompleted,
                 "Stop must wait in Billing's drain while its deliveries are in flight.");
+            inFlightAtStop = fixture.Time.Held; // Also those that came in after the stop was requested.
         }
         finally
         {
             fixture.Time.Release();
         }
 
-        Assert.AreEqual(SimulationCommandStatus.Ok, (await stop).Status);
+        Assert.AreEqual(SimulationCommandStatus.Ok, (await stop.WaitAsync(TestContext.CancellationToken)).Status);
+        Assert.IsFalse(fixture.Hosts.BillingDrainCutShort, "Stop must not stop Billing before its drain has finished.");
 
         var status = await fixture.Service.GetStatusAsync();
         Assert.IsTrue(
@@ -531,14 +536,19 @@ public sealed class SimulationEmulatorTests
         /// <summary>Completes once the real drain has been entered; its result is that drain.</summary>
         public Task<Task> BillingDrain => _billingDrain.Task;
 
+        /// <summary>Whether Billing was stopped while its drain was still waiting and had time left.</summary>
+        public bool BillingDrainCutShort { get; private set; }
+
         public ISimulatedEndpointHost Create(string endpointId, IReadOnlyCollection<string> eventTypeIds, SimulatedHandlerBehavior behavior)
         {
             var host = inner.Create(endpointId, eventTypeIds, behavior);
-            return endpointId == SimulationTestPlatform.Billing ? new Host(host, _billingDrain) : host;
+            return endpointId == SimulationTestPlatform.Billing ? new Host(host, this) : host;
         }
 
-        private sealed class Host(ISimulatedEndpointHost inner, TaskCompletionSource<Task> drainEntered) : ISimulatedEndpointHost
+        private sealed class Host(ISimulatedEndpointHost inner, DrainObservingHostFactory observed) : ISimulatedEndpointHost
         {
+            private Func<bool> _draining = () => false;
+
             public string EndpointId => inner.EndpointId;
 
             public Task StartAsync(CancellationToken cancellationToken) => inner.StartAsync(cancellationToken);
@@ -546,11 +556,17 @@ public sealed class SimulationEmulatorTests
             public Task DrainAsync(TimeSpan maxDuration, CancellationToken cancellationToken)
             {
                 var drain = inner.DrainAsync(maxDuration, cancellationToken);
-                drainEntered.TrySetResult(drain);
+                var watch = Stopwatch.StartNew();
+                _draining = () => !drain.IsCompleted && watch.Elapsed < maxDuration - TimeSpan.FromSeconds(1);
+                observed._billingDrain.TrySetResult(drain);
                 return drain;
             }
 
-            public Task StopAsync(CancellationToken cancellationToken) => inner.StopAsync(cancellationToken);
+            public Task StopAsync(CancellationToken cancellationToken)
+            {
+                observed.BillingDrainCutShort = _draining();
+                return inner.StopAsync(cancellationToken);
+            }
         }
     }
 
