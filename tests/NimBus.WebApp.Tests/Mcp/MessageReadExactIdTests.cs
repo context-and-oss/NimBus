@@ -37,6 +37,7 @@ public sealed class MessageReadExactIdTests
     private const string Endpoint = "ErpEndpoint";
     private const string Id = "evt-1";
     private const string Longer = "evt-10";
+    private const string OtherCasing = "EVT-1";
     private const string Sensitive = "Jane Roe";
 
     // Not in the test catalog, so its values count as possibly sensitive.
@@ -92,7 +93,7 @@ public sealed class MessageReadExactIdTests
 
         foreach (var tool in new[] { "nimbus_get_message", "nimbus_get_classification", "nimbus_get_failure_evidence" })
         {
-            var (result, text) = await CallAsync(host, tool, Endpoint, "EVT-1");
+            var (result, text) = await CallAsync(host, tool, Endpoint, OtherCasing);
 
             Assert.IsTrue(result.IsError, tool);
             StringAssert.Contains(text, "[MessageNotFound]", StringComparison.Ordinal);
@@ -100,25 +101,71 @@ public sealed class MessageReadExactIdTests
     }
 
     [TestMethod]
-    [DataRow("nimbus_get_message")]
-    [DataRow("nimbus_get_classification")]
-    [DataRow("nimbus_get_failure_evidence")]
-    public async Task The_same_audit_rows_are_written_as_for_a_message_without_such_a_neighbour(string tool)
+    [DataRow("nimbus_get_message", $"SearchEvents {Endpoint}/", $"GetEventDetails {Endpoint}/{Id}")]
+    [DataRow("nimbus_get_classification", $"SearchEvents {Endpoint}/")]
+    [DataRow("nimbus_get_failure_evidence", $"SearchEvents {Endpoint}/")]
+    public async Task The_same_audit_rows_are_written_as_for_a_message_without_such_a_neighbour(string tool, params string[] expected)
     {
-        var audits = new List<string[]>();
+        var data = new List<string?>();
         foreach (var ids in new[] { new[] { Id }, [Id, Longer] })
         {
             await using var host = await StartAsync();
             await SeedAsync(host, ids);
 
-            await CallAsync(host, tool, Endpoint, Id);
+            var (result, text) = await CallAsync(host, tool, Endpoint, Id);
 
+            Assert.IsFalse(result.IsError == true, text);
             var rows = host.Get<McpTestHost.RecordingAuditLog>().Rows;
-            Assert.AreEqual(1, rows.Count(r => r.Type == MessageAuditType.SearchEvents), "The lookup is audited once.");
-            audits.Add(rows.Select(r => $"{r.Type} denied={r.Denied} {r.Data}").ToArray());
+            var written = string.Join(" | ", rows.Select(r => $"{r.Type} {r.EndpointId}/{r.EventId}"));
+            Assert.AreEqual(string.Join(" | ", expected), written, string.Join(", ", ids));
+            Assert.IsTrue(rows.All(r => !r.Denied), written);
+            data.Add(rows[0].Data);
         }
 
-        CollectionAssert.AreEqual(audits[0], audits[1], $"{string.Join(" | ", audits[0])} <> {string.Join(" | ", audits[1])}");
+        StringAssert.Contains(data[0], $"\"eventId\":\"{Id}\"", StringComparison.Ordinal);
+        Assert.AreEqual(data[0], data[1]);
+    }
+
+    [TestMethod]
+    [DataRow("nimbus_get_message", false, DisplayName = "get_message, other session")]
+    [DataRow("nimbus_get_classification", false, DisplayName = "get_classification, other session")]
+    [DataRow("nimbus_get_failure_evidence", false, DisplayName = "get_failure_evidence, other session")]
+    [DataRow("nimbus_get_failure_evidence", true, DisplayName = "get_failure_evidence, same session")]
+    public async Task Nothing_of_an_id_in_another_casing_is_returned(string tool, bool sameSession)
+    {
+        await using var host = await StartAsync(store: new IgnoresCasingStore());
+        // The other casing failed in a row updated earlier. Its message was enqueued later, which
+        // makes it the latest error, or earlier in the same session, which makes it a prior failure.
+        await SeedAsync(host, [OtherCasing], enqueuedAfter: TimeSpan.FromMinutes(sameSession ? -5 : 5), session: "s1");
+        await SeedAsync(host, [Id], session: sameSession ? "s1" : "s2");
+        await SeedAsync(host, [Longer]);
+
+        var (result, text) = await CallAsync(host, tool, Endpoint, Id);
+
+        Assert.IsTrue(result.IsError, JsonSerializer.Serialize(result.StructuredContent));
+        StringAssert.Contains(text, "[MessageNotFound]", StringComparison.Ordinal);
+        Assert.IsFalse(text.Contains(OtherCasing, StringComparison.Ordinal), text);
+    }
+
+    [TestMethod]
+    public async Task A_payload_recorded_for_an_id_in_another_casing_is_not_returned()
+    {
+        await using var host = await StartAsync(piiReader: true, store: new IgnoresCasingStore());
+        // The request the failure names is stored only for the other casing, on another endpoint.
+        await host.Get<InMemoryMessageStore>().StoreMessage(new MessageEntity
+        {
+            EventId = OtherCasing, MessageId = $"req-{Id}", EndpointId = "CrmEndpoint", SessionId = "s1", MessageType = MessageType.EventRequest,
+            EnqueuedTimeUtc = DateTime.UtcNow, EventTypeId = EventType, From = "CrmEndpoint", To = "CrmEndpoint",
+            MessageContent = new MessageContent { EventContent = new EventContent { EventTypeId = EventType, EventJson = "{\"name\":\"Other\"}" } },
+        });
+        await SeedAsync(host, [Id, Longer]);
+        await using var client = await host.CreateClientAsync();
+
+        var result = await client.CallToolAsync("nimbus_get_message",
+            new Dictionary<string, object?> { ["endpointId"] = Endpoint, ["eventId"] = Id, ["includePayload"] = true });
+
+        Assert.IsTrue(result.IsError, JsonSerializer.Serialize(result.StructuredContent));
+        StringAssert.Contains(string.Join(" ", result.Content.OfType<TextContentBlock>().Select(c => c.Text)), "[MessageNotFound]", StringComparison.Ordinal);
     }
 
     [TestMethod]
@@ -156,10 +203,29 @@ public sealed class MessageReadExactIdTests
 
             var found = await scope.ServiceProvider.GetRequiredService<OperatorQueries>().FindEventAsync(Endpoint, Id);
 
-            Assert.AreEqual(Id, found.EventId);
-            Assert.AreEqual(EventType, found.MessageContent.EventContent.EventTypeId);
-            Assert.IsNull(found.MessageContent.EventContent.EventJson, string.Join(", ", ids));
+            Assert.AreEqual(Id, found.Event.EventId);
+            Assert.AreEqual(EventType, found.Event.MessageContent.EventContent.EventTypeId);
+            Assert.IsNull(found.Event.MessageContent.EventContent.EventJson, string.Join(", ", ids));
         }
+    }
+
+    [TestMethod]
+    [DataRow(false, DisplayName = "Found by the search: no history read")]
+    [DataRow(true, DisplayName = "Found by the exact read: history read")]
+    public async Task The_history_is_read_only_when_the_search_returned_another_id(bool longerIsNewer)
+    {
+        var store = new CountingStore();
+        // A PiiReader's rows are not scrubbed, and scrubbing reads the history too.
+        await using var host = await StartAsync(piiReader: true, store: store);
+        await SeedAsync(host, longerIsNewer ? [Id, Longer] : [Longer, Id]);
+        using var scope = host.Get<IServiceScopeFactory>().CreateScope();
+        scope.ServiceProvider.GetRequiredService<IHttpContextAccessor>().HttpContext = new DefaultHttpContext();
+
+        var found = await scope.ServiceProvider.GetRequiredService<OperatorQueries>().FindEventAsync(Endpoint, Id);
+
+        Assert.AreEqual(longerIsNewer, found.ByExactRead);
+        Assert.AreEqual(longerIsNewer, store.HistoryReads > 0, $"{store.HistoryReads} reads");
+        Assert.AreEqual(longerIsNewer ? 1 : 0, store.EventReads);
     }
 
     [TestMethod]
@@ -210,13 +276,16 @@ public sealed class MessageReadExactIdTests
     });
 
     /// <summary>Stores one failed message per id. The store stamps each write, so the last id is the newest.</summary>
-    private static async Task SeedAsync(McpTestHost host, IReadOnlyList<string> eventIds, string endpointId = Endpoint)
+    private static async Task SeedAsync(McpTestHost host, IReadOnlyList<string> eventIds, string endpointId = Endpoint,
+        TimeSpan enqueuedAfter = default, string? session = null)
     {
         var store = host.Get<InMemoryMessageStore>();
         await store.SetEndpointMetadata(new EndpointMetadata { EndpointId = endpointId });
         DateTime? previous = null;
         foreach (var eventId in eventIds)
         {
+            var sessionId = session ?? $"session-{eventId}";
+            var enqueued = DateTime.UtcNow + enqueuedAfter;
             var content = new MessageContent
             {
                 EventContent = new EventContent { EventTypeId = EventType, EventJson = $"{{\"name\":\"{Sensitive}\"}}" },
@@ -224,15 +293,15 @@ public sealed class MessageReadExactIdTests
             };
             await store.StoreMessage(new MessageEntity
             {
-                EventId = eventId, MessageId = $"err-{eventId}", EndpointId = endpointId, SessionId = $"session-{eventId}",
-                MessageType = MessageType.ErrorResponse, EnqueuedTimeUtc = DateTime.UtcNow, EventTypeId = EventType,
+                EventId = eventId, MessageId = $"err-{eventId}", OriginatingMessageId = $"req-{eventId}", EndpointId = endpointId, SessionId = sessionId,
+                MessageType = MessageType.ErrorResponse, EnqueuedTimeUtc = enqueued, EventTypeId = EventType,
                 From = endpointId, To = "Resolver", MessageContent = content,
             });
-            await store.UploadFailedMessage(eventId, $"session-{eventId}", endpointId, new UnresolvedEvent
+            await store.UploadFailedMessage(eventId, sessionId, endpointId, new UnresolvedEvent
             {
-                EventId = eventId, SessionId = $"session-{eventId}", EndpointId = endpointId, LastMessageId = $"err-{eventId}",
+                EventId = eventId, SessionId = sessionId, EndpointId = endpointId, LastMessageId = $"err-{eventId}",
                 MessageType = MessageType.ErrorResponse, ResolutionStatus = ResolutionStatus.Failed, EventTypeId = EventType,
-                EnqueuedTimeUtc = DateTime.UtcNow, DeadLetterReason = $"{Sensitive} has no address", MessageContent = content,
+                EnqueuedTimeUtc = enqueued, DeadLetterReason = $"{Sensitive} has no address", MessageContent = content,
             });
             var updatedAt = (await store.GetEvent(endpointId, eventId))!.UpdatedAt;
             Assert.IsTrue(previous is null || updatedAt > previous, "Each message must be newer than the one before it.");
@@ -240,10 +309,42 @@ public sealed class MessageReadExactIdTests
         }
     }
 
-    private sealed class IgnoresCasingStore : InMemoryMessageStore
+    private sealed class CountingStore : InMemoryMessageStore, IMessageTrackingStore
     {
-        public override Task<UnresolvedEvent?> GetEvent(string endpointId, string eventId)
-            => base.GetEvent(endpointId, eventId.ToLowerInvariant());
+        public int HistoryReads { get; private set; }
+
+        public int EventReads { get; private set; }
+
+        Task<IEnumerable<MessageEntity>> IMessageTrackingStore.GetEventHistory(string eventId)
+        {
+            HistoryReads++;
+            return GetEventHistory(eventId);
+        }
+
+        Task<UnresolvedEvent?> IMessageTrackingStore.GetEvent(string endpointId, string eventId)
+        {
+            EventReads++;
+            return GetEvent(endpointId, eventId);
+        }
+    }
+
+    /// <summary>Reads by event id as a database with a case-insensitive collation does.</summary>
+    private sealed class IgnoresCasingStore : InMemoryMessageStore, IMessageTrackingStore
+    {
+        public override async Task<UnresolvedEvent?> GetEvent(string endpointId, string eventId)
+            => (await BothCasings(eventId, id => base.GetEvent(endpointId, id))).MaxBy(row => row!.UpdatedAt);
+
+        async Task<MessageEntity?> IMessageTrackingStore.GetMessage(string eventId, string messageId)
+            => (await BothCasings(eventId, id => GetMessage(id, messageId))).FirstOrDefault();
+
+        async Task<MessageEntity?> IMessageTrackingStore.GetFailedMessage(string eventId, string endpointId)
+            => (await BothCasings(eventId, id => GetFailedMessage(id, endpointId))).MaxBy(message => message!.EnqueuedTimeUtc);
+
+        async Task<IEnumerable<MessageEntity>> IMessageTrackingStore.GetEventHistory(string eventId)
+            => (await BothCasings(eventId, GetEventHistory)).SelectMany(messages => messages).OrderBy(message => message.EnqueuedTimeUtc);
+
+        private static async Task<List<T>> BothCasings<T>(string eventId, Func<string, Task<T>> read)
+            => (await Task.WhenAll(read(eventId.ToLowerInvariant()), read(eventId.ToUpperInvariant()))).Where(found => found is not null).ToList();
     }
 
     private sealed class NameMasker : IEventJsonMasker

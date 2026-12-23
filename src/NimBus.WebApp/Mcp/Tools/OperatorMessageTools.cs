@@ -148,7 +148,7 @@ public sealed partial class OperatorMessageTools
         [Description("Resolution statuses to include: Pending, Deferred, Failed, Resolved, DeadLettered, Unsupported, Completed, Skipped. Omit for all.")] string[]? statuses = null,
         [Description("Only messages of this event type id.")] string? eventTypeId = null,
         [Description("Only messages in this session.")] string? sessionId = null,
-        [Description("Only messages whose event id starts with this, ignoring casing.")] string? eventId = null,
+        [Description("Only messages whose event id starts with this.")] string? eventId = null,
         [Description("Only messages updated at or after this UTC time (ISO 8601).")] DateTime? updatedFrom = null,
         [Description("Only messages updated at or before this UTC time (ISO 8601).")] DateTime? updatedTo = null,
         [Description("Page size, 1-200. Default 50.")] int? limit = null,
@@ -248,7 +248,8 @@ public sealed partial class OperatorMessageTools
             throw OperatorToolErrors.PermissionDenied("Payloads require the PiiReader role and, for Entra callers, the nimbus.payload.read scope.");
 
         var id = eventId.Trim();
-        var tracked = await _queries.FindEventAsync(endpoint, id).ConfigureAwait(false);
+        var found = await _queries.FindEventAsync(endpoint, id).ConfigureAwait(false);
+        var tracked = found.Event;
 
         MessageError? latestError = null;
         PayloadInfo? payload = null;
@@ -257,6 +258,9 @@ public sealed partial class OperatorMessageTools
             // The details read writes the GetEventDetails audit row, so a payload reveal is
             // audited the same way as opening the message in the Web UI.
             var details = await _queries.GetEventDetailsAsync(endpoint, id).ConfigureAwait(false);
+            if (!found.Owns(details.FailedMessage?.EventId) || !found.Owns(details.OriginatingMessage?.EventId))
+                throw OperatorToolErrors.MessageNotFound(endpoint, id);
+
             if (IsUnresolvedFailure(tracked.ResolutionStatus))
                 latestError = ToError(details.FailedMessage);
 
@@ -281,6 +285,9 @@ public sealed partial class OperatorMessageTools
         var current = await _commands.FindCurrentAsync(endpoint, id).ConfigureAwait(false);
         if (current.Target is { } target)
         {
+            if (!found.Owns(target.Row.EventId))
+                throw OperatorToolErrors.MessageNotFound(endpoint, id);
+
             messageVersion = target.Version.Encode();
             eligibleActions = await _actionAccess.EligibleActionsAsync(target.Row, endpoint, _classifications.CanRecord).ConfigureAwait(false);
             guidance = await GuidanceAsync(endpoint, target.Row, eligibleActions, cancellationToken).ConfigureAwait(false);
