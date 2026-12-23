@@ -424,7 +424,13 @@ event types, IDs, From/To, error text, UpdatedAt range):
   - Each group has a `groupKey` and a `label`; `errorCategory` holds the label too.
   - `analysisAvailable` is false when agents can't record new classifications.
 
-Naming an endpoint the caller cannot read returns 403. See
+Naming an endpoint the caller cannot read returns 403.
+
+A non-blank `errorText` requires **PiiReader** on all three operations, whatever the endpoints
+searched and whatever the caller's role on them. Without it the answer is 403 with `code`
+`ErrorTextSearchRequiresPiiReader`. A blank `errorText` counts as absent, and every other filter
+works without PiiReader. The audit row of a search records the SHA-256 of the term as
+`errorTextHash`, never the term. See
 [Failed messages page](webapp-failed-messages.md).
 
 ### Audit
@@ -712,7 +718,7 @@ controller method that fires each one:
 | `Skip`                | `EventImplementation.PostSkipEventIdsAsync`               |
 | `CompleteHandoff`     | `EventImplementation.PostHandoffCompleteAsync`            |
 | `FailHandoff`         | `EventImplementation.PostHandoffFailAsync`                |
-| `SearchEvents`        | `EventImplementation.PostApiEventEndpointIdGetByFilterAsync` — filter passed as `Data` |
+| `SearchEvents`        | `EventImplementation.PostApiEventEndpointIdGetByFilterAsync`, `FailedImplementation.PostFailedSearchAsync` / `PostFailedErrorGroupsAsync`, and a refused `PostFailedHistogramAsync` — filter passed as `Data`, with the payload or error text term replaced by its SHA-256 (`payloadHash`, `errorTextHash`) |
 | `GetEventDetails`     | `EventImplementation.GetEventDetailsIdAsync`              |
 | `GetEndpointDetails`  | `EndpointImplementation.GetEndpointStatusCountIdAsync`    |
 | `EnableEndpoint`      | `EndpointImplementation.PostEndpointSubscriptionstatusAsync` (body="enable")  |

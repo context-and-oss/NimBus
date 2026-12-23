@@ -22,6 +22,7 @@ all the endpoints you can read. The sidebar badge shows the size of that backlog
 - **Filters & search** — endpoint, event type, status toggles, publisher (`From`), subscriber
   (`To`), and a search box supporting error-text substrings plus `event:`, `message:`, and
   `session:` prefixes (or a bare GUID for an event ID) with an explicit **Search** button.
+  Searching by error text requires **PII Reader** (see [Access](#access)).
   Clicking **Reset** clears search and time filters while keeping your active tab and
   Individual items / Table preference.
 - **Paused-endpoint warnings** — endpoints whose Service Bus receive subscription is disabled
@@ -123,7 +124,16 @@ redirect here.
 
 The page covers the endpoints you hold **Reader** on. Saved classifications are read only for
 failures on those endpoints. Naming an endpoint you cannot read in the filter is refused
-(403) and audited. Every search and error grouping writes a `SearchEvents` audit row.
+(403) and audited. A search or an error grouping that is answered writes a `SearchEvents` audit
+row, unless a site Owner has switched that type off in **Settings → Audit logging**; the chart
+writes none. A refused request always writes one, for the chart too. The row holds a hash of the
+error text searched for instead of the text.
+
+Searching by **error text** requires **PII Reader**, for every role and every endpoint. Without it
+the page shows one notice in place of the chart and the list, with a **Clear error text** button
+that keeps the other filters. A link or bookmark with an error text, such as the link in an
+[alert notification](notifications.md) whose rule filters on error text, opens the page with that
+notice. A site Owner grants PII Reader on the **Access Control** page.
 
 Mutating actions (**Resubmit**, **Resubmit with changes**, **Skip**, **Report**, and
 **Comment**) require **Contributor** access on the target endpoint: controls for read-only

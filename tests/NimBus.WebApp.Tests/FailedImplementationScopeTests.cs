@@ -303,6 +303,12 @@ public sealed partial class FailedImplementationTests
 
         public List<int> PageSizes { get; } = [];
 
+        /// <summary>Every call to the store.</summary>
+        public int Calls { get; private set; }
+
+        /// <summary>The filter of each failed-event query.</summary>
+        public List<NimBus.MessageStore.EventFilter> Filters { get; } = [];
+
         /// <summary>When set, returned by <c>GetFailedEventsAcrossEndpoints</c> instead of the in-memory page.</summary>
         public NimBus.MessageStore.States.SearchResponse? FailedEventsPage { get; set; }
 
@@ -317,10 +323,12 @@ public sealed partial class FailedImplementationTests
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
             ArgumentNullException.ThrowIfNull(targetMethod);
+            Calls++;
             if (targetMethod.Name is nameof(IMessageTrackingStore.GetFailedEventsAcrossEndpoints) or nameof(IMessageTrackingStore.GetFailedEventHistogram)
                 or nameof(IMessageTrackingStore.GetFailedEventErrors))
             {
                 Scopes.Add(((IReadOnlyCollection<string>)args![1]!).ToList());
+                Filters.Add((NimBus.MessageStore.EventFilter)args[0]!);
                 if (targetMethod.Name == nameof(IMessageTrackingStore.GetFailedEventsAcrossEndpoints))
                     PageSizes.Add((int)args[3]!);
             }
