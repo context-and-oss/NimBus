@@ -248,10 +248,10 @@ The providers differ in these points:
 
 | | SQL Server | Cosmos DB | In-memory store (`NimBus.Testing`) |
 |---|---|---|---|
-| Casing | Follows the database's collation; the default one ignores it | Matters | Ignored |
-| Accents (`cafe`, `café`) | Follow the database's collation; with the default one they matter | Matter | Matter |
-| Longest term | 3,998 characters, where each `%`, `_`, `[` and `\` counts as two. A longer term fails the search, and the API answers 500 | No limit set by NimBus | No limit |
-| Index | None covers the payload: every event the other filters leave is read | The container's default index covers it, but a "contains" search still scans the index | None |
+| Casing | Depends on the database's collation | Matters | Ignored |
+| Accents (`cafe`, `café`) | Depend on the database's collation | Matter | Matter |
+| Longest term | 3,998 UTF-16 code units after escaping: each `%`, `_`, `[` and `\` counts as two, and so does a character outside the basic plane, such as an emoji. A longer term fails the search, and the API answers 500 | No limit set by NimBus | No limit |
+| Index | None covers the payload: a search may read every event the other filters leave. A page is ordered and can stop early, when it is full | The container's default index covers it, but a "contains" search still scans the index | None |
 
 Narrow the search with a time range, an event type or a status on an endpoint with many events.
 
