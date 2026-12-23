@@ -20,6 +20,7 @@ on:
   pull_request:
     paths:
       - "site/**"
+      - "site-next/**"
       - "docs/**"
       - "website/**"
       - ".github/workflows/pages.yml"
