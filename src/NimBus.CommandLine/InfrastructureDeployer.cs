@@ -137,7 +137,7 @@ internal sealed class InfrastructureDeployer
         var funcStorageAccountName = ResourceNaming.ResolveFuncStorageAccountName(options.FuncStorageAccountName, resourceGroup.Tags, options.ResourceGroupName);
 
         var names = NamingConventions.Build(options.SolutionId, options.Environment, serviceBusNamespaceName, resourceNamePostfix, funcStorageAccountName);
-        var existingLocations = await DiscoverExistingLocationsAsync(options.ResourceGroupName, cancellationToken).ConfigureAwait(false);
+        var (existingLocations, resourceNames) = await DiscoverExistingResourcesAsync(options.ResourceGroupName, cancellationToken).ConfigureAwait(false);
 
         // The first postfix decision on a resource group: a postfix (or its absence) that does
         // not match the existing deployment would create a second set next to it.
@@ -148,8 +148,13 @@ internal sealed class InfrastructureDeployer
 
         // Resolved once, before anything is recorded or deployed, and reused by every deployment
         // of this run, so both templates and both SQL passes agree on it.
-        var inResourceList = existingLocations.ContainsKey(names.WebAppName);
-        var liveEnvironment = await LiveEnvironment.ReadAsync(_az, options.ResourceGroupName, names.WebAppName, inResourceList, cancellationToken).ConfigureAwait(false);
+        var inResourceList = resourceNames?.Contains(names.WebAppName);
+        var liveEnvironment = await LiveEnvironment.ReadAsync(_az, resourceGroup.Id, options.ResourceGroupName, names.WebAppName, inResourceList, cancellationToken).ConfigureAwait(false);
+
+        // The template preserves settings of an existing site only when it is told of one.
+        var webAppExists = liveEnvironment.SiteExists ?? inResourceList ?? throw new CommandException(
+            $"Could not establish whether the WebApp exists, so nothing was deployed: {liveEnvironment.Problem}. " +
+            $"Deploying an existing WebApp as a new one would drop its sign-in settings, so {EnvironmentSetting.Option} does not replace this check. Fix that and rerun.");
         var environmentSetting = EnvironmentSetting.Resolve(
             explicitEnvironmentSetting,
             names.Environment,
@@ -163,8 +168,6 @@ internal sealed class InfrastructureDeployer
             CliOutput.WriteLine(line);
         }
 
-        // The template preserves settings of an existing site only when it is told of one.
-        var webAppExists = liveEnvironment.SiteExists ?? inResourceList;
         var existingPlans = await DiscoverExistingPlansAsync(options.ResourceGroupName, cancellationToken).ConfigureAwait(false);
 
         // An existing deployment pins its plan choices (like the location pins):
@@ -741,9 +744,14 @@ internal sealed class InfrastructureDeployer
             $"Could not delete the '{ruleName}' firewall rule from '{serverName}'. Public access is already off; delete the rule manually.").ConfigureAwait(false);
     }
 
-    private async Task<Dictionary<string, string>> DiscoverExistingLocationsAsync(string resourceGroupName, CancellationToken cancellationToken)
+    /// <summary>
+    /// The location pins of the resources in the group, and the names of all of them. The names
+    /// are null when the list could not be read in full, which is not the same as an empty group.
+    /// </summary>
+    private async Task<(Dictionary<string, string> Locations, HashSet<string>? Names)> DiscoverExistingResourcesAsync(string resourceGroupName, CancellationToken cancellationToken)
     {
         var locations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var result = await _az.TryRunAsync(
             new[]
             {
@@ -756,35 +764,37 @@ internal sealed class InfrastructureDeployer
 
         if (!result.Succeeded || string.IsNullOrWhiteSpace(result.StandardOutput))
         {
-            return locations;
+            return (locations, null);
         }
 
+        var complete = true;
         try
         {
-            using var doc = JsonDocument.Parse(result.StandardOutput);
+            using var doc = JsonDocument.Parse(result.StandardOutput, LiveEnvironment.UniqueProperties);
             foreach (var element in doc.RootElement.EnumerateArray())
             {
-                if (!element.TryGetProperty("name", out var nameElement) || !element.TryGetProperty("location", out var locationElement))
+                var name = element.TryGetProperty("name", out var nameElement) ? nameElement.GetString() : null;
+                if (string.IsNullOrWhiteSpace(name))
                 {
+                    complete = false;
                     continue;
                 }
 
-                var name = nameElement.GetString();
-                var location = locationElement.GetString();
-                if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(location))
+                names.Add(name);
+                var location = element.TryGetProperty("location", out var locationElement) ? locationElement.GetString() : null;
+                if (!string.IsNullOrWhiteSpace(location))
                 {
-                    continue;
+                    locations[name] = location;
                 }
-
-                locations[name] = location;
             }
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
-            // Resource group is empty or the response isn't JSON-shaped — proceed with no pins.
+            // Not the expected list: proceed with the pins read so far.
+            complete = false;
         }
 
-        return locations;
+        return (locations, complete ? names : null);
     }
 
     private async Task<Dictionary<string, ExistingAppServicePlan>> DiscoverExistingPlansAsync(string resourceGroupName, CancellationToken cancellationToken)

@@ -9,7 +9,7 @@ namespace NimBus.CommandLine;
 /// <param name="SiteExists">Whether the site exists; null when that could not be established.</param>
 /// <param name="Value">The live value. Null on a site without the setting, and when it could not be read.</param>
 /// <param name="Problem">Why the site or its value could not be read; null when it could.</param>
-internal sealed record LiveEnvironment(bool? SiteExists, string? Value, string? Problem)
+internal sealed partial record LiveEnvironment(bool? SiteExists, string? Value, string? Problem)
 {
     /// <summary>The site does not exist yet.</summary>
     public static LiveEnvironment Absent { get; } = new(false, null, null);
@@ -26,16 +26,17 @@ internal sealed record LiveEnvironment(bool? SiteExists, string? Value, string? 
     /// answer with fewer resources.
     /// </summary>
     /// <param name="inResourceList">
-    /// Whether the generic resource list shows the site. When the two lists disagree, the site is
-    /// read by name.
+    /// Whether the generic resource list shows the site; null when that list could not be read. The
+    /// site counts as absent when both lists leave it out. Otherwise it is read by name, because
+    /// 'az webapp list' leaves out a site without a kind.
     /// </param>
-    public static async Task<LiveEnvironment> ReadAsync(IAzureCliRunner az, string resourceGroupName, string webAppName, bool inResourceList, CancellationToken cancellationToken)
+    public static async Task<LiveEnvironment> ReadAsync(IAzureCliRunner az, string resourceGroupId, string resourceGroupName, string webAppName, bool? inResourceList, CancellationToken cancellationToken)
     {
         var (sites, sitesProblem) = await ReadAsync(
             az,
-            ["webapp", "list", "--resource-group", resourceGroupName, "--query", "[].{name:name}", "--output", "json"],
+            ["webapp", "list", "--resource-group", resourceGroupName, "--query", NamesQuery, "--output", "json"],
             $"the WebApps in '{resourceGroupName}'",
-            root => NamesOf(root, site => StringOf(site, "name")),
+            root => NamesOf(root, IsSiteName),
             cancellationToken).ConfigureAwait(false);
         if (sites is null)
         {
@@ -44,12 +45,12 @@ internal sealed record LiveEnvironment(bool? SiteExists, string? Value, string? 
 
         if (!sites.Contains(webAppName, StringComparer.OrdinalIgnoreCase))
         {
-            if (!inResourceList)
+            if (inResourceList == false)
             {
                 return Absent;
             }
 
-            var byName = await ReadSiteAsync(az, resourceGroupName, webAppName, cancellationToken).ConfigureAwait(false);
+            var byName = await ReadSiteAsync(az, resourceGroupId, resourceGroupName, webAppName, cancellationToken).ConfigureAwait(false);
             if (byName.SiteExists != true)
             {
                 return byName;
@@ -61,9 +62,9 @@ internal sealed record LiveEnvironment(bool? SiteExists, string? Value, string? 
         string[] settingsList = ["webapp", "config", "appsettings", "list", "--resource-group", resourceGroupName, "--name", webAppName, "--output", "json", "--query"];
         var (names, namesProblem) = await ReadAsync(
             az,
-            [.. settingsList, "[].name"],
+            [.. settingsList, NamesQuery],
             $"the app setting names of '{webAppName}'",
-            root => NamesOf(root, AsString),
+            root => NamesOf(root, name => !string.IsNullOrWhiteSpace(name) && !name.Any(char.IsControl)),
             cancellationToken).ConfigureAwait(false);
         if (names is null)
         {
@@ -102,24 +103,60 @@ internal sealed record LiveEnvironment(bool? SiteExists, string? Value, string? 
 
     private const string SettingName = "Environment";
 
-    private static async Task<LiveEnvironment> ReadSiteAsync(IAzureCliRunner az, string resourceGroupName, string webAppName, CancellationToken cancellationToken)
+    /// <summary>One name per record. Unlike <c>[].name</c>, it keeps a record without a name, as null.</summary>
+    internal const string NamesQuery = "map(&name, @)";
+
+    internal static JsonDocumentOptions UniqueProperties { get; } = new() { AllowDuplicateProperties = false };
+
+    /// <summary>
+    /// Reads the site resource alone, with one request. 'az webapp show' reads more than that,
+    /// the publishing credentials among it, and fails when any of its requests does.
+    /// </summary>
+    private static async Task<LiveEnvironment> ReadSiteAsync(IAzureCliRunner az, string resourceGroupId, string resourceGroupName, string webAppName, CancellationToken cancellationToken)
     {
-        var subject = $"the WebApp '{webAppName}', which the resource list shows and the WebApp list does not";
+        var subject = $"the WebApp '{webAppName}'";
+        var siteId = $"{resourceGroupId}/providers/{SiteType}/{webAppName}";
         var result = await az.TryRunAsync(
-            ["webapp", "show", "--resource-group", resourceGroupName, "--name", webAppName, "--query", "{name:name}", "--output", "json"],
+            ["rest", "--method", "get", "--url", $"{siteId}?api-version=2022-03-01", "--query", "{id:id}", "--output", "json"],
             cancellationToken).ConfigureAwait(false);
         if (!result.Succeeded)
         {
-            return result.StandardError.Contains("ResourceNotFound", StringComparison.OrdinalIgnoreCase)
-                || result.StandardError.Contains("Unable to find resource", StringComparison.OrdinalIgnoreCase)
-                ? Absent
-                : Unreadable(FailureOf(result, subject));
+            return IsMissing(result.StandardError, resourceGroupName, webAppName) ? Absent : Unreadable(FailureOf(result, subject));
         }
 
-        return string.Equals(Parse(result.StandardOutput, root => StringOf(root, "name")), webAppName, StringComparison.OrdinalIgnoreCase)
+        return string.Equals(Parse(result.StandardOutput, root => StringOf(root, "id")), siteId, StringComparison.OrdinalIgnoreCase)
             ? Of(null)
             : Unreadable(UnexpectedAnswer(subject));
     }
+
+    private const string SiteType = "Microsoft.Web/sites";
+
+    /// <summary>
+    /// True only when the error is Azure Resource Manager's answer that this very site does not
+    /// exist. 'az rest' prints the reason and the body, and the body names the resource: a missing
+    /// child resource, another site or a refusal that quotes such a text does not count.
+    /// </summary>
+    private static bool IsMissing(string standardError, string resourceGroupName, string webAppName)
+    {
+        var match = RestErrorPattern().Match(standardError.Trim());
+        if (!match.Success)
+        {
+            return false;
+        }
+
+        var message = Parse(match.Groups["body"].Value, root =>
+            root.ValueKind == JsonValueKind.Object
+            && root.TryGetProperty("error", out var error)
+            && StringOf(error, "code") == "ResourceNotFound"
+                ? StringOf(error, "message")
+                : null);
+        return message?.StartsWith(
+            $"The Resource '{SiteType}/{webAppName}' under resource group '{resourceGroupName}' was not found.",
+            StringComparison.OrdinalIgnoreCase) == true;
+    }
+
+    [GeneratedRegex(@"\AERROR: [A-Za-z ]*\((?<body>\{.*\})\)\z", RegexOptions.Singleline)]
+    private static partial Regex RestErrorPattern();
 
     private static async Task<(T? Answer, string? Problem)> ReadAsync<T>(
         IAzureCliRunner az,
@@ -143,12 +180,12 @@ internal sealed record LiveEnvironment(bool? SiteExists, string? Value, string? 
     {
         try
         {
-            using var document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json, UniqueProperties);
             return read(document.RootElement);
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
-            // Not JSON, or a string that is not valid Unicode.
+            // Not JSON, a property given twice, or a string that is not valid Unicode.
             return null;
         }
     }
@@ -171,19 +208,24 @@ internal sealed record LiveEnvironment(bool? SiteExists, string? Value, string? 
         return FormattableString.Invariant($"az could not read {subject} ({kind}exit code {result.ExitCode})");
     }
 
-    /// <summary>The names of an array, or null when it is none or an entry has no plain name.</summary>
-    private static List<string>? NamesOf(JsonElement root, Func<JsonElement, string?> nameOf)
+    /// <summary>The names of an array, or null when it is none or an entry is no valid name.</summary>
+    private static List<string>? NamesOf(JsonElement root, Func<string, bool> isValid)
     {
         if (root.ValueKind != JsonValueKind.Array)
         {
             return null;
         }
 
-        var names = root.EnumerateArray().Select(nameOf).ToList();
-        return names.TrueForAll(name => !string.IsNullOrEmpty(name) && !name.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch)))
-            ? names.ConvertAll(name => name!)
-            : null;
+        var names = root.EnumerateArray().Select(AsString).ToList();
+        return names.TrueForAll(name => name is not null && isValid(name)) ? names.ConvertAll(name => name!) : null;
     }
+
+    /// <summary>App Service site names: up to 60 letters, digits and inner hyphens; Unicode letters are allowed.</summary>
+    private static bool IsSiteName(string name) =>
+        name.Length is > 0 and <= 60
+        && name[0] != '-'
+        && name[^1] != '-'
+        && name.All(ch => char.IsAscii(ch) ? char.IsAsciiLetterOrDigit(ch) || ch == '-' : !char.IsWhiteSpace(ch) && !char.IsControl(ch));
 
     private static string? AsString(JsonElement element) => element.ValueKind == JsonValueKind.String ? element.GetString() : null;
 

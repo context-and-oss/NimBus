@@ -137,14 +137,22 @@ public sealed class EnvironmentSettingTests
         await azure.ApplyAsync(Options());
 
         CollectionAssert.AreEqual(
-            new[] { "[].name", "[?name=='ENVIRONMENT'].{name:name, value:value}" },
+            new[] { "map(&name, @)", "[?name=='ENVIRONMENT'].{name:name, value:value}" },
             azure.Cli.Commands.Where(IsSettingsRead).Select(QueryOf).ToList());
     }
 
     [TestMethod]
-    public async Task A_site_only_the_general_listing_finds_is_read_by_name()
+    [DataRow("site")]
+    [DataRow("site-without-location")]
+    [DataRow("fails")]
+    [DataRow("blank")]
+    [DataRow("malformed")]
+    [DataRow("object")]
+    [DataRow("nameless")]
+    [DataRow("duplicate-member")]
+    public async Task A_site_the_web_app_list_leaves_out_is_read_by_name(string resourceList)
     {
-        var azure = new FakeSite { Exists = true, Environment = "prod", InResourceList = true, Fault = "list-misses-site" };
+        var azure = new FakeSite { Exists = true, Environment = "prod", ResourceList = resourceList, Fault = "list-misses-site" };
 
         await azure.ApplyAsync(Options());
 
@@ -154,9 +162,12 @@ public sealed class EnvironmentSettingTests
     }
 
     [TestMethod]
-    public async Task A_site_the_general_listing_still_shows_but_az_cannot_find_is_absent()
+    [DataRow("site")]
+    [DataRow("fails")]
+    [DataRow("malformed")]
+    public async Task A_site_that_its_own_read_reports_missing_is_absent(string resourceList)
     {
-        var azure = new FakeSite { InResourceList = true };
+        var azure = new FakeSite { ResourceList = resourceList };
 
         await azure.ApplyAsync(Options());
 
@@ -165,17 +176,83 @@ public sealed class EnvironmentSettingTests
     }
 
     [TestMethod]
-    [DataRow("show-fails")]
-    [DataRow("show-other")]
-    public async Task Disagreement_about_the_site_that_a_read_by_name_cannot_settle_stops(string fault)
+    [DataRow("site-fails")]
+    [DataRow("site-other")]
+    [DataRow("site-malformed")]
+    [DataRow("site-denied-in-a-misleading-scope")]
+    [DataRow("site-child-missing")]
+    [DataRow("site-other-missing")]
+    [DataRow("site-other-group-missing")]
+    [DataRow("site-group-missing")]
+    [DataRow("site-missing-in-plain-text")]
+    [DataRow("site-missing-after-another-error")]
+    public async Task Only_a_not_found_answer_for_this_site_means_it_is_absent(string fault)
     {
-        var azure = new FakeSite { Exists = true, Environment = "prod", InResourceList = true, Fault = fault };
+        var azure = new FakeSite { Exists = true, Environment = "prod", ResourceList = "site", Fault = fault };
 
-        await Assert.ThrowsExactlyAsync<CommandException>(() => azure.ApplyAsync(Options()));
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() => azure.ApplyAsync(Options()));
+        Assert.Contains("--environment-setting <value>", error.Message, StringComparison.Ordinal);
         Assert.IsEmpty(azure.Cli.Deployments);
 
         await azure.ApplyAsync(Options("prod"));
         Assert.AreEqual("true", SqlDeploymentFake.Parameter(azure.WebAppDeployment, "webAppExists"));
+    }
+
+    /// <summary>
+    /// The option states the value, not whether the site exists. Deployed as new, an existing
+    /// site would lose the settings the template otherwise preserves.
+    /// </summary>
+    [TestMethod]
+    [DataRow("fails", "site-fails")]
+    [DataRow("malformed", "site-fails")]
+    [DataRow("fails", "list-fails")]
+    public async Task A_run_that_cannot_tell_whether_the_site_exists_stops_even_with_the_option(string resourceList, string fault)
+    {
+        var azure = new FakeSite { Exists = true, Environment = "prod", ResourceList = resourceList, Fault = fault };
+
+        foreach (var option in new[] { null, "prod" })
+        {
+            var error = await Assert.ThrowsExactlyAsync<CommandException>(() => azure.ApplyAsync(Options(option)));
+            Assert.Contains("whether the WebApp exists", error.Message, StringComparison.Ordinal);
+            Assert.IsEmpty(azure.Cli.Deployments);
+        }
+    }
+
+    /// <summary>One GET of the site resource; 'az webapp show' would fetch publishing credentials too.</summary>
+    [TestMethod]
+    public async Task The_site_is_read_with_one_request_for_the_resource_alone()
+    {
+        var azure = new FakeSite { Exists = true, Environment = "prod", ResourceList = "site", Fault = "list-misses-site" };
+
+        await azure.ApplyAsync(Options());
+
+        var read = azure.Cli.Commands.Single(IsSiteRead);
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                "rest", "--method", "get",
+                "--url", $"{RecordingAzureCliRunner.ResourceGroupIdPrefix}rg-nimbus-dev/providers/Microsoft.Web/sites/{WebApp}?api-version=2022-03-01",
+                "--query", "{id:id}", "--output", "json",
+            },
+            read.ToArray());
+        Assert.DoesNotContain(command => command is ["webapp", "show", ..], azure.Cli.Commands);
+    }
+
+    [TestMethod]
+    public async Task Two_lists_that_agree_need_no_read_by_name()
+    {
+        var azure = new FakeSite();
+
+        await azure.ApplyAsync(Options());
+
+        Assert.DoesNotContain(command => IsSiteRead(command), azure.Cli.Commands);
+    }
+
+    /// <summary>On Windows az runs through cmd.exe, where a bare ampersand would end the command.</summary>
+    [TestMethod]
+    public void The_projection_that_keeps_nulls_is_quoted_for_cmd()
+    {
+        Assert.AreEqual("az.cmd --query \"map(&name, @)\"", AzureCliRunner.BuildWindowsCommand(["--query", LiveEnvironment.NamesQuery]));
     }
 
     /// <summary>What az writes to standard error may quote settings, so none of it is printed.</summary>
@@ -183,10 +260,10 @@ public sealed class EnvironmentSettingTests
     [DataRow("list-fails", "(AuthorizationFailed) no access. AccountKey=made-up-secret", "permission denied")]
     [DataRow("settings-fail", "Please run 'az login'. AccountKey=made-up-secret", "not signed in")]
     [DataRow("value-fail", "(TooManyRequests) AccountKey=made-up-secret", "throttled")]
-    [DataRow("show-fails", "AccountKey=made-up-secret", "exit code 1")]
+    [DataRow("site-fails", "AccountKey=made-up-secret", "exit code 1")]
     public async Task The_error_output_of_az_is_not_printed(string fault, string standardError, string category)
     {
-        var azure = new FakeSite { Exists = true, Environment = "prod", InResourceList = true, Fault = fault, StandardError = standardError };
+        var azure = new FakeSite { Exists = true, Environment = "prod", ResourceList = "site", Fault = fault, StandardError = standardError };
 
         var error = await Assert.ThrowsExactlyAsync<CommandException>(() => azure.ApplyAsync(Options()));
         Assert.Contains(category, error.Message, StringComparison.Ordinal);
@@ -224,12 +301,17 @@ public sealed class EnvironmentSettingTests
     [DataRow("list-malformed")]
     [DataRow("list-object")]
     [DataRow("list-nameless")]
+    [DataRow("list-null")]
     [DataRow("list-blank")]
+    [DataRow("list-name-with-space")]
+    [DataRow("list-name-with-hyphen-first")]
+    [DataRow("list-duplicate-member")]
     [DataRow("list-undecodable")]
     [DataRow("settings-fail")]
     [DataRow("settings-malformed")]
     [DataRow("settings-object")]
     [DataRow("settings-nameless")]
+    [DataRow("settings-null")]
     [DataRow("settings-blank")]
     [DataRow("settings-twice")]
     [DataRow("settings-two-cases")]
@@ -239,6 +321,7 @@ public sealed class EnvironmentSettingTests
     [DataRow("value-twice")]
     [DataRow("value-of-another")]
     [DataRow("value-nameless")]
+    [DataRow("value-duplicate-member")]
     [DataRow("value-undecodable")]
     [DataRow("value-blank")]
     [DataRow("value-reference")]
@@ -300,7 +383,7 @@ public sealed class EnvironmentSettingTests
 
         Assert.AreEqual(4, fake.Deployments.Count);
         Assert.IsTrue(fake.Deployments.All(d => SqlDeploymentFake.Parameter(d, "environmentSetting") == "prod"));
-        Assert.AreEqual(1, fake.Commands.Count(c => IsSettingsRead(c) && QueryOf(c) != "[].name"));
+        Assert.AreEqual(1, fake.Commands.Count(c => IsSettingsRead(c) && QueryOf(c) != "map(&name, @)"));
     }
 
     [TestMethod]
@@ -413,6 +496,7 @@ public sealed class EnvironmentSettingTests
         var on = Report("prod", "dev", LiveEnvironment.Of("dev"), new EnvironmentAlertImpact(true, Notifies: false, ExternalSql: false));
         Assert.Contains("15 Azure Monitor alert rules", on, StringComparison.Ordinal);
         Assert.Contains("notify nobody", on, StringComparison.Ordinal);
+        Assert.Contains("restarts", on, StringComparison.Ordinal);
         Assert.DoesNotContain("--monitor-alerts off", on, StringComparison.Ordinal);
     }
 
@@ -561,6 +645,9 @@ public sealed class EnvironmentSettingTests
     private static bool IsSettingsRead(IReadOnlyList<string> command) =>
         command is ["webapp", "config", "appsettings", "list", ..];
 
+    private static bool IsSiteRead(IReadOnlyList<string> command) =>
+        command is ["rest", ..] && command.Any(a => Regex.IsMatch(a, @"/providers/Microsoft\.Web/sites/[^/]+$"));
+
     private static string QueryOf(IReadOnlyList<string> command) => command[command.ToList().IndexOf("--query") + 1];
 
     private static string Report(string? option, string name, LiveEnvironment live, EnvironmentAlertImpact? alerts = null) =>
@@ -579,7 +666,7 @@ public sealed class EnvironmentSettingTests
         {
             _name = name;
             _webApp = $"webapp-nimbus-{name}-management";
-            Cli = new RecordingAzureCliRunner { Responder = Respond, FailWhen = Fails, ErrorFor = _ => StandardError, OnCommand = Apply };
+            Cli = new RecordingAzureCliRunner { Responder = Respond, FailWhen = Fails, ErrorFor = ErrorOf, OnCommand = Apply };
         }
 
         public RecordingAzureCliRunner Cli { get; }
@@ -594,8 +681,8 @@ public sealed class EnvironmentSettingTests
 
         public string? ListedName { get; set; }
 
-        /// <summary>'az resource list' shows the site, whether or not it exists.</summary>
-        public bool InResourceList { get; set; }
+        /// <summary>What 'az resource list' answers; "site" shows the site, whether or not it exists. Null: an empty list.</summary>
+        public string? ResourceList { get; set; }
 
         public string? StandardError { get; set; }
 
@@ -606,18 +693,37 @@ public sealed class EnvironmentSettingTests
         public Task ApplyAsync(InfrastructureOptions options) =>
             new InfrastructureDeployer(new CommandContext(Path.GetTempPath()), Cli).ApplyAsync(options, CancellationToken.None);
 
-        private bool Fails(IReadOnlyList<string> arguments)
-        {
-            if (arguments is ["webapp", "show", ..] && !Exists)
-            {
-                StandardError = $"ERROR: (ResourceNotFound) The Resource 'Microsoft.Web/sites/{_webApp}' was not found.";
-                return true;
-            }
+        private bool Fails(IReadOnlyList<string> arguments) =>
+            (Fault == "list-fails" && arguments is ["webapp", "list", ..])
+            || (ResourceList == "fails" && arguments is ["resource", "list", ..])
+            || (IsSiteRead(arguments) && SiteError() is not null)
+            || (Fault == "settings-fail" && IsSettingsRead(arguments))
+            || (Fault == "value-fail" && IsSettingsRead(arguments) && QueryOf(arguments) != "map(&name, @)");
 
-            return (Fault == "list-fails" && arguments is ["webapp", "list", ..])
-                || (Fault == "show-fails" && arguments is ["webapp", "show", ..])
-                || (Fault == "settings-fail" && IsSettingsRead(arguments))
-                || (Fault == "value-fail" && IsSettingsRead(arguments) && QueryOf(arguments) != "[].name");
+        private string? ErrorOf(IReadOnlyList<string> arguments) => StandardError ?? (IsSiteRead(arguments) ? SiteError() : null);
+
+        /// <summary>As 'az rest' prints them: the reason and the body of the answer.</summary>
+        private string? SiteError()
+        {
+            static string Error(string reason, string code, string message) =>
+                $"ERROR: {reason}({JsonSerializer.Serialize(new { error = new { code, message } })})";
+            static string Missing(string resource, string group) =>
+                Error("Not Found", "ResourceNotFound", $"The Resource '{resource}' under resource group '{group}' was not found. For more details please go to https://aka.ms/ARMResourceNotFoundFix");
+            var site = $"Microsoft.Web/sites/{_webApp}";
+            var group = $"rg-nimbus-{_name}";
+
+            return Fault switch
+            {
+                "site-fails" => "ERROR: simulated failure",
+                "site-denied-in-a-misleading-scope" => Error("Forbidden", "AuthorizationFailed", $"No access over scope '/subscriptions/0/resourceGroups/rg-ResourceNotFound': The Resource '{site}' under resource group '{group}' was not found."),
+                "site-child-missing" => Missing($"{site}/config/web", group),
+                "site-other-missing" => Missing($"{site}2", group),
+                "site-other-group-missing" => Missing(site, $"{group}2"),
+                "site-group-missing" => Error("Not Found", "ResourceGroupNotFound", $"Resource group '{group}' could not be found."),
+                "site-missing-in-plain-text" => $"ERROR: (ResourceNotFound) The Resource '{site}' under resource group '{group}' was not found.",
+                "site-missing-after-another-error" => $"ERROR: something else\n{Missing(site, group)}",
+                _ => Exists ? null : Missing(site, group),
+            };
         }
 
         private void Apply(IReadOnlyList<string> arguments)
@@ -632,28 +738,44 @@ public sealed class EnvironmentSettingTests
 
         private string? Respond(IReadOnlyList<string> arguments)
         {
-            if (InResourceList && arguments is ["resource", "list", ..] && QueryOf(arguments) == "[].{name:name, location:location}")
+            if (arguments is ["resource", "list", ..] && QueryOf(arguments) == "[].{name:name, location:location}")
             {
-                return JsonSerializer.Serialize(new[] { new { name = _webApp, location = "westeurope" } });
+                return ResourceList switch
+                {
+                    "site" => JsonSerializer.Serialize(new[] { new { name = _webApp, location = "westeurope" } }),
+                    "site-without-location" => JsonSerializer.Serialize(new[] { new { name = _webApp, location = (string?)null } }),
+                    "blank" => " ",
+                    "malformed" => "WARNING: not json",
+                    "object" => "{}",
+                    "nameless" => """[{"name":null,"location":"westeurope"}]""",
+                    "duplicate-member" => """[{"name":"a","name":"b","location":"westeurope"}]""",
+                    _ => "[]",
+                };
             }
 
             if (arguments is ["webapp", "list", ..])
             {
-                return Fault switch
+                return Project(QueryOf(arguments), Fault switch
                 {
                     "list-malformed" => "WARNING: not json",
                     "list-object" => "{}",
                     "list-nameless" => """[{"id":"x"}]""",
+                    "list-null" => "[null]",
                     "list-blank" => """[{"name":" "}]""",
+                    "list-name-with-space" => """[{"name":"web app"}]""",
+                    "list-name-with-hyphen-first" => """[{"name":"-web"}]""",
+                    "list-duplicate-member" => """[{"name":"a","name":"b"}]""",
                     "list-undecodable" => """[{"name":"\ud800"}]""",
-                    "list-misses-site" or "show-fails" or "show-other" => "[]",
+                    { } fault when fault == "list-misses-site" || fault.StartsWith("site-", StringComparison.Ordinal) => "[]",
                     _ => Exists ? JsonSerializer.Serialize(new[] { new { name = "webapp-other" }, new { name = ListedName ?? _webApp } }) : "[]",
-                };
+                });
             }
 
-            if (arguments is ["webapp", "show", ..])
+            if (IsSiteRead(arguments))
             {
-                return JsonSerializer.Serialize(new { name = Fault == "show-other" ? "webapp-other" : _webApp });
+                return Fault == "site-malformed"
+                    ? "WARNING: not json"
+                    : JsonSerializer.Serialize(new { id = $"{RecordingAzureCliRunner.ResourceGroupIdPrefix}rg-nimbus-{_name}/providers/Microsoft.Web/sites/{(Fault == "site-other" ? "webapp-other" : _webApp)}" });
             }
 
             if (!IsSettingsRead(arguments))
@@ -661,19 +783,50 @@ public sealed class EnvironmentSettingTests
                 return null;
             }
 
-            return QueryOf(arguments) == "[].name" ? SettingNames() : SettingValue(QueryOf(arguments));
+            return QueryOf(arguments).StartsWith("[?", StringComparison.Ordinal) ? SettingValue(QueryOf(arguments)) : Project(QueryOf(arguments), Settings());
         }
 
-        private string SettingNames() => Fault switch
+        // What az reads, before the query is applied to it.
+        private string Settings() => Fault switch
         {
             "settings-malformed" => "WARNING: not json",
             "settings-object" => "{}",
-            "settings-nameless" => """["Other", null]""",
-            "settings-blank" => """["Other", ""]""",
-            "settings-twice" => """["Environment", "Environment"]""",
-            "settings-two-cases" => """["Environment", "ENVIRONMENT"]""",
-            _ => JsonSerializer.Serialize(Environment is null ? ["Other"] : new[] { "Other", SettingName }),
+            "settings-nameless" => """[{"value":"prod"}]""",
+            "settings-null" => """[{"name":"Other"}, null]""",
+            "settings-blank" => """[{"name":"Other"}, {"name":""}]""",
+            "settings-twice" => """[{"name":"Environment"}, {"name":"Environment"}]""",
+            "settings-two-cases" => """[{"name":"Environment"}, {"name":"ENVIRONMENT"}]""",
+            _ => JsonSerializer.Serialize((Environment is null ? ["Other"] : new[] { "Other", SettingName }).Select(name => new { name })),
         };
+
+        /// <summary>
+        /// Applies a query for the names the way JMESPath does: '[].name' drops every null,
+        /// 'map(&amp;name, @)' keeps them. An answer that is no plain list of records passes unchanged.
+        /// </summary>
+        private static string Project(string query, string answer)
+        {
+            if (answer is not ['[', ..] || answer.Contains("\\ud800", StringComparison.Ordinal))
+            {
+                return query == "map(&name, @)" ? answer.Replace("{\"name\":\"\\ud800\"}", "\"\\ud800\"", StringComparison.Ordinal) : answer;
+            }
+
+            if (answer.Contains("\"name\":\"a\",\"name\":\"b\"", StringComparison.Ordinal))
+            {
+                return answer;
+            }
+
+            using var document = JsonDocument.Parse(answer);
+            var names = document.RootElement.EnumerateArray()
+                .Select(e => e.ValueKind == JsonValueKind.Object && e.TryGetProperty("name", out var name) ? name.GetString() : null)
+                .ToList();
+            return query switch
+            {
+                "map(&name, @)" => JsonSerializer.Serialize(names),
+                "[].name" => JsonSerializer.Serialize(names.Where(name => name is not null)),
+                "[].{name:name}" => JsonSerializer.Serialize(names.Select(name => new { name })),
+                _ => throw new InvalidOperationException($"The fake does not know the query '{query}'."),
+            };
+        }
 
         // JMESPath compares names with case, as az does.
         private string SettingValue(string query) => Fault switch
@@ -685,6 +838,7 @@ public sealed class EnvironmentSettingTests
             "value-twice" => """[{"name":"Environment","value":"prod"},{"name":"Environment","value":"dev"}]""",
             "value-of-another" => """[{"name":"Other","value":"dev"}]""",
             "value-nameless" => """[{"value":"prod"}]""",
+            "value-duplicate-member" => """[{"name":"Environment","value":"prod","value":"dev"}]""",
             "value-undecodable" => """[{"name":"Environment","value":"\ud800"}]""",
             "value-blank" => """[{"name":"Environment","value":" "}]""",
             "value-reference" => """[{"name":"Environment","value":"@Microsoft.KeyVault(SecretUri=https://example.test/x)"}]""",

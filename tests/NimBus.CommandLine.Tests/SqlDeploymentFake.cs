@@ -332,12 +332,14 @@ internal sealed class SqlDeploymentFake
 
         if (WebAppEnvironment is not null && arguments is ["webapp", "list", ..])
         {
-            return JsonSerializer.Serialize(new[] { new { name = WebApp } });
+            return arguments.Contains("map(&name, @)")
+                ? JsonSerializer.Serialize(new[] { WebApp })
+                : JsonSerializer.Serialize(new[] { new { name = WebApp } });
         }
 
         if (WebAppEnvironment is not null && arguments is ["webapp", "config", "appsettings", "list", ..])
         {
-            return arguments.Contains("[].name")
+            return (arguments.Contains("map(&name, @)") || arguments.Contains("[].name"))
                 ? """["Environment"]"""
                 : JsonSerializer.Serialize(new[] { new { name = "Environment", value = WebAppEnvironment } });
         }
