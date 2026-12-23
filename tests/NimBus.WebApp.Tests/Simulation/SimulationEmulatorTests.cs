@@ -1,5 +1,6 @@
 #pragma warning disable CA1707, CA2007
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -234,18 +235,35 @@ public sealed class SimulationEmulatorTests
     public async Task Stop_drains_in_flight_deliveries_and_leaves_nothing_locked()
     {
         await using var fixture = await Fixture.StartAsync();
-        fixture.Configure(speed: 1, ratePerMinute: 120, billing: new SimulatedFailure { Mode = SimulatedFailureMode.Slow, LatencyMinMs = 1_500, LatencyMaxMs = 2_500 });
-        await fixture.Service.StartAsync();
-        await WaitUntilAsync(() => Task.FromResult(fixture.Service.InFlightDeliveries > 0), TimeSpan.FromSeconds(60), fixture.Describe);
+        var latencyMs = (int)HoldingTimeProvider.HeldDelay.TotalMilliseconds;
+        fixture.Configure(speed: 1, ratePerMinute: 120, billing: new SimulatedFailure { Mode = SimulatedFailureMode.Slow, LatencyMinMs = latencyMs, LatencyMaxMs = latencyMs });
 
+        // Billing's deliveries stay in the handler until the stop is requested, so the ones counted
+        // here can't end before it. Another endpoint's delivery says nothing about Billing's drain.
+        fixture.Time.Hold();
+        await fixture.Service.StartAsync();
+        await WaitUntilAsync(() => Task.FromResult(fixture.InFlight(SimulationTestPlatform.Billing) > 0), TimeSpan.FromSeconds(60), fixture.Describe);
+
+        var inFlightAtStop = fixture.InFlight(SimulationTestPlatform.Billing);
         var stopRequestedAt = DateTimeOffset.UtcNow;
-        Assert.AreEqual(SimulationCommandStatus.Ok, (await fixture.Service.StopAsync()).Status);
+        var stop = fixture.Service.StopAsync();
+        Assert.AreEqual(SimulationState.Stopping, fixture.Service.State);
+        fixture.Time.Release();
+        Assert.AreEqual(SimulationCommandStatus.Ok, (await stop).Status);
 
         var status = await fixture.Service.GetStatusAsync();
         Assert.IsTrue(
             status.Recent.Any(d => d.EndpointId == SimulationTestPlatform.Billing && d.Outcome == SimulatedDeliveryOutcome.Completed && d.At > stopRequestedAt),
             "A delivery in flight at Stop must complete during the drain.");
+        // LatencyMs is truncated to whole milliseconds, hence the one extra.
+        var drained = status.Recent.Count(d => d.EndpointId == SimulationTestPlatform.Billing
+            && d.Outcome == SimulatedDeliveryOutcome.Completed
+            && d.At > stopRequestedAt
+            && d.At.AddMilliseconds(-d.LatencyMs - 1) <= stopRequestedAt);
+        Assert.IsTrue(drained >= inFlightAtStop, $"{inFlightAtStop} Billing deliveries were in flight at Stop, but {drained} of them completed.");
         Assert.AreEqual(0, fixture.Service.InFlightDeliveries, "Nothing may still be inside a handler after Stop.");
+        await fixture.AssertNoSessionIsLockedAsync(SimulationTestPlatform.Billing);
+        await fixture.AssertNoSessionIsLockedAsync(SimulationTestPlatform.Warehouse);
     }
 
     private static async Task WaitUntilAsync(Func<Task<bool>> condition, TimeSpan timeout, Func<Task<string>> describe)
@@ -265,6 +283,7 @@ public sealed class SimulationEmulatorTests
         private readonly ServiceProvider _resolverServices;
         private readonly NimBusReceiverHostedService _resolverReceiver;
         private readonly ServiceBusAdministrationClient _admin;
+        private readonly BehaviorCapturingHostFactory _hosts;
 
         private Fixture(
             EmulatorProcess emulator,
@@ -273,7 +292,9 @@ public sealed class SimulationEmulatorTests
             ServiceProvider resolverServices,
             NimBusReceiverHostedService resolverReceiver,
             SimulationOptions options,
-            SimulationService service)
+            SimulationService service,
+            BehaviorCapturingHostFactory hosts,
+            HoldingTimeProvider time)
         {
             _emulator = emulator;
             Client = client;
@@ -282,6 +303,8 @@ public sealed class SimulationEmulatorTests
             _resolverReceiver = resolverReceiver;
             Options = options;
             Service = service;
+            _hosts = hosts;
+            Time = time;
             _admin = new ServiceBusAdministrationClient(emulator.ConnectionString);
         }
 
@@ -292,6 +315,11 @@ public sealed class SimulationEmulatorTests
         public SimulationOptions Options { get; }
 
         public SimulationService Service { get; }
+
+        public HoldingTimeProvider Time { get; }
+
+        /// <summary>Deliveries inside <paramref name="endpointId"/>'s simulated handler.</summary>
+        public int InFlight(string endpointId) => _hosts.Behaviors[endpointId].InFlight;
 
         public static async Task<Fixture> StartAsync()
         {
@@ -338,17 +366,19 @@ public sealed class SimulationEmulatorTests
                 var simulationConfiguration = new ConfigurationBuilder()
                     .AddInMemoryCollection(new[] { new KeyValuePair<string, string?>("Environment", "dev") })
                     .Build();
+                var hosts = new BehaviorCapturingHostFactory(new SimulatedEndpointHostFactory(client, NullLoggerFactory.Instance, TimeProvider.System));
+                var time = new HoldingTimeProvider();
                 var service = new SimulationService(
                     SimulationTestPlatform.Create(),
                     Microsoft.Extensions.Options.Options.Create(options),
                     simulationConfiguration,
-                    new SimulatedEndpointHostFactory(client, NullLoggerFactory.Instance, TimeProvider.System),
+                    hosts,
                     new ServiceBusSimulationPublisherFactory(client),
                     new FakePayloadSimulationEventFactory(new FakeEventPayloadGenerator()),
-                    TimeProvider.System,
+                    time,
                     NullLoggerFactory.Instance);
 
-                return new Fixture(emulator, client, store, resolverServices, resolverReceiver, options, service);
+                return new Fixture(emulator, client, store, resolverServices, resolverReceiver, options, service, hosts, time);
             }
             catch
             {
@@ -405,6 +435,23 @@ public sealed class SimulationEmulatorTests
         public async Task<long> ActiveMessagesAsync(string endpointId) =>
             (await _admin.GetSubscriptionRuntimePropertiesAsync(endpointId, endpointId)).Value.ActiveMessageCount;
 
+        /// <summary>Takes every session of the pool: one that a receiver still holds can't be taken.</summary>
+        public async Task AssertNoSessionIsLockedAsync(string endpointId)
+        {
+            for (var slot = 0; slot < Options.SessionPoolSize; slot++)
+            {
+                var sessionId = $"{Options.SessionPrefix}{SimulationTestPlatform.Storefront}-{slot:D3}";
+                try
+                {
+                    await using var session = await Client.AcceptSessionAsync(endpointId, endpointId, sessionId);
+                }
+                catch (ServiceBusException e) when (e.Reason == ServiceBusFailureReason.SessionCannotBeLocked)
+                {
+                    Assert.Fail($"Session {sessionId} on {endpointId} is still locked after Stop.");
+                }
+            }
+        }
+
         public async Task<string> Describe()
         {
             var status = await Service.GetStatusAsync();
@@ -430,6 +477,60 @@ public sealed class SimulationEmulatorTests
                 await Client.DisposeAsync();
                 await _resolverServices.DisposeAsync();
                 await _emulator.DisposeAsync();
+            }
+        }
+    }
+
+    /// <summary>Creates the real hosts and keeps the behavior of each, to observe one endpoint at a time.</summary>
+    private sealed class BehaviorCapturingHostFactory(ISimulatedEndpointHostFactory inner) : ISimulatedEndpointHostFactory
+    {
+        public ConcurrentDictionary<string, SimulatedHandlerBehavior> Behaviors { get; } = new(StringComparer.Ordinal);
+
+        public ISimulatedEndpointHost Create(string endpointId, IReadOnlyCollection<string> eventTypeIds, SimulatedHandlerBehavior behavior)
+        {
+            Behaviors[endpointId] = behavior;
+            return inner.Create(endpointId, eventTypeIds, behavior);
+        }
+    }
+
+    /// <summary>
+    /// The system clock, except that between <see cref="Hold"/> and <see cref="Release"/> a delay of
+    /// exactly <see cref="HeldDelay"/> does not start: a slow handler with that latency stays in flight.
+    /// </summary>
+    private sealed class HoldingTimeProvider : TimeProvider
+    {
+        public static readonly TimeSpan HeldDelay = TimeSpan.FromMilliseconds(1_500);
+
+        private readonly object _lock = new();
+        private readonly List<ITimer> _held = new();
+        private bool _holding;
+
+        public void Hold()
+        {
+            lock (_lock) { _holding = true; }
+        }
+
+        public void Release()
+        {
+            lock (_lock)
+            {
+                _holding = false;
+                foreach (var timer in _held)
+                    timer.Change(HeldDelay, Timeout.InfiniteTimeSpan);
+                _held.Clear();
+            }
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            lock (_lock)
+            {
+                if (!_holding || dueTime != HeldDelay)
+                    return base.CreateTimer(callback, state, dueTime, period);
+
+                var timer = base.CreateTimer(callback, state, Timeout.InfiniteTimeSpan, period);
+                _held.Add(timer);
+                return timer;
             }
         }
     }
