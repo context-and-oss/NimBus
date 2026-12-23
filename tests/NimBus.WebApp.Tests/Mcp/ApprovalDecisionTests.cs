@@ -2,6 +2,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
@@ -14,7 +16,6 @@ using NimBus.MessageStore.Abstractions;
 using NimBus.MessageStore.States;
 using NimBus.Testing.Conformance;
 using NimBus.WebApp.ManagementApi;
-using NimBus.WebApp.Mcp.Operations;
 using NimBus.WebApp.Services.Approvals;
 using NimBus.WebApp.Services.Operations;
 using static NimBus.WebApp.Tests.Mcp.ApprovalTestHost;
@@ -66,8 +67,10 @@ public class ApprovalDecisionTests
 
     private static void AssertAuditData(string? data, object expected)
     {
-        var expectedData = JObject.FromObject(expected);
-        Assert.IsTrue(JToken.DeepEquals(expectedData, JObject.Parse(data!)), $"Expected {expectedData}, but the row holds {data}");
+        // A repeated member is refused: reading it would keep only the last value and hide the first.
+        using var actual = JsonDocument.Parse(data!, new JsonDocumentOptions { AllowDuplicateProperties = false });
+        var expectedData = JsonSerializer.SerializeToElement(expected);
+        Assert.IsTrue(JsonElement.DeepEquals(expectedData, actual.RootElement), $"Expected {expectedData}, but the row holds {data}");
     }
 
     private static McpTestHost.RecordingManagerClient Manager(McpTestHost host) => host.Get<McpTestHost.RecordingManagerClient>();
@@ -220,7 +223,8 @@ public class ApprovalDecisionTests
             messageId = "err-evt-1",
             messageVersion = version,
             eventTypeId = ApprovalTestHost.EventType,
-            contentHash = OperatorPayloadEdit.Hash(Manager(host).Payloads.Single()),
+            // Computed here, not with the method production uses, so the row can hold the digest only.
+            contentHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Manager(host).Payloads.Single()))),
             changedPaths,
         });
 
