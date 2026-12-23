@@ -250,7 +250,7 @@ public class WorklistToolsTests
         });
     }
 
-    private static async Task FireRuleAsync(InMemoryMessageStore store, string endpointId, string ruleId, string name, int minutesAgo, int fireAfterMinutes = 0)
+    private static async Task FireRuleAsync(InMemoryMessageStore store, string endpointId, string ruleId, string name, int minutesAgo, int fireAfterMinutes = 0, string? errorTextContains = null)
     {
         var at = DateTime.UtcNow.AddMinutes(-minutesAgo);
         var rule = (await store.TrySaveAlertRuleDefinition(new AlertRule
@@ -259,7 +259,7 @@ public class WorklistToolsTests
             EndpointId = endpointId,
             Name = name,
             Enabled = true,
-            Condition = new AlertRuleCondition { Kind = AlertRuleConditionKinds.FailureOccurrences, Threshold = 5, WindowMinutes = 15 },
+            Condition = new AlertRuleCondition { Kind = AlertRuleConditionKinds.FailureOccurrences, Threshold = 5, WindowMinutes = 15, ErrorTextContains = errorTextContains },
             FireAfterMinutes = fireAfterMinutes,
             ResolveAfterMinutes = 5,
             Targets = [new AlertRuleTarget { TargetId = "t1", Type = AlertRuleTargetType.Mail, Address = "team@example.com" }],
@@ -300,6 +300,22 @@ public class WorklistToolsTests
         Assert.IsFalse(json.GetRawText().Contains("secret", StringComparison.OrdinalIgnoreCase), "Unreadable endpoints' rules never appear.");
         Assert.IsFalse(json.GetRawText().Contains("ERP hidden rule", StringComparison.Ordinal), "Hidden endpoints' rules never appear.");
         Assert.IsFalse(json.GetRawText().Contains("team@example.com", StringComparison.Ordinal), "Targets never appear.");
+    }
+
+    [TestMethod]
+    public async Task Firing_alert_rule_with_error_text_keeps_its_filter_in_worklist_condition()
+    {
+        await using var host = await StartAsync(contributor: false);
+        var store = host.Get<InMemoryMessageStore>();
+        await FireRuleAsync(store, Crm, "r-filtered", "CRM timeouts", minutesAgo: 5, fireAfterMinutes: 10, errorTextContains: "timeout");
+        await using var client = await host.CreateClientAsync();
+
+        var json = await CallAsync(client, new());
+
+        var rule = json.GetProperty("firingRules").EnumerateArray().Single();
+        Assert.AreEqual(
+            "5 or more failures in 15 min with an error containing \"timeout\", held for 10 min",
+            rule.GetProperty("condition").GetString());
     }
 
     [TestMethod]

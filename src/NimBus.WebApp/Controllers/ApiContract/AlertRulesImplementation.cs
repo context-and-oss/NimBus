@@ -159,9 +159,19 @@ public class AlertRulesImplementation : Api.IAlertRulesApiController
         if (errors.Count > 0)
             return BadRequest(errors.Distinct());
 
+        var condition = AlertRuleEditor.ToCondition(body!.Condition!);
+        if (AlertRuleEditor.RequiresPiiReader(condition)
+            && !await ErrorTextSearchPolicy.IsAllowedAsync(_authorization, condition.ErrorTextContains))
+        {
+            await _audit.LogAuditAsync(MessageAuditType.SearchEvents, _context, accessDenied: true,
+                data: AlertRuleEditor.SerializeErrorTextRefusalAudit(condition.ErrorTextContains!, EndpointAlertSubscriptionRules.UiChannel, action: "alertRulePreview"),
+                endpointId: endpointId);
+            return ErrorTextRefused();
+        }
+
         var previewer = new AlertRulePreviewer(new AlertRuleConditionReader(_events, _signals, _classifications));
         var result = await previewer.PreviewAsync(
-            endpointId, AlertRuleEditor.ToCondition(body!.Condition!), body.FireAfterMinutes, body.ResolveAfterMinutes, _time.GetUtcNow().UtcDateTime, _context.RequestAborted);
+            endpointId, condition, body.FireAfterMinutes, body.ResolveAfterMinutes, _time.GetUtcNow().UtcDateTime, _context.RequestAborted);
         return new OkObjectResult(new Api.AlertRulePreview
         {
             ValueNow = result.ValueNow,
@@ -197,12 +207,23 @@ public class AlertRulesImplementation : Api.IAlertRulesApiController
         if (errors.Count > 0)
             return BadRequest(errors);
 
+        var input = AlertRuleEditor.FromApi(body);
+        var normalizedCondition = AlertRuleEditor.ToCondition(input.Condition!);
+        if (AlertRuleEditor.RequiresPiiReader(normalizedCondition)
+            && !await ErrorTextSearchPolicy.IsAllowedAsync(_authorization, normalizedCondition.ErrorTextContains))
+        {
+            await _audit.LogAuditAsync(MessageAuditType.AlertRuleCreated, _context, accessDenied: true,
+                data: AlertRuleEditor.SerializeErrorTextRefusalAudit(normalizedCondition.ErrorTextContains!, EndpointAlertSubscriptionRules.UiChannel),
+                endpointId: endpointId);
+            return ErrorTextRefused();
+        }
+
         var existing = await _store.ListAlertRulesByEndpoint(endpointId);
         if (existing.Count >= MaxRulesPerEndpoint)
             return BadRequest([$"An endpoint can have at most {MaxRulesPerEndpoint} alert rules."]);
 
         var now = _time.GetUtcNow().UtcDateTime;
-        var rule = AlertRuleEditor.BuildNewRule(endpointId, AlertRuleEditor.FromApi(body), CurrentUser(), now);
+        var rule = AlertRuleEditor.BuildNewRule(endpointId, input, CurrentUser(), now);
 
         try
         {
@@ -248,6 +269,7 @@ public class AlertRulesImplementation : Api.IAlertRulesApiController
             return BadRequest(errors);
 
         var input = AlertRuleEditor.FromApi(body);
+        var candidateCondition = AlertRuleEditor.ToCondition(input.Condition!);
         string? lastAuditedBefore = null;
 
         // The evaluator may save the rule's state between this read and the write; read again and
@@ -257,6 +279,15 @@ public class AlertRulesImplementation : Api.IAlertRulesApiController
             var current = await _store.GetAlertRule(endpointId, ruleId);
             if (current is null)
                 return new NotFoundObjectResult("Alert rule not found on this endpoint");
+
+            if (AlertRuleEditor.RequiresPiiReader(candidateCondition, current.Condition)
+                && !await ErrorTextSearchPolicy.IsAllowedAsync(_authorization, candidateCondition.ErrorTextContains))
+            {
+                await _audit.LogAuditAsync(MessageAuditType.AlertRuleUpdated, _context, accessDenied: true,
+                    data: AlertRuleEditor.SerializeErrorTextRefusalAudit(candidateCondition.ErrorTextContains!, EndpointAlertSubscriptionRules.UiChannel, ruleId: ruleId),
+                    endpointId: endpointId);
+                return ErrorTextRefused();
+            }
 
             var now = _time.GetUtcNow().UtcDateTime;
             var updated = AlertRuleEditor.ApplyUpdate(current, input, CurrentUser(), now);
@@ -446,6 +477,14 @@ public class AlertRulesImplementation : Api.IAlertRulesApiController
 
     private static ObjectResult NotImplemented()
         => Problem(StatusCodes.Status501NotImplemented, "Unavailable", ["The storage provider cannot store alert rules."]);
+
+    private static ObjectResult ErrorTextRefused()
+        => new(new Api.ProblemDetails
+        {
+            Code = ErrorTextSearchPolicy.RefusalCode,
+            Detail = ErrorTextSearchPolicy.AlertRuleRefusalDetail,
+        })
+        { StatusCode = StatusCodes.Status403Forbidden };
 
     private static ObjectResult AuditUnavailable()
         => Problem(StatusCodes.Status503ServiceUnavailable, "Unavailable", [AuditUnavailableMessage]);

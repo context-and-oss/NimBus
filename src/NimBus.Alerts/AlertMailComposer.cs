@@ -87,7 +87,7 @@ public sealed class AlertMailComposer
         var firing = notice.Status == AlertRuleStatus.Firing;
         var since = DateTime.SpecifyKind(notice.SinceUtc, DateTimeKind.Utc)
             .ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " UTC";
-        var condition = AlertRuleText.DescribeCondition(notice.Condition, notice.FireAfterMinutes);
+        var condition = AlertRuleText.DescribeCondition(notice.Condition, notice.FireAfterMinutes, includeErrorText: false);
         var headline = firing
             ? $"{notice.RuleName} is firing on {notice.EndpointId}"
             : $"{notice.RuleName} resolved on {notice.EndpointId}";

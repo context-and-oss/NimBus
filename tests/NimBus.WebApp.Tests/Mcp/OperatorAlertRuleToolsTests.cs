@@ -42,7 +42,7 @@ namespace NimBus.WebApp.Tests.Mcp;
 /// REST-vs-MCP validation parity, required pre-write audit, capabilities, and guided next actions.
 /// </summary>
 [TestClass]
-public sealed class OperatorAlertRuleToolsTests
+public sealed partial class OperatorAlertRuleToolsTests
 {
     private const string Endpoint = "CrmEndpoint";
     private const string OtherEndpoint = "ErpEndpoint";
