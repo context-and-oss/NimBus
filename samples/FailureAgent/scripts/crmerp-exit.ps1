@@ -6,16 +6,19 @@
 .DESCRIPTION
     Run by hand against a running CrmErpDemo (aspire run in samples/CrmErpDemo). A real model
     costs money and does not answer the same way every time, so this is not part of the nightly
-    e2e suite.
+    e2e suite. The demo must be idle, with error mode's failure rate at 100% and service mode and
+    handoff mode off: the script waits for ErpEndpoint's failed count to rise after each account.
 
-    1. Seeds one failure per reason, each on its own CRM account so each blocks only its own
-       session: transient_dependency, contract_schema and authentication_configuration.
+    1. Seeds three failures, each on its own CRM account so each blocks only its own session.
+       Error mode simulates two of them, transient_dependency and authentication_configuration.
+       The third is real: an account in country UK, which ERP rejects because UK is not an
+       ISO 3166-1 alpha-2 country code.
     2. Turns error mode off, so a retry of the transient failure can succeed.
     3. Runs FailureAgent.Runner in LocalDevelopment mode. The tracker for the run is a folder:
        each report or bug is a markdown file whose name is the ticket id.
     4. Prints the ErpEndpoint counts before and after, and the reports the agent wrote.
 
-    Expected: the transient failure is resubmitted and Completed; contract_schema is classified
+    Expected: the transient failure is resubmitted and Completed; the country failure is classified
     source_data with ChangeLikelyRequired and marked reported under a ticket; the credentials
     failure is classified configuration and left Failed for a person. Check the classifications on
     each message's intelligence card in nimbus-ops.
@@ -42,7 +45,12 @@ param(
 
 $ErrorActionPreference = "Stop"
 $endpoint = "ErpEndpoint"
-$reasons = @("transient_dependency", "contract_schema", "authentication_configuration")
+# A failure with a Reason is simulated by error mode. The one without comes from its own data.
+$failures = @(
+    @{ Name = "transient_dependency"; Reason = "transient_dependency"; CountryCode = "DK" }
+    @{ Name = "source_data"; Reason = $null; CountryCode = "UK" }
+    @{ Name = "authentication_configuration"; Reason = "authentication_configuration"; CountryCode = "DK" }
+)
 $headers = @{ "api-version" = "2" }
 
 function Get-ErpCounts {
@@ -58,20 +66,21 @@ $before = Get-ErpCounts
 Write-Host "ErpEndpoint before: failed $($before.failedCount), deferred $($before.deferredCount)"
 
 try {
-    foreach ($reason in $reasons) {
-        Set-ErrorMode $true $reason
-        $account = @{ legalName = "Exit run $reason $([guid]::NewGuid().ToString('N').Substring(0, 6))"; countryCode = "DK" }
+    for ($seededCount = 0; $seededCount -lt $failures.Count; $seededCount++) {
+        $failure = $failures[$seededCount]
+        Set-ErrorMode ($null -ne $failure.Reason) $failure.Reason
+        $account = @{ legalName = "Exit run $($failure.Name) $([guid]::NewGuid().ToString('N').Substring(0, 6))"; countryCode = $failure.CountryCode }
         $created = Invoke-RestMethod -Method Post -Uri "$CrmApi/api/accounts" -ContentType "application/json" -Body ($account | ConvertTo-Json)
-        Write-Host "Seeded $reason on account $($created.id)"
+        Write-Host "Seeded $($failure.Name) on account $($created.id)"
 
-        # Wait for this failure before switching the reason: the adapter reads it per message.
+        # Wait for this failure before switching error mode: the adapter reads it per message.
         $deadline = (Get-Date).AddSeconds(90)
         do {
             Start-Sleep -Seconds 3
             $now = Get-ErpCounts
-        } while ($now.failedCount -le $before.failedCount + [array]::IndexOf($reasons, $reason) -and (Get-Date) -lt $deadline)
-        if ($now.failedCount -le $before.failedCount + [array]::IndexOf($reasons, $reason)) {
-            throw "The $reason failure did not arrive within 90 seconds."
+        } while ($now.failedCount -le $before.failedCount + $seededCount -and (Get-Date) -lt $deadline)
+        if ($now.failedCount -le $before.failedCount + $seededCount) {
+            throw "The $($failure.Name) failure did not arrive within 90 seconds."
         }
     }
 }

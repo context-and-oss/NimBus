@@ -509,6 +509,12 @@ and the audit trail to 365.
 Settings → Retention (setting the periods from the WebApp) and pinning them through
 `nb infra apply` come in later phases.
 
+### Event ids that differ only in casing
+
+With a case-insensitive database collation, which is the SQL Server default, two event ids that
+differ only in casing in one session are stored as one tracking row. A sender that sets its own
+event ids must not rely on casing to tell events apart.
+
 ### Schema layout
 
 Single table per concern with `EndpointId` as a discriminator (no per-endpoint
