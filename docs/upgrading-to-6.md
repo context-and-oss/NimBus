@@ -48,20 +48,6 @@ hits that need no change.
 - **Write down** how you deploy: solution id, environment name, resource group, storage provider, and
   the package, version and feed of your platform catalog. You need all of them below.
 
-If you run `nb infra apply` (or `nb setup`) with 6.0.0, the first run checks these in order:
-
-1. (`nb setup` only) Live WebApp `NimBus__PlatformType`: stops with exit 1 if a custom catalog is
-   installed and neither `--platform-package`, `--assembly` nor `--use-built-in-catalog` is passed.
-2. Live WebApp existence and `Environment`: keeps any non-dev value unless `--environment-setting` is
-   passed; stops if either lookup fails.
-3. Existing App Service plans: stops if a target plan exists in the resource group but its SKU or tier
-   cannot be read and `--management-plan-sku` / `--resolver-plan` is omitted.
-4. `--create-network`: reuses recorded starter subnets without redeploying `deploy.network.bicep`;
-   stops on non-starter or single subnets or a mismatched `--vnet-address-prefix`.
-5. Core and WebApp deploys: `EventGrid__WebhookKey`, `TicketLinkTemplate` and `RepositoryUrl` survive
-   on an existing WebApp; Resolver settings the template does not write are still replaced and a manual
-   `EP2`/`EP3` plan returns to `EP1`.
-
 ## Find out whether you are affected
 
 Run these searches in each repository that uses NimBus: adapters, AppHosts, deployment repositories
@@ -140,8 +126,9 @@ every use of a removed member; for the rest, use the next section.
 - **The environment name in force:** sign in to the WebApp and open
   `https://<webapp>/api/v1/app/stats`. `env` is the value it runs with, whatever set it. Check this for
   every installation.
-- **Entra ID app registration:** check that `https://<webapp-host>/signout-callback-oidc` is listed under
-  Web redirect URIs.
+- **Entra ID app registration:** keep the existing sign-in redirect URI
+  (`https://<webapp-host>/.auth/login/aad/callback` for `nb auth entra`) and add
+  `https://<webapp-host>/signout-callback-oidc` under Web redirect URIs.
 
 ## The upgrade, step by step
 
@@ -155,31 +142,32 @@ WebApp last. Replace the values in the commands with your own.
    dotnet tool update --global Akaule.NimBus.CommandLine --version 6.0.0
    ```
 
-2. **Update infrastructure and topology, if you last applied them with a version before 5.15.0**, also when
-   the apps are newer. Pass every option you passed before. A topology from before 5.9.0 needs it: its
-   forwarding rules changed.
+2. **From 5.15.1 you can skip this step.** Run `nb infra apply` here only if you need
+   `--environment-setting` (production deployed as `dev` or `development`), want to set
+   `--alert-mail-include-error-text` through Bicep, or last applied infrastructure before 5.15.0.
+   **Use `nb infra apply`, never `nb setup`** — `nb setup` also applies topology and deploys both apps,
+   which breaks steps 3–7. Before running it, follow [Before you run `nb infra apply`](#before-you-run-nb-infra-apply).
 
    ```bash
    nb infra apply --solution-id acme --environment prod --resource-group rg-acme-prod --storage-provider cosmos
+   ```
+
+   Run `nb topology apply` only if you last applied topology before 5.15.0 (mandatory before 5.9.0, when
+   forwarding rules changed). Repeat your previous topology options **except `--recreate-subscription`**:
+   never carry it into an upgrade automatically, because recreating a subscription discards its queued,
+   deferred and dead-lettered messages and session state (investigate any session mismatch first).
+
+   ```bash
    nb topology apply --solution-id acme --environment prod --resource-group rg-acme-prod \
      --storage-provider cosmos --platform-package Acme.Contracts@1.4.0 --platform-feed <feed>
    ```
 
-   - **Production deployed as `dev` or `development`:** pass `--environment-setting prod` once
-     ([Set `Environment` in production](#set-environment-in-production)).
-   - **Settings and plan sizes:** an existing WebApp now keeps `EventGrid__WebhookKey`,
-     `TicketLinkTemplate` and `RepositoryUrl`. Resolver settings the template does not write
-     (`EventGrid__WebhookKey`, `NimBus__Flow__*`, unpassed `--alert-mail-*` options) are still replaced,
-     and a manual `EP2`/`EP3` plan returns to `EP1`. If `nb` finds a plan but cannot read its size, it
-     stops; fix the read error or pass `--management-plan-sku` / `--resolver-plan`.
-   - **The right target:** check `az account show`. `nb topology apply` prints the Service Bus host
-     (never a key) and stops with exit 1 if `-sbc` / `--sb-connection-string` or
-     `AzureServiceBus_ConnectionString` meets any of `--solution-id`, `--environment`, `--resource-group`,
-     `--service-bus-namespace-name` or `--resource-name-postfix`. Unset the variable for resource-group
-     mode (which also creates Cosmos DB containers), or drop the target options. An empty `-sbc` beside
-     complete resource-group options still works when the variable is unset.
-   - **Starter network (`--create-network`):** reruns reuse recorded starter subnets without redeploying
-     `deploy.network.bicep`; see [Starter network reruns](#starter-network-reruns).
+   Check `az account show` first. `nb topology apply` prints the Service Bus host (never a key) and stops
+   with exit 1 if `-sbc` / `--sb-connection-string` or `AzureServiceBus_ConnectionString` meets any of
+   `--solution-id`, `--environment`, `--resource-group`, `--service-bus-namespace-name` or
+   `--resource-name-postfix`. Unset the variable for resource-group mode (which also creates Cosmos DB
+   containers), or drop the target options. An empty `-sbc` beside complete resource-group options still
+   works when the variable is unset.
 3. **SQL Server with `VerifyOnly` in any host: [apply the new script](#sql-server-script-0039)** before you
    start the first 6.0.0 host.
 4. **Move scripts, monitors, gateway rules and [Event Grid subscriptions](#event-grid) to `/api/v1`.**
@@ -198,24 +186,77 @@ WebApp last. Replace the values in the commands with your own.
      --platform-package Acme.Contracts@1.4.0 --platform-feed <feed>
    ```
 
-   `nb deploy apps` and `nb setup` read the WebApp's live `NimBus__PlatformType` before changing Azure
-   and stop with exit 1 if an own catalog is installed and `--platform-package` (or `--assembly` on
-   `nb setup`) is omitted. Find the package id and version in the last deployment log (`Using platform`
-   or `Staged the WebApp`; after `--assembly`, it names the assembly). Pass `--use-built-in-catalog`
-   only to revert on purpose — it clears those settings and your catalog's PII masking. `--only resolver`
-   is not guarded. Add `--platform <type>` if the package exposes more than one catalog.
+   When deploying the WebApp without `--platform-package` (or `--assembly` on `nb setup`), `nb` reads the
+   live `NimBus__PlatformType` before changing Azure and stops with exit 1 if an own catalog is installed.
+   Passing a package does not check that it matches the installed catalog; find the package id and version
+   in the last deployment log (`Using platform` or `Staged the WebApp`; after `--assembly`, it names the
+   assembly). Pass `--use-built-in-catalog` only to revert on purpose — it clears those settings and your
+   catalog's PII masking. `--only resolver` is not guarded. Add `--platform <type>` if the package exposes
+   more than one catalog.
    *Check:* the Endpoints page lists your endpoints, and a new message appears.
 9. Reload open browser tabs and go through [After the upgrade](#after-the-upgrade).
 
-**With `aspire deploy`:** do steps 3 and 4 first, then name every app's endpoint, update the packages and
-deploy. Your catalog goes along; Resolver settings named in step 2 are still replaced here too (WebApp
-keeps `EventGrid__WebhookKey`, `TicketLinkTemplate` and `RepositoryUrl`), and clear `VnetAddressPrefix`
-if your starter network uses another range. The `nb` version is the `version` argument of `AddNimBus`, else
-`NIMBUS_TOOL_VERSION`, else that of the `Akaule.NimBus.AspireHosting` package; `NIMBUS_CLI_PATH` replaces
-the tool. One run upgrades Resolver and WebApp *before* your own apps, so a 5.x agent host in the same
-AppHost gets 404 until its own step is done. With `SkipPlatformDeploy`, do steps 2 and 8 yourself first.
+### Before you run `nb infra apply`
+
+Skip this subsection if you only update packages and run `nb deploy apps`.
+
+- **Record first:** note the Resolver's app settings and both App Service plan sizes. If you export
+  settings to a file, keep it outside the repository and any shared folder (it contains secrets) and
+  delete it afterwards.
+- **Pass again:** pass every `--alert-mail-*` and `--alert-webhook-*` option and their secret variables
+  (`NIMBUS_ALERT_MAIL_SMTP_PASSWORD`, `NIMBUS_ALERT_WEBHOOK_SIGNING_KEY`). If alert mail must stay without
+  error text across upgrade or rollback, pass `--alert-mail-include-error-text false` with the SMTP
+  options.
+- **What `nb` checks on the first run (in order):**
+  1. WebApp existence and live `Environment` (keeps any non-dev value unless `--environment-setting` is
+     passed; stops if existence cannot be determined, or if the value cannot be read and
+     `--environment-setting` is omitted).
+  2. Existing App Service plans: stops if resource discovery found the target plan in the resource group
+     but SKU/tier lookup failed and `--management-plan-sku` / `--resolver-plan` is omitted. If resource
+     discovery itself is incomplete (or a Resolver tier is unrecognized), pass both options explicitly
+     (`--resolver-plan` picks `FlexConsumption` or `ElasticPremium`, not the `EP` size).
+  3. `--create-network`: reuses recorded starter subnets without redeploying `deploy.network.bicep`;
+     stops on non-starter or single subnets or a mismatched `--vnet-address-prefix`
+     ([Starter network reruns](#starter-network-reruns)).
+  4. Core then WebApp deploy: an existing WebApp keeps `EventGrid__WebhookKey`, `TicketLinkTemplate` and
+     `RepositoryUrl`; on the Resolver, every setting the template does not write is replaced and a manual
+     `EP2`/`EP3` plan returns to `EP1`.
+- **Restore afterwards (also after a failed run):** put hand-set Resolver settings back
+  (`EventGrid__WebhookKey`, `NimBus__Flow__*`, and any other manual settings), restore `EP2`/`EP3` if
+  needed, and verify live notifications before reopening.
+- **Raw Bicep:** pass `webAppExists = true` for an existing WebApp, `existingResolverContentShare` (the
+  current `WEBSITE_CONTENTSHARE`) for an existing Elastic Premium Resolver, `environmentSetting` on every
+  run, and your existing plan, storage and authentication inputs.
+
+### Upgrading with `aspire deploy`
+
+Skip this subsection if you do not deploy with Aspire.
+
+1. Complete step 3 (`VerifyOnly`), step 4 (`/api/v1` callers) and step 7 (`Environment`, roles and Entra
+   `/signout-callback-oidc`).
+2. Upgrade agent hosts first against the running 5.15.1 WebApp, or stop new agent work and let in-flight
+   handoffs settle before the WebApp changes (restart only upgraded agents): `aspire deploy` upgrades
+   Resolver and WebApp before your own apps, and a cutover mid-handoff can publish results twice.
+3. Name every app's endpoint in the AppHost, update packages, and clear `VnetAddressPrefix` if your
+   starter network uses another range.
+4. For an existing Entra installation, preserve administrator IDs with `AdminUserObjectIds` and
+   `AdminGroupObjectIds` (or set `Auth = NimBusAzureAuthMode.None` to leave auth untouched); without them,
+   `entra-auto` can overwrite the admin list with the signed-in deploy user. (The same applies to
+   `nb setup --auth entra-auto` and `nb auth entra`: pass `--admin-user-oid` / `--admin-group-oid`, or
+   `--auth none`.)
+5. Follow [Before you run `nb infra apply`](#before-you-run-nb-infra-apply) for Resolver settings and plan
+   sizes, then run `aspire deploy` and verify an existing site Owner can still sign in.
+
+The `nb` version is the `version` argument of `AddNimBus`, else `NIMBUS_TOOL_VERSION`, else that of
+`Akaule.NimBus.AspireHosting`; `NIMBUS_CLI_PATH` replaces the tool. With `SkipPlatformDeploy`, do steps 2
+and 8 yourself (after upgrading or draining agent hosts).
 
 ### When only half is upgraded
+
+`nb infra apply` updates infrastructure under the running apps; `nb topology apply` updates broker
+topology (and Cosmos DB containers in resource-group mode). Packaged `nb deploy apps` and `nb setup`
+deploy `nb`'s own release: `nb` 6.0.0 upgrades 5.15.1 apps, and `nb` 5.15.1 downgrades 6.0.0 apps. An
+absent `NimBus__Alerts__Mail__IncludeErrorText` means `true` on a 5.15.1 Resolver and `false` on 6.0.0.
 
 | Combination | What to expect |
 |---|---|
@@ -230,14 +271,24 @@ Heartbeat page and the health cards keep old values until the page is reloaded.
 
 ### Going back to 5.15.1
 
-1. Deploy the WebApp of 5.15.1 first, because 5.x agents and scripts may still need the old routes. Use
-   `nb` 5.15.1 with the step 8 command and `--only webapp`. **`nb` 5.15.1 has no catalog guard, so you
-   must pass `--platform-package`** (omitting it deploys the built-in catalog and clears your masking).
-   `nb` 5.15.1 also lacks `--environment-setting`, so avoid running `nb infra apply` with it on a
-   dev-named production install. For a local assembly, package it, or run `aspire deploy` or `nb setup`
-   with 5.15.1.
-2. Then deploy the Resolver with `--only resolver`, and reload open browser tabs.
-3. Upgraded adapters, agent hosts and scripts can stay, unless they use the new agent tools or
+Roll back **applications only** — do not run 5.15.1 `nb setup`, `nb infra apply`, or a platform-deploying
+`aspire deploy` (5.15.1 `setup` runs infrastructure first, overwrites `Environment` with the deployment
+name, drops WebApp `EventGrid__WebhookKey` / `TicketLinkTemplate` / `RepositoryUrl`, and deploys Resolver
+before WebApp).
+
+1. Downgrade the CLI:
+
+   ```bash
+   dotnet tool update --global Akaule.NimBus.CommandLine --version 5.15.1 --allow-downgrade
+   ```
+
+2. Deploy the 5.15.1 WebApp first (5.x agents and scripts may still need old routes) using the step 8
+   command with `--only webapp`. **`nb` 5.15.1 has no catalog guard, so you must pass `--platform-package`**
+   (omitting it deploys the built-in catalog and clears your masking). Package a local catalog beforehand.
+3. Deploy the 5.15.1 Resolver with `--only resolver`, and reload open browser tabs. If alert mail must
+   keep omitting error text on 5.15.1, set `NimBus__Alerts__Mail__IncludeErrorText=false` explicitly
+   before deploying (an absent setting means `true` on 5.15.1).
+4. Upgraded adapters, agent hosts and scripts can stay, unless they use the new agent tools or
    `readConfiguration`, which 5.15.1 does not know and can drop from the saved policy. Keep a copy of the
    policy, and check what people and agents may do after going back and after upgrading again.
 
@@ -462,8 +513,9 @@ endpoint it hosts`. `aspire run` works without it. Also check:
   or connection string made from it stops with `refers to the Azure Service Bus`. `nb setup` deploys to
   the namespace in `WithAzureDeployment`, so set `ServiceBusNamespaceName` and `ResourceGroup` there to
   match your own.
-- **Health checks:** `AddServiceBusHealthCheck` must read [the app's own endpoint](sdk-api-reference.md#health-checks).
-  By default it reads the Resolver's subscription, and then reports Unhealthy.
+- **Health checks:** point `AddServiceBusHealthCheck` at [the app's own endpoint](sdk-api-reference.md#health-checks)
+  (`o => { o.EntityPath = "BillingEndpoint"; o.SubscriptionName = "BillingEndpoint"; }`); by default it
+  reads the Resolver's subscription and reports Unhealthy.
 - **Handoffs of another endpoint** (`AddNimBusHandoffClient`) need Data Sender on that endpoint's topic.
   Your own topics and queues need roles that you assign.
 
@@ -490,10 +542,11 @@ and malformed JSON rows are skipped ([Payload search](storage-providers.md#paylo
 Before 6.0.0, an Entra-only sidebar showed no signed-in user or sign-out button, and
 `/MicrosoftIdentity/Account/SignOut` returned to `/`, which immediately challenged for a new sign-in.
 Now the sidebar shows the user and **Sign out**, landing on `/signed-out` unless
-`AzureAd:SignedOutRedirectUri` is set (including `/`). Add
-`https://<webapp-host>/signout-callback-oidc` as a web redirect URI in the Entra app registration
-(`nb auth entra` registers only `/signin-oidc`). `GET /api/v1/me` adds optional `signInMode`
-(`identity`, `entra` or `localDevelopment`; [Signing in and out](authentication.md#signing-in-and-out)).
+`AzureAd:SignedOutRedirectUri` is set (including `/`). Keep the existing sign-in redirect URI
+(`https://<webapp-host>/.auth/login/aad/callback` for `nb auth entra`) and add
+`https://<webapp-host>/signout-callback-oidc` as another Web redirect URI in the Entra app registration.
+`GET /api/v1/me` adds optional `signInMode` (`identity`, `entra` or `localDevelopment`;
+[Signing in and out](authentication.md#signing-in-and-out)).
 
 ### Starter network reruns
 
@@ -615,27 +668,32 @@ restricted filter, or use `externalJobId` instead of parsing `handoffReason`.
 
    ```kusto
    AppServiceHTTPLogs
-   | where TimeGenerated > ago(1h) and CsUriStem contains "/storagehook/"
+   | where TimeGenerated > datetime(<cutover-utc>) and CsMethod == "POST"
+   | where CsUriStem startswith "/api/v1/storagehook/"
    | summarize calls = count() by CsUriStem, ScStatus
    ```
 
 3. Each agent has received and settled an event, and no event waits as a pending handoff for longer
    than usual.
 4. An endpoint Reader sees live updates for that endpoint.
-5. Resubmit one failed message and follow it to Completed.
+5. Resubmit a controlled test failure whose replay is safe, or an existing failure investigated and
+   approved for replay, and follow it to Completed.
 6. The query from [Outside a repository](#outside-a-repository) shows no new calls to old routes.
 7. Service Bus operations and throttled requests stay in the range you expect with the shorter
    `SessionIdleTimeout`.
-8. With Entra ID, signing out from the sidebar lands on `/signed-out`. With Resolver alert mail, confirm
-   whether error text is omitted or opted in as intended.
+8. With Entra ID, signing out from the sidebar lands on `/signed-out` (or your configured
+   `AzureAd:SignedOutRedirectUri`). With Resolver alert mail, confirm whether error text is omitted or
+   opted in as intended.
 
 **Clean up:**
 
 - **Old role assignments.** `aspire deploy` with 5.14.0 or 5.15.x gave each app Data Sender and Data
-  Receiver on the whole namespace. A new deployment does not remove them. Once the apps send and
-  receive with their new roles, and you will not go back, delete the old assignments with the commands in
-  [Service Bus roles per endpoint](building-adapters.md#service-bus-roles-per-endpoint). Leave the
-  roles of the Resolver and the WebApp. Then check once more that every app sends and receives.
+  Receiver on the whole namespace. A new deployment does not remove them. Before deleting the old
+  namespace grants, verify each app has **Data Sender** on its endpoint topic and **Data Receiver** on its
+  four subscriptions (`{endpoint}`, `{endpoint}-reply`, `Deferred`, `DeferredProcessor`) — working traffic
+  while the old grants remain is not proof. Once verified and you will not go back, delete the old
+  assignments with the commands in [Service Bus roles per endpoint](building-adapters.md#service-bus-roles-per-endpoint)
+  (leave the Resolver and WebApp roles) and confirm every app still sends and receives.
 - **The old Application Insights API key**, if an early deployment created one:
 
   ```bash
