@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
-import { cleanup, render, waitFor, act, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, act, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import * as React from "react";
 import EndpointsList from "./endpoints-list";
@@ -11,6 +11,9 @@ const mocks = vi.hoisted(() => ({
   statusCounts: { current: [] as Array<Record<string, unknown>> },
   firing: { current: [] as string[] },
   firingFails: { current: false },
+  statusCountFails: { current: false },
+  catalogFails: { current: false },
+  catalog: { current: [] as string[] },
   statusCountCalls: vi.fn(),
   postStatusCountCalls: vi.fn(),
   firingCalls: vi.fn(),
@@ -70,6 +73,9 @@ beforeEach(() => {
   mocks.firingCalls.mockReset();
   mocks.firing.current = [];
   mocks.firingFails.current = false;
+  mocks.statusCountFails.current = false;
+  mocks.catalogFails.current = false;
+  mocks.catalog.current = ["ep1", "ep2", "ep3"];
   mocks.statusCounts.current = ["ep1", "ep2", "ep3"].map((id) => ({
     endpointId: id,
     failedCount: 0,
@@ -83,6 +89,9 @@ beforeEach(() => {
     const method = (init?.method ?? "GET").toUpperCase();
     if (path.endsWith("/api/v1/endpoint/status/count") && method === "GET") {
       mocks.statusCountCalls();
+      if (mocks.statusCountFails.current) {
+        return Promise.resolve(new Response("", { status: 503 }));
+      }
       return Promise.resolve(
         new Response(JSON.stringify(mocks.statusCounts.current), {
           status: 200,
@@ -105,6 +114,16 @@ beforeEach(() => {
           ),
           { status: 200, headers: { "Content-Type": "application/json" } },
         ),
+      );
+    }
+    if (path.endsWith("/api/v1/endpoint/endpoints")) {
+      return Promise.resolve(
+        mocks.catalogFails.current
+          ? new Response("", { status: 503 })
+          : new Response(JSON.stringify(mocks.catalog.current), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }),
       );
     }
     if (path.endsWith("/api/v1/alert-rules/firing")) {
@@ -276,6 +295,72 @@ describe("EndpointsList filter persistence", () => {
     await mount();
 
     expect(captured.checked).toEqual(["ep1"]);
+    expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep1");
+  });
+});
+
+describe("EndpointsList when the endpoints cannot be read", () => {
+  const renderList = () =>
+    render(
+      <MemoryRouter>
+        <EndpointsList />
+      </MemoryRouter>,
+    );
+
+  it("keeps the saved filter and shows an error instead of an empty list", async () => {
+    window.localStorage.setItem(FILTER_STORAGE_KEY, "ep1,ep2");
+    mocks.statusCountFails.current = true;
+    mocks.catalogFails.current = true;
+
+    renderList();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Endpoints could not be loaded");
+    expect(screen.queryByTestId("data-table-stub")).toBeNull();
+    expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep1,ep2");
+  });
+
+  it("loads the list with the saved filter and the firing markers on Try again", async () => {
+    window.localStorage.setItem(FILTER_STORAGE_KEY, "ep1,ep2");
+    mocks.statusCountFails.current = true;
+    mocks.catalogFails.current = true;
+    mocks.firingFails.current = true;
+    renderList();
+    const retry = await screen.findByRole("button", { name: "Try again" });
+
+    mocks.statusCountFails.current = false;
+    mocks.catalogFails.current = false;
+    mocks.firingFails.current = false;
+    fireEvent.click(retry);
+
+    await waitFor(() => expect(captured.isLoading).toBe(false));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(captured.checked).toEqual(["ep1", "ep2"]);
+    expect(rowIds()).toEqual(["ep1", "ep2"]);
+    expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep1,ep2");
+    expect(mocks.firingCalls).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the error again when the retry fails too", async () => {
+    mocks.statusCountFails.current = true;
+    mocks.catalogFails.current = true;
+    renderList();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+
+    await waitFor(() => expect(mocks.statusCountCalls).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("alert")).toBeDefined();
+    expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep1");
+  });
+
+  it("still lists the endpoints as unavailable when only the status request fails", async () => {
+    window.localStorage.setItem(FILTER_STORAGE_KEY, "ep1,gone");
+    mocks.statusCountFails.current = true;
+
+    await mount();
+
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(rowIds()).toEqual(["ep1"]);
     expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep1");
   });
 });

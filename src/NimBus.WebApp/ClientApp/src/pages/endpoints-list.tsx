@@ -2,6 +2,8 @@ import * as React from "react";
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { Tooltip } from "components/ui/tooltip";
 import { Badge } from "components/ui/badge";
+import { Button } from "components/ui/button";
+import { EmptyState } from "components/ui/empty-state";
 import {
   EndpointStatus,
   getEndpointStatus,
@@ -58,6 +60,10 @@ type State = {
   // cache so checking/unchecking never refetches a status we already hold.
   statusById: Record<string, EndpointStatusCountSummary>;
   loading: boolean;
+  // Neither the statuses nor the endpoint catalog could be read.
+  loadFailed: boolean;
+  // Raised by "Try again" to run the initial load once more.
+  loadAttempt: number;
   // The set of endpoint ids whose checkbox is ticked. Empty means "show all".
   checked: string[];
   // Endpoints with a firing alert rule. Empty when the lookup fails.
@@ -72,6 +78,8 @@ type Action =
       checked: string[];
       endpoints: EndpointStatusCountSummary[];
     }
+  | { type: "loadFailed" }
+  | { type: "retryLoad" }
   | {
       type: "checkedUpdated";
       checked: string[];
@@ -107,6 +115,17 @@ function reducer(state: State, action: Action): State {
         checked: action.checked,
         statusById: mergeStatuses(state.statusById, action.endpoints),
         loading: false,
+      };
+    case "loadFailed":
+      return { ...state, loading: false, loadFailed: true };
+    case "retryLoad":
+      // The Firing lookup usually failed in the same outage, so it runs again too.
+      return {
+        ...state,
+        loading: true,
+        loadFailed: false,
+        firingLoaded: false,
+        loadAttempt: state.loadAttempt + 1,
       };
     case "checkedUpdated":
       return {
@@ -226,6 +245,8 @@ function createInitialState(): State {
       endpointIds,
       statusById: mergeStatuses({}, cached),
       loading: false,
+      loadFailed: false,
+      loadAttempt: 0,
       checked: validChecked,
       firing: initialFiring,
       firingLoaded,
@@ -235,6 +256,8 @@ function createInitialState(): State {
     endpointIds: [],
     statusById: {},
     loading: true,
+    loadFailed: false,
+    loadAttempt: 0,
     checked: persisted,
     firing: initialFiring,
     firingLoaded,
@@ -296,9 +319,17 @@ export default function EndpointsList() {
           .map((e) => e.endpointId)
           .filter((id): id is string => Boolean(id));
       } catch {
-        resolvedIds = await fetchJson<string[]>("/api/v1/endpoint/endpoints")
-          .then((ids) => (Array.isArray(ids) ? ids : []))
-          .catch(() => []);
+        try {
+          const ids = await fetchJson<string[]>("/api/v1/endpoint/endpoints");
+          resolvedIds = Array.isArray(ids) ? ids : [];
+        } catch {
+          // Unknown is not empty: without a catalog no saved filter can be
+          // called stale, so leave the filter alone and offer a retry.
+          if (!cancelled) {
+            dispatch({ type: "loadFailed" });
+          }
+          return;
+        }
         endpoints = resolvedIds.map((id) => ({
           endpointId: id,
           storageStatus: "unavailable",
@@ -330,7 +361,7 @@ export default function EndpointsList() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [state.loadAttempt]);
 
   const handleCheck = useCallback(
     async (endpointId: string, newState: boolean) => {
@@ -497,6 +528,26 @@ export default function EndpointsList() {
     startLoading,
     stopLoading,
   ]);
+
+  if (state.loadFailed) {
+    return (
+      <Page title="Endpoints">
+        <div role="alert" className="w-full">
+          <EmptyState
+            icon="!"
+            tone="danger"
+            title="Endpoints could not be loaded"
+            description="The server did not return them. Your saved filter is not changed."
+            action={
+              <Button onClick={() => dispatch({ type: "retryLoad" })}>
+                Try again
+              </Button>
+            }
+          />
+        </div>
+      </Page>
+    );
+  }
 
   return (
     <Page title="Endpoints">
