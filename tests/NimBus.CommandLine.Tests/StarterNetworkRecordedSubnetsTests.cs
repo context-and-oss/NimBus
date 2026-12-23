@@ -37,7 +37,8 @@ public class StarterNetworkRecordedSubnetsTests
 
         Assert.Contains(SqlDeploymentFake.ResolverSubnet, error.Message, StringComparison.Ordinal);
         Assert.Contains(SqlDeploymentFake.WebAppSubnet, error.Message, StringComparison.Ordinal);
-        Assert.Contains("remove --create-network", error.Message, StringComparison.Ordinal);
+        Assert.Contains($"replace --create-network with --resolver-subnet-id {SqlDeploymentFake.ResolverSubnet} --webapp-subnet-id {SqlDeploymentFake.WebAppSubnet}", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("--vnet-address-prefix", error.Message, StringComparison.Ordinal);
         Assert.Contains($"--resolver-subnet-id {StarterResolverSubnet} --webapp-subnet-id {StarterWebAppSubnet}", error.Message, StringComparison.Ordinal);
     }
 
@@ -69,6 +70,24 @@ public class StarterNetworkRecordedSubnetsTests
         Assert.Contains($"has the tag {recordedTag} ('{recordedSubnet}') but not {missingTag}", error.Message, StringComparison.Ordinal);
         Assert.Contains("Restore the missing tag", error.Message, StringComparison.Ordinal);
         Assert.Contains($"remove {recordedTag} too", error.Message, StringComparison.Ordinal);
+        Assert.Contains("replace --create-network with both --resolver-subnet-id and --webapp-subnet-id", error.Message, StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task The_refusal_says_to_drop_the_address_range_with_the_flag(bool completeRecord)
+    {
+        var fake = StarterNetworkFake().WithPublicSubnetsRecorded();
+        if (!completeRecord)
+        {
+            fake.Tags.Remove(WebAppSubnetTag);
+        }
+
+        var error = await RefusedBeforeAnyChange(fake, CreateNetworkOptions() with { VnetAddressPrefix = "10.80.0.0/22" });
+
+        Assert.Contains("remove --vnet-address-prefix", error.Message, StringComparison.Ordinal);
+        Assert.Contains("clear VnetAddressPrefix", error.Message, StringComparison.Ordinal);
     }
 
     [TestMethod]
@@ -110,12 +129,19 @@ public class StarterNetworkRecordedSubnetsTests
     }
 
     [TestMethod]
-    public async Task Both_ways_out_the_refusal_names_deploy()
+    [DataRow(null)]
+    [DataRow(ModeTag)]
+    [DataRow(WebAppSubnetTag)]
+    public async Task Both_ways_out_the_refusal_names_deploy(string? missingTag)
     {
         var fake = StarterNetworkFake().WithPublicSubnetsRecorded();
+        if (missingTag is not null)
+        {
+            fake.Tags.Remove(missingTag);
+        }
 
-        // Without the flag the recorded subnets stay.
-        await fake.Deployer().ApplyAsync(CreateNetworkOptions() with { CreateNetwork = false }, CancellationToken.None);
+        // Naming the recorded pair keeps the apps where they are.
+        await fake.Deployer().ApplyAsync(SqlDeploymentFake.Options(), CancellationToken.None);
         Assert.AreEqual(SqlDeploymentFake.ResolverSubnet, fake.SiteSubnets[SqlDeploymentFake.ResolverApp]);
         Assert.AreEqual(SqlDeploymentFake.WebAppSubnet, fake.SiteSubnets[SqlDeploymentFake.WebApp]);
 

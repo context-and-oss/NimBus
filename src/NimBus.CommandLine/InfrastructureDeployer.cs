@@ -208,7 +208,7 @@ internal sealed class InfrastructureDeployer
         var recordedSubnets = NetworkIntent.RecordedAppSubnets(resourceGroup.Tags);
         if (publicSqlNetwork && options.CreateNetwork)
         {
-            RefuseToReplaceRecordedSubnets(recordedSubnets, resourceGroup.Id, options.ResourceGroupName, names);
+            RefuseToReplaceRecordedSubnets(recordedSubnets, resourceGroup.Id, options, names);
         }
         else if (publicSqlNetwork)
         {
@@ -2119,21 +2119,28 @@ internal sealed class InfrastructureDeployer
 
     /// <summary>
     /// Stops --create-network when the resource group records app subnets other than the starter
-    /// network's own, or only one subnet, which does not tell what the other app uses. The core deployment points the SQL server's rules at the new subnets before
-    /// the WebApp joins them, so a silent switch could also cut the WebApp off from its database.
+    /// network's own, or only one subnet, which does not tell what the other app uses. The core
+    /// deployment points the SQL server's rules at the new subnets before the WebApp joins them,
+    /// so a silent switch could also cut the WebApp off from its database.
     /// </summary>
-    private static void RefuseToReplaceRecordedSubnets((string? ResolverSubnetId, string? WebAppSubnetId) recorded, string resourceGroupId, string resourceGroupName, DeploymentNames names)
+    private static void RefuseToReplaceRecordedSubnets((string? ResolverSubnetId, string? WebAppSubnetId) recorded, string resourceGroupId, InfrastructureOptions options, DeploymentNames names)
     {
-        if (recorded.ResolverSubnetId is null != recorded.WebAppSubnetId is null)
+        const string inAppHost = " In an Aspire AppHost, set CreateNetwork = false and add the two options to AdditionalArguments.";
+        var withoutRange = string.IsNullOrWhiteSpace(options.VnetAddressPrefix)
+            ? string.Empty
+            : " Then also remove --vnet-address-prefix (in an AppHost, clear VnetAddressPrefix): it is refused without --create-network.";
+
+        if ((recorded.ResolverSubnetId is null) != (recorded.WebAppSubnetId is null))
         {
             var (recordedTag, missingTag) = recorded.WebAppSubnetId is null
                 ? (NetworkIntent.ResolverSubnetTag, NetworkIntent.WebAppSubnetTag)
                 : (NetworkIntent.WebAppSubnetTag, NetworkIntent.ResolverSubnetTag);
             throw new CommandException(
-                $"The resource group '{resourceGroupName}' has the tag {recordedTag} ('{recorded.ResolverSubnetId ?? recorded.WebAppSubnetId}') but not {missingTag}, " +
+                $"The resource group '{options.ResourceGroupName}' has the tag {recordedTag} ('{recorded.ResolverSubnetId ?? recorded.WebAppSubnetId}') but not {missingTag}, " +
                 "so --create-network cannot tell which subnets the apps use, and nothing was deployed. " +
-                "Restore the missing tag with the id of that app's subnet. " +
-                $"Only to deploy the starter network as its template declares it and put both apps in it, remove {recordedTag} too.");
+                "Restore the missing tag with the id of that app's subnet, or replace --create-network with both --resolver-subnet-id and --webapp-subnet-id." +
+                inAppHost + withoutRange +
+                $" Only to deploy the starter network as its template declares it and put both apps in it, remove {recordedTag} too and keep the options as they are.");
         }
 
         // The subnet names deploy.network.bicep uses.
@@ -2155,9 +2162,10 @@ internal sealed class InfrastructureDeployer
         if (others.Count > 0)
         {
             throw new CommandException(
-                $"--create-network would move this deployment off the subnets recorded on '{resourceGroupName}' ({string.Join(" and ", others)}), so nothing was deployed. " +
-                "To keep them, remove --create-network (in an Aspire AppHost: CreateNetwork = false); the recorded subnets are then used. " +
-                $"To move to an existing starter network, replace --create-network with --resolver-subnet-id {starterResolverSubnetId} --webapp-subnet-id {starterWebAppSubnetId}.");
+                $"--create-network would move this deployment off the subnets recorded on '{options.ResourceGroupName}' ({string.Join(" and ", others)}), so nothing was deployed. " +
+                $"To keep them, replace --create-network with --resolver-subnet-id {recorded.ResolverSubnetId} --webapp-subnet-id {recorded.WebAppSubnetId}. " +
+                $"To move to an existing starter network, replace it with --resolver-subnet-id {starterResolverSubnetId} --webapp-subnet-id {starterWebAppSubnetId}." +
+                inAppHost + withoutRange);
         }
     }
 
