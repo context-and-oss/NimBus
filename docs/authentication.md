@@ -197,13 +197,15 @@ icon button in its footer. `GET /api/v1/me` names the user and how they
 signed in, and the sign-out follows from that. For a username/password
 sign-in, the button POSTs to `/api/v1/auth/logout` and goes to
 `/account/login`. For an Entra ID sign-in, it opens
-`/MicrosoftIdentity/Account/SignOut`, which ends the NimBus session and the
-Entra session and then shows `/signed-out`, a page that does not start a new
-sign-in. For Entra to return there, add
-`https://<webapp-host>/signout-callback-oidc` as a web redirect URI of the app
-registration, next to the sign-in callback; without it the person stays on
-Microsoft's own signed-out page. The local-dev bypass has no session to end,
-so the footer is hidden.
+`/MicrosoftIdentity/Account/SignOut`, a GET route of the Microsoft sign-in
+library, which ends the NimBus session and the Entra session and then shows
+`/signed-out`, a page that does not start a new sign-in. For Entra to return
+there, add `https://<webapp-host>/signout-callback-oidc` as a web redirect URI
+of the app registration, next to the sign-in callback; without it, by
+Microsoft's documentation, the person stays on Microsoft's own signed-out page.
+`AzureAd:SignedOutRedirectUri` sets another landing page; with `/` the person
+is sent to sign in again. The local-dev bypass has no session to end, so the
+footer is hidden.
 
 ### Cookie
 

@@ -5,10 +5,13 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Security.Claims;
+using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -20,8 +23,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NimBus.WebApp.Controllers.ApiContract;
 using NimBus.WebApp.ManagementApi;
@@ -41,6 +46,8 @@ public class SignInModeTests
     private const string Authority = "https://login.microsoftonline.com/" + Tenant;
     private const string EntraSignOut = "/MicrosoftIdentity/Account/SignOut";
     private const string SignedOut = "/signed-out";
+    private static readonly Uri BaseAddress = new("https://localhost/");
+    private static readonly SymmetricSecurityKey SigningKey = new(Encoding.UTF8.GetBytes("a-test-signing-key-of-at-least-32-bytes"));
 
     [TestMethod]
     [DataRow("entra", "entra", "Demo Operator", "entra")]
@@ -74,6 +81,7 @@ public class SignInModeTests
     [DataRow("identity", "Identity.Application", UserInfoSignInMode.Identity)]
     [DataRow("identity+entra", "OpenIdConnect", UserInfoSignInMode.Entra)]
     [DataRow("identity+entra", "Identity.Application", UserInfoSignInMode.Identity)]
+    [DataRow("bearer", "Bearer", UserInfoSignInMode.Entra)]
     [DataRow("none", "OpenIdConnect", null)]
     public async Task With_both_modes_configured_the_mode_is_the_one_that_authenticated_the_request(
         string session, string scheme, UserInfoSignInMode? expected)
@@ -84,7 +92,10 @@ public class SignInModeTests
         context.Request.Scheme = "https";
         context.Request.Host = new HostString("localhost");
         context.Request.Headers.Cookie = SessionCookies(host, session);
+        if (session == "bearer")
+            context.Request.Headers.Authorization = "Bearer " + BearerToken();
         var result = await context.AuthenticateAsync(scheme);
+        Assert.AreEqual(expected is not null, result.Succeeded);
         context.Features.Set<IAuthenticateResultFeature>(new AuthenticateResultFeature { AuthenticateResult = result });
 
         Assert.AreEqual(expected, ApplicationImplementation.GetSignInMode(context));
@@ -107,60 +118,68 @@ public class SignInModeTests
     [TestMethod]
     [DataRow("identity")]
     [DataRow("dual")]
-    public async Task The_Identity_sign_out_clears_the_session_and_the_next_page_is_the_login_form(string mode)
+    public async Task The_Identity_sign_out_ends_the_browsers_session_and_the_next_page_is_the_login_form(string mode)
     {
         using var host = await StartAsync(mode);
-        using var client = CreateClient(host, "identity");
+        using var browser = CreateClient(host, "identity");
+        await AssertMeAnswersAsync(browser, HttpStatusCode.OK);
 
-        using var signOut = await client.PostAsync("/api/v1/auth/logout", content: null);
+        using var signOut = await browser.PostAsync("/api/v1/auth/logout", content: null);
 
         Assert.AreEqual(HttpStatusCode.NoContent, signOut.StatusCode);
-        CollectionAssert.Contains(ClearedCookies(signOut), "NimBus.Identity");
-
-        using var anonymous = CreateClient(host, "none");
-        using var landing = await anonymous.GetAsync("/account/login");
+        await AssertMeAnswersAsync(browser, HttpStatusCode.Unauthorized);
+        using var landing = await browser.GetAsync("/account/login");
         Assert.AreEqual(HttpStatusCode.OK, landing.StatusCode);
     }
 
     [TestMethod]
     [DataRow("entra")]
     [DataRow("dual")]
-    public async Task The_Entra_sign_out_ends_the_session_and_lands_on_the_signed_out_page(string mode)
+    public async Task The_Entra_sign_out_ends_the_browsers_session_and_lands_on_the_signed_out_page(string mode)
     {
         using var host = await StartAsync(mode);
-        using var client = CreateClient(host, "entra");
+        var cookies = new CookieContainer();
+        using var browser = CreateClient(host, "entra", cookies);
+        // With both modes configured an Entra session is not accepted, so there the cookie itself
+        // is the only thing that shows the sign-out worked.
+        await AssertMeAnswersAsync(browser, mode == "entra" ? HttpStatusCode.OK : HttpStatusCode.Unauthorized);
+        CollectionAssert.Contains(CookieNames(cookies), ".AspNetCore.Cookies");
 
-        using var signOut = await client.GetAsync(EntraSignOut);
+        using var signOut = await browser.GetAsync(EntraSignOut);
 
         Assert.AreEqual(HttpStatusCode.Redirect, signOut.StatusCode);
-        CollectionAssert.Contains(ClearedCookies(signOut), ".AspNetCore.Cookies");
+        CollectionAssert.DoesNotContain(CookieNames(cookies), ".AspNetCore.Cookies");
+        await AssertMeAnswersAsync(browser, HttpStatusCode.Unauthorized);
         var endSession = signOut.Headers.Location!;
         Assert.AreEqual(Authority + "/oauth2/v2.0/logout", endSession.GetLeftPart(UriPartial.Path));
         var query = QueryHelpers.ParseQuery(endSession.Query);
         Assert.AreEqual("https://localhost/signout-callback-oidc", query["post_logout_redirect_uri"].ToString());
 
         // Entra ends its own session, then sends the browser back with the state it was given.
-        using var anonymous = CreateClient(host, "none");
-        using var callback = await anonymous.GetAsync("/signout-callback-oidc?state=" + Uri.EscapeDataString(query["state"].ToString()));
+        using var callback = await browser.GetAsync("/signout-callback-oidc?state=" + Uri.EscapeDataString(query["state"].ToString()));
         Assert.AreEqual(HttpStatusCode.Redirect, callback.StatusCode);
         Assert.AreEqual("https://localhost" + SignedOut, callback.Headers.Location?.OriginalString);
 
         // The end of the journey: a page, not a challenge that would sign the person in again.
-        using var landing = await anonymous.GetAsync(callback.Headers.Location);
+        using var landing = await browser.GetAsync(callback.Headers.Location);
         Assert.AreEqual(HttpStatusCode.OK, landing.StatusCode);
+        await AssertMeAnswersAsync(browser, HttpStatusCode.Unauthorized);
     }
 
+    // An explicit "/" is a choice too, although it starts a new sign-in.
     [TestMethod]
-    public async Task A_configured_landing_page_wins_over_the_signed_out_page()
+    [DataRow("/goodbye")]
+    [DataRow("/")]
+    public async Task A_configured_landing_page_wins_over_the_signed_out_page(string configured)
     {
-        using var host = await StartAsync("entra", signedOutRedirectUri: "/goodbye");
+        using var host = await StartAsync("entra", signedOutRedirectUri: configured);
         using var client = CreateClient(host, "entra");
 
         using var signOut = await client.GetAsync(EntraSignOut);
         var state = QueryHelpers.ParseQuery(signOut.Headers.Location!.Query)["state"].ToString();
         using var callback = await client.GetAsync("/signout-callback-oidc?state=" + Uri.EscapeDataString(state));
 
-        Assert.AreEqual("https://localhost/goodbye", callback.Headers.Location?.OriginalString);
+        Assert.AreEqual("https://localhost" + configured, callback.Headers.Location?.OriginalString);
     }
 
     [TestMethod]
@@ -179,6 +198,11 @@ public class SignInModeTests
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
         Assert.AreEqual("text/html", response.Content.Headers.ContentType?.MediaType);
         Assert.IsFalse(response.Headers.Contains("Set-Cookie"));
+        Assert.AreEqual("DENY", response.Headers.GetValues("X-Frame-Options").Single());
+        Assert.AreEqual("nosniff", response.Headers.GetValues("X-Content-Type-Options").Single());
+        var policy = response.Headers.GetValues("Content-Security-Policy").Single();
+        StringAssert.Contains(policy, "default-src 'self'", StringComparison.Ordinal);
+        StringAssert.Contains(policy, "frame-ancestors 'none'", StringComparison.Ordinal);
         var page = await response.Content.ReadAsStringAsync();
         StringAssert.Contains(page, "You have signed out", StringComparison.Ordinal);
         AssertLinksOnlyToTheStartPage(page);
@@ -236,19 +260,54 @@ public class SignInModeTests
         Assert.IsFalse(page.Contains("http-equiv", StringComparison.OrdinalIgnoreCase));
     }
 
-    private static string[] ClearedCookies(HttpResponseMessage response) =>
-        response.Headers.TryGetValues("Set-Cookie", out var cookies)
-            ? cookies.Where(c => c.Contains("expires=Thu, 01 Jan 1970", StringComparison.OrdinalIgnoreCase)).Select(c => c.Split('=')[0]).ToArray()
-            : [];
-
-    private static HttpClient CreateClient(IHost host, string session)
+    private static async Task AssertMeAnswersAsync(HttpClient client, HttpStatusCode expected)
     {
-        var client = host.GetTestServer().CreateClient();
-        client.BaseAddress = new Uri("https://localhost");
-        var cookies = SessionCookies(host, session);
-        if (cookies.Length > 0) client.DefaultRequestHeaders.Add("Cookie", cookies);
-        return client;
+        using var response = await client.GetAsync("/api/v1/me");
+        Assert.AreEqual(expected, response.StatusCode);
     }
+
+    private static string[] CookieNames(CookieContainer cookies) =>
+        cookies.GetCookies(BaseAddress).Select(c => c.Name).ToArray();
+
+    // A client that keeps its cookies like a browser, so a sign-out acts on the session it holds.
+    private static HttpClient CreateClient(IHost host, string session, CookieContainer? cookies = null)
+    {
+        cookies ??= new CookieContainer();
+        cookies.MaxCookieSize = 16 * 1024;
+        foreach (var cookie in SessionCookies(host, session).Split("; ", StringSplitOptions.RemoveEmptyEntries))
+            cookies.SetCookies(BaseAddress, cookie + "; path=/; secure; httponly");
+
+        return new HttpClient(new CookieHandler(cookies, host.GetTestServer().CreateHandler())) { BaseAddress = BaseAddress };
+    }
+
+    private sealed class CookieHandler(CookieContainer cookies, HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var uri = request.RequestUri!;
+            if (cookies.GetCookieHeader(uri) is { Length: > 0 } header)
+                request.Headers.Add("Cookie", header);
+
+            var response = await base.SendAsync(request, cancellationToken);
+            if (response.Headers.TryGetValues("Set-Cookie", out var received))
+            {
+                foreach (var cookie in received)
+                    cookies.SetCookies(uri, cookie);
+            }
+
+            return response;
+        }
+    }
+
+    // As Entra issues an access token for the API, signed with the key the host is told to trust.
+    private static string BearerToken() => new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+    {
+        Issuer = Authority + "/v2.0",
+        Audience = ClientId,
+        Expires = DateTime.UtcNow.AddMinutes(5),
+        Claims = new Dictionary<string, object> { ["name"] = "Demo Operator", ["scp"] = "access_as_user", ["tid"] = Tenant },
+        SigningCredentials = new SigningCredentials(SigningKey, SecurityAlgorithms.HmacSha256),
+    });
 
     private static string SessionCookies(IHost host, string session)
     {
@@ -357,6 +416,16 @@ public class SignInModeTests
         {
             options.Configuration = metadata;
             options.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(metadata);
+        });
+        services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
+        {
+            options.Configuration = metadata;
+            options.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(metadata);
+            options.TokenValidationParameters.IssuerSigningKey = SigningKey;
+            options.TokenValidationParameters.ValidAudience = ClientId;
+            options.TokenValidationParameters.IssuerValidator = (issuer, _, _) => issuer == metadata.Issuer
+                ? issuer
+                : throw new SecurityTokenInvalidIssuerException();
         });
     }
 }
