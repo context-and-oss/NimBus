@@ -4,8 +4,9 @@ This page takes an installation from 5.x to 6.0.0. It has two readers: the **dev
 adapter or app that uses the `Akaule.NimBus.*` packages, and the **operator** who deploys the
 Resolver and the WebApp. If you are both, work through it from top to bottom.
 
-NimBus 6.0.0 removes the unversioned REST routes and the deprecated .NET members, changes one default,
-and tightens who may do what in the WebApp. Topology and message format stay as they are.
+NimBus 6.0.0 removes the unversioned REST routes and deprecated .NET members, changes two defaults
+(`SessionIdleTimeout` and alert-mail error text), hardens `nb` deployments, and tightens who may do
+what in the WebApp. Topology and message format stay as they are.
 
 ## Who has to do what, at a glance
 
@@ -27,18 +28,37 @@ hits that need no change.
 
 ## Before you start
 
-- **From 5.15.0:** this page is written for this step. No infrastructure or topology change is needed.
+- **From 5.15.1:** this page is written for this step. No infrastructure or topology change is required,
+  unless you set `--environment-setting` for a production install with a development name or
+  `--alert-mail-include-error-text true` for Resolver alert mail.
+- **From 5.15.0:** the same step — 5.15.1 differs from 5.15.0 only in its `YamlDotNet` version.
 - **From an older 5.x:** first do the actions of every release you skip; read the *Compatibility*
   section of each in the [release history](https://github.com/context-and-oss/NimBus/releases). Then do
   step 2 below. Without it a Cosmos DB installation from before 5.5.0 lacks the container for alert
   rules, one from before 5.8.0 the container for approval requests, and apps that use a managed identity
-  cannot create them. If you can, go to 5.15.0 first and check that it runs.
-- **A WebApp older than 4.12.0** does not serve `/api/v1`. Bring it to 5.15.0 first.
+  cannot create them. If you can, go to 5.15.1 first and check that it runs.
+- **A WebApp older than 4.12.0** does not serve `/api/v1`. Bring it to 5.15.1 first.
 - **Did you ever run a version before 4.0.0?** Look at `legacyDeferredCount` in the session state of your
   sessions. It counts messages from that time that NimBus no longer processes. Decide what happens to them
   before you clear any state; the purge commands of `nb` remove them without processing them.
 - **Write down** how you deploy: solution id, environment name, resource group, storage provider, and
   the package, version and feed of your platform catalog. You need all of them below.
+
+If you do run `nb infra apply` (or `nb setup`) with 6.0.0, here is what happens on the first run, in
+order:
+
+1. (`nb setup` only) Reads `NimBus__PlatformType` on the live WebApp before registering providers and
+   stops if a custom catalog is installed and neither `--platform-package`, `--assembly` nor
+   `--use-built-in-catalog` is passed.
+2. Checks whether the WebApp exists and reads its live `Environment` setting; keeps any non-dev value
+   unless `--environment-setting` is passed, and stops if either lookup fails.
+3. Reads existing App Service plans; stops if a target plan exists in the resource group but its SKU or
+   tier cannot be read and `--management-plan-sku` / `--resolver-plan` is omitted.
+4. With `--create-network`, reuses recorded starter subnets without redeploying `deploy.network.bicep`,
+   and stops on non-starter or single subnets or a mismatched `--vnet-address-prefix`.
+5. Deploys core then WebApp: `EventGrid__WebhookKey`, `TicketLinkTemplate` and `RepositoryUrl` survive on
+   the existing WebApp; on the Resolver, every setting the template does not write is still replaced and
+   a manual `EP2`/`EP3` plan returns to `EP1`.
 
 ## Find out whether you are affected
 
@@ -129,15 +149,25 @@ WebApp last. Replace the values in the commands with your own.
      --storage-provider cosmos --platform-package Acme.Contracts@1.4.0 --platform-feed <feed>
    ```
 
-   - **Is production deployed as `dev` or `development`?** Run the first command with
-     [this script](#set-environment-in-production).
-   - **Settings that get lost:** every `nb infra apply`, `nb setup` and `aspire deploy` removes
-     `EventGrid__WebhookKey` from the WebApp and the Resolver, and `NimBus__Flow__WebAppUrl` from the
-     Resolver. If you have set them, note them before and put them back after it; without them there are no
-     live notifications.
-   - **The right target:** check the subscription with `az account show` and unset
-     `AzureServiceBus_ConnectionString`. If it is set, `nb topology apply` uses that namespace, ignores the
-     resource group and creates no Cosmos DB containers.
+   - **Production deployed as `dev` or `development`:** pass `--environment-setting prod` once; see
+     [Set `Environment` in production](#set-environment-in-production).
+   - **Settings and plan sizes:** on an existing WebApp, `EventGrid__WebhookKey`, `TicketLinkTemplate`
+     and `RepositoryUrl` now survive `nb infra apply`, `nb setup` and `aspire deploy`. On the Resolver,
+     every infrastructure deployment still replaces all settings the template does not write (put back
+     `EventGrid__WebhookKey` and `NimBus__Flow__*`, and pass `--alert-mail-*` including
+     `--alert-mail-include-error-text true` if you want error text in alert mail), and a Resolver plan
+     scaled by hand to `EP2`/`EP3` returns to `EP1`. If `nb` finds an existing plan in the resource group
+     but cannot read its size, it stops before deploying; fix the read error or pass
+     `--management-plan-sku` / `--resolver-plan`.
+   - **The right target:** check the subscription with `az account show`. `nb topology apply` prints the
+     Service Bus host it is about to change (never a key) and stops with exit 1 if a connection string
+     (`-sbc` / `--sb-connection-string` or `AzureServiceBus_ConnectionString`) is combined with any of
+     `--solution-id`, `--environment`, `--resource-group`, `--service-bus-namespace-name` or
+     `--resource-name-postfix`. Unset the variable to target the resource group (which also creates
+     Cosmos DB containers), or drop the target options to use the connection string. An empty `-sbc`
+     beside complete resource-group options works as before when the variable is unset.
+   - **Starter network (`--create-network`):** reruns reuse recorded starter subnets and do not redeploy
+     `deploy.network.bicep`; see [`--create-network` reruns](#create-network-reruns).
 3. **SQL Server with `VerifyOnly` in any host: [apply the new script](#sql-server-script-0039)** before you
    start the first 6.0.0 host.
 4. **Move scripts, monitors, gateway rules and [Event Grid subscriptions](#event-grid) to `/api/v1`.**
@@ -146,8 +176,9 @@ WebApp last. Replace the values in the commands with your own.
    [compile errors](#removed-members), decide on `SessionIdleTimeout`, and deploy.
    *Check:* the app receives, and its messages show as Completed.
 6. **Upgrade the agent hosts** (`Akaule.NimBus.Agents`). *Check:* each agent receives and settles an event.
-7. **Check [`Environment`](#set-environment-in-production)** and grant the
-   [roles](#roles-in-the-webapp) people will need.
+7. **Check [`Environment`](#set-environment-in-production)**, grant the
+   [roles](#roles-in-the-webapp) people will need, and for Entra ID add the
+   [sign-out redirect URI](#entra-id-sign-out-lands-on-signed-out).
 8. **Deploy the Resolver and then the WebApp.** One command does both in that order:
 
    ```bash
@@ -155,14 +186,20 @@ WebApp last. Replace the values in the commands with your own.
      --platform-package Acme.Contracts@1.4.0 --platform-feed <feed>
    ```
 
-   **Always pass `--platform-package` if you have your own catalog.** Without it, `nb` deploys the WebApp
-   with the built-in catalog, which neither lists your endpoints nor knows which of your fields are
-   sensitive. Add `--platform <type>` if the package has more than one catalog.
+   `nb deploy apps` and `nb setup` read the WebApp's live `NimBus__PlatformType` before changing Azure
+   and stop with exit 1 when an own catalog is installed and neither `--platform-package` (nor
+   `--assembly` on `nb setup`) is passed. Look for `Using platform` or `Staged the WebApp` in the
+   previous deployment log for the package id and version (after `nb setup --assembly`, the line names
+   the assembly). Pass `--use-built-in-catalog` only to revert to the built-in catalog on purpose; it
+   clears the catalog settings and the PII masking your catalog defines. `--only resolver` is not
+   guarded. Add `--platform <type>` if the package has more than one catalog.
    *Check:* the Endpoints page lists your endpoints, and a new message appears.
 9. Reload open browser tabs and go through [After the upgrade](#after-the-upgrade).
 
 **With `aspire deploy`:** do steps 3 and 4 first, then name every app's endpoint, update the packages and
-deploy. Your catalog goes along; the settings named in step 2 get lost here too. The `nb` version is the `version` argument of `AddNimBus`, else
+deploy. Your catalog goes along; Resolver settings named in step 2 are still replaced here too (WebApp
+keeps `EventGrid__WebhookKey`, `TicketLinkTemplate` and `RepositoryUrl`), and clear `VnetAddressPrefix`
+if your starter network uses another range. The `nb` version is the `version` argument of `AddNimBus`, else
 `NIMBUS_TOOL_VERSION`, else that of the `Akaule.NimBus.AspireHosting` package; `NIMBUS_CLI_PATH` replaces
 the tool. One run upgrades Resolver and WebApp *before* your own apps, so a 5.x agent host in the same
 AppHost gets 404 until its own step is done. With `SkipPlatformDeploy`, do steps 2 and 8 yourself first.
@@ -171,8 +208,8 @@ AppHost gets 404 until its own step is done. With `SkipPlatformDeploy`, do steps
 
 | Combination | What to expect |
 |---|---|
-| 5.15.0 and 6.0.0 adapters and Resolver together | They exchange messages; format and topology are the same |
-| 6.0.0 agent host or Resolver, WebApp 4.12.0 to 5.x | Works; that WebApp serves `/api/v1` |
+| 5.15.1 and 6.0.0 adapters and Resolver together | They exchange messages; format and topology are the same |
+| 6.0.0 agent host or Resolver, WebApp 4.12.0 to 5.x | Works; that WebApp serves `/api/v1`. A 6.0.0 Resolver omits error text in alert mail by default |
 | 6.0.0 agent host, WebApp before 4.12.0 | The agent cannot subscribe, define its event types, receive, publish or settle |
 | 5.x agent host, 6.0.0 WebApp | The same. Its events stay pending handoffs until the host is upgraded. An event that was in work when the WebApp changed may be handled again and publish its results twice |
 | Resolver 5.x with WebApp 6.0.0, or 6.0.0 with one before 4.12.0 | Messages are handled; live notifications to the WebApp are not delivered |
@@ -180,18 +217,21 @@ AppHost gets 404 until its own step is done. With `SkipPlatformDeploy`, do steps
 Without live notifications the Flow page and the Monitor wall still refresh on their own. The
 Heartbeat page and the health cards keep old values until the page is reloaded.
 
-### Going back to 5.15.0
+### Going back to 5.15.1
 
-1. Deploy the WebApp of 5.15.0 first, because 5.x agents and scripts may still need the old routes. Use
-   `nb` 5.15.0, which deploys its own version, with the same command as in step 8 and `--only webapp`.
-   `nb deploy apps` takes a catalog only as a package. If yours comes from a local assembly, package it, or
-   run `aspire deploy` or `nb setup` as before the upgrade, with 5.15.0.
+1. Deploy the WebApp of 5.15.1 first, because 5.x agents and scripts may still need the old routes. Use
+   `nb` 5.15.1, which deploys its own version, with the same command as in step 8 and `--only webapp`.
+   **`nb` 5.15.1 has no catalog guard, so you must pass `--platform-package`** when going back — omitting
+   it replaces your catalog with the built-in one and clears your masking settings. (`nb` 5.15.1 also
+   lacks `--environment-setting`, so do not run `nb infra apply` with 5.15.1 on a dev-named production
+   install without re-setting `Environment`.) If your catalog comes from a local assembly, package it, or
+   run `aspire deploy` or `nb setup` as before the upgrade, with 5.15.1.
 2. Then deploy the Resolver with `--only resolver`, and reload open browser tabs.
 3. Upgraded adapters, agent hosts and scripts can stay, unless they use the new agent tools or
-   `readConfiguration`, which 5.15.0 does not know and can drop from the saved policy. Keep a copy of the
+   `readConfiguration`, which 5.15.1 does not know and can drop from the saved policy. Keep a copy of the
    policy, and check what people and agents may do after going back and after upgrading again.
 
-Leave the database as it is: 5.15.0 works with the new column, also with `VerifyOnly`. Do not delete
+Leave the database as it is: 5.15.1 works with the new column, also with `VerifyOnly`. Do not delete
 [old role assignments](#after-the-upgrade) before you are sure that you stay on 6.0.0.
 
 ## Each change
@@ -254,7 +294,7 @@ old address answers depends on your host: with a single-page app it can be `inde
 
 ### Removed members
 
-A project that uses a removed member does not compile. If you build it with 5.15.0 first, the compiler
+A project that uses a removed member does not compile. If you build it with 5.15.1 first, the compiler
 names each use with the warning `CS0618`. A class that only implements such a member need not get that
 warning. An assembly that was built against 5.x and runs with 6.0.0 packages fails with
 `MissingMethodException` or `TypeLoadException` instead, so rebuild everything that references NimBus,
@@ -310,9 +350,11 @@ A class of your own that implements a NimBus interface gets `CS0535` for each mi
 
 These changes give no compile error:
 
-- **Tests with `InMemoryMessageStore`:** the store now copies endpoint metadata on every read and write.
-  A test that changes an object it has read must save it. A subclass that overrides
+- **Tests with `InMemoryMessageStore`:** the store now copies endpoint metadata on every read and write
+  (save edits explicitly), and applies `EventFilter.Payload` (ignoring casing). A subclass that overrides
   `GetFailedEventsAcrossEndpoints` to change the error groups must override `GetFailedEventErrors` too.
+  External stores running `MessageTrackingStoreConformanceTests` get a new payload-search conformance test.
+  For every caller, a whitespace-only `EventFilter.Payload` term no longer filters results.
 - **`SetHeartbeat` and `SweepTimedOutHeartbeats` of the Cosmos DB store** throw
   `StorageProviderTransientException` when all attempts lose to concurrent writes, no longer
   `CosmosException`. `EnableHeartbeatOnEndpoint` can still throw `CosmosException` then.
@@ -417,60 +459,87 @@ endpoint it hosts`. `aspire run` works without it. Also check:
 
 [Service Bus roles per endpoint](building-adapters.md#service-bus-roles-per-endpoint) has the details.
 
+### Alert mail omits error text by default
+
+`AlertMailOptions.IncludeErrorText` defaults to `false` on the Resolver (was `true`). Endpoint alert
+mails leave the error text out and point to the event in NimBus instead. To include the error text again
+(cut to 500 characters, sent unmasked), pass `--alert-mail-include-error-text true` on **every**
+`nb infra apply` or `nb setup` next to `--alert-mail-smtp-host` and `--alert-mail-from` (raw Bicep:
+`alertMailIncludeErrorText` on `deploy.core.bicep`). Setting `NimBus__Alerts__Mail__IncludeErrorText` by
+hand on the Resolver is lost at the next infrastructure deployment. See [Mail alerts](notifications.md#mail-alerts).
+
+### SQL Server payload search matches the event payload only
+
+Payload search on SQL Server matches the event payload (`EventContent.EventJson`) only, as on Cosmos DB.
+To find failures by error text, use the **Failed** page or `errorText` on `POST /api/v1/failed/search`.
+Quotes and backslashes match as typed (`"customer":"Northwind"`); drop any extra escaping that the old
+format needed. Terms are limited to 3,998 UTF-16 code units after escaping, and malformed JSON rows are
+skipped. See [Payload search](storage-providers.md#payload-search).
+
+### Entra ID sign-out lands on `/signed-out`
+
+Before 6.0.0, an Entra-only installation showed no signed-in user or sign-out button in the sidebar, and
+navigating to `/MicrosoftIdentity/Account/SignOut` returned to `/` (which required a session and
+immediately started a new sign-in). Now the sidebar shows the user and a **Sign out** button that lands
+on `/signed-out`, unless `AzureAd:SignedOutRedirectUri` is set (an explicit value, including `/`, wins).
+
+Add `https://<webapp-host>/signout-callback-oidc` as a web redirect URI in the Entra app registration
+(`nb auth entra` registers only `/signin-oidc`). `GET /api/v1/me` also gains the optional `signInMode`
+(`identity`, `entra` or `localDevelopment`). See [Signing in and out](authentication.md#signing-in-and-out).
+
+### `--create-network` reruns
+
+`nb infra apply` / `nb setup` with `--create-network` can now run again: while both starter subnet tags
+(`nimbus-network-resolver-subnet`, `nimbus-network-webapp-subnet`) are on the resource group, `nb` reuses
+them without redeploying `deploy.network.bicep`. A rerun therefore does not repair a changed starter
+network, recreate a deleted one, or bring future template changes to it.
+
+A rerun stops before deploying if non-starter subnets or only one subnet tag are recorded, or if
+`--vnet-address-prefix` is not in the existing VNet's address space (leave the option out on reruns; in
+Aspire, clear `VnetAddressPrefix`). This applies even when the `nimbus-network-mode` tag is missing — a
+case 5.15.1 accepted. To redeploy `deploy.network.bicep` on purpose, remove both subnet tags and rerun
+with the first run's `--vnet-address-prefix` (Azure may drop additions not in the template). See
+[Rerunning with `--create-network`](cli.md#rerunning-with---create-network).
+
 ## Roles and settings that behave differently
 
 ### Set `Environment` in production
 
-The WebApp's `Environment` setting is a name for the installation. **It defaults to `dev` and must be
-set to the real name, such as `prod`, in production.** It is not `ASPNETCORE_ENVIRONMENT`.
+The WebApp's `Environment` setting names the installation. **It defaults to `dev` and must be set to the
+real name, such as `prod`, in production.** It is not `ASPNETCORE_ENVIRONMENT`.
 
 | The WebApp reads it to decide | Effect |
 |---|---|
-| Who may purge an endpoint | `dev` or `development`: a site Owner or an Owner of the endpoint. Any other name, or none: a site Owner only |
-| Whether [traffic simulation](webapp-simulate.md) is allowed, once switched on | Only for the names in `NimBus:Simulation:AllowedEnvironments` (`dev` and `development` by default); never for `prod`, `production`, `prd` or `live` |
-| Which principals an endpoint's role assignment script contains | Those your catalog lists for that name |
-| Whether demo endpoints named Alice, Bob and Charlie are listed | `dev` or `sbdev`: yes. Any other name: no |
+| Who may purge an endpoint | `dev` or `development`: site Owner or endpoint Owner. Any other name or none: site Owner only |
+| Whether [traffic simulation](webapp-simulate.md) is allowed | Only names in `NimBus:Simulation:AllowedEnvironments` (`dev`, `development` by default); never `prod`, `production`, `prd` or `live` |
+| Which principals an endpoint's role assignment script lists | Those your catalog lists for that name |
+| Whether demo endpoints Alice, Bob and Charlie are listed | `dev` or `sbdev`: yes. Any other name: no |
 | The name shown to users and agents | That name |
 
-In 5.x an Owner of an endpoint could also purge it under names such as `test`; only `prod` and `stag`
-required a site Owner. Now they get 404 with `Purging this endpoint requires a site Owner in this
-environment.`, and the attempt is audited.
+In 5.x an endpoint Owner could purge under names such as `test`; only `prod` and `stag` required a site
+Owner. Now they get 404 with `Purging this endpoint requires a site Owner in this environment.`
 
-**A new installation:** choose the name when you deploy.
+**Live reading and `--environment-setting`.** `nb infra apply` and `nb setup` read the WebApp's live
+`Environment` value before deploying. Any live value other than `dev` or `development` (including one set
+by hand) is kept across runs; pass `--environment-setting <name>` once to change it (passing `dev` on a
+non-dev deployment lasts one run). If `nb` cannot tell whether the WebApp exists, it stops even with the
+option; if only the value cannot be read, pass `--environment-setting <value>`. A custom deploying role
+needs `Microsoft.Web/sites/read`, `Microsoft.Web/sites/config/read` and
+`Microsoft.Web/sites/config/list/action` on the resource group (Contributor has them; `nb deploy apps`
+needs the same to read `NimBus__PlatformType`).
 
-| Deployed with | Set |
-|---|---|
-| `nb setup`, `nb infra apply` | `--environment prod` |
-| Bicep | parameter `environment` of both templates; the default is `dev` |
-| `aspire deploy` | `.WithAzureDeployment(o => o.Environment = "prod")`, else the configuration key `NimBus:Deployment:Environment`, else the Aspire environment |
-| Your own host or container | environment variable `Environment` on the WebApp |
+**A production install deployed as `dev` or `development`:** update `nb` everywhere (including pipelines
+that pin a version), then run your usual `nb infra apply` or `nb setup` once with
+`--environment-setting prod` (plus `--monitor-action-group` or `--monitor-alert-email` on every run so
+alerts notify someone). Later `nb` runs keep `prod`. With raw Bicep, pass `environmentSetting` to both
+`deploy.core.bicep` and `deploy.webapp.bicep` on **every** deployment (templates remember nothing).
 
-**An installation that was deployed as `dev` or `development` and serves production** needs another way.
-The deployment name is also part of the resource names, so another name creates new resources instead of
-changing the ones you have. Keep the deployment name and correct the WebApp's app settings, together with
-two development diagnostics that the templates switch on for these names. **Every `nb infra apply`,
-`nb setup`, `aspire deploy` and deployment of `deploy.webapp.bicep` writes all three back**, also when a
-later part of it fails, so make the correction part of the same script:
-
-```bash
-deployed=0
-nb infra apply --solution-id acme --environment dev --resource-group rg-acme-dev || deployed=$?   # add your options
-az webapp config appsettings set -g rg-acme-dev -n <webapp> --output none \
-  --settings Environment=prod ASPNETCORE_DETAILEDERRORS=false ASPNETCORE_CAPTURESTARTUPERRORS=false || exit 1
-correct=$(az webapp config appsettings list -g rg-acme-dev -n <webapp> -o tsv --query "length([?
-  (name=='Environment' && value=='prod') || (name=='ASPNETCORE_DETAILEDERRORS' && value=='false') ||
-  (name=='ASPNETCORE_CAPTURESTARTUPERRORS' && value=='false')])") || exit 1
-[ "${correct%$'\r'}" = "3" ] || exit 1
-exit $deployed
-```
-
-Until the correction the WebApp runs with the development rules, so use a maintenance window, and let people
-in again when `env` in `/api/v1/app/stats` shows `prod`. `nb deploy apps` leaves these settings alone.
-
-The templates also choose defaults by the deployment name. For `dev` and `development` they create no
-Azure Monitor alert rules and use plan size B1 for a new installation. For production, pass
-`--monitor-alerts on` (Bicep: `monitorAlerts` in both templates) and choose the plan with
-`--management-plan-sku`.
+The first run that leaves `dev` or `development` restarts the WebApp, enforces site-Owner purge, blocks
+simulation, hides Alice/Bob/Charlie (if leaving `dev`), removes `ASPNETCORE_DETAILEDERRORS` and
+`ASPNETCORE_CAPTURESTARTUPERRORS`, invalidates open MCP action previews, and creates the 15 Azure Monitor
+alert rules (13 with external SQL Server; pass `--monitor-alerts off` on this and every later run to skip
+them). Resource names and plan size still follow `--environment` (pass `--management-plan-sku` for
+production sizing). See [Environment setting](deployment.md#environment-setting).
 
 ### Roles in the WebApp
 
@@ -550,7 +619,7 @@ Grant roles under **Manage → Access Control**; see
 
 **Clean up:**
 
-- **Old role assignments.** `aspire deploy` with 5.14.0 or 5.15.0 gave each app Data Sender and Data
+- **Old role assignments.** `aspire deploy` with 5.14.0 or 5.15.x gave each app Data Sender and Data
   Receiver on the whole namespace. A new deployment does not remove them. Once the apps send and
   receive with their new roles, and you will not go back, delete the old assignments with the commands in
   [Service Bus roles per endpoint](building-adapters.md#service-bus-roles-per-endpoint). Leave the
@@ -567,8 +636,8 @@ Grant roles under **Manage → Access Control**; see
 - **Session state:** blocked sessions and messages that NimBus has deferred continue after the upgrade.
   The [parked messages from before 4.0.0](deferred-messages.md#legacy-service-bus-deferral-removed-in-v400)
   stay as they are, in 6.0.0 as in 5.x.
-- **Topology:** 6.0.0 adds no topic, subscription or rule to those of 5.15.0.
-- **Message format:** 5.15.0 and 6.0.0 apps exchange messages in both directions.
+- **Topology:** 6.0.0 adds no topic, subscription or rule to those of 5.15.1.
+- **Message format:** 5.15.1 and 6.0.0 apps exchange messages in both directions.
 - **`/api/v1`:** paths and answers of a caller that already uses it stay the same, apart from the
   roles and status codes named above. The three `metrics/failed-insights` operations that are described as
   deprecated are still served.
