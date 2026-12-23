@@ -433,7 +433,8 @@ Search the per-event audit trail (`/api/v1/audits/search`). Same pagination
 shape as Message. A row's `data` is returned to Owners only; for `completeHandoff`,
 `failHandoff`, `resubmitWithChanges`, `compose` and `searchEvents`, whose data can hold
 message content, the Owner needs [PII Reader](authentication.md#authorization-storage-backed-roles)
-as well. The reason of those actions in `GET /api/v1/admin/mcp/activity` follows the same rule.
+as well. `GET /api/v1/admin/mcp/activity` can show three of them, `completeHandoff`,
+`failHandoff` and `resubmitWithChanges`, and returns their `reason` under the same rule.
 
 ### Metrics
 

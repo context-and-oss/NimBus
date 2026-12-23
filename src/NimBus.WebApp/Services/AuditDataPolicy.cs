@@ -10,6 +10,8 @@ namespace NimBus.WebApp.Services;
 /// </summary>
 internal static class AuditDataPolicy
 {
+    // The alert rule types are not here: they hold the text a rule matches error text with, and
+    // follow the rule for that text, not this one.
     private static readonly FrozenSet<MessageAuditType> MessageContentTypes = FrozenSet.Create(
         MessageAuditType.CompleteHandoff,
         MessageAuditType.FailHandoff,

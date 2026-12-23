@@ -721,7 +721,7 @@ public class McpAccessSettingsTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task Activity_shows_the_reason_of_a_settled_handoff_only_to_a_PiiReader(bool piiReader)
+    public async Task Activity_shows_the_reason_of_a_handoff_or_an_edit_only_to_a_PiiReader(bool piiReader)
     {
         var store = new InMemoryMessageStore();
         const string caller = "\"clientId\":\"c1\",\"agentKeyId\":\"k1\",\"ticketId\":\"T-1\"";
@@ -729,6 +729,7 @@ public class McpAccessSettingsTests
         await store.StoreMessageAudit("evt-2", Audit(MessageAuditType.CompleteHandoff, $$"""{"channel":"Mcp","reason":"the note",{{caller}}}"""), "CrmEndpoint");
         await store.StoreMessageAudit("evt-3", Audit(MessageAuditType.Resubmit, $$"""{"channel":"Mcp","reason":"ERP back",{{caller}}}"""), "CrmEndpoint");
         await store.StoreMessageAudit("evt-4", Audit(MessageAuditType.FailHandoff, """{"channel":"Mcp","reason":"refused text"}""", denied: true), "CrmEndpoint");
+        await store.StoreMessageAudit("evt-5", Audit(MessageAuditType.ResubmitWithChanges, $$"""{"channel":"Mcp","reason":"the edit",{{caller}}}"""), "CrmEndpoint");
         using var host = await CreateApiHostAsync(store, new RecordingAudit(), owner: true, piiReader);
 
         using var response = await host.GetTestClient().GetAsync("/api/v1/admin/mcp/activity?hours=24");
@@ -737,9 +738,10 @@ public class McpAccessSettingsTests
         var items = JsonNode.Parse(await response.Content.ReadAsStringAsync())!["items"]!.AsArray().ToDictionary(i => i!["eventId"]!.GetValue<string>(), i => i!);
         Assert.AreEqual(piiReader ? "the error text" : null, items["evt-1"]["reason"]?.GetValue<string>());
         Assert.AreEqual(piiReader ? "the note" : null, items["evt-2"]["reason"]?.GetValue<string>());
+        Assert.AreEqual(piiReader ? "the edit" : null, items["evt-5"]["reason"]?.GetValue<string>());
         Assert.AreEqual("ERP back", items["evt-3"]["reason"]?.GetValue<string>(), "A resubmit's reason stays.");
         Assert.AreEqual("role", items["evt-4"]["reason"]?.GetValue<string>(), "A refusal shows its fixed reason.");
-        foreach (var id in new[] { "evt-1", "evt-2", "evt-3" })
+        foreach (var id in new[] { "evt-1", "evt-2", "evt-3", "evt-5" })
         {
             Assert.AreEqual("action", items[id]["kind"]!.GetValue<string>());
             Assert.AreEqual("CrmEndpoint", items[id]["endpointId"]!.GetValue<string>());

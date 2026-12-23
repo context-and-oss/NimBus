@@ -33,7 +33,10 @@ public class AuditDataPiiReaderTests
         MessageAuditType.SearchEvents,
     ];
 
-    /// <summary>Types whose Data holds ids, names, counts, settings or an operator's reason.</summary>
+    /// <summary>
+    /// Types whose Data holds ids, names, counts, settings or an operator's reason. The alert rule
+    /// types also hold the text a rule matches error text with; they follow the rule for that text.
+    /// </summary>
     private static readonly MessageAuditType[] NoMessageContent =
     [
         MessageAuditType.Resubmit,
