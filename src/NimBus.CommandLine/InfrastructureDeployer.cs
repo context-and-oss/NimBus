@@ -763,7 +763,8 @@ internal sealed class InfrastructureDeployer
             {
                 "resource", "list",
                 "--resource-group", resourceGroupName,
-                "--query", "[].{name:name, location:location}",
+                // Unlike '[].{..}', map keeps a null record, which marks the list as incomplete.
+                "--query", "map(&{name:name, location:location}, @)",
                 "--output", "json",
             },
             cancellationToken).ConfigureAwait(false);
@@ -779,15 +780,17 @@ internal sealed class InfrastructureDeployer
             using var doc = JsonDocument.Parse(result.StandardOutput, LiveEnvironment.UniqueProperties);
             foreach (var element in doc.RootElement.EnumerateArray())
             {
-                var name = element.TryGetProperty("name", out var nameElement) ? nameElement.GetString() : null;
+                var name = LiveEnvironment.StringOf(element, "name");
                 if (string.IsNullOrWhiteSpace(name))
                 {
                     complete = false;
                     continue;
                 }
 
+                // A name with an invisible or look-alike character must not pass for another resource.
+                complete &= name == name.Trim() && name.All(ch => char.IsAscii(ch) && !char.IsControl(ch));
                 names.Add(name);
-                var location = element.TryGetProperty("location", out var locationElement) ? locationElement.GetString() : null;
+                var location = LiveEnvironment.StringOf(element, "location");
                 if (!string.IsNullOrWhiteSpace(location))
                 {
                     locations[name] = location;

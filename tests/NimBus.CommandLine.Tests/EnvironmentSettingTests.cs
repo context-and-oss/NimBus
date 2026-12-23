@@ -150,12 +150,22 @@ public sealed class EnvironmentSettingTests
     [DataRow("object")]
     [DataRow("nameless")]
     [DataRow("duplicate-member")]
+    [DataRow("null-record")]
+    [DataRow("null-among-others")]
+    [DataRow("nested-array")]
+    [DataRow("text-record")]
+    [DataRow("number-as-name")]
+    [DataRow("undecodable-name")]
+    [DataRow("invisible-character-in-name")]
+    [DataRow("ideographic-stop-in-name")]
+    [DataRow("space-after-name")]
     public async Task A_site_the_web_app_list_leaves_out_is_read_by_name(string resourceList)
     {
         var azure = new FakeSite { Exists = true, Environment = "prod", ResourceList = resourceList, Fault = "list-misses-site" };
 
         await azure.ApplyAsync(Options());
 
+        Assert.AreEqual(1, azure.Cli.Commands.Count(IsSiteRead));
         Assert.AreEqual("prod", azure.Environment);
         Assert.IsTrue(azure.Cli.Deployments.All(d => SqlDeploymentFake.Parameter(d, "environmentSetting") == "prod"));
         Assert.AreEqual("true", SqlDeploymentFake.Parameter(azure.WebAppDeployment, "webAppExists"));
@@ -171,6 +181,8 @@ public sealed class EnvironmentSettingTests
     [DataRow("list-blank")]
     [DataRow("list-name-with-space")]
     [DataRow("list-name-with-hyphen-first")]
+    [DataRow("list-name-with-invisible-character")]
+    [DataRow("list-name-with-ideographic-stop")]
     [DataRow("list-duplicate-member")]
     [DataRow("list-undecodable")]
     public async Task A_web_app_list_that_cannot_be_read_is_settled_by_a_read_by_name(string fault)
@@ -196,6 +208,8 @@ public sealed class EnvironmentSettingTests
     [DataRow("list-blank")]
     [DataRow("list-name-with-space")]
     [DataRow("list-name-with-hyphen-first")]
+    [DataRow("list-name-with-invisible-character")]
+    [DataRow("list-name-with-ideographic-stop")]
     [DataRow("list-duplicate-member")]
     [DataRow("list-undecodable")]
     public async Task No_list_outvotes_two_failed_reads_of_the_site(string fault)
@@ -300,9 +314,11 @@ public sealed class EnvironmentSettingTests
     }
 
     [TestMethod]
-    public async Task Two_lists_that_agree_need_no_read_by_name()
+    [DataRow(null)]
+    [DataRow("other-resources")]
+    public async Task Two_lists_that_agree_need_no_read_by_name(string? resourceList)
     {
-        var azure = new FakeSite();
+        var azure = new FakeSite { ResourceList = resourceList };
 
         await azure.ApplyAsync(Options());
 
@@ -792,9 +808,9 @@ public sealed class EnvironmentSettingTests
 
         private string? Respond(IReadOnlyList<string> arguments)
         {
-            if (arguments is ["resource", "list", ..] && QueryOf(arguments) == "[].{name:name, location:location}")
+            if (arguments is ["resource", "list", ..] && QueryOf(arguments).Contains("{name:name, location:location}", StringComparison.Ordinal))
             {
-                return ResourceList switch
+                return ProjectResources(QueryOf(arguments), ResourceList switch
                 {
                     "site" => JsonSerializer.Serialize(new[] { new { name = _webApp, location = "westeurope" } }),
                     "site-without-location" => JsonSerializer.Serialize(new[] { new { name = _webApp, location = (string?)null } }),
@@ -803,8 +819,18 @@ public sealed class EnvironmentSettingTests
                     "object" => "{}",
                     "nameless" => """[{"name":null,"location":"westeurope"}]""",
                     "duplicate-member" => """[{"name":"a","name":"b","location":"westeurope"}]""",
+                    "null-record" => "[null]",
+                    "null-among-others" => """[{"name":"other","location":"westeurope"}, null]""",
+                    "nested-array" => """[[{"name":"other","location":"westeurope"}]]""",
+                    "text-record" => """["other"]""",
+                    "number-as-name" => """[{"name":3,"location":"westeurope"}]""",
+                    "undecodable-name" => """[{"name":"\ud800","location":"westeurope"}]""",
+                    "invisible-character-in-name" => $$"""[{"name":"{{_webApp}}\u200b","location":"westeurope"}]""",
+                    "ideographic-stop-in-name" => $$"""[{"name":"{{_webApp}}\u3002","location":"westeurope"}]""",
+                    "space-after-name" => $$"""[{"name":"{{_webApp}} ","location":"westeurope"}]""",
+                    "other-resources" => """[{"name":"Failure Anomalies - ai (1)","location":"global"},{"name":"sql-x/db_1","location":"westeurope"}]""",
                     _ => "[]",
-                };
+                });
             }
 
             if (arguments is ["webapp", "list", ..])
@@ -818,6 +844,8 @@ public sealed class EnvironmentSettingTests
                     "list-blank" => """[{"name":" "}]""",
                     "list-name-with-space" => """[{"name":"web app"}]""",
                     "list-name-with-hyphen-first" => """[{"name":"-web"}]""",
+                    "list-name-with-invisible-character" => $$"""[{"name":"{{_webApp}}\u200b"}]""",
+                    "list-name-with-ideographic-stop" => $$"""[{"name":"{{_webApp}}\u3002"}]""",
                     "list-duplicate-member" => """[{"name":"a","name":"b"}]""",
                     "list-undecodable" => """[{"name":"\ud800"}]""",
                     { } fault when fault == "list-misses-site" || fault.StartsWith("site-", StringComparison.Ordinal) => "[]",
@@ -880,6 +908,32 @@ public sealed class EnvironmentSettingTests
                 "[].{name:name}" => JsonSerializer.Serialize(names.Select(name => new { name })),
                 _ => throw new InvalidOperationException($"The fake does not know the query '{query}'."),
             };
+        }
+
+        /// <summary>
+        /// Applies the query for names and locations the way JMESPath does: '[].{..}' flattens nested
+        /// lists and drops null records, 'map(&amp;{..}, @)' does neither. Anything without a field
+        /// yields null for it.
+        /// </summary>
+        private static string ProjectResources(string query, string answer)
+        {
+            if (answer is not ['[', ..] || answer.Contains("\"name\":\"a\",\"name\":\"b\"", StringComparison.Ordinal))
+            {
+                return answer;
+            }
+
+            using var document = JsonDocument.Parse(answer);
+            IEnumerable<JsonElement> records = document.RootElement.EnumerateArray();
+            if (query.StartsWith("[]", StringComparison.Ordinal))
+            {
+                records = records
+                    .SelectMany(e => e.ValueKind == JsonValueKind.Array ? e.EnumerateArray().AsEnumerable() : [e])
+                    .Where(e => e.ValueKind != JsonValueKind.Null);
+            }
+
+            static string Field(JsonElement record, string name) =>
+                record.ValueKind == JsonValueKind.Object && record.TryGetProperty(name, out var value) ? value.GetRawText() : "null";
+            return $"[{string.Join(',', records.Select(e => e.ValueKind == JsonValueKind.Null ? "null" : $$"""{"name":{{Field(e, "name")}},"location":{{Field(e, "location")}}}"""))}]";
         }
 
         // JMESPath compares names with case, as az does.

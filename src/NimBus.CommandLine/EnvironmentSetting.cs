@@ -216,16 +216,19 @@ internal sealed partial record LiveEnvironment(bool? SiteExists, string? Value, 
         return names.TrueForAll(name => name is not null && isValid(name)) ? names.ConvertAll(name => name!) : null;
     }
 
-    /// <summary>App Service site names: up to 60 letters, digits and inner hyphens; Unicode letters are allowed.</summary>
+    /// <summary>
+    /// A plain site name: up to 60 ASCII letters, digits and inner hyphens. App Service allows other
+    /// letters too; a list with such a name costs one more read, and never hides the site.
+    /// </summary>
     private static bool IsSiteName(string name) =>
         name.Length is > 0 and <= 60
         && name[0] != '-'
         && name[^1] != '-'
-        && name.All(ch => char.IsAscii(ch) ? char.IsAsciiLetterOrDigit(ch) || ch == '-' : !char.IsWhiteSpace(ch) && !char.IsControl(ch));
+        && name.All(ch => char.IsAsciiLetterOrDigit(ch) || ch == '-');
 
     private static string? AsString(JsonElement element) => element.ValueKind == JsonValueKind.String ? element.GetString() : null;
 
-    private static string? StringOf(JsonElement element, string property) =>
+    internal static string? StringOf(JsonElement element, string property) =>
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out var value) ? AsString(value) : null;
 }
 
