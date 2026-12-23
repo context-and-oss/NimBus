@@ -993,7 +993,7 @@ internal sealed class InfrastructureDeployer
             arguments.Add(FormattableString.Invariant($"resolverAlwaysReady={alwaysReady}"));
         }
 
-        AddAlertMailParameters(arguments, options.AlertMail);
+        AddAlertMailParameters(arguments, options.AlertMail, includeResolverOnly: true);
         if (options.AlertWebhook is { BearerTokens.Count: > 0 } alertWebhookTokens)
         {
             arguments.Add($"alertWebhookBearerTokens={JsonSerializer.Serialize(alertWebhookTokens.BearerTokens.Select(token => new { urlPrefix = token.UrlPrefix, audience = token.Audience }))}");
@@ -1151,7 +1151,7 @@ internal sealed class InfrastructureDeployer
     /// turns off alert mail an earlier run turned on. Unset optional values keep the template
     /// defaults. The password is a secure parameter, never a process argument.
     /// </summary>
-    private static void AddAlertMailParameters(List<string> arguments, AlertMailDeployment? alertMail)
+    private static void AddAlertMailParameters(List<string> arguments, AlertMailDeployment? alertMail, bool includeResolverOnly)
     {
         if (alertMail is null)
         {
@@ -1178,6 +1178,11 @@ internal sealed class InfrastructureDeployer
         if (alertMail.WebAppUrl is { } webAppUrl)
         {
             arguments.Add($"alertMailWebAppUrl={webAppUrl}");
+        }
+
+        if (includeResolverOnly && alertMail.IncludeErrorText is { } includeErrorText)
+        {
+            arguments.Add($"alertMailIncludeErrorText={(includeErrorText ? "true" : "false")}");
         }
     }
 
@@ -1259,7 +1264,7 @@ internal sealed class InfrastructureDeployer
         var pinned = new List<(string Name, string Location)>();
         AddPinnedLocation(arguments, existingLocations, names.WebAppName, "webAppLocation", pinned);
         AddPinnedLocation(arguments, existingLocations, names.ManagementAppServicePlanName, "managementAppServicePlanLocation", pinned);
-        AddAlertMailParameters(arguments, options.AlertMail);
+        AddAlertMailParameters(arguments, options.AlertMail, includeResolverOnly: false);
         if (options.AlertWebhook is { BearerTokens.Count: > 0 } webAppAlertWebhookTokens)
         {
             arguments.Add($"alertWebhookBearerTokens={JsonSerializer.Serialize(webAppAlertWebhookTokens.BearerTokens.Select(token => new { urlPrefix = token.UrlPrefix, audience = token.Audience }))}");

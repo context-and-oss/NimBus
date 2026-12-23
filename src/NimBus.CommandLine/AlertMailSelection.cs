@@ -15,7 +15,8 @@ internal sealed record AlertMailDeployment(
     bool? SmtpUseSsl = null,
     string? SmtpUsername = null,
     string? SmtpPassword = null,
-    string? WebAppUrl = null);
+    string? WebAppUrl = null,
+    bool? IncludeErrorText = null);
 
 /// <summary>
 /// Parses the <c>--alert-mail-*</c> options. Alert mail is on only with both a host and a sender;
@@ -31,6 +32,7 @@ internal static class AlertMailSelection
     internal const string SmtpUseSslOption = "--alert-mail-smtp-use-ssl";
     internal const string SmtpUsernameOption = "--alert-mail-smtp-username";
     internal const string WebAppUrlOption = "--alert-mail-webapp-url";
+    internal const string IncludeErrorTextOption = "--alert-mail-include-error-text";
 
     public static AlertMailDeployment? Parse(
         string? smtpHost,
@@ -39,7 +41,8 @@ internal static class AlertMailSelection
         string? smtpUseSsl,
         string? smtpUsername,
         string? webAppUrl,
-        string? smtpPassword)
+        string? smtpPassword,
+        string? includeErrorText = null)
     {
         var host = Trimmed(smtpHost);
         var sender = Trimmed(from);
@@ -47,10 +50,11 @@ internal static class AlertMailSelection
         var useSsl = Trimmed(smtpUseSsl);
         var username = Trimmed(smtpUsername);
         var url = Trimmed(webAppUrl);
+        var includeError = Trimmed(includeErrorText);
 
         if (host is null && sender is null)
         {
-            if (port is not null || useSsl is not null || username is not null || url is not null)
+            if (port is not null || useSsl is not null || username is not null || url is not null || includeError is not null)
             {
                 throw new CommandException(
                     $"The alert mail options need {SmtpHostOption} and {FromOption}; without them alert mail is off.");
@@ -73,10 +77,11 @@ internal static class AlertMailSelection
             host,
             sender,
             ParsePort(port),
-            ParseUseSsl(useSsl),
+            ParseBool(useSsl, SmtpUseSslOption),
             username,
             string.IsNullOrWhiteSpace(smtpPassword) ? null : smtpPassword,
-            ParseWebAppUrl(url));
+            ParseWebAppUrl(url),
+            ParseBool(includeError, IncludeErrorTextOption));
     }
 
     private static int? ParsePort(string? value)
@@ -94,19 +99,19 @@ internal static class AlertMailSelection
         throw new CommandException($"Invalid {SmtpPortOption} value '{value}'. Expected an integer from 1 to 65535.");
     }
 
-    private static bool? ParseUseSsl(string? value)
+    private static bool? ParseBool(string? value, string optionName)
     {
         if (value is null)
         {
             return null;
         }
 
-        if (bool.TryParse(value, out var useSsl))
+        if (bool.TryParse(value, out var parsed))
         {
-            return useSsl;
+            return parsed;
         }
 
-        throw new CommandException($"Invalid {SmtpUseSslOption} value '{value}'. Expected true or false.");
+        throw new CommandException($"Invalid {optionName} value '{value}'. Expected true or false.");
     }
 
     private static string? ParseWebAppUrl(string? value)

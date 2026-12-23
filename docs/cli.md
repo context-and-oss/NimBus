@@ -238,6 +238,7 @@ before they are released.
 | `--alert-mail-smtp-use-ssl` | No | `true` (default) or `false`. |
 | `--alert-mail-smtp-username` | No | SMTP user name; the password is read from `NIMBUS_ALERT_MAIL_SMTP_PASSWORD`. |
 | `--alert-mail-webapp-url` | No | Public WebApp URL for the links in each mail. Default `https://webapp-{solution-id}-{environment}-management.azurewebsites.net` (with the resource-name postfix, if any). |
+| `--alert-mail-include-error-text` | No | `true` or `false`: whether Resolver endpoint alert mails include the error text (cut to 500 characters). Error text is sent unmasked — sensitive values are not replaced. Omitting leaves the Resolver's default in place. |
 | `--alert-webhook-token` | No | `<https-url-prefix>=<audience>`. [Alert webhooks](notifications.md#webhook-alerts) to a URL under the prefix also carry a bearer token of the sending app's identity (the Resolver for subscriptions, the WebApp for alert rules) for the audience, e.g. `https://my-agent.example.com/api/=https://azuresre.dev`. Repeatable. Needs `NIMBUS_ALERT_WEBHOOK_SIGNING_KEY`. |
 
 #### Legacy resource names
@@ -283,7 +284,7 @@ adds the `app-package-resolver` container (Flex Consumption) or the content shar
 Elastic Premium). Existing blobs, queues and tables are left alone.
 
 **Endpoint alert mail.** The alert mail options are not recorded. They go to the Resolver and, for
-alert rules, to the WebApp. Both apps' settings are replaced on every run, so a run without `--alert-mail-smtp-host` and `--alert-mail-from` turns
+alert rules, to the WebApp — except `--alert-mail-include-error-text`, which goes to the Resolver only (alert rule mails never carry error text). Both apps' settings are replaced on every run, so a run without `--alert-mail-smtp-host` and `--alert-mail-from` turns
 alert mail off; pass the same options on every `nb infra apply` and `nb setup`.
 
 **Endpoint alert webhooks.** Alert webhooks are on when `NIMBUS_ALERT_WEBHOOK_SIGNING_KEY` holds
