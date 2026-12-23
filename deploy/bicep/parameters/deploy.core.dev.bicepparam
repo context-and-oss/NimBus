@@ -13,6 +13,10 @@ using '../deploy.core.bicep'
 param solutionId = 'nimbus'
 param environment = 'dev'
 
+// Optional: the WebApp's Environment app setting, when it differs from the environment above.
+// The alert default follows it too. Keep the same value in the core and the WebApp parameters.
+// param environmentSetting = 'prod'
+
 // Endpoint id of the central resolver. Must match the compiled-in constant
 // (src/NimBus.Core/Constants.cs: ResolverId = 'Resolver').
 param resolverId = 'Resolver'

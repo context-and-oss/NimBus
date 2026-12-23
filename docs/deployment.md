@@ -295,8 +295,9 @@ az deployment group create \
 Parameter notes (see the comments in the sample files):
 - `resolverId` must be `Resolver` — it matches the compiled-in constant `src/NimBus.Core/Constants.cs`.
 - `solutionId`/`environment` are woven into every resource name; the storage account `st{solutionId}{environment}func` must stay ≤ 24 characters, lowercase alphanumeric.
+- `environmentSetting` (both templates; default empty = `environment`) is the WebApp's `Environment` app setting when it differs from the name. Pass the same value to both templates on every deployment; see [Environment setting](#environment-setting).
 - Provisioned SQL (`storageProvider=sqlserver`, `sqlMode=provision`): in public mode `resolverSubnetId` and `managementSubnetId` are required, and the apps use the admin password unless you follow [Provisioned Azure SQL: identity and network](#provisioned-azure-sql-identity-and-network) (parameters `sqlAppAuth`, `sqlEntraAdmin*`, `sqlEntraOnly`, and the T-SQL for the users).
-- Defaults: `storageProvider=cosmos`, `resolverPlan=FlexConsumption`, `managementPlanSku` empty → B1 for dev/development, S1 otherwise. **ElasticPremium ↔ FlexConsumption cannot be converted in place** — to switch, delete the resolver Function App *and* the core App Service Plan first.
+- Defaults: `storageProvider=cosmos`, `resolverPlan=FlexConsumption`, `managementPlanSku` empty → B1 when `environment` is dev/development, S1 otherwise. **ElasticPremium ↔ FlexConsumption cannot be converted in place** — to switch, delete the resolver Function App *and* the core App Service Plan first.
 - Resolver capacity: `resolverMaxConcurrentSessions` (default 16, range 1–200) is applied as a template-owned host override that wins over the Resolver's `host.json`. `resolverMaxInstances` (Elastic Premium `functionAppScaleLimit`; default 0 = no per-app cap, max 10; 0 is written explicitly, so it also clears a cap set by an earlier deployment) and `resolverFlexMaximumInstanceCount` (Flex Consumption `maximumInstanceCount`; default 100, range 1–1000) cap the instance count for their respective plan. Through the CLI these are `--resolver-max-sessions` and `--resolver-max-instances`.
 - `resolverAlwaysReady` (Flex Consumption only; default 0, range 0–1000) keeps that many Resolver instances warm for its Service Bus trigger. At 0 the Resolver scales to zero, so the first message after an idle period waits for a cold start; each always-ready instance is billed while idle. `resolverFlexMaximumInstanceCount` caps on-demand instances only, so always-ready instances come on top of it. Through the CLI this is `--resolver-always-ready`.
 - Endpoint alert mail (the WebApp's Alerts tab, see [notifications](notifications.md#endpoint-alerts-alerts-tab)): set `alertMailSmtpHost` and `alertMailFrom` to turn it on; `alertMailSmtpPort` (default 587), `alertMailSmtpUseSsl` (default true), `alertMailSmtpUsername` and the secure `alertMailSmtpPassword` are optional. `alertMailWebAppUrl` defaults to `https://webapp-{solutionId}-{environment}-management.azurewebsites.net`; set it when the WebApp has a custom domain. Through the CLI these are the `--alert-mail-*` options, with the password in `NIMBUS_ALERT_MAIL_SMTP_PASSWORD`. The Resolver's app settings are replaced on every deploy, so pass them on every deploy; a deploy without them turns alert mail off. `deploy.webapp.bicep` takes the same `alertMail*` parameters for [alert rules](notifications.md#alert-rules-alerts-tab), which the WebApp delivers; pass them to both.
@@ -314,7 +315,7 @@ lists what each one adds to the subscription.
 | `monitorDiagnostics` | core and WebApp | `--monitor-diagnostics` | `audit` |
 | `monitorRetentionDays` | core | `--monitor-retention-days` | existing workspace's, else `30` |
 | `monitorWorkspaceId` | core and WebApp | `--monitor-workspace-id` | empty: create `log-{solutionId}-{environment}` |
-| `monitorAlerts` | core and WebApp | `--monitor-alerts` | empty: on unless `dev`/`development` |
+| `monitorAlerts` | core and WebApp | `--monitor-alerts` | empty: on unless the [environment setting](#environment-setting) is `dev`/`development` |
 | `monitorActionGroupId` | core and WebApp | `--monitor-action-group` | empty |
 | `monitorAlertEmail` | core and WebApp | `--monitor-alert-email` | empty |
 | `monitorAlertThresholds` | core and WebApp | `--monitor-alert-threshold` | `{}` (defaults in [SLOs](slos.md#platform-alert-rules)) |
@@ -386,7 +387,7 @@ The one exception is `RateLimiting__TrustForwardedForHeader`, which the template
 
 A key the template sets in the same deployment takes the template's value instead of the preserved one — for example `NimBusIdentity__Bootstrap__Email` when you pass `identityAdminEmail`, or the `NimBus__Alerts__*` keys when you pass the alert parameters. Preserved `AzureAd__`, `ServiceBusManagement__`, `Authorization__`, `NimBusIdentity__` and `NimBus__` values reach the site through the template's secure settings object, so they stay out of deployment history. Removing one of these settings takes a portal or `az` edit: a re-run does not drop it. That includes alert settings you stop passing, such as surplus entries of a shortened `alertWebhookBearerTokens` list; the Resolver, which is deployed separately, does not keep its alert settings.
 
-The `nb` CLI passes `webAppExists` automatically from its resource discovery; only raw-Bicep deployments need it by hand. Leave it `false` on first deployment — the template cannot read settings from a site that does not exist yet.
+The `nb` CLI passes `webAppExists` automatically from its resource discovery; only raw-Bicep deployments need it by hand. Leave it `false` on the first deployment only — the template cannot read settings from a site that does not exist yet.
 
 **Alert rules run in the WebApp.** The [alert rule](notifications.md#alert-rules-alerts-tab) evaluator is a background service in the WebApp, so rules are evaluated only while it runs. Keep `alwaysOnEnabled` true (the default; the CLI passes false only on Free and Shared plans, where rules then stop while the site is idle), and keep at least one replica on Container Apps.
 
@@ -398,6 +399,104 @@ nb deploy apps   --solution-id nimbus --environment dev --resource-group rg-nimb
 ```
 
 Neither needs a repository clone: `nb deploy apps` deploys the Resolver and WebApp released for the CLI's own version. To build them from a clone instead, add `--from-source`; that source build needs Node.js 22 for the WebApp SPA.
+
+## Environment setting
+
+`--environment` (Bicep: `environment`) is part of every resource name, so it cannot change on an
+existing deployment. The WebApp's `Environment` app setting takes the same value by default. To
+give it another one, for example on an installation that is named `dev` and serves production,
+pass `--environment-setting` (Bicep: `environmentSetting`):
+
+```bash
+nb infra apply --solution-id nimbus --environment dev --resource-group rg-nimbus-dev \
+  --environment-setting prod --monitor-alert-email platform-ops@example.com
+```
+
+Add the other options the installation is deployed with, as on every run.
+
+**What follows which value**
+
+| Follows `--environment` | Follows the environment setting |
+|---|---|
+| Every resource name, including the alert rules' and the action group's; the workbook title; the `nimbus-deployment` tag; the default plan size (`B1` or `S1`) | The WebApp's `Environment` app setting and everything below that reads it; whether the platform alert rules are on by default; the app settings `ASPNETCORE_DETAILEDERRORS` and `ASPNETCORE_CAPTURESTARTUPERRORS`, which only a development value gets |
+
+**What reads the value.** Use `prod` for production: every reader below treats that name as
+production.
+
+| Reader | Compares with (any case) | Any other value |
+|---|---|---|
+| Purging an endpoint in the WebApp | `dev`, `development`: the endpoint's Owner may purge it | Needs a site Owner |
+| Default of the platform alerts, development app settings | `dev`, `development`: alerts off, settings present | Alerts on, settings absent |
+| Demo endpoints Alice, Bob and Charlie in the endpoint lists, the Monitor and the MCP tools | `dev`, `sbdev`: listed | Not listed |
+| [Simulation](webapp-simulate.md#where-it-may-run) | `prod`, `production`, `prd`, `live`: always blocked | Allowed only when `NimBus:Simulation:AllowedEnvironments` lists it |
+| The CrmErpDemo load-test tool | `prod`, `production`, `prd`, `live`: refuses to run | Runs |
+| The Service Bus assignment script the WebApp generates for an endpoint | `SBDev`, `Dev`, `Test`, `UAT`, `Education`, `Stag`, `Prod`: covers the catalog's `AssignRole` entries for that environment | Covers none (`production` and `staging` match nothing) |
+
+A misspelled production value, such as `prodd`, still needs a site Owner to purge and still has
+alerts on. It loses the fixed block on simulation and load tests, and the generated assignment
+script covers no `AssignRole` entry. The endpoint Owner role those entries give in the WebApp does
+not depend on the value. The value is also shown in the WebApp, the Monitor and the MCP results.
+
+**Later runs.** `nb` reads the live setting before it deploys and prints the value it uses and
+where it comes from:
+
+- With `--environment-setting`, that value.
+- Without it, an existing WebApp keeps its value, unless that is `dev` or `development`. A value
+  set by hand is kept as well.
+- Otherwise the `--environment` value: a new WebApp, one without the setting, or one whose value
+  is `dev` or `development`. `--environment-setting dev` on an installation with another name
+  therefore lasts one run; pass it on every run.
+- When `nb` cannot establish whether the WebApp exists or what its value is, it stops before it
+  deploys anything. Fix the cause, or state the value with `--environment-setting`. The message
+  names the kind of failure and the exit code of `az`, not its error text, which may quote app
+  settings. When no read shows whether the WebApp exists, `nb` stops even with the option: an
+  existing WebApp deployed as a new one would lose its sign-in settings.
+
+These reads need the following permissions on the resource group. Contributor includes them; add
+them to a custom role that lacks them.
+
+| Read | Permission |
+|---|---|
+| The WebApps in the resource group (`az webapp list`) | `Microsoft.Web/sites/read` |
+| The WebApp by name, when that list fails, or leaves it out and the resource list shows it or could not be read (one `GET` of the site with `az rest`) | `Microsoft.Web/sites/read` |
+| The `Environment` app setting (`az webapp config appsettings list`) | `Microsoft.Web/sites/config/list/action`, `Microsoft.Web/sites/config/read`, `Microsoft.Web/sites/read` |
+
+`nb` does not read the publishing profile or its credentials for this.
+
+`nb` releases without the option write the `--environment` value on every run. Update a pipeline
+that pins its `nb` version, as the generated ones do, before you set another value.
+
+**The first run that leaves a development value** (`dev` or `development`) changes the following.
+`nb` lists what applies before it deploys:
+
+- The WebApp restarts.
+- Purging an endpoint needs a site Owner.
+- Simulation is blocked unless `AllowedEnvironments` lists the value (never for a production name).
+- The demo endpoints are no longer listed, when the value was `dev` and the new one is not `sbdev`.
+- The two `ASPNETCORE_*` settings above are removed.
+- MCP action previews that are still open must be prepared again.
+- 15 [platform alert rules](slos.md#platform-alert-rules) are on, 13 with an external SQL Server.
+  Those that do not exist yet are created, and Azure bills them. Without `--monitor-action-group` or `--monitor-alert-email` they
+  notify nobody. `--monitor-alerts off` leaves them out when it is passed on this run and on
+  every later one; passing it later does not delete rules that exist.
+
+On an installation with a development name where the value was set by hand before, the first run
+that keeps it creates the alert rules and removes the two `ASPNETCORE_*` settings too.
+
+**With your own Bicep deployment** the templates remember nothing. Pass the same
+`environmentSetting` to `deploy.core.bicep` and `deploy.webapp.bicep` on every deployment, best
+in both parameter files. Left out, it means `environment`, whatever the WebApp has now. The
+network template does not take it.
+
+To read the value in force:
+
+```bash
+az webapp config appsettings list --resource-group rg-nimbus-dev \
+  --name webapp-nimbus-dev-management --query "[?name=='Environment'].value" -o tsv
+```
+
+The query compares names with case; the WebApp does not. An empty answer can also mean that the
+setting was entered in another case, such as `ENVIRONMENT`. `nb` finds it in any case.
 
 ## Azure Monitor
 
@@ -427,7 +526,8 @@ Insights on that workspace.
   settings but leaves existing ones in place; delete them with
   `az monitor diagnostic-settings delete --name nimbus-diagnostics --resource <id>`.
 
-- **Platform alerts and workbook.** Outside `dev` environments, Azure Monitor alert rules
+- **Platform alerts and workbook.** Unless the [environment setting](#environment-setting) is
+  `dev` or `development`, Azure Monitor alert rules
   watch Service Bus, the store, the Resolver storage account, the WebApp and the NimBus
   metrics, and a shared workbook shows the same signals. The rules, their thresholds and the
   objectives they guard are on [Service level objectives](slos.md). Pass

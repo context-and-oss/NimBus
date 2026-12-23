@@ -36,7 +36,8 @@ Insights standard test) to measure dependency-inclusive availability.
 ## Platform alert rules
 
 `nb infra apply` and `nb setup` create these rules when `--monitor-alerts on`, which is the
-default outside `dev` and `development` environments. They are named
+default unless the [environment setting](deployment.md#environment-setting) is `dev` or
+`development`. They are named
 `nimbus-{solutionId}-{environment}-<rule>`. They notify the action group given with
 `--monitor-action-group`, or a simple group that mails `--monitor-alert-email`; with neither
 they fire in the Azure portal only. Override a threshold with

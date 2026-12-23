@@ -30,7 +30,7 @@ internal sealed class MonitorCommandOptions
             "An existing component keeps the workspace it already has.",
             CommandOptionType.SingleValue);
         _alerts = command.Option($"{MonitorSelection.AlertsOption} <MODE>",
-            "on | off. Azure Monitor platform alert rules (Service Bus, store, storage, WebApp and NimBus metrics; docs/slos.md). Defaults to on unless the environment is dev or development. " +
+            "on | off. Azure Monitor platform alert rules (Service Bus, store, storage, WebApp and NimBus metrics; docs/slos.md). Defaults to on unless the environment setting of the run is dev or development (see --environment-setting; an existing WebApp can keep a value other than the --environment name). " +
             "These are not the --alert-* options, which configure NimBus's own endpoint alerts.",
             CommandOptionType.SingleValue);
         _actionGroup = command.Option($"{MonitorSelection.ActionGroupOption} <RESOURCE-ID>",

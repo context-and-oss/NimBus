@@ -1280,7 +1280,7 @@ var nimbus = builder.AddNimBus<AcmePlatform>("nimbus")
 | `IdentityAdminEmail`, `IdentityAdminPassword` | — | Initial admin for `Auth = Identity` (password passed via env var only) |
 | `PlatformPackage`, `PlatformFeed` | Local `--assembly` | `--platform-package` / `--platform-feed` |
 | `SkipPlatformDeploy` | `false` | Skips `nb setup` when CI deploys the platform separately; keeps Service Bus binding and endpoint RBAC |
-| `AdditionalArguments` | Empty | Extra flags forwarded verbatim to `nb setup` |
+| `AdditionalArguments` | Empty | Extra flags forwarded verbatim to `nb setup`, one argument per entry, for example `--environment-setting` and `prod` ([Environment setting](deployment.md#environment-setting)) |
 
 To deploy the NimBus platform independently without Aspire (for example from CI/CD pipelines or raw Bicep), see [deployment.md](deployment.md).
 
