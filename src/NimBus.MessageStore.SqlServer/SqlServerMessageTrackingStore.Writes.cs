@@ -36,7 +36,7 @@ internal sealed partial class SqlServerMessageTrackingStore
         var sql = $@"
 UPDATE {T("UnresolvedEvents")}
 SET Status = 'Skipped', UpdatedAtUtc = @Now
-WHERE EndpointId = @EndpointId AND EventId = @EventId
+WHERE EndpointId = @EndpointId AND {EventIdIs("@EventId")}
   AND ((SessionId IS NULL AND @SessionId IS NULL) OR SessionId = @SessionId)
   AND Status = 'Deferred' AND Deleted = 0 AND UpdatedAtUtc = @ExpectedUpdatedAt
   AND ((LastMessageId IS NULL AND @ExpectedLastMessageId IS NULL)
@@ -69,7 +69,7 @@ SELECT @@ROWCOUNT;";
         var sql = $@"
 UPDATE {T("UnresolvedEvents")}
 SET Deleted = @Deleted
-WHERE EndpointId = @EndpointId AND EventId = @EventId
+WHERE EndpointId = @EndpointId AND {EventIdIs("@EventId")}
   AND ((SessionId IS NULL AND @SessionId IS NULL) OR SessionId = @SessionId)
   AND Status = @ExpectedStatus AND Deleted = @CurrentDeleted AND UpdatedAtUtc = @ExpectedUpdatedAt
   AND ((LastMessageId IS NULL AND @ExpectedLastMessageId IS NULL)
@@ -208,6 +208,7 @@ WHEN MATCHED AND NOT (
             END = 1
         )
 ) THEN UPDATE SET
+    EventId = @EventId,                                                                      -- ids the collation calls equal share the row: it carries the id of the event whose content it holds
 {StatusUpdateSet},
     AppliedTerminalMessageIds = CASE WHEN @IsTerminalResponse = 1 THEN (
         -- StaleWriteGuard.RecordTerminalResponse: append the id, keep the latest @MaxTerminalIds.
@@ -316,7 +317,7 @@ SELECT @@ROWCOUNT;";
     {
         await using var conn = await OpenAsync();
         var rows = await conn.ExecuteAsync(
-            $"UPDATE {T("UnresolvedEvents")} SET Deleted = 1 WHERE EndpointId = @E AND EventId = @V AND SessionId = @S",
+            $"UPDATE {T("UnresolvedEvents")} SET Deleted = 1 WHERE EndpointId = @E AND {EventIdIs("@V")} AND SessionId = @S",
             new { E = endpointId, V = eventId, S = sessionId }, commandTimeout: _context.CommandTimeout);
         return rows > 0;
     }
@@ -369,7 +370,7 @@ SELECT @@ROWCOUNT;";
     {
         await using var conn = await OpenAsync();
         await conn.ExecuteAsync(
-            $"UPDATE {T("UnresolvedEvents")} SET Deleted = 1 WHERE EndpointId = @E AND EventId = @V AND SessionId = @S",
+            $"UPDATE {T("UnresolvedEvents")} SET Deleted = 1 WHERE EndpointId = @E AND {EventIdIs("@V")} AND SessionId = @S",
             new { E = endpointId, V = eventId, S = sessionId }, commandTimeout: _context.CommandTimeout);
     }
 }

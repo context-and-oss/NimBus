@@ -67,7 +67,7 @@ VALUES (
     {
         await using var conn = await OpenAsync();
         var row = await conn.QueryFirstOrDefaultAsync(
-            $"SELECT * FROM {T("Messages")} WHERE EventId = @EventId AND MessageId = @MessageId",
+            $"SELECT * FROM {T("Messages")} WHERE {EventIdIs("@EventId")} AND MessageId = @MessageId",
             new { EventId = eventId, MessageId = messageId }, commandTimeout: _context.CommandTimeout);
         return row == null ? null : MapMessageRow(row);
     }
@@ -76,7 +76,7 @@ VALUES (
     {
         await using var conn = await OpenAsync();
         var rows = await conn.QueryAsync(
-            $"SELECT * FROM {T("Messages")} WHERE EventId = @EventId ORDER BY EnqueuedTimeUtc",
+            $"SELECT * FROM {T("Messages")} WHERE {EventIdIs("@EventId")} ORDER BY EnqueuedTimeUtc",
             new { EventId = eventId }, commandTimeout: _context.CommandTimeout);
         return rows.Select(MapMessageRow).ToList();
     }
@@ -131,7 +131,7 @@ VALUES (
         // happens after mapping. Stream newest-first and stop at the first match.
         var rows = conn.QueryUnbufferedAsync(
             $@"SELECT m.* FROM {T("Messages")} m
-                WHERE m.EventId = @EventId AND m.EndpointId = @EndpointId
+                WHERE {EventIdIs("@EventId")} AND m.EndpointId = @EndpointId
                 ORDER BY m.EnqueuedTimeUtc DESC",
             new { EventId = eventId, EndpointId = endpointId }, commandTimeout: _context.CommandTimeout);
 
