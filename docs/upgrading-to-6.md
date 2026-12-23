@@ -190,9 +190,12 @@ instead of the numbered steps below, then resume at step 9. Replace the values i
    live `NimBus__PlatformType` before changing Azure and stops with exit 1 if an own catalog is installed.
    Passing a package does not check that it matches the installed catalog; find the package id and version
    in the last deployment log (`Using platform` or `Staged the WebApp`; after `--assembly`, it names the
-   assembly). Pass `--use-built-in-catalog` only to revert on purpose — it clears those settings and your
-   catalog's PII masking. `--only resolver` is not guarded. Add `--platform <type>` if the package exposes
-   more than one catalog.
+   assembly). `nb deploy apps` has no `--assembly` and reads `--platform-feed` over HTTP/HTTPS only (not a
+   local folder): publish a local catalog to a reachable NuGet feed and pass `--platform-package` and
+   `--platform-feed`, or run step 8 with `nb setup --assembly` (which also runs infrastructure and topology —
+   follow [Before you run `nb infra apply`](#before-you-run-nb-infra-apply) and omit `--recreate-subscription`).
+   Pass `--use-built-in-catalog` only to revert on purpose (clears those settings and PII masking).
+   `--only resolver` is not guarded. Add `--platform <type>` if the package exposes more than one catalog.
    *Check:* the Endpoints page lists your endpoints, and a new message appears.
 9. Reload open browser tabs and go through [After the upgrade](#after-the-upgrade).
 
@@ -216,8 +219,10 @@ Skip this subsection if you only update packages and run `nb deploy apps`.
   2. Existing plans: stops if discovery found the plan but SKU/tier lookup failed and
      `--management-plan-sku` / `--resolver-plan` is omitted; if discovery is incomplete (or a Resolver
      tier is unrecognized), pass both (`--resolver-plan` picks `FlexConsumption`/`ElasticPremium`, not EP size).
-     If discovery misses an existing Elastic Premium Resolver or its location, fix discovery before
-     running `nb infra apply` (otherwise its content share is not read).
+     For an Elastic Premium Resolver, check beforehand with `az resource list -g <rg> --query "[].{name:name, location:location, type:type}" -o table`
+     that the Resolver Function App appears with a location; if not, fix read permission on the resource
+     group, `--resource-group`, or `--resource-name-postfix` before running `nb infra apply` (otherwise its
+     content share is not read).
   3. `--create-network`: reuses recorded starter subnets without redeploying `deploy.network.bicep`;
      stops on non-starter/single subnets or mismatched `--vnet-address-prefix`
      ([Starter network reruns](#starter-network-reruns)).
@@ -277,7 +282,7 @@ that value when returning to 6.0.0.
 
 1. Downgrade the CLI: `dotnet tool update --global Akaule.NimBus.CommandLine --version 5.15.1 --allow-downgrade`
 2. Deploy 5.15.1 WebApp first (`nb deploy apps … --only webapp`). **`nb` 5.15.1 has no catalog guard, so
-   pass `--platform-package`** (package a local catalog beforehand).
+   pass `--platform-package`** (publish a local catalog to an HTTP/HTTPS feed beforehand).
 3. Deploy 5.15.1 Resolver (`--only resolver`) and reload open tabs. Set
    `NimBus__Alerts__Mail__IncludeErrorText=false` beforehand if error text must stay off (absent means
    `true` on 5.15.1).
