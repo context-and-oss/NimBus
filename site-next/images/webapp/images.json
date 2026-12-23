@@ -53,35 +53,35 @@
         },
         "mobile-dark": {
           "file": "event-details-blocked-mobile-dark.webp",
-          "width": 912,
-          "height": 1120,
-          "bytes": 40100
+          "width": 870,
+          "height": 1160,
+          "bytes": 39950
         },
         "mobile-light": {
           "file": "event-details-blocked-mobile-light.webp",
-          "width": 912,
-          "height": 1120,
-          "bytes": 40566
+          "width": 870,
+          "height": 1160,
+          "bytes": 40542
         }
       }
     },
     "failed-group-by-error": {
       "id": "failed-group-by-error",
       "route": "/Failed?view=error",
-      "alt": "Failed messages with the stacked failures-over-time histogram and Group by error table listing HttpRequestException on OrderProcessEndpoint, TimeoutException on ErpEndpoint, and ValidationException on PartnerPortalEndpoint with Resubmit, Skip, and Report buttons.",
+      "alt": "Failed messages with the stacked failures-over-time histogram and Group by error table listing HttpRequestException on OrderProcessEndpoint, RoutingKeyRejectedException on UnroutedHubEndpoint, and TimeoutException on ErpEndpoint with Resubmit, Skip, and Report buttons.",
       "sentence": "Unresolved failures across readable endpoints appear with a stacked failures-over-time chart and a Group by error view for bulk recovery or reporting.",
       "files": {
         "desktop-dark": {
           "file": "failed-group-by-error-desktop-dark.webp",
           "width": 1710,
           "height": 1545,
-          "bytes": 100498
+          "bytes": 101246
         },
         "desktop-light": {
           "file": "failed-group-by-error-desktop-light.webp",
           "width": 1710,
           "height": 1545,
-          "bytes": 92070
+          "bytes": 92528
         },
         "mobile-dark": {
           "file": "failed-group-by-error-mobile-dark.webp",
@@ -100,64 +100,64 @@
     "endpoints": {
       "id": "endpoints",
       "route": "/Endpoints",
-      "alt": "Endpoints list with sidebar navigation showing CrmEndpoint and DataPlatformEndpoint healthy, ErpEndpoint with 1 failed, 2 deferred, and a Firing alert badge, OrderProcessEndpoint with 2 failed, and PartnerPortalEndpoint with 1 failed.",
+      "alt": "Endpoints list with sidebar navigation showing CrmEndpoint and DataPlatformEndpoint healthy, ErpEndpoint with 1 failed, 2 deferred, and a Firing alert badge, OrderProcessEndpoint with 2 failed, and UnroutedHubEndpoint with 1 failed.",
       "sentence": "The Endpoints overview tracks failed, deferred, and pending counts per endpoint alongside firing alert badges and subscription status.",
       "files": {
         "desktop-dark": {
           "file": "endpoints-desktop-dark.webp",
           "width": 2040,
           "height": 1290,
-          "bytes": 69190
+          "bytes": 69036
         },
         "desktop-light": {
           "file": "endpoints-desktop-light.webp",
           "width": 2040,
           "height": 1290,
-          "bytes": 72406
+          "bytes": 72244
         },
         "mobile-dark": {
           "file": "endpoints-mobile-dark.webp",
           "width": 836,
           "height": 1160,
-          "bytes": 24236
+          "bytes": 24262
         },
         "mobile-light": {
           "file": "endpoints-mobile-light.webp",
           "width": 836,
           "height": 1160,
-          "bytes": 26282
+          "bytes": 26208
         }
       }
     },
     "metrics": {
       "id": "metrics",
       "route": "/Metrics",
-      "alt": "Metrics dashboard showing 1,733 total messages, 0.23% failure rate, 276 ms average latency, 30.5 s maximum processing latency, 2 outlier routes, and the 24-hour Activity and failures chart.",
+      "alt": "Metrics dashboard showing 2,009 total messages, 0.20% failure rate, average and 30.5 s maximum processing latency, 2 outlier routes, and the 24-hour Activity and failures chart.",
       "sentence": "Metrics reports throughput, failure rate, queue and processing latency by route, and event volume over time.",
       "files": {
         "desktop-dark": {
           "file": "metrics-desktop-dark.webp",
           "width": 1710,
           "height": 963,
-          "bytes": 50892
+          "bytes": 51264
         },
         "desktop-light": {
           "file": "metrics-desktop-light.webp",
           "width": 1710,
           "height": 963,
-          "bytes": 45334
+          "bytes": 45638
         },
         "mobile-dark": {
           "file": "metrics-mobile-dark.webp",
-          "width": 1260,
-          "height": 1392,
-          "bytes": 52364
+          "width": 920,
+          "height": 1284,
+          "bytes": 33436
         },
         "mobile-light": {
           "file": "metrics-mobile-light.webp",
-          "width": 1260,
-          "height": 1392,
-          "bytes": 52652
+          "width": 920,
+          "height": 1284,
+          "bytes": 32480
         }
       }
     },
@@ -171,25 +171,25 @@
           "file": "access-control-desktop-dark.webp",
           "width": 1710,
           "height": 1110,
-          "bytes": 80048
+          "bytes": 79940
         },
         "desktop-light": {
           "file": "access-control-desktop-light.webp",
           "width": 1710,
           "height": 1110,
-          "bytes": 82480
+          "bytes": 82516
         },
         "mobile-dark": {
           "file": "access-control-mobile-dark.webp",
-          "width": 960,
-          "height": 1760,
-          "bytes": 80304
+          "width": 836,
+          "height": 1672,
+          "bytes": 65176
         },
         "mobile-light": {
           "file": "access-control-mobile-light.webp",
-          "width": 960,
-          "height": 1760,
-          "bytes": 82168
+          "width": 836,
+          "height": 1672,
+          "bytes": 67228
         }
       }
     },
@@ -203,13 +203,13 @@
           "file": "monitor-desktop-dark.webp",
           "width": 2160,
           "height": 1170,
-          "bytes": 82676
+          "bytes": 82470
         },
         "desktop-light": {
           "file": "monitor-desktop-light.webp",
           "width": 2160,
           "height": 1170,
-          "bytes": 89152
+          "bytes": 88994
         },
         "mobile-dark": {
           "file": "monitor-mobile-dark.webp",
@@ -228,64 +228,64 @@
     "flow": {
       "id": "flow",
       "route": "/Flow",
-      "alt": "Flow event-type spine mapping publishers (CrmEndpoint, ErpEndpoint, PartnerPortalEndpoint) through event types to subscribers, flagging failures on ErpEndpoint and OrderProcessEndpoint.",
-      "sentence": "The Flow view maps traffic from publishers through event types to subscribers alongside the recent message feed.",
+      "alt": "Live Flow event-type spine mapping publishers (CrmEndpoint, ErpEndpoint, OrderProcessEndpoint) through event types to subscribers, flagging failures on ErpEndpoint, OrderProcessEndpoint, and UnroutedHubEndpoint.",
+      "sentence": "The Flow view maps live traffic from publishers through event types to subscribers alongside the recent message feed.",
       "files": {
         "desktop-dark": {
           "file": "flow-desktop-dark.webp",
           "width": 1710,
-          "height": 1178,
-          "bytes": 70970
+          "height": 1313,
+          "bytes": 79574
         },
         "desktop-light": {
           "file": "flow-desktop-light.webp",
           "width": 1710,
-          "height": 1178,
-          "bytes": 76738
+          "height": 1313,
+          "bytes": 86094
         },
         "mobile-dark": {
           "file": "flow-mobile-dark.webp",
-          "width": 1290,
-          "height": 1570,
-          "bytes": 66970
+          "width": 1334,
+          "height": 1240,
+          "bytes": 64966
         },
         "mobile-light": {
           "file": "flow-mobile-light.webp",
-          "width": 1290,
-          "height": 1570,
-          "bytes": 69910
+          "width": 1334,
+          "height": 1240,
+          "bytes": 68372
         }
       }
     },
     "event-details-recovered": {
       "id": "event-details-recovered",
       "route": "/Message/Index/ErpEndpoint/7a9c4e12-1042-4c8b-9f31-8b2d4e6f1a01/0",
-      "alt": "Recovered CrmAccountCreated event marked Completed with its chronological Flow timeline showing the initial request, timeout error, operator comment and resubmit audit by Alex Wilber, resubmission request, and completion.",
-      "sentence": "After resubmission succeeds, the event shows Completed and its Flow timeline preserves the original error, operator comment, resubmission, and completion.",
+      "alt": "Recovered CrmAccountCreated event marked Completed with the Audit tab open, showing the comment and resubmit audit entries recorded by Alex Wilber with timestamps and metadata.",
+      "sentence": "After resubmission succeeds, the event shows Completed and its Audit tab records the operator comment and resubmit action with timestamps.",
       "files": {
         "desktop-dark": {
           "file": "event-details-recovered-desktop-dark.webp",
           "width": 1710,
-          "height": 1305,
-          "bytes": 70242
+          "height": 810,
+          "bytes": 41364
         },
         "desktop-light": {
           "file": "event-details-recovered-desktop-light.webp",
           "width": 1710,
-          "height": 1305,
-          "bytes": 76730
+          "height": 810,
+          "bytes": 41260
         },
         "mobile-dark": {
           "file": "event-details-recovered-mobile-dark.webp",
-          "width": 960,
-          "height": 1990,
-          "bytes": 90092
+          "width": 930,
+          "height": 1070,
+          "bytes": 34268
         },
         "mobile-light": {
           "file": "event-details-recovered-mobile-light.webp",
-          "width": 960,
-          "height": 1990,
-          "bytes": 100206
+          "width": 930,
+          "height": 1070,
+          "bytes": 34670
         }
       }
     }

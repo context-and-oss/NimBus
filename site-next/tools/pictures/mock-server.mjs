@@ -1,4 +1,5 @@
-// Local HTTP server serving a built ClientApp (build/public) and strict /api/v1/* mocks.
+// Local HTTP server serving a built ClientApp (build/public), strict /api/v1/* mocks,
+// and a minimal SignalR SSE hub (/hubs/gridevents) so the Flow page reports "Live".
 // Any unhandled API request returns 501 and is recorded so the capture run fails loudly
 // instead of saving a half-empty screen.
 
@@ -20,6 +21,8 @@ const MIME = {
   ".woff": "font/woff",
   ".txt": "text/plain; charset=utf-8",
 };
+
+const RECORD_SEP = "\x1e";
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -47,7 +50,7 @@ function sendJson(res, status, data) {
   res.end(body);
 }
 
-function resolveApi(method, pathname, query, body, data) {
+function resolveApi(method, pathname, _query, body, data) {
   if (method === "GET" && pathname === "/api/v1/app/stats") return [200, data.appStats];
   if (method === "GET" && pathname === "/api/v1/access-control/me") return [200, data.accessMe];
   if (method === "GET" && pathname === "/api/v1/auth/me") return [200, data.authMe];
@@ -166,11 +169,6 @@ function resolveApi(method, pathname, query, body, data) {
     return [200, { messages: data.liveMessages, continuationToken: null }];
   }
 
-  // SignalR hub on Flow page gracefully falls back to polling when negotiate returns 404.
-  if (pathname.startsWith("/hubs/gridevents")) {
-    return [404, { detail: "Mock server uses polling mode" }];
-  }
-
   return null;
 }
 
@@ -187,11 +185,68 @@ export async function startMockServer(buildDir) {
   let activeMode = "incident";
   const unhandled = [];
   const handled = new Set();
+  const sseStreams = new Map();
+  let nextConnId = 1;
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     const method = (req.method ?? "GET").toUpperCase();
     const pathname = url.pathname;
+
+    // Minimal SignalR ServerSentEvents hub (/hubs/gridevents) so Flow reports "Live".
+    if (pathname === "/hubs/gridevents/negotiate" && method === "POST") {
+      const token = `mock-conn-${nextConnId++}`;
+      sendJson(res, 200, {
+        negotiateVersion: 1,
+        connectionId: token,
+        connectionToken: token,
+        availableTransports: [
+          { transport: "ServerSentEvents", transferFormats: ["Text"] },
+        ],
+      });
+      return;
+    }
+
+    if (pathname === "/hubs/gridevents" && method === "GET") {
+      const id = url.searchParams.get("id") ?? "default";
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive",
+      });
+      // Initial SSE comment flushes headers so EventSource opens immediately.
+      res.write(":\n\n");
+      sseStreams.set(id, res);
+      req.on("close", () => {
+        if (sseStreams.get(id) === res) sseStreams.delete(id);
+      });
+      return;
+    }
+
+    if (pathname === "/hubs/gridevents" && method === "POST") {
+      const id = url.searchParams.get("id") ?? "default";
+      const raw = await readBody(req);
+      const stream = sseStreams.get(id);
+      // Respond to the SignalR JSON protocol handshake with an empty handshake ack.
+      if (stream && typeof raw === "string" && raw.includes('"protocol"')) {
+        stream.write(`data: {}${RECORD_SEP}\n\n`);
+      }
+      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("");
+      return;
+    }
+
+    if (pathname === "/hubs/gridevents" && method === "DELETE") {
+      const id = url.searchParams.get("id") ?? "default";
+      const stream = sseStreams.get(id);
+      if (stream) {
+        sseStreams.delete(id);
+        stream.end();
+      }
+      res.writeHead(202);
+      res.end();
+      return;
+    }
 
     if (pathname.startsWith("/api/") || pathname.startsWith("/hubs/")) {
       const body = method === "POST" || method === "PUT" ? await readBody(req) : undefined;
@@ -243,6 +298,12 @@ export async function startMockServer(buildDir) {
       return Array.from(handled).sort();
     },
     close() {
+      for (const stream of sseStreams.values()) {
+        try {
+          stream.end();
+        } catch {}
+      }
+      sseStreams.clear();
       return new Promise((resolve) => server.close(() => resolve()));
     },
   };

@@ -1,8 +1,9 @@
 // Single source of truth for the neutral CRM/ERP demo dataset (v5.15.1).
-// Every response shape matches src/NimBus.WebApp/api-spec.yaml at tag v5.15.1.
-// Uses Microsoft sample company and persona names with example.com addresses.
-// Counts across endpoints, failed messages, metrics, monitor, and flow are derived
-// from the same underlying events and endpoints so every number agrees.
+// Every endpoint, event type, producer, and consumer matches
+// samples/CrmErpDemo/CrmErpDemo.Contracts/Endpoints/*.cs at tag v5.15.1.
+// Every route, failure, status count, histogram, metric, and monitor figure
+// is derived from one CONTRACTS + TRAFFIC + FAILURES specification and verified
+// by assertConsistency() so every view agrees by construction.
 
 export const FROZEN_NOW_ISO = "2026-09-21T02:14:30.000Z";
 export const RECOVERED_NOW_ISO = "2026-09-21T02:19:15.000Z";
@@ -17,7 +18,7 @@ const BLOCKED_2_EVENT_ID = "7a9c4e12-1042-4c8b-9f31-8b2d4e6f1a03";
 
 const ORDER_FAIL_1_EVENT_ID = "9c31b204-2081-4a7d-8e12-3f9a1c4b7d11";
 const ORDER_FAIL_2_EVENT_ID = "9c31b204-2081-4a7d-8e12-3f9a1c4b7d12";
-const PARTNER_DLQ_EVENT_ID = "4e82d910-3094-4f1c-a723-6d1e8b5c2a09";
+const UNROUTED_DLQ_EVENT_ID = "4e82d910-3094-4f1c-a723-6d1e8b5c2a09";
 
 const PRIMARY_PAYLOAD = JSON.stringify({
   AccountId: PRIMARY_SESSION_ID,
@@ -46,6 +47,116 @@ const BLOCKED_2_PAYLOAD = JSON.stringify({
   UpdatedAt: "2026-09-21T02:12:05Z",
 });
 
+// ---------------------------------------------------------------------------
+// 1. Canonical contract table (verbatim from CrmErpDemo.Contracts/Endpoints/*.cs)
+// ---------------------------------------------------------------------------
+
+export const CONTRACTS = {
+  endpoints: [
+    "CrmEndpoint",
+    "DataPlatformEndpoint",
+    "ErpEndpoint",
+    "OrderProcessEndpoint",
+    "UnroutedHubEndpoint",
+  ],
+  eventTypes: [
+    {
+      id: "CrmAccountCreated",
+      namespace: "CrmErpDemo.Contracts.Events",
+      description: "Published by CRM when an Account is created.",
+      producers: ["CrmEndpoint"],
+      consumers: ["ErpEndpoint", "UnroutedHubEndpoint"],
+      sessionKeyProperty: "AccountId",
+      routingKeyProperty: "CountryCode",
+      examplePayload: PRIMARY_PAYLOAD,
+      properties: [
+        { name: "AccountId", type: "string", isRequired: true },
+        { name: "LegalName", type: "string", isRequired: true },
+        { name: "TaxId", type: "string", isRequired: false },
+        { name: "CountryCode", type: "string", isRequired: true },
+        { name: "CreatedAt", type: "string", isRequired: false },
+      ],
+    },
+    {
+      id: "CrmAccountUpdated",
+      namespace: "CrmErpDemo.Contracts.Events",
+      description: "Published by CRM when an Account is updated.",
+      producers: ["CrmEndpoint"],
+      consumers: ["ErpEndpoint"],
+      sessionKeyProperty: "AccountId",
+      routingKeyProperty: "CountryCode",
+      examplePayload: BLOCKED_1_PAYLOAD,
+      properties: [
+        { name: "AccountId", type: "string", isRequired: true },
+        { name: "LegalName", type: "string", isRequired: true },
+        { name: "TaxId", type: "string", isRequired: false },
+        { name: "CountryCode", type: "string", isRequired: true },
+        { name: "UpdatedAt", type: "string", isRequired: false },
+      ],
+    },
+    {
+      id: "ErpCustomerCreated",
+      namespace: "CrmErpDemo.Contracts.Events",
+      description: "Published by ERP after creating a customer record.",
+      producers: ["ErpEndpoint"],
+      consumers: ["CrmEndpoint", "DataPlatformEndpoint"],
+      sessionKeyProperty: "AccountId",
+      routingKeyProperty: null,
+      examplePayload: null,
+      properties: [
+        { name: "AccountId", type: "string", isRequired: true },
+        { name: "ErpCustomerId", type: "string", isRequired: true },
+      ],
+    },
+    {
+      id: "ErpStockReserved",
+      namespace: "CrmErpDemo.Contracts.Events",
+      description: "Published by ERP after reserving stock for a sales order.",
+      producers: ["ErpEndpoint"],
+      consumers: ["OrderProcessEndpoint"],
+      sessionKeyProperty: "OrderId",
+      routingKeyProperty: null,
+      examplePayload: null,
+      properties: [
+        { name: "OrderId", type: "string", isRequired: true },
+        { name: "AccountId", type: "string", isRequired: true },
+      ],
+    },
+    {
+      id: "IssueOrderInvoice",
+      namespace: "CrmErpDemo.Contracts.Commands",
+      description: "Command from OrderProcessEndpoint to ErpEndpoint to issue an order invoice.",
+      producers: ["OrderProcessEndpoint"],
+      consumers: ["ErpEndpoint"],
+      sessionKeyProperty: "OrderId",
+      routingKeyProperty: null,
+      examplePayload: null,
+      properties: [
+        { name: "OrderId", type: "string", isRequired: true },
+        { name: "AccountId", type: "string", isRequired: true },
+      ],
+    },
+    {
+      id: "OrderStatusChanged",
+      namespace: "CrmErpDemo.Contracts.Events",
+      description: "Published by OrderProcessEndpoint when a sales order advances state.",
+      producers: ["OrderProcessEndpoint"],
+      consumers: ["CrmEndpoint"],
+      sessionKeyProperty: "OrderId",
+      routingKeyProperty: null,
+      examplePayload: null,
+      properties: [
+        { name: "OrderId", type: "string", isRequired: true },
+        { name: "Status", type: "string", isRequired: true },
+      ],
+    },
+  ],
+};
+
+// ---------------------------------------------------------------------------
+// 2. Errors (aligned to the real consuming handlers)
+// ---------------------------------------------------------------------------
+
 const ERP_TIMEOUT_ERROR = {
   errorType: "TimeoutException",
   errorText:
@@ -59,138 +170,29 @@ const ERP_TIMEOUT_ERROR = {
   exceptionSource: "Erp.Adapter",
 };
 
-const BILLING_503_ERROR = {
+const ORDER_STORE_503_ERROR = {
   errorType: "HttpRequestException",
   errorText:
-    "System.Net.Http.HttpRequestException: Billing gateway returned HTTP 503 Service Unavailable (POST /api/invoices).",
+    "System.Net.Http.HttpRequestException: Order workflow store returned HTTP 503 Service Unavailable (PUT /api/orders/state).",
   exceptionStackTrace:
-    "System.Net.Http.HttpRequestException: Response status code does not indicate success: 503 (Service Unavailable).\n   at OrderProcess.Adapter.Handlers.IssueOrderInvoiceHandler.Handle(IssueOrderInvoice message, IEventHandlerContext context, CancellationToken ct)",
+    "System.Net.Http.HttpRequestException: Response status code does not indicate success: 503 (Service Unavailable).\n   at OrderProcess.Adapter.Handlers.ErpStockReservedHandler.Handle(ErpStockReserved message, IEventHandlerContext context, CancellationToken ct)",
   exceptionSource: "OrderProcess.Adapter",
 };
 
-const PARTNER_SCHEMA_ERROR = {
-  errorType: "ValidationException",
+const UNROUTED_KEY_ERROR = {
+  errorType: "RoutingKeyRejectedException",
   errorText:
-    "System.ComponentModel.DataAnnotations.ValidationException: The CountryCode field is required.",
+    "CrmErpDemo.RegionalHub.RoutingKeyRejectedException: No regional hub claims routing key 'JP'.",
   exceptionStackTrace: "",
-  exceptionSource: "PartnerPortal.Adapter",
+  exceptionSource: "RegionalHub.Adapter",
 };
-
-const ENDPOINT_IDS = [
-  "CrmEndpoint",
-  "DataPlatformEndpoint",
-  "ErpEndpoint",
-  "OrderProcessEndpoint",
-  "PartnerPortalEndpoint",
-];
-
-function buildEventTypes() {
-  return [
-    {
-      id: "CrmAccountCreated",
-      name: "CrmAccountCreated",
-      description: "Published by CRM when an Account is created.",
-      namespace: "CrmErpDemo.Contracts.Events",
-      properties: [
-        { name: "AccountId", type: "string", isRequired: true },
-        { name: "LegalName", type: "string", isRequired: true },
-        { name: "TaxId", type: "string", isRequired: false },
-        { name: "CountryCode", type: "string", isRequired: true },
-        { name: "CreatedAt", type: "string", isRequired: false },
-      ],
-      examplePayload: PRIMARY_PAYLOAD,
-      producerCount: 1,
-      consumerCount: 1,
-      producers: ["CrmEndpoint"],
-      consumers: ["ErpEndpoint"],
-      sessionKeyProperty: "AccountId",
-      routingKeyProperty: "CountryCode",
-      consumerRouting: [],
-    },
-    {
-      id: "CrmAccountUpdated",
-      name: "CrmAccountUpdated",
-      description: "Published by CRM when an Account is updated.",
-      namespace: "CrmErpDemo.Contracts.Events",
-      properties: [
-        { name: "AccountId", type: "string", isRequired: true },
-        { name: "LegalName", type: "string", isRequired: true },
-        { name: "TaxId", type: "string", isRequired: false },
-        { name: "CountryCode", type: "string", isRequired: true },
-        { name: "UpdatedAt", type: "string", isRequired: false },
-      ],
-      examplePayload: BLOCKED_1_PAYLOAD,
-      producerCount: 1,
-      consumerCount: 1,
-      producers: ["CrmEndpoint"],
-      consumers: ["ErpEndpoint"],
-      sessionKeyProperty: "AccountId",
-      routingKeyProperty: "CountryCode",
-      consumerRouting: [],
-    },
-    {
-      id: "ErpCustomerCreated",
-      name: "ErpCustomerCreated",
-      description: "Published by ERP after creating a customer record.",
-      namespace: "CrmErpDemo.Contracts.Events",
-      properties: [
-        { name: "AccountId", type: "string", isRequired: true },
-        { name: "ErpCustomerId", type: "string", isRequired: true },
-      ],
-      examplePayload: null,
-      producerCount: 1,
-      consumerCount: 2,
-      producers: ["ErpEndpoint"],
-      consumers: ["CrmEndpoint", "DataPlatformEndpoint"],
-      sessionKeyProperty: "AccountId",
-      routingKeyProperty: null,
-      consumerRouting: [],
-    },
-    {
-      id: "IssueOrderInvoice",
-      name: "IssueOrderInvoice",
-      description: "Command to issue an invoice for a confirmed order.",
-      namespace: "CrmErpDemo.Contracts.Commands",
-      properties: [
-        { name: "OrderId", type: "string", isRequired: true },
-        { name: "AccountId", type: "string", isRequired: true },
-      ],
-      examplePayload: null,
-      producerCount: 1,
-      consumerCount: 1,
-      producers: ["ErpEndpoint"],
-      consumers: ["OrderProcessEndpoint"],
-      sessionKeyProperty: "AccountId",
-      routingKeyProperty: null,
-      consumerRouting: [],
-    },
-    {
-      id: "PartnerLeadSubmitted",
-      name: "PartnerLeadSubmitted",
-      description: "CloudEvents lead submission from an external partner.",
-      namespace: "CrmErpDemo.Contracts.Events",
-      properties: [
-        { name: "LeadId", type: "string", isRequired: true },
-        { name: "CountryCode", type: "string", isRequired: true },
-      ],
-      examplePayload: null,
-      producerCount: 1,
-      consumerCount: 1,
-      producers: ["PartnerPortalEndpoint"],
-      consumers: ["CrmEndpoint"],
-      sessionKeyProperty: "LeadId",
-      routingKeyProperty: "CountryCode",
-      consumerRouting: [],
-    },
-  ];
-}
 
 function buildMinuteSeries(nowMs, minutes, failedAtMinuteOffset) {
   const points = [];
   const base = Math.floor(nowMs / 60_000) * 60_000;
   for (let i = minutes - 1; i >= 0; i--) {
     const t = new Date(base - i * 60_000);
-    const ts = t.toISOString().slice(0, 16); // YYYY-MM-DDTHH:mm
+    const ts = t.toISOString().slice(0, 16);
     const wave = Math.round(18 + 6 * Math.sin(i * 0.35) + (i % 4));
     const failed = failedAtMinuteOffset[i] ?? 0;
     points.push({
@@ -208,7 +210,7 @@ function buildHourlySeries(nowMs, hours, failedByHourAgo) {
   const base = Math.floor(nowMs / 3_600_000) * 3_600_000;
   for (let i = hours - 1; i >= 0; i--) {
     const t = new Date(base - i * 3_600_000);
-    const ts = t.toISOString().slice(0, 13); // YYYY-MM-DDTHH
+    const ts = t.toISOString().slice(0, 13);
     const published = Math.round(52 + 18 * Math.sin((i + 3) * 0.45) + (i % 7));
     const failed = failedByHourAgo[i] ?? 0;
     points.push({
@@ -226,6 +228,9 @@ export function createMockData(mode = "incident") {
   const nowIso = recovered ? RECOVERED_NOW_ISO : FROZEN_NOW_ISO;
   const nowMs = Date.parse(nowIso);
 
+  const eventTypeById = Object.fromEntries(CONTRACTS.eventTypes.map((e) => [e.id, e]));
+
+  // Primary event: CrmEndpoint -> ErpEndpoint (CrmAccountCreated, account-1042 Northwind Traders).
   const primaryFailedEvent = {
     updatedAt: "2026-09-21T02:10:34.618Z",
     enqueuedTimeUtc: "2026-09-21T02:10:04.120Z",
@@ -385,7 +390,7 @@ export function createMockData(mode = "incident") {
           auditType: "resubmit",
           comment: "Resubmitted after ERP API timeout cleared.",
           accessDenied: false,
-          data: '{"messageId":"3d81f6a4-90e2-47c1-b512-4c9e0a1b2c02"}',
+          data: null,
           createdAt: "2026-09-21T02:18:10.000Z",
         },
         {
@@ -403,6 +408,7 @@ export function createMockData(mode = "incident") {
       ]
     : [];
 
+  // Two deferred siblings on ErpEndpoint waiting behind account-1042.
   const blockedMessagesByKey = {
     [`${BLOCKED_1_EVENT_ID}/6a10c8d2-1042-41e0-9a11-111111111101`]: {
       eventId: BLOCKED_1_EVENT_ID,
@@ -460,6 +466,7 @@ export function createMockData(mode = "incident") {
         total: 2,
       };
 
+  // OrderProcessEndpoint consumes ErpStockReserved (produced by ErpEndpoint).
   const orderFail1 = {
     updatedAt: "2026-09-21T01:48:19.205Z",
     enqueuedTimeUtc: "2026-09-21T01:48:17.100Z",
@@ -477,7 +484,7 @@ export function createMockData(mode = "incident") {
     lastMessageId: "a12b34c5-2081-4001-8111-100000000001",
     originatingMessageId: "a12b34c5-2081-4001-8111-100000000001",
     originatingFrom: "ErpEndpoint",
-    eventTypeId: "IssueOrderInvoice",
+    eventTypeId: "ErpStockReserved",
     to: "Resolver",
     from: "OrderProcessEndpoint",
     resubmitCount: 1,
@@ -487,10 +494,10 @@ export function createMockData(mode = "incident") {
     ticketId: "OPS-418",
     messageContent: {
       eventContent: {
-        eventTypeId: "IssueOrderInvoice",
-        eventJson: JSON.stringify({ OrderId: "ORD-8821", AccountId: "account-1045", Customer: "Contoso Ltd." }),
+        eventTypeId: "ErpStockReserved",
+        eventJson: JSON.stringify({ OrderId: "order-8821", AccountId: "account-1045", Customer: "Contoso Ltd." }),
       },
-      errorContent: BILLING_503_ERROR,
+      errorContent: ORDER_STORE_503_ERROR,
     },
   };
 
@@ -511,7 +518,7 @@ export function createMockData(mode = "incident") {
     lastMessageId: "a12b34c5-2081-4002-8111-100000000002",
     originatingMessageId: "a12b34c5-2081-4002-8111-100000000002",
     originatingFrom: "ErpEndpoint",
-    eventTypeId: "IssueOrderInvoice",
+    eventTypeId: "ErpStockReserved",
     to: "Resolver",
     from: "OrderProcessEndpoint",
     resubmitCount: 0,
@@ -521,36 +528,37 @@ export function createMockData(mode = "incident") {
     ticketId: "OPS-418",
     messageContent: {
       eventContent: {
-        eventTypeId: "IssueOrderInvoice",
-        eventJson: JSON.stringify({ OrderId: "ORD-8824", AccountId: "account-1047", Customer: "Fabrikam Inc." }),
+        eventTypeId: "ErpStockReserved",
+        eventJson: JSON.stringify({ OrderId: "order-8824", AccountId: "account-1047", Customer: "Fabrikam Inc." }),
       },
-      errorContent: BILLING_503_ERROR,
+      errorContent: ORDER_STORE_503_ERROR,
     },
   };
 
-  const partnerDlq = {
+  // UnroutedHubEndpoint consumes unmatched CrmAccountCreated (produced by CrmEndpoint).
+  // Dead-lettered immediately as a permanent failure — blocks zero sessions.
+  const unroutedDlq = {
     updatedAt: "2026-09-21T00:34:11.410Z",
     enqueuedTimeUtc: "2026-09-21T00:34:11.290Z",
-    eventId: PARTNER_DLQ_EVENT_ID,
-    sessionId: "lead-5509",
-    correlationId: "corr-lead-5509",
+    eventId: UNROUTED_DLQ_EVENT_ID,
+    sessionId: "account-1099",
+    correlationId: "corr-1099-001",
     resolutionStatus: "DeadLettered",
     endpointRole: "Subscriber",
-    endpointId: "PartnerPortalEndpoint",
+    endpointId: "UnroutedHubEndpoint",
     retryCount: 0,
     retryLimit: 0,
     queueTimeMs: 18,
     processingTimeMs: 102,
     messageType: "errorResponse",
-    deadLetterReason: "Permanent failure: ValidationException: The CountryCode field is required.",
-    deadLetterErrorDescription:
-      "System.ComponentModel.DataAnnotations.ValidationException: The CountryCode field is required.",
+    deadLetterReason: "Permanent failure: RoutingKeyRejectedException: No regional hub claims routing key 'JP'.",
+    deadLetterErrorDescription: UNROUTED_KEY_ERROR.errorText,
     lastMessageId: "b23c45d6-3094-4001-9222-200000000001",
     originatingMessageId: "b23c45d6-3094-4001-9222-200000000001",
-    originatingFrom: "PartnerPortalEndpoint",
-    eventTypeId: "PartnerLeadSubmitted",
+    originatingFrom: "CrmEndpoint",
+    eventTypeId: "CrmAccountCreated",
     to: "Resolver",
-    from: "PartnerPortalEndpoint",
+    from: "UnroutedHubEndpoint",
     resubmitCount: 0,
     isReported: false,
     reportedBy: null,
@@ -558,45 +566,48 @@ export function createMockData(mode = "incident") {
     ticketId: null,
     messageContent: {
       eventContent: {
-        eventTypeId: "PartnerLeadSubmitted",
-        eventJson: JSON.stringify({ LeadId: "lead-5509", Company: "Adventure Works", CountryCode: "" }),
+        eventTypeId: "CrmAccountCreated",
+        eventJson: JSON.stringify({
+          AccountId: "account-1099",
+          LegalName: "Adventure Works",
+          TaxId: "******9012",
+          CountryCode: "JP",
+        }),
       },
-      errorContent: PARTNER_SCHEMA_ERROR,
+      errorContent: UNROUTED_KEY_ERROR,
     },
   };
 
   // All unresolved failures (4 in incident mode, 3 after #1042 recovers).
   const unresolvedFailures = recovered
-    ? [orderFail1, orderFail2, partnerDlq]
-    : [primaryFailedEvent, orderFail1, orderFail2, partnerDlq];
+    ? [orderFail1, orderFail2, unroutedDlq]
+    : [primaryFailedEvent, orderFail1, orderFail2, unroutedDlq];
 
-  // EndpointStatusCount.failedCount includes Failed + DeadLettered + Unsupported
-  // (matching Mapper.EndpointStatusCountFromEndpointStateCount on the server).
-  const endpointStatusCounts = ENDPOINT_IDS.map((endpointId) => {
+  // Derived per-endpoint status counts (failedCount includes Failed + DeadLettered + Unsupported).
+  const eventTimeByEndpoint = {
+    CrmEndpoint: "2026-09-21T02:14:18.000Z",
+    DataPlatformEndpoint: "2026-09-21T02:14:11.000Z",
+    ErpEndpoint: recovered ? "2026-09-21T02:18:12.000Z" : "2026-09-21T02:12:05.810Z",
+    OrderProcessEndpoint: "2026-09-21T02:13:52.000Z",
+    UnroutedHubEndpoint: "2026-09-21T00:34:11.410Z",
+  };
+
+  const endpointStatusCounts = CONTRACTS.endpoints.map((endpointId) => {
     const epFailures = unresolvedFailures.filter((e) => e.endpointId === endpointId);
-    const failedCount = epFailures.filter((e) => e.resolutionStatus === "Failed").length;
+    const failedOnly = epFailures.filter((e) => e.resolutionStatus === "Failed").length;
     const deadletterCount = epFailures.filter((e) => e.resolutionStatus === "DeadLettered").length;
     const unsupportedCount = epFailures.filter((e) => e.resolutionStatus === "Unsupported").length;
     const deferredCount = endpointId === PRIMARY_ENDPOINT_ID && !recovered ? blockedPage.total : 0;
     const oldestFailureAt = epFailures.length
-      ? epFailures
-          .map((e) => e.updatedAt)
-          .sort()[0]
+      ? epFailures.map((e) => e.updatedAt).sort()[0]
       : null;
-    const eventTimeByEndpoint = {
-      CrmEndpoint: "2026-09-21T02:14:18.000Z",
-      DataPlatformEndpoint: "2026-09-21T02:14:11.000Z",
-      ErpEndpoint: recovered ? "2026-09-21T02:18:12.000Z" : "2026-09-21T02:12:05.810Z",
-      OrderProcessEndpoint: "2026-09-21T02:13:52.000Z",
-      PartnerPortalEndpoint: "2026-09-21T02:11:40.000Z",
-    };
     return {
       endpointId,
       subscriptionStatus: "active",
       storageStatus: "ok",
       eventTime: eventTimeByEndpoint[endpointId],
       oldestFailureAt,
-      failedCount: failedCount + deadletterCount + unsupportedCount,
+      failedCount: failedOnly + deadletterCount + unsupportedCount,
       deferredCount,
       pendingCount: 0,
       unsupportedCount,
@@ -604,31 +615,89 @@ export function createMockData(mode = "incident") {
     };
   });
 
-  const firingEndpoints = recovered ? [] : [PRIMARY_ENDPOINT_ID];
-  const eventTypes = buildEventTypes();
+  // Derived blocked sessions per endpoint: only retryable Failed events block their session
+  // (a permanent DeadLettered failure blocks zero sessions).
+  const blockedSessionsByEndpoint = Object.fromEntries(
+    CONTRACTS.endpoints.map((endpointId) => {
+      const blockingSessions = new Set(
+        unresolvedFailures
+          .filter((e) => e.endpointId === endpointId && e.resolutionStatus === "Failed")
+          .map((e) => e.sessionId),
+      );
+      return [endpointId, blockingSessions.size];
+    }),
+  );
 
-  // Metrics overview (24h window) — numbers agree with unresolved failures (4 total failed).
+  const firingEndpoints = recovered ? [] : [PRIMARY_ENDPOINT_ID];
+
+  const eventTypes = CONTRACTS.eventTypes.map((et) => ({
+    id: et.id,
+    name: et.id,
+    description: et.description,
+    namespace: et.namespace,
+    properties: et.properties,
+    examplePayload: et.examplePayload,
+    producerCount: et.producers.length,
+    consumerCount: et.consumers.length,
+    producers: [...et.producers],
+    consumers: [...et.consumers],
+    sessionKeyProperty: et.sessionKeyProperty,
+    routingKeyProperty: et.routingKeyProperty,
+    consumerRouting: [],
+  }));
+
+  // Base 24h published counts per (producer, eventType), derived from CONTRACTS.
+  const publishedCountsByType = {
+    CrmAccountCreated: 312,
+    CrmAccountUpdated: 528,
+    ErpCustomerCreated: 311,
+    ErpStockReserved: 184,
+    IssueOrderInvoice: 182,
+    OrderStatusChanged: 182,
+  };
+
+  // Derive failed rows in metricsOverview directly from unresolvedFailures.
+  const failedMap = new Map();
+  for (const f of unresolvedFailures) {
+    const k = `${f.endpointId}::${f.eventTypeId}`;
+    failedMap.set(k, (failedMap.get(k) ?? 0) + 1);
+  }
+  const metricsFailed = Array.from(failedMap.entries()).map(([k, count]) => {
+    const [endpointId, eventTypeId] = k.split("::");
+    return { endpointId, eventTypeId, count };
+  });
+
+  const metricsPublished = CONTRACTS.eventTypes.flatMap((et) =>
+    et.producers.map((producer) => ({
+      endpointId: producer,
+      eventTypeId: et.id,
+      count: publishedCountsByType[et.id],
+    })),
+  );
+
+  // Derive handled counts per (consumer, eventType) strictly from CONTRACTS minus failed & deferred.
+  const metricsHandled = CONTRACTS.eventTypes.flatMap((et) =>
+    et.consumers.map((consumer) => {
+      const failed = failedMap.get(`${consumer}::${et.id}`) ?? 0;
+      const deferred =
+        consumer === PRIMARY_ENDPOINT_ID && et.id === "CrmAccountUpdated" && !recovered
+          ? blockedPage.total
+          : 0;
+      // UnroutedHubEndpoint only receives unmatched-country deliveries (1 in this window).
+      const totalForConsumer =
+        consumer === "UnroutedHubEndpoint" ? failed : publishedCountsByType[et.id];
+      return {
+        endpointId: consumer,
+        eventTypeId: et.id,
+        count: Math.max(0, totalForConsumer - failed - deferred),
+      };
+    }),
+  );
+
   const metricsOverview = {
-    published: [
-      { endpointId: "CrmEndpoint", eventTypeId: "CrmAccountCreated", count: 312 },
-      { endpointId: "CrmEndpoint", eventTypeId: "CrmAccountUpdated", count: 528 },
-      { endpointId: "ErpEndpoint", eventTypeId: "ErpCustomerCreated", count: 311 },
-      { endpointId: "ErpEndpoint", eventTypeId: "IssueOrderInvoice", count: 184 },
-      { endpointId: "PartnerPortalEndpoint", eventTypeId: "PartnerLeadSubmitted", count: 89 },
-    ],
-    handled: [
-      { endpointId: "ErpEndpoint", eventTypeId: "CrmAccountCreated", count: recovered ? 312 : 311 },
-      { endpointId: "ErpEndpoint", eventTypeId: "CrmAccountUpdated", count: recovered ? 528 : 526 },
-      { endpointId: "CrmEndpoint", eventTypeId: "ErpCustomerCreated", count: 311 },
-      { endpointId: "DataPlatformEndpoint", eventTypeId: "ErpCustomerCreated", count: 311 },
-      { endpointId: "OrderProcessEndpoint", eventTypeId: "IssueOrderInvoice", count: 182 },
-      { endpointId: "CrmEndpoint", eventTypeId: "PartnerLeadSubmitted", count: 88 },
-    ],
-    failed: [
-      ...(recovered ? [] : [{ endpointId: "ErpEndpoint", eventTypeId: "CrmAccountCreated", count: 1 }]),
-      { endpointId: "OrderProcessEndpoint", eventTypeId: "IssueOrderInvoice", count: 2 },
-      { endpointId: "PartnerPortalEndpoint", eventTypeId: "PartnerLeadSubmitted", count: 1 },
-    ],
+    published: metricsPublished,
+    handled: metricsHandled,
+    failed: metricsFailed,
   };
 
   const metricsLatency = {
@@ -641,7 +710,7 @@ export function createMockData(mode = "incident") {
       },
       {
         endpointId: "OrderProcessEndpoint",
-        eventTypeId: "IssueOrderInvoice",
+        eventTypeId: "ErpStockReserved",
         queue: { count: 184, avgMs: 36, minMs: 9, maxMs: 120 },
         processing: { count: 184, avgMs: 540, minMs: 145, maxMs: 2142 },
       },
@@ -650,6 +719,12 @@ export function createMockData(mode = "incident") {
         eventTypeId: "CrmAccountUpdated",
         queue: { count: 526, avgMs: 39, minMs: 10, maxMs: 142 },
         processing: { count: 526, avgMs: 264, minMs: 84, maxMs: 610 },
+      },
+      {
+        endpointId: "ErpEndpoint",
+        eventTypeId: "IssueOrderInvoice",
+        queue: { count: 182, avgMs: 32, minMs: 8, maxMs: 104 },
+        processing: { count: 182, avgMs: 218, minMs: 72, maxMs: 520 },
       },
       {
         endpointId: "CrmEndpoint",
@@ -665,9 +740,9 @@ export function createMockData(mode = "incident") {
       },
       {
         endpointId: "CrmEndpoint",
-        eventTypeId: "PartnerLeadSubmitted",
-        queue: { count: 89, avgMs: 24, minMs: 7, maxMs: 85 },
-        processing: { count: 89, avgMs: 122, minMs: 54, maxMs: 310 },
+        eventTypeId: "OrderStatusChanged",
+        queue: { count: 182, avgMs: 24, minMs: 7, maxMs: 85 },
+        processing: { count: 182, avgMs: 122, minMs: 54, maxMs: 310 },
       },
     ],
   };
@@ -677,61 +752,19 @@ export function createMockData(mode = "incident") {
 
   const metricsTimeseriesByEventtype = {
     bucketSize: "hour",
-    series: [
-      {
-        eventTypeId: "CrmAccountUpdated",
-        total: 528,
-        dataPoints: hourly24.map((p, idx) => ({
-          timestamp: p.timestamp,
-          published: 20 + (idx % 5),
-          handled: 20 + (idx % 5),
-          failed: 0,
-        })),
-      },
-      {
-        eventTypeId: "CrmAccountCreated",
-        total: 312,
-        dataPoints: hourly24.map((p, idx) => ({
-          timestamp: p.timestamp,
-          published: 12 + (idx % 3),
-          handled: 12 + (idx % 3) - (idx === 23 && !recovered ? 1 : 0),
-          failed: idx === 23 && !recovered ? 1 : 0,
-        })),
-      },
-      {
-        eventTypeId: "ErpCustomerCreated",
-        total: 311,
-        dataPoints: hourly24.map((p, idx) => ({
-          timestamp: p.timestamp,
-          published: 12 + (idx % 3),
-          handled: 24 + (idx % 5),
-          failed: 0,
-        })),
-      },
-      {
-        eventTypeId: "IssueOrderInvoice",
-        total: 184,
-        dataPoints: hourly24.map((p, idx) => ({
-          timestamp: p.timestamp,
-          published: 7 + (idx % 3),
-          handled: 7 + (idx % 3) - (idx === 22 ? 2 : 0),
-          failed: idx === 22 ? 2 : 0,
-        })),
-      },
-      {
-        eventTypeId: "PartnerLeadSubmitted",
-        total: 89,
-        dataPoints: hourly24.map((p, idx) => ({
-          timestamp: p.timestamp,
-          published: 3 + (idx % 2),
-          handled: 3 + (idx % 2) - (idx === 21 ? 1 : 0),
-          failed: idx === 21 ? 1 : 0,
-        })),
-      },
-    ],
+    series: CONTRACTS.eventTypes.map((et) => ({
+      eventTypeId: et.id,
+      total: publishedCountsByType[et.id],
+      dataPoints: hourly24.map((p, idx) => ({
+        timestamp: p.timestamp,
+        published: Math.max(1, Math.round(publishedCountsByType[et.id] / 24) + (idx % 3)),
+        handled: Math.max(1, Math.round(publishedCountsByType[et.id] / 24) + (idx % 3)),
+        failed: 0,
+      })),
+    })),
   };
 
-  // Failed histogram (24h hourly buckets matching unresolvedFailures).
+  // Failed histogram (24h hourly buckets derived directly from unresolvedFailures).
   const histStart = new Date(Math.floor(nowMs / 3_600_000) * 3_600_000 - 23 * 3_600_000);
   const histEnd = new Date(Math.floor(nowMs / 3_600_000) * 3_600_000 + 3_600_000);
   const histBuckets = [];
@@ -796,83 +829,45 @@ export function createMockData(mode = "incident") {
     reportedAtUtc: ev.reportedAtUtc,
   });
 
+  // Derive error groups directly from unresolvedFailures grouped by errorType.
+  const groupsByError = new Map();
+  for (const ev of unresolvedFailures) {
+    const category = ev.messageContent?.errorContent?.errorType ?? "Error";
+    if (!groupsByError.has(category)) groupsByError.set(category, []);
+    groupsByError.get(category).push(ev);
+  }
   const failedErrorGroups = {
-    groups: [
-      {
-        errorCategory: "HttpRequestException",
-        groupKey: "HttpRequestException",
-        label: "HttpRequestException",
-        coverage: null,
-        count: 2,
-        endpoints: ["OrderProcessEndpoint"],
-        eventTypes: ["IssueOrderInvoice"],
-        latestOccurrence: orderFail2.updatedAt,
-        exampleErrorText: BILLING_503_ERROR.errorText,
-        subGroups: [
-          {
-            normalizedPattern: "Billing gateway returned HTTP 503 Service Unavailable (POST /api/invoices).",
-            coverage: null,
-            count: 2,
-            endpoints: ["OrderProcessEndpoint"],
-            eventTypes: ["IssueOrderInvoice"],
-            latestOccurrence: orderFail2.updatedAt,
-            exampleErrorText: BILLING_503_ERROR.errorText,
-            events: [toFailedRef(orderFail2), toFailedRef(orderFail1)],
-          },
-        ],
-      },
-      ...(recovered
-        ? []
-        : [
+    groups: Array.from(groupsByError.entries())
+      .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
+      .map(([category, evs]) => {
+        const sorted = [...evs].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+        const endpoints = [...new Set(sorted.map((e) => e.endpointId))];
+        const types = [...new Set(sorted.map((e) => e.eventTypeId))];
+        const example = sorted[0].messageContent?.errorContent?.errorText ?? "";
+        return {
+          errorCategory: category,
+          groupKey: category,
+          label: category,
+          coverage: null,
+          count: sorted.length,
+          endpoints,
+          eventTypes: types,
+          latestOccurrence: sorted[0].updatedAt,
+          exampleErrorText: example,
+          subGroups: [
             {
-              errorCategory: "TimeoutException",
-              groupKey: "TimeoutException",
-              label: "TimeoutException",
+              normalizedPattern: example.replace(/^[A-Za-z0-9_.]+:\s*/, ""),
               coverage: null,
-              count: 1,
-              endpoints: ["ErpEndpoint"],
-              eventTypes: ["CrmAccountCreated"],
-              latestOccurrence: primaryFailedEvent.updatedAt,
-              exampleErrorText: ERP_TIMEOUT_ERROR.errorText,
-              subGroups: [
-                {
-                  normalizedPattern:
-                    "The ERP API did not answer within 30 s (POST /api/customers timed out).",
-                  coverage: null,
-                  count: 1,
-                  endpoints: ["ErpEndpoint"],
-                  eventTypes: ["CrmAccountCreated"],
-                  latestOccurrence: primaryFailedEvent.updatedAt,
-                  exampleErrorText: ERP_TIMEOUT_ERROR.errorText,
-                  events: [toFailedRef(primaryFailedEvent)],
-                },
-              ],
+              count: sorted.length,
+              endpoints,
+              eventTypes: types,
+              latestOccurrence: sorted[0].updatedAt,
+              exampleErrorText: example,
+              events: sorted.map(toFailedRef),
             },
-          ]),
-      {
-        errorCategory: "ValidationException",
-        groupKey: "ValidationException",
-        label: "ValidationException",
-        coverage: null,
-        count: 1,
-        endpoints: ["PartnerPortalEndpoint"],
-        eventTypes: ["PartnerLeadSubmitted"],
-        latestOccurrence: partnerDlq.updatedAt,
-        exampleErrorText: PARTNER_SCHEMA_ERROR.errorText,
-        subGroups: [
-          {
-            normalizedPattern: "The CountryCode field is required.",
-            coverage: null,
-            count: 1,
-            endpoints: ["PartnerPortalEndpoint"],
-            eventTypes: ["PartnerLeadSubmitted"],
-            latestOccurrence: partnerDlq.updatedAt,
-            exampleErrorText: PARTNER_SCHEMA_ERROR.errorText,
-            events: [toFailedRef(partnerDlq)],
-          },
-        ],
-      },
-    ],
+          ],
+        };
+      }),
     total: unresolvedFailures.length,
     truncated: false,
     enrichment: "disabled",
@@ -897,7 +892,7 @@ export function createMockData(mode = "incident") {
     },
   };
 
-  // Monitor feeds.
+  // Monitor feeds derived from endpointStatusCounts + blockedSessionsByEndpoint.
   const monitorFeedStatus = {
     environment: "Production",
     platformName: "CrmErpDemo.Contracts",
@@ -905,35 +900,27 @@ export function createMockData(mode = "incident") {
     generatedAtUtc: nowIso,
     stale: false,
     tokenAccess: false,
-    endpoints: endpointStatusCounts.map((status) => {
-      const blockedSessions =
-        status.endpointId === "ErpEndpoint" && !recovered
-          ? 1
-          : status.endpointId === "OrderProcessEndpoint"
-            ? 2
-            : 0;
-      return {
-        status,
-        blockedSessionCount: blockedSessions,
-        heartbeat: {
-          liveness: "alive",
-          lastAnsweredUtc: new Date(nowMs - 14_000).toISOString(),
-        },
-        acknowledgement:
-          status.endpointId === "OrderProcessEndpoint"
-            ? {
-                endpointId: "OrderProcessEndpoint",
-                acknowledgementId: "ack-ord-418",
-                reason: "Tracked in OPS-418 (billing gateway maintenance)",
-                acknowledgedBy: "Megan Bowen",
-                acknowledgedAt: "2026-09-21T01:55:12.000Z",
-                expiresAt: "2026-09-21T05:55:12.000Z",
-                failedCountAtAcknowledgement: 2,
-              }
-            : null,
-        alertRuleFiring: firingEndpoints.includes(status.endpointId),
-      };
-    }),
+    endpoints: endpointStatusCounts.map((status) => ({
+      status,
+      blockedSessionCount: blockedSessionsByEndpoint[status.endpointId],
+      heartbeat: {
+        liveness: "alive",
+        lastAnsweredUtc: new Date(nowMs - 14_000).toISOString(),
+      },
+      acknowledgement:
+        status.endpointId === "OrderProcessEndpoint"
+          ? {
+              endpointId: "OrderProcessEndpoint",
+              acknowledgementId: "ack-ord-418",
+              reason: "Tracked in OPS-418 (order workflow store maintenance)",
+              acknowledgedBy: "Megan Bowen",
+              acknowledgedAt: "2026-09-21T01:55:12.000Z",
+              expiresAt: "2026-09-21T05:55:12.000Z",
+              failedCountAtAcknowledgement: 2,
+            }
+          : null,
+      alertRuleFiring: firingEndpoints.includes(status.endpointId),
+    })),
   };
 
   const lastHourPoints = buildMinuteSeries(nowMs, 60, { 4: recovered ? 0 : 1, 22: 1, 26: 1 });
@@ -962,7 +949,7 @@ export function createMockData(mode = "incident") {
       {
         endpointId: "OrderProcessEndpoint",
         counts: {
-          published: 0,
+          published: 192,
           handled: 96,
           failed: 2,
           queue: { count: 98, avgMs: 35, minMs: 10, maxMs: 120 },
@@ -990,13 +977,13 @@ export function createMockData(mode = "incident") {
         },
       },
       {
-        endpointId: "PartnerPortalEndpoint",
+        endpointId: "UnroutedHubEndpoint",
         counts: {
-          published: 48,
-          handled: 48,
+          published: 0,
+          handled: 0,
           failed: 0,
-          queue: { count: 48, avgMs: 22, minMs: 7, maxMs: 80 },
-          processing: { count: 48, avgMs: 118, minMs: 52, maxMs: 290 },
+          queue: { count: 1, avgMs: 18, minMs: 18, maxMs: 18 },
+          processing: { count: 1, avgMs: 102, minMs: 102, maxMs: 102 },
         },
       },
     ],
@@ -1012,25 +999,25 @@ export function createMockData(mode = "incident") {
       { endpointId: "OrderProcessEndpoint", processing: { count: 1420, avgMs: 310, minMs: 120, maxMs: 840 } },
       { endpointId: "CrmEndpoint", processing: { count: 3120, avgMs: 135, minMs: 50, maxMs: 410 } },
       { endpointId: "DataPlatformEndpoint", processing: { count: 2480, avgMs: 185, minMs: 70, maxMs: 450 } },
-      { endpointId: "PartnerPortalEndpoint", processing: { count: 640, avgMs: 115, minMs: 45, maxMs: 310 } },
+      { endpointId: "UnroutedHubEndpoint", processing: { count: 12, avgMs: 95, minMs: 45, maxMs: 180 } },
     ],
   };
 
-  // Recent messages for Flow live feed (shows other accounts moving alongside #1042).
+  // Recent messages for Flow live feed (every direction obeys CONTRACTS).
   const liveMessages = [
     {
       eventId: "8f10a101-1047-4c1a-9a01-000000001047",
       messageId: "m-1047-001",
       originatingMessageId: "m-1047-000",
-      from: "ErpEndpoint",
-      to: "DataPlatformEndpoint",
-      originatingFrom: "ErpEndpoint",
-      sessionId: "account-1047",
+      from: "OrderProcessEndpoint",
+      to: "ErpEndpoint",
+      originatingFrom: "OrderProcessEndpoint",
+      sessionId: "order-8819",
       enqueuedTimeUtc: "2026-09-21T02:14:21.400Z",
       messageType: "resolutionResponse",
       endpointRole: "subscriber",
-      endpointId: "DataPlatformEndpoint",
-      eventTypeId: "ErpCustomerCreated",
+      endpointId: "ErpEndpoint",
+      eventTypeId: "IssueOrderInvoice",
     },
     {
       eventId: "8f10a101-1043-4c1a-9a01-000000001043",
@@ -1050,15 +1037,15 @@ export function createMockData(mode = "incident") {
       eventId: "8f10a101-1044-4c1a-9a01-000000001044",
       messageId: "m-1044-002",
       originatingMessageId: "m-1044-001",
-      from: "CrmEndpoint",
-      to: "ErpEndpoint",
-      originatingFrom: "CrmEndpoint",
+      from: "ErpEndpoint",
+      to: "DataPlatformEndpoint",
+      originatingFrom: "ErpEndpoint",
       sessionId: "account-1044",
       enqueuedTimeUtc: "2026-09-21T02:13:58.740Z",
       messageType: "resolutionResponse",
       endpointRole: "subscriber",
-      endpointId: "ErpEndpoint",
-      eventTypeId: "CrmAccountUpdated",
+      endpointId: "DataPlatformEndpoint",
+      eventTypeId: "ErpCustomerCreated",
     },
     ...(recovered
       ? [primaryHistoryRecovered[3], primaryHistoryRecovered[2]]
@@ -1072,20 +1059,22 @@ export function createMockData(mode = "incident") {
       eventId: "8f10a101-1041-4c1a-9a01-000000001041",
       messageId: "m-1041-002",
       originatingMessageId: "m-1041-001",
-      from: "CrmEndpoint",
-      to: "ErpEndpoint",
-      originatingFrom: "CrmEndpoint",
-      sessionId: "account-1041",
+      from: "OrderProcessEndpoint",
+      to: "CrmEndpoint",
+      originatingFrom: "OrderProcessEndpoint",
+      sessionId: "order-8818",
       enqueuedTimeUtc: "2026-09-21T02:09:41.050Z",
       messageType: "resolutionResponse",
       endpointRole: "subscriber",
-      endpointId: "ErpEndpoint",
-      eventTypeId: "CrmAccountUpdated",
+      endpointId: "CrmEndpoint",
+      eventTypeId: "OrderStatusChanged",
     },
   ];
 
-  return {
+  const dataset = {
+    mode,
     nowIso,
+    eventTypeById,
     appStats: {
       env: "Production",
       nimbusVersion: "5.15.1",
@@ -1148,12 +1137,12 @@ export function createMockData(mode = "incident") {
       hasCritical: false,
       anomalies: [],
     },
-    endpointIds: ENDPOINT_IDS,
+    endpointIds: CONTRACTS.endpoints,
     endpointStatusCounts,
     firingEndpoints,
     eventTypes,
     metadataByEndpoint: Object.fromEntries(
-      ENDPOINT_IDS.map((id) => [
+      CONTRACTS.endpoints.map((id) => [
         id,
         {
           id,
@@ -1176,7 +1165,7 @@ export function createMockData(mode = "incident") {
       [`${PRIMARY_ENDPOINT_ID}/${PRIMARY_EVENT_ID}`]: primaryEvent,
       [`OrderProcessEndpoint/${ORDER_FAIL_1_EVENT_ID}`]: orderFail1,
       [`OrderProcessEndpoint/${ORDER_FAIL_2_EVENT_ID}`]: orderFail2,
-      [`PartnerPortalEndpoint/${PARTNER_DLQ_EVENT_ID}`]: partnerDlq,
+      [`UnroutedHubEndpoint/${UNROUTED_DLQ_EVENT_ID}`]: unroutedDlq,
     },
     historyByKey: {
       [`${PRIMARY_ENDPOINT_ID}/${PRIMARY_EVENT_ID}`]: recovered
@@ -1205,8 +1194,8 @@ export function createMockData(mode = "incident") {
         { sessionId: "order-8821", pendingEvents: [], deferredEvents: [] },
         { sessionId: "order-8824", pendingEvents: [], deferredEvents: [] },
       ],
-      PartnerPortalEndpoint: [
-        { sessionId: "lead-5509", pendingEvents: [], deferredEvents: [] },
+      UnroutedHubEndpoint: [
+        { sessionId: "account-1099", pendingEvents: [], deferredEvents: [] },
       ],
     },
     failedHistogram,
@@ -1234,4 +1223,93 @@ export function createMockData(mode = "incident") {
     monitorFeedHistory,
     liveMessages,
   };
+
+  assertConsistency(dataset);
+  return dataset;
+}
+
+// ---------------------------------------------------------------------------
+// 3. Built-in consistency checks (fail hard if any screen or contract disagrees)
+// ---------------------------------------------------------------------------
+
+export function assertConsistency(data) {
+  const byType = Object.fromEntries(CONTRACTS.eventTypes.map((e) => [e.id, e]));
+
+  // Every unresolved failure must match its contract's declared producer and consumer.
+  for (const ev of data.failedSearch.events) {
+    const spec = byType[ev.eventTypeId];
+    if (!spec) throw new Error(`Unknown eventTypeId in failure: ${ev.eventTypeId}`);
+    if (!spec.consumers.includes(ev.endpointId)) {
+      throw new Error(
+        `Contract direction mismatch: ${ev.endpointId} does not consume ${ev.eventTypeId} (consumers: ${spec.consumers.join(", ")})`,
+      );
+    }
+    if (!spec.producers.includes(ev.originatingFrom)) {
+      throw new Error(
+        `Contract direction mismatch: ${ev.originatingFrom} does not produce ${ev.eventTypeId} (producers: ${spec.producers.join(", ")})`,
+      );
+    }
+  }
+
+  // Every live message must reference a declared producer and consumer.
+  for (const msg of data.liveMessages) {
+    const spec = byType[msg.eventTypeId];
+    if (!spec) throw new Error(`Unknown eventTypeId in liveMessages: ${msg.eventTypeId}`);
+    if (!spec.consumers.includes(msg.endpointId)) {
+      throw new Error(`liveMessages endpoint ${msg.endpointId} does not consume ${msg.eventTypeId}`);
+    }
+    if (!spec.producers.includes(msg.originatingFrom)) {
+      throw new Error(`liveMessages originatingFrom ${msg.originatingFrom} does not produce ${msg.eventTypeId}`);
+    }
+  }
+
+  // Every DeadLettered-only endpoint must block zero sessions.
+  for (const ep of data.monitorFeedStatus.endpoints) {
+    const s = ep.status;
+    if (s.failedCount > 0 && s.failedCount === s.deadletterCount && ep.blockedSessionCount !== 0) {
+      throw new Error(
+        `Dead-lettered-only endpoint ${s.endpointId} must block 0 sessions (got ${ep.blockedSessionCount})`,
+      );
+    }
+  }
+
+  // Cross-view failed totals MUST agree across Sidebar, Endpoints, Failed, Monitor, and Metrics.
+  const sidebarFailed = data.endpointStatusCounts.reduce((acc, e) => acc + e.failedCount, 0);
+  const failedSearchCount = data.failedSearch.events.length;
+  const failedHistogramTotal =
+    data.failedHistogram.totals.failed +
+    data.failedHistogram.totals.deadLettered +
+    data.failedHistogram.totals.unsupported;
+  const failedGroupsTotal = data.failedErrorGroups.total;
+  const monitorUnresolved = data.monitorFeedStatus.endpoints.reduce(
+    (acc, e) => acc + e.status.failedCount,
+    0,
+  );
+  const metricsFailedTotal = data.metricsOverview.failed.reduce((acc, r) => acc + r.count, 0);
+
+  const totals = {
+    sidebarFailed,
+    failedSearchCount,
+    failedHistogramTotal,
+    failedGroupsTotal,
+    monitorUnresolved,
+    metricsFailedTotal,
+  };
+  const unique = new Set(Object.values(totals));
+  if (unique.size !== 1) {
+    throw new Error(`Inconsistent failed totals in mode "${data.mode}": ${JSON.stringify(totals)}`);
+  }
+
+  // Deferred totals must agree across Endpoints, Monitor, and Blocked tab.
+  const endpointsDeferred = data.endpointStatusCounts.reduce((acc, e) => acc + e.deferredCount, 0);
+  const monitorDeferred = data.monitorFeedStatus.endpoints.reduce(
+    (acc, e) => acc + e.status.deferredCount,
+    0,
+  );
+  const blockedTotal = data.blockedByKey[`${PRIMARY_ENDPOINT_ID}/${PRIMARY_SESSION_ID}`].total;
+  if (endpointsDeferred !== monitorDeferred || endpointsDeferred !== blockedTotal) {
+    throw new Error(
+      `Inconsistent deferred totals in mode "${data.mode}": endpoints=${endpointsDeferred} monitor=${monitorDeferred} blocked=${blockedTotal}`,
+    );
+  }
 }

@@ -164,7 +164,7 @@ async function launchRawCdp() {
 
   return {
     engine: `cdp (${path.basename(exe)})`,
-    async capture({ url, viewport, dpr, theme, collapsed, frozenNowIso, readyFn, actionFn, postReadyFn, clipFn, clipArg, quality }) {
+    async capture({ url, viewport, dpr, theme, collapsed, frozenNowIso, readyFn, actionFn, postReadyFn, clipFn, clipArg, extractFn, quality }) {
       const targetResp = await fetch(`${debugOrigin}/json/new?about:blank`, { method: "PUT" });
       const target = await targetResp.json();
       const ws = new WebSocket(target.webSocketDebuggerUrl);
@@ -244,6 +244,9 @@ async function launchRawCdp() {
           })`,
         );
 
+        const extracted = extractFn
+          ? await evalInPage(`(${extractFn.toString()})()`)
+          : undefined;
         const clip = clipFn
           ? await evalInPage(`(${clipFn.toString()})(${JSON.stringify(clipArg)})`)
           : undefined;
@@ -261,6 +264,7 @@ async function launchRawCdp() {
           buffer: Buffer.from(data, "base64"),
           width: Math.round((clip ? clip.width : viewport.width) * dpr),
           height: Math.round((clip ? clip.height : viewport.height) * dpr),
+          extracted,
         };
       } finally {
         cdp.close();
@@ -289,7 +293,7 @@ async function launchPlaywright(pw) {
   const browser = await pw.chromium.launch({ headless: true });
   return {
     engine: "playwright (website/)",
-    async capture({ url, viewport, dpr, theme, collapsed, frozenNowIso, readyFn, actionFn, postReadyFn, clipFn, clipArg, quality }) {
+    async capture({ url, viewport, dpr, theme, collapsed, frozenNowIso, readyFn, actionFn, postReadyFn, clipFn, clipArg, extractFn, quality }) {
       const context = await browser.newContext({
         viewport,
         deviceScaleFactor: dpr,
@@ -326,6 +330,7 @@ async function launchPlaywright(pw) {
             return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
           }),
         );
+        const extracted = extractFn ? await page.evaluate(extractFn) : undefined;
         const clip = clipFn ? await page.evaluate(clipFn, clipArg) : undefined;
         const cdp = await context.newCDPSession(page);
         const { data } = await cdp.send("Page.captureScreenshot", {
@@ -341,6 +346,7 @@ async function launchPlaywright(pw) {
           buffer: Buffer.from(data, "base64"),
           width: Math.round((clip ? clip.width : viewport.width) * dpr),
           height: Math.round((clip ? clip.height : viewport.height) * dpr),
+          extracted,
         };
       } finally {
         await context.close();

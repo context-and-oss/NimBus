@@ -67,6 +67,8 @@ async function main() {
     ? JSON.parse(fs.readFileSync(manifestPath, "utf8"))
     : { version: "5.15.1", images: {} };
 
+  const renderedFailedTotals = {};
+
   try {
     for (const shot of selected) {
       server.setMode(shot.mode);
@@ -98,7 +100,15 @@ async function main() {
             postReadyFn: shot.postReadyFn,
             clipFn: spec.clipFn,
             clipArg: spec.clipArg,
+            extractFn: form === "desktop" && theme === "dark" ? shot.extractFailedFn : undefined,
           });
+
+          if (form === "desktop" && theme === "dark" && shot.extractFailedFn) {
+            if (typeof res.extracted !== "number" || !Number.isFinite(res.extracted)) {
+              throw new Error(`Consistency check could not read failed total from rendered DOM of ${shot.id}`);
+            }
+            renderedFailedTotals[shot.id] = res.extracted;
+          }
 
           const unhandled = server.takeUnhandled();
           if (unhandled.length > 0) {
@@ -122,6 +132,18 @@ async function main() {
       }
 
       existingManifest.images[shot.id] = entry;
+    }
+
+    // Verify every rendered screen reports the exact same unresolved-failure total.
+    const counts = Object.values(renderedFailedTotals);
+    if (counts.length > 1) {
+      const unique = new Set(counts);
+      if (unique.size !== 1) {
+        throw new Error(
+          `Rendered DOM failed totals disagree across screens: ${JSON.stringify(renderedFailedTotals)}`,
+        );
+      }
+      console.log(`Consistency OK across rendered screens: ${JSON.stringify(renderedFailedTotals)}`);
     }
 
     fs.writeFileSync(manifestPath, JSON.stringify(existingManifest, null, 2) + "\n");
