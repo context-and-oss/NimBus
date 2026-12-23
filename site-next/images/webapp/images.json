@@ -16,7 +16,7 @@
       "mode": "incident",
       "alt": "Event details with sidebar navigation for a failed CrmAccountCreated event from CrmEndpoint to ErpEndpoint for Northwind Traders, showing the 30 s ERP pricing timeout, two waiting session updates, masked TaxId with $piiMasked, queue and processing times, routing and identifiers, and manual Skip, Resubmit with changes, and Resubmit actions in the header.",
       "mobileAlt": "Mobile view of the failed CrmAccountCreated event for Northwind Traders on ErpEndpoint, showing the Failed status, manual Skip, Resubmit with changes, and Resubmit buttons in the header, the 30 s ERP pricing timeout, the banner noting two waiting session events, and the masked JSON payload with TaxId ******5678 and $piiMasked.",
-      "sentence": "An unhandled failure blocks its session, showing the error, queue and processing times, and identifiers on the page, with manual Resubmit, Resubmit with changes, and Skip actions in the header (distinct from automatic handler retries).",
+      "sentence": "A retryable handler failure blocks its session, showing the error, queue and processing times, and identifiers on the page, with manual Resubmit, Resubmit with changes, and Skip actions in the header (distinct from automatic handler retries).",
       "files": {
         "desktop-dark": "event-details-failed-desktop-dark.webp",
         "desktop-light": "event-details-failed-desktop-light.webp",
