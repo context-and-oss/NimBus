@@ -325,6 +325,10 @@ events. Event types without `[Sensitive]` fields keep their text. The scrubber f
 are in the payload: a value an adapter reformats (upper-cased, cut, a date in another format) is not
 recognized, so keep personal data out of exceptions and logs.
 
+The data of an audit row is shown to Owners. For the audit types whose data can hold message content
+(`CompleteHandoff`, `FailHandoff`, `ResubmitWithChanges`, `Compose` and `SearchEvents`) an Owner
+needs PII Reader as well; without it the row is shown without its data.
+
 An email entry matches a user whose sign-in name or email is that
 address: the `email`, `upn`, `preferred_username` and `unique_name`
 claims of an Entra token, or the account's email for an Identity user.

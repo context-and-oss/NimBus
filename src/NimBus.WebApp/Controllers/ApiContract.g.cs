@@ -27785,7 +27785,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// The operator's reason, or the refusal reason.
+        /// The operator's reason, or the refusal reason. Null for a settled hand-off or a resubmit with changes when the caller is not a PII Reader.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("reason", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string Reason    {
@@ -29124,7 +29124,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// Optional structured context for the action (search filter JSON, resubmit-with-changes body, report toggle, ...). Null for callers who are not Owner on the endpoint: an endpoint-scoped search returns it only to Owners of that endpoint (site Owners included), and the unscoped search is open to site Owners only.
+        /// Optional structured context for the action (search filter JSON, resubmit-with-changes body, report toggle, ...). Null for callers who are not Owner on the endpoint: an endpoint-scoped search returns it only to Owners of that endpoint (site Owners included), and the unscoped search is open to site Owners only. For completeHandoff, failHandoff, resubmitWithChanges, compose and searchEvents, whose data can hold message content, it is also null for an Owner without the PII Reader capability.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("data", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string Data    {
