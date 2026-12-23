@@ -141,6 +141,17 @@ The marks inside these are not followed. Put `[Sensitive]` on the property that 
 A mark on a private property or on `[JsonExtensionData]` has no effect, and a public field is not
 followed. Declare such a value as a public property and mark that.
 
+Some unusual events reach a limit:
+
+- When a dictionary class has a property with the same name as a key, that entry is read as both types.
+  If they give one value different marks, `Redact` wins; otherwise the first mark stays.
+- An object can be read in up to eight distinct ways. Reading the same dictionary type with and without
+  following its entries counts as two. A payload that needs more is withheld as a whole.
+- To decide whether an event class holds sensitive data, NimBus looks at up to 1,000 distinct types. A
+  class that reaches more counts as sensitive, also when nothing in it is marked.
+- When two keys of a dictionary are written as the same JSON name, only the last value can be read, and
+  only that one is masked in error text and logs.
+
 ## Common bootstrap
 
 Most adapters start by creating a host and registering an Azure
