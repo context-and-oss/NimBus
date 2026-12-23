@@ -2991,7 +2991,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Returns events currently in Failed, DeadLettered or Unsupported on the endpoints the caller holds Reader on (optionally narrowed by filter.endpointIds), newest first. Naming an endpoint the caller cannot read is refused with 403.
+        /// Returns events currently in Failed, DeadLettered or Unsupported on the endpoints the caller holds Reader on (optionally narrowed by filter.endpointIds), newest first. Naming an endpoint the caller cannot read is refused with 403. A non-blank filter.errorText requires PiiReader; without it the request is refused with 403 and the code ErrorTextSearchRequiresPiiReader.
         /// </remarks>
 
         /// <returns>OK</returns>
@@ -3003,7 +3003,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Buckets the failures matched by the filter by the time they last entered their status (UpdatedAt). The server picks the bucket size from the period, or from the custom from/to range when both are given.
+        /// Buckets the failures matched by the filter by the time they last entered their status (UpdatedAt). The server picks the bucket size from the period, or from the custom from/to range when both are given. A non-blank filter.errorText requires PiiReader; without it the request is refused with 403 and the code ErrorTextSearchRequiresPiiReader.
         /// </remarks>
 
         /// <returns>OK</returns>
@@ -3015,7 +3015,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Groups every failure matched by the filter (up to a server cap), with the individual failures of each normalized error pattern. groupBy picks the top level: the error category (default), or the likely cause, recovery guidance or fault origin of each failure's saved classification. When saved classifications can't be read (see enrichment), the groups are error categories whatever groupBy asks for. Never starts an analysis.
+        /// Groups every failure matched by the filter (up to a server cap), with the individual failures of each normalized error pattern. groupBy picks the top level: the error category (default), or the likely cause, recovery guidance or fault origin of each failure's saved classification. When saved classifications can't be read (see enrichment), the groups are error categories whatever groupBy asks for. Never starts an analysis. A non-blank filter.errorText requires PiiReader; without it the request is refused with 403 and the code ErrorTextSearchRequiresPiiReader.
         /// </remarks>
 
         /// <returns>OK</returns>
@@ -3038,7 +3038,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Search unresolved failures across every endpoint the caller can read
         /// </summary>
         /// <remarks>
-        /// Returns events currently in Failed, DeadLettered or Unsupported on the endpoints the caller holds Reader on (optionally narrowed by filter.endpointIds), newest first. Naming an endpoint the caller cannot read is refused with 403.
+        /// Returns events currently in Failed, DeadLettered or Unsupported on the endpoints the caller holds Reader on (optionally narrowed by filter.endpointIds), newest first. Naming an endpoint the caller cannot read is refused with 403. A non-blank filter.errorText requires PiiReader; without it the request is refused with 403 and the code ErrorTextSearchRequiresPiiReader.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPost, Microsoft.AspNetCore.Mvc.Route("api/v1/failed/search")]
@@ -3052,7 +3052,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Count unresolved failures per time bucket
         /// </summary>
         /// <remarks>
-        /// Buckets the failures matched by the filter by the time they last entered their status (UpdatedAt). The server picks the bucket size from the period, or from the custom from/to range when both are given.
+        /// Buckets the failures matched by the filter by the time they last entered their status (UpdatedAt). The server picks the bucket size from the period, or from the custom from/to range when both are given. A non-blank filter.errorText requires PiiReader; without it the request is refused with 403 and the code ErrorTextSearchRequiresPiiReader.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPost, Microsoft.AspNetCore.Mvc.Route("api/v1/failed/histogram")]
@@ -3066,7 +3066,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Group unresolved failures by error pattern, likely cause, recovery guidance or fault origin
         /// </summary>
         /// <remarks>
-        /// Groups every failure matched by the filter (up to a server cap), with the individual failures of each normalized error pattern. groupBy picks the top level: the error category (default), or the likely cause, recovery guidance or fault origin of each failure's saved classification. When saved classifications can't be read (see enrichment), the groups are error categories whatever groupBy asks for. Never starts an analysis.
+        /// Groups every failure matched by the filter (up to a server cap), with the individual failures of each normalized error pattern. groupBy picks the top level: the error category (default), or the likely cause, recovery guidance or fault origin of each failure's saved classification. When saved classifications can't be read (see enrichment), the groups are error categories whatever groupBy asks for. Never starts an analysis. A non-blank filter.errorText requires PiiReader; without it the request is refused with 403 and the code ErrorTextSearchRequiresPiiReader.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPost, Microsoft.AspNetCore.Mvc.Route("api/v1/failed/error-groups")]
@@ -12696,7 +12696,7 @@ namespace NimBus.WebApp.ManagementApi
         }
 
         /// <summary>
-        /// Case-insensitive substring of the error text.
+        /// Case-insensitive substring of the error text. Requires PiiReader when it is not blank.
         /// </summary>
         [Newtonsoft.Json.JsonProperty("errorText", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string ErrorText    {

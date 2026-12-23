@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using NimBus.Core;
 using NimBus.MessageStore;
 using NimBus.MessageStore.Abstractions;
@@ -8,6 +9,7 @@ using SearchResponse = NimBus.WebApp.ManagementApi.SearchResponse;
 using StoreEventFilter = NimBus.MessageStore.EventFilter;
 using StoreResolutionStatus = NimBus.MessageStore.ResolutionStatus;
 using NimBus.WebApp.ManagementApi;
+using NimBus.WebApp.Mcp.Operations;
 using Microsoft.Extensions.Options;
 using NimBus.Extensions.IntegrationIntelligence;
 using NimBus.WebApp.Services;
@@ -89,7 +91,7 @@ public class FailedImplementation : IFailedApiController
     /// <inheritdoc />
     public async Task<ActionResult<SearchResponse>> PostFailedSearchAsync(FailedSearchRequest body)
     {
-        var auditData = JsonConvert.SerializeObject(body);
+        var auditData = SearchAuditData(body, body?.Filter);
         var (scope, refused) = await ResolveScopeAsync(body?.Filter, auditData);
         if (refused != null) return refused;
 
@@ -115,7 +117,7 @@ public class FailedImplementation : IFailedApiController
     /// <inheritdoc />
     public async Task<ActionResult<FailedHistogram>> PostFailedHistogramAsync(FailedHistogramRequest body)
     {
-        var (scope, refused) = await ResolveScopeAsync(body?.Filter, JsonConvert.SerializeObject(body));
+        var (scope, refused) = await ResolveScopeAsync(body?.Filter, SearchAuditData(body, body?.Filter));
         if (refused != null) return refused;
 
         var zone = ResolveTimeZone(body!.TimeZone);
@@ -135,7 +137,7 @@ public class FailedImplementation : IFailedApiController
     /// <inheritdoc />
     public async Task<ActionResult<FailedErrorGroups>> PostFailedErrorGroupsAsync(FailedErrorGroupsRequest body)
     {
-        var auditData = JsonConvert.SerializeObject(body);
+        var auditData = SearchAuditData(body, body?.Filter);
         var (scope, refused) = await ResolveScopeAsync(body?.Filter, auditData);
         if (refused != null) return refused;
 
@@ -210,9 +212,47 @@ public class FailedImplementation : IFailedApiController
         return (InsightsEnrichmentStatus.Available, assessed);
     }
 
-    // The endpoints to query: those named in the filter (every one must be readable), else
-    // every platform endpoint the caller holds Reader on.
+    // The endpoints to query, or the refusal: of the endpoints first, then of the error text term.
     private async Task<(IReadOnlyCollection<string>? Scope, ActionResult? Refused)> ResolveScopeAsync(
+        FailedSearchFilter? filter,
+        string auditData)
+    {
+        var (scope, refused) = await ResolveReadableScopeAsync(filter, auditData);
+        if (refused != null || await ErrorTextSearchPolicy.IsAllowedAsync(_authorizationService, filter?.ErrorText))
+            return (scope, refused);
+
+        await _auditLogService.LogAuditAsync(MessageAuditType.SearchEvents, _httpContextAccessor.HttpContext!,
+            accessDenied: true, data: auditData, endpointId: scope is { Count: 1 } ? scope.Single() : null);
+        return (null, new ObjectResult(new ManagementApi.ProblemDetails
+        {
+            Code = ErrorTextSearchPolicy.RefusalCode,
+            Detail = ErrorTextSearchPolicy.RefusalDetail,
+        })
+        {
+            StatusCode = StatusCodes.Status403Forbidden,
+        });
+    }
+
+    /// <summary>
+    /// The SearchEvents audit Data: the serialized request with the error text term replaced by
+    /// <c>errorTextHash</c>, the SHA-256 of the term searched for (absent for a blank term).
+    /// Serializes a copy, so the request used for the search is left untouched.
+    /// </summary>
+    private static string SearchAuditData(object? body, FailedSearchFilter? filter)
+    {
+        if (body == null || filter == null) return JsonConvert.SerializeObject(body);
+
+        var data = JObject.FromObject(body);
+        var recorded = (JObject)data["filter"]!;
+        recorded.Remove("errorText");
+        if (NullIfBlank(filter.ErrorText) is { } term)
+            recorded["errorTextHash"] = OperatorPayloadEdit.Hash(term);
+        return data.ToString(Formatting.None);
+    }
+
+    // The endpoints named in the filter (every one must be readable), else every platform
+    // endpoint the caller holds Reader on.
+    private async Task<(IReadOnlyCollection<string>? Scope, ActionResult? Refused)> ResolveReadableScopeAsync(
         FailedSearchFilter? filter,
         string auditData)
     {

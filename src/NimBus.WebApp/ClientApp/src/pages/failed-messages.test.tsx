@@ -757,6 +757,121 @@ describe("Failed messages page", () => {
     expect(screen.queryByText("No failures to group")).toBeNull();
   });
 
+  // The refusal the three operations give a caller who may not search these endpoints by error text.
+  const errorTextRefusal = () => {
+    const problem = {
+      status: 403,
+      title: "Forbidden",
+      code: "ErrorTextSearchRequiresPiiReader",
+      detail:
+        "Searching error text requires PiiReader. A site Owner can grant it on the Access Control page. Clear the error text to continue with your other filters.",
+    };
+    return new api.SwaggerException(
+      "Forbidden",
+      403,
+      JSON.stringify(problem),
+      {},
+      api.ProblemDetails.fromJS(problem),
+    );
+  };
+
+  it.each([
+    ["the list from a link", "list", false],
+    ["a grouping from a link", "error", false],
+    ["the list restored in the session", "list", true],
+  ])(
+    "explains a refused error text search once for %s, and clears only the error text",
+    async (_name, view, restored) => {
+      // Like the server: every load that carries the term is refused, any other is answered.
+      const answer = (value: unknown) => (body: api.FailedSearchRequest) =>
+        body.filter?.errorText
+          ? Promise.reject(errorTextRefusal())
+          : Promise.resolve(value);
+      mocks.histogram.mockImplementation(answer(histogram));
+      mocks.search.mockImplementation(
+        answer(new api.SearchResponse({ events: [event("e1", "Crm", "s1")] })),
+      );
+      mocks.errorGroups.mockImplementation(
+        answer(
+          new api.FailedErrorGroups({ groups: [], total: 0, truncated: false }),
+        ),
+      );
+      if (restored) {
+        sessionStorage.setItem(
+          "nimbus.failed.filters",
+          JSON.stringify({
+            endpointId: ["Crm"],
+            sessionId: "s1",
+            errorText: "Jane",
+          }),
+        );
+      }
+      renderPage(
+        restored
+          ? "/Failed"
+          : `/Failed?endpointId=Crm&sessionId=s1&errorText=Jane&view=${view}`,
+      );
+
+      await screen.findByText(/requires PiiReader/);
+      const alerts = screen.getAllByRole("alert");
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0].textContent).toContain("on the Access Control page");
+      expect(
+        within(alerts[0]).queryByRole("button", { name: "Retry" }),
+      ).toBeNull();
+      expect(
+        (screen.getByLabelText("Search failures") as HTMLInputElement).value,
+      ).toContain("Jane");
+
+      fireEvent.click(
+        within(alerts[0]).getByRole("button", { name: "Clear error text" }),
+      );
+
+      await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+      const chart = mocks.histogram.mock.calls.at(
+        -1,
+      )![0] as api.FailedHistogramRequest;
+      expect(chart.filter?.errorText).toBeUndefined();
+      expect(chart.filter?.sessionId).toBe("s1");
+      expect(chart.filter?.endpointIds).toEqual(["Crm"]);
+      expect(
+        screen.getByRole("region", { name: "Failures over time" }),
+      ).toBeTruthy();
+      if (view === "list") {
+        await waitFor(() => expect(listItems()).toHaveLength(1));
+      } else {
+        expect(
+          screen
+            .getByRole("tab", { name: "Group by error" })
+            .getAttribute("aria-selected"),
+        ).toBe("true");
+      }
+    },
+  );
+
+  it("shows any other 403 on the chart and the list, with Retry", async () => {
+    const forbidden = () =>
+      new api.SwaggerException(
+        "Forbidden",
+        403,
+        "",
+        {},
+        api.ProblemDetails.fromJS({ status: 403, title: "Forbidden" }),
+      );
+    mocks.histogram.mockRejectedValueOnce(forbidden());
+    mocks.search.mockRejectedValueOnce(forbidden());
+    renderPage("/Failed?errorText=503");
+
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+    for (const alert of screen.getAllByRole("alert")) {
+      expect(alert.textContent).toContain("Forbidden");
+      expect(within(alert).getByRole("button", { name: "Retry" })).toBeTruthy();
+    }
+    expect(
+      screen.queryByRole("button", { name: "Clear error text" }),
+    ).toBeNull();
+  });
+
   it("requires confirmation before skipping a failure and runs it on confirm", async () => {
     renderPage();
     await waitFor(() => expect(listItems()).toHaveLength(3));

@@ -325,6 +325,9 @@ events. Event types without `[Sensitive]` fields keep their text. The scrubber f
 are in the payload: a value an adapter reformats (upper-cased, cut, a date in another format) is not
 recognized, so keep personal data out of exceptions and logs.
 
+Searching failed messages by error text requires PII Reader too, for every role, because the search
+matches the text as stored. The other filters of the Failed page do not require it.
+
 An email entry matches a user whose sign-in name or email is that
 address: the `email`, `upn`, `preferred_username` and `unique_name`
 claims of an Entra token, or the account's email for an Identity user.

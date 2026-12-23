@@ -15510,7 +15510,7 @@ export class FailedSearchFilter implements IFailedSearchFilter {
     from?: string | undefined;
     /** Receiving endpoint. */
     to?: string | undefined;
-    /** Case-insensitive substring of the error text. */
+    /** Case-insensitive substring of the error text. Requires PiiReader when it is not blank. */
     errorText?: string | undefined;
     updatedAtFrom?: moment.Moment | undefined;
     updatedAtTo?: moment.Moment | undefined;
@@ -15618,7 +15618,7 @@ export interface IFailedSearchFilter {
     from?: string | undefined;
     /** Receiving endpoint. */
     to?: string | undefined;
-    /** Case-insensitive substring of the error text. */
+    /** Case-insensitive substring of the error text. Requires PiiReader when it is not blank. */
     errorText?: string | undefined;
     updatedAtFrom?: moment.Moment | undefined;
     updatedAtTo?: moment.Moment | undefined;
