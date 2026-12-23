@@ -82,17 +82,17 @@ git grep -nwE 'AddNimBus|AddEndpoint|WithReference|WithServiceBus|WithAzureDeplo
 # 13 environment name
 git grep -nE '(^|[^A-Za-z])Environment[^A-Za-z]{0,3}[:=]|WithEnvironment\(.Environment.,|Deployment(:|__)Environment|param environment|environment=|--environment'
 # 14 failed error-text search & alert-rule error-text filter (hits: callers need PiiReader)
-git grep -nwE 'errorText|errorTextContains'
+git grep -niwE 'errorText|errorTextContains'
 # 15 payload search (hits: non-blank payload needs PiiReader; SQL matches payload only)
-git grep -nwE 'getByFilter|EventFilter|eventFilter'
+git grep -niE 'getByFilter|EventFilter'
 # 16 hand-off reasons & the five PII-gated audit types (hits: need PiiReader, or use externalJobId)
-git grep -nwE 'handoffReason|CompleteHandoff|FailHandoff|ResubmitWithChanges|Compose|SearchEvents'
+git grep -niwE 'handoffReason|CompleteHandoff|FailHandoff|ResubmitWithChanges|Compose|SearchEvents'
 # 17 alert mail options (hits: Resolver omits error text unless --alert-mail-include-error-text true)
-git grep -nE 'IncludeErrorText|alert-mail-|alertMail'
-# 18 starter network & topology connection strings (hits: --create-network reruns & topology target conflicts)
-git grep -nE 'create-network|vnet-address-prefix|VnetAddressPrefix|AzureServiceBus_ConnectionString|sb-connection-string|(^| )-sbc\b'
+git grep -niE 'IncludeErrorText|alert-mail-|alertMail|NimBus(:|__)Alerts(:|__)Mail|AlertMailOptions'
+# 18 nb deployments, catalog, plans, starter network & topology targets
+git grep -niE 'deploy[[:space:]]+apps|infra[[:space:]]+apply|nb[[:space:]]+setup|platform-package|PlatformPackage|PlatformType|--assembly|management-plan-sku|resolver-plan|create-network|CreateNetwork|vnet-address-prefix|VnetAddressPrefix|AzureServiceBus_ConnectionString|sb-connection-string|(^| )-sbc\b'
 # 19 Entra sign-out redirect (hits: explicit setting wins; unset now lands on /signed-out)
-git grep -nw 'SignedOutRedirectUri'
+git grep -ni 'SignedOutRedirectUri'
 ```
 
 **What a search cannot show:** a route that is built from parts, such as `baseUrl + "/api"`, and a value
@@ -152,22 +152,21 @@ WebApp last. Replace the values in the commands with your own.
    nb infra apply --solution-id acme --environment prod --resource-group rg-acme-prod --storage-provider cosmos
    ```
 
-   Run `nb topology apply` only if you last applied topology before 5.15.0 (mandatory before 5.9.0, when
-   forwarding rules changed). Repeat your previous topology options **except `--recreate-subscription`**:
-   never carry it into an upgrade automatically, because recreating a subscription discards its queued,
-   deferred and dead-lettered messages and session state (investigate any session mismatch first).
+   Run `nb topology apply` only if you last applied topology before 5.15.0 (mandatory before 5.9.0).
+   Repeat your previous options **except `--recreate-subscription`**: never carry it into an upgrade
+   automatically — recreating a subscription discards its queued, deferred and dead-lettered messages
+   and session state (investigate any session mismatch first).
 
    ```bash
    nb topology apply --solution-id acme --environment prod --resource-group rg-acme-prod \
      --storage-provider cosmos --platform-package Acme.Contracts@1.4.0 --platform-feed <feed>
    ```
 
-   Check `az account show` first. `nb topology apply` prints the Service Bus host (never a key) and stops
-   with exit 1 if `-sbc` / `--sb-connection-string` or `AzureServiceBus_ConnectionString` meets any of
+   Check `az account show`. `nb topology apply` prints the Service Bus host (never a key) and stops with
+   exit 1 if `-sbc` / `--sb-connection-string` or `AzureServiceBus_ConnectionString` meets any of
    `--solution-id`, `--environment`, `--resource-group`, `--service-bus-namespace-name` or
-   `--resource-name-postfix`. Unset the variable for resource-group mode (which also creates Cosmos DB
-   containers), or drop the target options. An empty `-sbc` beside complete resource-group options still
-   works when the variable is unset.
+   `--resource-name-postfix` (unset the variable for resource-group mode, which also creates Cosmos DB
+   containers, or drop the target options; an empty `-sbc` with unset env var still works).
 3. **SQL Server with `VerifyOnly` in any host: [apply the new script](#sql-server-script-0039)** before you
    start the first 6.0.0 host.
 4. **Move scripts, monitors, gateway rules and [Event Grid subscriptions](#event-grid) to `/api/v1`.**
@@ -200,63 +199,56 @@ WebApp last. Replace the values in the commands with your own.
 
 Skip this subsection if you only update packages and run `nb deploy apps`.
 
-- **Record first:** note the Resolver's app settings and both App Service plan sizes. If you export
-  settings to a file, keep it outside the repository and any shared folder (it contains secrets) and
-  delete it afterwards.
-- **Pass again:** pass every `--alert-mail-*` and `--alert-webhook-*` option and their secret variables
-  (`NIMBUS_ALERT_MAIL_SMTP_PASSWORD`, `NIMBUS_ALERT_WEBHOOK_SIGNING_KEY`). If alert mail must stay without
-  error text across upgrade or rollback, pass `--alert-mail-include-error-text false` with the SMTP
-  options.
+- **Record first:** note the Resolver's app settings and both plan sizes. If you export settings to a
+  file, keep it outside the repo and shared folders (it contains secrets) and delete it afterwards.
+- **Pass again:** pass every `--alert-mail-*` / `--alert-webhook-*` option and secret env var
+  (`NIMBUS_ALERT_MAIL_SMTP_PASSWORD`, `NIMBUS_ALERT_WEBHOOK_SIGNING_KEY`); pass
+  `--alert-mail-include-error-text false` with SMTP options to keep error text off during upgrade/rollback.
 - **What `nb` checks on the first run (in order):**
-  1. WebApp existence and live `Environment` (keeps any non-dev value unless `--environment-setting` is
-     passed; stops if existence cannot be determined, or if the value cannot be read and
-     `--environment-setting` is omitted).
-  2. Existing App Service plans: stops if resource discovery found the target plan in the resource group
-     but SKU/tier lookup failed and `--management-plan-sku` / `--resolver-plan` is omitted. If resource
-     discovery itself is incomplete (or a Resolver tier is unrecognized), pass both options explicitly
-     (`--resolver-plan` picks `FlexConsumption` or `ElasticPremium`, not the `EP` size).
+  1. WebApp existence and live `Environment` (keeps non-dev values unless `--environment-setting` is
+     passed; stops if existence is unknown, or if the value is unreadable without `--environment-setting`).
+  2. Existing plans: stops if discovery found the plan but SKU/tier lookup failed and
+     `--management-plan-sku` / `--resolver-plan` is omitted; if discovery is incomplete (or a Resolver
+     tier is unrecognized), pass both (`--resolver-plan` picks `FlexConsumption`/`ElasticPremium`, not EP size).
   3. `--create-network`: reuses recorded starter subnets without redeploying `deploy.network.bicep`;
-     stops on non-starter or single subnets or a mismatched `--vnet-address-prefix`
+     stops on non-starter/single subnets or mismatched `--vnet-address-prefix`
      ([Starter network reruns](#starter-network-reruns)).
-  4. Core then WebApp deploy: an existing WebApp keeps `EventGrid__WebhookKey`, `TicketLinkTemplate` and
-     `RepositoryUrl`; on the Resolver, every setting the template does not write is replaced and a manual
-     `EP2`/`EP3` plan returns to `EP1`.
+  4. Core then WebApp deploy: existing WebApp keeps `EventGrid__WebhookKey`, `TicketLinkTemplate` and
+     `RepositoryUrl`; Resolver replaces unpassed settings and resets manual `EP2`/`EP3` to `EP1`.
 - **Restore afterwards (also after a failed run):** put hand-set Resolver settings back
-  (`EventGrid__WebhookKey`, `NimBus__Flow__*`, and any other manual settings), restore `EP2`/`EP3` if
-  needed, and verify live notifications before reopening.
-- **Raw Bicep:** pass `webAppExists = true` for an existing WebApp, `existingResolverContentShare` (the
-  current `WEBSITE_CONTENTSHARE`) for an existing Elastic Premium Resolver, `environmentSetting` on every
-  run, and your existing plan, storage and authentication inputs.
+  (`EventGrid__WebhookKey`, `NimBus__Flow__*`, other manual settings), restore `EP2`/`EP3` if needed,
+  and verify live notifications before reopening.
+- **Raw Bicep:** pass `webAppExists = true` (existing WebApp), `existingResolverContentShare` (current
+  `WEBSITE_CONTENTSHARE` on Elastic Premium), `environmentSetting` on every run, and existing plan,
+  storage and auth inputs.
 
 ### Upgrading with `aspire deploy`
 
 Skip this subsection if you do not deploy with Aspire.
 
-1. Complete step 3 (`VerifyOnly`), step 4 (`/api/v1` callers) and step 7 (`Environment`, roles and Entra
-   `/signout-callback-oidc`).
-2. Upgrade agent hosts first against the running 5.15.1 WebApp, or stop new agent work and let in-flight
-   handoffs settle before the WebApp changes (restart only upgraded agents): `aspire deploy` upgrades
-   Resolver and WebApp before your own apps, and a cutover mid-handoff can publish results twice.
+1. Complete steps 3 (`VerifyOnly`), 4 (`/api/v1` callers) and 7 (`Environment`, roles, Entra `/signout-callback-oidc`).
+2. Upgrade agent hosts first against the running 5.15.1 WebApp, or stop new agent work and drain
+   in-flight handoffs before the WebApp changes (restart only upgraded agents): `aspire deploy` upgrades
+   WebApp before your apps, and cutting over mid-handoff can publish results twice.
 3. Name every app's endpoint in the AppHost, update packages, and clear `VnetAddressPrefix` if your
    starter network uses another range.
-4. For an existing Entra installation, preserve administrator IDs with `AdminUserObjectIds` and
-   `AdminGroupObjectIds` (or set `Auth = NimBusAzureAuthMode.None` to leave auth untouched); without them,
-   `entra-auto` can overwrite the admin list with the signed-in deploy user. (The same applies to
-   `nb setup --auth entra-auto` and `nb auth entra`: pass `--admin-user-oid` / `--admin-group-oid`, or
-   `--auth none`.)
-5. Follow [Before you run `nb infra apply`](#before-you-run-nb-infra-apply) for Resolver settings and plan
-   sizes, then run `aspire deploy` and verify an existing site Owner can still sign in.
+4. For existing Entra installs, pass `AdminUserObjectIds` / `AdminGroupObjectIds` (or set
+   `Auth = NimBusAzureAuthMode.None` to leave auth untouched) so `entra-auto` does not overwrite the
+   admin list with the deploy user. (Same for `nb setup --auth entra-auto` and `nb auth entra`: pass
+   `--admin-user-oid` / `--admin-group-oid`, or `--auth none`.)
+5. Follow [Before you run `nb infra apply`](#before-you-run-nb-infra-apply), then deploy and verify an
+   existing site Owner can still sign in.
 
-The `nb` version is the `version` argument of `AddNimBus`, else `NIMBUS_TOOL_VERSION`, else that of
-`Akaule.NimBus.AspireHosting`; `NIMBUS_CLI_PATH` replaces the tool. With `SkipPlatformDeploy`, do steps 2
-and 8 yourself (after upgrading or draining agent hosts).
+`nb` version comes from `AddNimBus`'s `version`, else `NIMBUS_TOOL_VERSION`, else
+`Akaule.NimBus.AspireHosting` (`NIMBUS_CLI_PATH` overrides). With `SkipPlatformDeploy`, run steps 2 and
+8 yourself after upgrading or draining agent hosts.
 
 ### When only half is upgraded
 
-`nb infra apply` updates infrastructure under the running apps; `nb topology apply` updates broker
-topology (and Cosmos DB containers in resource-group mode). Packaged `nb deploy apps` and `nb setup`
-deploy `nb`'s own release: `nb` 6.0.0 upgrades 5.15.1 apps, and `nb` 5.15.1 downgrades 6.0.0 apps. An
-absent `NimBus__Alerts__Mail__IncludeErrorText` means `true` on a 5.15.1 Resolver and `false` on 6.0.0.
+`nb infra apply` updates infrastructure under running apps; `nb topology apply` updates topology (and
+Cosmos containers in resource-group mode). Packaged `nb deploy apps` / `nb setup` deploy `nb`'s own
+version (`6.0.0` upgrades `5.15.1`; `5.15.1` downgrades `6.0.0`). An absent
+`NimBus__Alerts__Mail__IncludeErrorText` means `true` on 5.15.1 and `false` on 6.0.0.
 
 | Combination | What to expect |
 |---|---|
@@ -271,26 +263,18 @@ Heartbeat page and the health cards keep old values until the page is reloaded.
 
 ### Going back to 5.15.1
 
-Roll back **applications only** — do not run 5.15.1 `nb setup`, `nb infra apply`, or a platform-deploying
-`aspire deploy` (5.15.1 `setup` runs infrastructure first, overwrites `Environment` with the deployment
-name, drops WebApp `EventGrid__WebhookKey` / `TicketLinkTemplate` / `RepositoryUrl`, and deploys Resolver
-before WebApp).
+Roll back **applications only** — never run 5.15.1 `nb setup`, `nb infra apply`, or a platform-deploying
+`aspire deploy` (5.15.1 overwrites `Environment`, drops WebApp `EventGrid__WebhookKey` /
+`TicketLinkTemplate` / `RepositoryUrl`, and deploys Resolver before WebApp).
 
-1. Downgrade the CLI:
-
-   ```bash
-   dotnet tool update --global Akaule.NimBus.CommandLine --version 5.15.1 --allow-downgrade
-   ```
-
-2. Deploy the 5.15.1 WebApp first (5.x agents and scripts may still need old routes) using the step 8
-   command with `--only webapp`. **`nb` 5.15.1 has no catalog guard, so you must pass `--platform-package`**
-   (omitting it deploys the built-in catalog and clears your masking). Package a local catalog beforehand.
-3. Deploy the 5.15.1 Resolver with `--only resolver`, and reload open browser tabs. If alert mail must
-   keep omitting error text on 5.15.1, set `NimBus__Alerts__Mail__IncludeErrorText=false` explicitly
-   before deploying (an absent setting means `true` on 5.15.1).
-4. Upgraded adapters, agent hosts and scripts can stay, unless they use the new agent tools or
-   `readConfiguration`, which 5.15.1 does not know and can drop from the saved policy. Keep a copy of the
-   policy, and check what people and agents may do after going back and after upgrading again.
+1. Downgrade the CLI: `dotnet tool update --global Akaule.NimBus.CommandLine --version 5.15.1 --allow-downgrade`
+2. Deploy 5.15.1 WebApp first (`nb deploy apps … --only webapp`). **`nb` 5.15.1 has no catalog guard, so
+   pass `--platform-package`** (package a local catalog beforehand).
+3. Deploy 5.15.1 Resolver (`--only resolver`) and reload open tabs. Set
+   `NimBus__Alerts__Mail__IncludeErrorText=false` beforehand if error text must stay off (absent means
+   `true` on 5.15.1).
+4. Upgraded adapters, agent hosts and scripts can stay, unless they use new agent tools or
+   `readConfiguration` (which 5.15.1 can drop from the saved policy; keep a copy and re-check access).
 
 Leave the database as it is: 5.15.1 works with the new column, also with `VerifyOnly`. Do not delete
 [old role assignments](#after-the-upgrade) before you are sure that you stay on 6.0.0.
@@ -415,7 +399,6 @@ These changes give no compile error:
   (save edits explicitly), and applies `EventFilter.Payload` (ignoring casing). A subclass that overrides
   `GetFailedEventsAcrossEndpoints` to change the error groups must override `GetFailedEventErrors` too.
   External stores running `MessageTrackingStoreConformanceTests` get a new payload-search conformance test.
-  For every caller, a whitespace-only `EventFilter.Payload` term no longer filters results.
 - **`SetHeartbeat` and `SweepTimedOutHeartbeats` of the Cosmos DB store** throw
   `StorageProviderTransientException` when all attempts lose to concurrent writes, no longer
   `CosmosException`. `EnableHeartbeatOnEndpoint` can still throw `CosmosException` then.
@@ -524,18 +507,20 @@ endpoint it hosts`. `aspire run` works without it. Also check:
 ### Alert mail omits error text by default
 
 `AlertMailOptions.IncludeErrorText` defaults to `false` on the Resolver (was `true`): endpoint alert
-mails omit the error text and link to NimBus instead. To include it again (cut to 500 characters, sent
-unmasked), pass `--alert-mail-include-error-text true` on **every** `nb infra apply` or `nb setup` with
-`--alert-mail-smtp-host` and `--alert-mail-from` (raw Bicep: `alertMailIncludeErrorText` on
-`deploy.core.bicep`); setting it by hand on the Resolver is lost on the next deploy
-([Mail alerts](notifications.md#mail-alerts)).
+mails omit the error text and point to NimBus instead (links appear when `WebAppUrl` is set). To include
+it again (cut to 500 characters, sent unmasked), pass `--alert-mail-include-error-text true` together
+with `--alert-mail-smtp-host` and `--alert-mail-from` on **every** `nb infra apply` or `nb setup` (raw
+Bicep: string `alertMailIncludeErrorText = 'true'` on `deploy.core.bicep`); setting it by hand on the
+Resolver is lost on the next deploy ([Mail alerts](notifications.md#mail-alerts)).
 
 ### SQL Server payload search matches the event payload only
 
 Payload search on SQL Server matches `EventContent.EventJson` only, as on Cosmos DB; search failures by
 error text on the **Failed** page (`errorText` on `POST /api/v1/failed/search`). Quotes and backslashes
-match as typed (`"customer":"Northwind"`), terms are capped at 3,998 UTF-16 code units after escaping,
-and malformed JSON rows are skipped ([Payload search](storage-providers.md#payload-search)).
+match as typed (`"customer":"Northwind"`), malformed JSON rows are skipped, and SQL Server's `LIKE`
+accepts up to 3,998 escaped UTF-16 code units with its two wildcards (longer terms fail rather than
+truncate). The WebApp ignores a whitespace-only `eventFilter.payload`; direct store calls still pass it
+through ([Payload search](storage-providers.md#payload-search)).
 
 ### Entra ID sign-out lands on `/signed-out`
 
@@ -568,7 +553,7 @@ real name, such as `prod`, in production.** It is not `ASPNETCORE_ENVIRONMENT`.
 
 | The WebApp reads it to decide | Effect |
 |---|---|
-| Who may purge an endpoint | `dev` or `development`: site Owner or endpoint Owner. Any other name or none: site Owner only |
+| Who may call `POST /api/v1/endpoint/{endpointName}/purge` | `dev` or `development`: site Owner or endpoint Owner. Any other name or none: site Owner only (`/api/v1/admin/...` purge is always site Owner only) |
 | Whether [traffic simulation](webapp-simulate.md) is allowed | Only names in `NimBus:Simulation:AllowedEnvironments` (`dev`, `development` by default); never `prod`, `production`, `prd` or `live` |
 | Which principals an endpoint's role assignment script lists | Those your catalog lists for that name |
 | Whether demo endpoints Alice, Bob and Charlie are listed | `dev` or `sbdev`: yes. Any other name: no |
@@ -577,20 +562,19 @@ real name, such as `prod`, in production.** It is not `ASPNETCORE_ENVIRONMENT`.
 In 5.x an endpoint Owner could purge under names such as `test`; only `prod` and `stag` required a site
 Owner. Now they get 404 with `Purging this endpoint requires a site Owner in this environment.`
 
-**Live reading and `--environment-setting`.** `nb infra apply` and `nb setup` read the live `Environment`
-value and keep any value other than `dev` or `development` (including hand-set ones); pass
-`--environment-setting <name>` once to change it (`dev` on a non-dev install lasts one run). If `nb`
-cannot tell whether the WebApp exists it stops even with the option; if only the value cannot be read,
-pass `--environment-setting <value>`. Custom deploy roles need `Microsoft.Web/sites/read`,
-`Microsoft.Web/sites/config/read` and `Microsoft.Web/sites/config/list/action` on the resource group
-(Contributor has them; `nb deploy apps` uses the same for `NimBus__PlatformType`).
+**Live reading and `--environment-setting`.** `nb infra apply` reads the live `Environment` value and
+keeps any value other than `dev` or `development` (including hand-set ones); pass
+`--environment-setting <name>` once to change it (`dev` on a non-dev install lasts one run). Once WebApp
+existence is established, `--environment-setting` also resolves a failed value read. Custom deploy roles
+need `Microsoft.Web/sites/read`, `Microsoft.Web/sites/config/read` and
+`Microsoft.Web/sites/config/list/action` on the resource group (Contributor has them; `nb deploy apps`
+uses the same for `NimBus__PlatformType`).
 
-**Production deployed as `dev` or `development`:** update `nb` everywhere, then run `nb infra apply` or
-`nb setup` once with `--environment-setting prod` (plus `--monitor-action-group` or
-`--monitor-alert-email` on every run). Later `nb` runs keep `prod`. With raw Bicep, pass
-`environmentSetting` to both `deploy.core.bicep` and `deploy.webapp.bicep` on **every** deployment. The
-first run leaving `dev`/`development` restarts the WebApp, enforces site-Owner purge, blocks simulation,
-hides Alice/Bob/Charlie (if leaving `dev`), removes `ASPNETCORE_DETAILEDERRORS` and
+**Production deployed as `dev` or `development`:** update `nb` everywhere, follow
+[Before you run `nb infra apply`](#before-you-run-nb-infra-apply), and run `nb infra apply` once with
+`--environment-setting prod` (plus `--monitor-action-group` or `--monitor-alert-email` on every run).
+The first run leaving `dev`/`development` restarts the WebApp, enforces site-Owner purge, blocks
+simulation, hides Alice/Bob/Charlie (if leaving `dev`), removes `ASPNETCORE_DETAILEDERRORS` and
 `ASPNETCORE_CAPTURESTARTUPERRORS`, invalidates open MCP action previews, and creates the 15 Azure Monitor
 alert rules (13 with external SQL Server; pass `--monitor-alerts off` on every run to skip them).
 Resource names and plan size still follow `--environment` ([Environment setting](deployment.md#environment-setting)).
@@ -601,26 +585,27 @@ Resource names and plan size still follow `--environment` ([Environment setting]
 
 | What | Who is affected | Without PII Reader |
 |---|---|---|
-| Search failed messages by error text (`POST /api/v1/failed/search`, `/failed/histogram`, `/failed/error-groups`, Failed page) | Every role, including Owners | `403` (`ErrorTextSearchRequiresPiiReader`); Failed page shows a notice with **Clear error text**; `SearchEvents` audit holds `errorTextHash` |
-| Search endpoint events by payload (`POST /api/v1/event/{endpointId}/getByFilter`, **Payload contains** on Endpoint page; Messages page unchanged) | Every role, including Owners, on every endpoint | `403` (`PayloadSearchRequiresPiiReader`); Endpoint page shows a notice with **Clear payload**; `SearchEvents` audit holds `payloadHash` |
-| Alert rules with `errorTextContains` (preview, create, set/change filter, or change counting condition while keeping it — UI, REST, MCP) | Every role, including Owners (existing rules still evaluate; Owners can rename, toggle, edit timing/targets, delete or clear the filter) | `403` (`ErrorTextSearchRequiresPiiReader`) over REST; `[PermissionDenied]` with `ErrorTextSearchRequiresPiiReader` over MCP; UI disables input with **Clear** and hides preview |
-| Audit data of `CompleteHandoff`, `FailHandoff`, `ResubmitWithChanges`, `Compose` and `SearchEvents` | Endpoint Owners and site Owners (UI, REST, MCP activity view) | Row stays visible with empty `data` (`-` in UI); MCP activity view omits `reason` for `CompleteHandoff`, `FailHandoff` and `ResubmitWithChanges` |
-| Full error text, stack traces, log lines, `handoffReason`, and `[Sensitive]` payload values (including dictionary values) | Every role, including Owners (UI, REST and `/mcp`) | `[Sensitive]` values show as `***`, credentials as `[redacted]`, uncheckable text as `[REDACTED:unverified-text]`, unreadable payloads as `[REDACTED:invalid-json]`; edited resubmit with a leftover mask or unreadable payload gets `400` in WebApp (`[InvalidArgument]` over MCP for every caller) |
+| Search failed messages by error text (`POST /api/v1/failed/search`, `/failed/histogram`, `/failed/error-groups`, Failed page) | Every role, including Owners | `403` (`ErrorTextSearchRequiresPiiReader`); Failed page shows notice with **Clear error text**; `SearchEvents` audit holds `errorTextHash` (answered histograms write no audit) |
+| Search endpoint events by payload (`POST /api/v1/event/{endpointId}/getByFilter`, **Payload contains** on Endpoint page; Messages page unchanged) | Every role, including Owners, on every endpoint | `403` (`PayloadSearchRequiresPiiReader`); Endpoint page shows notice with **Clear payload**; `SearchEvents` audit holds `payloadHash` |
+| Alert rules with `errorTextContains` (preview, create, set/change filter, or change counting condition while keeping it — UI, REST; MCP has create/update/delete, no preview) | Every role, including Owners (existing rules still evaluate; Owners can rename, toggle, edit timing/targets, delete or clear the filter) | `403` (`ErrorTextSearchRequiresPiiReader`) over REST; `[PermissionDenied]` with `ErrorTextSearchRequiresPiiReader` over MCP; UI disables input with **Clear** and hides preview |
+| Audit data of `CompleteHandoff`, `FailHandoff`, `ResubmitWithChanges`, `Compose` and `SearchEvents` | Endpoint Owners and site Owners (UI, REST); MCP activity view requires site Owner | Row stays visible with empty `data` (`-` in UI); MCP activity view omits `reason` for `CompleteHandoff`, `FailHandoff` and `ResubmitWithChanges` |
+| Full error text, stack traces, log lines, `handoffReason`, and `[Sensitive]` payload values (including dictionary values) | Every role, including Owners (UI, REST and `/mcp`) | `[Sensitive]` values are masked/hashed per attribute, credentials show as `[redacted]`, unknown event types as `[REDACTED:unknown-type]`, unreadable payloads as `[REDACTED:invalid-json]`, uncheckable text as `[REDACTED:unverified-text]`; edited resubmit gets `400` in WebApp (`[PermissionDenied]` on MCP without PII Reader; `[InvalidArgument]` if placeholders remain after authorization) |
 | **Copy endpoint data** (`POST /api/v1/admin/endpoint/{endpointId}/copy`) | Site Owners (needs both site Owner and PII Reader) | `403` |
 
 A site Owner grants PII Reader under **Manage → Access Control** (`Owner` does not include it; see
 [Authorization](authentication.md#authorization-storage-backed-roles)). **Agent API keys never hold PII
-Reader**, so scripts or integrations that need these reads must use a role-bearing principal, omit the
+Reader**, so scripts or integrations needing these reads must use a role-bearing principal, omit the
 restricted filter, or use `externalJobId` instead of parsing `handoffReason`.
 
 - **Error text, hand-off reasons and error groups:** `[REDACTED:unverified-text]` appears when an event
-  type is unknown or unclassifiable, stored messages are missing, a call exceeds 500 events (error texts
-  before hand-off reasons), or scrubbing hits its time limit (1 s/search, 10 s shared per call).
-  Unserialized `[Sensitive]` and unclassifiable members still count; to retire a `[Sensitive]` member,
-  keep it public with `[Sensitive]`, keep its JSON name, and add `[JsonIgnore]` while stored payloads can
-  hold it ([Authorization](authentication.md#authorization-storage-backed-roles)). Without PII Reader,
-  Failed-page error groups can differ from 5.x (reload and discard saved keys/tokens), and alert-rule
-  mails and webhooks omit the filter text and `errorText=` link
+  type is unknown or unclassifiable, stored messages are missing, a call exceeds 500 distinct event IDs
+  requiring history reads (known non-sensitive types do not count; error texts run before hand-off
+  reasons), or scrubbing hits its time limit (1 s/search, 10 s shared per call). Unserialized
+  `[Sensitive]` and unclassifiable members still count; to retire a `[Sensitive]` member, keep it public
+  with `[Sensitive]`, keep its JSON name, and add `[JsonIgnore]` while stored payloads can hold it
+  ([Authorization](authentication.md#authorization-storage-backed-roles)). Without PII Reader,
+  Failed-page error groups can differ from 5.x (reload and discard saved keys/tokens). Outbound
+  alert-rule mails and webhooks omit filter text and `errorText=` links for every recipient
   ([Alert rules](notifications.md#alert-rules-alerts-tab)).
 - **Dictionary masking:** `[Sensitive]` properties on dictionary value classes are followed for masking,
   redaction, error text and resubmit ([Sensitive data in an event](building-adapters.md#sensitive-data-in-an-event)
@@ -634,27 +619,22 @@ restricted filter, or use `externalJobId` instead of parsing `handoffReason`.
 
 ### Agents and API clients
 
-- **Read configuration** is a new switch in **Settings → MCP access**. It is on, also in a policy you
-  saved earlier. It lets the agent of a signed-in site Owner read access lists, platform settings and
-  topology drift, and the agent of an endpoint Owner the access list of that endpoint, with the
-  site-wide grants that apply to it. Agent keys and workloads may see the tools in the list, but every call is refused.
-  `nimbus_get_endpoint_configuration`, also new, does not depend on the switch: a Reader of the endpoint
-  can use it. A client that saves the policy over REST must copy `capabilities.readConfiguration` from the
-  saved policy into the settings it sends. Leaving it out means on: where the switch was off, a save with
-  `confirmWidening` turns it on, and one without gets 400 `ConfirmationRequired`.
-- **Set up endpoints**, where it is already on, now also covers three tools that create, update and
-  delete an endpoint's alert rules. They need the delegated scope `nimbus.setup` and the Owner role on the
-  endpoint; setting, changing, or altering the counting condition with `errorTextContains` also needs
-  PII Reader.
-- **Alert rules over REST:** the audit entry is now written before the change. If it cannot be written, the
-  answer is 503 and nothing changes. An audit entry alone does not prove that the change succeeded;
-  look at the answer or at the rule.
-- **Endpoint ownership:** when someone else changes the record at the same time,
-  `POST /api/v1/metadata/{endpointId}` answers 409 and the agent tool `[StaleEndpoint]`. Read the record
-  again, merge your change and repeat it.
-- **Enabling or disabling an endpoint's subscription** can now fail after Service Bus has already changed,
-  when the stored status loses to concurrent writes. Endpoint lists can then stay wrong, beyond their 30 s
-  cache. Before you repeat the call, ask `GET /api/v1/endpoint/{endpointId}/subscriptionstatus`.
+- **Read configuration** is a new switch in **Settings → MCP access** (on by default, including saved
+  policies). A signed-in site Owner's agent can read access lists, platform settings and topology drift;
+  an endpoint Owner's agent can read that endpoint's access list and applicable site grants. Agent keys
+  and workloads are refused. `nimbus_get_endpoint_configuration` (also new) needs endpoint Reader only.
+  REST clients saving the policy must copy `capabilities.readConfiguration` from the saved policy;
+  omitting it means on (`400 ConfirmationRequired` without `confirmWidening`, or turns it on with it).
+- **Set up endpoints** now covers `nimbus_create_endpoint_alert_rule`, `nimbus_update_endpoint_alert_rule`
+  and `nimbus_delete_endpoint_alert_rule` (delegated scope `nimbus.setup` + endpoint Owner; matching
+  `errorTextContains` also needs PII Reader).
+- **Alert rules over REST:** audit is written before the change (`503` and no change if audit fails; an
+  audit entry alone does not prove success).
+- **Endpoint ownership:** concurrent edits to `POST /api/v1/metadata/{endpointId}` answer `409`
+  (agent tool: `[StaleEndpoint]`); re-read, merge and repeat.
+- **Enabling or disabling an endpoint's subscription** can fail after Service Bus changed when the stored
+  status loses to concurrent writes; check `GET /api/v1/endpoint/{endpointId}/subscriptionstatus` before
+  repeating.
 
 ## After the upgrade
 
@@ -702,12 +682,13 @@ restricted filter, or use `externalJobId` instead of parsing `handoffReason`.
 
 ## What does not change
 
-- **Stored data:** messages, audits and settings stay. Script `0039` only adds a column.
+- **Stored data:** messages, audits and database settings stay (Resolver app settings follow
+  [Before you run `nb infra apply`](#before-you-run-nb-infra-apply)). Script `0039` only adds a column.
 - **Session state:** blocked sessions and messages that NimBus has deferred continue after the upgrade.
   The [parked messages from before 4.0.0](deferred-messages.md#legacy-service-bus-deferral-removed-in-v400)
   stay as they are, in 6.0.0 as in 5.x.
 - **Topology:** 6.0.0 adds no topic, subscription or rule to those of 5.15.1.
 - **Message format:** 5.15.1 and 6.0.0 apps exchange messages in both directions.
-- **`/api/v1`:** paths and answers of a caller that already uses it stay the same, apart from the
-  roles and status codes named above. The three `metrics/failed-insights` operations that are described as
-  deprecated are still served.
+- **`/api/v1`:** paths stay the same, apart from the roles, status codes, masking/redaction, SQL payload
+  matching and optional `signInMode` on `GET /api/v1/me` named above. The three `metrics/failed-insights`
+  operations described as deprecated are still served.
