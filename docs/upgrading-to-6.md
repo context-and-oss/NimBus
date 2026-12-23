@@ -24,7 +24,7 @@ hits that need no change.
 | [Two Bicep parameters are removed](#bicep-parameters-apikey-and-instrumentationkey) | Your own Bicep call, an old `nb` | The deployment fails | 11. Ignore the `instrumentationKey` output of Application Insights, and its use |
 | [Each app names its endpoint in the AppHost](#aspire-each-app-names-its-endpoint) | AppHosts deployed with `aspire deploy` | Publish and deploy stop with an error | 12. Ignore references to other resources |
 | [`Environment` decides who may purge](#set-environment-in-production) | Every installation (default is `dev`); `nb` deploy roles | Production named `dev` gets dev rules; `nb` stops on unreadable site | 13 |
-| [Alert mail omits error text by default](#alert-mail-omits-error-text-by-default) | Installations with Resolver endpoint alert mail | Mails omit error text and link to NimBus | 17 |
+| [Alert mail omits error text by default](#alert-mail-omits-error-text-by-default) | Installations with Resolver endpoint alert mail | Mails omit error text and link to NimBus when `WebAppUrl` is set | 17 |
 | [SQL Server payload search matches payload only](#sql-server-payload-search-matches-the-event-payload-only) | SQL Server payload searches, `InMemoryMessageStore` tests | Error text no longer matches; raw quotes match as typed | 15 |
 | [Entra ID sign-out lands on `/signed-out`](#entra-id-sign-out-lands-on-signed-out) | Entra ID WebApp installations | Sign-out redirect fails until `/signout-callback-oidc` is registered | 19 |
 | [`nb` guards (`--create-network`, targets, catalog, plans)](#the-upgrade-step-by-step) | `nb infra apply`, `nb setup`, `nb topology apply`, `nb deploy apps` | Exit 1 on missing catalog, conflicting target, unreadable plan or mismatched network | 18 |
@@ -133,7 +133,8 @@ every use of a removed member; for the rest, use the next section.
 ## The upgrade, step by step
 
 A WebApp from 4.12.0 on serves `/api/v1` next to the old routes. So the callers move first and the
-WebApp last. Replace the values in the commands with your own.
+WebApp last. If you use `aspire deploy`, follow [Upgrading with `aspire deploy`](#upgrading-with-aspire-deploy)
+instead of the numbered steps below, then resume at step 9. Replace the values in the commands with your own.
 
 1. **Update `nb`** and your copy of the Bicep templates, if you have one. Remove `apiKey` and
    `instrumentationKey` from your parameter files. `nb` before 5.9.0 cannot deploy the 6.0.0 templates.
@@ -199,17 +200,23 @@ WebApp last. Replace the values in the commands with your own.
 
 Skip this subsection if you only update packages and run `nb deploy apps`.
 
+- **Keep every previous option:** start from the exact command of your last run and keep every option —
+  what you leave out goes back to its default, including Resolver scaling (`--resolver-max-sessions`,
+  `--resolver-max-instances`, `--resolver-always-ready`), Azure Monitor notification targets and
+  threshold overrides, `--sql-mode external` with `NIMBUS_SQL_CONNECTION_STRING`, `--sql-server-name`,
+  and alert mail and webhook options with their secrets (`NIMBUS_ALERT_MAIL_SMTP_PASSWORD`,
+  `NIMBUS_ALERT_WEBHOOK_SIGNING_KEY`; pass `--alert-mail-include-error-text false` with SMTP options to
+  keep error text off during upgrade/rollback). With Aspire, keep them in `AdditionalArguments`.
 - **Record first:** note the Resolver's app settings and both plan sizes. If you export settings to a
   file, keep it outside the repo and shared folders (it contains secrets) and delete it afterwards.
-- **Pass again:** pass every `--alert-mail-*` / `--alert-webhook-*` option and secret env var
-  (`NIMBUS_ALERT_MAIL_SMTP_PASSWORD`, `NIMBUS_ALERT_WEBHOOK_SIGNING_KEY`); pass
-  `--alert-mail-include-error-text false` with SMTP options to keep error text off during upgrade/rollback.
 - **What `nb` checks on the first run (in order):**
   1. WebApp existence and live `Environment` (keeps non-dev values unless `--environment-setting` is
      passed; stops if existence is unknown, or if the value is unreadable without `--environment-setting`).
   2. Existing plans: stops if discovery found the plan but SKU/tier lookup failed and
      `--management-plan-sku` / `--resolver-plan` is omitted; if discovery is incomplete (or a Resolver
      tier is unrecognized), pass both (`--resolver-plan` picks `FlexConsumption`/`ElasticPremium`, not EP size).
+     If discovery misses an existing Elastic Premium Resolver or its location, fix discovery before
+     running `nb infra apply` (otherwise its content share is not read).
   3. `--create-network`: reuses recorded starter subnets without redeploying `deploy.network.bicep`;
      stops on non-starter/single subnets or mismatched `--vnet-address-prefix`
      ([Starter network reruns](#starter-network-reruns)).
@@ -232,16 +239,14 @@ Skip this subsection if you do not deploy with Aspire.
    WebApp before your apps, and cutting over mid-handoff can publish results twice.
 3. Name every app's endpoint in the AppHost, update packages, and clear `VnetAddressPrefix` if your
    starter network uses another range.
-4. For existing Entra installs, pass `AdminUserObjectIds` / `AdminGroupObjectIds` (or set
-   `Auth = NimBusAzureAuthMode.None` to leave auth untouched) so `entra-auto` does not overwrite the
-   admin list with the deploy user. (Same for `nb setup --auth entra-auto` and `nb auth entra`: pass
-   `--admin-user-oid` / `--admin-group-oid`, or `--auth none`.)
-5. Follow [Before you run `nb infra apply`](#before-you-run-nb-infra-apply), then deploy and verify an
-   existing site Owner can still sign in.
+4. `entra-auto` keeps existing Entra configuration when it reads `AzureAd__ClientId`. To skip Entra
+   configuration explicitly, set `Auth = NimBusAzureAuthMode.None` (without admin IDs) or pass
+   `nb setup --auth none`.
+5. Check that `AddNimBus`'s `version`, `NIMBUS_TOOL_VERSION` and `NIMBUS_CLI_PATH` do not select an
+   older `nb`, follow [Before you run `nb infra apply`](#before-you-run-nb-infra-apply), then run
+   `aspire deploy`, verify an existing site Owner can still sign in, and resume at step 9.
 
-`nb` version comes from `AddNimBus`'s `version`, else `NIMBUS_TOOL_VERSION`, else
-`Akaule.NimBus.AspireHosting` (`NIMBUS_CLI_PATH` overrides). With `SkipPlatformDeploy`, run steps 2 and
-8 yourself after upgrading or draining agent hosts.
+With `SkipPlatformDeploy`, run steps 2 and 8 yourself after upgrading or draining agent hosts.
 
 ### When only half is upgraded
 
@@ -265,7 +270,9 @@ Heartbeat page and the health cards keep old values until the page is reloaded.
 
 Roll back **applications only** — never run 5.15.1 `nb setup`, `nb infra apply`, or a platform-deploying
 `aspire deploy` (5.15.1 overwrites `Environment`, drops WebApp `EventGrid__WebhookKey` /
-`TicketLinkTemplate` / `RepositoryUrl`, and deploys Resolver before WebApp).
+`TicketLinkTemplate` / `RepositoryUrl`, and deploys Resolver before WebApp). Before starting, record
+`capabilities.readConfiguration` from your MCP access policy: if you save the policy on 5.15.1, restore
+that value when returning to 6.0.0.
 
 1. Downgrade the CLI: `dotnet tool update --global Akaule.NimBus.CommandLine --version 5.15.1 --allow-downgrade`
 2. Deploy 5.15.1 WebApp first (`nb deploy apps … --only webapp`). **`nb` 5.15.1 has no catalog guard, so
@@ -273,8 +280,8 @@ Roll back **applications only** — never run 5.15.1 `nb setup`, `nb infra apply
 3. Deploy 5.15.1 Resolver (`--only resolver`) and reload open tabs. Set
    `NimBus__Alerts__Mail__IncludeErrorText=false` beforehand if error text must stay off (absent means
    `true` on 5.15.1).
-4. Upgraded adapters, agent hosts and scripts can stay, unless they use new agent tools or
-   `readConfiguration` (which 5.15.1 can drop from the saved policy; keep a copy and re-check access).
+4. Upgraded adapters, agent hosts and scripts can stay, unless they use new agent tools; re-check access
+   after going back and after upgrading again.
 
 Leave the database as it is: 5.15.1 works with the new column, also with `VerifyOnly`. Do not delete
 [old role assignments](#after-the-upgrade) before you are sure that you stay on 6.0.0.
@@ -283,8 +290,8 @@ Leave the database as it is: 5.15.1 works with the new column, also with `Verify
 
 ### REST API: only `/api/v1`
 
-Every route is served under `/api/v1`. To migrate, insert `/v1` after `/api`; method, query, body,
-authentication and answer stay the same.
+Every route is served under `/api/v1`. On 5.15.1, insert `/v1` after `/api` to call the same action; in
+6.0.0, permissions and responses change as described below.
 
 ```diff
 - GET https://<webapp>/api/app/stats
@@ -510,8 +517,9 @@ endpoint it hosts`. `aspire run` works without it. Also check:
 mails omit the error text and point to NimBus instead (links appear when `WebAppUrl` is set). To include
 it again (cut to 500 characters, sent unmasked), pass `--alert-mail-include-error-text true` together
 with `--alert-mail-smtp-host` and `--alert-mail-from` on **every** `nb infra apply` or `nb setup` (raw
-Bicep: string `alertMailIncludeErrorText = 'true'` on `deploy.core.bicep`); setting it by hand on the
-Resolver is lost on the next deploy ([Mail alerts](notifications.md#mail-alerts)).
+Bicep: string `alertMailIncludeErrorText = 'true'` on `deploy.core.bicep`). `nb deploy apps` keeps
+Resolver settings, whereas `nb infra apply` and `nb setup` replace them (omitted alert settings can
+remain on an existing WebApp; [Mail alerts](notifications.md#mail-alerts)).
 
 ### SQL Server payload search matches the event payload only
 
@@ -589,7 +597,7 @@ Resource names and plan size still follow `--environment` ([Environment setting]
 | Search endpoint events by payload (`POST /api/v1/event/{endpointId}/getByFilter`, **Payload contains** on Endpoint page; Messages page unchanged) | Every role, including Owners, on every endpoint | `403` (`PayloadSearchRequiresPiiReader`); Endpoint page shows notice with **Clear payload**; `SearchEvents` audit holds `payloadHash` |
 | Alert rules with `errorTextContains` (preview, create, set/change filter, or change counting condition while keeping it — UI, REST; MCP has create/update/delete, no preview) | Every role, including Owners (existing rules still evaluate; Owners can rename, toggle, edit timing/targets, delete or clear the filter) | `403` (`ErrorTextSearchRequiresPiiReader`) over REST; `[PermissionDenied]` with `ErrorTextSearchRequiresPiiReader` over MCP; UI disables input with **Clear** and hides preview |
 | Audit data of `CompleteHandoff`, `FailHandoff`, `ResubmitWithChanges`, `Compose` and `SearchEvents` | Endpoint Owners and site Owners (UI, REST); MCP activity view requires site Owner | Row stays visible with empty `data` (`-` in UI); MCP activity view omits `reason` for `CompleteHandoff`, `FailHandoff` and `ResubmitWithChanges` |
-| Full error text, stack traces, log lines, `handoffReason`, and `[Sensitive]` payload values (including dictionary values) | Every role, including Owners (UI, REST and `/mcp`) | `[Sensitive]` values are masked/hashed per attribute, credentials show as `[redacted]`, unknown event types as `[REDACTED:unknown-type]`, unreadable payloads as `[REDACTED:invalid-json]`, uncheckable text as `[REDACTED:unverified-text]`; edited resubmit gets `400` in WebApp (`[PermissionDenied]` on MCP without PII Reader; `[InvalidArgument]` if placeholders remain after authorization) |
+| Full error text, stack traces, log lines, `handoffReason`, and `[Sensitive]` payload values (including dictionary values) | Every role, including Owners (UI, REST and `/mcp`) | `[Sensitive]` values are masked/hashed per attribute, credentials show as `[redacted]`, unknown event types as `[REDACTED:unknown-type]`, unreadable payloads as `[REDACTED:invalid-json]`, uncheckable text as `[REDACTED:unverified-text]`; WebApp rejects an edited resubmit with `400` if the event type cannot be resolved or mask placeholders remain (MCP returns `[PermissionDenied]` without PII Reader, and `[InvalidArgument]` if placeholders remain after authorization) |
 | **Copy endpoint data** (`POST /api/v1/admin/endpoint/{endpointId}/copy`) | Site Owners (needs both site Owner and PII Reader) | `403` |
 
 A site Owner grants PII Reader under **Manage → Access Control** (`Owner` does not include it; see
@@ -615,7 +623,8 @@ restricted filter, or use `externalJobId` instead of parsing `handoffReason`.
   [`nb container copy`](cli.md#nb-container-copy).
 - **Live updates (`/hubs/gridevents`):** requires Reader or higher on the site or any endpoint (`403`, or
   `401` without sign-in; service health needs a site role; PII Reader alone, agent keys and dashboard
-  tokens do not count). Connections close on role loss and after 8 hours; Heartbeat needs a reload.
+  tokens do not count). Connections close after 8 hours or when the last readable role is lost; Heartbeat
+  needs a reload.
 
 ### Agents and API clients
 
@@ -630,8 +639,9 @@ restricted filter, or use `externalJobId` instead of parsing `handoffReason`.
   `errorTextContains` also needs PII Reader).
 - **Alert rules over REST:** audit is written before the change (`503` and no change if audit fails; an
   audit entry alone does not prove success).
-- **Endpoint ownership:** concurrent edits to `POST /api/v1/metadata/{endpointId}` answer `409`
-  (agent tool: `[StaleEndpoint]`); re-read, merge and repeat.
+- **Endpoint ownership:** REST (`POST /api/v1/metadata/{endpointId}`) replaces all ownership fields —
+  merge against current metadata before posting. A conflicting change during the save can return `409`
+  (agent tool: `[StaleEndpoint]`).
 - **Enabling or disabling an endpoint's subscription** can fail after Service Bus changed when the stored
   status loses to concurrent writes; check `GET /api/v1/endpoint/{endpointId}/subscriptionstatus` before
   repeating.
