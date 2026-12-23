@@ -11,11 +11,11 @@
   "images": [
     {
       "id": "event-details-failed",
-      "route": "/Message/Index/ErpEndpoint/ce083f5d-75c5-456e-9ed3-2e7c826849ff/0",
+      "route": "/Message/Index/ErpEndpoint/62c1e42d-2932-49ee-aa1d-b22127877947/0",
       "mode": "incident",
-      "alt": "Event details with sidebar navigation for a failed CrmAccountCreated event from CrmEndpoint to ErpEndpoint for Northwind Traders, showing the 30 s ERP pricing timeout, two waiting session updates, masked TaxId with $piiMasked, queue and processing times, routing and GUID identifiers, and Skip, Resubmit with changes, and Resubmit actions.",
-      "mobileAlt": "Mobile view of the failed CrmAccountCreated event for Northwind Traders on ErpEndpoint, showing the Failed status, Skip, Resubmit with changes, and Resubmit buttons, the 30 s ERP pricing timeout, the banner noting two waiting session events, and the masked JSON payload with TaxId ******5678 and $piiMasked.",
-      "sentence": "A retryable handler failure blocks its session, showing the error, queue and processing times, identifiers, and Resubmit, Resubmit with changes, or Skip actions in the header.",
+      "alt": "Event details with sidebar navigation for a failed CrmAccountCreated event from CrmEndpoint to ErpEndpoint for Northwind Traders, showing the 30 s ERP pricing timeout, two waiting session updates, masked TaxId with $piiMasked, queue and processing times, routing and identifiers, and manual Skip, Resubmit with changes, and Resubmit actions.",
+      "mobileAlt": "Mobile view of the failed CrmAccountCreated event for Northwind Traders on ErpEndpoint, showing the Failed status, manual Skip, Resubmit with changes, and Resubmit buttons, the 30 s ERP pricing timeout, the banner noting two waiting session events, and the masked JSON payload with TaxId ******5678 and $piiMasked.",
+      "sentence": "An unhandled failure blocks its session and surfaces the error, timings, identifiers, and manual Resubmit, Resubmit with changes, or Skip actions in the header (distinct from automatic handler retries).",
       "files": {
         "desktop-dark": "event-details-failed-desktop-dark.webp",
         "desktop-light": "event-details-failed-desktop-light.webp",
@@ -26,28 +26,28 @@
         "desktop-dark": {
           "width": 2720,
           "height": 1768,
-          "bytes": 145598,
+          "bytes": 145178,
           "cssWidth": 1360,
           "cssHeight": 884
         },
         "desktop-light": {
           "width": 2720,
           "height": 1768,
-          "bytes": 148978,
+          "bytes": 148450,
           "cssWidth": 1360,
           "cssHeight": 884
         },
         "mobile-dark": {
           "width": 780,
           "height": 2160,
-          "bytes": 126778,
+          "bytes": 126648,
           "cssWidth": 390,
           "cssHeight": 1080
         },
         "mobile-light": {
           "width": 780,
           "height": 2160,
-          "bytes": 129082,
+          "bytes": 129038,
           "cssWidth": 390,
           "cssHeight": 1080
         }
@@ -55,11 +55,11 @@
     },
     {
       "id": "event-details-blocked",
-      "route": "/Message/Index/ErpEndpoint/ce083f5d-75c5-456e-9ed3-2e7c826849ff/0",
+      "route": "/Message/Index/ErpEndpoint/62c1e42d-2932-49ee-aa1d-b22127877947/0",
       "mode": "incident",
       "alt": "CrmAccountCreated event details with the Blocked tab open, listing the two deferred CrmAccountUpdated messages waiting in order behind the failure on Northwind Traders' session.",
-      "mobileAlt": "Mobile view of the CrmAccountCreated Blocked tab showing the header actions and the two deferred CrmAccountUpdated rows with their timestamps.",
-      "sentence": "Later messages for the same session are deferred and listed in the Blocked tab until the blocking failure is resubmitted or skipped.",
+      "mobileAlt": "Mobile view of the Blocked tab table showing the Event Type (CrmAccountUpdated) and Added timestamp columns for the two deferred updates waiting in session order.",
+      "sentence": "Later messages for the same session are deferred and listed in the Blocked tab until a successful resubmission or skip releases the session.",
       "files": {
         "desktop-dark": "event-details-blocked-desktop-dark.webp",
         "desktop-light": "event-details-blocked-desktop-light.webp",
@@ -70,30 +70,30 @@
         "desktop-dark": {
           "width": 2280,
           "height": 1080,
-          "bytes": 78260,
+          "bytes": 77480,
           "cssWidth": 1140,
           "cssHeight": 540
         },
         "desktop-light": {
           "width": 2280,
           "height": 1080,
-          "bytes": 79498,
+          "bytes": 78910,
           "cssWidth": 1140,
           "cssHeight": 540
         },
         "mobile-dark": {
           "width": 780,
-          "height": 1120,
-          "bytes": 42694,
+          "height": 290,
+          "bytes": 14162,
           "cssWidth": 390,
-          "cssHeight": 560
+          "cssHeight": 145
         },
         "mobile-light": {
           "width": 780,
-          "height": 1120,
-          "bytes": 43312,
+          "height": 290,
+          "bytes": 14276,
           "cssWidth": 390,
-          "cssHeight": 560
+          "cssHeight": 145
         }
       }
     },
@@ -114,28 +114,28 @@
         "desktop-dark": {
           "width": 2280,
           "height": 1960,
-          "bytes": 133478,
+          "bytes": 133242,
           "cssWidth": 1140,
           "cssHeight": 980
         },
         "desktop-light": {
           "width": 2280,
           "height": 1960,
-          "bytes": 132952,
+          "bytes": 132888,
           "cssWidth": 1140,
           "cssHeight": 980
         },
         "mobile-dark": {
           "width": 780,
           "height": 1720,
-          "bytes": 59150,
+          "bytes": 59094,
           "cssWidth": 390,
           "cssHeight": 860
         },
         "mobile-light": {
           "width": 780,
           "height": 1720,
-          "bytes": 59628,
+          "bytes": 59526,
           "cssWidth": 390,
           "cssHeight": 860
         }
@@ -145,9 +145,9 @@
       "id": "endpoints",
       "route": "/Endpoints",
       "mode": "incident",
-      "alt": "Endpoints list with sidebar navigation showing all eight CrmErpDemo endpoints, with ErpEndpoint reporting 1 failed, 2 deferred, and a Firing alert badge, OrderProcessEndpoint reporting 2 failed, and UnroutedHubEndpoint reporting 1 dead-lettered.",
-      "mobileAlt": "Mobile view of the Endpoints table listing all eight CrmErpDemo endpoints with their Failed and Deferred counts and the Firing alert badge on ErpEndpoint.",
-      "sentence": "The Endpoints overview tracks failed, dead-lettered, deferred, and pending counts per endpoint alongside firing alert badges and subscription status.",
+      "alt": "Endpoints list with sidebar navigation showing all eight CrmErpDemo endpoints, where the Failed column combines failed, dead-lettered, and unsupported counts: ErpEndpoint with 1 failed, 2 deferred, and a Firing alert badge, OrderProcessEndpoint with 2 failed, and UnroutedHubEndpoint with 1 failed (dead-lettered).",
+      "mobileAlt": "Mobile view of the Endpoints table listing all eight CrmErpDemo endpoints with their combined Failed and Deferred counts and the Firing alert badge on ErpEndpoint.",
+      "sentence": "The Endpoints overview tracks combined failed (including dead-lettered and unsupported), deferred, and pending counts per endpoint alongside firing alert badges and subscription status.",
       "files": {
         "desktop-dark": "endpoints-desktop-dark.webp",
         "desktop-light": "endpoints-desktop-light.webp",
@@ -202,28 +202,28 @@
         "desktop-dark": {
           "width": 2280,
           "height": 1284,
-          "bytes": 69434,
+          "bytes": 70154,
           "cssWidth": 1140,
           "cssHeight": 642
         },
         "desktop-light": {
           "width": 2280,
           "height": 1284,
-          "bytes": 69332,
+          "bytes": 70556,
           "cssWidth": 1140,
           "cssHeight": 642
         },
         "mobile-dark": {
           "width": 780,
           "height": 854,
-          "bytes": 19378,
+          "bytes": 19752,
           "cssWidth": 390,
           "cssHeight": 427
         },
         "mobile-light": {
           "width": 780,
           "height": 854,
-          "bytes": 19052,
+          "bytes": 19198,
           "cssWidth": 390,
           "cssHeight": 427
         }
@@ -277,8 +277,8 @@
       "id": "monitor",
       "route": "/Monitor",
       "mode": "incident",
-      "alt": "Fullscreen Live Monitor wallboard showing fleet health across all eight endpoints, 4 unresolved failures, 4 blocked sessions, 1 endpoint with a firing rule, 2 deferred messages, live throughput, last-hour and 3-day charts, and the failing-first endpoint table with ACK status.",
-      "mobileAlt": "Mobile view of the Live Monitor wallboard showing fleet health, 4 unresolved failures, 4 blocked sessions, 1 firing rule, 2 deferred backlog, live throughput, handle time, and the full last-hour per-minute chart.",
+      "alt": "Fullscreen Live Monitor wallboard showing fleet health across all eight endpoints, 4 unresolved failures (3 failed, 1 dead-lettered), 4 blocked sessions, 1 endpoint with a firing rule, 2 deferred messages, non-zero live throughput, last-hour and 3-day charts, and the failing-first endpoint table with ACK status.",
+      "mobileAlt": "Mobile view of the Live Monitor wallboard showing fleet health, 4 unresolved failures, 4 blocked sessions, 1 endpoint with a firing rule, 2 deferred backlog, live throughput, handle time, and the full last-hour per-minute chart.",
       "sentence": "The Live Monitor wallboard displays fleet health, unresolved failures, blocked sessions, endpoints with firing rules, throughput charts, and shared acknowledgements.",
       "files": {
         "desktop-dark": "monitor-desktop-dark.webp",
@@ -290,28 +290,28 @@
         "desktop-dark": {
           "width": 2880,
           "height": 1640,
-          "bytes": 133446,
+          "bytes": 132958,
           "cssWidth": 1440,
           "cssHeight": 820
         },
         "desktop-light": {
           "width": 2880,
           "height": 1640,
-          "bytes": 146468,
+          "bytes": 145928,
           "cssWidth": 1440,
           "cssHeight": 820
         },
         "mobile-dark": {
           "width": 780,
           "height": 1624,
-          "bytes": 70878,
+          "bytes": 70672,
           "cssWidth": 390,
           "cssHeight": 812
         },
         "mobile-light": {
           "width": 780,
           "height": 1624,
-          "bytes": 76242,
+          "bytes": 76846,
           "cssWidth": 390,
           "cssHeight": 812
         }
@@ -321,7 +321,7 @@
       "id": "flow",
       "route": "/Flow",
       "mode": "incident",
-      "alt": "Live Flow event-type spine with a connected Live badge mapping publishers through event types to all eight subscribers across the last hour, highlighting the failing ErpEndpoint and OrderProcessEndpoint nodes.",
+      "alt": "Live Flow event-type spine with a connected Live badge mapping publishers through event types to all eight subscribers across the last hour, highlighting the failing ErpEndpoint, OrderProcessEndpoint, and UnroutedHubEndpoint nodes.",
       "mobileAlt": null,
       "sentence": "The Flow view maps live traffic from publishers through event types to subscribers alongside the recent message feed.",
       "files": {
@@ -331,28 +331,28 @@
       "dimensions": {
         "desktop-dark": {
           "width": 2280,
-          "height": 1940,
-          "bytes": 130316,
+          "height": 2468,
+          "bytes": 153310,
           "cssWidth": 1140,
-          "cssHeight": 970
+          "cssHeight": 1234
         },
         "desktop-light": {
           "width": 2280,
-          "height": 1940,
-          "bytes": 140592,
+          "height": 2468,
+          "bytes": 145278,
           "cssWidth": 1140,
-          "cssHeight": 970
+          "cssHeight": 1234
         }
       },
-      "mobileNote": "Omitted on narrow screens: the multi-column Flow spine needs horizontal space; pages fall back to another view on mobile."
+      "mobileNote": "Omitted on narrow screens because the multi-column Flow spine requires horizontal space."
     },
     {
       "id": "event-details-recovered",
-      "route": "/Message/Index/ErpEndpoint/ce083f5d-75c5-456e-9ed3-2e7c826849ff/0",
+      "route": "/Message/Index/ErpEndpoint/62c1e42d-2932-49ee-aa1d-b22127877947/0",
       "mode": "recovered",
       "alt": "Recovered CrmAccountCreated event marked Completed with Blocked 0 and the Flow tab open, tracing the original Event Request, the ERP timeout Error, Alex Wilber's Resubmit, the Resubmission, and the final Completed response.",
       "mobileAlt": "Mobile view of the recovered CrmAccountCreated event marked Completed with Flow 5, Blocked 0, the masked JSON payload, and the green Completed timing card.",
-      "sentence": "After resubmission succeeds, the event settles as Completed with Blocked at zero and its Flow timeline records the request, error, resubmission, and completion while Metrics retains the earlier failure.",
+      "sentence": "A successful resubmission releases the session, settles the event as Completed with Blocked at zero, and records the full Flow timeline while Metrics retains the earlier failure.",
       "files": {
         "desktop-dark": "event-details-recovered-desktop-dark.webp",
         "desktop-light": "event-details-recovered-desktop-light.webp",
@@ -363,28 +363,28 @@
         "desktop-dark": {
           "width": 2280,
           "height": 1700,
-          "bytes": 117196,
+          "bytes": 117396,
           "cssWidth": 1140,
           "cssHeight": 850
         },
         "desktop-light": {
           "width": 2280,
           "height": 1700,
-          "bytes": 123236,
+          "bytes": 123382,
           "cssWidth": 1140,
           "cssHeight": 850
         },
         "mobile-dark": {
           "width": 780,
           "height": 1640,
-          "bytes": 65256,
+          "bytes": 65116,
           "cssWidth": 390,
           "cssHeight": 820
         },
         "mobile-light": {
           "width": 780,
           "height": 1640,
-          "bytes": 66800,
+          "bytes": 66688,
           "cssWidth": 390,
           "cssHeight": 820
         }
