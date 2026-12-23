@@ -316,12 +316,13 @@ Entra object IDs. Grants are stored in the message store (Cosmos
 container `accesscontrol` / SQL table `AccessControl`) and take effect
 immediately on the mutating instance (≤45s elsewhere).
 
-While the access store cannot be read, an instance can keep using the list it read last, and does
-not learn of a change made on another instance until its next successful read. Checks that need a
-fresh read, and live-update connections, are refused for stored roles during that time. Each failed
-read logs the warning `Access-control list could not be read` with the read path (`ordinary` or
-`fresh`), whether it was a store error or a timeout, the exception type and, where available, the
-Cosmos DB status code or SQL Server error number.
+While the access store cannot be read, an instance keeps using the list it read last for ordinary
+requests. Live-update connections, and operator actions that check the role with a fresh read (such
+as resubmit, skip, report and approval decisions), are refused for stored roles during that time. A
+change made on another instance reaches it with its next successful read. Each failed read logs the
+warning `Access-control list could not be read` with the read path (`ordinary` or `fresh`), whether
+it was a store error or a timeout, the exception type and, where available, the Cosmos DB status
+code or SQL Server error number.
 
 Error text, stack traces and log lines can quote a payload. Without PII Reader, the values of the
 event's `[Sensitive]` fields are replaced by `***` in them, credential-shaped values are redacted

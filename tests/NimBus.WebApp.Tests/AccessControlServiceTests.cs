@@ -405,6 +405,210 @@ public class AccessControlServiceTests
     }
 
     [TestMethod]
+    public async Task Failed_fresh_check_leaves_another_persons_ordinary_access_in_place()
+    {
+        await SeedSite(contributors: new[] { UserEmail });
+        var store = new FaultableStore(_store);
+        using var provider = CreateProvider(store, new HookedTimeProvider());
+        Assert.IsTrue(await CreateService(EmailPrincipal(), snapshotProvider: provider).HasRoleAsync(AccessRole.Contributor));
+
+        store.Fail = true;
+        Assert.IsFalse(await CreateService(EmailPrincipal(OtherEmail), snapshotProvider: provider)
+            .HasRoleFreshAsync(AccessRole.Contributor, "Storefront"));
+
+        var reads = store.SiteReads;
+        Assert.IsTrue(await CreateService(EmailPrincipal(), snapshotProvider: provider).HasRoleAsync(AccessRole.Contributor));
+        Assert.AreEqual(reads, store.SiteReads, "The ordinary request needs no read of its own.");
+    }
+
+    [TestMethod]
+    [DataRow(UserEmail, DisplayName = "the person whose role was revoked")]
+    [DataRow("norole@example.com", DisplayName = "a person without a role")]
+    public async Task Refused_fresh_check_that_read_the_list_publishes_it_for_ordinary_requests(string caller)
+    {
+        await SeedSite(contributors: new[] { UserEmail, OtherEmail });
+        var store = new FaultableStore(_store);
+        using var provider = CreateProvider(store, new HookedTimeProvider());
+        await provider.GetSnapshotAsync();
+        await SeedSite(contributors: new[] { OtherEmail });
+
+        Assert.IsFalse(await CreateService(EmailPrincipal(caller), snapshotProvider: provider)
+            .HasRoleFreshAsync(AccessRole.Contributor, "Storefront"));
+
+        var reads = store.SiteReads;
+        Assert.IsFalse(await CreateService(EmailPrincipal(), snapshotProvider: provider).HasRoleAsync(AccessRole.Contributor));
+        Assert.IsTrue(await CreateService(EmailPrincipal(OtherEmail), snapshotProvider: provider).HasRoleAsync(AccessRole.Contributor));
+        Assert.AreEqual(reads, store.SiteReads);
+    }
+
+    [TestMethod]
+    public async Task Fresh_check_neither_uses_nor_changes_what_the_request_resolved_before()
+    {
+        await SeedSite(contributors: new[] { UserEmail });
+        var sut = CreateService(EmailPrincipal());
+        Assert.IsTrue(await sut.HasRoleAsync(AccessRole.Contributor));
+
+        await SeedSite();
+
+        Assert.IsFalse(await sut.HasRoleFreshAsync(AccessRole.Contributor, "Storefront"));
+        Assert.IsTrue(await sut.HasRoleAsync(AccessRole.Contributor), "The request keeps the answer it resolved first.");
+    }
+
+    [TestMethod]
+    public async Task Fresh_check_does_not_fill_what_the_request_resolves_later()
+    {
+        await SeedSite(contributors: new[] { UserEmail });
+        var store = new FaultableStore(_store);
+        using var provider = CreateProvider(store, new HookedTimeProvider());
+        await provider.GetSnapshotAsync();
+        store.Fail = true;
+        var sut = CreateService(EmailPrincipal(), snapshotProvider: provider);
+
+        Assert.IsFalse(await sut.HasRoleFreshAsync(AccessRole.Contributor, "Storefront"));
+        Assert.IsTrue(await sut.HasRoleAsync(AccessRole.Contributor));
+    }
+
+    [TestMethod]
+    public async Task Fresh_check_keeps_grants_that_do_not_come_from_the_store_when_it_cannot_be_read()
+    {
+        var store = new FaultableStore(_store) { Fail = true };
+        using var provider = CreateProvider(store, new HookedTimeProvider());
+
+        var admin = Principal(new Claim("groups", EndpointAuthorizationService.AdminMarkerClaimValue));
+        Assert.IsTrue(await CreateService(admin, snapshotProvider: provider).HasRoleFreshAsync(AccessRole.Owner, "Storefront"));
+
+        var codeOwner = CreateService(
+            EmailPrincipal(oid: UserOid), snapshotProvider: provider, roleAssignmentEndpoints: new[] { "Billing" });
+        Assert.IsTrue(await codeOwner.HasRoleFreshAsync(AccessRole.Owner, "Billing"));
+        Assert.IsFalse(await codeOwner.HasRoleFreshAsync(AccessRole.Reader, "Storefront"));
+
+        var bypass = CreateService(
+            EmailPrincipal(), snapshotProvider: provider, config: new Dictionary<string, string?> { ["BypassEndpointAuthorization"] = "true" });
+        Assert.IsTrue(await bypass.HasRoleFreshAsync(AccessRole.Owner, "Storefront"));
+    }
+
+    [TestMethod]
+    [DataRow(true, DisplayName = "waiting for the lock")]
+    [DataRow(false, DisplayName = "waiting for the store")]
+    public async Task Fresh_check_that_times_out_is_refused_and_leaves_the_shared_list_and_its_lifetime(bool lockHeld)
+    {
+        await SeedSite(contributors: new[] { UserEmail });
+        var store = new FaultableStore(_store);
+        var clock = new HookedTimeProvider();
+        using var provider = CreateProvider(store, clock);
+        await provider.GetSnapshotAsync();
+
+        using var block = new BlockedRead(store);
+        var first = Task.Run(() => FreshAsync());
+        await block.Started.WaitAsync(Guard);
+        var second = lockHeld ? FreshAsync() : null;
+        clock.Advance(AccessControlSnapshotProvider.DefaultFreshReadTimeout);
+        if (second is not null)
+            Assert.IsFalse(await second.WaitAsync(Guard));
+        store.Fail = true;
+        block.Release();
+        Assert.IsFalse(await first.WaitAsync(Guard));
+
+        // The list was read at 0 s and it is 10 s now: it is used without a read until 45 s.
+        clock.Advance(TimeSpan.FromSeconds(34));
+        var reads = store.SiteReads;
+        Assert.IsTrue(await CreateService(EmailPrincipal(), snapshotProvider: provider).HasRoleAsync(AccessRole.Contributor));
+        Assert.AreEqual(reads, store.SiteReads);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.IsTrue(await CreateService(EmailPrincipal(), snapshotProvider: provider).HasRoleAsync(AccessRole.Contributor));
+        Assert.AreEqual(reads + 1, store.SiteReads);
+
+        Task<bool> FreshAsync() => CreateService(EmailPrincipal(), snapshotProvider: provider)
+            .HasRoleFreshAsync(AccessRole.Contributor, "Storefront");
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Fresh_check_interrupted_by_a_revoke_on_this_instance_is_refused(bool storeFails)
+    {
+        await SeedSite(contributors: new[] { UserEmail });
+        var store = new FaultableStore(_store);
+        using var provider = CreateProvider(store, new HookedTimeProvider());
+        await provider.GetSnapshotAsync();
+
+        // The revoke lands between the two reads of the check, after the site list was read.
+        store.AfterSiteRead = () =>
+        {
+            store.AfterSiteRead = null;
+            _store.SetSiteAccessControl(new AccessControlList()).GetAwaiter().GetResult();
+            provider.Invalidate();
+            store.Fail = storeFails;
+        };
+
+        Assert.IsFalse(await CreateService(EmailPrincipal(), snapshotProvider: provider)
+            .HasRoleFreshAsync(AccessRole.Contributor, "Storefront"));
+        Assert.IsFalse(await CreateService(EmailPrincipal(), snapshotProvider: provider).HasRoleAsync(AccessRole.Contributor));
+    }
+
+    [TestMethod]
+    [DataRow(false, false, DisplayName = "two checks, both read")]
+    [DataRow(false, true, DisplayName = "two checks, the second fails")]
+    [DataRow(true, false, DisplayName = "a connection and a check, both read")]
+    [DataRow(true, true, DisplayName = "a connection and a check, the check fails")]
+    public async Task Overlapping_fresh_check_reads_the_store_itself_and_never_replaces_a_success_with_a_failure(
+        bool connectionFirst, bool secondFails)
+    {
+        await SeedSite(contributors: new[] { OtherEmail });
+        var store = new FaultableStore(_store);
+        using var provider = CreateProvider(store, new HookedTimeProvider());
+        await provider.GetSnapshotAsync();
+        await SeedSite(contributors: new[] { UserEmail });
+        var before = store.SiteReads;
+
+        var pause = store.PauseNextSiteRead();
+        var first = connectionFirst ? ConnectionReadAsync() : FreshAsync();
+        await pause.Started.WaitAsync(Guard);
+        var second = FreshAsync();
+        if (secondFails)
+            store.FailAfterReads = 1;
+        pause.Release();
+
+        Assert.IsTrue(await first.WaitAsync(Guard));
+        Assert.AreEqual(!secondFails, await second.WaitAsync(Guard));
+        Assert.AreEqual(before + 2, store.SiteReads);
+        Assert.IsTrue(await CreateService(EmailPrincipal(), snapshotProvider: provider).HasRoleAsync(AccessRole.Contributor));
+        Assert.AreEqual(before + 2, store.SiteReads);
+
+        // What admission of a live-update connection reads.
+        async Task<bool> ConnectionReadAsync()
+            => (await provider.GetFreshSnapshotAsync()).Site!.Contributors.Contains(UserEmail);
+
+        Task<bool> FreshAsync() => CreateService(EmailPrincipal(), snapshotProvider: provider)
+            .HasRoleFreshAsync(AccessRole.Contributor, "Storefront");
+    }
+
+    [TestMethod]
+    public async Task Each_fresh_check_reads_the_store_and_a_successful_one_starts_the_45_seconds_again()
+    {
+        await SeedSite(contributors: new[] { UserEmail });
+        var store = new FaultableStore(_store);
+        var clock = new HookedTimeProvider();
+        using var provider = CreateProvider(store, clock);
+        await provider.GetSnapshotAsync();
+        clock.Advance(TimeSpan.FromSeconds(40));
+
+        for (var check = 1; check <= 3; check++)
+        {
+            Assert.IsTrue(await CreateService(EmailPrincipal(), snapshotProvider: provider)
+                .HasRoleFreshAsync(AccessRole.Contributor, "Storefront"));
+            Assert.AreEqual(1 + check, store.SiteReads);
+        }
+
+        clock.Advance(TimeSpan.FromSeconds(44));
+        await provider.GetSnapshotAsync();
+        Assert.AreEqual(4, store.SiteReads);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await provider.GetSnapshotAsync();
+        Assert.AreEqual(5, store.SiteReads);
+    }
+
+    [TestMethod]
     public async Task Failed_fresh_read_returns_empty_and_keeps_the_grants_of_new_ordinary_requests()
     {
         await SeedSite(readers: new[] { UserEmail });
@@ -1050,6 +1254,9 @@ public class AccessControlServiceTests
 
         public Action? OnSiteRead { get; set; }
 
+        /// <summary>Runs when a site read has its answer, before the endpoint lists are read.</summary>
+        public Action? AfterSiteRead { get; set; }
+
         public int SiteReads => Volatile.Read(ref _siteReads);
 
         public ReadPause PauseNextSiteRead() => _pause = new ReadPause();
@@ -1062,7 +1269,9 @@ public class AccessControlServiceTests
                 await pause.WaitAsync();
             if (Fail || FailAfterReads-- <= 0)
                 throw Error;
-            return await _inner.GetSiteAccessControl();
+            var site = await _inner.GetSiteAccessControl();
+            AfterSiteRead?.Invoke();
+            return site;
         }
 
         public Task SetSiteAccessControl(AccessControlList accessControl) => _inner.SetSiteAccessControl(accessControl);

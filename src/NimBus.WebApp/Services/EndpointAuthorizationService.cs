@@ -66,11 +66,9 @@ public partial class EndpointAuthorizationService : IEndpointAuthorizationServic
         if (required == AccessRole.None)
             return true;
 
-        // Dropping the cached snapshot makes the next read reload from the store; if that load
-        // fails, an invalidated generation resolves to the empty snapshot, so store grants fail
-        // closed. The per-request memo is bypassed for the same reason.
-        _snapshotProvider.Invalidate();
-        return Satisfies(await ResolveAsync(), required, endpointId);
+        // A fresh read never answers from the cached snapshot and resolves to the empty one when
+        // it fails, so store grants fail closed. The per-request memo is neither used nor filled.
+        return Satisfies(await ResolveAsync(fresh: true), required, endpointId);
     }
 
     private bool Satisfies(CurrentUserAccess access, AccessRole required, string? endpointId)
@@ -96,7 +94,7 @@ public partial class EndpointAuthorizationService : IEndpointAuthorizationServic
     /// <inheritdoc/>
     public Task<CurrentUserAccess> GetCurrentUserAccessAsync() => _resolved ??= ResolveAsync();
 
-    private async Task<CurrentUserAccess> ResolveAsync()
+    private async Task<CurrentUserAccess> ResolveAsync(bool fresh = false)
     {
         var user = _httpContextAccessor.HttpContext?.User;
         if (user?.Identity?.IsAuthenticated != true)
@@ -105,7 +103,9 @@ public partial class EndpointAuthorizationService : IEndpointAuthorizationServic
             return new CurrentUserAccess();
         }
 
-        var snapshot = await _snapshotProvider.GetSnapshotAsync();
+        var snapshot = fresh
+            ? await _snapshotProvider.GetFreshSnapshotAsync()
+            : await _snapshotProvider.GetSnapshotAsync();
         return EndpointAccessResolver.Resolve(user, snapshot, _platform, _configuration, _logger);
     }
 
