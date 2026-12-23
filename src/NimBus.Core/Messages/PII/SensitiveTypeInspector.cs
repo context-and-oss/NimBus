@@ -29,7 +29,11 @@ public static class SensitiveTypeInspector
             return false;
         }
 
-        return Cache.GetOrAdd(type, t => Inspect(t, new HashSet<Type>()));
+        return Cache.GetOrAdd(type, t =>
+        {
+            try { return Inspect(t, new HashSet<Type>()); }
+            catch (TypeLoadException) { return true; } // A generic type that grows as it nests can pass the runtime's size limit.
+        });
     }
 
     private static bool Inspect(Type type, HashSet<Type> seen)

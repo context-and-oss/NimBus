@@ -242,13 +242,19 @@ public partial class SensitiveShapeTests
 
     [TestMethod]
     [Timeout(20000, CooperativeCancellation = false)]
-    public void A_generic_type_that_grows_inside_a_dictionary_value_is_masked_and_inspected_to_an_end()
+    [DataRow(typeof(SensitiveTypeInspectorTests.ChainInDictionaryEvent), DisplayName = "One that stays small")]
+    [DataRow(typeof(SensitiveTypeInspectorTests.DoublingInDictionaryEvent), DisplayName = "One that becomes too large for the runtime")]
+    public void A_generic_type_that_grows_inside_a_dictionary_value_is_masked_and_inspected_to_an_end(Type type)
     {
         const string json = """{"Rows":{"a":{"Child":null}}}""";
-        var type = typeof(SensitiveTypeInspectorTests.ChainInDictionaryEvent);
 
         // The constructor checks the marks of every event type.
-        Assert.AreEqual(json, MaskerFor(type).Mask(type.Name, json));
+        var masker = MaskerFor(type);
+        Assert.AreEqual(json, masker.Mask(type.Name, json));
+        Assert.AreEqual(json, masker.Redact(type.Name, json));
+        Assert.IsTrue(masker.TryCollectSensitiveValues(type.Name, json, out var values));
+        Assert.AreEqual(0, values.Count);
+        Assert.IsFalse(masker.ContainsRedactPlaceholder(type.Name, json));
         Assert.IsTrue(SensitiveTypeInspector.ContainsSensitiveData(type));
     }
 

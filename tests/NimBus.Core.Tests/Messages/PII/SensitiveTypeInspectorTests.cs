@@ -157,6 +157,30 @@ public class SensitiveTypeInspectorTests
         public IReadOnlyDictionary<string, ChainRow>? Rows { get; set; }
     }
 
+    public struct Pair<T>
+    {
+        public T First { get; set; }
+
+        public T Second { get; set; }
+    }
+
+    public class DoublingNode<T>
+    {
+        public DoublingNode<Pair<T>>? Next { get; set; }
+
+        public T? Value { get; set; }
+    }
+
+    public struct DoublingRow
+    {
+        public DoublingNode<int>? Child { get; set; }
+    }
+
+    public class DoublingInDictionaryEvent : Event
+    {
+        public IReadOnlyDictionary<string, DoublingRow>? Rows { get; set; }
+    }
+
     public class ChainEvent : Event
     {
         public ChainNode<int>? Child { get; set; }
