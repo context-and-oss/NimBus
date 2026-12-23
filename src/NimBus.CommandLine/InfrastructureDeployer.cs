@@ -203,8 +203,13 @@ internal sealed class InfrastructureDeployer
         var publicSqlNetwork = provisionsSql && networkMode == NetworkModeChoice.Public;
         // With --create-network the starter network deployment below supplies the subnets on
         // every run. Reading back the ones an earlier run recorded would present them as
-        // explicit subnet options, which --create-network refuses.
-        if (publicSqlNetwork && !options.CreateNetwork)
+        // explicit subnet options, which --create-network refuses. Other recorded subnets are
+        // the customer's, and the starter network must not replace them.
+        if (publicSqlNetwork && options.CreateNetwork)
+        {
+            RefuseToReplaceRecordedSubnets(stored?.Network, resourceGroup.Id, options.ResourceGroupName, names);
+        }
+        else if (publicSqlNetwork)
         {
             network = network with
             {
@@ -2094,6 +2099,38 @@ internal sealed class InfrastructureDeployer
 
     private static string DescribeReferences(IEnumerable<(string Setting, string Status)> references) =>
         string.Join(", ", references.Select(reference => $"{reference.Setting}: {reference.Status}"));
+
+    /// <summary>
+    /// Stops --create-network when the resource group records app subnets other than the starter
+    /// network's own. The core deployment points the SQL server's rules at the new subnets before
+    /// the WebApp joins them, so a silent switch could also cut the WebApp off from its database.
+    /// </summary>
+    private static void RefuseToReplaceRecordedSubnets(NetworkOptions? recorded, string resourceGroupId, string resourceGroupName, DeploymentNames names)
+    {
+        // The names deploy.network.bicep gives the starter VNet and its subnets.
+        var starterSubnets = $"{resourceGroupId}/providers/Microsoft.Network/virtualNetworks/vnet-{names.SolutionId}-{names.Environment}/subnets/";
+        var starterResolverSubnetId = starterSubnets + "snet-resolver";
+        var starterWebAppSubnetId = starterSubnets + "snet-webapp";
+
+        var others = new List<string>();
+        if (recorded?.ResolverSubnetId is { } resolver && !string.Equals(resolver, starterResolverSubnetId, StringComparison.OrdinalIgnoreCase))
+        {
+            others.Add($"the Resolver's '{resolver}'");
+        }
+
+        if (recorded?.WebAppSubnetId is { } webApp && !string.Equals(webApp, starterWebAppSubnetId, StringComparison.OrdinalIgnoreCase))
+        {
+            others.Add($"the WebApp's '{webApp}'");
+        }
+
+        if (others.Count > 0)
+        {
+            throw new CommandException(
+                $"--create-network would move this deployment off the subnets recorded on '{resourceGroupName}' ({string.Join(" and ", others)}), so nothing was deployed. " +
+                "To keep them, remove --create-network (in an Aspire AppHost: CreateNetwork = false); the recorded subnets are then used. " +
+                $"To move to an existing starter network, replace --create-network with --resolver-subnet-id {starterResolverSubnetId} --webapp-subnet-id {starterWebAppSubnetId}.");
+        }
+    }
 
     private async Task<(string ResolverSubnetId, string WebAppSubnetId)> DeployStarterNetworkAsync(
         InfrastructureOptions options,
