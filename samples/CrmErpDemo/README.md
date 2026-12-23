@@ -320,7 +320,7 @@ Ranked by demo value:
 
 1. **Products (ERP → CRM catalog sync)** — fan-out to multiple subscribers (CRM + Analytics). Today both APIs read the same five products from `CrmErpDemo.Contracts/Demo/ProductCatalog.cs`.
 2. **Inventory levels (ERP → CRM)** — high-frequency updates per SKU; demonstrates per-key ordering without head-of-line blocking.
-3. **Order deadlines** — cancel an order that ERP does not answer in time. The [order process](#showcase-order-process-a-process-manager) has none: its outbox cannot schedule a message.
+3. **Order deadlines** — cancel an order that ERP does not answer in time. The [order process](#showcase-order-process-a-process-manager) has none.
 
 Quotes, Price Lists, Payments, Purchase Orders are subsets of the above or distract with payment-gateway plumbing.
 
@@ -1205,7 +1205,8 @@ only.
 
 An order is one product and one quantity, from five fixed products that both APIs read from
 `CrmErpDemo.Contracts/Demo/ProductCatalog.cs`. The process manager has no deadlines: an order
-whose answer never comes waits, since the outbox cannot schedule a message for later.
+whose answer never comes waits. The demo leaves them out; the outbox can hold a message until a due
+time, as [Orchestration](../../docs/orchestration.md) describes.
 **Reset demo data** clears the orders in CRM and ERP and puts the stock back; it leaves the
 finished workflows in the `orders` database, which nothing reads again.
 
