@@ -229,6 +229,32 @@ Before v4.0.0, SQL Server and the in-memory store threw `EndpointNotFoundExcepti
 columns back as `""`. SQL Server also dropped the handoff fields (`PendingSubStatus`,
 `HandoffReason`, `ExternalJobId`, `ExpectedBy`) from message history rows.
 
+## Payload search
+
+**Payload contains** on the endpoint page, `EventFilter.Payload` in code, finds events whose
+payload contains the term. The payload is the one stored on the event's row: the event as published
+or as last resubmitted, or the details of a completed hand-off. The shared conformance suite pins
+these rules for every provider:
+
+- The whole payload is searched, whatever its length, and it is searched as text: property names and
+  punctuation match too, so `customer` finds every payload with that property.
+- Error text, stack traces and the other fields stored with the message are not searched. To search
+  error text, use the [Failed page](webapp-failed-messages.md) or `errorText` in the filter of
+  `POST /api/v1/failed/search`.
+- The term is matched as typed, with no wildcards. `"customer":"Northwind"` finds that property and
+  value. An API client escapes the term once, as for any JSON string in a request body.
+
+The providers differ in these points:
+
+| | SQL Server | Cosmos DB | In-memory store (`NimBus.Testing`) |
+|---|---|---|---|
+| Casing | Depends on the database's collation | Matters | Ignored |
+| Accents (`cafe`, `café`) | Depend on the database's collation | Matter | Matter |
+| Longest term | 3,998 UTF-16 code units after escaping: each `%`, `_`, `[` and `\` counts as two, and so does a character outside the basic plane, such as an emoji. A longer term fails the search, and the API answers 500 | No limit set by NimBus | No limit |
+| Index | None covers the payload: a search may read every event the other filters leave. A page is ordered and can stop early, when it is full | The container's default index covers it, but a "contains" search still scans the index | None |
+
+Narrow the search with a time range, an event type or a status on an endpoint with many events.
+
 ## Cosmos DB
 
 Add the package and register:
@@ -398,6 +424,9 @@ Reads connection from configuration in this order:
 1. `SqlConnection` configuration value
 2. Connection string named `sqlserver`
 3. `SqlServerConnection` configuration value
+
+The database needs compatibility level 130 (SQL Server 2016) or higher, for the JSON functions the
+provider uses. Azure SQL databases have it by default.
 
 The provider registers an `IHostedService` that runs DbUp on startup. The schema
 scripts are embedded in the package and applied idempotently to the configured

@@ -80,7 +80,15 @@ public class EventFilter
     public string? To { get; set; }
     public string? From { get; set; }
     public List<string>? ResolutionStatus { get; set; }
+
+    /// <summary>
+    /// Substring match on the payload stored on the event's row
+    /// (<c>MessageContent.EventContent.EventJson</c>), and on no other part of the stored message.
+    /// The row holds the event as published or as last resubmitted, or the details of a completed hand-off.
+    /// Whether casing matters depends on the provider.
+    /// </summary>
     public string? Payload { get; set; }
+
     public MessageType? MessageType { get; set; }
 
     /// <summary>

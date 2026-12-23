@@ -137,6 +137,27 @@ public class ResolverResponseContractTests
     }
 
     [TestMethod]
+    public async Task CompletedHandoff_ThePayloadFilterMatchesTheDetailsTheRowHolds()
+    {
+        // Completing a hand-off with details replaces the row's content with them, under the same event type.
+        var pipeline = new Pipeline((_, context) =>
+        {
+            context.MarkPendingHandoff("Awaiting ERP batch", externalJobId: "erp-job-7");
+            return Task.CompletedTask;
+        });
+        var eventId = await pipeline.PublishAndProcess(new ContractOrderPlaced("session-settled") { OrderId = "order-4711" });
+        CollectionAssert.AreEqual(new[] { eventId }, await pipeline.SearchPayload("order-4711"));
+
+        await pipeline.CompleteHandoff(eventId, new { batchId = "batch-42" });
+
+        var row = (await pipeline.Store.GetEvent(Subscriber, eventId))!;
+        Assert.AreEqual(ResolutionStatus.Completed, row.ResolutionStatus);
+        Assert.AreEqual(nameof(ContractOrderPlaced), row.EventTypeId);
+        CollectionAssert.AreEqual(new[] { eventId }, await pipeline.SearchPayload("batch-42"));
+        CollectionAssert.AreEqual(Array.Empty<string>(), await pipeline.SearchPayload("order-4711"));
+    }
+
+    [TestMethod]
     public async Task RequestCopy_IsRecordedPendingUnderTheConsumingEndpointBeforeAnyResponse()
     {
         // The Resolver sees the request copy (to-{endpoint} rule) before the subscriber answers.
@@ -247,7 +268,27 @@ public class ResolverResponseContractTests
         {
             var request = await Publish(@event);
             await Resolve(request);
+            await Process(request);
+            return request.GetUserProperty(UserPropertyName.EventId)!;
+        }
 
+        /// <summary>Completes a pending hand-off the way an adapter does, and records the response.</summary>
+        public async Task CompleteHandoff(string eventId, object details)
+        {
+            var row = (await Store.GetEvent(Subscriber, eventId))!;
+            var settlementBus = new CapturingSender();
+            await new HandoffClient(settlementBus, new HandoffClientOptions { Endpoint = Subscriber }).CompleteAsync(
+                new HandoffSettlement(eventId, row.SessionId!, row.LastMessageId!, row.EventTypeId!, row.CorrelationId, row.OriginatingMessageId),
+                details);
+            await Process(ToWire(settlementBus.Sent.Single(), new Dictionary<string, object>()));
+        }
+
+        public async Task<string[]> SearchPayload(string term) =>
+            (await Store.GetEventsByFilter(new EventFilter { EndPointId = Subscriber, Payload = term }, null!, 50))
+                .Events.Select(e => e.EventId).ToArray();
+
+        private async Task Process(IServiceBusMessage request)
+        {
             var alreadySent = _subscriberBus.Sent.Count;
             // ServiceBusAdapter stamps the timings at the transport boundary before dispatch.
             var context = new MessageContext(request, SessionFor(request.SessionId))
@@ -266,8 +307,6 @@ public class ResolverResponseContractTests
                     [nameof(UserPropertyName.NimBusSource)] = Subscriber,
                 }));
             }
-
-            return request.GetUserProperty(UserPropertyName.EventId)!;
         }
 
         public Task Resolve(IServiceBusMessage wireMessage) =>
