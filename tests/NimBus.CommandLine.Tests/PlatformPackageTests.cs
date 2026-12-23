@@ -182,7 +182,7 @@ public sealed class PlatformPackageTests
         return root;
     }
 
-    private static byte[] BuildPackage(string targetFramework, string assemblyPath, string? alsoUnder = null)
+    internal static byte[] BuildPackage(string targetFramework, string assemblyPath, string? alsoUnder = null)
     {
         using var buffer = new MemoryStream();
         using (var archive = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
@@ -212,7 +212,7 @@ public sealed class PlatformPackageTests
         return buffer.ToArray();
     }
 
-    private sealed class StubHandler : HttpMessageHandler
+    internal sealed class StubHandler : HttpMessageHandler
     {
         private readonly byte[]? _payload;
         private readonly HttpStatusCode _status;

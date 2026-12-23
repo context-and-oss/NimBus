@@ -349,14 +349,28 @@ internal static class ResourceGroupTags
             cancellationToken,
             $"Could not read the resource group '{resourceGroupName}'. Create it first and check that the deploying identity can read it.").ConfigureAwait(false);
 
-        var root = document.RootElement;
-        var id = root.TryGetProperty("id", out var idElement) && idElement.ValueKind == JsonValueKind.String
-            ? idElement.GetString()!
-            : throw new CommandException($"Could not read the id of resource group '{resourceGroupName}'.");
+        return Parse(document.RootElement)
+            ?? throw new CommandException($"Could not read the id of resource group '{resourceGroupName}'.");
+    }
+
+    internal static ResourceGroupInfo? Parse(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("id", out var idElement)
+            || idElement.ValueKind != JsonValueKind.String
+            || string.IsNullOrWhiteSpace(idElement.GetString()))
+        {
+            return null;
+        }
 
         var tags = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (root.TryGetProperty("tags", out var tagsElement) && tagsElement.ValueKind == JsonValueKind.Object)
+        if (root.TryGetProperty("tags", out var tagsElement) && tagsElement.ValueKind != JsonValueKind.Null)
         {
+            if (tagsElement.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
             foreach (var tag in tagsElement.EnumerateObject())
             {
                 tags[tag.Name] = tag.Value.ValueKind == JsonValueKind.String ? tag.Value.GetString() ?? string.Empty : tag.Value.ToString();
@@ -367,6 +381,6 @@ internal static class ResourceGroupTags
             ? locationElement.GetString()
             : null;
 
-        return new ResourceGroupInfo(id, tags, string.IsNullOrWhiteSpace(location) ? null : location);
+        return new ResourceGroupInfo(idElement.GetString()!, tags, string.IsNullOrWhiteSpace(location) ? null : location);
     }
 }
