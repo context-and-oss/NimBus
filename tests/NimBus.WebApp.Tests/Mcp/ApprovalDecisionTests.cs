@@ -14,6 +14,7 @@ using NimBus.MessageStore.Abstractions;
 using NimBus.MessageStore.States;
 using NimBus.Testing.Conformance;
 using NimBus.WebApp.ManagementApi;
+using NimBus.WebApp.Mcp.Operations;
 using NimBus.WebApp.Services.Approvals;
 using NimBus.WebApp.Services.Operations;
 using static NimBus.WebApp.Tests.Mcp.ApprovalTestHost;
@@ -61,6 +62,12 @@ public class ApprovalDecisionTests
             ? [Field("$.CountryCode", "Not an ISO code.", evidence: "DK"), Field("$.Employees", "Negative in the source."), Field("$.IsActive"), Field("$.Address.City")]
             : fields);
         return (host, id, key);
+    }
+
+    private static void AssertAuditData(string? data, object expected)
+    {
+        var expectedData = JObject.FromObject(expected);
+        Assert.IsTrue(JToken.DeepEquals(expectedData, JObject.Parse(data!)), $"Expected {expectedData}, but the row holds {data}");
     }
 
     private static McpTestHost.RecordingManagerClient Manager(McpTestHost host) => host.Get<McpTestHost.RecordingManagerClient>();
@@ -153,6 +160,7 @@ public class ApprovalDecisionTests
     {
         var (host, id, key) = await FiledAsync();
         await using var _ = host;
+        var version = OperatorMessageVersion.From((await host.Get<InMemoryMessageStore>().GetEvent(Crm, "evt-1"))!).Encode();
 
         // The evidence for the country code is "DK"; the person types another value, and leaves
         // the other fields with evidence or without an input alone.
@@ -183,24 +191,38 @@ public class ApprovalDecisionTests
         var audit = host.Get<McpTestHost.RecordingAuditLog>().Rows;
         var decided = audit.Single(r => r.Type == MessageAuditType.ApprovalDecided);
         Assert.AreEqual("Reviewer Rita", decided.Auditor);
-        StringAssert.Contains(decided.Data, "\"outcome\":\"Approved\"", StringComparison.Ordinal);
         // The resubmit runs only once its audit row exists, under the person who approved, and
-        // names the caller that asked. Neither row holds a value.
+        // names the caller that asked.
         var resubmit = audit.Single(r => r.Type == MessageAuditType.ResubmitWithChanges);
         Assert.IsTrue(resubmit.Required);
         Assert.AreEqual("Reviewer Rita", resubmit.Auditor);
-        using var data = JsonDocument.Parse(resubmit.Data!);
-        Assert.AreEqual("Approval", data.RootElement.GetProperty("channel").GetString());
-        Assert.AreEqual(id, data.RootElement.GetProperty("approvalRequestId").GetString());
-        Assert.AreEqual("Reviewer Rita", data.RootElement.GetProperty("approvedBy").GetString());
-        Assert.AreEqual("Local Developer", data.RootElement.GetProperty("requestedBy").GetString());
-        CollectionAssert.AreEquivalent(new[] { "$.CountryCode (changed)", "$.Employees (changed)" },
-            data.RootElement.GetProperty("changedPaths").EnumerateArray().Select(e => e.GetString()).ToList());
-        foreach (var row in new[] { decided, resubmit })
+        // Neither row holds an entered value. Each is compared whole, so a value fails the test in
+        // any member and any form. Searching the text for a value would also match the hex ids.
+        var changedPaths = new[] { "$.CountryCode (changed)", "$.Employees (changed)" };
+        AssertAuditData(decided.Data, new
         {
-            Assert.IsFalse(row.Data!.Contains("\"DE\"", StringComparison.Ordinal), row.Data);
-            Assert.IsFalse(row.Data.Contains("250", StringComparison.Ordinal), row.Data);
-        }
+            requestId = id,
+            outcome = "Approved",
+            requestedBy = "Local Developer",
+            messageId = "err-evt-1",
+            changedPaths,
+        });
+        AssertAuditData(resubmit.Data, new
+        {
+            channel = "Approval",
+            approvalRequestId = id,
+            approvedBy = "Reviewer Rita",
+            requestedBy = "Local Developer",
+            requestedByClientId = (string?)null,
+            requestedByWorkload = false,
+            operationId = ApprovalRequestService.OperationIdFor(id),
+            priorStatus = "Failed",
+            messageId = "err-evt-1",
+            messageVersion = version,
+            eventTypeId = ApprovalTestHost.EventType,
+            contentHash = OperatorPayloadEdit.Hash(Manager(host).Payloads.Single()),
+            changedPaths,
+        });
 
         // The caller reads the decision, the note and the operation, and the operation's outcome.
         await using var client = await host.CreateClientAsync();
