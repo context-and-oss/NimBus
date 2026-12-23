@@ -88,9 +88,10 @@ Neither runs in this repository; copy one into the repository that holds your co
 With CrmErpDemo running (`aspire run` in `samples/CrmErpDemo`; it serves `/mcp` and records
 classifications without a provider), run [scripts/crmerp-exit.ps1](scripts/crmerp-exit.ps1). It seeds a
 transient failure, a source-data failure (an account in country `UK`, which ERP rejects) and an
-expired-credentials failure, turns
-error mode off, and runs the agent in `LocalDevelopment` mode with a folder as its tracker. Expected:
+expired-credentials failure, turns error mode off, and runs the agent in `LocalDevelopment` mode with a folder as its tracker. Expected:
 the transient failure is retried and Completed, the source-data failure is reported under a ticket,
-and the credentials failure is left for a person. `LocalDevelopment` proves the workflow, not the
+and the credentials failure is left for a person. Use an idle demo, with error mode's failure rate at
+100% and service mode and handoff mode off: the script tells that a failure arrived by the endpoint's
+failed count. `LocalDevelopment` proves the workflow, not the
 Entra app roles and the Owner's switches; run the same against an Azure deployment with a workload
 identity for that.

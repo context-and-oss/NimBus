@@ -6,7 +6,8 @@
 .DESCRIPTION
     Run by hand against a running CrmErpDemo (aspire run in samples/CrmErpDemo). A real model
     costs money and does not answer the same way every time, so this is not part of the nightly
-    e2e suite.
+    e2e suite. The demo must be idle, with error mode's failure rate at 100% and service mode and
+    handoff mode off: the script waits for ErpEndpoint's failed count to rise after each account.
 
     1. Seeds three failures, each on its own CRM account so each blocks only its own session.
        Error mode simulates two of them, transient_dependency and authentication_configuration.
