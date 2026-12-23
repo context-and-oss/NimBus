@@ -25,7 +25,7 @@ for (const direction of directions) {
 
     test("pending is observable, becomes overdue, and completion invokes no handler", async ({ harness }) => {
       const flow = await harness.createFlow(direction);
-      await flow.script(["pending"]); await flow.update("external");
+      await flow.script(["pending"]); await flow.update("parked");
       const [pending] = await flow.status("Pending");
       expect(pending.pendingSubStatus).toBe("Handoff");
       expect(pending.handoffReason).toBe("E2E external work");
@@ -39,7 +39,7 @@ for (const direction of directions) {
       const completed = await flow.status("Completed", 2); await flow.targetRevision("after");
       expect(completed.find(event => event.eventId === pending.eventId)?.pendingSubStatus).toBeFalsy();
       expect((await flow.control.attempts(flow.session)).map(attempt => attempt.action)).toEqual(["pending", "continue"]);
-      expect((await flow.audit()).some(row => row.newValue === `${flow.name}-external`)).toBe(false);
+      expect((await flow.audit()).some(row => row.newValue === `${flow.name}-parked`)).toBe(false);
       await flow.clean();
     });
 
@@ -49,9 +49,13 @@ for (const direction of directions) {
         await flow.script(["pending"]); await flow.update("external");
         const [pending] = await flow.status("Pending");
         await flow.update("tail"); await flow.status("Deferred");
-        await harness.nimbus.settleHandoff(flow.endpoint, pending, "fail", "E2E external rejection");
+        // This caller has no PiiReader role, so error text shows the event's [Sensitive] TaxId (the
+        // revision, "external") as ***. One case puts it in the reason; the others keep it out.
+        const reason = "E2E partner rejection";
+        const namesTaxId = recovery === "skip";
+        await harness.nimbus.settleHandoff(flow.endpoint, pending, "fail", namesTaxId ? `${reason} of external` : reason);
         const [failed] = await flow.status("Failed");
-        expect(JSON.stringify(failed)).toContain("E2E external rejection");
+        expect(failed.messageContent?.errorContent?.errorText).toBe(namesTaxId ? `${reason} of ***` : reason);
         expect(failed.pendingSubStatus).toBeFalsy();
         expect((await flow.target())?.legalName).toBe(flow.name);
         expect(await flow.control.attempts(flow.session)).toHaveLength(1);

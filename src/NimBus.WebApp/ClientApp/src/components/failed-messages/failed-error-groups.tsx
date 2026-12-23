@@ -44,6 +44,8 @@ export const SAVED_RESULT_NOTE =
 export interface FailedErrorGroupsProps {
   groups: api.FailedErrorGroups | undefined;
   isLoading: boolean;
+  /** Identifies the search and time window of the groups; a change drops a pending confirmation. */
+  resultsKey?: string;
   /** The grouping asked for; without saved classifications the groups are error groups. */
   grouping?: FailedGrouping;
   /** Resubmits or skips the given failures; resolves once the requests were sent. */
@@ -228,6 +230,7 @@ const isInteractive = (target: EventTarget | null) =>
 export default function FailedErrorGroupsView({
   groups,
   isLoading,
+  resultsKey,
   grouping: requested = "error",
   onAct,
   onReport,
@@ -259,6 +262,7 @@ export default function FailedErrorGroupsView({
     {},
   );
   const [pendingConfirm, setPendingConfirm] = React.useState<PendingConfirm>();
+  React.useEffect(() => setPendingConfirm(undefined), [resultsKey]);
 
   // When navigated from "Show similar", automatically expand the group & pattern holding that
   // failure — once, so a later reload of the groups doesn't reopen what the operator collapsed.

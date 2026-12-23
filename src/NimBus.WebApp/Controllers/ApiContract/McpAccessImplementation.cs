@@ -124,7 +124,7 @@ public class McpAccessImplementation : Api.IMcpAccessApiController
         if (!await IsSiteOwnerAsync())
             return new ForbidResult();
 
-        var activity = await _activity.GetAsync(Math.Clamp(hours, 1, MaxActivityHours));
+        var activity = await _activity.GetAsync(Math.Clamp(hours, 1, MaxActivityHours), await _authorization.CanReadPiiAsync());
         return new OkObjectResult(McpAccessApiMapper.ToApi(activity));
     }
 

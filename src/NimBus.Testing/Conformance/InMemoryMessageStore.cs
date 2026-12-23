@@ -426,6 +426,8 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
         if (!string.IsNullOrEmpty(filter.EventId)) q = q.Where(e => HasPrefix(e.EventId, filter.EventId));
         if (!string.IsNullOrEmpty(filter.SessionId)) q = q.Where(e => HasPrefix(e.SessionId, filter.SessionId));
         if (!string.IsNullOrEmpty(filter.LastMessageId)) q = q.Where(e => HasPrefix(e.LastMessageId, filter.LastMessageId));
+        if (!string.IsNullOrEmpty(filter.Payload))
+            q = q.Where(e => e.MessageContent?.EventContent?.EventJson?.Contains(filter.Payload, StringComparison.OrdinalIgnoreCase) == true);
         if (!string.IsNullOrEmpty(filter.ErrorText))
             q = q.Where(e => e.MessageContent?.ErrorContent?.ErrorText?.Contains(filter.ErrorText, StringComparison.OrdinalIgnoreCase) == true);
         if (filter.EventTypeId is { Count: > 0 })

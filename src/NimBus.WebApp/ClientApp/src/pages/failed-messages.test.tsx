@@ -8,7 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useNavigate } from "react-router-dom";
 import moment from "moment";
 import * as api from "api-client";
 import type { ITableHeadAction, ITableRow } from "components/data-table";
@@ -755,6 +755,488 @@ describe("Failed messages page", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Could not group failures");
     expect(screen.queryByText("No failures to group")).toBeNull();
+  });
+
+  // The refusal the three operations give a caller who may not search these endpoints by error text.
+  const errorTextRefusal = () => {
+    const problem = {
+      status: 403,
+      title: "Forbidden",
+      code: "ErrorTextSearchRequiresPiiReader",
+      detail:
+        "Searching error text requires PiiReader. A site Owner can grant it on the Access Control page. Clear the error text to continue with your other filters.",
+    };
+    return new api.SwaggerException(
+      "Forbidden",
+      403,
+      JSON.stringify(problem),
+      {},
+      api.ProblemDetails.fromJS(problem),
+    );
+  };
+
+  it.each([
+    ["the list from a link", "list", false],
+    ["a grouping from a link", "error", false],
+    ["the list restored in the session", "list", true],
+  ])(
+    "explains a refused error text search once for %s, and clears only the error text",
+    async (_name, view, restored) => {
+      // Like the server: every load that carries the term is refused, any other is answered.
+      const answer = (value: unknown) => (body: api.FailedSearchRequest) =>
+        body.filter?.errorText
+          ? Promise.reject(errorTextRefusal())
+          : Promise.resolve(value);
+      mocks.histogram.mockImplementation(answer(histogram));
+      mocks.search.mockImplementation(
+        answer(new api.SearchResponse({ events: [event("e1", "Crm", "s1")] })),
+      );
+      mocks.errorGroups.mockImplementation(
+        answer(
+          new api.FailedErrorGroups({ groups: [], total: 0, truncated: false }),
+        ),
+      );
+      if (restored) {
+        sessionStorage.setItem(
+          "nimbus.failed.filters",
+          JSON.stringify({
+            endpointId: ["Crm"],
+            sessionId: "s1",
+            errorText: "Jane",
+          }),
+        );
+      }
+      renderPage(
+        restored
+          ? "/Failed"
+          : `/Failed?endpointId=Crm&sessionId=s1&errorText=Jane&view=${view}`,
+      );
+
+      await screen.findByText(/requires PiiReader/);
+      const alerts = screen.getAllByRole("alert");
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0].textContent).toContain("on the Access Control page");
+      expect(
+        within(alerts[0]).queryByRole("button", { name: "Retry" }),
+      ).toBeNull();
+      expect(
+        (screen.getByLabelText("Search failures") as HTMLInputElement).value,
+      ).toContain("Jane");
+
+      fireEvent.click(
+        within(alerts[0]).getByRole("button", { name: "Clear error text" }),
+      );
+
+      await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+      const chart = mocks.histogram.mock.calls.at(
+        -1,
+      )![0] as api.FailedHistogramRequest;
+      expect(chart.filter?.errorText).toBeUndefined();
+      expect(chart.filter?.sessionId).toBe("s1");
+      expect(chart.filter?.endpointIds).toEqual(["Crm"]);
+      expect(
+        screen.getByRole("region", { name: "Failures over time" }),
+      ).toBeTruthy();
+      if (view === "list") {
+        await waitFor(() => expect(listItems()).toHaveLength(1));
+      } else {
+        expect(
+          screen
+            .getByRole("tab", { name: "Group by error" })
+            .getAttribute("aria-selected"),
+        ).toBe("true");
+      }
+    },
+  );
+
+  it.each([
+    ["a changed session", "session:s2", false],
+    ["a changed session after a refused error text", "session:s2 Jane", true],
+  ])(
+    "never shows the groups of an earlier filter while those of %s load",
+    async (_name, query, refused) => {
+      const groupsOf = (name: string) =>
+        new api.FailedErrorGroups({
+          total: 1,
+          truncated: false,
+          groups: [
+            new api.FailedErrorGroup({
+              errorCategory: name,
+              count: 1,
+              endpoints: ["Crm"],
+              eventTypes: ["OrderPlaced"],
+              latestOccurrence: moment("2026-09-25T10:00:00Z"),
+              exampleErrorText: name,
+              subGroups: [],
+            }),
+          ],
+        });
+      let deliver: (groups: api.FailedErrorGroups) => void = () => undefined;
+      const delayed = new Promise<api.FailedErrorGroups>((resolve) => {
+        deliver = resolve;
+      });
+      mocks.errorGroups.mockImplementation((body) => {
+        if (body.filter?.errorText) return Promise.reject(errorTextRefusal());
+        return body.filter?.sessionId === "s1"
+          ? Promise.resolve(groupsOf("EarlierException"))
+          : delayed;
+      });
+      renderPage("/Failed?view=error&sessionId=s1");
+      await screen.findAllByText(/EarlierException/);
+
+      const box = screen.getByLabelText("Search failures");
+      fireEvent.change(box, { target: { value: query } });
+      fireEvent.keyDown(box, { key: "Enter" });
+      if (refused) {
+        fireEvent.click(
+          await screen.findByRole("button", { name: "Clear error text" }),
+        );
+      }
+
+      await waitFor(() =>
+        expect(mocks.errorGroups).toHaveBeenCalledTimes(refused ? 3 : 2),
+      );
+      expect(screen.queryByText(/EarlierException/)).toBeNull();
+      expect(screen.queryByText("No failures to group")).toBeNull();
+      expect(screen.getByLabelText("Loading error groups")).toBeTruthy();
+
+      deliver(groupsOf("CurrentException"));
+      expect(
+        (await screen.findAllByText(/CurrentException/)).length,
+      ).toBeGreaterThan(0);
+    },
+  );
+
+  // A group with one failure, so its Skip and Report buttons are enabled.
+  const groupWith = (name: string, eventId: string) => {
+    const summary = {
+      count: 1,
+      endpoints: ["Crm"],
+      eventTypes: ["OrderPlaced"],
+      latestOccurrence: moment("2026-09-25T10:00:00Z"),
+      exampleErrorText: name,
+    };
+    return new api.FailedErrorGroups({
+      total: 1,
+      truncated: false,
+      groups: [
+        new api.FailedErrorGroup({
+          ...summary,
+          errorCategory: name,
+          subGroups: [
+            new api.FailedErrorSubGroup({
+              ...summary,
+              normalizedPattern: name,
+              events: [
+                new api.FailedEventRef({
+                  eventId,
+                  lastMessageId: `m-${eventId}`,
+                  endpointId: "Crm",
+                  sessionId: "s1",
+                  eventTypeId: "OrderPlaced",
+                }),
+              ],
+            }),
+          ],
+        }),
+      ],
+    });
+  };
+  const searchFor = (query: string) => {
+    const box = screen.getByLabelText("Search failures");
+    fireEvent.change(box, { target: { value: query } });
+    fireEvent.keyDown(box, { key: "Enter" });
+  };
+
+  it("drops the earlier rows when only the chart has refused the error text yet", async () => {
+    mocks.histogram.mockImplementation((body) =>
+      body.filter?.errorText
+        ? Promise.reject(errorTextRefusal())
+        : Promise.resolve(histogram),
+    );
+    mocks.search.mockImplementation((body) =>
+      body.filter?.sessionId === "s1"
+        ? Promise.resolve(
+            new api.SearchResponse({ events: [event("e1", "Crm", "s1")] }),
+          )
+        : new Promise(() => undefined),
+    );
+    renderPage("/Failed?sessionId=s1");
+    await waitFor(() => expect(listItems()).toHaveLength(1));
+    fireEvent.click(within(listItems()[0]).getByRole("checkbox"));
+    expect(screen.getByText(/1 selected/)).toBeTruthy();
+
+    searchFor("session:s2 Jane");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Clear error text" }),
+    );
+
+    await waitFor(() => expect(mocks.search).toHaveBeenCalledTimes(3));
+    // Only the toolbar's bulk button is left, and nothing is selected for it.
+    const resubmits = screen.getAllByRole("button", { name: "Resubmit" });
+    expect(resubmits).toHaveLength(1);
+    expect((resubmits[0] as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText(/1 selected/)).toBeNull();
+    expect(screen.queryByText("No failures match")).toBeNull();
+  });
+
+  it.each([
+    ["drops the groups of an earlier window", "10:06:00", false],
+    ["keeps the groups in place within the same window", "10:04:30", true],
+  ])("%s while a refresh loads", async (_name, time, kept) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-09-25T10:04:00Z"));
+      mocks.errorGroups.mockResolvedValueOnce(
+        groupWith("EarlierException", "e1"),
+      );
+      mocks.errorGroups.mockReturnValue(new Promise(() => undefined));
+      renderPage("/Failed?view=error&period=1h");
+      await screen.findAllByText(/EarlierException/);
+
+      vi.setSystemTime(new Date(`2026-09-25T${time}Z`));
+      fireEvent.click(screen.getByRole("button", { name: "Refresh failures" }));
+
+      await waitFor(() => expect(mocks.errorGroups).toHaveBeenCalledTimes(2));
+      const [first, second] = mocks.errorGroups.mock.calls.map((c) =>
+        c[0].filter.updatedAtTo.toISOString(),
+      );
+      expect(first === second).toBe(kept);
+      expect(screen.queryAllByText(/EarlierException/).length > 0).toBe(kept);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["Skip", "Report"])(
+    "closes a pending %s of a group when Back changes the search",
+    async (action) => {
+      mocks.errorGroups.mockImplementation((body) =>
+        Promise.resolve(
+          body.filter?.sessionId === "s2"
+            ? groupWith("LaterException", "e2")
+            : groupWith("EarlierException", "e1"),
+        ),
+      );
+      let goBack: () => void = () => undefined;
+      const Back = () => {
+        const navigate = useNavigate();
+        goBack = () => void navigate(-1);
+        return null;
+      };
+      render(
+        <ToastProvider>
+          <MemoryRouter
+            initialEntries={[
+              "/Failed?view=error&sessionId=s1",
+              "/Failed?view=error&sessionId=s2",
+            ]}
+            initialIndex={1}
+          >
+            <Back />
+            <FailedMessages />
+          </MemoryRouter>
+        </ToastProvider>,
+      );
+      await screen.findAllByText(/LaterException/);
+      fireEvent.click(
+        screen.getAllByRole("button", { name: new RegExp(`^${action}`) })[0],
+      );
+      expect(screen.getByRole("dialog")).toBeTruthy();
+
+      act(() => goBack());
+
+      await screen.findAllByText(/EarlierException/);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    },
+  );
+
+  it.each([
+    ["a changed session", "session:s2", false],
+    ["a changed session after a refused error text", "session:s2 Jane", true],
+  ])(
+    "does not restore a rejected Resubmit into the list of %s",
+    async (_name, query, refused) => {
+      mocks.histogram.mockImplementation((body) =>
+        body.filter?.errorText
+          ? Promise.reject(errorTextRefusal())
+          : Promise.resolve(histogram),
+      );
+      let answered = false;
+      mocks.search.mockImplementation((body) => {
+        if (body.filter?.errorText || answered)
+          return new Promise(() => undefined);
+        const later = body.filter?.sessionId === "s2";
+        answered = later;
+        return Promise.resolve(
+          new api.SearchResponse({
+            events: [
+              later ? event("e2", "Crm", "s2") : event("e1", "Crm", "s1"),
+            ],
+          }),
+        );
+      });
+      let rejectResubmit: (reason: Error) => void = () => undefined;
+      mocks.resubmit.mockReturnValue(
+        new Promise((_resolve, reject) => {
+          rejectResubmit = reject;
+        }),
+      );
+      // An empty list shows no list element at all.
+      const rowResubmits = () => {
+        const list = screen.queryByRole("list", { name: "Failures" });
+        return list
+          ? within(list).queryAllByRole("button", { name: "Resubmit" })
+          : [];
+      };
+      renderPage("/Failed?sessionId=s1");
+      await waitFor(() => expect(rowResubmits()).toHaveLength(1));
+      fireEvent.click(rowResubmits()[0]);
+      await waitFor(() => expect(rowResubmits()).toHaveLength(0));
+
+      searchFor(query);
+      if (refused) {
+        fireEvent.click(
+          await screen.findByRole("button", { name: "Clear error text" }),
+        );
+      }
+      await waitFor(() => expect(rowResubmits()).toHaveLength(1));
+      const loads = mocks.search.mock.calls.length;
+      rejectResubmit(new Error("Storage offline"));
+
+      // The rejection reloads the list; that load is still pending here.
+      await waitFor(() =>
+        expect(mocks.search).toHaveBeenCalledTimes(loads + 1),
+      );
+      expect(rowResubmits()).toHaveLength(1);
+    },
+  );
+
+  it.each(["Skip", "Report"])(
+    "closes a pending %s of a group when a refresh moves the window",
+    async (action) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date("2026-09-25T10:04:00Z"));
+        mocks.errorGroups
+          .mockResolvedValueOnce(groupWith("EarlierException", "e1"))
+          .mockResolvedValueOnce(groupWith("LaterException", "e2"));
+        renderPage("/Failed?view=error&period=1h");
+        await screen.findAllByText(/EarlierException/);
+        const refresh = screen.getByRole("button", {
+          name: "Refresh failures",
+        });
+        fireEvent.click(
+          screen.getAllByRole("button", { name: new RegExp(`^${action}`) })[0],
+        );
+        expect(screen.getByRole("dialog")).toBeTruthy();
+
+        vi.setSystemTime(new Date("2026-09-25T10:06:00Z"));
+        fireEvent.click(refresh);
+
+        await screen.findAllByText(/LaterException/);
+        expect(screen.queryByRole("dialog")).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("stops showing Refreshing once a grouping is left while it loads", async () => {
+    mocks.errorGroups.mockReturnValue(new Promise(() => undefined));
+    renderPage("/Failed?view=error");
+    await waitFor(() => expect(mocks.errorGroups).toHaveBeenCalledTimes(1));
+    const button = () =>
+      screen.getByRole("button", { name: "Refresh failures" }).textContent;
+    expect(button()).toBe("Refreshing…");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Failures" }));
+
+    await waitFor(() => expect(listItems()).toHaveLength(3));
+    await waitFor(() => expect(button()).toBe("Refresh"));
+  });
+
+  it("shows no status counts of an earlier filter next to a refused error text search", async () => {
+    mocks.histogram.mockImplementation((body) =>
+      body.filter?.errorText
+        ? Promise.reject(errorTextRefusal())
+        : Promise.resolve(histogram),
+    );
+    mocks.search.mockImplementation((body) =>
+      body.filter?.errorText
+        ? Promise.reject(errorTextRefusal())
+        : Promise.resolve(new api.SearchResponse({ events: [] })),
+    );
+    renderPage("/Failed?sessionId=s1");
+    fireEvent.click(await screen.findByRole("button", { name: /^Status/ }));
+    const failedOption = () =>
+      screen.getByRole("checkbox", { name: /^Failed/ }).closest("label")
+        ?.textContent;
+    await waitFor(() => expect(failedOption()).toMatch(/^Failed\d+$/));
+
+    const box = screen.getByLabelText("Search failures");
+    fireEvent.change(box, { target: { value: "session:s2 Jane" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+
+    await screen.findByRole("button", { name: "Clear error text" });
+    if (!screen.queryByRole("checkbox", { name: /^Failed/ }))
+      fireEvent.click(screen.getByRole("button", { name: /^Status/ }));
+    expect(failedOption()).toBe("Failed");
+  });
+
+  it("keeps the generic text for a response that is not the refusal", async () => {
+    mocks.search.mockRejectedValueOnce(
+      new api.SwaggerException(
+        "Bad Gateway",
+        502,
+        "<html>proxy-host-17 upstream refused</html>",
+        {},
+        null,
+      ),
+    );
+    mocks.histogram.mockRejectedValueOnce(
+      new api.SwaggerException(
+        "Server Error",
+        500,
+        JSON.stringify({ status: 500, detail: "internal detail" }),
+        {},
+        null,
+      ),
+    );
+    renderPage();
+
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+    const text = screen
+      .getAllByRole("alert")
+      .map((a) => a.textContent)
+      .join(" ");
+    expect(text).toContain("Bad Gateway");
+    expect(text).toContain("Server Error");
+    expect(text).not.toContain("proxy-host-17");
+    expect(text).not.toContain("internal detail");
+  });
+
+  it("shows any other 403 on the chart and the list, with Retry", async () => {
+    const forbidden = () =>
+      new api.SwaggerException(
+        "Forbidden",
+        403,
+        "",
+        {},
+        api.ProblemDetails.fromJS({ status: 403, title: "Forbidden" }),
+      );
+    mocks.histogram.mockRejectedValueOnce(forbidden());
+    mocks.search.mockRejectedValueOnce(forbidden());
+    renderPage("/Failed?errorText=503");
+
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+    for (const alert of screen.getAllByRole("alert")) {
+      expect(alert.textContent).toContain("Forbidden");
+      expect(within(alert).getByRole("button", { name: "Retry" })).toBeTruthy();
+    }
+    expect(
+      screen.queryByRole("button", { name: "Clear error text" }),
+    ).toBeNull();
   });
 
   it("requires confirmation before skipping a failure and runs it on confirm", async () => {

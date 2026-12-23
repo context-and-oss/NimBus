@@ -222,6 +222,14 @@ public partial class Startup
                         await previous(ctx).ConfigureAwait(false);
                     }
                 };
+
+                // The handler's own default, "/", requires a session, so it would challenge at once
+                // and Entra could sign the person straight in again. A configured value wins, "/"
+                // included, so ask the configuration: the option can't tell the two apart.
+                if (string.IsNullOrWhiteSpace(Configuration["AzureAd:SignedOutRedirectUri"]))
+                {
+                    options.SignedOutRedirectUri = SignedOutPage.Path;
+                }
             });
         }
 

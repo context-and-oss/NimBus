@@ -1,6 +1,7 @@
 using Newtonsoft.Json.Linq;
 using NimBus.MessageStore;
 using NimBus.MessageStore.Abstractions;
+using NimBus.WebApp.Services;
 
 namespace NimBus.WebApp.Mcp.Access;
 
@@ -93,8 +94,11 @@ public sealed class McpActivityService
         _time = time;
     }
 
-    /// <summary>The activity in the last <paramref name="hours"/>.</summary>
-    public async Task<McpActivity> GetAsync(int hours)
+    /// <summary>
+    /// The activity in the last <paramref name="hours"/>. The reason of an action whose audit data
+    /// can hold message content is null unless <paramref name="canReadPii"/>.
+    /// </summary>
+    public async Task<McpActivity> GetAsync(int hours, bool canReadPii = false)
     {
         var from = _time.GetUtcNow().UtcDateTime.AddHours(-hours);
         var items = new List<McpActivityItem>();
@@ -105,13 +109,13 @@ public sealed class McpActivityService
             var result = await _store.SearchAudits(new AuditFilter { AuditType = type, CreatedAtFrom = from }, null, RowCap).ConfigureAwait(false);
             var rows = result.Audits.ToList();
             capped |= rows.Count >= RowCap || result.ContinuationToken is not null;
-            items.AddRange(rows.Select(Project).OfType<McpActivityItem>());
+            items.AddRange(rows.Select(r => Project(r, canReadPii)).OfType<McpActivityItem>());
         }
 
         return new McpActivity(hours, items.OrderByDescending(i => i.AtUtc).ToList(), capped);
     }
 
-    private static McpActivityItem? Project(AuditSearchItem row)
+    private static McpActivityItem? Project(AuditSearchItem row, bool canReadPii)
     {
         var audit = row.Audit;
         var data = Parse(audit.Data);
@@ -141,10 +145,11 @@ public sealed class McpActivityService
                 data?.Value<string>("reason"), data?.Value<string>("tool")) { AgentKeyId = agentKeyId };
         }
 
+        var showReason = canReadPii || !AuditDataPolicy.CanHoldMessageContent(audit.AuditType);
         return audit.AccessDenied
             ? new McpActivityItem(at, RefusedKind, audit.AuditType, endpoint, eventId, audit.AuditorName, clientId, "role", Verb(audit.AuditType)) { AgentKeyId = agentKeyId }
             : new McpActivityItem(at, ActionKind, audit.AuditType, endpoint, eventId, audit.AuditorName, clientId,
-                data?.Value<string>("reason"), data?.Value<string>("ticketId")) { AgentKeyId = agentKeyId };
+                showReason ? data?.Value<string>("reason") : null, data?.Value<string>("ticketId")) { AgentKeyId = agentKeyId };
     }
 
     private static string Verb(MessageAuditType type) => type switch

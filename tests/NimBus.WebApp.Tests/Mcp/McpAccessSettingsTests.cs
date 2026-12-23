@@ -718,6 +718,40 @@ public class McpAccessSettingsTests
         Assert.AreEqual("unsubscribe_endpoint_alerts", activity.Refusals.Single().Detail);
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Activity_shows_the_reason_of_a_handoff_or_an_edit_only_to_a_PiiReader(bool piiReader)
+    {
+        var store = new InMemoryMessageStore();
+        const string caller = "\"clientId\":\"c1\",\"agentKeyId\":\"k1\",\"ticketId\":\"T-1\"";
+        await store.StoreMessageAudit("evt-1", Audit(MessageAuditType.FailHandoff, $$"""{"channel":"Mcp","reason":"the error text",{{caller}}}"""), "CrmEndpoint");
+        await store.StoreMessageAudit("evt-2", Audit(MessageAuditType.CompleteHandoff, $$"""{"channel":"Mcp","reason":"the note",{{caller}}}"""), "CrmEndpoint");
+        await store.StoreMessageAudit("evt-3", Audit(MessageAuditType.Resubmit, $$"""{"channel":"Mcp","reason":"ERP back",{{caller}}}"""), "CrmEndpoint");
+        await store.StoreMessageAudit("evt-4", Audit(MessageAuditType.FailHandoff, """{"channel":"Mcp","reason":"refused text"}""", denied: true), "CrmEndpoint");
+        await store.StoreMessageAudit("evt-5", Audit(MessageAuditType.ResubmitWithChanges, $$"""{"channel":"Mcp","reason":"the edit",{{caller}}}"""), "CrmEndpoint");
+        using var host = await CreateApiHostAsync(store, new RecordingAudit(), owner: true, piiReader);
+
+        using var response = await host.GetTestClient().GetAsync("/api/v1/admin/mcp/activity?hours=24");
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        var items = JsonNode.Parse(await response.Content.ReadAsStringAsync())!["items"]!.AsArray().ToDictionary(i => i!["eventId"]!.GetValue<string>(), i => i!);
+        Assert.AreEqual(piiReader ? "the error text" : null, items["evt-1"]["reason"]?.GetValue<string>());
+        Assert.AreEqual(piiReader ? "the note" : null, items["evt-2"]["reason"]?.GetValue<string>());
+        Assert.AreEqual(piiReader ? "the edit" : null, items["evt-5"]["reason"]?.GetValue<string>());
+        Assert.AreEqual("ERP back", items["evt-3"]["reason"]?.GetValue<string>(), "A resubmit's reason stays.");
+        Assert.AreEqual("role", items["evt-4"]["reason"]?.GetValue<string>(), "A refusal shows its fixed reason.");
+        foreach (var id in new[] { "evt-1", "evt-2", "evt-3", "evt-5" })
+        {
+            Assert.AreEqual("action", items[id]["kind"]!.GetValue<string>());
+            Assert.AreEqual("CrmEndpoint", items[id]["endpointId"]!.GetValue<string>());
+            Assert.AreEqual("Agent Operator", items[id]["auditor"]!.GetValue<string>());
+            Assert.AreEqual("c1", items[id]["clientId"]!.GetValue<string>());
+            Assert.AreEqual("k1", items[id]["agentKeyId"]!.GetValue<string>());
+            Assert.AreEqual("T-1", items[id]["detail"]!.GetValue<string>());
+        }
+    }
+
     private static MessageAuditEntity Audit(MessageAuditType type, string data, bool denied = false) => new()
     {
         AuditorName = "Agent Operator",
@@ -768,7 +802,7 @@ public class McpAccessSettingsTests
         return client.SendAsync(request);
     }
 
-    private static async Task<IHost> CreateApiHostAsync(InMemoryMessageStore store, RecordingAudit audit, bool owner)
+    private static async Task<IHost> CreateApiHostAsync(InMemoryMessageStore store, RecordingAudit audit, bool owner, bool piiReader = false)
     {
         var builder = new HostBuilder().ConfigureWebHost(web => web.UseTestServer().ConfigureServices(services =>
         {
@@ -783,7 +817,7 @@ public class McpAccessSettingsTests
             services.AddSingleton<IPlatform>(new TestCatalog());
             services.AddSingleton(TimeProvider.System);
             services.AddSingleton<IAuditLogService>(audit);
-            services.AddSingleton<IEndpointAuthorizationService>(new OwnerAuthorization(owner));
+            services.AddSingleton<IEndpointAuthorizationService>(new OwnerAuthorization(owner, piiReader));
             services.AddSingleton(new McpOperatorRuntime(McpAuthenticationMode.Disabled, new McpOperatorOptions()));
             services.AddScoped<McpAccessSettingsService>();
             services.AddScoped<McpActivityService>();
@@ -841,10 +875,10 @@ public class McpAccessSettingsTests
 
     private sealed class PayrollEndpoint : CoreEndpoint { }
 
-    private sealed class OwnerAuthorization(bool owner) : IEndpointAuthorizationService
+    private sealed class OwnerAuthorization(bool owner, bool piiReader) : IEndpointAuthorizationService
     {
         public Task<bool> HasRoleAsync(AccessRole required, string? endpointId = null) => Task.FromResult(owner);
-        public Task<bool> CanReadPiiAsync() => Task.FromResult(false);
+        public Task<bool> CanReadPiiAsync() => Task.FromResult(piiReader);
         public Task<CurrentUserAccess> GetCurrentUserAccessAsync() => Task.FromResult(new CurrentUserAccess());
         public string? GetCurrentUserName() => "owner@example.com";
     }

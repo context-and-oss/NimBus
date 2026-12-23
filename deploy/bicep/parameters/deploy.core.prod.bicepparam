@@ -10,6 +10,10 @@ using '../deploy.core.bicep'
 param solutionId = 'nimbus'
 param environment = 'prod'
 
+// Optional: the WebApp's Environment app setting, when it differs from the environment above.
+// The alert default follows it too. Keep the same value in the core and the WebApp parameters.
+// param environmentSetting = 'prod'
+
 // Endpoint id of the central resolver. Must match the compiled-in constant
 // (src/NimBus.Core/Constants.cs: ResolverId = 'Resolver').
 param resolverId = 'Resolver'
@@ -38,7 +42,7 @@ param resolverFlexMaximumInstanceCount = 100 // FlexConsumption: 1-1000
 // param resolverMaxInstances = 4            // ElasticPremium: 0 = no per-app cap, max 10
 
 // Azure Monitor and secrets (docs/deployment.md, docs/slos.md). The defaults create a Log
-// Analytics workspace with 'audit' diagnostic settings, turn the platform alerts on outside dev,
+// Analytics workspace with 'audit' diagnostic settings, turn the platform alerts on unless the environment setting is dev,
 // and keep the deployment secrets in kv-{solutionId}-{environment}. Pass the same values to
 // deploy.webapp.bicep.
 // param monitorDiagnostics = 'audit'                  // off | audit | all

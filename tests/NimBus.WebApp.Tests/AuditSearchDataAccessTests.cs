@@ -18,7 +18,8 @@ namespace NimBus.WebApp.Tests;
 /// <summary>
 /// Security review M2: an endpoint-scoped audit search is open to endpoint Readers, but a
 /// row's Data (search terms, alert-rule targets, access-list entries) is returned only to
-/// callers who are Owner on that endpoint.
+/// callers who are Owner on that endpoint, and for an audit type whose Data can hold message
+/// content only when they are PiiReader too.
 /// </summary>
 [TestClass]
 public class AuditSearchDataAccessTests
@@ -123,18 +124,22 @@ public class AuditSearchDataAccessTests
     }
 
     [TestMethod]
-    public async Task Endpoint_owner_gets_data_as_stored()
+    public async Task Endpoint_owner_with_PiiReader_gets_data_as_stored()
     {
-        var response = Ok(await Sut(Roles.OnEndpoint(Orders, AccessRole.Owner)).PostAuditsSearchAsync(Scoped()));
+        var roles = Roles.OnEndpoint(Orders, AccessRole.Owner);
+        roles.Pii = true;
 
-        AssertDataAsStored(response, 3);
+        AssertDataAsStored(Ok(await Sut(roles).PostAuditsSearchAsync(Scoped())), 3);
     }
 
     [TestMethod]
-    public async Task Site_owner_gets_data_as_stored_in_scoped_and_unscoped_search()
+    public async Task Site_owner_with_PiiReader_gets_data_as_stored_in_scoped_and_unscoped_search()
     {
-        AssertDataAsStored(Ok(await Sut(Roles.Site(AccessRole.Owner)).PostAuditsSearchAsync(Scoped())), 3);
-        AssertDataAsStored(Ok(await Sut(Roles.Site(AccessRole.Owner)).PostAuditsSearchAsync(new AuditSearchRequest())), 4);
+        var roles = Roles.Site(AccessRole.Owner);
+        roles.Pii = true;
+
+        AssertDataAsStored(Ok(await Sut(roles).PostAuditsSearchAsync(Scoped())), 3);
+        AssertDataAsStored(Ok(await Sut(roles).PostAuditsSearchAsync(new AuditSearchRequest())), 4);
     }
 
     private static void AssertDataAsStored(AuditSearchResponse response, int expected)

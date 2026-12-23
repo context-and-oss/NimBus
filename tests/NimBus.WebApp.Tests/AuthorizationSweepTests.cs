@@ -93,6 +93,10 @@ public class AuthorizationSweepTests
         // token carried in the URL fragment, which the server never sees (Startup.Configure).
         new("*", "Monitor"),
 
+        // Where an Entra sign-out lands: a constant page with a link to the start page. Any other
+        // page would start a new sign-in (SignedOutPage, SignInModeTests).
+        new("GET", "/signed-out"),
+
         // NimBus Identity's sign-in pages: a person must reach them before having a session.
         // AccountController carries a class-level [AllowAnonymous].
         new("GET", "account/login"),

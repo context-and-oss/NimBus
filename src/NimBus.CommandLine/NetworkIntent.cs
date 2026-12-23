@@ -42,8 +42,8 @@ internal static class NetworkIntent
     public const int MaxTagValueLength = 256;
 
     private const string PrivateEndpointSubnetTag = "nimbus-network-pe-subnet";
-    private const string ResolverSubnetTag = "nimbus-network-resolver-subnet";
-    private const string WebAppSubnetTag = "nimbus-network-webapp-subnet";
+    public const string ResolverSubnetTag = "nimbus-network-resolver-subnet";
+    public const string WebAppSubnetTag = "nimbus-network-webapp-subnet";
     private const string DnsModeTag = "nimbus-network-dns";
     private const string DnsZoneScopeTag = "nimbus-network-dns-zone-scope";
     private const string DnsLinkVnetTagPrefix = "nimbus-network-dns-link-vnet-";
@@ -142,6 +142,18 @@ internal static class NetworkIntent
             MonitorPrivateLink: NetworkSelection.ParseMonitorPrivateLinkOption(Get(lookup, MonitorTag)));
 
         return new StoredNetwork(state, network, namespaceName, cleanupPending);
+    }
+
+    /// <summary>
+    /// The app subnets the resource group records, each null when its tag is missing. Read without
+    /// the mode tag, so a record that lost that tag still tells which subnets the apps are in.
+    /// </summary>
+    public static (string? ResolverSubnetId, string? WebAppSubnetId) RecordedAppSubnets(IReadOnlyDictionary<string, string> tags)
+    {
+        ArgumentNullException.ThrowIfNull(tags);
+
+        var lookup = new Dictionary<string, string>(tags, StringComparer.OrdinalIgnoreCase);
+        return (Get(lookup, ResolverSubnetTag), Get(lookup, WebAppSubnetTag));
     }
 
     /// <summary>

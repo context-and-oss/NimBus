@@ -25,7 +25,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   // and logs nothing useful: collecting it instead hid a broker-side failure for ten nights.
   for (const resource of ['servicebus-emulator', 'provisioner', 'crm-api', 'erp-api', 'crm-adapter',
     'erp-adapter', 'resolver', 'nimbus-ops', 'dataplatform-adapter', 'agent-zone', 'enrichment-agent',
-    'hub-nordic', 'hub-dach', 'hub-unrouted']) {
+    'hub-nordic', 'hub-dach', 'hub-unrouted', 'order-process']) {
     let output;
     try {
       output = execFileSync(process.platform === 'win32' ? 'aspire.exe' : 'aspire',

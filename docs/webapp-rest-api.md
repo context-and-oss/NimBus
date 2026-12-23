@@ -16,7 +16,7 @@ are still on the roadmap.
 - **Spec version:** `1.0.0` — see [Versioning + stability](#versioning--stability) below.
 - **Route prefix:** every operation lives under `/api/v1/…`, the only prefix. The unversioned `/api/…` routes were removed in NimBus 6.0.0.
 - **Surface size:** 169 operations on 151 paths, across 22 tags (Admin, Event, Endpoint, AccessControl, Agent, AgentKeys, AlertRules, Approvals, Cost, DashboardTokens, McpAccess, Metrics, Monitor, MonitorFeed, EventType, Failed, Simulation, StorageHook, Application, Message, Audit, Heartbeat).
-- **Auth:** ASP.NET Identity cookie *and/or* Microsoft Entra ID (interactive browser flow + bearer-token flow). Effectively all `/api/…` endpoints require an authenticated principal. Four are reachable without one by design: `GET /api/v1/app/stats` (a liveness shape that discloses nothing to an anonymous caller — see [Application](#application)) and the three `POST /api/v1/storagehook/…` hooks (gated by a shared webhook key rather than a principal — see [StorageHook](#storagehook)). With NimBus Identity on, the WebApp also serves `GET /api/v1/auth/me` and `POST /api/v1/auth/logout`, which come from that extension and are not in the spec — see [Authentication](authentication.md). The agent API (`/api/v1/agent/*`) also accepts an agent API key in `X-NimBus-Agent-Key`, which admits nothing else — see [Agent API keys](authentication.md#agent-api-keys). Beyond `/api/…`, `/health`, `/alive` and `/ready` are anonymous.
+- **Auth:** ASP.NET Identity cookie or Microsoft Entra ID (interactive browser flow; [a bearer token is not accepted yet](#4-external--entra-id-bearer-token)). Effectively all `/api/…` endpoints require an authenticated principal. Four are reachable without one by design: `GET /api/v1/app/stats` (a liveness shape that discloses nothing to an anonymous caller — see [Application](#application)) and the three `POST /api/v1/storagehook/…` hooks (gated by a shared webhook key rather than a principal — see [StorageHook](#storagehook)). With NimBus Identity on, the WebApp also serves `GET /api/v1/auth/me` and `POST /api/v1/auth/logout`, which come from that extension and are not in the spec — see [Authentication](authentication.md). The agent API (`/api/v1/agent/*`) also accepts an agent API key in `X-NimBus-Agent-Key`, which admits nothing else — see [Agent API keys](authentication.md#agent-api-keys). Beyond `/api/…`, `/health`, `/alive` and `/ready` are anonymous.
 - **Schema generation:** NSwag reads `api-spec.yaml` pre-build and emits server contracts (`Controllers/ApiContract.g.cs`) plus a TypeScript client (`ClientApp/src/api-client/index.ts`) — see [Code generation](#code-generation).
 
 ## Audience
@@ -25,19 +25,19 @@ Two distinct audiences share the same surface:
 
 1. **Operators driving the WebApp SPA.** The React app under
    `src/NimBus.WebApp/ClientApp/` calls every endpoint here, authenticated by
-   the same cookie or bearer token the user signs in with.
+   the cookie the user's sign-in gives.
 
 2. **External HTTP callers.** CI scripts, partner automation, internal tools
-   reaching across service boundaries. Today external use works *server-to-server*
-   with an Entra ID access token; see [Calling from outside the SPA](#calling-from-outside-the-spa)
-   for the supported shape and [What's not external-ready yet](#whats-not-external-ready-yet)
-   for the rough edges.
+   reaching across service boundaries. Without a browser session, they can authenticate on the routes
+   that take a key or token of their own; an Entra ID access token is not accepted yet. See
+   [Calling from outside the SPA](#calling-from-outside-the-spa) and
+   [What's not external-ready yet](#whats-not-external-ready-yet).
 
 ## Authentication
 
 Authentication is configured in
 [`src/NimBus.WebApp/Startup.Security.cs`](../src/NimBus.WebApp/Startup.Security.cs). Which
-branch runs depends on configuration; the four supported shapes are:
+branch runs depends on configuration. There are four shapes, and not all of them work yet:
 
 ### 1. Operator — Identity cookie
 
@@ -58,18 +58,31 @@ authenticated browsers carry the standard ASP.NET cookie.
 
 ### 3. Dual — Identity *and* Entra ID
 
-Both schemes registered concurrently. A policy scheme
-named `"Az"` inspects each request and forwards to the right handler:
+Both schemes are registered, but the password scheme is the default, so only a password session is
+accepted. The limit described under
+[the auth providers](authentication.md#the-three-auth-providers) applies.
 
-- Request carries `Authorization: Bearer …` → JWT bearer.
-- Request carries the `NimBus.Identity` cookie → ASP.NET Identity scheme.
-- Otherwise → OpenID Connect challenge.
+A policy scheme named `"Az"` is registered to forward each request to the JWT bearer, Identity or
+OpenID Connect handler. It is not the default scheme, so the REST API does not use it yet.
 
 ### 4. External — Entra ID bearer token
 
-External callers use the JWT bearer arm of the same scheme. Acquire an Entra
+> **Not accepted yet.** With Entra ID sign-in configured, a protected request that relies only on an
+> Entra ID bearer token gets 401, because the interactive sign-in scheme is the default one. This holds
+> with Entra ID alone and with both modes configured. The examples in this guide that send
+> `Authorization: Bearer` show the intended use and get 401 today.
+
+What works today on protected routes:
+
+- the web UI's session;
+- an [agent API key](authentication.md#agent-api-keys), on the agent routes (`/api/v1/agent/*`);
+- a [dashboard token](authentication.md#dashboard-tokens), on the Monitor feed (`/api/v1/monitor/feed/*`).
+
+For the MCP server, see [its own guide](mcp-server.md).
+
+This is the intended shape, for when bearer tokens are accepted. The caller acquires an Entra
 ID access token via the OAuth 2.0 client-credentials flow (or on-behalf-of for
-delegated automation), then attach it to every request:
+delegated automation), then attaches it to every request:
 
 ```http
 GET /api/v1/endpoint/status/count HTTP/1.1
@@ -92,8 +105,8 @@ production.
 
 ## Calling from outside the SPA
 
-The supported external shape today is server-to-server with an Entra ID bearer
-token. A minimal `curl`:
+The REST API [does not accept an Entra ID bearer token yet](#4-external--entra-id-bearer-token): the
+call below is answered 401. It shows the intended server-to-server shape:
 
 ```bash
 TOKEN=$(curl -s -X POST \
@@ -310,12 +323,8 @@ status monitors keep working, but its **payload is authenticated-only** (GH#93):
 environment name, exact platform version and backend topology would otherwise let
 an unauthenticated scanner fingerprint the deployment.
 
-Authenticated — the full shape:
-
-```bash
-curl -H "Authorization: Bearer $TOKEN" \
-     https://nimbus.example.com/api/v1/app/stats
-```
+Signed in with the web UI's session — the full shape. A request with only an Entra ID bearer token gets
+the anonymous shape today.
 
 ```json
 {
@@ -424,13 +433,23 @@ event types, IDs, From/To, error text, UpdatedAt range):
   - Each group has a `groupKey` and a `label`; `errorCategory` holds the label too.
   - `analysisAvailable` is false when agents can't record new classifications.
 
-Naming an endpoint the caller cannot read returns 403. See
+Naming an endpoint the caller cannot read returns 403.
+
+A non-blank `errorText` requires **PiiReader** on all three operations, whatever the endpoints
+searched and whatever the caller's role on them. Without it the answer is 403 with `code`
+`ErrorTextSearchRequiresPiiReader`. A blank `errorText` counts as absent, and every other filter
+works without PiiReader. The audit row of a search records the SHA-256 of the term as
+`errorTextHash`, never the term. See
 [Failed messages page](webapp-failed-messages.md).
 
 ### Audit
 
 Search the per-event audit trail (`/api/v1/audits/search`). Same pagination
-shape as Message.
+shape as Message. A row's `data` is returned to Owners only; for `completeHandoff`,
+`failHandoff`, `resubmitWithChanges`, `compose` and `searchEvents`, whose data can hold
+message content, the Owner needs [PII Reader](authentication.md#authorization-storage-backed-roles)
+as well. `GET /api/v1/admin/mcp/activity` can show three of them, `completeHandoff`,
+`failHandoff` and `resubmitWithChanges`, and returns their `reason` under the same rule.
 
 ### Metrics
 
@@ -611,7 +630,8 @@ Production hosts do not expose `/swagger` anonymously.
 
 By default the WebApp answers no cross-origin requests, so browser code on
 another origin cannot call the API. Server-to-server callers are not affected
-by CORS at all: call `https://<your-nimbus-host>/api/v1/…` with a bearer token.
+by CORS at all: call `https://<your-nimbus-host>/api/v1/…` with a credential that
+[works today](#4-external--entra-id-bearer-token).
 
 To let browser code on approved origins call the REST API, list the origins
 in `Cors:AllowedOrigins` (app settings `Cors__AllowedOrigins__0`,
@@ -630,8 +650,8 @@ in `Cors:AllowedOrigins` (app settings `Cors__AllowedOrigins__0`,
 - **No credentials:** responses never carry
   `Access-Control-Allow-Credentials`, so the browser does not send the
   WebApp's sign-in cookies. A cross-origin caller authenticates with a header:
-  an Entra ID bearer token (`Authorization`) or an agent key
-  (`X-NimBus-Agent-Key`). Cross-site request forgery therefore stays out of
+  an agent key (`X-NimBus-Agent-Key`) on the agent routes. An Entra ID bearer
+  token (`Authorization`) is not accepted yet. Cross-site request forgery therefore stays out of
   reach.
 - **What is allowed:** methods `GET`, `POST`, `PUT`, `PATCH` and `DELETE`;
   request headers `Authorization`, `Content-Type`, `Accept`,
@@ -651,8 +671,9 @@ without caveats:
 
 1. **API-key / service-principal auth — agents only.** Agents have
    Owner-issued, revocable API keys for `/api/v1/agent/*`.
-   The rest of the API still
-   needs a signed-in person or an Entra ID token; a general integrator key
+   Apart from the Monitor feed's dashboard tokens, the other protected routes
+   still need a signed-in person: an Entra ID token
+   [is not accepted yet](#4-external--entra-id-bearer-token). A general integrator key
    with a role and endpoint scope is planned.
 
 Closed since the first version of this list: the
@@ -712,7 +733,7 @@ controller method that fires each one:
 | `Skip`                | `EventImplementation.PostSkipEventIdsAsync`               |
 | `CompleteHandoff`     | `EventImplementation.PostHandoffCompleteAsync`            |
 | `FailHandoff`         | `EventImplementation.PostHandoffFailAsync`                |
-| `SearchEvents`        | `EventImplementation.PostApiEventEndpointIdGetByFilterAsync` — filter passed as `Data` |
+| `SearchEvents`        | `EventImplementation.PostApiEventEndpointIdGetByFilterAsync`, `FailedImplementation.PostFailedSearchAsync` / `PostFailedErrorGroupsAsync`, and a refused `PostFailedHistogramAsync` — filter passed as `Data`, with the payload or error text term replaced by its SHA-256 (`payloadHash`, `errorTextHash`) |
 | `GetEventDetails`     | `EventImplementation.GetEventDetailsIdAsync`              |
 | `GetEndpointDetails`  | `EndpointImplementation.GetEndpointStatusCountIdAsync`    |
 | `EnableEndpoint`      | `EndpointImplementation.PostEndpointSubscriptionstatusAsync` (body="enable")  |

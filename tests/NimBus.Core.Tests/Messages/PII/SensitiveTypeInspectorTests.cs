@@ -123,4 +123,103 @@ public class SensitiveTypeInspectorTests
     {
         Assert.IsFalse(SensitiveTypeInspector.ContainsSensitiveData(typeof(CyclicPlainEvent)));
     }
+
+    public struct GrowingNode<T>
+    {
+        public IReadOnlyDictionary<string, GrowingNode<List<T>>> Children { get; set; }
+    }
+
+    public class GrowingEvent : Event
+    {
+        public GrowingNode<int> Tree { get; set; }
+
+        public IReadOnlyDictionary<string, GrowingNode<int>> Trees { get; set; } = null!;
+    }
+
+    [TestMethod]
+    public void A_dictionary_whose_generic_value_type_grows_as_it_nests_counts_as_sensitive()
+    {
+        Assert.IsTrue(SensitiveTypeInspector.ContainsSensitiveData(typeof(GrowingEvent)));
+    }
+
+    public class ChainNode<T>
+    {
+        public ChainNode<List<T>>? Next { get; set; }
+    }
+
+    public struct ChainRow
+    {
+        public ChainNode<int>? Child { get; set; }
+    }
+
+    public class ChainInDictionaryEvent : Event
+    {
+        public IReadOnlyDictionary<string, ChainRow>? Rows { get; set; }
+    }
+
+    public struct Pair<T>
+    {
+        public T First { get; set; }
+
+        public T Second { get; set; }
+    }
+
+    public class DoublingNode<T>
+    {
+        public DoublingNode<Pair<T>>? Next { get; set; }
+
+        public T? Value { get; set; }
+    }
+
+    public struct DoublingRow
+    {
+        public DoublingNode<int>? Child { get; set; }
+    }
+
+    public class DoublingInDictionaryEvent : Event
+    {
+        public IReadOnlyDictionary<string, DoublingRow>? Rows { get; set; }
+    }
+
+    public class ChainEvent : Event
+    {
+        public ChainNode<int>? Child { get; set; }
+    }
+
+    [TestMethod]
+    [DataRow(typeof(ChainInDictionaryEvent))]
+    [DataRow(typeof(ChainEvent))]
+    public void A_property_whose_generic_type_grows_as_it_nests_counts_as_sensitive(Type type)
+    {
+        Assert.IsTrue(SensitiveTypeInspector.ContainsSensitiveData(type));
+    }
+
+    public struct PlainRow
+    {
+        public CollectionItem? Marked { get; set; }
+
+        public Exception? Error { get; set; }
+    }
+
+    public class LargePlainEvent : Event
+    {
+        public System.Data.DataTable? Table { get; set; }
+
+        public System.Globalization.CultureInfo? Culture { get; set; }
+
+        public IReadOnlyDictionary<string, List<Exception>>? Errors { get; set; }
+    }
+
+    public class RowsEvent : Event
+    {
+        public IReadOnlyDictionary<string, PlainRow>? Rows { get; set; }
+    }
+
+    [TestMethod]
+    [DataRow(typeof(LargePlainEvent), false)]
+    [DataRow(typeof(RowsEvent), true)]
+    public void A_type_that_does_not_grow_is_inspected_to_its_end(Type type, bool expected)
+    {
+        Assert.AreEqual(expected, SensitiveTypeInspector.ContainsSensitiveData(type));
+    }
 }

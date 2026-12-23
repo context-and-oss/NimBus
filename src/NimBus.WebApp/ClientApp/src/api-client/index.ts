@@ -15510,7 +15510,7 @@ export class FailedSearchFilter implements IFailedSearchFilter {
     from?: string | undefined;
     /** Receiving endpoint. */
     to?: string | undefined;
-    /** Case-insensitive substring of the error text. */
+    /** Case-insensitive substring of the error text. Requires PiiReader when it is not blank. */
     errorText?: string | undefined;
     updatedAtFrom?: moment.Moment | undefined;
     updatedAtTo?: moment.Moment | undefined;
@@ -15618,7 +15618,7 @@ export interface IFailedSearchFilter {
     from?: string | undefined;
     /** Receiving endpoint. */
     to?: string | undefined;
-    /** Case-insensitive substring of the error text. */
+    /** Case-insensitive substring of the error text. Requires PiiReader when it is not blank. */
     errorText?: string | undefined;
     updatedAtFrom?: moment.Moment | undefined;
     updatedAtTo?: moment.Moment | undefined;
@@ -22280,6 +22280,8 @@ export interface IDeferredReprocessResult {
 
 export class UserInfo implements IUserInfo {
     name?: string | undefined;
+    /** How the caller signed in. Null when no sign-in mode applies. */
+    signInMode?: UserInfoSignInMode | undefined;
 
     [key: string]: any;
 
@@ -22299,6 +22301,7 @@ export class UserInfo implements IUserInfo {
                     this[property] = _data[property];
             }
             this.name = _data["name"];
+            this.signInMode = _data["signInMode"];
         }
     }
 
@@ -22316,6 +22319,7 @@ export class UserInfo implements IUserInfo {
                 data[property] = this[property];
         }
         data["name"] = this.name;
+        data["signInMode"] = this.signInMode;
         return data;
     }
 
@@ -22329,6 +22333,8 @@ export class UserInfo implements IUserInfo {
 
 export interface IUserInfo {
     name?: string | undefined;
+    /** How the caller signed in. Null when no sign-in mode applies. */
+    signInMode?: UserInfoSignInMode | undefined;
 
     [key: string]: any;
 }
@@ -26419,7 +26425,7 @@ export class McpActivityItem implements IMcpActivityItem {
     clientId?: string | undefined;
     /** The MCP agent key the call came with; null for Entra callers. */
     agentKeyId?: string | undefined;
-    /** The operator's reason, or the refusal reason. */
+    /** The operator's reason, or the refusal reason. Null for a settled hand-off or a resubmit with changes when the caller is not a PII Reader. */
     reason?: string | undefined;
     detail?: string | undefined;
 
@@ -26500,7 +26506,7 @@ export interface IMcpActivityItem {
     clientId?: string | undefined;
     /** The MCP agent key the call came with; null for Entra callers. */
     agentKeyId?: string | undefined;
-    /** The operator's reason, or the refusal reason. */
+    /** The operator's reason, or the refusal reason. Null for a settled hand-off or a resubmit with changes when the caller is not a PII Reader. */
     reason?: string | undefined;
     detail?: string | undefined;
 
@@ -27292,7 +27298,7 @@ export class AuditEntry implements IAuditEntry {
     comment?: string | undefined;
     /** True when the audited action was rejected by the authorization layer (the user attempted the action without permission). */
     accessDenied?: boolean;
-    /** Optional structured context for the action (search filter JSON, resubmit-with-changes body, report toggle, ...). Null for callers who are not Owner on the endpoint: an endpoint-scoped search returns it only to Owners of that endpoint (site Owners included), and the unscoped search is open to site Owners only. */
+    /** Optional structured context for the action (search filter JSON, resubmit-with-changes body, report toggle, ...). Null for callers who are not Owner on the endpoint: an endpoint-scoped search returns it only to Owners of that endpoint (site Owners included), and the unscoped search is open to site Owners only. For completeHandoff, failHandoff, resubmitWithChanges, compose and searchEvents, whose data can hold message content, it is also null for an Owner without the PII Reader capability. */
     data?: string | undefined;
     createdAt?: moment.Moment;
 
@@ -27370,7 +27376,7 @@ export interface IAuditEntry {
     comment?: string | undefined;
     /** True when the audited action was rejected by the authorization layer (the user attempted the action without permission). */
     accessDenied?: boolean;
-    /** Optional structured context for the action (search filter JSON, resubmit-with-changes body, report toggle, ...). Null for callers who are not Owner on the endpoint: an endpoint-scoped search returns it only to Owners of that endpoint (site Owners included), and the unscoped search is open to site Owners only. */
+    /** Optional structured context for the action (search filter JSON, resubmit-with-changes body, report toggle, ...). Null for callers who are not Owner on the endpoint: an endpoint-scoped search returns it only to Owners of that endpoint (site Owners included), and the unscoped search is open to site Owners only. For completeHandoff, failHandoff, resubmitWithChanges, compose and searchEvents, whose data can hold message content, it is also null for an Owner without the PII Reader capability. */
     data?: string | undefined;
     createdAt?: moment.Moment;
 
@@ -29013,6 +29019,12 @@ export enum DeferredBrokerCheckStatus {
     Present = "Present",
     NotFound = "NotFound",
     Unknown = "Unknown",
+}
+
+export enum UserInfoSignInMode {
+    Identity = "identity",
+    Entra = "entra",
+    LocalDevelopment = "localDevelopment",
 }
 
 export enum RoleEntryRole {

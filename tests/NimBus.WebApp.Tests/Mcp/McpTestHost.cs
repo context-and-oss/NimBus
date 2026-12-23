@@ -301,7 +301,16 @@ internal sealed class McpTestHost : IAsyncDisposable
         }
     }
 
-    private sealed class CustomerChanged : Event { }
+    private sealed class CustomerChanged : Event
+    {
+        public Dictionary<string, CustomerContact>? Contacts { get; set; }
+    }
+
+    private sealed class CustomerContact
+    {
+        [NimBus.Core.Messages.PII.Sensitive]
+        public string? Email { get; set; }
+    }
 
     private sealed class CrmEndpoint : CoreEndpoint
     {
@@ -522,6 +531,10 @@ internal sealed class McpTestHost : IAsyncDisposable
     {
         /// <summary>Who the row is recorded under: the override, else the request's principal.</summary>
         public string? Auditor { get; init; }
+
+        public string? EndpointId { get; init; }
+
+        public string? EventId { get; init; }
     }
 
     /// <summary>Records audit rows, marking the required ones.</summary>
@@ -535,21 +548,21 @@ internal sealed class McpTestHost : IAsyncDisposable
             string? eventId = null, string? endpointId = null, string? eventTypeId = null, string? auditorNameOverride = null,
             System.Threading.CancellationToken cancellationToken = default)
         {
-            _rows.Enqueue(new AuditRow(type, accessDenied, data, false) { Auditor = Auditor(context, auditorNameOverride) });
+            _rows.Enqueue(new AuditRow(type, accessDenied, data, false) { Auditor = Auditor(context, auditorNameOverride), EndpointId = endpointId, EventId = eventId });
             return Task.CompletedTask;
         }
 
         public Task LogRequiredAuditAsync(MessageAuditType type, HttpContext context, string? data = null, string? eventId = null,
             string? endpointId = null, string? eventTypeId = null, System.Threading.CancellationToken cancellationToken = default)
         {
-            _rows.Enqueue(new AuditRow(type, false, data, true) { Auditor = Auditor(context, null) });
+            _rows.Enqueue(new AuditRow(type, false, data, true) { Auditor = Auditor(context, null), EndpointId = endpointId, EventId = eventId });
             return Task.CompletedTask;
         }
 
         public Task LogRequiredAuditForAsync(string auditorName, MessageAuditType type, HttpContext context, string? data = null,
             string? eventId = null, string? endpointId = null, string? eventTypeId = null, System.Threading.CancellationToken cancellationToken = default)
         {
-            _rows.Enqueue(new AuditRow(type, false, data, true) { Auditor = auditorName });
+            _rows.Enqueue(new AuditRow(type, false, data, true) { Auditor = auditorName, EndpointId = endpointId, EventId = eventId });
             return Task.CompletedTask;
         }
 

@@ -30,6 +30,8 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
     // payloads regardless of which MaskMode was used (Redact / PartialReveal / Hash).
     public const string PiiMaskedMarker = "$piiMasked";
 
+    private const int MaxTypesPerObject = 8;
+
     private readonly IPlatform _platform;
     private readonly string _hashSalt;
     private readonly DefaultContractResolver _contractResolver = new DefaultContractResolver();
@@ -58,23 +60,22 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
             return UnknownTypeMarker;
         }
 
-        JObject root;
         try
         {
-            root = JObject.Parse(eventJson);
+            var root = JObject.Parse(eventJson);
+            bool maskedAny = false;
+            MaskObject(root, clrType, SensitiveTypeInspector.GetDictionaryValueType(clrType), inheritedSensitive: null, ref maskedAny);
+            if (maskedAny)
+            {
+                root[PiiMaskedMarker] = true;
+            }
+            return root.ToString(Formatting.None);
         }
-        catch (JsonException)
+        catch (Exception)
         {
+            // Whatever stops the parser or the walk, a payload that is not read to its end is withheld.
             return InvalidJsonMarker;
         }
-
-        bool maskedAny = false;
-        MaskObject(root, clrType, inheritedSensitive: null, ref maskedAny);
-        if (maskedAny)
-        {
-            root[PiiMaskedMarker] = true;
-        }
-        return root.ToString(Formatting.None);
     }
 
     /// <inheritdoc />
@@ -91,24 +92,23 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
             return UnknownTypeMarker;
         }
 
-        JObject root;
         try
         {
-            root = JObject.Parse(eventJson);
+            var root = JObject.Parse(eventJson);
+            var redactedAny = false;
+            RedactObject(root, clrType, SensitiveTypeInspector.GetDictionaryValueType(clrType), inheritedSensitive: null, ref redactedAny);
+            if (redactedAny)
+            {
+                root[PiiMaskedMarker] = true;
+            }
+
+            return root.ToString(Formatting.None);
         }
-        catch (JsonException)
+        catch (Exception)
         {
+            // Withheld, as in Mask.
             return InvalidJsonMarker;
         }
-
-        var redactedAny = false;
-        RedactObject(root, clrType, inheritedSensitive: null, ref redactedAny);
-        if (redactedAny)
-        {
-            root[PiiMaskedMarker] = true;
-        }
-
-        return root.ToString(Formatting.None);
     }
 
     public bool ContainsRedactPlaceholder(string eventTypeId, string eventJson)
@@ -118,6 +118,7 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
         JObject root;
         try { root = JObject.Parse(eventJson); }
         catch (JsonException) { return false; }
+        catch (Exception) { return true; } // Not read to its end, so nothing shows that no mask is left in it.
 
         // Primary detection: the sidecar marker. Catches all three MaskMode values.
         var marker = root[PiiMaskedMarker];
@@ -132,7 +133,8 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
         // on unresolvable types as a separate guard.
         var clrType = ResolveType(eventTypeId);
         if (clrType == null) return false;
-        return ScanForRedactToken(root, clrType, inheritedSensitive: null);
+        try { return ScanForRedactToken(root, clrType, SensitiveTypeInspector.GetDictionaryValueType(clrType), inheritedSensitive: null); }
+        catch (Exception) { return true; } // As above.
     }
 
     public string StripMaskedMarker(string eventJson)
@@ -146,7 +148,7 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
             prop.Remove();
             return root.ToString(Formatting.None);
         }
-        catch (JsonException)
+        catch (Exception)
         {
             return eventJson;
         }
@@ -167,24 +169,23 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
             return false;
         }
 
-        JObject root;
         try
         {
-            root = JObject.Parse(eventJson);
+            var root = JObject.Parse(eventJson);
+            var collected = new List<string>();
+            CollectSensitiveValues(root, clrType, SensitiveTypeInspector.GetDictionaryValueType(clrType), inheritedSensitive: null, collected);
+            values = collected;
+            return true;
         }
-        catch (JsonException)
+        catch (Exception)
         {
+            // Not read to its end, so there may be more values.
             values = null;
             return false;
         }
-
-        var collected = new List<string>();
-        CollectSensitiveValues(root, clrType, inheritedSensitive: null, collected);
-        values = collected;
-        return true;
     }
 
-    private void CollectSensitiveValues(JObject obj, Type clrType, SensitiveAttribute? inheritedSensitive, List<string> collected)
+    private void CollectSensitiveValues(JObject obj, Type clrType, Type? entryType, SensitiveAttribute? inheritedSensitive, List<string> collected)
     {
         if (obj == null || clrType == null) return;
 
@@ -195,44 +196,20 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
 
         foreach (var jProp in obj.Properties())
         {
-            if (jProp.Name == PiiMaskedMarker) continue;
+            if (IsMarker(jProp, entryType)) continue;
 
-            var jsonProp = contract?.Properties.GetClosestMatchProperty(jProp.Name);
-            PropertyInfo? clrProp = null;
-            if (jsonProp?.UnderlyingName != null)
-            {
-                clrProp = clrType.GetProperty(jsonProp.UnderlyingName,
-                    BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
-            }
-            if (clrProp == null)
-            {
-                clrProp = clrType.GetProperty(jProp.Name,
-                    BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
-            }
-
-            var propAttr = clrProp?.GetCustomAttribute<SensitiveAttribute>(inherit: true);
+            var (clrProp, propAttr) = FindProperty(clrType, contract, jProp);
             var effective = propAttr ?? classAttr;
 
             if (effective != null)
             {
                 CollectLeafValues(jProp.Value, collected);
             }
-            else if (clrProp != null)
+            else
             {
-                if (jProp.Value is JObject nested)
+                foreach (var (nested, type, entries) in NestedObjects(jProp, contract, clrProp?.PropertyType, entryType))
                 {
-                    CollectSensitiveValues(nested, clrProp.PropertyType, inheritedSensitive: null, collected);
-                }
-                else if (jProp.Value is JArray array)
-                {
-                    var elementType = SensitiveTypeInspector.GetEnumerableElementType(clrProp.PropertyType);
-                    if (elementType != null)
-                    {
-                        foreach (var item in array.OfType<JObject>())
-                        {
-                            CollectSensitiveValues(item, elementType, inheritedSensitive: null, collected);
-                        }
-                    }
+                    CollectSensitiveValues(nested, type, entries, inheritedSensitive: null, collected);
                 }
             }
         }
@@ -267,7 +244,7 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
         }
     }
 
-    private bool ScanForRedactToken(JObject obj, Type clrType, SensitiveAttribute? inheritedSensitive)
+    private bool ScanForRedactToken(JObject obj, Type clrType, Type? entryType, SensitiveAttribute? inheritedSensitive)
     {
         if (obj == null || clrType == null) return false;
         var classAttr = inheritedSensitive ?? clrType.GetCustomAttribute<SensitiveAttribute>(inherit: true);
@@ -277,20 +254,7 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
 
         foreach (var jProp in obj.Properties())
         {
-            var jsonProp = contract?.Properties.GetClosestMatchProperty(jProp.Name);
-            PropertyInfo? clrProp = null;
-            if (jsonProp?.UnderlyingName != null)
-            {
-                clrProp = clrType.GetProperty(jsonProp.UnderlyingName,
-                    BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
-            }
-            if (clrProp == null)
-            {
-                clrProp = clrType.GetProperty(jProp.Name,
-                    BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
-            }
-
-            var propAttr = clrProp?.GetCustomAttribute<SensitiveAttribute>(inherit: true);
+            var (clrProp, propAttr) = FindProperty(clrType, contract, jProp);
             var effective = propAttr ?? classAttr;
 
             if (effective != null && TokenContainsRedact(jProp.Value))
@@ -298,23 +262,9 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
                 return true;
             }
 
-            if (clrProp != null)
+            foreach (var (nested, type, entries) in NestedObjects(jProp, contract, clrProp?.PropertyType, entryType))
             {
-                if (jProp.Value is JObject nested && ScanForRedactToken(nested, clrProp.PropertyType, effective))
-                {
-                    return true;
-                }
-                if (jProp.Value is JArray arr)
-                {
-                    var elementType = SensitiveTypeInspector.GetEnumerableElementType(clrProp.PropertyType);
-                    if (elementType != null)
-                    {
-                        foreach (var item in arr.OfType<JObject>())
-                        {
-                            if (ScanForRedactToken(item, elementType, effective)) return true;
-                        }
-                    }
-                }
+                if (ScanForRedactToken(nested, type, entries, effective)) return true;
             }
         }
         return false;
@@ -399,7 +349,67 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
         }
     }
 
-    private void MaskObject(JObject obj, Type clrType, SensitiveAttribute? inheritedSensitive, ref bool maskedAny)
+    // In a dictionary, an object or a list under that name is an entry.
+    private static bool IsMarker(JProperty jProp, Type? entryType)
+        => jProp.Name == PiiMaskedMarker && (entryType == null || jProp.Value is not JContainer);
+
+    private static (PropertyInfo? Property, SensitiveAttribute? Mark) FindProperty(Type clrType, JsonObjectContract? contract, JProperty jProp)
+    {
+        var jsonProp = contract?.Properties.GetClosestMatchProperty(jProp.Name);
+        var found = jsonProp?.UnderlyingName == null ? default : FindProperty(clrType, jsonProp.UnderlyingName);
+        return found.Property == null ? FindProperty(clrType, jProp.Name) : found;
+    }
+
+    private static (PropertyInfo? Property, SensitiveAttribute? Mark) FindProperty(Type clrType, string name)
+    {
+        try
+        {
+            var property = clrType.GetProperty(name, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
+            return (property, property?.GetCustomAttribute<SensitiveAttribute>(inherit: true));
+        }
+        catch (AmbiguousMatchException)
+        {
+            // Several indexers, a property hidden by one of another type, or names that differ in casing only.
+            // Marks that differ mask the whole value.
+            var candidates = clrType.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                .Where(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase) && p.GetIndexParameters().Length == 0)
+                .ToList();
+            var marks = candidates.Select(p => p.GetCustomAttribute<SensitiveAttribute>(inherit: true)).OfType<SensitiveAttribute>().Distinct().ToList();
+            return (candidates.OrderByDescending(p => p.Name == name)
+                    .ThenBy(p => candidates.Count(other => other.DeclaringType!.IsSubclassOf(p.DeclaringType!)))
+                    .FirstOrDefault(),
+                marks.Count > 1 ? new SensitiveAttribute() : marks.FirstOrDefault());
+        }
+    }
+
+    /// <summary>
+    /// The objects in a member's value, each with the type it is read as and, when that is a dictionary, the
+    /// type of its entries; what a converter on the member wrote has no entries. An entry of a dictionary class
+    /// whose key is also the name of one of that class's own properties is read as both types.
+    /// </summary>
+    private static IEnumerable<(JObject Value, Type Type, Type? EntryType)> NestedObjects(JProperty jProp, JsonObjectContract? contract, Type? memberType, Type? entryType)
+    {
+        var value = jProp.Value;
+        var converted = contract?.Properties.GetClosestMatchProperty(jProp.Name)?.Converter != null;
+        foreach (var (type, isConverted) in new[] { (memberType, converted), (entryType, false) })
+        {
+            var objectType = value is JArray && type != null ? SensitiveTypeInspector.GetEnumerableElementType(type) : type;
+            if (objectType == null) continue;
+            var reading = Tuple.Create(objectType, isConverted ? null : SensitiveTypeInspector.GetDictionaryValueType(objectType));
+
+            foreach (var item in value is JArray array ? array.OfType<JObject>() : new[] { value }.OfType<JObject>())
+            {
+                // Once per type, or the work would double with each level of such entries.
+                var readAs = item.Annotations<Tuple<Type, Type?>>().ToList();
+                if (readAs.Contains(reading)) continue;
+                if (readAs.Count == MaxTypesPerObject) throw new InvalidOperationException("An object in the payload can be read as too many types.");
+                item.AddAnnotation(reading);
+                yield return (item, reading.Item1, reading.Item2);
+            }
+        }
+    }
+
+    private void MaskObject(JObject obj, Type clrType, Type? entryType, SensitiveAttribute? inheritedSensitive, ref bool maskedAny)
     {
         if (obj == null || clrType == null)
         {
@@ -420,51 +430,28 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
         foreach (var jProp in obj.Properties().ToList())
         {
             // Don't recurse into our own sidecar marker if it's already present (idempotent re-mask).
-            if (jProp.Name == PiiMaskedMarker) continue;
+            if (IsMarker(jProp, entryType)) continue;
 
-            var jsonProp = contract?.Properties.GetClosestMatchProperty(jProp.Name);
-            PropertyInfo? clrProp = null;
-            if (jsonProp?.UnderlyingName != null)
-            {
-                clrProp = clrType.GetProperty(jsonProp.UnderlyingName,
-                    BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
-            }
-            if (clrProp == null)
-            {
-                clrProp = clrType.GetProperty(jProp.Name,
-                    BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
-            }
-
-            var propAttr = clrProp?.GetCustomAttribute<SensitiveAttribute>(inherit: true);
+            var (clrProp, propAttr) = FindProperty(clrType, contract, jProp);
             var effective = propAttr ?? classAttr;
 
             if (effective != null)
             {
                 ApplyMaskRecursive(jProp, effective, ref maskedAny);
             }
-            else if (clrProp != null)
+
+            // The marks in an entry count too when its key names a marked property of the dictionary class.
+            if (effective == null || propAttr != null)
             {
-                var propType = clrProp.PropertyType;
-                if (jProp.Value is JObject nested)
+                foreach (var (nested, type, entries) in NestedObjects(jProp, contract, effective == null ? clrProp?.PropertyType : null, entryType))
                 {
-                    MaskObject(nested, propType, inheritedSensitive: null, ref maskedAny);
-                }
-                else if (jProp.Value is JArray array)
-                {
-                    var elementType = SensitiveTypeInspector.GetEnumerableElementType(propType);
-                    if (elementType != null)
-                    {
-                        foreach (var item in array.OfType<JObject>())
-                        {
-                            MaskObject(item, elementType, inheritedSensitive: null, ref maskedAny);
-                        }
-                    }
+                    MaskObject(nested, type, entries, inheritedSensitive: null, ref maskedAny);
                 }
             }
         }
     }
 
-    private void RedactObject(JObject obj, Type clrType, SensitiveAttribute? inheritedSensitive, ref bool redactedAny)
+    private void RedactObject(JObject obj, Type clrType, Type? entryType, SensitiveAttribute? inheritedSensitive, ref bool redactedAny)
     {
         if (obj == null || clrType == null)
         {
@@ -484,39 +471,22 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
 
         foreach (var jProp in obj.Properties().ToList())
         {
-            if (jProp.Name == PiiMaskedMarker)
+            if (IsMarker(jProp, entryType))
             {
                 continue;
             }
 
-            var jsonProp = contract?.Properties.GetClosestMatchProperty(jProp.Name);
-            var clrProp = jsonProp?.UnderlyingName is { } underlyingName
-                ? clrType.GetProperty(underlyingName, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase)
-                : null;
-            clrProp ??= clrType.GetProperty(jProp.Name, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
-
-            var propAttr = clrProp?.GetCustomAttribute<SensitiveAttribute>(inherit: true);
+            var (clrProp, propAttr) = FindProperty(clrType, contract, jProp);
             var effective = propAttr ?? classAttr;
             if (effective != null)
             {
                 jProp.Value = RedactToken(jProp.Value, ref redactedAny);
             }
-            else if (clrProp != null)
+            else
             {
-                if (jProp.Value is JObject nested)
+                foreach (var (nested, type, entries) in NestedObjects(jProp, contract, clrProp?.PropertyType, entryType))
                 {
-                    RedactObject(nested, clrProp.PropertyType, inheritedSensitive: null, ref redactedAny);
-                }
-                else if (jProp.Value is JArray array)
-                {
-                    var elementType = SensitiveTypeInspector.GetEnumerableElementType(clrProp.PropertyType);
-                    if (elementType != null)
-                    {
-                        foreach (var item in array.OfType<JObject>())
-                        {
-                            RedactObject(item, elementType, inheritedSensitive: null, ref redactedAny);
-                        }
-                    }
+                    RedactObject(nested, type, entries, inheritedSensitive: null, ref redactedAny);
                 }
             }
         }
@@ -585,10 +555,16 @@ public class EventJsonMasker : IEventJsonMasker, IEventJsonRedactor
             return arr;
         }
 
+        // Masked already, as part of an entry that is read as two types: only a Redact mark replaces the first.
+        if (attr.Mode != MaskMode.Redact && token.Annotation<SensitiveAttribute>() != null) return token;
+
         // Leaf value with a non-null sensitive attribute — mark and mask.
         maskedAny = true;
         var raw = token.Type == JTokenType.String ? (string?)token : token.ToString(Formatting.None);
-        return new JValue(MaskString(raw, attr));
+        var mask = new JValue(MaskString(raw, attr));
+        mask.AddAnnotation(attr);
+        token.AddAnnotation(attr); // A token that equals its mask stays in place.
+        return mask;
     }
 
     [return: NotNullIfNotNull(nameof(value))]

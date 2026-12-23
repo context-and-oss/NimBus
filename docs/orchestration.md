@@ -647,7 +647,7 @@ integration test for real scheduling behavior where needed.
 - The [order process manager](../samples/CrmErpDemo/OrderProcess/) in the CRM/ERP
   demo is a working example of this guide: one workflow per order, versioned
   state, recorded inbound message ids, deterministic outgoing ids and a
-  compensating command, with state and outbox in one transaction. It has no
-  deadlines, because its outbox cannot schedule a message. The demo's
+  compensating command, with state and outbox in one transaction. It leaves
+  out deadlines: an order whose answer never comes waits. The demo's
   [README](../samples/CrmErpDemo/README.md#showcase-order-process-a-process-manager)
   walks through it.

@@ -121,7 +121,7 @@ Migrate in this order:
    resubmitted with its original event type, and without a handler it becomes `Unsupported`. The
    WebApp also needs the class to mask `[Sensitive]` fields: for a type missing from the catalog,
    operators without the PiiReader role see `[REDACTED:unknown-type]` in place of the payload and
-   `[REDACTED:unverified-text]` in place of its error text.
+   `[REDACTED:unverified-text]` in place of its error text and handoff reason.
 5. **Stop publishing the old type** when no endpoint consumes it, then remove the class.
 
 ## Check contracts in CI
