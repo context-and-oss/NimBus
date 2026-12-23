@@ -205,7 +205,6 @@ public class StaleWriteGuardTests
     [DataRow(MessageType.RetryRequest)]
     [DataRow(MessageType.ContinuationRequest)]
     [DataRow(MessageType.HandoffCompletedRequest)]
-    [DataRow(MessageType.HandoffFailedRequest)]
     public void A_control_request_reopens_any_row(MessageType control)
     {
         foreach (var rowStatus in new[]
@@ -243,6 +242,24 @@ public class StaleWriteGuardTests
         Assert.AreEqual(expected, StaleWriteGuard.Allows(
             ResolutionStatus.Skipped,
             duplicateSkip,
+            Row(rowStatus, MessageType.ResolutionResponse, parentMessageId: "req-1")));
+    }
+
+    [TestMethod]
+    [DataRow(ResolutionStatus.Completed, false)]
+    [DataRow(ResolutionStatus.Skipped, false)]
+    [DataRow(ResolutionStatus.Failed, false)]
+    [DataRow(ResolutionStatus.DeadLettered, false)]
+    [DataRow(ResolutionStatus.Unsupported, false)]
+    [DataRow(ResolutionStatus.Pending, true)]
+    [DataRow(ResolutionStatus.Deferred, true)]
+    [DataRow(ResolutionStatus.Published, true)]
+    [DataRow(ResolutionStatus.TooManyRequests, true)]
+    public void A_handoff_failure_request_is_refused_over_every_settled_row(ResolutionStatus rowStatus, bool expected)
+    {
+        Assert.AreEqual(expected, StaleWriteGuard.Allows(
+            ResolutionStatus.Pending,
+            Row(ResolutionStatus.Pending, MessageType.HandoffFailedRequest, "hf-1"),
             Row(rowStatus, MessageType.ResolutionResponse, parentMessageId: "req-1")));
     }
 

@@ -501,10 +501,13 @@ Since 3.7.0 the store decides, not arrival order (the
 [stale-write guard](storage-providers.md#status-writes-the-stale-write-guard)):
 
 - **Control requests** — `ResubmissionRequest`, `SkipRequest`, `RetryRequest`,
-  `ContinuationRequest`, `HandoffCompletedRequest`, `HandoffFailedRequest` — are
-  operator or manager intent and reopen a settled row, exactly as Resubmit and Skip
-  always have. The one exception is a rescheduled or replayed copy of a request the
-  row already answers; that is refused.
+  `ContinuationRequest`, `HandoffCompletedRequest` — are operator or manager intent
+  and reopen a settled row, exactly as Resubmit and Skip always have. The one
+  exception is a rescheduled or replayed copy of a request the row already answers;
+  that is refused.
+- **A failed handoff settlement** (`HandoffFailedRequest`) only applies to a row that is
+  not settled. A late one is refused: the endpoint does not answer it, so the row would
+  stay `Pending`. A valid failure settles the row through its `ErrorResponse`.
 - **A request copy or a deferral** (`EventRequest`, `DeferralResponse`) only
   refreshes a row that is still in the request stage. It never replaces a settled
   row, a handoff park, or a control request's projection.

@@ -652,6 +652,112 @@ public abstract partial class MessageTrackingStoreConformanceTests
     }
 
     [TestMethod]
+    public async Task Late_handoff_failure_does_not_reopen_settled_rows()
+    {
+        var store = CreateStore();
+        var endpointId = Id("ep-late-fail");
+
+        foreach (var terminal in TerminalStatuses)
+        {
+            var eventId = Id($"lf-{terminal}");
+            Assert.IsTrue(await Upload(store, terminal, eventId, "s1", endpointId,
+                GuardedEvent(endpointId, eventId, "s1", MessageType.ResolutionResponse, "rsp-1", parentMessageId: "req-1")));
+
+            Assert.IsFalse(
+                await store.UploadPendingMessage(eventId, "s1", endpointId,
+                    GuardedEvent(endpointId, eventId, "s1", MessageType.HandoffFailedRequest, "hf-late", parentMessageId: "req-other")),
+                $"a late handoff failure must not reopen a {terminal} row");
+
+            var row = (await store.GetEvent(endpointId, eventId))!;
+            Assert.AreEqual(terminal, row.ResolutionStatus);
+            Assert.AreEqual("rsp-1", row.LastMessageId);
+        }
+
+        Assert.AreEqual(0, (await store.DownloadEndpointStateCount(endpointId)).PendingCount);
+    }
+
+    [TestMethod]
+    public async Task Handoff_failure_settles_a_pending_handoff_in_either_order()
+    {
+        var store = CreateStore();
+        var endpointId = Id("ep-valid-fail");
+
+        foreach (var requestFirst in new[] { true, false })
+        {
+            var eventId = Id($"vf-{requestFirst}");
+            var externalJobId = Id($"vf-job-{requestFirst}");
+            Assert.IsTrue(await store.UploadPendingMessage(eventId, "s1", endpointId, Park(endpointId, eventId, "ho-1", externalJobId)));
+
+            if (requestFirst)
+            {
+                Assert.IsTrue(await UploadFailureRequest(store, endpointId, eventId, "hf-1"));
+                Assert.IsNull(await store.GetPendingHandoffByExternalJobId(endpointId, externalJobId),
+                    "the settlement request clears the handoff marker");
+                Assert.IsTrue(await UploadFailureRequest(store, endpointId, eventId, "hf-1"), "redelivered before its answer");
+            }
+
+            Assert.IsTrue(await UploadFailureResponse(store, endpointId, eventId, "err-1", "hf-1"));
+
+            Assert.IsFalse(await UploadFailureRequest(store, endpointId, eventId, "hf-1"), "a copy of the answered request");
+            Assert.IsFalse(await UploadFailureRequest(store, endpointId, eventId, "hf-2"), "a repeated failure request");
+            Assert.IsFalse(await UploadFailureResponse(store, endpointId, eventId, "err-1", "hf-1"), "a copy of the applied response");
+
+            var row = (await store.GetEvent(endpointId, eventId))!;
+            Assert.AreEqual(ResolutionStatus.Failed, row.ResolutionStatus);
+            Assert.AreEqual("err-1", row.LastMessageId);
+        }
+
+        Assert.AreEqual(0, (await store.DownloadEndpointStateCount(endpointId)).PendingCount);
+    }
+
+    [TestMethod]
+    public async Task Reopened_event_can_park_and_fail_again()
+    {
+        var store = CreateStore();
+        var endpointId = Id("ep-second-handoff");
+
+        // An operator's resubmission reopens the row before the second park; a policy retry parks
+        // straight from the Failed row.
+        foreach (var resubmitted in new[] { true, false })
+        {
+            var eventId = Id($"sh-{resubmitted}");
+            Assert.IsTrue(await store.UploadPendingMessage(eventId, "s1", endpointId, Park(endpointId, eventId, "ho-1")));
+            Assert.IsTrue(await UploadFailureRequest(store, endpointId, eventId, "hf-1"));
+            Assert.IsTrue(await UploadFailureResponse(store, endpointId, eventId, "err-1", "hf-1"));
+
+            if (resubmitted)
+            {
+                Assert.IsTrue(await store.UploadPendingMessage(eventId, "s1", endpointId,
+                    GuardedEvent(endpointId, eventId, "s1", MessageType.ResubmissionRequest, "rs-1", parentMessageId: "err-1")));
+            }
+
+            Assert.IsTrue(await store.UploadPendingMessage(eventId, "s1", endpointId, Park(endpointId, eventId, "ho-2")));
+            Assert.IsTrue(await UploadFailureRequest(store, endpointId, eventId, "hf-2"));
+            Assert.IsTrue(await UploadFailureResponse(store, endpointId, eventId, "err-2", "hf-2"));
+
+            var row = (await store.GetEvent(endpointId, eventId))!;
+            Assert.AreEqual(ResolutionStatus.Failed, row.ResolutionStatus);
+            Assert.AreEqual("err-2", row.LastMessageId);
+        }
+    }
+
+    private static UnresolvedEvent Park(string endpointId, string eventId, string messageId, string? externalJobId = null)
+    {
+        var park = GuardedEvent(endpointId, eventId, "s1", MessageType.PendingHandoffResponse, messageId);
+        park.PendingSubStatus = "Handoff";
+        park.ExternalJobId = externalJobId;
+        return park;
+    }
+
+    private static Task<bool> UploadFailureRequest(IMessageTrackingStore store, string endpointId, string eventId, string messageId) =>
+        store.UploadPendingMessage(eventId, "s1", endpointId,
+            GuardedEvent(endpointId, eventId, "s1", MessageType.HandoffFailedRequest, messageId, parentMessageId: "req-1"));
+
+    private static Task<bool> UploadFailureResponse(IMessageTrackingStore store, string endpointId, string eventId, string messageId, string requestId) =>
+        store.UploadFailedMessage(eventId, "s1", endpointId,
+            GuardedEvent(endpointId, eventId, "s1", MessageType.ErrorResponse, messageId, parentMessageId: requestId));
+
+    [TestMethod]
     public async Task Control_request_reopens_settled_rows()
     {
         var store = CreateStore();
