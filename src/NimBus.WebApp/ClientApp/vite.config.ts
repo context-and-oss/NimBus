@@ -91,6 +91,13 @@ export default defineConfig({
         secure: false,
         changeOrigin: true,
       },
+      // The Entra ID sign-out. With changeOrigin the WebApp names its own address as the
+      // return URL, so the callback and /signed-out are served there, not through this server.
+      '/MicrosoftIdentity': {
+        target: apiTarget,
+        secure: false,
+        changeOrigin: true,
+      },
     },
   },
   build: {

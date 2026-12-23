@@ -652,6 +652,113 @@ public abstract partial class MessageTrackingStoreConformanceTests
     }
 
     [TestMethod]
+    public async Task Late_handoff_failure_does_not_reopen_settled_rows()
+    {
+        var store = CreateStore();
+        var endpointId = Id("ep-late-fail");
+
+        foreach (var terminal in TerminalStatuses)
+        {
+            var eventId = Id($"lf-{terminal}");
+            Assert.IsTrue(await Upload(store, terminal, eventId, "s1", endpointId,
+                GuardedEvent(endpointId, eventId, "s1", MessageType.ResolutionResponse, "rsp-1", parentMessageId: "req-1")));
+
+            Assert.IsFalse(
+                await store.UploadPendingMessage(eventId, "s1", endpointId,
+                    GuardedEvent(endpointId, eventId, "s1", MessageType.HandoffFailedRequest, "hf-late", parentMessageId: "req-other")),
+                $"a late handoff failure must not reopen a {terminal} row");
+
+            var row = (await store.GetEvent(endpointId, eventId))!;
+            Assert.AreEqual(terminal, row.ResolutionStatus);
+            Assert.AreEqual("rsp-1", row.LastMessageId);
+        }
+
+        Assert.AreEqual(0, (await store.DownloadEndpointStateCount(endpointId)).PendingCount);
+    }
+
+    [TestMethod]
+    public async Task Handoff_failure_settles_a_pending_handoff_in_either_order()
+    {
+        var store = CreateStore();
+        var endpointId = Id("ep-valid-fail");
+
+        foreach (var requestFirst in new[] { true, false })
+        {
+            var eventId = Id($"vf-{requestFirst}");
+            var externalJobId = Id($"vf-job-{requestFirst}");
+            Assert.IsTrue(await store.UploadPendingMessage(eventId, "s1", endpointId, Park(endpointId, eventId, "ho-1", externalJobId)));
+
+            if (requestFirst)
+            {
+                Assert.IsTrue(await UploadFailureRequest(store, endpointId, eventId, "hf-1"));
+                Assert.IsNull((await store.GetPendingEvent(endpointId, eventId, "s1"))!.PendingSubStatus,
+                    "the settlement request clears the handoff marker");
+                Assert.IsNull(await store.GetPendingHandoffByExternalJobId(endpointId, externalJobId));
+                Assert.IsTrue(await UploadFailureRequest(store, endpointId, eventId, "hf-1"), "redelivered before its answer");
+            }
+
+            Assert.IsTrue(await UploadFailureResponse(store, endpointId, eventId, "err-1", "hf-1"));
+
+            Assert.IsFalse(await UploadFailureRequest(store, endpointId, eventId, "hf-1"), "a copy of the answered request");
+            Assert.IsFalse(await UploadFailureRequest(store, endpointId, eventId, "hf-2"), "a repeated failure request");
+            Assert.IsFalse(await UploadFailureResponse(store, endpointId, eventId, "err-1", "hf-1"), "a copy of the applied response");
+
+            var row = (await store.GetEvent(endpointId, eventId))!;
+            Assert.AreEqual(ResolutionStatus.Failed, row.ResolutionStatus);
+            Assert.AreEqual("err-1", row.LastMessageId);
+        }
+
+        Assert.AreEqual(0, (await store.DownloadEndpointStateCount(endpointId)).PendingCount);
+    }
+
+    [TestMethod]
+    public async Task Reopened_event_can_park_and_fail_again()
+    {
+        var store = CreateStore();
+        var endpointId = Id("ep-second-handoff");
+
+        // An operator's resubmission reopens the row before the second park; a policy retry parks
+        // straight from the Failed row.
+        foreach (var resubmitted in new[] { true, false })
+        {
+            var eventId = Id($"sh-{resubmitted}");
+            Assert.IsTrue(await store.UploadPendingMessage(eventId, "s1", endpointId, Park(endpointId, eventId, "ho-1")));
+            Assert.IsTrue(await UploadFailureRequest(store, endpointId, eventId, "hf-1"));
+            Assert.IsTrue(await UploadFailureResponse(store, endpointId, eventId, "err-1", "hf-1"));
+
+            if (resubmitted)
+            {
+                Assert.IsTrue(await store.UploadPendingMessage(eventId, "s1", endpointId,
+                    GuardedEvent(endpointId, eventId, "s1", MessageType.ResubmissionRequest, "rs-1", parentMessageId: "err-1")));
+            }
+
+            Assert.IsTrue(await store.UploadPendingMessage(eventId, "s1", endpointId, Park(endpointId, eventId, "ho-2")));
+            Assert.IsTrue(await UploadFailureRequest(store, endpointId, eventId, "hf-2"));
+            Assert.IsTrue(await UploadFailureResponse(store, endpointId, eventId, "err-2", "hf-2"));
+
+            var row = (await store.GetEvent(endpointId, eventId))!;
+            Assert.AreEqual(ResolutionStatus.Failed, row.ResolutionStatus);
+            Assert.AreEqual("err-2", row.LastMessageId);
+        }
+    }
+
+    private static UnresolvedEvent Park(string endpointId, string eventId, string messageId, string? externalJobId = null)
+    {
+        var park = GuardedEvent(endpointId, eventId, "s1", MessageType.PendingHandoffResponse, messageId);
+        park.PendingSubStatus = "Handoff";
+        park.ExternalJobId = externalJobId;
+        return park;
+    }
+
+    private static Task<bool> UploadFailureRequest(IMessageTrackingStore store, string endpointId, string eventId, string messageId) =>
+        store.UploadPendingMessage(eventId, "s1", endpointId,
+            GuardedEvent(endpointId, eventId, "s1", MessageType.HandoffFailedRequest, messageId, parentMessageId: "req-1"));
+
+    private static Task<bool> UploadFailureResponse(IMessageTrackingStore store, string endpointId, string eventId, string messageId, string requestId) =>
+        store.UploadFailedMessage(eventId, "s1", endpointId,
+            GuardedEvent(endpointId, eventId, "s1", MessageType.ErrorResponse, messageId, parentMessageId: requestId));
+
+    [TestMethod]
     public async Task Control_request_reopens_settled_rows()
     {
         var store = CreateStore();
@@ -2258,6 +2365,43 @@ public abstract partial class MessageTrackingStoreConformanceTests
 
         var byMessageId = await store.GetEventsByFilter(new EventFilter { EndPointId = a, LastMessageId = "m-tw" }, null!, 50);
         CollectionAssert.AreEquivalent(new[] { Id("fg2") }, byMessageId.Events.Select(e => e.EventId).ToList());
+    }
+
+    // The payload filter matches the EventJson the event's row holds, and no other part of the stored
+    // message. Terms keep the payload's casing: whether casing matters differs per provider.
+    [TestMethod]
+    public async Task The_payload_filter_matches_the_event_json_only()
+    {
+        var store = CreateStore();
+        var a = Id("fp-a");
+        var failure = FailureEvent(a, Id("fp1"), "s1", "TimeoutException: ledger offline");
+        failure.MessageContent.ErrorContent!.ExceptionStackTrace = "at Billing.LedgerClient.Post()";
+        failure.MessageContent.EventContent = new EventContent
+        {
+            EventTypeId = "OrderPlaced",
+            EventJson = "{\"customer\":\"Northwind\",\"remark\":\"a \\\"rush\\\" order\",\"note\":\"" + new string('x', 9000) + " at the end\"}",
+        };
+        await store.UploadFailedMessage(Id("fp1"), "s1", a, failure);
+        await store.UploadFailedMessage(Id("fp2"), "s2", a, FailureEvent(a, Id("fp2"), "s2", "Northwind is not configured"));
+
+        async Task Matches(string term, string because, params string[] expected)
+        {
+            var filter = new EventFilter { EndPointId = a, Payload = term };
+            var listed = await store.GetEventsByFilter(filter, null!, 50);
+            CollectionAssert.AreEquivalent(expected, listed.Events.Select(e => e.EventId).ToList(), "GetEventsByFilter: " + because);
+            var failed = await store.GetFailedEventsAcrossEndpoints(filter, new[] { a }, null, 50);
+            CollectionAssert.AreEquivalent(expected, failed.Events.Select(e => e.EventId).ToList(), "GetFailedEventsAcrossEndpoints: " + because);
+        }
+
+        await Matches("Northwind", "a value in the payload matches, the same word in an error text does not.", Id("fp1"));
+        await Matches("\"customer\":\"Northwind\"", "a term with quotes matches as typed.", Id("fp1"));
+        await Matches("\\\"rush\\\"", "a term with backslashes matches as typed.", Id("fp1"));
+        await Matches("North%", "a percent sign is not a wildcard.");
+        await Matches("North_ind", "an underscore is not a wildcard.");
+        await Matches("at the end", "a long payload is searched to its end.", Id("fp1"));
+        await Matches("ledger offline", "the error text is not part of the payload.");
+        await Matches("LedgerClient", "the stack trace is not part of the payload.");
+        await Matches("EventJson", "the stored property names are not part of the payload.");
     }
 
     [TestMethod]

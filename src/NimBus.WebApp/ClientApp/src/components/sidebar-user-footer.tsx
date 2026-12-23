@@ -49,6 +49,11 @@ const SidebarUserFooter: React.FC<SidebarUserFooterProps> = ({ compact = false }
     : `Operator${env ? ` · ${env}` : ""}`;
 
   const handleSignOut = async () => {
+    if (user.signInMode === "entra") {
+      // Ends the NimBus session and the Entra ID one; the server picks the landing page.
+      window.location.href = "/MicrosoftIdentity/Account/SignOut";
+      return;
+    }
     try {
       await fetch("/api/v1/auth/logout", {
         method: "POST",

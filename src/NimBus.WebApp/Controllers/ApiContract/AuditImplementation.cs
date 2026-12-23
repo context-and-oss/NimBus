@@ -40,6 +40,8 @@ public class AuditImplementation : IAuditApiController
         //   endpoint (a site Owner qualifies). Every other caller, PiiReader
         //   included, receives each row with Data null, whatever its type:
         //   fail-closed, so a new audit writer cannot leak through here.
+        // - Data of a type that can hold message content needs PiiReader on
+        //   top of Owner (AuditDataPolicy).
         var scopedEndpointId = filter.EndpointId;
         bool includeData;
         if (string.IsNullOrEmpty(scopedEndpointId))
@@ -61,6 +63,9 @@ public class AuditImplementation : IAuditApiController
             filter.EndpointIdExact = true;
             includeData = await _authorizationService.HasRoleAsync(Services.AccessRole.Owner, scopedEndpointId);
         }
+
+        var canReadPii = includeData && await _authorizationService.CanReadPiiAsync();
+
         // Clamp page size to [1, 200] with a default of 50. The upper bound prevents
         // unbounded scans against Cosmos / SQL when an external caller forgets a sensible value.
         var maxItems = body.MaxItemCount <= 0 ? 50 : Math.Min(body.MaxItemCount, 200);
@@ -89,7 +94,7 @@ public class AuditImplementation : IAuditApiController
                 AuditType = Enum.Parse<AuditEntryAuditType>(a.Audit.AuditType.ToString()),
                 Comment = a.Audit.Comment,
                 AccessDenied = a.Audit.AccessDenied,
-                Data = includeData ? a.Audit.Data : null,
+                Data = includeData && (canReadPii || !Services.AuditDataPolicy.CanHoldMessageContent(a.Audit.AuditType)) ? a.Audit.Data : null,
                 CreatedAt = a.CreatedAt
             }).ToList(),
             ContinuationToken = result.ContinuationToken

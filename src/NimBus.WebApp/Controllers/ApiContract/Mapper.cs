@@ -444,7 +444,8 @@ public static class Mapper
             UpdatedAtFrom = filter.UpdateAtFrom,
             UpdatedAtTo = filter.UpdatedAtTo,
 
-            Payload = filter.Payload,
+            // A blank term is no term, as in the permission check of the payload search.
+            Payload = string.IsNullOrWhiteSpace(filter.Payload) ? null : filter.Payload,
         };
     }
 

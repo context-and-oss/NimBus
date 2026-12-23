@@ -1,5 +1,6 @@
 import * as React from "react";
 import * as api from "api-client";
+import { problemOf } from "api-client/problem";
 import { Link, useSearchParams } from "react-router-dom";
 import Page from "components/page";
 import DataTable, {
@@ -203,6 +204,21 @@ interface ActionProgress {
   total: number;
 }
 
+interface LoadError {
+  message: string;
+  /** The caller may not search by error text: every load with this filter is refused alike. */
+  errorTextRefused: boolean;
+}
+
+// Only the recognized refusal's detail is shown: any other response may carry server or proxy text.
+const loadErrorOf = (error: unknown, fallback: string): LoadError => {
+  const message = error instanceof Error ? error.message : fallback;
+  const problem = problemOf(error);
+  return problem?.code === "ErrorTextSearchRequiresPiiReader"
+    ? { message: problem.detail || message, errorTextRefused: true }
+    : { message, errorTextRefused: false };
+};
+
 export default function FailedMessages() {
   const { applied, applyFilters } = useUrlFilters<FailedFilterValues>(
     EMPTY_FAILED_FILTER,
@@ -227,18 +243,18 @@ export default function FailedMessages() {
 
   const [histogram, setHistogram] = React.useState<api.FailedHistogram>();
   const [histogramLoading, setHistogramLoading] = React.useState(true);
-  const [histogramError, setHistogramError] = React.useState<string>();
+  const [histogramError, setHistogramError] = React.useState<LoadError>();
   const [events, setEvents] = React.useState<api.Event[]>([]);
   const [continuationToken, setContinuationToken] = React.useState<string>();
   const [listLoading, setListLoading] = React.useState(false);
-  // Kept with the grouping it was loaded for: another grouping's groups never show under
-  // this tab while its own load, and a reload after an action keeps the rows in place.
+  // Kept with the grouping, filter and window they were loaded for: other groups never show
+  // while this tab's own load, and a reload of the same window keeps the rows in place.
   const [errorGroups, setErrorGroups] = React.useState<{
-    view: View;
+    groupsKey: string;
     groups: api.FailedErrorGroups;
   }>();
   const [groupsLoading, setGroupsLoading] = React.useState(false);
-  const [groupsError, setGroupsError] = React.useState<string>();
+  const [groupsError, setGroupsError] = React.useState<LoadError>();
   const [blocked, setBlocked] = React.useState<Record<string, number>>({});
   const [backlog, setBacklog] = React.useState<number>();
   const [pausedEndpoints, setPausedEndpoints] = React.useState<Set<string>>(
@@ -274,7 +290,7 @@ export default function FailedMessages() {
     saveHiddenColumns(defaults);
     setHiddenColumns(defaults);
   };
-  const [searchError, setSearchError] = React.useState<string>();
+  const [searchError, setSearchError] = React.useState<LoadError>();
   // Bumped by Search, Refresh and actions so data reloads even when the filter is unchanged.
   const [refresh, setRefresh] = React.useState(0);
   const ticket = React.useRef(0);
@@ -295,6 +311,39 @@ export default function FailedMessages() {
       selectedWindow(values) ?? rangeWindow(values, new Date()),
     [],
   );
+  // What the operator asked to see grouped. The groups are loaded for this and for fixed
+  // bounds: a relative period moves with the clock, so each load takes new ones.
+  const groupingKey = `${view}|${key}|${windowKey}`;
+  const groupsWindow = React.useMemo(
+    () => windowFor(applied),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [groupingKey, refresh, windowFor],
+  );
+  const groupsKey = `${groupingKey}|${groupsWindow.from.getTime()}|${groupsWindow.to.getTime()}`;
+  const currentGroups =
+    errorGroups?.groupsKey === groupsKey ? errorGroups.groups : undefined;
+
+  // A report waiting for its confirmation belongs to the results it was started from.
+  const reportKey = grouped ? groupsKey : groupingKey;
+  React.useEffect(() => setReportModal(undefined), [reportKey]);
+
+  // Counts the searches, so an action that fails later puts its rows back only into the list
+  // they came from.
+  const searchGeneration = React.useRef(0);
+  React.useEffect(() => {
+    searchGeneration.current += 1;
+  }, [key, windowKey]);
+
+  // The chart and the view are refused separately, and clearing the error text can overtake the
+  // second refusal: the first one already drops what an earlier search loaded.
+  const dropResultsIfRefused = React.useCallback((error: LoadError) => {
+    if (!error.errorTextRefused) return;
+    searchGeneration.current += 1;
+    setEvents([]);
+    setContinuationToken(undefined);
+    setSelected(new Set());
+    setErrorGroups(undefined);
+  }, []);
 
   // Chart: the whole range, without the selected bar.
   React.useEffect(() => {
@@ -320,18 +369,16 @@ export default function FailedMessages() {
       .catch((e) => {
         if (cancelled) return;
         console.error("Failed to load failure histogram", e);
-        setHistogramError(
-          e instanceof Error
-            ? e.message
-            : "Could not load the failure histogram.",
-        );
+        const error = loadErrorOf(e, "Could not load the failure histogram.");
+        setHistogramError(error);
+        dropResultsIfRefused(error);
       })
       .finally(() => !cancelled && setHistogramLoading(false));
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, refresh, client]);
+  }, [key, refresh, client, dropResultsIfRefused]);
 
   // All-time backlog and paused-endpoint flags across endpoints.
   React.useEffect(() => {
@@ -420,7 +467,9 @@ export default function FailedMessages() {
         void loadBlocked(rows, current);
       } catch (e) {
         if (current === ticket.current) {
-          setSearchError(e instanceof Error ? e.message : "The search failed.");
+          const error = loadErrorOf(e, "The search failed.");
+          setSearchError(error);
+          dropResultsIfRefused(error);
           if (!append) setEvents([]);
         }
       } finally {
@@ -434,7 +483,7 @@ export default function FailedMessages() {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [key, windowKey, client, loadBlocked, windowFor],
+    [key, windowKey, client, loadBlocked, windowFor, dropResultsIfRefused],
   );
 
   // List: the range (or the selected bar).
@@ -452,28 +501,28 @@ export default function FailedMessages() {
     setGroupsLoading(true);
     setGroupsError(undefined);
     const body = new api.FailedErrorGroupsRequest();
-    body.filter = toFailedSearchFilter(applied, windowFor(applied));
+    body.filter = toFailedSearchFilter(applied, groupsWindow);
     body.groupBy = GROUPING_PERSPECTIVE[view];
     client
       .postFailedErrorGroups(body)
       .then((g) => {
         if (cancelled) return;
-        setErrorGroups({ view, groups: g });
+        setErrorGroups({ groupsKey, groups: g });
         setLastUpdated(new Date());
       })
       .catch((e) => {
         if (cancelled) return;
         console.error("Failed to group failures", e);
-        setGroupsError(
-          e instanceof Error ? e.message : "Could not group failures.",
-        );
+        const error = loadErrorOf(e, "Could not group failures.");
+        setGroupsError(error);
+        dropResultsIfRefused(error);
       })
       .finally(() => !cancelled && setGroupsLoading(false));
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, key, windowKey, refresh, client, windowFor]);
+  }, [groupsKey, refresh, client, dropResultsIfRefused]);
 
   // The details panel is `?open=<endpointId>/<eventId>`, outside the filter values so the
   // sessionStorage mirror never reopens it. Opening adds a history entry, so Back closes it.
@@ -516,6 +565,7 @@ export default function FailedMessages() {
         `${t.endpointId ?? ""}/${t.eventId ?? ""}`;
       const keys = new Set(valid.map(targetKey));
       const removedByKey = new Map<string, api.Event>();
+      const generation = searchGeneration.current;
       setEvents((prev) => {
         for (const e of prev) {
           const k = failureIdOf(e);
@@ -557,7 +607,11 @@ export default function FailedMessages() {
         });
         // Restore any rows whose request failed (e.g. 403/503) keyed by endpoint+event so
         // multi-endpoint failures of the same eventId never collide.
-        if (failedKeys.size > 0 && removedByKey.size > 0) {
+        if (
+          failedKeys.size > 0 &&
+          removedByKey.size > 0 &&
+          generation === searchGeneration.current
+        ) {
           setEvents((prev) => {
             const existing = new Set(prev.map(failureIdOf));
             const restored = [...failedKeys]
@@ -1222,7 +1276,18 @@ export default function FailedMessages() {
   );
   const stamp = (m: moment.Moment | Date | undefined) =>
     m ? moment(m).format("DD/MM/YYYY, HH:mm") : "…";
-  const refreshing = histogramLoading || listLoading || groupsLoading;
+  const refreshing =
+    histogramLoading ||
+    (view === "list" && listLoading) ||
+    (grouped && groupsLoading);
+  // One explanation in place of the chart and the view, which are refused separately.
+  const errorTextRefusal = applied.errorText
+    ? [
+        histogramError,
+        view === "list" ? searchError : undefined,
+        grouped ? groupsError : undefined,
+      ].find((e) => e?.errorTextRefused)
+    : undefined;
 
   const tabClass = (active: boolean) =>
     cn(
@@ -1260,7 +1325,7 @@ export default function FailedMessages() {
           value={applied}
           showViewAs={view === "list"}
           statusCounts={
-            totals
+            totals && !errorTextRefusal
               ? {
                   Failed: totals.failed,
                   DeadLettered: totals.deadLettered,
@@ -1291,157 +1356,165 @@ export default function FailedMessages() {
           </div>
         )}
 
-        <section
-          aria-label="Failures over time"
-          className="flex flex-col gap-2.5 rounded-lg border border-border bg-card px-5 pb-4 pt-4"
-        >
-          {histogramError ? (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-nb-md border border-status-danger/30 bg-status-danger-50 px-4 py-3 text-sm text-status-danger-ink dark:bg-red-950/30 dark:text-red-200"
-            >
-              <div>
-                <p className="m-0 font-semibold">
-                  Could not load failures over time
-                </p>
-                <p className="m-0 mt-0.5 text-xs opacity-90">
-                  {histogramError}
-                </p>
-              </div>
-              <Button
-                size="xs"
-                variant="outline"
-                colorScheme="gray"
-                onClick={() => setRefresh((n) => n + 1)}
+        {!errorTextRefusal && (
+          <section
+            aria-label="Failures over time"
+            className="flex flex-col gap-2.5 rounded-lg border border-border bg-card px-5 pb-4 pt-4"
+          >
+            {histogramError ? (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-nb-md border border-status-danger/30 bg-status-danger-50 px-4 py-3 text-sm text-status-danger-ink dark:bg-red-950/30 dark:text-red-200"
               >
-                Retry
-              </Button>
-            </div>
-          ) : (
-            <>
-              <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border pb-2.5">
-                <div className="flex flex-wrap items-baseline gap-2">
-                  <span className="text-[38px] font-medium leading-none tracking-tight">
-                    {histogramLoading && !histogram
-                      ? "—"
-                      : (winTotals
-                          ? winTotals.total
-                          : inRange
-                        ).toLocaleString()}
-                  </span>
-                  {winTotals ? (
-                    <span className="text-sm text-muted-foreground">
-                      unresolved failure{winTotals.total === 1 ? "" : "s"} in
-                      selected window (of{" "}
-                      <b className="text-foreground">
-                        {inRange.toLocaleString()}
-                      </b>{" "}
-                      between{" "}
-                      <b className="text-foreground">
-                        {stamp(histogram?.from)}
-                      </b>{" "}
-                      and{" "}
-                      <b className="text-foreground">{stamp(histogram?.to)}</b>)
+                <div>
+                  <p className="m-0 font-semibold">
+                    Could not load failures over time
+                  </p>
+                  <p className="m-0 mt-0.5 text-xs opacity-90">
+                    {histogramError.message}
+                  </p>
+                </div>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  colorScheme="gray"
+                  onClick={() => setRefresh((n) => n + 1)}
+                >
+                  Retry
+                </Button>
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border pb-2.5">
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <span className="text-[38px] font-medium leading-none tracking-tight">
+                      {histogramLoading && !histogram
+                        ? "—"
+                        : (winTotals
+                            ? winTotals.total
+                            : inRange
+                          ).toLocaleString()}
                     </span>
-                  ) : (
-                    <span className="text-sm text-muted-foreground">
-                      unresolved failure{inRange === 1 ? "" : "s"} between{" "}
-                      <b className="text-foreground">
-                        {stamp(histogram?.from)}
-                      </b>{" "}
-                      and{" "}
-                      <b className="text-foreground">{stamp(histogram?.to)}</b>
+                    {winTotals ? (
+                      <span className="text-sm text-muted-foreground">
+                        unresolved failure{winTotals.total === 1 ? "" : "s"} in
+                        selected window (of{" "}
+                        <b className="text-foreground">
+                          {inRange.toLocaleString()}
+                        </b>{" "}
+                        between{" "}
+                        <b className="text-foreground">
+                          {stamp(histogram?.from)}
+                        </b>{" "}
+                        and{" "}
+                        <b className="text-foreground">
+                          {stamp(histogram?.to)}
+                        </b>
+                        )
+                      </span>
+                    ) : (
+                      <span className="text-sm text-muted-foreground">
+                        unresolved failure{inRange === 1 ? "" : "s"} between{" "}
+                        <b className="text-foreground">
+                          {stamp(histogram?.from)}
+                        </b>{" "}
+                        and{" "}
+                        <b className="text-foreground">
+                          {stamp(histogram?.to)}
+                        </b>
+                      </span>
+                    )}
+                  </div>
+                  <label className="flex items-center gap-2 text-[13.5px]">
+                    Group by:
+                    <Select
+                      aria-label="Group chart by"
+                      value={split}
+                      onChange={(e) => narrow({ split: e.target.value })}
+                      options={[
+                        { value: "status", label: "Status" },
+                        { value: "endpoint", label: "Endpoint" },
+                      ]}
+                      className="h-8 w-[150px] py-0"
+                    />
+                  </label>
+                </div>
+                {outsideRange > 0 && (
+                  <span className="text-[13px] text-muted-foreground">
+                    {outsideRange.toLocaleString()}
+                    {custom ? "" : " older"} unresolved failure
+                    {outsideRange === 1 ? "" : "s"} outside this range
+                    {(custom || option.value !== api.Period._30d) && (
+                      <>
+                        {" — "}
+                        <button
+                          type="button"
+                          className="font-semibold text-primary-700 hover:underline"
+                          onClick={() =>
+                            narrow({
+                              period: api.Period._30d,
+                              ...rangeParams(undefined),
+                              ...windowParams(undefined),
+                            })
+                          }
+                        >
+                          show 30d
+                        </button>
+                      </>
+                    )}
+                  </span>
+                )}
+                <FailedHistogram
+                  histogram={histogram}
+                  split={split}
+                  window={listWindow}
+                  onWindowChange={(w) => narrow(windowParams(w))}
+                  isLoading={histogramLoading}
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-muted-foreground">
+                  <span>
+                    Drag the handles, or click a bar, to narrow the list to a
+                    window.
+                  </span>
+                  {listWindow && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-primary-50 px-3 py-1 font-semibold text-primary-700">
+                      List window{" "}
+                      {moment(listWindow.from).format("DD/MM HH:mm")}–
+                      {moment(listWindow.to).format("DD/MM HH:mm")}
+                      <button
+                        type="button"
+                        aria-label="Clear time window"
+                        className="px-1 text-[15px]"
+                        onClick={() => narrow(windowParams(undefined))}
+                      >
+                        ×
+                      </button>
                     </span>
                   )}
                 </div>
-                <label className="flex items-center gap-2 text-[13.5px]">
-                  Group by:
-                  <Select
-                    aria-label="Group chart by"
-                    value={split}
-                    onChange={(e) => narrow({ split: e.target.value })}
-                    options={[
-                      { value: "status", label: "Status" },
-                      { value: "endpoint", label: "Endpoint" },
-                    ]}
-                    className="h-8 w-[150px] py-0"
-                  />
-                </label>
-              </div>
-              {outsideRange > 0 && (
-                <span className="text-[13px] text-muted-foreground">
-                  {outsideRange.toLocaleString()}
-                  {custom ? "" : " older"} unresolved failure
-                  {outsideRange === 1 ? "" : "s"} outside this range
-                  {(custom || option.value !== api.Period._30d) && (
-                    <>
-                      {" — "}
-                      <button
-                        type="button"
-                        className="font-semibold text-primary-700 hover:underline"
-                        onClick={() =>
-                          narrow({
-                            period: api.Period._30d,
-                            ...rangeParams(undefined),
-                            ...windowParams(undefined),
-                          })
-                        }
-                      >
-                        show 30d
-                      </button>
-                    </>
-                  )}
-                </span>
-              )}
-              <FailedHistogram
-                histogram={histogram}
-                split={split}
-                window={listWindow}
-                onWindowChange={(w) => narrow(windowParams(w))}
-                isLoading={histogramLoading}
-              />
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-muted-foreground">
-                <span>
-                  Drag the handles, or click a bar, to narrow the list to a
-                  window.
-                </span>
-                {listWindow && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-primary-50 px-3 py-1 font-semibold text-primary-700">
-                    List window {moment(listWindow.from).format("DD/MM HH:mm")}–
-                    {moment(listWindow.to).format("DD/MM HH:mm")}
-                    <button
-                      type="button"
-                      aria-label="Clear time window"
-                      className="px-1 text-[15px]"
-                      onClick={() => narrow(windowParams(undefined))}
-                    >
-                      ×
-                    </button>
-                  </span>
+                {histogram?.truncated && (
+                  <p className="m-0 text-[12.5px] text-status-warning-ink">
+                    The chart stopped counting at the store&apos;s cap; counts
+                    are a lower bound.
+                  </p>
                 )}
-              </div>
-              {histogram?.truncated && (
-                <p className="m-0 text-[12.5px] text-status-warning-ink">
-                  The chart stopped counting at the store&apos;s cap; counts are
-                  a lower bound.
-                </p>
-              )}
-              <FailedLegend
-                totals={totals}
-                status={applied.status}
-                onToggleStatus={(s) => {
-                  narrow({ status: toggleStatus(applied.status, s) });
-                }}
-                endpointsHint={
-                  peak
-                    ? `peak ${formatBucket(peak.start, histogram?.bucketMinutes ?? 60, peakEnd)}`
-                    : "no failures"
-                }
-                isLoading={histogramLoading}
-              />
-            </>
-          )}
-        </section>
+                <FailedLegend
+                  totals={totals}
+                  status={applied.status}
+                  onToggleStatus={(s) => {
+                    narrow({ status: toggleStatus(applied.status, s) });
+                  }}
+                  endpointsHint={
+                    peak
+                      ? `peak ${formatBucket(peak.start, histogram?.bucketMinutes ?? 60, peakEnd)}`
+                      : "no failures"
+                  }
+                  isLoading={histogramLoading}
+                />
+              </>
+            )}
+          </section>
+        )}
 
         {actionProgress && (
           <div
@@ -1540,7 +1613,29 @@ export default function FailedMessages() {
           )}
         </div>
 
-        {view === "list" && searchError ? (
+        {errorTextRefusal ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-nb-md border border-border bg-card p-6"
+          >
+            <div>
+              <p className="m-0 font-semibold">
+                You can&apos;t search by error text
+              </p>
+              <p className="m-0 mt-1 text-sm text-muted-foreground">
+                {errorTextRefusal.message}
+              </p>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              colorScheme="primary"
+              onClick={() => narrow({ errorText: "" })}
+            >
+              Clear error text
+            </Button>
+          </div>
+        ) : view === "list" && searchError ? (
           <div
             role="alert"
             className="flex flex-wrap items-center justify-between gap-3 rounded-nb-md border border-border bg-card p-6"
@@ -1548,7 +1643,7 @@ export default function FailedMessages() {
             <div>
               <p className="m-0 font-semibold">Search failed</p>
               <p className="m-0 mt-1 text-sm text-muted-foreground">
-                {searchError}
+                {searchError.message}
               </p>
             </div>
             <Button
@@ -1568,7 +1663,7 @@ export default function FailedMessages() {
             <div>
               <p className="m-0 font-semibold">Could not group failures</p>
               <p className="m-0 mt-1 text-sm text-muted-foreground">
-                {groupsError}
+                {groupsError.message}
               </p>
             </div>
             <Button
@@ -1582,9 +1677,10 @@ export default function FailedMessages() {
           </div>
         ) : grouped ? (
           <FailedErrorGroupsView
-            key={view}
-            groups={errorGroups?.view === view ? errorGroups.groups : undefined}
-            isLoading={groupsLoading}
+            key={groupingKey}
+            resultsKey={groupsKey}
+            groups={currentGroups}
+            isLoading={groupsLoading || !currentGroups}
             grouping={view}
             onAct={(action, evs) => executeAct(action, evs)}
             onReport={(evs) => openReportModal(evs)}

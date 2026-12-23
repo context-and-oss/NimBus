@@ -213,10 +213,11 @@ public sealed class OperatorInsightTools
             throw OperatorToolErrors.InvalidArgument("eventId is required.");
 
         var id = eventId.Trim();
-        var attempt = await ResolveAttemptAsync(endpoint, id, messageId).ConfigureAwait(false);
+        var (attempt, found) = await ResolveAttemptAsync(endpoint, id, messageId).ConfigureAwait(false);
 
         var classification = await _classifications.GetLatestAsync(id, attempt, cancellationToken).ConfigureAwait(false);
-        if (classification is not null && !string.Equals(classification.EndpointId, endpoint, StringComparison.OrdinalIgnoreCase))
+        if (classification is not null
+            && (!string.Equals(classification.EndpointId, endpoint, StringComparison.OrdinalIgnoreCase) || found?.Owns(classification.EventId) == false))
             throw OperatorToolErrors.MessageNotFound(endpoint, id);
 
         return new ClassificationResult(
@@ -248,11 +249,17 @@ public sealed class OperatorInsightTools
             throw OperatorToolErrors.InvalidArgument("eventId is required.");
 
         var id = eventId.Trim();
-        var attempt = await ResolveAttemptAsync(endpoint, id, messageId).ConfigureAwait(false);
+        var (attempt, found) = await ResolveAttemptAsync(endpoint, id, messageId).ConfigureAwait(false);
         var evidence = await _classifications.GetEvidenceAsync(endpoint, id, attempt, cancellationToken).ConfigureAwait(false);
         var input = evidence.Input;
-        if (!string.Equals(input.EndpointId, endpoint, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(input.EndpointId, endpoint, StringComparison.OrdinalIgnoreCase)
+            || found?.Owns(input.EventId) == false || found?.Owns(evidence.Latest?.EventId) == false)
             throw OperatorToolErrors.MessageNotFound(endpoint, id);
+
+        // The evidence is built from its own reads and does not name their event ids, so the
+        // stored event and history are checked once more after it.
+        if (found?.ByExactRead == true)
+            await _queries.ReadExactAsync(endpoint, id).ConfigureAwait(false);
 
         var latest = evidence.Latest is { } saved && string.Equals(saved.EndpointId, endpoint, StringComparison.OrdinalIgnoreCase)
             ? ClassificationInfo.From(saved)
@@ -318,16 +325,15 @@ public sealed class OperatorInsightTools
         return binding is null ? null : new EvidenceSourceInfo(binding.Entity, setting.EvidenceField, binding.PayloadPath);
     }
 
-    private async Task<string> ResolveAttemptAsync(string endpoint, string id, string? messageId)
+    // The found event is null when the caller named the attempt.
+    private async Task<(string Attempt, FoundEvent? Found)> ResolveAttemptAsync(string endpoint, string id, string? messageId)
     {
         var attempt = Trim(messageId);
         if (attempt is not null)
-            return attempt;
+            return (attempt, null);
 
-        var page = await _queries.SearchAsync(endpoint, new EventFilter { EndpointId = endpoint, EventId = id }, 1, null,
-            () => OperatorToolErrors.MessageNotFound(endpoint, id)).ConfigureAwait(false);
-        return page.Events?.FirstOrDefault(e => string.Equals(e.EventId, id, StringComparison.Ordinal))?.LastMessageId
-            ?? throw OperatorToolErrors.MessageNotFound(endpoint, id);
+        var found = await _queries.FindEventAsync(endpoint, id).ConfigureAwait(false);
+        return (found.Event.LastMessageId ?? throw OperatorToolErrors.MessageNotFound(endpoint, id), found);
     }
 
     private IEnumerable<EndpointEventTypeMessageCount> Visible(ICollection<EndpointEventTypeMessageCount>? rows)

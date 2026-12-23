@@ -76,6 +76,19 @@ export async function fetchJson<T>(
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
+/** Whether `answer` is a list without empty entries. */
+export function isList<T>(answer: T[] | null | undefined): answer is T[] {
+  return Array.isArray(answer) && answer.every((entry) => entry != null);
+}
+
+/** Returns `answer` when it is a list; anything else is a failed read, never an empty list. */
+export function requireList<T>(answer: T[]): T[] {
+  if (!isList(answer)) {
+    throw new TypeError("The answer is not a list");
+  }
+  return answer;
+}
+
 export async function fetchVoid(
   url: string,
   init: RequestInit = {},

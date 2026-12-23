@@ -25,6 +25,7 @@ internal static class InfraCommands
 
                 var solutionId = applyCommand.Option("--solution-id <ID>", "Solution identifier used in Azure resource names.", CommandOptionType.SingleValue).IsRequired();
                 var environment = applyCommand.Option("--environment <NAME>", "Environment name used in Azure resource names.", CommandOptionType.SingleValue).IsRequired();
+                var environmentSetting = applyCommand.Option(EnvironmentSetting.OptionTemplate, EnvironmentSetting.OptionDescription, CommandOptionType.SingleValue);
                 var resourceGroup = applyCommand.Option("--resource-group <NAME>", "Azure resource group name.", CommandOptionType.SingleValue).IsRequired();
                 var repoRoot = applyCommand.Option("--repo-root <PATH>", "Repository root. Defaults to the current directory or a parent directory containing deploy/ and src/.", CommandOptionType.SingleValue);
                 var location = applyCommand.Option("--location <AZURE-REGION>", "Azure region for new resources. Defaults to the resource group's region; existing resources keep theirs.", CommandOptionType.SingleValue);
@@ -122,7 +123,8 @@ internal static class InfraCommands
                         CostVisibility: costVisibilityValue,
                         CreateResourceGroup: createResourceGroup.HasValue(),
                         CreateNetwork: createNetwork.HasValue(),
-                        VnetAddressPrefix: vnetAddressPrefix.Value());
+                        VnetAddressPrefix: vnetAddressPrefix.Value(),
+                        EnvironmentSetting: environmentSetting.Value());
 
                     await deployer.ApplyAsync(options, cancellationToken).ConfigureAwait(false);
                     return 0;

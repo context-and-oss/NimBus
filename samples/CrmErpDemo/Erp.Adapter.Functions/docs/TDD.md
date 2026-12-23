@@ -37,23 +37,29 @@ Bridge from NimBus to the ERP API on the `ErpEndpoint` topic: apply CRM-originat
 |---|---|
 | Subscribing to `ErpEndpoint` and applying inbound `Crm*` events via the ERP REST API | Originating outbound `Erp*` events — owned by `Erp.Api` via the transactional outbox |
 | Deferred-message replay on the `deferredprocessor` subscription | NimBus topology provisioning (owned by `CrmErpDemo.Provisioner`) |
-| PendingHandoff registration: hand off a `CrmAccountCreated` to `Erp.Api`'s `HandoffJobBackgroundService` and return `MarkPendingHandoff` so siblings defer | Authentication / authorization (the demo runs without auth) |
-| Demo-only ErrorMode / ServiceMode switches that simulate downstream failures | Realistic tax/currency/shipping math, multi-tenancy, production deployment scripts |
+| Answering CRM's synchronous credit check, and executing the credit-hold and order process commands | Sign-in to the ERP API, which `Erp.Api` owns (§2.5) |
+| PendingHandoff registration: hand off a `CrmAccountCreated` to `Erp.Api`'s `HandoffJobBackgroundService` and return `MarkPendingHandoff` so siblings defer | Realistic tax/currency/shipping math, multi-tenancy |
+| Demo-only ErrorMode / ServiceMode / processing-delay switches | Topics and subscriptions of the other endpoints |
+| A read-only MCP server that shows an operations agent what ERP holds (§6.6) | |
 | Idempotent HTTP calls to `Erp.Api` (upsert / delete) | The `IHandoffClient.CompleteAsync` / `FailAsync` settlement itself — that lives in `Erp.Api` |
 
 ### 1.3 Responsibilities  <!-- [AUTO] — derived from `Program.cs`, `Functions/*`, `Handlers/*` -->
 
-1. **Subscribe to `ErpEndpoint` via Azure Functions Service Bus trigger.** `ErpEndpointFunction` is decorated with `[ServiceBusTrigger("%TopicName%", "%SubscriptionName%", Connection = "AzureWebJobsServiceBus", IsSessionsEnabled = true)]` and delegates to `ISubscriberClient.Handle(...)` — NimBus then runs the pipeline (`LoggingMiddleware`, `ValidationMiddleware`, `ServiceModeMiddleware`) and dispatches to registered `IEventHandler<T>` implementations. Topic and subscription are bound from `%TopicName%` / `%SubscriptionName%` environment variables (`ErpEndpoint` / `ErpEndpoint` in `local.settings.json`).
+1. **Subscribe to `ErpEndpoint` via Azure Functions Service Bus trigger.** `ErpEndpointFunction` is decorated with `[ServiceBusTrigger("%TopicName%", "%SubscriptionName%", Connection = "AzureWebJobsServiceBus", IsSessionsEnabled = true)]` and delegates to `ISubscriberClient.Handle(...)` — NimBus then runs the pipeline (§4.7) and dispatches to registered `IEventHandler<T>` implementations. Topic and subscription are bound from `%TopicName%` / `%SubscriptionName%` environment variables (`ErpEndpoint` / `ErpEndpoint` in `local.settings.json`).
 2. **Apply inbound CRM events.** `HttpClient`-typed `IErpApiClient` calls back into `Erp.Api`:
    - `CrmAccountCreated` → `CrmAccountCreatedHandler` → `PUT /api/customers/by-crm/{AccountId}` (or PendingHandoff path — see §5).
    - `CrmAccountUpdated` → `CrmAccountUpdatedHandler` → `PUT /api/customers/by-crm/{AccountId}` with the optional `ErpCustomerId` threaded through.
    - `CrmAccountDeleted` → `CrmAccountDeletedHandler` → `POST /api/customers/by-crm/{AccountId}/deleted`.
    - `CrmContactCreated` / `CrmContactUpdated` → `PUT /api/contacts/upsert/{ContactId}`.
    - `CrmContactDeleted` → `POST /api/contacts/{ContactId}/deleted`.
+   - `ErpCreditCheckRequested` → `ErpCreditCheckRequestedHandler` → `GET /api/customers/by-crm/{AccountId}`, answered with an `ErpCreditCheckResult` (see §6.5).
+   - `PlaceCustomerOnCreditHold` (command) → `PlaceCustomerOnCreditHoldHandler` → `PUT /api/customers/credit-hold/by-crm/{AccountId}` (see §6.5).
    - `ReserveOrderStock`, `IssueOrderInvoice`, `ReleaseOrderStock` (commands from the order process manager) → `PUT /api/sales-orders/{OrderId}/reservation`, `/invoice`, `/release` (see §6.4).
 3. **PendingHandoff registration.** When `Erp.Api` reports handoff mode ON, `CrmAccountCreatedHandler` POSTs the job coordinates to `Erp.Api`'s `/api/internal/handoff-jobs` endpoint, then calls `context.MarkPendingHandoff(reason, externalJobId, expectedBy)` and returns. NimBus settles the inbound message as `Pending+Handoff`; siblings on the same session defer. Settlement happens later via `IHandoffClient` from `Erp.Api`'s `HandoffJobBackgroundService` — out of scope for this adapter (see §6.2).
-4. **Deferred-message replay.** `ErpDeferredProcessorFunction` is triggered by `[ServiceBusTrigger("%TopicName%", "deferredprocessor", IsSessionsEnabled = false)]` and forwards to `IDeferredMessageProcessor.ProcessDeferredMessagesAsync(sessionId, "ErpEndpoint")` so messages parked behind an unblocked session are drained in FIFO order.
-5. **Surface demo switches.** ErrorMode (handler-level, throws `HandlerErrorModeException`) and ServiceMode (pipeline middleware, throws `ServiceModeRejectedException`) let the demo exercise NimBus failure paths from the ERP web UI without touching real downstream code.
+4. **Deferred-message replay.** `ErpDeferredProcessorFunction` is triggered by `[ServiceBusTrigger("%TopicName%", "deferredprocessor", IsSessionsEnabled = false)]` and forwards to `DeferredMessageDispatcher.ProcessAsync(message, processor, "ErpEndpoint")` so messages parked behind an unblocked session are replayed in the order they were deferred.
+5. **Surface demo switches.** ErrorMode (handler-level, throws the exception of the selected failure reason), ServiceMode (pipeline middleware, throws `ServiceModeRejectedException`) and the processing delay (pipeline middleware, holds a message that passed service mode for the configured time) let the demo exercise NimBus from the ERP web UI without touching real downstream code.
+6. **Raise alerts.** `AddNimBusNotifications` posts a webhook to `Erp.Api`'s `/api/webhooks/notifications` when a message's initial delivery fails, or when a message is dead-lettered or meets a blocked session; `erp-web` shows it as an operator alert. An adapter instance sends one alert per event and severity in five minutes.
+7. **Serve the adapter MCP server.** `AdapterMcpFunction` answers at `/api/mcp` when an Entra tenant and audience are configured, and with 404 otherwise (see §6.6).
 
 ### 1.4 Versioning  <!-- [MIXED] -->
 
@@ -61,12 +67,13 @@ The adapter ships with the demo (`samples/CrmErpDemo/`) and follows the NimBus r
 
 ### 1.5 Architecture at a glance  <!-- [MIXED] -->
 
-`Erp.Adapter.Functions` is an Azure Functions isolated worker that hosts two independent Service Bus triggers: a session-aware subscriber (`ErpEndpointFunction`) and a deferred-message replayer (`ErpDeferredProcessorFunction`). Inbound handlers are stateless and idempotent — they call back into `Erp.Api` over HTTP (typed `HttpClient` with Aspire service discovery). The CrmErpDemo follows an origin-prefixed event-naming convention: each event has exactly one producer (`Crm*` events from CRM, `Erp*` events from ERP), so cross-topic loops are structurally impossible. `Erp.Api` owns the transactional outbox and dispatches `Erp*` events — the adapter does not publish, even though `ErpEndpoint` declares `Produces<>` rows (those declarations describe what the *endpoint* produces; the publisher is `Erp.Api`).
+`Erp.Adapter.Functions` is an Azure Functions isolated worker that hosts two independent Service Bus triggers, a session-aware subscriber (`ErpEndpointFunction`) and a deferred-message replayer (`ErpDeferredProcessorFunction`), and one HTTP trigger, the adapter MCP server (`AdapterMcpFunction`). Inbound handlers are stateless — they call back into `Erp.Api` over HTTP (typed `HttpClient` with Aspire service discovery). The CrmErpDemo follows an origin-prefixed event-naming convention: `Crm*` events come from CRM and `Erp*` events from ERP, except `ErpCreditCheckRequested`, which CRM sends. `Erp.Api` owns the transactional outbox and dispatches ERP's events — the adapter publishes no event (it only sends the credit check's reply), even though `ErpEndpoint` declares `Produces<>` rows (those declarations describe what the *endpoint* produces; the publisher is `Erp.Api`).
 
 | Direction | Source | Target | Event family | Handler / route | Ordering key | Criticality | Owner |
 |---|---|---|---|---|---|---|---|
 | NimBus → ERP | NimBus topic `ErpEndpoint` | `Erp.Api` (HTTP) | `CrmAccountCreated`, `CrmAccountUpdated`, `CrmAccountDeleted` | [`CrmAccount*Handler`](#5-worked-integration--crm-account-mirroring) | `AccountId` | {TBD} | {TBD} |
 | NimBus → ERP | NimBus topic `ErpEndpoint` | `Erp.Api` (HTTP) | `CrmContactCreated`, `CrmContactUpdated`, `CrmContactDeleted` | [`CrmContact*Handler`](#61-crm-originated-contact-mirroring) | `ContactId` | {TBD} | {TBD} |
+| NimBus → ERP | NimBus topic `ErpEndpoint` | `Erp.Api` (HTTP) | `ErpCreditCheckRequested` (request), `PlaceCustomerOnCreditHold` (command) | [Credit check and credit hold](#65-credit-check-and-credit-hold) | `AccountId` | {TBD} | {TBD} |
 | NimBus → ERP | NimBus topic `ErpEndpoint` | `Erp.Api` (HTTP) | `ReserveOrderStock`, `IssueOrderInvoice`, `ReleaseOrderStock` (commands) | [Order process commands](#64-order-process-commands) | `OrderId` | {TBD} | {TBD} |
 | NimBus → ERP (async) | NimBus topic `ErpEndpoint` | `Erp.Api` `HandoffJobBackgroundService` | `CrmAccountCreated` (when handoff mode ON) | [PendingHandoff registration](#62-pendinghandoff-async-completion) | `AccountId` | {TBD} | {TBD} |
 | ERP → NimBus | `Erp.Api` (direct publish via outbox) | NimBus topic `ErpEndpoint` | `ErpCustomerCreated`, `ErpCustomerUpdated`, `ErpCustomerDeleted`, `ErpContact*` | `IPublisherClient` in `Erp.Api` (dispatched from `nimbus.OutboxMessages`) | `AccountId` / `ContactId` | {TBD} | {TBD} |
@@ -140,17 +147,17 @@ graph TB
 
 ### 2.3 Azure resources  <!-- [AUTO] — from `CrmErpDemo.AppHost/Program.cs` -->
 
-The demo runs locally via .NET Aspire. The adapter is **not** declared with separate Bicep/Terraform; deployment is through Aspire's manifest publishing.
+The demo runs locally via .NET Aspire, and `aspire deploy` puts it in Azure Container Apps. The adapter is **not** declared with separate Bicep/Terraform.
 
 | Resource | Aspire reference | Purpose |
 |---|---|---|
-| SQL Server (Aspire-managed container) | `builder.AddSqlServer("sql")` | Hosts the `erp` database (entities + `nimbus.OutboxMessages`) |
+| SQL Server (a container locally, Azure SQL when deployed) | `builder.AddSqlServer("sql")` / `builder.AddAzureSqlServer("sql")` | Hosts the `erp` database (entities + `nimbus.OutboxMessages`) |
 | `erp` database | `sql.AddDatabase("erp")` | ERP entities used by `Erp.Api`; not referenced by the adapter |
-| Service Bus connection | `builder.AddConnectionString("servicebus")` | Topic `ErpEndpoint` (provisioned by `CrmErpDemo.Provisioner`) |
+| Service Bus connection | `servicebus` (the NimBus emulator, a connection string, or a Service Bus namespace when deployed) | Topic `ErpEndpoint` (provisioned by `CrmErpDemo.Provisioner`) |
 | Cosmos DB connection (optional) | `builder.AddConnectionString("cosmos")` | Used by `NimBus.Resolver` and `nimbus-ops` when `--StorageProvider cosmos`; not used by the adapter directly |
 | `erp-adapter` Functions project | `builder.AddAzureFunctionsProject<Projects.Erp_Adapter_Functions>("erp-adapter")` | This adapter |
 | `erp-api` project | `builder.AddDotnetProject("erp-api", "../Erp.Api/Erp.Api.csproj")` | Target of adapter HTTP callbacks + handoff settlement |
-| `provisioner` project | `builder.AddDotnetProject("provisioner", "../CrmErpDemo.Provisioner/CrmErpDemo.Provisioner.csproj")` | Creates topics/subscriptions (`CrmEndpoint`, `ErpEndpoint`) |
+| `provisioner` project | `builder.AddDotnetProject("provisioner", "../CrmErpDemo.Provisioner/CrmErpDemo.Provisioner.csproj")` | Creates the topics and subscriptions of every demo endpoint |
 
 Aspire `WithReference` calls on `erp-adapter`: `servicebus` (as `AzureWebJobsServiceBus`), `erpApi` (service-discovery URL).
 
@@ -162,38 +169,43 @@ Aspire `WithReference` calls on `erp-adapter`: `servicebus` (as `AzureWebJobsSer
 
 | Endpoint | Path | Auth | Caller |
 |---|---|---|---|
-| NimBus subscription | n/a (Service Bus session-aware trigger on `ErpEndpoint` / sub `ErpEndpoint`) | Connection-string-based (demo) | NimBus |
-| Deferred-processor subscription | n/a (Service Bus trigger on `ErpEndpoint/deferredprocessor`, no sessions) | Connection-string-based (demo) | NimBus |
+| NimBus subscription | n/a (Service Bus session-aware trigger on `ErpEndpoint` / sub `ErpEndpoint`) | Connection string locally, managed identity in Azure | NimBus |
+| Deferred-processor subscription | n/a (Service Bus trigger on `ErpEndpoint/deferredprocessor`, no sessions) | Connection string locally, managed identity in Azure | NimBus |
+| Adapter MCP server | `/api/mcp` (HTTP trigger; 404 without `AdapterMcp:TenantId` and `AdapterMcp:Audience`) | Entra token with the configured read role (`Adapter.Read` by default), checked by `AdapterMcpHandler` | Operations agents |
 
 **Outbound (adapter calls):**
 
 | Target | URL pattern | Auth |
 |---|---|---|
-| `erp-api` (customer upsert) | `{erp-api}/api/customers/by-crm/{accountId}` | None (demo); typed `HttpClient` with Aspire service discovery |
-| `erp-api` (customer delete) | `{erp-api}/api/customers/by-crm/{accountId}/deleted` | None (demo) |
-| `erp-api` (contact upsert) | `{erp-api}/api/contacts/upsert/{contactId}` | None (demo) |
-| `erp-api` (contact delete) | `{erp-api}/api/contacts/{contactId}/deleted` | None (demo) |
-| `erp-api` (error/service/handoff mode probes) | `{erp-api}/api/admin/error-mode`, `/api/admin/service-mode`, `/api/admin/handoff-mode` | None (demo); 2s timeout |
-| `erp-api` (handoff job registration) | `{erp-api}/api/internal/handoff-jobs` | None (demo) |
-| Service Bus | `sb://{servicebus-namespace}/ErpEndpoint` | Connection string from Aspire (`AzureWebJobsServiceBus`) |
+| `erp-api` (customer upsert, and lookup for the credit check) | `{erp-api}/api/customers/by-crm/{accountId}` | As below; typed `HttpClient` with Aspire service discovery |
+| `erp-api` (customer delete) | `{erp-api}/api/customers/by-crm/{accountId}/deleted` | As below |
+| `erp-api` (credit hold) | `{erp-api}/api/customers/credit-hold/by-crm/{accountId}` | As below |
+| `erp-api` (contact upsert) | `{erp-api}/api/contacts/upsert/{contactId}` | As below |
+| `erp-api` (contact delete) | `{erp-api}/api/contacts/{contactId}/deleted` | As below |
+| `erp-api` (sales orders) | `{erp-api}/api/sales-orders/{orderId}/reservation`, `/invoice`, `/release` | As below |
+| `erp-api` (demo switch probes) | `{erp-api}/api/admin/error-mode`, `/service-mode`, `/handoff-mode`, `/processing-delay` | As below; 2s timeout |
+| `erp-api` (handoff job registration) | `{erp-api}/api/internal/handoff-jobs` | As below |
+| `erp-api` (notification webhook) | `{erp-api}/api/webhooks/notifications` | As below |
+| Service Bus | `sb://{servicebus-namespace}/ErpEndpoint` | Connection string (`AzureWebJobsServiceBus`) locally, managed identity (`AzureWebJobsServiceBus__fullyQualifiedNamespace`) in Azure |
 
-> **Auth gap (demo only).** No bearer/MI auth on the HTTP calls into `erp-api`, no Managed Identity to Service Bus. This is acceptable for a local Aspire demo but flagged in §8 for any production lift.
+> **Calls to `erp-api`.** A local run has no sign-in. In the Azure deployment `erp-api` requires it, and every client above presents the shared demo service key (`Demo__ServiceKey`, header `X-Demo-Service-Key`). A production adapter would use an identity of its own instead; see §8.
 
 ### 2.5 Security  <!-- [MIXED] -->
 
 | Control | Implementation |
 |---|---|
-| Adapter → `erp-api` auth | None (demo) |
-| Adapter → Service Bus auth | Connection string from `AzureWebJobsServiceBus` (user secret on the AppHost) |
+| Adapter → `erp-api` auth | None locally; the shared demo service key in Azure, sent only to `erp-api`'s origin |
+| Adapter → Service Bus auth | Connection string from `AzureWebJobsServiceBus` locally; managed identity in Azure |
 | Adapter → SQL `erp` | n/a — ERP persistence is owned by `Erp.Api` |
-| Inbound webhook auth | n/a — adapter exposes no HTTP surface |
-| Secrets | User secrets on the AppHost; not stored in code |
-| PII in logs | Handlers log identifiers and `LegalName` on the create path (see `CrmAccountCreatedHandler.cs:51`). `LegalName` is a business name, not a person's name, but it is PII-adjacent; review before any production lift. Other handlers log only identifiers (`AccountId`, `ContactId`). |
+| Inbound HTTP auth | The MCP server at `/api/mcp` is the only HTTP surface. It accepts only Entra tokens issued for the configured app registration that carry the configured read role (`Adapter.Read` by default) |
+| Secrets | User secrets on the AppHost locally, Aspire secret parameters in Azure; not stored in code |
+| Error text and stack traces | `IncludeStackTraceInErrorResponses` is on: the failing handler's stack trace is stored with the error text, so the WebApp's **Technical details** can show it. The SDK default is off |
+| PII in logs | Handlers log identifiers and some business fields: `LegalName`, who requested a credit check (`RequestedBy`, marked `[Sensitive]` on the event), the free-text reasons of a credit hold and a stock release, and an order's SKU and quantity. Review them before any production lift. |
 | TLS | Inherits Aspire / Functions host defaults |
 
 > **Production lift checklist** (out of scope for the demo, recorded for §8 / Appendix B):
-> - Switch Service Bus to Managed Identity (`AzureWebJobsServiceBus` supports `__fullyQualifiedNamespace` Managed Identity form).
-> - Add bearer auth on `Erp.Api` and propagate from `Erp.Adapter.Functions`.
+> - Replace the shared demo service key with an identity of the adapter's own on calls to `Erp.Api`.
+> - Decide deliberately whether to store stack traces (`IncludeStackTraceInErrorResponses`).
 > - Drop `LegalName` from happy-path logs or scrub via Application Insights telemetry processor.
 > - Emit Key Vault references for any non-Aspire-injected secrets.
 
@@ -205,7 +217,9 @@ Aspire `WithReference` calls on `erp-adapter`: `servicebus` (as `AzureWebJobsSer
 | `local.settings.json` | `FUNCTIONS_WORKER_RUNTIME=dotnet-isolated`, `AzureWebJobsStorage=UseDevelopmentStorage=true`, `TopicName=ErpEndpoint`, `SubscriptionName=ErpEndpoint` |
 | Connection strings (Aspire-injected) | `AzureWebJobsServiceBus` (used by both `[ServiceBusTrigger]` attributes and the manually-registered `ServiceBusClient`) |
 | Service-discovery keys | `services:erp-api:https:0` / `services:erp-api:http:0` — resolved from Aspire `WithReference(erpApi)`; falls back to `Erp:ApiBaseUrl` if missing |
-| Hard-coded | `deferredprocessor` subscription name (in `ErpDeferredProcessorFunction`); `LoggingMiddleware` / `ValidationMiddleware` / `ServiceModeMiddleware` registration order |
+| Azure only | `AzureWebJobsServiceBus__fullyQualifiedNamespace`, `Demo__ServiceKey`, `APPLICATIONINSIGHTS_CONNECTION_STRING` |
+| Optional, locally and in Azure | `AdapterMcp__TenantId`, `AdapterMcp__Audience` and `AdapterMcp__ApplicationIdUri` (the MCP server, §6.6) |
+| Hard-coded | `deferredprocessor` subscription name (in `ErpDeferredProcessorFunction`); the pipeline order (§4.7) |
 
 > TODO(human): consider promoting `TopicName` and `SubscriptionName` out of `local.settings.json` into App Settings / Key Vault references for any non-Aspire deployment.
 
@@ -229,32 +243,37 @@ See [`events.md`](./events.md) for field-level event schemas and full mapping ta
 | `CrmContactCreated` | `CrmContactCreatedHandler` (`Handlers/`) | `PUT /api/contacts/upsert/{ContactId}` | ERP API resolves `AccountId` → `Customer.Id` via `Customers.CrmAccountId` |
 | `CrmContactUpdated` | `CrmContactUpdatedHandler` (`Handlers/`) | `PUT /api/contacts/upsert/{ContactId}` | Idempotent on `ContactId` |
 | `CrmContactDeleted` | `CrmContactDeletedHandler` (`Handlers/`) | `POST /api/contacts/{ContactId}/deleted` | Soft-delete |
+| `ErpCreditCheckRequested` (request) | `ErpCreditCheckRequestedHandler` (`IRequestHandler<ErpCreditCheckRequested, ErpCreditCheckResult>`) | `GET /api/customers/by-crm/{AccountId}`, then a reply with `Active`, `OnHold`, `Deleted` or `NotFound` | Registered with `AddRequestHandler`; not scanned from the assembly |
+| `PlaceCustomerOnCreditHold` (command) | `PlaceCustomerOnCreditHoldHandler` (`Handlers/`) | `PUT /api/customers/credit-hold/by-crm/{AccountId}` | Completes with a warning in the log when ERP has no customer for the account |
 | `ReserveOrderStock` (command) | `ReserveOrderStockHandler` (`Handlers/`) | `PUT /api/sales-orders/{OrderId}/reservation` | ERP answers `ErpStockReserved` or `ErpStockRejected` |
 | `IssueOrderInvoice` (command) | `IssueOrderInvoiceHandler` (`Handlers/`) | `PUT /api/sales-orders/{OrderId}/invoice` | ERP answers `ErpInvoiceIssued` or `ErpInvoiceRefused` |
 | `ReleaseOrderStock` (command) | `ReleaseOrderStockHandler` (`Handlers/`) | `PUT /api/sales-orders/{OrderId}/release` | Compensation; ERP answers `ErpStockReleased` |
 
 ### 3.2 Published events (ERP → NimBus, direct from `Erp.Api`)  <!-- [AUTO] -->
 
-The adapter does not publish. `Erp.Api` writes outbox rows in the same SQL transaction as the entity mutation (via `OutboxScope`), and `Erp.Api`'s `AddNimBusOutboxDispatcher` polls and forwards them to Service Bus.
+The adapter publishes no event. `Erp.Api` writes outbox rows in the same SQL transaction as the entity mutation (via `OutboxScope`), and `Erp.Api`'s `AddNimBusOutboxDispatcher` polls and forwards them to Service Bus.
 
 | Event | Trigger (in `Erp.Api`) | Published via |
 |---|---|---|
 | `ErpCustomerCreated` | `PUT /api/customers/by-crm/{id}` (insert path) or `POST /api/customers/` | `OutboxScope` → outbox row → dispatcher → topic `ErpEndpoint` |
-| `ErpCustomerUpdated` | `PUT /api/customers/by-crm/{id}` (update path) or `PUT /api/customers/{id}` | Same |
-| `ErpCustomerDeleted` | `POST /api/customers/by-crm/{id}/deleted` | Same |
-| `ErpContactCreated` | `PUT /api/contacts/upsert/{id}` (insert path) or `POST /api/contacts/` | Same |
-| `ErpContactUpdated` | `PUT /api/contacts/upsert/{id}` (update path) or `PUT /api/contacts/{id}` | Same |
-| `ErpContactDeleted` | `POST /api/contacts/{id}/deleted` | Same |
+| `ErpCustomerUpdated` | `PUT /api/customers/{id}` | Same |
+| `ErpCustomerDeleted` | `DELETE /api/customers/{id}` | Same |
+| `ErpContactCreated` | `POST /api/contacts/` | Same |
+| `ErpContactUpdated` | `PUT /api/contacts/{id}` | Same |
+| `ErpContactDeleted` | `DELETE /api/contacts/{id}` | Same |
 | `ErpStockReserved`, `ErpStockRejected` | `PUT /api/sales-orders/{orderId}/reservation` | Same |
 | `ErpInvoiceIssued`, `ErpInvoiceRefused` | `PUT /api/sales-orders/{orderId}/invoice` | Same |
 | `ErpStockReleased` | `PUT /api/sales-orders/{orderId}/release` | Same |
+
+Except for the first acknowledgement of a CRM account (`ErpCustomerCreated`), the customer and contact routes this adapter calls publish nothing: a change that came from CRM is not sent back to it.
 
 ### 3.3 Triggers  <!-- [HUMAN] -->
 
 | Trigger | Type | Frequency / schedule | Notes |
 |---|---|---|---|
 | `[ServiceBusTrigger("%TopicName%", "%SubscriptionName%", IsSessionsEnabled=true)]` | Continuous | Driven by Service Bus delivery | Session-aware. `maxConcurrentSessions=32`, `sessionIdleTimeout=00:00:05`, `prefetchCount=0` (from `host.json`). |
-| `[ServiceBusTrigger("%TopicName%", "deferredprocessor", IsSessionsEnabled=false)]` | Continuous | Driven by Service Bus delivery on the `deferredprocessor` sub | Non-session. Forwards to `IDeferredMessageProcessor.ProcessDeferredMessagesAsync`. |
+| `[ServiceBusTrigger("%TopicName%", "deferredprocessor", IsSessionsEnabled=false)]` | Continuous | Driven by Service Bus delivery on the `deferredprocessor` sub | Non-session. Forwards to `DeferredMessageDispatcher.ProcessAsync`. |
+| `[HttpTrigger(AuthorizationLevel.Anonymous, "post", "get", "delete", Route = "mcp")]` | On request | Driven by operations agents | The adapter MCP server; the handler checks the caller's token itself. |
 
 ---
 
@@ -274,7 +293,7 @@ public sealed class CrmAccountUpdatedHandler(
         IEventHandlerContext context,
         CancellationToken cancellationToken = default)
     {
-        await ErrorModeGuard.ThrowIfEnabledAsync(modeClient, context, logger, cancellationToken);
+        await ErrorModeGuard.ThrowIfEnabledAsync(modeClient, context, logger, cancellationToken, message);
         logger.LogInformation("Updating ERP customer from CRM account {AccountId}", message.AccountId);
 
         await erp.UpsertCustomerAsync(
@@ -288,16 +307,16 @@ public sealed class CrmAccountUpdatedHandler(
 Notable points:
 
 - Constructor-injected `HttpClient`-typed client (`IErpApiClient`), demo-mode probe (`IServiceModeClient`), and `ILogger<T>`.
-- `ErrorModeGuard.ThrowIfEnabledAsync` is the first call inside every handler — when `Erp.Api` reports error mode ON, the handler throws before doing any work, exercising NimBus's redelivery + dead-letter path. Which exception it throws follows the failure reason selected in erp-web (`CrmErpDemo.Contracts.Demo.ErpFailureReasons`): the default is `HandlerErrorModeException`; the other simulated reasons throw `TimeoutException`, `UnauthorizedAccessException` or `InvalidOperationException` with realistic messages (all recorded as Failed), so the WebApp's Integration Intelligence card has distinct evidence per category. No simulated message quotes the payload. The `application_defect` reason is not simulated: the guard runs `Mapping/CustomerPostingGroup`, which has a deliberate, documented defect (no entry for `FI`), on account events, so those fail with a real `KeyNotFoundException` and the rest go through. The `random` and `mostly_transient` reasons pick one of the reasons per failing message, and the error-mode failure rate (0–1, default 1) decides per delivery whether the guard throws at all, so a resubmit rolls again.
+- `ErrorModeGuard.ThrowIfEnabledAsync` runs before an event or command handler does its work — when `Erp.Api` reports error mode ON, it can throw there, and the message is recorded as Failed. Two paths skip it: the PendingHandoff branch of `CrmAccountCreatedHandler`, and the credit check. Which exception it throws follows the failure reason selected in erp-web (`CrmErpDemo.Contracts.Demo.ErpFailureReasons`): the default is `HandlerErrorModeException`; the other simulated reasons throw `TimeoutException`, `ErpPricingThrottledException`, `UnauthorizedAccessException` or `InvalidOperationException` with realistic messages (each recorded as Failed; NimBus then retries the throttled one, but not after an operator's resubmission, §4.3), so the WebApp's Integration Intelligence card has distinct evidence per category. No simulated message quotes the payload. The `application_defect` reason is not simulated: the guard runs `Mapping/CustomerPostingGroup`, which has a deliberate, documented defect, when an account is created or updated. A country missing from its table, such as `FI`, fails with a real `KeyNotFoundException`; other messages go through. The `random` and `mostly_transient` reasons pick one of the reasons per failing message, and the error-mode failure rate (0–1, default 1) decides per delivery whether the guard throws at all, so a resubmit rolls again.
 - The handler signature matches the NimBus `IEventHandler<T>` contract: `(T message, IEventHandlerContext context, CancellationToken)`.
 
 `CrmAccountCreatedHandler` is the only handler with a branch: it checks `IHandoffModeClient.GetAsync()` first and, if handoff mode is on, registers a job with `Erp.Api` and calls `context.MarkPendingHandoff(...)` instead of upserting directly. See §5.
 
 ### 4.2 Echo-loop prevention  <!-- [AUTO] -->
 
-**Origin-prefixed event names** are the primary loop-prevention mechanism in CrmErpDemo. Each event type has exactly one producer (`Crm*` from CRM, `Erp*` from ERP), so an ERP-published event can never round-trip back into an ERP handler — the type system forbids it. The provisioner additionally enforces `user.From IS NULL` on cross-topic forward rules as defense-in-depth against any future symmetric event added by mistake.
+**Origin-prefixed event names** keep the two directions apart: `Crm*` events come from CRM and `Erp*` events from ERP, except `ErpCreditCheckRequested`, which CRM sends. `ErpEndpoint` consumes none of the events ERP publishes. The provisioner sets `user.From IS NULL` on cross-topic forward rules, so a forwarded copy is not forwarded again.
 
-`Erp.Adapter.Functions` only handles `Crm*` events (six of them); it never receives an `Erp*` event because the `ErpEndpoint` topic's `ErpEndpoint` subscription is filtered to `user.To = 'ErpEndpoint'`, which excludes ERP's own publishes.
+`Erp.Adapter.Functions` handles the six `Crm*` events, the order process and credit-hold commands, and CRM's `ErpCreditCheckRequested`. It never receives an event ERP published, because the `ErpEndpoint` topic's `ErpEndpoint` subscription is filtered to `user.To = 'ErpEndpoint'`, which excludes ERP's own publishes.
 
 ### 4.3 Transient-fault retry  <!-- [AUTO] — one retry rule, in ErpResilience.cs -->
 
@@ -307,7 +326,7 @@ The adapter calls `sub.ConfigureRetryPolicies(...)` in `AddNimBusSubscriber("Erp
 |---|---|---|
 | `ErpPricingThrottledException` (HTTP 429 from the pricing service; thrown only by the "Rate limited" error-mode reason) | 3 retries, exponential from 2 s, cap 30 s | The exception carries `Retry-After: 5` through `IRetryAfterHint`, so the waits are 5 s, 5 s and 8 s |
 
-- A retry is a NimBus-scheduled message in the same session. When the three retries are spent the message is recorded as **Failed**, its session stays blocked, and an operator resubmits or skips it.
+- A retry is a NimBus-scheduled message in the same session, which stays blocked meanwhile. Each failed attempt is recorded as **Failed**. When the third retry fails too, an operator resubmits or skips the message.
 - No rule matches any other handler exception, including every failure of `erp-api` itself (§4.4): those are recorded as **Failed** on the first attempt, with no retry.
 - In the E2E profile the same provider also gets the scripted rule from `E2eExecution.AddE2eRetryRule`. Policies configured on the subscriber replace an `IRetryPolicyProvider` registered in DI, so the rule has to be added here.
 - Functions Service Bus extension client retry is configured in `host.json`: exponential, 3 attempts, base 0.8 s, cap 1 m. This applies to Service Bus client operations (lock renewal, completion), **not** to handler invocations.
@@ -318,9 +337,11 @@ For a demo this is acceptable; for production, map each failure of the target sy
 
 | Stance | Used by | Behaviour | Rationale |
 |---|---|---|---|
-| **Throw** | All six `Crm*Handler` classes via `ErpApiClient.EnsureSuccessOrThrowAsync` | Any non-2xx response from `erp-api` throws (the typed client centralises this via the `EnsureSuccessOrThrowAsync` extension). The exception bubbles to NimBus, the message abandons, and Service Bus redelivers until delivery-count is reached. | Simple, but conflates transient (5xx, timeouts) with permanent (4xx, malformed payload) failures. |
+| **Throw** | The handlers that call `erp-api`, except for the two 404s below, via the `EnsureSuccessOrThrowAsync` extension in `ErpApiClient` | A non-2xx response from `erp-api` throws. NimBus records the message as Failed and blocks its session. | Simple, but treats transient (5xx, timeouts) and permanent (4xx) failures alike: both wait for an operator. |
+| **Answer** | `ErpCreditCheckRequestedHandler` | A 404 for the customer is the answer `NotFound`. | The caller asked a question. |
+| **Skip** | `PlaceCustomerOnCreditHoldHandler` | A 404 for the customer is logged as a warning and the command completes. | The hold can be issued again once the account has synced. |
 
-> **Recommended hardening (see §8):** branch on `response.StatusCode` — treat 4xx as permanent (classify via an `IFailureDispositionClassifier`), retry on 5xx and timeouts only. Today, a permanent 404 from `erp-api` will burn the full retry budget before reaching the Resolver.
+> **Recommended hardening (see §8):** map the status codes to typed exceptions, give the transient ones (5xx, timeouts) a retry rule, and dead-letter the permanent ones with an `IFailureDispositionClassifier`.
 
 ### 4.5 Mapping layer  <!-- [AUTO] -->
 
@@ -330,8 +351,8 @@ The adapter does not own outbound mapping (`Erp.Api/Mapping/*` produces `Erp*` e
 
 - All `erp-api` calls use typed `HttpClient` registered via `AddHttpClient<IErpApiClient, ErpApiClient>` with the base URL resolved at startup from Aspire service discovery (`services:erp-api:https:0` / `:http:0`) or `Erp:ApiBaseUrl`.
 - Calls use `PutAsJsonAsync` / `PostAsync` and `response.EnsureSuccessOrThrowAsync(...)` (a typed-client extension that includes the operation summary and ERP API name in the thrown exception's message).
-- Demo-switch probes (`IServiceModeClient`, `IHandoffModeClient`) use a 2-second timeout on their own typed `HttpClient` — they are speculative reads and should not extend handler latency materially when ERP is down. Errors propagate (no fallback), so an unreachable mode endpoint will throw before any real work happens.
-- No retry/circuit-breaker policy on the `HttpClient` — relies on NimBus message-redelivery for retries.
+- Demo-switch probes (`IServiceModeClient`, `IHandoffModeClient`, `IProcessingDelayClient`) use a 2-second timeout on their own typed `HttpClient` — they are speculative reads and should not extend handler latency materially when ERP is down. A probe that fails counts as "off", and processing continues.
+- Every `HttpClient` has the standard resilience handler (`AddServiceDefaults(options => options.UseStandardResilienceHandler = true)`), which retries transient HTTP failures within one delivery. NimBus sees only the failure that is left after those retries.
 
 ### 4.7 Pipeline behaviours  <!-- [AUTO] — from `AddNimBus(n => ...)` -->
 
@@ -340,10 +361,12 @@ Registered (in order) via `services.AddNimBus(n => ...)` in `Program.cs`:
 1. `LoggingMiddleware`
 2. `ValidationMiddleware`
 3. `ServiceModeMiddleware` (demo-only — throws `ServiceModeRejectedException` when `Erp.Api` reports service mode ON)
+4. `ProcessingDelayMiddleware` (demo-only — holds the message for the time configured in `erp-web` before its handler runs)
+5. `E2eMiddleware` (only in the E2E profile)
 
 Consumer span + counters (`nimbus.message.received`, `processed`, `process.duration`) are owned by `ServiceBusAdapter` via `NimBusConsumerInstrumentation` — not a pipeline behavior.
 
-Behaviours run in registration order on inbound dispatch. `ValidationMiddleware` calls `IEvent.Validate()` — events with `[Required]` / `[EmailAddress]` annotations get checked here. Validation failures surface as permanent.
+Behaviours run in registration order on inbound dispatch. `ValidationMiddleware` dead-letters a message with an empty event id, and an event request whose event type id is found neither in its properties nor in its body. It does not check the payload; `[Required]` and `[EmailAddress]` on an event are checked by the publisher (`PublisherClient`) before it sends. The rejection `ServiceModeMiddleware` throws dead-letters the message at once: no retry and no session block.
 
 ### 4.8 Logging context  <!-- [AUTO] -->
 
@@ -402,7 +425,7 @@ sequenceDiagram
     end
 ```
 
-*Source: `Erp.Adapter.Functions/Program.cs:57-67`, `Functions/ErpEndpointFunction.cs:9-19`, `Handlers/CrmAccountCreatedHandler.cs`, `HandoffMode/HandoffJobRegistration.cs`, `Erp.Api/HandoffMode/HandoffJobBackgroundService.cs`.*
+*Source: `Erp.Adapter.Functions/Program.cs`, `Functions/ErpEndpointFunction.cs`, `Handlers/CrmAccountCreatedHandler.cs`, `HandoffMode/HandoffJobRegistration.cs`, `Erp.Api/HandoffMode/HandoffJobBackgroundService.cs`.*
 
 ### 5.3 Non-functional requirements  <!-- [HUMAN] -->
 
@@ -410,8 +433,8 @@ sequenceDiagram
 |---|---|
 | Frequency | Real-time on user action (account create) |
 | Message format | JSON event on Service Bus (Newtonsoft.Json) |
-| Security | None in the demo (out of scope) |
-| Error handling | NimBus retry per §4.3; terminal failures surface in `nimbus-ops` Resolver / WebApp |
+| Security | See §2.5 |
+| Error handling | Each failed attempt is recorded as Failed. After the initial delivery or an automatic retry, NimBus schedules a retry when a rule matches and retries are left (§4.3). Failures surface in `nimbus-ops` |
 | Data volume | {TBD — demo} |
 | Performance target | {TBD; handoff path: handler returns in <100 ms; settlement depends on the configured duration slider} |
 | Data classification | Demo data only — no real PII |
@@ -490,14 +513,14 @@ See [`events.md`](./events.md) for field tables and per-integration mappings.
 
 | Scenario | Detection | Behaviour | Operator action |
 |---|---|---|---|
-| `erp-api` 5xx (transient) | `HttpRequestException` from `EnsureSuccessOrThrowAsync` | Service Bus redelivers up to MaxDeliveryCount | None if eventually succeeds |
-| `erp-api` 4xx (permanent) | Same exception type — **conflated with transient (§4.4)** | Burns full retry budget, then dead-letters | Resubmit from `nimbus-ops` after fixing the source data |
-| `erp-api` unreachable (Kestrel down) | `HttpRequestException` (connection refused) | Service Bus redelivers; session blocks until restart | Restart `erp-api` → Resubmit blocked session |
-| Validation failure (missing `Required` field) | `ValidationMiddleware` throws | Permanent — surfaces in Resolver as `Invalid` | Fix producer; resubmit |
-| Error-mode demo switch ON | `ErrorModeGuard.ThrowIfEnabledAsync` throws `HandlerErrorModeException` | Service Bus redelivers; eventually dead-letters | Flip error mode OFF in `erp-web/Admin`; Resubmit |
-| Service-mode demo switch ON | `ServiceModeMiddleware` throws `ServiceModeRejectedException` | Same as error-mode but raised before the handler runs | Flip service mode OFF; messages drain |
+| `erp-api` 5xx (transient) | `HttpRequestException` from `EnsureSuccessOrThrowAsync`, after the HTTP client's own retries | Failed; the session is blocked and later messages defer | Resubmit once `erp-api` answers again |
+| `erp-api` 4xx (permanent) other than the two 404s in §4.4, for example 422 for a country that is not an ISO code | Same exception type — **not told apart from a transient one (§4.4)** | Failed; the session is blocked | Correct the data in CRM, which publishes a new event, and skip the failed message |
+| `erp-api` unreachable (Kestrel down) | `HttpRequestException` (connection refused) | Failed; the session is blocked | Restart `erp-api`, then resubmit |
+| No event id, or an event request without an event type id | `ValidationMiddleware`, or an earlier step when the property is missing | Dead-lettered; no session block | Fix the producer |
+| Error-mode demo switch ON | `ErrorModeGuard.ThrowIfEnabledAsync` throws the selected reason's exception | Failed on the first attempt; NimBus then retries the "Rate limited" reason up to three times (§4.3) | Flip error mode OFF in `erp-web/Admin`; resubmit |
+| Service-mode demo switch ON | `ServiceModeMiddleware` throws `ServiceModeRejectedException` before the handler runs | Dead-lettered at once; no session block | Flip service mode OFF; resubmit |
 | Handoff failure | `HandoffJobBackgroundService` calls `IHandoffClient.FailAsync` with canned `DMF rejected: ...` text | Audit row flips to `Failed`; siblings stay deferred until operator action | Skip the failed row in `nimbus-ops`; session unblocks |
-| Handoff registration HTTP fails | `HandoffJobRegistration.RegisterAsync` throws | Handler propagates → Service Bus redelivery path | Resubmit after fixing `erp-api` |
+| Handoff registration HTTP fails | `HandoffJobRegistration.RegisterAsync` throws | Failed; the session is blocked | Resubmit after fixing `erp-api` |
 
 ---
 
@@ -506,10 +529,10 @@ See [`events.md`](./events.md) for field tables and per-integration mappings.
 ### 6.1 CRM-originated contact mirroring
 
 - **Trigger.** `Crm.Api` publishes `CrmContactCreated` / `CrmContactUpdated` / `CrmContactDeleted` after a contact mutation in CRM.
-- **Events.** Six `Crm*Contact*` events (created/updated/deleted) — see [`events.md`](./events.md).
+- **Events.** Three `CrmContact*` events (created/updated/deleted) — see [`events.md`](./events.md).
 - **Direction.** Inbound only (NimBus → ERP).
-- **Echo-loop.** Structurally impossible — CRM-originated contact events are typed `Crm*`, ERP-originated are typed `Erp*`. Handler can only be invoked for CRM-originated events.
-- **Missing-reference policy.** Throw (§4.4) — `EnsureSuccessOrThrowAsync` blanket policy. The ERP API resolves the inbound `AccountId` (a *CRM* account id) to its local `Customer.Id` via `Customers.CrmAccountId` before persisting the contact — an unmatched account causes a 4xx from the API and the handler throws.
+- **Echo-loop.** Of the contact events, `ErpEndpoint` consumes only CRM's, and the contact routes this adapter calls publish none.
+- **Missing-reference policy.** The ERP API resolves the inbound `AccountId` (a *CRM* account id) to its local `Customer.Id` via `Customers.CrmAccountId` before persisting the contact. When no customer matches, it stores the contact without a customer and answers 200, so the handler completes.
 - **Deltas from §5.** No handoff branch; pure synchronous upsert / delete. Session key is `ContactId` rather than `AccountId`.
 
 ```mermaid
@@ -546,7 +569,7 @@ Settlement is **not** part of this adapter — it lives in `Erp.Api/HandoffMode/
 ### 6.3 Deferred-message replay
 
 - **Trigger.** Service Bus delivery on `ErpEndpoint/deferredprocessor` (non-session).
-- **Behaviour.** `ErpDeferredProcessorFunction` extracts the `SessionId` (from `ApplicationProperties` or the message's own `SessionId`) and calls `IDeferredMessageProcessor.ProcessDeferredMessagesAsync(sessionId, "ErpEndpoint")`. On `ServiceBusFailureReason.SessionCannotBeLocked` the message is completed silently (another worker holds the session lock) instead of redelivered.
+- **Behaviour.** `ErpDeferredProcessorFunction` calls `DeferredMessageDispatcher.ProcessAsync(message, processor, "ErpEndpoint")` and settles the trigger as it says. The dispatcher takes the session id from the message (or, failing that, from its `SessionId` application property) and replays that session's parked messages. If the session blocks again meanwhile, the rest stay parked until the next unblock. When another receiver holds the session, NimBus schedules a new trigger 10 seconds later, up to 30 times; after that the trigger is dead-lettered with the reason `DeferredSessionBusy`.
 - **Direction.** Internal to NimBus; no business outcome.
 
 ```mermaid
@@ -554,19 +577,19 @@ sequenceDiagram
     autonumber
     participant SB as Service Bus (deferredprocessor sub)
     participant Fn as ErpDeferredProcessorFunction
-    participant Proc as IDeferredMessageProcessor
+    participant Disp as DeferredMessageDispatcher
 
     SB-->>Fn: Deliver (trigger message carries SessionId)
-    Fn->>Fn: Extract SessionId from ApplicationProperties or message
+    Fn->>Disp: ProcessAsync(message, processor, "ErpEndpoint")
     alt SessionId missing
         Fn->>SB: DeadLetter ("No SessionId")
-    else
-        Fn->>Proc: ProcessDeferredMessagesAsync(sessionId, "ErpEndpoint")
-        alt SessionCannotBeLocked
-            Fn->>SB: Complete (silently — another worker has the session)
-        else
-            Fn->>SB: Complete
-        end
+    else replay finished, or stopped because the session blocked again
+        Fn->>SB: Complete
+    else session held by another receiver, retries left
+        Disp->>SB: Schedule a new trigger in 10 s
+        Fn->>SB: Complete
+    else session still held after 30 retries
+        Fn->>SB: DeadLetter ("DeferredSessionBusy")
     end
 ```
 
@@ -581,6 +604,23 @@ sequenceDiagram
 
 *Source: `Handlers/ReserveOrderStockHandler.cs`, `Handlers/IssueOrderInvoiceHandler.cs`, `Handlers/ReleaseOrderStockHandler.cs`, `Clients/ErpApiClient.cs`, `Erp.Api/Endpoints/SalesOrderEndpoints.cs`.*
 
+### 6.5 Credit check and credit hold
+
+- **Credit check (request/reply).** `Crm.Api` publishes `ErpCreditCheckRequested` and waits for the answer. `ErpCreditCheckRequestedHandler` reads the customer with `GET /api/customers/by-crm/{AccountId}` and returns an `ErpCreditCheckResult`: `Active` (approved), `OnHold`, `Deleted` or `NotFound`. The reply goes back on the `CrmEndpoint-reply` subscription. The handler changes nothing.
+- **Credit hold (command).** `PlaceCustomerOnCreditHoldHandler` calls `PUT /api/customers/credit-hold/by-crm/{AccountId}`. ERP publishes no event back; the next credit check answers `OnHold`, unless the customer is deleted. When ERP has no customer for the account yet, the command completes with a warning in the log.
+- **Ordering.** Session key `AccountId` for both, so they wait behind earlier traffic for the same account. A credit check for an account whose session is blocked times out at the caller.
+- **Failure.** A failed command is Failed like any other message. A failed credit check also tries to send an error reply; without one, the caller waits for its timeout.
+
+*Source: `Handlers/ErpCreditCheckRequestedHandler.cs`, `Handlers/PlaceCustomerOnCreditHoldHandler.cs`, `Clients/ErpApiClient.cs`.*
+
+### 6.6 Adapter MCP server
+
+- **Trigger.** An MCP client calls `/api/mcp` (`Functions/AdapterMcpFunction.cs`).
+- **Behaviour.** A read-only server built on `NimBus.Adapter.Mcp`. It shows an ERP customer by CRM account id and a sales order by order id, the field mapping of each message type, the outcome of the last call to `erp-api` this instance logged for that record, and whether ERP is reachable.
+- **Access.** Only with `AdapterMcp:TenantId` and `AdapterMcp:Audience` configured; otherwise 404. The caller needs an Entra token with the configured read role (`Adapter.Read` by default).
+
+*Source: `AdapterMcp/ErpAdapterMcp.cs`, `AdapterMcp/ErpAdapterSystem.cs`. See [`docs/adapter-mcp.md`](../../../../docs/adapter-mcp.md).*
+
 ---
 
 ## 7. Non-functional requirements (adapter-level)  <!-- [HUMAN] -->
@@ -593,7 +633,7 @@ sequenceDiagram
 | Latency — sync handler (event → ERP row written) | {TBD} | Single HTTP roundtrip to `erp-api` |
 | Latency — handoff handler (event → MarkPendingHandoff) | {TBD; expected < 200 ms} | Two HTTP roundtrips (`/api/admin/handoff-mode` + `/api/internal/handoff-jobs`) |
 | Latency — handoff settlement | Operator-controlled via `erp-web/Admin` slider (demo) | `HandoffJobBackgroundService` poll interval is ~1 s |
-| Retry budget | Service Bus `MaxDeliveryCount` (default 10 unless overridden by provisioner) | §4.3 |
+| Retry budget | None, except three retries for `ErpPricingThrottledException`; the HTTP clients retry within one delivery (§4.6) | §4.3 |
 | Cold-start | {TBD; Functions cold-start typically < 10 s locally} | Aspire dashboard |
 
 > **Known bottlenecks.** Upstream `erp-api` capacity (each handler is one HTTP roundtrip); for handoff, the `HandoffJobBackgroundService` 1-second poll cadence bounds settlement latency.
@@ -606,14 +646,14 @@ sequenceDiagram
 
 Design-level risks that affect how the adapter behaves under load, drift, or operational stress.
 
-- **No retry policy → 4xx burns the full delivery budget.** Handlers throw on any non-2xx from `erp-api` (`EnsureSuccessOrThrowAsync`). Without a `RetryPolicies(...)` block or an `IFailureDispositionClassifier`, a permanent 4xx (e.g. 404 Not Found, 422 Validation Failed) is retried up to Service Bus `MaxDeliveryCount` before reaching the Resolver — operator pages on dead-letter. See §4.3 / §4.4.
-- **Demo-mode HTTP probes on every message.** `IServiceModeClient.IsServiceModeEnabledAsync` is called by `ServiceModeMiddleware` and `ErrorModeGuard` on every inbound message, and `IHandoffModeClient.GetAsync` is called by `CrmAccountCreatedHandler`. Each adds an HTTP roundtrip to `erp-api`. Acceptable for the demo (Aspire-local, sub-millisecond), would warrant caching or a flag service for any non-demo deployment.
-- **Auth model is demo-only.** No bearer/MI auth on calls to `erp-api`; no Managed Identity to Service Bus. Acceptable for the local Aspire demo, blocker for any non-demo deployment.
-- **Handoff registration is not transactional with `MarkPendingHandoff`.** If `HandoffJobRegistration.RegisterAsync` succeeds but the handler then crashes before NimBus completes the message, the job will be re-registered on redelivery, producing two `HandoffJob` rows for the same `EventId`. `Erp.Api`'s job table needs idempotency on `EventId` (or `ExternalJobId`) for safety. Out of scope here, flagged for the `Erp.Api` TDD (once that exists).
+- **No retry rule for `erp-api` failures.** Apart from the two 404s in §4.4, handlers throw on a non-2xx from `erp-api` (`EnsureSuccessOrThrowAsync`), and no rule or `IFailureDispositionClassifier` tells a passing outage from a permanent refusal. Both end as Failed on the first attempt and block their session until an operator acts. See §4.3 / §4.4.
+- **Demo-mode HTTP probes on every message.** `ServiceModeMiddleware` reads its switch for every message that passes validation. `ProcessingDelayMiddleware`, `ErrorModeGuard` and `CrmAccountCreatedHandler` (handoff mode) read theirs when a message reaches them. Each adds an HTTP roundtrip to `erp-api`. Acceptable for the demo (Aspire-local, sub-millisecond), would warrant caching or a flag service for any non-demo deployment.
+- **Auth model is demo-only.** Calls to `erp-api` are anonymous locally and carry one shared service key in Azure. Acceptable for the demo, blocker for any other deployment.
+- **Handoff registration is not transactional with `MarkPendingHandoff`.** If `HandoffJobRegistration.RegisterAsync` succeeds but the handler then crashes before NimBus blocks the session, the job is registered again on redelivery. `Erp.Api` keeps one job per `EventId` in memory, so the second registration replaces the first; a restart of `erp-api` loses the jobs it holds, and their messages stay pending until an operator settles them.
 
 **Resolved findings** (carried in earlier drafts of this TDD):
 
-- ~~The adapter publishes `Erp*` events.~~ Resolved by the outbox refactor (commit `5574683`): `Erp.Api` owns all `Erp*` publishing via outbox; this adapter is a pure subscriber.
+- ~~The adapter publishes `Erp*` events.~~ Resolved by the outbox refactor (commit `5574683`): `Erp.Api` publishes ERP's events via its outbox.
 
 ---
 
@@ -649,12 +689,11 @@ Design-level risks that affect how the adapter behaves under load, drift, or ope
 
 | Level | Framework | Scope | Location |
 |---|---|---|---|
-| Unit | none today | — | — |
-| Integration | none today | — | — |
-| End-to-end | Playwright suite | Real Service Bus + SQL Server (or Cosmos) via Aspire; happy path, error-mode recovery, blocked-session recovery, handoff success/failure/resubmit | `samples/CrmErpDemo/e2e/tests/01-happy-path.spec.ts` through `06-pending-handoff-resubmit.spec.ts` |
+| Unit | MSTest | The planted defect, the failure reasons, the retry rule, the MCP server | `tests/CrmErpDemo.AppHost.Tests` (`ErpAdapterDefectTests`, `ErpFailureReasonsTests`, `ErpRetryRuleTests`, `ErpAdapterMcpTests`) |
+| End-to-end | Playwright suite | The whole demo via Aspire: happy path, failure recovery, handoffs, credit check and hold, retry rule, order process | `samples/CrmErpDemo/e2e/tests/` |
 | Contract | implicit | `ErpEndpoint.Produces<>` / `Consumes<>` ↔ `Erp.Api` publish calls and `AddNimBusSubscriber` wiring | n/a |
 
-> **Gap.** No automated handler-level tests live in `tests/` for `Erp.Adapter.Functions`. The Playwright e2e suite (`samples/CrmErpDemo/e2e/`) is the only verification today. Adding handler-level tests against `NimBus.Testing` (in-memory transport) is a low-cost win — see §8.
+> **Gap.** No automated test runs the adapter's own handlers on their own; only the Playwright suite covers what they send to `erp-api`. Handler-level tests against `NimBus.Testing` (in-memory transport) would be a low-cost addition.
 
 ---
 
@@ -713,6 +752,7 @@ Design-level risks that affect how the adapter behaves under load, drift, or ope
 |---|---|---|---|
 | 0.1 | 2026-05-22 | Initial draft via `adapter-docs` skill (generate-from-code mode) | Claude / Alvin Kaule |
 | 0.2 | 2026-12-17 | Added the order process commands and ERP's answers (§1.3, §1.5, §3, §6.4) | Claude / Alvin Kaule |
+| 0.3 | 2026-12-23 | Brought in line with the code: credit check and credit hold, MCP server, notifications, processing delay, sign-in in Azure, what happens to a failed message, deferred-replay retries, tests | Claude / Alvin Kaule |
 
 ---
 
@@ -722,6 +762,6 @@ Design-level risks that affect how the adapter behaves under load, drift, or ope
 |---|---|---|---|
 | B-1 | §1.5, §5.3, §7 | Criticality + operational owner; adapter-level NFR targets (availability, throughput, latency, downtime impact). The demo answers are "n/a"; if the adapter is ever lifted out of the demo, fill these in. | NimBus tech lead |
 | B-2 | §3.3 | Expected daily volume of inbound CRM mutations and confirmation that the per-message demo-mode HTTP probes are acceptable. | NimBus tech lead |
-| B-3 | §8 (finding 1) | Decision: add per-event retry policy + an `IFailureDispositionClassifier` to differentiate 4xx from 5xx? | NimBus tech lead |
-| B-4 | §8 (finding 4) | Idempotency strategy for `Erp.Api`'s `HandoffJob` table on duplicate registration. | NimBus tech lead |
+| B-3 | §8 (finding 1) | Decision: add retry rules + an `IFailureDispositionClassifier` to differentiate 4xx from 5xx? | NimBus tech lead |
+| B-4 | §8 (finding 4) | Should `Erp.Api`'s handoff jobs survive a restart? | NimBus tech lead |
 | B-5 | §9.3 | Dashboard URLs once the adapter leaves the local Aspire context. | Operations |

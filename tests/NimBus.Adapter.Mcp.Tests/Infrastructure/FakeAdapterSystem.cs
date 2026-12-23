@@ -76,6 +76,8 @@ internal sealed class Customer
 
     public List<CustomerContact> Contacts { get; set; } = [];
 
+    public Dictionary<string, CustomerAddress> Branches { get; set; } = [];
+
     public int CreditLimit { get; set; }
 }
 

@@ -12,6 +12,11 @@ using '../deploy.core.bicep'
 
 param solutionId = 'nimbus'
 param environment = 'prod'
+
+// Optional: the WebApp's Environment app setting, when it differs from the environment above.
+// The alert default follows it too. Keep the same value in the core and the WebApp parameters.
+// param environmentSetting = 'prod'
+
 param resolverId = 'Resolver'
 param locationParam = 'westeurope'
 

@@ -4115,7 +4115,9 @@ paths:
         Returns events currently in Failed, DeadLettered or Unsupported on the
         endpoints the caller holds Reader on (optionally narrowed by
         filter.endpointIds), newest first. Naming an endpoint the caller cannot
-        read is refused with 403.
+        read is refused with 403. A non-blank filter.errorText requires
+        PiiReader; without it the request is refused with 403 and the code
+        ErrorTextSearchRequiresPiiReader.
       operationId: post-failed-search
       responses:
         '200':
@@ -4149,7 +4151,9 @@ paths:
       description: >-
         Buckets the failures matched by the filter by the time they last
         entered their status (UpdatedAt). The server picks the bucket size from
-        the period, or from the custom from/to range when both are given.
+        the period, or from the custom from/to range when both are given. A
+        non-blank filter.errorText requires PiiReader; without it the request
+        is refused with 403 and the code ErrorTextSearchRequiresPiiReader.
       operationId: post-failed-histogram
       responses:
         '200':
@@ -4187,6 +4191,8 @@ paths:
         recovery guidance or fault origin of each failure's saved classification.
         When saved classifications can't be read (see enrichment), the groups
         are error categories whatever groupBy asks for. Never starts an analysis.
+        A non-blank filter.errorText requires PiiReader; without it the request
+        is refused with 403 and the code ErrorTextSearchRequiresPiiReader.
       operationId: post-failed-error-groups
       responses:
         '200':
@@ -7349,7 +7355,7 @@ components:
         errorText:
           type: string
           nullable: true
-          description: Case-insensitive substring of the error text.
+          description: Case-insensitive substring of the error text. Requires PiiReader when it is not blank.
         updatedAtFrom:
           type: string
           format: date-time
@@ -9079,6 +9085,14 @@ components:
         name:
           type: string
           nullable: true
+        signInMode:
+          type: string
+          nullable: true
+          description: How the caller signed in. Null when no sign-in mode applies.
+          enum:
+            - identity
+            - entra
+            - localDevelopment
     AccessControlSet:
       title: AccessControlSet
       type: object
@@ -10201,7 +10215,10 @@ components:
         reason:
           type: string
           nullable: true
-          description: The operator's reason, or the refusal reason.
+          description: >-
+            The operator's reason, or the refusal reason. Null for a settled
+            hand-off or a resubmit with changes when the caller is not a PII
+            Reader.
         detail:
           type: string
           nullable: true
@@ -10511,7 +10528,10 @@ components:
             resubmit-with-changes body, report toggle, ...). Null for callers
             who are not Owner on the endpoint: an endpoint-scoped search returns
             it only to Owners of that endpoint (site Owners included), and the
-            unscoped search is open to site Owners only.
+            unscoped search is open to site Owners only. For completeHandoff,
+            failHandoff, resubmitWithChanges, compose and searchEvents, whose
+            data can hold message content, it is also null for an Owner without
+            the PII Reader capability.
         createdAt:
           type: string
           format: date-time

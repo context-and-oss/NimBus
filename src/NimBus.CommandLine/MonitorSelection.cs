@@ -89,7 +89,7 @@ internal static partial class MonitorSelection
         ParseAlertEmail(alertEmail),
         ParseAlertThresholds(alertThresholds));
 
-    /// <summary>on | off. Null leaves the template default: on unless the environment is dev or development.</summary>
+    /// <summary>on | off. Null leaves the template default: on unless the environment setting is dev or development.</summary>
     public static bool? ParseAlerts(string? value) => Trimmed(value)?.ToLowerInvariant() switch
     {
         null => null,

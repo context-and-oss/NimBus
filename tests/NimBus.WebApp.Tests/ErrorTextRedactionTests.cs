@@ -53,6 +53,18 @@ public class ErrorTextRedactionTests
         public string Name { get; set; } = string.Empty;
 
         public string PatientId { get; set; } = string.Empty;
+
+        public Newtonsoft.Json.Linq.JObject? Extra { get; set; }
+
+        public Dictionary<string, Relative>? Relatives { get; set; }
+    }
+
+    public class Relative
+    {
+        [Sensitive]
+        public string Name { get; set; } = string.Empty;
+
+        public string City { get; set; } = string.Empty;
     }
 
     public class StockChanged : NimBus.Core.Events.Event
@@ -69,6 +81,47 @@ public class ErrorTextRedactionTests
     {
         [Sensitive, Newtonsoft.Json.JsonIgnore]
         public string Name { get; set; }
+    }
+
+    public class PatientImported : NimBus.Core.Events.Event
+    {
+        [Newtonsoft.Json.JsonIgnore]
+        public ImportDetails? Details { get; set; }
+    }
+
+    /// <summary>Two members share a JSON name, so the contract can't be resolved.</summary>
+    public class ImportDetails
+    {
+        [Newtonsoft.Json.JsonProperty("label")]
+        public string First { get; set; } = string.Empty;
+
+        [Newtonsoft.Json.JsonProperty("label")]
+        public string Second { get; set; } = string.Empty;
+    }
+
+    private sealed class ImportEndpoint : NimBus.Core.Endpoints.Endpoint
+    {
+        public ImportEndpoint() { Consumes<PatientImported>(); Consumes<PayloadSearchPolicyMaskedShapeTests.ExpandingGenericProperty>(); }
+    }
+
+    private sealed class ImportPlatform : NimBus.Core.Platform
+    {
+        public ImportPlatform() { AddEndpoint(new ImportEndpoint()); }
+    }
+
+    [TestMethod]
+    [DataRow(nameof(PatientImported))]
+    [DataRow(nameof(PayloadSearchPolicyMaskedShapeTests.ExpandingGenericProperty))]
+    public async Task A_contract_that_cannot_be_classified_has_its_text_checked_against_the_stored_payload(string eventTypeId)
+    {
+        var platform = new ImportPlatform();
+        var scrubber = new ErrorTextScrubber(new EventJsonMasker(platform), platform);
+        var unresolved = new ErrorTextSubject("ImportEndpoint", "evt-none", eventTypeId);
+
+        var values = await scrubber.ReadSensitiveValuesAsync(new InMemoryMessageStore(), [unresolved]);
+
+        Assert.IsNull(values[unresolved], "Not taken for a type without sensitive members: no stored payload, so not checked.");
+        Assert.AreEqual(ErrorTextScrubber.UnverifiedMarker, scrubber.ScrubText(ErrorText, values[unresolved]));
     }
 
     private sealed class CrmEndpoint : NimBus.Core.Endpoints.Endpoint
@@ -131,6 +184,40 @@ public class ErrorTextRedactionTests
 
         StringAssert.Contains(json, Secret, StringComparison.Ordinal);
         Assert.IsFalse(json.Contains("***", StringComparison.Ordinal), json);
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(EverySurface))]
+    public async Task A_reader_gets_an_answer_whatever_names_a_free_form_member_holds(string surface)
+    {
+        var json = await ReadAsync(surface, pii: false, $"{{\"Name\":\"{Secret}\",\"Extra\":{{\"item\":1}}}}");
+
+        Assert.IsFalse(json.Contains(Secret, StringComparison.Ordinal), json);
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(EverySurface))]
+    public async Task A_reader_gets_an_answer_for_a_payload_that_cannot_be_read(string surface)
+    {
+        var json = await ReadAsync(surface, pii: false, $"{{\"Name\":\"{Secret}\",\"PatientId\":\"/Date(253402300800000)/\"}}");
+
+        Assert.IsFalse(json.Contains(Secret, StringComparison.Ordinal), json);
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(EverySurface))]
+    public async Task A_sensitive_value_in_a_dictionary_is_masked_for_a_reader_and_intact_for_a_pii_reader(string surface)
+    {
+        const string payload = $"{{\"PatientId\":\"P-1\",\"Relatives\":{{\"mother\":{{\"Name\":\"{Secret}\",\"City\":\"Aarhus\"}}}}}}";
+
+        var masked = await ReadAsync(surface, pii: false, payload);
+        var raw = await ReadAsync(surface, pii: true, payload);
+
+        Assert.IsFalse(masked.Contains(Secret, StringComparison.Ordinal), masked);
+        StringAssert.Contains(masked, "***", StringComparison.Ordinal);
+        Assert.IsFalse(masked.Contains(AnyMarker, StringComparison.Ordinal), masked);
+        StringAssert.Contains(raw, Secret, StringComparison.Ordinal);
+        Assert.AreEqual(raw.Contains("Aarhus", StringComparison.Ordinal), masked.Contains("Aarhus", StringComparison.Ordinal), "The city beside the name stays readable.");
     }
 
     private const string AnyMarker = "[REDACTED:";
@@ -827,9 +914,9 @@ public class ErrorTextRedactionTests
         Assert.IsTrue(messages.All(m => m.ErrorContent.ErrorText == (readable ? "Patient *** has no address" : ErrorTextScrubber.UnverifiedMarker)));
     }
 
-    private static async Task<string> ReadAsync(string surface, bool pii)
+    private static async Task<string> ReadAsync(string surface, bool pii, string payload = PayloadJson)
     {
-        var result = await Surfaces[surface](await Harness.CreateAsync(pii));
+        var result = await Surfaces[surface](await Harness.CreateAsync(pii, payload));
         Assert.IsNotNull(result, $"{surface} returned nothing.");
         return Newtonsoft.Json.JsonConvert.SerializeObject(result);
     }
@@ -879,13 +966,13 @@ public class ErrorTextRedactionTests
         private FailedInsightsService NewInsights(bool enriched) => new(Store, Store, FailedInsightsServiceTests.NewCache(), Authorization,
             enriched ? Enrichment : new FailedInsightsServiceTests.FakeEnrichment { IsEnabled = false }, Redaction, Options.Create(new FailedInsightsOptions()));
 
-        public static async Task<Harness> CreateAsync(bool pii)
+        public static async Task<Harness> CreateAsync(bool pii, string payload = PayloadJson)
         {
             var h = new Harness(pii);
-            await h.SeedAsync(FailedId, deadLettered: false, h.Store.UploadFailedMessage);
-            await h.SeedAsync(DeadId, deadLettered: true, h.Store.UploadDeadletteredMessage);
-            await h.SeedAsync(UnsupportedId, deadLettered: false, h.Store.UploadUnsupportedMessage);
-            await h.SeedAsync(PendingId, deadLettered: false, h.Store.UploadPendingMessage);
+            await h.SeedAsync(FailedId, deadLettered: false, h.Store.UploadFailedMessage, payload);
+            await h.SeedAsync(DeadId, deadLettered: true, h.Store.UploadDeadletteredMessage, payload);
+            await h.SeedAsync(UnsupportedId, deadLettered: false, h.Store.UploadUnsupportedMessage, payload);
+            await h.SeedAsync(PendingId, deadLettered: false, h.Store.UploadPendingMessage, payload);
             return h;
         }
 

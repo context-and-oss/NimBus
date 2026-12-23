@@ -160,7 +160,7 @@ public class StarterNetworkDeployerTests
 
         await fake.Deployer().ApplyAsync(options, CancellationToken.None);
 
-        Assert.AreEqual(2, fake.Commands.Count(c => c.Any(a => a.EndsWith("deploy.network.bicep", StringComparison.OrdinalIgnoreCase))));
+        Assert.AreEqual(1, fake.Commands.Count(c => c.Any(a => a.EndsWith("deploy.network.bicep", StringComparison.OrdinalIgnoreCase))));
         var secondCore = fake.CoreDeployments.Last();
         Assert.AreEqual(StarterResolverSubnetId, SqlDeploymentFake.Parameter(secondCore, "resolverSubnetId"));
         Assert.AreEqual(StarterWebAppSubnetId, SqlDeploymentFake.Parameter(secondCore, "managementSubnetId"));

@@ -190,7 +190,8 @@ before they are released.
 | Option | Required | Description |
 |---|---|---|
 | `--solution-id` | Yes | Solution identifier used in resource names |
-| `--environment` | Yes | Environment name (dev, staging, prod) |
+| `--environment` | Yes | Environment name (dev, staging, prod). Part of every resource name, so it cannot change on an existing deployment |
+| `--environment-setting` | No | Value of the WebApp's `Environment` app setting when it differs from `--environment`, e.g. `prod`. The defaults for the platform alerts and the development diagnostics follow it; resource names and the plan size do not. 1–64 letters, digits, spaces, `-`, `_` or `.`. Default: an existing WebApp keeps its value unless that is `dev` or `development`, otherwise the `--environment` value. See [Environment setting](deployment.md#environment-setting) |
 | `--resource-group` | Yes | Azure resource group name |
 | `--repo-root` | No | Developer override: use the bicep templates in a repository clone instead of the ones shipped in the CLI |
 | `--location` | No | Azure region for new resources. Default: the resource group's region |
@@ -207,7 +208,7 @@ before they are released.
 | `--resolver-max-sessions` | No | Resolver Service Bus session concurrency per instance (1–200). Defaults to the template value (16). Applied as a template-owned host override (`AzureFunctionsJobHost__extensions__serviceBus__maxConcurrentSessions`), so it wins over the Resolver's `host.json`. |
 | `--resolver-max-instances` | No | Resolver Function App instance ceiling. Elastic Premium: `0` (no cap, default) to `10`, applied as `functionAppScaleLimit`; passing `0` clears a cap set by an earlier deployment. Flex Consumption: `1`–`1000`, applied as `maximumInstanceCount` (default 100). |
 | `--resolver-always-ready` | No | Flex Consumption only: Resolver instances kept warm for its Service Bus trigger (0–1000). Default 0: the Resolver scales to zero, and the first message after an idle period waits for a cold start (typically several seconds). Always-ready instances are billed while idle and count against the regional core quota; `--resolver-max-instances` caps on-demand instances only, so they come on top of it. Template-owned: a run without the option sets 0 again. Refused on Elastic Premium, which keeps at least one instance warm by plan. |
-| `--management-plan-sku` | No | SKU for the management App Service Plan hosting the WebApp. Default for new deployments: `B1` for `dev`/`development`, `S1` otherwise. Existing deployments keep their current SKU unless this flag is passed. |
+| `--management-plan-sku` | No | SKU for the management App Service Plan hosting the WebApp. Default for new deployments: `B1` when `--environment` is `dev`/`development`, `S1` otherwise; `--environment-setting` does not change it. Existing deployments keep their current SKU unless this flag is passed. |
 | `--network-mode` | No | `public` or `private`. `private` puts every NimBus endpoint behind a private endpoint in your subnets and turns public network access off ([Private networking](private-networking.md)). Defaults to the mode recorded on the resource group, otherwise `public`. |
 | `--allow-public-access` | No | With private mode: the transition pass for an existing deployment. Private endpoints, DNS and VNet integration are added while public access stays on. |
 | `--skip-transition` | No | Switch an existing public deployment straight to private, accepting downtime while the apps join the VNet. |
@@ -224,7 +225,7 @@ before they are released.
 | `--monitor-diagnostics` | No | `off`, `audit` (default) or `all`. What each NimBus resource sends to Log Analytics through its diagnostic setting: Service Bus, Cosmos DB or the provisioned SQL database, the Resolver's storage blob service, the Resolver, the WebApp and, with a Key Vault, the vault. `audit` sends audit and operational logs plus metrics; `all` sends every log category, and **Cosmos DB data-plane logs can then cost more than the database itself**. `off` creates no settings and leaves existing ones in place; delete them with `az monitor diagnostic-settings delete`. See [Azure Monitor](deployment.md#azure-monitor). |
 | `--monitor-retention-days` | No | Retention of the Log Analytics workspace NimBus creates, 30–730 days. Defaults to the existing workspace's retention, otherwise 30, so a redeployment never shortens it. |
 | `--monitor-workspace-id` | No | An existing Log Analytics workspace (resource id) for the diagnostic settings and a new Application Insights component, instead of creating `log-{solution-id}-{environment}`. An existing component keeps the workspace it already has. |
-| `--monitor-alerts` | No | `on` or `off`: the Azure Monitor platform alert rules listed in [Service level objectives](slos.md#platform-alert-rules). Default `on` unless the environment is `dev` or `development`. These are not the `--alert-*` options, which configure NimBus's own endpoint alerts. |
+| `--monitor-alerts` | No | `on` or `off`: the Azure Monitor platform alert rules listed in [Service level objectives](slos.md#platform-alert-rules). Default `on` unless the [environment setting](deployment.md#environment-setting) is `dev` or `development`. These are not the `--alert-*` options, which configure NimBus's own endpoint alerts. |
 | `--monitor-action-group` | No | Resource id of an action group the platform alert rules notify. Without it or `--monitor-alert-email` the rules fire in the portal only. |
 | `--monitor-alert-email` | No | Creates `ag-{solution-id}-{environment}`, an action group that mails this address, for the platform alert rules. Ignored with `--monitor-action-group`. |
 | `--monitor-alert-threshold` | No | `<name>=<value>`: overrides one platform alert threshold, e.g. `resolverBacklog=5000`. Repeatable. Names and defaults: [Service level objectives](slos.md#platform-alert-rules). The rules are template-owned, so pass overrides on every run. |
@@ -298,7 +299,8 @@ namespace, and refuses a direct public → private switch of an existing deploym
 without `--skip-transition`. Before deploying, it records the full network setup as tags on
 the resource group, so a rerun without network options reproduces it. `--network-mode public`
 on a deployment with a record reopens public access, then removes the apps' VNet
-integration and deletes the private endpoints and DNS resources tagged
+integration (kept with a provisioned SQL server, which admits only the apps' subnets) and
+deletes the private endpoints and DNS resources tagged
 `nimbus-deployment={solution-id}-{environment}`. Details and the migration runbook:
 [Private networking](private-networking.md).
 
@@ -333,6 +335,30 @@ requirements and the migration of an existing deployment are described in
 **Existing-resource location pinning.** Before deploying, the CLI lists the resources already in the target resource group and pins each known NimBus resource (Service Bus, App Insights, Cosmos, SQL Server, function storage, app service plans, function app, web app) to its current location. This avoids the `InvalidResourceLocation` error Azure raises when a same-named resource already exists in another region. Net-new resources use `--location`, or the resource group's region if unset. To actually move a resource between regions, delete it first.
 
 **Existing-plan pinning.** The same applies to hosting plans: an existing core App Service Plan pins the resolver plan type (Azure cannot convert between Elastic Premium and Flex Consumption in place), and an existing management plan pins its SKU so re-runs never silently rescale it. Explicit `--resolver-plan` / `--management-plan-sku` flags win; a `--resolver-plan` that conflicts with the existing plan type fails with guidance (delete both the resolver Function App and the core plan first).
+
+#### Rerunning with `--create-network`
+
+The first run deploys the starter network and records its two subnets on the resource group
+(`nimbus-network-resolver-subnet`, `nimbus-network-webapp-subnet`).
+While both tags are there, later runs use those subnets and leave the network alone, so what you
+added to it stays. Such a run therefore also does not:
+
+- repair a starter network that was changed. A missing delegation or `Microsoft.Sql` service
+  endpoint stops the run, naming the subnet; a removed NAT gateway is not noticed;
+- recreate a deleted one: the run stops because it cannot read the subnet, or, with
+  `--vnet-address-prefix`, the network;
+- bring a later `nb` version's changes to `deploy.network.bicep` to an existing starter network.
+
+Make such a change on the network yourself. Or remove both recorded tags from the resource group:
+the next run with `--create-network` deploys the template again. The template declares the whole
+network, so pass the same `--vnet-address-prefix` as on the first run, and expect that Azure may
+drop what the template does not declare, such as other service endpoints or subnets.
+
+With only one of the two tags the run is refused. If the Resolver uses the starter network's own
+`snet-resolver` and the WebApp its `snet-webapp`, restore the missing tag with the id of that subnet,
+and leave out a `--vnet-address-prefix` that the network does not have. Otherwise remove
+`--create-network` and `--vnet-address-prefix`, and pass both `--resolver-subnet-id` and
+`--webapp-subnet-id`.
 
 ---
 
@@ -515,13 +541,13 @@ Combines `infra apply` → `topology apply` → `deploy apps` → optional `auth
 | `-i`, `--interactive` | Launch the interactive setup wizard even when required options are supplied. |
 | `-y`, `--yes` | Skip confirmation prompts in interactive mode. |
 | `--create-resource-group` | Create `--resource-group` in `--location` if it does not exist yet (also on `nb infra apply`). |
-| `--create-network` | With `--storage-provider sqlserver --sql-mode provision` (public mode): deploy `deploy/bicep/deploy.network.bicep` to create a starter VNet, delegated `snet-resolver` and `snet-webapp` subnets with `Microsoft.Sql` service endpoints, and a NAT Gateway (also on `nb infra apply`). Pass it on every run: a later run deploys the same network again and keeps the apps in its subnets. |
-| `--vnet-address-prefix` | With `--create-network`: IPv4 CIDR block `/8`–`/23` for the starter VNet (default `10.42.0.0/22`, also on `nb infra apply`). |
+| `--create-network` | With `--storage-provider sqlserver --sql-mode provision` (public mode): deploy `deploy/bicep/deploy.network.bicep` to create a starter VNet, delegated `snet-resolver` and `snet-webapp` subnets with `Microsoft.Sql` service endpoints, and a NAT Gateway (also on `nb infra apply`). Pass it on every run: while the resource group records both starter subnets, a later run keeps the apps in them and [does not deploy the network again](#rerunning-with---create-network). Refused when the resource group records other app subnets, or only one: to keep those, pass `--resolver-subnet-id` and `--webapp-subnet-id` instead, and remove `--vnet-address-prefix` too. |
+| `--vnet-address-prefix` | With `--create-network`: IPv4 CIDR block `/8`–`/23` for the starter VNet (default `10.42.0.0/22`, also on `nb infra apply`). On a later run that uses the recorded starter subnets it may be left out, and a range the existing starter VNet does not have is refused. |
 | `--auth` | WebApp sign-in bootstrap: `none` (default) \| `entra-auto` (secretless Managed Identity FIC) \| `identity` (SQL Server username/password). |
 | `--admin-user-oid` | With `--auth entra-auto`: initial Site Owner user OID (repeatable; defaults to the signed-in user). |
 | `--admin-group-oid` | With `--auth entra-auto`: initial Site Owner group OID (repeatable). |
 
-Accepts all options from the individual commands, including `--storage-provider`, `--sql-mode`, `--sql-admin-login`, `--sql-entra-admin`, `--sql-entra-only`, `--sql-server-name`, `--resource-name-postfix`, `--func-storage-account-name`, `--resolver-plan`, `--resolver-max-sessions`, `--resolver-max-instances`, `--resolver-always-ready`, `--management-plan-sku`, the private networking options, the `--monitor-*` options, `--key-vault`, `--key-vault-id`, the `--alert-mail-*` options, `--alert-webhook-token`, `--assembly`, and `--from-source`. On a private deployment the topology and app steps each check first that this machine resolves the private endpoints, so the check runs after the infrastructure step has created them. SQL, bootstrap-admin, SMTP and alert webhook secrets use the environment variables documented under `nb infra apply`.
+Accepts all options from the individual commands, including `--environment-setting`, `--storage-provider`, `--sql-mode`, `--sql-admin-login`, `--sql-entra-admin`, `--sql-entra-only`, `--sql-server-name`, `--resource-name-postfix`, `--func-storage-account-name`, `--resolver-plan`, `--resolver-max-sessions`, `--resolver-max-instances`, `--resolver-always-ready`, `--management-plan-sku`, the private networking options, the `--monitor-*` options, `--key-vault`, `--key-vault-id`, the `--alert-mail-*` options, `--alert-webhook-token`, `--assembly`, and `--from-source`. On a private deployment the topology and app steps each check first that this machine resolves the private endpoints, so the check runs after the infrastructure step has created them. SQL, bootstrap-admin, SMTP and alert webhook secrets use the environment variables documented under `nb infra apply`.
 
 Like the individual commands, this needs no repository clone. Deploying your own event
 catalog means passing `--platform-package`: the topology step provisions your endpoints and

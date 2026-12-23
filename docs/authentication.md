@@ -19,7 +19,11 @@ based on what's configured:
 | **Local-dev bypass** | `EnableLocalDevAuthentication=true` AND the host is Development | One-keystroke local runs; never use in production |
 | **Username / password** ([`NimBus.Extensions.Identity`](sdk-api-reference.md#identity-extension)) | `NimBusIdentity:ConnectionString` is set | SQL-backed deployments where Entra registration isn't available, plus all local sign-in testing |
 | **Microsoft Entra ID** | `AzureAd:ClientId` is set | Organisations already on Entra; recommended default for production |
-| **Dual (Identity + Entra)** | Both Identity and Entra are configured | Migration windows where some users live in Identity and some in Entra |
+| **Dual (Identity + Entra)** | Both Identity and Entra are configured | Not usable for Entra users yet, see below |
+
+> **Use one mode.** With both Identity and Entra configured, sign-in with Microsoft does not work
+> yet: the password scheme is the default, and an Entra session is not accepted. Configure either
+> `NimBusIdentity:ConnectionString` or `AzureAd:ClientId`.
 
 The selection ladder lives in `Startup.cs:60–165`. The fallback redirect
 (`Startup.cs:400–412`) sends unauthenticated requests to
@@ -192,12 +196,19 @@ Idempotency means the bootstrap is fire-and-forget:
 | GET | `/api/v1/auth/me` | SPA-facing current-user JSON (200 + `isAuthenticated`) |
 | POST | `/api/v1/auth/logout` | SPA-facing logout (204) |
 
-The management WebApp's sidebar shows the signed-in user's email plus
-a sign-out icon button in its footer when `/api/v1/auth/me` reports an
-authenticated session. The button POSTs to `/api/v1/auth/logout` and
-hard-navigates to `/account/login` so cookie state on the next page is
-clean. On Entra-only slots the endpoint returns 404 and the footer is
-hidden — the sidebar looks the same as before.
+The management WebApp's sidebar shows the signed-in user and a sign-out
+icon button in its footer. `GET /api/v1/me` names the user and how they
+signed in, and the sign-out follows from that. For a username/password
+sign-in, the button POSTs to `/api/v1/auth/logout` and goes to
+`/account/login`. For an Entra ID sign-in, it opens
+`/MicrosoftIdentity/Account/SignOut`, a GET route of the Microsoft sign-in
+library, which ends the NimBus session and the Entra session and then shows
+`/signed-out`, a page that does not start a new sign-in. For Entra to return
+there, add `https://<webapp-host>/signout-callback-oidc` as a web redirect URI
+of the app registration, next to the sign-in callback: Microsoft requires the
+return address to be registered. `AzureAd:SignedOutRedirectUri` sets another
+landing page; with `/` the person is sent to sign in again. The local-dev bypass
+has no session to end, so the footer is hidden.
 
 ### Cookie
 
@@ -274,7 +285,9 @@ anonymous storage hook (`src/NimBus.WebApp/Csrf/`). Why it is built this way:
   with plain `AddControllers()`, where its services are not registered. The filter acts only on an
   unsafe method that carries a sign-in cookie.
 - **Cookie names come from each registered cookie scheme's options**, so ASP.NET Identity's
-  `NimBus.Identity` cookie and the Entra web app's chunked `.AspNetCore.Cookies` are both recognised.
+  `NimBus.Identity` cookie and the Entra web app's chunked `.AspNetCore.Cookies` both make a write
+  need the token. This check does not sign anyone in: see [the auth providers](#the-three-auth-providers)
+  for which sessions are accepted.
 - **The token cookie is issued on authenticated API `GET`s, not with `index.html`**, so it works under
   the Vite dev server, which serves the shell itself, and follows a change of user without a reload.
 - **CodeQL's `cs/web/missing-token-validation` alerts stay open by design.** The query recognises
@@ -316,6 +329,16 @@ Entra object IDs. Grants are stored in the message store (Cosmos
 container `accesscontrol` / SQL table `AccessControl`) and take effect
 immediately on the mutating instance (≤45s elsewhere).
 
+Searching an endpoint's events by payload text requires PII Reader, unless every event contract the
+endpoint receives is verified to have no `[Sensitive]` member. A sensitive member counts even when it
+is no longer serialized (for example `[JsonIgnore]`), because older payloads can hold it. A contract
+that can't be verified, such as one with an `object` member, requires PII Reader too.
+
+To retire a sensitive member of an event class, keep it public with `[Sensitive]` and stop serializing
+it (`[JsonIgnore]` from `Newtonsoft.Json`) for as long as stored payloads can hold it. Keep its JSON
+name too: a `[JsonProperty("contact_email")]` stays next to `[JsonIgnore]`. A member that is removed,
+made non-public or no longer has the stored name is not masked in those payloads.
+
 Error text, stack traces and log lines can quote a payload. Without PII Reader, the values of the
 event's `[Sensitive]` fields are replaced by `***` in them, credential-shaped values are redacted
 and file paths in a stack trace are cut to the file name. The values are read from the event's stored
@@ -323,10 +346,19 @@ messages. Text that can't be checked is shown as `[REDACTED:unverified-text]`: t
 missing from the catalog, no payload is stored, the page needs the messages of more than 500
 events, or the search takes too long: more than a second for one search, or ten for all the text of
 one call. A page that reads its text in two calls, such as the occurrences in Insights, has ten
-seconds for each. That is logged as a warning. In the text of event types without `[Sensitive]`
-fields, only credential-shaped values and file paths are changed. The scrubber finds values as they
+seconds for each. That is logged as a warning. Event types without `[Sensitive]` fields keep their
+text, except for credential-shaped values, file paths in a stack trace, text that takes too long to
+search and, for a type whose fields can't all be classified, text past those 500 events. The scrubber finds values as they
 are in the payload: a value an adapter reformats (upper-cased, cut, a date in another format) is not
 recognized, so keep personal data out of exceptions and logs.
+The reason of a [pending handoff](pending-handoff.md#operator-surface-nimbuswebapp) is shown under the same rule; past the 500 events it is withheld before an error text is. Events of a type that is known to hold no `[Sensitive]` field need no read and don't count towards the 500. A type whose fields can't all be classified, such as one with an `object`, an interface that is not a collection, or a dictionary without text keys, is read even if it holds none.
+
+Searching failed messages by error text requires PII Reader too, for every role, because the search
+matches the text as stored. The other filters of the Failed page do not require it.
+
+The data of an audit row is shown to Owners. For the audit types whose data can hold message content
+(`CompleteHandoff`, `FailHandoff`, `ResubmitWithChanges`, `Compose` and `SearchEvents`) an Owner
+needs PII Reader as well; without it the row is shown without its data.
 
 An email entry matches a user whose sign-in name or email is that
 address: the `email`, `upn`, `preferred_username` and `unique_name`
@@ -437,8 +469,8 @@ Monitoring Reader works too, but it adds permissions the WebApp doesn't need.
 ## See also
 
 - [`webapp-rest-api.md`](webapp-rest-api.md)
-  — how to *call* the management API once you have a credential (cookie or
-  bearer token); this page covers credential setup only
+  — how to *call* the management API once you have a credential; an Entra ID
+  bearer token is not accepted there yet. This page covers credential setup only
 - [`storage-providers.md` § Local sign-in via NIMBUS_IDENTITY](storage-providers.md#local-sign-in-via-nimbus_identity)
   — the click-by-click local walk-through
 - [`sdk-api-reference.md` § Identity Extension](sdk-api-reference.md)

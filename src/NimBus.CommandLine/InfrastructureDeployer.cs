@@ -98,6 +98,7 @@ internal sealed class InfrastructureDeployer
         // Legacy naming options fail on malformed values before login too.
         _ = ResourceNaming.NormalizePostfix(options.ResourceNamePostFix);
         _ = ResourceNaming.NormalizeFuncStorageAccountName(options.FuncStorageAccountName);
+        var explicitEnvironmentSetting = EnvironmentSetting.ParseOption(options.EnvironmentSetting);
 
         await _az.EnsureLoggedInAsync(cancellationToken).ConfigureAwait(false);
 
@@ -136,7 +137,7 @@ internal sealed class InfrastructureDeployer
         var funcStorageAccountName = ResourceNaming.ResolveFuncStorageAccountName(options.FuncStorageAccountName, resourceGroup.Tags, options.ResourceGroupName);
 
         var names = NamingConventions.Build(options.SolutionId, options.Environment, serviceBusNamespaceName, resourceNamePostfix, funcStorageAccountName);
-        var existingLocations = await DiscoverExistingLocationsAsync(options.ResourceGroupName, cancellationToken).ConfigureAwait(false);
+        var (existingLocations, resourceNames) = await DiscoverExistingResourcesAsync(options.ResourceGroupName, cancellationToken).ConfigureAwait(false);
 
         // The first postfix decision on a resource group: a postfix (or its absence) that does
         // not match the existing deployment would create a second set next to it.
@@ -144,6 +145,35 @@ internal sealed class InfrastructureDeployer
         {
             ResourceNaming.GuardAgainstParallelDeployment(names, existingLocations.Keys, options.ResourceGroupName);
         }
+
+        // Resolved once, before anything is recorded or deployed, and reused by every deployment
+        // of this run, so both templates and both SQL passes agree on it.
+        var inResourceList = resourceNames?.Contains(names.WebAppName);
+        var liveEnvironment = await LiveEnvironment.ReadAsync(_az, resourceGroup.Id, options.ResourceGroupName, names.WebAppName, inResourceList, cancellationToken).ConfigureAwait(false);
+
+        // The template preserves settings of an existing site only when it is told of one. A resource
+        // list that does not show the site is no proof here: permissions can shorten it.
+        if (liveEnvironment.SiteExists is null && inResourceList != true)
+        {
+            throw new CommandException(
+                $"Could not establish whether the WebApp exists, so nothing was deployed: {liveEnvironment.Problem}. " +
+                $"Deploying an existing WebApp as a new one would drop its sign-in settings, so {EnvironmentSetting.Option} does not replace this check. Fix that and rerun.");
+        }
+
+        var webAppExists = liveEnvironment.SiteExists ?? true;
+        var environmentSetting = EnvironmentSetting.Resolve(
+            explicitEnvironmentSetting,
+            names.Environment,
+            liveEnvironment,
+            new EnvironmentAlertImpact(
+                options.Monitor?.Alerts,
+                Notifies: options.Monitor?.ActionGroupId is not null || options.Monitor?.AlertEmail is not null,
+                ExternalSql: options.StorageProvider == StorageProviderChoice.SqlServer && options.SqlMode == SqlProvisioningMode.External));
+        foreach (var line in environmentSetting.Report)
+        {
+            CliOutput.WriteLine(line);
+        }
+
         var existingPlans = await DiscoverExistingPlansAsync(options.ResourceGroupName, cancellationToken).ConfigureAwait(false);
 
         // An existing deployment pins its plan choices (like the location pins):
@@ -201,10 +231,16 @@ internal sealed class InfrastructureDeployer
         }
 
         var publicSqlNetwork = provisionsSql && networkMode == NetworkModeChoice.Public;
-        // With --create-network the starter network deployment below supplies the subnets on
-        // every run. Reading back the ones an earlier run recorded would present them as
-        // explicit subnet options, which --create-network refuses.
-        if (publicSqlNetwork && !options.CreateNetwork)
+        // With --create-network the starter network supplies the subnets, below. Reading back the
+        // recorded ones here would present them as explicit subnet options, which --create-network
+        // refuses. Recorded subnets that are not the starter network's are the customer's, and the
+        // starter network must not replace them.
+        var recordedSubnets = NetworkIntent.RecordedAppSubnets(resourceGroup.Tags);
+        if (publicSqlNetwork && options.CreateNetwork)
+        {
+            RefuseToReplaceRecordedSubnets(recordedSubnets, resourceGroup.Id, options, names);
+        }
+        else if (publicSqlNetwork)
         {
             network = network with
             {
@@ -293,21 +329,37 @@ internal sealed class InfrastructureDeployer
                 ?? resourceGroup.Location;
             if (options.CreateNetwork)
             {
-                var starterLocation = LocationOf(existingLocations, names.ResolverFunctionAppName)
-                    ?? LocationOf(existingLocations, names.WebAppName)
-                    ?? sqlLocation;
-                var (createdResolverSubnetId, createdWebAppSubnetId) = await DeployStarterNetworkAsync(
-                    options,
-                    names,
-                    resolverPlan,
-                    starterLocation,
-                    cancellationToken).ConfigureAwait(false);
-
-                network = network with
+                // A recorded pair is the starter network's own (checked above). Its template declares
+                // the whole network, so deploying it again could undo what was added since.
+                if (recordedSubnets is ({ } recordedResolverSubnetId, { } recordedWebAppSubnetId))
                 {
-                    ResolverSubnetId = createdResolverSubnetId,
-                    WebAppSubnetId = createdWebAppSubnetId,
-                };
+                    await CheckStarterNetworkRangeAsync(options.VnetAddressPrefix, NetworkSelection.VnetIdOf(recordedResolverSubnetId), names, cancellationToken).ConfigureAwait(false);
+                    CliOutput.WriteLine($"Using the starter network '{StarterVnetName(names)}' from an earlier run; it is not deployed again, so changes made to it stay.");
+                    network = network with
+                    {
+                        ResolverSubnetId = recordedResolverSubnetId,
+                        WebAppSubnetId = recordedWebAppSubnetId,
+                    };
+                }
+                else
+                {
+                    var starterLocation = LocationOf(existingLocations, names.ResolverFunctionAppName)
+                        ?? LocationOf(existingLocations, names.WebAppName)
+                        ?? sqlLocation;
+                    var (createdResolverSubnetId, createdWebAppSubnetId) = await DeployStarterNetworkAsync(
+                        options,
+                        names,
+                        resolverPlan,
+                        starterLocation,
+                        cancellationToken).ConfigureAwait(false);
+
+                    network = network with
+                    {
+                        ResolverSubnetId = createdResolverSubnetId,
+                        WebAppSubnetId = createdWebAppSubnetId,
+                    };
+                }
+
                 NetworkSelection.ValidateOptions(network, appSubnetsInPublicMode: true);
             }
 
@@ -397,7 +449,7 @@ internal sealed class InfrastructureDeployer
             }
 
             CliOutput.WriteLine("Deploying core infrastructure...");
-            await DeployCoreInfrastructureAsync(options, names, resolverPlan, managementPlanSku, existingLocations, serviceBus, privateNetwork, funcStorage, monitor, sql, sqlAppAuth, cancellationToken).ConfigureAwait(false);
+            await DeployCoreInfrastructureAsync(options, names, environmentSetting, resolverPlan, managementPlanSku, existingLocations, serviceBus, privateNetwork, funcStorage, monitor, sql, sqlAppAuth, cancellationToken).ConfigureAwait(false);
 
             // The template stops declaring the allow-all-Azure rule once a server is private, but
             // an incremental deployment does not delete it.
@@ -412,6 +464,8 @@ internal sealed class InfrastructureDeployer
             await DeployWebAppInfrastructureAsync(
                 options,
                 names,
+                environmentSetting,
+                webAppExists,
                 webAppInputs,
                 ResolveSqlConnectionString(options, names, sqlAppAuth),
                 PlanSelection.SupportsAlwaysOn(managementPlanSku),
@@ -718,50 +772,60 @@ internal sealed class InfrastructureDeployer
             $"Could not delete the '{ruleName}' firewall rule from '{serverName}'. Public access is already off; delete the rule manually.").ConfigureAwait(false);
     }
 
-    private async Task<Dictionary<string, string>> DiscoverExistingLocationsAsync(string resourceGroupName, CancellationToken cancellationToken)
+    /// <summary>
+    /// The location pins of the resources in the group, and the names of all of them. The names
+    /// are null when the list could not be read in full, which is not the same as an empty group.
+    /// </summary>
+    private async Task<(Dictionary<string, string> Locations, HashSet<string>? Names)> DiscoverExistingResourcesAsync(string resourceGroupName, CancellationToken cancellationToken)
     {
         var locations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var result = await _az.TryRunAsync(
             new[]
             {
                 "resource", "list",
                 "--resource-group", resourceGroupName,
-                "--query", "[].{name:name, location:location}",
+                // Unlike '[].{..}', map keeps a null record, which marks the list as incomplete.
+                "--query", "map(&{name:name, location:location}, @)",
                 "--output", "json",
             },
             cancellationToken).ConfigureAwait(false);
 
         if (!result.Succeeded || string.IsNullOrWhiteSpace(result.StandardOutput))
         {
-            return locations;
+            return (locations, null);
         }
 
+        var complete = true;
         try
         {
-            using var doc = JsonDocument.Parse(result.StandardOutput);
+            using var doc = JsonDocument.Parse(result.StandardOutput, LiveEnvironment.UniqueProperties);
             foreach (var element in doc.RootElement.EnumerateArray())
             {
-                if (!element.TryGetProperty("name", out var nameElement) || !element.TryGetProperty("location", out var locationElement))
+                var name = LiveEnvironment.StringOf(element, "name");
+                if (string.IsNullOrWhiteSpace(name))
                 {
+                    complete = false;
                     continue;
                 }
 
-                var name = nameElement.GetString();
-                var location = locationElement.GetString();
-                if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(location))
+                // A name with an invisible or look-alike character must not pass for another resource.
+                complete &= name == name.Trim() && name.All(ch => char.IsAscii(ch) && !char.IsControl(ch));
+                names.Add(name);
+                var location = LiveEnvironment.StringOf(element, "location");
+                if (!string.IsNullOrWhiteSpace(location))
                 {
-                    continue;
+                    locations[name] = location;
                 }
-
-                locations[name] = location;
             }
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
-            // Resource group is empty or the response isn't JSON-shaped — proceed with no pins.
+            // Not the expected list: proceed with the pins read so far.
+            complete = false;
         }
 
-        return locations;
+        return (locations, complete ? names : null);
     }
 
     private async Task<Dictionary<string, ExistingAppServicePlan>> DiscoverExistingPlansAsync(string resourceGroupName, CancellationToken cancellationToken)
@@ -853,6 +917,7 @@ internal sealed class InfrastructureDeployer
     private async Task DeployCoreInfrastructureAsync(
         InfrastructureOptions options,
         DeploymentNames names,
+        EnvironmentSetting environmentSetting,
         ResolverPlanChoice resolverPlan,
         string managementPlanSku,
         Dictionary<string, string> existingLocations,
@@ -882,6 +947,7 @@ internal sealed class InfrastructureDeployer
             $"resolverPlan={resolverPlanParam}",
             $"managementPlanSku={managementPlanSku}",
         };
+        AddEnvironmentSettingParameter(arguments, environmentSetting);
 
         // An existing Elastic Premium Resolver keeps the content share its code lives on:
         // WEBSITE_CONTENTSHARE must not change between deployments.
@@ -1118,6 +1184,8 @@ internal sealed class InfrastructureDeployer
     private async Task DeployWebAppInfrastructureAsync(
         InfrastructureOptions options,
         DeploymentNames names,
+        EnvironmentSetting environmentSetting,
+        bool webAppExists,
         WebAppInputs inputs,
         string sqlConnectionString,
         bool alwaysOnEnabled,
@@ -1146,8 +1214,9 @@ internal sealed class InfrastructureDeployer
             // Lets the template read the site's current app settings and preserve the
             // out-of-band ones (AzureAd__*, ServiceBusManagement__*) across the
             // full-replace appSettings deployment.
-            $"webAppExists={(existingLocations.ContainsKey(names.WebAppName) ? "true" : "false")}",
+            $"webAppExists={(webAppExists ? "true" : "false")}",
         };
+        AddEnvironmentSettingParameter(arguments, environmentSetting);
 
         if (!string.IsNullOrWhiteSpace(options.IdentityAdminEmail))
         {
@@ -1613,6 +1682,15 @@ internal sealed class InfrastructureDeployer
         yield return names.WebAppName;
     }
 
+    private static void AddEnvironmentSettingParameter(List<string> arguments, EnvironmentSetting environmentSetting)
+    {
+        // Nothing is passed when the name applies, so those deployments' parameters stay as before.
+        if (environmentSetting.Parameter is { } value)
+        {
+            arguments.Add($"environmentSetting={value}");
+        }
+    }
+
     private static void AddResourceNamePostfixParameter(List<string> arguments, DeploymentNames names)
     {
         // Nothing is passed without a postfix, so those deployments' parameters stay as before.
@@ -1906,7 +1984,7 @@ internal sealed class InfrastructureDeployer
     }
 
     // Template defaults apply to whatever is not passed: 'audit' diagnostics, 30 days retention,
-    // the NimBus workspace, alerts on outside dev with the default thresholds.
+    // the NimBus workspace, alerts on with the default thresholds unless the environment setting is a development one.
     private static void AddMonitorParameters(List<string> arguments, MonitorPlan monitor)
     {
         AddAlertParameters(arguments, monitor.Options);
@@ -2095,6 +2173,104 @@ internal sealed class InfrastructureDeployer
     private static string DescribeReferences(IEnumerable<(string Setting, string Status)> references) =>
         string.Join(", ", references.Select(reference => $"{reference.Setting}: {reference.Status}"));
 
+    /// <summary>
+    /// Stops --create-network when the resource group records app subnets other than the starter
+    /// network's own, or only one subnet, which does not tell what the other app uses. The core
+    /// deployment points the SQL server's rules at the new subnets before the WebApp joins them,
+    /// so a silent switch could also cut the WebApp off from its database.
+    /// </summary>
+    private static void RefuseToReplaceRecordedSubnets((string? ResolverSubnetId, string? WebAppSubnetId) recorded, string resourceGroupId, InfrastructureOptions options, DeploymentNames names)
+    {
+        const string inAppHost = " In an Aspire AppHost, set CreateNetwork = false and add the two options to AdditionalArguments.";
+        var withoutRange = string.IsNullOrWhiteSpace(options.VnetAddressPrefix)
+            ? string.Empty
+            : " Then also remove --vnet-address-prefix (in an AppHost, clear VnetAddressPrefix): it is refused without --create-network.";
+
+        // The subnet names deploy.network.bicep uses.
+        var starterSubnets = $"{resourceGroupId}/providers/Microsoft.Network/virtualNetworks/{StarterVnetName(names)}/subnets/";
+        var starterResolverSubnetId = starterSubnets + "snet-resolver";
+        var starterWebAppSubnetId = starterSubnets + "snet-webapp";
+
+        var others = new List<string>();
+        if (recorded.ResolverSubnetId is { } resolver && !string.Equals(resolver, starterResolverSubnetId, StringComparison.OrdinalIgnoreCase))
+        {
+            others.Add($"the Resolver's '{resolver}'");
+        }
+
+        if (recorded.WebAppSubnetId is { } webApp && !string.Equals(webApp, starterWebAppSubnetId, StringComparison.OrdinalIgnoreCase))
+        {
+            others.Add($"the WebApp's '{webApp}'");
+        }
+
+        if ((recorded.ResolverSubnetId is null) != (recorded.WebAppSubnetId is null))
+        {
+            var (recordedTag, missingTag, otherApp, missingStarterSubnetId) = recorded.WebAppSubnetId is null
+                ? (NetworkIntent.ResolverSubnetTag, NetworkIntent.WebAppSubnetTag, "WebApp", starterWebAppSubnetId)
+                : (NetworkIntent.WebAppSubnetTag, NetworkIntent.ResolverSubnetTag, "Resolver", starterResolverSubnetId);
+            var dropOtherRange = string.IsNullOrWhiteSpace(options.VnetAddressPrefix)
+                ? string.Empty
+                : ", and remove --vnet-address-prefix (in an AppHost, clear VnetAddressPrefix) if the network does not have that range";
+
+            // Restoring the tag helps only when that completes the starter network's own pair.
+            var restore = others.Count == 0
+                ? $"If the {otherApp} uses the starter network's own subnet {NetworkSelection.SubnetNameOf(missingStarterSubnetId)}, restore the tag {missingTag} with '{missingStarterSubnetId}'{dropOtherRange}. Otherwise replace"
+                : "The recorded subnet is not the starter network's. To keep it, replace";
+            throw new CommandException(
+                $"The resource group '{options.ResourceGroupName}' has the tag {recordedTag} ('{recorded.ResolverSubnetId ?? recorded.WebAppSubnetId}') but not {missingTag}, " +
+                "so --create-network cannot tell which subnets the apps use, and nothing was deployed. " +
+                $"{restore} --create-network with both --resolver-subnet-id and --webapp-subnet-id." +
+                inAppHost + withoutRange +
+                $" Only to deploy the starter network as its template declares it and put both apps in it, remove {recordedTag} too and keep the options as they are.");
+        }
+
+        if (others.Count > 0)
+        {
+            throw new CommandException(
+                $"--create-network would move this deployment off the subnets recorded on '{options.ResourceGroupName}' ({string.Join(" and ", others)}), so nothing was deployed. " +
+                $"To keep them, replace --create-network with --resolver-subnet-id {recorded.ResolverSubnetId} --webapp-subnet-id {recorded.WebAppSubnetId}. " +
+                $"To move to an existing starter network, replace it with --resolver-subnet-id {starterResolverSubnetId} --webapp-subnet-id {starterWebAppSubnetId}." +
+                inAppHost + withoutRange);
+        }
+    }
+
+    /// <summary>The name deploy.network.bicep gives the starter VNet.</summary>
+    private static string StarterVnetName(DeploymentNames names) => $"vnet-{names.SolutionId}-{names.Environment}";
+
+    /// <summary>
+    /// An existing starter network keeps its address space, so a --vnet-address-prefix it does not
+    /// have stops the run instead of being ignored. Without the option there is nothing to compare.
+    /// </summary>
+    private async Task CheckStarterNetworkRangeAsync(string? requestedPrefix, string vnetId, DeploymentNames names, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(requestedPrefix))
+        {
+            return;
+        }
+
+        using var addressSpace = await _az.CaptureJsonAsync(
+            new[] { "network", "vnet", "show", "--ids", vnetId, "--query", "addressSpace.addressPrefixes", "--output", "json" },
+            cancellationToken,
+            $"Could not read the address space of the starter network '{vnetId}'.").ConfigureAwait(false);
+        var existing = addressSpace.RootElement.ValueKind == JsonValueKind.Array
+            ? addressSpace.RootElement.EnumerateArray().Select(prefix => prefix.GetString()).OfType<string>().ToList()
+            : new List<string>();
+        if (existing.Count == 0)
+        {
+            throw new CommandException(
+                $"Azure reported no address space for the starter network '{vnetId}', so --vnet-address-prefix could not be compared with it and nothing was deployed. " +
+                "Check the network, or remove --vnet-address-prefix to skip the comparison.");
+        }
+
+        var requested = AzureBootstrapService.ComputeStarterNetworkPrefixes(requestedPrefix).VnetPrefix;
+        if (!existing.Contains(requested, StringComparer.OrdinalIgnoreCase))
+        {
+            throw new CommandException(
+                $"--vnet-address-prefix {requested} differs from the address space of the starter network '{StarterVnetName(names)}' ({string.Join(", ", existing)}), " +
+                "which exists already and is not deployed again, so nothing was deployed. " +
+                "Remove --vnet-address-prefix (in an Aspire AppHost, clear VnetAddressPrefix).");
+        }
+    }
+
     private async Task<(string ResolverSubnetId, string WebAppSubnetId)> DeployStarterNetworkAsync(
         InfrastructureOptions options,
         DeploymentNames names,
@@ -2127,7 +2303,7 @@ internal sealed class InfrastructureDeployer
         }
 
         CliOutput.WriteLine(
-            $"Deploying starter VNet 'vnet-{names.SolutionId}-{names.Environment}' ({vnetPrefix}) with delegated subnets and NAT Gateway...");
+            $"Deploying starter VNet '{StarterVnetName(names)}' ({vnetPrefix}) with delegated subnets and NAT Gateway...");
 
         using var outputs = await _az.CaptureJsonAsync(
             args,

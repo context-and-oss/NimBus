@@ -17,8 +17,9 @@ and they show up in Messages, Flow, the Failed page and the audit log like any o
 
 ## Where it may run
 
-Simulation is gated on the `Environment` setting, which the Bicep deploy writes per
-environment (`appsettings.json` defaults it to `dev`). The gate does not use
+Simulation is gated on the `Environment` setting, which the Bicep deploy writes: the
+[environment setting](deployment.md#environment-setting), by default the environment name
+(`appsettings.json` defaults it to `dev`). The gate does not use
 `ASPNETCORE_ENVIRONMENT`: App Service runs the deployed dev site as `Production`.
 
 | `Environment` value | Result |

@@ -15,7 +15,7 @@ namespace NimBus.WebApp.Services;
 
 /// <summary>
 /// Field-level payload masking for non-PiiReader responses, and scrubbing of the error text,
-/// stack traces and log lines that may quote a masked value. Only values annotated
+/// stack traces, hand-off reasons and log lines that may quote a masked value. Only values annotated
 /// <see cref="SensitiveAttribute"/> on the event class are masked; every other field
 /// stays readable so operators can still triage a failure without PII access.
 /// Applied server-side at DTO-mapping time so raw sensitive values never cross the
@@ -53,25 +53,24 @@ public class PayloadRedaction
         _scrubber = shared._scrubber.ForCall();
     }
 
-    /// <summary>Scrubs the events' error text and masks their payloads.</summary>
+    /// <summary>Scrubs the events' error text and hand-off reasons and masks their payloads.</summary>
     public async Task RedactAsync(IReadOnlyCollection<Event> events, IMessageTrackingStore store)
     {
-        var values = await _scrubber.ReadSensitiveValuesAsync(store, events.Where(HasErrorText).Select(Subject)).ConfigureAwait(false);
+        var values = await _scrubber.ReadSensitiveValuesAsync(store, SubjectsToRead(events)).ConfigureAwait(false);
         var call = new PayloadRedaction(this);
         foreach (var e in events)
         {
-            if (HasErrorText(e))
-                call.Scrub(e, values[Subject(e)]);
+            call.Scrub(e, values.GetValueOrDefault(Subject(e)));
             var content = e.MessageContent?.EventContent;
             if (content != null && !string.IsNullOrEmpty(content.EventJson))
                 content.EventJson = _masker.Mask(content.EventTypeId, content.EventJson);
         }
     }
 
-    /// <summary>Scrubs the messages' error text and masks their payloads.</summary>
+    /// <summary>Scrubs the messages' error text and hand-off reasons and masks their payloads.</summary>
     public async Task RedactAsync(IReadOnlyCollection<Message> messages, IMessageTrackingStore store)
     {
-        var values = await _scrubber.ReadSensitiveValuesAsync(store, messages.Where(HasErrorText).Select(Subject)).ConfigureAwait(false);
+        var values = await _scrubber.ReadSensitiveValuesAsync(store, SubjectsToRead(messages)).ConfigureAwait(false);
         var call = new PayloadRedaction(this);
         foreach (var m in messages)
             call.Redact(m, values.GetValueOrDefault(Subject(m)));
@@ -80,7 +79,7 @@ public class PayloadRedaction
     /// <summary>As <see cref="RedactAsync(IReadOnlyCollection{Message}, IMessageTrackingStore)"/>, for one event whose messages are already read.</summary>
     public void Redact(IReadOnlyCollection<Message> messages, IReadOnlyList<MessageEntity> history)
     {
-        var values = messages.Where(HasErrorText).Select(Subject).Distinct()
+        var values = SubjectsToRead(messages).Distinct()
             .ToDictionary(subject => subject, subject => _scrubber.SensitiveValues(subject, history));
         var call = new PayloadRedaction(this);
         foreach (var m in messages)
@@ -132,6 +131,7 @@ public class PayloadRedaction
     private void Redact(Message m, IReadOnlyCollection<string>? values)
     {
         Scrub(m.ErrorContent, values);
+        m.HandoffReason = _scrubber.ScrubText(m.HandoffReason, values);
         if (!string.IsNullOrEmpty(m.EventContent))
             m.EventContent = _masker.Mask(m.EventTypeId, m.EventContent);
     }
@@ -141,6 +141,7 @@ public class PayloadRedaction
         e.DeadLetterReason = _scrubber.ScrubText(e.DeadLetterReason, values);
         e.DeadLetterErrorDescription = _scrubber.ScrubText(e.DeadLetterErrorDescription, values);
         e.Reason = _scrubber.ScrubText(e.Reason, values);
+        e.HandoffReason = _scrubber.ScrubText(e.HandoffReason, values);
         if (e.MessageContent?.ErrorContent is not { } error) return;
         error.ErrorText = _scrubber.ScrubText(error.ErrorText, values);
         error.ErrorType = _scrubber.ScrubText(error.ErrorType, values);
@@ -161,7 +162,14 @@ public class PayloadRedaction
 
     private static ErrorTextSubject Subject(Message m) => new(m.EndpointId, m.EventId, m.EventTypeId);
 
-    // Most rows of a list have no error, and those need no read.
+    // Most rows of a list have no such text, and those need no read. Error text comes first, so that past
+    // the read limit a hand-off reason is withheld before an error is.
+    private static IEnumerable<ErrorTextSubject> SubjectsToRead(IReadOnlyCollection<Event> events) =>
+        events.Where(HasErrorText).Concat(events.Where(e => AnyText(e.HandoffReason))).Select(Subject);
+
+    private static IEnumerable<ErrorTextSubject> SubjectsToRead(IReadOnlyCollection<Message> messages) =>
+        messages.Where(HasErrorText).Concat(messages.Where(m => AnyText(m.HandoffReason))).Select(Subject);
+
     private static bool HasErrorText(Event e) =>
         AnyText(e.DeadLetterReason, e.DeadLetterErrorDescription, e.Reason, e.MessageContent?.ErrorContent?.ErrorText,
             e.MessageContent?.ErrorContent?.ErrorType, e.MessageContent?.ErrorContent?.ExceptionSource, e.MessageContent?.ErrorContent?.ExceptionStackTrace);

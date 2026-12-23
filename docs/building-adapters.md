@@ -93,6 +93,65 @@ public sealed class AccountCreated : Event
 }
 ```
 
+### Sensitive data in an event
+
+Mark a property that carries personal data with `[Sensitive]`. Without the PII Reader role, the
+WebApp masks its value in payloads and replaces it in error text, stack traces and logs. The
+attribute's `Mode` sets how a payload shows it: `Redact` (`***`, the default), `PartialReveal` (the
+last `Reveal` characters) or `Hash`.
+
+```csharp
+using NimBus.Core.Messages.PII;
+
+public sealed class ContactPerson
+{
+    [Sensitive]
+    public required string Email { get; init; }
+    public string? Department { get; init; }
+}
+
+public sealed class AccountContactsChanged : Event
+{
+    public required string AccountId { get; init; }
+    public Dictionary<string, ContactPerson> ContactsByRole { get; init; } = [];
+}
+```
+
+NimBus follows the declared types of public properties to the marked ones: nested objects, structs,
+the elements of a list or array, and the values of a dictionary, also when a value is itself a list
+or a dictionary. In the example every `Email` is masked and every `Department` stays readable. A mark
+on a property covers everything inside it.
+
+**Dictionary keys are never masked**, not even in a property marked `[Sensitive]`. Don't use personal
+data as a key; use a list of entries with a marked property instead.
+
+The marks inside these are not followed. Put `[Sensitive]` on the property that holds them:
+
+- a nullable struct (`Address?`) or a list of them; as a dictionary's value it is followed
+- a list or array directly inside another one, such as `List<List<ContactPerson>>`
+- a list class that is marked itself, such as `[Sensitive] class Names : List<string>`
+- free-form content: `object`, `JObject`, `Dictionary<string, object>`
+- what the value's run-time class adds to the declared base class or interface, and what an interface
+  inherits from another one
+- a list written with reference tracking (`IsReference`, `ItemIsReference`,
+  `PreserveReferencesHandling`), which Newtonsoft writes as an object with `$id` and `$values`
+- a dictionary with a custom JSON converter, and any other value that a converter writes in another
+  form than its class
+
+A mark on a private property or on `[JsonExtensionData]` has no effect, and a public field is not
+followed. Declare such a value as a public property and mark that.
+
+Some unusual events reach a limit:
+
+- When a dictionary class has a property with the same name as a key, that entry is read as both types.
+  If they give one value different marks, `Redact` wins; otherwise the first mark stays.
+- An object can be read in up to eight distinct ways. Reading the same dictionary type with and without
+  following its entries counts as two. A payload that needs more is withheld as a whole.
+- To decide whether an event class holds sensitive data, NimBus looks at up to 1,000 distinct types. A
+  class that reaches more counts as sensitive, also when nothing in it is marked.
+- When two keys of a dictionary are written as the same JSON name, only the last value can be read, and
+  only that one is masked in error text and logs.
+
 ## Common bootstrap
 
 Most adapters start by creating a host and registering an Azure
@@ -1280,7 +1339,7 @@ var nimbus = builder.AddNimBus<AcmePlatform>("nimbus")
 | `IdentityAdminEmail`, `IdentityAdminPassword` | — | Initial admin for `Auth = Identity` (password passed via env var only) |
 | `PlatformPackage`, `PlatformFeed` | Local `--assembly` | `--platform-package` / `--platform-feed` |
 | `SkipPlatformDeploy` | `false` | Skips `nb setup` when CI deploys the platform separately; keeps Service Bus binding and endpoint RBAC |
-| `AdditionalArguments` | Empty | Extra flags forwarded verbatim to `nb setup` |
+| `AdditionalArguments` | Empty | Extra flags forwarded verbatim to `nb setup`, one argument per entry, for example `--environment-setting` and `prod` ([Environment setting](deployment.md#environment-setting)) |
 
 To deploy the NimBus platform independently without Aspire (for example from CI/CD pipelines or raw Bicep), see [deployment.md](deployment.md).
 
