@@ -2148,13 +2148,16 @@ internal sealed class InfrastructureDeployer
 
         if ((recorded.ResolverSubnetId is null) != (recorded.WebAppSubnetId is null))
         {
-            var (recordedTag, missingTag, missingStarterSubnetId) = recorded.WebAppSubnetId is null
-                ? (NetworkIntent.ResolverSubnetTag, NetworkIntent.WebAppSubnetTag, starterWebAppSubnetId)
-                : (NetworkIntent.WebAppSubnetTag, NetworkIntent.ResolverSubnetTag, starterResolverSubnetId);
+            var (recordedTag, missingTag, otherApp, missingStarterSubnetId) = recorded.WebAppSubnetId is null
+                ? (NetworkIntent.ResolverSubnetTag, NetworkIntent.WebAppSubnetTag, "WebApp", starterWebAppSubnetId)
+                : (NetworkIntent.WebAppSubnetTag, NetworkIntent.ResolverSubnetTag, "Resolver", starterResolverSubnetId);
+            var dropOtherRange = string.IsNullOrWhiteSpace(options.VnetAddressPrefix)
+                ? string.Empty
+                : ", and remove --vnet-address-prefix (in an AppHost, clear VnetAddressPrefix) if the network does not have that range";
 
             // Restoring the tag helps only when that completes the starter network's own pair.
             var restore = others.Count == 0
-                ? $"If the other app is in the starter network too, restore the tag {missingTag} with '{missingStarterSubnetId}'. Otherwise replace"
+                ? $"If the {otherApp} uses the starter network's own subnet {NetworkSelection.SubnetNameOf(missingStarterSubnetId)}, restore the tag {missingTag} with '{missingStarterSubnetId}'{dropOtherRange}. Otherwise replace"
                 : "The recorded subnet is not the starter network's. To keep it, replace";
             throw new CommandException(
                 $"The resource group '{options.ResourceGroupName}' has the tag {recordedTag} ('{recorded.ResolverSubnetId ?? recorded.WebAppSubnetId}') but not {missingTag}, " +

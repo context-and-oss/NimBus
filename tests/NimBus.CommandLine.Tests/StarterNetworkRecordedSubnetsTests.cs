@@ -78,7 +78,8 @@ public class StarterNetworkRecordedSubnetsTests
             return;
         }
 
-        Assert.Contains($"restore the tag {missingTag} with '{restoredSubnet}'", error.Message, StringComparison.OrdinalIgnoreCase);
+        var subnetName = restoredSubnet[(restoredSubnet.LastIndexOf('/') + 1)..];
+        Assert.Contains($"uses the starter network's own subnet {subnetName}, restore the tag {missingTag} with '{restoredSubnet}'", error.Message, StringComparison.Ordinal);
         fake.Tags[missingTag] = restoredSubnet;
         await fake.Deployer().ApplyAsync(CreateNetworkOptions(), CancellationToken.None);
         Assert.AreEqual(0, NetworkDeployments(fake));
@@ -99,6 +100,22 @@ public class StarterNetworkRecordedSubnetsTests
 
         Assert.Contains("remove --vnet-address-prefix", error.Message, StringComparison.Ordinal);
         Assert.Contains("clear VnetAddressPrefix", error.Message, StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task The_advice_to_restore_a_tag_says_when_the_address_range_must_go_too()
+    {
+        var fake = RecordedStarterPair("10.42.0.0/22");
+        fake.Tags.Remove(WebAppSubnetTag);
+        var options = CreateNetworkOptions() with { VnetAddressPrefix = "10.80.0.0/22" };
+
+        var error = await RefusedBeforeAnyChange(fake, options);
+        Assert.Contains("and remove --vnet-address-prefix (in an AppHost, clear VnetAddressPrefix) if the network does not have that range", error.Message, StringComparison.Ordinal);
+
+        fake.Tags[WebAppSubnetTag] = StarterWebAppSubnet;
+        await RefusedBeforeAnyChange(fake, options);
+        await fake.Deployer().ApplyAsync(options with { VnetAddressPrefix = null }, CancellationToken.None);
+        Assert.AreEqual(0, NetworkDeployments(fake));
     }
 
     [TestMethod]

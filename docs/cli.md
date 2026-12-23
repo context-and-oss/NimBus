@@ -353,9 +353,11 @@ the next run with `--create-network` deploys the template again. The template de
 network, so pass the same `--vnet-address-prefix` as on the first run, and expect that Azure may
 drop what the template does not declare, such as other service endpoints or subnets.
 
-With only one of the two tags the run is refused. If both apps are in the starter network, restore
-the other tag with the id of its subnet. Otherwise remove `--create-network` and
-`--vnet-address-prefix`, and pass both `--resolver-subnet-id` and `--webapp-subnet-id`.
+With only one of the two tags the run is refused. If the Resolver uses the starter network's own
+`snet-resolver` and the WebApp its `snet-webapp`, restore the missing tag with the id of that subnet,
+and leave out a `--vnet-address-prefix` that the network does not have. Otherwise remove
+`--create-network` and `--vnet-address-prefix`, and pass both `--resolver-subnet-id` and
+`--webapp-subnet-id`.
 
 ---
 
