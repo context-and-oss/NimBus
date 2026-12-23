@@ -4,19 +4,23 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using Newtonsoft.Json.Serialization;
 
 namespace NimBus.Core.Messages.PII;
 
 /// <summary>
 /// Answers "can payloads of this event type ever carry sensitive data?" by
 /// walking the CLR type for <see cref="SensitiveAttribute"/> markers — the
-/// same class/property/nested-object/collection-element walk
+/// same class/property/nested-object/collection-element/dictionary-value walk
 /// <see cref="EventJsonMasker"/> performs when masking, so the two always
 /// agree on what counts as sensitive.
 /// </summary>
 public static class SensitiveTypeInspector
 {
+    private const int MaxTypes = 1000;
+
     private static readonly ConcurrentDictionary<Type, bool> Cache = new ConcurrentDictionary<Type, bool>();
+    private static readonly DefaultContractResolver ContractResolver = new DefaultContractResolver();
 
     public static bool ContainsSensitiveData(Type type)
     {
@@ -40,6 +44,11 @@ public static class SensitiveTypeInspector
             return true;
         }
 
+        if (InspectDictionaryValues(type, seen))
+        {
+            return true;
+        }
+
         foreach (var p in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
         {
             if (p.GetCustomAttribute<SensitiveAttribute>(inherit: true) != null)
@@ -58,10 +67,19 @@ public static class SensitiveTypeInspector
             {
                 return true;
             }
+
+            if (InspectDictionaryValues(propType, seen))
+            {
+                return true;
+            }
         }
 
         return false;
     }
+
+    // The limit ends a generic type that grows as it nests.
+    private static bool InspectDictionaryValues(Type type, HashSet<Type> seen)
+        => seen.Count < MaxTypes && GetDictionaryValueType(type) is { } valueType && Inspect(valueType, seen);
 
     /// <summary>
     /// The element type of an enumerable <paramref name="type"/> (<see cref="object"/> for a
@@ -94,5 +112,27 @@ public static class SensitiveTypeInspector
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The type of the values when Newtonsoft writes <paramref name="type"/> as a dictionary, without
+    /// <see cref="Nullable{T}"/>; otherwise <c>null</c>. Shared with <see cref="EventJsonMasker"/>.
+    /// </summary>
+    internal static Type? GetDictionaryValueType(Type type)
+    {
+        if (!typeof(IEnumerable).IsAssignableFrom(type))
+        {
+            return null;
+        }
+
+        try
+        {
+            var valueType = (ContractResolver.ResolveContract(type) as JsonDictionaryContract)?.DictionaryValueType;
+            return valueType == null ? null : Nullable.GetUnderlyingType(valueType) ?? valueType;
+        }
+        catch
+        {
+            return null;
+        }
     }
 }

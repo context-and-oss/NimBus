@@ -339,6 +339,23 @@ public class OperatorApprovalToolsTests
         Assert.AreEqual("DK (***)", stored.Fields[0].EvidenceValue);
     }
 
+    [TestMethod]
+    public async Task Text_is_scrubbed_of_the_sensitive_values_in_a_dictionary()
+    {
+        await using var host = await StartAsync();
+        await SeedFailureAsync(host, payload: """{"AccountId":"A-1","CountryCode":"XX","Contacts":{"buyer":{"Name":"Jane Roe","Role":"buyer"},"owner":{"Name":"Jane Roe","Role":"owner"}}}""");
+        await using var client = await host.CreateClientAsync();
+
+        await CallAsync(client, "nimbus_request_approval", Request(
+            summary: "Jane Roe, the buyer, has the wrong country.",
+            fields: Field("$.CountryCode", reason: "Jane Roe says Denmark.", evidence: "DK (Jane Roe)")));
+
+        var stored = (await StoredAsync(host)).Single();
+        Assert.AreEqual("***, the buyer, has the wrong country.", stored.Summary);
+        Assert.AreEqual("*** says Denmark.", stored.Fields[0].Reason);
+        Assert.AreEqual("DK (***)", stored.Fields[0].EvidenceValue);
+    }
+
     // ───────── Idempotency and the key lookup ─────────
 
     [TestMethod]

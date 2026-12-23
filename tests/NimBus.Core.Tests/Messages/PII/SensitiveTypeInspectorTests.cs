@@ -123,4 +123,22 @@ public class SensitiveTypeInspectorTests
     {
         Assert.IsFalse(SensitiveTypeInspector.ContainsSensitiveData(typeof(CyclicPlainEvent)));
     }
+
+    public struct GrowingNode<T>
+    {
+        public IReadOnlyDictionary<string, GrowingNode<List<T>>> Children { get; set; }
+    }
+
+    public class GrowingEvent : Event
+    {
+        public GrowingNode<int> Tree { get; set; }
+
+        public IReadOnlyDictionary<string, GrowingNode<int>> Trees { get; set; } = null!;
+    }
+
+    [TestMethod]
+    public void A_dictionary_whose_generic_value_type_grows_as_it_nests_ends()
+    {
+        Assert.IsFalse(SensitiveTypeInspector.ContainsSensitiveData(typeof(GrowingEvent)));
+    }
 }

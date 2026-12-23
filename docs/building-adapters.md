@@ -93,6 +93,51 @@ public sealed class AccountCreated : Event
 }
 ```
 
+### Sensitive data in an event
+
+Mark a property that carries personal data with `[Sensitive]`. Without the PII Reader role, the
+WebApp masks its value in payloads and replaces it in error text, stack traces and logs. The
+attribute's `Mode` sets how a payload shows it: `Redact` (`***`, the default), `PartialReveal` (the
+last `Reveal` characters) or `Hash`.
+
+```csharp
+using NimBus.Core.Messages.PII;
+
+public sealed class ContactPerson
+{
+    [Sensitive]
+    public required string Email { get; init; }
+    public string? Department { get; init; }
+}
+
+public sealed class AccountContactsChanged : Event
+{
+    public required string AccountId { get; init; }
+    public Dictionary<string, ContactPerson> ContactsByRole { get; init; } = [];
+}
+```
+
+NimBus follows the declared types of public properties to the marked ones: nested objects, structs,
+the elements of a list or array, and the values of a dictionary, also when a value is itself a list
+or a dictionary. In the example every `Email` is masked and every `Department` stays readable. A mark
+on a property covers everything inside it.
+
+**Dictionary keys are never masked**, not even in a property marked `[Sensitive]`. Don't use personal
+data as a key; use a list of entries with a marked property instead.
+
+The marks inside these are not followed. Put `[Sensitive]` on the property that holds them:
+
+- a nullable struct (`Address?`) or a list of them; as a dictionary's value it is followed
+- a list or array directly inside another one, such as `List<List<ContactPerson>>`
+- a list class that is marked itself, such as `[Sensitive] class Names : List<string>`
+- free-form content: `object`, `JObject`, `Dictionary<string, object>`
+- what the value's run-time class adds to the declared base class or interface, and what an interface
+  inherits from another one
+- a value that a custom JSON converter writes in another form than its class
+
+A mark on a private property or on `[JsonExtensionData]` has no effect, and a public field is not
+followed. Declare such a value as a public property and mark that.
+
 ## Common bootstrap
 
 Most adapters start by creating a host and registering an Azure

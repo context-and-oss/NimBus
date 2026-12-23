@@ -22,6 +22,7 @@ public sealed class AdapterRecordMaskerTests
         NationalId = "010203-1234",
         Address = new CustomerAddress { Street = "1 Analytical Way", City = "London" },
         Contacts = [new CustomerContact { Role = "billing", Phone = "+44 20 7946 0000" }],
+        Branches = new() { ["North"] = new CustomerAddress { Street = "2 Engine Lane", City = "Leeds" } },
         CreditLimit = 5000,
     };
 
@@ -66,6 +67,15 @@ public sealed class AdapterRecordMaskerTests
 
         Assert.AreEqual("***", (string?)masked["address"]!["street"]);
         Assert.AreEqual("***", (string?)masked["contacts"]![0]!["phone"]);
+    }
+
+    [TestMethod]
+    public void Dictionary_values_are_masked()
+    {
+        var branch = Mask(Ada())["branches"]!["north"]!;
+
+        Assert.AreEqual("***", (string?)branch["street"]);
+        Assert.AreEqual("Leeds", (string?)branch["city"]);
     }
 
     [TestMethod]

@@ -337,6 +337,16 @@ internal static class ApprovalTestHost
         public PostalAddress? Address { get; set; }
 
         public List<string>? Tags { get; set; }
+
+        public Dictionary<string, ContactPerson>? Contacts { get; set; }
+    }
+
+    public sealed class ContactPerson
+    {
+        [Sensitive]
+        public string? Name { get; set; }
+
+        public string? Role { get; set; }
     }
 
     public sealed class PostalAddress
