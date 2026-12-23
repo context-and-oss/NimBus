@@ -31,6 +31,8 @@ public class PayloadSearchPolicyMaskedShapeTests
     [DataRow(typeof(SensitivePropertyOnCollectionClass), $$$"""{"Contacts":{"Owner":"{{{Secret}}}"}}""")]
     [DataRow(typeof(StructWithSensitivePropertyOnCollectionClass), $$$"""{"Contacts":{"Owner":{"Email":"{{{Secret}}}"} } }""")]
     [DataRow(typeof(SensitiveElementOfCollectionSerializedAsObject), $$$"""{"Contacts":[{"Email":"{{{Secret}}}"}]}""")]
+    [DataRow(typeof(SensitiveElementOfMultidimensionalArray), $$$"""{"Contacts":[{"Email":"{{{Secret}}}"}]}""")]
+    [DataRow(typeof(SensitiveElementOfArraySegment), $$$"""{"Contacts":[{"Email":"{{{Secret}}}"}]}""")]
     [DataRow(typeof(SensitivePropertyOnClassWithTypeConverter), ContactEmail)]
     [DataRow(typeof(RetiredPropertyWithItsJsonName), $$$"""{"contact_email":"{{{Secret}}}"}""")]
     public void Masked_shape_requires_pii(Type eventType, string storedPayload)
@@ -70,6 +72,22 @@ public class PayloadSearchPolicyMaskedShapeTests
     {
         Assert.IsNull(PayloadSearchPolicy.GetNonSensitiveReceivedTypes(NewReceiver(eventType)));
         Assert.IsFalse(PayloadSearchPolicy.IsNonSensitive(eventType));
+    }
+
+    [TestMethod]
+    [DataRow(typeof(ExpandingGenericProperty))]
+    [DataRow(typeof(BranchingExpandingGenericProperty))]
+    public void Generic_member_that_expands_without_end_requires_pii(Type eventType)
+    {
+        Assert.IsNull(PayloadSearchPolicy.GetNonSensitiveReceivedTypes(NewReceiver(eventType)));
+        Assert.IsFalse(PayloadSearchPolicy.IsNonSensitive(eventType));
+    }
+
+    [TestMethod]
+    public void Generic_field_that_expands_without_end_requires_pii()
+    {
+        Assert.IsNull(PayloadSearchPolicy.GetNonSensitiveReceivedTypes(NewReceiver(typeof(ExpandingGenericField))));
+        Assert.IsFalse(PayloadSearchPolicy.IsNonSensitive(typeof(ExpandingGenericField)));
     }
 
     [TestMethod]
@@ -119,6 +137,9 @@ public class PayloadSearchPolicyMaskedShapeTests
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
+    public class SensitiveElementOfMultidimensionalArray : Event { public FieldsSerializedContact[,]? Contacts { get; set; } }
+    public class SensitiveElementOfArraySegment : Event { public ArraySegment<FieldsSerializedContact> Contacts { get; set; } }
+
     public class SensitivePropertyOnClassWithTypeConverter : Event { public ConvertedContact? Contact { get; set; } }
     [TypeConverter(typeof(ContactConverter))]
     public class ConvertedContact { [Sensitive] public string Email { get; set; } = ""; }
@@ -139,6 +160,15 @@ public class PayloadSearchPolicyMaskedShapeTests
         [JsonProperty("label")] public string Second { get; set; } = "";
     }
     public class ContractWithUnserializedMemberOfDuplicateJsonNames : Event { [JsonIgnore] public ContractWithDuplicateJsonNames? Details { get; set; } }
+
+    public interface INode<T> { INode<INode<T>>? Next { get; } }
+    public class ExpandingGenericProperty : Event { public INode<int>? Root { get; set; } }
+    public interface IBranch<T> { IBranch<IBranch<T>>? Left { get; } IBranch<List<T>>? Right { get; } }
+    public class BranchingExpandingGenericProperty : Event { public IBranch<int>? Root { get; set; } }
+#pragma warning disable CA1051 // Reached through the JSON contract only: the public properties don't lead to it.
+    public class FieldNode<T> { public FieldNode<FieldNode<T>>? Next; }
+    public class ExpandingGenericField : Event { public FieldNode<int>? Root; }
+#pragma warning restore CA1051
 
     public class PlainFrameworkMembers : Event
     {

@@ -89,7 +89,7 @@ public class ErrorTextRedactionTests
 
     private sealed class ImportEndpoint : NimBus.Core.Endpoints.Endpoint
     {
-        public ImportEndpoint() { Consumes<PatientImported>(); Consumes<PatientRegistered>(); }
+        public ImportEndpoint() { Consumes<PatientImported>(); Consumes<PayloadSearchPolicyMaskedShapeTests.ExpandingGenericProperty>(); }
     }
 
     private sealed class ImportPlatform : NimBus.Core.Platform
@@ -98,11 +98,13 @@ public class ErrorTextRedactionTests
     }
 
     [TestMethod]
-    public async Task A_contract_that_cannot_be_resolved_has_its_text_checked_against_the_stored_payload()
+    [DataRow(nameof(PatientImported))]
+    [DataRow(nameof(PayloadSearchPolicyMaskedShapeTests.ExpandingGenericProperty))]
+    public async Task A_contract_that_cannot_be_classified_has_its_text_checked_against_the_stored_payload(string eventTypeId)
     {
         var platform = new ImportPlatform();
         var scrubber = new ErrorTextScrubber(new EventJsonMasker(platform), platform);
-        var unresolved = new ErrorTextSubject("ImportEndpoint", "evt-none", nameof(PatientImported));
+        var unresolved = new ErrorTextSubject("ImportEndpoint", "evt-none", eventTypeId);
 
         var values = await scrubber.ReadSensitiveValuesAsync(new InMemoryMessageStore(), [unresolved]);
 

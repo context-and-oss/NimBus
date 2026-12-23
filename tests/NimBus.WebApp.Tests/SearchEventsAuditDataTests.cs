@@ -118,10 +118,16 @@ public class SearchEventsAuditDataTests
     }
 
     [TestMethod]
-    public async Task Reader_search_is_denied_and_audited_when_a_contract_cannot_be_resolved()
+    public Task Reader_search_is_denied_and_audited_when_a_contract_cannot_be_resolved()
+        => Reader_search_is_denied_and_audited(new Receiver<PayloadSearchPolicyMaskedShapeTests.ContractWithUnserializedMemberOfDuplicateJsonNames>());
+
+    [TestMethod]
+    public Task Reader_search_is_denied_and_audited_when_a_generic_member_expands_without_end()
+        => Reader_search_is_denied_and_audited(new Receiver<PayloadSearchPolicyMaskedShapeTests.ExpandingGenericProperty>());
+
+    private async Task Reader_search_is_denied_and_audited(Endpoint receiver)
     {
-        var (result, endpoint) = await Search(Term, pii: false,
-            receiver: new Receiver<PayloadSearchPolicyMaskedShapeTests.ContractWithUnserializedMemberOfDuplicateJsonNames>());
+        var (result, endpoint) = await Search(Term, pii: false, receiver: receiver);
 
         Assert.IsInstanceOfType<ObjectResult>(result.Result);
         Assert.AreEqual(403, ((ObjectResult)result.Result!).StatusCode);
