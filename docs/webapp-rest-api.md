@@ -736,7 +736,7 @@ controller method that fires each one:
 | `Skip`                | `EventImplementation.PostSkipEventIdsAsync`               |
 | `CompleteHandoff`     | `EventImplementation.PostHandoffCompleteAsync`            |
 | `FailHandoff`         | `EventImplementation.PostHandoffFailAsync`                |
-| `SearchEvents`        | `EventImplementation.PostApiEventEndpointIdGetByFilterAsync`, `FailedImplementation.PostFailedSearchAsync` / `PostFailedErrorGroupsAsync`, and a refused `PostFailedHistogramAsync` — filter passed as `Data`, with the payload or error text term replaced by its SHA-256 (`payloadHash`, `errorTextHash`) |
+| `SearchEvents`        | `EventImplementation.PostApiEventEndpointIdGetByFilterAsync`, `FailedImplementation.PostFailedSearchAsync` / `PostFailedErrorGroupsAsync`, a refused `PostFailedHistogramAsync`, and a refused `AlertRulesImplementation.PostEndpointAlertRulePreviewAsync` — filter or preview refusal passed as `Data`, with the payload or error text term replaced by its SHA-256 (`payloadHash`, `errorTextHash`) |
 | `GetEventDetails`     | `EventImplementation.GetEventDetailsIdAsync`              |
 | `GetEndpointDetails`  | `EndpointImplementation.GetEndpointStatusCountIdAsync`    |
 | `EnableEndpoint`      | `EndpointImplementation.PostEndpointSubscriptionstatusAsync` (body="enable")  |

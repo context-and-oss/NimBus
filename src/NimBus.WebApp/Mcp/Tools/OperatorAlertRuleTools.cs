@@ -69,7 +69,7 @@ public sealed class OperatorAlertRuleTools
 
     /// <summary>Creates an alert rule on an endpoint with bearer-authenticated webhook targets.</summary>
     [McpServerTool(Name = "nimbus_create_endpoint_alert_rule", Title = "Create a NimBus endpoint alert rule", ReadOnly = false, Idempotent = true, Destructive = false, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Creates an alert rule on an endpoint with 1-10 HTTPS webhook targets under administrator-configured BearerTokens prefixes. Never derives or returns signing secrets. Idempotent by trimmed case-insensitive rule name: if a rule with the same name already exists on the endpoint, returns it with existing true without writing or auditing. Requires the delegated nimbus.setup scope, Owner on the endpoint (or site Owner) and the Set up endpoints switch; setting condition.errorTextContains also requires PiiReader. Show the change and ask the user before calling.")]
+    [Description("Creates an alert rule on an endpoint with 1-10 HTTPS webhook targets under administrator-configured BearerTokens prefixes. Never derives or returns signing secrets. Idempotent by trimmed case-insensitive rule name after validation and authorization: if a rule with the same name already exists on the endpoint, returns it with existing true without writing or auditing. Requires the delegated nimbus.setup scope, Owner on the endpoint (or site Owner) and the Set up endpoints switch; setting condition.errorTextContains also requires PiiReader. Show the change and ask the user before calling.")]
     public async Task<CreateEndpointAlertRuleResult> CreateEndpointAlertRuleAsync(
         [Description("Endpoint id, as returned by nimbus_list_endpoints.")] string endpointId,
         [Description("Rule display name, 1-100 characters.")] string name,
@@ -130,7 +130,7 @@ public sealed class OperatorAlertRuleTools
                 MessageAuditType.AlertRuleCreated,
                 http,
                 accessDenied: true,
-                data: AlertRuleEditor.SerializeErrorTextRefusalAudit(normalizedCondition.ErrorTextContains!, EndpointAlertSubscriptionRules.McpChannel, name: name.Trim(), clientId: clientId),
+                data: AlertRuleEditor.SerializeErrorTextRefusalAudit(normalizedCondition.ErrorTextContains!, EndpointAlertSubscriptionRules.McpChannel, clientId: clientId),
                 endpointId: endpoint).ConfigureAwait(false);
             throw OperatorToolErrors.PermissionDenied($"{ErrorTextSearchPolicy.RefusalCode}: {ErrorTextSearchPolicy.AlertRuleRefusalDetail}");
         }

@@ -441,14 +441,14 @@ public sealed class AlertRuleEditor
 
     /// <summary>
     /// Serializes the audit payload for a refused error-text match: puts the SHA-256 hash of
-    /// <paramref name="normalizedTerm"/> first so it survives truncation, and never records the term.
+    /// <paramref name="normalizedTerm"/> first so it survives truncation, and never records the term
+    /// or caller-supplied rule name.
     /// </summary>
     internal static string SerializeErrorTextRefusalAudit(
         string normalizedTerm,
         string channel,
         string? action = null,
         string? ruleId = null,
-        string? name = null,
         string? clientId = null)
     {
         var data = new JObject
@@ -458,7 +458,6 @@ public sealed class AlertRuleEditor
         };
         if (action is not null) data["action"] = action;
         if (ruleId is not null) data["ruleId"] = ruleId;
-        if (name is not null) data["name"] = name;
         if (clientId is not null) data["clientId"] = clientId;
         return data.ToString(Formatting.None);
     }

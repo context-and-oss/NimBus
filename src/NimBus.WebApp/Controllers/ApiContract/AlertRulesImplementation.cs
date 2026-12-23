@@ -213,7 +213,7 @@ public class AlertRulesImplementation : Api.IAlertRulesApiController
             && !await ErrorTextSearchPolicy.IsAllowedAsync(_authorization, normalizedCondition.ErrorTextContains))
         {
             await _audit.LogAuditAsync(MessageAuditType.AlertRuleCreated, _context, accessDenied: true,
-                data: AlertRuleEditor.SerializeErrorTextRefusalAudit(normalizedCondition.ErrorTextContains!, EndpointAlertSubscriptionRules.UiChannel, name: body.Name?.Trim()),
+                data: AlertRuleEditor.SerializeErrorTextRefusalAudit(normalizedCondition.ErrorTextContains!, EndpointAlertSubscriptionRules.UiChannel),
                 endpointId: endpointId);
             return ErrorTextRefused();
         }
