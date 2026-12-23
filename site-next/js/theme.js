@@ -10,6 +10,7 @@
   const label = document.getElementById("themeLabel");
   const icon = document.getElementById("themeIcon");
   if (!toggle || !label || !icon) return;
+  if (!window.CSS?.supports?.("color", "light-dark(black, white)")) return;
 
   const mediaLight = window.matchMedia("(prefers-color-scheme: light)");
 

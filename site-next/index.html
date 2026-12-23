@@ -80,8 +80,8 @@
           <p class="band-kicker">Open-source .NET on Azure Service Bus</p>
           <h1 id="base-title">Shared Control Room base.</h1>
           <p class="band-lead">
-            NimBus routes typed events over Azure Service Bus, keeps messages in order per session,
-            records outcomes in SQL Server or Cosmos DB, and lets operators inspect and resubmit from one web console.
+            NimBus routes typed events over Azure Service Bus, keeps messages in order per receiving session,
+            records reported outcomes in SQL Server or Cosmos DB, and lets operators inspect and resubmit from one web console.
           </p>
 
           <div class="sample-grid">
@@ -101,8 +101,9 @@
               <div class="sample-block">
                 <h2>Message states</h2>
                 <p>
-                  Four status hues match the NimBus WebApp. A <strong>Deferred</strong> message is waiting
-                  in session order behind a failed message until an operator resubmits or skips it.
+                  Four status hues inspired by the WebApp's colours (where active work is shown as
+                  <code class="inline-code">Pending</code>). A <strong>Deferred</strong> message is waiting
+                  for earlier work in its session to finish or be skipped.
                 </p>
                 <ul class="state-list" aria-label="Message states">
                   <li class="state-mark" data-state="moving">
@@ -129,10 +130,10 @@
               </p>
               <div class="code-panel">
                 <div class="code-panel-head">
-                  <strong>Event contract &amp; subscriber</strong>
-                  <span class="mono">AccountCreated.cs</span>
+                  <strong id="sample-code-title">Event contract &amp; subscriber excerpt</strong>
+                  <span class="mono">AccountCreated.cs · Program.cs</span>
                 </div>
-                <pre tabindex="0"><code><span class="cm">// Messages sharing AccountId run in order per endpoint</span>
+                <pre tabindex="0" role="region" aria-labelledby="sample-code-title"><code><span class="cm">// Messages sharing AccountId run in order per endpoint</span>
 <span class="kw">using</span> NimBus.Core.Events;
 
 <span class="kw">public sealed class</span> <span class="ty">AccountCreated</span> : <span class="ty">Event</span>
@@ -143,9 +144,11 @@
     <span class="kw">public override string</span> GetSessionId() =&gt; AccountId;
 }
 
-<span class="cm">// Register handlers for an endpoint in Program.cs</span>
+<span class="cm">// Subscriber registration excerpt (Program.cs)</span>
+<span class="kw">using</span> NimBus.SDK.Extensions;
+
 builder.Services.AddNimBusSubscriber(<span class="st">"ErpEndpoint"</span>, sub =&gt;
-    sub.AddHandlersFromAssemblyContaining&lt;<span class="ty">AccountCreated</span>&gt;());</code></pre>
+    sub.AddHandlersFromAssemblyContaining&lt;<span class="ty">AccountCreatedHandler</span>&gt;());</code></pre>
               </div>
             </div>
           </div>

@@ -23,11 +23,24 @@ body {
   flex-direction: column;
   font-size: 16px;
   line-height: 1.55;
-  overflow-x: clip;
 }
 
 main {
   flex: 1 0 auto;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+svg {
+  max-width: 100%;
+}
+
+code {
+  font-family: var(--font-mono);
 }
 
 a {
@@ -35,8 +48,14 @@ a {
 }
 
 :focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 2px solid var(--focus-ring, currentColor);
   outline-offset: 2px;
+}
+
+/* Locally scrollable wrapper for wide tables and diagrams */
+.scroll-x {
+  overflow-x: auto;
+  max-width: 100%;
 }
 
 /* Skip link */
@@ -289,16 +308,16 @@ a {
   justify-content: center;
   gap: 7px;
   min-height: 40px;
-  padding: 0 18px;
+  padding: var(--space-2) 18px;
   border-radius: var(--radius-md);
   font-family: var(--font-sans);
   font-size: 0.92rem;
   font-weight: 700;
   text-decoration: none;
+  text-align: center;
   cursor: pointer;
   border: 1px solid transparent;
   transition: background var(--ease-fast), border-color var(--ease-fast), color var(--ease-fast);
-  white-space: nowrap;
 }
 
 .btn-primary {
@@ -391,7 +410,8 @@ a {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
   padding: 10px var(--space-4);
   background: var(--surface-2);
   border-bottom: 1px solid var(--border);
@@ -417,19 +437,24 @@ a {
   color: var(--ink);
 }
 
-.kw {
+.code-panel pre:focus-visible {
+  outline: 2px solid var(--focus-ring, currentColor);
+  outline-offset: -2px;
+}
+
+.code-panel .kw {
   color: var(--code-kw);
 }
 
-.ty {
+.code-panel .ty {
   color: var(--code-type);
 }
 
-.st {
+.code-panel .st {
   color: var(--code-str);
 }
 
-.cm {
+.code-panel .cm {
   color: var(--code-cmt);
 }
 
@@ -528,7 +553,7 @@ a {
   }
 
   .btn {
-    padding: 0 14px;
+    padding: var(--space-2) 14px;
     font-size: 0.88rem;
   }
 }
@@ -549,6 +574,7 @@ a {
   *::before,
   *::after {
     animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
   }
 }
