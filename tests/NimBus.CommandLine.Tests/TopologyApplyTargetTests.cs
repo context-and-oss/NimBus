@@ -239,12 +239,27 @@ public sealed class TopologyApplyTargetTests
     {
         const string host = "does-not-exist.invalid";
         const string secret = "TrailingSecret123=";
-        const string untrimmed = $"Endpoint=sb://{host}/;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey={secret}; ";
+        const string untrimmed = $" Endpoint=sb://{host}/;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey={secret}; ";
         var expectedTrimmed = untrimmed.Trim();
+
+        // TopologyTargetSelection.Resolve trims the value once for whichever source was used.
+        var resolved = TopologyTargetSelection.Resolve(
+            hasConnectionOption: useOption,
+            connectionOptionValue: useOption ? untrimmed : null,
+            environmentConnectionString: useOption ? null : untrimmed,
+            hasSolutionId: false,
+            solutionId: null,
+            hasEnvironment: false,
+            environment: null,
+            hasResourceGroup: false,
+            resourceGroup: null,
+            hasServiceBusNamespaceName: false,
+            hasResourceNamePostfix: false);
+        Assert.AreEqual(expectedTrimmed, resolved.ConnectionString);
 
         // Proves the real ServiceBusAdministrationClient constructor accepts the trimmed value
         // synchronously in memory without contacting any network endpoint.
-        var realClient = new ServiceBusAdministrationClient(expectedTrimmed);
+        var realClient = new ServiceBusAdministrationClient(resolved.ConnectionString!);
         Assert.IsNotNull(realClient);
 
         var harness = useOption

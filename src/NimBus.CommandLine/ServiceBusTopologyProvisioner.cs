@@ -78,7 +78,7 @@ internal sealed class ServiceBusTopologyProvisioner
         // A malformed value fails before the namespace is contacted.
         ValidateRecreateSubscriptions(options.RecreateSubscriptions);
 
-        var connectionString = (await _connectionStringProvider(options, cancellationToken).ConfigureAwait(false)).Trim();
+        var connectionString = await _connectionStringProvider(options, cancellationToken).ConfigureAwait(false);
         var targetSource = ResolveTargetSource(options);
 
         ServiceBusAdministrationClient client;

@@ -40,16 +40,18 @@ internal static partial class TopologyTargetSelection
         bool hasServiceBusNamespaceName,
         bool hasResourceNamePostfix)
     {
+        var trimmedOption = string.IsNullOrWhiteSpace(connectionOptionValue) ? null : connectionOptionValue.Trim();
+        var trimmedEnv = string.IsNullOrWhiteSpace(environmentConnectionString) ? null : environmentConnectionString.Trim();
         string? connectionString = null;
         TopologyConnectionSource? source = null;
 
         if (hasConnectionOption)
         {
-            if (string.IsNullOrWhiteSpace(connectionOptionValue))
+            if (trimmedOption is null)
             {
-                if (!string.IsNullOrWhiteSpace(environmentConnectionString))
+                if (trimmedEnv is not null)
                 {
-                    var envHost = TryExtractTargetHost(environmentConnectionString);
+                    var envHost = TryExtractTargetHost(trimmedEnv);
                     var envTarget = envHost is not null
                         ? $"(target '{envHost}')"
                         : $"({UnreadableTarget})";
@@ -74,12 +76,12 @@ internal static partial class TopologyTargetSelection
                     SourceDescription: FormatResourceGroupSource(resourceGroup));
             }
 
-            connectionString = connectionOptionValue.Trim();
+            connectionString = trimmedOption;
             source = TopologyConnectionSource.Option;
         }
-        else if (!string.IsNullOrWhiteSpace(environmentConnectionString))
+        else if (trimmedEnv is not null)
         {
-            connectionString = environmentConnectionString.Trim();
+            connectionString = trimmedEnv;
             source = TopologyConnectionSource.EnvironmentVariable;
         }
 
@@ -125,8 +127,8 @@ internal static partial class TopologyTargetSelection
     /// <summary>
     /// Formats the target line printed before <c>nb topology apply</c> (and the topology step of
     /// <c>nb setup</c>) changes the topology. Only ever prints the parsed host name for a value
-    /// accepted by <see cref="ServiceBusAdministrationClient"/> — never a key or any part of an
-    /// unparseable value.
+    /// accepted by <see cref="ServiceBusAdministrationClient"/> (or a matching bare namespace);
+    /// every other value becomes <c>target could not be read</c>.
     /// </summary>
     internal static string FormatTargetLine(string? connectionString, string sourceDescription)
     {
@@ -137,11 +139,12 @@ internal static partial class TopologyTargetSelection
     }
 
     /// <summary>
-    /// Extracts the host name from a Service Bus connection string accepted by
-    /// <see cref="ServiceBusAdministrationClient"/> (endpoint plus shared access key name and key)
-    /// or a bare Azure Service Bus namespace matching <see cref="ServiceBusNamespacePattern"/>.
-    /// Returns <see langword="null"/> on any value the administration client rejects so callers
-    /// never echo keys, raw connection strings, or fragments of half-formed values.
+    /// Extracts the host name from a trimmed Service Bus connection string accepted by
+    /// <see cref="ServiceBusAdministrationClient"/> (endpoint plus shared access key name and key),
+    /// or a bare Azure Service Bus namespace matching <see cref="ServiceBusNamespacePattern"/>
+    /// (the one stated exception, named in its own bare-namespace error and conflict refusal).
+    /// Every other value the client rejects returns <see langword="null"/> so callers report
+    /// <c>target could not be read</c> without echoing keys, raw connection strings, or fragments.
     /// </summary>
     internal static string? TryExtractTargetHost(string? connectionString)
     {
@@ -150,17 +153,16 @@ internal static partial class TopologyTargetSelection
             return null;
         }
 
-        var trimmed = connectionString.Trim();
-        if (TryAcceptByAdministrationClient(trimmed, out var host))
+        if (TryAcceptByAdministrationClient(connectionString, out var host))
         {
             return host;
         }
 
-        return IsBareNamespace(trimmed) ? trimmed : null;
+        return IsBareNamespace(connectionString) ? connectionString : null;
     }
 
     internal static bool IsBareNamespace(string? value) =>
-        !string.IsNullOrWhiteSpace(value) && ServiceBusNamespacePattern().IsMatch(value.Trim());
+        !string.IsNullOrWhiteSpace(value) && ServiceBusNamespacePattern().IsMatch(value);
 
     private static bool TryAcceptByAdministrationClient(string connectionString, out string? host)
     {
