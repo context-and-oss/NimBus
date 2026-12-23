@@ -148,7 +148,8 @@ internal sealed class InfrastructureDeployer
 
         // Resolved once, before anything is recorded or deployed, and reused by every deployment
         // of this run, so both templates and both SQL passes agree on it.
-        var liveEnvironment = await LiveEnvironment.ReadAsync(_az, options.ResourceGroupName, names.WebAppName, cancellationToken).ConfigureAwait(false);
+        var inResourceList = existingLocations.ContainsKey(names.WebAppName);
+        var liveEnvironment = await LiveEnvironment.ReadAsync(_az, options.ResourceGroupName, names.WebAppName, inResourceList, cancellationToken).ConfigureAwait(false);
         var environmentSetting = EnvironmentSetting.Resolve(
             explicitEnvironmentSetting,
             names.Environment,
@@ -163,7 +164,7 @@ internal sealed class InfrastructureDeployer
         }
 
         // The template preserves settings of an existing site only when it is told of one.
-        var webAppExists = liveEnvironment.SiteExists == true || existingLocations.ContainsKey(names.WebAppName);
+        var webAppExists = liveEnvironment.SiteExists ?? inResourceList;
         var existingPlans = await DiscoverExistingPlansAsync(options.ResourceGroupName, cancellationToken).ConfigureAwait(false);
 
         // An existing deployment pins its plan choices (like the location pins):

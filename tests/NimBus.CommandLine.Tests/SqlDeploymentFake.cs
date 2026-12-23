@@ -337,7 +337,9 @@ internal sealed class SqlDeploymentFake
 
         if (WebAppEnvironment is not null && arguments is ["webapp", "config", "appsettings", "list", ..])
         {
-            return JsonSerializer.Serialize(new[] { new { name = "Environment", value = WebAppEnvironment } });
+            return arguments.Contains("[].name")
+                ? """["Environment"]"""
+                : JsonSerializer.Serialize(new[] { new { name = "Environment", value = WebAppEnvironment } });
         }
 
         if (Has(arguments, "ad-only-auth", "get"))

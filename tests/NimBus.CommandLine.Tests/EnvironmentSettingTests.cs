@@ -112,6 +112,101 @@ public sealed class EnvironmentSettingTests
         await azure.ApplyAsync(Options());
 
         Assert.AreEqual("true", SqlDeploymentFake.Parameter(azure.WebAppDeployment, "webAppExists"));
+        Assert.AreEqual("prod", azure.Environment);
+    }
+
+    /// <summary>.NET reads configuration keys without case, so the WebApp runs on such a setting too.</summary>
+    [TestMethod]
+    [DataRow("ENVIRONMENT")]
+    [DataRow("environment")]
+    public async Task The_setting_is_found_whatever_the_case_of_its_name(string settingName)
+    {
+        var azure = new FakeSite { Exists = true, Environment = "prod", SettingName = settingName };
+
+        await azure.ApplyAsync(Options());
+
+        Assert.IsTrue(azure.Cli.Deployments.All(d => SqlDeploymentFake.Parameter(d, "environmentSetting") == "prod"));
+    }
+
+    /// <summary>The other settings hold secrets: only names, and the one value, are asked for.</summary>
+    [TestMethod]
+    public async Task Only_the_value_of_this_setting_is_read()
+    {
+        var azure = new FakeSite { Exists = true, Environment = "prod", SettingName = "ENVIRONMENT" };
+
+        await azure.ApplyAsync(Options());
+
+        CollectionAssert.AreEqual(
+            new[] { "[].name", "[?name=='ENVIRONMENT'].{name:name, value:value}" },
+            azure.Cli.Commands.Where(IsSettingsRead).Select(QueryOf).ToList());
+    }
+
+    [TestMethod]
+    public async Task A_site_only_the_general_listing_finds_is_read_by_name()
+    {
+        var azure = new FakeSite { Exists = true, Environment = "prod", InResourceList = true, Fault = "list-misses-site" };
+
+        await azure.ApplyAsync(Options());
+
+        Assert.AreEqual("prod", azure.Environment);
+        Assert.IsTrue(azure.Cli.Deployments.All(d => SqlDeploymentFake.Parameter(d, "environmentSetting") == "prod"));
+        Assert.AreEqual("true", SqlDeploymentFake.Parameter(azure.WebAppDeployment, "webAppExists"));
+    }
+
+    [TestMethod]
+    public async Task A_site_the_general_listing_still_shows_but_az_cannot_find_is_absent()
+    {
+        var azure = new FakeSite { InResourceList = true };
+
+        await azure.ApplyAsync(Options());
+
+        Assert.IsTrue(azure.Cli.Deployments.All(d => SqlDeploymentFake.Parameter(d, "environmentSetting") is null));
+        Assert.AreEqual("false", SqlDeploymentFake.Parameter(azure.WebAppDeployment, "webAppExists"));
+    }
+
+    [TestMethod]
+    [DataRow("show-fails")]
+    [DataRow("show-other")]
+    public async Task Disagreement_about_the_site_that_a_read_by_name_cannot_settle_stops(string fault)
+    {
+        var azure = new FakeSite { Exists = true, Environment = "prod", InResourceList = true, Fault = fault };
+
+        await Assert.ThrowsExactlyAsync<CommandException>(() => azure.ApplyAsync(Options()));
+        Assert.IsEmpty(azure.Cli.Deployments);
+
+        await azure.ApplyAsync(Options("prod"));
+        Assert.AreEqual("true", SqlDeploymentFake.Parameter(azure.WebAppDeployment, "webAppExists"));
+    }
+
+    /// <summary>What az writes to standard error may quote settings, so none of it is printed.</summary>
+    [TestMethod]
+    [DataRow("list-fails", "(AuthorizationFailed) no access. AccountKey=made-up-secret", "permission denied")]
+    [DataRow("settings-fail", "Please run 'az login'. AccountKey=made-up-secret", "not signed in")]
+    [DataRow("value-fail", "(TooManyRequests) AccountKey=made-up-secret", "throttled")]
+    [DataRow("show-fails", "AccountKey=made-up-secret", "exit code 1")]
+    public async Task The_error_output_of_az_is_not_printed(string fault, string standardError, string category)
+    {
+        var azure = new FakeSite { Exists = true, Environment = "prod", InResourceList = true, Fault = fault, StandardError = standardError };
+
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() => azure.ApplyAsync(Options()));
+        Assert.Contains(category, error.Message, StringComparison.Ordinal);
+        Assert.Contains("exit code 1", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("made-up-secret", error.Message, StringComparison.Ordinal);
+
+        var original = Console.Out;
+        using var output = new StringWriter();
+        Console.SetOut(output);
+        try
+        {
+            await azure.ApplyAsync(Options("prod"));
+        }
+        finally
+        {
+            Console.SetOut(original);
+        }
+
+        Assert.Contains(category, output.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("made-up-secret", output.ToString(), StringComparison.Ordinal);
     }
 
     [TestMethod]
@@ -129,11 +224,22 @@ public sealed class EnvironmentSettingTests
     [DataRow("list-malformed")]
     [DataRow("list-object")]
     [DataRow("list-nameless")]
+    [DataRow("list-blank")]
+    [DataRow("list-undecodable")]
     [DataRow("settings-fail")]
     [DataRow("settings-malformed")]
     [DataRow("settings-object")]
-    [DataRow("settings-null-value")]
+    [DataRow("settings-nameless")]
+    [DataRow("settings-blank")]
     [DataRow("settings-twice")]
+    [DataRow("settings-two-cases")]
+    [DataRow("value-fail")]
+    [DataRow("value-gone")]
+    [DataRow("value-null")]
+    [DataRow("value-twice")]
+    [DataRow("value-of-another")]
+    [DataRow("value-nameless")]
+    [DataRow("value-undecodable")]
     [DataRow("value-blank")]
     [DataRow("value-reference")]
     public async Task An_unreadable_site_or_value_stops_before_anything_is_deployed(string fault)
@@ -194,7 +300,7 @@ public sealed class EnvironmentSettingTests
 
         Assert.AreEqual(4, fake.Deployments.Count);
         Assert.IsTrue(fake.Deployments.All(d => SqlDeploymentFake.Parameter(d, "environmentSetting") == "prod"));
-        Assert.AreEqual(1, fake.Commands.Count(IsSettingsRead));
+        Assert.AreEqual(1, fake.Commands.Count(c => IsSettingsRead(c) && QueryOf(c) != "[].name"));
     }
 
     [TestMethod]
@@ -247,12 +353,50 @@ public sealed class EnvironmentSettingTests
 
         foreach (var expected in new[]
         {
-            "restarts", "site Owner", "Alice, Bob and Charlie", "Simulation", "ASPNETCORE_DETAILEDERRORS", "ASPNETCORE_CAPTURESTARTUPERRORS",
+            "restarts", "site Owner", "Simulation", "ASPNETCORE_DETAILEDERRORS", "ASPNETCORE_CAPTURESTARTUPERRORS",
             "MCP", "15 Azure Monitor alert rules", "notify nobody", "does not delete",
         })
         {
             Assert.Contains(expected, report, StringComparison.Ordinal);
         }
+    }
+
+    /// <summary>Each line follows the rule of the code that reads the value, not one common test.</summary>
+    [TestMethod]
+    [DataRow("dev", "sbdev", false, true)]
+    [DataRow("development", "prod", false, true)]
+    [DataRow("dev", "prod", true, true)]
+    [DataRow("DEV", "test", true, true)]
+    [DataRow("sbdev", "prod", true, false)]
+    [DataRow("sbdev", "test", true, false)]
+    public void Only_what_a_reader_treats_differently_is_listed(string live, string option, bool demoHidden, bool purgeRestricted)
+    {
+        var report = Report(option, "dev", LiveEnvironment.Of(live));
+
+        Assert.AreEqual(demoHidden, report.Contains("Alice, Bob and Charlie", StringComparison.Ordinal), report);
+        Assert.AreEqual(purgeRestricted, report.Contains("site Owner", StringComparison.Ordinal), report);
+        Assert.AreEqual(purgeRestricted, report.Contains("Simulation", StringComparison.Ordinal), report);
+        Assert.Contains("restarts", report, StringComparison.Ordinal);
+        Assert.Contains("MCP", report, StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void The_demo_endpoint_rule_is_the_web_apps()
+    {
+        var source = File.ReadAllText(Path.Combine(SiteHardeningTests.RepositoryRoot(), "src", "NimBus.WebApp", "Services", "EndpointVisibility.cs"));
+
+        Assert.Contains("DemoEnvironments = [\"dev\", \"sbdev\"]", source, StringComparison.Ordinal);
+        Assert.IsTrue(EnvironmentSetting.ListsDemoEndpoints("DEV") && EnvironmentSetting.ListsDemoEndpoints("sbdev"));
+        Assert.IsFalse(EnvironmentSetting.ListsDemoEndpoints("development") || EnvironmentSetting.ListsDemoEndpoints("prod"));
+    }
+
+    [TestMethod]
+    public void An_unknown_value_is_listed_as_a_condition()
+    {
+        var report = Report("prod", "dev", LiveEnvironment.Unreadable("no answer"));
+
+        Assert.Contains("If the current value is dev", report, StringComparison.Ordinal);
+        Assert.Contains("15 Azure Monitor alert rules", report, StringComparison.Ordinal);
     }
 
     [TestMethod]
@@ -262,12 +406,14 @@ public sealed class EnvironmentSettingTests
         Assert.Contains("13 Azure Monitor alert rules", external, StringComparison.Ordinal);
         Assert.DoesNotContain("notify nobody", external, StringComparison.Ordinal);
 
-        foreach (var explicitAlerts in new[] { true, false })
-        {
-            var report = Report("prod", "dev", LiveEnvironment.Of("dev"), new EnvironmentAlertImpact(explicitAlerts, Notifies: false, ExternalSql: false));
-            Assert.DoesNotContain("alert rules", report, StringComparison.Ordinal);
-            Assert.Contains("restarts", report, StringComparison.Ordinal);
-        }
+        var off = Report("prod", "dev", LiveEnvironment.Of("dev"), new EnvironmentAlertImpact(false, Notifies: false, ExternalSql: false));
+        Assert.DoesNotContain("alert rules", off, StringComparison.Ordinal);
+        Assert.Contains("restarts", off, StringComparison.Ordinal);
+
+        var on = Report("prod", "dev", LiveEnvironment.Of("dev"), new EnvironmentAlertImpact(true, Notifies: false, ExternalSql: false));
+        Assert.Contains("15 Azure Monitor alert rules", on, StringComparison.Ordinal);
+        Assert.Contains("notify nobody", on, StringComparison.Ordinal);
+        Assert.DoesNotContain("--monitor-alerts off", on, StringComparison.Ordinal);
     }
 
     [TestMethod]
@@ -275,9 +421,24 @@ public sealed class EnvironmentSettingTests
     [DataRow("dev", "dev", "dev")]
     [DataRow("test", "dev", "prod")]
     [DataRow(null, "dev", "dev")]
-    public void Nothing_is_listed_when_no_development_value_is_left(string? option, string name, string? live)
+    public void No_reader_change_is_listed_when_no_development_value_is_left(string? option, string name, string? live)
     {
-        Assert.DoesNotContain("restarts", Report(option, name, LiveEnvironment.Of(live)), StringComparison.Ordinal);
+        var report = Report(option, name, LiveEnvironment.Of(live));
+
+        foreach (var unexpected in new[] { "site Owner", "Alice, Bob and Charlie", "Simulation", "MCP", "With the new value" })
+        {
+            Assert.DoesNotContain(unexpected, report, StringComparison.Ordinal);
+        }
+    }
+
+    [TestMethod]
+    [DataRow("dev", "dev", "dev")]
+    [DataRow(null, "dev", "dev")]
+    [DataRow(null, "prod", "prod")]
+    [DataRow("test", "prod", "prod")]
+    public void Nothing_is_listed_when_nothing_depends_on_the_difference(string? option, string name, string live)
+    {
+        Assert.DoesNotContain("  - ", Report(option, name, LiveEnvironment.Of(live)), StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -292,6 +453,8 @@ public sealed class EnvironmentSettingTests
 
         Assert.Contains("15 Azure Monitor alert rules", report, StringComparison.Ordinal);
         Assert.Contains("notify nobody", report, StringComparison.Ordinal);
+        Assert.Contains("If the last deployment used a development value", report, StringComparison.Ordinal);
+        Assert.Contains("ASPNETCORE_DETAILEDERRORS", report, StringComparison.Ordinal);
         Assert.DoesNotContain("alert rules", Report(option, "dev", LiveEnvironment.Of("prod"), new EnvironmentAlertImpact(false, Notifies: false, ExternalSql: false)), StringComparison.Ordinal);
         Assert.DoesNotContain("alert rules", Report(option, "prod", LiveEnvironment.Of("prod")), StringComparison.Ordinal);
     }
@@ -331,6 +494,30 @@ public sealed class EnvironmentSettingTests
         setup.Options.Single(o => o.LongName == "environment-setting").TryParse("prod");
 
         CollectionAssert.Contains(SetupCommand.CollectWizardExtraArguments(setup).ToList(), "--environment-setting prod");
+    }
+
+    [TestMethod]
+    [DataRow("prod")]
+    [DataRow("Pre Prod")]
+    [DataRow("prod --monitor-alerts off")]
+    public void The_command_the_wizard_prints_gives_the_same_value_when_it_is_run(string value)
+    {
+        var setup = CliApplicationFactory.Create().Commands.Single(c => c.Name == "setup");
+        setup.Options.Single(o => o.LongName == "environment-setting").TryParse(value);
+        var plan = new SetupWizardPlan(
+            "nimbus", "dev", "rg-nimbus-dev", null, false, StorageProviderChoice.Cosmos, SqlProvisioningMode.Provision, false, null, null, null,
+            SetupAuthMode.EntraAuto, null, null, null, null, null, string.Empty, true,
+            ExtraArguments: SetupCommand.CollectWizardExtraArguments(setup));
+
+        // A shell keeps a double-quoted part together and drops the quotes.
+        var arguments = Regex.Matches(SetupWizard.FormatReproducibleCommand(plan), "\"([^\"]*)\"|(\\S+)")
+            .Select(m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value)
+            .Skip(1)
+            .ToArray();
+        var replayed = CliApplicationFactory.Create().Parse(arguments).SelectedCommand;
+
+        Assert.AreEqual(value, replayed.Options.Single(o => o.LongName == "environment-setting").Value());
+        Assert.IsFalse(replayed.Options.Single(o => o.LongName == "monitor-alerts").HasValue());
     }
 
     [TestMethod]
@@ -374,6 +561,8 @@ public sealed class EnvironmentSettingTests
     private static bool IsSettingsRead(IReadOnlyList<string> command) =>
         command is ["webapp", "config", "appsettings", "list", ..];
 
+    private static string QueryOf(IReadOnlyList<string> command) => command[command.ToList().IndexOf("--query") + 1];
+
     private static string Report(string? option, string name, LiveEnvironment live, EnvironmentAlertImpact? alerts = null) =>
         string.Join('\n', EnvironmentSetting.Resolve(option, name, live, alerts ?? new EnvironmentAlertImpact(null, Notifies: false, ExternalSql: false)).Report);
 
@@ -390,7 +579,7 @@ public sealed class EnvironmentSettingTests
         {
             _name = name;
             _webApp = $"webapp-nimbus-{name}-management";
-            Cli = new RecordingAzureCliRunner { Responder = Respond, FailWhen = Fails, OnCommand = Apply };
+            Cli = new RecordingAzureCliRunner { Responder = Respond, FailWhen = Fails, ErrorFor = _ => StandardError, OnCommand = Apply };
         }
 
         public RecordingAzureCliRunner Cli { get; }
@@ -400,7 +589,15 @@ public sealed class EnvironmentSettingTests
         /// <summary>Null: the site has no such app setting.</summary>
         public string? Environment { get; set; }
 
+        /// <summary>The name of the setting as the site has it.</summary>
+        public string SettingName { get; set; } = "Environment";
+
         public string? ListedName { get; set; }
+
+        /// <summary>'az resource list' shows the site, whether or not it exists.</summary>
+        public bool InResourceList { get; set; }
+
+        public string? StandardError { get; set; }
 
         public string? Fault { get; set; }
 
@@ -409,20 +606,37 @@ public sealed class EnvironmentSettingTests
         public Task ApplyAsync(InfrastructureOptions options) =>
             new InfrastructureDeployer(new CommandContext(Path.GetTempPath()), Cli).ApplyAsync(options, CancellationToken.None);
 
-        private bool Fails(IReadOnlyList<string> arguments) =>
-            (Fault == "list-fails" && arguments is ["webapp", "list", ..]) || (Fault == "settings-fail" && IsSettingsRead(arguments));
+        private bool Fails(IReadOnlyList<string> arguments)
+        {
+            if (arguments is ["webapp", "show", ..] && !Exists)
+            {
+                StandardError = $"ERROR: (ResourceNotFound) The Resource 'Microsoft.Web/sites/{_webApp}' was not found.";
+                return true;
+            }
+
+            return (Fault == "list-fails" && arguments is ["webapp", "list", ..])
+                || (Fault == "show-fails" && arguments is ["webapp", "show", ..])
+                || (Fault == "settings-fail" && IsSettingsRead(arguments))
+                || (Fault == "value-fail" && IsSettingsRead(arguments) && QueryOf(arguments) != "[].name");
+        }
 
         private void Apply(IReadOnlyList<string> arguments)
         {
             if (arguments.Any(a => a.EndsWith("deploy.webapp.bicep", StringComparison.Ordinal)))
             {
                 Exists = true;
+                SettingName = "Environment";
                 Environment = arguments.FirstOrDefault(a => a.StartsWith("environmentSetting=", StringComparison.Ordinal))?["environmentSetting=".Length..] ?? _name;
             }
         }
 
         private string? Respond(IReadOnlyList<string> arguments)
         {
+            if (InResourceList && arguments is ["resource", "list", ..] && QueryOf(arguments) == "[].{name:name, location:location}")
+            {
+                return JsonSerializer.Serialize(new[] { new { name = _webApp, location = "westeurope" } });
+            }
+
             if (arguments is ["webapp", "list", ..])
             {
                 return Fault switch
@@ -430,8 +644,16 @@ public sealed class EnvironmentSettingTests
                     "list-malformed" => "WARNING: not json",
                     "list-object" => "{}",
                     "list-nameless" => """[{"id":"x"}]""",
+                    "list-blank" => """[{"name":" "}]""",
+                    "list-undecodable" => """[{"name":"\ud800"}]""",
+                    "list-misses-site" or "show-fails" or "show-other" => "[]",
                     _ => Exists ? JsonSerializer.Serialize(new[] { new { name = "webapp-other" }, new { name = ListedName ?? _webApp } }) : "[]",
                 };
+            }
+
+            if (arguments is ["webapp", "show", ..])
+            {
+                return JsonSerializer.Serialize(new { name = Fault == "show-other" ? "webapp-other" : _webApp });
             }
 
             if (!IsSettingsRead(arguments))
@@ -439,16 +661,36 @@ public sealed class EnvironmentSettingTests
                 return null;
             }
 
-            return Fault switch
-            {
-                "settings-malformed" => "WARNING: not json",
-                "settings-object" => "{}",
-                "settings-null-value" => """[{"name":"Environment","value":null}]""",
-                "settings-twice" => """[{"name":"Environment","value":"prod"},{"name":"Environment","value":"dev"}]""",
-                "value-blank" => """[{"name":"Environment","value":" "}]""",
-                "value-reference" => """[{"name":"Environment","value":"@Microsoft.KeyVault(SecretUri=https://example.test/x)"}]""",
-                _ => Environment is null ? "[]" : JsonSerializer.Serialize(new[] { new { name = "Environment", value = Environment, slotSetting = false } }),
-            };
+            return QueryOf(arguments) == "[].name" ? SettingNames() : SettingValue(QueryOf(arguments));
         }
+
+        private string SettingNames() => Fault switch
+        {
+            "settings-malformed" => "WARNING: not json",
+            "settings-object" => "{}",
+            "settings-nameless" => """["Other", null]""",
+            "settings-blank" => """["Other", ""]""",
+            "settings-twice" => """["Environment", "Environment"]""",
+            "settings-two-cases" => """["Environment", "ENVIRONMENT"]""",
+            _ => JsonSerializer.Serialize(Environment is null ? ["Other"] : new[] { "Other", SettingName }),
+        };
+
+        // JMESPath compares names with case, as az does.
+        private string SettingValue(string query) => Fault switch
+        {
+            "settings-malformed" => "WARNING: not json",
+            "settings-object" => "{}",
+            "value-gone" => "[]",
+            "value-null" => """[{"name":"Environment","value":null}]""",
+            "value-twice" => """[{"name":"Environment","value":"prod"},{"name":"Environment","value":"dev"}]""",
+            "value-of-another" => """[{"name":"Other","value":"dev"}]""",
+            "value-nameless" => """[{"value":"prod"}]""",
+            "value-undecodable" => """[{"name":"Environment","value":"\ud800"}]""",
+            "value-blank" => """[{"name":"Environment","value":" "}]""",
+            "value-reference" => """[{"name":"Environment","value":"@Microsoft.KeyVault(SecretUri=https://example.test/x)"}]""",
+            _ => Environment is not null && query.StartsWith($"[?name=='{SettingName}']", StringComparison.Ordinal)
+                ? JsonSerializer.Serialize(new[] { new { name = SettingName, value = Environment, slotSetting = false } })
+                : "[]",
+        };
     }
 }

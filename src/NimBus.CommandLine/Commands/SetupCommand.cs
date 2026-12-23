@@ -414,7 +414,8 @@ internal static class SetupCommand
                 {
                     if (!string.IsNullOrWhiteSpace(val))
                     {
-                        extra.Add($"--{option.LongName} {val}");
+                        // Printed as part of a command: a value with spaces must stay one argument.
+                        extra.Add(val.Any(char.IsWhiteSpace) ? $"--{option.LongName} \"{val}\"" : $"--{option.LongName} {val}");
                     }
                 }
             }

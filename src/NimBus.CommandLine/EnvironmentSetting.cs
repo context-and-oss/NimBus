@@ -20,86 +20,175 @@ internal sealed record LiveEnvironment(bool? SiteExists, string? Value, string? 
     public static LiveEnvironment Unreadable(string problem, bool? siteExists = null) => new(siteExists, null, problem);
 
     /// <summary>
-    /// Reads the live value strictly: a failed or malformed answer is reported as unreadable, never
-    /// as an absent site. Asks the Web resource provider for the site, which refuses a caller
-    /// without permission where the generic resource list can answer with fewer resources.
+    /// Reads the live value strictly: a failed, malformed or ambiguous answer is reported as
+    /// unreadable, never as an absent site or an unset value. Asks the Web resource provider for
+    /// the site, which refuses a caller without permission where the generic resource list can
+    /// answer with fewer resources.
     /// </summary>
-    public static async Task<LiveEnvironment> ReadAsync(IAzureCliRunner az, string resourceGroupName, string webAppName, CancellationToken cancellationToken)
+    /// <param name="inResourceList">
+    /// Whether the generic resource list shows the site. When the two lists disagree, the site is
+    /// read by name.
+    /// </param>
+    public static async Task<LiveEnvironment> ReadAsync(IAzureCliRunner az, string resourceGroupName, string webAppName, bool inResourceList, CancellationToken cancellationToken)
     {
-        var (sites, sitesProblem) = await ReadArrayAsync(
+        var (sites, sitesProblem) = await ReadAsync(
             az,
             ["webapp", "list", "--resource-group", resourceGroupName, "--query", "[].{name:name}", "--output", "json"],
             $"the WebApps in '{resourceGroupName}'",
+            root => NamesOf(root, site => StringOf(site, "name")),
             cancellationToken).ConfigureAwait(false);
         if (sites is null)
         {
             return Unreadable(sitesProblem!);
         }
 
-        var names = sites.Select(site => StringOf(site, "name")).ToList();
-        if (names.Contains(null))
+        if (!sites.Contains(webAppName, StringComparer.OrdinalIgnoreCase))
         {
-            return Unreadable($"az returned an unexpected answer for the WebApps in '{resourceGroupName}'");
+            if (!inResourceList)
+            {
+                return Absent;
+            }
+
+            var byName = await ReadSiteAsync(az, resourceGroupName, webAppName, cancellationToken).ConfigureAwait(false);
+            if (byName.SiteExists != true)
+            {
+                return byName;
+            }
         }
 
-        if (!names.Contains(webAppName, StringComparer.OrdinalIgnoreCase))
-        {
-            return Absent;
-        }
-
-        // Only this setting is asked for: the others hold secrets.
-        var (settings, settingsProblem) = await ReadArrayAsync(
+        // Only the names, and then only this value: the other settings hold secrets.
+        var subject = $"the Environment app setting of '{webAppName}'";
+        string[] settingsList = ["webapp", "config", "appsettings", "list", "--resource-group", resourceGroupName, "--name", webAppName, "--output", "json", "--query"];
+        var (names, namesProblem) = await ReadAsync(
             az,
-            ["webapp", "config", "appsettings", "list", "--resource-group", resourceGroupName, "--name", webAppName, "--query", "[?name=='Environment'].{name:name, value:value}", "--output", "json"],
-            $"the Environment app setting of '{webAppName}'",
+            [.. settingsList, "[].name"],
+            $"the app setting names of '{webAppName}'",
+            root => NamesOf(root, AsString),
             cancellationToken).ConfigureAwait(false);
-        if (settings is null)
+        if (names is null)
         {
-            return Unreadable(settingsProblem!, siteExists: true);
+            return Unreadable(namesProblem!, siteExists: true);
         }
 
-        if (settings.Count == 0)
+        // .NET reads configuration keys without case, and the query compares with case.
+        var matches = names.Where(name => string.Equals(name, SettingName, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (matches.Count == 0)
         {
             return Of(null);
         }
 
-        return settings.Count == 1 && StringOf(settings[0], "value")?.Trim() is { } value && EnvironmentSetting.IsValid(value)
+        if (matches.Count > 1)
+        {
+            return Unreadable($"'{webAppName}' has more than one Environment app setting ({string.Join(", ", matches)})", siteExists: true);
+        }
+
+        var (value, valueProblem) = await ReadAsync(
+            az,
+            [.. settingsList, $"[?name=='{matches[0]}'].{{name:name, value:value}}"],
+            subject,
+            root => root.ValueKind == JsonValueKind.Array && root.GetArrayLength() == 1 && StringOf(root[0], "name") == matches[0]
+                ? StringOf(root[0], "value")?.Trim()
+                : null,
+            cancellationToken).ConfigureAwait(false);
+        if (value is null)
+        {
+            return Unreadable(valueProblem!, siteExists: true);
+        }
+
+        return EnvironmentSetting.IsValid(value)
             ? Of(value)
-            : Unreadable($"the Environment app setting of '{webAppName}' is blank or not a plain value", siteExists: true);
+            : Unreadable($"{subject} is blank or not a plain value", siteExists: true);
     }
 
-    private static async Task<(IReadOnlyList<JsonElement>? Elements, string? Problem)> ReadArrayAsync(
+    private const string SettingName = "Environment";
+
+    private static async Task<LiveEnvironment> ReadSiteAsync(IAzureCliRunner az, string resourceGroupName, string webAppName, CancellationToken cancellationToken)
+    {
+        var subject = $"the WebApp '{webAppName}', which the resource list shows and the WebApp list does not";
+        var result = await az.TryRunAsync(
+            ["webapp", "show", "--resource-group", resourceGroupName, "--name", webAppName, "--query", "{name:name}", "--output", "json"],
+            cancellationToken).ConfigureAwait(false);
+        if (!result.Succeeded)
+        {
+            return result.StandardError.Contains("ResourceNotFound", StringComparison.OrdinalIgnoreCase)
+                || result.StandardError.Contains("Unable to find resource", StringComparison.OrdinalIgnoreCase)
+                ? Absent
+                : Unreadable(FailureOf(result, subject));
+        }
+
+        return string.Equals(Parse(result.StandardOutput, root => StringOf(root, "name")), webAppName, StringComparison.OrdinalIgnoreCase)
+            ? Of(null)
+            : Unreadable(UnexpectedAnswer(subject));
+    }
+
+    private static async Task<(T? Answer, string? Problem)> ReadAsync<T>(
         IAzureCliRunner az,
         IReadOnlyList<string> arguments,
         string subject,
+        Func<JsonElement, T?> read,
         CancellationToken cancellationToken)
+        where T : class
     {
         var result = await az.TryRunAsync(arguments, cancellationToken).ConfigureAwait(false);
         if (!result.Succeeded)
         {
-            return (null, $"az could not read {subject}: {result.StandardError.Trim()}");
+            return (null, FailureOf(result, subject));
         }
 
-        try
-        {
-            using var document = JsonDocument.Parse(result.StandardOutput);
-            if (document.RootElement.ValueKind == JsonValueKind.Array)
-            {
-                return (document.RootElement.EnumerateArray().Select(element => element.Clone()).ToList(), null);
-            }
-        }
-        catch (JsonException)
-        {
-            // Reported below.
-        }
-
-        return (null, $"az returned an unexpected answer for {subject}");
+        return Parse(result.StandardOutput, read) is { } answer ? (answer, null) : (null, UnexpectedAnswer(subject));
     }
 
-    private static string? StringOf(JsonElement element, string property) =>
-        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String
-            ? value.GetString()
+    private static T? Parse<T>(string json, Func<JsonElement, T?> read)
+        where T : class
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            return read(document.RootElement);
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        {
+            // Not JSON, or a string that is not valid Unicode.
+            return null;
+        }
+    }
+
+    private static string UnexpectedAnswer(string subject) => $"az returned an unexpected answer for {subject}";
+
+    /// <summary>
+    /// Names the kind of failure and the exit code. The error text itself is not repeated: for
+    /// these reads it may quote app settings.
+    /// </summary>
+    private static string FailureOf(ProcessResult result, string subject)
+    {
+        bool Mentions(params string[] texts) => texts.Any(text => result.StandardError.Contains(text, StringComparison.OrdinalIgnoreCase));
+
+        var kind = Mentions("AuthorizationFailed", "Forbidden") ? "permission denied, "
+            : Mentions("az login", "AADSTS", "AuthenticationToken") ? "not signed in, "
+            : Mentions("TooManyRequests", "throttl") ? "throttled, "
+            : Mentions("NotFound") ? "not found, "
+            : string.Empty;
+        return FormattableString.Invariant($"az could not read {subject} ({kind}exit code {result.ExitCode})");
+    }
+
+    /// <summary>The names of an array, or null when it is none or an entry has no plain name.</summary>
+    private static List<string>? NamesOf(JsonElement root, Func<JsonElement, string?> nameOf)
+    {
+        if (root.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var names = root.EnumerateArray().Select(nameOf).ToList();
+        return names.TrueForAll(name => !string.IsNullOrEmpty(name) && !name.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch)))
+            ? names.ConvertAll(name => name!)
             : null;
+    }
+
+    private static string? AsString(JsonElement element) => element.ValueKind == JsonValueKind.String ? element.GetString() : null;
+
+    private static string? StringOf(JsonElement element, string property) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out var value) ? AsString(value) : null;
 }
 
 /// <summary>What decides the alert lines of the report.</summary>
@@ -180,16 +269,9 @@ internal sealed partial record EnvironmentSetting(string Value, string? Paramete
             report.Add($"The WebApp's Environment app setting changes: '{live.Value}' -> '{value}'.");
         }
 
-        // A site without the setting runs on the 'dev' in the WebApp's own appsettings.json.
-        var leavesDevelopment = live.SiteExists != false && (live.Value is null || IsDevelopment(live.Value)) && !IsDevelopment(value);
-        if (leavesDevelopment)
+        if (live.SiteExists != false)
         {
-            report.AddRange(DescribeLeavingDevelopment(alerts, certain: live.Problem is null));
-        }
-        else if (live.SiteExists != false && IsDevelopment(name) && !IsDevelopment(value))
-        {
-            // The value may have been set by hand, which turned no alerts on.
-            report.AddRange(DescribeAlertRules(alerts, "Where they do not exist yet, "));
+            report.AddRange(DescribeChanges(live, name, value, alerts));
         }
 
         if (explicitValue is not null && IsDevelopment(value) && !IsDevelopment(name))
@@ -206,33 +288,62 @@ internal sealed partial record EnvironmentSetting(string Value, string? Paramete
     /// <summary>The values the templates and the WebApp's purge guard treat as development.</summary>
     public static bool IsDevelopment(string value) => value.Trim().ToLowerInvariant() is "dev" or "development";
 
-    private static IEnumerable<string> DescribeLeavingDevelopment(EnvironmentAlertImpact alerts, bool certain)
-    {
-        yield return certain
-            ? "The value is no longer a development one, so this run changes the following:"
-            : "If the current value is dev or development, this run changes the following:";
-        yield return "  - The WebApp restarts, as with every app setting change.";
-        yield return "  - Purging an endpoint needs a site Owner.";
-        yield return "  - The demo endpoints Alice, Bob and Charlie are no longer listed.";
-        yield return "  - Simulation runs only where NimBus:Simulation:AllowedEnvironments lists the value, and never on a production name.";
-        yield return "  - The app settings ASPNETCORE_DETAILEDERRORS and ASPNETCORE_CAPTURESTARTUPERRORS are removed.";
-        yield return "  - MCP action previews that are still open must be prepared again.";
-        foreach (var line in DescribeAlertRules(alerts, "  - "))
-        {
-            yield return line;
-        }
-    }
+    /// <summary>The values under which the WebApp lists its demo endpoints; a test keeps it in step.</summary>
+    public static bool ListsDemoEndpoints(string value) => value.Trim().ToLowerInvariant() is "dev" or "sbdev";
 
-    private static IEnumerable<string> DescribeAlertRules(EnvironmentAlertImpact alerts, string prefix)
+    /// <summary>What a value that is no longer a development one changes, by the rule of each reader.</summary>
+    private static IEnumerable<string> DescribeChanges(LiveEnvironment live, string name, string value, EnvironmentAlertImpact alerts)
     {
-        if (alerts.Explicit is not null)
+        // A site without the setting runs on the 'dev' in the WebApp's own appsettings.json.
+        var before = live.Value ?? "dev";
+        var leavesDevelopment = IsDevelopment(before) && !IsDevelopment(value);
+        var hidesDemoEndpoints = ListsDemoEndpoints(before) && !ListsDemoEndpoints(value);
+
+        // What the templates set follows the last deployment, which a value set by hand did not change.
+        var leavesDevelopmentDeployment = !IsDevelopment(value) && (leavesDevelopment || IsDevelopment(name));
+
+        if (leavesDevelopment || hidesDemoEndpoints)
+        {
+            yield return live.Problem is null
+                ? "With the new value, this run changes the following:"
+                : "If the current value is dev, this run changes the following:";
+            yield return "  - The WebApp restarts, as with every app setting change.";
+            yield return "  - MCP action previews that are still open must be prepared again.";
+        }
+
+        if (leavesDevelopment)
+        {
+            yield return "  - Purging an endpoint needs a site Owner.";
+            yield return "  - Simulation runs only where NimBus:Simulation:AllowedEnvironments lists the value, and never on a production name.";
+        }
+
+        if (hidesDemoEndpoints)
+        {
+            yield return "  - The demo endpoints Alice, Bob and Charlie are no longer listed.";
+        }
+
+        if (!leavesDevelopmentDeployment)
+        {
+            yield break;
+        }
+
+        if (!leavesDevelopment && !hidesDemoEndpoints)
+        {
+            yield return "If the last deployment used a development value, this run changes the following:";
+            yield return "  - The WebApp restarts, as with every app setting change.";
+        }
+
+        yield return "  - The app settings ASPNETCORE_DETAILEDERRORS and ASPNETCORE_CAPTURESTARTUPERRORS are removed.";
+        if (alerts.Explicit == false)
         {
             yield break;
         }
 
         yield return FormattableString.Invariant(
-            $"{prefix}{AlertRuleCount(alerts.ExternalSql)} Azure Monitor alert rules are created, which Azure bills. {MonitorSelection.AlertsOption} off on this run and later ones leaves them out; ") +
-            "passing it only later does not delete rules that exist.";
+            $"  - {AlertRuleCount(alerts.ExternalSql)} Azure Monitor alert rules are on. Those that do not exist yet are created, and Azure bills them.") +
+            (alerts.Explicit is null
+                ? $" {MonitorSelection.AlertsOption} off on this run and later ones leaves them out; passing it only later does not delete rules that exist."
+                : string.Empty);
         if (!alerts.Notifies)
         {
             yield return $"    Without {MonitorSelection.ActionGroupOption} or {MonitorSelection.AlertEmailOption} those rules notify nobody; they show in the Azure portal only.";
