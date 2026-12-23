@@ -181,25 +181,30 @@ internal sealed partial class ErrorTextScrubber
         if (string.IsNullOrWhiteSpace(text)) return text;
         if (values is null || _spent >= CallTimeLimit) return UnverifiedMarker;
         _started = _clock.GetTimestamp();
+        string? result = UnverifiedMarker;
+        var searchTimedOut = false;
         try
         {
-            return ScrubBodies(Replace(text, values), values) is { } scrubbed ? redactCredentials(Replace(scrubbed, values)) : UnverifiedMarker;
+            if (ScrubBodies(Replace(text, values), values) is { } scrubbed) result = redactCredentials(Replace(scrubbed, values));
         }
-        catch (RegexMatchTimeoutException)
+        catch (TimeoutException exception) // From a search, or from ThrowIfTimeIsUp: not every search was done.
         {
-            // Without the exception: it holds the text and the pattern, which can hold a value.
-            LogTimeLimitReached(_logger, TimeLimit.TotalSeconds);
-            return UnverifiedMarker;
+            searchTimedOut = exception is RegexMatchTimeoutException;
         }
-        catch (TimeoutException) // The call's time was used up between two values.
-        {
-            return UnverifiedMarker;
-        }
-        finally
-        {
-            _spent += _clock.GetElapsedTime(_started);
-            if (_spent >= CallTimeLimit) LogCallTimeLimitReached(_logger, CallTimeLimit.TotalSeconds);
-        }
+
+        // Before the warnings, which can take time too. They leave the exception out: it holds the text and the
+        // pattern, which can hold a value.
+        _spent += _clock.GetElapsedTime(_started);
+        if (searchTimedOut) LogTimeLimitReached(_logger, TimeLimit.TotalSeconds);
+        if (_spent >= CallTimeLimit) LogCallTimeLimitReached(_logger, CallTimeLimit.TotalSeconds);
+        return result;
+    }
+
+    // Called before each value, body and key and between the stages of a text, so that whatever the text and its
+    // values are, at most three searches start after the call's time is used up.
+    private void ThrowIfTimeIsUp()
+    {
+        if (_spent + _clock.GetElapsedTime(_started) >= CallTimeLimit) throw new TimeoutException();
     }
 
     // JSON in the text can hold credentials by key. Each object is redacted on its own, whatever stands
@@ -215,6 +220,7 @@ internal sealed partial class ErrorTextScrubber
         var start = text.IndexOf('{', StringComparison.Ordinal);
         while (start >= 0 && unreadable < MaxUnreadableBodies)
         {
+            ThrowIfTimeIsUp();
             var end = EndOfObject(text, start);
             if (end > 0 && _credentials.ScrubJson(text[start..end]) is { } json)
             {
@@ -248,9 +254,21 @@ internal sealed partial class ErrorTextScrubber
 
     // Whether a credential key is followed by anything but a redacted value.
     private bool HasCredential(string text)
-        => KeyedValue.Matches(EscapedCharacter.Replace(text, match => ((char)Convert.ToInt32(match.Groups[1].Value, 16)).ToString()))
+    {
+        ThrowIfTimeIsUp();
+        return InTime(KeyedValue.Matches(EscapedCharacter.Replace(text, match => ((char)Convert.ToInt32(match.Groups[1].Value, 16)).ToString())))
             .Where(match => !match.Groups[2].Success)
             .Select(match => match.Groups[1].Value).Distinct(StringComparer.Ordinal).Any(IsCredentialKey);
+    }
+
+    private IEnumerable<T> InTime<T>(IEnumerable<T> items)
+    {
+        foreach (var item in items)
+        {
+            ThrowIfTimeIsUp();
+            yield return item;
+        }
+    }
 
     // The redactor knows the credential keys, an administrator's too, so it is asked about each one.
     private bool IsCredentialKey(string key)
@@ -294,23 +312,30 @@ internal sealed partial class ErrorTextScrubber
     // timestamp as a quoted JSON literal in its own spelling, so those two are compared by value.
     private string Replace(string text, IReadOnlyCollection<string> values)
     {
-        text = ReplaceSpellings(text, values.Where(value => Number(value) is null && Timestamp(value) is null));
-        text = ReplaceTimestamps(text, values);
-        text = ReplaceNumbers(text, values);
-        return ReplaceSpellings(text, values.Where(value => Number(value) is not null));
+        var timed = InTime(values);
+        text = ReplaceSpellings(text, timed.Where(value => Number(value) is null && Timestamp(value) is null));
+        text = ReplaceTimestamps(text, timed);
+        text = ReplaceNumbers(text, timed);
+        text = ReplaceSpellings(text, timed.Where(value => Number(value) is not null));
+        ThrowIfTimeIsUp();
+        return text;
     }
 
-    private static string ReplaceTimestamps(string text, IEnumerable<string> values)
+    private string ReplaceTimestamps(string text, IEnumerable<string> values)
     {
         var parsed = values.Select(Timestamp).OfType<DateTimeOffset>().ToHashSet();
         return parsed.Count == 0 ? text : TimestampPattern.Replace(text,
-            match => Timestamp(match.Value) is { } found && parsed.Contains(found) ? EventJsonMasker.DefaultRedactToken : match.Value);
+            match =>
+            {
+                ThrowIfTimeIsUp();
+                return Timestamp(match.Value) is { } found && parsed.Contains(found) ? EventJsonMasker.DefaultRedactToken : match.Value;
+            });
     }
 
     // Two whole numbers are compared exactly: a double can't tell 9007199254740993 from 9007199254740992.
     // With a fraction or an exponent on either side they are compared as doubles, since reading the
     // payload has already rounded such a value to one.
-    private static string ReplaceNumbers(string text, IReadOnlyCollection<string> values)
+    private static string ReplaceNumbers(string text, IEnumerable<string> values)
     {
         var all = values.Select(Number).OfType<double>().ToHashSet();
         if (all.Count == 0) return text;
@@ -327,7 +352,7 @@ internal sealed partial class ErrorTextScrubber
     {
         foreach (var value in values.Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length))
         {
-            if (_spent + _clock.GetElapsedTime(_started) >= CallTimeLimit) throw new TimeoutException();
+            ThrowIfTimeIsUp();
             text = text.Contains('\\', StringComparison.Ordinal)
                 ? Regex.Replace(text, string.Concat(value.Select(AnySpelling)), EventJsonMasker.DefaultRedactToken, RegexOptions.CultureInvariant, TimeLimit)
                 : text.Replace(value, EventJsonMasker.DefaultRedactToken, StringComparison.Ordinal);

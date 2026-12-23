@@ -609,9 +609,12 @@ public class ErrorTextRedactionTests
             Newtonsoft.Json.JsonConvert.SerializeObject(new { Name = value })));
         var error = trace ? new Api.MessageErrorContent { ExceptionStackTrace = text } : new Api.MessageErrorContent { ErrorText = text };
         var message = new Api.Message { EndpointId = Endpoint, EventId = FailedId, EventTypeId = nameof(PatientRegistered), ErrorContent = error };
+        var next = NewMessage();
+        var clock = new ReadClock(_ => logger.Entries.Count * 20); // Only writing the warning takes time.
 
-        await new PayloadRedaction(new EventJsonMasker(new CrmPlatform()), logger: logger).RedactAsync([message], store);
+        await new PayloadRedaction(new EventJsonMasker(new CrmPlatform()), logger: logger, clock: clock).RedactAsync([message, next], store);
 
+        Assert.AreEqual(ErrorText, next.ErrorContent.ErrorText, "The time to write the warning is not search time.");
         Assert.AreEqual(ErrorTextScrubber.UnverifiedMarker, trace ? error.ExceptionStackTrace : error.ErrorText);
         var entry = logger.Entries.Single();
         Assert.AreEqual(Microsoft.Extensions.Logging.LogLevel.Warning, entry.Level);
@@ -619,12 +622,13 @@ public class ErrorTextRedactionTests
         Assert.IsNull(entry.Exception, "The exception holds the text and the pattern.");
     }
 
-    // Moves on by a tenth of a second each time it is read, so no test waits for a budget to be used up.
-    private sealed class SteppingClock : TimeProvider
+    // Shows the given time at each read, so no test waits for the time of a call to be used up.
+    private sealed class ReadClock(Func<int, double> secondsAtRead) : TimeProvider
     {
-        private long _now;
+        public int Reads { get; private set; }
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-        public override long GetTimestamp() => _now += TimeSpan.TicksPerSecond / 10;
+        public override long GetTimestamp() => (long)(secondsAtRead(++Reads) * TimeSpan.TicksPerSecond);
+        public static ReadClock Stepping() => new(read => read / 10.0);
     }
 
     private sealed class CountedValues(params string[] values) : IReadOnlyCollection<string>
@@ -644,7 +648,7 @@ public class ErrorTextRedactionTests
     public void Once_the_time_of_a_call_is_used_up_its_other_texts_are_withheld_without_a_search()
     {
         var logger = new CapturingLogger<PayloadRedaction>();
-        var scrubber = new ErrorTextScrubber(NullEventJsonMasker.Instance, null, null, logger, new SteppingClock());
+        var scrubber = new ErrorTextScrubber(NullEventJsonMasker.Instance, null, null, logger, ReadClock.Stepping());
         var call = scrubber.ForCall();
         var values = new CountedValues(Secret);
 
@@ -671,8 +675,56 @@ public class ErrorTextRedactionTests
         var values = Enumerable.Range(0, 200).Select(i => $"Jane Roe {i}x").ToArray();
 
         Assert.AreEqual(ErrorTextScrubber.UnverifiedMarker,
-            new ErrorTextScrubber(NullEventJsonMasker.Instance, null, null, logger, new SteppingClock()).ForCall().ScrubText(ErrorText, values));
+            new ErrorTextScrubber(NullEventJsonMasker.Instance, null, null, logger, ReadClock.Stepping()).ForCall().ScrubText(ErrorText, values));
         Assert.AreEqual("The rest of the error and log text of a call was withheld: the searches in it used up the 10 s for one call.", logger.Entries.Single().Message);
+    }
+
+    private static readonly Dictionary<string, (string Text, string[] Values)> ManySearches = new()
+    {
+        ["timestamps"] = (ErrorText, Enumerable.Range(0, 200).Select(i => $"2026-12-23T07:25:36.{i:d3}Z").ToArray()),
+        ["numbers"] = (ErrorText, Enumerable.Range(0, 200).Select(i => $"{i}").ToArray()),
+        ["bodies"] = (string.Concat(Enumerable.Repeat("{} ", 200)), []),
+        ["keys"] = (string.Concat(Enumerable.Range(0, 200).Select(i => $"'k{i}': 1 ")), []),
+        ["timestamps in the text"] = (string.Concat(Enumerable.Repeat("2026-12-23T07:25:36Z ", 200)), ["2026-12-24T07:25:36Z"]),
+    };
+
+    public static IEnumerable<object[]> EveryManySearches => ManySearches.Keys.Select(name => new object[] { name });
+
+    [TestMethod]
+    [DynamicData(nameof(EveryManySearches))]
+    public void A_text_stops_when_the_time_of_the_call_is_used_up_whatever_it_is_searched_for(string many)
+    {
+        var (text, values) = ManySearches[many];
+        var clock = ReadClock.Stepping();
+
+        Assert.AreEqual(ErrorTextScrubber.UnverifiedMarker, new ErrorTextScrubber(NullEventJsonMasker.Instance, null, null, null, clock).ForCall().ScrubText(text, values));
+        Assert.IsTrue(clock.Reads <= 102, $"Ten seconds are 100 reads after the first; it was read {clock.Reads} times.");
+    }
+
+    // The last read is the one after all searches: used up there, the text is verified; at any read before, it is not.
+    [TestMethod]
+    public void The_text_that_uses_up_the_time_is_returned_only_when_all_its_searches_were_done()
+    {
+        const string text = "Patient Jane Roe sent {\"a\":1} with 'key': 2";
+        string? ScrubFirst(ReadClock clock, out string? second)
+        {
+            var call = new ErrorTextScrubber(NullEventJsonMasker.Instance, null, null, null, clock).ForCall();
+            var first = call.ScrubText(text, [Secret, "12"]);
+            second = call.ScrubText(text, [Secret, "12"]);
+            return first;
+        }
+
+        var whole = new ReadClock(_ => 0);
+        var expected = new ErrorTextScrubber(NullEventJsonMasker.Instance, null, null, null, whole).ScrubText(text, [Secret, "12"]);
+        Assert.AreEqual("Patient *** sent {\"a\":1} with 'key': 2", expected);
+
+        for (var usedUpAt = 2; usedUpAt <= whole.Reads; usedUpAt++)
+        {
+            var first = ScrubFirst(new ReadClock(read => read >= usedUpAt ? 20 : 0), out var second);
+
+            Assert.AreEqual(usedUpAt == whole.Reads ? expected : ErrorTextScrubber.UnverifiedMarker, first, $"used up at read {usedUpAt} of {whole.Reads}");
+            Assert.AreEqual(ErrorTextScrubber.UnverifiedMarker, second);
+        }
     }
 
     // Each entry point returns the scrubbed texts of 100 rows about one event.
@@ -721,7 +773,7 @@ public class ErrorTextRedactionTests
     {
         var store = new HistoryStore();
         await store.StoreMessage(Harness.Message(FailedId, "request", Msg.MessageType.EventRequest, DateTime.UtcNow.AddMinutes(-5), null, PayloadJson));
-        var redaction = new PayloadRedaction(new EventJsonMasker(new CrmPlatform()), clock: new SteppingClock());
+        var redaction = new PayloadRedaction(new EventJsonMasker(new CrmPlatform()), clock: ReadClock.Stepping());
 
         for (var call = 0; call < 2; call++)
         {
