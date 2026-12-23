@@ -132,23 +132,29 @@ internal sealed partial record LiveEnvironment(bool? SiteExists, string? Value, 
     /// exist. 'az rest' prints the reason and the body, and the body names the resource: a missing
     /// child resource, another site or a refusal that quotes such a text does not count.
     /// </summary>
-    private static bool IsMissing(string standardError, string resourceGroupName, string webAppName)
+    internal static bool IsMissing(string standardError, string resourceGroupName, string webAppName) =>
+        ParseRestError(standardError) is ("ResourceNotFound", { } message)
+        && message.StartsWith(
+            $"The Resource '{SiteType}/{webAppName}' under resource group '{resourceGroupName}' was not found.",
+            StringComparison.OrdinalIgnoreCase);
+
+    internal static (string Code, string Message)? ParseRestError(string standardError)
     {
         var match = RestErrorPattern().Match(standardError.Trim());
         if (!match.Success)
         {
-            return false;
+            return null;
         }
 
-        var message = Parse(match.Groups["body"].Value, root =>
+        return Parse(match.Groups["body"].Value, root =>
             root.ValueKind == JsonValueKind.Object
             && root.TryGetProperty("error", out var error)
-            && StringOf(error, "code") == "ResourceNotFound"
-                ? StringOf(error, "message")
-                : null);
-        return message?.StartsWith(
-            $"The Resource '{SiteType}/{webAppName}' under resource group '{resourceGroupName}' was not found.",
-            StringComparison.OrdinalIgnoreCase) == true;
+            && StringOf(error, "code") is { } code
+            && StringOf(error, "message") is { } message
+                ? Tuple.Create(code, message)
+                : null) is { } parsed
+            ? (parsed.Item1, parsed.Item2)
+            : null;
     }
 
     [GeneratedRegex(@"\AERROR: [A-Za-z ]*\((?<body>\{.*\})\)\z", RegexOptions.Singleline)]
@@ -171,7 +177,7 @@ internal sealed partial record LiveEnvironment(bool? SiteExists, string? Value, 
         return Parse(result.StandardOutput, read) is { } answer ? (answer, null) : (null, UnexpectedAnswer(subject));
     }
 
-    private static T? Parse<T>(string json, Func<JsonElement, T?> read)
+    internal static T? Parse<T>(string json, Func<JsonElement, T?> read)
         where T : class
     {
         try
@@ -186,13 +192,13 @@ internal sealed partial record LiveEnvironment(bool? SiteExists, string? Value, 
         }
     }
 
-    private static string UnexpectedAnswer(string subject) => $"az returned an unexpected answer for {subject}";
+    internal static string UnexpectedAnswer(string subject) => $"az returned an unexpected answer for {subject}";
 
     /// <summary>
     /// Names the kind of failure and the exit code. The error text itself is not repeated: for
     /// these reads it may quote app settings.
     /// </summary>
-    private static string FailureOf(ProcessResult result, string subject)
+    internal static string FailureOf(ProcessResult result, string subject)
     {
         bool Mentions(params string[] texts) => texts.Any(text => result.StandardError.Contains(text, StringComparison.OrdinalIgnoreCase));
 
@@ -205,7 +211,7 @@ internal sealed partial record LiveEnvironment(bool? SiteExists, string? Value, 
     }
 
     /// <summary>The names of an array, or null when it is none or an entry is no valid name.</summary>
-    private static List<string>? NamesOf(JsonElement root, Func<string, bool> isValid)
+    internal static List<string>? NamesOf(JsonElement root, Func<string, bool> isValid)
     {
         if (root.ValueKind != JsonValueKind.Array)
         {

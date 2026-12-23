@@ -56,6 +56,10 @@ internal static class SetupCommand
             var setupPlatform = setupCommand.Option("--platform <TYPE>",
                 "IPlatform type name when the assembly or package exposes more than one",
                 CommandOptionType.SingleValue);
+            var setupUseBuiltInCatalog = setupCommand.Option(
+                PlatformCatalogGuard.UseBuiltInCatalogOption,
+                PlatformCatalogGuard.UseBuiltInCatalogDescription,
+                CommandOptionType.NoValue);
             var setupNetworkOptions = NetworkCommandOptions.Register(setupCommand);
             var setupAlertMailOptions = AlertMailCommandOptions.Register(setupCommand);
             var setupAlertWebhookOptions = AlertWebhookCommandOptions.Register(setupCommand);
@@ -227,6 +231,12 @@ internal static class SetupCommand
                     throw new CommandException("--assembly and --platform-package cannot be combined. Pass one or the other.");
                 }
 
+                PlatformCatalogGuard.ValidateOptions(
+                    setupUseBuiltInCatalog.HasValue(),
+                    !string.IsNullOrWhiteSpace(effectivePackage),
+                    setupAssembly.HasValue(),
+                    AppDeploymentTarget.All);
+
                 var setupPlatformPackage = !string.IsNullOrWhiteSpace(effectivePackage)
                     ? await PlatformPackage.ResolveAsync(PlatformHttpClient, effectivePackage!, effectiveFeed, setupPlatform.Value(), cancellationToken).ConfigureAwait(false)
                     : setupAssembly.HasValue()
@@ -245,8 +255,19 @@ internal static class SetupCommand
                     effectiveEnvironment!), setupPlatformPackage);
 
                 var bootstrap = new AzureBootstrapService(az);
-                await az.EnsureLoggedInAsync(cancellationToken).ConfigureAwait(false);
-                await bootstrap.EnsureProvidersRegisteredAsync(providerChoice, effectiveCreateNetwork, cancellationToken, explicitResolverPlan).ConfigureAwait(false);
+                await EnsureCatalogAndProvidersAsync(
+                    az,
+                    effectiveSolutionId!,
+                    effectiveEnvironment!,
+                    effectiveResourceGroup!,
+                    resourceNamePostfix.Value(),
+                    hasCustomCatalog: setupPlatformPackage is not null,
+                    useBuiltInCatalog: setupUseBuiltInCatalog.HasValue(),
+                    providerChoice,
+                    effectiveCreateNetwork,
+                    explicitResolverPlan,
+                    cancellationToken,
+                    bootstrap).ConfigureAwait(false);
 
                 var infraOptions = new InfrastructureOptions(
                     effectiveSolutionId!,
@@ -292,7 +313,8 @@ internal static class SetupCommand
                     effectiveResourceGroup!,
                     configuration.HasValue() ? configuration.Value()! : "Release",
                     DnsWait: setupDnsWait,
-                    ResourceNamePostfix: resourceNamePostfix.Value());
+                    ResourceNamePostfix: resourceNamePostfix.Value(),
+                    UseBuiltInCatalog: setupUseBuiltInCatalog.HasValue());
 
                 await infra.ApplyAsync(infraOptions, cancellationToken).ConfigureAwait(false);
                 await topology.ApplyAsync(topologyOptions, cancellationToken).ConfigureAwait(false);
@@ -335,6 +357,37 @@ internal static class SetupCommand
                 return 0;
             });
         });
+    }
+
+    internal static async Task EnsureCatalogAndProvidersAsync(
+        IAzureCliRunner az,
+        string solutionId,
+        string environment,
+        string resourceGroupName,
+        string? resourceNamePostfix,
+        bool hasCustomCatalog,
+        bool useBuiltInCatalog,
+        StorageProviderChoice storageProvider,
+        bool usesStarterNetwork,
+        ResolverPlanChoice? explicitResolverPlan,
+        CancellationToken cancellationToken,
+        AzureBootstrapService? bootstrap = null)
+    {
+        await az.EnsureLoggedInAsync(cancellationToken).ConfigureAwait(false);
+        if (!hasCustomCatalog && !useBuiltInCatalog)
+        {
+            await PlatformCatalogGuard.EnsureSetupAllowedAsync(
+                az,
+                solutionId,
+                environment,
+                resourceGroupName,
+                resourceNamePostfix,
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        await (bootstrap ?? new AzureBootstrapService(az))
+            .EnsureProvidersRegisteredAsync(storageProvider, usesStarterNetwork, cancellationToken, explicitResolverPlan)
+            .ConfigureAwait(false);
     }
 
     private static void RenderCompletionSummary(

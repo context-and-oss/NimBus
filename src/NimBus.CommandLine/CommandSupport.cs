@@ -270,7 +270,8 @@ internal sealed record AppDeploymentOptions(
     string Configuration,
     AppDeploymentTarget Target = AppDeploymentTarget.All,
     TimeSpan? DnsWait = null,
-    string? ResourceNamePostfix = null);
+    string? ResourceNamePostfix = null,
+    bool UseBuiltInCatalog = false);
 
 /// <summary>Which application(s) `nb deploy apps` builds and deploys.</summary>
 internal enum AppDeploymentTarget

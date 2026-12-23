@@ -23,6 +23,8 @@ internal sealed class AppDeploymentService
 
     public async Task DeployAsync(AppDeploymentOptions options, CancellationToken cancellationToken)
     {
+        PlatformCatalogGuard.ValidateOptions(options.UseBuiltInCatalog, _platformPackage is not null, hasAssembly: false, options.Target);
+
         var deployResolver = options.Target != AppDeploymentTarget.WebApp;
         var deployWebApp = options.Target != AppDeploymentTarget.Resolver;
 
@@ -30,7 +32,7 @@ internal sealed class AppDeploymentService
 
         // The app names carry the postfix 'nb infra apply' deployed with (recorded on the
         // resource group); the namespace override does not affect them.
-        var names = await ResourceNaming.ResolveDeployedNamesAsync(
+        var (names, resourceGroupId) = await ResourceNaming.ResolveDeployedTargetAsync(
             _az,
             options.SolutionId,
             options.Environment,
@@ -38,6 +40,21 @@ internal sealed class AppDeploymentService
             explicitServiceBusNamespaceName: null,
             options.ResourceNamePostfix,
             cancellationToken).ConfigureAwait(false);
+
+        // Refuse before DNS preflight, artifact retrieval, or touching the Resolver when a
+        // WebApp deployment without a custom catalog would replace an installation's own one.
+        IReadOnlyList<string> settingsToDelete = Array.Empty<string>();
+        if (deployWebApp && _platformPackage is null)
+        {
+            settingsToDelete = await PlatformCatalogGuard.EnsureDeploymentAllowedAsync(
+                _az,
+                resourceGroupId,
+                options.ResourceGroupName,
+                names.WebAppName,
+                options.UseBuiltInCatalog,
+                supportsAssembly: false,
+                cancellationToken).ConfigureAwait(false);
+        }
 
         // Deployments go through each app's Kudu/scm site, which a private deployment only
         // exposes through the app's private endpoint.
@@ -98,10 +115,9 @@ internal sealed class AppDeploymentService
                 if (staged is not null && File.Exists(staged)) File.Delete(staged);
             }
 
-            // Always reconcile, never only on the way in: the settings outlive a zip deploy,
-            // so a later deployment without a platform package would leave the WebApp
-            // pointing at an assembly that is no longer in the zip.
-            await ApplyPlatformSettingsAsync(options, names, cancellationToken).ConfigureAwait(false);
+            // Set the catalog pointers when a custom catalog travelled with the zip, or clear
+            // discovered spellings when the operator explicitly requested the built-in catalog.
+            await ApplyPlatformSettingsAsync(options, names, settingsToDelete, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -153,33 +169,45 @@ internal sealed class AppDeploymentService
 
     /// <summary>
     /// Points the deployed WebApp at the catalog that just travelled with it, or clears the
-    /// settings when none did. The assembly setting is a bare file name; the WebApp resolves
-    /// it against its content root, which keeps the setting identical on Windows and Linux
-    /// App Service.
+    /// discovered platform catalog settings when <c>--use-built-in-catalog</c> was explicitly
+    /// requested. Without the flag and without a custom catalog, nothing is deleted.
     /// </summary>
-    /// <remarks>
-    /// Clearing matters as much as setting. <c>AddPlatformCatalog</c> throws when
-    /// PlatformType names a type it cannot load, so a stale setting left over from an
-    /// earlier <c>--platform-package</c> deployment would fail every request that touches
-    /// <c>IPlatform</c>. Falling back to the built-in catalog is the recoverable outcome.
-    /// </remarks>
-    private async Task ApplyPlatformSettingsAsync(AppDeploymentOptions options, DeploymentNames names, CancellationToken cancellationToken)
+    private async Task ApplyPlatformSettingsAsync(
+        AppDeploymentOptions options,
+        DeploymentNames names,
+        IReadOnlyList<string> settingsToDelete,
+        CancellationToken cancellationToken)
     {
         if (_platformPackage is null)
         {
-            // Deleting settings that are not present succeeds, so this is safe to run on
-            // every plain deployment.
+            if (!options.UseBuiltInCatalog)
+            {
+                return;
+            }
+
+            if (settingsToDelete.Count == 0)
+            {
+                CliOutput.WriteLine($"Deployed the built-in catalog to '{names.WebAppName}' (no custom platform catalog settings were present).");
+                return;
+            }
+
+            var deleteArgs = new List<string>(8 + settingsToDelete.Count)
+            {
+                "webapp", "config", "appsettings", "delete",
+                "--resource-group", options.ResourceGroupName,
+                "--name", names.WebAppName,
+                "--setting-names",
+            };
+            deleteArgs.AddRange(settingsToDelete);
+            deleteArgs.Add("--output");
+            deleteArgs.Add("none");
+
             await _az.EnsureSuccessAsync(
-                new[]
-                {
-                    "webapp", "config", "appsettings", "delete",
-                    "--resource-group", options.ResourceGroupName,
-                    "--name", names.WebAppName,
-                    "--setting-names", "NimBus__PlatformType", "NimBus__PlatformAssembly",
-                    "--output", "none",
-                },
+                deleteArgs,
                 cancellationToken,
                 $"Failed to clear the platform catalog settings on '{names.WebAppName}'.").ConfigureAwait(false);
+
+            CliOutput.WriteLine($"Deployed the built-in catalog to '{names.WebAppName}' and cleared {string.Join(", ", settingsToDelete)}.");
             return;
         }
 

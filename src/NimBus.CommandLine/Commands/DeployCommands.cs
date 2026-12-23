@@ -41,10 +41,16 @@ internal static class DeployCommands
                 var appsPlatformType = appsCommand.Option("--platform <TYPE>",
                     "IPlatform type name when the package exposes more than one",
                     CommandOptionType.SingleValue);
+                var appsUseBuiltInCatalog = appsCommand.Option(
+                    PlatformCatalogGuard.UseBuiltInCatalogOption,
+                    PlatformCatalogGuard.UseBuiltInCatalogDescription,
+                    CommandOptionType.NoValue);
 
                 appsCommand.OnExecuteAsync(async cancellationToken =>
                 {
                     _ = ResourceNaming.NormalizePostfix(appsPostfix.Value());
+                    var target = DeployTargetSelection.ParseOnlyOption(only.Value());
+                    PlatformCatalogGuard.ValidateOptions(appsUseBuiltInCatalog.HasValue(), appsPackage.HasValue(), hasAssembly: false, target);
                     var context = CommandContext.Create(repoRoot.Value());
                     var az = new AzureCliRunner();
                     var platformPackage = appsPackage.HasValue()
@@ -62,9 +68,10 @@ internal static class DeployCommands
                         environment.Value()!,
                         resourceGroup.Value()!,
                         configuration.HasValue() ? configuration.Value()! : "Release",
-                        DeployTargetSelection.ParseOnlyOption(only.Value()),
+                        target,
                         NetworkSelection.ParseDnsWaitOption(appsDnsWait.Value()),
-                        appsPostfix.Value());
+                        appsPostfix.Value(),
+                        appsUseBuiltInCatalog.HasValue());
 
                     await deployer.DeployAsync(options, cancellationToken).ConfigureAwait(false);
                     return 0;
