@@ -6,6 +6,14 @@ internal sealed partial class SqlServerMessageTrackingStore
 {
     // ───────── Single-event lookups ─────────
 
+    /// <summary>
+    /// Matches exactly the event id in <paramref name="parameter"/>. The column's collation can
+    /// ignore casing, and <c>=</c> ignores trailing spaces, so the first comparison only lets the
+    /// index on the event id be used, and the other two decide.
+    /// </summary>
+    private static string EventIdIs(string parameter) =>
+        $"EventId = {parameter} AND EventId COLLATE Latin1_General_BIN2 = {parameter} AND DATALENGTH(EventId) = DATALENGTH({parameter})";
+
     public Task<UnresolvedEvent?> GetPendingEvent(string endpointId, string eventId, string sessionId)
         => GetEventByStatus(endpointId, eventId, sessionId, "Pending");
 
@@ -25,7 +33,7 @@ internal sealed partial class SqlServerMessageTrackingStore
     {
         await using var conn = await OpenAsync();
         var row = await conn.QueryFirstOrDefaultAsync(
-            $"SELECT * FROM {T("UnresolvedEvents")} WHERE EndpointId = @E AND EventId = @V AND SessionId = @S AND Status = @St AND Deleted = 0",
+            $"SELECT * FROM {T("UnresolvedEvents")} WHERE EndpointId = @E AND {EventIdIs("@V")} AND SessionId = @S AND Status = @St AND Deleted = 0",
             new { E = endpointId, V = eventId, S = sessionId, St = status }, commandTimeout: _context.CommandTimeout);
         return row == null ? null : MapUnresolvedEventRow(row);
     }
@@ -34,7 +42,7 @@ internal sealed partial class SqlServerMessageTrackingStore
     {
         await using var conn = await OpenAsync();
         var row = await conn.QueryFirstOrDefaultAsync(
-            $"SELECT TOP 1 * FROM {T("UnresolvedEvents")} WHERE EndpointId = @E AND EventId = @V AND Deleted = 0 ORDER BY UpdatedAtUtc DESC",
+            $"SELECT TOP 1 * FROM {T("UnresolvedEvents")} WHERE EndpointId = @E AND {EventIdIs("@V")} AND Deleted = 0 ORDER BY UpdatedAtUtc DESC",
             new { E = endpointId, V = eventId }, commandTimeout: _context.CommandTimeout);
         return row == null ? null : MapUnresolvedEventRow(row);
     }

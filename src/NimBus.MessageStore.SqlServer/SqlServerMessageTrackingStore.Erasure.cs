@@ -44,9 +44,9 @@ internal sealed partial class SqlServerMessageTrackingStore
             // No Deleted filter: archived and soft-deleted rows keep their payload too.
             var sql = $@"
 SELECT EventId, SessionId, Status, PendingSubStatus, Deleted, MessageContentJson
-FROM {_store.T("UnresolvedEvents")} WHERE EndpointId = @E AND EventId = @V;
+FROM {_store.T("UnresolvedEvents")} WHERE EndpointId = @E AND {EventIdIs("@V")};
 SELECT MessageContentJson
-FROM {_store.T("Messages")} WHERE EventId = @V AND EndpointId = @E;";
+FROM {_store.T("Messages")} WHERE {EventIdIs("@V")} AND EndpointId = @E;";
 
             await using var conn = await _store.OpenAsync();
             using var grid = await conn.QueryMultipleAsync(sql, Pair, commandTimeout: _store._context.CommandTimeout);
@@ -92,7 +92,7 @@ FROM {_store.T("Messages")} WHERE EventId = @V AND EndpointId = @E;";
 UPDATE {_store.T("MessageAudits")}
 SET Data = CASE WHEN AuditType IN ({PayloadAuditTypeList}) AND Data IS NOT NULL THEN @Marker ELSE Data END,
     Comment = NULL
-WHERE EventId = @V
+WHERE {EventIdIs("@V")}
   AND (EndpointId = @E OR EndpointId IS NULL OR EndpointId = N'')
   AND AuditType <> N'{nameof(MessageAuditType.EraseEvent)}'
   AND (Comment IS NOT NULL
@@ -145,14 +145,14 @@ SELECT @@ROWCOUNT;";
         }
 
         public Task<int> DeleteHistoryAsync(CancellationToken cancellationToken) =>
-            DeleteAsync($"DELETE FROM {_store.T("Messages")} WHERE EventId = @V AND EndpointId = @E;");
+            DeleteAsync($"DELETE FROM {_store.T("Messages")} WHERE {EventIdIs("@V")} AND EndpointId = @E;");
 
         public Task<int> DeleteEventReportAsync(CancellationToken cancellationToken) =>
-            DeleteAsync($"DELETE FROM {_store.T("EventReports")} WHERE EndpointId = @E AND EventId = @V;");
+            DeleteAsync($"DELETE FROM {_store.T("EventReports")} WHERE EndpointId = @E AND {EventIdIs("@V")};");
 
         // Every session and every Deleted value: a row left behind would keep its payload.
         public Task<int> DeleteTrackingRowsAsync(CancellationToken cancellationToken) =>
-            DeleteAsync($"DELETE FROM {_store.T("UnresolvedEvents")} WHERE EndpointId = @E AND EventId = @V;");
+            DeleteAsync($"DELETE FROM {_store.T("UnresolvedEvents")} WHERE EndpointId = @E AND {EventIdIs("@V")};");
 
         private async Task<int> DeleteAsync(string statement)
         {
