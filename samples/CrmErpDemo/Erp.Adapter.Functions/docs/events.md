@@ -10,9 +10,9 @@
 | **Version** | 0.1 |
 | **Last reviewed** | 2026-05-22 |
 
-> **Scope.** Field-level schemas and mapping tables for every event the `Erp.Adapter.Functions` consumes (or that flows through the `ErpEndpoint` topic on its outbound path). The adapter does not own outbound publishing — `Erp.Api` writes outbox rows in its entity transactions and dispatches them; the `Erp*` events are documented here for completeness because the endpoint contract declares them. This document changes in the same pull request as the event class or mapping code.
+> **Scope.** Field-level schemas and mapping tables for every event the `Erp.Adapter.Functions` consumes (or that flows through the `ErpEndpoint` topic on its outbound path). The adapter does not own outbound publishing — `Erp.Api` writes outbox rows in its entity transactions and dispatches them; the `Erp*` events it publishes are documented here for completeness because the endpoint contract declares them. This document changes in the same pull request as the event class or mapping code.
 
-> **Naming convention.** Every event carries an origin prefix: `Crm*` events are produced by CRM, `Erp*` events are produced by ERP. Each event has exactly one producer, so cross-system loops are structurally impossible. The provisioner additionally enforces `user.From IS NULL` on cross-topic forward rules as defense-in-depth.
+> **Naming convention.** Every event carries an origin prefix: `Crm*` events are produced by CRM, `Erp*` events are produced by ERP, except `ErpCreditCheckRequested`, a request CRM sends to ERP. Each event has exactly one producer, so cross-system loops are structurally impossible. The provisioner additionally enforces `user.From IS NULL` on cross-topic forward rules as defense-in-depth.
 
 ---
 
@@ -21,7 +21,7 @@
 ### 1.0 Endpoint declaration
 
 ```csharp
-public class ErpEndpoint : Endpoint
+public class ErpEndpoint : Endpoint, ICloudEventsAware
 {
     public ErpEndpoint()
     {
@@ -39,6 +39,10 @@ public class ErpEndpoint : Endpoint
         Consumes<CrmContactUpdated>();
         Consumes<CrmContactDeleted>();
 
+        // Credit check (request/reply) and credit hold (command).
+        Consumes<ErpCreditCheckRequested>();
+        Consumes<PlaceCustomerOnCreditHold>();
+
         // Order process: one command per step, each answered with an event.
         Consumes<ReserveOrderStock>();
         Consumes<IssueOrderInvoice>();
@@ -52,7 +56,11 @@ public class ErpEndpoint : Endpoint
 
     public override ISystem System => new ErpSystem(); // SystemId = "Erp"
     public override string Description =>
-        "ERP adapter endpoint. Consumes Crm-prefixed Account/Contact events and acknowledges with ErpCustomerCreated.";
+        "ERP adapter endpoint. Consumes Crm-prefixed Account/Contact events and acknowledges with ErpCustomerCreated. ...";
+
+    // ERP's events leave as CloudEvents 1.0, so the PartnerPortal can read them without NimBus.
+    public string CloudEventsContentMode => "binary";
+    public string CloudEventsSource => "urn:crmerpdemo:erp";
 }
 ```
 
@@ -84,6 +92,8 @@ public class ErpEndpoint : Endpoint
 | `CrmContactCreated` | `Erp.Adapter.Functions.Handlers.CrmContactCreatedHandler` | `ContactId` | [↓](#crmcontactcreated) |
 | `CrmContactUpdated` | `Erp.Adapter.Functions.Handlers.CrmContactUpdatedHandler` | `ContactId` | [↓](#crmcontactupdated) |
 | `CrmContactDeleted` | `Erp.Adapter.Functions.Handlers.CrmContactDeletedHandler` | `ContactId` | [↓](#crmcontactdeleted) |
+| `ErpCreditCheckRequested` (request) | `Erp.Adapter.Functions.Handlers.ErpCreditCheckRequestedHandler` (`IRequestHandler<,>`) | `AccountId` | [↓](#credit-check-and-credit-hold-messages) |
+| `PlaceCustomerOnCreditHold` (command) | `Erp.Adapter.Functions.Handlers.PlaceCustomerOnCreditHoldHandler` | `AccountId` | [↓](#credit-check-and-credit-hold-messages) |
 | `ReserveOrderStock` (command) | `Erp.Adapter.Functions.Handlers.ReserveOrderStockHandler` | `OrderId` | [↓](#order-process-messages) |
 | `IssueOrderInvoice` (command) | `Erp.Adapter.Functions.Handlers.IssueOrderInvoiceHandler` | `OrderId` | [↓](#order-process-messages) |
 | `ReleaseOrderStock` (command) | `Erp.Adapter.Functions.Handlers.ReleaseOrderStockHandler` | `OrderId` | [↓](#order-process-messages) |
@@ -175,7 +185,8 @@ classDiagram
 
 #### Validation rules
 
-- `AccountId`, `LegalName`, `CountryCode` are `[Required]` — `ValidationMiddleware` rejects the message if missing.
+- `AccountId`, `LegalName`, `CountryCode` are `[Required]`, checked by the publisher before it sends.
+- ERP accepts only an ISO 3166-1 alpha-2 `CountryCode`. It answers any other value with 422, and the message fails.
 
 ---
 
@@ -332,7 +343,7 @@ classDiagram
 
 **Direction.** **Published** by `Erp.Api` via outbox. See [`Crm.Adapter/docs/events.md#erpcustomerupdated`](../../Crm.Adapter/docs/events.md#erpcustomerupdated) for consumer mappings.
 
-**Trigger (in ERP).** `PUT /api/customers/by-crm/{crmAccountId}` (update path) or `PUT /api/customers/{id}`, dispatched via outbox.
+**Trigger (in ERP).** `PUT /api/customers/{id}`, dispatched via outbox. An update that came from CRM publishes nothing.
 
 **Session key.** `[SessionKey(nameof(AccountId))]`.
 
@@ -346,7 +357,7 @@ classDiagram
 
 **Direction.** **Published** by `Erp.Api` via outbox.
 
-**Trigger (in ERP).** `POST /api/customers/by-crm/{crmAccountId}/deleted` (CRM-originated soft-delete) or the ERP-direct soft-delete path.
+**Trigger (in ERP).** `DELETE /api/customers/{id}`. A delete that came from CRM publishes nothing.
 
 **Session key.** `[SessionKey(nameof(AccountId))]`.
 
@@ -360,7 +371,7 @@ classDiagram
 
 **Direction.** **Published** by `Erp.Api` via outbox.
 
-**Trigger (in ERP).** `POST /api/contacts/` or `PUT /api/contacts/upsert/{id}` (insert path), dispatched via outbox.
+**Trigger (in ERP).** `POST /api/contacts/`, dispatched via outbox. A contact that came from CRM publishes nothing.
 
 **Session key.** `[SessionKey(nameof(ContactId))]`.
 
@@ -374,7 +385,7 @@ classDiagram
 
 **Direction.** **Published** by `Erp.Api` via outbox.
 
-**Trigger (in ERP).** `PUT /api/contacts/upsert/{id}` (update path) or `PUT /api/contacts/{id}`, dispatched via outbox.
+**Trigger (in ERP).** `PUT /api/contacts/{id}`, dispatched via outbox.
 
 **Session key.** `[SessionKey(nameof(ContactId))]`.
 
@@ -388,11 +399,24 @@ classDiagram
 
 **Direction.** **Published** by `Erp.Api` via outbox.
 
-**Trigger (in ERP).** `POST /api/contacts/{id}/deleted`, dispatched via outbox.
+**Trigger (in ERP).** `DELETE /api/contacts/{id}`, dispatched via outbox.
 
 **Session key.** `[SessionKey(nameof(ContactId))]`.
 
 **Schema (code):** `CrmErpDemo.Contracts.Events.ErpContactDeleted`.
+
+---
+
+### Credit check and credit hold messages
+
+**Purpose.** CRM asks ERP for a customer's credit standing and waits for the answer, and tells ERP to put a customer on hold. Both carry `[SessionKey(nameof(AccountId))]`.
+
+| Message (consumed) | Fields | Answer |
+|---|---|---|
+| `ErpCreditCheckRequested` (request) | `AccountId`, `RequestedBy?` (sensitive), `RequestedAt` | A reply, `ErpCreditCheckResult`: `AccountId`, `Approved`, `Status` (`Active`, `OnHold`, `Deleted` or `NotFound`), `CustomerNumber?`, `CheckedAt` |
+| `PlaceCustomerOnCreditHold` (command) | `AccountId`, `Reason?`, `RequestedAt` | None |
+
+**Schema (code):** `CrmErpDemo.Contracts.Events.ErpCreditCheckRequested`, `CrmErpDemo.Contracts.Dtos.ErpCreditCheckResult`, `CrmErpDemo.Contracts.Commands.PlaceCustomerOnCreditHold`.
 
 ---
 
@@ -422,7 +446,7 @@ These mappings live in the adapter's handlers and clients (`Handlers/*` and `Cli
 
 #### 3.1.1 `CrmAccountCreated` → `PUT /api/customers/by-crm/{AccountId}` (sync path)
 
-`Handlers/CrmAccountCreatedHandler.cs:53-56` + `Clients/ErpApiClient.cs:10-20`.
+`Handlers/CrmAccountCreatedHandler.cs` + `Clients/ErpApiClient.cs`.
 
 | Event field | Event type | → | HTTP target | Target type | Resolution |
 |---|---|---|---|---|---|
@@ -436,14 +460,14 @@ These mappings live in the adapter's handlers and clients (`Handlers/*` and `Cli
 
 #### 3.1.2 `CrmAccountCreated` → `POST /api/internal/handoff-jobs` (handoff path)
 
-`Handlers/CrmAccountCreatedHandler.cs:20-47` + `HandoffMode/HandoffJobRegistration.cs:7-11`.
+`Handlers/CrmAccountCreatedHandler.cs` + `HandoffMode/HandoffJobRegistration.cs`.
 
 | Source | Source type | → | HandoffJob field | Target type | Resolution |
 |---|---|---|---|---|---|
 | `context.EventId` | string | → | `EventId` | string | Direct copy (NimBus context) |
 | `message.AccountId.ToString()` | string | → | `SessionId` | string | Stringified Guid |
 | `context.MessageId` | string | → | `MessageId` | string | Direct copy |
-| `context.MessageId` | string | → | `OriginatingMessageId` | string? | Originator = inbound message |
+| `context.OriginatingMessageId ?? context.MessageId` | string | → | `OriginatingMessageId` | string? | On a retry or resubmit, `MessageId` is the replayed request's own id |
 | `context.EventType` | string | → | `EventTypeId` | string | Direct copy |
 | `context.CorrelationId` | string | → | `CorrelationId` | string? | Direct copy |
 | `"DMF-{Guid.NewGuid():N}".Substring(0, 16)` | string | → | `ExternalJobId` | string | Generated; mirrors a fictional Dynamics DMF job id |
@@ -454,7 +478,7 @@ After registration, the handler calls `context.MarkPendingHandoff(reason: "Await
 
 #### 3.1.3 `CrmAccountUpdated` → `PUT /api/customers/by-crm/{AccountId}`
 
-`Handlers/CrmAccountUpdatedHandler.cs:14-23` + `Clients/ErpApiClient.cs:10-20`.
+`Handlers/CrmAccountUpdatedHandler.cs` + `Clients/ErpApiClient.cs`.
 
 | Event field | Event type | → | HTTP target | Target type | Resolution |
 |---|---|---|---|---|---|
@@ -468,7 +492,7 @@ After registration, the handler calls `context.MarkPendingHandoff(reason: "Await
 
 #### 3.1.4 `CrmAccountDeleted` → `POST /api/customers/by-crm/{AccountId}/deleted`
 
-`Handlers/CrmAccountDeletedHandler.cs:14-22` + `Clients/ErpApiClient.cs:42-49`.
+`Handlers/CrmAccountDeletedHandler.cs` + `Clients/ErpApiClient.cs`.
 
 | Event field | Event type | → | HTTP target | Target type | Resolution |
 |---|---|---|---|---|---|
@@ -478,7 +502,7 @@ After registration, the handler calls `context.MarkPendingHandoff(reason: "Await
 
 #### 3.1.5 `CrmContactCreated` / `CrmContactUpdated` → `PUT /api/contacts/upsert/{ContactId}`
 
-`Handlers/CrmContactCreatedHandler.cs:14-25`, `Handlers/CrmContactUpdatedHandler.cs:14-23` + `Clients/ErpApiClient.cs:22-40`. Both handlers use the same idempotent upsert endpoint.
+`Handlers/CrmContactCreatedHandler.cs`, `Handlers/CrmContactUpdatedHandler.cs` + `Clients/ErpApiClient.cs`. Both handlers use the same idempotent upsert endpoint.
 
 | Event field | Event type | → | HTTP target | Target type | Resolution |
 |---|---|---|---|---|---|
@@ -491,7 +515,7 @@ After registration, the handler calls `context.MarkPendingHandoff(reason: "Await
 
 #### 3.1.6 `CrmContactDeleted` → `POST /api/contacts/{ContactId}/deleted`
 
-`Handlers/CrmContactDeletedHandler.cs:14-19` + `Clients/ErpApiClient.cs:51-58`.
+`Handlers/CrmContactDeletedHandler.cs` + `Clients/ErpApiClient.cs`.
 
 | Event field | Event type | → | HTTP target | Target type | Resolution |
 |---|---|---|---|---|---|
@@ -536,6 +560,14 @@ ERP takes the stock with one conditional update and stages `ErpStockReserved` or
 | `Reason` | string? | → | body `Reason` | string? | Direct copy |
 | (context) `CorrelationId` | string? | → | body `CorrelationId` | string? | As above |
 
+#### 3.1.10 `ErpCreditCheckRequested` → `GET /api/customers/by-crm/{AccountId}`
+
+`Handlers/ErpCreditCheckRequestedHandler.cs` + `Clients/ErpApiClient.cs`. Only `AccountId` is sent, in the URL path. The answer is built from the customer: 404 → `NotFound`, `IsDeleted` → `Deleted`, `CreditHold` → `OnHold`, otherwise `Active` (`Approved` is true only then).
+
+#### 3.1.11 `PlaceCustomerOnCreditHold` → `PUT /api/customers/credit-hold/by-crm/{AccountId}`
+
+`Handlers/PlaceCustomerOnCreditHoldHandler.cs` + `Clients/ErpApiClient.cs`. `AccountId` goes in the URL path and `Reason` in the body, which ERP does not store. **Unmapped command fields:** `RequestedAt`.
+
 ---
 
 ## 4. Field-level change log
@@ -544,6 +576,7 @@ ERP takes the stock with one conditional update and stages `ErpStockReserved` or
 |---|---|---|---|---|---|---|
 | 0.1 | 2026-05-22 | (all) | (all) | Initial documentation snapshot | First TDD draft via `adapter-docs` skill (generate-from-code mode) | n/a |
 | 0.2 | 2026-12-17 | `ReserveOrderStock`, `IssueOrderInvoice`, `ReleaseOrderStock`, `ErpStock*`, `ErpInvoice*` | (all) | Added | Order process showcase | n/a |
+| 0.3 | 2026-12-23 | `ErpCreditCheckRequested`, `PlaceCustomerOnCreditHold` | (all) | Documented | Both were handled but missing here; triggers of the `Erp*` events corrected | n/a |
 
 ---
 
