@@ -169,11 +169,11 @@ a title or error message containing quotes, backslashes or newlines keeps the re
 JSON — write the placeholder inside a quoted string, e.g. `{"title":"{Title}"}`. The Email channel
 substitutes values verbatim (plain-text body).
 
-**Error text is sent as written.** `{Message}` contains the exception's message, and `{ErrorDetails}`
-its full text with the stack trace. Without a template, every channel sends both. NimBus masks
-nothing in them and applies no NimBus role: whoever receives the notification, such as the members of
-the Teams channel or the mail recipients, reads whatever the exception quoted. Set a template without
-`{Message}` and `{ErrorDetails}` to leave them out; `{Title}` and the ids still tell which event failed.
+**Error text is sent as written.** When a handler fails, `{Message}` contains the exception's message,
+and `{ErrorDetails}` its full text with the stack trace. Without a template the channels send both too;
+Teams only cuts very long values. NimBus masks nothing in them and applies no NimBus role: whoever
+receives the notification, such as the members of the Teams channel or the mail recipients, reads
+whatever the exception quoted. A template without `{Message}` and `{ErrorDetails}` leaves them out.
 
 ### Configuration validation (fail fast)
 
@@ -642,11 +642,10 @@ less, where a cap of 1,000 would cost 120–180 RU per read.
 ### Notices
 
 Each target gets one notice per transition. A notice is saved before it is sent and retried every
-minute, with the same notice id, until it is delivered or 24 hours have passed. The same notice can
-arrive twice, for example when the WebApp stops after sending it and before saving that it was sent.
-The notice id stays the same, so a webhook receiver can drop the repeat. A mail then arrives twice.
-Changing a firing
-rule's condition, disabling it or deleting it sends a *resolved* notice with the reason
+minute, with the same notice id, until it is delivered. It is dropped when an attempt fails 24 hours or
+more after the notice was created. The same notice can arrive twice, for example when the WebApp stops
+after sending it and before saving that it was sent. The notice id stays the same, so a webhook receiver
+can drop the repeat. A mail then arrives twice. Changing a firing rule's condition, disabling it or deleting it sends a *resolved* notice with the reason
 `rule_changed`, `rule_disabled` or `rule_deleted` (best-effort for a deleted rule).
 
 **Mail:** the subject is `[NimBus] Firing: {Rule} on {Endpoint}` or `[NimBus] Resolved: …`. The
