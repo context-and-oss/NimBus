@@ -507,7 +507,8 @@ preflight, artifacts, or the Resolver. If `NimBus__PlatformType` has a non-blank
 letter case), or if the live state cannot be read and confirmed absent, the command refuses
 with exit code `1` and deploys nothing. Look for `Using platform` or `Staged the WebApp` in
 the log of the previous successful deployment to find the package ID and version to pass with
-`--platform-package`. To intentionally revert an installation to NimBus's built-in catalog,
+`--platform-package` (after an `nb setup --assembly` deployment, that log line names the
+assembly instead). To intentionally revert an installation to NimBus's built-in catalog,
 pass `--use-built-in-catalog`: that deploys the built-in zip and deletes the exact spellings
 of `NimBus__PlatformType` and `NimBus__PlatformAssembly` found on the site (which also removes
 the PII masking your custom catalog defines). Without `--use-built-in-catalog`, neither

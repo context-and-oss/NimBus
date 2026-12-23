@@ -327,20 +327,20 @@ public sealed class PlatformAppSettingsTests
     }
 
     [TestMethod]
-    [DataRow("settings-duplicate-type")]
-    [DataRow("settings-duplicate-assembly")]
-    [DataRow("settings-malformed")]
-    [DataRow("settings-object")]
-    [DataRow("settings-nameless")]
-    [DataRow("settings-null")]
-    [DataRow("settings-blank")]
-    [DataRow("settings-control-char")]
-    [DataRow("value-fail")]
-    [DataRow("value-null")]
-    [DataRow("value-gone")]
-    [DataRow("value-wrong-name")]
-    [DataRow("value-duplicate-member")]
-    public async Task DeployingWithoutAPlatformPackage_WhenSettingsReadIsMalformedOrAmbiguous_StopsWithUnreadableDiagnostic(string fault)
+    [DataRow("settings-duplicate-type", "more than one NimBus__PlatformType")]
+    [DataRow("settings-duplicate-assembly", "more than one NimBus__PlatformAssembly")]
+    [DataRow("settings-malformed", "unexpected answer")]
+    [DataRow("settings-object", "unexpected answer")]
+    [DataRow("settings-nameless", "unexpected answer")]
+    [DataRow("settings-null", "unexpected answer")]
+    [DataRow("settings-blank", "unexpected answer")]
+    [DataRow("settings-control-char", "unexpected answer")]
+    [DataRow("value-fail", "throttled, exit code 1")]
+    [DataRow("value-null", "unexpected answer")]
+    [DataRow("value-gone", "unexpected answer")]
+    [DataRow("value-wrong-name", "unexpected answer")]
+    [DataRow("value-duplicate-member", "unexpected answer")]
+    public async Task DeployingWithoutAPlatformPackage_WhenSettingsReadIsMalformedOrAmbiguous_StopsWithUnreadableDiagnostic(string fault, string expectedDiagnostic)
     {
         // Blank values in the fixture ensure accepting malformed data would otherwise allow deployment.
         var az = new FakeAppDeploymentCli
@@ -359,6 +359,7 @@ public sealed class PlatformAppSettingsTests
             () => service.DeployAsync(Options with { Target = AppDeploymentTarget.All }, CancellationToken.None));
 
         Assert.Contains($"Could not check whether '{DefaultWebApp}' uses a custom platform catalog", ex.Message, StringComparison.Ordinal);
+        Assert.Contains(expectedDiagnostic, ex.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("Refusing to deploy", ex.Message, StringComparison.Ordinal);
         Assert.Contains("Nothing was deployed by this command", ex.Message, StringComparison.Ordinal);
         Assert.Contains("--platform-package", ex.Message, StringComparison.Ordinal);
@@ -369,16 +370,16 @@ public sealed class PlatformAppSettingsTests
     }
 
     [TestMethod]
-    [DataRow("site-fails")]
-    [DataRow("site-child-missing")]
-    [DataRow("site-other-missing")]
-    [DataRow("site-other-group-missing")]
-    [DataRow("site-denied-in-a-misleading-scope")]
-    [DataRow("site-missing-in-plain-text")]
-    [DataRow("site-other-provider-unregistered")]
-    [DataRow("site-malformed")]
-    [DataRow("site-other-id")]
-    public async Task DeployingWithoutAPlatformPackage_OnlyConfirmedAbsencePasses_OtherSiteFailuresStop(string fault)
+    [DataRow("site-fails", "exit code 1")]
+    [DataRow("site-child-missing", "not found, exit code 1")]
+    [DataRow("site-other-missing", "not found, exit code 1")]
+    [DataRow("site-other-group-missing", "not found, exit code 1")]
+    [DataRow("site-denied-in-a-misleading-scope", "permission denied, exit code 1")]
+    [DataRow("site-missing-in-plain-text", "not found, exit code 1")]
+    [DataRow("site-other-provider-unregistered", "exit code 1")]
+    [DataRow("site-malformed", "unexpected answer for the WebApp")]
+    [DataRow("site-other-id", "unexpected answer for the WebApp")]
+    public async Task DeployingWithoutAPlatformPackage_OnlyConfirmedAbsencePasses_OtherSiteFailuresStop(string fault, string expectedDiagnostic)
     {
         var az = new FakeAppDeploymentCli { Fault = fault };
         var artifacts = new StubArtifacts();
@@ -388,6 +389,7 @@ public sealed class PlatformAppSettingsTests
             () => service.DeployAsync(Options with { Target = AppDeploymentTarget.All }, CancellationToken.None));
 
         Assert.Contains($"Could not check whether '{DefaultWebApp}' uses a custom platform catalog", ex.Message, StringComparison.Ordinal);
+        Assert.Contains(expectedDiagnostic, ex.Message, StringComparison.Ordinal);
         Assert.Contains("Nothing was deployed by this command", ex.Message, StringComparison.Ordinal);
         Assert.Contains("--platform-package", ex.Message, StringComparison.Ordinal);
         Assert.Contains("--use-built-in-catalog", ex.Message, StringComparison.Ordinal);
@@ -542,10 +544,13 @@ public sealed class PlatformAppSettingsTests
         var providerIndex = az.Calls.FindIndex(c => c.StartsWith("provider list", StringComparison.Ordinal));
         Assert.IsTrue(loginIndex >= 0 && loginIndex < settingsIndex && settingsIndex < providerIndex, "Guard must run after login and before provider registration.");
 
-        // Simulate a transient failure later: the app step reuses the prechecked result and does not read again.
+        // Simulate a transient failure later: the app step receives options built by SetupCommand
+        // and reuses the prechecked result without reading again.
         az.Fault = "settings-denied";
+        var appOptions = SetupCommand.BuildAppDeploymentOptions(
+            "acme", "test", DefaultResourceGroup, configuration: null, dnsWait: null, resourceNamePostfix: null, useBuiltInCatalog: false, prechecked);
         var service = new AppDeploymentService(az, new StubArtifacts(), platformPackage: null);
-        await service.DeployAsync(Options with { PrecheckedCatalog = prechecked }, CancellationToken.None);
+        await service.DeployAsync(appOptions with { Target = AppDeploymentTarget.WebApp }, CancellationToken.None);
 
         Assert.AreEqual(1, az.Calls.Count(c => c.Contains("appsettings list", StringComparison.Ordinal)));
         Assert.Contains(call => call.StartsWith("webapp deploy", StringComparison.Ordinal), az.Calls);
@@ -574,10 +579,12 @@ public sealed class PlatformAppSettingsTests
         Assert.IsTrue(settingsIndex > 0 && settingsIndex < providerIndex, "Reset discovery must run before provider registration.");
         CollectionAssert.AreEqual(new[] { LiveEnvironment.NamesQuery }, az.SettingsListQueries.ToList());
 
-        // App step reuses discovered spellings and never queries appsettings list again.
+        // App step receives options built by SetupCommand, reuses discovered spellings, and never reads again.
         az.Fault = "settings-denied";
+        var appOptions = SetupCommand.BuildAppDeploymentOptions(
+            "acme", "test", DefaultResourceGroup, configuration: null, dnsWait: null, resourceNamePostfix: null, useBuiltInCatalog: true, prechecked);
         var service = new AppDeploymentService(az, new StubArtifacts(), platformPackage: null);
-        await service.DeployAsync(Options with { UseBuiltInCatalog = true, PrecheckedCatalog = prechecked }, CancellationToken.None);
+        await service.DeployAsync(appOptions with { Target = AppDeploymentTarget.WebApp }, CancellationToken.None);
 
         Assert.AreEqual(1, az.Calls.Count(c => c.Contains("appsettings list", StringComparison.Ordinal)));
         var deleteArgs = Assert.ContainsSingle(cmd => cmd is ["webapp", "config", "appsettings", "delete", ..], az.Commands);
@@ -615,20 +622,50 @@ public sealed class PlatformAppSettingsTests
             Settings = [("NimBus__PlatformType", "Acme.Contracts.AcmePlatform")],
         };
 
-        var prechecked = await RunSetupPreflightAsync(az, hasCustomCatalog: true);
-
-        Assert.IsNull(prechecked);
-        Assert.DoesNotContain(call => call.Contains("appsettings list", StringComparison.Ordinal), az.Calls);
-        Assert.Contains(call => call.StartsWith("provider list", StringComparison.Ordinal), az.Calls);
-
         var assemblyPath = typeof(PlatformAppSettingsTests).Assembly.Location;
-        var platformPackage = PlatformPackage.FromAssembly(assemblyPath, nameof(PublicLoaderTestPlatform));
-        var service = new AppDeploymentService(az, new StubArtifacts(createValidZip: true), platformPackage);
-        await service.DeployAsync(Options, CancellationToken.None);
+        var cacheRoot = Path.Combine(Path.GetTempPath(), "NimBusTests", $"pkg-{Guid.NewGuid():N}");
+        try
+        {
+            PlatformPackage platformPackage;
+            if (source == "package")
+            {
+                var nupkg = PlatformPackageTests.BuildPackage("net10.0", assemblyPath);
+                using var http = new HttpClient(new PlatformPackageTests.StubHandler(nupkg));
+                platformPackage = await PlatformPackage.ResolveAsync(
+                    http,
+                    "Acme.Contracts@1.4.0",
+                    "https://feed.example",
+                    nameof(PublicLoaderTestPlatform),
+                    CancellationToken.None,
+                    cacheRoot);
+            }
+            else
+            {
+                platformPackage = PlatformPackage.FromAssembly(assemblyPath, nameof(PublicLoaderTestPlatform));
+            }
 
-        Assert.DoesNotContain(call => call.Contains("appsettings list", StringComparison.Ordinal), az.Calls);
-        Assert.Contains(call => call.Contains("appsettings set", StringComparison.Ordinal), az.Calls);
-        Assert.IsNotNull(source);
+            var prechecked = await RunSetupPreflightAsync(az, hasCustomCatalog: platformPackage is not null);
+
+            Assert.IsNull(prechecked);
+            Assert.DoesNotContain(call => call.Contains("appsettings list", StringComparison.Ordinal), az.Calls);
+            Assert.Contains(call => call.StartsWith("provider list", StringComparison.Ordinal), az.Calls);
+
+            var appOptions = SetupCommand.BuildAppDeploymentOptions(
+                "acme", "test", DefaultResourceGroup, configuration: null, dnsWait: null, resourceNamePostfix: null, useBuiltInCatalog: false, prechecked);
+            var service = new AppDeploymentService(az, new StubArtifacts(createValidZip: true), platformPackage);
+            await service.DeployAsync(appOptions with { Target = AppDeploymentTarget.WebApp }, CancellationToken.None);
+
+            Assert.DoesNotContain(call => call.Contains("appsettings list", StringComparison.Ordinal), az.Calls);
+            var setCall = Assert.ContainsSingle(call => call.Contains("appsettings set", StringComparison.Ordinal), az.Calls);
+            Assert.Contains($"NimBus__PlatformType={typeof(PublicLoaderTestPlatform).FullName}", setCall, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (Directory.Exists(cacheRoot))
+            {
+                try { Directory.Delete(cacheRoot, recursive: true); } catch (IOException) { /* best effort */ }
+            }
+        }
     }
 
     [TestMethod]
@@ -938,10 +975,14 @@ public sealed class PlatformAppSettingsTests
                 };
             }
 
-            // Filtered value query
+            // Filtered value query: include valid blank JSON alongside exit code 1 so removing the
+            // Succeeded check would parse blank values and wrongly allow deployment.
             if (Fault == "value-fail")
             {
-                return new ProcessResult(1, string.Empty, "ERROR: (TooManyRequests) throttled");
+                return new ProcessResult(
+                    1,
+                    """[{"name":"NimBus__PlatformType","value":""},{"name":"NimBus__PlatformAssembly","value":""}]""",
+                    "ERROR: (TooManyRequests) throttled");
             }
 
             return Fault switch

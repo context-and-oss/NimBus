@@ -307,15 +307,15 @@ internal static class SetupCommand
                     EnvironmentSetting: setupEnvironmentSetting);
 
                 var topologyOptions = new TopologyOptions(effectiveSolutionId!, effectiveEnvironment!, effectiveResourceGroup!, setupNetworkOptions.ServiceBusNamespaceName, setupDnsWait, resourceNamePostfix.Value());
-                var appOptions = new AppDeploymentOptions(
+                var appOptions = BuildAppDeploymentOptions(
                     effectiveSolutionId!,
                     effectiveEnvironment!,
                     effectiveResourceGroup!,
-                    configuration.HasValue() ? configuration.Value()! : "Release",
-                    DnsWait: setupDnsWait,
-                    ResourceNamePostfix: resourceNamePostfix.Value(),
-                    UseBuiltInCatalog: setupUseBuiltInCatalog.HasValue(),
-                    PrecheckedCatalog: precheckedCatalog);
+                    configuration.HasValue() ? configuration.Value() : null,
+                    setupDnsWait,
+                    resourceNamePostfix.Value(),
+                    setupUseBuiltInCatalog.HasValue(),
+                    precheckedCatalog);
 
                 await infra.ApplyAsync(infraOptions, cancellationToken).ConfigureAwait(false);
                 await topology.ApplyAsync(topologyOptions, cancellationToken).ConfigureAwait(false);
@@ -359,6 +359,25 @@ internal static class SetupCommand
             });
         });
     }
+
+    internal static AppDeploymentOptions BuildAppDeploymentOptions(
+        string solutionId,
+        string environment,
+        string resourceGroupName,
+        string? configuration,
+        TimeSpan? dnsWait,
+        string? resourceNamePostfix,
+        bool useBuiltInCatalog,
+        PrecheckedPlatformCatalog? precheckedCatalog) =>
+        new(
+            solutionId,
+            environment,
+            resourceGroupName,
+            !string.IsNullOrWhiteSpace(configuration) ? configuration : "Release",
+            DnsWait: dnsWait,
+            ResourceNamePostfix: resourceNamePostfix,
+            UseBuiltInCatalog: useBuiltInCatalog,
+            PrecheckedCatalog: precheckedCatalog);
 
     internal static async Task<PrecheckedPlatformCatalog?> EnsureCatalogAndProvidersAsync(
         IAzureCliRunner az,
