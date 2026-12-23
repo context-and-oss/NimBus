@@ -835,6 +835,24 @@ public class ErrorTextRedactionTests
             redaction.Redact(messages, (await store.GetEventHistory(FailedId)).ToList());
             return messages.Select(m => m.ErrorContent.ErrorText);
         },
+        ["hand-off reasons of events"] = async (redaction, store) =>
+        {
+            var events = Rows(NewHandedOffEvent);
+            await redaction.RedactAsync(events, store);
+            return events.Select(e => e.HandoffReason);
+        },
+        ["hand-off reasons of messages"] = async (redaction, store) =>
+        {
+            var messages = Rows(NewHandedOffMessage);
+            await redaction.RedactAsync(messages, store);
+            return messages.Select(m => m.HandoffReason);
+        },
+        ["hand-off reasons of a read history"] = async (redaction, store) =>
+        {
+            var messages = Rows(NewHandedOffMessage);
+            redaction.Redact(messages, (await store.GetEventHistory(FailedId)).ToList());
+            return messages.Select(m => m.HandoffReason);
+        },
         ["log lines"] = async (redaction, store) =>
         {
             var lines = Rows(() => new Api.EventLogEntry { Text = ErrorText });
@@ -869,6 +887,41 @@ public class ErrorTextRedactionTests
             Assert.AreEqual("Patient *** has no address", texts[0]);
             Assert.AreEqual(ErrorTextScrubber.UnverifiedMarker, texts[^1]);
         }
+    }
+
+    private static Api.Event NewHandedOffEvent() => new()
+    {
+        EndpointId = Endpoint, EventId = FailedId, EventTypeId = nameof(PatientRegistered), HandoffReason = ErrorText,
+    };
+
+    private static Api.Message NewHandedOffMessage() => new()
+    {
+        EndpointId = Endpoint, EventId = FailedId, EventTypeId = nameof(PatientRegistered), HandoffReason = ErrorText,
+    };
+
+    // The reasons alone use up the time, and the only error text is in the last row.
+    [TestMethod]
+    [DataRow("events")]
+    [DataRow("messages")]
+    [DataRow("messages of a read history")]
+    public async Task An_error_text_is_scrubbed_before_the_hand_off_reasons_use_up_the_time_of_a_call(string rows)
+    {
+        var store = new HistoryStore();
+        await store.StoreMessage(Harness.Message(FailedId, "request", Msg.MessageType.EventRequest, DateTime.UtcNow.AddMinutes(-5), null, PayloadJson));
+        var redaction = new PayloadRedaction(new EventJsonMasker(new CrmPlatform()), clock: ReadClock.Stepping());
+        var events = Rows(NewHandedOffEvent);
+        events[^1].Reason = ErrorText;
+        var messages = Rows(NewHandedOffMessage);
+        messages[^1].ErrorContent = new Api.MessageErrorContent { ErrorText = ErrorText };
+
+        if (rows == "events") await redaction.RedactAsync(events, store);
+        else if (rows == "messages") await redaction.RedactAsync(messages, store);
+        else redaction.Redact(messages, (await store.GetEventHistory(FailedId)).ToList());
+
+        var reasons = (rows == "events" ? events.Select(e => e.HandoffReason) : messages.Select(m => m.HandoffReason)).ToList();
+        Assert.AreEqual("Patient *** has no address", rows == "events" ? events[^1].Reason : messages[^1].ErrorContent.ErrorText);
+        Assert.AreEqual("Patient *** has no address", reasons[0]);
+        Assert.AreEqual(ErrorTextScrubber.UnverifiedMarker, reasons[^1]);
     }
 
     // The limit counts time, not work: a pattern's first use on a busy host needs a good part of a second.
