@@ -54,11 +54,17 @@ const HEAD_CELLS: ITableHeadCell[] = [
   },
 ];
 
+type Status = EndpointStatusCountSummary & {
+  // The page could not get an answer for this endpoint. Not set when the server
+  // itself answered that the counts are unavailable.
+  unanswered?: boolean;
+};
+
 type State = {
   endpointIds: string[];
-  // Loaded endpoint statuses keyed by endpoint id. Acts as an accumulating
-  // cache so checking/unchecking never refetches a status we already hold.
-  statusById: Record<string, EndpointStatusCountSummary>;
+  // Endpoint statuses keyed by endpoint id. A shown endpoint without one is loading.
+  // Hidden endpoints keep theirs, but it is dropped when they are shown again.
+  statusById: Record<string, Status>;
   loading: boolean;
   // Neither the statuses nor the endpoint catalog could be read.
   loadFailed: boolean;
@@ -76,24 +82,22 @@ type Action =
       type: "initialLoaded";
       endpointIds: string[];
       checked: string[];
-      endpoints: EndpointStatusCountSummary[];
+      endpoints: Status[];
     }
   | { type: "loadFailed" }
   | { type: "retryLoad" }
-  | {
-      type: "checkedUpdated";
-      checked: string[];
-      endpoints: EndpointStatusCountSummary[];
-    }
-  | { type: "endpointRefreshed"; endpoint: EndpointStatusCountSummary }
+  // `asked` are the endpoints whose counts are being read again.
+  | { type: "checkedUpdated"; checked: string[]; asked: string[] }
+  | { type: "countsRead"; endpoints: Status[] }
+  | { type: "readFailed"; endpointId: string }
   | { type: "firingLoaded"; firing: string[] }
   | { type: "setLoading"; loading: boolean };
 
 // Immutably merge freshly fetched statuses into an existing id->status map.
 function mergeStatuses(
-  existing: Record<string, EndpointStatusCountSummary>,
-  endpoints: EndpointStatusCountSummary[],
-): Record<string, EndpointStatusCountSummary> {
+  existing: Record<string, Status>,
+  endpoints: Status[],
+): Record<string, Status> {
   if (endpoints.length === 0) {
     return existing;
   }
@@ -127,23 +131,42 @@ function reducer(state: State, action: Action): State {
         firingLoaded: false,
         loadAttempt: state.loadAttempt + 1,
       };
-    case "checkedUpdated":
+    case "checkedUpdated": {
+      const statusById = { ...state.statusById };
+      for (const id of action.asked) {
+        delete statusById[id];
+      }
+      return { ...state, checked: action.checked, statusById };
+    }
+    case "countsRead":
       return {
         ...state,
-        checked: action.checked,
         statusById: mergeStatuses(state.statusById, action.endpoints),
       };
-    case "endpointRefreshed":
-      return {
-        ...state,
-        statusById: mergeStatuses(state.statusById, [action.endpoint]),
-        loading: false,
-      };
+    case "readFailed":
+      // Counts already on screen stay; a loading endpoint must not load forever.
+      return action.endpointId in state.statusById
+        ? state
+        : {
+            ...state,
+            statusById: mergeStatuses(state.statusById, [
+              unavailableStatus(action.endpointId),
+            ]),
+          };
     case "firingLoaded":
       return { ...state, firing: action.firing, firingLoaded: true };
     case "setLoading":
       return { ...state, loading: action.loading };
   }
+}
+
+// No ticked boxes means "show all"; otherwise only the ticked ones are shown.
+function shownIds(checked: string[], endpointIds: string[]): string[] {
+  return checked.length > 0 ? checked : endpointIds;
+}
+
+function unavailableStatus(endpointId: string): Status {
+  return { endpointId, storageStatus: "unavailable", unanswered: true };
 }
 
 function readLegacyFilterCookie(): string | null {
@@ -236,24 +259,17 @@ async function postStatusCounts(
   );
 }
 
-// The all-endpoints request fails as a whole when one endpoint's counts cannot
-// be read, so ask for the selected endpoints on their own before calling them
-// unavailable. Endpoints outside the selection get no row here.
-async function readSelectedCounts(
-  endpointIds: string[],
-  selected: string[],
-): Promise<EndpointStatusCountSummary[]> {
-  if (selected.length > 0) {
-    try {
-      return await postStatusCounts(selected);
-    } catch {
-      // Fall through to the unavailable rows.
-    }
+// One status per id, in the same order, and never a rejection: an endpoint without
+// an answer is unavailable. An omission can be temporary.
+async function readCounts(endpointIds: string[]): Promise<Status[]> {
+  let answer: EndpointStatusCountSummary[];
+  try {
+    answer = await postStatusCounts(endpointIds);
+  } catch {
+    answer = [];
   }
-  return (selected.length > 0 ? selected : endpointIds).map((id) => ({
-    endpointId: id,
-    storageStatus: "unavailable",
-  }));
+  const byId = new Map(answer.map((e) => [e.endpointId, e]));
+  return endpointIds.map((id) => byId.get(id) ?? unavailableStatus(id));
 }
 
 function mapStatusToIcon(status: EndpointStatus): React.JSX.Element {
@@ -262,6 +278,30 @@ function mapStatusToIcon(status: EndpointStatus): React.JSX.Element {
       <EndpointStatusIcon status={status} />
     </Tooltip>
   );
+}
+
+type Cell = { value: React.ReactNode; searchValue: string | number };
+
+const EMPTY_CELL: Cell = { value: "", searchValue: "" };
+
+const LOADING_CELL: Cell = {
+  value: (
+    <span className="text-muted-foreground">
+      <span aria-hidden="true">…</span>
+      <span className="sr-only">Loading</span>
+    </span>
+  ),
+  searchValue: "",
+};
+
+// Never a zero for counts nobody has read.
+function countCell(status: Status | undefined, count: number): Cell {
+  if (!status) {
+    return LOADING_CELL;
+  }
+  return status.storageStatus === "unavailable"
+    ? { value: "—", searchValue: "" }
+    : { value: count, searchValue: count };
 }
 
 function createInitialState(): State {
@@ -302,6 +342,7 @@ function createInitialState(): State {
 export default function EndpointsList() {
   const [state, dispatch] = useReducer(reducer, undefined, createInitialState);
   const stateRef = useRef<State>(state);
+  const newestReadRef = useRef(new Map<string, symbol>());
 
   useEffect(() => {
     stateRef.current = state;
@@ -342,7 +383,7 @@ export default function EndpointsList() {
       const persisted = readPersistedFilter();
 
       let resolvedIds: string[];
-      let endpoints: EndpointStatusCountSummary[] | null = null;
+      let endpoints: Status[] | null = null;
       try {
         // Shares the single-flight GET /api/v1/endpoint/status/count request
         // with the Sidebar and bootstrap prefetch — no GET /endpoints -> POST
@@ -376,7 +417,13 @@ export default function EndpointsList() {
       const known = new Set(resolvedIds);
       const validChecked = persisted.filter((id) => known.has(id));
 
-      endpoints ??= await readSelectedCounts(resolvedIds, validChecked);
+      // The all-endpoints request fails as a whole when one endpoint's counts
+      // cannot be read, so ask for the selected endpoints on their own before
+      // calling them unavailable.
+      endpoints ??=
+        validChecked.length > 0
+          ? await readCounts(validChecked)
+          : resolvedIds.map(unavailableStatus);
       if (cancelled) {
         return;
       }
@@ -396,39 +443,67 @@ export default function EndpointsList() {
     };
   }, [state.loadAttempt]);
 
-  const handleCheck = useCallback(
-    async (endpointId: string, newState: boolean) => {
-      const current = stateRef.current;
-      // Build the next checked set immutably — never mutate state in place.
-      const nextChecked = newState
-        ? current.checked.includes(endpointId)
-          ? current.checked
-          : [...current.checked, endpointId]
-        : current.checked.filter((id) => id !== endpointId);
+  // Registers a request for these endpoints as the newest one. The returned check
+  // tells whether it still is: only the newest answer for an endpoint counts.
+  const startRead = useCallback((endpointIds: string[]) => {
+    const read = Symbol("read");
+    for (const id of endpointIds) {
+      newestReadRef.current.set(id, read);
+    }
+    return (id: string): boolean => newestReadRef.current.get(id) === read;
+  }, []);
 
-      // No ticked boxes means "show all"; otherwise show only the ticked ones.
-      // Fetch only the statuses we don't already have cached — unchecking never
-      // discards or refetches statuses that are still on screen.
-      const visibleIds =
-        nextChecked.length > 0 ? nextChecked : current.endpointIds;
-      const missing = visibleIds.filter((id) => !(id in current.statusById));
-      let fetched: EndpointStatusCountSummary[] = [];
-      if (missing.length > 0) {
-        fetched = await postStatusCounts(missing);
+  const readAgain = useCallback(
+    async (endpointIds: string[]): Promise<void> => {
+      if (endpointIds.length === 0) {
+        return;
       }
+      const isNewest = startRead(endpointIds);
+      const statuses = await readCounts(endpointIds);
+      dispatch({
+        type: "countsRead",
+        endpoints: statuses.filter((_, i) => isNewest(endpointIds[i])),
+      });
+    },
+    [startRead],
+  );
+
+  const handleCheck = useCallback(
+    (endpointId: string, newState: boolean): void => {
+      const { checked, endpointIds, statusById } = stateRef.current;
+      // Build the next checked set immutably — never mutate state in place.
+      const others = checked.filter((id) => id !== endpointId);
+      const nextChecked = newState ? [...others, endpointId] : others;
 
       // Saved ids this page does not know are not the user's to untick here, so
       // they stay saved. Removing the last tick means "show all" and clears them too.
-      const known = new Set(current.endpointIds);
+      const known = new Set(endpointIds);
       const unknown = readPersistedFilter().filter((id) => !known.has(id));
       persistFilter(nextChecked.length > 0 ? [...nextChecked, ...unknown] : []);
-      dispatch({
+
+      // The counts held for a hidden endpoint are as old as the page, and nothing
+      // on screen says so: read them again when it is shown. A click also retries
+      // the endpoints on screen that got no answer, in a request of their own,
+      // because one endpoint that cannot be read fails the whole request.
+      const before = new Set(shownIds(checked, endpointIds));
+      const shown = shownIds(nextChecked, endpointIds);
+      const revealed = shown.filter((id) => !before.has(id));
+      const unanswered = shown.filter(
+        (id) => before.has(id) && statusById[id]?.unanswered,
+      );
+
+      const action: Action = {
         type: "checkedUpdated",
         checked: nextChecked,
-        endpoints: fetched,
-      });
+        asked: [...revealed, ...unanswered],
+      };
+      // A second click may come before React renders this one.
+      stateRef.current = reducer(stateRef.current, action);
+      dispatch(action);
+      void readAgain(revealed);
+      void readAgain(unanswered);
     },
-    [],
+    [readAgain],
   );
 
   const stopLoading = useCallback((): void => {
@@ -439,37 +514,54 @@ export default function EndpointsList() {
     dispatch({ type: "setLoading", loading: true });
   }, []);
 
-  const refreshEndpoint = useCallback(async (endpointId: string) => {
-    const endpoint = await fetchJson<EndpointStatusCountSummary>(
-      `/api/v1/endpoint/${encodeURIComponent(endpointId)}/status/count`,
-    );
-    updateCachedEndpointStatusCount(endpoint);
-    dispatch({ type: "endpointRefreshed", endpoint });
-  }, []);
+  const refreshEndpoint = useCallback(
+    async (endpointId: string) => {
+      const isNewest = startRead([endpointId]);
+      try {
+        const answer = await fetchJson<EndpointStatusCountSummary | null>(
+          `/api/v1/endpoint/${encodeURIComponent(endpointId)}/status/count`,
+        );
+        if (!answer) {
+          throw new TypeError("The answer is empty");
+        }
+        if (isNewest(endpointId)) {
+          const endpoint = { ...answer, endpointId };
+          updateCachedEndpointStatusCount(endpoint);
+          dispatch({ type: "countsRead", endpoints: [endpoint] });
+        }
+      } catch (error) {
+        // A newer request reports on this endpoint itself.
+        if (isNewest(endpointId)) {
+          dispatch({ type: "readFailed", endpointId });
+          throw error;
+        }
+      } finally {
+        stopLoading();
+      }
+    },
+    [startRead, stopLoading],
+  );
 
   const tableData = useMemo<ITableRow[]>(() => {
-    // Derive the visible rows from the status cache: the checked endpoints, or
-    // the whole list when nothing is checked. Rows are re-sorted by the table.
-    const visibleIds =
-      state.checked.length > 0 ? state.checked : state.endpointIds;
+    // Derive the visible rows from the statuses: the checked endpoints, or the
+    // whole list when nothing is checked. Rows are re-sorted by the table.
+    const shown = new Set(shownIds(state.checked, state.endpointIds));
     const firing = new Set(state.firing);
-    return visibleIds
-      .map((id) => state.statusById[id])
-      .filter(
-        (status): status is EndpointStatusCountSummary => status !== undefined,
-      )
-      .map((endpointStatus) => {
-        const endpointId = endpointStatus.endpointId || "";
-        const failedEventsCount = endpointStatus.failedCount || 0;
-        const deferredEventsCount = endpointStatus.deferredCount || 0;
-        const pendingEventsCount = endpointStatus.pendingCount || 0;
-        const lastUpdated = formatRelativeTime(endpointStatus.eventTime);
-        const endpointStatusValue = getEndpointStatus(endpointStatus);
+    return state.endpointIds
+      .filter((id) => shown.has(id))
+      .map((endpointId) => {
+        // Undefined while the counts are loading.
+        const status = state.statusById[endpointId] as Status | undefined;
+        const failedEventsCount = status?.failedCount || 0;
+        const deferredEventsCount = status?.deferredCount || 0;
+        const pendingEventsCount = status?.pendingCount || 0;
+        const lastUpdated = formatRelativeTime(status?.eventTime);
+        const endpointStatusValue = status && getEndpointStatus(status);
 
         return {
-          id: endpointStatus.endpointId ?? "",
-          route: `/Endpoints/Details/${endpointStatus.endpointId}`,
-          data: new Map([
+          id: endpointId,
+          route: `/Endpoints/Details/${endpointId}`,
+          data: new Map<string, Cell>([
             [
               ITableData.name,
               {
@@ -490,27 +582,9 @@ export default function EndpointsList() {
                 searchValue: endpointId,
               },
             ],
-            [
-              ITableData.failed,
-              {
-                value: failedEventsCount,
-                searchValue: failedEventsCount,
-              },
-            ],
-            [
-              ITableData.deferred,
-              {
-                value: deferredEventsCount,
-                searchValue: deferredEventsCount,
-              },
-            ],
-            [
-              ITableData.pending,
-              {
-                value: pendingEventsCount,
-                searchValue: pendingEventsCount,
-              },
-            ],
+            [ITableData.failed, countCell(status, failedEventsCount)],
+            [ITableData.deferred, countCell(status, deferredEventsCount)],
+            [ITableData.pending, countCell(status, pendingEventsCount)],
             [
               ITableData.lastUpdated,
               {
@@ -520,31 +594,37 @@ export default function EndpointsList() {
             ],
             [
               ITableData.status,
-              {
-                value: mapStatusToIcon(endpointStatusValue),
-                searchValue: endpointStatusValue.toString(),
-              },
+              endpointStatusValue
+                ? {
+                    value: mapStatusToIcon(endpointStatusValue),
+                    searchValue: endpointStatusValue.toString(),
+                  }
+                : EMPTY_CELL,
             ],
             [
               ITableData.actions,
-              {
-                value: (
-                  <EndpointRowActions
-                    endpointId={endpointId}
-                    subscriptionStatus={endpointStatus.subscriptionStatus ?? undefined}
-                    failed={failedEventsCount}
-                    deferred={deferredEventsCount}
-                    pending={pendingEventsCount}
-                    storageAvailable={
-                      endpointStatus.storageStatus !== "unavailable"
-                    }
-                    refreshEndpoint={refreshEndpoint}
-                    startLoading={startLoading}
-                    stopLoading={stopLoading}
-                  />
-                ),
-                searchValue: "Actions",
-              },
+              status
+                ? {
+                    value: (
+                      <EndpointRowActions
+                        endpointId={endpointId}
+                        subscriptionStatus={
+                          status.subscriptionStatus ?? undefined
+                        }
+                        failed={failedEventsCount}
+                        deferred={deferredEventsCount}
+                        pending={pendingEventsCount}
+                        storageAvailable={
+                          status.storageStatus !== "unavailable"
+                        }
+                        refreshEndpoint={refreshEndpoint}
+                        startLoading={startLoading}
+                        stopLoading={stopLoading}
+                      />
+                    ),
+                    searchValue: "Actions",
+                  }
+                : EMPTY_CELL,
             ],
           ]),
         };

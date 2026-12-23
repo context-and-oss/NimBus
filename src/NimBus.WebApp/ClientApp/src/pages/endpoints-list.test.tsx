@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   catalogFails: { current: false },
   postFails: { current: false },
   postFailedCount: { current: 0 },
+  postLeavesOut: { current: [] as string[] },
   catalog: { current: [] as string[] },
   statusCountCalls: vi.fn(),
   postStatusCountCalls: vi.fn(),
@@ -79,6 +80,7 @@ beforeEach(() => {
   mocks.catalogFails.current = false;
   mocks.postFails.current = false;
   mocks.postFailedCount.current = 0;
+  mocks.postLeavesOut.current = [];
   mocks.catalog.current = ["ep1", "ep2", "ep3"];
   mocks.statusCounts.current = ["ep1", "ep2", "ep3"].map((id) => ({
     endpointId: id,
@@ -112,12 +114,14 @@ beforeEach(() => {
       return Promise.resolve(
         new Response(
           JSON.stringify(
-            ids.map((id) => ({
-              endpointId: id,
-              failedCount: mocks.postFailedCount.current,
-              deferredCount: 0,
-              pendingCount: 0,
-            })),
+            ids
+              .filter((id) => !mocks.postLeavesOut.current.includes(id))
+              .map((id) => ({
+                endpointId: id,
+                failedCount: mocks.postFailedCount.current,
+                deferredCount: 0,
+                pendingCount: 0,
+              })),
           ),
           { status: 200, headers: { "Content-Type": "application/json" } },
         ),
@@ -173,7 +177,7 @@ describe("EndpointsList", () => {
     }
   });
 
-  it("loads all statuses in one shared request and toggles checkboxes without extra fetches or in-place mutation", async () => {
+  it("loads all statuses in one shared request and asks again only for the endpoints a tick reveals, without in-place mutation", async () => {
     await mount();
 
     // One shared GET /api/v1/endpoint/status/count feeds all endpoints; no extra POST waterfall.
@@ -182,31 +186,35 @@ describe("EndpointsList", () => {
     expect(rowIds()).toEqual(["ep1"]);
     expect(captured.checked).toEqual(["ep1"]);
 
-    // Check ep2: already in cache from the initial single-flight load, no extra fetch,
-    // and both the checked list and rows array are fresh references.
+    // Check ep2: hidden until now, so its counts are as old as the page. One request for
+    // ep2 alone, and both the checked list and rows array are fresh references.
     const checkedBeforeCheck = captured.checked;
     const rowsBeforeCheck = captured.rows;
     await act(async () => {
       await captured.onCheck!("ep2", true);
     });
-    expect(mocks.postStatusCountCalls).not.toHaveBeenCalled();
+    expect(mocks.postStatusCountCalls.mock.calls).toEqual([[["ep2"]]]);
     expect(rowIds()).toEqual(["ep1", "ep2"]);
     expect(captured.checked).not.toBe(checkedBeforeCheck);
     expect(captured.rows).not.toBe(rowsBeforeCheck);
     expect(checkedBeforeCheck).toEqual(["ep1"]);
     expect((rowsBeforeCheck ?? []).map((r) => r.id)).toEqual(["ep1"]);
 
-    // Check ep3, then uncheck ep3: still zero refetches and immutable state updates.
+    // Check ep3: one request for ep3. Uncheck ep3: nothing new is shown, so no request.
     await act(async () => {
       await captured.onCheck!("ep3", true);
     });
     expect(rowIds()).toEqual(["ep1", "ep2", "ep3"]);
+    expect(mocks.postStatusCountCalls.mock.calls).toEqual([
+      [["ep2"]],
+      [["ep3"]],
+    ]);
 
     const checkedBeforeUncheck = captured.checked;
     await act(async () => {
       await captured.onCheck!("ep3", false);
     });
-    expect(mocks.postStatusCountCalls).not.toHaveBeenCalled();
+    expect(mocks.postStatusCountCalls).toHaveBeenCalledTimes(2);
     expect(rowIds()).toEqual(["ep1", "ep2"]);
     expect(captured.checked).toEqual(["ep1", "ep2"]);
     expect(captured.checked).not.toBe(checkedBeforeUncheck);
@@ -240,6 +248,18 @@ describe("EndpointsList filter persistence", () => {
     });
 
     expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep1,ep2");
+  });
+
+  it("keeps both of two ticks that arrive before the page renders again", async () => {
+    await mount();
+
+    await act(async () => {
+      void captured.onCheck!("ep2", true);
+      void captured.onCheck!("ep3", true);
+    });
+
+    expect(captured.checked).toEqual(["ep1", "ep2", "ep3"]);
+    expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep1,ep2,ep3");
   });
 
   it("clears the persisted filter when the last box is unticked (show all)", async () => {
@@ -459,10 +479,30 @@ describe("EndpointsList when the endpoints cannot be read", () => {
 
       await mount();
 
+      expect(mocks.postStatusCountCalls.mock.calls).toEqual([[["ep1"]]]);
       expect(screen.queryByRole("alert")).toBeNull();
       expect(rowIds()).toEqual(["ep1"]);
       expect(storageAvailable("ep1")).toBe(false);
       expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep1");
+    });
+
+    it("lists a selected endpoint the answer leaves out as unavailable, and its own checkbox asks again", async () => {
+      mocks.catalog.current = ["ep1"];
+      mocks.postLeavesOut.current = ["ep1"];
+      await mount();
+      expect(rowIds()).toEqual(["ep1"]);
+      expect(storageAvailable("ep1")).toBe(false);
+      expect(failedCount("ep1")).toBe("—");
+      expect(window.localStorage.getItem(FILTER_STORAGE_KEY)).toBe("ep1");
+
+      mocks.postLeavesOut.current = [];
+      mocks.postFailedCount.current = 3;
+      await act(async () => {
+        await captured.onCheck!("ep1", false);
+      });
+
+      expect(mocks.postStatusCountCalls).toHaveBeenCalledTimes(2);
+      expect(failedCount("ep1")).toBe(3);
     });
 
     it("lists every endpoint as unavailable without a saved filter", async () => {
