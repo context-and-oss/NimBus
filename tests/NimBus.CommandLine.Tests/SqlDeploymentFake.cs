@@ -98,6 +98,9 @@ internal sealed class SqlDeploymentFake
 
     public string AccessToken { get; set; }
 
+    /// <summary>The WebApp's Environment app setting. Null: the site does not exist yet.</summary>
+    public string? WebAppEnvironment { get; set; }
+
     public Func<IReadOnlyList<string>, bool>? FailWhen { get; set; }
 
     /// <summary>Throws at the first command it matches, before the command takes effect.</summary>
@@ -325,6 +328,16 @@ internal sealed class SqlDeploymentFake
                     },
                 })
                 : "[]";
+        }
+
+        if (WebAppEnvironment is not null && arguments is ["webapp", "list", ..])
+        {
+            return JsonSerializer.Serialize(new[] { new { name = WebApp } });
+        }
+
+        if (WebAppEnvironment is not null && arguments is ["webapp", "config", "appsettings", "list", ..])
+        {
+            return JsonSerializer.Serialize(new[] { new { name = "Environment", value = WebAppEnvironment } });
         }
 
         if (Has(arguments, "ad-only-auth", "get"))

@@ -2,6 +2,14 @@ import { defaultMonitorAlertThresholds } from 'templates/monitorThresholds.bicep
 
 param solutionId string
 param environment string = 'dev'
+
+// Value of the WebApp's Environment app setting, when it differs from the environment in the
+// resource names. The alert default and the development diagnostics follow it; names and the
+// plan size do not. Empty means environment. Pass the same value to deploy.webapp.bicep on every
+// deployment: neither template remembers it.
+@maxLength(64)
+param environmentSetting string = ''
+
 // Region for new resources. Defaults to the resource group's region; existing resources
 // keep theirs through the per-resource overrides below.
 param locationParam string = resourceGroup().location
@@ -102,7 +110,8 @@ param sqlServerName string = ''
 param resolverPlan string = 'FlexConsumption'
 
 // SKU for the management App Service Plan hosting the WebApp. Empty means
-// "environment default": B1 for dev/development, S1 otherwise.
+// "environment default": B1 when environment is dev/development, S1 otherwise.
+// environmentSetting does not change it.
 param managementPlanSku string = ''
 
 // Resolver Service Bus session concurrency per instance. Applied as a
@@ -302,7 +311,7 @@ param appInsightsExists bool = false
 param appInsightsWorkspaceId string = ''
 
 // Platform alerts (production hardening part 2). 'on' creates the Azure Monitor alert rules;
-// empty means on unless the environment is dev or development. Rules notify
+// empty means on unless environmentSetting is dev or development. Rules notify
 // monitorActionGroupId, or a simple action group that mails monitorAlertEmail; with neither
 // they fire without notifying anyone. Thresholds default to defaultMonitorAlertThresholds
 // (templates/monitorThresholds.bicep, documented in docs/slos.md); monitorAlertThresholds
@@ -416,13 +425,20 @@ var alertActionGroupIds = !empty(monitorActionGroupId)
   ? [monitorActionGroupId]
   : empty(monitorAlertEmail) ? [] : [resourceId('Microsoft.Insights/actionGroups', actionGroupName)]
 
+var effectiveEnvironmentSetting = empty(trim(environmentSetting)) ? environment : trim(environmentSetting)
 var isDevelopmentEnvironment = contains([
+  'dev'
+  'development'
+], toLower(effectiveEnvironmentSetting))
+
+// The plan size follows the name, so the setting never resizes an existing plan.
+var isDevelopmentName = contains([
   'dev'
   'development'
 ], toLower(environment))
 
 var effectiveManagementPlanSku = empty(managementPlanSku)
-  ? (isDevelopmentEnvironment ? 'B1' : 'S1')
+  ? (isDevelopmentName ? 'B1' : 'S1')
   : managementPlanSku
 
 //##############################################

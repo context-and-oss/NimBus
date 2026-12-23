@@ -98,6 +98,7 @@ internal sealed class InfrastructureDeployer
         // Legacy naming options fail on malformed values before login too.
         _ = ResourceNaming.NormalizePostfix(options.ResourceNamePostFix);
         _ = ResourceNaming.NormalizeFuncStorageAccountName(options.FuncStorageAccountName);
+        var explicitEnvironmentSetting = EnvironmentSetting.ParseOption(options.EnvironmentSetting);
 
         await _az.EnsureLoggedInAsync(cancellationToken).ConfigureAwait(false);
 
@@ -144,6 +145,25 @@ internal sealed class InfrastructureDeployer
         {
             ResourceNaming.GuardAgainstParallelDeployment(names, existingLocations.Keys, options.ResourceGroupName);
         }
+
+        // Resolved once, before anything is recorded or deployed, and reused by every deployment
+        // of this run, so both templates and both SQL passes agree on it.
+        var liveEnvironment = await LiveEnvironment.ReadAsync(_az, options.ResourceGroupName, names.WebAppName, cancellationToken).ConfigureAwait(false);
+        var environmentSetting = EnvironmentSetting.Resolve(
+            explicitEnvironmentSetting,
+            names.Environment,
+            liveEnvironment,
+            new EnvironmentAlertImpact(
+                options.Monitor?.Alerts,
+                Notifies: options.Monitor?.ActionGroupId is not null || options.Monitor?.AlertEmail is not null,
+                ExternalSql: options.StorageProvider == StorageProviderChoice.SqlServer && options.SqlMode == SqlProvisioningMode.External));
+        foreach (var line in environmentSetting.Report)
+        {
+            CliOutput.WriteLine(line);
+        }
+
+        // The template preserves settings of an existing site only when it is told of one.
+        var webAppExists = liveEnvironment.SiteExists == true || existingLocations.ContainsKey(names.WebAppName);
         var existingPlans = await DiscoverExistingPlansAsync(options.ResourceGroupName, cancellationToken).ConfigureAwait(false);
 
         // An existing deployment pins its plan choices (like the location pins):
@@ -397,7 +417,7 @@ internal sealed class InfrastructureDeployer
             }
 
             CliOutput.WriteLine("Deploying core infrastructure...");
-            await DeployCoreInfrastructureAsync(options, names, resolverPlan, managementPlanSku, existingLocations, serviceBus, privateNetwork, funcStorage, monitor, sql, sqlAppAuth, cancellationToken).ConfigureAwait(false);
+            await DeployCoreInfrastructureAsync(options, names, environmentSetting, resolverPlan, managementPlanSku, existingLocations, serviceBus, privateNetwork, funcStorage, monitor, sql, sqlAppAuth, cancellationToken).ConfigureAwait(false);
 
             // The template stops declaring the allow-all-Azure rule once a server is private, but
             // an incremental deployment does not delete it.
@@ -412,6 +432,8 @@ internal sealed class InfrastructureDeployer
             await DeployWebAppInfrastructureAsync(
                 options,
                 names,
+                environmentSetting,
+                webAppExists,
                 webAppInputs,
                 ResolveSqlConnectionString(options, names, sqlAppAuth),
                 PlanSelection.SupportsAlwaysOn(managementPlanSku),
@@ -853,6 +875,7 @@ internal sealed class InfrastructureDeployer
     private async Task DeployCoreInfrastructureAsync(
         InfrastructureOptions options,
         DeploymentNames names,
+        EnvironmentSetting environmentSetting,
         ResolverPlanChoice resolverPlan,
         string managementPlanSku,
         Dictionary<string, string> existingLocations,
@@ -882,6 +905,7 @@ internal sealed class InfrastructureDeployer
             $"resolverPlan={resolverPlanParam}",
             $"managementPlanSku={managementPlanSku}",
         };
+        AddEnvironmentSettingParameter(arguments, environmentSetting);
 
         // An existing Elastic Premium Resolver keeps the content share its code lives on:
         // WEBSITE_CONTENTSHARE must not change between deployments.
@@ -1118,6 +1142,8 @@ internal sealed class InfrastructureDeployer
     private async Task DeployWebAppInfrastructureAsync(
         InfrastructureOptions options,
         DeploymentNames names,
+        EnvironmentSetting environmentSetting,
+        bool webAppExists,
         WebAppInputs inputs,
         string sqlConnectionString,
         bool alwaysOnEnabled,
@@ -1146,8 +1172,9 @@ internal sealed class InfrastructureDeployer
             // Lets the template read the site's current app settings and preserve the
             // out-of-band ones (AzureAd__*, ServiceBusManagement__*) across the
             // full-replace appSettings deployment.
-            $"webAppExists={(existingLocations.ContainsKey(names.WebAppName) ? "true" : "false")}",
+            $"webAppExists={(webAppExists ? "true" : "false")}",
         };
+        AddEnvironmentSettingParameter(arguments, environmentSetting);
 
         if (!string.IsNullOrWhiteSpace(options.IdentityAdminEmail))
         {
@@ -1613,6 +1640,15 @@ internal sealed class InfrastructureDeployer
         yield return names.WebAppName;
     }
 
+    private static void AddEnvironmentSettingParameter(List<string> arguments, EnvironmentSetting environmentSetting)
+    {
+        // Nothing is passed when the name applies, so those deployments' parameters stay as before.
+        if (environmentSetting.Parameter is { } value)
+        {
+            arguments.Add($"environmentSetting={value}");
+        }
+    }
+
     private static void AddResourceNamePostfixParameter(List<string> arguments, DeploymentNames names)
     {
         // Nothing is passed without a postfix, so those deployments' parameters stay as before.
@@ -1906,7 +1942,7 @@ internal sealed class InfrastructureDeployer
     }
 
     // Template defaults apply to whatever is not passed: 'audit' diagnostics, 30 days retention,
-    // the NimBus workspace, alerts on outside dev with the default thresholds.
+    // the NimBus workspace, alerts on with the default thresholds unless the environment setting is a development one.
     private static void AddMonitorParameters(List<string> arguments, MonitorPlan monitor)
     {
         AddAlertParameters(arguments, monitor.Options);

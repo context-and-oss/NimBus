@@ -233,7 +233,8 @@ internal sealed record InfrastructureOptions(
     bool? CostVisibility = null,
     bool CreateResourceGroup = false,
     bool CreateNetwork = false,
-    string? VnetAddressPrefix = null);
+    string? VnetAddressPrefix = null,
+    string? EnvironmentSetting = null);
 
 internal enum StorageProviderChoice
 {

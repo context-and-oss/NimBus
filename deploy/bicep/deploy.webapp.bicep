@@ -2,6 +2,14 @@ import { defaultMonitorAlertThresholds } from 'templates/monitorThresholds.bicep
 
 param solutionId string
 param environment string = 'dev'
+
+// Value of the WebApp's Environment app setting, when it differs from the environment in the
+// resource names. The alert default and the development diagnostics follow it; names and the
+// plan size do not. Empty means environment. Pass the same value to deploy.core.bicep on every
+// deployment: neither template remembers it.
+@maxLength(64)
+param environmentSetting string = ''
+
 param webAppVersion string
 param appInsightsAppId string
 // Cosmos endpoint is optional now: empty when the active provider is SQL Server.
@@ -148,7 +156,7 @@ param monitorWorkspaceId string = ''
 param appInsightsWorkspaceId string = ''
 
 // Platform alerts (production hardening part 2). 'on' creates the Azure Monitor alert rules;
-// empty means on unless the environment is dev or development. Rules notify
+// empty means on unless environmentSetting is dev or development. Rules notify
 // monitorActionGroupId, or a simple action group that mails monitorAlertEmail; with neither
 // they fire without notifying anyone. Thresholds default to defaultMonitorAlertThresholds
 // (templates/monitorThresholds.bicep, documented in docs/slos.md); monitorAlertThresholds
@@ -259,10 +267,11 @@ var grantsWorkspaceReader = length(componentWorkspaceSegments) == 9
   ? toLower(componentWorkspaceSegments[2]) == toLower(subscription().subscriptionId) && toLower(componentWorkspaceSegments[4]) == toLower(resourceGroup().name)
   : false
 
+var effectiveEnvironmentSetting = empty(trim(environmentSetting)) ? environment : trim(environmentSetting)
 var isDevelopmentEnvironment = contains([
   'dev'
   'development'
-], toLower(environment))
+], toLower(effectiveEnvironmentSetting))
 
 //##############################################
 // Create Web App: Conflict Resolution Web App
@@ -298,7 +307,7 @@ var coreWebAppSettings = [
   }
   {
     name: 'Environment'
-    value: environment
+    value: effectiveEnvironmentSetting
   }
   {
     name: 'AppInsights:ApplicationId'

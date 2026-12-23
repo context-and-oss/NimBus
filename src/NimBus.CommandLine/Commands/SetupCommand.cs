@@ -16,6 +16,7 @@ internal static class SetupCommand
 
             var solutionId = setupCommand.Option("--solution-id <ID>", "Solution identifier used in Azure resource names.", CommandOptionType.SingleValue);
             var environment = setupCommand.Option("--environment <NAME>", "Environment name used in Azure resource names.", CommandOptionType.SingleValue);
+            var environmentSetting = setupCommand.Option(EnvironmentSetting.OptionTemplate, EnvironmentSetting.OptionDescription, CommandOptionType.SingleValue);
             var resourceGroup = setupCommand.Option("--resource-group <NAME>", "Azure resource group name.", CommandOptionType.SingleValue);
             var interactive = setupCommand.Option("-i|--interactive", "Launch the interactive setup wizard even when required options are provided.", CommandOptionType.NoValue);
             var assumeYes = Confirmation.AddYesOption(setupCommand);
@@ -68,6 +69,7 @@ internal static class SetupCommand
             {
                 var az = new AzureCliRunner();
                 var secrets = DeploymentSecrets.Load();
+                var setupEnvironmentSetting = EnvironmentSetting.ParseOption(environmentSetting.Value());
 
                 var missingRequired = !solutionId.HasValue() || !environment.HasValue() || !resourceGroup.HasValue();
                 var runInteractive = interactive.HasValue() || (missingRequired && Confirmation.IsInteractive());
@@ -280,7 +282,8 @@ internal static class SetupCommand
                     CostVisibility: setupCostVisibilityValue,
                     CreateResourceGroup: effectiveCreateRg,
                     CreateNetwork: effectiveCreateNetwork,
-                    VnetAddressPrefix: effectiveVnetPrefix);
+                    VnetAddressPrefix: effectiveVnetPrefix,
+                    EnvironmentSetting: setupEnvironmentSetting);
 
                 var topologyOptions = new TopologyOptions(effectiveSolutionId!, effectiveEnvironment!, effectiveResourceGroup!, setupNetworkOptions.ServiceBusNamespaceName, setupDnsWait, resourceNamePostfix.Value());
                 var appOptions = new AppDeploymentOptions(
