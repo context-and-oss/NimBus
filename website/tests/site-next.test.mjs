@@ -371,6 +371,7 @@ for (const jsEnabled of [true, false]) {
           for (const el of document.querySelectorAll("body *")) {
             if (el.closest(".skip-link") && document.activeElement !== el.closest(".skip-link")) continue;
             if (el.closest("pre, .scroll-x") && !el.matches("pre, .scroll-x")) continue;
+            if (el.matches(".shot-picture img") && getComputedStyle(el.parentElement).overflowX === "hidden") continue;
             const style = getComputedStyle(el);
             if (style.display === "none" || style.visibility === "hidden") continue;
             const rect = el.getBoundingClientRect();

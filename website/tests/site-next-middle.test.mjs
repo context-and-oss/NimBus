@@ -2,7 +2,7 @@
 // From website/ after npm ci and npx playwright install chromium.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { access, readFile, stat } from "node:fs/promises";
+import { access, readdir, readFile, stat } from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -269,6 +269,12 @@ test("middle CSS/JS stay within size budgets and pages.yml triggers PR checks on
 
   const cssLines = (await readFile(cssPath, "utf8")).trimEnd().split(/\r?\n/).length;
   assert.ok(cssLines <= 420, `middle.css should stay concise (<= 420 lines), got ${cssLines}`);
+
+  for (const name of await readdir(path.join(siteNextDir, "css"))) {
+    if (!name.endsWith(".css")) continue;
+    const text = await readFile(path.join(siteNextDir, "css", name), "utf8");
+    assert.equal(/object-view-box/i.test(text), false, `site-next/css/${name} must not use Chromium-only object-view-box`);
+  }
 
   const jsStat = await stat(jsPath);
   assert.ok(jsStat.size <= 5120, `middle.js must stay <= 5 KB, got ${jsStat.size} bytes`);
@@ -657,13 +663,17 @@ test("WebApp screenshots follow themes, show full-pixel keyboard-scrollable ligh
           .filter(c => getComputedStyle(c).display !== "none")
           .map(c => {
             const img = c.querySelector("img");
-            const picRect = c.querySelector("picture").getBoundingClientRect();
+            const pic = c.querySelector("picture");
+            const picRect = pic.getBoundingClientRect();
+            const imgRect = img.getBoundingClientRect();
             const zoomRect = c.querySelector(".shot-zoom").getBoundingClientRect();
             return {
               id: c.getAttribute("data-shot"),
               src: img.currentSrc,
               alt: img.alt,
-              objectViewBox: getComputedStyle(img).objectViewBox,
+              picOverflow: getComputedStyle(pic).overflow,
+              picRect: { left: picRect.left, top: picRect.top, right: picRect.right, bottom: picRect.bottom, width: picRect.width, height: picRect.height },
+              imgRect: { left: imgRect.left, top: imgRect.top, right: imgRect.right, bottom: imgRect.bottom, width: imgRect.width, height: imgRect.height },
               triggerHeight: Math.round(c.querySelector(".shot-trigger").getBoundingClientRect().height),
               zoomBelowPicture: zoomRect.top >= picRect.bottom - 1,
             };
@@ -682,8 +692,17 @@ test("WebApp screenshots follow themes, show full-pixel keyboard-scrollable ligh
       assert.match(phoneInfo.visibleCards[0].src, /event-details-failed-mobile-light\.webp$/);
       assert.match(phoneInfo.visibleCards[1].src, /failed-group-by-error-desktop-light\.webp$/, "phone grouping card must show desktop Group by error image");
       assert.match(phoneInfo.visibleCards[1].alt, /Group by error/i);
-      assert.match(phoneInfo.visibleCards[1].objectViewBox, /^inset\(/, "phone grouping card must zoom into left part of table");
-      assert.equal(phoneInfo.visibleCards[1].zoomBelowPicture, true, "phone grouping Enlarge badge must sit outside the picture so it covers nothing");
+      const grp = phoneInfo.visibleCards[1];
+      assert.equal(grp.picOverflow, "hidden", "phone grouping frame must clip overflow");
+      assert.ok(grp.imgRect.width >= grp.picRect.width * 1.7, `phone grouping img must be >= 1.7x wider than frame (${Math.round(grp.imgRect.width)} vs ${Math.round(grp.picRect.width)})`);
+      // Verify the Group by error table area (left 2%..50%, vertical 70%..94% of the desktop image) sits inside the visible frame.
+      const tableLeft = grp.imgRect.left + grp.imgRect.width * 0.02;
+      const tableRight = grp.imgRect.left + grp.imgRect.width * 0.5;
+      const tableTop = grp.imgRect.top + grp.imgRect.height * 0.7;
+      const tableBottom = grp.imgRect.top + grp.imgRect.height * 0.94;
+      assert.ok(tableLeft >= grp.picRect.left - 2 && tableRight <= grp.picRect.right + 4, "left table columns must sit inside frame horizontally");
+      assert.ok(tableTop >= grp.picRect.top - 2 && tableBottom <= grp.picRect.bottom + 2, "error group rows must sit inside frame vertically");
+      assert.equal(grp.zoomBelowPicture, true, "phone grouping Enlarge badge must sit outside the picture so it covers nothing");
       assert.match(phoneInfo.visibleCards[2].src, /monitor-mobile-light\.webp$/);
       assert.equal(phoneInfo.notesVisible, true, "blocked/recovered notes must show under hero on phone");
       assert.match(phoneInfo.notesText, /Later messages of the same session wait behind it/);
@@ -739,6 +758,7 @@ test("widths 320 to 1440 (default + wide font), full-width phone table + labels,
         for (const sec of sections) {
           for (const el of sec.querySelectorAll("*")) {
             if (el.closest("pre, .scroll-x") && !el.matches("pre, .scroll-x")) continue;
+            if (el.matches(".shot-picture img") && getComputedStyle(el.parentElement).overflowX === "hidden") continue;
             if (el.closest("svg")) continue;
             const s = getComputedStyle(el);
             if (s.display === "none" || s.visibility === "hidden" || el.classList.contains("sr-only")) continue;
