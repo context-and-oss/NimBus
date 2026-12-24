@@ -843,10 +843,10 @@ test("B4 & width-cache: 821-1440px (20px steps), frozen replay steps, and 1420->
     assert.deepEqual(issues, [], `${label} had clipped or overlapping packets: ${JSON.stringify(issues)}`);
   };
 
-  // Sweep 821..1440 in 20px steps plus explicit 906->907 (500px rail) and 1420->1421 (865px rail) crossings.
+  // Sweep 821..1440 in 20px steps plus standard breakpoints and explicit 906->907 (500px rail) and 1420->1421 (865px rail) crossings.
   const sweepWidths = [];
   for (let width = 821; width <= 1440; width += 20) sweepWidths.push(width);
-  sweepWidths.push(906, 907, 1420, 1421, 1440);
+  sweepWidths.push(906, 907, 960, 1024, 1200, 1280, 1420, 1421, 1440);
 
   const { page } = await openPage(t, `${BASE_PREFIX}/`, { viewport: { width: 1280, height: 900 } });
   await page.locator("#btnFail").click();
@@ -875,6 +875,7 @@ test("B4 & width-cache: 821-1440px (20px steps), frozen replay steps, and 1420->
     await page.locator("#btnPause").click();
   }
   await page.waitForFunction(() => document.getElementById("lane-1042")?.getAttribute("data-state") === "recovered", undefined, { timeout: 4000 });
+  await page.locator("#btnPause").click();
   for (const w of sweepWidths) {
     await page.setViewportSize({ width: w, height: 900 });
     await nextFrame(page);
@@ -883,6 +884,7 @@ test("B4 & width-cache: 821-1440px (20px steps), frozen replay steps, and 1420->
 
   // Containment checks for live running messages across desktop and narrow-phone widths.
   await page.locator("#btnReset").click();
+  await page.locator("#btnPause").click();
   for (const w of [1220, 1300, 1220, 336, 390, 336]) {
     await page.setViewportSize({ width: w, height: 900 });
     await nextFrame(page);
