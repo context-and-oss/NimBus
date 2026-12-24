@@ -338,20 +338,102 @@ cannot be written, nothing changes.
 
 ## Legacy Service Bus deferral (removed in v4.0.0)
 
-Before the Deferred subscription existed, NimBus parked blocked messages with the Azure
-Service Bus defer API and recorded their sequence numbers in session state
-(`DeferredSequenceNumbers`), draining them one at a time with a `ContinuationRequest`
-chain. v4.0.0 removed that drain:
+> **Warning:** NimBus 4+ itself has no way to process messages parked with the old Azure
+> Service Bus defer API. Running `nb endpoint purge`, `nb endpoint session delete`, or the
+> WebApp's purge actions completes and discards those messages without running any handler.
 
-- Stored session state still has the `DeferredSequenceNumbers` member. NimBus keeps the
-  numbers when it rewrites the state while handling messages, and so does an edit in
-  **Session state** that leaves the member in. **Reprocess deferred**, a session purge and a
-  reset to empty clear them on purpose. The WebApp counts the numbers
-  (`legacyDeferredCount`), but they no longer block the session. The `SessionState` class
-  has no public property for them; v6.0.0 removed it.
-- An incoming `ContinuationRequest` is logged and completed without processing.
-- A namespace that ever used the old defer API should drain any legacy Service Bus
-  deferred messages with the `nb` CLI before upgrading.
+Before the Deferred subscription existed, NimBus parked blocked messages with the Service Bus
+defer API, kept their sequence numbers in `DeferredSequenceNumbers` in session state, and
+drained them through a `ContinuationRequest` chain. Since v4.0.0, an incoming
+`ContinuationRequest` is logged and completed without processing, and `DeferredSequenceNumbers`
+no longer blocks sessions. NimBus preserves the stored numbers on normal state rewrites,
+**Clean up session state** treats such sessions as in use, and v6.0.0 removed the public
+`SessionState.DeferredSequenceNumbers` property while the session-state API still returns
+`legacyDeferredCount` and **Operations → Session state** shows the raw JSON.
+
+### Still on 3.x
+
+1. Check every endpoint subscription for Service Bus `Deferred` messages using **Operations →
+   Purge subscription** preview as site Owner with **Deferred** only selected, without running
+   the purge, and check the endpoint's `Deferred` events.
+2. Peek and save any payloads you cannot afford to lose before letting 3.x drain them, because
+   receiving a deferred message checks expiry and can discard an expired copy.
+3. Let 3.x finish draining any blocked sessions, then confirm with the same preview and event
+   list that no deferred messages remain before upgrading to 4.0.0.
+
+### On 4.x or later
+
+NimBus sets no time to live on endpoint topics or subscriptions and does not dead-letter
+expired messages on them, so deferred messages remain unless a message, topic, or subscription
+TTL was set and expired them. Do not run a 3.x subscriber against a 4.x or later namespace:
+3.x session state omits newer replay-guard and inbox-block fields and drops them on rewrite.
+
+1. **Look on every endpoint subscription.** Check every endpoint subscription for Service Bus
+   `Deferred` messages even when `legacyDeferredCount` is zero or unavailable, because cleared,
+   locked, or unreadable session state can conceal them. Use **Operations → Purge
+   subscription** preview with **Deferred** only selected as site Owner. **Operations → Session
+   state** (added in 4.11.0, site Owner) alone cannot establish that none remain. Before
+   touching anything, note what each action removes:
+
+   | Action | `DeferredSequenceNumbers` | Service Bus deferred messages |
+   | --- | --- | --- |
+   | **Reprocess deferred** | Cleared | Left on the endpoint subscription |
+   | **Operations → Session state → Reset state** | Cleared (also clears blocks and replay guards) | Left on the endpoint subscription |
+   | `nb endpoint purge` (default also deletes active) | Left in session state | Completed and discarded |
+   | **Operations → Purge subscription** (**Deferred** only; default also deletes active) | Left in session state | Completed and discarded, along with matching `Deferred` and non-blocking `Pending` rows since 4.10.0 |
+   | **Operations → Session purge** | Cleared | Completed and discarded, with the session's other messages and stored rows |
+   | `nb endpoint session delete` | Cleared | Completed and discarded, with the session's active messages and Cosmos rows |
+
+2. **Save the original unmasked JSON before draining, receiving, or purging.** Peek first
+   across all sessions on the subscription, because receiving checks message, topic, and
+   subscription expiry and can discard the only copy. Save the raw JSON from the REST API or
+   broker rather than copying displayed UI text: the 4.0.0 and 5.15.1 WebApps can round large
+   numbers when formatting JSON, and **Compose Event** can accept masked placeholder strings.
+   Reading from **Event details** needs endpoint Reader, **Messages** needs site Reader, and
+   unmasked `[Sensitive]` values need **PII Reader**; Cosmos DB `messages` history expires
+   after 90 days only when container TTL is enabled on that container, while unresolved
+   `Deferred` rows default to unlimited retention. To peek every session on an endpoint
+   subscription read-only with Azure Service Bus Data Receiver, using a separate output
+   directory per endpoint:
+
+   ```csharp
+   // Read-only: peeks every session on the endpoint subscription without locking or receiving.
+   Directory.CreateDirectory(endpoint);
+   await using var receiver = client.CreateReceiver(endpoint, endpoint);
+   for (long next = 0; ;)
+   {
+       var batch = await receiver.PeekMessagesAsync(100, next);
+       if (batch.Count == 0) break;
+       foreach (var msg in batch.Where(m => m.State == ServiceBusMessageState.Deferred))
+       {
+           File.WriteAllBytes(Path.Combine(endpoint, $"deferred-{msg.SequenceNumber}.json"), msg.Body.ToArray());
+           Console.WriteLine($"{msg.SequenceNumber}\t{msg.SessionId}");
+       }
+       next = batch[^1].SequenceNumber + 1;
+   }
+   ```
+
+3. **Send the event again if it still matters.** Prefer publishing again from the source
+   system. Otherwise use **Event Types → Compose Event**, which needs site Reader for **Event
+   Types**, Contributor on the event type's first producing endpoint, and **PII Reader** when
+   reading unmasked `[Sensitive]` fields. For a native NimBus broker body, paste the decoded
+   `EventContent.EventJson` value into **Compose Event**. Check routing keys, session selection,
+   and duplicate detection before republishing: **Compose Event** derives a deterministic
+   content-hash `MessageId` and publishes to the producer topic, so every matching consumer gets a copy with
+   a new `EventId` and `CorrelationId` at the end of the session. **Other consumers that
+   already processed the original event may process duplicates, especially without an inbox,
+   and the intended consumer may miss the replacement** if routing, session key, or duplicate
+   detection redirects or drops it.
+4. **Verify the intended consumer processed the replacement.** Confirm the replacement's new
+   `EventId` shows `Completed` on the intended endpoint before running any cleanup, because
+   **Operations → Session purge** can discard the replacement along with the rest of the
+   session.
+5. **Clean up only afterwards.** Run `nb endpoint purge <endpoint> --state Deferred` only after
+   saving or deliberately discarding every matching message across **all sessions** on that
+   subscription. After confirming the purge, use **Operations → Session state → Edit JSON…** as
+   site Owner to set only `DeferredSequenceNumbers` to `[]`. Use **Operations → Session purge**
+   or `nb endpoint session delete` only when every message and stored row for that session can
+   be discarded.
 
 ## Key Source Files
 
