@@ -1,0 +1,380 @@
+{
+  "tag": "v5.15.1",
+  "source": "NimBus.WebApp (real server + InMemoryMessageStore + CrmErpDemo.Contracts)",
+  "user": {
+    "name": "Alex Wilber",
+    "email": "alex.wilber@example.com",
+    "siteRole": "Owner",
+    "isPiiReader": false
+  },
+  "recoveryViaApi": true,
+  "recoveryCompletion": "Simulated in the offline picture host after POST /api/v1/event/resubmit/{id}/{msgId} (no live Service Bus or ERP subscriber).",
+  "images": [
+    {
+      "id": "event-details-failed",
+      "route": "/Message/Index/ErpEndpoint/62c1e42d-2932-49ee-aa1d-b22127877947/0",
+      "mode": "incident",
+      "alt": "Event details with sidebar navigation for a failed CrmAccountCreated event from CrmEndpoint to ErpEndpoint for Northwind Traders, showing the 30 s ERP pricing timeout, two waiting session updates, masked TaxId with $piiMasked, queue and processing times, routing and identifiers, and manual Skip, Resubmit with changes, and Resubmit actions in the header.",
+      "mobileAlt": "Mobile view of the failed CrmAccountCreated event for Northwind Traders on ErpEndpoint, showing the Failed status, manual Skip, Resubmit with changes, and Resubmit buttons in the header, the 30 s ERP pricing timeout, the banner noting two waiting session events, and the masked JSON payload with TaxId ******5678 and $piiMasked.",
+      "sentence": "A retryable handler failure blocks its session, showing the error, queue and processing times, and identifiers on the page, with manual Resubmit, Resubmit with changes, and Skip actions in the header (distinct from automatic handler retries).",
+      "files": {
+        "desktop-dark": "event-details-failed-desktop-dark.webp",
+        "desktop-light": "event-details-failed-desktop-light.webp",
+        "mobile-dark": "event-details-failed-mobile-dark.webp",
+        "mobile-light": "event-details-failed-mobile-light.webp"
+      },
+      "dimensions": {
+        "desktop-dark": {
+          "width": 2720,
+          "height": 1768,
+          "bytes": 145178,
+          "cssWidth": 1360,
+          "cssHeight": 884
+        },
+        "desktop-light": {
+          "width": 2720,
+          "height": 1768,
+          "bytes": 148450,
+          "cssWidth": 1360,
+          "cssHeight": 884
+        },
+        "mobile-dark": {
+          "width": 780,
+          "height": 2160,
+          "bytes": 126648,
+          "cssWidth": 390,
+          "cssHeight": 1080
+        },
+        "mobile-light": {
+          "width": 780,
+          "height": 2160,
+          "bytes": 129038,
+          "cssWidth": 390,
+          "cssHeight": 1080
+        }
+      }
+    },
+    {
+      "id": "event-details-blocked",
+      "route": "/Message/Index/ErpEndpoint/62c1e42d-2932-49ee-aa1d-b22127877947/0",
+      "mode": "incident",
+      "alt": "CrmAccountCreated event details with the Blocked tab open, listing the two deferred CrmAccountUpdated messages waiting in order behind the failure on Northwind Traders' session.",
+      "mobileAlt": null,
+      "sentence": "Later messages for the same session are deferred and listed in the Blocked tab until a successful resubmission or skip releases the session.",
+      "files": {
+        "desktop-dark": "event-details-blocked-desktop-dark.webp",
+        "desktop-light": "event-details-blocked-desktop-light.webp"
+      },
+      "dimensions": {
+        "desktop-dark": {
+          "width": 2280,
+          "height": 1080,
+          "bytes": 77480,
+          "cssWidth": 1140,
+          "cssHeight": 540
+        },
+        "desktop-light": {
+          "width": 2280,
+          "height": 1080,
+          "bytes": 78910,
+          "cssWidth": 1140,
+          "cssHeight": 540
+        }
+      },
+      "mobileNote": "Omitted on narrow screens because the four-column Blocked table requires horizontal space."
+    },
+    {
+      "id": "failed-group-by-error",
+      "route": "/Failed?view=error",
+      "mode": "incident",
+      "alt": "Failed messages with the stacked failures-over-time histogram (3 failed, 1 dead-lettered across 3 endpoints) and Group by error table listing the OrderProcessEndpoint missing-workflow failures, the ErpEndpoint pricing timeout, and the UnroutedHubEndpoint unmatched-routing failure with Resubmit, Skip, and Report buttons.",
+      "mobileAlt": "Mobile view of Failed messages showing the filter bar, 4 unresolved failures over the last 24 hours, and the failures-over-time histogram with range brush.",
+      "sentence": "Unresolved failures across readable endpoints appear with a stacked failures-over-time chart and a Group by error view for bulk recovery or reporting.",
+      "files": {
+        "desktop-dark": "failed-group-by-error-desktop-dark.webp",
+        "desktop-light": "failed-group-by-error-desktop-light.webp",
+        "mobile-dark": "failed-group-by-error-mobile-dark.webp",
+        "mobile-light": "failed-group-by-error-mobile-light.webp"
+      },
+      "dimensions": {
+        "desktop-dark": {
+          "width": 2280,
+          "height": 1960,
+          "bytes": 133242,
+          "cssWidth": 1140,
+          "cssHeight": 980
+        },
+        "desktop-light": {
+          "width": 2280,
+          "height": 1960,
+          "bytes": 132888,
+          "cssWidth": 1140,
+          "cssHeight": 980
+        },
+        "mobile-dark": {
+          "width": 780,
+          "height": 1720,
+          "bytes": 59094,
+          "cssWidth": 390,
+          "cssHeight": 860
+        },
+        "mobile-light": {
+          "width": 780,
+          "height": 1720,
+          "bytes": 59526,
+          "cssWidth": 390,
+          "cssHeight": 860
+        }
+      }
+    },
+    {
+      "id": "endpoints",
+      "route": "/Endpoints",
+      "mode": "incident",
+      "alt": "Endpoints list with sidebar navigation showing all eight CrmErpDemo endpoints, where the Failed column combines failed, dead-lettered, and unsupported counts: ErpEndpoint with 1 failed, 2 deferred, and a Firing alert badge, OrderProcessEndpoint with 2 failed, and UnroutedHubEndpoint with 1 failed (dead-lettered).",
+      "mobileAlt": "Mobile view of the Endpoints table listing all eight CrmErpDemo endpoints with their combined Failed and Deferred counts and the Firing alert badge on ErpEndpoint.",
+      "sentence": "The Endpoints overview tracks combined failed (including dead-lettered and unsupported), deferred, and pending counts per endpoint alongside firing alert badges and subscription status.",
+      "files": {
+        "desktop-dark": "endpoints-desktop-dark.webp",
+        "desktop-light": "endpoints-desktop-light.webp",
+        "mobile-dark": "endpoints-mobile-dark.webp",
+        "mobile-light": "endpoints-mobile-light.webp"
+      },
+      "dimensions": {
+        "desktop-dark": {
+          "width": 2720,
+          "height": 1620,
+          "bytes": 117544,
+          "cssWidth": 1360,
+          "cssHeight": 810
+        },
+        "desktop-light": {
+          "width": 2720,
+          "height": 1620,
+          "bytes": 123776,
+          "cssWidth": 1360,
+          "cssHeight": 810
+        },
+        "mobile-dark": {
+          "width": 780,
+          "height": 1280,
+          "bytes": 31244,
+          "cssWidth": 390,
+          "cssHeight": 640
+        },
+        "mobile-light": {
+          "width": 780,
+          "height": 1280,
+          "bytes": 34636,
+          "cssWidth": 390,
+          "cssHeight": 640
+        }
+      }
+    },
+    {
+      "id": "metrics",
+      "route": "/Metrics",
+      "mode": "incident",
+      "alt": "Metrics dashboard showing 24-hour message volume, failure rate, average and maximum processing latency, outlier route count, and the Activity and failures chart rendered from server aggregates.",
+      "mobileAlt": "Mobile view of the Metrics Activity and failures card showing 24-hour published, handled, and failed volume by hour rendered from server aggregates.",
+      "sentence": "Metrics renders throughput, failure rate, queue and processing latency by route, and event volume over time from server aggregates.",
+      "files": {
+        "desktop-dark": "metrics-desktop-dark.webp",
+        "desktop-light": "metrics-desktop-light.webp",
+        "mobile-dark": "metrics-mobile-dark.webp",
+        "mobile-light": "metrics-mobile-light.webp"
+      },
+      "dimensions": {
+        "desktop-dark": {
+          "width": 2280,
+          "height": 1284,
+          "bytes": 70154,
+          "cssWidth": 1140,
+          "cssHeight": 642
+        },
+        "desktop-light": {
+          "width": 2280,
+          "height": 1284,
+          "bytes": 70556,
+          "cssWidth": 1140,
+          "cssHeight": 642
+        },
+        "mobile-dark": {
+          "width": 780,
+          "height": 854,
+          "bytes": 19752,
+          "cssWidth": 390,
+          "cssHeight": 427
+        },
+        "mobile-light": {
+          "width": 780,
+          "height": 854,
+          "bytes": 19198,
+          "cssWidth": 390,
+          "cssHeight": 427
+        }
+      }
+    },
+    {
+      "id": "access-control",
+      "route": "/AccessControl",
+      "mode": "incident",
+      "alt": "Access Control for site-wide roles listing Reader, Contributor (including agent:failure-triage), Owner, and the separate site-wide PII Reader grant held by adele.vance@example.com, with endpoint scope chips above.",
+      "mobileAlt": "Mobile view of Access Control showing the scope chips, current user summary (site owner, no PII access), and all six site-wide role grants including site-wide PII Reader.",
+      "sentence": "Access Control manages Reader, Contributor, and Owner roles site-wide or per endpoint, while site-wide PII Reader is granted separately and still requires read access to view events.",
+      "files": {
+        "desktop-dark": "access-control-desktop-dark.webp",
+        "desktop-light": "access-control-desktop-light.webp",
+        "mobile-dark": "access-control-mobile-dark.webp",
+        "mobile-light": "access-control-mobile-light.webp"
+      },
+      "dimensions": {
+        "desktop-dark": {
+          "width": 2280,
+          "height": 1480,
+          "bytes": 125616,
+          "cssWidth": 1140,
+          "cssHeight": 740
+        },
+        "desktop-light": {
+          "width": 2280,
+          "height": 1480,
+          "bytes": 130998,
+          "cssWidth": 1140,
+          "cssHeight": 740
+        },
+        "mobile-dark": {
+          "width": 780,
+          "height": 1680,
+          "bytes": 78278,
+          "cssWidth": 390,
+          "cssHeight": 840
+        },
+        "mobile-light": {
+          "width": 780,
+          "height": 1680,
+          "bytes": 80400,
+          "cssWidth": 390,
+          "cssHeight": 840
+        }
+      }
+    },
+    {
+      "id": "monitor",
+      "route": "/Monitor",
+      "mode": "incident",
+      "alt": "Fullscreen Live Monitor wallboard showing fleet health across all eight endpoints, 4 unresolved failures (3 failed, 1 dead-lettered), 4 estimated blocked sessions, 1 endpoint with a firing rule, 2 deferred messages, live throughput, last-hour and 3-day charts, and the failing-first endpoint table with ACK status.",
+      "mobileAlt": "Mobile view of the Live Monitor wallboard showing fleet health, 4 unresolved failures, 4 estimated blocked sessions, 1 endpoint with a firing rule, 2 deferred backlog, live throughput, handle time, and the full last-hour per-minute chart.",
+      "sentence": "The Live Monitor wallboard displays fleet health, unresolved failures, estimated blocked sessions, endpoints with firing rules, throughput charts, and shared acknowledgements.",
+      "files": {
+        "desktop-dark": "monitor-desktop-dark.webp",
+        "desktop-light": "monitor-desktop-light.webp",
+        "mobile-dark": "monitor-mobile-dark.webp",
+        "mobile-light": "monitor-mobile-light.webp"
+      },
+      "dimensions": {
+        "desktop-dark": {
+          "width": 2880,
+          "height": 1640,
+          "bytes": 132958,
+          "cssWidth": 1440,
+          "cssHeight": 820
+        },
+        "desktop-light": {
+          "width": 2880,
+          "height": 1640,
+          "bytes": 145928,
+          "cssWidth": 1440,
+          "cssHeight": 820
+        },
+        "mobile-dark": {
+          "width": 780,
+          "height": 1624,
+          "bytes": 70672,
+          "cssWidth": 390,
+          "cssHeight": 812
+        },
+        "mobile-light": {
+          "width": 780,
+          "height": 1624,
+          "bytes": 76846,
+          "cssWidth": 390,
+          "cssHeight": 812
+        }
+      }
+    },
+    {
+      "id": "flow",
+      "route": "/Flow",
+      "mode": "incident",
+      "alt": "Live Flow event-type spine with a connected Live badge showing the top 10 of 25 event types with 1-hour message rates across publishers and all eight subscribers, alongside current unresolved failure badges on ErpEndpoint, OrderProcessEndpoint, and UnroutedHubEndpoint (0/min).",
+      "mobileAlt": null,
+      "sentence": "The Flow view maps the top 10 of 25 event types with 1-hour traffic rates from publishers to subscribers alongside current unresolved failure counts.",
+      "files": {
+        "desktop-dark": "flow-desktop-dark.webp",
+        "desktop-light": "flow-desktop-light.webp"
+      },
+      "dimensions": {
+        "desktop-dark": {
+          "width": 2280,
+          "height": 2468,
+          "bytes": 153310,
+          "cssWidth": 1140,
+          "cssHeight": 1234
+        },
+        "desktop-light": {
+          "width": 2280,
+          "height": 2468,
+          "bytes": 145278,
+          "cssWidth": 1140,
+          "cssHeight": 1234
+        }
+      },
+      "mobileNote": "Omitted on narrow screens because the multi-column Flow spine requires horizontal space."
+    },
+    {
+      "id": "event-details-recovered",
+      "route": "/Message/Index/ErpEndpoint/62c1e42d-2932-49ee-aa1d-b22127877947/0",
+      "mode": "recovered",
+      "alt": "Recovered CrmAccountCreated event marked Completed with the Flow tab open, tracing the original Event Request, the ERP timeout Error, Alex Wilber's Resubmit, the Resubmission, and the final Completed response.",
+      "mobileAlt": "Mobile view of the recovered CrmAccountCreated event marked Completed with Flow 5, the masked JSON payload, and the green Completed timing card.",
+      "sentence": "A successful resubmission releases the session, settles the event as Completed, and records the Flow timeline while Metrics retains the earlier failure.",
+      "files": {
+        "desktop-dark": "event-details-recovered-desktop-dark.webp",
+        "desktop-light": "event-details-recovered-desktop-light.webp",
+        "mobile-dark": "event-details-recovered-mobile-dark.webp",
+        "mobile-light": "event-details-recovered-mobile-light.webp"
+      },
+      "dimensions": {
+        "desktop-dark": {
+          "width": 2280,
+          "height": 1700,
+          "bytes": 117396,
+          "cssWidth": 1140,
+          "cssHeight": 850
+        },
+        "desktop-light": {
+          "width": 2280,
+          "height": 1700,
+          "bytes": 123382,
+          "cssWidth": 1140,
+          "cssHeight": 850
+        },
+        "mobile-dark": {
+          "width": 780,
+          "height": 1640,
+          "bytes": 65116,
+          "cssWidth": 390,
+          "cssHeight": 820
+        },
+        "mobile-light": {
+          "width": 780,
+          "height": 1640,
+          "bytes": 66688,
+          "cssWidth": 390,
+          "cssHeight": 820
+        }
+      }
+    }
+  ]
+}
