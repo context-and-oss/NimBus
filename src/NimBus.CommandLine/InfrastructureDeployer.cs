@@ -137,7 +137,7 @@ internal sealed class InfrastructureDeployer
         var funcStorageAccountName = ResourceNaming.ResolveFuncStorageAccountName(options.FuncStorageAccountName, resourceGroup.Tags, options.ResourceGroupName);
 
         var names = NamingConventions.Build(options.SolutionId, options.Environment, serviceBusNamespaceName, resourceNamePostfix, funcStorageAccountName);
-        var (existingLocations, resourceNames) = await DiscoverExistingResourcesAsync(options.ResourceGroupName, cancellationToken).ConfigureAwait(false);
+        var (existingLocations, resourceNames, existingPlanNames) = await DiscoverExistingResourcesAsync(options.ResourceGroupName, cancellationToken).ConfigureAwait(false);
 
         // The first postfix decision on a resource group: a postfix (or its absence) that does
         // not match the existing deployment would create a second set next to it.
@@ -174,18 +174,38 @@ internal sealed class InfrastructureDeployer
             CliOutput.WriteLine(line);
         }
 
-        var existingPlans = await DiscoverExistingPlansAsync(options.ResourceGroupName, cancellationToken).ConfigureAwait(false);
+        var planDiscovery = await DiscoverExistingPlansAsync(options.ResourceGroupName, cancellationToken).ConfigureAwait(false);
 
         // An existing deployment pins its plan choices (like the location pins):
         // EP <-> Flex cannot convert in place, and re-runs must not silently
         // rescale the management plan. Explicit CLI flags still win.
-        existingPlans.TryGetValue(names.CoreAppServicePlanName, out var existingCorePlan);
-        existingPlans.TryGetValue(names.ManagementAppServicePlanName, out var existingManagementPlan);
+        planDiscovery.Plans.TryGetValue(names.CoreAppServicePlanName, out var existingCorePlan);
+        planDiscovery.Plans.TryGetValue(names.ManagementAppServicePlanName, out var existingManagementPlan);
+
+        if (options.ResolverPlan is null
+            && existingPlanNames.Contains(names.CoreAppServicePlanName)
+            && string.IsNullOrWhiteSpace(existingCorePlan?.Tier))
+        {
+            var reason = DescribePlanLookupFailure(planDiscovery, names.CoreAppServicePlanName, "plan tier");
+            throw new CommandException(
+                $"Could not read the plan tier of existing core App Service Plan '{names.CoreAppServicePlanName}', so nothing was deployed: {reason}. " +
+                "Fix that and rerun, or pass --resolver-plan <ElasticPremium|FlexConsumption> to state it.");
+        }
 
         var resolverPlan = PlanSelection.ResolveResolverPlan(options.ResolverPlan, existingCorePlan?.Tier);
         if (options.ResolverPlan is null && existingCorePlan is not null)
         {
             CliOutput.WriteLine($"Pinning resolver plan to the existing '{names.CoreAppServicePlanName}' plan type ({resolverPlan}).");
+        }
+
+        if (string.IsNullOrWhiteSpace(options.ManagementPlanSku)
+            && existingPlanNames.Contains(names.ManagementAppServicePlanName)
+            && string.IsNullOrWhiteSpace(existingManagementPlan?.SkuName))
+        {
+            var reason = DescribePlanLookupFailure(planDiscovery, names.ManagementAppServicePlanName, "SKU");
+            throw new CommandException(
+                $"Could not read the SKU of existing management App Service Plan '{names.ManagementAppServicePlanName}', so nothing was deployed: {reason}. " +
+                "Deploying without it could resize the plan to the default SKU. Fix that and rerun, or pass --management-plan-sku <SKU> to state it.");
         }
 
         var managementPlanSku = PlanSelection.ResolveManagementPlanSku(options.ManagementPlanSku, existingManagementPlan?.SkuName, names.Environment);
@@ -773,27 +793,29 @@ internal sealed class InfrastructureDeployer
     }
 
     /// <summary>
-    /// The location pins of the resources in the group, and the names of all of them. The names
-    /// are null when the list could not be read in full, which is not the same as an empty group.
+    /// The location pins of the resources in the group, the names of all of them (null when the
+    /// list could not be read in full), and the names of existing App Service Plans
+    /// (<c>Microsoft.Web/serverfarms</c>).
     /// </summary>
-    private async Task<(Dictionary<string, string> Locations, HashSet<string>? Names)> DiscoverExistingResourcesAsync(string resourceGroupName, CancellationToken cancellationToken)
+    private async Task<(Dictionary<string, string> Locations, HashSet<string>? Names, HashSet<string> PlanNames)> DiscoverExistingResourcesAsync(string resourceGroupName, CancellationToken cancellationToken)
     {
         var locations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var planNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var result = await _az.TryRunAsync(
             new[]
             {
                 "resource", "list",
                 "--resource-group", resourceGroupName,
                 // Unlike '[].{..}', map keeps a null record, which marks the list as incomplete.
-                "--query", "map(&{name:name, location:location}, @)",
+                "--query", "map(&{name:name, location:location, type:type}, @)",
                 "--output", "json",
             },
             cancellationToken).ConfigureAwait(false);
 
         if (!result.Succeeded || string.IsNullOrWhiteSpace(result.StandardOutput))
         {
-            return (locations, null);
+            return (locations, null, planNames);
         }
 
         var complete = true;
@@ -812,6 +834,11 @@ internal sealed class InfrastructureDeployer
                 // A name with an invisible or look-alike character must not pass for another resource.
                 complete &= name == name.Trim() && name.All(ch => char.IsAscii(ch) && !char.IsControl(ch));
                 names.Add(name);
+                if (string.Equals(LiveEnvironment.StringOf(element, "type"), "Microsoft.Web/serverfarms", StringComparison.OrdinalIgnoreCase))
+                {
+                    planNames.Add(name);
+                }
+
                 var location = LiveEnvironment.StringOf(element, "location");
                 if (!string.IsNullOrWhiteSpace(location))
                 {
@@ -825,52 +852,69 @@ internal sealed class InfrastructureDeployer
             complete = false;
         }
 
-        return (locations, complete ? names : null);
+        return (locations, complete ? names : null, planNames);
     }
 
-    private async Task<Dictionary<string, ExistingAppServicePlan>> DiscoverExistingPlansAsync(string resourceGroupName, CancellationToken cancellationToken)
+    private async Task<PlanDiscoveryResult> DiscoverExistingPlansAsync(string resourceGroupName, CancellationToken cancellationToken)
     {
         // The generic `az resource list` does not reliably populate sku, so ask the
         // Web resource provider directly; one call covers both NimBus plans.
         var plans = new Dictionary<string, ExistingAppServicePlan>(StringComparer.OrdinalIgnoreCase);
+        var subject = $"the App Service plans in '{resourceGroupName}'";
         var result = await _az.TryRunAsync(
             new[]
             {
                 "appservice", "plan", "list",
                 "--resource-group", resourceGroupName,
-                "--query", "[].{name:name, skuName:sku.name, tier:sku.tier}",
+                "--query", "map(&{name:name, skuName:sku.name, tier:sku.tier}, @)",
                 "--output", "json",
             },
             cancellationToken).ConfigureAwait(false);
 
-        if (!result.Succeeded || string.IsNullOrWhiteSpace(result.StandardOutput))
+        if (!result.Succeeded)
         {
-            return plans;
+            return new PlanDiscoveryResult(plans, LiveEnvironment.FailureOf(result, subject));
+        }
+
+        if (string.IsNullOrWhiteSpace(result.StandardOutput))
+        {
+            return new PlanDiscoveryResult(plans, LiveEnvironment.UnexpectedAnswer(subject));
         }
 
         try
         {
             using var doc = JsonDocument.Parse(result.StandardOutput);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array)
+            {
+                return new PlanDiscoveryResult(plans, LiveEnvironment.UnexpectedAnswer(subject));
+            }
+
             foreach (var element in doc.RootElement.EnumerateArray())
             {
-                var name = element.TryGetProperty("name", out var nameElement) ? nameElement.GetString() : null;
+                // Unrelated broken or nameless entries never fail valid target plans.
+                var name = LiveEnvironment.StringOf(element, "name");
                 if (string.IsNullOrWhiteSpace(name))
                 {
                     continue;
                 }
 
-                var skuName = element.TryGetProperty("skuName", out var skuElement) ? skuElement.GetString() : null;
-                var tier = element.TryGetProperty("tier", out var tierElement) ? tierElement.GetString() : null;
-                plans[name] = new ExistingAppServicePlan(skuName ?? string.Empty, tier ?? string.Empty);
+                var skuName = LiveEnvironment.StringOf(element, "skuName")?.Trim() ?? string.Empty;
+                var tier = LiveEnvironment.StringOf(element, "tier")?.Trim() ?? string.Empty;
+                plans[name] = new ExistingAppServicePlan(skuName, tier);
             }
-        }
-        catch (JsonException)
-        {
-            // Resource group is empty or the response isn't JSON-shaped — proceed with no pins.
-        }
 
-        return plans;
+            return new PlanDiscoveryResult(plans, Problem: null);
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        {
+            return new PlanDiscoveryResult(plans, LiveEnvironment.UnexpectedAnswer(subject));
+        }
     }
+
+    private static string DescribePlanLookupFailure(PlanDiscoveryResult discovery, string planName, string property) =>
+        discovery.Problem is not null ? discovery.Problem
+        : !discovery.Plans.ContainsKey(planName) ? $"'{planName}' was not returned by 'az appservice plan list'"
+        : $"'{planName}' had no {property} in the answer";
 
     private static void AddPinnedLocation(List<string> arguments, Dictionary<string, string> existingLocations, string resourceName, string bicepParamName, List<(string Name, string Location)> pinned)
     {
@@ -1634,6 +1678,10 @@ internal sealed class InfrastructureDeployer
     }
 
     private sealed record ExistingAppServicePlan(string SkuName, string Tier);
+
+    private sealed record PlanDiscoveryResult(
+        Dictionary<string, ExistingAppServicePlan> Plans,
+        string? Problem);
 
     private sealed record ExistingStorageAccount(string SkuName, string Kind, string? NetworkAcls);
 

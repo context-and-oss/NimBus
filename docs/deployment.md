@@ -370,9 +370,9 @@ The template also grants the WebApp's managed identity Reader on the Application
 
 To prevent Azure deployments from inheriting the local `Debug` log level in `src/NimBus.WebApp/appsettings.json`, `deploy.webapp.bicep` explicitly sets `Logging__LogLevel__Default` via the `defaultLogLevel` parameter (default `'Information'`) along with `Warning` defaults for `Logging__LogLevel__Azure`, `Logging__LogLevel__System.Net.Http.HttpClient`, and `Logging__LogLevel__Polly`.
 
-**Re-running against an existing WebApp?** Pass `webAppExists=true`. The app-settings deployment is a full replace, and several settings are configured out of band — `webAppExists=true` makes the template read the site's current settings and carry those keys forward instead of wiping them (which, for the auth settings, takes authentication down). Eight prefixes are preserved:
+**Re-running against an existing WebApp?** Pass `webAppExists=true`. The app-settings deployment is a full replace, and several settings are configured out of band — `webAppExists=true` makes the template read the site's current settings and carry those keys forward instead of wiping them (which, for the auth settings, takes authentication down). Eight prefixes and three exact keys are preserved:
 
-| Prefix | Why it is set out of band |
+| Prefix or key | Why it is set out of band |
 |---|---|
 | `AzureAd__` | Entra ID sign-in; this template creates no app registration |
 | `ServiceBusManagement__` | Optional portal deep-link config |
@@ -381,11 +381,16 @@ To prevent Azure deployments from inheriting the local `Debug` log level in `src
 | `NimBus__Mcp__` | The operator MCP endpoint's switch and Entra app registration ([MCP server](mcp-server.md)) |
 | `Cors__` | The REST API's browser origin allow-list ([CORS](webapp-rest-api.md#cors)) |
 | `NimBusIdentity__` | NimBus Identity sign-in, including its connection string; `nb infra apply` has no identity option, and without it the WebApp does not start |
-| `NimBus__` | Every other NimBus setting, such as `NimBus__Retention__*` (the only switch for SQL Server cleanup, see [Retention](storage-providers.md#retention)) and the alert mail and webhook settings |
+| `NimBus__` | Every other NimBus setting, such as `NimBus__Retention__*` (the only switch for SQL Server cleanup, see [Retention](storage-providers.md#retention)), `NimBus__PlatformType` / `NimBus__PlatformAssembly`, and the alert mail and webhook settings |
+| `EventGrid__WebhookKey` | Shared secret for the storage-hook webhook |
+| `TicketLinkTemplate` | URL template for reported-event issue links |
+| `RepositoryUrl` | Default repository URL surfaced in the WebApp |
 
 The one exception is `RateLimiting__TrustForwardedForHeader`, which the template owns and sets itself — it describes deployment topology rather than a tuning preference, so a portal edit to it does **not** survive a re-run. The numeric limits and `RateLimiting__Enabled` do survive.
 
-A key the template sets in the same deployment takes the template's value instead of the preserved one — for example `NimBusIdentity__Bootstrap__Email` when you pass `identityAdminEmail`, or the `NimBus__Alerts__*` keys when you pass the alert parameters. Preserved `AzureAd__`, `ServiceBusManagement__`, `Authorization__`, `NimBusIdentity__` and `NimBus__` values reach the site through the template's secure settings object, so they stay out of deployment history. Removing one of these settings takes a portal or `az` edit: a re-run does not drop it. That includes alert settings you stop passing, such as surplus entries of a shortened `alertWebhookBearerTokens` list; the Resolver, which is deployed separately, does not keep its alert settings.
+A key the template sets in the same deployment takes the template's value instead of the preserved one — for example `NimBusIdentity__Bootstrap__Email` when you pass `identityAdminEmail`, or the `NimBus__Alerts__*` keys when you pass the alert parameters. Preserved `AzureAd__`, `ServiceBusManagement__`, `Authorization__`, `NimBusIdentity__`, `NimBus__`, `EventGrid__WebhookKey`, `TicketLinkTemplate` and `RepositoryUrl` values reach the site through the template's secure settings object, so they stay out of deployment history. Removing one of these settings takes a portal or `az` edit: a re-run does not drop it. That includes alert settings you stop passing, such as surplus entries of a shortened `alertWebhookBearerTokens` list.
+
+**Resolver settings and plan SKU on re-runs.** `deploy.core.bicep` still replaces all settings the template does not write on the Resolver Function App on every infrastructure deployment (`nb infra apply`, `nb setup`, or raw Bicep), except `WEBSITE_CONTENTSHARE` on Elastic Premium, which `nb` reads and keeps automatically (a raw Bicep deployment keeps an existing non-default share only when `existingResolverContentShare` is passed). Hand-set settings such as `EventGrid__WebhookKey`, `NimBus__Flow__*` (for example `NimBus__Flow__WebAppUrl`), and other custom settings must be set again afterwards. On an Elastic Premium Resolver, `deploy.core.bicep` also hardcodes `EP1` for the core App Service Plan, so a plan scaled by hand to `EP2` or `EP3` is deployed back to `EP1`.
 
 The `nb` CLI passes `webAppExists` automatically from its resource discovery; only raw-Bicep deployments need it by hand. Leave it `false` on the first deployment only — the template cannot read settings from a site that does not exist yet.
 
