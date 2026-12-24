@@ -241,13 +241,13 @@ html:has(dialog.shot-dialog[open]) { overflow: hidden; }
   .shot-mobile-notes { display: block; }
   .shot-hero .shot-trigger,
   .shot-card[data-shot="monitor"] .shot-trigger { aspect-ratio: auto; height: 420px; }
-  .shot-card[data-shot="failed-group-by-error"] .shot-trigger { aspect-ratio: auto; height: 185px; }
   .shot-hero .shot-trigger picture,
   .shot-hero .shot-trigger img,
-  .shot-grid .shot-trigger picture,
-  .shot-grid .shot-trigger img { display: block; width: 100%; height: 100%; object-fit: cover; }
-  .shot-hero .shot-trigger img,
-  .shot-card[data-shot="monitor"] .shot-trigger img { object-position: 50% 0%; }
-  .shot-card[data-shot="failed-group-by-error"] .shot-trigger img { object-position: 0% 100%; }
+  .shot-card[data-shot="monitor"] .shot-trigger picture,
+  .shot-card[data-shot="monitor"] .shot-trigger img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 0%; }
+  .shot-card[data-shot="failed-group-by-error"] .shot-trigger { display: flex; flex-direction: column; aspect-ratio: auto; height: auto; }
+  .shot-card[data-shot="failed-group-by-error"] .shot-trigger picture { display: block; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; }
+  .shot-card[data-shot="failed-group-by-error"] .shot-trigger img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 0% 100%; object-view-box: inset(69% 47% 4% 1%); }
+  .shot-card[data-shot="failed-group-by-error"] .shot-zoom { position: static; align-self: flex-end; margin: 8px 10px; }
   .code-panel pre { font-size: 0.78rem; }
 }

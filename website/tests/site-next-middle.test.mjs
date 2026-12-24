@@ -157,30 +157,29 @@ function verifyExcerptAgainstSource(excerptCode, rawSource, label) {
 
   let cursor = 0;
   let prevChunk = null;
-  let prevEndLine = -1;
+  let prevEndOffset = -1;
 
   for (const chunk of chunks) {
     const needle = normWs(chunk.join(" "));
     const foundAt = joined.indexOf(needle, cursor);
     assert.notEqual(foundAt, -1, `${label}: chunk not found in active (uncommented) source:\n${chunk.join("\n")}`);
 
-    const startLine = lineAtOffset(foundAt);
-    const endLine = lineAtOffset(foundAt + needle.length - 1);
-
-    // If the previous chunk ended with an attribute (`[...]`), every skipped line before this chunk
-    // must itself be an attribute on the same member (never another property/field/statement).
+    // If the previous chunk ended with an attribute (`[...]`), inspect the ENTIRE omitted character
+    // range (including same-line tokens after the attribute): only attributes (`[...]`) may appear
+    // between an attribute and its target member.
     if (prevChunk && isAttributeLine(prevChunk.at(-1))) {
-      for (let li = prevEndLine + 1; li < startLine; li++) {
-        assert.ok(
-          isAttributeLine(uncommentedLines[li]),
-          `${label}: omission '// ...' after attribute '${prevChunk.at(-1).trim()}' cannot hide non-attribute line '${uncommentedLines[li]}'`
-        );
-      }
+      const omitted = joined.slice(prevEndOffset, foundAt).trim();
+      const nonAttr = omitted.replace(/\[[^\]]+\]/g, "").trim();
+      assert.equal(
+        nonAttr,
+        "",
+        `${label}: omission '// ...' after attribute '${prevChunk.at(-1).trim()}' cannot hide non-attribute code '${nonAttr}'`
+      );
     }
 
     cursor = foundAt + needle.length;
     prevChunk = chunk;
-    prevEndLine = endLine;
+    prevEndOffset = cursor;
   }
 }
 
@@ -337,7 +336,7 @@ test("code excerpts stay <= 15 lines, match uncommented compiled repo files, rej
     () => verifyExcerptAgainstSource(panels[0].code, eventSrc.replace("[Sensitive(", "// [Sensitive("), "comment-sensitive"),
     /not found in active/
   );
-  // 2. Move [Sensitive] to a new property before TaxId
+  // 2. Move [Sensitive] to a new property before TaxId (next line AND same line)
   assert.throws(
     () =>
       verifyExcerptAgainstSource(
@@ -346,9 +345,21 @@ test("code excerpts stay <= 15 lines, match uncommented compiled repo files, rej
           "[Sensitive(Mode = MaskMode.PartialReveal, Reveal = 4)]",
           "[Sensitive(Mode = MaskMode.PartialReveal, Reveal = 4)]\n    public string? OtherSecret { get; set; }"
         ),
-        "move-sensitive"
+        "move-sensitive-next-line"
       ),
-    /cannot hide non-attribute line/
+    /cannot hide non-attribute code/
+  );
+  assert.throws(
+    () =>
+      verifyExcerptAgainstSource(
+        panels[0].code,
+        eventSrc.replace(
+          "[Sensitive(Mode = MaskMode.PartialReveal, Reveal = 4)]",
+          "[Sensitive(Mode = MaskMode.PartialReveal, Reveal = 4)] public string? OtherSecret { get; set; }"
+        ),
+        "move-sensitive-same-line"
+      ),
+    /cannot hide non-attribute code/
   );
   // 3. Comment out the displayed CRM call
   assert.throws(
@@ -418,8 +429,10 @@ test("four middle sections have exact approved texts, fair table, accurate CRM A
     const svg = document.querySelector("#how-it-works svg.arch-svg");
     const svgText = svg ? svg.textContent.replace(/\s+/g, " ").trim() : "";
     const svgDesc = svg?.querySelector("desc")?.textContent?.replace(/\s+/g, " ").trim() ?? "";
-    const outcomeToEndpoint = Boolean(svg?.querySelector('[data-route="erp-adapter-to-erp-endpoint-outcome"]'));
-    const outcomeToResolver = Boolean(svg?.querySelector('[data-route="erp-endpoint-to-resolver-topic"]'));
+    const outcomeToEndpointD = svg?.querySelector('[data-route="erp-adapter-to-erp-endpoint-outcome"]')?.getAttribute("d") ?? "";
+    const outcomeToEndpointArrowD = svg?.querySelector('[data-arrow="outcome-to-endpoint"]')?.getAttribute("d") ?? "";
+    const outcomeToResolverD = svg?.querySelector('[data-route="erp-endpoint-to-resolver-topic"]')?.getAttribute("d") ?? "";
+    const outcomeToResolverArrowD = svg?.querySelector('[data-arrow="outcome-to-resolver"]')?.getAttribute("d") ?? "";
     const archItems = [...document.querySelectorAll("#how-it-works .arch-list li")].map(li => ({
       title: li.querySelector("h3")?.textContent?.trim() ?? "",
       sentence: li.querySelector("p")?.textContent?.replace(/\s+/g, " ").trim() ?? "",
@@ -438,8 +451,10 @@ test("four middle sections have exact approved texts, fair table, accurate CRM A
       hasSvg: Boolean(svg),
       svgText,
       svgDesc,
-      outcomeToEndpoint,
-      outcomeToResolver,
+      outcomeToEndpointD,
+      outcomeToEndpointArrowD,
+      outcomeToResolverD,
+      outcomeToResolverArrowD,
       archItems,
     };
   });
@@ -473,16 +488,29 @@ test("four middle sections have exact approved texts, fair table, accurate CRM A
   for (const part of ["CRM API", "Service Bus", "ErpEndpoint", "Resolver", "SQL Server or Cosmos DB", "WebApp", "Outcome"]) {
     assert.ok(info.svgText.includes(part), `architecture SVG missing '${part}'`);
   }
-  assert.equal(info.outcomeToEndpoint, true, "SVG must route outcome from ERP Adapter to ErpEndpoint");
-  assert.equal(info.outcomeToResolver, true, "SVG must route outcome from ErpEndpoint to Resolver topic");
+  // Verify real outcome path geometry & arrowhead directions (ERP Adapter -> ErpEndpoint left, ErpEndpoint -> Resolver topic down).
+  const leftPath = info.outcomeToEndpointD.match(/^M(\d+)\s+(\d+)\s+H(\d+)$/);
+  assert.ok(leftPath && Number(leftPath[1]) > Number(leftPath[3]), `outcome path to ErpEndpoint must go left, got '${info.outcomeToEndpointD}'`);
+  const leftArrow = info.outcomeToEndpointArrowD.match(/^M(\d+)\s+(\d+)\s+L(\d+)\s+(\d+)\s+L(\d+)\s+(\d+)$/);
+  assert.ok(leftArrow && Number(leftArrow[3]) < Number(leftArrow[1]) && Number(leftArrow[3]) < Number(leftArrow[5]), `outcome arrowhead to ErpEndpoint must point left, got '${info.outcomeToEndpointArrowD}'`);
+  const downPath = info.outcomeToResolverD.match(/^M(\d+)\s+(\d+)\s+V(\d+)$/);
+  assert.ok(downPath && Number(downPath[3]) > Number(downPath[2]), `outcome path to Resolver topic must go down, got '${info.outcomeToResolverD}'`);
+  const downArrow = info.outcomeToResolverArrowD.match(/^M(\d+)\s+(\d+)\s+L(\d+)\s+(\d+)\s+L(\d+)\s+(\d+)$/);
+  assert.ok(downArrow && Number(downArrow[4]) > Number(downArrow[2]) && Number(downArrow[4]) > Number(downArrow[6]), `outcome arrowhead to Resolver topic must point down, got '${info.outcomeToResolverArrowD}'`);
   assert.match(info.svgDesc, /ErpEndpoint.*Resolver topic/i);
 
-  assert.equal(info.archItems.length, 6);
-  assert.equal(info.archItems[3].sentence, "Records the outcomes that endpoints report.");
-  assert.ok(info.archItems.some(i => /outcomes?.*endpoint|forward outcomes/i.test(i.sentence)), "list must carry the outcome route for phone/screen readers");
+  assert.deepEqual(
+    info.archItems.map(i => [i.title, i.sentence]),
+    [
+      ["Your systems", "CRM, ERP, a shop: connected through an adapter or CloudEvents. Here the CRM API publishes an event."],
+      ["Adapters", "Small .NET programs. Here the ERP adapter handles the event and reports the outcome to its endpoint."],
+      ["Azure Service Bus", "One topic per endpoint. Sessions keep the order; a subscription forwards the outcomes to the Resolver."],
+      ["Resolver", "Records the outcomes that endpoints report."],
+      ["Message store", "The history, in SQL Server or Cosmos DB."],
+      ["WebApp", "Shows failures and sends resubmit or skip to the endpoint."],
+    ]
+  );
   for (const item of info.archItems) {
-    const words = item.sentence.split(/\s+/).filter(Boolean).length;
-    assert.ok(words >= 4 && words <= 14, `${item.title}: sentence should be <= 14 words, got ${words}: "${item.sentence}"`);
     assert.ok(item.linkHref.startsWith("docs/"), `${item.title}: link must point to docs/`);
     assert.ok(item.linkText.length >= 6 && !/^(learn more|read more|here)$/i.test(item.linkText));
   }
@@ -531,6 +559,8 @@ test("WebApp screenshots follow themes, show full-pixel keyboard-scrollable ligh
       for (const s of desktopSnap.shots.slice(1)) {
         assert.equal(s.objectFit, "cover");
       }
+      assert.ok(Math.abs(desktopSnap.shots[1].boxTop - desktopSnap.shots[2].boxTop) <= 4, "shots 2 & 3 should share a row");
+      assert.ok(Math.abs(desktopSnap.shots[3].boxTop - desktopSnap.shots[4].boxTop) <= 4, "shots 4 & 5 should share a row");
 
       // Switch to light theme via #themeToggle.
       await page.locator("#themeToggle").click();
@@ -548,6 +578,8 @@ test("WebApp screenshots follow themes, show full-pixel keyboard-scrollable ligh
         const img = document.getElementById("shotDialogImg");
         return Boolean(img && img.complete && img.naturalWidth >= 2000);
       });
+      const dialogImgSrc = await dialog.locator("img").getAttribute("src");
+      assert.match(dialogImgSrc ?? "", /event-details-failed-desktop-light\.webp$/);
 
       const dlgCheck = await page.evaluate(() => {
         const body = document.getElementById("shotDialogBody");
@@ -576,8 +608,18 @@ test("WebApp screenshots follow themes, show full-pixel keyboard-scrollable ligh
       assert.equal(await dialog.evaluate(el => el.open), false);
       assert.equal(await page.evaluate(() => document.activeElement?.closest(".shot-card")?.getAttribute("data-shot")), "event-details-failed");
 
-      // Theme change closes open dialog and keeps focus on a visible element.
+      // Click opens second shot; Close button dismisses dialog and restores focus to second trigger.
       const blockedTrigger = page.locator('#webapp .shot-card[data-shot="event-details-blocked"] .shot-trigger');
+      await blockedTrigger.click();
+      assert.equal(await dialog.evaluate(el => el.open), true);
+      await dialog.locator(".shot-dialog-close").click();
+      assert.equal(await dialog.evaluate(el => el.open), false);
+      assert.equal(
+        await page.evaluate(() => document.activeElement?.closest(".shot-card")?.getAttribute("data-shot")),
+        "event-details-blocked"
+      );
+
+      // Theme change closes open dialog and keeps focus on a visible element.
       await blockedTrigger.click();
       assert.equal(await dialog.evaluate(el => el.open), true);
       await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
@@ -613,15 +655,24 @@ test("WebApp screenshots follow themes, show full-pixel keyboard-scrollable ligh
       const phoneInfo = await page.evaluate(() => {
         const visibleCards = [...document.querySelectorAll("#webapp .shot-card")]
           .filter(c => getComputedStyle(c).display !== "none")
-          .map(c => ({
-            id: c.getAttribute("data-shot"),
-            src: c.querySelector("img").currentSrc,
-            alt: c.querySelector("img").alt,
-            triggerHeight: Math.round(c.querySelector(".shot-trigger").getBoundingClientRect().height),
-          }));
-        const notesText = document.querySelector("#webapp .shot-mobile-notes")?.innerText ?? "";
+          .map(c => {
+            const img = c.querySelector("img");
+            const picRect = c.querySelector("picture").getBoundingClientRect();
+            const zoomRect = c.querySelector(".shot-zoom").getBoundingClientRect();
+            return {
+              id: c.getAttribute("data-shot"),
+              src: img.currentSrc,
+              alt: img.alt,
+              objectViewBox: getComputedStyle(img).objectViewBox,
+              triggerHeight: Math.round(c.querySelector(".shot-trigger").getBoundingClientRect().height),
+              zoomBelowPicture: zoomRect.top >= picRect.bottom - 1,
+            };
+          });
+        const notesEl = document.querySelector("#webapp .shot-mobile-notes");
+        const notesVisible = getComputedStyle(notesEl).display !== "none";
+        const notesText = notesEl?.innerText ?? "";
         const sectionHeight = Math.round(document.querySelector("#webapp").getBoundingClientRect().height);
-        return { visibleCards, notesText, sectionHeight };
+        return { visibleCards, notesVisible, notesText, sectionHeight };
       });
 
       assert.deepEqual(phoneInfo.visibleCards.map(c => c.id), PHONE_VISIBLE_SHOTS);
@@ -631,7 +682,11 @@ test("WebApp screenshots follow themes, show full-pixel keyboard-scrollable ligh
       assert.match(phoneInfo.visibleCards[0].src, /event-details-failed-mobile-light\.webp$/);
       assert.match(phoneInfo.visibleCards[1].src, /failed-group-by-error-desktop-light\.webp$/, "phone grouping card must show desktop Group by error image");
       assert.match(phoneInfo.visibleCards[1].alt, /Group by error/i);
+      assert.match(phoneInfo.visibleCards[1].objectViewBox, /^inset\(/, "phone grouping card must zoom into left part of table");
+      assert.equal(phoneInfo.visibleCards[1].zoomBelowPicture, true, "phone grouping Enlarge badge must sit outside the picture so it covers nothing");
       assert.match(phoneInfo.visibleCards[2].src, /monitor-mobile-light\.webp$/);
+      assert.equal(phoneInfo.notesVisible, true, "blocked/recovered notes must show under hero on phone");
+      assert.match(phoneInfo.notesText, /Later messages of the same session wait behind it/);
       assert.match(phoneInfo.notesText, /shows the failure, the resubmit and the completion/);
       assert.ok(phoneInfo.sectionHeight < 2200, `#webapp on phone must stay compact (< 2200px), got ${phoneInfo.sectionHeight}px`);
     })(),

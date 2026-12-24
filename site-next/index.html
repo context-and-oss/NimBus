@@ -629,9 +629,9 @@
                 <path d="M1026 142 L1033 147 L1026 152" stroke="var(--st-completed)" />
                 <!-- Outcome: ERP Adapter -> ErpEndpoint -> Resolver topic -->
                 <path data-route="erp-adapter-to-erp-endpoint-outcome" d="M858 164 H810" stroke="var(--ink-subtle)" stroke-dasharray="4 4" />
-                <path d="M816 159 L809 164 L816 169" stroke="var(--ink-subtle)" />
+                <path data-arrow="outcome-to-endpoint" d="M816 159 L809 164 L816 169" stroke="var(--ink-subtle)" />
                 <path data-route="erp-endpoint-to-resolver-topic" d="M464 174 V200" stroke="var(--ink-subtle)" stroke-dasharray="4 4" />
-                <path d="M459 194 L464 201 L469 194" stroke="var(--ink-subtle)" />
+                <path data-arrow="outcome-to-resolver" d="M459 194 L464 201 L469 194" stroke="var(--ink-subtle)" />
                 <path d="M416 242 V276 H172 V296" stroke="var(--ink-subtle)" />
                 <path d="M167 290 L172 297 L177 290" stroke="var(--ink-subtle)" />
                 <path d="M326 340 H388" stroke="var(--ink-muted)" />
@@ -648,17 +648,17 @@
           <ol class="arch-list">
             <li>
               <h3>Your systems</h3>
-              <p>CRM, ERP, a shop: connected through an adapter or CloudEvents.</p>
+              <p>CRM, ERP, a shop: connected through an adapter or CloudEvents. Here the CRM API publishes an event.</p>
               <a class="text-link" href="docs/cloudevents">CloudEvents guide</a>
             </li>
             <li>
               <h3>Adapters</h3>
-              <p>Small .NET programs that publish, handle events and report outcomes to their endpoint.</p>
+              <p>Small .NET programs. Here the ERP adapter handles the event and reports the outcome to its endpoint.</p>
               <a class="text-link" href="docs/building-adapters">Building adapters guide</a>
             </li>
             <li>
               <h3>Azure Service Bus</h3>
-              <p>One topic per endpoint; sessions keep order and forward outcomes to Resolver.</p>
+              <p>One topic per endpoint. Sessions keep the order; a subscription forwards the outcomes to the Resolver.</p>
               <a class="text-link" href="docs/routing-keys">Routing keys guide</a>
             </li>
             <li>
