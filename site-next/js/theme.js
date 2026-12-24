@@ -1,8 +1,31 @@
-// Reveals and wires the theme switch.
-// Follows prefers-color-scheme by default; choosing the system's own theme clears storage
-// so the page returns to tracking the system automatically.
+// Wires the theme switch and mobile navigation disclosure across all site-next pages.
+// Theme follows prefers-color-scheme by default; choosing the system's own theme clears
+// storage so the page returns to tracking the system automatically.
 (() => {
   "use strict";
+
+  // Progressive enhancement for the zero-JS <details class="nav-menu"> menu:
+  // close on Escape (returning focus to summary), outside click, or focus leaving.
+  const menu = document.querySelector("details.nav-menu");
+  if (menu) {
+    const summary = menu.querySelector("summary");
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && menu.open) {
+        menu.open = false;
+        summary?.focus();
+      }
+    });
+    document.addEventListener("click", (e) => {
+      if (menu.open && !menu.contains(e.target)) {
+        menu.open = false;
+      }
+    });
+    menu.addEventListener("focusout", (e) => {
+      if (menu.open && !menu.contains(e.relatedTarget)) {
+        menu.open = false;
+      }
+    });
+  }
 
   const STORAGE_KEY = "nimbus-theme";
   const root = document.documentElement;

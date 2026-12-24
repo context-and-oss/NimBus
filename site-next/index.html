@@ -7,7 +7,7 @@
     <title>NimBus — Open-source .NET integration on Azure Service Bus</title>
     <meta
       name="description"
-      content="Connect business systems with .NET and Azure Service Bus. Track messages, investigate failures and resume processing in order with NimBus."
+      content="Connect business systems with .NET and Azure Service Bus. Keep messages in order per session, inspect failures, and resubmit from one web console."
     />
     <link rel="canonical" href="https://context-and-oss.github.io/NimBus/" />
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
@@ -16,7 +16,7 @@
     <meta property="og:title" content="NimBus — Open-source .NET integration on Azure Service Bus" />
     <meta
       property="og:description"
-      content="Connect business systems, track messages and recover failed work in order from one web console."
+      content="One message fails. The rest can keep moving. Track messages and recover failed work in order from one web console."
     />
     <meta property="og:url" content="https://context-and-oss.github.io/NimBus/" />
     <meta property="og:image" content="https://context-and-oss.github.io/NimBus/social-card.png" />
@@ -27,7 +27,9 @@
     <script src="js/theme-init.js"></script>
     <link rel="stylesheet" href="css/tokens.css" />
     <link rel="stylesheet" href="css/base.css" />
+    <link rel="stylesheet" href="css/opening.css" />
     <script defer src="js/theme.js"></script>
+    <script defer src="js/flow.js"></script>
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
@@ -56,6 +58,7 @@
         </ul>
 
         <div class="nav-tools">
+          <a class="nav-mobile-docs" href="docs/">Docs</a>
           <a class="nav-gh" href="https://github.com/context-and-oss/NimBus">
             GitHub <span aria-hidden="true">↗</span>
           </a>
@@ -71,88 +74,274 @@
             </svg>
             <span id="themeLabel">Light</span>
           </button>
+          <details class="nav-menu">
+            <summary>Menu</summary>
+            <ul class="nav-menu-list">
+              <li><a href="platform.html">How it works</a></li>
+              <li><a href="features.html">Features</a></li>
+              <li><a href="getting-started.html">Try locally</a></li>
+              <li><a href="demo/">Simulation</a></li>
+            </ul>
+          </details>
         </div>
       </div>
     </nav>
 
     <main id="main">
-      <section class="band band-tinted" aria-labelledby="base-title">
-        <div class="container">
-          <p class="band-kicker">Open-source .NET on Azure Service Bus</p>
-          <h1 id="base-title">Shared Control Room base.</h1>
-          <p class="band-lead">
-            NimBus routes typed events over Azure Service Bus, keeps messages in order per receiving session,
-            records reported outcomes in SQL Server or Cosmos DB, and lets operators inspect and resubmit from one web console.
-          </p>
+      <section class="opening" aria-labelledby="hero-title">
+        <div class="hero-head">
+          <div>
+            <p class="eyebrow">Open-source .NET on Azure Service Bus</p>
+            <h1 id="hero-title">
+              One message fails.<br />
+              <span class="line-quiet">The rest can keep moving.</span>
+            </h1>
+            <p class="lead">
+              A failed message blocks only its own account's session. After a successful resubmit
+              or skip, NimBus replays the waiting messages in order.
+            </p>
+          </div>
 
-          <div class="sample-grid">
-            <div class="sample-stack">
-              <div class="sample-block">
-                <h2>Actions</h2>
-                <p>
-                  Primary actions use the accent colour; secondary links stay quiet.
-                  <a class="text-link" href="platform.html">See how NimBus works →</a>
-                </p>
-                <div class="btn-group">
-                  <a class="btn btn-primary" href="getting-started.html">Run it locally</a>
-                  <a class="btn btn-secondary" href="docs/">See the docs</a>
-                </div>
-              </div>
-
-              <div class="sample-block">
-                <h2>Message states</h2>
-                <p>
-                  Four status hues inspired by the WebApp's colours (where active work is shown as
-                  <code class="inline-code">Pending</code>). A <strong>Deferred</strong> message is waiting
-                  for earlier work in its session to finish or be skipped.
-                </p>
-                <ul class="state-list" aria-label="Message states">
-                  <li class="state-mark" data-state="moving">
-                    <span class="state-glyph" aria-hidden="true">●</span>Moving
-                  </li>
-                  <li class="state-mark" data-state="deferred">
-                    <span class="state-glyph" aria-hidden="true">‖</span>Deferred
-                  </li>
-                  <li class="state-mark" data-state="failed">
-                    <span class="state-glyph" aria-hidden="true">×</span>Failed
-                  </li>
-                  <li class="state-mark" data-state="completed">
-                    <span class="state-glyph" aria-hidden="true">✓</span>Completed
-                  </li>
-                </ul>
-              </div>
+          <div class="hero-right">
+            <div class="hero-actions">
+              <a class="btn btn-primary" href="getting-started.html">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M3 4.5 6.8 8 3 11.5M8 11.5h5"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                Run it locally
+              </a>
+              <a class="btn btn-secondary" href="docs/">See the docs</a>
             </div>
 
-            <div class="sample-block">
-              <h2>Code block</h2>
-              <p>
-                Define an event with a session key and handle it through
-                <code class="inline-code">IEventHandler&lt;T&gt;</code>.
-              </p>
-              <div class="code-panel">
-                <div class="code-panel-head">
-                  <strong id="sample-code-title">Event contract &amp; subscriber excerpt</strong>
-                  <span class="mono">AccountCreated.cs · Program.cs</span>
-                </div>
-                <pre tabindex="0" role="region" aria-labelledby="sample-code-title"><code><span class="cm">// Messages sharing AccountId run in order per endpoint</span>
-<span class="kw">using</span> NimBus.Core.Events;
+            <ul class="facts" aria-label="Platform facts">
+              <li>MIT</li>
+              <li>SQL Server or Cosmos DB</li>
+              <li>Runs locally<span class="facts-desktop-extra"> without Azure</span></li>
+            </ul>
+          </div>
+        </div>
 
-<span class="kw">public sealed class</span> <span class="ty">AccountCreated</span> : <span class="ty">Event</span>
-{
-    <span class="kw">public required string</span> AccountId { <span class="kw">get</span>; <span class="kw">init</span>; }
-    <span class="kw">public required string</span> Name { <span class="kw">get</span>; <span class="kw">init</span>; }
-
-    <span class="kw">public override string</span> GetSessionId() =&gt; AccountId;
-}
-
-<span class="cm">// Subscriber registration excerpt (Program.cs)</span>
-<span class="kw">using</span> NimBus.SDK.Extensions;
-
-builder.Services.AddNimBusSubscriber(<span class="st">"ErpEndpoint"</span>, sub =&gt;
-    sub.AddHandlersFromAssemblyContaining&lt;<span class="ty">AccountCreatedHandler</span>&gt;());</code></pre>
+        <div class="flow-wall" role="region" aria-label="Interactive per-session message flow simulation">
+          <div class="wall-bar">
+            <div class="wall-left">
+              <div class="route-bar" aria-label="Simulated route: CRM through ErpEndpoint to ERP">
+                <span class="route-node">CRM</span>
+                <span class="route-sep" aria-hidden="true">→</span>
+                <span class="route-mid mono">ErpEndpoint</span>
+                <span class="route-sep" aria-hidden="true">→</span>
+                <span class="route-node">ERP</span>
               </div>
+              <span class="session-pill" id="sessionPill" data-alert="blocked">
+                <span class="session-dot" aria-hidden="true"></span>
+                <span id="sessionText">1 session blocked</span>
+              </span>
+              <span class="sim-tag">Simulation</span>
+            </div>
+
+            <div class="sim-buttons" role="group" aria-label="Simulation controls">
+              <button type="button" class="ctrl-btn" id="btnFail" aria-disabled="false" data-emphasis="action">
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M9.5 2 4 9h4l-1.5 5L12 7H8l1.5-5Z"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                Make one message fail
+              </button>
+              <button type="button" class="ctrl-btn" id="btnResubmit" aria-disabled="true">
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M13 8a5 5 0 1 1-1.6-3.6M13 2.5v3h-3"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                Resubmit
+              </button>
+              <button type="button" class="ctrl-btn ctrl-btn-quiet" id="btnPause" aria-disabled="false" aria-label="Pause">
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M5 3.5v9M11 3.5v9" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+                </svg>
+                <span class="pause-label">Pause</span>
+              </button>
+              <button type="button" class="ctrl-btn ctrl-btn-quiet" id="btnReset" aria-disabled="true">
+                Reset
+              </button>
             </div>
           </div>
+
+          <div class="status-strip" id="statusStrip" data-tone="failed">
+            <span class="status-label" id="statusLabel">Failed</span>
+            <span id="statusText">Account 1042 failed (ERP timeout); later updates wait, others can move.</span>
+            <span id="liveAnnouncer" class="sr-only" role="status" aria-live="polite"></span>
+          </div>
+
+          <div class="lane-cols" aria-hidden="true">
+            <span>Session · Account</span>
+            <div class="col-track-guide">
+              <span>CRM incoming</span>
+              <span>Session gate → ERP</span>
+            </div>
+            <span>ERP</span>
+          </div>
+
+          <!-- Static failed-state HTML fallback in strict FIFO DOM order; CSS row-reverse puts 01 rightmost at the gate. -->
+          <div class="lanes" id="lanes">
+            <div class="lane lane-desktop-only" id="lane-1041" data-account="1041" data-quiet="true" data-state="moving">
+              <div class="lane-id">
+                <div class="lane-acct">
+                  <span class="acct-num mono">Account 1041</span>
+                  <span class="acct-name">Contoso</span>
+                </div>
+                <span class="state-badge" id="badge-1041" data-tone="quiet">Moving</span>
+              </div>
+              <div class="rail" id="rail-1041" aria-label="Account 1041 Contoso message lane">
+                <div class="gate" aria-hidden="true"></div>
+                <div class="rail-static">
+                  <span class="pkt" data-tone="completed"><span class="sr-only">Completed </span><span aria-hidden="true">✓</span><span class="ev-full">Sync invoice</span><span class="ev-short" aria-hidden="true">Invoice</span></span>
+                  <span class="pkt" data-tone="moving"><span class="sr-only">Moving </span><span aria-hidden="true">●</span><span class="ev-full">Update billing</span><span class="ev-short" aria-hidden="true">Billing</span></span>
+                </div>
+              </div>
+              <div class="lane-end"><span class="end-count" id="count-1041">1</span><span class="end-label">completed</span></div>
+            </div>
+
+            <div class="lane" id="lane-1042" data-account="1042" data-quiet="false" data-state="failed">
+              <div class="lane-id">
+                <div class="lane-acct">
+                  <span class="acct-num mono">Account 1042</span>
+                  <span class="acct-name">Northwind</span>
+                </div>
+                <span class="state-badge" id="badge-1042" data-tone="failed">
+                  <span class="state-glyph" aria-hidden="true">×</span>
+                  <span class="state-text">Failed · 2 deferred</span>
+                </span>
+              </div>
+              <div class="rail" id="rail-1042" aria-label="Account 1042 Northwind message lane">
+                <div class="gate" aria-hidden="true"></div>
+                <div class="rail-static" data-align="blocked">
+                  <span class="pkt" data-tone="failed"><span class="sr-only">Failed </span><span aria-hidden="true">×</span><span class="pkt-seq">01</span><span class="ev-full">Create customer</span><span class="ev-short" aria-hidden="true">Create</span></span>
+                  <span class="pkt" data-tone="deferred" data-compact="true"><span class="sr-only">Deferred </span><span aria-hidden="true">‖</span><span class="pkt-seq">02</span><span class="ev-full">Update name</span><span class="ev-short" aria-hidden="true">Name</span></span>
+                  <span class="pkt" data-tone="deferred" data-compact="true"><span class="sr-only">Deferred </span><span aria-hidden="true">‖</span><span class="pkt-seq">03</span><span class="ev-full">Update tax ID</span><span class="ev-short" aria-hidden="true">Tax ID</span></span>
+                </div>
+              </div>
+              <div class="lane-end"><span class="end-count" id="count-1042">Blocked</span><span class="end-label" id="countLabel-1042"></span></div>
+            </div>
+
+            <div class="lane" id="lane-1043" data-account="1043" data-quiet="true" data-state="moving">
+              <div class="lane-id">
+                <div class="lane-acct">
+                  <span class="acct-num mono">Account 1043</span>
+                  <span class="acct-name">Fabrikam</span>
+                </div>
+                <span class="state-badge" id="badge-1043" data-tone="quiet">Moving</span>
+              </div>
+              <div class="rail" id="rail-1043" aria-label="Account 1043 Fabrikam message lane">
+                <div class="gate" aria-hidden="true"></div>
+                <div class="rail-static">
+                  <span class="pkt" data-tone="completed"><span class="sr-only">Completed </span><span aria-hidden="true">✓</span><span class="ev-full">Create customer</span><span class="ev-short" aria-hidden="true">Create</span></span>
+                  <span class="pkt" data-tone="moving"><span class="sr-only">Moving </span><span aria-hidden="true">●</span><span class="ev-full">Update name</span><span class="ev-short" aria-hidden="true">Name</span></span>
+                </div>
+              </div>
+              <div class="lane-end"><span class="end-count" id="count-1043">1</span><span class="end-label">completed</span></div>
+            </div>
+
+            <div class="lane" id="lane-1044" data-account="1044" data-quiet="true" data-state="moving">
+              <div class="lane-id">
+                <div class="lane-acct">
+                  <span class="acct-num mono">Account 1044</span>
+                  <span class="acct-name">Proseware</span>
+                </div>
+                <span class="state-badge" id="badge-1044" data-tone="quiet">Moving</span>
+              </div>
+              <div class="rail" id="rail-1044" aria-label="Account 1044 Proseware message lane">
+                <div class="gate" aria-hidden="true"></div>
+                <div class="rail-static">
+                  <span class="pkt" data-tone="completed"><span class="sr-only">Completed </span><span aria-hidden="true">✓</span><span class="ev-full">Update address</span><span class="ev-short" aria-hidden="true">Address</span></span>
+                  <span class="pkt" data-tone="moving"><span class="sr-only">Moving </span><span aria-hidden="true">●</span><span class="ev-full">Update tax ID</span><span class="ev-short" aria-hidden="true">Tax ID</span></span>
+                </div>
+              </div>
+              <div class="lane-end"><span class="end-count" id="count-1044">1</span><span class="end-label">completed</span></div>
+            </div>
+
+            <div class="lane lane-desktop-only" id="lane-1045" data-account="1045" data-quiet="true" data-state="moving">
+              <div class="lane-id">
+                <div class="lane-acct">
+                  <span class="acct-num mono">Account 1045</span>
+                  <span class="acct-name">Tailspin</span>
+                </div>
+                <span class="state-badge" id="badge-1045" data-tone="quiet">Moving</span>
+              </div>
+              <div class="rail" id="rail-1045" aria-label="Account 1045 Tailspin message lane">
+                <div class="gate" aria-hidden="true"></div>
+                <div class="rail-static">
+                  <span class="pkt" data-tone="completed"><span class="sr-only">Completed </span><span aria-hidden="true">✓</span><span class="ev-full">Update billing</span><span class="ev-short" aria-hidden="true">Billing</span></span>
+                  <span class="pkt" data-tone="moving"><span class="sr-only">Moving </span><span aria-hidden="true">●</span><span class="ev-full">Sync credit</span><span class="ev-short" aria-hidden="true">Credit</span></span>
+                </div>
+              </div>
+              <div class="lane-end"><span class="end-count" id="count-1045">1</span><span class="end-label">completed</span></div>
+            </div>
+
+            <div class="lane lane-desktop-only" id="lane-1046" data-account="1046" data-quiet="true" data-state="moving">
+              <div class="lane-id">
+                <div class="lane-acct">
+                  <span class="acct-num mono">Account 1046</span>
+                  <span class="acct-name">Litware</span>
+                </div>
+                <span class="state-badge" id="badge-1046" data-tone="quiet">Moving</span>
+              </div>
+              <div class="rail" id="rail-1046" aria-label="Account 1046 Litware message lane">
+                <div class="gate" aria-hidden="true"></div>
+                <div class="rail-static">
+                  <span class="pkt" data-tone="completed"><span class="sr-only">Completed </span><span aria-hidden="true">✓</span><span class="ev-full">Update address</span><span class="ev-short" aria-hidden="true">Address</span></span>
+                  <span class="pkt" data-tone="moving"><span class="sr-only">Moving </span><span aria-hidden="true">●</span><span class="ev-full">Update contact</span><span class="ev-short" aria-hidden="true">Contact</span></span>
+                </div>
+              </div>
+              <div class="lane-end"><span class="end-count" id="count-1046">1</span><span class="end-label">completed</span></div>
+            </div>
+
+            <div class="lane lane-desktop-only" id="lane-1047" data-account="1047" data-quiet="true" data-state="moving">
+              <div class="lane-id">
+                <div class="lane-acct">
+                  <span class="acct-num mono">Account 1047</span>
+                  <span class="acct-name">Woodgrove</span>
+                </div>
+                <span class="state-badge" id="badge-1047" data-tone="quiet">Moving</span>
+              </div>
+              <div class="rail" id="rail-1047" aria-label="Account 1047 Woodgrove message lane">
+                <div class="gate" aria-hidden="true"></div>
+                <div class="rail-static">
+                  <span class="pkt" data-tone="completed"><span class="sr-only">Completed </span><span aria-hidden="true">✓</span><span class="ev-full">Sync credit</span><span class="ev-short" aria-hidden="true">Credit</span></span>
+                  <span class="pkt" data-tone="moving"><span class="sr-only">Moving </span><span aria-hidden="true">●</span><span class="ev-full">Sync invoice</span><span class="ev-short" aria-hidden="true">Invoice</span></span>
+                </div>
+              </div>
+              <div class="lane-end"><span class="end-count" id="count-1047">1</span><span class="end-label">completed</span></div>
+            </div>
+          </div>
+
+          <div class="wall-legend">
+            <ul class="legend" aria-label="Message states">
+              <li><span class="leg-mark" data-tone="moving" aria-hidden="true">●</span>Moving</li>
+              <li><span class="leg-mark" data-tone="deferred" aria-hidden="true">‖</span>Deferred</li>
+              <li><span class="leg-mark" data-tone="failed" aria-hidden="true">×</span>Failed</li>
+              <li><span class="leg-mark" data-tone="completed" aria-hidden="true">✓</span>Completed</li>
+            </ul>
+          </div>
+
+          <noscript>
+            <p class="noscript-note">
+              Static view (JavaScript is off). Account 1042 is blocked on 01 Create customer while updates 02 and 03 wait in session order; other accounts can keep moving.
+            </p>
+          </noscript>
         </div>
       </section>
     </main>
