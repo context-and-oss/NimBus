@@ -1,4 +1,6 @@
-// Runs synchronously in <head> before paint so a remembered theme never flashes.
+// Runs synchronously in <head> before paint so JS-only controls reserve space (CLS = 0)
+// and a remembered theme never flashes.
+document.documentElement.setAttribute("data-js", "1");
 try {
   var saved = localStorage.getItem("nimbus-theme");
   if (saved === "light" || saved === "dark") {

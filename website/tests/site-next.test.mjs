@@ -720,10 +720,10 @@ test("opening live flow uses aria-disabled without dropping focus, supports Paus
   assert.match(await page.locator("#lane-1042 .acct-num").innerText(), /Account 1042/);
   assert.equal(await page.locator("#sessionText").innerText(), "No session blocked");
 
-  // role="status" lives on #statusText alone, not on #statusStrip (prevents duplicate announcements).
+  // Polite live announcements live on dedicated #liveAnnouncer alone; #statusStrip and #statusText are not live regions.
   assert.equal(await page.locator("#statusStrip").getAttribute("role"), null);
-  assert.equal(await page.locator("#statusText").getAttribute("role"), "status");
-  assert.equal(await page.locator("#statusText").getAttribute("aria-live"), "polite");
+  assert.equal(await page.locator("#liveAnnouncer").getAttribute("role"), "status");
+  assert.equal(await page.locator("#liveAnnouncer").getAttribute("aria-live"), "polite");
 
   // Unavailable button uses dashed border (not colour alone) alongside aria-disabled.
   const disabledStyle = await page.locator("#btnResubmit").evaluate(el => ({
@@ -741,13 +741,30 @@ test("opening live flow uses aria-disabled without dropping focus, supports Paus
   });
   assert.ok(desktopLead.lines <= 2, `desktop lead should be <= 2 lines, got ${desktopLead.lines}`);
 
-  // Pause / Resume control works and keeps Fail/Resubmit operable step-by-step while paused.
+  // Pause / Resume control works via keyboard, freezes counters/messages across resize+theme round-trip, and resumes.
   const btnPause = page.locator("#btnPause");
   assert.ok(await btnPause.isVisible());
   assert.match(await btnPause.innerText(), /Pause/i);
-  await btnPause.click();
+  await btnPause.focus();
+  await page.keyboard.press("Enter");
   assert.match(await btnPause.innerText(), /Resume/i);
-  await btnPause.click();
+  const pausedSnap = await page.evaluate(() => ({
+    counts: [1041, 1042, 1043, 1044].map(id => document.getElementById(`count-${id}`).textContent),
+    first1043Transform: document.querySelector("#rail-1043 .pkt")?.style.transform,
+  }));
+  await page.waitForTimeout(350);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator("#themeToggle").click();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator("#themeToggle").click();
+  const afterRoundTrip = await page.evaluate(() => ({
+    counts: [1041, 1042, 1043, 1044].map(id => document.getElementById(`count-${id}`).textContent),
+    first1043Transform: document.querySelector("#rail-1043 .pkt")?.style.transform,
+  }));
+  assert.deepEqual(afterRoundTrip.counts, pausedSnap.counts, "paused resize/theme round-trip must preserve counts");
+  assert.equal(afterRoundTrip.first1043Transform, pausedSnap.first1043Transform, "paused pills must not move");
+  await btnPause.focus();
+  await page.keyboard.press("Space");
   assert.match(await btnPause.innerText(), /Pause/i);
 
   // Focus stays on clicked button when it becomes aria-disabled="true" (never jumps to body/top).
@@ -774,16 +791,8 @@ test("opening live flow uses aria-disabled without dropping focus, supports Paus
   assert.equal(await page.locator("#sessionText").innerText(), "No session blocked");
 });
 
-test("B4: messages stay fully inside their rail without clipping or overlap at 821, 960, 1024, and 1280px", async t => {
-  for (const width of [821, 960, 1024, 1280]) {
-    const { page } = await openPage(t, `${BASE_PREFIX}/`, { viewport: { width, height: 900 } });
-    await page.locator("#btnFail").click();
-    await page.waitForFunction(
-      () => document.querySelectorAll("#rail-1042 .pkt").length === 4,
-      undefined,
-      { timeout: 6000 }
-    );
-
+test("B4 & width-cache: 821-1440px (20px steps), every replay step, and boundary resizes never clip or overlap", async t => {
+  const checkRailContainment = async (page, label) => {
     const issues = await page.evaluate(() => {
       const bad = [];
       for (const rail of document.querySelectorAll(".rail")) {
@@ -791,7 +800,7 @@ test("B4: messages stay fully inside their rail without clipping or overlap at 8
         const rr = rail.getBoundingClientRect();
         const rects = [...rail.querySelectorAll(".pkt")]
           .filter(el => Number(getComputedStyle(el).opacity) > 0.05)
-          .map(el => ({ text: el.textContent.trim(), r: el.getBoundingClientRect() }));
+          .map(el => ({ text: el.textContent.replace(/\s+/g, " ").trim(), r: el.getBoundingClientRect() }));
 
         for (const item of rects) {
           if (item.r.left < rr.left - 0.5 || item.r.right > rr.right + 0.5) {
@@ -807,8 +816,51 @@ test("B4: messages stay fully inside their rail without clipping or overlap at 8
       }
       return bad;
     });
-    assert.deepEqual(issues, [], `viewport ${width}px had clipped or overlapping packets: ${JSON.stringify(issues)}`);
+    assert.deepEqual(issues, [], `${label} had clipped or overlapping packets: ${JSON.stringify(issues)}`);
+  };
+
+  // Sweep 821..1440 in 20px steps in one page (failed state with 4 messages).
+  const { page } = await openPage(t, `${BASE_PREFIX}/`, { viewport: { width: 1280, height: 900 } });
+  await page.locator("#btnFail").click();
+  await page.waitForFunction(() => document.querySelectorAll("#rail-1042 .pkt").length === 4, undefined, { timeout: 6000 });
+
+  for (let width = 821; width <= 1440; width += 20) {
+    await page.setViewportSize({ width, height: 900 });
+    await checkRailContainment(page, `failed @${width}px`);
   }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await checkRailContainment(page, "failed @1440px");
+
+  // Check every replay step at 1200px and 1280px.
+  for (const width of [1200, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    if ((await page.locator("#lane-1042").getAttribute("data-state")) !== "failed") {
+      await page.locator("#btnFail").click();
+      await page.waitForFunction(() => document.querySelectorAll("#rail-1042 .pkt").length === 4, undefined, { timeout: 6000 });
+    }
+    await page.locator("#btnResubmit").click();
+    for (let step = 1; step <= 4; step++) {
+      await checkRailContainment(page, `replay step ${step} @${width}px`);
+      await page.waitForTimeout(480);
+    }
+    await page.waitForFunction(() => document.getElementById("lane-1042")?.getAttribute("data-state") === "recovered", undefined, { timeout: 5000 });
+    await checkRailContainment(page, `recovered @${width}px`);
+  }
+
+  // Test fractional width-cache boundaries (around 780px rail width and 340px viewport) with live packets under way.
+  await page.locator("#btnReset").click();
+  for (const w of [1220, 1300, 1220, 336, 390, 336]) {
+    await page.setViewportSize({ width: w, height: 900 });
+    await page.waitForTimeout(80);
+    await checkRailContainment(page, `boundary resize @${w}px`);
+  }
+
+  // SHOULD 3: hidden desktop-only accounts accumulate 0 completions while on phone.
+  const { page: phoneFirst } = await openPage(t, `${BASE_PREFIX}/`, { viewport: { width: 390, height: 844 } });
+  await phoneFirst.waitForTimeout(1600);
+  await phoneFirst.setViewportSize({ width: 1440, height: 900 });
+  const hiddenCounts = await phoneFirst.evaluate(() => [1041, 1045, 1046, 1047].map(id => document.getElementById(`count-${id}`).textContent));
+  assert.deepEqual(hiddenCounts, ["0", "0", "0", "0"], "hidden desktop-only lanes must not accumulate completions on phone");
 });
 
 test("phone opening fits failed + moving lanes in one screen at 390x844 and 360x740 with stable Simulation badge, 44px controls, and FIFO accessible pills", async t => {
@@ -866,6 +918,8 @@ test("phone opening fits failed + moving lanes in one screen at 390x844 and 360x
           seq: el.querySelector(".pkt-seq")?.textContent?.trim(),
         };
       });
+      const acctNameEl = document.querySelector("#lane-1042 .acct-name");
+      const nameNotTruncated = acctNameEl.scrollWidth <= acctNameEl.clientWidth + 1;
       return {
         vh: window.innerHeight,
         navHeight: Math.round(navRect.height),
@@ -875,6 +929,7 @@ test("phone opening fits failed + moving lanes in one screen at 390x844 and 360x
         simTop,
         btnsTop,
         mainBtnHeights,
+        nameNotTruncated,
         lane1042Bottom: Math.round(lane1042Rect.bottom),
         lane1043Bottom: Math.round(lane1043Rect.bottom),
         legendBelowLanes: legendRect.top >= lanesRect.bottom - 2,
@@ -889,6 +944,7 @@ test("phone opening fits failed + moving lanes in one screen at 390x844 and 360x
     assert.equal(layout.simTop, beforeFailTop.simTop, `${vp.width}x${vp.height}: Simulation badge must not jump rows`);
     assert.equal(layout.btnsTop, beforeFailTop.btnsTop, `${vp.width}x${vp.height}: controls must not jump vertically`);
     assert.ok(layout.mainBtnHeights.every(h => h >= 44), `${vp.width}x${vp.height}: main buttons >= 44px: ${layout.mainBtnHeights}`);
+    assert.equal(layout.nameNotTruncated, true, `${vp.width}x${vp.height}: Northwind must not truncate`);
     assert.equal(layout.legendBelowLanes, true, `${vp.width}x${vp.height}: legend must sit below lanes`);
     assert.equal(layout.pills.length, 4, `${vp.width}x${vp.height}: expected 4 pills in blocked lane`);
     assert.ok(layout.pills.every(p => p.inRail), `${vp.width}x${vp.height}: every pill must stay inside rail`);

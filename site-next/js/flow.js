@@ -38,7 +38,7 @@
 
   const ANNOUNCEMENTS = {
     initial: "Each account's session keeps its messages in order.",
-    reset: "Simulation reset: all accounts are moving in session order again.",
+    reset: "Simulation reset: each account's session is ready in order.",
     failed: "Account 1042 failed (ERP timeout); later updates wait in order while other accounts can keep moving.",
     replaying: "The ERP is answering again; 01 is resubmitted and waiting updates replay in order.",
     recovered: "The ERP answered again: the failed message succeeded and waiting updates completed in order.",
@@ -76,6 +76,7 @@
       userPaused: Boolean(options.userPaused),
       autoPaused: Boolean(options.autoPaused),
       reducedMotion: Boolean(options.reducedMotion),
+      hideDesktopOnly: Boolean(options.hideDesktopOnly),
       lanes,
       arrivalElapsedMs: 0,
       replayElapsedMs: 0,
@@ -93,9 +94,10 @@
   }
 
   function controls(state) {
+    const manualReplay = state.phase === "replaying" && (state.reducedMotion || state.userPaused);
     return {
       failEnabled: state.phase === "running" || state.phase === "recovered",
-      resubmitEnabled: state.phase === "failed",
+      resubmitEnabled: state.phase === "failed" || manualReplay,
       resetEnabled: state.phase !== "running",
       pauseEnabled: !state.reducedMotion,
     };
@@ -146,7 +148,8 @@
   }
 
   function resubmit(state) {
-    if (state.phase !== "failed") return state;
+    const canFinishReplay = state.phase === "replaying" && (state.reducedMotion || state.userPaused);
+    if (state.phase !== "failed" && !canFinishReplay) return state;
     const lanes = cloneLanes(state.lanes);
     const featured = lanes[FEATURED_ACCOUNT_ID];
     const justCompleted = [];
@@ -163,7 +166,13 @@
 
   function reset(state) {
     if (state.phase === "running") return state;
-    const fresh = createInitialState({ userPaused: state.userPaused, autoPaused: state.autoPaused, reducedMotion: state.reducedMotion, startMsgId: state.nextMsgId });
+    const fresh = createInitialState({
+      userPaused: state.userPaused,
+      autoPaused: state.autoPaused,
+      reducedMotion: state.reducedMotion,
+      hideDesktopOnly: state.hideDesktopOnly,
+      startMsgId: state.nextMsgId,
+    });
     return { ...fresh, announcement: ANNOUNCEMENTS.reset, announcementSeq: state.announcementSeq + 1 };
   }
 
@@ -179,14 +188,12 @@
 
   function setReducedMotion(state, reducedMotion) {
     const next = Boolean(reducedMotion);
-    if (next === state.reducedMotion) return state;
-    if (next && state.phase === "replaying") {
-      const lanes = cloneLanes(state.lanes);
-      const justCompleted = [];
-      completePendingOnFeatured(lanes[FEATURED_ACCOUNT_ID], justCompleted);
-      return { ...state, reducedMotion: true, phase: "recovered", lanes, recoveryHoldMs: 0, announcement: ANNOUNCEMENTS.recovered, announcementSeq: state.announcementSeq + 1, justCompleted };
-    }
-    return { ...state, reducedMotion: next, justCompleted: [] };
+    return next === state.reducedMotion ? state : { ...state, reducedMotion: next, justCompleted: [] };
+  }
+
+  function setHideDesktopOnly(state, hidden) {
+    const next = Boolean(hidden);
+    return next === state.hideDesktopOnly ? state : { ...state, hideDesktopOnly: next, justCompleted: [] };
   }
 
   function stepOnce(state, dtMs, justCompleted) {
@@ -196,6 +203,7 @@
 
     for (const a of ACCOUNTS) {
       if (a.id === FEATURED_ACCOUNT_ID && phase !== "running") continue;
+      if (state.hideDesktopOnly && a.desktopOnly) continue;
       const lane = lanes[a.id];
       const speed = LANE_CONFIG[a.id].speed;
       const kept = [];
@@ -266,6 +274,8 @@
       if (recoveryHoldMs >= RECOVERY_RESUME_MS) {
         phase = "running";
         recoveryHoldMs = 0;
+        // Restore current-state text silently (without incrementing announcementSeq).
+        announcement = ANNOUNCEMENTS.initial;
         const sortedDesc = [...LANE_CONFIG[FEATURED_ACCOUNT_ID].starts].sort((a, b) => b - a);
         featured.messages = sortedDesc.map((p) => makeMessage(nextMsgId++, FEATURED_ACCOUNT_ID, featured.emitted++, p));
       }
@@ -287,7 +297,7 @@
   const api = {
     ACCOUNTS, FEATURED_ACCOUNT_ID, GATE_FRAC, COMPLETED_HOLD_MS, COMPLETED_FADE_MS,
     MAX_DEFERRED, POST_FAIL_ARRIVAL_MS, REPLAY_STEP_MS, RECOVERY_RESUME_MS,
-    createInitialState, controls, fail, resubmit, reset, tick, setUserPaused, setAutoPaused, setReducedMotion,
+    createInitialState, controls, fail, resubmit, reset, tick, setUserPaused, setAutoPaused, setReducedMotion, setHideDesktopOnly,
   };
   if (typeof module === "object" && module.exports) module.exports = api;
 
@@ -300,7 +310,7 @@
   const $ = (id) => document.getElementById(id);
   const wall = document.querySelector(".flow-wall");
   const btnFail = $("btnFail"), btnResubmit = $("btnResubmit"), btnPause = $("btnPause"), btnReset = $("btnReset");
-  const sessionPill = $("sessionPill"), sessionText = $("sessionText"), statusStrip = $("statusStrip"), statusLabel = $("statusLabel"), statusText = $("statusText");
+  const sessionPill = $("sessionPill"), sessionText = $("sessionText"), statusStrip = $("statusStrip"), statusLabel = $("statusLabel"), statusText = $("statusText"), liveAnnouncer = $("liveAnnouncer");
   const lane1042 = $("lane-1042"), badge1042 = $("badge-1042"), countLabel1042 = $("countLabel-1042");
   if (!wall || !btnFail || !btnResubmit || !btnPause || !btnReset || !lane1042) return;
 
@@ -323,10 +333,15 @@
   const lastStaticKey = Object.fromEntries(ACCOUNTS.map((a) => [a.id, ""]));
   const lastCountText = Object.fromEntries(ACCOUNTS.map((a) => [a.id, ""]));
 
-  let state = createInitialState({ reducedMotion: reduceMotionQuery.matches, autoPaused: document.hidden });
-  let inView = true, rafId = null, lastTs = 0, lastRenderedAnnouncementSeq = -1, lastUiKey = "", lastViewportBucket = "";
+  let state = createInitialState({
+    reducedMotion: reduceMotionQuery.matches,
+    autoPaused: document.hidden,
+    hideDesktopOnly: phoneQuery.matches,
+  });
+  let inView = true, rafId = null, lastTs = 0, lastRenderedAnnouncementSeq = 0, lastRenderedStatusText = "", lastUiKey = "", currentVpBucket = "";
 
-  const railBucket = (w) => (w <= 470 ? "c" : w <= 680 ? "s" : "f");
+  const railBucket = (w) => (w <= 470 ? "c" : w <= 780 ? "s" : "f");
+  const viewportBucket = () => (window.innerWidth <= 340 ? "xs" : window.innerWidth <= 820 ? "sm" : "lg");
 
   function span(cls, text, hidden) {
     const el = document.createElement("span");
@@ -489,9 +504,13 @@
       }
     }
 
+    if (state.announcement !== lastRenderedStatusText) {
+      lastRenderedStatusText = state.announcement;
+      statusText.textContent = state.announcement;
+    }
     if (state.announcementSeq !== lastRenderedAnnouncementSeq) {
       lastRenderedAnnouncementSeq = state.announcementSeq;
-      statusText.textContent = state.announcement;
+      if (liveAnnouncer) liveAnnouncer.textContent = state.announcement;
     }
   }
 
@@ -510,7 +529,7 @@
     const bucket = railBucket(railW), container = ensureLiveContainer(id), nodeMap = liveNodes[id], activeIds = new Set();
     for (const msg of lane.messages) {
       activeIds.add(msg.id);
-      const cacheKey = `${bucket}|${msg.full}`;
+      const cacheKey = `${currentVpBucket}|${bucket}|${msg.status === "completed" ? "c" : "m"}|${msg.full}`;
       let entry = nodeMap.get(msg.id);
       if (!entry) {
         entry = createPacketElement(msg, true);
@@ -543,8 +562,7 @@
     for (const msg of ordered) {
       const entry = nodeMap.get(msg.id);
       if (!entry) continue;
-      // Add 4 px headroom for bold completed text without triggering a mid-frame layout read.
-      const w = Math.min((entry.width || 80) + (msg.status === "completed" ? 4 : 0), railW - 8);
+      const w = Math.min(entry.width || 80, railW - 8);
       const minX = 2, maxX = Math.max(minX, railW - w - 6);
       let x = msg.status === "completed"
         ? Math.min(maxX, Math.max(minX, gateX - w * 0.15)) + Math.min(1, msg.completedAgeMs / COMPLETED_TOTAL_MS) * Math.max(0, maxX - Math.min(maxX, Math.max(minX, gateX - w * 0.15)))
@@ -604,11 +622,13 @@
   }
 
   function measureRails() {
-    const vpBucket = window.innerWidth <= 340 ? "xs" : window.innerWidth <= 820 ? "sm" : "lg";
-    if (vpBucket !== lastViewportBucket) { lastViewportBucket = vpBucket; pillWidthCache.clear(); }
+    currentVpBucket = viewportBucket();
+    state = setHideDesktopOnly(state, phoneQuery.matches);
     for (const a of ACCOUNTS) {
       const rail = rails[a.id], laneEl = laneEls[a.id];
-      if (rail) railWidths[a.id] = laneEl && getComputedStyle(laneEl).display === "none" ? 0 : rail.clientWidth;
+      if (rail) {
+        railWidths[a.id] = laneEl && getComputedStyle(laneEl).display === "none" ? 0 : rail.getBoundingClientRect().width;
+      }
     }
   }
 
@@ -633,7 +653,9 @@
 
   if (typeof ResizeObserver === "function") {
     const ro = new ResizeObserver((entries) => {
-      for (const e of entries) { const id = Number(e.target.getAttribute("data-rail-id")); if (id) railWidths[id] = Math.round(e.contentRect.width); }
+      currentVpBucket = viewportBucket();
+      state = setHideDesktopOnly(state, phoneQuery.matches);
+      for (const e of entries) { const id = Number(e.target.getAttribute("data-rail-id")); if (id) railWidths[id] = e.contentRect.width; }
       renderLanes();
     });
     for (const a of ACCOUNTS) if (rails[a.id]) { rails[a.id].setAttribute("data-rail-id", String(a.id)); ro.observe(rails[a.id]); }

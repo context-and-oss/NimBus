@@ -23,6 +23,7 @@ const {
   setUserPaused,
   setAutoPaused,
   setReducedMotion,
+  setHideDesktopOnly,
 } = flow;
 
 function laneIds(state, id) {
@@ -117,7 +118,11 @@ function recordAndCheck(tracker, prevState, nextState, actionName, stepLabel = "
 
   const c = controls(nextState);
   assert.equal(c.failEnabled, nextState.phase === "running" || nextState.phase === "recovered");
-  assert.equal(c.resubmitEnabled, nextState.phase === "failed");
+  assert.equal(
+    c.resubmitEnabled,
+    nextState.phase === "failed" ||
+      (nextState.phase === "replaying" && (nextState.reducedMotion || nextState.userPaused))
+  );
   assert.equal(c.resetEnabled, nextState.phase !== "running");
 }
 
@@ -192,8 +197,10 @@ test("B2: failing takes the oldest pending message on 1042 and preserves every i
   state = next;
   assert.equal(state.phase, "recovered");
 
-  // After ~3 s in recovered, 1042 resumes normal moving traffic without losing count.
+  // After ~3 s in recovered, 1042 resumes normal moving traffic without losing count
+  // and restores the normal status sentence silently (announcementSeq does not increment).
   const recoveredCount = state.lanes[1042].completedCount;
+  const seqAtRecovered = state.announcementSeq;
   for (let ms = 0; ms < RECOVERY_RESUME_MS + 200; ms += 100) {
     next = tick(state, 100);
     recordAndCheck(tracker, state, next, "tick", `resume ${ms}`);
@@ -201,6 +208,8 @@ test("B2: failing takes the oldest pending message on 1042 and preserves every i
   }
   assert.equal(state.phase, "running");
   assert.ok(state.lanes[1042].completedCount >= recoveredCount);
+  assert.equal(state.announcement, "Each account's session keeps its messages in order.");
+  assert.equal(state.announcementSeq, seqAtRecovered, "silent resume must not re-announce as news");
 });
 
 test("B3: state size stays constant after 10,000 completions", () => {
@@ -273,6 +282,92 @@ test("B5 & B6: reduced motion and user pause preserve real counters/messages and
   state = next;
   assert.equal(state.phase, "running");
   assert.equal(state.userPaused, true, "reset preserves visitor pause state");
+  assert.doesNotMatch(state.announcement, /moving/i, "reset sentence must be motion-neutral");
+});
+
+test("B5: enabling reduced motion mid-replay (live, paused, or hidden) never completes messages; Resubmit finishes in order", () => {
+  for (const mode of ["live", "userPaused", "autoPaused"]) {
+    let state = createInitialState();
+    const tracker = createTracker(state);
+    let next = fail(state);
+    recordAndCheck(tracker, state, next, "fail", `${mode}:fail`);
+    state = next;
+
+    // Wait for 4 messages (01..04), then start replay and let only 01 complete.
+    for (let i = 0; i < 25; i++) {
+      next = tick(state, 100);
+      recordAndCheck(tracker, state, next, "tick", `${mode}:arrive-${i}`);
+      state = next;
+    }
+    next = resubmit(state);
+    recordAndCheck(tracker, state, next, "resubmit", `${mode}:start`);
+    state = next;
+    next = tick(state, REPLAY_STEP_MS);
+    recordAndCheck(tracker, state, next, "tick", `${mode}:step1`);
+    state = next;
+    assert.equal(state.phase, "replaying");
+    const countAfterOne = state.lanes[1042].completedCount;
+
+    if (mode === "userPaused") {
+      next = setUserPaused(state, true);
+      recordAndCheck(tracker, state, next, "userPause", `${mode}:pause`);
+      state = next;
+    } else if (mode === "autoPaused") {
+      next = setAutoPaused(state, true);
+      recordAndCheck(tracker, state, next, "autoPause", `${mode}:hide`);
+      state = next;
+    }
+
+    // Enabling reducedMotion must NOT complete remaining messages or change counts.
+    next = setReducedMotion(state, true);
+    recordAndCheck(tracker, state, next, "reducedMotion-on", `${mode}:rm`);
+    state = next;
+    assert.equal(state.phase, "replaying", `${mode}: phase must stay replaying`);
+    assert.equal(state.lanes[1042].completedCount, countAfterOne, `${mode}: count must not jump`);
+    assert.equal(controls(state).resubmitEnabled, true, `${mode}: Resubmit must be enabled to finish still replay`);
+
+    // Clicking Resubmit finishes the rest in FIFO order -> recovered.
+    next = resubmit(state);
+    recordAndCheck(tracker, state, next, "resubmit-finish", `${mode}:finish`);
+    state = next;
+    assert.equal(state.phase, "recovered");
+    assert.equal(state.lanes[1042].completedCount, countAfterOne + 3);
+  }
+});
+
+test("SHOULD 3 & 5: hidden desktop-only lanes stand still; reset during replay and duplicate clicks do no harm", () => {
+  // Hidden desktop-only lanes accumulate 0 completions while hidden and keep exact IDs/progress.
+  let hidden = createInitialState({ hideDesktopOnly: true });
+  const hiddenIdsBefore = Object.fromEntries(
+    ACCOUNTS.filter(a => a.desktopOnly).map(a => [a.id, hidden.lanes[a.id].messages.map(m => ({ id: m.id, progress: m.progress }))])
+  );
+  for (let i = 0; i < 30; i++) hidden = tick(hidden, 100);
+  for (const a of ACCOUNTS.filter(x => x.desktopOnly)) {
+    assert.equal(hidden.lanes[a.id].completedCount, 0, `hidden lane ${a.id} must not complete`);
+    assert.deepEqual(
+      hidden.lanes[a.id].messages.map(m => ({ id: m.id, progress: m.progress })),
+      hiddenIdsBefore[a.id],
+      `hidden lane ${a.id} must preserve IDs and progress`
+    );
+  }
+  assert.ok(hidden.lanes[1043].completedCount > 0, "visible phone lanes keep completing");
+  hidden = setHideDesktopOnly(hidden, false);
+  for (let i = 0; i < 30; i++) hidden = tick(hidden, 100);
+  assert.ok(hidden.lanes[1041].completedCount > 0, "unhidden lane resumes completing");
+
+  // Duplicate clicks and reset during replay.
+  let state = createInitialState();
+  assert.equal(reset(state), state, "reset in running is a no-op");
+  assert.equal(resubmit(state), state, "resubmit in running is a no-op");
+  state = fail(state);
+  assert.equal(fail(state), state, "duplicate fail is a no-op");
+  state = resubmit(state);
+  assert.equal(state.phase, "replaying");
+  assert.equal(fail(state), state, "fail during replay is a no-op");
+  assert.equal(resubmit(state), state, "duplicate resubmit during live replay is a no-op");
+  state = reset(state);
+  assert.equal(state.phase, "running");
+  assert.equal(state.lanes[1042].completedCount, 0);
 });
 
 test("another visible lane completes within 2s after failure and holds completed badge visible for ~1s", () => {

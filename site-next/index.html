@@ -145,7 +145,7 @@
             </div>
 
             <div class="sim-buttons" role="group" aria-label="Simulation controls">
-              <button type="button" class="ctrl-btn" id="btnFail" aria-disabled="false" data-emphasis="action" hidden>
+              <button type="button" class="ctrl-btn" id="btnFail" aria-disabled="false" data-emphasis="action">
                 <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
                   <path
                     d="M9.5 2 4 9h4l-1.5 5L12 7H8l1.5-5Z"
@@ -156,7 +156,7 @@
                 </svg>
                 Make one message fail
               </button>
-              <button type="button" class="ctrl-btn" id="btnResubmit" aria-disabled="true" hidden>
+              <button type="button" class="ctrl-btn" id="btnResubmit" aria-disabled="true">
                 <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
                   <path
                     d="M13 8a5 5 0 1 1-1.6-3.6M13 2.5v3h-3"
@@ -168,13 +168,13 @@
                 </svg>
                 Resubmit
               </button>
-              <button type="button" class="ctrl-btn ctrl-btn-quiet" id="btnPause" aria-disabled="false" aria-label="Pause" hidden>
+              <button type="button" class="ctrl-btn ctrl-btn-quiet" id="btnPause" aria-disabled="false" aria-label="Pause">
                 <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
                   <path d="M5 3.5v9M11 3.5v9" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
                 </svg>
                 <span class="pause-label">Pause</span>
               </button>
-              <button type="button" class="ctrl-btn ctrl-btn-quiet" id="btnReset" aria-disabled="true" hidden>
+              <button type="button" class="ctrl-btn ctrl-btn-quiet" id="btnReset" aria-disabled="true">
                 Reset
               </button>
             </div>
@@ -182,7 +182,8 @@
 
           <div class="status-strip" id="statusStrip" data-tone="failed">
             <span class="status-label" id="statusLabel">Failed</span>
-            <span id="statusText" role="status" aria-live="polite">Account 1042 failed (ERP timeout); later updates wait in order while other accounts can keep moving.</span>
+            <span id="statusText">Account 1042 failed (ERP timeout); later updates wait in order while other accounts can keep moving.</span>
+            <span id="liveAnnouncer" class="sr-only" role="status" aria-live="polite"></span>
           </div>
 
           <div class="lane-cols" aria-hidden="true">

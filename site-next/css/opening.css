@@ -106,6 +106,7 @@
 .session-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--st-completed); flex-shrink: 0; }
 .session-pill[data-alert="blocked"] .session-dot { background: var(--st-failed); }
 
+:root:not([data-js]) .sim-buttons { display: none; }
 .sim-buttons { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
 
 .ctrl-btn {
@@ -318,7 +319,7 @@
 .pkt-seq { font-family: var(--font-mono); font-size: 0.72rem; }
 .ev-short { display: none; }
 
-@container rail (max-width: 680px) {
+@container rail (max-width: 780px) {
   .rail-static { gap: 5px; padding-right: 12px; }
   .rail-static[data-align="blocked"] { padding-right: calc(20% + 10px); }
   .pkt { height: 26px; padding: 0 7px; font-size: 0.72rem; gap: 4px; }
@@ -351,7 +352,7 @@
   .legend { border-left: 0; padding-left: 0; }
 }
 
-@media (max-width: 1040px) and (min-width: 821px) {
+@media (max-width: 1260px) and (min-width: 821px) {
   .lane-id { flex-direction: column; align-items: flex-start; gap: 3px; }
 }
 
@@ -385,7 +386,7 @@
   #btnPause .pause-label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   #btnReset { flex: 0 0 auto; padding: 0 8px; }
 
-  .status-strip { display: block; min-height: 44px; padding: 5px var(--gutter); font-size: 0.76rem; line-height: 1.3; }
+  .status-strip { display: block; min-height: 52px; padding: 5px var(--gutter); font-size: 0.76rem; line-height: 1.3; }
   .status-label { font-size: 0.7rem; margin-right: 6px; }
 
   .lane { flex: none; min-height: 0; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto; gap: 3px 8px; padding: 6px var(--gutter); }
@@ -411,6 +412,7 @@
   .ctrl-btn { font-size: 0.72rem; padding: 0 6px; gap: 3px; }
   #btnPause { flex: 0 0 36px; }
   #btnReset { padding: 0 6px; }
+  .lane[data-state="failed"] .lane-end { display: none; }
 }
 
 @media (max-width: 340px) {
