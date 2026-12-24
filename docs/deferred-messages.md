@@ -338,20 +338,67 @@ cannot be written, nothing changes.
 
 ## Legacy Service Bus deferral (removed in v4.0.0)
 
-Before the Deferred subscription existed, NimBus parked blocked messages with the Azure
-Service Bus defer API and recorded their sequence numbers in session state
-(`DeferredSequenceNumbers`), draining them one at a time with a `ContinuationRequest`
-chain. v4.0.0 removed that drain:
+> **Warning:** NimBus itself has no way to process messages parked with the old Azure Service
+> Bus defer API. Running `nb endpoint purge`, `nb endpoint delete-session`, or the WebApp's
+> **Session purge** completes and discards those messages without running any handler.
 
-- Stored session state still has the `DeferredSequenceNumbers` member. NimBus keeps the
-  numbers when it rewrites the state while handling messages, and so does an edit in
-  **Session state** that leaves the member in. **Reprocess deferred**, a session purge and a
-  reset to empty clear them on purpose. The WebApp counts the numbers
-  (`legacyDeferredCount`), but they no longer block the session. The `SessionState` class
-  has no public property for them; v6.0.0 removed it.
-- An incoming `ContinuationRequest` is logged and completed without processing.
-- A namespace that ever used the old defer API should drain any legacy Service Bus
-  deferred messages with the `nb` CLI before upgrading.
+Before the Deferred subscription existed, NimBus parked blocked messages with the Service Bus
+defer API, kept their sequence numbers in `DeferredSequenceNumbers` in session state, and
+drained them through a `ContinuationRequest` chain. Since v4.0.0, an incoming
+`ContinuationRequest` is logged and completed without processing, and `DeferredSequenceNumbers`
+no longer blocks sessions. NimBus preserves the stored numbers on normal state rewrites,
+**Clean up session state** treats such sessions as in use, and v6.0.0 removed the public
+`SessionState.DeferredSequenceNumbers` property while the session-state API still returns
+`legacyDeferredCount` and **Operations → Session state** shows the raw JSON.
+
+### Still on 3.x
+
+1. Let 3.x finish draining any blocked sessions before upgrading to 4.0.0.
+2. Confirm no Service Bus-deferred messages remain on each endpoint subscription using the
+   WebApp's **Operations → Purge subscription** preview with the `Deferred` state selected,
+   without running the purge.
+3. Confirm no `Deferred` events remain for those sessions on the endpoint.
+
+### On 4.x or later with `legacyDeferredCount` above 0
+
+NimBus sets no time to live on these subscriptions and does not dead-letter expired messages
+on them, so deferred messages remain on the endpoint subscription unless a message or
+subscription TTL was set and expired them. Do not run a 3.x subscriber against a 4.x or later
+namespace: 3.x session state drops newer fields and blocks the session again on
+`DeferredSequenceNumbers`.
+
+1. **Stop before clearing state or purging.** Each action touches the stored sequence numbers
+   and the Service Bus messages differently:
+
+   | Action | `DeferredSequenceNumbers` | Service Bus deferred messages |
+   | --- | --- | --- |
+   | **Reprocess deferred** | Cleared | Left on the endpoint subscription |
+   | **Operations → Session state → Reset to empty** | Cleared | Left on the endpoint subscription |
+   | `nb endpoint purge` (default or `--state Deferred`) | Left in session state | Completed and discarded |
+   | **Operations → Purge subscription** (`Deferred`) | Left in session state | Completed and discarded |
+   | **Operations → Session purge** | Cleared | Completed and discarded, with the session's other messages and stored rows |
+   | `nb endpoint delete-session` | Cleared | Completed and discarded, with the session's active messages and Cosmos rows |
+
+2. **Save the content.** Read the stored payload in **Event details** with endpoint Reader, or
+   in **Messages** with site Reader. Unmasked `[Sensitive]` fields require **PII Reader**.
+   Cosmos DB expires `messages` history after 90 days, while unresolved `Deferred` rows keep
+   their `EventContent` until `UnresolvedRetentionDays` expires. If the store no longer holds
+   the event, peek the endpoint subscription with the Azure Service Bus SDK using
+   `PeekMessagesAsync`, which is read-only and requires Azure Service Bus Data Receiver. To
+   receive a deferred message by sequence number instead, `ReceiveDeferredMessageAsync`
+   requires the same role and a free session lock.
+3. **Send the event again if it still matters.** Publish the event again from the source
+   system if it can re-emit it. Otherwise, if the event type still has a producing endpoint,
+   use **Event Types → Compose Event**, which requires Contributor on the producing endpoint
+   plus **PII Reader** when copying `[Sensitive]` fields. Both send to the producer topic, so
+   every consumer of the event type receives a copy with a new `EventId` and `CorrelationId`,
+   appended at the end of the session rather than in its original order. **Check every other
+   consumer before sending:** consumers that already processed the original event receive it a
+   second time, above all those without an inbox.
+4. **Clean up only afterwards.** Once the content is saved or no longer needed, remove the
+   stranded Service Bus messages with `nb endpoint purge <endpoint> --state Deferred` and
+   clear the numbers in **Operations → Session state** as site Owner, or use
+   **Operations → Session purge** if the whole session can be discarded.
 
 ## Key Source Files
 
