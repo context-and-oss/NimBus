@@ -210,12 +210,37 @@ jobs:
       # without a list to maintain. "dotnet sln remove" also succeeds when it finds nothing to
       # remove, so compare what the two solutions list.
       run: |
+        set -o pipefail
         cp src/NimBus.slnx src/NimBus.ci-tests.slnx
         dotnet sln src/NimBus.ci-tests.slnx remove "$EMULATOR_TEST_PROJECT"
         projects() { dotnet sln "$1" list | tr '\\' '/' | sort; }
-        removed=$(comm -3 <(projects src/NimBus.slnx) <(projects src/NimBus.ci-tests.slnx))
+        original=$(projects src/NimBus.slnx)
+        before=$(projects src/NimBus.ci-tests.slnx)
+        removed=$(comm -3 <(printf '%s\n' "$original") <(printf '%s\n' "$before"))
         if [ "$removed" != "../$EMULATOR_TEST_PROJECT" ]; then
           echo "::error::Expected to leave out only $EMULATOR_TEST_PROJECT, but left out: ${removed:-nothing}"
+          exit 1
+        fi
+        # Start the four longest suites first so SqlServer.Tests no longer runs alone at the tail
+        # of the 4-way Test run; rest sit in a folder so MSBuild visits them after. Per-assembly
+        # seconds can be read from the "Total time:" lines in the Test step log.
+        lines=$(grep '<Project ' src/NimBus.ci-tests.slnx)
+        names=(NimBus.WebApp NimBus.MessageStore.SqlServer CrmErpDemo.LoadTest NimBus.MessageStore.CosmosDb)
+        for name in "${names[@]}"; do
+          esc=${name//./\\.}
+          matched=$(grep -cE "[/\\\\]${esc}\\.Tests\\.csproj\"" <<<"$lines") || [ "$?" -eq 1 ]
+          if [ "$matched" -ne 1 ]; then
+            echo "::error::Expected 1 match for $name.Tests.csproj in src/NimBus.ci-tests.slnx, found $matched."
+            exit 1
+          fi
+        done
+        first="[/\\\\]($(IFS='|'; echo "${names[*]//./\\.}"))\.Tests\.csproj\""
+        { echo '<Solution>'; grep -E "$first" <<<"$lines"; echo '  <Folder Name="/Rest/">'; grep -vE "$first" <<<"$lines"; echo '  </Folder>'; echo '</Solution>'; } > src/NimBus.ci-tests.slnx.tmp
+        mv src/NimBus.ci-tests.slnx.tmp src/NimBus.ci-tests.slnx
+        after=$(projects src/NimBus.ci-tests.slnx)
+        if [ "$before" != "$after" ]; then
+          echo "::error::Reordering src/NimBus.ci-tests.slnx changed its project set."
+          diff -u <(printf '%s\n' "$before") <(printf '%s\n' "$after") || true
           exit 1
         fi
     - name: Test
