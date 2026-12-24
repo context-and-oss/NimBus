@@ -208,15 +208,48 @@ Invoke-Test 'Valid empty report stays green' {
     Assert-Equal 'none' (Get-NpmMaxSeverity -Findings $res.Outstanding) 'Max severity'
 }
 
-Invoke-Test 'Retry: succeeds when second attempt returns a valid report' {
+Invoke-Test 'Retry: succeeds when second attempt returns a valid report (exit 0 or 1)' {
     $script:attempt = 0
     $report = Invoke-NpmAuditWithRetry -Workspace 'website' -MaxAttempts 2 -RetryDelaySeconds 0 -Runner {
         $script:attempt++
-        if ($script:attempt -eq 1) { return [pscustomobject]@{ Stdout = ''; Stderr = 'npm ERR! ECONNRESET' } }
-        return [pscustomobject]@{ Stdout = '{"auditReportVersion":2,"vulnerabilities":{},"metadata":{"vulnerabilities":{"total":0}}}'; Stderr = '' }
+        if ($script:attempt -eq 1) { return [pscustomobject]@{ Stdout = ''; Stderr = 'npm ERR! ECONNRESET'; ExitCode = 1 } }
+        return [pscustomobject]@{ Stdout = '{"auditReportVersion":2,"vulnerabilities":{},"metadata":{"vulnerabilities":{"total":0}}}'; Stderr = ''; ExitCode = 0 }
     }
     Assert-Equal 2 $script:attempt 'Attempt count'
     Assert-True (Test-ValidNpmAuditReport -Report $report) 'Expected valid report on second attempt.'
+
+    $report1 = Invoke-NpmAuditWithRetry -Workspace 'website' -MaxAttempts 2 -RetryDelaySeconds 0 -Runner {
+        return [pscustomobject]@{ Stdout = '{"auditReportVersion":2,"vulnerabilities":{},"metadata":{"vulnerabilities":{"total":0}}}'; Stderr = ''; ExitCode = 1 }
+    }
+    Assert-True (Test-ValidNpmAuditReport -Report $report1) 'Exit code 1 must be accepted.'
+}
+
+Invoke-Test 'Retry: unexpected exit code (e.g. 137) retries and fails naming workspace even with valid JSON' {
+    $script:attempt = 0
+    Assert-Throws {
+        Invoke-NpmAuditWithRetry -Workspace 'website' -MaxAttempts 2 -RetryDelaySeconds 0 -Runner {
+            $script:attempt++
+            return [pscustomobject]@{ Stdout = '{"auditReportVersion":2,"vulnerabilities":{},"metadata":{"vulnerabilities":{"total":0}}}'; Stderr = 'Killed'; ExitCode = 137 }
+        }
+    } 'website'
+    Assert-Equal 2 $script:attempt 'Should retry once on unexpected exit code.'
+}
+
+Invoke-Test 'Retry: warnings on stderr with valid stdout succeed; empty stdout with JSON on stderr fails' {
+    $valid = '{"auditReportVersion":2,"vulnerabilities":{},"metadata":{"vulnerabilities":{"total":0}}}'
+    $ok = Invoke-NpmAuditWithRetry -Workspace 'website' -MaxAttempts 2 -RetryDelaySeconds 0 -Runner {
+        return [pscustomobject]@{ Stdout = $valid; Stderr = 'npm warn deprecated something'; ExitCode = 0 }
+    }
+    Assert-True (Test-ValidNpmAuditReport -Report $ok) 'Warnings on stderr with valid stdout must succeed.'
+
+    $script:attempt = 0
+    Assert-Throws {
+        Invoke-NpmAuditWithRetry -Workspace 'website' -MaxAttempts 2 -RetryDelaySeconds 0 -Runner {
+            $script:attempt++
+            return [pscustomobject]@{ Stdout = ''; Stderr = "npm ERR! Response: $valid"; ExitCode = 1 }
+        }
+    } 'website'
+    Assert-Equal 2 $script:attempt 'Empty stdout with JSON on stderr must retry then throw.'
 }
 
 Invoke-Test 'Retry: fails after retry and names the workspace' {
@@ -224,7 +257,7 @@ Invoke-Test 'Retry: fails after retry and names the workspace' {
     Assert-Throws {
         Invoke-NpmAuditWithRetry -Workspace 'samples/CrmErpDemo/Crm.Web' -MaxAttempts 2 -RetryDelaySeconds 0 -Runner {
             $script:attempt++
-            return [pscustomobject]@{ Stdout = '{"error":{"code":"E503","summary":"Service Unavailable"}}'; Stderr = '' }
+            return [pscustomobject]@{ Stdout = '{"error":{"code":"E503","summary":"Service Unavailable"}}'; Stderr = ''; ExitCode = 1 }
         }
     } 'samples/CrmErpDemo/Crm\.Web'
     Assert-Equal 2 $script:attempt 'Should retry once before throwing.'
@@ -336,27 +369,33 @@ Invoke-Test 'Same advisory in another package or workspace counts (including cas
 # 3. Identity, malformed fields (B4, S4), and cycles / dead branches (B5)
 # ---------------------------------------------------------------------------
 
-Invoke-Test 'B4: node name mismatch with package key counts' {
-    $report = New-AuditReport @{
-        'domutils' = @{
-            name = 'another-package'; severity = 'high'; isDirect = $false; range = '<=4.0.2'; fixAvailable = $false
-            via = @(New-AdvisoryObject -Package 'domutils' -GhsaId 'GHSA-42h4-gpjh-8xhf' -Severity 'high')
-        }
-    }
-    $res = Resolve-NpmAuditFindings -Report $report -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
-    Assert-Equal 1 $res.Outstanding.Count 'Mismatched node.name must count'
-    Assert-Equal 0 $res.Known.Count 'Must not be exempted'
-}
+Invoke-Test 'B4: ordinal identity check rejects other name or soft hyphen on node.name, advisory.name, and advisory.dependency' {
+    $softHyphen = "dom$([char]0x00AD)utils"
+    foreach ($badName in @('another-package', $softHyphen)) {
+        $rNode = Resolve-NpmAuditFindings -Report (New-AuditReport @{
+            'domutils' = @{
+                name = $badName; severity = 'high'; isDirect = $false; range = '<=4.0.2'; fixAvailable = $false
+                via = @(New-AdvisoryObject -Package 'domutils' -GhsaId 'GHSA-42h4-gpjh-8xhf' -Severity 'high')
+            }
+        }) -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
+        Assert-Equal 1 $rNode.Outstanding.Count "node.name='$badName' must count"
 
-Invoke-Test 'B4: advisory dependency mismatch counts' {
-    $report = New-AuditReport @{
-        'domutils' = @{
-            name = 'domutils'; severity = 'high'; isDirect = $false; range = '<=4.0.2'; fixAvailable = $false
-            via = @(New-AdvisoryObject -Package 'domutils' -Dependency 'other-dep' -GhsaId 'GHSA-42h4-gpjh-8xhf' -Severity 'high')
-        }
+        $rAdvName = Resolve-NpmAuditFindings -Report (New-AuditReport @{
+            'domutils' = @{
+                name = 'domutils'; severity = 'high'; isDirect = $false; range = '<=4.0.2'; fixAvailable = $false
+                via = @(New-AdvisoryObject -Package $badName -Dependency 'domutils' -GhsaId 'GHSA-42h4-gpjh-8xhf' -Severity 'high')
+            }
+        }) -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
+        Assert-Equal 1 $rAdvName.Outstanding.Count "advisory.name='$badName' must count"
+
+        $rAdvDep = Resolve-NpmAuditFindings -Report (New-AuditReport @{
+            'domutils' = @{
+                name = 'domutils'; severity = 'high'; isDirect = $false; range = '<=4.0.2'; fixAvailable = $false
+                via = @(New-AdvisoryObject -Package 'domutils' -Dependency $badName -GhsaId 'GHSA-42h4-gpjh-8xhf' -Severity 'high')
+            }
+        }) -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
+        Assert-Equal 1 $rAdvDep.Outstanding.Count "advisory.dependency='$badName' must count"
     }
-    $res = Resolve-NpmAuditFindings -Report $report -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
-    Assert-Equal 1 $res.Outstanding.Count 'Mismatched advisory.dependency must count'
 }
 
 Invoke-Test 'B4: scalar via, nested singleton array via, singleton array name, and trailing newline GHSA URL all count' {
@@ -396,10 +435,18 @@ Invoke-Test 'S4: each malformed or missing advisory field alone counts' {
         $res = Resolve-NpmAuditFindings -Report $report -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
         Assert-Equal 1 $res.Outstanding.Count "Missing advisory.$field alone must count"
         Assert-Equal 0 $res.Known.Count "Missing advisory.$field alone must not be known"
-        if ($field -eq 'severity') {
-            Assert-Equal 'high' $res.Outstanding[0].Severity 'Missing advisory severity must count as high'
+        Assert-Equal 'low' $res.Outstanding[0].Severity "Missing advisory.$field keeps npm package severity (low)"
+    }
+
+    $noPkgSev = New-AuditReport @{
+        'domutils' = @{
+            name = 'domutils'; severity = 'unknown-sev'; isDirect = $false; range = '<=4.0.2'; fixAvailable = $false
+            via = @(New-AdvisoryObject -Package 'domutils' -GhsaId 'GHSA-9999-aaaa-bbbb' -Severity 'moderate')
         }
     }
+    $resNoPkgSev = Resolve-NpmAuditFindings -Report $noPkgSev -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
+    Assert-Equal 1 $resNoPkgSev.Outstanding.Count 'Unreadable package severity must count'
+    Assert-Equal 'high' $resNoPkgSev.Outstanding[0].Severity 'Unreadable package severity defaults to high'
 }
 
 Invoke-Test 'B5: known branch cannot mask an unresolved cycle (parent -> [domutils, a], a <-> b)' {
@@ -525,20 +572,25 @@ Invoke-Test 'No unused message without a valid audit report' {
     Assert-Equal 0 (Get-UnusedKnownAdvisories -KnownAdvisories $known -WorkspaceResults @($resErr)).Count 'No unused on error report'
 }
 
-Invoke-Test 'S1/S4: gate fails with its own message when npm step outcome is failure' {
-    $g1 = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'none' -NpmMaxSeverity '' -NpmOutcome 'failure'
+Invoke-Test 'S1/S4: gate names the failed step (NuGet vs npm) and enforces severity threshold' {
+    $gNuget = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity '' -NpmMaxSeverity '' -NuGetOutcome 'failure' -NpmOutcome 'skipped'
+    Assert-True (-not $gNuget.Passed) 'Gate must fail when NuGet outcome is failure.'
+    Assert-True ($gNuget.Message -match 'NuGet audit failed') 'Must name NuGet audit failure, not npm.'
+    Assert-True ($gNuget.Message -notmatch 'npm audit') 'Must not blame skipped npm step when NuGet failed.'
+
+    $g1 = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'none' -NpmMaxSeverity '' -NuGetOutcome 'success' -NpmOutcome 'failure'
     Assert-True (-not $g1.Passed) 'Gate must fail when npm outcome is failure.'
     Assert-True ($g1.Message -notmatch 'No unfixed vulnerabilities') 'Must never print No unfixed vulnerabilities on failed audit.'
     Assert-True ($g1.Message -match 'npm audit') 'Must name npm audit failure.'
 
-    $g2 = Test-DependencyAuditGate -Threshold 'none' -NuGetMaxSeverity 'none' -NpmMaxSeverity '' -NpmOutcome 'failure'
+    $g2 = Test-DependencyAuditGate -Threshold 'none' -NuGetMaxSeverity 'none' -NpmMaxSeverity '' -NuGetOutcome 'success' -NpmOutcome 'failure'
     Assert-True (-not $g2.Passed) 'Gate must still fail on npm audit failure even when threshold is none.'
 
-    $g3 = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'none' -NpmMaxSeverity 'none' -NpmOutcome 'success'
+    $g3 = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'none' -NpmMaxSeverity 'none' -NuGetOutcome 'success' -NpmOutcome 'success'
     Assert-True $g3.Passed 'Gate passes when both ecosystems are clean.'
     Assert-True ($g3.Message -match "No unfixed vulnerabilities at or above 'high'") 'Expected clean gate message.'
 
-    $g4 = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'high' -NpmMaxSeverity 'none' -NpmOutcome 'success'
+    $g4 = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'high' -NpmMaxSeverity 'none' -NuGetOutcome 'success' -NpmOutcome 'success'
     Assert-True (-not $g4.Passed) 'Gate fails when NuGet has high severity.'
 }
 

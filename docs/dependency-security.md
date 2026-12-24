@@ -96,8 +96,8 @@ How the audit handles entries:
   valid; otherwise it counts with npm's own reported severity, while any matched known entries
   still appear in the **Known advisories** section.
 - **After `expires` (UTC):** the entry expires automatically, exempts nothing, and is called out
-  as expired in the report so the next run fails again until the dependency is fixed or the owner
-  re-evaluates the exemption.
+  as expired in the report; matching findings count again under the configured severity threshold
+  until the dependency is fixed or the owner re-evaluates the exemption.
 - **When an entry no longer matches anything:** after a valid audit report, the workflow prints a
   `::warning::` and lists the entry in the summary as unused (`remove this entry`) without
   failing the run.

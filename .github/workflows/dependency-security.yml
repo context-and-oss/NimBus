@@ -87,6 +87,13 @@ jobs:
         run: |
           ./.github/scripts/Invoke-NpmAudit.ps1 -Fix -JsonOut audit-npm.json -MarkdownOut audit-npm.md
 
+      - name: Discard unverified npm changes on audit failure
+        if: steps.npm.outcome == 'failure'
+        run: |
+          # If npm audit fix updated a lockfile before a subsequent audit failed, drop those
+          # npm changes before collecting fixes so completed NuGet edits stay intact.
+          git checkout -- ':(glob)**/package.json' ':(glob)**/package-lock.json'
+
       - name: Collect the applied fixes
         id: changes
         run: |
@@ -245,6 +252,7 @@ jobs:
           GATE_THRESHOLD: ${{ inputs.fail-on || 'high' }}
           NUGET_MAX_SEVERITY: ${{ steps.rescan.outputs.nuget-max-severity || steps.nuget.outputs.nuget-max-severity }}
           NPM_MAX_SEVERITY: ${{ steps.npm.outputs.npm-max-severity }}
+          NUGET_OUTCOME: ${{ steps.nuget.outcome }}
           NPM_OUTCOME: ${{ steps.npm.outcome }}
         run: |
           . ./.github/scripts/NpmAudit.Core.ps1
@@ -252,6 +260,7 @@ jobs:
             -Threshold $env:GATE_THRESHOLD `
             -NuGetMaxSeverity $env:NUGET_MAX_SEVERITY `
             -NpmMaxSeverity $env:NPM_MAX_SEVERITY `
+            -NuGetOutcome $env:NUGET_OUTCOME `
             -NpmOutcome $env:NPM_OUTCOME
           if (-not $gate.Passed) {
             Write-Host "::error::$($gate.Message)"

@@ -81,6 +81,8 @@ function Invoke-NpmAudit {
         $psi.WorkingDirectory = $Directory
         $psi.RedirectStandardOutput = $true
         $psi.RedirectStandardError = $true
+        $psi.StandardOutputEncoding = [System.Text.UTF8Encoding]::new($false)
+        $psi.StandardErrorEncoding = [System.Text.UTF8Encoding]::new($false)
         $psi.UseShellExecute = $false
 
         $proc = [System.Diagnostics.Process]::Start($psi)

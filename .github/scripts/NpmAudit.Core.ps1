@@ -103,8 +103,14 @@ function Invoke-NpmAuditWithRetry {
     for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
         try {
             $result = & $Runner
-            return ConvertFrom-NpmAuditOutput -Stdout ([string](Get-Property $result 'Stdout')) `
-                -Stderr ([string](Get-Property $result 'Stderr')) -Workspace $Workspace
+            $stdout = [string](Get-Property $result 'Stdout')
+            $stderr = [string](Get-Property $result 'Stderr')
+            $exitCode = Get-Property $result 'ExitCode'
+            if (-not (Test-JsonInteger $exitCode) -or ($exitCode -ne 0 -and $exitCode -ne 1)) {
+                $stderrSuffix = if (-not [string]::IsNullOrWhiteSpace($stderr)) { " Stderr: $($stderr.Trim())" } else { '' }
+                throw "npm audit exited with unexpected code '$exitCode' for workspace '$Workspace'.$stderrSuffix"
+            }
+            return ConvertFrom-NpmAuditOutput -Stdout $stdout -Stderr $stderr -Workspace $Workspace
         }
         catch {
             $lastError = $_.Exception.Message
@@ -302,14 +308,14 @@ function Resolve-NpmAuditFindings {
         $queue = [System.Collections.Generic.Queue[string]]::new()
         [void]$visited.Add($pkgName); $queue.Enqueue($pkgName)
 
-        $allKnown = $true; $reachedAdvisory = $false; $hasUnreadableAdvSeverity = $false
+        $allKnown = $true; $reachedAdvisory = $false
         $pkgMatchedEntries = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
 
         while ($queue.Count -gt 0) {
             $currName = $queue.Dequeue()
             $currVuln = $vulnMap[$currName]
             $nodeName = Get-Property $currVuln 'name'
-            if ($nodeName -isnot [string] -or $nodeName -cne $currName) { $allKnown = $false }
+            if ($nodeName -isnot [string] -or -not [StringComparer]::Ordinal.Equals($nodeName, $currName)) { $allKnown = $false }
             if (-not $nodeReachesAdvisory[$currName]) { $allKnown = $false }
 
             $viaArr = Get-Property $currVuln 'via'
@@ -328,14 +334,14 @@ function Resolve-NpmAuditFindings {
                 $advDep = Get-Property $item 'dependency'
                 $advUrl = Get-Property $item 'url'
                 $advSev = Resolve-NpmSeverity (Get-Property $item 'severity')
-                if ($null -eq $advSev) { $hasUnreadableAdvSeverity = $true }
 
                 $ghsaId = $null
                 if ($advUrl -is [string] -and $advUrl -cmatch '\Ahttps://github\.com/advisories/(GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})\z') {
                     $ghsaId = $Matches[1]
                 }
-                $identityValid = ($advName -is [string] -and $advName -ceq $currName) -and
-                    ($advDep -is [string] -and $advDep -ceq $currName) -and ($null -ne $ghsaId) -and ($null -ne $advSev)
+                $identityValid = ($advName -is [string] -and [StringComparer]::Ordinal.Equals($advName, $currName)) -and
+                    ($advDep -is [string] -and [StringComparer]::Ordinal.Equals($advDep, $currName)) -and
+                    ($null -ne $ghsaId) -and ($null -ne $advSev)
                 if (-not $identityValid) { $allKnown = $false; continue }
 
                 $key = "$ghsaId|$currName|$Workspace"
@@ -353,12 +359,7 @@ function Resolve-NpmAuditFindings {
             $matchedCounts[$entryKey]++
         }
 
-        $reportedSeverity = Get-NpmSeverityOrHigh (Get-Property $vulnerability 'severity')
-        if ($hasUnreadableAdvSeverity -and $script:NpmSeverityRank[$reportedSeverity] -lt $script:NpmSeverityRank['high']) {
-            $reportedSeverity = 'high'
-        }
-
-        $finding = New-NpmFinding -Root $Workspace -Name $pkgName -Vulnerability $vulnerability -SeverityOverride $reportedSeverity
+        $finding = New-NpmFinding -Root $Workspace -Name $pkgName -Vulnerability $vulnerability
         if ($allKnown -and $reachedAdvisory) {
             $finding | Add-Member -NotePropertyName 'MatchedEntries' -NotePropertyValue @($pkgMatchedEntries.Values | Sort-Object Advisory, Package, Workspace)
             $knownFindings.Add($finding)
@@ -417,8 +418,12 @@ function Test-DependencyAuditGate {
         [Parameter(Mandatory)][string]$Threshold,
         [AllowEmptyString()][string]$NuGetMaxSeverity = 'none',
         [AllowEmptyString()][string]$NpmMaxSeverity = 'none',
+        [string]$NuGetOutcome = 'success',
         [string]$NpmOutcome = 'success'
     )
+    if ($NuGetOutcome -ne 'success') {
+        return [pscustomobject]@{ Passed = $false; Message = 'NuGet audit failed; see the job summary and step logs.' }
+    }
     if ($NpmOutcome -ne 'success') {
         return [pscustomobject]@{ Passed = $false; Message = 'npm audit failed or gave no valid report; see the job summary and step logs.' }
     }
