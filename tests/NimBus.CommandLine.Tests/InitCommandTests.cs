@@ -30,8 +30,14 @@ public class InitCommandTests
     [DataRow("5.15.0", false)]
     [DataRow("5.15.1", false)]
     [DataRow("5.16.0", false)]
+    [DataRow("5.*", false)]
+    [DataRow("5.15.*", false)]
+    [DataRow("[5.15.1]", false)]
+    [DataRow("[5.15.1,7.0.0)", false)]
     [DataRow("6.0.0-preview.1", true)]
     [DataRow("6.0.0", true)]
+    [DataRow("6.*", true)]
+    [DataRow("*", true)]
     public void Scaffold_starter_names_each_apps_endpoint_when_the_pinned_package_can(string nimbusVersion, bool namesEndpoints)
     {
         ProjectScaffolder.Scaffold(new InitOptions(
@@ -42,6 +48,10 @@ public class InitCommandTests
             "\"../Acme.Orders.Publisher/Acme.Orders.Publisher.csproj\", o => o.Endpoint(\"StorefrontEndpoint\"))", StringComparison.Ordinal));
         Assert.AreEqual(namesEndpoints, appHostProgram.Contains(
             "\"../Acme.Orders.Subscriber/Acme.Orders.Subscriber.csproj\", o => o.Endpoint(\"BillingEndpoint\"));", StringComparison.Ordinal));
+        if (!namesEndpoints)
+        {
+            Assert.DoesNotContain(".Endpoint(", appHostProgram, StringComparison.Ordinal);
+        }
     }
 
     [TestMethod]

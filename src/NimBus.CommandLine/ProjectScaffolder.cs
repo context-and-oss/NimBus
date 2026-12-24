@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace NimBus.CommandLine;
@@ -504,9 +505,20 @@ internal sealed class ProjectScaffolder
     }
 
     // NimBusReferenceOptions.Endpoint, which aspire deploy needs to scope an app's Service Bus roles,
-    // was added in 6.0.0 (including its prereleases), and --nimbus-version can pin older 5.x packages.
-    private static bool CanNameEndpoints(string nimbusVersion) =>
-        !Version.TryParse(nimbusVersion.Split('-', '+')[0], out var version) || version.Major >= 6;
+    // was added in 6.0.0 (including its prereleases), and --nimbus-version can pin older 5.x packages
+    // including floating or bracketed NuGet versions (e.g. 5.*, 5.15.*, [5.15.1], [5.15.1,7.0.0)).
+    private static bool CanNameEndpoints(string nimbusVersion)
+    {
+        var span = nimbusVersion.AsSpan().TrimStart();
+        if (span.Length > 0 && span[0] is '[' or '(')
+        {
+            span = span[1..].TrimStart();
+        }
+
+        var end = span.IndexOfAnyExceptInRange('0', '9');
+        var majorDigits = end >= 0 ? span[..end] : span;
+        return !int.TryParse(majorDigits, CultureInfo.InvariantCulture, out var major) || major >= 6;
+    }
 
     private static string BuildAspireConfig(string name) => $$"""
         {
