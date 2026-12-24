@@ -1729,7 +1729,13 @@ paths:
         in: path
         required: true
     post:
-      summary: ''
+      summary: Search events on an endpoint
+      description: >-
+        Returns events recorded on the endpoint matching the filter, newest
+        first. Requires Reader on the endpoint; without it the request is
+        refused with 403. A non-blank eventFilter.payload requires PiiReader;
+        without it the request is refused with 403 and the code
+        PayloadSearchRequiresPiiReader.
       operationId: post-api-event-endpointId-getByFilter
       responses:
         '200':
@@ -1738,6 +1744,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SearchResponse'
+        '403':
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
       tags:
         - Event
       requestBody:

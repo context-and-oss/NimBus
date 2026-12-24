@@ -3113,6 +3113,7 @@ export class Client extends ApiClientBase {
     }
 
     /**
+     * Search events on an endpoint
      * @param body (optional) getByFilterBody
      * @return OK
      */
@@ -3150,6 +3151,13 @@ export class Client extends ApiClientBase {
             let resultData200 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
             result200 = SearchResponse.fromJS(resultData200);
             return result200;
+            });
+        } else if (status === 403) {
+            return response.text().then((_responseText) => {
+            let result403: any = null;
+            let resultData403 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result403 = ProblemDetails.fromJS(resultData403);
+            return throwException("Forbidden", status, _responseText, _headers, result403);
             });
         } else if (status !== 200 && status !== 204) {
             return response.text().then((_responseText) => {
