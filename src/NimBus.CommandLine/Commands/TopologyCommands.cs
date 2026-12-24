@@ -1,3 +1,4 @@
+using Azure.Messaging.ServiceBus.Administration;
 using McMaster.Extensions.CommandLineUtils;
 using NimBus.Core.Events;
 using NimBus.Core;
@@ -11,8 +12,10 @@ namespace NimBus.CommandLine.Commands;
 /// <summary>Registers the <c>nb topology</c> command group.</summary>
 internal static class TopologyCommands
 {
-    internal static void Register(CommandLineApplication app, CommandOption sbConnectionString)
+    internal static void Register(CommandLineApplication app, CommandOption sbConnectionString, TopologyApplyDependencies? dependencies = null)
     {
+        var deps = dependencies ?? TopologyApplyDependencies.Default;
+
         app.Command("topology", topologyCommand =>
         {
             topologyCommand.Description = "Export or apply the NimBus Service Bus topology.";
@@ -82,6 +85,19 @@ internal static class TopologyCommands
 
                 applyCommand.OnExecuteAsync(async cancellationToken =>
                 {
+                    var target = TopologyTargetSelection.Resolve(
+                        hasConnectionOption: sbConnectionString.HasValue(),
+                        connectionOptionValue: sbConnectionString.Value(),
+                        environmentConnectionString: deps.GetEnvironmentVariable(CommandRunner.SbConnectionStringEnvName),
+                        hasSolutionId: solutionId.HasValue(),
+                        solutionId: solutionId.Value(),
+                        hasEnvironment: environment.HasValue(),
+                        environment: environment.Value(),
+                        hasResourceGroup: resourceGroup.HasValue(),
+                        resourceGroup: resourceGroup.Value(),
+                        hasServiceBusNamespaceName: topologyNamespaceName.HasValue(),
+                        hasResourceNamePostfix: topologyPostfix.HasValue());
+
                     if (!string.IsNullOrWhiteSpace(topologyNamespaceName.Value()))
                     {
                         NetworkSelection.ValidateServiceBusNamespaceName(topologyNamespaceName.Value()!.Trim());
@@ -91,30 +107,25 @@ internal static class TopologyCommands
                     var recreate = recreateSubscriptions.Values.Select(value => value ?? string.Empty).ToList();
                     ServiceBusTopologyProvisioner.ValidateRecreateSubscriptions(recreate);
                     var dnsWait = NetworkSelection.ParseDnsWaitOption(topologyDnsWait.Value());
-                    var az = new AzureCliRunner();
+                    var az = deps.CreateAzureCli();
                     var platformFactory = await ResolvePlatformFactoryAsync(
                         topologyAssembly.Value(), topologyPackage.Value(), topologyFeed.Value(), topologyPlatform.Value(), cancellationToken).ConfigureAwait(false);
-                    var suppliedConnection = sbConnectionString.Value()
-                        ?? Environment.GetEnvironmentVariable(CommandRunner.SbConnectionStringEnvName);
                     ServiceBusTopologyProvisioner provisioner;
                     TopologyOptions options;
-                    var runsAgainstResourceGroup = string.IsNullOrWhiteSpace(suppliedConnection);
-                    if (!runsAgainstResourceGroup)
+                    if (!target.UsesResourceGroup)
                     {
-                        provisioner = new ServiceBusTopologyProvisioner(az, suppliedConnection!, platformFactory);
+                        provisioner = new ServiceBusTopologyProvisioner(
+                            az,
+                            target.ConnectionString!,
+                            platformFactory,
+                            deps.CreateAdminClient,
+                            deps.Log,
+                            target.SourceDescription);
                         options = new TopologyOptions(string.Empty, string.Empty, string.Empty, RecreateSubscriptions: recreate);
                     }
                     else
                     {
-                        if (string.IsNullOrWhiteSpace(solutionId.Value()) ||
-                            string.IsNullOrWhiteSpace(environment.Value()) ||
-                            string.IsNullOrWhiteSpace(resourceGroup.Value()))
-                        {
-                            throw new InvalidOperationException(
-                                "Provide --sb-connection-string (or AzureServiceBus_ConnectionString), or all of --solution-id, --environment, and --resource-group.");
-                        }
-
-                        provisioner = new ServiceBusTopologyProvisioner(az, platformFactory);
+                        provisioner = new ServiceBusTopologyProvisioner(az, platformFactory, deps.CreateAdminClient, deps.Log);
                         options = new TopologyOptions(solutionId.Value()!, environment.Value()!, resourceGroup.Value()!, topologyNamespaceName.Value(), dnsWait, topologyPostfix.Value(), recreate);
                     }
 
@@ -124,7 +135,7 @@ internal static class TopologyCommands
                     // because the deployed apps' Entra data-plane tokens cannot create
                     // containers lazily. Connection-string runs have no resource group
                     // to target, and the SQL provider has no per-endpoint containers.
-                    if (runsAgainstResourceGroup && ParseStorageProvider(storageProvider.Value()) == StorageProviderChoice.Cosmos)
+                    if (target.UsesResourceGroup && ParseStorageProvider(storageProvider.Value()) == StorageProviderChoice.Cosmos)
                     {
                         await new EndpointContainerProvisioner(az, platformFactory).ApplyAsync(options, cancellationToken).ConfigureAwait(false);
                     }
@@ -134,4 +145,18 @@ internal static class TopologyCommands
             });
         });
     }
+}
+
+/// <summary>Dependencies injected into <c>nb topology apply</c> so tests can run against fakes.</summary>
+internal sealed record TopologyApplyDependencies(
+    Func<IAzureCliRunner> CreateAzureCli,
+    Func<string, ServiceBusAdministrationClient> CreateAdminClient,
+    Func<string, string?> GetEnvironmentVariable,
+    Action<string> Log)
+{
+    public static TopologyApplyDependencies Default { get; } = new(
+        static () => new AzureCliRunner(),
+        static connectionString => new ServiceBusAdministrationClient(connectionString),
+        Environment.GetEnvironmentVariable,
+        CliOutput.WriteLine);
 }
