@@ -355,7 +355,7 @@
           <p class="band-lead">The NimBus WebApp is where operators find a failure and put it right.</p>
 
           <figure class="shot-card shot-hero" data-shot="event-details-failed">
-            <a class="shot-trigger" href="images/webapp/event-details-failed-desktop-dark.webp" aria-label="Enlarge screenshot: failed message with error and recovery buttons">
+            <a class="shot-trigger" href="images/webapp/event-details-failed-desktop-dark.webp" aria-label="Enlarge screenshot: failed message with error and recovery buttons (dark desktop fallback without JavaScript)">
               <picture class="shot-picture">
                 <source data-bp="mobile" data-mode="light" media="(max-width: 640px) and (prefers-color-scheme: light)" srcset="images/webapp/event-details-failed-mobile-light.webp" width="780" height="2160" />
                 <source data-bp="mobile" data-mode="dark" media="(max-width: 640px)" srcset="images/webapp/event-details-failed-mobile-dark.webp" width="780" height="2160" />
@@ -378,16 +378,14 @@
             <figcaption>The failed message with its error, and the buttons to resubmit or skip it.</figcaption>
             <ul class="shot-mobile-notes">
               <li>Later messages of the same session wait behind it, in order.</li>
-              <li>After a successful resubmit, the history shows each step.</li>
+              <li>After a successful resubmit, the history shows the failure, the resubmit and the completion.</li>
             </ul>
           </figure>
 
           <div class="shot-grid">
             <figure class="shot-card shot-mobile-only-hide" data-shot="event-details-blocked">
-              <a class="shot-trigger" href="images/webapp/event-details-blocked-desktop-dark.webp" aria-label="Enlarge screenshot: blocked messages waiting in the same session">
+              <a class="shot-trigger" href="images/webapp/event-details-blocked-desktop-dark.webp" aria-label="Enlarge screenshot: blocked messages waiting in the same session (dark desktop fallback without JavaScript)">
                 <picture class="shot-picture">
-                  <source data-bp="mobile" data-mode="light" media="(max-width: 640px) and (prefers-color-scheme: light)" srcset="images/webapp/event-details-failed-mobile-light.webp" width="780" height="2160" />
-                  <source data-bp="mobile" data-mode="dark" media="(max-width: 640px)" srcset="images/webapp/event-details-failed-mobile-dark.webp" width="780" height="2160" />
                   <source data-bp="desktop" data-mode="light" media="(prefers-color-scheme: light)" srcset="images/webapp/event-details-blocked-desktop-light.webp" width="2280" height="1080" />
                   <source data-bp="desktop" data-mode="dark" media="not all" srcset="images/webapp/event-details-blocked-desktop-dark.webp" width="2280" height="1080" />
                   <img
@@ -399,7 +397,6 @@
                     fetchpriority="low"
                     alt="CrmAccountCreated event details with the Blocked tab open, listing the two deferred CrmAccountUpdated messages waiting in order behind the failure on Northwind Traders' session."
                     data-desktop-alt="CrmAccountCreated event details with the Blocked tab open, listing the two deferred CrmAccountUpdated messages waiting in order behind the failure on Northwind Traders' session."
-                    data-mobile-alt="Mobile view of the failed CrmAccountCreated event for Northwind Traders on ErpEndpoint, showing the banner noting two waiting session events."
                   />
                 </picture>
                 <span class="shot-zoom" aria-hidden="true">Enlarge</span>
@@ -408,10 +405,8 @@
             </figure>
 
             <figure class="shot-card shot-mobile-only-hide" data-shot="event-details-recovered">
-              <a class="shot-trigger" href="images/webapp/event-details-recovered-desktop-dark.webp" aria-label="Enlarge screenshot: recovered event history">
+              <a class="shot-trigger" href="images/webapp/event-details-recovered-desktop-dark.webp" aria-label="Enlarge screenshot: recovered event history showing failure, resubmit and completion (dark desktop fallback without JavaScript)">
                 <picture class="shot-picture">
-                  <source data-bp="mobile" data-mode="light" media="(max-width: 640px) and (prefers-color-scheme: light)" srcset="images/webapp/event-details-recovered-mobile-light.webp" width="780" height="1640" />
-                  <source data-bp="mobile" data-mode="dark" media="(max-width: 640px)" srcset="images/webapp/event-details-recovered-mobile-dark.webp" width="780" height="1640" />
                   <source data-bp="desktop" data-mode="light" media="(prefers-color-scheme: light)" srcset="images/webapp/event-details-recovered-desktop-light.webp" width="2280" height="1700" />
                   <source data-bp="desktop" data-mode="dark" media="not all" srcset="images/webapp/event-details-recovered-desktop-dark.webp" width="2280" height="1700" />
                   <img
@@ -423,19 +418,16 @@
                     fetchpriority="low"
                     alt="Recovered CrmAccountCreated event marked Completed with the Flow tab open, tracing the original Event Request, the ERP timeout Error, Alex Wilber's Resubmit, the Resubmission, and the final Completed response."
                     data-desktop-alt="Recovered CrmAccountCreated event marked Completed with the Flow tab open, tracing the original Event Request, the ERP timeout Error, Alex Wilber's Resubmit, the Resubmission, and the final Completed response."
-                    data-mobile-alt="Mobile view of the recovered CrmAccountCreated event marked Completed with Flow 5, the masked JSON payload, and the green Completed timing card."
                   />
                 </picture>
                 <span class="shot-zoom" aria-hidden="true">Enlarge</span>
               </a>
-              <figcaption>After a successful resubmit, the history shows each step.</figcaption>
+              <figcaption>After a successful resubmit, the history shows the failure, the resubmit and the completion.</figcaption>
             </figure>
 
             <figure class="shot-card" data-shot="failed-group-by-error">
-              <a class="shot-trigger" href="images/webapp/failed-group-by-error-desktop-dark.webp" aria-label="Enlarge screenshot: failed messages grouped by error">
+              <a class="shot-trigger" href="images/webapp/failed-group-by-error-desktop-dark.webp" aria-label="Enlarge screenshot: failed messages grouped by error with Resubmit, Skip and Report buttons (dark desktop fallback without JavaScript)">
                 <picture class="shot-picture">
-                  <source data-bp="mobile" data-mode="light" media="(max-width: 640px) and (prefers-color-scheme: light)" srcset="images/webapp/failed-group-by-error-mobile-light.webp" width="780" height="1720" />
-                  <source data-bp="mobile" data-mode="dark" media="(max-width: 640px)" srcset="images/webapp/failed-group-by-error-mobile-dark.webp" width="780" height="1720" />
                   <source data-bp="desktop" data-mode="light" media="(prefers-color-scheme: light)" srcset="images/webapp/failed-group-by-error-desktop-light.webp" width="2280" height="1960" />
                   <source data-bp="desktop" data-mode="dark" media="not all" srcset="images/webapp/failed-group-by-error-desktop-dark.webp" width="2280" height="1960" />
                   <img
@@ -445,9 +437,8 @@
                     loading="lazy"
                     decoding="async"
                     fetchpriority="low"
-                    alt="Failed messages with the stacked failures-over-time histogram (3 failed, 1 dead-lettered across 3 endpoints) and Group by error table listing the OrderProcessEndpoint missing-workflow failures, the ErpEndpoint pricing timeout, and the UnroutedHubEndpoint unmatched-routing failure with Resubmit, Skip, and Report buttons."
-                    data-desktop-alt="Failed messages with the stacked failures-over-time histogram (3 failed, 1 dead-lettered across 3 endpoints) and Group by error table listing the OrderProcessEndpoint missing-workflow failures, the ErpEndpoint pricing timeout, and the UnroutedHubEndpoint unmatched-routing failure with Resubmit, Skip, and Report buttons."
-                    data-mobile-alt="Mobile view of Failed messages showing the filter bar, 4 unresolved failures over the last 24 hours, and the failures-over-time histogram with range brush."
+                    alt="Failed messages Group by error view listing the OrderProcessEndpoint missing-workflow failures, the ErpEndpoint pricing timeout, and the UnroutedHubEndpoint unmatched-routing failure with Resubmit, Skip, and Report buttons."
+                    data-desktop-alt="Failed messages Group by error view listing the OrderProcessEndpoint missing-workflow failures, the ErpEndpoint pricing timeout, and the UnroutedHubEndpoint unmatched-routing failure with Resubmit, Skip, and Report buttons."
                   />
                 </picture>
                 <span class="shot-zoom" aria-hidden="true">Enlarge</span>
@@ -456,7 +447,7 @@
             </figure>
 
             <figure class="shot-card" data-shot="monitor">
-              <a class="shot-trigger" href="images/webapp/monitor-desktop-dark.webp" aria-label="Enlarge screenshot: Live Monitor wallboard">
+              <a class="shot-trigger" href="images/webapp/monitor-desktop-dark.webp" aria-label="Enlarge screenshot: Live Monitor wallboard (dark desktop fallback without JavaScript)">
                 <picture class="shot-picture">
                   <source data-bp="mobile" data-mode="light" media="(max-width: 640px) and (prefers-color-scheme: light)" srcset="images/webapp/monitor-mobile-light.webp" width="780" height="1624" />
                   <source data-bp="mobile" data-mode="dark" media="(max-width: 640px)" srcset="images/webapp/monitor-mobile-dark.webp" width="780" height="1624" />
@@ -488,7 +479,7 @@
           <p class="band-kicker">Built on Azure Service Bus</p>
           <h2 id="compare-title">Service Bus delivers. NimBus helps you recover.</h2>
           <p class="band-lead">
-            Azure Service Bus already gives you ordered sessions, dead-letter queues and access control. NimBus adds what you need when a message fails.
+            Azure Service Bus already gives you ordered sessions, deferral, dead-letter queues and access control. NimBus adds what you need when a message fails.
           </p>
 
           <table class="compare-table" role="table">
@@ -502,13 +493,13 @@
             </thead>
             <tbody role="rowgroup">
               <tr role="row">
-                <th scope="row" role="rowheader">A message in a session keeps failing</th>
-                <td role="cell" data-col="Azure Service Bus">It moves to the dead-letter queue and later messages go on. Sent again, it has lost its place.</td>
-                <td role="cell" data-col="With NimBus">It blocks only its own session. Later messages wait and follow in order after a successful resubmit or skip.</td>
+                <th scope="row" role="rowheader">A handler fails on a message in a session</th>
+                <td role="cell" data-col="Azure Service Bus">After the delivery limit it moves to the dead-letter queue and later messages go on. Sent again, it has lost its place.</td>
+                <td role="cell" data-col="With NimBus">A retryable failure blocks only its own session. After a successful resubmit or skip, the waiting messages replay in order.</td>
               </tr>
               <tr role="row">
                 <th scope="row" role="rowheader">What happened to a message?</th>
-                <td role="cell" data-col="Azure Service Bus">You can inspect the dead-letter queue. Completed messages are gone from the broker.</td>
+                <td role="cell" data-col="Azure Service Bus">The Azure portal lets you inspect and resend dead letters. Completed messages are gone from the broker.</td>
                 <td role="cell" data-col="With NimBus">Search the history of tracked messages across endpoints, kept in SQL Server or Cosmos DB.</td>
               </tr>
               <tr role="row">
@@ -519,7 +510,7 @@
               <tr role="row">
                 <th scope="row" role="rowheader">Topics and subscriptions</th>
                 <td role="cell" data-col="Azure Service Bus">Azure tools, SDKs or infrastructure as code.</td>
-                <td role="cell" data-col="With NimBus">Declared in C# and created with <code class="inline-code">nb topology apply</code>.</td>
+                <td role="cell" data-col="With NimBus">Declared in C#; <code class="inline-code">nb topology apply</code> creates them from that catalog.</td>
               </tr>
             </tbody>
           </table>
@@ -528,7 +519,7 @@
             <div class="limits-block">
               <h3>What NimBus does not do</h3>
               <ul class="limits-list">
-                <li>It runs on Azure Service Bus only (Standard or Premium).</li>
+                <li>Production needs Azure Service Bus, Standard or Premium.</li>
                 <li>It does not promise 'exactly once'. A message can arrive twice, so your handlers must cope with repeats.</li>
                 <li>
                   It is not an archive. Cosmos DB removes old history by itself; in SQL Server you set how long it is kept.
@@ -555,16 +546,16 @@
           <h2 id="arch-title">Your adapters use Service Bus. NimBus keeps the record.</h2>
 
           <div class="arch-diagram">
-            <svg class="arch-svg" viewBox="0 0 1160 390" role="img" aria-labelledby="arch-svg-title arch-svg-desc">
+            <svg class="arch-svg" viewBox="0 0 1160 398" role="img" aria-labelledby="arch-svg-title arch-svg-desc">
               <title id="arch-svg-title">NimBus architecture overview</title>
-              <desc id="arch-svg-desc">Your systems connect through .NET adapters or CloudEvents to Azure Service Bus topics with session ordering. Outcomes go to the Resolver topic and Resolver, which writes to SQL Server or Cosmos DB. The WebApp reads the store and sends resubmit or skip directly to the target endpoint topic.</desc>
+              <desc id="arch-svg-desc">CRM API publishes events to CrmEndpoint on Azure Service Bus, which forwards to ErpEndpoint with session ordering. ERP Adapter handles events and reports outcomes back to ErpEndpoint, which forwards them to the Resolver topic. The Resolver writes reported outcomes to SQL Server or Cosmos DB. The WebApp reads the store and sends resubmit or skip directly to ErpEndpoint.</desc>
 
               <!-- Azure Service Bus box -->
-              <rect x="330" y="18" width="496" height="226" rx="6" fill="var(--bg)" stroke="var(--border-strong)" stroke-width="1.5" />
+              <rect x="330" y="18" width="496" height="236" rx="6" fill="var(--bg)" stroke="var(--border-strong)" stroke-width="1.5" />
               <text x="350" y="44" fill="var(--ink-subtle)" font-size="12" font-weight="700" letter-spacing="0.06em">AZURE SERVICE BUS</text>
               <text x="806" y="44" text-anchor="end" fill="var(--ink-subtle)" font-size="12">One topic per endpoint</text>
 
-              <!-- Left: Your systems -> Adapters -->
+              <!-- Left: Your systems -> Publisher -->
               <rect x="16" y="46" width="118" height="170" rx="6" fill="var(--surface-2)" stroke="var(--border-strong)" stroke-width="1.5" />
               <text x="30" y="74" fill="var(--ink-subtle)" font-size="12" font-weight="700">SYSTEMS</text>
               <text x="30" y="106" fill="var(--ink)" font-size="15" font-weight="700">CRM</text>
@@ -573,55 +564,56 @@
               <text x="30" y="178" fill="var(--ink-muted)" font-size="12">CloudEvents</text>
 
               <rect x="168" y="64" width="132" height="64" rx="6" fill="var(--surface)" stroke="var(--st-moving-border)" stroke-width="1.5" />
-              <text x="182" y="92" fill="var(--ink)" font-size="14" font-weight="700">CRM Adapter</text>
+              <text x="182" y="92" fill="var(--ink)" font-size="14" font-weight="700">CRM API</text>
               <text x="182" y="112" fill="var(--ink-muted)" font-size="12">Publishes events</text>
 
               <!-- Inside Service Bus: CrmEndpoint, ErpEndpoint + gate, Resolver topic -->
-              <rect x="350" y="62" width="196" height="44" rx="5" fill="var(--surface-2)" stroke="var(--st-moving-border)" stroke-width="1.2" />
-              <text x="364" y="83" fill="var(--ink)" font-family="var(--font-mono)" font-size="12.5" font-weight="700">CrmEndpoint</text>
-              <text x="364" y="99" fill="var(--ink-subtle)" font-size="12">Forward rules</text>
+              <rect x="350" y="58" width="196" height="44" rx="5" fill="var(--surface-2)" stroke="var(--st-moving-border)" stroke-width="1.2" />
+              <text x="364" y="79" fill="var(--ink)" font-family="var(--font-mono)" font-size="12.5" font-weight="700">CrmEndpoint</text>
+              <text x="364" y="95" fill="var(--ink-subtle)" font-size="12">Forward rules</text>
 
-              <rect x="350" y="122" width="456" height="58" rx="5" fill="var(--surface-2)" stroke="var(--border-strong)" stroke-width="1.2" />
-              <text x="364" y="146" fill="var(--ink)" font-family="var(--font-mono)" font-size="12.5" font-weight="700">ErpEndpoint</text>
-              <text x="364" y="164" fill="var(--ink-subtle)" font-size="12">Session order</text>
+              <rect x="350" y="116" width="456" height="58" rx="5" fill="var(--surface-2)" stroke="var(--border-strong)" stroke-width="1.2" />
+              <text x="364" y="140" fill="var(--ink)" font-family="var(--font-mono)" font-size="12.5" font-weight="700">ErpEndpoint</text>
+              <text x="364" y="158" fill="var(--ink-subtle)" font-size="12">Session order</text>
 
-              <line x1="516" y1="151" x2="790" y2="151" stroke="var(--border-strong)" stroke-width="1.5" />
-              <rect x="524" y="137" width="76" height="26" rx="4" fill="var(--st-deferred-bg)" stroke="var(--st-deferred)" stroke-width="1.2" />
-              <text x="562" y="154" text-anchor="middle" fill="var(--st-deferred-ink)" font-size="12" font-weight="700">Deferred</text>
-              <rect x="610" y="137" width="66" height="26" rx="4" fill="var(--st-failed-bg)" stroke="var(--st-failed)" stroke-width="1.2" />
-              <text x="643" y="154" text-anchor="middle" fill="var(--st-failed-ink)" font-size="12" font-weight="700">Failed</text>
-              <line x1="688" y1="132" x2="688" y2="170" stroke="var(--st-failed)" stroke-width="3" stroke-linecap="round" />
-              <rect x="700" y="137" width="84" height="26" rx="4" fill="var(--st-completed-bg)" stroke="var(--st-completed)" stroke-width="1.2" />
-              <text x="742" y="154" text-anchor="middle" fill="var(--st-completed-ink)" font-size="12" font-weight="700">Completed</text>
+              <line x1="516" y1="145" x2="790" y2="145" stroke="var(--border-strong)" stroke-width="1.5" />
+              <rect x="524" y="131" width="76" height="26" rx="4" fill="var(--st-deferred-bg)" stroke="var(--st-deferred)" stroke-width="1.2" />
+              <text x="562" y="148" text-anchor="middle" fill="var(--st-deferred-ink)" font-size="12" font-weight="700">Deferred</text>
+              <rect x="610" y="131" width="66" height="26" rx="4" fill="var(--st-failed-bg)" stroke="var(--st-failed)" stroke-width="1.2" />
+              <text x="643" y="148" text-anchor="middle" fill="var(--st-failed-ink)" font-size="12" font-weight="700">Failed</text>
+              <line x1="688" y1="126" x2="688" y2="164" stroke="var(--st-failed)" stroke-width="3" stroke-linecap="round" />
+              <rect x="700" y="131" width="84" height="26" rx="4" fill="var(--st-completed-bg)" stroke="var(--st-completed)" stroke-width="1.2" />
+              <text x="742" y="148" text-anchor="middle" fill="var(--st-completed-ink)" font-size="12" font-weight="700">Completed</text>
 
-              <rect x="350" y="192" width="236" height="40" rx="5" fill="var(--surface-2)" stroke="var(--border-strong)" stroke-width="1.2" />
-              <text x="364" y="216" fill="var(--ink)" font-family="var(--font-mono)" font-size="12.5" font-weight="700">Resolver topic</text>
+              <rect x="350" y="204" width="236" height="38" rx="5" fill="var(--surface-2)" stroke="var(--border-strong)" stroke-width="1.2" />
+              <text x="364" y="227" fill="var(--ink)" font-family="var(--font-mono)" font-size="12.5" font-weight="700">Resolver topic</text>
 
               <!-- Right: ERP Adapter -> ERP -->
-              <rect x="858" y="112" width="144" height="78" rx="6" fill="var(--surface)" stroke="var(--st-completed-border)" stroke-width="1.5" />
-              <text x="872" y="144" fill="var(--ink)" font-size="14" font-weight="700">ERP Adapter</text>
-              <text x="872" y="166" fill="var(--ink-muted)" font-size="12">Handles in order</text>
+              <rect x="858" y="108" width="144" height="78" rx="6" fill="var(--surface)" stroke="var(--st-completed-border)" stroke-width="1.5" />
+              <text x="872" y="140" fill="var(--ink)" font-size="14" font-weight="700">ERP Adapter</text>
+              <text x="872" y="162" fill="var(--ink-muted)" font-size="12">Handles in order</text>
 
-              <rect x="1036" y="112" width="108" height="78" rx="6" fill="var(--surface-2)" stroke="var(--border-strong)" stroke-width="1.5" />
-              <text x="1050" y="144" fill="var(--ink)" font-size="15" font-weight="700">ERP</text>
-              <text x="1050" y="166" fill="var(--ink-muted)" font-size="12">Target system</text>
+              <rect x="1036" y="108" width="108" height="78" rx="6" fill="var(--surface-2)" stroke="var(--border-strong)" stroke-width="1.5" />
+              <text x="1050" y="140" fill="var(--ink)" font-size="15" font-weight="700">ERP</text>
+              <text x="1050" y="162" fill="var(--ink-muted)" font-size="12">Target system</text>
 
               <!-- Bottom row: Resolver -> Message store -> WebApp -->
-              <rect x="16" y="292" width="310" height="80" rx="6" fill="var(--surface-2)" stroke="var(--border-strong)" stroke-width="1.5" />
-              <text x="34" y="324" fill="var(--ink)" font-size="16" font-weight="700">Resolver</text>
-              <text x="34" y="348" fill="var(--ink-muted)" font-size="12.5">Records what happened to each message</text>
+              <rect x="16" y="300" width="310" height="80" rx="6" fill="var(--surface-2)" stroke="var(--border-strong)" stroke-width="1.5" />
+              <text x="34" y="332" fill="var(--ink)" font-size="16" font-weight="700">Resolver</text>
+              <text x="34" y="356" fill="var(--ink-muted)" font-size="12.5">Records the outcomes that endpoints report</text>
 
-              <rect x="392" y="292" width="356" height="80" rx="6" fill="var(--surface-2)" stroke="var(--border-strong)" stroke-width="1.5" />
-              <text x="410" y="324" fill="var(--ink)" font-size="16" font-weight="700">SQL Server or Cosmos DB</text>
-              <text x="410" y="348" fill="var(--ink-muted)" font-size="12.5">Tracked message history and audits</text>
+              <rect x="392" y="300" width="356" height="80" rx="6" fill="var(--surface-2)" stroke="var(--border-strong)" stroke-width="1.5" />
+              <text x="410" y="332" fill="var(--ink)" font-size="16" font-weight="700">SQL Server or Cosmos DB</text>
+              <text x="410" y="356" fill="var(--ink-muted)" font-size="12.5">Tracked message history and audits</text>
 
-              <rect x="814" y="292" width="330" height="80" rx="6" fill="var(--surface-2)" stroke="var(--accent)" stroke-width="1.5" />
-              <text x="832" y="324" fill="var(--ink)" font-size="16" font-weight="700">WebApp</text>
-              <text x="832" y="348" fill="var(--ink-muted)" font-size="12.5">Inspect failures, resubmit or skip</text>
+              <rect x="814" y="300" width="330" height="80" rx="6" fill="var(--surface-2)" stroke="var(--accent)" stroke-width="1.5" />
+              <text x="832" y="332" fill="var(--ink)" font-size="16" font-weight="700">WebApp</text>
+              <text x="832" y="356" fill="var(--ink-muted)" font-size="12.5">Inspect failures, resubmit or skip</text>
 
               <!-- Labels on outcome and direct recovery lines (no Manager topic) -->
-              <text x="944" y="226" fill="var(--ink-subtle)" font-size="12" font-weight="600">Outcome</text>
-              <text x="904" y="280" fill="var(--accent-text)" font-size="12" font-weight="700">Resubmit / skip to ErpEndpoint</text>
+              <text x="476" y="195" fill="var(--ink-subtle)" font-size="12" font-weight="600">Outcome</text>
+              <text x="836" y="206" fill="var(--ink-subtle)" font-size="12" font-weight="600">Outcome</text>
+              <text x="904" y="286" fill="var(--accent-text)" font-size="12" font-weight="700">Resubmit / skip to ErpEndpoint</text>
 
               <!-- Arrows -->
               <g fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -629,23 +621,26 @@
                 <path d="M158 91 L165 96 L158 101" stroke="var(--st-moving)" />
                 <path d="M300 96 H346" stroke="var(--st-moving)" />
                 <path d="M340 91 L347 96 L340 101" stroke="var(--st-moving)" />
-                <path d="M546 84 H600 V118" stroke="var(--st-moving)" stroke-dasharray="4 4" />
-                <path d="M595 112 L600 119 L605 112" stroke="var(--st-moving)" />
-                <path d="M806 151 H854" stroke="var(--st-completed)" />
-                <path d="M848 146 L855 151 L848 156" stroke="var(--st-completed)" />
-                <path d="M1002 151 H1032" stroke="var(--st-completed)" />
-                <path d="M1026 146 L1033 151 L1026 156" stroke="var(--st-completed)" />
-                <path d="M932 190 V252 H470 V236" stroke="var(--ink-subtle)" stroke-dasharray="4 4" />
-                <path d="M465 242 L470 235 L475 242" stroke="var(--ink-subtle)" />
-                <path d="M416 232 V268 H172 V288" stroke="var(--ink-subtle)" />
-                <path d="M167 282 L172 289 L177 282" stroke="var(--ink-subtle)" />
-                <path d="M326 332 H388" stroke="var(--ink-muted)" />
-                <path d="M382 327 L389 332 L382 337" stroke="var(--ink-muted)" />
-                <path d="M748 332 H810" stroke="var(--ink-muted)" />
-                <path d="M804 327 L811 332 L804 337" stroke="var(--ink-muted)" />
+                <path d="M546 80 H600 V112" stroke="var(--st-moving)" stroke-dasharray="4 4" />
+                <path d="M595 106 L600 113 L605 106" stroke="var(--st-moving)" />
+                <path d="M806 134 H854" stroke="var(--st-completed)" />
+                <path d="M848 129 L855 134 L848 139" stroke="var(--st-completed)" />
+                <path d="M1002 147 H1032" stroke="var(--st-completed)" />
+                <path d="M1026 142 L1033 147 L1026 152" stroke="var(--st-completed)" />
+                <!-- Outcome: ERP Adapter -> ErpEndpoint -> Resolver topic -->
+                <path data-route="erp-adapter-to-erp-endpoint-outcome" d="M858 164 H810" stroke="var(--ink-subtle)" stroke-dasharray="4 4" />
+                <path d="M816 159 L809 164 L816 169" stroke="var(--ink-subtle)" />
+                <path data-route="erp-endpoint-to-resolver-topic" d="M464 174 V200" stroke="var(--ink-subtle)" stroke-dasharray="4 4" />
+                <path d="M459 194 L464 201 L469 194" stroke="var(--ink-subtle)" />
+                <path d="M416 242 V276 H172 V296" stroke="var(--ink-subtle)" />
+                <path d="M167 290 L172 297 L177 290" stroke="var(--ink-subtle)" />
+                <path d="M326 340 H388" stroke="var(--ink-muted)" />
+                <path d="M382 335 L389 340 L382 345" stroke="var(--ink-muted)" />
+                <path d="M748 340 H810" stroke="var(--ink-muted)" />
+                <path d="M804 335 L811 340 L804 345" stroke="var(--ink-muted)" />
                 <!-- WebApp directly to ErpEndpoint topic (no Manager topic) -->
-                <path d="M890 292 V268 H758 V184" stroke="var(--accent)" />
-                <path d="M753 190 L758 183 L763 190" stroke="var(--accent)" />
+                <path d="M890 300 V272 H758 V178" stroke="var(--accent)" />
+                <path d="M753 184 L758 177 L763 184" stroke="var(--accent)" />
               </g>
             </svg>
           </div>
@@ -658,17 +653,17 @@
             </li>
             <li>
               <h3>Adapters</h3>
-              <p>Small .NET programs that publish and handle events.</p>
+              <p>Small .NET programs that publish, handle events and report outcomes to their endpoint.</p>
               <a class="text-link" href="docs/building-adapters">Building adapters guide</a>
             </li>
             <li>
               <h3>Azure Service Bus</h3>
-              <p>One topic per endpoint; sessions keep the order.</p>
+              <p>One topic per endpoint; sessions keep order and forward outcomes to Resolver.</p>
               <a class="text-link" href="docs/routing-keys">Routing keys guide</a>
             </li>
             <li>
               <h3>Resolver</h3>
-              <p>Records what happened to each message.</p>
+              <p>Records the outcomes that endpoints report.</p>
               <a class="text-link" href="docs/architecture">Architecture guide</a>
             </li>
             <li>
@@ -704,13 +699,14 @@
     <span class="cm">// ...</span>
     <span class="kw">public</span> <span class="ty">Guid</span> AccountId { <span class="kw">get</span>; <span class="kw">set</span>; }
     <span class="cm">// ...</span>
-    <span class="kw">public string</span> LegalName { <span class="kw">get</span>; <span class="kw">set</span>; } = <span class="kw">string</span>.Empty;
+    <span class="kw">public</span> <span class="ty">Guid</span> ErpCustomerId { <span class="kw">get</span>; <span class="kw">set</span>; }
+    <span class="cm">// ...</span>
+    <span class="kw">public string</span> CustomerNumber { <span class="kw">get</span>; <span class="kw">set</span>; } = <span class="kw">string</span>.Empty;
     <span class="cm">// ...</span>
     [<span class="ty">Sensitive</span>(Mode = <span class="ty">MaskMode</span>.PartialReveal, Reveal = 4)]
     <span class="cm">// ...</span>
     <span class="kw">public string</span>? TaxId { <span class="kw">get</span>; <span class="kw">set</span>; }
     <span class="cm">// ...</span>
-    <span class="kw">public string</span> CountryCode { <span class="kw">get</span>; <span class="kw">set</span>; } = <span class="kw">string</span>.Empty;
 }</code></pre>
             </div>
 
@@ -765,7 +761,7 @@
           <p class="shot-dialog-caption" id="shotDialogCaption"></p>
           <button type="button" class="shot-dialog-close" id="shotDialogClose">Close</button>
         </div>
-        <div class="shot-dialog-body">
+        <div class="shot-dialog-body" id="shotDialogBody" tabindex="0" role="region" aria-label="Full-size screenshot">
           <img id="shotDialogImg" src="" alt="" />
         </div>
       </dialog>

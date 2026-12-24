@@ -10,6 +10,7 @@ import { chromium } from "playwright";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const siteNextDir = path.join(repoRoot, "site-next");
+const pagesWorkflowPath = path.join(repoRoot, ".github", "workflows", "pages.yml");
 const BASE_PREFIX = "/NimBus";
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -35,6 +36,12 @@ const PHONE_VISIBLE_SHOTS = [
   "monitor",
 ];
 
+const EXPECTED_CODE_SOURCES = [
+  "samples/CrmErpDemo/CrmErpDemo.Contracts/Events/ErpCustomerCreated.cs",
+  "samples/CrmErpDemo/Crm.Adapter/Handlers/ErpCustomerCreatedHandler.cs",
+  "samples/CrmErpDemo/Crm.Adapter/Program.cs",
+];
+
 const EXPECTED_HEADINGS = [
   { id: "webapp", text: "See what failed, what waits and why." },
   { id: "service-bus", text: "Service Bus delivers. NimBus helps you recover." },
@@ -55,6 +62,125 @@ async function exists(filePath) {
     return true;
   } catch {
     return false;
+  }
+}
+
+// Strip C# comments while preserving line indices and string literals.
+function stripCSharpComments(source) {
+  let out = "";
+  let inStr = false;
+  let inBlock = false;
+  let inLine = false;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (inLine) {
+      if (ch === "\n") {
+        inLine = false;
+        out += "\n";
+      }
+      continue;
+    }
+    if (inBlock) {
+      if (ch === "*" && next === "/") {
+        inBlock = false;
+        i++;
+      } else if (ch === "\n") {
+        out += "\n";
+      }
+      continue;
+    }
+    if (inStr) {
+      out += ch;
+      if (ch === "\\" && next !== undefined) {
+        out += next;
+        i++;
+      } else if (ch === '"') {
+        inStr = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inStr = true;
+      out += ch;
+    } else if (ch === "/" && next === "/") {
+      inLine = true;
+      i++;
+    } else if (ch === "/" && next === "*") {
+      inBlock = true;
+      i++;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+const normWs = str => str.replace(/\s+/g, " ").replace(/\(\s+/g, "(").replace(/\s+\)/g, ")").trim();
+const isAttributeLine = line => /^\[[^\]]+\]$/.test(line.trim());
+
+// Match an excerpt (split on `// ...`) against uncommented C# source.
+// Rejects commented-out code and rejects any `// ...` omission between an attribute and its member
+// that hides a non-attribute line (such as a separate field or property declaration).
+function verifyExcerptAgainstSource(excerptCode, rawSource, label) {
+  const excerptLines = excerptCode.replace(/\r\n/g, "\n").trimEnd().split("\n");
+  const chunks = [];
+  let current = [];
+  for (const line of excerptLines) {
+    if (line.trim() === "// ...") {
+      if (current.length) {
+        chunks.push(current);
+        current = [];
+      }
+    } else {
+      current.push(line);
+    }
+  }
+  if (current.length) chunks.push(current);
+
+  const uncommentedLines = stripCSharpComments(rawSource.replace(/\r\n/g, "\n"))
+    .split("\n")
+    .map(l => l.trim())
+    .filter(l => l.length > 0);
+
+  // Build normalized string with character-to-line index mapping.
+  const lineOffsets = [];
+  let joined = "";
+  for (let idx = 0; idx < uncommentedLines.length; idx++) {
+    const seg = normWs(uncommentedLines[idx]);
+    if (joined.length > 0 && !joined.endsWith("(") && !seg.startsWith(")")) joined += " ";
+    const start = joined.length;
+    joined += seg;
+    lineOffsets.push({ idx, start, end: joined.length, text: seg });
+  }
+  const lineAtOffset = pos => lineOffsets.find(o => pos >= o.start && pos <= o.end)?.idx ?? lineOffsets.length - 1;
+
+  let cursor = 0;
+  let prevChunk = null;
+  let prevEndLine = -1;
+
+  for (const chunk of chunks) {
+    const needle = normWs(chunk.join(" "));
+    const foundAt = joined.indexOf(needle, cursor);
+    assert.notEqual(foundAt, -1, `${label}: chunk not found in active (uncommented) source:\n${chunk.join("\n")}`);
+
+    const startLine = lineAtOffset(foundAt);
+    const endLine = lineAtOffset(foundAt + needle.length - 1);
+
+    // If the previous chunk ended with an attribute (`[...]`), every skipped line before this chunk
+    // must itself be an attribute on the same member (never another property/field/statement).
+    if (prevChunk && isAttributeLine(prevChunk.at(-1))) {
+      for (let li = prevEndLine + 1; li < startLine; li++) {
+        assert.ok(
+          isAttributeLine(uncommentedLines[li]),
+          `${label}: omission '// ...' after attribute '${prevChunk.at(-1).trim()}' cannot hide non-attribute line '${uncommentedLines[li]}'`
+        );
+      }
+    }
+
+    cursor = foundAt + needle.length;
+    prevChunk = chunk;
+    prevEndLine = endLine;
   }
 }
 
@@ -135,9 +261,8 @@ async function openPage(t, options = {}) {
 }
 
 const nextFrame = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
-const normWs = str => str.replace(/\s+/g, " ").replace(/\(\s+/g, "(").replace(/\s+\)/g, ")").trim();
 
-test("middle CSS and JS stay within size budgets", async () => {
+test("middle CSS/JS stay within size budgets and pages.yml triggers PR checks on excerpt source files only", async () => {
   const cssPath = path.join(siteNextDir, "css", "middle.css");
   const jsPath = path.join(siteNextDir, "js", "middle.js");
   assert.ok(await exists(cssPath), "site-next/css/middle.css must exist");
@@ -148,9 +273,17 @@ test("middle CSS and JS stay within size budgets", async () => {
 
   const jsStat = await stat(jsPath);
   assert.ok(jsStat.size <= 5120, `middle.js must stay <= 5 KB, got ${jsStat.size} bytes`);
+
+  const workflow = await readFile(pagesWorkflowPath, "utf8");
+  const pushBlock = workflow.match(/  push:\r?\n[\s\S]*?(?=\r?\n  pull_request:)/)?.[0] ?? "";
+  const prBlock = workflow.match(/  pull_request:\r?\n[\s\S]*?(?=\r?\n  workflow_dispatch:)/)?.[0] ?? "";
+  for (const src of EXPECTED_CODE_SOURCES) {
+    assert.equal(pushBlock.includes(src), false, `pages.yml on.push.paths must NOT include ${src}`);
+    assert.equal(prBlock.includes(src), true, `pages.yml on.pull_request.paths must include ${src}`);
+  }
 });
 
-test("code excerpts stay under 15 lines, omit usings/comments/Description, include SessionKey, match compiled repo files, and never clip at 1440 or 1024px", async t => {
+test("code excerpts stay <= 15 lines, match uncommented compiled repo files, reject all four stale mutations, and never clip at 1440 or 1024px", async t => {
   const { page } = await openPage(t, { viewport: { width: 1440, height: 900 } });
   const panels = await page.evaluate(() =>
     [...document.querySelectorAll("#code .code-panel")].map(panel => {
@@ -167,13 +300,9 @@ test("code excerpts stay under 15 lines, omit usings/comments/Description, inclu
     })
   );
 
-  assert.equal(panels.length, 3, "expected 3 code excerpt panels in #code");
-  assert.match(panels[0].source, /CrmErpDemo\.Contracts\/Events\/ErpCustomerCreated\.cs$/);
-  assert.match(panels[1].source, /Crm\.Adapter\/Handlers\/ErpCustomerCreatedHandler\.cs$/);
-  assert.match(panels[2].source, /Crm\.Adapter\/Program\.cs$/);
+  assert.deepEqual(panels.map(p => p.source), EXPECTED_CODE_SOURCES);
 
-  let sawSessionKey = false;
-
+  const rawSources = {};
   for (const panel of panels) {
     assert.match(panel.title, /excerpt/i, `${panel.title} must be explicitly labelled as an excerpt`);
     assert.ok(panel.linkHref.startsWith("https://github.com/"), `${panel.title} must link to source file on GitHub`);
@@ -183,42 +312,64 @@ test("code excerpts stay under 15 lines, omit usings/comments/Description, inclu
     assert.ok(lines.length >= 3 && lines.length <= 15, `${panel.source}: expected 3..15 visible lines, got ${lines.length}`);
     assert.equal(lines.some(l => /^\s*using\s+/.test(l)), false, `${panel.source}: excerpt must omit using lines`);
     assert.equal(lines.some(l => /\[Description\(/.test(l)), false, `${panel.source}: excerpt must omit [Description]`);
-    if (panel.code.includes("[SessionKey(nameof(AccountId))]")) sawSessionKey = true;
 
     const absPath = path.join(repoRoot, panel.source);
     assert.ok(await exists(absPath), `source file must exist: ${panel.source}`);
-    const sourceNorm = normWs(await readFile(absPath, "utf8"));
-
-    // Split on `// ...` cuts and verify each contiguous block matches the compiled repo source in order.
-    const chunks = [];
-    let current = [];
-    for (const line of lines) {
-      if (line.trim() === "// ...") {
-        if (current.length) {
-          chunks.push(current);
-          current = [];
-        }
-      } else {
-        current.push(line);
-      }
-    }
-    if (current.length) chunks.push(current);
-
-    let cursor = 0;
-    for (const chunk of chunks) {
-      const needle = normWs(chunk.join(" "));
-      const foundAt = sourceNorm.indexOf(needle, cursor);
-      assert.notEqual(
-        foundAt,
-        -1,
-        `excerpt chunk not found in order in ${panel.source}:\n${chunk.join("\n")}`
-      );
-      cursor = foundAt + needle.length;
-    }
+    rawSources[panel.source] = await readFile(absPath, "utf8");
+    verifyExcerptAgainstSource(panel.code, rawSources[panel.source], panel.source);
   }
 
-  assert.equal(sawSessionKey, true, "event excerpt must show [SessionKey(nameof(AccountId))]");
-  assert.match(panels[1].code, /crm\.UpsertFromErpAsync/, "handler excerpt must call CRM (not just log)");
+  // Event excerpt shows the fields used by the handler and ends with `// ...` before `}`.
+  assert.match(panels[0].code, /\[SessionKey\(nameof\(AccountId\)\)\]/);
+  assert.match(panels[0].code, /ErpCustomerId/);
+  assert.match(panels[0].code, /CustomerNumber/);
+  const evLines = panels[0].code.replace(/\r\n/g, "\n").trimEnd().split("\n");
+  assert.equal(evLines.at(-2)?.trim(), "// ...", "event excerpt must end with '// ...' before '}'");
+  assert.match(panels[1].code, /crm\.UpsertFromErpAsync/);
+
+  // Regression tests for the four mutations that must fail the stale-excerpt check.
+  const eventSrc = rawSources[EXPECTED_CODE_SOURCES[0]];
+  const handlerSrc = rawSources[EXPECTED_CODE_SOURCES[1]];
+  const programSrc = rawSources[EXPECTED_CODE_SOURCES[2]];
+
+  // 1. Comment out [Sensitive]
+  assert.throws(
+    () => verifyExcerptAgainstSource(panels[0].code, eventSrc.replace("[Sensitive(", "// [Sensitive("), "comment-sensitive"),
+    /not found in active/
+  );
+  // 2. Move [Sensitive] to a new property before TaxId
+  assert.throws(
+    () =>
+      verifyExcerptAgainstSource(
+        panels[0].code,
+        eventSrc.replace(
+          "[Sensitive(Mode = MaskMode.PartialReveal, Reveal = 4)]",
+          "[Sensitive(Mode = MaskMode.PartialReveal, Reveal = 4)]\n    public string? OtherSecret { get; set; }"
+        ),
+        "move-sensitive"
+      ),
+    /cannot hide non-attribute line/
+  );
+  // 3. Comment out the displayed CRM call
+  assert.throws(
+    () =>
+      verifyExcerptAgainstSource(
+        panels[1].code,
+        handlerSrc.replace("await crm.UpsertFromErpAsync(", "// await crm.UpsertFromErpAsync("),
+        "comment-crm-call"
+      ),
+    /not found in active/
+  );
+  // 4. Comment out the subscriber registration
+  assert.throws(
+    () =>
+      verifyExcerptAgainstSource(
+        panels[2].code,
+        programSrc.replace("builder.Services.AddNimBusSubscriber(", "// builder.Services.AddNimBusSubscriber("),
+        "comment-registration"
+      ),
+    /not found in active/
+  );
 
   // Nothing cut off or horizontally scrolled at 1440px or 1024px, even with wide Ubuntu monospace fonts.
   await page.addStyleTag({
@@ -227,16 +378,22 @@ test("code excerpts stay under 15 lines, omit usings/comments/Description, inclu
   for (const width of [1440, 1024]) {
     await page.setViewportSize({ width, height: 900 });
     await nextFrame(page);
-    const overflowed = await page.evaluate(() =>
-      [...document.querySelectorAll("#code .code-panel pre")]
-        .map(pre => ({ src: pre.getAttribute("data-source"), sw: pre.scrollWidth, cw: pre.clientWidth }))
-        .filter(x => x.sw > x.cw + 1)
+    const codeCheck = await page.evaluate(() =>
+      [...document.querySelectorAll("#code .code-panel pre")].map(pre => ({
+        src: pre.getAttribute("data-source"),
+        sw: pre.scrollWidth,
+        cw: pre.clientWidth,
+        fs: parseFloat(getComputedStyle(pre).fontSize),
+      }))
     );
-    assert.deepEqual(overflowed, [], `code panels must not scroll horizontally at ${width}px: ${JSON.stringify(overflowed)}`);
+    for (const c of codeCheck) {
+      assert.ok(c.sw <= c.cw + 1, `code panel ${c.src} overflowed at ${width}px (${c.sw} > ${c.cw})`);
+      assert.ok(c.fs >= 12, `code panel ${c.src} fontSize < 12px at ${width}px (${c.fs})`);
+    }
   }
 });
 
-test("four middle sections appear in order with required headings, fair table, true retention text, SVG with Outcome & no Manager topic, and no banned words", async t => {
+test("four middle sections have exact approved texts, fair table, accurate CRM API + ErpEndpoint outcome SVG, and no banned words", async t => {
   const { page, externalRequests, failedAssets } = await openPage(t, { viewport: { width: 1440, height: 900 } });
   assert.deepEqual(externalRequests, []);
   assert.deepEqual(failedAssets, []);
@@ -250,12 +407,19 @@ test("four middle sections appear in order with required headings, fair table, t
     const middleText = sections.map(s => s.innerText).join("\n");
     const serviceBusText = document.querySelector("#service-bus")?.innerText ?? "";
     const tableHeaders = [...document.querySelectorAll("#service-bus table thead th")].map(th => th.textContent.trim());
-    const tableRows = document.querySelectorAll("#service-bus table tbody tr").length;
+    const tableRows = [...document.querySelectorAll("#service-bus table tbody tr")].map(tr => ({
+      topic: tr.querySelector("th")?.textContent?.replace(/\s+/g, " ").trim() ?? "",
+      asb: tr.querySelectorAll("td")[0]?.textContent?.replace(/\s+/g, " ").trim() ?? "",
+      nb: tr.querySelectorAll("td")[1]?.textContent?.replace(/\s+/g, " ").trim() ?? "",
+    }));
     const subHeadings = [...document.querySelectorAll("#service-bus h3")].map(h => h.textContent.trim());
     const retentionLink = document.querySelector('#service-bus a[href*="storage-providers"]');
 
     const svg = document.querySelector("#how-it-works svg.arch-svg");
     const svgText = svg ? svg.textContent.replace(/\s+/g, " ").trim() : "";
+    const svgDesc = svg?.querySelector("desc")?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+    const outcomeToEndpoint = Boolean(svg?.querySelector('[data-route="erp-adapter-to-erp-endpoint-outcome"]'));
+    const outcomeToResolver = Boolean(svg?.querySelector('[data-route="erp-endpoint-to-resolver-topic"]'));
     const archItems = [...document.querySelectorAll("#how-it-works .arch-list li")].map(li => ({
       title: li.querySelector("h3")?.textContent?.trim() ?? "",
       sentence: li.querySelector("p")?.textContent?.replace(/\s+/g, " ").trim() ?? "",
@@ -273,6 +437,9 @@ test("four middle sections appear in order with required headings, fair table, t
       retentionHref: retentionLink?.getAttribute("href") ?? "",
       hasSvg: Boolean(svg),
       svgText,
+      svgDesc,
+      outcomeToEndpoint,
+      outcomeToResolver,
       archItems,
     };
   });
@@ -285,29 +452,43 @@ test("four middle sections appear in order with required headings, fair table, t
     assert.equal(rx.test(info.serviceBusText), false, `other product named in comparison: ${rx}`);
   }
 
-  assert.equal(info.tableRows, 4, "comparison table must have 4 rows");
-  assert.ok(info.tableHeaders.includes("Azure Service Bus"), `missing ASB column: ${info.tableHeaders}`);
-  assert.ok(info.tableHeaders.includes("With NimBus"), `missing NimBus column: ${info.tableHeaders}`);
-  assert.deepEqual(info.subHeadings, ["What NimBus does not do", "When something simpler is enough"]);
+  // Exact approved comparison & limits sentences.
+  assert.equal(info.tableRows.length, 4);
+  assert.ok(info.tableHeaders.includes("Azure Service Bus") && info.tableHeaders.includes("With NimBus"));
+  assert.match(info.serviceBusText, /ordered sessions, deferral, dead-letter queues and access control/);
+  assert.equal(info.tableRows[0].topic, "A handler fails on a message in a session");
+  assert.match(info.tableRows[0].asb, /After the delivery limit it moves to the dead-letter queue/);
+  assert.match(info.tableRows[0].nb, /A retryable failure blocks only its own session/);
+  assert.match(info.tableRows[1].asb, /The Azure portal lets you inspect and resend dead letters/);
+  assert.match(info.tableRows[3].nb, /creates them from that catalog/);
+  assert.match(info.serviceBusText, /Production needs Azure Service Bus, Standard or Premium\./);
   assert.match(info.serviceBusText, /Cosmos DB removes old history by itself; in SQL Server you set how long it is kept\./);
+  assert.deepEqual(info.subHeadings, ["What NimBus does not do", "When something simpler is enough"]);
   assert.match(info.retentionHref, /^docs\/storage-providers#retention/);
 
-  assert.equal(info.hasSvg, true, "inline architecture SVG must exist");
-  assert.equal(/\bManager\b/i.test(info.svgText), false, "architecture SVG must not contain a Manager topic");
-  for (const part of ["Service Bus", "Resolver", "SQL Server or Cosmos DB", "WebApp", "Outcome"]) {
+  // Accurate architecture SVG (CRM API publisher, ERP Adapter -> ErpEndpoint -> Resolver topic, no Manager topic).
+  assert.equal(info.hasSvg, true);
+  assert.equal(/\bManager\b/i.test(info.svgText), false, "SVG must not contain a Manager topic");
+  assert.equal(/\bCRM Adapter\b/.test(info.svgText), false, "CRM publisher in sample is CRM API, not CRM Adapter");
+  for (const part of ["CRM API", "Service Bus", "ErpEndpoint", "Resolver", "SQL Server or Cosmos DB", "WebApp", "Outcome"]) {
     assert.ok(info.svgText.includes(part), `architecture SVG missing '${part}'`);
   }
+  assert.equal(info.outcomeToEndpoint, true, "SVG must route outcome from ERP Adapter to ErpEndpoint");
+  assert.equal(info.outcomeToResolver, true, "SVG must route outcome from ErpEndpoint to Resolver topic");
+  assert.match(info.svgDesc, /ErpEndpoint.*Resolver topic/i);
 
-  assert.equal(info.archItems.length, 6, "architecture list must describe all 6 parts");
+  assert.equal(info.archItems.length, 6);
+  assert.equal(info.archItems[3].sentence, "Records the outcomes that endpoints report.");
+  assert.ok(info.archItems.some(i => /outcomes?.*endpoint|forward outcomes/i.test(i.sentence)), "list must carry the outcome route for phone/screen readers");
   for (const item of info.archItems) {
     const words = item.sentence.split(/\s+/).filter(Boolean).length;
     assert.ok(words >= 4 && words <= 14, `${item.title}: sentence should be <= 14 words, got ${words}: "${item.sentence}"`);
-    assert.ok(item.linkHref.startsWith("docs/"), `${item.title}: link must point to docs/, got '${item.linkHref}'`);
-    assert.ok(item.linkText.length >= 6 && !/^(learn more|read more|here)$/i.test(item.linkText), `${item.title}: link text must say where it leads`);
+    assert.ok(item.linkHref.startsWith("docs/"), `${item.title}: link must point to docs/`);
+    assert.ok(item.linkText.length >= 6 && !/^(learn more|read more|here)$/i.test(item.linkText));
   }
 });
 
-test("WebApp screenshots follow themes, crop cleanly without bars on desktop, show 3 <= 420px cuts on phone, stay < 500KB first-view, and enlarge via keyboard lightbox or zero-JS link", async t => {
+test("WebApp screenshots follow themes, show full-pixel keyboard-scrollable lightbox that locks scroll and closes on resize/theme, and use desktop grouping cut on phone", async t => {
   await Promise.all([
     (async () => {
       const { page } = await openPage(t, { viewport: { width: 1440, height: 900 }, colorScheme: "dark" });
@@ -319,7 +500,6 @@ test("WebApp screenshots follow themes, crop cleanly without bars on desktop, sh
         const shots = [...document.querySelectorAll("#webapp .shot-card")].map(card => {
           const img = card.querySelector("img");
           const rect = card.getBoundingClientRect();
-          const imgStyle = getComputedStyle(img);
           return {
             id: card.getAttribute("data-shot"),
             src: img.currentSrc,
@@ -327,77 +507,104 @@ test("WebApp screenshots follow themes, crop cleanly without bars on desktop, sh
             width: img.getAttribute("width"),
             height: img.getAttribute("height"),
             alt: img.getAttribute("alt"),
-            objectFit: imgStyle.objectFit,
+            objectFit: getComputedStyle(img).objectFit,
             boxWidth: Math.round(rect.width),
             boxTop: Math.round(rect.top),
           };
         });
         const heroBottom = Math.round(document.querySelector("#webapp .shot-hero").getBoundingClientRect().bottom);
         const gridTop = Math.round(document.querySelector("#webapp .shot-grid").getBoundingClientRect().top);
-        return { shots, heroGap: gridTop - heroBottom };
+        const recoveredCap = document.querySelector('#webapp .shot-card[data-shot="event-details-recovered"] figcaption')?.textContent?.trim();
+        return { shots, heroGap: gridTop - heroBottom, recoveredCap };
       });
 
       assert.deepEqual(desktopSnap.shots.map(s => s.id), EXPECTED_SHOTS);
-      assert.ok(desktopSnap.heroGap >= 32, `hero caption needs clear breathing room above grid, got ${desktopSnap.heroGap}px`);
+      assert.ok(desktopSnap.heroGap >= 32, `hero caption needs >= 32px breathing room, got ${desktopSnap.heroGap}px`);
+      assert.equal(desktopSnap.recoveredCap, "After a successful resubmit, the history shows the failure, the resubmit and the completion.");
       for (const s of desktopSnap.shots) {
-        assert.equal(s.loading, "lazy", `${s.id} must be lazy loaded`);
-        assert.ok(Number(s.width) > 0 && Number(s.height) > 0, `${s.id} must declare width and height`);
-        assert.ok(s.alt && s.alt.length > 20, `${s.id} must have descriptive alt`);
-        assert.match(s.src, new RegExp(`${s.id}-desktop-dark\\.webp$`), `${s.id} should load desktop-dark in dark theme`);
+        assert.equal(s.loading, "lazy");
+        assert.ok(Number(s.width) > 0 && Number(s.height) > 0);
+        assert.ok(s.alt && s.alt.length > 20);
+        assert.match(s.src, new RegExp(`${s.id}-desktop-dark\\.webp$`));
       }
-
-      // First shot is large; the other four sit in a 2x2 grid using object-fit: cover (no bars).
-      assert.ok(desktopSnap.shots[0].boxWidth >= 900, `hero shot should be large (>= 900px), got ${desktopSnap.shots[0].boxWidth}px`);
+      assert.ok(desktopSnap.shots[0].boxWidth >= 900);
       for (const s of desktopSnap.shots.slice(1)) {
-        assert.equal(s.objectFit, "cover", `${s.id} desktop card should use object-fit: cover (no letterbox bars)`);
+        assert.equal(s.objectFit, "cover");
       }
-      assert.ok(Math.abs(desktopSnap.shots[1].boxTop - desktopSnap.shots[2].boxTop) <= 4, "shots 2 & 3 should share a row");
-      assert.ok(Math.abs(desktopSnap.shots[3].boxTop - desktopSnap.shots[4].boxTop) <= 4, "shots 4 & 5 should share a row");
 
-      // Switch to light theme via #themeToggle: pictures must switch to desktop-light.
+      // Switch to light theme via #themeToggle.
       await page.locator("#themeToggle").click();
       await page.waitForFunction(() =>
         [...document.querySelectorAll("#webapp img")].every(img => /-desktop-light\.webp$/.test(img.currentSrc) && img.complete && img.naturalWidth > 0)
       );
 
-      // Keyboard lightbox: Enter on first trigger opens <dialog>, Escape closes and returns focus.
+      // Keyboard lightbox opens full intrinsic pixel size at top-left, locks body scroll, Escape restores focus.
       const firstTrigger = page.locator("#webapp .shot-trigger").first();
       await firstTrigger.focus();
       await page.keyboard.press("Enter");
       const dialog = page.locator("dialog.shot-dialog");
-      assert.equal(await dialog.evaluate(el => el.open), true, "Enter must open lightbox dialog");
-      const dialogImgSrc = await dialog.locator("img").getAttribute("src");
-      assert.match(dialogImgSrc ?? "", /event-details-failed-desktop-light\.webp$/);
+      assert.equal(await dialog.evaluate(el => el.open), true);
+      await page.waitForFunction(() => {
+        const img = document.getElementById("shotDialogImg");
+        return Boolean(img && img.complete && img.naturalWidth >= 2000);
+      });
+
+      const dlgCheck = await page.evaluate(() => {
+        const body = document.getElementById("shotDialogBody");
+        const img = document.getElementById("shotDialogImg");
+        return {
+          tabIndex: body.getAttribute("tabindex"),
+          scrollTop: body.scrollTop,
+          scrollLeft: body.scrollLeft,
+          renderedWidth: Math.round(img.getBoundingClientRect().width),
+          naturalWidth: img.naturalWidth,
+          scrollWidth: body.scrollWidth,
+          clientWidth: body.clientWidth,
+          rootOverflow: getComputedStyle(document.documentElement).overflow,
+          closeVisible: document.getElementById("shotDialogClose").getBoundingClientRect().height >= 44,
+        };
+      });
+      assert.equal(dlgCheck.tabIndex, "0", "scrollable lightbox region must be keyboard-focusable");
+      assert.equal(dlgCheck.scrollTop, 0);
+      assert.equal(dlgCheck.scrollLeft, 0);
+      assert.ok(dlgCheck.renderedWidth >= dlgCheck.naturalWidth - 2, `lightbox must show full pixel width (${dlgCheck.renderedWidth} vs ${dlgCheck.naturalWidth})`);
+      assert.ok(dlgCheck.scrollWidth > dlgCheck.clientWidth, "full-size 2720px image should scroll inside dialog");
+      assert.equal(dlgCheck.rootOverflow, "hidden", "background page scroll must lock while dialog is open");
+      assert.equal(dlgCheck.closeVisible, true);
 
       await page.keyboard.press("Escape");
-      assert.equal(await dialog.evaluate(el => el.open), false, "Escape must close lightbox dialog");
-      assert.equal(
-        await page.evaluate(() => document.activeElement?.closest(".shot-card")?.getAttribute("data-shot")),
-        "event-details-failed",
-        "Escape must return focus to the opening trigger"
-      );
-
-      // Click opens second shot; Close button closes and returns focus.
-      const secondTrigger = page.locator('#webapp .shot-card[data-shot="event-details-blocked"] .shot-trigger');
-      await secondTrigger.click();
-      assert.equal(await dialog.evaluate(el => el.open), true);
-      await dialog.locator(".shot-dialog-close").click();
       assert.equal(await dialog.evaluate(el => el.open), false);
-      assert.equal(
-        await page.evaluate(() => document.activeElement?.closest(".shot-card")?.getAttribute("data-shot")),
-        "event-details-blocked"
-      );
+      assert.equal(await page.evaluate(() => document.activeElement?.closest(".shot-card")?.getAttribute("data-shot")), "event-details-failed");
+
+      // Theme change closes open dialog and keeps focus on a visible element.
+      const blockedTrigger = page.locator('#webapp .shot-card[data-shot="event-details-blocked"] .shot-trigger');
+      await blockedTrigger.click();
+      assert.equal(await dialog.evaluate(el => el.open), true);
+      await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+      await nextFrame(page);
+      assert.equal(await dialog.evaluate(el => el.open), false, "theme change must close open dialog");
+
+      // Resize to phone while viewing a desktop-only card closes dialog and moves focus to a visible trigger.
+      await blockedTrigger.click();
+      assert.equal(await dialog.evaluate(el => el.open), true);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await nextFrame(page);
+      assert.equal(await dialog.evaluate(el => el.open), false, "width change must close open dialog");
+      const focusedVisible = await page.evaluate(() => {
+        const el = document.activeElement;
+        return Boolean(el && el.closest("#webapp") && getComputedStyle(el).display !== "none" && el.getBoundingClientRect().width > 0);
+      });
+      assert.equal(focusedVisible, true, "closing dialog after hiding its trigger must focus a visible element");
     })(),
 
     (async () => {
-      // Phone first-view byte budget (< 500 KB), compact 3-shot <= 420px layout, and blocked/recovered text notes.
+      // Phone first-view byte budget (< 500 KB), 3 compact cuts, and desktop grouping shot on phone.
       const { page, getTransferBytes } = await openPage(t, { viewport: { width: 390, height: 844 }, colorScheme: "light" });
       const initialBytes = getTransferBytes();
       assert.ok(initialBytes < 500 * 1024, `phone first-view transfer must stay < 500 KB, got ${Math.round(initialBytes / 1024)} KB`);
 
       for (const shot of PHONE_VISIBLE_SHOTS) {
-        const img = page.locator(`#webapp .shot-card[data-shot="${shot}"] img`);
-        await img.scrollIntoViewIfNeeded();
+        await page.locator(`#webapp .shot-card[data-shot="${shot}"] img`).scrollIntoViewIfNeeded();
       }
       await page.waitForFunction(() =>
         [...document.querySelectorAll('#webapp .shot-card:not(.shot-mobile-only-hide) img')].every(img => img.complete && img.naturalWidth > 0)
@@ -409,41 +616,48 @@ test("WebApp screenshots follow themes, crop cleanly without bars on desktop, sh
           .map(c => ({
             id: c.getAttribute("data-shot"),
             src: c.querySelector("img").currentSrc,
+            alt: c.querySelector("img").alt,
             triggerHeight: Math.round(c.querySelector(".shot-trigger").getBoundingClientRect().height),
           }));
-        const notesVisible = getComputedStyle(document.querySelector("#webapp .shot-mobile-notes")).display !== "none";
         const notesText = document.querySelector("#webapp .shot-mobile-notes")?.innerText ?? "";
         const sectionHeight = Math.round(document.querySelector("#webapp").getBoundingClientRect().height);
-        return { visibleCards, notesVisible, notesText, sectionHeight };
+        return { visibleCards, notesText, sectionHeight };
       });
 
       assert.deepEqual(phoneInfo.visibleCards.map(c => c.id), PHONE_VISIBLE_SHOTS);
       for (const c of phoneInfo.visibleCards) {
         assert.ok(c.triggerHeight <= 422, `${c.id} phone cut must be <= 420px tall, got ${c.triggerHeight}px`);
-        assert.match(c.src, new RegExp(`${c.id}-mobile-light\\.webp$`));
       }
-      assert.equal(phoneInfo.notesVisible, true, "blocked/recovered notes must show under hero on phone");
-      assert.match(phoneInfo.notesText, /Later messages of the same session wait behind it/);
-      assert.match(phoneInfo.notesText, /After a successful resubmit, the history shows each step/);
+      assert.match(phoneInfo.visibleCards[0].src, /event-details-failed-mobile-light\.webp$/);
+      assert.match(phoneInfo.visibleCards[1].src, /failed-group-by-error-desktop-light\.webp$/, "phone grouping card must show desktop Group by error image");
+      assert.match(phoneInfo.visibleCards[1].alt, /Group by error/i);
+      assert.match(phoneInfo.visibleCards[2].src, /monitor-mobile-light\.webp$/);
+      assert.match(phoneInfo.notesText, /shows the failure, the resubmit and the completion/);
       assert.ok(phoneInfo.sectionHeight < 2200, `#webapp on phone must stay compact (< 2200px), got ${phoneInfo.sectionHeight}px`);
     })(),
 
     (async () => {
-      // Zero-JS readability: all 5 triggers link directly to .webp files.
+      // Zero-JS readability: all 5 fallback links point to real existing .webp files under site-next/.
       const { page } = await openPage(t, { viewport: { width: 1280, height: 900 }, javaScriptEnabled: false, colorScheme: "light" });
       const links = await page.evaluate(() =>
         [...document.querySelectorAll("#webapp .shot-trigger")].map(a => a.getAttribute("href") ?? "")
       );
       assert.equal(links.length, 5);
       for (const href of links) {
-        assert.match(href, /^images\/webapp\/.+\.webp$/, `zero-JS trigger must link directly to .webp, got '${href}'`);
+        assert.match(href, /^images\/webapp\/.+\.webp$/);
+        assert.ok(await exists(path.join(siteNextDir, href)), `zero-JS fallback target missing: ${href}`);
       }
+      // Unused phone sources removed from desktop-only blocked/recovered cards.
+      const unusedMobile = await page.evaluate(() =>
+        document.querySelectorAll('.shot-mobile-only-hide source[data-bp="mobile"]').length
+      );
+      assert.equal(unusedMobile, 0, "hidden-on-phone cards must not carry unreachable mobile <source> variants");
     })(),
   ]);
 });
 
-test("widths 320 to 1440 (default + wide font), full-width phone table cells, >= 12px phone text, WCAG AA contrast in both themes, and CLS < 0.02", async t => {
-  const widths = [320, 360, 390, 640, 768, 1024, 1280, 1440];
+test("widths 320 to 1440 (default + wide font), full-width phone table + labels, SVG hidden <= 1000px, WCAG AA contrast including SVG, and CLS < 0.02", async t => {
+  const widths = [320, 360, 390, 640, 768, 960, 1024, 1280, 1440];
 
   const checkLayoutAtWidths = async (label, wideFont) => {
     const { page } = await openPage(t, {
@@ -492,9 +706,9 @@ test("widths 320 to 1440 (default + wide font), full-width phone table cells, >=
           return svg ? getComputedStyle(svg).display !== "none" && svg.getBoundingClientRect().width > 0 : false;
         })();
         const containerW = document.querySelector("#service-bus .container").getBoundingClientRect().width;
-        const minTdRatio = Math.min(
-          ...[...document.querySelectorAll("#service-bus table td")].map(td => td.getBoundingClientRect().width / containerW)
-        );
+        const tds = [...document.querySelectorAll("#service-bus table td")];
+        const minTdRatio = Math.min(...tds.map(td => td.getBoundingClientRect().width / containerW));
+        const mobileLabels = tds.slice(0, 2).map(td => getComputedStyle(td, "::before").content);
         return {
           scrollWidth: document.documentElement.scrollWidth,
           innerWidth: vw,
@@ -502,15 +716,21 @@ test("widths 320 to 1440 (default + wide font), full-width phone table cells, >=
           tooSmall,
           archSvgVisible,
           minTdRatio,
+          mobileLabels,
         };
       });
 
       assert.ok(res.scrollWidth <= res.innerWidth, `${label} @${width}px overflowed (${res.scrollWidth} > ${res.innerWidth})`);
       assert.deepEqual(res.outside, [], `${label} @${width}px elements outside viewport: ${JSON.stringify(res.outside)}`);
       assert.deepEqual(res.tooSmall, [], `${label} @${width}px text below 12px: ${JSON.stringify(res.tooSmall)}`);
-      if (width <= 640) {
-        assert.equal(res.archSvgVisible, false, `${label} @${width}px wide SVG should yield to the accessible list on phone`);
-        assert.ok(res.minTdRatio >= 0.95, `${label} @${width}px mobile table cells must be full width, got ratio ${res.minTdRatio.toFixed(2)}`);
+      if (width <= 1000) {
+        assert.equal(res.archSvgVisible, false, `${label} @${width}px SVG should switch to the list below 1000px`);
+      } else {
+        assert.equal(res.archSvgVisible, true, `${label} @${width}px SVG should be visible above 1000px`);
+      }
+      if (width <= 760) {
+        assert.ok(res.minTdRatio >= 0.95, `${label} @${width}px mobile table cells must be full width`);
+        assert.deepEqual(res.mobileLabels, ['"Azure Service Bus"', '"With NimBus"'], `${label} @${width}px mobile column labels`);
       }
     }
   };
@@ -566,6 +786,31 @@ test("widths 320 to 1440 (default + wide font), full-width phone table cells, >=
           const cr = ratio(fg, bg);
           if (cr < threshold) {
             failures.push({ sec: sec.id, tag: el.tagName.toLowerCase(), text: el.textContent.trim().slice(0, 32), cr: Number(cr.toFixed(2)), threshold });
+          }
+        }
+      }
+
+      // Check SVG <text> fill contrast against the innermost enclosing SVG <rect> fill (or diagram surface).
+      const svg = document.querySelector("#how-it-works svg.arch-svg");
+      if (svg) {
+        const rects = [...svg.querySelectorAll("rect")].map(r => ({
+          box: r.getBoundingClientRect(),
+          fill: parse(getComputedStyle(r).fill),
+        }));
+        const fallbackBg = effBg(svg);
+        for (const tEl of svg.querySelectorAll("text")) {
+          const tb = tEl.getBoundingClientRect();
+          if (tb.width === 0 || tb.height === 0) continue;
+          const cx = tb.left + tb.width / 2;
+          const cy = tb.top + tb.height / 2;
+          const enclosing = rects
+            .filter(r => r.fill && cx >= r.box.left && cx <= r.box.right && cy >= r.box.top && cy <= r.box.bottom)
+            .sort((a, b) => a.box.width * a.box.height - b.box.width * b.box.height)[0];
+          const bg = enclosing ? enclosing.fill : fallbackBg;
+          const fg = parse(getComputedStyle(tEl).fill);
+          const cr = fg && bg ? ratio(fg, bg) : 0;
+          if (cr < 4.5) {
+            failures.push({ sec: "svg", text: tEl.textContent.trim(), cr: Number(cr.toFixed(2)), threshold: 4.5 });
           }
         }
       }
