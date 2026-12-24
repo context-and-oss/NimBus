@@ -14,6 +14,7 @@ internal sealed class AlertMailCommandOptions
     private readonly CommandOption _smtpUseSsl;
     private readonly CommandOption _smtpUsername;
     private readonly CommandOption _webAppUrl;
+    private readonly CommandOption _includeErrorText;
 
     private AlertMailCommandOptions(CommandLineApplication command)
     {
@@ -36,6 +37,10 @@ internal sealed class AlertMailCommandOptions
         _webAppUrl = command.Option($"{AlertMailSelection.WebAppUrlOption} <URL>",
             "Public URL of the management WebApp, linked from each alert mail. Defaults to https://webapp-{solution-id}-{environment}-management[-{resource-name-postfix}].azurewebsites.net.",
             CommandOptionType.SingleValue);
+        _includeErrorText = command.Option($"{AlertMailSelection.IncludeErrorTextOption} <BOOL>",
+            "Whether Resolver endpoint alert mails include the error text (cut to 500 characters): true | false. " +
+            "Sent unmasked: sensitive values are not replaced. Omitting leaves the Resolver's default in place.",
+            CommandOptionType.SingleValue);
     }
 
     public static AlertMailCommandOptions Register(CommandLineApplication command) => new(command);
@@ -48,5 +53,6 @@ internal sealed class AlertMailCommandOptions
         _smtpUseSsl.Value(),
         _smtpUsername.Value(),
         _webAppUrl.Value(),
-        secrets.AlertMailSmtpPassword);
+        secrets.AlertMailSmtpPassword,
+        _includeErrorText.Value());
 }
