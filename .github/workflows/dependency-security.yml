@@ -80,6 +80,9 @@ jobs:
 
       - name: Audit npm packages
         id: npm
+        # Continue so completed NuGet fixes are still verified, reported, and opened as a PR;
+        # the final gate step fails the job when this step's outcome is 'failure'.
+        continue-on-error: true
         shell: pwsh
         run: |
           ./.github/scripts/Invoke-NpmAudit.ps1 -Fix -JsonOut audit-npm.json -MarkdownOut audit-npm.md
@@ -143,13 +146,18 @@ jobs:
         run: |
           # The re-scan, when it ran, is the authority on what is still outstanding.
           nuget_outstanding='${{ steps.rescan.outputs.nuget-outstanding || steps.nuget.outputs.nuget-outstanding }}'
+          npm_outcome='${{ steps.npm.outcome }}'
           {
             echo "## Summary"
             echo
             echo "| Ecosystem | Vulnerable | Fixed here | Known | Still outstanding |"
             echo "| --- | --- | --- | --- | --- |"
             echo "| NuGet | ${{ steps.nuget.outputs.nuget-total }} | ${{ steps.nuget.outputs.nuget-fixed }} | 0 | ${nuget_outstanding} |"
-            echo "| npm | ${{ steps.npm.outputs.npm-total }} | ${{ steps.npm.outputs.npm-fixed }} | ${{ steps.npm.outputs.npm-known }} | ${{ steps.npm.outputs.npm-outstanding }} |"
+            if [ "$npm_outcome" != "success" ] || [ ! -f audit-npm.md ]; then
+              echo "| npm | failed | - | - | - |"
+            else
+              echo "| npm | ${{ steps.npm.outputs.npm-total }} | ${{ steps.npm.outputs.npm-fixed }} | ${{ steps.npm.outputs.npm-known }} | ${{ steps.npm.outputs.npm-outstanding }} |"
+            fi
             echo
             if [ "${{ steps.verify.outcome }}" = "failure" ]; then
               echo "> [!WARNING]"
@@ -167,7 +175,14 @@ jobs:
               echo "</details>"
               echo
             fi
-            cat audit-npm.md
+            if [ "$npm_outcome" != "success" ] || [ ! -f audit-npm.md ]; then
+              echo "## npm"
+              echo
+              echo "> [!WARNING]"
+              echo "> npm audit gave no valid report. Check the \`Audit npm packages\` step log."
+            else
+              cat audit-npm.md
+            fi
             echo
             echo "---"
             echo
@@ -181,15 +196,22 @@ jobs:
         if: steps.changes.outputs.has-changes == 'true' && (github.event_name == 'schedule' || inputs.create-pull-request)
         run: |
           set -e
-          fixed=$(( ${{ steps.nuget.outputs.nuget-fixed }} + ${{ steps.npm.outputs.npm-fixed }} ))
+          nuget_fixed=${{ steps.nuget.outputs.nuget-fixed || 0 }}
+          npm_fixed=${{ steps.npm.outputs.npm-fixed || 0 }}
+          fixed=$(( nuget_fixed + npm_fixed ))
           if [ "$fixed" -eq 1 ]; then noun='advisory'; else noun='advisories'; fi
           title="chore(deps): fix ${fixed} security ${noun} in third-party packages"
+          if [ "${{ steps.npm.outcome }}" = "failure" ]; then
+            npm_summary="npm: audit gave no valid report."
+          else
+            npm_summary="npm: ${npm_fixed} fixed, ${{ steps.npm.outputs.npm-known || 0 }} known, ${{ steps.npm.outputs.npm-outstanding || 0 }} outstanding."
+          fi
 
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git commit \
             --message "$title" \
-            --message "NuGet: ${{ steps.nuget.outputs.nuget-fixed }} fixed, ${{ steps.nuget.outputs.nuget-outstanding }} outstanding. npm: ${{ steps.npm.outputs.npm-fixed }} fixed, ${{ steps.npm.outputs.npm-known }} known, ${{ steps.npm.outputs.npm-outstanding }} outstanding." \
+            --message "NuGet: ${nuget_fixed} fixed, ${{ steps.nuget.outputs.nuget-outstanding || 0 }} outstanding. ${npm_summary}" \
             --message "Opened by the daily dependency security audit; the full report is in the pull request."
 
           # The branch is bot-owned and rebuilt from master daily, so force-push is the
@@ -218,29 +240,21 @@ jobs:
 
       - name: Fail on unfixed vulnerabilities
         if: always()
+        shell: pwsh
+        env:
+          GATE_THRESHOLD: ${{ inputs.fail-on || 'high' }}
+          NUGET_MAX_SEVERITY: ${{ steps.rescan.outputs.nuget-max-severity || steps.nuget.outputs.nuget-max-severity }}
+          NPM_MAX_SEVERITY: ${{ steps.npm.outputs.npm-max-severity }}
+          NPM_OUTCOME: ${{ steps.npm.outcome }}
         run: |
-          threshold='${{ inputs.fail-on || 'high' }}'
-          rank() {
-            case "$1" in
-              critical) echo 4 ;;
-              high) echo 3 ;;
-              moderate) echo 2 ;;
-              low) echo 1 ;;
-              *) echo 0 ;;   # info / none / empty
-            esac
-          }
-
-          [ "$threshold" = "none" ] && exit 0
-
-          worst=0
-          # Prefer the post-fix re-scan; it is the state the PR would actually merge.
-          for severity in '${{ steps.rescan.outputs.nuget-max-severity || steps.nuget.outputs.nuget-max-severity }}' '${{ steps.npm.outputs.npm-max-severity }}'; do
-            value=$(rank "$(echo "$severity" | tr '[:upper:]' '[:lower:]')")
-            [ "$value" -gt "$worst" ] && worst=$value
-          done
-
-          if [ "$worst" -ge "$(rank "$threshold")" ]; then
-            echo "::error::Vulnerabilities at or above '${threshold}' are still unfixed after this run; see the job summary."
+          . ./.github/scripts/NpmAudit.Core.ps1
+          $gate = Test-DependencyAuditGate `
+            -Threshold $env:GATE_THRESHOLD `
+            -NuGetMaxSeverity $env:NUGET_MAX_SEVERITY `
+            -NpmMaxSeverity $env:NPM_MAX_SEVERITY `
+            -NpmOutcome $env:NPM_OUTCOME
+          if (-not $gate.Passed) {
+            Write-Host "::error::$($gate.Message)"
             exit 1
-          fi
-          echo "No unfixed vulnerabilities at or above '${threshold}'."
+          }
+          Write-Host $gate.Message

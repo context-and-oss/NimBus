@@ -90,19 +90,22 @@ Each entry is a JSON object with five required fields and no extra fields:
 How the audit handles entries:
 
 - **Before or on `expires` (UTC):** matching findings are still shown in the **Known advisories**
-  section of the report with their reason and end date, and their count appears in the summary
-  table, while `npm-outstanding` and `npm-max-severity` are computed only over unexempted
-  findings. If a parent package reaches both a listed advisory and an unlisted one, it still
-  counts with the highest severity of its unlisted causes.
+  section of the report with their reason and last valid day (UTC), and their count appears in
+  the summary table, while `npm-outstanding` and `npm-max-severity` are computed only over
+  unexempted findings. A finding is known only when every advisory it reaches is listed and
+  valid; otherwise it counts with npm's own reported severity, while any matched known entries
+  still appear in the **Known advisories** section.
 - **After `expires` (UTC):** the entry expires automatically, exempts nothing, and is called out
   as expired in the report so the next run fails again until the dependency is fixed or the owner
   re-evaluates the exemption.
 - **When an entry no longer matches anything:** after a valid audit report, the workflow prints a
   `::warning::` and lists the entry in the summary as unused (`remove this entry`) without
   failing the run.
-- **Fail closed:** an unreadable or invalid list (missing or unknown fields, duplicates,
-  wildcards, bad dates), or an unreadable/error `npm audit` report (after one retry), fails the
-  run immediately.
+- **Fail closed without swallowing NuGet fixes:** an unreadable or invalid list (missing or
+  unknown fields, duplicates, wildcards, bad dates), or an unreadable/error `npm audit` report
+  (after one retry), marks the npm step failed with `continue-on-error` so completed NuGet fixes
+  are still verified and opened as a pull request; the summary states that `npm audit` gave no
+  valid report, and the final gate step fails the job with its own error message.
 
 **Re-checking before an end date:** test in a clean branch on Node 22 whether upgrading the
 parent packages (or adding an `overrides` entry in `website/package.json`) clears
@@ -124,7 +127,7 @@ Two things are worth checking if the workflow cannot open a PR:
 
 ## Running it locally
 
-Both scripts work on Windows and Linux under PowerShell 7 and are safe to run without `-Fix`:
+Both scripts work on Windows and Linux under PowerShell 7.2+ and are safe to run without `-Fix`:
 
 ```powershell
 pwsh .github/scripts/Invoke-NuGetAudit.ps1                    # report only

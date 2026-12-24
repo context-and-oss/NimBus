@@ -1,8 +1,9 @@
-#Requires -Version 7.0
+#Requires -Version 7.2
 <#
 .SYNOPSIS
     Zero-dependency unit tests for NpmAudit.Core.ps1 (report validation, retry,
-    known-advisory schema validation, via-graph traversal, expiry, and unused reporting).
+    known-advisory schema validation, via-graph traversal, expiry, unused reporting,
+    and workflow gate decision).
 #>
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -71,7 +72,7 @@ function New-KnownEntry {
         [string]$Advisory = 'GHSA-42h4-gpjh-8xhf',
         [string]$Package = 'domutils',
         [string]$Workspace = 'website',
-        [string]$Reason = 'Build-time docs tooling only.',
+        [string]$Reason = 'Docs portal build only.',
         [string]$Expires = '2027-01-31'
     )
     $json = ConvertTo-Json -InputObject @(@{
@@ -84,39 +85,20 @@ function New-KnownEntry {
     return (ConvertFrom-KnownNpmAdvisoriesJson -Json $json)[0]
 }
 
-function New-SixDomutilsKnownEntries {
-    $ids = @(
-        'GHSA-42h4-gpjh-8xhf',
-        'GHSA-67qx-9g9r-35qr',
-        'GHSA-qx47-vpjg-465w',
-        'GHSA-f3vc-4w2g-4762',
-        'GHSA-5pwf-qwq7-cwxj',
-        'GHSA-pvqx-4ghw-x6gp'
-    )
-    $raw = @($ids | ForEach-Object {
-        @{
-            advisory  = $_
-            package   = 'domutils'
-            workspace = 'website'
-            reason    = 'Build-time docs portal only; forcing domutils 4.1.x breaks cheerio-select.'
-            expires   = '2027-01-31'
-        }
-    })
-    return ,(ConvertFrom-KnownNpmAdvisoriesJson -Json (ConvertTo-Json -InputObject $raw -Depth 4))
-}
-
 function New-AdvisoryObject {
     param(
         [string]$Package = 'domutils',
+        [string]$Dependency = '',
         [string]$GhsaId = 'GHSA-42h4-gpjh-8xhf',
         [string]$Severity = 'high',
         [string]$Title = 'Test advisory',
         [string]$Url = ''
     )
     $resolvedUrl = if ($PSBoundParameters.ContainsKey('Url')) { $Url } else { "https://github.com/advisories/$GhsaId" }
+    $resolvedDep = if ($PSBoundParameters.ContainsKey('Dependency')) { $Dependency } else { $Package }
     return [pscustomobject]@{
         name       = $Package
-        dependency = $Package
+        dependency = $resolvedDep
         title      = $Title
         url        = $resolvedUrl
         severity   = $Severity
@@ -125,60 +107,99 @@ function New-AdvisoryObject {
 }
 
 function New-AuditReport {
-    param([Parameter(Mandatory)][hashtable]$Vulnerabilities)
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Vulnerabilities)
     $json = ConvertTo-Json -InputObject @{
         auditReportVersion = 2
         vulnerabilities    = $Vulnerabilities
-    } -Depth 10
-    return $json | ConvertFrom-Json
+        metadata           = @{
+            vulnerabilities = @{
+                total = $Vulnerabilities.Count
+            }
+        }
+    } -Depth 12
+    return $json | ConvertFrom-Json -NoEnumerate
 }
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path
 $checkedInListPath = Join-Path $repoRoot '.github' 'known-npm-advisories.json'
+$checkedInKnown = Import-KnownNpmAdvisories -Path $checkedInListPath
 $fixturePath = Join-Path $PSScriptRoot 'fixtures' 'website-audit.json'
-$websiteFixture = Get-Content -LiteralPath $fixturePath -Raw | ConvertFrom-Json
+$websiteFixture = Get-Content -LiteralPath $fixturePath -Raw | ConvertFrom-Json -NoEnumerate
 $beforeEnd = [DateOnly]::Parse('2027-01-31')
 $afterEnd = [DateOnly]::Parse('2027-02-01')
 
 Write-Host 'Running npm audit unit tests...'
 
 # ---------------------------------------------------------------------------
-# 1. Audit report validation & retry
+# 1. Audit report validation (B2, B3, S4) & retry
 # ---------------------------------------------------------------------------
 
-Invoke-Test 'Report validation: empty output throws with workspace name' {
+Invoke-Test 'B2/B3: empty stdout throws with workspace name' {
     Assert-Throws {
-        ConvertFrom-NpmAuditOutput -OutputText '' -Workspace 'website'
+        ConvertFrom-NpmAuditOutput -Stdout '' -Stderr 'npm ERR! failed' -Workspace 'website'
     } 'website'
 }
 
-Invoke-Test 'Report validation: unreadable text throws with workspace name' {
+Invoke-Test 'B3: stderr containing valid JSON is never parsed as the report' {
+    $fake = '{"auditReportVersion":2,"vulnerabilities":{},"metadata":{"vulnerabilities":{"total":0}}}'
     Assert-Throws {
-        ConvertFrom-NpmAuditOutput -OutputText 'npm ERR! network timeout' -Workspace 'website'
+        ConvertFrom-NpmAuditOutput -Stdout '' -Stderr "npm ERR! Response: $fake" -Workspace 'website'
     } 'website'
 }
 
-Invoke-Test 'Report validation: malformed JSON throws with workspace name' {
+Invoke-Test 'B3: leading or trailing non-JSON text in stdout is rejected' {
+    $valid = '{"auditReportVersion":2,"vulnerabilities":{},"metadata":{"vulnerabilities":{"total":0}}}'
     Assert-Throws {
-        ConvertFrom-NpmAuditOutput -OutputText '{ not valid json' -Workspace 'website'
+        ConvertFrom-NpmAuditOutput -Stdout "npm warn noise`n$valid" -Stderr '' -Workspace 'website'
+    } 'website'
+    Assert-Throws {
+        ConvertFrom-NpmAuditOutput -Stdout "$valid`nnpm warn trailing" -Stderr '' -Workspace 'website'
     } 'website'
 }
 
-Invoke-Test 'Report validation: npm error object throws with workspace name' {
-    $errorJson = '{"error":{"code":"ENOTFOUND","summary":"request to registry failed","detail":""}}'
+Invoke-Test 'B3: valid JSON on stdout succeeds even when stderr has warnings' {
+    $valid = '{"auditReportVersion":2,"vulnerabilities":{},"metadata":{"vulnerabilities":{"total":0}}}'
+    $parsed = ConvertFrom-NpmAuditOutput -Stdout $valid -Stderr 'npm warn deprecated foo' -Workspace 'website'
+    Assert-True (Test-ValidNpmAuditReport -Report $parsed) 'Valid stdout with stderr warning must pass.'
+}
+
+Invoke-Test 'B2: vulnerabilities as singleton object array [{}] is rejected' {
+    $bad = '{"auditReportVersion":2,"vulnerabilities":[{}],"metadata":{"vulnerabilities":{"total":0}}}'
     Assert-Throws {
-        ConvertFrom-NpmAuditOutput -OutputText $errorJson -Workspace 'src/NimBus.WebApp/ClientApp'
+        ConvertFrom-NpmAuditOutput -Stdout $bad -Stderr '' -Workspace 'website'
+    } 'website'
+}
+
+Invoke-Test 'B2: auditReportVersion other than 2 is rejected' {
+    $bad = '{"auditReportVersion":1,"vulnerabilities":{},"metadata":{"vulnerabilities":{"total":0}}}'
+    Assert-Throws {
+        ConvertFrom-NpmAuditOutput -Stdout $bad -Stderr '' -Workspace 'website'
+    } 'website'
+}
+
+Invoke-Test 'B2: metadata.vulnerabilities.total mismatch is rejected' {
+    $bad = '{"auditReportVersion":2,"vulnerabilities":{},"metadata":{"vulnerabilities":{"total":1}}}'
+    Assert-Throws {
+        ConvertFrom-NpmAuditOutput -Stdout $bad -Stderr '' -Workspace 'website'
+    } 'website'
+}
+
+Invoke-Test 'B2: missing metadata.vulnerabilities.total is rejected' {
+    $bad = '{"auditReportVersion":2,"vulnerabilities":{}}'
+    Assert-Throws {
+        ConvertFrom-NpmAuditOutput -Stdout $bad -Stderr '' -Workspace 'website'
+    } 'website'
+}
+
+Invoke-Test 'S4: npm error object alongside valid-looking vulnerabilities map is rejected' {
+    $bad = '{"auditReportVersion":2,"vulnerabilities":{},"metadata":{"vulnerabilities":{"total":0}},"error":{"code":"E503","summary":"unavailable"}}'
+    Assert-Throws {
+        ConvertFrom-NpmAuditOutput -Stdout $bad -Stderr '' -Workspace 'src/NimBus.WebApp/ClientApp'
     } 'src/NimBus\.WebApp/ClientApp'
 }
 
-Invoke-Test 'Report validation: JSON without vulnerabilities property throws with workspace name' {
-    Assert-Throws {
-        ConvertFrom-NpmAuditOutput -OutputText '{"auditReportVersion":2}' -Workspace 'website'
-    } 'website'
-}
-
-Invoke-Test 'Report validation: valid empty report stays green' {
-    $valid = ConvertFrom-NpmAuditOutput -OutputText '{"auditReportVersion":2,"vulnerabilities":{}}' -Workspace 'website'
+Invoke-Test 'Valid empty report stays green' {
+    $valid = ConvertFrom-NpmAuditOutput -Stdout '{"auditReportVersion":2,"vulnerabilities":{},"metadata":{"vulnerabilities":{"total":0}}}' -Stderr '' -Workspace 'website'
     Assert-True (Test-ValidNpmAuditReport -Report $valid) 'Expected empty vulnerabilities report to be valid.'
     $res = Resolve-NpmAuditFindings -Report $valid -Workspace 'website' -KnownAdvisories @() -TodayUtc $beforeEnd
     Assert-True $res.IsValidReport 'Expected IsValidReport to be true.'
@@ -191,8 +212,8 @@ Invoke-Test 'Retry: succeeds when second attempt returns a valid report' {
     $script:attempt = 0
     $report = Invoke-NpmAuditWithRetry -Workspace 'website' -MaxAttempts 2 -RetryDelaySeconds 0 -Runner {
         $script:attempt++
-        if ($script:attempt -eq 1) { return 'npm ERR! ECONNRESET' }
-        return '{"auditReportVersion":2,"vulnerabilities":{}}'
+        if ($script:attempt -eq 1) { return [pscustomobject]@{ Stdout = ''; Stderr = 'npm ERR! ECONNRESET' } }
+        return [pscustomobject]@{ Stdout = '{"auditReportVersion":2,"vulnerabilities":{},"metadata":{"vulnerabilities":{"total":0}}}'; Stderr = '' }
     }
     Assert-Equal 2 $script:attempt 'Attempt count'
     Assert-True (Test-ValidNpmAuditReport -Report $report) 'Expected valid report on second attempt.'
@@ -203,302 +224,267 @@ Invoke-Test 'Retry: fails after retry and names the workspace' {
     Assert-Throws {
         Invoke-NpmAuditWithRetry -Workspace 'samples/CrmErpDemo/Crm.Web' -MaxAttempts 2 -RetryDelaySeconds 0 -Runner {
             $script:attempt++
-            return '{"error":{"code":"E503","summary":"Service Unavailable"}}'
+            return [pscustomobject]@{ Stdout = '{"error":{"code":"E503","summary":"Service Unavailable"}}'; Stderr = '' }
         }
     } 'samples/CrmErpDemo/Crm\.Web'
     Assert-Equal 2 $script:attempt 'Should retry once before throwing.'
 }
 
 # ---------------------------------------------------------------------------
-# 2. Checked-in list & real website fixture
+# 2. Checked-in list on both boundary dates (S4), B1, S2
 # ---------------------------------------------------------------------------
 
-Invoke-Test 'Checked-in known-npm-advisories.json parses cleanly and passes website fixture on 2027-01-31' {
-    $checkedIn = Import-KnownNpmAdvisories -Path $checkedInListPath
-    Assert-Equal 6 $checkedIn.Count 'Checked-in list must have exactly 6 entries'
-    $res = Resolve-NpmAuditFindings -Report $websiteFixture -Workspace 'website' -KnownAdvisories $checkedIn -TodayUtc $beforeEnd
+Invoke-Test 'Checked-in list passes real website fixture on 2027-01-31 (all 6 matched, 0 unused)' {
+    Assert-Equal 6 $checkedInKnown.Count 'Checked-in list must have exactly 6 entries'
+    $res = Resolve-NpmAuditFindings -Report $websiteFixture -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
     Assert-True $res.IsValidReport 'Fixture must be a valid report.'
     Assert-Equal 0 $res.Outstanding.Count 'Outstanding count'
-    Assert-Equal 34 $res.Known.Count 'Known count (domutils + 33 dependents)'
+    Assert-Equal 34 $res.Known.Count 'Known count'
     Assert-Equal 'none' (Get-NpmMaxSeverity -Findings $res.Outstanding) 'Max severity'
     Assert-Equal 0 $res.ExpiredEntries.Count 'Expired count'
-    $unused = Get-UnusedKnownAdvisories -KnownAdvisories $checkedIn -WorkspaceResults @($res)
+    $unused = Get-UnusedKnownAdvisories -KnownAdvisories $checkedInKnown -WorkspaceResults @($res)
     Assert-Equal 0 $unused.Count 'Unused count'
 
-    $md = Format-NpmAuditMarkdown -Before $res.Known -Resolved @() -Outstanding $res.Outstanding -Known $res.Known -ExpiredEntries $res.ExpiredEntries -UnusedEntries $unused
+    $md = Format-NpmAuditMarkdown -Before $res.Known -Resolved @() -Outstanding $res.Outstanding -Known $res.Known -MatchedEntries $res.MatchedEntries -ExpiredEntries $res.ExpiredEntries -UnusedEntries $unused
+    Assert-True ($md -match 'Last valid day \(UTC\)') 'Column must be named Last valid day (UTC).'
     Assert-True ($md -match 'GHSA-42h4-gpjh-8xhf') 'Markdown must include known advisory ID.'
-    Assert-True ($md -match '2027-01-31') 'Markdown must include end date.'
+    Assert-True ($md -match '2027-01-31') 'Markdown must include last valid day.'
     Assert-True ($md -match 'adapter\.isTag is not a function') 'Markdown must include reason.'
 }
 
-Invoke-Test 'Real website fixture: date 2027-02-01 expires all six entries and turns red' {
-    $known = New-SixDomutilsKnownEntries
-    $res = Resolve-NpmAuditFindings -Report $websiteFixture -Workspace 'website' -KnownAdvisories $known -TodayUtc $afterEnd
+Invoke-Test 'Checked-in list expires all 6 entries on 2027-02-01 and turns red' {
+    $res = Resolve-NpmAuditFindings -Report $websiteFixture -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $afterEnd
     Assert-Equal 34 $res.Outstanding.Count 'All 34 findings must count once expired'
     Assert-Equal 0 $res.Known.Count 'Zero findings may be known once expired'
     Assert-Equal 'high' (Get-NpmMaxSeverity -Findings $res.Outstanding) 'Max severity must be high'
-    Assert-Equal 6 $res.ExpiredEntries.Count 'All 6 expired entries must be reported'
+    Assert-Equal 6 $res.ExpiredEntries.Count 'All 6 checked-in entries must expire on 2027-02-01'
 
-    $md = Format-NpmAuditMarkdown -Before $res.Outstanding -Resolved @() -Outstanding $res.Outstanding -Known $res.Known -ExpiredEntries $res.ExpiredEntries -UnusedEntries @()
+    $md = Format-NpmAuditMarkdown -Before $res.Outstanding -Resolved @() -Outstanding $res.Outstanding -Known $res.Known -MatchedEntries $res.MatchedEntries -ExpiredEntries $res.ExpiredEntries -UnusedEntries @()
     Assert-True ($md -match 'expired') 'Markdown must state that entries have expired.'
-    Assert-True ($md -match 'GHSA-42h4-gpjh-8xhf') 'Markdown must list expired advisory ID.'
+    foreach ($entry in $checkedInKnown) {
+        Assert-True ($md -match [regex]::Escape($entry.Advisory)) "Markdown must list expired advisory $($entry.Advisory)."
+    }
 }
 
-Invoke-Test 'Seventh domutils advisory counts with its own severity' {
-    $known = New-SixDomutilsKnownEntries
-    $copy = ($websiteFixture | ConvertTo-Json -Depth 10) | ConvertFrom-Json
+Invoke-Test 'B1 & S2: seventh moderate domutils advisory gives high (red gate) and still renders matched known entries' {
+    $copy = ($websiteFixture | ConvertTo-Json -Depth 12) | ConvertFrom-Json -NoEnumerate
     $extra = New-AdvisoryObject -Package 'domutils' -GhsaId 'GHSA-9999-aaaa-bbbb' -Severity 'moderate' -Title 'Seventh domutils issue'
     $copy.vulnerabilities.domutils.via = @($copy.vulnerabilities.domutils.via) + @($extra)
 
-    $res = Resolve-NpmAuditFindings -Report $copy -Workspace 'website' -KnownAdvisories $known -TodayUtc $beforeEnd
-    Assert-Equal 34 $res.Outstanding.Count 'All 34 findings reach the unlisted 7th advisory'
+    $res = Resolve-NpmAuditFindings -Report $copy -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
+    Assert-Equal 34 $res.Outstanding.Count 'All 34 findings must count'
     Assert-Equal 0 $res.Known.Count 'None known when 7th advisory is unlisted'
-    Assert-Equal 'moderate' (Get-NpmMaxSeverity -Findings $res.Outstanding) 'Severity must come from unlisted 7th advisory (moderate), not known high'
+    Assert-Equal 'high' (Get-NpmMaxSeverity -Findings $res.Outstanding) 'Counts with npm reported severity (high), turning gate red'
+    Assert-Equal 6 $res.MatchedEntries.Count 'All 6 matched known entries must still be tracked'
+
+    $gate = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'none' -NpmMaxSeverity (Get-NpmMaxSeverity -Findings $res.Outstanding) -NpmOutcome 'success'
+    Assert-True (-not $gate.Passed) 'Gate must fail red when seventh moderate domutils advisory appears.'
+
+    $md = Format-NpmAuditMarkdown -Before $res.Outstanding -Resolved @() -Outstanding $res.Outstanding -Known $res.Known -MatchedEntries $res.MatchedEntries -ExpiredEntries $res.ExpiredEntries -UnusedEntries @()
+    Assert-True ($md -match '### Known advisories') 'Matched known entries must still appear in report when package counts.'
+    Assert-True ($md -match 'GHSA-42h4-gpjh-8xhf') 'Matched known advisory ID must appear.'
+    Assert-True ($md -match '2027-01-31') 'Matched known advisory end date must appear.'
 }
 
-Invoke-Test 'Same advisory in another package counts' {
-    $known = New-SixDomutilsKnownEntries
+Invoke-Test 'B1: standalone unlisted moderate finding stays moderate under Needs a human' {
     $report = New-AuditReport @{
+        'other-pkg' = @{
+            name = 'other-pkg'; severity = 'moderate'; isDirect = $true; range = '<1.0.0'; fixAvailable = $false
+            via = @(New-AdvisoryObject -Package 'other-pkg' -GhsaId 'GHSA-1111-2222-3333' -Severity 'moderate')
+        }
+    }
+    $res = Resolve-NpmAuditFindings -Report $report -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
+    Assert-Equal 1 $res.Outstanding.Count 'Must count'
+    Assert-Equal 'moderate' $res.Outstanding[0].Severity 'Keeps npm reported moderate severity'
+    $gate = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'none' -NpmMaxSeverity (Get-NpmMaxSeverity -Findings $res.Outstanding) -NpmOutcome 'success'
+    Assert-True $gate.Passed 'General high threshold remains unchanged for standalone moderate findings.'
+}
+
+Invoke-Test 'Same advisory in another package or workspace counts (including case mismatch)' {
+    $otherPkg = New-AuditReport @{
         'other-pkg' = @{
             name = 'other-pkg'; severity = 'high'; isDirect = $true; range = '*'; fixAvailable = $false
             via = @(New-AdvisoryObject -Package 'other-pkg' -GhsaId 'GHSA-42h4-gpjh-8xhf' -Severity 'high')
         }
     }
-    $res = Resolve-NpmAuditFindings -Report $report -Workspace 'website' -KnownAdvisories $known -TodayUtc $beforeEnd
-    Assert-Equal 1 $res.Outstanding.Count 'Other package must count'
-    Assert-Equal 0 $res.Known.Count 'Other package must not be known'
-    Assert-Equal 'high' (Get-NpmMaxSeverity -Findings $res.Outstanding) 'Severity'
-}
+    $r1 = Resolve-NpmAuditFindings -Report $otherPkg -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
+    Assert-Equal 1 $r1.Outstanding.Count 'Other package must count'
 
-Invoke-Test 'Same advisory in another workspace counts' {
-    $known = New-SixDomutilsKnownEntries
-    $report = New-AuditReport @{
+    $samePkg = New-AuditReport @{
         'domutils' = @{
             name = 'domutils'; severity = 'high'; isDirect = $false; range = '<=4.0.2'; fixAvailable = $false
             via = @(New-AdvisoryObject -Package 'domutils' -GhsaId 'GHSA-42h4-gpjh-8xhf' -Severity 'high')
         }
     }
-    $res = Resolve-NpmAuditFindings -Report $report -Workspace 'src/NimBus.WebApp/ClientApp' -KnownAdvisories $known -TodayUtc $beforeEnd
-    Assert-Equal 1 $res.Outstanding.Count 'Different workspace must count'
-    Assert-Equal 0 $res.Known.Count 'Different workspace must not be known'
+    $r2 = Resolve-NpmAuditFindings -Report $samePkg -Workspace 'src/NimBus.WebApp/ClientApp' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
+    Assert-Equal 1 $r2.Outstanding.Count 'Other workspace must count'
+
+    $r3 = Resolve-NpmAuditFindings -Report $samePkg -Workspace 'Website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
+    Assert-Equal 1 $r3.Outstanding.Count 'Case-mismatched workspace must count'
+
+    $upperPkg = New-AuditReport @{
+        'DomUtils' = @{
+            name = 'DomUtils'; severity = 'high'; isDirect = $false; range = '<=4.0.2'; fixAvailable = $false
+            via = @(New-AdvisoryObject -Package 'DomUtils' -GhsaId 'GHSA-42h4-gpjh-8xhf' -Severity 'high')
+        }
+    }
+    $r4 = Resolve-NpmAuditFindings -Report $upperPkg -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
+    Assert-Equal 1 $r4.Outstanding.Count 'Case-mismatched package must count'
 }
 
 # ---------------------------------------------------------------------------
-# 3. Parent with unlisted cause, severity rules, cycles, and malformed findings
+# 3. Identity, malformed fields (B4, S4), and cycles / dead branches (B5)
 # ---------------------------------------------------------------------------
 
-Invoke-Test 'Parent reaching both known high and unlisted moderate counts as moderate' {
-    $known = @(New-KnownEntry -Advisory 'GHSA-42h4-gpjh-8xhf' -Package 'domutils' -Workspace 'website')
+Invoke-Test 'B4: node name mismatch with package key counts' {
     $report = New-AuditReport @{
         'domutils' = @{
-            name = 'domutils'; severity = 'high'; isDirect = $false; range = '<=4.0.2'; fixAvailable = $false
+            name = 'another-package'; severity = 'high'; isDirect = $false; range = '<=4.0.2'; fixAvailable = $false
             via = @(New-AdvisoryObject -Package 'domutils' -GhsaId 'GHSA-42h4-gpjh-8xhf' -Severity 'high')
         }
-        'other-leaf' = @{
-            name = 'other-leaf'; severity = 'moderate'; isDirect = $false; range = '<1.0.0'; fixAvailable = $false
-            via = @(New-AdvisoryObject -Package 'other-leaf' -GhsaId 'GHSA-1111-2222-3333' -Severity 'moderate')
-        }
-        'parent' = @{
-            name = 'parent'; severity = 'high'; isDirect = $true; range = '*'; fixAvailable = $false
-            via = @('domutils', 'other-leaf')
-        }
     }
-    $res = Resolve-NpmAuditFindings -Report $report -Workspace 'website' -KnownAdvisories $known -TodayUtc $beforeEnd
-    Assert-Equal 1 $res.Known.Count 'domutils itself is known'
-    Assert-Equal 'domutils' $res.Known[0].Name 'Known finding name'
-    Assert-Equal 2 $res.Outstanding.Count 'parent and other-leaf count'
-    $parent = $res.Outstanding | Where-Object { $_.Name -eq 'parent' }
-    Assert-True ($null -ne $parent) 'parent must be outstanding'
-    Assert-Equal 'moderate' $parent.Severity 'parent severity must be the unlisted cause (moderate), not known high'
-    Assert-Equal 'moderate' (Get-NpmMaxSeverity -Findings $res.Outstanding) 'Overall max severity is moderate'
-}
-
-Invoke-Test 'Parent with its own unlisted advisory plus known dependency counts with own unlisted severity' {
-    $known = @(New-KnownEntry -Advisory 'GHSA-42h4-gpjh-8xhf' -Package 'domutils' -Workspace 'website')
-    $report = New-AuditReport @{
-        'domutils' = @{
-            name = 'domutils'; severity = 'critical'; isDirect = $false; range = '<=4.0.2'; fixAvailable = $false
-            via = @(New-AdvisoryObject -Package 'domutils' -GhsaId 'GHSA-42h4-gpjh-8xhf' -Severity 'critical')
-        }
-        'parent' = @{
-            name = 'parent'; severity = 'critical'; isDirect = $true; range = '*'; fixAvailable = $false
-            via = @('domutils', (New-AdvisoryObject -Package 'parent' -GhsaId 'GHSA-7777-8888-9999' -Severity 'low'))
-        }
-    }
-    $res = Resolve-NpmAuditFindings -Report $report -Workspace 'website' -KnownAdvisories $known -TodayUtc $beforeEnd
-    Assert-Equal 1 $res.Known.Count 'domutils is known'
-    Assert-Equal 1 $res.Outstanding.Count 'parent counts'
-    Assert-Equal 'low' $res.Outstanding[0].Severity 'parent severity must be its own unlisted low, not known critical'
-}
-
-Invoke-Test 'Parent reaching multiple unlisted advisories gets the highest unlisted severity' {
-    $known = @(New-KnownEntry -Advisory 'GHSA-42h4-gpjh-8xhf' -Package 'domutils' -Workspace 'website')
-    $report = New-AuditReport @{
-        'domutils' = @{
-            name = 'domutils'; severity = 'critical'; isDirect = $false; range = '<=4.0.2'; fixAvailable = $false
-            via = @(New-AdvisoryObject -Package 'domutils' -GhsaId 'GHSA-42h4-gpjh-8xhf' -Severity 'critical')
-        }
-        'low-leaf' = @{
-            name = 'low-leaf'; severity = 'low'; isDirect = $false; range = '*'; fixAvailable = $false
-            via = @(New-AdvisoryObject -Package 'low-leaf' -GhsaId 'GHSA-1111-2222-3333' -Severity 'low')
-        }
-        'high-leaf' = @{
-            name = 'high-leaf'; severity = 'high'; isDirect = $false; range = '*'; fixAvailable = $false
-            via = @(New-AdvisoryObject -Package 'high-leaf' -GhsaId 'GHSA-4444-5555-6666' -Severity 'high')
-        }
-        'parent' = @{
-            name = 'parent'; severity = 'critical'; isDirect = $true; range = '*'; fixAvailable = $false
-            via = @('domutils', 'low-leaf', 'high-leaf')
-        }
-    }
-    $res = Resolve-NpmAuditFindings -Report $report -Workspace 'website' -KnownAdvisories $known -TodayUtc $beforeEnd
-    $parent = $res.Outstanding | Where-Object { $_.Name -eq 'parent' }
-    Assert-Equal 'high' $parent.Severity 'parent severity must be highest unlisted (high), not known critical'
-}
-
-Invoke-Test 'Advisory whose package name mismatches vulnerability key counts' {
-    $known = New-SixDomutilsKnownEntries
-    $report = New-AuditReport @{
-        'domutils' = @{
-            name = 'domutils'; severity = 'high'; isDirect = $false; range = '<=4.0.2'; fixAvailable = $false
-            via = @(New-AdvisoryObject -Package 'different-pkg' -GhsaId 'GHSA-42h4-gpjh-8xhf' -Severity 'high')
-        }
-    }
-    $res = Resolve-NpmAuditFindings -Report $report -Workspace 'website' -KnownAdvisories $known -TodayUtc $beforeEnd
-    Assert-Equal 1 $res.Outstanding.Count 'Mismatched advisory name must count'
+    $res = Resolve-NpmAuditFindings -Report $report -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
+    Assert-Equal 1 $res.Outstanding.Count 'Mismatched node.name must count'
     Assert-Equal 0 $res.Known.Count 'Must not be exempted'
 }
 
-Invoke-Test 'Unreadable severity on an unlisted advisory counts as high' {
+Invoke-Test 'B4: advisory dependency mismatch counts' {
     $report = New-AuditReport @{
-        'mystery' = @{
-            name = 'mystery'; severity = 'low'; isDirect = $true; range = '*'; fixAvailable = $false
-            via = @([pscustomobject]@{
-                name = 'mystery'; title = 'Missing sev'; url = 'https://github.com/advisories/GHSA-1111-2222-3333'; severity = 'weird-level'
-            })
+        'domutils' = @{
+            name = 'domutils'; severity = 'high'; isDirect = $false; range = '<=4.0.2'; fixAvailable = $false
+            via = @(New-AdvisoryObject -Package 'domutils' -Dependency 'other-dep' -GhsaId 'GHSA-42h4-gpjh-8xhf' -Severity 'high')
         }
     }
-    $res = Resolve-NpmAuditFindings -Report $report -Workspace 'website' -KnownAdvisories @() -TodayUtc $beforeEnd
-    Assert-Equal 1 $res.Outstanding.Count 'Must count'
-    Assert-Equal 'high' $res.Outstanding[0].Severity 'Unreadable severity must default to high'
+    $res = Resolve-NpmAuditFindings -Report $report -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
+    Assert-Equal 1 $res.Outstanding.Count 'Mismatched advisory.dependency must count'
 }
 
-Invoke-Test 'Cycle with mixed causes: both members count with unlisted severity in both orders' {
-    $known = @(New-KnownEntry -Advisory 'GHSA-42h4-gpjh-8xhf' -Package 'domutils' -Workspace 'website')
+Invoke-Test 'B4: scalar via, nested singleton array via, singleton array name, and trailing newline GHSA URL all count' {
+    $scalarViaJson = '{"auditReportVersion":2,"vulnerabilities":{"domutils":{"name":"domutils","severity":"high","isDirect":false,"range":"<=4.0.2","fixAvailable":false,"via":{"name":"domutils","dependency":"domutils","title":"t","url":"https://github.com/advisories/GHSA-42h4-gpjh-8xhf","severity":"high"}}},"metadata":{"vulnerabilities":{"total":1}}}'
+    $r1 = Resolve-NpmAuditFindings -Report ($scalarViaJson | ConvertFrom-Json -NoEnumerate) -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
+    Assert-Equal 1 $r1.Outstanding.Count 'Scalar via must count'
 
-    foreach ($order in @('AB', 'BA')) {
+    $nestedViaJson = '{"auditReportVersion":2,"vulnerabilities":{"domutils":{"name":"domutils","severity":"high","isDirect":false,"range":"<=4.0.2","fixAvailable":false,"via":[[{"name":"domutils","dependency":"domutils","title":"t","url":"https://github.com/advisories/GHSA-42h4-gpjh-8xhf","severity":"high"}]]}},"metadata":{"vulnerabilities":{"total":1}}}'
+    $r2 = Resolve-NpmAuditFindings -Report ($nestedViaJson | ConvertFrom-Json -NoEnumerate) -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
+    Assert-Equal 1 $r2.Outstanding.Count 'Nested singleton array via must count'
+
+    $arrayNameJson = '{"auditReportVersion":2,"vulnerabilities":{"domutils":{"name":"domutils","severity":"high","isDirect":false,"range":"<=4.0.2","fixAvailable":false,"via":[{"name":["domutils"],"dependency":"domutils","title":"t","url":"https://github.com/advisories/GHSA-42h4-gpjh-8xhf","severity":"high"}]}},"metadata":{"vulnerabilities":{"total":1}}}'
+    $r3 = Resolve-NpmAuditFindings -Report ($arrayNameJson | ConvertFrom-Json -NoEnumerate) -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
+    Assert-Equal 1 $r3.Outstanding.Count 'Singleton array advisory.name must count'
+
+    $newlineUrlJson = '{"auditReportVersion":2,"vulnerabilities":{"domutils":{"name":"domutils","severity":"high","isDirect":false,"range":"<=4.0.2","fixAvailable":false,"via":[{"name":"domutils","dependency":"domutils","title":"t","url":"https://github.com/advisories/GHSA-42h4-gpjh-8xhf\n","severity":"high"}]}},"metadata":{"vulnerabilities":{"total":1}}}'
+    $r4 = Resolve-NpmAuditFindings -Report ($newlineUrlJson | ConvertFrom-Json -NoEnumerate) -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
+    Assert-Equal 1 $r4.Outstanding.Count 'GHSA URL ending in newline must count'
+}
+
+Invoke-Test 'S4: each malformed or missing advisory field alone counts' {
+    foreach ($field in @('name', 'dependency', 'url', 'severity')) {
+        $adv = [ordered]@{
+            name       = 'domutils'
+            dependency = 'domutils'
+            title      = 'Test'
+            url        = 'https://github.com/advisories/GHSA-42h4-gpjh-8xhf'
+            severity   = 'high'
+        }
+        $adv.Remove($field)
+        $report = New-AuditReport @{
+            'domutils' = @{
+                name = 'domutils'; severity = 'low'; isDirect = $false; range = '<=4.0.2'; fixAvailable = $false
+                via = @([pscustomobject]$adv)
+            }
+        }
+        $res = Resolve-NpmAuditFindings -Report $report -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
+        Assert-Equal 1 $res.Outstanding.Count "Missing advisory.$field alone must count"
+        Assert-Equal 0 $res.Known.Count "Missing advisory.$field alone must not be known"
+        if ($field -eq 'severity') {
+            Assert-Equal 'high' $res.Outstanding[0].Severity 'Missing advisory severity must count as high'
+        }
+    }
+}
+
+Invoke-Test 'B5: known branch cannot mask an unresolved cycle (parent -> [domutils, a], a <-> b)' {
+    foreach ($order in @('parentFirst', 'cycleFirst')) {
         $vulns = [ordered]@{}
-        if ($order -eq 'AB') {
-            $vulns['alpha'] = @{
-                name = 'alpha'; severity = 'high'; isDirect = $false; range = '*'; fixAvailable = $false
-                via = @('beta', (New-AdvisoryObject -Package 'alpha' -GhsaId 'GHSA-1111-2222-3333' -Severity 'moderate'))
-            }
-            $vulns['beta'] = @{
-                name = 'beta'; severity = 'high'; isDirect = $false; range = '*'; fixAvailable = $false
-                via = @('alpha', 'domutils')
-            }
+        $dom = @{
+            name = 'domutils'; severity = 'high'; isDirect = $false; range = '<=4.0.2'; fixAvailable = $false
+            via = @(New-AdvisoryObject -Package 'domutils' -GhsaId 'GHSA-42h4-gpjh-8xhf' -Severity 'high')
+        }
+        $a = @{ name = 'a'; severity = 'high'; isDirect = $false; range = '*'; fixAvailable = $false; via = @('b') }
+        $b = @{ name = 'b'; severity = 'high'; isDirect = $false; range = '*'; fixAvailable = $false; via = @('a') }
+        $parent = @{ name = 'parent'; severity = 'high'; isDirect = $true; range = '*'; fixAvailable = $false; via = @('domutils', 'a') }
+
+        if ($order -eq 'parentFirst') {
+            $vulns['parent'] = $parent; $vulns['domutils'] = $dom; $vulns['a'] = $a; $vulns['b'] = $b
         }
         else {
-            $vulns['beta'] = @{
-                name = 'beta'; severity = 'high'; isDirect = $false; range = '*'; fixAvailable = $false
-                via = @('alpha', 'domutils')
-            }
-            $vulns['alpha'] = @{
-                name = 'alpha'; severity = 'high'; isDirect = $false; range = '*'; fixAvailable = $false
-                via = @('beta', (New-AdvisoryObject -Package 'alpha' -GhsaId 'GHSA-1111-2222-3333' -Severity 'moderate'))
-            }
+            $vulns['a'] = $a; $vulns['b'] = $b; $vulns['domutils'] = $dom; $vulns['parent'] = $parent
         }
+
+        $report = New-AuditReport $vulns
+        $res = Resolve-NpmAuditFindings -Report $report -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
+        Assert-Equal 1 $res.Known.Count "Order ${order}: only domutils is known"
+        Assert-Equal 'domutils' $res.Known[0].Name "Order ${order}: known finding name"
+        Assert-Equal 3 $res.Outstanding.Count "Order ${order}: parent, a, and b must all count"
+        $outNames = @($res.Outstanding | ForEach-Object { $_.Name } | Sort-Object) -join ','
+        Assert-Equal 'a,b,parent' $outNames "Order ${order}: outstanding names"
+    }
+}
+
+Invoke-Test 'Cycle with mixed causes: both members count with npm severity in both orders' {
+    foreach ($order in @('AB', 'BA')) {
+        $vulns = [ordered]@{}
+        $alpha = @{
+            name = 'alpha'; severity = 'high'; isDirect = $false; range = '*'; fixAvailable = $false
+            via = @('beta', (New-AdvisoryObject -Package 'alpha' -GhsaId 'GHSA-1111-2222-3333' -Severity 'moderate'))
+        }
+        $beta = @{
+            name = 'beta'; severity = 'high'; isDirect = $false; range = '*'; fixAvailable = $false
+            via = @('alpha', 'domutils')
+        }
+        if ($order -eq 'AB') { $vulns['alpha'] = $alpha; $vulns['beta'] = $beta }
+        else { $vulns['beta'] = $beta; $vulns['alpha'] = $alpha }
         $vulns['domutils'] = @{
             name = 'domutils'; severity = 'high'; isDirect = $false; range = '<=4.0.2'; fixAvailable = $false
             via = @(New-AdvisoryObject -Package 'domutils' -GhsaId 'GHSA-42h4-gpjh-8xhf' -Severity 'high')
         }
 
-        $report = (@{ auditReportVersion = 2; vulnerabilities = $vulns } | ConvertTo-Json -Depth 10) | ConvertFrom-Json
-        $res = Resolve-NpmAuditFindings -Report $report -Workspace 'website' -KnownAdvisories $known -TodayUtc $beforeEnd
+        $report = New-AuditReport $vulns
+        $res = Resolve-NpmAuditFindings -Report $report -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
         Assert-Equal 1 $res.Known.Count "Order ${order}: domutils is known"
-        Assert-Equal 2 $res.Outstanding.Count "Order ${order}: both alpha and beta must count"
-        foreach ($name in @('alpha', 'beta')) {
-            $f = $res.Outstanding | Where-Object { $_.Name -eq $name }
-            Assert-True ($null -ne $f) "Order ${order}: $name must be outstanding"
-            Assert-Equal 'moderate' $f.Severity "Order ${order}: $name severity must be moderate"
-        }
+        Assert-Equal 2 $res.Outstanding.Count "Order ${order}: both alpha and beta count"
+        Assert-Equal 'high' (Get-NpmMaxSeverity -Findings $res.Outstanding) "Order ${order}: npm reported high severity preserved"
     }
 }
 
 Invoke-Test 'Cycle reaching only known advisories: both members are known in both orders' {
-    $known = @(New-KnownEntry -Advisory 'GHSA-42h4-gpjh-8xhf' -Package 'domutils' -Workspace 'website')
-
     foreach ($order in @('AB', 'BA')) {
         $vulns = [ordered]@{}
-        if ($order -eq 'AB') {
-            $vulns['alpha'] = @{ name = 'alpha'; severity = 'high'; isDirect = $false; range = '*'; fixAvailable = $false; via = @('beta') }
-            $vulns['beta'] = @{ name = 'beta'; severity = 'high'; isDirect = $false; range = '*'; fixAvailable = $false; via = @('alpha', 'domutils') }
-        }
-        else {
-            $vulns['beta'] = @{ name = 'beta'; severity = 'high'; isDirect = $false; range = '*'; fixAvailable = $false; via = @('alpha', 'domutils') }
-            $vulns['alpha'] = @{ name = 'alpha'; severity = 'high'; isDirect = $false; range = '*'; fixAvailable = $false; via = @('beta') }
-        }
+        $alpha = @{ name = 'alpha'; severity = 'high'; isDirect = $false; range = '*'; fixAvailable = $false; via = @('beta') }
+        $beta = @{ name = 'beta'; severity = 'high'; isDirect = $false; range = '*'; fixAvailable = $false; via = @('alpha', 'domutils') }
+        if ($order -eq 'AB') { $vulns['alpha'] = $alpha; $vulns['beta'] = $beta }
+        else { $vulns['beta'] = $beta; $vulns['alpha'] = $alpha }
         $vulns['domutils'] = @{
             name = 'domutils'; severity = 'high'; isDirect = $false; range = '<=4.0.2'; fixAvailable = $false
             via = @(New-AdvisoryObject -Package 'domutils' -GhsaId 'GHSA-42h4-gpjh-8xhf' -Severity 'high')
         }
 
-        $report = (@{ auditReportVersion = 2; vulnerabilities = $vulns } | ConvertTo-Json -Depth 10) | ConvertFrom-Json
-        $res = Resolve-NpmAuditFindings -Report $report -Workspace 'website' -KnownAdvisories $known -TodayUtc $beforeEnd
+        $report = New-AuditReport $vulns
+        $res = Resolve-NpmAuditFindings -Report $report -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
         Assert-Equal 0 $res.Outstanding.Count "Order ${order}: none outstanding"
         Assert-Equal 3 $res.Known.Count "Order ${order}: alpha, beta, domutils all known"
     }
 }
 
-Invoke-Test 'Pure cycle with no advisories counts both members in both orders' {
-    foreach ($order in @('AB', 'BA')) {
-        $vulns = [ordered]@{}
-        if ($order -eq 'AB') {
-            $vulns['alpha'] = @{ name = 'alpha'; severity = 'high'; isDirect = $false; range = '*'; fixAvailable = $false; via = @('beta') }
-            $vulns['beta'] = @{ name = 'beta'; severity = 'high'; isDirect = $false; range = '*'; fixAvailable = $false; via = @('alpha') }
-        }
-        else {
-            $vulns['beta'] = @{ name = 'beta'; severity = 'high'; isDirect = $false; range = '*'; fixAvailable = $false; via = @('alpha') }
-            $vulns['alpha'] = @{ name = 'alpha'; severity = 'high'; isDirect = $false; range = '*'; fixAvailable = $false; via = @('beta') }
-        }
-        $report = (@{ auditReportVersion = 2; vulnerabilities = $vulns } | ConvertTo-Json -Depth 10) | ConvertFrom-Json
-        $res = Resolve-NpmAuditFindings -Report $report -Workspace 'website' -KnownAdvisories @() -TodayUtc $beforeEnd
-        Assert-Equal 2 $res.Outstanding.Count "Order ${order}: pure cycle must count both members"
-        Assert-Equal 0 $res.Known.Count "Order ${order}: pure cycle cannot be known"
-    }
-}
-
-Invoke-Test 'Advisory without a GHSA id counts' {
-    $known = New-SixDomutilsKnownEntries
-    $report = New-AuditReport @{
+Invoke-Test 'Advisory without a GHSA id or dangling via name counts' {
+    $r1 = Resolve-NpmAuditFindings -Report (New-AuditReport @{
         'domutils' = @{
             name = 'domutils'; severity = 'high'; isDirect = $false; range = '<=4.0.2'; fixAvailable = $false
             via = @(New-AdvisoryObject -Package 'domutils' -Severity 'high' -Url 'https://npmjs.com/advisories/12345')
         }
-    }
-    $res = Resolve-NpmAuditFindings -Report $report -Workspace 'website' -KnownAdvisories $known -TodayUtc $beforeEnd
-    Assert-Equal 1 $res.Outstanding.Count 'Advisory without GHSA id must count'
-    Assert-Equal 0 $res.Known.Count 'Must not be exempted'
-}
+    }) -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
+    Assert-Equal 1 $r1.Outstanding.Count 'Advisory without GHSA id must count'
 
-Invoke-Test 'Advisory missing a required field (name or severity) counts as high' {
-    $known = New-SixDomutilsKnownEntries
-    $report = New-AuditReport @{
-        'domutils' = @{
-            name = 'domutils'; severity = 'low'; isDirect = $false; range = '<=4.0.2'; fixAvailable = $false
-            via = @([pscustomobject]@{
-                url = 'https://github.com/advisories/GHSA-42h4-gpjh-8xhf'; title = 'Missing name and severity'
-            })
-        }
-    }
-    $res = Resolve-NpmAuditFindings -Report $report -Workspace 'website' -KnownAdvisories $known -TodayUtc $beforeEnd
-    Assert-Equal 1 $res.Outstanding.Count 'Missing field must count'
-    Assert-Equal 'high' $res.Outstanding[0].Severity 'Missing severity must count as high'
-}
-
-Invoke-Test 'via name not in the report counts' {
-    $known = New-SixDomutilsKnownEntries
-    $report = New-AuditReport @{
+    $r2 = Resolve-NpmAuditFindings -Report (New-AuditReport @{
         'domutils' = @{
             name = 'domutils'; severity = 'high'; isDirect = $false; range = '<=4.0.2'; fixAvailable = $false
             via = @(New-AdvisoryObject -Package 'domutils' -GhsaId 'GHSA-42h4-gpjh-8xhf' -Severity 'high')
@@ -507,64 +493,63 @@ Invoke-Test 'via name not in the report counts' {
             name = 'parent'; severity = 'high'; isDirect = $true; range = '*'; fixAvailable = $false
             via = @('domutils', 'ghost-package')
         }
-    }
-    $res = Resolve-NpmAuditFindings -Report $report -Workspace 'website' -KnownAdvisories $known -TodayUtc $beforeEnd
-    Assert-Equal 1 $res.Known.Count 'domutils is known'
-    Assert-Equal 1 $res.Outstanding.Count 'parent with missing via target must count'
-    Assert-Equal 'parent' $res.Outstanding[0].Name 'parent must be outstanding'
+    }) -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
+    Assert-Equal 1 $r2.Known.Count 'domutils is known'
+    Assert-Equal 1 $r2.Outstanding.Count 'parent with dangling via must count'
 }
 
 # ---------------------------------------------------------------------------
-# 4. Unused entry reporting
+# 4. Unused entry reporting & workflow gate (S1, S4)
 # ---------------------------------------------------------------------------
 
 Invoke-Test 'Unused entry reported after valid audit report' {
-    $known = @(New-KnownEntry -Advisory 'GHSA-42h4-gpjh-8xhf' -Package 'domutils' -Workspace 'website')
-    $emptyReport = New-AuditReport @{}
-    $res = Resolve-NpmAuditFindings -Report $emptyReport -Workspace 'website' -KnownAdvisories $known -TodayUtc $beforeEnd
+    $known = @(New-KnownEntry)
+    $res = Resolve-NpmAuditFindings -Report (New-AuditReport @{}) -Workspace 'website' -KnownAdvisories $known -TodayUtc $beforeEnd
     $unused = Get-UnusedKnownAdvisories -KnownAdvisories $known -WorkspaceResults @($res)
     Assert-Equal 1 $unused.Count 'Expected 1 unused entry'
-    Assert-Equal 'GHSA-42h4-gpjh-8xhf' $unused[0].Advisory 'Unused advisory id'
 
-    $md = Format-NpmAuditMarkdown -Before @() -Resolved @() -Outstanding @() -Known @() -ExpiredEntries @() -UnusedEntries $unused
+    $md = Format-NpmAuditMarkdown -Before @() -Resolved @() -Outstanding @() -Known @() -MatchedEntries @() -ExpiredEntries @() -UnusedEntries $unused
     Assert-True ($md -match 'remove this entry') 'Markdown must tell user to remove this entry'
     Assert-True ($md -match 'GHSA-42h4-gpjh-8xhf') 'Markdown must name the unused advisory'
 }
 
 Invoke-Test 'No unused message without a valid audit report' {
-    $known = @(New-KnownEntry -Advisory 'GHSA-42h4-gpjh-8xhf' -Package 'domutils' -Workspace 'website')
+    $known = @(New-KnownEntry)
     $resNull = Resolve-NpmAuditFindings -Report $null -Workspace 'website' -KnownAdvisories $known -TodayUtc $beforeEnd
     Assert-True (-not $resNull.IsValidReport) 'Null report must have IsValidReport = false'
-    $unused = Get-UnusedKnownAdvisories -KnownAdvisories $known -WorkspaceResults @($resNull)
-    Assert-Equal 0 $unused.Count 'Must not report unused entries without a valid report'
+    Assert-Equal 0 (Get-UnusedKnownAdvisories -KnownAdvisories $known -WorkspaceResults @($resNull)).Count 'No unused without valid report'
 
-    $errReport = '{"error":{"code":"ENOTFOUND","summary":"offline"}}' | ConvertFrom-Json
+    $errReport = '{"error":{"code":"ENOTFOUND","summary":"offline"}}' | ConvertFrom-Json -NoEnumerate
     $resErr = Resolve-NpmAuditFindings -Report $errReport -Workspace 'website' -KnownAdvisories $known -TodayUtc $beforeEnd
     Assert-True (-not $resErr.IsValidReport) 'Error report must have IsValidReport = false'
-    $unusedErr = Get-UnusedKnownAdvisories -KnownAdvisories $known -WorkspaceResults @($resErr)
-    Assert-Equal 0 $unusedErr.Count 'Must not report unused entries for an error report'
+    Assert-Equal 0 (Get-UnusedKnownAdvisories -KnownAdvisories $known -WorkspaceResults @($resErr)).Count 'No unused on error report'
+}
+
+Invoke-Test 'S1/S4: gate fails with its own message when npm step outcome is failure' {
+    $g1 = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'none' -NpmMaxSeverity '' -NpmOutcome 'failure'
+    Assert-True (-not $g1.Passed) 'Gate must fail when npm outcome is failure.'
+    Assert-True ($g1.Message -notmatch 'No unfixed vulnerabilities') 'Must never print No unfixed vulnerabilities on failed audit.'
+    Assert-True ($g1.Message -match 'npm audit') 'Must name npm audit failure.'
+
+    $g2 = Test-DependencyAuditGate -Threshold 'none' -NuGetMaxSeverity 'none' -NpmMaxSeverity '' -NpmOutcome 'failure'
+    Assert-True (-not $g2.Passed) 'Gate must still fail on npm audit failure even when threshold is none.'
+
+    $g3 = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'none' -NpmMaxSeverity 'none' -NpmOutcome 'success'
+    Assert-True $g3.Passed 'Gate passes when both ecosystems are clean.'
+    Assert-True ($g3.Message -match "No unfixed vulnerabilities at or above 'high'") 'Expected clean gate message.'
+
+    $g4 = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'high' -NpmMaxSeverity 'none' -NpmOutcome 'success'
+    Assert-True (-not $g4.Passed) 'Gate fails when NuGet has high severity.'
 }
 
 # ---------------------------------------------------------------------------
-# 5. Broken known-advisories list validation (must always throw / fail red)
+# 5. Broken known-advisories list validation
 # ---------------------------------------------------------------------------
 
-Invoke-Test 'Broken list: unreadable/missing file throws' {
-    Assert-Throws {
-        Import-KnownNpmAdvisories -Path (Join-Path $PSScriptRoot 'does-not-exist-known.json')
-    }
-}
-
-Invoke-Test 'Broken list: corrupt JSON throws' {
-    Assert-Throws {
-        ConvertFrom-KnownNpmAdvisoriesJson -Json '[{ invalid json'
-    }
-}
-
-Invoke-Test 'Broken list: non-array root throws' {
-    Assert-Throws {
-        ConvertFrom-KnownNpmAdvisoriesJson -Json '{"advisory":"GHSA-42h4-gpjh-8xhf"}'
-    }
+Invoke-Test 'Broken list: unreadable/missing file, corrupt JSON, and non-array root throw' {
+    Assert-Throws { Import-KnownNpmAdvisories -Path (Join-Path $PSScriptRoot 'does-not-exist-known.json') }
+    Assert-Throws { ConvertFrom-KnownNpmAdvisoriesJson -Json '[{ invalid json' }
+    Assert-Throws { ConvertFrom-KnownNpmAdvisoriesJson -Json '{"advisory":"GHSA-42h4-gpjh-8xhf"}' }
 }
 
 foreach ($requiredField in @('advisory', 'package', 'workspace', 'reason', 'expires')) {
@@ -573,48 +558,35 @@ foreach ($requiredField in @('advisory', 'package', 'workspace', 'reason', 'expi
             advisory  = 'GHSA-42h4-gpjh-8xhf'
             package   = 'domutils'
             workspace = 'website'
-            reason    = 'Build-time only.'
+            reason    = 'Docs portal build only.'
             expires   = '2027-01-31'
         }
         $entry.Remove($requiredField)
-        $json = ConvertTo-Json -InputObject @($entry) -Depth 4
-        Assert-Throws { ConvertFrom-KnownNpmAdvisoriesJson -Json $json }
+        Assert-Throws { ConvertFrom-KnownNpmAdvisoriesJson -Json (ConvertTo-Json -InputObject @($entry) -Depth 4) }
     }
 }
 
-Invoke-Test 'Broken list: blank field value throws' {
-    $json = ConvertTo-Json -InputObject @(@{
-        advisory  = 'GHSA-42h4-gpjh-8xhf'
-        package   = 'domutils'
-        workspace = 'website'
-        reason    = '   '
-        expires   = '2027-01-31'
-    }) -Depth 4
-    Assert-Throws { ConvertFrom-KnownNpmAdvisoriesJson -Json $json }
-}
-
-Invoke-Test 'Broken list: unknown field throws' {
-    $json = ConvertTo-Json -InputObject @(@{
-        advisory  = 'GHSA-42h4-gpjh-8xhf'
-        package   = 'domutils'
-        workspace = 'website'
-        reason    = 'Build-time only.'
-        expires   = '2027-01-31'
-        extra     = 'not-allowed'
-    }) -Depth 4
-    Assert-Throws { ConvertFrom-KnownNpmAdvisoriesJson -Json $json }
-}
-
-Invoke-Test 'Broken list: duplicate entry throws' {
-    $e = @{
-        advisory  = 'GHSA-42h4-gpjh-8xhf'
-        package   = 'domutils'
-        workspace = 'website'
-        reason    = 'Build-time only.'
-        expires   = '2027-01-31'
+Invoke-Test 'Broken list: blank field, singleton array field, unknown field, duplicate, non-GHSA, and wildcard throw' {
+    Assert-Throws {
+        ConvertFrom-KnownNpmAdvisoriesJson -Json '[{"advisory":"GHSA-42h4-gpjh-8xhf","package":"domutils","workspace":"website","reason":"   ","expires":"2027-01-31"}]'
     }
-    $json = ConvertTo-Json -InputObject @($e, $e) -Depth 4
-    Assert-Throws { ConvertFrom-KnownNpmAdvisoriesJson -Json $json }
+    Assert-Throws {
+        ConvertFrom-KnownNpmAdvisoriesJson -Json '[{"advisory":["GHSA-42h4-gpjh-8xhf"],"package":"domutils","workspace":"website","reason":"r","expires":"2027-01-31"}]'
+    }
+    Assert-Throws {
+        ConvertFrom-KnownNpmAdvisoriesJson -Json '[{"advisory":"GHSA-42h4-gpjh-8xhf","package":"domutils","workspace":"website","reason":"r","expires":"2027-01-31","extra":"x"}]'
+    }
+    $dup = '[{"advisory":"GHSA-42h4-gpjh-8xhf","package":"domutils","workspace":"website","reason":"r","expires":"2027-01-31"},{"advisory":"GHSA-42h4-gpjh-8xhf","package":"domutils","workspace":"website","reason":"r","expires":"2027-01-31"}]'
+    Assert-Throws { ConvertFrom-KnownNpmAdvisoriesJson -Json $dup }
+    Assert-Throws {
+        ConvertFrom-KnownNpmAdvisoriesJson -Json '[{"advisory":"CVE-2026-12345","package":"domutils","workspace":"website","reason":"r","expires":"2027-01-31"}]'
+    }
+    Assert-Throws {
+        ConvertFrom-KnownNpmAdvisoriesJson -Json '[{"advisory":"GHSA-42h4-gpjh-8xhf","package":"*","workspace":"website","reason":"r","expires":"2027-01-31"}]'
+    }
+    Assert-Throws {
+        ConvertFrom-KnownNpmAdvisoriesJson -Json '[{"advisory":"GHSA-42h4-gpjh-8xhf","package":"domutils","workspace":"web*","reason":"r","expires":"2027-01-31"}]'
+    }
 }
 
 foreach ($badDate in @('2027-02-30', '2027-13-01', '2027-1-31', 'not-a-date', '2027-01-31T00:00:00Z')) {
@@ -623,35 +595,9 @@ foreach ($badDate in @('2027-02-30', '2027-13-01', '2027-1-31', 'not-a-date', '2
             advisory  = 'GHSA-42h4-gpjh-8xhf'
             package   = 'domutils'
             workspace = 'website'
-            reason    = 'Build-time only.'
+            reason    = 'Docs portal build only.'
             expires   = $badDate
         }) -Depth 4
-        Assert-Throws { ConvertFrom-KnownNpmAdvisoriesJson -Json $json }
-    }
-}
-
-Invoke-Test 'Broken list: non-GHSA advisory id throws' {
-    $json = ConvertTo-Json -InputObject @(@{
-        advisory  = 'CVE-2026-12345'
-        package   = 'domutils'
-        workspace = 'website'
-        reason    = 'Build-time only.'
-        expires   = '2027-01-31'
-    }) -Depth 4
-    Assert-Throws { ConvertFrom-KnownNpmAdvisoriesJson -Json $json }
-}
-
-Invoke-Test 'Broken list: wildcard in package or workspace throws' {
-    foreach ($field in @('package', 'workspace')) {
-        $entry = @{
-            advisory  = 'GHSA-42h4-gpjh-8xhf'
-            package   = 'domutils'
-            workspace = 'website'
-            reason    = 'Build-time only.'
-            expires   = '2027-01-31'
-        }
-        $entry[$field] = '*'
-        $json = ConvertTo-Json -InputObject @($entry) -Depth 4
         Assert-Throws { ConvertFrom-KnownNpmAdvisoriesJson -Json $json }
     }
 }
@@ -663,6 +609,10 @@ Invoke-Test 'Valid empty list [] is allowed' {
 
 Write-Host ''
 Write-Host "Results: $script:Passed passed, $script:Failed failed."
+if (($script:Passed + $script:Failed) -eq 0) {
+    Write-Error 'No tests were executed.'
+    exit 1
+}
 if ($script:Failed -gt 0) {
     exit 1
 }

@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+#Requires -Version 7.2
 <#
 .SYNOPSIS
     Audits every npm workspace in the repository and, optionally, applies the
@@ -14,18 +14,12 @@
     package.json; anything needing a major bump is reported for a human instead.
 
     Known advisories with an explicit UTC end date are loaded from
-    .github/known-npm-advisories.json (or -KnownAdvisoriesPath). Known findings are
-    still shown in the report with their reason and end date, while npm-outstanding and
-    npm-max-severity reflect only unexempted findings.
+    .github/known-npm-advisories.json. Known findings remain visible in the report with
+    their reason and last valid day, while npm-outstanding and npm-max-severity reflect
+    only unexempted findings.
 
 .PARAMETER Fix
     Apply `npm audit fix` and leave the updated lockfiles in the working tree.
-
-.PARAMETER KnownAdvisoriesPath
-    Path to the JSON file listing approved known npm advisories.
-
-.PARAMETER TodayUtc
-    UTC date (YYYY-MM-DD) used to evaluate entry end dates. Defaults to today's UTC date.
 
 .EXAMPLE
     pwsh .github/scripts/Invoke-NpmAudit.ps1
@@ -36,9 +30,7 @@ param(
     [string]$RepositoryRoot,
     [switch]$Fix,
     [string]$JsonOut,
-    [string]$MarkdownOut,
-    [string]$KnownAdvisoriesPath,
-    [string]$TodayUtc
+    [string]$MarkdownOut
 )
 
 Set-StrictMode -Version Latest
@@ -51,10 +43,7 @@ if (-not $RepositoryRoot) {
     $RepositoryRoot = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path
 }
 $RepositoryRoot = (Resolve-Path $RepositoryRoot).Path
-
-if (-not $KnownAdvisoriesPath) {
-    $KnownAdvisoriesPath = Join-Path $RepositoryRoot '.github' 'known-npm-advisories.json'
-}
+$knownAdvisoriesPath = Join-Path $RepositoryRoot '.github' 'known-npm-advisories.json'
 
 if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
     throw 'npm was not found on PATH.'
@@ -62,39 +51,47 @@ if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
 
 . (Join-Path $PSScriptRoot 'NpmAudit.Core.ps1')
 
-$evaluationDate = if ($TodayUtc) {
-    $parsedDate = [DateOnly]::MinValue
-    $ok = [DateOnly]::TryParseExact(
-        $TodayUtc,
-        'yyyy-MM-dd',
-        [System.Globalization.CultureInfo]::InvariantCulture,
-        [System.Globalization.DateTimeStyles]::None,
-        [ref]$parsedDate
-    )
-    if (-not $ok) {
-        throw "TodayUtc '$TodayUtc' must be a valid YYYY-MM-DD date."
-    }
-    $parsedDate
-}
-else {
-    [DateOnly]::FromDateTime([DateTime]::UtcNow)
-}
-
+$evaluationDate = [DateOnly]::FromDateTime([DateTime]::UtcNow)
 # Validate the known-advisories list up front so a broken or unreadable list always fails red.
-$knownAdvisories = Import-KnownNpmAdvisories -Path $KnownAdvisoriesPath
+$knownAdvisories = Import-KnownNpmAdvisories -Path $knownAdvisoriesPath
 
-# npm audit exits 1 when it finds anything, so the exit code is not an error signal here;
-# only a missing, unparsable, or error report is. One retry handles transient registry hiccups.
+# Captures stdout and stderr separately so stderr diagnostics can never be parsed as JSON.
+# One retry handles transient registry hiccups before throwing with the workspace name.
 function Invoke-NpmAudit {
-    param(
-        [Parameter(Mandatory)][string]$Directory,
-        [Parameter(Mandatory)][string]$Workspace
-    )
+    param([Parameter(Mandatory)][string]$Directory, [Parameter(Mandatory)][string]$Workspace)
 
     return Invoke-NpmAuditWithRetry -Workspace $Workspace -MaxAttempts 2 -RetryDelaySeconds 2 -Runner {
-        Push-Location $Directory
-        try { & npm audit --json --package-lock-only 2>&1 }
-        finally { Pop-Location }
+        $npmCmd = if ($IsWindows) {
+            $cmd = Get-Command npm.cmd -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($cmd) { $cmd.Source } else { (Get-Command npm -ErrorAction Stop | Select-Object -First 1).Source }
+        }
+        else {
+            (Get-Command npm -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+        }
+
+        $psi = [System.Diagnostics.ProcessStartInfo]::new()
+        if ($IsWindows -and $npmCmd -match '\.(cmd|bat)$') {
+            $psi.FileName = 'cmd.exe'
+            foreach ($arg in @('/d', '/c', $npmCmd, 'audit', '--json', '--package-lock-only')) { $psi.ArgumentList.Add($arg) }
+        }
+        else {
+            $psi.FileName = $npmCmd
+            foreach ($arg in @('audit', '--json', '--package-lock-only')) { $psi.ArgumentList.Add($arg) }
+        }
+        $psi.WorkingDirectory = $Directory
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.UseShellExecute = $false
+
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+        $stderrTask = $proc.StandardError.ReadToEndAsync()
+        $proc.WaitForExit()
+        [pscustomobject]@{
+            Stdout   = $stdoutTask.GetAwaiter().GetResult()
+            Stderr   = $stderrTask.GetAwaiter().GetResult()
+            ExitCode = $proc.ExitCode
+        }
     }
 }
 
@@ -102,7 +99,6 @@ $lockFiles = & git -c core.quotepath=off ls-files --full-name '*package-lock.jso
 if ($LASTEXITCODE -ne 0) { throw 'git ls-files failed.' }
 $roots = @($lockFiles |
         Where-Object { $_ -and $_ -notmatch '(^|/)node_modules/' } |
-        # Forward slashes so the report reads the same whether it ran on Windows or CI.
         ForEach-Object { (Split-Path $_ -Parent).Replace('\', '/') })
 
 Write-Host "Auditing $($roots.Count) npm workspace(s) (UTC date: $($evaluationDate.ToString('yyyy-MM-dd')))..."
@@ -110,6 +106,7 @@ Write-Host "Auditing $($roots.Count) npm workspace(s) (UTC date: $($evaluationDa
 $before = [System.Collections.Generic.List[object]]::new()
 $outstanding = [System.Collections.Generic.List[object]]::new()
 $known = [System.Collections.Generic.List[object]]::new()
+$matchedEntries = [System.Collections.Generic.List[object]]::new()
 $expired = [System.Collections.Generic.List[object]]::new()
 $workspaceResults = [System.Collections.Generic.List[object]]::new()
 $fixedRoots = [System.Collections.Generic.List[string]]::new()
@@ -119,11 +116,13 @@ foreach ($root in $roots) {
     Write-Host "  auditing $root"
 
     $initialReport = Invoke-NpmAudit -Directory $directory -Workspace $root
-    $initialRaw = ConvertTo-RawNpmFindings -Report $initialReport -Root $root
-    foreach ($finding in $initialRaw) { $before.Add($finding) }
+    $initialVulns = @((Get-Property $initialReport 'vulnerabilities').PSObject.Properties)
+    foreach ($prop in $initialVulns) {
+        $before.Add((New-NpmFinding -Root $root -Name $prop.Name -Vulnerability $prop.Value))
+    }
 
     $finalReport = $initialReport
-    if ($Fix -and $initialRaw.Count -gt 0) {
+    if ($Fix -and $initialVulns.Count -gt 0) {
         $lockPath = Join-Path $directory 'package-lock.json'
         $hashBefore = (Get-FileHash -LiteralPath $lockPath).Hash
 
@@ -144,12 +143,14 @@ foreach ($root in $roots) {
 
     foreach ($finding in $resolution.Outstanding) { $outstanding.Add($finding) }
     foreach ($finding in $resolution.Known) { $known.Add($finding) }
+    foreach ($matched in $resolution.MatchedEntries) { $matchedEntries.Add($matched) }
     foreach ($entry in $resolution.ExpiredEntries) { $expired.Add($entry) }
 }
 
 $allRemaining = @($outstanding) + @($known)
-$remainingKeys = @($allRemaining | ForEach-Object { "$($_.Root)/$($_.Name)" })
-$resolved = @($before | Where-Object { "$($_.Root)/$($_.Name)" -notin $remainingKeys })
+$remainingKeys = [System.Collections.Generic.HashSet[string]]::new(
+    [string[]]@($allRemaining | ForEach-Object { "$($_.Root)/$($_.Name)" }), [StringComparer]::Ordinal)
+$resolved = @($before | Where-Object { -not $remainingKeys.Contains("$($_.Root)/$($_.Name)") })
 $expiredEntries = @($expired | Sort-Object Workspace, Package, Advisory -Unique)
 $unusedEntries = Get-UnusedKnownAdvisories -KnownAdvisories $knownAdvisories -WorkspaceResults $workspaceResults.ToArray()
 
@@ -162,6 +163,7 @@ $markdown = Format-NpmAuditMarkdown `
     -Resolved $resolved `
     -Outstanding $outstanding.ToArray() `
     -Known $known.ToArray() `
+    -MatchedEntries $matchedEntries.ToArray() `
     -ExpiredEntries $expiredEntries `
     -UnusedEntries $unusedEntries `
     -FixedRoots $fixedRoots.ToArray() `
@@ -176,6 +178,7 @@ $report = [pscustomobject]@{
     roots          = $fixedRoots
     findings       = $outstanding
     knownFindings  = $known
+    matchedEntries = $matchedEntries
     expiredEntries = $expiredEntries
     unusedEntries  = $unusedEntries
 }
@@ -184,9 +187,7 @@ if ($JsonOut) { $report | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $J
 if ($MarkdownOut) { $markdown | Set-Content -LiteralPath $MarkdownOut }
 
 if ($env:GITHUB_OUTPUT) {
-    # The gate cares only about unexempted findings that remain after the run.
     $worstSeverity = Get-NpmMaxSeverity -Findings $outstanding.ToArray()
-
     @(
         "npm-total=$($before.Count)"
         "npm-fixed=$($resolved.Count)"
@@ -197,10 +198,4 @@ if ($env:GITHUB_OUTPUT) {
 }
 
 Write-Host $markdown
-
-# Finding vulnerabilities is a successful run, not a failed one - the workflow's own gate
-# step decides whether they are bad enough to fail the job. Without this the script inherits
-# $LASTEXITCODE from `npm audit`, which exits 1 whenever it reports anything, and a
-# `shell: pwsh` step propagates that. An uncaught error still exits non-zero: the script
-# terminates before reaching this line.
 exit 0
