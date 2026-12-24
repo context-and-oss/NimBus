@@ -340,7 +340,7 @@
   });
   let inView = true, rafId = null, lastTs = 0, lastRenderedAnnouncementSeq = 0, lastRenderedStatusText = "", lastUiKey = "", currentVpBucket = "";
 
-  const railBucket = (w) => (w <= 470 ? "c" : w <= 780 ? "s" : "f");
+  const railBucket = (w) => (w <= 500 ? "c" : w <= 865 ? "s" : "f");
   const viewportBucket = () => (window.innerWidth <= 340 ? "xs" : window.innerWidth <= 820 ? "sm" : "lg");
 
   function span(cls, text, hidden) {

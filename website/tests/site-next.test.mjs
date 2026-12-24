@@ -815,7 +815,7 @@ test("opening live flow uses aria-disabled without dropping focus, supports Paus
   assert.equal(await page.locator("#liveAnnouncer").textContent(), "");
 });
 
-test("B4 & width-cache: 821-1440px (20px steps), frozen replay steps, and 1322->1323 / 340->341 cache boundaries", async t => {
+test("B4 & width-cache: 821-1440px (20px steps), frozen replay steps, and 1420->1421 / 340->341 cache boundaries", async t => {
   const checkRailContainment = async (page, label) => {
     const issues = await page.evaluate(() => {
       const bad = [];
@@ -881,7 +881,7 @@ test("B4 & width-cache: 821-1440px (20px steps), frozen replay steps, and 1322->
     await checkRailContainment(page, `recovered @${w}px`);
   }
 
-  // Exact width-cache regression: 1322 -> 1323px (rails 779.71 -> 780.32, both round to 780) and 340 -> 341px.
+  // Exact width-cache regression: 1420 -> 1421px (rails 864.50 -> 865.44, both round to 865) and 340 -> 341px.
   // Compare existing frozen packets after resizing against a freshly measured page at the destination width.
   const snapLivePositions = p =>
     p.evaluate(() => {
@@ -901,19 +901,19 @@ test("B4 & width-cache: 821-1440px (20px steps), frozen replay steps, and 1322->
     });
 
   for (const [fromW, toW, checkRailBoundary] of [
-    [1322, 1323, true],
+    [1420, 1421, true],
     [340, 341, false],
   ]) {
     const { page: resized } = await openPage(t, `${BASE_PREFIX}/`, { reducedMotion: "reduce", viewport: { width: fromW, height: 900 } });
     const before = await snapLivePositions(resized);
     if (checkRailBoundary) {
-      assert.ok(before["rail-1042"].railW < 780, `expected rail < 780 at ${fromW}px, got ${before["rail-1042"].railW}`);
+      assert.ok(before["rail-1042"].railW < 865, `expected rail < 865 at ${fromW}px, got ${before["rail-1042"].railW}`);
     }
     await resized.setViewportSize({ width: toW, height: 900 });
     await nextFrame(resized);
     const after = await snapLivePositions(resized);
     if (checkRailBoundary) {
-      assert.ok(after["rail-1042"].railW > 780, `expected rail > 780 at ${toW}px, got ${after["rail-1042"].railW}`);
+      assert.ok(after["rail-1042"].railW > 865, `expected rail > 865 at ${toW}px, got ${after["rail-1042"].railW}`);
     }
 
     const { page: fresh } = await openPage(t, `${BASE_PREFIX}/`, { reducedMotion: "reduce", viewport: { width: toW, height: 900 } });
