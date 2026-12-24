@@ -28,8 +28,10 @@ public class InitCommandTests
     [TestMethod]
     [DataRow("5.14.0", false)]
     [DataRow("5.15.0", false)]
-    [DataRow("5.15.1", true)]
+    [DataRow("5.15.1", false)]
+    [DataRow("5.16.0", false)]
     [DataRow("6.0.0-preview.1", true)]
+    [DataRow("6.0.0", true)]
     public void Scaffold_starter_names_each_apps_endpoint_when_the_pinned_package_can(string nimbusVersion, bool namesEndpoints)
     {
         ProjectScaffolder.Scaffold(new InitOptions(
