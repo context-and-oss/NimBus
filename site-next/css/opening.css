@@ -369,15 +369,16 @@
   .hero-right { width: 100%; gap: 6px; }
   .hero-actions { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .hero-actions .btn { min-height: 44px; padding: 6px 10px; font-size: 0.84rem; }
-  .facts { flex-wrap: nowrap; gap: 4px; font-size: 0.64rem; line-height: 1.25; }
-  .facts li { gap: 4px; }
+  .facts { flex-wrap: nowrap; gap: 6px; font-size: 0.75rem; line-height: 1.25; }
+  .facts li { gap: 6px; }
+  .facts-desktop-extra { display: none; }
 
   .wall-bar { padding: 7px var(--gutter); gap: 7px; }
   .wall-left { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 6px; }
   .route-bar { grid-column: 1 / 2; grid-row: 1 / 2; font-size: 0.72rem; gap: 3px; white-space: nowrap; }
-  .route-mid { font-size: 0.68rem; padding: 1px 4px; }
-  .sim-tag { grid-column: 2 / 3; grid-row: 1 / 2; justify-self: end; font-size: 0.62rem; padding: 1px 5px; }
-  .session-pill { grid-column: 1 / -1; grid-row: 2 / 3; justify-self: start; font-size: 0.68rem; padding: 2px 7px; gap: 5px; }
+  .route-mid { font-size: 0.7rem; padding: 1px 4px; }
+  .sim-tag { grid-column: 2 / 3; grid-row: 1 / 2; justify-self: end; font-size: 0.7rem; padding: 1px 5px; }
+  .session-pill { grid-column: 1 / -1; grid-row: 2 / 3; justify-self: start; font-size: 0.72rem; padding: 2px 7px; gap: 5px; }
 
   .sim-buttons { width: 100%; margin-left: 0; gap: 5px; flex-wrap: wrap; }
   .ctrl-btn { min-height: 44px; font-size: 0.76rem; padding: 0 8px; gap: 4px; }
@@ -394,10 +395,10 @@
   .lane-id { grid-column: 1 / 2; grid-row: 1 / 2; justify-content: flex-start; flex-wrap: nowrap; gap: 5px; min-height: 22px; }
   .acct-num { font-size: 0.76rem; }
   .acct-name { font-size: 0.82rem; }
-  .state-badge { font-size: 0.66rem; padding: 1px 6px; }
+  .state-badge { font-size: 0.7rem; padding: 1px 6px; }
   .lane-end { grid-column: 2 / 3; grid-row: 1 / 2; }
   .end-count { font-size: 0.8rem; }
-  .end-label { font-size: 0.68rem; }
+  .end-label { font-size: 0.7rem; }
 
   .rail { grid-column: 1 / -1; grid-row: 2 / 3; min-height: 32px; }
   .packets { height: 32px; }
@@ -419,11 +420,16 @@
   #btnResubmit svg { display: none; }
   #btnPause { flex: 0 0 36px; }
   #btnReset { padding: 0 6px; }
+  .lane-id,
+  .lane-acct { gap: 4px; }
+  .acct-num { font-size: 0.72rem; }
+  .acct-name { font-size: 0.78rem; }
+  .state-badge { padding: 1px 5px; gap: 3px; }
 }
 
 @media (max-width: 340px) {
   .facts { flex-wrap: wrap; }
   .hero-actions { grid-template-columns: minmax(0, 1fr); }
-  .pkt { padding: 0 5px; font-size: 0.68rem; }
-  .pkt-seq { font-size: 0.64rem; }
+  .pkt { padding: 0 5px; font-size: 0.7rem; }
+  .pkt-seq { font-size: 0.69rem; }
 }

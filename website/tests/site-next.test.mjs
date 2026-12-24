@@ -843,22 +843,22 @@ test("B4 & width-cache: 821-1440px (20px steps), frozen replay steps, and 1420->
     assert.deepEqual(issues, [], `${label} had clipped or overlapping packets: ${JSON.stringify(issues)}`);
   };
 
-  // Sweep 821..1440 in 20px steps in failed state with 4 messages.
+  // Sweep 821..1440 in 20px steps plus explicit 906->907 (500px rail) and 1420->1421 (865px rail) crossings.
+  const sweepWidths = [];
+  for (let width = 821; width <= 1440; width += 20) sweepWidths.push(width);
+  sweepWidths.push(906, 907, 1420, 1421, 1440);
+
   const { page } = await openPage(t, `${BASE_PREFIX}/`, { viewport: { width: 1280, height: 900 } });
   await page.locator("#btnFail").click();
   await page.waitForFunction(() => document.querySelectorAll("#rail-1042 .pkt").length === 4, undefined, { timeout: 6000 });
 
-  for (let width = 821; width <= 1440; width += 20) {
+  for (const width of sweepWidths) {
     await page.setViewportSize({ width, height: 900 });
     await nextFrame(page);
     await checkRailContainment(page, `failed @${width}px`);
   }
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await nextFrame(page);
-  await checkRailContainment(page, "failed @1440px");
 
-  // Freeze each confirmed replay step (1/4 .. 4/4) and recovered, sweeping widths without timed sleeps.
-  const replayWidths = [821, 960, 1024, 1200, 1280, 1440];
+  // Freeze each confirmed replay step (1/4 .. 4/4) and recovered, reusing the full sweep without timed sleeps.
   await page.locator("#btnResubmit").click();
   for (let step = 1; step <= 4; step++) {
     await page.waitForFunction(
@@ -867,7 +867,7 @@ test("B4 & width-cache: 821-1440px (20px steps), frozen replay steps, and 1420->
       { timeout: 4000 }
     );
     await page.locator("#btnPause").click();
-    for (const w of replayWidths) {
+    for (const w of sweepWidths) {
       await page.setViewportSize({ width: w, height: 900 });
       await nextFrame(page);
       await checkRailContainment(page, `replay ${step}/4 @${w}px`);
@@ -875,10 +875,18 @@ test("B4 & width-cache: 821-1440px (20px steps), frozen replay steps, and 1420->
     await page.locator("#btnPause").click();
   }
   await page.waitForFunction(() => document.getElementById("lane-1042")?.getAttribute("data-state") === "recovered", undefined, { timeout: 4000 });
-  for (const w of replayWidths) {
+  for (const w of sweepWidths) {
     await page.setViewportSize({ width: w, height: 900 });
     await nextFrame(page);
     await checkRailContainment(page, `recovered @${w}px`);
+  }
+
+  // Containment checks for live running messages across desktop and narrow-phone widths.
+  await page.locator("#btnReset").click();
+  for (const w of [1220, 1300, 1220, 336, 390, 336]) {
+    await page.setViewportSize({ width: w, height: 900 });
+    await nextFrame(page);
+    await checkRailContainment(page, `running resize @${w}px`);
   }
 
   // Exact width-cache regression: 1420 -> 1421px (rails 864.50 -> 865.44, both round to 865) and 340 -> 341px.
@@ -917,6 +925,8 @@ test("B4 & width-cache: 821-1440px (20px steps), frozen replay steps, and 1420->
     }
 
     const { page: fresh } = await openPage(t, `${BASE_PREFIX}/`, { reducedMotion: "reduce", viewport: { width: toW, height: 900 } });
+    await checkRailContainment(resized, `cache resize ${fromW}->${toW}`);
+    await checkRailContainment(fresh, `cache fresh @${toW}`);
     const expected = await snapLivePositions(fresh);
 
     for (const [railId, expData] of Object.entries(expected)) {
@@ -998,11 +1008,24 @@ test("phone opening fits failed + moving lanes in one screen at 390x844 and 360x
       });
       const acctNameEl = document.querySelector("#lane-1042 .acct-name");
       const nameNotTruncated = acctNameEl.scrollWidth <= acctNameEl.clientWidth + 1;
+      const factsFontPx = Number(parseFloat(getComputedStyle(document.querySelector(".facts")).fontSize).toFixed(2));
+      const below11 = [];
+      for (const el of document.querySelectorAll("*")) {
+        const s = getComputedStyle(el);
+        if (s.display === "none" || s.visibility === "hidden" || el.classList.contains("sr-only") || el.classList.contains("ev-full") || el.classList.contains("pause-label")) continue;
+        if (![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim().length > 0)) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 1 || r.height <= 1) continue;
+        const fs = Number(parseFloat(s.fontSize).toFixed(2));
+        if (fs < 11) below11.push({ tag: el.tagName.toLowerCase(), cls: String(el.className || ""), fs });
+      }
       return {
         vh: window.innerHeight,
         navHeight: Math.round(navRect.height),
         leadLines,
         factsSingleRow: new Set(factItems).size === 1,
+        factsFontPx,
+        below11,
         statusLines,
         simTop,
         btnsTop,
@@ -1018,6 +1041,8 @@ test("phone opening fits failed + moving lanes in one screen at 390x844 and 360x
     assert.ok(layout.navHeight <= 56, `${vp.width}x${vp.height}: single-row nav height ${layout.navHeight}px`);
     assert.ok(layout.leadLines <= 3, `${vp.width}x${vp.height}: lead should be <= 3 lines, got ${layout.leadLines}`);
     assert.equal(layout.factsSingleRow, true, `${vp.width}x${vp.height}: facts should fit on one line`);
+    assert.ok(layout.factsFontPx >= 11.5, `${vp.width}x${vp.height}: facts should be ~12px, got ${layout.factsFontPx}px`);
+    assert.deepEqual(layout.below11, [], `${vp.width}x${vp.height}: no phone text below 11px: ${JSON.stringify(layout.below11)}`);
     assert.ok(layout.statusLines <= 2, `${vp.width}x${vp.height}: status should be <= 2 lines, got ${layout.statusLines}`);
     assert.equal(layout.simTop, beforeFailTop.simTop, `${vp.width}x${vp.height}: Simulation badge must not jump rows`);
     assert.equal(layout.btnsTop, beforeFailTop.btnsTop, `${vp.width}x${vp.height}: controls must not jump vertically`);
