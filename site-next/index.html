@@ -97,8 +97,8 @@
               <span class="line-quiet">The rest can keep moving.</span>
             </h1>
             <p class="lead">
-              Each account's session keeps order. An ordinary failure holds only that session; fix
-              the cause, and a successful resubmit or skip replays waiting messages.
+              A failed message blocks only its own account's session. After a successful resubmit
+              or skip, NimBus replays the waiting messages in order.
             </p>
           </div>
 
@@ -168,15 +168,21 @@
                 </svg>
                 Resubmit
               </button>
+              <button type="button" class="ctrl-btn ctrl-btn-quiet" id="btnPause" aria-disabled="false" aria-label="Pause" hidden>
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M5 3.5v9M11 3.5v9" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+                </svg>
+                <span class="pause-label">Pause</span>
+              </button>
               <button type="button" class="ctrl-btn ctrl-btn-quiet" id="btnReset" aria-disabled="true" hidden>
                 Reset
               </button>
             </div>
           </div>
 
-          <div class="status-strip" id="statusStrip" data-tone="failed" role="status" aria-live="polite">
+          <div class="status-strip" id="statusStrip" data-tone="failed">
             <span class="status-label" id="statusLabel">Failed</span>
-            <span id="statusText">Account 1042 failed (ERP timeout); later updates wait in order while other accounts can keep moving.</span>
+            <span id="statusText" role="status" aria-live="polite">Account 1042 failed (ERP timeout); later updates wait in order while other accounts can keep moving.</span>
           </div>
 
           <div class="lane-cols" aria-hidden="true">
@@ -188,7 +194,7 @@
             <span>ERP</span>
           </div>
 
-          <!-- Static failed-state HTML fallback for no-JS; flow.js drives live/reduced states. -->
+          <!-- Static failed-state HTML fallback in strict FIFO DOM order; CSS row-reverse puts 01 rightmost at the gate. -->
           <div class="lanes" id="lanes">
             <div class="lane lane-desktop-only" id="lane-1041" data-account="1041" data-quiet="true" data-state="moving">
               <div class="lane-id">
@@ -201,8 +207,8 @@
               <div class="rail" id="rail-1041" aria-label="Account 1041 Contoso message lane">
                 <div class="gate" aria-hidden="true"></div>
                 <div class="rail-static">
-                  <span class="pkt" data-tone="moving"><span aria-hidden="true">●</span><span class="ev-full">Update billing</span><span class="ev-short">Billing</span></span>
-                  <span class="pkt" data-tone="completed"><span aria-hidden="true">✓</span><span class="ev-full">Sync invoice</span><span class="ev-short">Invoice</span></span>
+                  <span class="pkt" data-tone="completed"><span class="sr-only">Completed </span><span aria-hidden="true">✓</span><span class="ev-full">Sync invoice</span><span class="ev-short" aria-hidden="true">Invoice</span></span>
+                  <span class="pkt" data-tone="moving"><span class="sr-only">Moving </span><span aria-hidden="true">●</span><span class="ev-full">Update billing</span><span class="ev-short" aria-hidden="true">Billing</span></span>
                 </div>
               </div>
               <div class="lane-end"><span class="end-count" id="count-1041">1</span><span class="end-label">completed</span></div>
@@ -222,9 +228,9 @@
               <div class="rail" id="rail-1042" aria-label="Account 1042 Northwind message lane">
                 <div class="gate" aria-hidden="true"></div>
                 <div class="rail-static" data-align="blocked">
-                  <span class="pkt" data-tone="deferred" data-compact-mobile="true"><span aria-hidden="true">‖</span><span class="pkt-seq">03</span><span class="ev-full">Update tax ID</span><span class="ev-short">Tax ID</span></span>
-                  <span class="pkt" data-tone="deferred" data-compact-mobile="true"><span aria-hidden="true">‖</span><span class="pkt-seq">02</span><span class="ev-full">Update name</span><span class="ev-short">Name</span></span>
-                  <span class="pkt" data-tone="failed"><span aria-hidden="true">×</span><span class="pkt-seq">01</span><span class="ev-full">Create customer</span><span class="ev-short">Create</span></span>
+                  <span class="pkt" data-tone="failed"><span class="sr-only">Failed </span><span aria-hidden="true">×</span><span class="pkt-seq">01</span><span class="ev-full">Create customer</span><span class="ev-short" aria-hidden="true">Create</span></span>
+                  <span class="pkt" data-tone="deferred" data-compact="true"><span class="sr-only">Deferred </span><span aria-hidden="true">‖</span><span class="pkt-seq">02</span><span class="ev-full">Update name</span><span class="ev-short" aria-hidden="true">Name</span></span>
+                  <span class="pkt" data-tone="deferred" data-compact="true"><span class="sr-only">Deferred </span><span aria-hidden="true">‖</span><span class="pkt-seq">03</span><span class="ev-full">Update tax ID</span><span class="ev-short" aria-hidden="true">Tax ID</span></span>
                 </div>
               </div>
               <div class="lane-end"><span class="end-count" id="count-1042">Blocked</span><span class="end-label" id="countLabel-1042"></span></div>
@@ -241,8 +247,8 @@
               <div class="rail" id="rail-1043" aria-label="Account 1043 Fabrikam message lane">
                 <div class="gate" aria-hidden="true"></div>
                 <div class="rail-static">
-                  <span class="pkt" data-tone="moving"><span aria-hidden="true">●</span><span class="ev-full">Update name</span><span class="ev-short">Name</span></span>
-                  <span class="pkt" data-tone="completed"><span aria-hidden="true">✓</span><span class="ev-full">Create customer</span><span class="ev-short">Create</span></span>
+                  <span class="pkt" data-tone="completed"><span class="sr-only">Completed </span><span aria-hidden="true">✓</span><span class="ev-full">Create customer</span><span class="ev-short" aria-hidden="true">Create</span></span>
+                  <span class="pkt" data-tone="moving"><span class="sr-only">Moving </span><span aria-hidden="true">●</span><span class="ev-full">Update name</span><span class="ev-short" aria-hidden="true">Name</span></span>
                 </div>
               </div>
               <div class="lane-end"><span class="end-count" id="count-1043">1</span><span class="end-label">completed</span></div>
@@ -259,8 +265,8 @@
               <div class="rail" id="rail-1044" aria-label="Account 1044 Proseware message lane">
                 <div class="gate" aria-hidden="true"></div>
                 <div class="rail-static">
-                  <span class="pkt" data-tone="moving"><span aria-hidden="true">●</span><span class="ev-full">Update tax ID</span><span class="ev-short">Tax ID</span></span>
-                  <span class="pkt" data-tone="completed"><span aria-hidden="true">✓</span><span class="ev-full">Update address</span><span class="ev-short">Address</span></span>
+                  <span class="pkt" data-tone="completed"><span class="sr-only">Completed </span><span aria-hidden="true">✓</span><span class="ev-full">Update address</span><span class="ev-short" aria-hidden="true">Address</span></span>
+                  <span class="pkt" data-tone="moving"><span class="sr-only">Moving </span><span aria-hidden="true">●</span><span class="ev-full">Update tax ID</span><span class="ev-short" aria-hidden="true">Tax ID</span></span>
                 </div>
               </div>
               <div class="lane-end"><span class="end-count" id="count-1044">1</span><span class="end-label">completed</span></div>
@@ -277,8 +283,8 @@
               <div class="rail" id="rail-1045" aria-label="Account 1045 Tailspin message lane">
                 <div class="gate" aria-hidden="true"></div>
                 <div class="rail-static">
-                  <span class="pkt" data-tone="moving"><span aria-hidden="true">●</span><span class="ev-full">Sync credit</span><span class="ev-short">Credit</span></span>
-                  <span class="pkt" data-tone="completed"><span aria-hidden="true">✓</span><span class="ev-full">Update billing</span><span class="ev-short">Billing</span></span>
+                  <span class="pkt" data-tone="completed"><span class="sr-only">Completed </span><span aria-hidden="true">✓</span><span class="ev-full">Update billing</span><span class="ev-short" aria-hidden="true">Billing</span></span>
+                  <span class="pkt" data-tone="moving"><span class="sr-only">Moving </span><span aria-hidden="true">●</span><span class="ev-full">Sync credit</span><span class="ev-short" aria-hidden="true">Credit</span></span>
                 </div>
               </div>
               <div class="lane-end"><span class="end-count" id="count-1045">1</span><span class="end-label">completed</span></div>
@@ -295,8 +301,8 @@
               <div class="rail" id="rail-1046" aria-label="Account 1046 Litware message lane">
                 <div class="gate" aria-hidden="true"></div>
                 <div class="rail-static">
-                  <span class="pkt" data-tone="moving"><span aria-hidden="true">●</span><span class="ev-full">Update contact</span><span class="ev-short">Contact</span></span>
-                  <span class="pkt" data-tone="completed"><span aria-hidden="true">✓</span><span class="ev-full">Update address</span><span class="ev-short">Address</span></span>
+                  <span class="pkt" data-tone="completed"><span class="sr-only">Completed </span><span aria-hidden="true">✓</span><span class="ev-full">Update address</span><span class="ev-short" aria-hidden="true">Address</span></span>
+                  <span class="pkt" data-tone="moving"><span class="sr-only">Moving </span><span aria-hidden="true">●</span><span class="ev-full">Update contact</span><span class="ev-short" aria-hidden="true">Contact</span></span>
                 </div>
               </div>
               <div class="lane-end"><span class="end-count" id="count-1046">1</span><span class="end-label">completed</span></div>
@@ -313,8 +319,8 @@
               <div class="rail" id="rail-1047" aria-label="Account 1047 Woodgrove message lane">
                 <div class="gate" aria-hidden="true"></div>
                 <div class="rail-static">
-                  <span class="pkt" data-tone="moving"><span aria-hidden="true">●</span><span class="ev-full">Sync invoice</span><span class="ev-short">Invoice</span></span>
-                  <span class="pkt" data-tone="completed"><span aria-hidden="true">✓</span><span class="ev-full">Sync credit</span><span class="ev-short">Credit</span></span>
+                  <span class="pkt" data-tone="completed"><span class="sr-only">Completed </span><span aria-hidden="true">✓</span><span class="ev-full">Sync credit</span><span class="ev-short" aria-hidden="true">Credit</span></span>
+                  <span class="pkt" data-tone="moving"><span class="sr-only">Moving </span><span aria-hidden="true">●</span><span class="ev-full">Sync invoice</span><span class="ev-short" aria-hidden="true">Invoice</span></span>
                 </div>
               </div>
               <div class="lane-end"><span class="end-count" id="count-1047">1</span><span class="end-label">completed</span></div>
@@ -323,10 +329,10 @@
 
           <div class="wall-legend">
             <ul class="legend" aria-label="Message states">
-              <li><span class="leg-mark leg-moving" aria-hidden="true">●</span>Moving</li>
-              <li><span class="leg-mark leg-deferred" aria-hidden="true">‖</span>Deferred</li>
-              <li><span class="leg-mark leg-failed" aria-hidden="true">×</span>Failed</li>
-              <li><span class="leg-mark leg-completed" aria-hidden="true">✓</span>Completed</li>
+              <li><span class="leg-mark" data-tone="moving" aria-hidden="true">●</span>Moving</li>
+              <li><span class="leg-mark" data-tone="deferred" aria-hidden="true">‖</span>Deferred</li>
+              <li><span class="leg-mark" data-tone="failed" aria-hidden="true">×</span>Failed</li>
+              <li><span class="leg-mark" data-tone="completed" aria-hidden="true">✓</span>Completed</li>
             </ul>
           </div>
 

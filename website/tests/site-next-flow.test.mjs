@@ -13,113 +13,115 @@ const {
   MAX_DEFERRED,
   POST_FAIL_ARRIVAL_MS,
   REPLAY_STEP_MS,
+  RECOVERY_RESUME_MS,
   createInitialState,
   controls,
   fail,
   resubmit,
   reset,
   tick,
-  setPaused,
+  setUserPaused,
+  setAutoPaused,
   setReducedMotion,
 } = flow;
 
-function assertInvariants(state, stepLabel = "") {
-  const ctx = stepLabel ? ` (${stepLabel})` : "";
-
-  for (const account of ACCOUNTS) {
-    const lane = state.lanes[account.id];
-    assert.ok(lane, `missing lane ${account.id}${ctx}`);
-
-    // Invariant 1: Order is kept (completedIds strictly ascending per lane).
-    for (let i = 1; i < lane.completedIds.length; i++) {
-      assert.ok(
-        lane.completedIds[i] > lane.completedIds[i - 1],
-        `lane ${account.id} completed out of order: ${lane.completedIds[i - 1]} -> ${lane.completedIds[i]}${ctx}`
-      );
-    }
-
-    // Invariant 3: Every message is completed at most once; counter matches unique completed IDs.
-    const completedSet = new Set(lane.completedIds);
-    assert.equal(
-      completedSet.size,
-      lane.completedIds.length,
-      `lane ${account.id} has duplicate completed IDs${ctx}`
-    );
-    assert.equal(
-      lane.completedCount,
-      lane.completedIds.length,
-      `lane ${account.id} completedCount does not match completedIds.length${ctx}`
-    );
-
-    const activeMsgs =
-      account.id === FEATURED_ACCOUNT_ID && state.incident
-        ? state.incident.queue
-        : lane.messages;
-
-    for (const msg of activeMsgs) {
-      if (msg.status !== "completed") {
-        assert.equal(
-          completedSet.has(msg.id),
-          false,
-          `lane ${account.id} non-completed message ${msg.id} already in completedIds${ctx}`
-        );
-      } else if (account.id === FEATURED_ACCOUNT_ID && state.incident) {
-        assert.equal(
-          completedSet.has(msg.id),
-          true,
-          `incident completed message ${msg.id} missing from completedIds${ctx}`
-        );
-      }
-    }
-
-    // Invariant 2: Only the failed account (#1042) ever waits (failed or deferred).
-    if (account.id !== FEATURED_ACCOUNT_ID) {
-      for (const msg of lane.messages) {
-        assert.notEqual(msg.status, "failed", `non-featured lane ${account.id} must never fail${ctx}`);
-        assert.notEqual(msg.status, "deferred", `non-featured lane ${account.id} must never defer${ctx}`);
-      }
-    }
-  }
-
-  // Incident queue order and phase consistency.
-  if (state.phase === "running") {
-    assert.equal(state.incident, null, `running phase must not hold an incident${ctx}`);
-  } else {
-    assert.ok(state.incident && state.incident.queue.length >= 2, `phase ${state.phase} needs an incident queue${ctx}`);
-    const queue = state.incident.queue;
-    for (let i = 1; i < queue.length; i++) {
-      assert.ok(queue[i].id > queue[i - 1].id, `incident queue IDs must increase${ctx}`);
-    }
-    const deferredCount = queue.filter(m => m.status === "deferred").length;
-    assert.ok(deferredCount <= MAX_DEFERRED, `deferred count ${deferredCount} exceeded MAX_DEFERRED${ctx}`);
-
-    if (state.phase === "failed") {
-      assert.equal(queue[0].status, "failed", `head of failed queue must be failed${ctx}`);
-      for (let i = 1; i < queue.length; i++) {
-        assert.equal(queue[i].status, "deferred", `trailing queue item ${i} must be deferred${ctx}`);
-      }
-    } else if (state.phase === "replaying") {
-      const idx = state.incident.replayIndex;
-      assert.ok(idx >= 0 && idx < queue.length, `replayIndex ${idx} out of range${ctx}`);
-      for (let i = 0; i < queue.length; i++) {
-        const expected = i < idx ? "completed" : i === idx ? "moving" : "deferred";
-        assert.equal(queue[i].status, expected, `replaying item ${i} status mismatch${ctx}`);
-      }
-    } else if (state.phase === "recovered") {
-      for (let i = 0; i < queue.length; i++) {
-        assert.equal(queue[i].status, "completed", `recovered item ${i} must be completed${ctx}`);
-      }
-    }
-  }
-
-  // Invariant 4: Controls match phase; Reset stays available during replaying.
-  const c = controls(state);
-  assert.equal(c.failEnabled, state.phase === "running" || state.phase === "recovered");
-  assert.equal(c.resubmitEnabled, state.phase === "failed");
-  assert.equal(c.resetEnabled, state.phase !== "running");
+function laneIds(state, id) {
+  return state.lanes[id].messages.filter(m => m.status !== "completed").map(m => m.id);
 }
 
-test("initial state starts all counters at zero with cleared sample account names", () => {
+// Tracks full completion history and outstanding message IDs in the test harness (never in prod state).
+function createTracker(initialState) {
+  const completedByLane = Object.fromEntries(ACCOUNTS.map(a => [a.id, []]));
+  const outstandingByLane = Object.fromEntries(ACCOUNTS.map(a => [a.id, new Set(laneIds(initialState, a.id))]));
+  return { completedByLane, outstandingByLane };
+}
+
+function recordAndCheck(tracker, prevState, nextState, actionName, stepLabel = "") {
+  const ctx = stepLabel ? ` (${stepLabel})` : "";
+
+  if (actionName === "reset" && prevState.phase !== "running") {
+    for (const a of ACCOUNTS) {
+      tracker.completedByLane[a.id] = [];
+      tracker.outstandingByLane[a.id] = new Set(laneIds(nextState, a.id));
+    }
+  } else if (nextState !== prevState) {
+    const justCompleted = nextState.justCompleted || [];
+    const completedThisStep = Object.fromEntries(ACCOUNTS.map(a => [a.id, new Set()]));
+    for (const ev of justCompleted) {
+      const history = tracker.completedByLane[ev.laneId];
+      assert.ok(history, `unknown lane ${ev.laneId}${ctx}`);
+      if (history.length > 0) {
+        assert.ok(ev.id > history.at(-1), `lane ${ev.laneId} completed out of order: ${history.at(-1)} -> ${ev.id}${ctx}`);
+      }
+      assert.equal(history.includes(ev.id), false, `lane ${ev.laneId} duplicated completion of ${ev.id}${ctx}`);
+      history.push(ev.id);
+      completedThisStep[ev.laneId].add(ev.id);
+    }
+
+    // B2 invariant: no outstanding message ever disappears (every prior pending ID is either still pending or just completed).
+    for (const a of ACCOUNTS) {
+      const nextPending = new Set(laneIds(nextState, a.id));
+      for (const oldId of tracker.outstandingByLane[a.id]) {
+        assert.ok(
+          nextPending.has(oldId) || completedThisStep[a.id].has(oldId),
+          `lane ${a.id} dropped pending message ${oldId} on ${actionName}${ctx}`
+        );
+      }
+      tracker.outstandingByLane[a.id] = nextPending;
+    }
+  }
+
+  // Core invariants after every step.
+  for (const a of ACCOUNTS) {
+    const lane = nextState.lanes[a.id];
+    const history = tracker.completedByLane[a.id];
+    assert.equal(lane.completedCount, history.length, `lane ${a.id} completedCount mismatch${ctx}`);
+    assert.equal(lane.lastCompletedId, history.length ? history.at(-1) : 0, `lane ${a.id} lastCompletedId mismatch${ctx}`);
+    assert.equal("completedIds" in lane, false, `prod state must not keep growing completedIds array${ctx}`);
+
+    // Ascending IDs within lane messages.
+    for (let i = 1; i < lane.messages.length; i++) {
+      assert.ok(lane.messages[i].id > lane.messages[i - 1].id, `lane ${a.id} messages out of ID order${ctx}`);
+    }
+
+    // Only Account 1042 ever holds failed or deferred messages.
+    if (a.id !== FEATURED_ACCOUNT_ID) {
+      for (const msg of lane.messages) {
+        assert.notEqual(msg.status, "failed", `lane ${a.id} must never fail${ctx}`);
+        assert.notEqual(msg.status, "deferred", `lane ${a.id} must never defer${ctx}`);
+      }
+    }
+  }
+
+  // Featured lane phase consistency.
+  const featured = nextState.lanes[FEATURED_ACCOUNT_ID];
+  const pending1042 = featured.messages.filter(m => m.status !== "completed");
+  const deferred1042 = featured.messages.filter(m => m.status === "deferred");
+  assert.ok(deferred1042.length <= MAX_DEFERRED, `deferred count exceeded MAX_DEFERRED${ctx}`);
+
+  if (nextState.phase === "failed") {
+    assert.ok(pending1042.length >= 2, `failed 1042 must have failed + waiting message${ctx}`);
+    assert.equal(pending1042[0].status, "failed", `oldest pending on failed 1042 must be failed${ctx}`);
+    for (let i = 1; i < pending1042.length; i++) {
+      assert.equal(pending1042[i].status, "deferred", `trailing pending ${i} on failed 1042 must be deferred${ctx}`);
+    }
+  } else if (nextState.phase === "replaying") {
+    assert.ok(pending1042.length >= 1, `replaying 1042 must have active replay item${ctx}`);
+    assert.equal(pending1042[0].status, "moving", `head of replaying 1042 must be moving${ctx}`);
+    for (let i = 1; i < pending1042.length; i++) {
+      assert.equal(pending1042[i].status, "deferred", `trailing replaying item ${i} must be deferred${ctx}`);
+    }
+  } else if (nextState.phase === "recovered") {
+    assert.equal(pending1042.length, 0, `recovered 1042 must have zero pending messages${ctx}`);
+  }
+
+  const c = controls(nextState);
+  assert.equal(c.failEnabled, nextState.phase === "running" || nextState.phase === "recovered");
+  assert.equal(c.resubmitEnabled, nextState.phase === "failed");
+  assert.equal(c.resetEnabled, nextState.phase !== "running");
+}
+
+test("initial state starts all counters at zero with cleared sample names and constant state shape", () => {
   const state = createInitialState();
   assert.equal(state.phase, "running");
   assert.equal(FEATURED_ACCOUNT_ID, 1042);
@@ -127,196 +129,232 @@ test("initial state starts all counters at zero with cleared sample account name
     ACCOUNTS.map(a => a.name),
     ["Contoso", "Northwind", "Fabrikam", "Proseware", "Tailspin", "Litware", "Woodgrove"]
   );
-  for (const account of ACCOUNTS) {
-    assert.equal(state.lanes[account.id].completedCount, 0);
-    assert.equal(state.lanes[account.id].completedIds.length, 0);
+  for (const a of ACCOUNTS) {
+    assert.equal(state.lanes[a.id].completedCount, 0);
+    assert.equal(state.lanes[a.id].lastCompletedId, 0);
+    assert.equal("completedIds" in state.lanes[a.id], false);
   }
-  assertInvariants(state, "initial");
 });
 
-test("post-failure arrivals wait behind earlier deferred messages and replay in order until the last completes", () => {
+test("B2: failing takes the oldest pending message on 1042 and preserves every in-flight message across transitions", () => {
   let state = createInitialState();
-  state = fail(state);
-  assert.equal(state.phase, "failed");
-  assert.equal(state.incident.queue.length, 3);
-  assertInvariants(state, "right after fail");
+  const tracker = createTracker(state);
 
-  // Tick enough for a new message to arrive after the failure on #1042 while other lanes keep completing.
-  const otherBefore = state.lanes[1043].completedCount;
-  for (let i = 0; i < 60; i++) {
-    state = tick(state, 100);
-    assertInvariants(state, `failed tick ${i}`);
+  // Advance a bit so messages have real progress, then fail.
+  for (let i = 0; i < 6; i++) {
+    const next = tick(state, 100);
+    recordAndCheck(tracker, state, next, "tick", `pre-fail ${i}`);
+    state = next;
   }
-  assert.ok(state.lanes[1043].completedCount > otherBefore, "other accounts must keep completing while 1042 is blocked");
-  assert.equal(state.incident.queue.length, 1 + MAX_DEFERRED, "arrivals stop cleanly at MAX_DEFERRED waiting messages");
-  assert.equal(state.incident.queue.at(-1).status, "deferred");
-  assert.equal(state.incident.queue.at(-1).seq, "04");
 
-  // Extra ticking does not add beyond MAX_DEFERRED.
-  for (let i = 0; i < 40; i++) {
-    state = tick(state, 100);
+  const pendingBefore = state.lanes[1042].messages.filter(m => m.status !== "completed");
+  assert.ok(pendingBefore.length >= 2);
+  const oldestId = pendingBefore[0].id;
+  const secondId = pendingBefore[1].id;
+
+  const failedState = fail(state);
+  recordAndCheck(tracker, state, failedState, "fail", "fail preserves pending");
+  state = failedState;
+
+  const pendingAfter = state.lanes[1042].messages.filter(m => m.status !== "completed");
+  assert.equal(pendingAfter[0].id, oldestId, "oldest pending message must become 01 Failed");
+  assert.equal(pendingAfter[0].status, "failed");
+  assert.equal(pendingAfter[0].seq, "01");
+  assert.equal(pendingAfter[1].id, secondId, "second pending message must wait as 02 Deferred");
+  assert.equal(pendingAfter[1].status, "deferred");
+  assert.equal(pendingAfter[1].seq, "02");
+
+  // Wait for post-failure arrivals (03 and 04) up to MAX_DEFERRED (3 waiting).
+  for (let i = 0; i < 50; i++) {
+    const next = tick(state, 100);
+    recordAndCheck(tracker, state, next, "tick", `failed arrival ${i}`);
+    state = next;
   }
-  assert.equal(state.incident.queue.length, 1 + MAX_DEFERRED);
+  const queued = state.lanes[1042].messages.filter(m => m.status !== "completed");
+  assert.equal(queued.length, 1 + MAX_DEFERRED);
+  assert.deepEqual(queued.map(m => m.seq), ["01", "02", "03", "04"]);
 
-  // Resubmit replays 01, 02, 03, 04 one at a time — NOT recovered after the 3rd!
-  const beforeReplayCount = state.lanes[FEATURED_ACCOUNT_ID].completedCount;
-  state = resubmit(state);
+  // Resubmit replays 01, 02, 03, 04 one at a time until the last completes.
+  let next = resubmit(state);
+  recordAndCheck(tracker, state, next, "resubmit", "start replay");
+  state = next;
   assert.equal(state.phase, "replaying");
-  assert.equal(controls(state).resetEnabled, true, "Reset must remain available while replaying");
-  assert.match(state.announcement, /ERP is answering again/i);
-  assertInvariants(state, "resubmit start");
 
-  // After 3 steps (01, 02, 03), 04 is still moving and phase is still replaying.
   for (let step = 1; step <= 3; step++) {
-    state = tick(state, REPLAY_STEP_MS);
-    assert.equal(state.phase, "replaying", `must still be replaying after ${step}/4`);
-    assert.equal(state.lanes[FEATURED_ACCOUNT_ID].completedCount, beforeReplayCount + step);
-    assertInvariants(state, `replay step ${step}`);
+    next = tick(state, REPLAY_STEP_MS);
+    recordAndCheck(tracker, state, next, "tick", `replay ${step}/4`);
+    state = next;
+    assert.equal(state.phase, "replaying", `must stay replaying after ${step}/4`);
   }
 
-  // Only when the 4th (last waiting) message completes does the state reach recovered.
-  state = tick(state, REPLAY_STEP_MS);
+  next = tick(state, REPLAY_STEP_MS);
+  recordAndCheck(tracker, state, next, "tick", "replay 4/4");
+  state = next;
   assert.equal(state.phase, "recovered");
-  assert.equal(state.lanes[FEATURED_ACCOUNT_ID].completedCount, beforeReplayCount + 4);
-  assert.match(state.announcement, /ERP answered again/i);
-  assertInvariants(state, "recovered after 4th");
-});
 
-test("resubmit before any post-failure arrival recovers when the 3rd message completes", () => {
-  let state = createInitialState();
-  state = fail(state);
-  assert.equal(state.incident.queue.length, 3);
-  state = resubmit(state);
-  state = tick(state, REPLAY_STEP_MS);
-  assert.equal(state.phase, "replaying");
-  state = tick(state, REPLAY_STEP_MS);
-  assert.equal(state.phase, "replaying");
-  state = tick(state, REPLAY_STEP_MS);
-  assert.equal(state.phase, "recovered");
-  assertInvariants(state, "recovered with 3");
-});
-
-test("reset works during replaying and repeated clicks do no harm", () => {
-  let state = createInitialState();
-  // Repeated reset / resubmit in running are no-ops.
-  assert.equal(reset(state), state);
-  assert.equal(resubmit(state), state);
-
-  state = fail(state);
-  // Repeated fail while failed is a no-op.
-  assert.equal(fail(state), state);
-
-  state = resubmit(state);
-  assert.equal(state.phase, "replaying");
-  // Repeated fail / resubmit while replaying are no-ops.
-  assert.equal(fail(state), state);
-  assert.equal(resubmit(state), state);
-
-  // Reset while replaying succeeds cleanly.
-  state = reset(state);
+  // After ~3 s in recovered, 1042 resumes normal moving traffic without losing count.
+  const recoveredCount = state.lanes[1042].completedCount;
+  for (let ms = 0; ms < RECOVERY_RESUME_MS + 200; ms += 100) {
+    next = tick(state, 100);
+    recordAndCheck(tracker, state, next, "tick", `resume ${ms}`);
+    state = next;
+  }
   assert.equal(state.phase, "running");
-  assert.equal(state.incident, null);
-  for (const account of ACCOUNTS) {
-    assert.equal(state.lanes[account.id].completedCount, 0);
-  }
-  assertInvariants(state, "after reset during replay");
+  assert.ok(state.lanes[1042].completedCount >= recoveredCount);
 });
 
-test("paused state freezes motion, arrivals, and replay; reduced motion uses 3 static steps", () => {
+test("B3: state size stays constant after 10,000 completions", () => {
   let state = createInitialState();
-  state = setPaused(state, true);
-  const frozenRunning = tick(state, 5000);
-  assert.equal(frozenRunning, state);
+  const baseSize = JSON.stringify(state).length;
+  let totalCompleted = 0;
 
-  state = fail(state);
-  const frozenFailed = tick(state, POST_FAIL_ARRIVAL_MS * 3);
-  assert.equal(frozenFailed, state);
+  while (totalCompleted < 10000) {
+    state = tick(state, 500);
+    totalCompleted = ACCOUNTS.reduce((sum, a) => sum + state.lanes[a.id].completedCount, 0);
+  }
 
-  state = resubmit(state);
-  const frozenReplaying = tick(state, REPLAY_STEP_MS * 5);
-  assert.equal(frozenReplaying, state);
-
-  // Reduced motion completes all queued messages in order immediately on resubmit.
-  let rm = createInitialState({ reducedMotion: true });
-  rm = fail(rm);
-  assert.equal(rm.phase, "failed");
-  rm = resubmit(rm);
-  assert.equal(rm.phase, "recovered");
-  assert.equal(rm.lanes[FEATURED_ACCOUNT_ID].completedCount, 3);
-  assertInvariants(rm, "reduced motion recovered");
-  rm = reset(rm);
-  assert.equal(rm.phase, "running");
-  assertInvariants(rm, "reduced motion reset");
+  const afterSize = JSON.stringify(state).length;
+  assert.ok(totalCompleted >= 10000);
+  // Only integer digit width changes slightly; no unbounded arrays exist.
+  assert.ok(
+    afterSize < baseSize * 1.5 + 400,
+    `state grew unexpectedly after ${totalCompleted} completions: ${baseSize} -> ${afterSize} bytes`
+  );
+  for (const a of ACCOUNTS) {
+    assert.ok(state.lanes[a.id].messages.length <= 5, `lane ${a.id} message array bounded`);
+  }
 });
 
-test("seeded random sequence of clicks and time steps holds all four invariants after every step", () => {
-  // Deterministic Mulberry32 PRNG with fixed seed.
-  let seed = 0x4e696d42;
+test("B5 & B6: reduced motion and user pause preserve real counters/messages and allow step-by-step fail/resubmit", () => {
+  let state = createInitialState();
+  const tracker = createTracker(state);
+
+  // Run until several real completions accumulate.
+  for (let i = 0; i < 40; i++) {
+    const next = tick(state, 100);
+    recordAndCheck(tracker, state, next, "tick", `warmup ${i}`);
+    state = next;
+  }
+  const countsBefore = Object.fromEntries(ACCOUNTS.map(a => [a.id, state.lanes[a.id].completedCount]));
+  assert.ok(countsBefore[1043] >= 1);
+
+  // Toggling reducedMotion back and forth changes zero messages and zero counters.
+  let next = setReducedMotion(state, true);
+  recordAndCheck(tracker, state, next, "reducedMotion-on");
+  state = next;
+  assert.deepEqual(Object.fromEntries(ACCOUNTS.map(a => [a.id, state.lanes[a.id].completedCount])), countsBefore);
+  assert.equal(tick(state, 5000), state, "reducedMotion freezes time");
+
+  next = setReducedMotion(state, false);
+  recordAndCheck(tracker, state, next, "reducedMotion-off");
+  state = next;
+  assert.deepEqual(Object.fromEntries(ACCOUNTS.map(a => [a.id, state.lanes[a.id].completedCount])), countsBefore);
+
+  // User Pause freezes motion, keeps Reset/Fail/Resubmit working step-by-step.
+  next = setUserPaused(state, true);
+  recordAndCheck(tracker, state, next, "userPause-on");
+  state = next;
+  assert.equal(tick(state, 5000), state, "user pause freezes time");
+
+  next = fail(state);
+  recordAndCheck(tracker, state, next, "fail-while-paused");
+  state = next;
+  assert.equal(state.phase, "failed");
+  assert.equal(tick(state, POST_FAIL_ARRIVAL_MS * 3), state, "paused failed state does not auto-arrive");
+
+  next = resubmit(state);
+  recordAndCheck(tracker, state, next, "resubmit-while-paused");
+  state = next;
+  assert.equal(state.phase, "recovered", "resubmit while paused steps straight to recovered like still mode");
+  assert.equal(state.userPaused, true);
+
+  next = reset(state);
+  recordAndCheck(tracker, state, next, "reset");
+  state = next;
+  assert.equal(state.phase, "running");
+  assert.equal(state.userPaused, true, "reset preserves visitor pause state");
+});
+
+test("another visible lane completes within 2s after failure and holds completed badge visible for ~1s", () => {
+  let state = createInitialState();
+  state = fail(state);
+  const phoneOtherIds = [1043, 1044];
+  const before = phoneOtherIds.reduce((sum, id) => sum + state.lanes[id].completedCount, 0);
+  let sawHeldCompleted = false;
+
+  for (let i = 0; i < 20; i++) {
+    state = tick(state, 100);
+    for (const id of phoneOtherIds) {
+      for (const msg of state.lanes[id].messages) {
+        if (msg.status === "completed" && msg.completedAgeMs >= COMPLETED_HOLD_MS - 200) {
+          sawHeldCompleted = true;
+        }
+      }
+    }
+  }
+  const after = phoneOtherIds.reduce((sum, id) => sum + state.lanes[id].completedCount, 0);
+  assert.ok(after > before, "expected another visible phone lane to complete within 2s");
+  assert.ok(sawHeldCompleted, "expected completed badge to stay visible for ~1s");
+});
+
+test("seeded random sequence (LCG) holds all invariants including B2 message preservation after every step", () => {
+  // Park-Miller linear congruential generator with fixed seed.
+  let seed = 133742;
   const nextRand = () => {
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
   };
 
   let state = createInitialState();
+  const tracker = createTracker(state);
   const seenPhases = new Set([state.phase]);
   let sawPostFailArrival = false;
   let sawResetDuringReplay = false;
+  let sawUserPause = false;
 
-  for (let step = 0; step < 600; step++) {
+  for (let step = 0; step < 1000; step++) {
     const r = nextRand();
-    if (r < 0.45) {
-      const dt = [16, 50, 120, 250, 500, 1200][Math.floor(nextRand() * 6)];
-      state = tick(state, dt);
-    } else if (r < 0.62) {
-      state = fail(state);
+    let action = "tick";
+    let next;
+    if (r < 0.56) {
+      const dt = [16, 50, 120, 250, 600, 1400][Math.floor(nextRand() * 6)];
+      next = tick(state, dt);
+    } else if (r < 0.68) {
+      action = "fail";
+      next = fail(state);
     } else if (r < 0.78) {
-      state = resubmit(state);
-    } else if (r < 0.88) {
+      action = "resubmit";
+      next = resubmit(state);
+    } else if (r < 0.85) {
+      action = "reset";
       if (state.phase === "replaying") sawResetDuringReplay = true;
-      state = reset(state);
-    } else if (r < 0.94) {
-      state = setPaused(state, nextRand() < 0.35);
+      next = reset(state);
+    } else if (r < 0.91) {
+      action = "userPause";
+      const p = nextRand() < 0.25;
+      if (p) sawUserPause = true;
+      next = setUserPaused(state, p);
+    } else if (r < 0.96) {
+      action = "autoPause";
+      next = setAutoPaused(state, nextRand() < 0.2);
     } else {
-      state = setReducedMotion(state, nextRand() < 0.2);
+      action = "reducedMotion";
+      next = setReducedMotion(state, nextRand() < 0.15);
     }
 
+    recordAndCheck(tracker, state, next, action, `step ${step} (${action})`);
+    state = next;
     seenPhases.add(state.phase);
-    if (state.incident && state.incident.queue.length > 3) sawPostFailArrival = true;
-    assertInvariants(state, `seed step ${step}, phase=${state.phase}`);
+    if (state.lanes[1042].messages.filter(m => m.status === "deferred").length >= 3) {
+      sawPostFailArrival = true;
+    }
   }
 
   assert.ok(seenPhases.has("running"));
   assert.ok(seenPhases.has("failed"));
   assert.ok(seenPhases.has("replaying"));
   assert.ok(seenPhases.has("recovered"));
-  assert.ok(sawPostFailArrival, "random sequence should exercise post-failure arrival");
+  assert.ok(sawPostFailArrival, "random sequence should exercise post-failure arrivals");
   assert.ok(sawResetDuringReplay, "random sequence should exercise reset during replay");
-});
-
-test("another visible lane completes within 2s after failure and holds completed badge visible for ~1s", () => {
-  for (const isPhone of [false, true]) {
-    let state = createInitialState({ isPhone });
-    state = fail(state);
-    const visibleOtherIds = ACCOUNTS.filter(a => a.id !== FEATURED_ACCOUNT_ID && (!isPhone || !a.desktopOnly)).map(a => a.id);
-    const before = visibleOtherIds.reduce((sum, id) => sum + state.lanes[id].completedCount, 0);
-
-    let sawHeldCompleted = false;
-    for (let i = 0; i < 20; i++) {
-      state = tick(state, 100);
-      for (const id of visibleOtherIds) {
-        for (const msg of state.lanes[id].messages) {
-          if (msg.status === "completed" && msg.completedAgeMs >= COMPLETED_HOLD_MS - 200) {
-            sawHeldCompleted = true;
-          }
-        }
-      }
-      assertInvariants(state, `visible completion phone=${isPhone} tick=${i}`);
-    }
-
-    const after = visibleOtherIds.reduce((sum, id) => sum + state.lanes[id].completedCount, 0);
-    assert.ok(after > before, `expected another lane to complete within 2s (isPhone=${isPhone})`);
-    assert.ok(sawHeldCompleted, `expected a completed message to stay visible for ~1s (isPhone=${isPhone})`);
-  }
+  assert.ok(sawUserPause, "random sequence should exercise visitor pause");
 });

@@ -551,96 +551,135 @@ test("theme follows system without JS, initializes before CSS, persists both ove
       assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), expectedBg);
       assert.equal(await page.locator("#themeToggle").isVisible(), false);
       assert.ok(await page.locator("main h1").isVisible());
+      if (urlPath.endsWith("/parts.html")) {
+        assert.ok(await page.locator(".code-panel pre").isVisible());
+      }
     }
   }
 
-  for (const s of [
-    { sys: "dark", ov: "light", ovBg: "rgb(244, 242, 234)", initLbl: "Switch to light theme", ovLbl: "Switch to dark theme", nextSys: "light", nextBg: "rgb(244, 242, 234)" },
-    { sys: "light", ov: "dark", ovBg: "rgb(15, 14, 11)", initLbl: "Switch to dark theme", ovLbl: "Switch to light theme", nextSys: "dark", nextBg: "rgb(15, 14, 11)" },
-  ]) {
-    const { page } = await openPage(t, `${BASE_PREFIX}/`, { colorScheme: s.sys });
-    const toggle = page.locator("#themeToggle");
-    assert.ok(await toggle.isVisible());
-    assert.equal(await toggle.getAttribute("aria-label"), s.initLbl);
+  for (const urlPath of [`${BASE_PREFIX}/`, `${BASE_PREFIX}/parts.html`]) {
+    for (const s of [
+      { sys: "dark", ov: "light", ovBg: "rgb(244, 242, 234)", initLbl: "Switch to light theme", ovLbl: "Switch to dark theme", nextSys: "light", nextBg: "rgb(244, 242, 234)" },
+      { sys: "light", ov: "dark", ovBg: "rgb(15, 14, 11)", initLbl: "Switch to dark theme", ovLbl: "Switch to light theme", nextSys: "dark", nextBg: "rgb(15, 14, 11)" },
+    ]) {
+      const { page } = await openPage(t, urlPath, { colorScheme: s.sys });
+      const toggle = page.locator("#themeToggle");
+      assert.ok(await toggle.isVisible());
+      assert.equal(await toggle.getAttribute("aria-label"), s.initLbl);
 
-    const initBeforeCss = await page.evaluate(() => {
-      const ch = [...document.head.children];
-      const i = ch.findIndex(el => el.tagName === "SCRIPT" && el.getAttribute("src")?.endsWith("theme-init.js") && !el.defer && !el.async);
-      const c = ch.findIndex(el => el.tagName === "LINK" && el.getAttribute("rel") === "stylesheet");
-      return i !== -1 && c !== -1 && i < c;
-    });
-    assert.ok(initBeforeCss, "synchronous theme-init.js must precede stylesheets");
+      const initBeforeCss = await page.evaluate(() => {
+        const ch = [...document.head.children];
+        const i = ch.findIndex(el => el.tagName === "SCRIPT" && el.getAttribute("src")?.endsWith("theme-init.js") && !el.defer && !el.async);
+        const c = ch.findIndex(el => el.tagName === "LINK" && el.getAttribute("rel") === "stylesheet");
+        return i !== -1 && c !== -1 && i < c;
+      });
+      assert.ok(initBeforeCss, `${urlPath}: synchronous theme-init.js must precede stylesheets`);
 
-    await toggle.click();
-    assert.equal(await page.evaluate(() => document.documentElement.getAttribute("data-theme")), s.ov);
-    assert.equal(await page.evaluate(() => localStorage.getItem("nimbus-theme")), s.ov);
-    assert.equal(await toggle.getAttribute("aria-label"), s.ovLbl);
-    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), s.ovBg);
+      await toggle.click();
+      assert.equal(await page.evaluate(() => document.documentElement.getAttribute("data-theme")), s.ov);
+      assert.equal(await page.evaluate(() => localStorage.getItem("nimbus-theme")), s.ov);
+      assert.equal(await toggle.getAttribute("aria-label"), s.ovLbl);
+      assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), s.ovBg);
 
-    await page.reload();
-    assert.equal(await page.evaluate(() => document.documentElement.getAttribute("data-theme")), s.ov);
-    assert.equal(await toggle.getAttribute("aria-label"), s.ovLbl);
+      await page.reload();
+      assert.equal(await page.evaluate(() => document.documentElement.getAttribute("data-theme")), s.ov);
+      assert.equal(await toggle.getAttribute("aria-label"), s.ovLbl);
 
-    await toggle.click();
-    assert.equal(await page.evaluate(() => document.documentElement.getAttribute("data-theme")), null);
-    assert.equal(await page.evaluate(() => localStorage.getItem("nimbus-theme")), null);
-    assert.equal(await toggle.getAttribute("aria-label"), s.initLbl);
+      await toggle.click();
+      assert.equal(await page.evaluate(() => document.documentElement.getAttribute("data-theme")), null);
+      assert.equal(await page.evaluate(() => localStorage.getItem("nimbus-theme")), null);
+      assert.equal(await toggle.getAttribute("aria-label"), s.initLbl);
 
-    await page.emulateMedia({ colorScheme: s.nextSys });
-    await page.waitForFunction(exp => document.getElementById("themeToggle")?.getAttribute("aria-label") === exp, s.ovLbl);
-    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), s.nextBg);
+      await page.emulateMedia({ colorScheme: s.nextSys });
+      await page.waitForFunction(exp => document.getElementById("themeToggle")?.getAttribute("aria-label") === exp, s.ovLbl);
+      assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), s.nextBg);
+    }
   }
 });
 
-test("keyboard navigation reaches skip link, enters main content, reaches nav links, and operates theme switch", async t => {
-  const { page } = await openPage(t, `${BASE_PREFIX}/`, { colorScheme: "dark" });
+test("keyboard navigation reaches skip link, enters main content, reaches nav links, operates theme switch, and closes mobile menu", async t => {
+  for (const urlPath of [`${BASE_PREFIX}/`, `${BASE_PREFIX}/parts.html`]) {
+    const { page } = await openPage(t, urlPath, { colorScheme: "dark" });
 
-  await page.keyboard.press("Tab");
-  const skip = page.locator(".skip-link");
-  assert.ok(await skip.evaluate(el => el === document.activeElement));
-  const skipBox = await skip.boundingBox();
-  assert.ok(skipBox && skipBox.y >= 0);
-
-  await page.keyboard.press("Enter");
-  assert.equal(new URL(page.url()).hash, "#main");
-  await page.keyboard.press("Tab");
-  assert.ok(await page.evaluate(() => Boolean(document.activeElement?.closest("main"))), "Tab after Skip enters <main>");
-
-  await page.goto(`${origin}${BASE_PREFIX}/`);
-  await page.keyboard.press("Tab");
-  let reachedToggle = false;
-  let navLinks = 0;
-  for (let i = 0; i < 15; i++) {
     await page.keyboard.press("Tab");
-    const a = await page.evaluate(() => ({ id: document.activeElement?.id || "", tag: document.activeElement?.tagName, inNav: Boolean(document.activeElement?.closest("nav")) }));
-    if (a.inNav && a.tag === "A") navLinks++;
-    if (a.id === "themeToggle") {
-      reachedToggle = true;
-      break;
-    }
-  }
-  assert.ok(navLinks >= 5 && reachedToggle);
+    const skip = page.locator(".skip-link");
+    assert.ok(await skip.evaluate(el => el === document.activeElement));
+    const skipBox = await skip.boundingBox();
+    assert.ok(skipBox && skipBox.y >= 0);
 
-  await page.keyboard.press("Enter");
-  assert.equal(await page.evaluate(() => document.documentElement.getAttribute("data-theme")), "light");
-  assert.equal(await page.locator("#themeToggle").getAttribute("aria-label"), "Switch to dark theme");
-  await page.keyboard.press("Space");
-  assert.equal(await page.evaluate(() => document.documentElement.getAttribute("data-theme")), null);
-  assert.equal(await page.locator("#themeToggle").getAttribute("aria-label"), "Switch to light theme");
+    await page.keyboard.press("Enter");
+    assert.equal(new URL(page.url()).hash, "#main");
+    await page.keyboard.press("Tab");
+    assert.ok(await page.evaluate(() => Boolean(document.activeElement?.closest("main"))), `${urlPath}: Tab after Skip enters <main>`);
+
+    await page.goto(`${origin}${urlPath}`);
+    await page.keyboard.press("Tab");
+    let reachedToggle = false;
+    let navLinks = 0;
+    for (let i = 0; i < 15; i++) {
+      await page.keyboard.press("Tab");
+      const a = await page.evaluate(() => ({ id: document.activeElement?.id || "", tag: document.activeElement?.tagName, inNav: Boolean(document.activeElement?.closest("nav")) }));
+      if (a.inNav && a.tag === "A") navLinks++;
+      if (a.id === "themeToggle") {
+        reachedToggle = true;
+        break;
+      }
+    }
+    assert.ok(navLinks >= 5 && reachedToggle, `${urlPath}: reached nav links and theme toggle`);
+
+    await page.keyboard.press("Enter");
+    assert.equal(await page.evaluate(() => document.documentElement.getAttribute("data-theme")), "light");
+    assert.equal(await page.locator("#themeToggle").getAttribute("aria-label"), "Switch to dark theme");
+    await page.keyboard.press("Space");
+    assert.equal(await page.evaluate(() => document.documentElement.getAttribute("data-theme")), null);
+    assert.equal(await page.locator("#themeToggle").getAttribute("aria-label"), "Switch to light theme");
+  }
+
+  // Mobile menu closes on Escape (returning focus to summary), outside click, and focus leaving across all 3 pages.
+  for (const [urlPath, allowNotFound] of [
+    [`${BASE_PREFIX}/`, false],
+    [`${BASE_PREFIX}/parts.html`, false],
+    [`${BASE_PREFIX}/missing/nested/page`, true],
+  ]) {
+    const { page } = await openPage(t, urlPath, { allowNotFound, viewport: { width: 390, height: 844 } });
+    const summary = page.locator(".nav-menu summary");
+    const menu = page.locator(".nav-menu");
+
+    await summary.click();
+    assert.equal(await menu.evaluate(el => el.open), true);
+    await page.keyboard.press("Escape");
+    assert.equal(await menu.evaluate(el => el.open), false, `${urlPath}: Escape closes mobile menu`);
+    assert.equal(await page.evaluate(() => document.activeElement?.tagName), "SUMMARY", `${urlPath}: Escape returns focus to summary`);
+
+    await summary.click();
+    await page.locator("main").click({ position: { x: 10, y: 10 } });
+    assert.equal(await menu.evaluate(el => el.open), false, `${urlPath}: outside click closes mobile menu`);
+
+    await summary.click();
+    await page.locator(".nav-menu-list a").first().focus();
+    await page.locator("main a").first().focus();
+    assert.equal(await menu.evaluate(el => el.open), false, `${urlPath}: focus leaving closes mobile menu`);
+  }
 });
 
-test("reduced motion disables smooth scrolling and transitions and renders 3 static steps with same buttons", async t => {
-  const { page } = await openPage(t, `${BASE_PREFIX}/`, { reducedMotion: "reduce", viewport: { width: 1440, height: 900 } });
-  const m = await page.evaluate(() => ({
-    scroll: getComputedStyle(document.documentElement).scrollBehavior,
-    btn: parseFloat(getComputedStyle(document.querySelector(".btn")).transitionDuration),
-    toggle: parseFloat(getComputedStyle(document.querySelector("#themeToggle")).transitionDuration),
-  }));
-  assert.equal(m.scroll, "auto");
-  assert.ok(m.btn <= 0.001 && m.toggle <= 0.001);
+test("reduced motion disables smooth scrolling and transitions and freezes real state without inventing counts", async t => {
+  for (const urlPath of [`${BASE_PREFIX}/`, `${BASE_PREFIX}/parts.html`]) {
+    const { page } = await openPage(t, urlPath, { reducedMotion: "reduce", viewport: { width: 1440, height: 900 } });
+    const m = await page.evaluate(() => ({
+      scroll: getComputedStyle(document.documentElement).scrollBehavior,
+      btn: parseFloat(getComputedStyle(document.querySelector(".btn")).transitionDuration),
+      toggle: parseFloat(getComputedStyle(document.querySelector("#themeToggle")).transitionDuration),
+    }));
+    assert.equal(m.scroll, "auto", urlPath);
+    assert.ok(m.btn <= 0.001 && m.toggle <= 0.001, urlPath);
+  }
 
-  // Step 1: running (static healthy picture)
+  const { page } = await openPage(t, `${BASE_PREFIX}/`, { reducedMotion: "reduce", viewport: { width: 1440, height: 900 } });
+  // Step 1: real counters start at 0 (no invented 1s!).
   assert.equal(await page.locator("#lane-1042").getAttribute("data-state"), "moving");
+  assert.equal(await page.locator("#count-1041").innerText(), "0");
+  assert.equal(await page.locator("#count-1042").innerText(), "0");
+  assert.equal(await page.locator("#count-1043").innerText(), "0");
   assert.equal(await page.locator("#btnFail").getAttribute("aria-disabled"), "false");
   assert.equal(await page.locator("#btnResubmit").getAttribute("aria-disabled"), "true");
 
@@ -658,9 +697,10 @@ test("reduced motion disables smooth scrolling and transitions and renders 3 sta
   // Reset returns to step 1
   await page.locator("#btnReset").click();
   assert.equal(await page.locator("#lane-1042").getAttribute("data-state"), "moving");
+  assert.equal(await page.locator("#count-1042").innerText(), "0");
 });
 
-test("opening live flow uses aria-disabled without dropping focus, keeps Reset available during replay, and works without JS", async t => {
+test("opening live flow uses aria-disabled without dropping focus, supports Pause, keeps role=status on sentence only, and works without JS", async t => {
   // Without JS: static failed state with explanation and hidden controls.
   const { page: noJs } = await openPage(t, `${BASE_PREFIX}/`, { javaScriptEnabled: false, viewport: { width: 1440, height: 900 } });
   assert.equal(await noJs.locator("#lane-1042").getAttribute("data-state"), "failed");
@@ -672,11 +712,18 @@ test("opening live flow uses aria-disabled without dropping focus, keeps Reset a
   const h1Text = await page.locator("h1").innerText();
   assert.match(h1Text, /One message fails\./);
   assert.match(h1Text, /The rest can keep moving\./);
-  assert.match(await page.locator(".lead").innerText(), /session/i);
-  assert.match(await page.locator(".lead").innerText(), /ordinary failure/i);
-  assert.match(await page.locator(".lead").innerText(), /successful resubmit or skip/i);
+  assert.equal(
+    (await page.locator(".lead").innerText()).replace(/\s+/g, " ").trim(),
+    "A failed message blocks only its own account's session. After a successful resubmit or skip, NimBus replays the waiting messages in order."
+  );
   assert.match(await page.locator(".sim-tag").innerText(), /Simulation/i);
   assert.match(await page.locator("#lane-1042 .acct-num").innerText(), /Account 1042/);
+  assert.equal(await page.locator("#sessionText").innerText(), "No session blocked");
+
+  // role="status" lives on #statusText alone, not on #statusStrip (prevents duplicate announcements).
+  assert.equal(await page.locator("#statusStrip").getAttribute("role"), null);
+  assert.equal(await page.locator("#statusText").getAttribute("role"), "status");
+  assert.equal(await page.locator("#statusText").getAttribute("aria-live"), "polite");
 
   // Unavailable button uses dashed border (not colour alone) alongside aria-disabled.
   const disabledStyle = await page.locator("#btnResubmit").evaluate(el => ({
@@ -694,6 +741,15 @@ test("opening live flow uses aria-disabled without dropping focus, keeps Reset a
   });
   assert.ok(desktopLead.lines <= 2, `desktop lead should be <= 2 lines, got ${desktopLead.lines}`);
 
+  // Pause / Resume control works and keeps Fail/Resubmit operable step-by-step while paused.
+  const btnPause = page.locator("#btnPause");
+  assert.ok(await btnPause.isVisible());
+  assert.match(await btnPause.innerText(), /Pause/i);
+  await btnPause.click();
+  assert.match(await btnPause.innerText(), /Resume/i);
+  await btnPause.click();
+  assert.match(await btnPause.innerText(), /Pause/i);
+
   // Focus stays on clicked button when it becomes aria-disabled="true" (never jumps to body/top).
   await page.locator("#btnFail").focus();
   await page.keyboard.press("Enter");
@@ -701,6 +757,7 @@ test("opening live flow uses aria-disabled without dropping focus, keeps Reset a
   assert.equal(await page.locator("#btnFail").getAttribute("disabled"), null);
   assert.equal(await page.evaluate(() => document.activeElement?.id), "btnFail");
   assert.equal(await page.locator("#lane-1042").getAttribute("data-state"), "failed");
+  assert.match(await page.locator("#statusText").innerText(), /\(ERP timeout\)/);
 
   // Click Resubmit: Reset stays available while replaying, focus stays on btnResubmit.
   await page.locator("#btnResubmit").focus();
@@ -711,12 +768,50 @@ test("opening live flow uses aria-disabled without dropping focus, keeps Reset a
   assert.equal(await page.locator("#btnReset").getAttribute("aria-disabled"), "false");
   assert.match(await page.locator("#statusText").innerText(), /ERP is answering again/i);
 
-  // Wait for recovery to complete in order.
-  await page.waitForFunction(() => document.getElementById("lane-1042")?.getAttribute("data-state") === "recovered", { timeout: 5000 });
+  // Wait for recovery to complete in order (pass undefined before options!).
+  await page.waitForFunction(() => document.getElementById("lane-1042")?.getAttribute("data-state") === "recovered", undefined, { timeout: 5000 });
   assert.match(await page.locator("#statusText").innerText(), /ERP answered again/i);
+  assert.equal(await page.locator("#sessionText").innerText(), "No session blocked");
 });
 
-test("phone opening fits failed + moving lanes in one screen at 390x844 and 360x740 with single-row nav and blocked pills", async t => {
+test("B4: messages stay fully inside their rail without clipping or overlap at 821, 960, 1024, and 1280px", async t => {
+  for (const width of [821, 960, 1024, 1280]) {
+    const { page } = await openPage(t, `${BASE_PREFIX}/`, { viewport: { width, height: 900 } });
+    await page.locator("#btnFail").click();
+    await page.waitForFunction(
+      () => document.querySelectorAll("#rail-1042 .pkt").length === 4,
+      undefined,
+      { timeout: 6000 }
+    );
+
+    const issues = await page.evaluate(() => {
+      const bad = [];
+      for (const rail of document.querySelectorAll(".rail")) {
+        if (getComputedStyle(rail.closest(".lane")).display === "none") continue;
+        const rr = rail.getBoundingClientRect();
+        const rects = [...rail.querySelectorAll(".pkt")]
+          .filter(el => Number(getComputedStyle(el).opacity) > 0.05)
+          .map(el => ({ text: el.textContent.trim(), r: el.getBoundingClientRect() }));
+
+        for (const item of rects) {
+          if (item.r.left < rr.left - 0.5 || item.r.right > rr.right + 0.5) {
+            bad.push({ type: "clipped", rail: rail.id, text: item.text, left: Math.round(item.r.left), right: Math.round(item.r.right), railLeft: Math.round(rr.left), railRight: Math.round(rr.right) });
+          }
+        }
+        rects.sort((a, b) => a.r.left - b.r.left);
+        for (let i = 1; i < rects.length; i++) {
+          if (rects[i].r.left < rects[i - 1].r.right - 0.5) {
+            bad.push({ type: "overlap", rail: rail.id, a: rects[i - 1].text, b: rects[i].text });
+          }
+        }
+      }
+      return bad;
+    });
+    assert.deepEqual(issues, [], `viewport ${width}px had clipped or overlapping packets: ${JSON.stringify(issues)}`);
+  }
+});
+
+test("phone opening fits failed + moving lanes in one screen at 390x844 and 360x740 with stable Simulation badge, 44px controls, and FIFO accessible pills", async t => {
   // Mobile menu works without JavaScript (built on details/summary).
   const { page: noJsPhone } = await openPage(t, `${BASE_PREFIX}/`, {
     javaScriptEnabled: false,
@@ -731,11 +826,16 @@ test("phone opening fits failed + moving lanes in one screen at 390x844 and 360x
     { width: 360, height: 740 },
   ]) {
     const { page } = await openPage(t, `${BASE_PREFIX}/`, { viewport: vp, colorScheme: "light" });
+    const beforeFailTop = await page.evaluate(() => ({
+      simTop: Math.round(document.querySelector(".sim-tag").getBoundingClientRect().top),
+      btnsTop: Math.round(document.querySelector(".sim-buttons").getBoundingClientRect().top),
+    }));
+
     await page.locator("#btnFail").click();
-    // Wait for post-failure arrival 04 to join 02 and 03 behind 01.
     await page.waitForFunction(
       () => document.querySelectorAll("#rail-1042 .pkt").length === 4,
-      { timeout: 4000 }
+      undefined,
+      { timeout: 6000 }
     );
 
     const layout = await page.evaluate(() => {
@@ -749,17 +849,32 @@ test("phone opening fits failed + moving lanes in one screen at 390x844 and 360x
       const lane1043Rect = document.getElementById("lane-1043").getBoundingClientRect();
       const lanesRect = document.getElementById("lanes").getBoundingClientRect();
       const legendRect = document.querySelector(".wall-legend").getBoundingClientRect();
-      const pills = [...document.querySelectorAll("#rail-1042 .pkt")].map(el => ({
-        top: Math.round(el.getBoundingClientRect().top),
-        right: Math.round(el.getBoundingClientRect().right),
-        full: el.querySelector(".ev-full")?.textContent?.trim(),
-      }));
+      const railRect = document.getElementById("rail-1042").getBoundingClientRect();
+      const simTop = Math.round(document.querySelector(".sim-tag").getBoundingClientRect().top);
+      const btnsTop = Math.round(document.querySelector(".sim-buttons").getBoundingClientRect().top);
+      const mainBtnHeights = [
+        ...document.querySelectorAll(".hero-actions .btn, #btnFail, #btnResubmit"),
+      ].map(el => Math.round(el.getBoundingClientRect().height));
+      const pills = [...document.querySelectorAll("#rail-1042 .pkt")].map(el => {
+        const r = el.getBoundingClientRect();
+        return {
+          top: Math.round(r.top),
+          left: Math.round(r.left),
+          right: Math.round(r.right),
+          inRail: r.left >= railRect.left - 0.5 && r.right <= railRect.right + 0.5,
+          spoken: el.textContent.replace(/\s+/g, " ").trim(),
+          seq: el.querySelector(".pkt-seq")?.textContent?.trim(),
+        };
+      });
       return {
         vh: window.innerHeight,
         navHeight: Math.round(navRect.height),
         leadLines,
         factsSingleRow: new Set(factItems).size === 1,
         statusLines,
+        simTop,
+        btnsTop,
+        mainBtnHeights,
         lane1042Bottom: Math.round(lane1042Rect.bottom),
         lane1043Bottom: Math.round(lane1043Rect.bottom),
         legendBelowLanes: legendRect.top >= lanesRect.bottom - 2,
@@ -771,17 +886,21 @@ test("phone opening fits failed + moving lanes in one screen at 390x844 and 360x
     assert.ok(layout.leadLines <= 3, `${vp.width}x${vp.height}: lead should be <= 3 lines, got ${layout.leadLines}`);
     assert.equal(layout.factsSingleRow, true, `${vp.width}x${vp.height}: facts should fit on one line`);
     assert.ok(layout.statusLines <= 2, `${vp.width}x${vp.height}: status should be <= 2 lines, got ${layout.statusLines}`);
+    assert.equal(layout.simTop, beforeFailTop.simTop, `${vp.width}x${vp.height}: Simulation badge must not jump rows`);
+    assert.equal(layout.btnsTop, beforeFailTop.btnsTop, `${vp.width}x${vp.height}: controls must not jump vertically`);
+    assert.ok(layout.mainBtnHeights.every(h => h >= 44), `${vp.width}x${vp.height}: main buttons >= 44px: ${layout.mainBtnHeights}`);
     assert.equal(layout.legendBelowLanes, true, `${vp.width}x${vp.height}: legend must sit below lanes`);
     assert.equal(layout.pills.length, 4, `${vp.width}x${vp.height}: expected 4 pills in blocked lane`);
+    assert.ok(layout.pills.every(p => p.inRail), `${vp.width}x${vp.height}: every pill must stay inside rail`);
     assert.ok(
       Math.max(...layout.pills.map(p => p.top)) - Math.min(...layout.pills.map(p => p.top)) <= 2,
       `${vp.width}x${vp.height}: blocked pills must stay on one row: ${JSON.stringify(layout.pills)}`
     );
-    assert.deepEqual(
-      layout.pills.map(p => p.full),
-      ["Update address", "Update tax ID", "Update name", "Create customer"],
-      `${vp.width}x${vp.height}: screen reader full names preserved`
-    );
+    // Strict FIFO DOM reading order: 01 first, then 02, 03, 04 (visual row-reverse puts 01 rightmost at gate).
+    assert.deepEqual(layout.pills.map(p => p.seq), ["01", "02", "03", "04"]);
+    assert.ok(layout.pills[0].right > layout.pills[3].right, "01 must sit rightmost at the gate visually");
+    assert.match(layout.pills[0].spoken, /Failed/i);
+    assert.match(layout.pills[1].spoken, /Deferred/i);
     assert.ok(
       layout.lane1042Bottom <= layout.vh && layout.lane1043Bottom <= layout.vh,
       `${vp.width}x${vp.height}: failed 1042 (${layout.lane1042Bottom}) and moving 1043 (${layout.lane1043Bottom}) must fit in ${layout.vh}px`
