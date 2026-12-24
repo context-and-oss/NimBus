@@ -1,0 +1,237 @@
+/* =========================================================================
+   NimBus Control Room — Middle front-page sections (WebApp, Service Bus,
+   Architecture, Code) + Lightbox. Requires tokens.css and base.css.
+   ========================================================================= */
+
+/* Section 1: WebApp screenshots + Lightbox */
+.shot-card { margin: 0; }
+.shot-hero { margin-bottom: 40px; }
+
+.shot-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.shot-trigger {
+  position: relative;
+  display: block;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--surface);
+  text-decoration: none;
+  cursor: zoom-in;
+  transition: border-color var(--ease-fast);
+}
+.shot-trigger:hover { border-color: var(--accent); }
+.shot-trigger img { width: 100%; height: auto; }
+
+.shot-grid .shot-trigger { aspect-ratio: 16 / 10; }
+.shot-grid .shot-trigger picture,
+.shot-grid .shot-trigger img { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+.shot-card[data-shot="event-details-blocked"] .shot-trigger img { object-position: 0% 52%; }
+.shot-card[data-shot="event-details-recovered"] .shot-trigger img { object-position: 0% 72%; }
+.shot-card[data-shot="failed-group-by-error"] .shot-trigger img { object-position: 0% 100%; }
+.shot-card[data-shot="monitor"] .shot-trigger img { object-position: 0% 0%; }
+
+.shot-zoom {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.shot-card figcaption { margin-top: 10px; font-size: 0.94rem; line-height: 1.5; color: var(--ink-muted); }
+
+.shot-mobile-notes { display: none; margin: var(--space-3) 0 0; padding: 0; list-style: none; }
+.shot-mobile-notes li {
+  padding-left: 12px;
+  border-left: 2px solid var(--border-strong);
+  margin-bottom: var(--space-2);
+  font-size: 0.92rem;
+  line-height: 1.45;
+  color: var(--ink-muted);
+}
+
+.shot-dialog {
+  max-width: min(94vw, 1380px);
+  max-height: 92vh;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--ink);
+}
+.shot-dialog::backdrop { background: rgb(0 0 0 / 0.78); }
+
+.shot-dialog-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: 12px var(--space-4);
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+.shot-dialog-caption { margin: 0; font-size: 0.92rem; color: var(--ink); }
+
+.shot-dialog-close {
+  flex-shrink: 0;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.shot-dialog-close:hover { background: var(--surface-3); border-color: var(--ink-subtle); }
+
+.shot-dialog-body { overflow: auto; max-height: calc(92vh - 70px); padding: var(--space-4); background: var(--bg); }
+.shot-dialog-body img { margin-inline: auto; max-width: 100%; height: auto; border-radius: var(--radius-sm); }
+
+/* Section 2: Azure Service Bus vs NimBus */
+.compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  border-top: 1px solid var(--border-strong);
+  margin-bottom: var(--space-5);
+}
+.compare-table th,
+.compare-table td {
+  padding: 16px 24px 16px 0;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  font-size: 0.94rem;
+  line-height: 1.55;
+}
+.compare-table th:last-child,
+.compare-table td:last-child { padding-right: 0; }
+.compare-table thead th {
+  padding-block: 12px;
+  border-bottom: 1px solid var(--border-strong);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-subtle);
+}
+.compare-table tbody th { font-weight: 700; color: var(--ink); }
+.compare-table td:nth-of-type(1) { color: var(--ink-muted); }
+.compare-table td:nth-of-type(2) { color: var(--ink); }
+
+@media (min-width: 761px) {
+  .compare-table tbody th { width: 24%; }
+  .compare-table td:nth-of-type(1) { width: 36%; }
+  .compare-table td:nth-of-type(2) { width: 40%; }
+}
+
+.limits-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5) 40px; padding-top: var(--space-3); }
+.limits-block h3 { margin: 0 0 var(--space-3); font-size: 1.08rem; }
+.limits-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.limits-list li { padding-left: 14px; border-left: 2px solid var(--border-strong); font-size: 0.94rem; color: var(--ink-muted); }
+
+/* Section 3: How it fits together (SVG + accessible list) */
+.arch-diagram {
+  margin: var(--space-5) 0;
+  padding: var(--space-5);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.arch-svg { display: block; width: 100%; height: auto; font-family: var(--font-sans); }
+
+.arch-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4) var(--space-5);
+  margin: var(--space-5) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.arch-list li { padding-top: 14px; border-top: 2px solid var(--border-strong); }
+.arch-list h3 { margin: 0 0 6px; font-size: 1rem; }
+.arch-list p { margin: 0 0 8px; font-size: 0.92rem; color: var(--ink-muted); }
+.arch-list .text-link { font-size: 0.88rem; }
+
+/* Section 4: Code excerpts */
+.code-excerpts { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); max-width: 920px; }
+.code-panel-head a { font-size: 0.8rem; font-weight: 600; color: var(--accent-text); text-decoration: none; }
+.code-panel-head a:hover { text-decoration: underline; }
+.code-note { margin: var(--space-4) 0 0; font-size: 0.92rem; color: var(--ink-muted); }
+
+/* Responsive — Tablet & Phone (320px through 1440px) */
+@media (max-width: 960px) {
+  .arch-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 760px) {
+  .limits-grid { grid-template-columns: minmax(0, 1fr); }
+  .compare-table,
+  .compare-table tbody,
+  .compare-table tr,
+  .compare-table th,
+  .compare-table td { display: block; width: 100%; }
+  .compare-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+  .compare-table tr { padding: 16px 0; border-bottom: 1px solid var(--border); }
+  .compare-table tbody th,
+  .compare-table td { padding: 0; border-bottom: 0; }
+  .compare-table tbody th { margin-bottom: 10px; font-size: 1rem; }
+  .compare-table td { margin-bottom: 10px; }
+  .compare-table td:last-child { margin-bottom: 0; }
+  .compare-table td::before {
+    content: attr(data-col);
+    display: block;
+    margin-bottom: 2px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--ink-subtle);
+  }
+  .compare-table td:nth-of-type(2)::before { color: var(--accent-text); }
+}
+
+@media (max-width: 640px) {
+  .shot-hero { margin-bottom: var(--space-5); }
+  .shot-grid,
+  .arch-list { grid-template-columns: minmax(0, 1fr); }
+  .shot-mobile-only-hide,
+  .arch-diagram { display: none; }
+  .shot-mobile-notes { display: block; }
+  .shot-hero .shot-trigger,
+  .shot-grid .shot-trigger { aspect-ratio: auto; height: 420px; }
+  .shot-hero .shot-trigger picture,
+  .shot-hero .shot-trigger img,
+  .shot-grid .shot-trigger picture,
+  .shot-grid .shot-trigger img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .shot-hero .shot-trigger img,
+  .shot-card[data-shot="monitor"] .shot-trigger img { object-position: 50% 0%; }
+  .shot-card[data-shot="failed-group-by-error"] .shot-trigger img { object-position: 50% 100%; }
+  .code-panel pre { font-size: 0.78rem; }
+}
