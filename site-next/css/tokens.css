@@ -1,0 +1,99 @@
+/* =========================================================================
+   NimBus Control Room — Design tokens
+   Dark-first warm obsidian palette with warm cream light theme.
+   Coral is reserved for actions and focus; four status hues are inspired by
+   the NimBus WebApp. System fonts only (zero external requests).
+   ========================================================================= */
+
+/* Plain fallback for browsers without light-dark(): dark text on light ground. */
+html {
+  background: #f4f2ea;
+  color: #1a1814;
+}
+
+:root {
+  /* Fonts: system stacks only */
+  --font-sans: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "Cascadia Mono", "Consolas", ui-monospace, "SF Mono", Menlo, monospace;
+
+  /* Spacing & layout */
+  --gutter: clamp(16px, 2.8vw, 40px);
+  --container-max: 1360px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-band: clamp(48px, 6.5vw, 88px);
+
+  /* Radii & motion */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --ease-fast: 120ms ease;
+}
+
+@supports (color: light-dark(black, white)) {
+  :root {
+    color-scheme: dark;
+
+    /* Surfaces */
+    --bg: light-dark(#f4f2ea, #0f0e0b);
+    --surface: light-dark(#faf8f2, #161410);
+    --surface-2: light-dark(#ece7da, #1e1b16);
+    --border: light-dark(#ddd6c4, #29251e);
+    --border-strong: light-dark(#c2b9a2, #413b31);
+
+    /* Typography */
+    --ink: light-dark(#1a1814, #f4f2ea);
+    --ink-muted: light-dark(#4a463d, #b8b2a3);
+    --ink-subtle: light-dark(#5c574c, #9a9485);
+
+    /* Action & focus (coral: never used for status) */
+    --accent: light-dark(#b84b18, #e8743c);
+    --accent-hover: light-dark(#9e3f13, #f28652);
+    --accent-ink: light-dark(#ffffff, #12100c);
+    --accent-text: light-dark(#a14013, #f39567);
+    --focus-ring: light-dark(#d45f25, #f28652);
+
+    /* Status hues inspired by the WebApp: Moving, Deferred (waiting), Failed, Completed */
+    --st-moving: light-dark(#3a6fb0, #5e9ee6);
+    --st-moving-bg: light-dark(#d8e3f2, #142336);
+    --st-moving-ink: light-dark(#1f4675, #b2d4fa);
+
+    --st-deferred: light-dark(#c98a1b, #e5a832);
+    --st-deferred-bg: light-dark(#f6e7c7, #31230b);
+    --st-deferred-ink: light-dark(#734b09, #f8d890);
+
+    --st-failed: light-dark(#c2412e, #e55a47);
+    --st-failed-bg: light-dark(#f4d9d3, #381712);
+    --st-failed-ink: light-dark(#84271a, #fcbcb1);
+
+    --st-completed: light-dark(#2e8f5e, #3fb376);
+    --st-completed-bg: light-dark(#dcefe4, #112a1d);
+    --st-completed-ink: light-dark(#185838, #a4e8c2);
+
+    /* Code syntax */
+    --code-bg: light-dark(#faf8f2, #13110d);
+    --code-kw: light-dark(#a14013, #f39567);
+    --code-type: light-dark(#1f4675, #9bc4f2);
+    --code-str: light-dark(#185838, #98ddb8);
+    --code-cmt: light-dark(#5c574c, #958f80);
+  }
+
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      color-scheme: light;
+    }
+  }
+
+  :root[data-theme="light"] {
+    color-scheme: light;
+  }
+
+  html,
+  body {
+    background: var(--bg);
+    color: var(--ink);
+  }
+}
