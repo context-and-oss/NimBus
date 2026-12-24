@@ -168,6 +168,8 @@ async function openPage(t, urlPath, options = {}) {
   return { page, response, externalRequests, failedAssets };
 }
 
+const nextFrame = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
+
 test("every HTML page under site-next carries the unpublished stage marker and parts.html is unlinked", async () => {
   const htmlFiles = await listFilesWithExt(siteNextDir, ".html");
   assert.ok(htmlFiles.length >= 3, "expected index.html, parts.html, and 404.html under site-next/");
@@ -362,6 +364,7 @@ for (const jsEnabled of [true, false]) {
       assert.ok(await page.locator("main").isVisible());
       for (const width of [320, 390, 768, 1440]) {
         await page.setViewportSize({ width, height: 900 });
+        if (jsEnabled) await nextFrame(page);
         const check = await page.evaluate(() => {
           const vw = window.innerWidth;
           const outside = [];
@@ -707,6 +710,20 @@ test("opening live flow uses aria-disabled without dropping focus, supports Paus
   assert.equal(await noJs.locator("#btnFail").isVisible(), false);
   assert.match(await noJs.locator("noscript").textContent(), /JavaScript is off/i);
 
+  // Before flow.js attaches handlers, .sim-buttons reserves height while staying visibility:hidden.
+  const { page: blockedFlow } = await openPage(t, `${BASE_PREFIX}/`, {
+    viewport: { width: 390, height: 844 },
+    initScript: () => {},
+  });
+  await blockedFlow.route("**/js/flow.js", route => route.abort());
+  await blockedFlow.reload();
+  const preHydrate = await blockedFlow.locator(".sim-buttons").evaluate(el => ({
+    visibility: getComputedStyle(el).visibility,
+    height: Math.round(el.getBoundingClientRect().height),
+  }));
+  assert.equal(preHydrate.visibility, "hidden");
+  assert.ok(preHydrate.height >= 44, `pre-hydration .sim-buttons should reserve >= 44px, got ${preHydrate.height}`);
+
   // Interactive flow with JS enabled.
   const { page } = await openPage(t, `${BASE_PREFIX}/`, { viewport: { width: 1440, height: 900 } });
   const h1Text = await page.locator("h1").innerText();
@@ -754,8 +771,10 @@ test("opening live flow uses aria-disabled without dropping focus, supports Paus
   }));
   await page.waitForTimeout(350);
   await page.setViewportSize({ width: 390, height: 844 });
+  await nextFrame(page);
   await page.locator("#themeToggle").click();
   await page.setViewportSize({ width: 1440, height: 900 });
+  await nextFrame(page);
   await page.locator("#themeToggle").click();
   const afterRoundTrip = await page.evaluate(() => ({
     counts: [1041, 1042, 1043, 1044].map(id => document.getElementById(`count-${id}`).textContent),
@@ -783,15 +802,20 @@ test("opening live flow uses aria-disabled without dropping focus, supports Paus
   assert.equal(await page.evaluate(() => document.activeElement?.id), "btnResubmit");
   assert.equal(await page.locator("#lane-1042").getAttribute("data-state"), "replaying");
   assert.equal(await page.locator("#btnReset").getAttribute("aria-disabled"), "false");
-  assert.match(await page.locator("#statusText").innerText(), /ERP is answering again/i);
+  assert.match(await page.locator("#statusText").innerText(), /ERP is back/i);
 
   // Wait for recovery to complete in order (pass undefined before options!).
   await page.waitForFunction(() => document.getElementById("lane-1042")?.getAttribute("data-state") === "recovered", undefined, { timeout: 5000 });
   assert.match(await page.locator("#statusText").innerText(), /ERP answered again/i);
   assert.equal(await page.locator("#sessionText").innerText(), "No session blocked");
+
+  // After ~3 s auto-resume back to running, #liveAnnouncer clears and #statusText restores silently.
+  await page.waitForFunction(() => document.getElementById("lane-1042")?.getAttribute("data-state") === "moving", undefined, { timeout: 5000 });
+  assert.equal(await page.locator("#statusText").innerText(), "Each account's session keeps its messages in order.");
+  assert.equal(await page.locator("#liveAnnouncer").textContent(), "");
 });
 
-test("B4 & width-cache: 821-1440px (20px steps), every replay step, and boundary resizes never clip or overlap", async t => {
+test("B4 & width-cache: 821-1440px (20px steps), frozen replay steps, and 1322->1323 / 340->341 cache boundaries", async t => {
   const checkRailContainment = async (page, label) => {
     const issues = await page.evaluate(() => {
       const bad = [];
@@ -819,46 +843,100 @@ test("B4 & width-cache: 821-1440px (20px steps), every replay step, and boundary
     assert.deepEqual(issues, [], `${label} had clipped or overlapping packets: ${JSON.stringify(issues)}`);
   };
 
-  // Sweep 821..1440 in 20px steps in one page (failed state with 4 messages).
+  // Sweep 821..1440 in 20px steps in failed state with 4 messages.
   const { page } = await openPage(t, `${BASE_PREFIX}/`, { viewport: { width: 1280, height: 900 } });
   await page.locator("#btnFail").click();
   await page.waitForFunction(() => document.querySelectorAll("#rail-1042 .pkt").length === 4, undefined, { timeout: 6000 });
 
   for (let width = 821; width <= 1440; width += 20) {
     await page.setViewportSize({ width, height: 900 });
+    await nextFrame(page);
     await checkRailContainment(page, `failed @${width}px`);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
+  await nextFrame(page);
   await checkRailContainment(page, "failed @1440px");
 
-  // Check every replay step at 1200px and 1280px.
-  for (const width of [1200, 1280]) {
-    await page.setViewportSize({ width, height: 900 });
-    if ((await page.locator("#lane-1042").getAttribute("data-state")) !== "failed") {
-      await page.locator("#btnFail").click();
-      await page.waitForFunction(() => document.querySelectorAll("#rail-1042 .pkt").length === 4, undefined, { timeout: 6000 });
+  // Freeze each confirmed replay step (1/4 .. 4/4) and recovered, sweeping widths without timed sleeps.
+  const replayWidths = [821, 960, 1024, 1200, 1280, 1440];
+  await page.locator("#btnResubmit").click();
+  for (let step = 1; step <= 4; step++) {
+    await page.waitForFunction(
+      exp => document.getElementById("badge-1042")?.textContent?.includes(exp),
+      `Replaying ${step}/4`,
+      { timeout: 4000 }
+    );
+    await page.locator("#btnPause").click();
+    for (const w of replayWidths) {
+      await page.setViewportSize({ width: w, height: 900 });
+      await nextFrame(page);
+      await checkRailContainment(page, `replay ${step}/4 @${w}px`);
     }
-    await page.locator("#btnResubmit").click();
-    for (let step = 1; step <= 4; step++) {
-      await checkRailContainment(page, `replay step ${step} @${width}px`);
-      await page.waitForTimeout(480);
-    }
-    await page.waitForFunction(() => document.getElementById("lane-1042")?.getAttribute("data-state") === "recovered", undefined, { timeout: 5000 });
-    await checkRailContainment(page, `recovered @${width}px`);
+    await page.locator("#btnPause").click();
+  }
+  await page.waitForFunction(() => document.getElementById("lane-1042")?.getAttribute("data-state") === "recovered", undefined, { timeout: 4000 });
+  for (const w of replayWidths) {
+    await page.setViewportSize({ width: w, height: 900 });
+    await nextFrame(page);
+    await checkRailContainment(page, `recovered @${w}px`);
   }
 
-  // Test fractional width-cache boundaries (around 780px rail width and 340px viewport) with live packets under way.
-  await page.locator("#btnReset").click();
-  for (const w of [1220, 1300, 1220, 336, 390, 336]) {
-    await page.setViewportSize({ width: w, height: 900 });
-    await page.waitForTimeout(80);
-    await checkRailContainment(page, `boundary resize @${w}px`);
+  // Exact width-cache regression: 1322 -> 1323px (rails 779.71 -> 780.32, both round to 780) and 340 -> 341px.
+  // Compare existing frozen packets after resizing against a freshly measured page at the destination width.
+  const snapLivePositions = p =>
+    p.evaluate(() => {
+      const out = {};
+      for (const rail of document.querySelectorAll(".rail")) {
+        if (getComputedStyle(rail.closest(".lane")).display === "none") continue;
+        const rr = rail.getBoundingClientRect();
+        out[rail.id] = {
+          railW: Number(rr.width.toFixed(2)),
+          pills: [...rail.querySelectorAll(".pkt")].map(el => {
+            const r = el.getBoundingClientRect();
+            return { left: Number((r.left - rr.left).toFixed(1)), right: Number((r.right - rr.left).toFixed(1)), w: Math.round(r.width) };
+          }),
+        };
+      }
+      return out;
+    });
+
+  for (const [fromW, toW, checkRailBoundary] of [
+    [1322, 1323, true],
+    [340, 341, false],
+  ]) {
+    const { page: resized } = await openPage(t, `${BASE_PREFIX}/`, { reducedMotion: "reduce", viewport: { width: fromW, height: 900 } });
+    const before = await snapLivePositions(resized);
+    if (checkRailBoundary) {
+      assert.ok(before["rail-1042"].railW < 780, `expected rail < 780 at ${fromW}px, got ${before["rail-1042"].railW}`);
+    }
+    await resized.setViewportSize({ width: toW, height: 900 });
+    await nextFrame(resized);
+    const after = await snapLivePositions(resized);
+    if (checkRailBoundary) {
+      assert.ok(after["rail-1042"].railW > 780, `expected rail > 780 at ${toW}px, got ${after["rail-1042"].railW}`);
+    }
+
+    const { page: fresh } = await openPage(t, `${BASE_PREFIX}/`, { reducedMotion: "reduce", viewport: { width: toW, height: 900 } });
+    const expected = await snapLivePositions(fresh);
+
+    for (const [railId, expData] of Object.entries(expected)) {
+      const gotData = after[railId];
+      assert.equal(gotData.pills.length, expData.pills.length, `${fromW}->${toW} ${railId} pill count`);
+      for (let i = 0; i < expData.pills.length; i++) {
+        assert.ok(
+          Math.abs(gotData.pills[i].left - expData.pills[i].left) <= 1.5 &&
+            Math.abs(gotData.pills[i].right - expData.pills[i].right) <= 1.5,
+          `${fromW}->${toW} ${railId}[${i}] stale width cache: got ${JSON.stringify(gotData.pills[i])}, fresh ${JSON.stringify(expData.pills[i])}`
+        );
+      }
+    }
   }
 
   // SHOULD 3: hidden desktop-only accounts accumulate 0 completions while on phone.
   const { page: phoneFirst } = await openPage(t, `${BASE_PREFIX}/`, { viewport: { width: 390, height: 844 } });
   await phoneFirst.waitForTimeout(1600);
   await phoneFirst.setViewportSize({ width: 1440, height: 900 });
+  await nextFrame(phoneFirst);
   const hiddenCounts = await phoneFirst.evaluate(() => [1041, 1045, 1046, 1047].map(id => document.getElementById(`count-${id}`).textContent));
   assert.deepEqual(hiddenCounts, ["0", "0", "0", "0"], "hidden desktop-only lanes must not accumulate completions on phone");
 });

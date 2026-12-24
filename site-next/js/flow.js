@@ -39,9 +39,9 @@
   const ANNOUNCEMENTS = {
     initial: "Each account's session keeps its messages in order.",
     reset: "Simulation reset: each account's session is ready in order.",
-    failed: "Account 1042 failed (ERP timeout); later updates wait in order while other accounts can keep moving.",
-    replaying: "The ERP is answering again; 01 is resubmitted and waiting updates replay in order.",
-    recovered: "The ERP answered again: the failed message succeeded and waiting updates completed in order.",
+    failed: "Account 1042 failed (ERP timeout); later updates wait, others can move.",
+    replaying: "The ERP is back; 01 is resubmitted and waiting updates replay in order.",
+    recovered: "The ERP answered again; 01 succeeded and waiting updates finished in order.",
   };
 
   function makeMessage(id, laneId, emittedIndex, progress, status = "moving", seq = null) {
@@ -507,6 +507,9 @@
     if (state.announcement !== lastRenderedStatusText) {
       lastRenderedStatusText = state.announcement;
       statusText.textContent = state.announcement;
+      if (state.announcementSeq === lastRenderedAnnouncementSeq && liveAnnouncer) {
+        liveAnnouncer.textContent = "";
+      }
     }
     if (state.announcementSeq !== lastRenderedAnnouncementSeq) {
       lastRenderedAnnouncementSeq = state.announcementSeq;
@@ -673,5 +676,6 @@
 
   measureRails();
   render();
+  document.documentElement.setAttribute("data-flow-ready", "1");
   syncLoop();
 })();

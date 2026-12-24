@@ -107,6 +107,7 @@
 .session-pill[data-alert="blocked"] .session-dot { background: var(--st-failed); }
 
 :root:not([data-js]) .sim-buttons { display: none; }
+:root[data-js]:not([data-flow-ready]) .sim-buttons { visibility: hidden; }
 .sim-buttons { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
 
 .ctrl-btn {
@@ -364,12 +365,12 @@
   .hero-head { padding: 10px var(--gutter) 8px; gap: 7px; }
   .eyebrow { margin: 0 0 3px; font-size: 0.74rem; }
   .hero-head h1 { margin: 0 0 5px; font-size: clamp(1.45rem, 6.2vw, 1.85rem); line-height: 1.06; }
-  .lead { font-size: 0.83rem; line-height: 1.36; }
+  .lead { font-size: 0.8rem; line-height: 1.35; }
   .hero-right { width: 100%; gap: 6px; }
   .hero-actions { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .hero-actions .btn { min-height: 44px; padding: 6px 10px; font-size: 0.84rem; }
-  .facts { flex-wrap: nowrap; gap: 5px; font-size: 0.69rem; line-height: 1.25; }
-  .facts li { gap: 5px; }
+  .facts { flex-wrap: nowrap; gap: 4px; font-size: 0.64rem; line-height: 1.25; }
+  .facts li { gap: 4px; }
 
   .wall-bar { padding: 7px var(--gutter); gap: 7px; }
   .wall-left { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 6px; }
@@ -378,7 +379,7 @@
   .sim-tag { grid-column: 2 / 3; grid-row: 1 / 2; justify-self: end; font-size: 0.62rem; padding: 1px 5px; }
   .session-pill { grid-column: 1 / -1; grid-row: 2 / 3; justify-self: start; font-size: 0.68rem; padding: 2px 7px; gap: 5px; }
 
-  .sim-buttons { width: 100%; margin-left: 0; gap: 5px; flex-wrap: nowrap; }
+  .sim-buttons { width: 100%; margin-left: 0; gap: 5px; flex-wrap: wrap; }
   .ctrl-btn { min-height: 44px; font-size: 0.76rem; padding: 0 8px; gap: 4px; }
   #btnFail { flex: 1.4 1 auto; }
   #btnResubmit { flex: 0.9 1 auto; }
@@ -386,7 +387,7 @@
   #btnPause .pause-label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   #btnReset { flex: 0 0 auto; padding: 0 8px; }
 
-  .status-strip { display: block; min-height: 52px; padding: 5px var(--gutter); font-size: 0.76rem; line-height: 1.3; }
+  .status-strip { display: block; min-height: 48px; padding: 5px var(--gutter); font-size: 0.75rem; line-height: 1.3; }
   .status-label { font-size: 0.7rem; margin-right: 6px; }
 
   .lane { flex: none; min-height: 0; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto; gap: 3px 8px; padding: 6px var(--gutter); }
@@ -408,16 +409,20 @@
   .legend { width: 100%; justify-content: space-between; gap: 6px 10px; font-size: 0.73rem; }
 }
 
-@media (max-width: 375px) {
-  .ctrl-btn { font-size: 0.72rem; padding: 0 6px; gap: 3px; }
-  #btnPause { flex: 0 0 36px; }
-  #btnReset { padding: 0 6px; }
+@media (max-width: 440px) {
   .lane[data-state="failed"] .lane-end { display: none; }
 }
 
+@media (max-width: 400px) {
+  .ctrl-btn { font-size: 0.72rem; padding: 0 6px; gap: 3px; }
+  #btnFail svg,
+  #btnResubmit svg { display: none; }
+  #btnPause { flex: 0 0 36px; }
+  #btnReset { padding: 0 6px; }
+}
+
 @media (max-width: 340px) {
-  .facts,
-  .sim-buttons { flex-wrap: wrap; }
+  .facts { flex-wrap: wrap; }
   .hero-actions { grid-template-columns: minmax(0, 1fr); }
   .pkt { padding: 0 5px; font-size: 0.68rem; }
   .pkt-seq { font-size: 0.64rem; }
