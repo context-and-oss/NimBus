@@ -42,12 +42,13 @@ hits that need no change.
   rules, one from before 5.8.0 the container for approval requests, and apps that use a managed identity
   cannot create them. If you can, go to 5.15.1 first and check that it runs.
 - **A WebApp older than 4.12.0** does not serve `/api/v1`. Bring it to 5.15.1 first.
-- **Did you ever run a version before 4.0.0?** Check `legacyDeferredCount` via the session-state API or
-  `DeferredSequenceNumbers` in **Operations → Session state**. Decide what happens to them before you
-  clear any state or run a purge: NimBus itself has no way to process them, and `nb` purge commands delete
-  them without processing them. See
+- **Did you ever run a version before 4.0.0?** Check every endpoint subscription for messages in the
+  Service Bus `Deferred` state — `legacyDeferredCount` being zero or session state being locked, cleared,
+  or unreadable does not prove none remain. Decide what happens to them and save needed payloads before
+  you clear state, drain, or purge: NimBus 4+ itself has no way to process them, and `nb` purge commands
+  delete them without processing them. See
   [Legacy Service Bus deferral](deferred-messages.md#legacy-service-bus-deferral-removed-in-v400) for how to
-  save their content or discard them.
+  check, save, republish, and clean them up.
 - **Write down** how you deploy: solution id, environment name, resource group, storage provider, and
   the package, version and feed of your platform catalog. You need all of them below.
 
