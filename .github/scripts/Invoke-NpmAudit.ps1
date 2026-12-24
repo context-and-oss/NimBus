@@ -43,35 +43,20 @@ if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
     throw 'npm was not found on PATH.'
 }
 
-function Get-Property {
-    param($InputObject, [Parameter(Mandatory)][string]$Name)
-
-    if ($null -eq $InputObject) { return $null }
-    $property = $InputObject.PSObject.Properties[$Name]
-    if ($null -eq $property) { return $null }
-    return $property.Value
-}
+. (Join-Path $PSScriptRoot 'NpmAudit.Core.ps1')
 
 # npm audit exits 1 when it finds anything, so the exit code is not an error signal here;
-# only a missing/unparsable report is.
+# only a missing, unparsable, or error report is. One retry handles transient registry hiccups.
 function Invoke-NpmAudit {
-    param([Parameter(Mandatory)][string]$Directory)
+    param(
+        [Parameter(Mandatory)][string]$Directory,
+        [Parameter(Mandatory)][string]$Workspace
+    )
 
-    Push-Location $Directory
-    try { $raw = & npm audit --json --package-lock-only 2>&1 }
-    finally { Pop-Location }
-
-    $text = ($raw | ForEach-Object { $_.ToString() }) -join "`n"
-    $start = $text.IndexOf('{')
-    if ($start -lt 0) {
-        Write-Warning "npm audit produced no JSON in ${Directory}:`n$text"
-        return $null
-    }
-
-    try { return $text.Substring($start) | ConvertFrom-Json }
-    catch {
-        Write-Warning "Could not parse the npm audit report for ${Directory}: $($_.Exception.Message)"
-        return $null
+    return Invoke-NpmAuditWithRetry -Workspace $Workspace -MaxAttempts 2 -RetryDelaySeconds 2 -Runner {
+        Push-Location $Directory
+        try { & npm audit --json --package-lock-only 2>&1 }
+        finally { Pop-Location }
     }
 }
 
@@ -140,7 +125,7 @@ foreach ($root in $roots) {
     $directory = Join-Path $RepositoryRoot $root
     Write-Host "  auditing $root"
 
-    $initial = @(ConvertTo-Finding (Invoke-NpmAudit $directory) $root)
+    $initial = @(ConvertTo-Finding (Invoke-NpmAudit -Directory $directory -Workspace $root) $root)
     $before.AddRange($initial)
 
     if (-not $Fix -or $initial.Count -eq 0) {
@@ -160,7 +145,7 @@ foreach ($root in $roots) {
         Write-Host "  updated $root/package-lock.json"
     }
 
-    $after.AddRange(@(ConvertTo-Finding (Invoke-NpmAudit $directory) $root))
+    $after.AddRange(@(ConvertTo-Finding (Invoke-NpmAudit -Directory $directory -Workspace $root) $root))
 }
 
 $remainingKeys = @($after | ForEach-Object { "$($_.Root)/$($_.Name)" })
