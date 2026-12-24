@@ -52,6 +52,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
+    - name: Dependency audit script tests
+      shell: pwsh
+      run: ./.github/scripts/Test-NpmAudit.ps1
     - name: Setup Node.js
       uses: actions/setup-node@v7
       with:

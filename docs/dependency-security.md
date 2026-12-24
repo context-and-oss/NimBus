@@ -70,6 +70,47 @@ The run itself fails when a vulnerability at or above **high** survives the audi
 red X means "something needs a person", not "something was found". The threshold is a
 `workflow_dispatch` input (`none`/`low`/`moderate`/`high`/`critical`).
 
+## Known npm advisories
+
+When an npm advisory has no viable patch (for example, a build-time docs dependency whose only
+patched release breaks the docs build) and keeping the nightly check red would hide new
+findings, it can be listed in [`.github/known-npm-advisories.json`](../.github/known-npm-advisories.json)
+with an explicit end date. **Only the repository owner approves a new or extended entry.**
+
+Each entry is a JSON object with five required fields and no extra fields:
+
+| Field | Meaning |
+| --- | --- |
+| `advisory` | Exact GitHub Security Advisory identifier (`GHSA-xxxx-xxxx-xxxx`). |
+| `package` | Exact npm package name that carries the advisory (no wildcards). Transitive parent packages that only depend on it do not need to be listed: the audit follows `via` edges and exempts a parent only when every advisory it reaches is listed and active. |
+| `workspace` | Exact forward-slash workspace path relative to the repository root (for example `website`; no wildcards). |
+| `reason` | Why the advisory cannot be patched today, where the package is used, and what inputs it processes. |
+| `expires` | Inclusive UTC end date in `YYYY-MM-DD` format. |
+
+How the audit handles entries:
+
+- **Before or on `expires` (UTC):** matching findings are still shown in the **Known advisories**
+  section of the report with their reason and end date, and their count appears in the summary
+  table, while `npm-outstanding` and `npm-max-severity` are computed only over unexempted
+  findings. If a parent package reaches both a listed advisory and an unlisted one, it still
+  counts with the highest severity of its unlisted causes.
+- **After `expires` (UTC):** the entry expires automatically, exempts nothing, and is called out
+  as expired in the report so the next run fails again until the dependency is fixed or the owner
+  re-evaluates the exemption.
+- **When an entry no longer matches anything:** after a valid audit report, the workflow prints a
+  `::warning::` and lists the entry in the summary as unused (`remove this entry`) without
+  failing the run.
+- **Fail closed:** an unreadable or invalid list (missing or unknown fields, duplicates,
+  wildcards, bad dates), or an unreadable/error `npm audit` report (after one retry), fails the
+  run immediately.
+
+**Re-checking before an end date:** test in a clean branch on Node 22 whether upgrading the
+parent packages (or adding an `overrides` entry in `website/package.json`) clears
+`npm audit --package-lock-only` and passes `npm run build` with the same page count and search
+index. If it does, apply the fix and delete the entries from
+[`.github/known-npm-advisories.json`](../.github/known-npm-advisories.json); otherwise only the
+repository owner may approve an extension.
+
 ## Repository setup
 
 Two things are worth checking if the workflow cannot open a PR:

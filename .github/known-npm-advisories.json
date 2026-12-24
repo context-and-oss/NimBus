@@ -1,0 +1,44 @@
+[
+  {
+    "advisory": "GHSA-42h4-gpjh-8xhf",
+    "package": "domutils",
+    "workspace": "website",
+    "reason": "Build-time docs portal tooling only (Docusaurus renderkid/svgo and @easyops-cn/docusaurus-search-local via cheerio; blog plugin is disabled); inputs are repository-owned Markdown, rendered docs HTML, and SVGs, and domutils is not shipped in the built site or any NimBus package. Patched only in domutils >= 4.1.0 with no 2.x/3.x backport; domutils 4 no longer exports isTag, which css-select calls (forcing 4.1.x fails docusaurus build with 'TypeError: adapter.isTag is not a function' via cheerio-select during search indexing).",
+    "expires": "2027-01-31"
+  },
+  {
+    "advisory": "GHSA-67qx-9g9r-35qr",
+    "package": "domutils",
+    "workspace": "website",
+    "reason": "Build-time docs portal tooling only; affects getFeed() on untrusted RSS/Atom feeds, which is never called because the Docusaurus blog/feed plugin is disabled (blog: false) and domutils is not shipped in the built site or any NimBus package. Patched only in domutils >= 4.1.0 with no 2.x/3.x backport; domutils 4 no longer exports isTag, which css-select calls (forcing 4.1.x fails docusaurus build with 'TypeError: adapter.isTag is not a function' via cheerio-select during search indexing).",
+    "expires": "2027-01-31"
+  },
+  {
+    "advisory": "GHSA-qx47-vpjg-465w",
+    "package": "domutils",
+    "workspace": "website",
+    "reason": "Build-time docs portal tooling only (Docusaurus renderkid/svgo and @easyops-cn/docusaurus-search-local via cheerio; blog plugin is disabled); find()/findAll() only process repository-owned docs HTML and SVGs at build time, and domutils is not shipped in the built site or any NimBus package. Patched only in domutils >= 4.1.0 with no 2.x/3.x backport; domutils 4 no longer exports isTag, which css-select calls (forcing 4.1.x fails docusaurus build with 'TypeError: adapter.isTag is not a function' via cheerio-select during search indexing).",
+    "expires": "2027-01-31"
+  },
+  {
+    "advisory": "GHSA-f3vc-4w2g-4762",
+    "package": "domutils",
+    "workspace": "website",
+    "reason": "Build-time docs portal tooling only (Docusaurus renderkid/svgo and @easyops-cn/docusaurus-search-local via cheerio; blog plugin is disabled); text extraction only processes repository-owned docs HTML at build time, and domutils is not shipped in the built site or any NimBus package. Patched only in domutils >= 4.1.0 with no 2.x/3.x backport; domutils 4 no longer exports isTag, which css-select calls (forcing 4.1.x fails docusaurus build with 'TypeError: adapter.isTag is not a function' via cheerio-select during search indexing).",
+    "expires": "2027-01-31"
+  },
+  {
+    "advisory": "GHSA-5pwf-qwq7-cwxj",
+    "package": "domutils",
+    "workspace": "website",
+    "reason": "Build-time docs portal tooling only (Docusaurus renderkid/svgo and @easyops-cn/docusaurus-search-local via cheerio; blog plugin is disabled); findOne()/existsOne()/getElementById() only process repository-owned docs HTML and SVGs at build time, and domutils is not shipped in the built site or any NimBus package. Patched only in domutils >= 4.1.0 with no 2.x/3.x backport; domutils 4 no longer exports isTag, which css-select calls (forcing 4.1.x fails docusaurus build with 'TypeError: adapter.isTag is not a function' via cheerio-select during search indexing).",
+    "expires": "2027-01-31"
+  },
+  {
+    "advisory": "GHSA-pvqx-4ghw-x6gp",
+    "package": "domutils",
+    "workspace": "website",
+    "reason": "Build-time docs portal tooling only (Docusaurus renderkid/svgo and @easyops-cn/docusaurus-search-local via cheerio; blog plugin is disabled); node position comparison only processes repository-owned docs HTML and SVGs at build time, and domutils is not shipped in the built site or any NimBus package. Patched only in domutils >= 4.1.0 with no 2.x/3.x backport; domutils 4 no longer exports isTag, which css-select calls (forcing 4.1.x fails docusaurus build with 'TypeError: adapter.isTag is not a function' via cheerio-select during search indexing).",
+    "expires": "2027-01-31"
+  }
+]

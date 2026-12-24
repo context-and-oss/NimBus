@@ -146,10 +146,10 @@ jobs:
           {
             echo "## Summary"
             echo
-            echo "| Ecosystem | Vulnerable | Fixed here | Still outstanding |"
-            echo "| --- | --- | --- | --- |"
-            echo "| NuGet | ${{ steps.nuget.outputs.nuget-total }} | ${{ steps.nuget.outputs.nuget-fixed }} | ${nuget_outstanding} |"
-            echo "| npm | ${{ steps.npm.outputs.npm-total }} | ${{ steps.npm.outputs.npm-fixed }} | ${{ steps.npm.outputs.npm-outstanding }} |"
+            echo "| Ecosystem | Vulnerable | Fixed here | Known | Still outstanding |"
+            echo "| --- | --- | --- | --- | --- |"
+            echo "| NuGet | ${{ steps.nuget.outputs.nuget-total }} | ${{ steps.nuget.outputs.nuget-fixed }} | 0 | ${nuget_outstanding} |"
+            echo "| npm | ${{ steps.npm.outputs.npm-total }} | ${{ steps.npm.outputs.npm-fixed }} | ${{ steps.npm.outputs.npm-known }} | ${{ steps.npm.outputs.npm-outstanding }} |"
             echo
             if [ "${{ steps.verify.outcome }}" = "failure" ]; then
               echo "> [!WARNING]"
@@ -189,7 +189,7 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git commit \
             --message "$title" \
-            --message "NuGet: ${{ steps.nuget.outputs.nuget-fixed }} fixed, ${{ steps.nuget.outputs.nuget-outstanding }} outstanding. npm: ${{ steps.npm.outputs.npm-fixed }} fixed, ${{ steps.npm.outputs.npm-outstanding }} outstanding." \
+            --message "NuGet: ${{ steps.nuget.outputs.nuget-fixed }} fixed, ${{ steps.nuget.outputs.nuget-outstanding }} outstanding. npm: ${{ steps.npm.outputs.npm-fixed }} fixed, ${{ steps.npm.outputs.npm-known }} known, ${{ steps.npm.outputs.npm-outstanding }} outstanding." \
             --message "Opened by the daily dependency security audit; the full report is in the pull request."
 
           # The branch is bot-owned and rebuilt from master daily, so force-push is the
