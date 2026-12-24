@@ -371,14 +371,14 @@ TTL was set and expired them. Do not run a 3.x subscriber against a 4.x or later
 1. **Look on every endpoint subscription.** Check every endpoint subscription for Service Bus
    `Deferred` messages even when `legacyDeferredCount` is zero or unavailable, because cleared,
    locked, or unreadable session state can conceal them. Use **Operations → Purge
-   subscription** preview with **Deferred** only selected, or **Operations → Session state**
-   (added in 4.11.0); both require site Owner. Before touching anything, note what each action
-   removes:
+   subscription** preview with **Deferred** only selected as site Owner. **Operations → Session
+   state** (added in 4.11.0, site Owner) alone cannot establish that none remain. Before
+   touching anything, note what each action removes:
 
    | Action | `DeferredSequenceNumbers` | Service Bus deferred messages |
    | --- | --- | --- |
    | **Reprocess deferred** | Cleared | Left on the endpoint subscription |
-   | **Operations → Session state → Reset state** | Cleared | Left on the endpoint subscription |
+   | **Operations → Session state → Reset state** | Cleared (also clears blocks and replay guards) | Left on the endpoint subscription |
    | `nb endpoint purge` (default also deletes active) | Left in session state | Completed and discarded |
    | **Operations → Purge subscription** (**Deferred** only; default also deletes active) | Left in session state | Completed and discarded, along with matching `Deferred` and non-blocking `Pending` rows since 4.10.0 |
    | **Operations → Session purge** | Cleared | Completed and discarded, with the session's other messages and stored rows |
@@ -393,10 +393,12 @@ TTL was set and expired them. Do not run a 3.x subscriber against a 4.x or later
    unmasked `[Sensitive]` values need **PII Reader**; Cosmos DB `messages` history expires
    after 90 days only when container TTL is enabled on that container, while unresolved
    `Deferred` rows default to unlimited retention. To peek every session on an endpoint
-   subscription read-only with Azure Service Bus Data Receiver:
+   subscription read-only with Azure Service Bus Data Receiver, using a separate output
+   directory per endpoint:
 
    ```csharp
    // Read-only: peeks every session on the endpoint subscription without locking or receiving.
+   Directory.CreateDirectory(endpoint);
    await using var receiver = client.CreateReceiver(endpoint, endpoint);
    for (long next = 0; ;)
    {
@@ -404,7 +406,7 @@ TTL was set and expired them. Do not run a 3.x subscriber against a 4.x or later
        if (batch.Count == 0) break;
        foreach (var msg in batch.Where(m => m.State == ServiceBusMessageState.Deferred))
        {
-           File.WriteAllBytes($"deferred-{msg.SequenceNumber}.json", msg.Body.ToArray());
+           File.WriteAllBytes(Path.Combine(endpoint, $"deferred-{msg.SequenceNumber}.json"), msg.Body.ToArray());
            Console.WriteLine($"{msg.SequenceNumber}\t{msg.SessionId}");
        }
        next = batch[^1].SequenceNumber + 1;
@@ -414,21 +416,24 @@ TTL was set and expired them. Do not run a 3.x subscriber against a 4.x or later
 3. **Send the event again if it still matters.** Prefer publishing again from the source
    system. Otherwise use **Event Types → Compose Event**, which needs site Reader for **Event
    Types**, Contributor on the event type's first producing endpoint, and **PII Reader** when
-   reading unmasked `[Sensitive]` fields. Check routing keys, session selection, and duplicate
-   detection before republishing: **Compose Event** derives a deterministic content-hash
-   `MessageId` and publishes to the producer topic, so every matching consumer gets a copy with
+   reading unmasked `[Sensitive]` fields. For a native NimBus broker body, paste the decoded
+   `EventContent.EventJson` value into **Compose Event**. Check routing keys, session selection,
+   and duplicate detection before republishing: **Compose Event** derives a deterministic
+   content-hash `MessageId` and publishes to the producer topic, so every matching consumer gets a copy with
    a new `EventId` and `CorrelationId` at the end of the session. **Other consumers that
    already processed the original event may process duplicates, especially without an inbox,
    and the intended consumer may miss the replacement** if routing, session key, or duplicate
    detection redirects or drops it.
-4. **Verify the intended consumer processed the replacement.** Confirm the new delivery
-   completed on the intended endpoint before running any cleanup, because **Operations →
-   Session purge** can discard the replacement along with the rest of the session.
+4. **Verify the intended consumer processed the replacement.** Confirm the replacement's new
+   `EventId` shows `Completed` on the intended endpoint before running any cleanup, because
+   **Operations → Session purge** can discard the replacement along with the rest of the
+   session.
 5. **Clean up only afterwards.** Run `nb endpoint purge <endpoint> --state Deferred` only after
    saving or deliberately discarding every matching message across **all sessions** on that
-   subscription, then clear any remaining numbers with **Operations → Session state → Reset
-   state** as site Owner. Use **Operations → Session purge** or `nb endpoint session delete`
-   only when every message and stored row for that session can be discarded.
+   subscription. After confirming the purge, use **Operations → Session state → Edit JSON…** as
+   site Owner to set only `DeferredSequenceNumbers` to `[]`. Use **Operations → Session purge**
+   or `nb endpoint session delete` only when every message and stored row for that session can
+   be discarded.
 
 ## Key Source Files
 
