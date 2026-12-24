@@ -204,11 +204,11 @@ before they are released.
 | `--sql-entra-admin` | No | With `--sql-mode provision`: object id of the SQL server's Entra administrator (a group is recommended). Default: the administrator already on the server, otherwise the identity running `nb` (the `oid` of its access token). The identity running `nb` must be the administrator or a member of the administrator group. See [Provisioned SQL: managed identity](#provisioned-sql-managed-identity) |
 | `--sql-entra-only` | No | With `--sql-mode provision`: turn SQL authentication off on an existing server (`az sql server ad-only-auth enable`). Refused until a run without it has finished the move to managed identity (`nimbus-sql-auth` tag). A new server is created without SQL authentication anyway |
 | `--sql-server-name` | No | Override the SQL server name (default: `sql-{solution-id}-{environment}`). Useful when the default DNS name is held in Azure's global namespace from a recent delete (24–72h cooldown). |
-| `--resolver-plan` | No | Resolver Function App hosting plan: `FlexConsumption` (default for new deployments; FC1, scale-to-zero Linux) or `ElasticPremium` (EP1 Windows). Existing deployments keep their current plan type unless this flag is passed. |
+| `--resolver-plan` | No | Resolver Function App hosting plan: `FlexConsumption` (default for new deployments; FC1, scale-to-zero Linux) or `ElasticPremium` (EP1 Windows). When `nb` can read an existing core plan, it keeps that plan type unless this flag is passed; when `nb` finds the plan in the resource group but cannot read its size, it stops before deploying unless `--resolver-plan` is given. Note: `deploy.core.bicep` always deploys `EP1` on Elastic Premium, so a plan scaled by hand to `EP2` or `EP3` goes back to `EP1`. |
 | `--resolver-max-sessions` | No | Resolver Service Bus session concurrency per instance (1–200). Defaults to the template value (16). Applied as a template-owned host override (`AzureFunctionsJobHost__extensions__serviceBus__maxConcurrentSessions`), so it wins over the Resolver's `host.json`. |
 | `--resolver-max-instances` | No | Resolver Function App instance ceiling. Elastic Premium: `0` (no cap, default) to `10`, applied as `functionAppScaleLimit`; passing `0` clears a cap set by an earlier deployment. Flex Consumption: `1`–`1000`, applied as `maximumInstanceCount` (default 100). |
 | `--resolver-always-ready` | No | Flex Consumption only: Resolver instances kept warm for its Service Bus trigger (0–1000). Default 0: the Resolver scales to zero, and the first message after an idle period waits for a cold start (typically several seconds). Always-ready instances are billed while idle and count against the regional core quota; `--resolver-max-instances` caps on-demand instances only, so they come on top of it. Template-owned: a run without the option sets 0 again. Refused on Elastic Premium, which keeps at least one instance warm by plan. |
-| `--management-plan-sku` | No | SKU for the management App Service Plan hosting the WebApp. Default for new deployments: `B1` when `--environment` is `dev`/`development`, `S1` otherwise; `--environment-setting` does not change it. Existing deployments keep their current SKU unless this flag is passed. |
+| `--management-plan-sku` | No | SKU for the management App Service Plan hosting the WebApp. Default for new deployments: `B1` when `--environment` is `dev`/`development`, `S1` otherwise; `--environment-setting` does not change it. When `nb` can read an existing management plan, it keeps that SKU unless this flag is passed; when `nb` finds the plan in the resource group but cannot read its size, it stops before deploying unless `--management-plan-sku` is given. |
 | `--network-mode` | No | `public` or `private`. `private` puts every NimBus endpoint behind a private endpoint in your subnets and turns public network access off ([Private networking](private-networking.md)). Defaults to the mode recorded on the resource group, otherwise `public`. |
 | `--allow-public-access` | No | With private mode: the transition pass for an existing deployment. Private endpoints, DNS and VNet integration are added while public access stays on. |
 | `--skip-transition` | No | Switch an existing public deployment straight to private, accepting downtime while the apps join the VNet. |
@@ -238,6 +238,7 @@ before they are released.
 | `--alert-mail-smtp-use-ssl` | No | `true` (default) or `false`. |
 | `--alert-mail-smtp-username` | No | SMTP user name; the password is read from `NIMBUS_ALERT_MAIL_SMTP_PASSWORD`. |
 | `--alert-mail-webapp-url` | No | Public WebApp URL for the links in each mail. Default `https://webapp-{solution-id}-{environment}-management.azurewebsites.net` (with the resource-name postfix, if any). |
+| `--alert-mail-include-error-text` | No | `true` or `false`: whether Resolver endpoint alert mails include the error text (cut to 500 characters). Error text is sent unmasked — sensitive values are not replaced. Omitting leaves the Resolver's default in place. |
 | `--alert-webhook-token` | No | `<https-url-prefix>=<audience>`. [Alert webhooks](notifications.md#webhook-alerts) to a URL under the prefix also carry a bearer token of the sending app's identity (the Resolver for subscriptions, the WebApp for alert rules) for the audience, e.g. `https://my-agent.example.com/api/=https://azuresre.dev`. Repeatable. Needs `NIMBUS_ALERT_WEBHOOK_SIGNING_KEY`. |
 
 #### Legacy resource names
@@ -283,7 +284,7 @@ adds the `app-package-resolver` container (Flex Consumption) or the content shar
 Elastic Premium). Existing blobs, queues and tables are left alone.
 
 **Endpoint alert mail.** The alert mail options are not recorded. They go to the Resolver and, for
-alert rules, to the WebApp. Both apps' settings are replaced on every run, so a run without `--alert-mail-smtp-host` and `--alert-mail-from` turns
+alert rules, to the WebApp — except `--alert-mail-include-error-text`, which goes to the Resolver only (alert rule mails never carry error text). Both apps' settings are replaced on every run, so a run without `--alert-mail-smtp-host` and `--alert-mail-from` turns
 alert mail off; pass the same options on every `nb infra apply` and `nb setup`.
 
 **Endpoint alert webhooks.** Alert webhooks are on when `NIMBUS_ALERT_WEBHOOK_SIGNING_KEY` holds
@@ -334,7 +335,7 @@ requirements and the migration of an existing deployment are described in
 
 **Existing-resource location pinning.** Before deploying, the CLI lists the resources already in the target resource group and pins each known NimBus resource (Service Bus, App Insights, Cosmos, SQL Server, function storage, app service plans, function app, web app) to its current location. This avoids the `InvalidResourceLocation` error Azure raises when a same-named resource already exists in another region. Net-new resources use `--location`, or the resource group's region if unset. To actually move a resource between regions, delete it first.
 
-**Existing-plan pinning.** The same applies to hosting plans: an existing core App Service Plan pins the resolver plan type (Azure cannot convert between Elastic Premium and Flex Consumption in place), and an existing management plan pins its SKU so re-runs never silently rescale it. Explicit `--resolver-plan` / `--management-plan-sku` flags win; a `--resolver-plan` that conflicts with the existing plan type fails with guidance (delete both the resolver Function App and the core plan first).
+**Existing-plan pinning.** The same applies to hosting plans: when `nb` can read an existing core App Service Plan, it pins the resolver plan type (Azure cannot convert between Elastic Premium and Flex Consumption in place), and when it can read an existing management plan, it pins its SKU so re-runs do not silently rescale it. When `nb` finds a target plan in the resource group but cannot read its size, it stops before recording tags or deploying unless the option for that plan (`--resolver-plan` or `--management-plan-sku`) is passed. Explicit `--resolver-plan` / `--management-plan-sku` flags win; a `--resolver-plan` that conflicts with a readable existing plan type fails with guidance (delete both the resolver Function App and the core plan first). On Elastic Premium, `deploy.core.bicep` always deploys `EP1`, so a plan scaled by hand to `EP2` or `EP3` goes back to `EP1`.
 
 #### Rerunning with `--create-network`
 
@@ -388,9 +389,9 @@ nb topology apply --solution-id nimbus --environment dev --resource-group rg-nim
 
 | Option | Required | Description |
 |---|---|---|
-| `--solution-id` | Yes | Solution identifier |
-| `--environment` | Yes | Environment name |
-| `--resource-group` | Yes | Resource group with the Service Bus namespace |
+| `--solution-id` | Conditional | Solution identifier (required without `--sb-connection-string` or `AzureServiceBus_ConnectionString`) |
+| `--environment` | Conditional | Environment name (required without `--sb-connection-string` or `AzureServiceBus_ConnectionString`) |
+| `--resource-group` | Conditional | Resource group with the Service Bus namespace (required without `--sb-connection-string` or `AzureServiceBus_ConnectionString`) |
 | `--platform-package` | No | NuGet package containing **your** catalog, as `Id@Version`. Required to provision a catalog that is not compiled into this CLI. |
 | `--platform-feed` | No | Feed serving that package |
 | `-a`, `--assembly` | No | Local assembly exposing a public parameterless `IPlatform` — the same thing from a build output instead of a feed |
@@ -399,6 +400,17 @@ nb topology apply --solution-id nimbus --environment dev --resource-group rg-nim
 | `--resource-name-postfix` | No | The postfix passed to `nb infra apply`. Defaults to the one recorded on the resource group. |
 | `--dns-wait` | No | Private deployments: minutes to wait for this machine to resolve the Service Bus private endpoint (default 10; `0` checks once). |
 | `--recreate-subscription` | No | `<topic>/<subscription>`: authorises deleting and recreating that existing subscription when its session setting differs from the catalog. Repeatable; names match case-insensitively. See [Session setting changes](#session-setting-changes). |
+
+**Target namespace.** Pass either the resource-group options (`--solution-id`, `--environment`,
+`--resource-group`, optionally `--service-bus-namespace-name` and `--resource-name-postfix`) or a
+Service Bus connection string with a shared access key (`-sbc` / `--sb-connection-string`,
+or `AzureServiceBus_ConnectionString`; a bare Entra ID namespace is not supported on this command).
+Combining a connection string (option or environment variable) with any of those five target options
+stops with exit code `1` before touching Azure or Service Bus; `-sbc` overrides
+`AzureServiceBus_ConnectionString` when no target options are passed. `--dns-wait` and
+`--storage-provider` do not name a target and stay without effect when a connection string is used.
+Before it changes the topology, `nb topology apply` (and the topology step of `nb setup`) prints the
+target Service Bus host name and where it came from, never a key.
 
 On a private deployment the command first checks that this machine resolves the Service Bus
 private endpoint, and stops with the failing host names if it does not

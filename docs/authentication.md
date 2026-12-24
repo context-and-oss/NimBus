@@ -338,10 +338,9 @@ warning `Access-control list could not be read` with the read path (`ordinary` o
 it was a store error or a timeout, the exception type (a timeout before the read started has none)
 and, where available, the Cosmos DB status code or SQL Server error number.
 
-Searching an endpoint's events by payload text requires PII Reader, unless every event contract the
-endpoint receives is verified to have no `[Sensitive]` member. A sensitive member counts even when it
-is no longer serialized (for example `[JsonIgnore]`), because older payloads can hold it. A contract
-that can't be verified, such as one with an `object` member, requires PII Reader too.
+Searching an endpoint's events by payload text requires PII Reader on every endpoint, for every role
+(including Owners). Every other filter works without PII Reader. A site Owner can grant PII Reader on
+the Access Control page.
 
 To retire a sensitive member of an event class, keep it public with `[Sensitive]` and stop serializing
 it (`[JsonIgnore]` from `Newtonsoft.Json`) for as long as stored payloads can hold it. Keep its JSON

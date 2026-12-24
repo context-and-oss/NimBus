@@ -40,24 +40,15 @@ public partial class EventImplementation
             return new ForbidResult();
         }
 
-        var canReadPii = await authorizationService.CanReadPiiAsync();
-
-        // A raw predicate can reveal sensitive values through hit/miss results.
-        // Ordinary Readers may search only verified non-sensitive receiving contracts.
-        string[]? nonSensitiveTypes = null;
-        if (!canReadPii && !string.IsNullOrWhiteSpace(body.EventFilter?.Payload))
-        {
-            nonSensitiveTypes = PayloadSearchPolicy.GetNonSensitiveReceivedTypes(
-                platform.Endpoints.Single(e => e.Id == endpointId));
-        }
-        if (!canReadPii && !string.IsNullOrWhiteSpace(body.EventFilter?.Payload)
-            && (nonSensitiveTypes == null || (body.EventFilter.EventTypeId?.Any(
-                id => !nonSensitiveTypes.Contains(id, StringComparer.Ordinal)) ?? false)))
+        if (!await PayloadSearchPolicy.IsAllowedAsync(authorizationService, body.EventFilter?.Payload))
         {
             await auditLogService.LogAuditAsync(MessageAuditType.SearchEvents, httpContextAccessor.HttpContext!,
                 accessDenied: true, data: searchDataJson, endpointId: endpointId);
-            return new ObjectResult(
-                "Payload search requires PiiReader when receiving event contracts contain sensitive fields or cannot be classified. A site Owner can grant it on the Access Control page.")
+            return new ObjectResult(new ManagementApi.ProblemDetails
+            {
+                Code = PayloadSearchPolicy.RefusalCode,
+                Detail = PayloadSearchPolicy.RefusalDetail,
+            })
             {
                 StatusCode = StatusCodes.Status403Forbidden,
             };
@@ -67,10 +58,6 @@ public partial class EventImplementation
         {
             var filter = Mapper.MapFilter(body.EventFilter);
             filter.EndPointId = endpointId;  // Use validated URL parameter instead of body value
-            // Exclude historical/unregistered types rather than letting a catalog check
-            // authorize an unrestricted query against every document in the container.
-            if (nonSensitiveTypes != null && (filter.EventTypeId == null || filter.EventTypeId.Count == 0))
-                filter.EventTypeId = nonSensitiveTypes.ToList();
             var reponse = await messageStore.GetEventsByFilter(filter, body.ContinuationToken, body.MaxSearchItemsCount);
             await auditLogService.LogAuditAsync(MessageAuditType.SearchEvents, httpContextAccessor.HttpContext!,
                 data: searchDataJson, endpointId: endpointId);
@@ -79,7 +66,7 @@ public partial class EventImplementation
                 .ToList();
             await EventRowEnrichment.AttachAsync(messageStore, logger, endpointId, events);
 
-            if (!canReadPii)
+            if (!await authorizationService.CanReadPiiAsync())
                 await payloadRedaction.RedactAsync(events, messageStore);
 
             return new SearchResponse
@@ -99,19 +86,23 @@ public partial class EventImplementation
     }
 
     /// <summary>
-    /// The SearchEvents audit Data: the serialized request with the payload search term
-    /// replaced by <c>payloadHash</c>, its SHA-256 (absent for a blank term). Serializes a
-    /// copy, so the request used for the search is left untouched.
+    /// The SearchEvents audit Data: the serialized request with <c>eventFilter</c> moved first
+    /// and the payload search term replaced by <c>payloadHash</c>, its SHA-256 (absent for a
+    /// blank term). Both come first so the hash survives the audit log's 4 KB cut even when a
+    /// continuation token or filter list is long. Serializes a copy, so the request used for
+    /// the search is left untouched.
     /// </summary>
     internal static string SearchAuditData(SearchRequest body)
     {
         var data = JObject.FromObject(body);
-        if (data["eventFilter"] is JObject eventFilter)
+        if (data.Property("eventFilter") is { Value: JObject eventFilter } filterProperty)
         {
+            filterProperty.Remove();
+            data.AddFirst(filterProperty);
             eventFilter.Remove("payload");
             var payload = body.EventFilter?.Payload;
             if (!string.IsNullOrWhiteSpace(payload))
-                eventFilter["payloadHash"] = OperatorPayloadEdit.Hash(payload);
+                eventFilter.AddFirst(new JProperty("payloadHash", OperatorPayloadEdit.Hash(payload)));
         }
 
         return data.ToString(Formatting.None);

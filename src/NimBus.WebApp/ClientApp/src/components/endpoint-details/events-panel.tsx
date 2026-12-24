@@ -1,5 +1,6 @@
 import * as React from "react";
 import * as api from "api-client";
+import { problemOf } from "api-client/problem";
 import moment from "moment";
 import DataTable, {
   ITableHeadAction,
@@ -23,6 +24,7 @@ import { fromLocalInput, presetStart } from "functions/filter-pills.functions";
 import TruncatedGuid from "components/common/truncated-guid";
 import { useUrlFilters } from "hooks/use-url-filters";
 import { Badge } from "components/ui/badge";
+import { Button } from "components/ui/button";
 import { Tooltip } from "components/ui/tooltip";
 import { Checkbox } from "components/ui/checkbox";
 import { EmptyState } from "components/ui/empty-state";
@@ -79,6 +81,33 @@ interface EventsPanelProps {
 interface SessionState {
   deferredCount: number;
 }
+
+interface SearchError {
+  message: string;
+  payloadRefused: boolean;
+}
+
+const PAYLOAD_SEARCH_REFUSAL_FALLBACK =
+  "Searching message content requires PiiReader. A site Owner can grant it on the Access Control page. Clear the payload filter to continue with your other filters.";
+
+// Only the recognized refusal's detail is shown: any other response may carry server or proxy text.
+const searchErrorOf = (error: unknown): SearchError => {
+  const problem = problemOf(error);
+  if (problem?.code === "PayloadSearchRequiresPiiReader") {
+    return {
+      message: problem.detail?.trim() || PAYLOAD_SEARCH_REFUSAL_FALLBACK,
+      payloadRefused: true,
+    };
+  }
+  const status = (error as { status?: number } | null)?.status;
+  return {
+    message:
+      status === 403
+        ? "Access denied (HTTP 403). You need read access to this endpoint."
+        : `Unable to load search results${typeof status === "number" ? ` (HTTP ${status})` : ""}. Try again; if it persists, contact your administrator.`,
+    payloadRefused: false,
+  };
+};
 
 // Values behind the status summary line: Failed (Failed + DeadLettered +
 // Unsupported), Deferred and Pending.
@@ -325,7 +354,7 @@ const EventsPanel = (props: EventsPanelProps) => {
     React.useState<Partial<Record<string, number>>>();
   // Same ordering guard as fetchTicket, for the totals request.
   const totalsTicket = React.useRef(0);
-  const [searchError, setSearchError] = React.useState<string>();
+  const [searchError, setSearchError] = React.useState<SearchError>();
   const [currentFilter, setCurrentFilter] = React.useState<
     api.EventFilter | undefined
   >();
@@ -532,12 +561,7 @@ const EventsPanel = (props: EventsPanelProps) => {
       if (ticket === fetchTicket.current) {
         console.error("Failed to fetch events:", error);
         setEvents([]);
-        const status = (error as { status?: number } | null)?.status;
-        setSearchError(
-          status === 403
-            ? "Access denied (HTTP 403). Payload searches involving sensitive or unclassified receiving event types require PiiReader. Endpoint read access is also required."
-            : `Unable to load search results${typeof status === "number" ? ` (HTTP ${status})` : ""}. Try again; if it persists, contact your administrator.`,
-        );
+        setSearchError(searchErrorOf(error));
       }
     } finally {
       if (ticket === fetchTicket.current) {
@@ -1263,13 +1287,39 @@ const EventsPanel = (props: EventsPanelProps) => {
         </div>
 
         {searchError ? (
-          <div
-            role="alert"
-            className="rounded-nb-md border border-border bg-card p-6"
-          >
-            <p className="font-semibold">Search failed</p>
-            <p className="text-sm text-muted-foreground">{searchError}</p>
-          </div>
+          searchError.payloadRefused ? (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-nb-md border border-border bg-card p-6"
+            >
+              <div>
+                <p className="m-0 font-semibold">
+                  You can&apos;t search by payload
+                </p>
+                <p className="m-0 mt-1 text-sm text-muted-foreground">
+                  {searchError.message}
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                colorScheme="primary"
+                onClick={() => applyFilters({ ...applied, payload: "" })}
+              >
+                Clear payload
+              </Button>
+            </div>
+          ) : (
+            <div
+              role="alert"
+              className="rounded-nb-md border border-border bg-card p-6"
+            >
+              <p className="font-semibold">Search failed</p>
+              <p className="text-sm text-muted-foreground">
+                {searchError.message}
+              </p>
+            </div>
+          )
         ) : !isLoading && events.length === 0 ? (
           <EmptyState
             icon="◌"

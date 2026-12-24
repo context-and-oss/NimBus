@@ -267,6 +267,13 @@ one guarded path with the operator MCP tools: the caller's Contributor role is r
 store, the event is claimed at the version loaded, the audit row is written, and only then is the
 command published.
 
+`POST /api/v1/event/{endpointId}/getByFilter` searches events on an endpoint (requires Reader on
+that endpoint). A non-blank `eventFilter.payload` requires **PiiReader** on every endpoint,
+whatever the caller's role on it. Without it the answer is 403 with `code`
+`PayloadSearchRequiresPiiReader`. A blank `payload` counts as absent, and every other filter
+works without PiiReader. The audit row of a search records the SHA-256 of the term as
+`payloadHash`, never the term.
+
 ### EventType
 
 Catalog of registered event types and per-endpoint event-type listings.

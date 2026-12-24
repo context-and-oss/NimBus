@@ -808,7 +808,7 @@ public sealed class EnvironmentSettingTests
 
         private string? Respond(IReadOnlyList<string> arguments)
         {
-            if (arguments is ["resource", "list", ..] && QueryOf(arguments).Contains("{name:name, location:location}", StringComparison.Ordinal))
+            if (arguments is ["resource", "list", ..] && QueryOf(arguments).Contains("{name:name, location:location, type:type}", StringComparison.Ordinal))
             {
                 return ProjectResources(QueryOf(arguments), ResourceList switch
                 {
@@ -933,7 +933,7 @@ public sealed class EnvironmentSettingTests
 
             static string Field(JsonElement record, string name) =>
                 record.ValueKind == JsonValueKind.Object && record.TryGetProperty(name, out var value) ? value.GetRawText() : "null";
-            return $"[{string.Join(',', records.Select(e => e.ValueKind == JsonValueKind.Null ? "null" : $$"""{"name":{{Field(e, "name")}},"location":{{Field(e, "location")}}}"""))}]";
+            return $"[{string.Join(',', records.Select(e => e.ValueKind == JsonValueKind.Null ? "null" : $$"""{"name":{{Field(e, "name")}},"location":{{Field(e, "location")}},"type":{{Field(e, "type")}}}"""))}]";
         }
 
         // JMESPath compares names with case, as az does.

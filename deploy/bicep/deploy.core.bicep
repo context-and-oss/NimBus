@@ -245,6 +245,14 @@ param alertMailFrom string = ''
 // The management WebApp's public URL, linked from each mail. Empty means the default
 // https://webapp-{solutionId}-{environment}-management.azurewebsites.net.
 param alertMailWebAppUrl string = ''
+// Whether Resolver endpoint alert mails include the (truncated, unmasked) error text.
+// Empty leaves the setting out so the Resolver's default applies.
+@allowed([
+  ''
+  'true'
+  'false'
+])
+param alertMailIncludeErrorText string = ''
 
 // Endpoint alert webhooks: the Resolver posts a signed request to the webhook subscriptions
 // on an endpoint's Alerts tab. Off unless alertWebhookSigningKey is set (at least 32
@@ -735,6 +743,11 @@ var alertMailResolverSettings = alertMailEnabled ? concat([
   {
     name: 'NimBus__Alerts__Mail__Smtp__Username'
     value: alertMailSmtpUsername
+  }
+], empty(alertMailIncludeErrorText) ? [] : [
+  {
+    name: 'NimBus__Alerts__Mail__IncludeErrorText'
+    value: alertMailIncludeErrorText
   }
 ]) : []
 
