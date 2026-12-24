@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="nimbus-stage" content="unpublished" />
+    <meta name="robots" content="noindex" />
+    <title>NimBus — Control Room building blocks</title>
+    <meta
+      name="description"
+      content="Shared Control Room primitives and design tokens for the staged NimBus website."
+    />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <script src="js/theme-init.js"></script>
+    <link rel="stylesheet" href="css/tokens.css" />
+    <link rel="stylesheet" href="css/base.css" />
+    <script defer src="js/theme.js"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <nav class="site-nav" aria-label="Primary">
+      <div class="nav-inner">
+        <a class="brand" href="./">
+          <svg width="22" height="22" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+            <path
+              d="M5 22c0-3.5 2.8-6.3 6.3-6.3.7 0 1.4.1 2 .3.8-3.7 4.1-6.5 8-6.5 4.2 0 7.6 3.2 8.1 7.2 2.7.4 4.8 2.7 4.8 5.5 0 3.1-2.5 5.5-5.5 5.5H11.3C7.8 27.7 5 25 5 22z"
+              stroke="currentColor"
+              stroke-width="2.5"
+              stroke-linejoin="round"
+            />
+            <circle class="brand-mark-dot" cx="29" cy="11" r="3.2" />
+          </svg>
+          <span>NimBus<span class="brand-dot" aria-hidden="true">.</span></span>
+        </a>
+
+        <ul class="nav-links">
+          <li><a href="platform.html">How it works</a></li>
+          <li><a href="features.html">Features</a></li>
+          <li><a href="getting-started.html">Try locally</a></li>
+          <li><a href="demo/">Simulation</a></li>
+          <li><a href="docs/">Docs</a></li>
+        </ul>
+
+        <div class="nav-tools">
+          <a class="nav-mobile-docs" href="docs/">Docs</a>
+          <a class="nav-gh" href="https://github.com/context-and-oss/NimBus">
+            GitHub <span aria-hidden="true">↗</span>
+          </a>
+          <button type="button" class="theme-toggle" id="themeToggle" aria-label="Switch to light theme" hidden>
+            <svg id="themeIcon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.5" />
+              <path
+                d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M3.4 12.6l1.3-1.3M11.3 4.7l1.3-1.3"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+              />
+            </svg>
+            <span id="themeLabel">Light</span>
+          </button>
+          <details class="nav-menu">
+            <summary>Menu</summary>
+            <ul class="nav-menu-list">
+              <li><a href="platform.html">How it works</a></li>
+              <li><a href="features.html">Features</a></li>
+              <li><a href="getting-started.html">Try locally</a></li>
+              <li><a href="demo/">Simulation</a></li>
+            </ul>
+          </details>
+        </div>
+      </div>
+    </nav>
+
+    <main id="main">
+      <section class="band band-tinted" aria-labelledby="base-title">
+        <div class="container">
+          <p class="band-kicker">Open-source .NET on Azure Service Bus</p>
+          <h1 id="base-title">Shared Control Room base.</h1>
+          <p class="band-lead">
+            NimBus routes typed events over Azure Service Bus, keeps messages in order per receiving session,
+            records reported outcomes in SQL Server or Cosmos DB, and lets operators inspect and resubmit from one web console.
+          </p>
+
+          <div class="sample-grid">
+            <div class="sample-stack">
+              <div class="sample-block">
+                <h2>Actions</h2>
+                <p>
+                  Primary actions use the accent colour; secondary links stay quiet.
+                  <a class="text-link" href="platform.html">See how NimBus works →</a>
+                </p>
+                <div class="btn-group">
+                  <a class="btn btn-primary" href="getting-started.html">Run it locally</a>
+                  <a class="btn btn-secondary" href="docs/">See the docs</a>
+                </div>
+              </div>
+
+              <div class="sample-block">
+                <h2>Message states</h2>
+                <p>
+                  Four status hues inspired by the WebApp's colours (where active work is shown as
+                  <code class="inline-code">Pending</code>). A <strong>Deferred</strong> message is waiting
+                  for earlier work in its session to finish or be skipped.
+                </p>
+                <ul class="state-list" aria-label="Message states">
+                  <li class="state-mark" data-state="moving">
+                    <span class="state-glyph" aria-hidden="true">●</span>Moving
+                  </li>
+                  <li class="state-mark" data-state="deferred">
+                    <span class="state-glyph" aria-hidden="true">‖</span>Deferred
+                  </li>
+                  <li class="state-mark" data-state="failed">
+                    <span class="state-glyph" aria-hidden="true">×</span>Failed
+                  </li>
+                  <li class="state-mark" data-state="completed">
+                    <span class="state-glyph" aria-hidden="true">✓</span>Completed
+                  </li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="sample-block">
+              <h2>Code block</h2>
+              <p>
+                Define an event with a session key and handle it through
+                <code class="inline-code">IEventHandler&lt;T&gt;</code>.
+              </p>
+              <div class="code-panel">
+                <div class="code-panel-head">
+                  <strong id="sample-code-title">Event contract &amp; subscriber excerpt</strong>
+                  <span class="mono">AccountCreated.cs · Program.cs</span>
+                </div>
+                <pre tabindex="0" role="region" aria-labelledby="sample-code-title"><code><span class="cm">// Messages sharing AccountId run in order per endpoint</span>
+<span class="kw">using</span> NimBus.Core.Events;
+
+<span class="kw">public sealed class</span> <span class="ty">AccountCreated</span> : <span class="ty">Event</span>
+{
+    <span class="kw">public required string</span> AccountId { <span class="kw">get</span>; <span class="kw">init</span>; }
+    <span class="kw">public required string</span> Name { <span class="kw">get</span>; <span class="kw">init</span>; }
+
+    <span class="kw">public override string</span> GetSessionId() =&gt; AccountId;
+}
+
+<span class="cm">// Subscriber registration excerpt (Program.cs)</span>
+<span class="kw">using</span> NimBus.SDK.Extensions;
+
+builder.Services.AddNimBusSubscriber(<span class="st">"ErpEndpoint"</span>, sub =&gt;
+    sub.AddHandlersFromAssemblyContaining&lt;<span class="ty">AccountCreatedHandler</span>&gt;());</code></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <span>NimBus. Open-source .NET integration on Azure Service Bus.</span>
+        <div class="footer-links">
+          <a href="docs/">Documentation</a>
+          <a href="docs/deployment">Deploy to Azure</a>
+          <a href="https://github.com/context-and-oss/NimBus">GitHub</a>
+          <a href="https://github.com/context-and-oss/NimBus/blob/master/LICENSE">MIT licence</a>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>

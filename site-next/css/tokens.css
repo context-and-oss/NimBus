@@ -41,6 +41,7 @@ html {
     --bg: light-dark(#f4f2ea, #0f0e0b);
     --surface: light-dark(#faf8f2, #161410);
     --surface-2: light-dark(#ece7da, #1e1b16);
+    --surface-3: light-dark(#e2dccb, #28241d);
     --border: light-dark(#ddd6c4, #29251e);
     --border-strong: light-dark(#c2b9a2, #413b31);
 
@@ -59,6 +60,8 @@ html {
     /* Status hues inspired by the WebApp: Moving, Deferred (waiting), Failed, Completed */
     --st-moving: light-dark(#3a6fb0, #5e9ee6);
     --st-moving-bg: light-dark(#d8e3f2, #142336);
+    --st-moving-wash: light-dark(#e8eff8, #121b27);
+    --st-moving-border: light-dark(#97b5db, #2a4d75);
     --st-moving-ink: light-dark(#1f4675, #b2d4fa);
 
     --st-deferred: light-dark(#c98a1b, #e5a832);
@@ -67,11 +70,23 @@ html {
 
     --st-failed: light-dark(#c2412e, #e55a47);
     --st-failed-bg: light-dark(#f4d9d3, #381712);
+    --st-failed-wash: light-dark(#f7e8e4, #23110e);
+    --st-failed-border: light-dark(#da9588, #823024);
     --st-failed-ink: light-dark(#84271a, #fcbcb1);
 
     --st-completed: light-dark(#2e8f5e, #3fb376);
     --st-completed-bg: light-dark(#dcefe4, #112a1d);
+    --st-completed-wash: light-dark(#e8f3ec, #111e16);
+    --st-completed-border: light-dark(#87c2a3, #255c3f);
     --st-completed-ink: light-dark(#185838, #a4e8c2);
+
+    /* Companion lane surfaces: quieter while moving, clearly green when completed */
+    --quiet-pill-bg: light-dark(#e5ecf5, #151c26);
+    --quiet-pill-border: light-dark(#b8cbe0, #263850);
+    --quiet-pill-ink: light-dark(#274c78, #a2c1e6);
+    --quiet-done-bg: light-dark(#d6eee0, #143624);
+    --quiet-done-border: light-dark(#3b9a69, #3fb376);
+    --quiet-done-ink: light-dark(#145233, #b4f2cf);
 
     /* Code syntax */
     --code-bg: light-dark(#faf8f2, #13110d);
