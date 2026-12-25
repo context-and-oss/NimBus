@@ -203,8 +203,9 @@ jobs:
           exit 1
         fi
     - name: Wait for test containers
-      # Waits for the background compose startup, runs the Cosmos port-8080 readiness probe,
-      # and verifies all three containers are running (with sqlserver healthy) before Test.
+      # Bounds startup wait (300 s) + Cosmos probe (300 s) + verification/diagnostics so a
+      # hung Docker daemon cannot stall the job.
+      timeout-minutes: 12
       run: .github/scripts/test-containers.sh wait
     - name: Test
       run: |
