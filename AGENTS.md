@@ -37,6 +37,17 @@ npm --prefix website ci && npm --prefix website run build   # docs portal
 dotnet run --project src/NimBus.AppHost        # local Aspire stack
 ```
 
+```bash
+# Fast Debug inner loop (opt-in): one test project without analyzers or SPA build
+dotnet build tests/NimBus.WebApp.Tests/NimBus.WebApp.Tests.csproj -m:1 -p:RunAnalyzers=false -p:SkipSpaBuild=true && dotnet test tests/NimBus.WebApp.Tests/NimBus.WebApp.Tests.csproj --no-build --filter "FullyQualifiedName~AccessControlServiceTests"
+```
+
+- Keep `-p:RunAnalyzers=false` to local Debug iterations. Turning analyzers back on in the
+  same configuration recompiles upstream projects.
+- Omit `-p:SkipSpaBuild=true` when changing `api-spec.yaml`, `api-gen.nswag` or `ClientApp/`:
+  it skips NSwag, npm install and the SPA build.
+- This is for iterating. Before pushing, run the Release build above without either flag;
+  the checklist in CONTRIBUTING.md still applies to every PR.
 - `global.json` pins the SDK to 10.0.4xx (latest patch). A newer SDK, such as a .NET 11 preview
   on a hosted runner, applies stricter code-style defaults and fails the build with IDE errors.
 - Release promotes **compiler (CS) warnings** to errors, plus **CA1848** (compiled logging via
