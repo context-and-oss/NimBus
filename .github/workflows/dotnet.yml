@@ -87,8 +87,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
-    - name: Validate test-group partition
-      run: .github/scripts/test-groups.sh validate
+    - name: Validate test-group partition and TRX gate parser
+      run: |
+        .github/scripts/test-groups.sh validate
+        python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
     - name: Setup .NET
       uses: actions/setup-dotnet@v6
       with:
@@ -132,9 +134,9 @@ jobs:
           --collect "Code Coverage;Format=cobertura"
     - name: Assigned test projects must have run
       run: .github/scripts/check-test-projects-ran.sh TestResults --group solution-build
-    - name: Core tests (including SC009) must not skip
+    - name: Core tests (including SC009) must execute with zero skips
       if: always()
-      run: python3 .github/scripts/check-trx-gates.py TestResults NimBus.Core.Tests
+      run: python3 .github/scripts/check-trx-gates.py TestResults --group solution-build
     - name: Verify coverage output
       if: ${{ !cancelled() }}
       continue-on-error: true
@@ -158,6 +160,8 @@ jobs:
   emulator-tests:
     name: emulator-tests
     runs-on: ubuntu-latest
+    env:
+      SPLIT_CLASS: NimBus.ServiceBusEmulator.Tests.TransientRetriesExhaustedTests
     steps:
     - uses: actions/checkout@v7
     - name: Setup .NET
@@ -178,16 +182,14 @@ jobs:
           echo "::error::emulator-tests expects exactly 1 project for its in-job class split."
           exit 1
         fi
-        .github/scripts/run-split-test.sh "$project" \
-          NimBus.ServiceBusEmulator.Tests.TransientRetriesExhaustedTests \
-          TestResults
+        .github/scripts/run-split-test.sh "$project" "$SPLIT_CLASS" TestResults
     - name: Both split halves must execute and emulator tests must not skip
       if: always()
       run: |
-        python3 .github/scripts/check-trx-gates.py TestResults \
-          NimBus.ServiceBusEmulator.Tests \
-          --min-results TestResults/split \
-          --min-results TestResults/rest
+        python3 .github/scripts/check-trx-gates.py TestResults --group emulator-tests \
+          --split-class "$SPLIT_CLASS" \
+          --split-dir TestResults/split \
+          --rest-dir TestResults/rest
     - name: Assigned test projects must have run
       run: .github/scripts/check-test-projects-ran.sh TestResults --group emulator-tests
     - name: Verify coverage output
@@ -231,6 +233,7 @@ jobs:
           --health-start-period 30s
     env:
       NIMBUS_SQL_TEST_CONNECTION: "Server=localhost,1433;User ID=sa;Password=YourStrong@Passw0rd;TrustServerCertificate=True;Database=master"
+      SPLIT_CLASS: NimBus.MessageStore.SqlServer.Tests.SqlServerSchemaUpgradeTimeoutTests
     steps:
     - uses: actions/checkout@v7
     - name: Setup .NET
@@ -254,7 +257,7 @@ jobs:
       run: |
         .github/scripts/run-split-test.sh \
           tests/NimBus.MessageStore.SqlServer.Tests/NimBus.MessageStore.SqlServer.Tests.csproj \
-          NimBus.MessageStore.SqlServer.Tests.SqlServerSchemaUpgradeTimeoutTests \
+          "$SPLIT_CLASS" \
           TestResults \
           --after-rest src/NimBus.sql-other.slnx
     - name: Assigned test projects must have run
@@ -264,15 +267,11 @@ jobs:
       # schema, Identity SQL integration and AppHost SQL regressions must all execute live.
       if: always()
       run: |
-        python3 .github/scripts/check-trx-gates.py TestResults \
-          NimBus.MessageStore.SqlServer.Tests \
-          NimBus.Outbox.SqlServer.Tests \
-          NimBus.Inbox.SqlServer.Tests \
-          NimBus.Extensions.Identity.Tests \
-          CrmErpDemo.AppHost.Tests \
-          --min-results TestResults/split \
-          --min-results TestResults/rest \
-          --min-results TestResults/other
+        python3 .github/scripts/check-trx-gates.py TestResults --group sql-tests \
+          --split-class "$SPLIT_CLASS" \
+          --split-dir TestResults/split \
+          --rest-dir TestResults/rest \
+          --other-dir TestResults/other
     - name: Verify coverage output
       if: ${{ !cancelled() }}
       continue-on-error: true
@@ -328,6 +327,7 @@ jobs:
       NIMBUS_COSMOS_TEST_CONNECTION: "AccountEndpoint=https://localhost:8081/;AccountKey=C2y6yDjf5/R+ob0N8A7Cgv30VRDJIWEHLM+4QDU5DE2nQ9nDuVTqobD4b8mGGyPMbIZnqyMsEcaGQy67XIw/Jw==;DisableServerCertificateValidation=True;"
       NIMBUS_COSMOS_TEST_GATEWAY: "1"
       NIMBUS_COSMOS_TEST_REQUIRED: "1"
+      SPLIT_CLASS: NimBus.WebApp.Tests.Simulation.SimulationEmulatorTests
     steps:
     - uses: actions/checkout@v7
     - name: Setup .NET
@@ -352,7 +352,7 @@ jobs:
       run: |
         .github/scripts/run-split-test.sh \
           tests/NimBus.WebApp.Tests/NimBus.WebApp.Tests.csproj \
-          NimBus.WebApp.Tests.Simulation.SimulationEmulatorTests \
+          "$SPLIT_CLASS" \
           TestResults \
           --after-split src/NimBus.webapp-other.slnx
     - name: Assigned test projects must have run
@@ -360,12 +360,11 @@ jobs:
     - name: Split halves must execute and WebApp/IntegrationIntelligence suites must not skip
       if: always()
       run: |
-        python3 .github/scripts/check-trx-gates.py TestResults \
-          NimBus.WebApp.Tests \
-          NimBus.Extensions.IntegrationIntelligence.Tests \
-          --min-results TestResults/split \
-          --min-results TestResults/rest \
-          --min-results TestResults/other
+        python3 .github/scripts/check-trx-gates.py TestResults --group webapp-tests \
+          --split-class "$SPLIT_CLASS" \
+          --split-dir TestResults/split \
+          --rest-dir TestResults/rest \
+          --other-dir TestResults/other
     - name: Verify coverage output
       if: ${{ !cancelled() }}
       continue-on-error: true
@@ -436,12 +435,9 @@ jobs:
           --collect "Code Coverage;Format=cobertura"
     - name: Assigned test projects must have run
       run: .github/scripts/check-test-projects-ran.sh TestResults --group cosmos-tests
-    - name: Cosmos DB and Azure Tables suites must not skip
+    - name: Cosmos DB and Azure Tables suites must execute with zero skips
       if: always()
-      run: |
-        python3 .github/scripts/check-trx-gates.py TestResults \
-          NimBus.MessageStore.CosmosDb.Tests \
-          NimBus.Inbox.AzureTables.Tests
+      run: python3 .github/scripts/check-trx-gates.py TestResults --group cosmos-tests
     - name: Verify coverage output
       if: ${{ !cancelled() }}
       continue-on-error: true
@@ -486,6 +482,9 @@ jobs:
           --collect "Code Coverage;Format=cobertura"
     - name: Assigned test projects must have run
       run: .github/scripts/check-test-projects-ran.sh TestResults --group other-tests
+    - name: Every other-tests project must execute with no unexpected skips
+      if: always()
+      run: python3 .github/scripts/check-trx-gates.py TestResults --group other-tests --allow-known-skips
     - name: Verify coverage output
       if: ${{ !cancelled() }}
       continue-on-error: true
