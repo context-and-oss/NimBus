@@ -23,7 +23,7 @@ hits that need no change.
 | [`SessionIdleTimeout` is 1 s, was 30 s](#sessionidletimeout-is-1-s) | Every Worker that does not set it | More throughput, more session accepts | 10 |
 | [Two Bicep parameters are removed](#bicep-parameters-apikey-and-instrumentationkey) | Your own Bicep call, an old `nb` | The deployment fails | 11. Ignore the `instrumentationKey` output of Application Insights, and its use |
 | [Each app names its endpoint in the AppHost](#aspire-each-app-names-its-endpoint) | AppHosts deployed with `aspire deploy` | Publish and deploy stop with an error | 12. Ignore references to other resources, `IServiceCollection.AddNimBus`, `Platform.AddEndpoint`, and local-only AppHosts that use `AddNimBusWebApp` / `AddNimBusResolver` instead of `AddNimBus` |
-| [`Environment` decides who may purge](#set-environment-in-production) | Every installation (default is `dev`); `nb` deploy roles | Production named `dev` gets dev rules; `nb` stops on unreadable site | 13. Ignore adapter-only Bicep parameters and `nb topology apply --environment` |
+| [`Environment` decides who may purge](#set-environment-in-production) | Every installation (default is `dev`); `nb` deploy roles | Production named `dev` gets dev rules; `nb` stops on unreadable site | 13. Ignore adapter-only Bicep parameters, and ignore `nb topology apply --environment` for the WebApp setting only (check it for conflicting targets in search 18) |
 | [Alert mail omits error text by default](#alert-mail-omits-error-text-by-default) | Installations with Resolver endpoint alert mail | Mails omit error text and link to NimBus when `WebAppUrl` is set | 17 |
 | [SQL Server payload search matches payload only](#sql-server-payload-search-matches-the-event-payload-only) | SQL Server payload searches, `InMemoryMessageStore` tests | Error text no longer matches; raw quotes match as typed | 15 |
 | [Entra ID sign-out lands on `/signed-out`](#entra-id-sign-out-lands-on-signed-out) | Entra ID WebApp installations | Sign-out redirect fails until `/signout-callback-oidc` is registered | 19 |
@@ -181,8 +181,8 @@ instead of the numbered steps below, then resume at step 9. Replace the values i
    *Check:* each gets an answer from the running 5.x WebApp, without a `Deprecation` header.
 5. **Upgrade the adapters.** Update all `Akaule.NimBus.*` packages of an app together, fix the
    [compile errors](#removed-members), decide on `SessionIdleTimeout`, and deploy. Updating
-   `Akaule.NimBus.AspireHosting` also updates the local AppHost tools (emulator, Resolver and WebApp)
-   to `6.0.0`, unless `NIMBUS_TOOL_VERSION` overrides it.
+   `Akaule.NimBus.AspireHosting` defaults the local AppHost tools to `6.0.0`. Update any explicit
+   `version:` arguments and `NIMBUS_TOOL_VERSION` overrides too. Explicit arguments take precedence.
    *Check:* the app receives, and its messages show as Completed.
 6. **Upgrade the agent hosts** (`Akaule.NimBus.Agents`). *Check:* each agent receives and settles an event.
 7. **Check [`Environment`](#set-environment-in-production)**, grant the
@@ -635,8 +635,8 @@ restricted filter, or use `externalJobId` instead of parsing `handoffReason`.
   ([Alert rules](notifications.md#alert-rules-alerts-tab)).
 - **Dictionary masking:** `[Sensitive]` properties on dictionary value classes are followed for masking,
   redaction, error text and resubmit ([Sensitive data in an event](building-adapters.md#sensitive-data-in-an-event)
-  lists shapes not followed). A `[Sensitive]` attribute with `PartialReveal` needs `Reveal > 0`; test
-  it with `new EventJsonMasker(catalog)`.
+  lists shapes not followed). For `[Sensitive]` with `PartialReveal`, set `Reveal > 0`
+  (`new EventJsonMasker(catalog)` validates property annotations; test class-level masking separately).
 - **Copy endpoint data target:** `AccountEndpoint` + `AccountKey` for a public Azure Cosmos DB host
   (`*.documents.azure.com`, `.us` or `.cn`) on port 443 only (`400` otherwise); for private endpoints use
   [`nb container copy`](cli.md#nb-container-copy).
