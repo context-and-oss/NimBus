@@ -24,6 +24,9 @@ on:
       - "docs/**"
       - "website/**"
       - ".github/workflows/pages.yml"
+      - "samples/CrmErpDemo/CrmErpDemo.Contracts/Events/ErpCustomerCreated.cs"
+      - "samples/CrmErpDemo/Crm.Adapter/Handlers/ErpCustomerCreatedHandler.cs"
+      - "samples/CrmErpDemo/Crm.Adapter/Program.cs"
       - "!docs/plan/**"
       - "!docs/spec/**"
   workflow_dispatch:
