@@ -227,6 +227,10 @@ private async Task SettleAsync(HandoffJob job, CancellationToken cancellationTok
 }
 ```
 
+Keep personal data and `[Sensitive]` values out of `result` and
+`errorText`. Both go into message history. The sample sends a job ID on
+success and a short reason on failure.
+
 Critical invariant: **the user handler is not re-invoked on settlement.**
 If business state needs to change as part of a successful handoff (the
 sample writes the ERP customer row), the settlement code has to do that

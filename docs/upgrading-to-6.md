@@ -641,6 +641,9 @@ restricted filter, or use `externalJobId` instead of parsing `handoffReason`.
 
 ### Agents and API clients
 
+- **Hand-off results and error text** go into the message's history. Keep personal data and `[Sensitive]`
+  values out of both. An agent can return `AgentResult.Done("DMF-123")` or
+  `AgentResult.Fail("Invalid postal code")`.
 - **Read configuration** is a new switch in **Settings → MCP access** (on by default, including saved
   policies). A signed-in site Owner's agent can read access lists, platform settings and topology drift;
   an endpoint Owner's agent can read that endpoint's access list and applicable site grants. Agent keys
