@@ -406,6 +406,8 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
     /// </remarks>
     public async Task<IReadOnlyList<OutboxMessage>> GetPendingAsync(int batchSize, CancellationToken cancellationToken = default)
     {
+        var allowDeadlockRetry = Transaction.Current is null;
+
         // Store order: SequenceNumber is assigned as rows are inserted. Rows stored before the
         // column existed have NULL, sort first, and keep their previous CreatedAtUtc order.
         // READCOMMITTEDLOCK accompanies READPAST because READPAST alone is rejected under
@@ -419,6 +421,7 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
         await EnsureInitializedAsync(cancellationToken);
         return await ExecuteWithDeadlockRetryAsync(
             nameof(GetPendingAsync),
+            allowDeadlockRetry,
             async ct =>
             {
                 var result = new List<OutboxMessage>();
@@ -440,11 +443,13 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
 
     public async Task MarkAsDispatchedAsync(string id, CancellationToken cancellationToken = default)
     {
+        var allowDeadlockRetry = Transaction.Current is null;
         var sql = $@"UPDATE {_options.FullTableName} SET [DispatchedAtUtc] = SYSUTCDATETIME() WHERE [Id] = @Id AND [DispatchedAtUtc] IS NULL";
 
         await EnsureInitializedAsync(cancellationToken);
         await ExecuteWithDeadlockRetryAsync(
             nameof(MarkAsDispatchedAsync),
+            allowDeadlockRetry,
             async ct =>
             {
                 await using var connection = new SqlConnection(_options.ConnectionString);
@@ -458,6 +463,7 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
 
     public async Task MarkAsDispatchedAsync(IEnumerable<string> ids, CancellationToken cancellationToken = default)
     {
+        var allowDeadlockRetry = Transaction.Current is null;
         await EnsureInitializedAsync(cancellationToken);
 
         // Use a batched approach with parameterized IN clause; reuse one connection across
@@ -474,6 +480,7 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
                 var batch = idList.GetRange(i, Math.Min(100, idList.Count - i));
                 await ExecuteWithDeadlockRetryAsync(
                     nameof(MarkAsDispatchedAsync),
+                    allowDeadlockRetry,
                     async ct =>
                     {
                         connection = await EnsureOpenConnectionAsync(connection, ct);
@@ -539,8 +546,9 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
     /// locking READ COMMITTED and READ_COMMITTED_SNAPSHOT) and claimers cannot deadlock on each
     /// other's rows. Publishers' inserts and dispatch checkpoints do not take the lock; instead
     /// the claim runs at <c>DEADLOCK_PRIORITY LOW</c> so SQL Server resolves any lock cycle with
-    /// a concurrent checkpoint by rolling back the claim, and deadlocks (error 1205) are retried
-    /// a few times. When the lock cannot be acquired within
+    /// a concurrent checkpoint by rolling back the claim, and deadlocks (error 1205 or
+    /// application-lock deadlock -3) are retried up to three times unless an ambient transaction
+    /// is active. When the lock cannot be acquired within
     /// <see cref="SqlServerOutboxOptions.ClaimLockTimeout"/>, no rows are claimed this time.
     /// </remarks>
     public async Task<IReadOnlyList<OutboxMessage>> ClaimPendingAsync(
@@ -553,6 +561,7 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
         ValidateClaimant(claimantId);
         var leaseMilliseconds = ToMilliseconds(leaseDuration, nameof(leaseDuration));
         ArgumentOutOfRangeException.ThrowIfLessThan(leaseMilliseconds, 1, nameof(leaseDuration));
+        var allowDeadlockRetry = Transaction.Current is null;
 
         // A row is claimable when it is ready itself and no OTHER pending row of its session is
         // parked, waiting for a retry or leased: a blocked session contributes no rows, so it
@@ -623,6 +632,7 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
         var claimLockTimeoutMs = ToMilliseconds(_options.ClaimLockTimeout, nameof(_options.ClaimLockTimeout));
         var claimed = await ExecuteWithDeadlockRetryAsync(
             nameof(ClaimPendingAsync),
+            allowDeadlockRetry,
             async ct =>
             {
                 var attemptClaimed = new List<(OutboxMessage Message, long? SequenceNumber)>();
@@ -645,7 +655,8 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
 
                 return attemptClaimed;
             },
-            cancellationToken);
+            cancellationToken,
+            includeAppLockDeadlock: true);
 
         // OUTPUT returns rows in no particular order; restore the dispatch order of
         // GetPendingAsync (NULL sequence numbers, from before the column existed, first).
@@ -671,6 +682,7 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
     {
         ValidateClaimant(claimantId);
         ArgumentNullException.ThrowIfNull(ids);
+        var allowDeadlockRetry = Transaction.Current is null;
         var idList = new List<string>(ids);
         var checkpointed = new List<string>(idList.Count);
         if (idList.Count == 0)
@@ -686,6 +698,7 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
                 var count = Math.Min(100, idList.Count - batchOffset);
                 var batchIds = await ExecuteWithDeadlockRetryAsync(
                     nameof(MarkClaimedAsDispatchedAsync),
+                    allowDeadlockRetry,
                     async ct =>
                     {
                         connection = await EnsureOpenConnectionAsync(connection, ct);
@@ -742,6 +755,7 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
         ValidateClaimant(claimantId);
         var retryMilliseconds = park ? 0 : ToMilliseconds(retryDelay, nameof(retryDelay));
         ArgumentOutOfRangeException.ThrowIfLessThan(retryMilliseconds, 0, nameof(retryDelay));
+        var allowDeadlockRetry = Transaction.Current is null;
 
         var sql = $@"
                 DECLARE @Now DATETIME2 = SYSUTCDATETIME();
@@ -760,6 +774,7 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
         await EnsureInitializedAsync(cancellationToken);
         await ExecuteWithDeadlockRetryAsync(
             nameof(RecordDispatchFailureAsync),
+            allowDeadlockRetry,
             async ct =>
             {
                 await using var connection = new SqlConnection(_options.ConnectionString);
@@ -783,6 +798,7 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
     {
         ValidateClaimant(claimantId);
         ArgumentNullException.ThrowIfNull(ids);
+        var allowDeadlockRetry = Transaction.Current is null;
         var idList = new List<string>(ids);
         if (idList.Count == 0)
             return;
@@ -797,6 +813,7 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
                 var count = Math.Min(100, idList.Count - batchOffset);
                 await ExecuteWithDeadlockRetryAsync(
                     nameof(ReleaseClaimsAsync),
+                    allowDeadlockRetry,
                     async ct =>
                     {
                         connection = await EnsureOpenConnectionAsync(connection, ct);
@@ -838,6 +855,7 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
     /// <returns>The number of rows requeued.</returns>
     public async Task<int> RequeueParkedAsync(string? id = null, CancellationToken cancellationToken = default)
     {
+        var allowDeadlockRetry = Transaction.Current is null;
         var sql = $@"
                 UPDATE {_options.FullTableName}
                 SET [ParkedAtUtc] = NULL,
@@ -851,6 +869,7 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
         await EnsureInitializedAsync(cancellationToken);
         var requeued = await ExecuteWithDeadlockRetryAsync(
             nameof(RequeueParkedAsync),
+            allowDeadlockRetry,
             async ct =>
             {
                 await using var connection = new SqlConnection(_options.ConnectionString);
@@ -872,18 +891,18 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
     internal const int AppLockDeadlockErrorNumber = 51001;
     internal const int MaxDeadlockRetries = 3;
 
-    internal static bool IsDeadlock(Exception exception)
+    internal static bool IsDeadlock(Exception exception, bool includeAppLockDeadlock = false)
     {
         for (var current = exception; current is not null; current = current.InnerException)
         {
             if (current is SqlException sqlEx)
             {
-                if (IsDeadlockErrorNumber(sqlEx.Number))
+                if (IsDeadlockErrorNumber(sqlEx.Number, includeAppLockDeadlock))
                     return true;
 
                 foreach (SqlError error in sqlEx.Errors)
                 {
-                    if (IsDeadlockErrorNumber(error.Number))
+                    if (IsDeadlockErrorNumber(error.Number, includeAppLockDeadlock))
                         return true;
                 }
             }
@@ -892,8 +911,15 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
         return false;
     }
 
-    private static bool IsDeadlockErrorNumber(int number) =>
-        number is SqlDeadlockErrorNumber or AppLockDeadlockErrorNumber;
+    internal static string DescribeDeadlockCause(Exception exception, bool includeAppLockDeadlock = false) =>
+        IsDeadlock(exception, includeAppLockDeadlock: false)
+            ? "SQL error 1205"
+            : includeAppLockDeadlock && IsDeadlock(exception, includeAppLockDeadlock: true)
+                ? "claim application lock -3 (51001)"
+                : "deadlock";
+
+    private static bool IsDeadlockErrorNumber(int number, bool includeAppLockDeadlock) =>
+        number == SqlDeadlockErrorNumber || (includeAppLockDeadlock && number == AppLockDeadlockErrorNumber);
 
     private async Task<SqlConnection> EnsureOpenConnectionAsync(SqlConnection? connection, CancellationToken cancellationToken)
     {
@@ -904,8 +930,16 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
             await connection.DisposeAsync();
 
         var fresh = new SqlConnection(_options.ConnectionString);
-        await fresh.OpenAsync(cancellationToken);
-        return fresh;
+        try
+        {
+            await fresh.OpenAsync(cancellationToken);
+            return fresh;
+        }
+        catch
+        {
+            await fresh.DisposeAsync();
+            throw;
+        }
     }
 
     private static SqlConnection? ResetConnection(SqlConnection? connection)
@@ -916,22 +950,37 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
 
     private Task<T> ExecuteWithDeadlockRetryAsync<T>(
         string operationName,
+        bool allowDeadlockRetry,
         Func<CancellationToken, Task<T>> operation,
         CancellationToken cancellationToken,
-        Action? onBeforeRetry = null) =>
+        Action? onBeforeRetry = null,
+        bool includeAppLockDeadlock = false) =>
         ExecuteWithDeadlockRetryAsync(
             operation,
-            IsDeadlock,
-            (attempt, delayMs) =>
+            ex => IsDeadlock(ex, includeAppLockDeadlock),
+            (ex, attempt, delayMs) =>
             {
                 onBeforeRetry?.Invoke();
-                LogOutboxDeadlockRetry(_logger, operationName, _options.FullTableName, attempt, MaxDeadlockRetries, delayMs);
+                if (_logger.IsEnabled(LogLevel.Debug))
+                {
+                    var cause = DescribeDeadlockCause(ex, includeAppLockDeadlock);
+                    LogOutboxDeadlockRetry(
+                        _logger,
+                        operationName,
+                        _options.FullTableName,
+                        cause,
+                        attempt,
+                        MaxDeadlockRetries,
+                        delayMs);
+                }
             },
             delayAsync: null,
-            cancellationToken);
+            cancellationToken,
+            allowDeadlockRetry);
 
     private async Task ExecuteWithDeadlockRetryAsync(
         string operationName,
+        bool allowDeadlockRetry,
         Func<CancellationToken, Task> operation,
         CancellationToken cancellationToken,
         Action? onBeforeRetry = null) =>
@@ -941,27 +990,41 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
                 await operation(ct);
                 return true;
             },
-            IsDeadlock,
-            (attempt, delayMs) =>
+            static ex => IsDeadlock(ex, includeAppLockDeadlock: false),
+            (ex, attempt, delayMs) =>
             {
                 onBeforeRetry?.Invoke();
-                LogOutboxDeadlockRetry(_logger, operationName, _options.FullTableName, attempt, MaxDeadlockRetries, delayMs);
+                if (_logger.IsEnabled(LogLevel.Debug))
+                {
+                    var cause = DescribeDeadlockCause(ex, includeAppLockDeadlock: false);
+                    LogOutboxDeadlockRetry(
+                        _logger,
+                        operationName,
+                        _options.FullTableName,
+                        cause,
+                        attempt,
+                        MaxDeadlockRetries,
+                        delayMs);
+                }
             },
             delayAsync: null,
-            cancellationToken);
+            cancellationToken,
+            allowDeadlockRetry);
 
     // Each retried operation owns its own connection and executes a single transaction that SQL
-    // Server rolled back completely when choosing it as the deadlock victim. When an ambient
-    // System.Transactions transaction is active, the connection enlists in the caller's
-    // transaction so retries are disabled and the original exception propagates.
+    // Server rolled back completely when choosing it as the deadlock victim. Callers decide once
+    // on entry (before any await or connection open) whether an ambient System.Transactions
+    // transaction is active, so a multi-batch synchronous caller without async flow never retries
+    // a later batch on an unenlisted connection.
     internal static async Task<T> ExecuteWithDeadlockRetryAsync<T>(
         Func<CancellationToken, Task<T>> operation,
         Func<Exception, bool> isDeadlock,
-        Action<int, int>? onRetry,
+        Action<Exception, int, int>? onRetry,
         Func<int, CancellationToken, Task>? delayAsync,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool? allowRetry = null)
     {
-        var maxRetries = Transaction.Current is null ? MaxDeadlockRetries : 0;
+        var maxRetries = (allowRetry ?? (Transaction.Current is null)) ? MaxDeadlockRetries : 0;
         for (var attempt = 0; ; attempt++)
         {
             try
@@ -972,7 +1035,7 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
             {
                 var nextAttempt = attempt + 1;
                 var delayMs = Random.Shared.Next(15, 65) * nextAttempt;
-                onRetry?.Invoke(nextAttempt, delayMs);
+                onRetry?.Invoke(ex, nextAttempt, delayMs);
                 if (delayAsync is not null)
                 {
                     await delayAsync(delayMs, cancellationToken);
@@ -994,8 +1057,8 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
     [LoggerMessage(Level = LogLevel.Information, Message = "Requeued {Count} parked outbox row(s) in {TableName} (TargetId:{OutboxId}).")]
     private static partial void LogRequeuedParkedOutboxRows(ILogger logger, int count, string tableName, string outboxId);
 
-    [LoggerMessage(Level = LogLevel.Debug, Message = "SQL Server outbox {Operation} on {TableName} was chosen as deadlock victim (1205); retrying attempt {Attempt} of {MaxRetries} after {DelayMs} ms.")]
-    private static partial void LogOutboxDeadlockRetry(ILogger logger, string operation, string tableName, int attempt, int maxRetries, int delayMs);
+    [LoggerMessage(Level = LogLevel.Debug, Message = "SQL Server outbox {Operation} on {TableName} was chosen as deadlock victim ({Cause}); retrying attempt {Attempt} of {MaxRetries} after {DelayMs} ms.")]
+    private static partial void LogOutboxDeadlockRetry(ILogger logger, string operation, string tableName, string cause, int attempt, int maxRetries, int delayMs);
 
     /// <summary>
     /// Returns the number of parked rows: rows the dispatcher stopped retrying, each of which

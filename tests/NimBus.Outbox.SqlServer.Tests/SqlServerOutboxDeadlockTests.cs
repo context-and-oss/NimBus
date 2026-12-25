@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
@@ -121,7 +122,7 @@ public sealed class SqlServerOutboxDeadlockTests
             CollectionAssert.AreEqual(new[] { "p-1", "p-2" }, claimed.Select(m => m.Id).ToArray());
         }
 
-        // MaxPoolSize = 1 forces reuse of the exact physical connection ClaimPendingAsync used.
+        // MaxPoolSize = 1 forces reuse of the single pooled SQL session ClaimPendingAsync used.
         // Verify DEADLOCK_PRIORITY did not stick as LOW (-5) on the pooled session.
         await using (var reused = new SqlConnection(pooledConnectionString))
         {
@@ -179,8 +180,10 @@ public sealed class SqlServerOutboxDeadlockTests
             var waitingPriority = await WaitForSessionBlockedByHelperHoldingAppLockAsync(options.ConnectionString, helperSpid);
             Assert.AreEqual(-5, waitingPriority, "Waiting ClaimPendingAsync session must run at DEADLOCK_PRIORITY LOW (-5).");
 
+            var startedCancel = Stopwatch.GetTimestamp();
             await cts.CancelAsync();
-            // SqlClient throws SqlException (Number 0, operation cancelled by user) or OperationCanceledException.
+            // Accept only cancellation (OperationCanceledException, or SqlClient's Number 0 user
+            // cancellation — never a -2 command timeout or another SQL error) well under 30 s.
             try
             {
                 await claimTask;
@@ -189,9 +192,14 @@ public sealed class SqlServerOutboxDeadlockTests
             catch (OperationCanceledException)
             {
             }
-            catch (SqlException) when (cts.IsCancellationRequested)
+            catch (SqlException ex) when (cts.IsCancellationRequested && IsSqlClientUserCancellation(ex))
             {
             }
+
+            var elapsed = Stopwatch.GetElapsedTime(startedCancel);
+            Assert.IsTrue(
+                elapsed < TimeSpan.FromSeconds(5),
+                $"Cancellation while waiting on locks must return promptly well under 30 s; took {elapsed.TotalSeconds:F2} s.");
 
             await tx.RollbackAsync();
         }
@@ -201,6 +209,94 @@ public sealed class SqlServerOutboxDeadlockTests
         {
             await reusedAfterFailed.OpenAsync();
             Assert.AreEqual(0, await GetDeadlockPriorityAsync(reusedAfterFailed), "Pooled connection must reset DEADLOCK_PRIORITY to NORMAL (0) directly after a failed claim.");
+        }
+    }
+
+    [TestMethod]
+    public async Task ClaimPendingAsync_respects_cancellation_during_retry_wait_and_does_not_run_next_attempt()
+    {
+        var options = CreateOptions();
+        var pooledConnectionString = new SqlConnectionStringBuilder(options.ConnectionString)
+        {
+            Pooling = true,
+            MaxPoolSize = 1,
+        }.ConnectionString;
+        var pooledOptions = new SqlServerOutboxOptions
+        {
+            ConnectionString = pooledConnectionString,
+            Schema = options.Schema,
+            TableName = options.TableName,
+        };
+
+        using var cts = new CancellationTokenSource();
+        long cancelTimestamp = 0;
+        var logger = new RecordingLogger<SqlServerOutbox>((level, message) =>
+        {
+            if (level == LogLevel.Debug
+                && message.Contains("retrying attempt 1", StringComparison.Ordinal)
+                && Interlocked.CompareExchange(ref cancelTimestamp, Stopwatch.GetTimestamp(), 0) == 0)
+            {
+                cts.Cancel();
+            }
+        });
+        var outbox = new SqlServerOutbox(pooledOptions, logger);
+        await outbox.EnsureTableExistsAsync();
+        await outbox.StoreAsync(CreateRow("cancel-wait-1", "s-1"));
+
+        var claimLockResource = $"NimBus.Outbox.Claim/{options.Schema}.{options.TableName}";
+        await using (var helper = new SqlConnection(options.ConnectionString))
+        {
+            await helper.OpenAsync();
+            var helperSpid = await GetSpidAsync(helper);
+            await using var tx = (SqlTransaction)await helper.BeginTransactionAsync();
+
+            await using (var holdTable = new SqlCommand(
+                $"SET DEADLOCK_PRIORITY HIGH; SELECT TOP 0 1 FROM {FullTableName(options)} WITH (TABLOCKX, HOLDLOCK);",
+                helper,
+                tx))
+            {
+                await holdTable.ExecuteNonQueryAsync();
+            }
+
+            var claimTask = Task.Run(() => outbox.ClaimPendingAsync(10, "replica-cancel-wait", TimeSpan.FromMinutes(1), cts.Token));
+            await WaitForSessionBlockedByHelperHoldingAppLockAsync(options.ConnectionString, helperSpid);
+
+            await using (var takeAppLock = new SqlCommand(@"
+                DECLARE @r INT;
+                EXEC @r = sp_getapplock
+                    @Resource = @Resource,
+                    @LockMode = 'Exclusive',
+                    @LockOwner = 'Transaction',
+                    @LockTimeout = 30000;
+                SELECT @r;", helper, tx))
+            {
+                takeAppLock.Parameters.Add("@Resource", SqlDbType.NVarChar, 255).Value = claimLockResource;
+                var lockResult = (int)(await takeAppLock.ExecuteScalarAsync())!;
+                Assert.IsTrue(lockResult >= 0, $"High-priority helper should win the deadlock, got {lockResult}.");
+            }
+
+            await tx.RollbackAsync();
+
+            await Assert.ThrowsExactlyAsync<TaskCanceledException>(() => claimTask);
+            Assert.AreNotEqual(0L, Volatile.Read(ref cancelTimestamp), "Cancellation must have triggered when attempt 1 entered the retry wait.");
+            var elapsed = Stopwatch.GetElapsedTime(Volatile.Read(ref cancelTimestamp));
+            Assert.IsTrue(
+                elapsed < TimeSpan.FromSeconds(5),
+                $"Cancellation during retry wait must return promptly; took {elapsed.TotalSeconds:F2} s.");
+        }
+
+        var retryLogs = logger.Entries.Where(e => e.Level == LogLevel.Debug && e.Message.Contains("retrying attempt", StringComparison.Ordinal)).ToList();
+        Assert.AreEqual(1, retryLogs.Count, "Exactly one retry wait should have started before cancellation stopped the next attempt.");
+        Assert.IsTrue(retryLogs[0].Message.Contains("SQL error 1205", StringComparison.Ordinal), "Retry log must report SQL error 1205 as the cause.");
+
+        // Attempt 2 must never have claimed the row, and the pooled session must be back at NORMAL (0).
+        var claimedByOther = await outbox.ClaimPendingAsync(10, "replica-after-cancel", TimeSpan.FromMinutes(1));
+        CollectionAssert.AreEqual(new[] { "cancel-wait-1" }, claimedByOther.Select(m => m.Id).ToArray());
+
+        await using (var reused = new SqlConnection(pooledConnectionString))
+        {
+            await reused.OpenAsync();
+            Assert.AreEqual(0, await GetDeadlockPriorityAsync(reused), "Pooled connection must reset DEADLOCK_PRIORITY to NORMAL (0) after cancellation during retry wait.");
         }
     }
 
@@ -467,6 +563,73 @@ public sealed class SqlServerOutboxDeadlockTests
     }
 
     [TestMethod]
+    public async Task Synchronous_TransactionScope_without_async_flow_does_not_retry_later_batch_on_1205()
+    {
+        var options = CreateOptions();
+        var logger = new RecordingLogger<SqlServerOutbox>();
+        var outbox = new SqlServerOutbox(options, logger);
+        // Warm up the outbox so EnsureInitializedAsync completes synchronously on the caller's thread.
+        await outbox.EnsureTableExistsAsync();
+
+        await ExecuteAsync(options, $@"
+            CREATE TABLE [{options.Schema}].[DeadlockGate] ([Id] INT NOT NULL PRIMARY KEY, [Touch] INT NOT NULL);
+            INSERT INTO [{options.Schema}].[DeadlockGate] ([Id], [Touch]) VALUES (1, 0);");
+        await ExecuteAsync(options, $@"
+            CREATE FUNCTION [{options.Schema}].[CheckBatch2DeadlockGate](@id NVARCHAR(128), @dispatchedAtUtc DATETIME2)
+            RETURNS BIT
+            AS
+            BEGIN
+                IF @id = N'row-100' AND @dispatchedAtUtc IS NOT NULL
+                BEGIN
+                    DECLARE @touch INT;
+                    SELECT @touch = [Touch] FROM [{options.Schema}].[DeadlockGate] WITH (UPDLOCK, ROWLOCK) WHERE [Id] = 1;
+                END
+                RETURN 1;
+            END;");
+        await ExecuteAsync(options, $@"
+            ALTER TABLE {FullTableName(options)}
+            ADD CONSTRAINT [CK_Batch2DeadlockGate] CHECK ([{options.Schema}].[CheckBatch2DeadlockGate]([Id], [DispatchedAtUtc]) = 1);");
+
+        var rows = Enumerable.Range(0, 150).Select(i => CreateRow($"row-{i:D3}", $"s-{i % 5}")).ToList();
+        await outbox.StoreBatchAsync(rows);
+        var claimed = await outbox.ClaimPendingAsync(150, "replica-1", TimeSpan.FromMinutes(1));
+        Assert.AreEqual(150, claimed.Count);
+
+        IReadOnlyCollection<string>? returnedIds = null;
+        await using (var helper = new SqlConnection(options.ConnectionString))
+        {
+            await helper.OpenAsync();
+            await SetSessionDeadlockPriorityAsync(helper, "HIGH");
+            var helperSpid = await GetSpidAsync(helper);
+            await using var tx = (SqlTransaction)await helper.BeginTransactionAsync();
+            await LockDeadlockGateAsync(options, helper, tx);
+
+            // Synchronous caller using a default TransactionScope (no TransactionScopeAsyncFlowOption.Enabled).
+            // After Batch 1 awaits on the enlisted connection, the Batch 2 continuation runs on a
+            // thread-pool thread where Transaction.Current is null; the store must still remember
+            // it started inside an ambient transaction and never retry Batch 2 on a new connection.
+            var writerTask = Task.Run(() =>
+            {
+                using var scope = new TransactionScope();
+                returnedIds = outbox.MarkClaimedAsDispatchedAsync("replica-1", rows.Select(r => r.Id)).GetAwaiter().GetResult();
+                scope.Complete();
+            });
+
+            await WaitForSessionBlockedByHelperAsync(options.ConnectionString, helperSpid, writerTask);
+            await TriggerTableDeadlockAndRollbackAsync(options, helper, tx);
+
+            var ex = await Assert.ThrowsExactlyAsync<SqlException>(() => writerTask);
+            Assert.AreEqual(SqlServerOutbox.SqlDeadlockErrorNumber, ex.Number, "Batch 2 deadlock inside a synchronous TransactionScope must surface 1205.");
+        }
+
+        Assert.IsNull(returnedIds, "No ids may be returned when the multi-batch call fails with 1205.");
+        Assert.AreEqual(150L, await outbox.GetPendingCountAsync(), "Neither Batch 1 nor a retried Batch 2 may commit outside the rolled-back TransactionScope.");
+        Assert.IsFalse(
+            logger.Entries.Any(entry => entry.Level == LogLevel.Debug && entry.Message.Contains("retrying", StringComparison.OrdinalIgnoreCase)),
+            "No deadlock retry may be attempted inside a caller's TransactionScope.");
+    }
+
+    [TestMethod]
     public async Task ClaimPendingAsync_applock_deadlock_minus_three_rolls_back_and_throws_while_timeout_minus_one_returns_empty()
     {
         var options = CreateOptions();
@@ -552,7 +715,8 @@ public sealed class SqlServerOutboxDeadlockTests
 
             var ex = await Assert.ThrowsExactlyAsync<SqlException>(() => claimTask);
             Assert.AreEqual(SqlServerOutbox.AppLockDeadlockErrorNumber, ex.Number, "sp_getapplock -3 must throw 51001 instead of returning empty.");
-            Assert.IsTrue(SqlServerOutbox.IsDeadlock(ex), "The 51001 applock-deadlock error must be classified as a deadlock.");
+            Assert.IsFalse(SqlServerOutbox.IsDeadlock(ex), "51001 must not be treated as a deadlock outside ClaimPendingAsync.");
+            Assert.IsTrue(SqlServerOutbox.IsDeadlock(ex, includeAppLockDeadlock: true), "The 51001 applock-deadlock error must be classified as a deadlock for ClaimPendingAsync.");
         }
 
         // Directly after a failed claim (throwing 51001), the reused pooled connection must be NORMAL (0).
@@ -564,18 +728,58 @@ public sealed class SqlServerOutboxDeadlockTests
     }
 
     [TestMethod]
-    public async Task IsDeadlock_detects_1205_and_applock_deadlock_across_errors_and_inner_exceptions()
+    public async Task Non_claim_operations_do_not_retry_custom_error_51001()
+    {
+        var options = CreateOptions();
+        var logger = new RecordingLogger<SqlServerOutbox>();
+        var outbox = new SqlServerOutbox(options, logger);
+        await outbox.EnsureTableExistsAsync();
+        await outbox.StoreAsync(CreateRow("custom-51001", "s-1"));
+        _ = await outbox.ClaimPendingAsync(10, "replica-1", TimeSpan.FromMinutes(1));
+
+        await ExecuteAsync(options, $@"
+            CREATE SEQUENCE [{options.Schema}].[WriterTriggerCount] AS BIGINT START WITH 1 INCREMENT BY 1;");
+        await ExecuteAsync(options, $@"
+            CREATE TRIGGER [{options.Schema}].[TR_Custom51001] ON {FullTableName(options)} AFTER UPDATE AS
+            BEGIN
+                SET NOCOUNT ON;
+                DECLARE @c BIGINT = NEXT VALUE FOR [{options.Schema}].[WriterTriggerCount];
+                THROW 51001, 'Custom application error 51001.', 1;
+            END;");
+
+        var ex = await Assert.ThrowsExactlyAsync<SqlException>(() =>
+            outbox.RecordDispatchFailureAsync("custom-51001", "replica-1", "boom", TimeSpan.Zero, park: true));
+
+        Assert.AreEqual(SqlServerOutbox.AppLockDeadlockErrorNumber, ex.Number);
+        Assert.AreEqual(1L, await ReadTriggerCounterAsync(options), "Another program's 51001 must propagate after one attempt with zero retries.");
+        Assert.IsFalse(
+            logger.Entries.Any(entry => entry.Level == LogLevel.Debug && entry.Message.Contains("retrying", StringComparison.OrdinalIgnoreCase)),
+            "Non-claim operations must not log or attempt a deadlock retry on 51001.");
+    }
+
+    [TestMethod]
+    public async Task IsDeadlock_detects_1205_and_claim_only_applock_deadlock_and_describes_cause()
     {
         Assert.IsTrue(SqlServerOutbox.IsDeadlock(CreateSqlException(1205)));
         Assert.IsTrue(SqlServerOutbox.IsDeadlock(CreateSqlException(50000, 1205)));
         Assert.IsTrue(SqlServerOutbox.IsDeadlock(new InvalidOperationException("outer", CreateSqlException(50000, 1205))));
-        Assert.IsTrue(SqlServerOutbox.IsDeadlock(CreateSqlException(SqlServerOutbox.AppLockDeadlockErrorNumber)));
-        Assert.IsTrue(SqlServerOutbox.IsDeadlock(new InvalidOperationException("outer", CreateSqlException(SqlServerOutbox.AppLockDeadlockErrorNumber))));
+
+        // 51001 counts as a deadlock ONLY when includeAppLockDeadlock is true (ClaimPendingAsync).
+        Assert.IsFalse(SqlServerOutbox.IsDeadlock(CreateSqlException(SqlServerOutbox.AppLockDeadlockErrorNumber)));
+        Assert.IsFalse(SqlServerOutbox.IsDeadlock(new InvalidOperationException("outer", CreateSqlException(SqlServerOutbox.AppLockDeadlockErrorNumber))));
+        Assert.IsTrue(SqlServerOutbox.IsDeadlock(CreateSqlException(SqlServerOutbox.AppLockDeadlockErrorNumber), includeAppLockDeadlock: true));
+        Assert.IsTrue(SqlServerOutbox.IsDeadlock(CreateSqlException(50000, SqlServerOutbox.AppLockDeadlockErrorNumber), includeAppLockDeadlock: true));
+        Assert.IsTrue(SqlServerOutbox.IsDeadlock(new InvalidOperationException("outer", CreateSqlException(SqlServerOutbox.AppLockDeadlockErrorNumber)), includeAppLockDeadlock: true));
+
         Assert.IsFalse(SqlServerOutbox.IsDeadlock(CreateSqlException(2627)));
         Assert.IsFalse(SqlServerOutbox.IsDeadlock(new TimeoutException("not sql")));
 
-        // Verify the production IsDeadlock classifier drives retries on secondary SqlError 1205 and 51001.
+        Assert.AreEqual("SQL error 1205", SqlServerOutbox.DescribeDeadlockCause(CreateSqlException(50000, 1205), includeAppLockDeadlock: true));
+        Assert.AreEqual("claim application lock -3 (51001)", SqlServerOutbox.DescribeDeadlockCause(CreateSqlException(SqlServerOutbox.AppLockDeadlockErrorNumber), includeAppLockDeadlock: true));
+
+        // Verify the claim classifier retries secondary SqlError 1205 and 51001 with accurate causes.
         var attempts = 0;
+        var causes = new List<string>();
         var result = await SqlServerOutbox.ExecuteWithDeadlockRetryAsync(
             _ =>
             {
@@ -586,13 +790,30 @@ public sealed class SqlServerOutboxDeadlockTests
                     throw CreateSqlException(SqlServerOutbox.AppLockDeadlockErrorNumber);
                 return Task.FromResult(42);
             },
-            SqlServerOutbox.IsDeadlock,
-            onRetry: null,
+            ex => SqlServerOutbox.IsDeadlock(ex, includeAppLockDeadlock: true),
+            onRetry: (ex, _, _) => causes.Add(SqlServerOutbox.DescribeDeadlockCause(ex, includeAppLockDeadlock: true)),
             delayAsync: (_, _) => Task.CompletedTask,
             CancellationToken.None);
 
         Assert.AreEqual(42, result);
         Assert.AreEqual(3, attempts);
+        CollectionAssert.AreEqual(new[] { "SQL error 1205", "claim application lock -3 (51001)" }, causes);
+
+        // Verify the default (non-claim) classifier does NOT retry 51001.
+        var nonClaimAttempts = 0;
+        var customEx = await Assert.ThrowsExactlyAsync<SqlException>(() =>
+            SqlServerOutbox.ExecuteWithDeadlockRetryAsync<int>(
+                _ =>
+                {
+                    nonClaimAttempts++;
+                    throw CreateSqlException(SqlServerOutbox.AppLockDeadlockErrorNumber);
+                },
+                ex => SqlServerOutbox.IsDeadlock(ex),
+                onRetry: null,
+                delayAsync: (_, _) => Task.CompletedTask,
+                CancellationToken.None));
+        Assert.AreEqual(SqlServerOutbox.AppLockDeadlockErrorNumber, customEx.Number);
+        Assert.AreEqual(1, nonClaimAttempts);
 
         // Verify Transaction.Current disables retries in ExecuteWithDeadlockRetryAsync.
         var ambientAttempts = 0;
@@ -605,7 +826,7 @@ public sealed class SqlServerOutboxDeadlockTests
                         ambientAttempts++;
                         throw CreateSqlException(1205);
                     },
-                    SqlServerOutbox.IsDeadlock,
+                    ex => SqlServerOutbox.IsDeadlock(ex),
                     onRetry: null,
                     delayAsync: (_, _) => Task.CompletedTask,
                     CancellationToken.None));
@@ -630,7 +851,7 @@ public sealed class SqlServerOutboxDeadlockTests
                     throw new InvalidOperationException($"deadlock-{attempts}");
                 },
                 static e => e is InvalidOperationException,
-                (attempt, delayMs) => retriesLogged.Add((attempt, delayMs)),
+                (_, attempt, delayMs) => retriesLogged.Add((attempt, delayMs)),
                 (delayMs, _) =>
                 {
                     delaysRequested.Add(delayMs);
@@ -669,22 +890,53 @@ public sealed class SqlServerOutboxDeadlockTests
     [TestMethod]
     public async Task Deadlock_retry_helper_respects_cancellation_during_backoff()
     {
-        using var cts = new CancellationTokenSource();
-        var attempts = 0;
+        // Case 1: cancelled right before real Task.Delay starts.
+        using (var cts = new CancellationTokenSource())
+        {
+            var attempts = 0;
 
-        await Assert.ThrowsExactlyAsync<TaskCanceledException>(() =>
-            SqlServerOutbox.ExecuteWithDeadlockRetryAsync<int>(
+            await Assert.ThrowsExactlyAsync<TaskCanceledException>(() =>
+                SqlServerOutbox.ExecuteWithDeadlockRetryAsync<int>(
+                    _ =>
+                    {
+                        attempts++;
+                        throw new InvalidOperationException("deadlock");
+                    },
+                    static e => e is InvalidOperationException,
+                    onRetry: (_, _, _) => cts.Cancel(),
+                    delayAsync: null,
+                    cts.Token));
+
+            Assert.AreEqual(1, attempts, "A cancelled token must stop waiting before the next retry attempt.");
+        }
+
+        // Case 2: cancelled while actively waiting inside the backoff delay.
+        using (var cts = new CancellationTokenSource())
+        {
+            var attempts = 0;
+            var enteredDelay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var retryTask = SqlServerOutbox.ExecuteWithDeadlockRetryAsync<int>(
                 _ =>
                 {
                     attempts++;
                     throw new InvalidOperationException("deadlock");
                 },
                 static e => e is InvalidOperationException,
-                onRetry: (_, _) => cts.Cancel(),
-                delayAsync: null,
-                cts.Token));
+                onRetry: null,
+                delayAsync: (_, ct) =>
+                {
+                    enteredDelay.TrySetResult();
+                    return Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                },
+                cts.Token);
 
-        Assert.AreEqual(1, attempts, "A cancelled token must stop waiting before the next retry attempt.");
+            await enteredDelay.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await cts.CancelAsync();
+
+            await Assert.ThrowsExactlyAsync<TaskCanceledException>(() => retryTask);
+            Assert.AreEqual(1, attempts, "Cancelling during the backoff wait must not start attempt 2.");
+        }
     }
 
     private static async Task AssertClaimSurvivesDeadlockAsync(SqlServerOutboxOptions options)
@@ -737,10 +989,15 @@ public sealed class SqlServerOutboxDeadlockTests
         Assert.AreEqual(0, (await outbox.ClaimPendingAsync(10, "replica-2", TimeSpan.FromMinutes(1))).Count);
         Assert.IsTrue(
             logger.Entries.Any(entry => entry.Level == LogLevel.Debug
-                && entry.Message.Contains("1205", StringComparison.Ordinal)
+                && entry.Message.Contains("SQL error 1205", StringComparison.Ordinal)
                 && entry.Message.Contains(nameof(SqlServerOutbox.ClaimPendingAsync), StringComparison.Ordinal)),
-            "A retried deadlock must be logged at Debug level.");
+            "A retried deadlock must be logged at Debug level with SQL error 1205 as the cause.");
     }
+
+    private static bool IsSqlClientUserCancellation(SqlException ex) =>
+        ex.Number == 0
+        && ex.Errors.Count > 0
+        && ex.Errors.Cast<SqlError>().All(e => e.Number == 0);
 
     private static async Task InstallWriterDeadlockTriggerAsync(SqlServerOutboxOptions options, string targetIdCondition)
     {
@@ -982,7 +1239,7 @@ public sealed class SqlServerOutboxDeadlockTests
             culture: null)!;
     }
 
-    private sealed class RecordingLogger<T> : ILogger<T>
+    private sealed class RecordingLogger<T>(Action<LogLevel, string>? onLog = null) : ILogger<T>
     {
         public List<(LogLevel Level, string Message)> Entries { get; } = new();
 
@@ -993,10 +1250,13 @@ public sealed class SqlServerOutboxDeadlockTests
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
+            var message = formatter(state, exception);
             lock (Entries)
             {
-                Entries.Add((logLevel, formatter(state, exception)));
+                Entries.Add((logLevel, message));
             }
+
+            onLog?.Invoke(logLevel, message);
         }
     }
 }
