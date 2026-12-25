@@ -1,0 +1,44 @@
+# Test service containers for solution-tests in .github/workflows/dotnet.yml.
+# Started in the background right after checkout by .github/scripts/test-containers.sh
+# so image pulls and container boot overlap with restore and build.
+services:
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:3.35.0
+    ports:
+      - "10002:10002"
+
+  # SQL Server service container for the SQL Server message store and outbox suites.
+  # Tests skip themselves when NIMBUS_SQL_TEST_CONNECTION is unset, so this only
+  # adds runtime cost when the SQL provider needs real coverage in CI.
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "YourStrong@Passw0rd"
+    ports:
+      - "1433:1433"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P YourStrong@Passw0rd -No -Q 'SELECT 1' || /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P YourStrong@Passw0rd -Q 'SELECT 1'"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # Cosmos DB emulator (vNext) for the Cosmos message store conformance suite.
+  # Unlike SQL, this one is NOT optional: NIMBUS_COSMOS_TEST_REQUIRED in dotnet.yml turns a
+  # missing/unreachable emulator into a failing run instead of a silently skipped
+  # suite, so a green build actually means the Cosmos provider conforms.
+  # Pinned by digest: the vnext-latest image published between 2026-11-19 and 2026-11-20
+  # (sha256:09dcd04e…) answers some requests with 500 PostgresError, failing Cosmos tests
+  # on stale-revision writes, fencing, concurrency and TTL on every branch. This digest is
+  # the last vnext-latest that passed. Move it forward deliberately, after the suite passes
+  # on the new image.
+  cosmos:
+    image: mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator@sha256:db53613dae19d0a3d5ad50688d14aa6e957af082dafea56b52e1bd3a6b3f1406
+    environment:
+      PROTOCOL: "https"
+    ports:
+      - "8081:8081"
+      - "8080:8080"
