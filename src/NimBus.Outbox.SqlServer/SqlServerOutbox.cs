@@ -8,6 +8,7 @@ using System.Data;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Transactions;
 
 namespace NimBus.Outbox.SqlServer;
 
@@ -459,32 +460,45 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
     {
         await EnsureInitializedAsync(cancellationToken);
 
-        // Use a batched approach with parameterized IN clause; each batch retries a 1205 on its own.
+        // Use a batched approach with parameterized IN clause; reuse one connection across
+        // batches and reopen only if a batch is chosen as a deadlock victim.
         var idList = new List<string>(ids);
-        for (int i = 0; i < idList.Count; i += 100)
+        if (idList.Count == 0)
+            return;
+
+        SqlConnection? connection = null;
+        try
         {
-            var batch = idList.GetRange(i, Math.Min(100, idList.Count - i));
-            await ExecuteWithDeadlockRetryAsync(
-                nameof(MarkAsDispatchedAsync),
-                async ct =>
-                {
-                    await using var connection = new SqlConnection(_options.ConnectionString);
-                    await connection.OpenAsync(ct);
-
-                    var paramNames = new string[batch.Count];
-                    var sql = $"UPDATE {_options.FullTableName} SET [DispatchedAtUtc] = SYSUTCDATETIME() WHERE [DispatchedAtUtc] IS NULL AND [Id] IN (";
-
-                    await using var command = new SqlCommand { Connection = connection };
-                    for (int j = 0; j < batch.Count; j++)
+            for (int i = 0; i < idList.Count; i += 100)
+            {
+                var batch = idList.GetRange(i, Math.Min(100, idList.Count - i));
+                await ExecuteWithDeadlockRetryAsync(
+                    nameof(MarkAsDispatchedAsync),
+                    async ct =>
                     {
-                        paramNames[j] = $"@Id{j}";
-                        command.Parameters.AddWithValue(paramNames[j], batch[j]);
-                    }
+                        connection = await EnsureOpenConnectionAsync(connection, ct);
 
-                    command.CommandText = sql + string.Join(", ", paramNames) + ")";
-                    await command.ExecuteNonQueryAsync(ct);
-                },
-                cancellationToken);
+                        var paramNames = new string[batch.Count];
+                        var sql = $"UPDATE {_options.FullTableName} SET [DispatchedAtUtc] = SYSUTCDATETIME() WHERE [DispatchedAtUtc] IS NULL AND [Id] IN (";
+
+                        await using var command = new SqlCommand { Connection = connection };
+                        for (int j = 0; j < batch.Count; j++)
+                        {
+                            paramNames[j] = $"@Id{j}";
+                            command.Parameters.AddWithValue(paramNames[j], batch[j]);
+                        }
+
+                        command.CommandText = sql + string.Join(", ", paramNames) + ")";
+                        await command.ExecuteNonQueryAsync(ct);
+                    },
+                    cancellationToken,
+                    onBeforeRetry: () => connection = ResetConnection(connection));
+            }
+        }
+        finally
+        {
+            if (connection is not null)
+                await connection.DisposeAsync();
         }
     }
 
@@ -561,6 +575,14 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
                     @LockMode = 'Exclusive',
                     @LockOwner = 'Transaction',
                     @LockTimeout = @LockTimeoutMs;
+
+                IF @LockResult = -3
+                BEGIN
+                    IF @@TRANCOUNT > 0
+                        ROLLBACK TRANSACTION;
+                    SET DEADLOCK_PRIORITY NORMAL;
+                    THROW {AppLockDeadlockErrorNumber}, 'SQL Server outbox claim application lock was chosen as a deadlock victim.', 1;
+                END;
 
                 IF @LockResult >= 0
                 BEGIN
@@ -655,44 +677,53 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
             return checkpointed;
 
         await EnsureInitializedAsync(cancellationToken);
-        for (var offset = 0; offset < idList.Count; offset += 100)
+        SqlConnection? connection = null;
+        try
         {
-            var batchOffset = offset;
-            var count = Math.Min(100, idList.Count - batchOffset);
-            var batchIds = await ExecuteWithDeadlockRetryAsync(
-                nameof(MarkClaimedAsDispatchedAsync),
-                async ct =>
-                {
-                    var idsInBatch = new List<string>(count);
-                    await using var connection = new SqlConnection(_options.ConnectionString);
-                    await connection.OpenAsync(ct);
-                    await using var command = new SqlCommand { Connection = connection };
-                    var paramNames = new string[count];
-                    for (var i = 0; i < count; i++)
+            for (var offset = 0; offset < idList.Count; offset += 100)
+            {
+                var batchOffset = offset;
+                var count = Math.Min(100, idList.Count - batchOffset);
+                var batchIds = await ExecuteWithDeadlockRetryAsync(
+                    nameof(MarkClaimedAsDispatchedAsync),
+                    async ct =>
                     {
-                        paramNames[i] = $"@Id{i.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
-                        command.Parameters.Add(paramNames[i], SqlDbType.NVarChar, 128).Value = idList[batchOffset + i];
-                    }
+                        connection = await EnsureOpenConnectionAsync(connection, ct);
+                        var idsInBatch = new List<string>(count);
+                        await using var command = new SqlCommand { Connection = connection };
+                        var paramNames = new string[count];
+                        for (var i = 0; i < count; i++)
+                        {
+                            paramNames[i] = $"@Id{i.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+                            command.Parameters.Add(paramNames[i], SqlDbType.NVarChar, 128).Value = idList[batchOffset + i];
+                        }
 
-                    command.Parameters.Add("@ClaimedBy", SqlDbType.NVarChar, 256).Value = claimantId;
-                    // ISNULL keeps the original timestamp when the same claimant repeats the checkpoint.
-                    command.CommandText = $@"
+                        command.Parameters.Add("@ClaimedBy", SqlDbType.NVarChar, 256).Value = claimantId;
+                        // ISNULL keeps the original timestamp when the same claimant repeats the checkpoint.
+                        command.CommandText = $@"
                 UPDATE {_options.FullTableName}
                 SET [DispatchedAtUtc] = ISNULL([DispatchedAtUtc], SYSUTCDATETIME()),
                     [LeaseUntilUtc] = NULL
                 OUTPUT inserted.[Id]
                 WHERE [ClaimedBy] = @ClaimedBy
                   AND [Id] IN ({string.Join(", ", paramNames)});";
-                    await using var reader = await command.ExecuteReaderAsync(ct);
-                    while (await reader.ReadAsync(ct))
-                    {
-                        idsInBatch.Add(reader.GetString(0));
-                    }
+                        await using var reader = await command.ExecuteReaderAsync(ct);
+                        while (await reader.ReadAsync(ct))
+                        {
+                            idsInBatch.Add(reader.GetString(0));
+                        }
 
-                    return idsInBatch;
-                },
-                cancellationToken);
-            checkpointed.AddRange(batchIds);
+                        return idsInBatch;
+                    },
+                    cancellationToken,
+                    onBeforeRetry: () => connection = ResetConnection(connection));
+                checkpointed.AddRange(batchIds);
+            }
+        }
+        finally
+        {
+            if (connection is not null)
+                await connection.DisposeAsync();
         }
 
         return checkpointed;
@@ -757,34 +788,43 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
             return;
 
         await EnsureInitializedAsync(cancellationToken);
-        for (var offset = 0; offset < idList.Count; offset += 100)
+        SqlConnection? connection = null;
+        try
         {
-            var batchOffset = offset;
-            var count = Math.Min(100, idList.Count - batchOffset);
-            await ExecuteWithDeadlockRetryAsync(
-                nameof(ReleaseClaimsAsync),
-                async ct =>
-                {
-                    await using var connection = new SqlConnection(_options.ConnectionString);
-                    await connection.OpenAsync(ct);
-                    await using var command = new SqlCommand { Connection = connection };
-                    var paramNames = new string[count];
-                    for (var i = 0; i < count; i++)
+            for (var offset = 0; offset < idList.Count; offset += 100)
+            {
+                var batchOffset = offset;
+                var count = Math.Min(100, idList.Count - batchOffset);
+                await ExecuteWithDeadlockRetryAsync(
+                    nameof(ReleaseClaimsAsync),
+                    async ct =>
                     {
-                        paramNames[i] = $"@Id{i.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
-                        command.Parameters.Add(paramNames[i], SqlDbType.NVarChar, 128).Value = idList[batchOffset + i];
-                    }
+                        connection = await EnsureOpenConnectionAsync(connection, ct);
+                        await using var command = new SqlCommand { Connection = connection };
+                        var paramNames = new string[count];
+                        for (var i = 0; i < count; i++)
+                        {
+                            paramNames[i] = $"@Id{i.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+                            command.Parameters.Add(paramNames[i], SqlDbType.NVarChar, 128).Value = idList[batchOffset + i];
+                        }
 
-                    command.Parameters.Add("@ClaimedBy", SqlDbType.NVarChar, 256).Value = claimantId;
-                    command.CommandText = $@"
+                        command.Parameters.Add("@ClaimedBy", SqlDbType.NVarChar, 256).Value = claimantId;
+                        command.CommandText = $@"
                 UPDATE {_options.FullTableName}
                 SET [LeaseUntilUtc] = NULL
                 WHERE [ClaimedBy] = @ClaimedBy
                   AND [DispatchedAtUtc] IS NULL
                   AND [Id] IN ({string.Join(", ", paramNames)});";
-                    await command.ExecuteNonQueryAsync(ct);
-                },
-                cancellationToken);
+                        await command.ExecuteNonQueryAsync(ct);
+                    },
+                    cancellationToken,
+                    onBeforeRetry: () => connection = ResetConnection(connection));
+            }
+        }
+        finally
+        {
+            if (connection is not null)
+                await connection.DisposeAsync();
         }
     }
 
@@ -829,37 +869,91 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
     }
 
     internal const int SqlDeadlockErrorNumber = 1205;
+    internal const int AppLockDeadlockErrorNumber = 51001;
     internal const int MaxDeadlockRetries = 3;
+
+    internal static bool IsDeadlock(Exception exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is SqlException sqlEx)
+            {
+                if (IsDeadlockErrorNumber(sqlEx.Number))
+                    return true;
+
+                foreach (SqlError error in sqlEx.Errors)
+                {
+                    if (IsDeadlockErrorNumber(error.Number))
+                        return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsDeadlockErrorNumber(int number) =>
+        number is SqlDeadlockErrorNumber or AppLockDeadlockErrorNumber;
+
+    private async Task<SqlConnection> EnsureOpenConnectionAsync(SqlConnection? connection, CancellationToken cancellationToken)
+    {
+        if (connection is not null && connection.State == ConnectionState.Open)
+            return connection;
+
+        if (connection is not null)
+            await connection.DisposeAsync();
+
+        var fresh = new SqlConnection(_options.ConnectionString);
+        await fresh.OpenAsync(cancellationToken);
+        return fresh;
+    }
+
+    private static SqlConnection? ResetConnection(SqlConnection? connection)
+    {
+        connection?.Dispose();
+        return null;
+    }
 
     private Task<T> ExecuteWithDeadlockRetryAsync<T>(
         string operationName,
         Func<CancellationToken, Task<T>> operation,
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken,
+        Action? onBeforeRetry = null) =>
         ExecuteWithDeadlockRetryAsync(
             operation,
-            static ex => ex is SqlException sqlEx && sqlEx.Number == SqlDeadlockErrorNumber,
-            (attempt, delayMs) => LogOutboxDeadlockRetry(_logger, operationName, _options.FullTableName, attempt, MaxDeadlockRetries, delayMs),
+            IsDeadlock,
+            (attempt, delayMs) =>
+            {
+                onBeforeRetry?.Invoke();
+                LogOutboxDeadlockRetry(_logger, operationName, _options.FullTableName, attempt, MaxDeadlockRetries, delayMs);
+            },
             delayAsync: null,
             cancellationToken);
 
     private async Task ExecuteWithDeadlockRetryAsync(
         string operationName,
         Func<CancellationToken, Task> operation,
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken,
+        Action? onBeforeRetry = null) =>
         await ExecuteWithDeadlockRetryAsync(
             async ct =>
             {
                 await operation(ct);
                 return true;
             },
-            static ex => ex is SqlException sqlEx && sqlEx.Number == SqlDeadlockErrorNumber,
-            (attempt, delayMs) => LogOutboxDeadlockRetry(_logger, operationName, _options.FullTableName, attempt, MaxDeadlockRetries, delayMs),
+            IsDeadlock,
+            (attempt, delayMs) =>
+            {
+                onBeforeRetry?.Invoke();
+                LogOutboxDeadlockRetry(_logger, operationName, _options.FullTableName, attempt, MaxDeadlockRetries, delayMs);
+            },
             delayAsync: null,
             cancellationToken);
 
     // Each retried operation owns its own connection and executes a single transaction that SQL
-    // Server rolled back completely when choosing it as the deadlock victim. Never use this helper
-    // on a caller-owned connection or ambient transaction.
+    // Server rolled back completely when choosing it as the deadlock victim. When an ambient
+    // System.Transactions transaction is active, the connection enlists in the caller's
+    // transaction so retries are disabled and the original exception propagates.
     internal static async Task<T> ExecuteWithDeadlockRetryAsync<T>(
         Func<CancellationToken, Task<T>> operation,
         Func<Exception, bool> isDeadlock,
@@ -867,13 +961,14 @@ public partial class SqlServerOutbox : IOutbox, IOutboxCleanup, IOutboxMetricsQu
         Func<int, CancellationToken, Task>? delayAsync,
         CancellationToken cancellationToken)
     {
+        var maxRetries = Transaction.Current is null ? MaxDeadlockRetries : 0;
         for (var attempt = 0; ; attempt++)
         {
             try
             {
                 return await operation(cancellationToken);
             }
-            catch (Exception ex) when (attempt < MaxDeadlockRetries && isDeadlock(ex))
+            catch (Exception ex) when (attempt < maxRetries && isDeadlock(ex))
             {
                 var nextAttempt = attempt + 1;
                 var delayMs = Random.Shared.Next(15, 65) * nextAttempt;

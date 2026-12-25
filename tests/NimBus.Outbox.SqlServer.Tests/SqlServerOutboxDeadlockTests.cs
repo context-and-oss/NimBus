@@ -3,8 +3,10 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Transactions;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -94,7 +96,8 @@ public sealed class SqlServerOutboxDeadlockTests
             }
 
             var claimTask = Task.Run(() => outbox.ClaimPendingAsync(10, "replica-claim", TimeSpan.FromMinutes(1)));
-            await WaitForSessionBlockedByHelperHoldingAppLockAsync(options.ConnectionString, helperSpid);
+            var waitingPriority = await WaitForSessionBlockedByHelperHoldingAppLockAsync(options.ConnectionString, helperSpid);
+            Assert.AreEqual(-5, waitingPriority, "Waiting ClaimPendingAsync session must run at DEADLOCK_PRIORITY LOW (-5).");
 
             // Completing the cycle: helper asks for the claim app lock. Claim (LOW) must be the
             // victim, so helper must acquire the app lock without receiving 1205.
@@ -139,22 +142,100 @@ public sealed class SqlServerOutboxDeadlockTests
     }
 
     [TestMethod]
+    public async Task ClaimPendingAsync_respects_cancellation_while_waiting_and_does_not_leak_priority_to_pool()
+    {
+        var options = CreateOptions();
+        var pooledConnectionString = new SqlConnectionStringBuilder(options.ConnectionString)
+        {
+            Pooling = true,
+            MaxPoolSize = 1,
+        }.ConnectionString;
+        var pooledOptions = new SqlServerOutboxOptions
+        {
+            ConnectionString = pooledConnectionString,
+            Schema = options.Schema,
+            TableName = options.TableName,
+        };
+        var outbox = new SqlServerOutbox(pooledOptions);
+        await outbox.EnsureTableExistsAsync();
+        await outbox.StoreAsync(CreateRow("cancel-1", "s-1"));
+
+        using var cts = new CancellationTokenSource();
+        await using (var helper = new SqlConnection(options.ConnectionString))
+        {
+            await helper.OpenAsync();
+            var helperSpid = await GetSpidAsync(helper);
+            await using var tx = (SqlTransaction)await helper.BeginTransactionAsync();
+
+            await using (var holdTable = new SqlCommand(
+                $"SELECT TOP 0 1 FROM {FullTableName(options)} WITH (TABLOCKX, HOLDLOCK);",
+                helper,
+                tx))
+            {
+                await holdTable.ExecuteNonQueryAsync();
+            }
+
+            var claimTask = Task.Run(() => outbox.ClaimPendingAsync(10, "replica-cancel", TimeSpan.FromMinutes(1), cts.Token));
+            var waitingPriority = await WaitForSessionBlockedByHelperHoldingAppLockAsync(options.ConnectionString, helperSpid);
+            Assert.AreEqual(-5, waitingPriority, "Waiting ClaimPendingAsync session must run at DEADLOCK_PRIORITY LOW (-5).");
+
+            await cts.CancelAsync();
+            // SqlClient throws SqlException (Number 0, operation cancelled by user) or OperationCanceledException.
+            try
+            {
+                await claimTask;
+                Assert.Fail("Cancelled ClaimPendingAsync should have thrown.");
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (SqlException) when (cts.IsCancellationRequested)
+            {
+            }
+
+            await tx.RollbackAsync();
+        }
+
+        // Directly after a failed/cancelled claim, the reused pooled connection must be back at NORMAL (0).
+        await using (var reusedAfterFailed = new SqlConnection(pooledConnectionString))
+        {
+            await reusedAfterFailed.OpenAsync();
+            Assert.AreEqual(0, await GetDeadlockPriorityAsync(reusedAfterFailed), "Pooled connection must reset DEADLOCK_PRIORITY to NORMAL (0) directly after a failed claim.");
+        }
+    }
+
+    [TestMethod]
     public async Task MarkClaimedAsDispatchedAsync_retries_only_the_deadlocked_batch_and_returns_all_ids()
     {
         var options = CreateOptions();
-        var outbox = new SqlServerOutbox(options);
+        var logger = new RecordingLogger<SqlServerOutbox>();
+        var outbox = new SqlServerOutbox(options, logger);
         await outbox.EnsureTableExistsAsync();
 
-        // 150 rows span two 100-row checkpoint batches (0..99, then 100..149). Seed enough
-        // dispatched rows so SQL Server seeks the PK for each batch instead of scanning row-149
-        // during Batch 1. Helper locks row-149 first so Batch 1 commits untouched, Batch 2 locks
-        // row-100..row-148 and blocks on row-149, and Helper then requests row-100 to force a
-        // deterministic deadlock on Batch 2 alone.
+        // 150 rows span two 100-row checkpoint batches (0..99, then 100..149). A test-only
+        // ROWVERSION column detects any second write to Batch 1 (even though ISNULL keeps
+        // DispatchedAtUtc unchanged), and a CHECK constraint on Batch 2's row-100 acquires a lock
+        // on DeadlockGate after the UPDATE has locked OutboxMessages — forcing a 1205 in Batch 2
+        // regardless of the order SQL Server reads rows.
         await ExecuteAsync(options, $@"
-            ;WITH n AS (SELECT TOP (1500) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS rn FROM sys.all_objects a CROSS JOIN sys.all_objects b)
-            INSERT INTO {FullTableName(options)} ([Id], [MessageId], [SessionId], [Payload], [DispatchedAtUtc])
-            SELECT CONCAT(N'zz-done-', rn), CONCAT(N'zz-done-', rn), N'old', REPLICATE(N'p', 400), SYSUTCDATETIME() FROM n;
-            UPDATE STATISTICS {FullTableName(options)};");
+            ALTER TABLE {FullTableName(options)} ADD [TestVersion] ROWVERSION NOT NULL;
+            CREATE TABLE [{options.Schema}].[DeadlockGate] ([Id] INT NOT NULL PRIMARY KEY, [Touch] INT NOT NULL);
+            INSERT INTO [{options.Schema}].[DeadlockGate] ([Id], [Touch]) VALUES (1, 0);");
+        await ExecuteAsync(options, $@"
+            CREATE FUNCTION [{options.Schema}].[CheckBatch2DeadlockGate](@id NVARCHAR(128), @dispatchedAtUtc DATETIME2)
+            RETURNS BIT
+            AS
+            BEGIN
+                IF @id = N'row-100' AND @dispatchedAtUtc IS NOT NULL
+                BEGIN
+                    DECLARE @touch INT;
+                    SELECT @touch = [Touch] FROM [{options.Schema}].[DeadlockGate] WITH (UPDLOCK, ROWLOCK) WHERE [Id] = 1;
+                END
+                RETURN 1;
+            END;");
+        await ExecuteAsync(options, $@"
+            ALTER TABLE {FullTableName(options)}
+            ADD CONSTRAINT [CK_Batch2DeadlockGate] CHECK ([{options.Schema}].[CheckBatch2DeadlockGate]([Id], [DispatchedAtUtc]) = 1);");
 
         var rows = Enumerable.Range(0, 150).Select(i => CreateRow($"row-{i:D3}", $"s-{i % 5}")).ToList();
         await outbox.StoreBatchAsync(rows);
@@ -163,38 +244,26 @@ public sealed class SqlServerOutboxDeadlockTests
 
         IReadOnlyCollection<string> checkpointed;
         DateTime batch1DispatchedBeforeDeadlock;
+        byte[] batch1RowVersionBeforeDeadlock;
         await using (var helper = new SqlConnection(options.ConnectionString))
         {
             await helper.OpenAsync();
             await SetSessionDeadlockPriorityAsync(helper, "HIGH");
             var helperSpid = await GetSpidAsync(helper);
             await using var tx = (SqlTransaction)await helper.BeginTransactionAsync();
-
-            await using (var lockLast = new SqlCommand(
-                $"UPDATE {FullTableName(options)} SET [ClaimedBy] = [ClaimedBy] WHERE [Id] = N'row-149';",
-                helper,
-                tx))
-            {
-                await lockLast.ExecuteNonQueryAsync();
-            }
+            await LockDeadlockGateAsync(options, helper, tx);
 
             var writerTask = Task.Run(() => outbox.MarkClaimedAsDispatchedAsync("replica-1", rows.Select(r => r.Id)));
             await WaitForSessionBlockedByHelperAsync(options.ConnectionString, helperSpid, writerTask);
 
-            // Batch 1 has already committed before Batch 2 blocked on row-149; capture its timestamp.
+            // Batch 1 has already committed before Batch 2 blocked on DeadlockGate; capture both
+            // its timestamp and its ROWVERSION.
             batch1DispatchedBeforeDeadlock = await ReadDispatchedAtUtcAsync(options, "row-000");
+            batch1RowVersionBeforeDeadlock = await ReadRowVersionAsync(options, "row-000");
 
-            // Complete the PK lock cycle: Helper holds row-149 (X) and asks for row-100 (U),
-            // which Batch 2 holds (X) while waiting for row-149.
-            await using (var lockFirstOfBatch2 = new SqlCommand(
-                $"SELECT [Id] FROM {FullTableName(options)} WITH (UPDLOCK, ROWLOCK) WHERE [Id] = N'row-100';",
-                helper,
-                tx))
-            {
-                await lockFirstOfBatch2.ExecuteNonQueryAsync();
-            }
-
-            await tx.RollbackAsync();
+            // Helper holds DeadlockGate (X) and requests TABLOCKX on OutboxMessages, which Batch 2
+            // holds (IX/X) while waiting on DeadlockGate: order-independent 1205 in Batch 2.
+            await TriggerTableDeadlockAndRollbackAsync(options, helper, tx);
             checkpointed = await writerTask;
         }
 
@@ -205,6 +274,15 @@ public sealed class SqlServerOutboxDeadlockTests
             batch1DispatchedBeforeDeadlock,
             await ReadDispatchedAtUtcAsync(options, "row-000"),
             "Batch 1 must stay committed with its original timestamp while only Batch 2 retries.");
+        CollectionAssert.AreEqual(
+            batch1RowVersionBeforeDeadlock,
+            await ReadRowVersionAsync(options, "row-000"),
+            "Batch 1 rowversion must not change, proving Batch 1 was not written twice.");
+        Assert.IsTrue(
+            logger.Entries.Any(entry => entry.Level == LogLevel.Debug
+                && entry.Message.Contains("1205", StringComparison.Ordinal)
+                && entry.Message.Contains(nameof(SqlServerOutbox.MarkClaimedAsDispatchedAsync), StringComparison.Ordinal)),
+            "Batch 2 must have deadlocked and retried.");
     }
 
     [TestMethod]
@@ -350,6 +428,191 @@ public sealed class SqlServerOutboxDeadlockTests
 
         Assert.AreEqual(0L, await outbox.GetPendingCountAsync());
         Assert.AreEqual(4L, await ReadTriggerCounterAsync(options));
+    }
+
+    [TestMethod]
+    public async Task Ambient_TransactionScope_does_not_retry_and_propagates_original_1205()
+    {
+        var options = CreateOptions();
+        var outbox = new SqlServerOutbox(options);
+        await outbox.EnsureTableExistsAsync();
+        await outbox.StoreAsync(CreateRow("scope-1", "s-1"));
+        _ = await outbox.ClaimPendingAsync(10, "replica-1", TimeSpan.FromMinutes(1));
+
+        await InstallWriterDeadlockTriggerAsync(options, targetIdCondition: "[Id] = N'scope-1'");
+
+        await using (var helper = new SqlConnection(options.ConnectionString))
+        {
+            await helper.OpenAsync();
+            await SetSessionDeadlockPriorityAsync(helper, "HIGH");
+            var helperSpid = await GetSpidAsync(helper);
+            await using var tx = (SqlTransaction)await helper.BeginTransactionAsync();
+            await LockDeadlockGateAsync(options, helper, tx);
+
+            var writerTask = Task.Run(async () =>
+            {
+                using var scope = new TransactionScope(TransactionScopeAsyncFlowOption.Enabled);
+                await outbox.RecordDispatchFailureAsync("scope-1", "replica-1", "boom", TimeSpan.Zero, park: true);
+                scope.Complete();
+            });
+
+            await WaitForSessionBlockedByHelperAsync(options.ConnectionString, helperSpid, writerTask);
+            await TriggerTableDeadlockAndRollbackAsync(options, helper, tx);
+
+            var ex = await Assert.ThrowsExactlyAsync<SqlException>(() => writerTask);
+            Assert.AreEqual(SqlServerOutbox.SqlDeadlockErrorNumber, ex.Number, "The original SQL 1205 exception must propagate out of a TransactionScope.");
+        }
+
+        Assert.AreEqual(1L, await ReadTriggerCounterAsync(options), "Inside a caller TransactionScope, the operation must run once with zero retries.");
+    }
+
+    [TestMethod]
+    public async Task ClaimPendingAsync_applock_deadlock_minus_three_rolls_back_and_throws_while_timeout_minus_one_returns_empty()
+    {
+        var options = CreateOptions();
+        options.ClaimLockTimeout = TimeSpan.FromMilliseconds(150);
+        var pooledConnectionString = new SqlConnectionStringBuilder(options.ConnectionString)
+        {
+            Pooling = true,
+            MaxPoolSize = 1,
+        }.ConnectionString;
+        var pooledOptions = new SqlServerOutboxOptions
+        {
+            ConnectionString = pooledConnectionString,
+            Schema = options.Schema,
+            TableName = options.TableName,
+            ClaimLockTimeout = options.ClaimLockTimeout,
+        };
+        var outbox = new SqlServerOutbox(pooledOptions);
+        await outbox.EnsureTableExistsAsync();
+        await outbox.StoreAsync(CreateRow("applock-1", "s-1"));
+        await ExecuteAsync(options, $@"
+            CREATE TABLE [{options.Schema}].[DeadlockGate] ([Id] INT NOT NULL PRIMARY KEY, [Touch] INT NOT NULL);
+            INSERT INTO [{options.Schema}].[DeadlockGate] ([Id], [Touch]) VALUES (1, 0);");
+
+        var claimLockResource = $"NimBus.Outbox.Claim/{options.Schema}.{options.TableName}";
+
+        // Part 1: -1 (timeout) stays an empty poll with no exception.
+        await using (var helper = new SqlConnection(options.ConnectionString))
+        {
+            await helper.OpenAsync();
+            await using var tx = (SqlTransaction)await helper.BeginTransactionAsync();
+            await AcquireAppLockAsync(helper, tx, claimLockResource);
+
+            var empty = await outbox.ClaimPendingAsync(10, "replica-timeout", TimeSpan.FromMinutes(1));
+            Assert.AreEqual(0, empty.Count, "sp_getapplock timeout (-1) must remain an empty poll.");
+
+            await tx.RollbackAsync();
+        }
+
+        // Part 2: -3 (deadlock victim on sp_getapplock) with the helper on the other side.
+        // The caller's TransactionScope holds DeadlockGate (X) before ClaimPendingAsync requests
+        // ClaimLockResource (which Helper holds at HIGH priority). Helper then asks for
+        // DeadlockGate -> sp_getapplock returns -3 -> ClaimPendingAsync rolls back and throws
+        // 51001 instead of silently returning empty.
+        pooledOptions.ClaimLockTimeout = TimeSpan.FromSeconds(15);
+        await using (var helper = new SqlConnection(options.ConnectionString))
+        {
+            await helper.OpenAsync();
+            await SetSessionDeadlockPriorityAsync(helper, "HIGH");
+            var helperSpid = await GetSpidAsync(helper);
+            await using var tx = (SqlTransaction)await helper.BeginTransactionAsync();
+            await AcquireAppLockAsync(helper, tx, claimLockResource);
+
+            var claimTask = Task.Run(async () =>
+            {
+                using var scope = new TransactionScope(TransactionScopeAsyncFlowOption.Enabled);
+                // Same connection string as outbox so both opens reuse one lightweight local
+                // transaction in the pool instead of promoting to a distributed transaction.
+                await using (var gateConn = new SqlConnection(pooledConnectionString))
+                {
+                    await gateConn.OpenAsync();
+                    await using var lockGate = new SqlCommand(
+                        $"UPDATE [{options.Schema}].[DeadlockGate] SET [Touch] = [Touch] + 1 WHERE [Id] = 1;",
+                        gateConn);
+                    await lockGate.ExecuteNonQueryAsync();
+                }
+
+                _ = await outbox.ClaimPendingAsync(10, "replica-applock-dl", TimeSpan.FromMinutes(1));
+                scope.Complete();
+            });
+
+            var waitingPriority = await WaitForSessionBlockedByHelperAsync(options.ConnectionString, helperSpid, claimTask);
+            Assert.AreEqual(-5, waitingPriority, "ClaimPendingAsync waiting on sp_getapplock must run at DEADLOCK_PRIORITY LOW (-5).");
+
+            await using (var requestGate = new SqlCommand(
+                $"SELECT [Touch] FROM [{options.Schema}].[DeadlockGate] WITH (UPDLOCK, ROWLOCK) WHERE [Id] = 1;",
+                helper,
+                tx))
+            {
+                await requestGate.ExecuteNonQueryAsync();
+            }
+
+            await tx.RollbackAsync();
+
+            var ex = await Assert.ThrowsExactlyAsync<SqlException>(() => claimTask);
+            Assert.AreEqual(SqlServerOutbox.AppLockDeadlockErrorNumber, ex.Number, "sp_getapplock -3 must throw 51001 instead of returning empty.");
+            Assert.IsTrue(SqlServerOutbox.IsDeadlock(ex), "The 51001 applock-deadlock error must be classified as a deadlock.");
+        }
+
+        // Directly after a failed claim (throwing 51001), the reused pooled connection must be NORMAL (0).
+        await using (var reused = new SqlConnection(pooledConnectionString))
+        {
+            await reused.OpenAsync();
+            Assert.AreEqual(0, await GetDeadlockPriorityAsync(reused), "Pooled connection must reset DEADLOCK_PRIORITY to NORMAL (0) directly after a failed claim.");
+        }
+    }
+
+    [TestMethod]
+    public async Task IsDeadlock_detects_1205_and_applock_deadlock_across_errors_and_inner_exceptions()
+    {
+        Assert.IsTrue(SqlServerOutbox.IsDeadlock(CreateSqlException(1205)));
+        Assert.IsTrue(SqlServerOutbox.IsDeadlock(CreateSqlException(50000, 1205)));
+        Assert.IsTrue(SqlServerOutbox.IsDeadlock(new InvalidOperationException("outer", CreateSqlException(50000, 1205))));
+        Assert.IsTrue(SqlServerOutbox.IsDeadlock(CreateSqlException(SqlServerOutbox.AppLockDeadlockErrorNumber)));
+        Assert.IsTrue(SqlServerOutbox.IsDeadlock(new InvalidOperationException("outer", CreateSqlException(SqlServerOutbox.AppLockDeadlockErrorNumber))));
+        Assert.IsFalse(SqlServerOutbox.IsDeadlock(CreateSqlException(2627)));
+        Assert.IsFalse(SqlServerOutbox.IsDeadlock(new TimeoutException("not sql")));
+
+        // Verify the production IsDeadlock classifier drives retries on secondary SqlError 1205 and 51001.
+        var attempts = 0;
+        var result = await SqlServerOutbox.ExecuteWithDeadlockRetryAsync(
+            _ =>
+            {
+                attempts++;
+                if (attempts == 1)
+                    throw CreateSqlException(50000, 1205);
+                if (attempts == 2)
+                    throw CreateSqlException(SqlServerOutbox.AppLockDeadlockErrorNumber);
+                return Task.FromResult(42);
+            },
+            SqlServerOutbox.IsDeadlock,
+            onRetry: null,
+            delayAsync: (_, _) => Task.CompletedTask,
+            CancellationToken.None);
+
+        Assert.AreEqual(42, result);
+        Assert.AreEqual(3, attempts);
+
+        // Verify Transaction.Current disables retries in ExecuteWithDeadlockRetryAsync.
+        var ambientAttempts = 0;
+        using (new TransactionScope(TransactionScopeAsyncFlowOption.Enabled))
+        {
+            var ex = await Assert.ThrowsExactlyAsync<SqlException>(() =>
+                SqlServerOutbox.ExecuteWithDeadlockRetryAsync<int>(
+                    _ =>
+                    {
+                        ambientAttempts++;
+                        throw CreateSqlException(1205);
+                    },
+                    SqlServerOutbox.IsDeadlock,
+                    onRetry: null,
+                    delayAsync: (_, _) => Task.CompletedTask,
+                    CancellationToken.None));
+            Assert.AreEqual(1205, ex.Number);
+        }
+
+        Assert.AreEqual(1, ambientAttempts);
     }
 
     [TestMethod]
@@ -528,6 +791,29 @@ public sealed class SqlServerOutboxDeadlockTests
         await command.ExecuteNonQueryAsync();
     }
 
+    private static async Task AcquireAppLockAsync(SqlConnection helper, SqlTransaction tx, string resource)
+    {
+        await using var command = new SqlCommand(@"
+            DECLARE @r INT;
+            EXEC @r = sp_getapplock
+                @Resource = @Resource,
+                @LockMode = 'Exclusive',
+                @LockOwner = 'Transaction',
+                @LockTimeout = 30000;
+            IF @r < 0 THROW 51002, 'Helper could not acquire test app lock.', 1;", helper, tx);
+        command.Parameters.Add("@Resource", SqlDbType.NVarChar, 255).Value = resource;
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private static async Task<byte[]> ReadRowVersionAsync(SqlServerOutboxOptions options, string id)
+    {
+        await using var connection = new SqlConnection(options.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new SqlCommand($"SELECT [TestVersion] FROM {FullTableName(options)} WHERE [Id] = @Id;", connection);
+        command.Parameters.Add("@Id", SqlDbType.NVarChar, 128).Value = id;
+        return (byte[])(await command.ExecuteScalarAsync())!;
+    }
+
     private static async Task<DateTime> ReadDispatchedAtUtcAsync(SqlServerOutboxOptions options, string id)
     {
         await using var connection = new SqlConnection(options.ConnectionString);
@@ -550,7 +836,7 @@ public sealed class SqlServerOutboxDeadlockTests
         await tx.RollbackAsync();
     }
 
-    private static async Task WaitForSessionBlockedByHelperHoldingAppLockAsync(string connectionString, short helperSpid)
+    private static async Task<int> WaitForSessionBlockedByHelperHoldingAppLockAsync(string connectionString, short helperSpid)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         await using var monitor = new SqlConnection(connectionString);
@@ -559,8 +845,9 @@ public sealed class SqlServerOutboxDeadlockTests
         while (true)
         {
             await using var cmd = new SqlCommand(@"
-                SELECT COUNT(*)
+                SELECT TOP 1 s.deadlock_priority
                 FROM sys.dm_exec_requests r
+                JOIN sys.dm_exec_sessions s ON s.session_id = r.session_id
                 WHERE r.blocking_session_id = @HelperSpid
                   AND EXISTS (
                       SELECT 1
@@ -569,14 +856,15 @@ public sealed class SqlServerOutboxDeadlockTests
                         AND l.resource_type = N'APPLICATION'
                         AND l.request_status = N'GRANT');", monitor);
             cmd.Parameters.Add("@HelperSpid", SqlDbType.SmallInt).Value = helperSpid;
-            if ((int)(await cmd.ExecuteScalarAsync(timeout.Token))! > 0)
-                return;
+            var result = await cmd.ExecuteScalarAsync(timeout.Token);
+            if (result is int priority)
+                return priority;
 
             await Task.Delay(25, timeout.Token);
         }
     }
 
-    private static async Task WaitForSessionBlockedByHelperAsync(string connectionString, short helperSpid, Task trackedTask)
+    private static async Task<int> WaitForSessionBlockedByHelperAsync(string connectionString, short helperSpid, Task trackedTask)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         await using var monitor = new SqlConnection(connectionString);
@@ -587,12 +875,15 @@ public sealed class SqlServerOutboxDeadlockTests
             if (trackedTask.IsFaulted)
                 await trackedTask;
 
-            await using var cmd = new SqlCommand(
-                "SELECT COUNT(*) FROM sys.dm_exec_requests WHERE blocking_session_id = @HelperSpid;",
-                monitor);
+            await using var cmd = new SqlCommand(@"
+                SELECT TOP 1 s.deadlock_priority
+                FROM sys.dm_exec_requests r
+                JOIN sys.dm_exec_sessions s ON s.session_id = r.session_id
+                WHERE r.blocking_session_id = @HelperSpid;", monitor);
             cmd.Parameters.Add("@HelperSpid", SqlDbType.SmallInt).Value = helperSpid;
-            if ((int)(await cmd.ExecuteScalarAsync(timeout.Token))! > 0)
-                return;
+            var result = await cmd.ExecuteScalarAsync(timeout.Token);
+            if (result is int priority)
+                return priority;
 
             await Task.Delay(25, timeout.Token);
         }
@@ -666,6 +957,30 @@ public sealed class SqlServerOutboxDeadlockTests
         Payload = "{}",
         CreatedAtUtc = DateTime.UtcNow,
     };
+
+    private static SqlException CreateSqlException(params int[] numbers)
+    {
+        var errors = (SqlErrorCollection)Activator.CreateInstance(
+            typeof(SqlErrorCollection), nonPublic: true)!;
+        var add = typeof(SqlErrorCollection).GetMethod("Add", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        foreach (var number in numbers)
+        {
+            var error = (SqlError)Activator.CreateInstance(
+                typeof(SqlError),
+                BindingFlags.Instance | BindingFlags.NonPublic,
+                binder: null,
+                args: new object?[] { number, (byte)0, (byte)0, "server", $"sql-{number}", "procedure", 0, 0, null },
+                culture: null)!;
+            add.Invoke(errors, new object[] { error });
+        }
+
+        return (SqlException)Activator.CreateInstance(
+            typeof(SqlException),
+            BindingFlags.Instance | BindingFlags.NonPublic,
+            binder: null,
+            args: new object?[] { $"sql-{numbers[0]}", errors, null, Guid.NewGuid() },
+            culture: null)!;
+    }
 
     private sealed class RecordingLogger<T> : ILogger<T>
     {
