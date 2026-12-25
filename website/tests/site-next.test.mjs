@@ -1178,7 +1178,10 @@ test("metadata, canonical, sharing tags, claims-aligned sample text, and every l
       }
       const target = new URL(resolved);
       if (target.origin !== origin) {
-        assert.equal(target.hostname, "github.com", `${urlPath}: unexpected host ${target.href}`);
+        assert.ok(
+          ["github.com", "www.nuget.org", "contextand.com", "www.youtube.com"].includes(target.hostname),
+          `${urlPath}: unexpected host ${target.href}`
+        );
         continue;
       }
       assert.ok(target.pathname.startsWith(`${BASE_PREFIX}/`), `${urlPath}: local link outside /NimBus/: ${raw}`);

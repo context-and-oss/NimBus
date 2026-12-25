@@ -27,6 +27,10 @@ on:
       - "samples/CrmErpDemo/CrmErpDemo.Contracts/Events/ErpCustomerCreated.cs"
       - "samples/CrmErpDemo/Crm.Adapter/Handlers/ErpCustomerCreatedHandler.cs"
       - "samples/CrmErpDemo/Crm.Adapter/Program.cs"
+      - "README.md"
+      - "global.json"
+      - "samples/CrmErpDemo/README.md"
+      - "samples/CrmErpDemo/CrmErpDemo.AppHost/CrmErpDemo.AppHost.csproj"
       - "!docs/plan/**"
       - "!docs/spec/**"
   workflow_dispatch:

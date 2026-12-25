@@ -416,7 +416,7 @@ test("four middle sections have exact approved texts, fair table, accurate CRM A
   assert.deepEqual(failedAssets, []);
 
   const info = await page.evaluate(() => {
-    const sections = [...document.querySelectorAll("main > section")].slice(1);
+    const sections = [...document.querySelectorAll("main > section")].slice(1, 5);
     const headings = sections.map(s => ({
       id: s.id,
       text: s.querySelector("h2")?.textContent?.replace(/\s+/g, " ").trim() ?? "",
