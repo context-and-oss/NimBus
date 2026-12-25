@@ -1170,15 +1170,30 @@ test("metadata, canonical, sharing tags, claims-aligned sample text, and every l
     [`${BASE_PREFIX}/missing/nested/page`, true],
   ]) {
     const { page: p } = await openPage(t, urlPath, { allowNotFound });
-    const links = await p.evaluate(() => [...document.querySelectorAll("a[href]")].map(a => ({ raw: a.getAttribute("href"), resolved: a.href })));
-    for (const { raw, resolved } of links) {
+    const links = await p.evaluate(() =>
+      [...document.querySelectorAll("a[href]")].map(a => ({
+        raw: a.getAttribute("href"),
+        resolved: a.href,
+        inRunLocally: Boolean(a.closest("#run-locally")),
+        inBehind: Boolean(a.closest("#behind")),
+        inFooter: Boolean(a.closest("footer.site-footer")),
+      }))
+    );
+    for (const { raw, resolved, inRunLocally, inBehind, inFooter } of links) {
       if (raw.startsWith("#")) {
         assert.ok(await p.locator(`[id="${raw.slice(1)}"]`).count(), `${urlPath}: missing anchor ${raw}`);
         continue;
       }
       const target = new URL(resolved);
       if (target.origin !== origin) {
-        assert.equal(target.hostname, "github.com", `${urlPath}: unexpected host ${target.href}`);
+        const isApprovedScopedExternal =
+          (inRunLocally && target.href === "https://www.youtube.com/watch?v=jZ99gbYZLqU") ||
+          (inBehind && target.href === "https://contextand.com/about-us/get-in-touch") ||
+          (inFooter && target.href === "https://www.nuget.org/packages?q=Akaule.NimBus");
+        assert.ok(
+          target.hostname === "github.com" || isApprovedScopedExternal,
+          `${urlPath}: unexpected external link ${target.href}`
+        );
         continue;
       }
       assert.ok(target.pathname.startsWith(`${BASE_PREFIX}/`), `${urlPath}: local link outside /NimBus/: ${raw}`);
