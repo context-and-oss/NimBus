@@ -313,13 +313,14 @@ test("all local links and anchors across every assembled site page resolve to re
     const html = await readFile(file, "utf8");
     for (const match of html.matchAll(/<a\b[^>]*\bhref=["']([^"']+)["']/gi)) {
       const raw = match[1];
-      if (!raw || raw.startsWith("mailto:") || raw.startsWith("javascript:") || raw.startsWith("tel:")) continue;
+      if (!raw) continue;
       let parsed;
       try {
         parsed = new URL(raw, pageUrl);
       } catch {
         continue;
       }
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") continue;
       if (parsed.origin !== origin) continue;
       assert.ok(parsed.pathname.startsWith(`${BASE_PREFIX}/`), `${rel}: local docs link escaped /NimBus/: ${raw}`);
       const ids = await getIdsOnTarget(parsed.pathname);
