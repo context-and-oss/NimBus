@@ -52,22 +52,26 @@ flowchart TD
 
 ## Running Tests
 
-Locally, run the test projects for what you changed; CI runs the full test suite
-on every draft pull request, including the live SQL Server and Cosmos DB suites
-that skip locally when no connection is configured:
+Build the full solution in Release with analyzers once before running tests
+(a standalone `NimBus.Core.Tests` run can skip the SC009 guard without built
+host assemblies), then run the test projects for what you changed. CI runs the
+full test suite on every draft pull request, including the live SQL Server and
+Cosmos DB suites that skip locally when no connection is configured; mark the
+pull request ready only when `ci` is green:
 
 ```powershell
-dotnet test .\tests\NimBus.Core.Tests\NimBus.Core.Tests.csproj
-dotnet test .\tests\NimBus.ServiceBus.Tests\NimBus.ServiceBus.Tests.csproj
-dotnet test .\tests\NimBus.OpenTelemetry.Tests\NimBus.OpenTelemetry.Tests.csproj
-dotnet test .\tests\NimBus.EndToEnd.Tests\NimBus.EndToEnd.Tests.csproj
+dotnet build .\src\NimBus.slnx -c Release
+dotnet test .\tests\NimBus.Core.Tests\NimBus.Core.Tests.csproj -c Release --no-build
+dotnet test .\tests\NimBus.ServiceBus.Tests\NimBus.ServiceBus.Tests.csproj -c Release --no-build
+dotnet test .\tests\NimBus.OpenTelemetry.Tests\NimBus.OpenTelemetry.Tests.csproj -c Release --no-build
+dotnet test .\tests\NimBus.EndToEnd.Tests\NimBus.EndToEnd.Tests.csproj -c Release --no-build
 ```
 
 To run the full solution locally (for example, from a fork while waiting for a
 maintainer to approve CI):
 
 ```powershell
-dotnet test .\src\NimBus.slnx
+dotnet test .\src\NimBus.slnx -c Release --no-build
 ```
 
 Live provider tests are environment-gated:

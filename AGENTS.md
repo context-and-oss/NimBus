@@ -47,8 +47,9 @@ dotnet build tests/NimBus.WebApp.Tests/NimBus.WebApp.Tests.csproj -m:1 -p:RunAna
   it skips NSwag, npm install and the SPA build.
 - This is for iterating. Before pushing, run the full Release build above without either flag
   and run the test projects for what you changed (`--no-build`). Open a draft PR so CI runs
-  the full test suite (including live SQL Server and Cosmos DB tests that skip locally). Mark
-  the PR ready only when `ci` is green. The checklist in CONTRIBUTING.md applies to every PR.
+  the full test suite (including live SQL Server and Cosmos DB tests that skip locally when no
+  connection is configured). Mark the PR ready only when `ci` is green. The checklist in
+  CONTRIBUTING.md applies to every PR.
 - `global.json` pins the SDK to 10.0.4xx (latest patch). A newer SDK, such as a .NET 11 preview
   on a hosted runner, applies stricter code-style defaults and fails the build with IDE errors.
 - Release promotes **compiler (CS) warnings** to errors, plus **CA1848** (compiled logging via

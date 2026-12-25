@@ -43,11 +43,11 @@ aspire run
 dotnet run --project src/NimBus.AppHost
 ```
 
-CI (`.github/workflows/dotnet.yml`) runs `restore` → `build --configuration Release` → `test` on every PR to `master`, including draft PRs. It runs the full test suite in parallel jobs, including the ClientApp tests, the Service Bus emulator tests, and the live SQL Server and Cosmos DB conformance suites that skip locally when no connection is configured. The required check `ci` passes only when every job succeeds.
+CI (`.github/workflows/dotnet.yml`) runs `restore` → `build --configuration Release` → `test` on every PR to `master`, including draft PRs. It runs the full test suite in parallel jobs, including the ClientApp tests, the Service Bus emulator tests, and the live SQL Server and Cosmos DB conformance suites that skip locally when no connection is configured. The required check `ci` passes only when every build and test job it depends on succeeds; `bicep` and `coverage` are not among them.
 
 You do not need to run the full test suite locally before pushing. Build the solution in Release once locally (compiler warnings become errors there) and run the tests for the projects you changed. Open a **draft** PR so CI runs the full suite, and mark it ready only when `ci` is green. The same tests run before every merge.
 
-**Contributing from a fork:** CI on a fork PR may need a maintainer's approval before it starts. Open the draft PR as usual and wait for approval, or run `dotnet test src/NimBus.slnx` locally if you want a full check first (live SQL Server and Cosmos DB tests still skip without a connection and run in CI).
+**Contributing from a fork:** Open a draft PR as usual. CI may require maintainer approval before it starts. While waiting, you may optionally run `dotnet test src/NimBus.slnx -c Release --no-build` locally. Live SQL Server and Cosmos DB tests skip without configured connections. Mark the PR ready only when `ci` is green.
 
 Give each test project a folder of its own and add it to `src/NimBus.slnx`: CI tells by the folder whether a project's tests ran, and fails when they did not.
 
@@ -120,7 +120,7 @@ Before you open a draft PR, confirm:
 - [ ] Docs updated if behavior or configuration changed (and an ADR added if the change is architectural).
 - [ ] The PR is focused on one logical change with a Conventional-Commit title.
 
-CI runs the full test suite on the draft PR, including the live SQL Server and Cosmos DB tests that skip locally. Mark the PR ready for review only when `ci` is green. On a PR from a fork, CI may need a maintainer's approval to start.
+CI runs the full test suite on the draft PR, including the live SQL Server and Cosmos DB tests that skip locally when no connection is configured. Mark the PR ready for review only when `ci` is green. On a PR from a fork, CI may need a maintainer's approval to start.
 
 ## Review & merge
 
