@@ -1,4 +1,4 @@
-// Playwright & pure-Node tests for the four middle sections of site-next/index.html.
+// Playwright & pure-Node tests for the four middle sections of site/index.html.
 // From website/ after npm ci and npx playwright install chromium.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
-const siteNextDir = path.join(repoRoot, "site-next");
+const siteDir = path.join(repoRoot, "site");
 const pagesWorkflowPath = path.join(repoRoot, ".github", "workflows", "pages.yml");
 const BASE_PREFIX = "/NimBus";
 const MIME_TYPES = {
@@ -188,8 +188,8 @@ async function startServer() {
     const pathname = decodeURIComponent(new URL(req.url, "http://127.0.0.1").pathname);
     if (pathname.startsWith(`${BASE_PREFIX}/`)) {
       const rel = pathname.slice(BASE_PREFIX.length + 1) || "index.html";
-      const candidate = path.resolve(siteNextDir, rel);
-      if ((candidate === siteNextDir || candidate.startsWith(`${siteNextDir}${path.sep}`)) && (await exists(candidate))) {
+      const candidate = path.resolve(siteDir, rel);
+      if ((candidate === siteDir || candidate.startsWith(`${siteDir}${path.sep}`)) && (await exists(candidate))) {
         try {
           const body = await readFile(candidate);
           res.writeHead(200, { "Content-Type": MIME_TYPES[path.extname(candidate).toLowerCase()] ?? "application/octet-stream" });
@@ -262,18 +262,18 @@ async function openPage(t, options = {}) {
 const nextFrame = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
 
 test("middle CSS/JS stay within size budgets and pages.yml triggers PR checks on excerpt source files only", async () => {
-  const cssPath = path.join(siteNextDir, "css", "middle.css");
-  const jsPath = path.join(siteNextDir, "js", "middle.js");
-  assert.ok(await exists(cssPath), "site-next/css/middle.css must exist");
-  assert.ok(await exists(jsPath), "site-next/js/middle.js must exist");
+  const cssPath = path.join(siteDir, "css", "middle.css");
+  const jsPath = path.join(siteDir, "js", "middle.js");
+  assert.ok(await exists(cssPath), "site/css/middle.css must exist");
+  assert.ok(await exists(jsPath), "site/js/middle.js must exist");
 
   const cssLines = (await readFile(cssPath, "utf8")).trimEnd().split(/\r?\n/).length;
   assert.ok(cssLines <= 420, `middle.css should stay concise (<= 420 lines), got ${cssLines}`);
 
-  for (const name of await readdir(path.join(siteNextDir, "css"))) {
+  for (const name of await readdir(path.join(siteDir, "css"))) {
     if (!name.endsWith(".css")) continue;
-    const text = await readFile(path.join(siteNextDir, "css", name), "utf8");
-    assert.equal(/object-view-box/i.test(text), false, `site-next/css/${name} must not use Chromium-only object-view-box`);
+    const text = await readFile(path.join(siteDir, "css", name), "utf8");
+    assert.equal(/object-view-box/i.test(text), false, `site/css/${name} must not use Chromium-only object-view-box`);
   }
 
   const jsStat = await stat(jsPath);
@@ -711,7 +711,7 @@ test("WebApp screenshots follow themes, show full-pixel keyboard-scrollable ligh
     })(),
 
     (async () => {
-      // Zero-JS readability: all 5 fallback links point to real existing .webp files under site-next/.
+      // Zero-JS readability: all 5 fallback links point to real existing .webp files under site/.
       const { page } = await openPage(t, { viewport: { width: 1280, height: 900 }, javaScriptEnabled: false, colorScheme: "light" });
       const links = await page.evaluate(() =>
         [...document.querySelectorAll("#webapp .shot-trigger")].map(a => a.getAttribute("href") ?? "")
@@ -719,7 +719,7 @@ test("WebApp screenshots follow themes, show full-pixel keyboard-scrollable ligh
       assert.equal(links.length, 5);
       for (const href of links) {
         assert.match(href, /^images\/webapp\/.+\.webp$/);
-        assert.ok(await exists(path.join(siteNextDir, href)), `zero-JS fallback target missing: ${href}`);
+        assert.ok(await exists(path.join(siteDir, href)), `zero-JS fallback target missing: ${href}`);
       }
       // Unused phone sources removed from desktop-only blocked/recovered cards.
       const unusedMobile = await page.evaluate(() =>

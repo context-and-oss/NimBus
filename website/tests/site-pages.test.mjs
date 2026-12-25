@@ -33,9 +33,9 @@ function navigation(page) {
     links.map(link => `${link.textContent.trim()} -> ${link.href.replace(/index\.html(?=#|$)/, "")}`));
 }
 
-test("every landing page has the homepage's navigation", async t => {
-  const expected = await navigation(await open(t, "index.html"));
-  assert.ok(expected.some(link => link.startsWith("Use cases -> ")), "the homepage navigation was not found");
+test("every legacy landing page shares platform.html navigation", async t => {
+  const expected = await navigation(await open(t, "platform.html"));
+  assert.ok(expected.some(link => link.startsWith("Use cases -> ")), "the legacy navigation was not found");
   for (const [path, current] of Object.entries(pages)) {
     const page = await open(t, path);
     assert.deepEqual(await navigation(page), expected, path);
@@ -43,6 +43,12 @@ test("every landing page has the homepage's navigation", async t => {
     const logo = nav.getByRole("link", { name: "NimBus", exact: true }).locator("img");
     assert.ok(await logo.evaluate(image => image.naturalWidth > 0), `${path} shows the logo`);
     assert.deepEqual(await nav.locator('[aria-current="page"]').allTextContents(), current ? [current] : [], path);
+    const ogAlt = await page.locator('meta[property="og:image:alt"]').getAttribute("content");
+    assert.equal(
+      ogAlt,
+      "NimBus — One message fails. The rest can keep moving. Track messages and recover failed work in order from one web console.",
+      `${path} og:image:alt matches social-card.png`
+    );
   }
 });
 
@@ -74,7 +80,7 @@ function navigationLook(page) {
   });
 }
 
-test("the navigation is styled the same on every page, on phones and desktops", async t => {
+test("the navigation is styled the same on every legacy page, on phones and desktops", async t => {
   const looks = async path => {
     const page = await open(t, path);
     const result = {};
@@ -84,7 +90,7 @@ test("the navigation is styled the same on every page, on phones and desktops", 
     }
     return result;
   };
-  const expected = await looks("index.html");
+  const expected = await looks("platform.html");
   for (const path of Object.keys(pages)) {
     assert.deepEqual(await looks(path), expected, path);
   }

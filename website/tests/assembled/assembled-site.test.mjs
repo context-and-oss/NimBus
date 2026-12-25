@@ -1,0 +1,394 @@
+// End-to-end tests against the assembled GitHub Pages output (_site = site/ + website/build -> _site/docs)
+// served under /NimBus/. Run after `npm run build` via `npm run test:assembled`.
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { access, cp, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+
+const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
+const siteSourceDir = path.join(repoRoot, "site");
+const docsBuildDir = path.join(repoRoot, "website", "build");
+const BASE_PREFIX = "/NimBus";
+
+const MIME_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+  ".xml": "application/xml; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+};
+
+const SITE_PAGES = [
+  `${BASE_PREFIX}/`,
+  `${BASE_PREFIX}/platform.html`,
+  `${BASE_PREFIX}/features.html`,
+  `${BASE_PREFIX}/getting-started.html`,
+  `${BASE_PREFIX}/crmerp-topology.html`,
+  `${BASE_PREFIX}/demo/`,
+  `${BASE_PREFIX}/reference-implementation.html`,
+  `${BASE_PREFIX}/404.html`,
+];
+
+const OLD_ADDRESSES = [
+  `${BASE_PREFIX}/`,
+  `${BASE_PREFIX}/index.html`,
+  `${BASE_PREFIX}/platform.html`,
+  `${BASE_PREFIX}/features.html`,
+  `${BASE_PREFIX}/getting-started.html`,
+  `${BASE_PREFIX}/crmerp-topology.html`,
+  `${BASE_PREFIX}/demo/`,
+  `${BASE_PREFIX}/demo/index.html`,
+  `${BASE_PREFIX}/reference-implementation.html`,
+  `${BASE_PREFIX}/docs/`,
+  `${BASE_PREFIX}/social-card.png`,
+  `${BASE_PREFIX}/favicon.svg`,
+];
+
+const LEGACY_ANCHOR_SECTIONS = {
+  main: "main",
+  recovery: "recovery",
+  operations: "webapp",
+  developers: "code",
+  "use-cases": "features",
+  "demo-video": "run-locally",
+  agents: "agents",
+};
+
+let assembledDir;
+let tempRoot;
+let server;
+let origin;
+let browser;
+
+async function exists(filePath) {
+  try {
+    await access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function isFile(filePath) {
+  try {
+    return (await stat(filePath)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+async function isDir(filePath) {
+  try {
+    return (await stat(filePath)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+async function listHtmlFiles(dir) {
+  const out = [];
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...(await listHtmlFiles(full)));
+    else if (entry.name.endsWith(".html")) out.push(full);
+  }
+  return out;
+}
+
+// Resolve a /NimBus/... request path inside _site matching GitHub Pages behaviour:
+// directory -> redirect to trailing slash or serve index.html; extensionless -> .html or /index.html;
+// unknown -> 404.html with HTTP 404.
+async function resolveAssembledPath(pathname) {
+  if (pathname === BASE_PREFIX) return { redirect: `${BASE_PREFIX}/` };
+  if (!pathname.startsWith(`${BASE_PREFIX}/`)) return { notFound: true };
+
+  const rel = pathname.slice(BASE_PREFIX.length + 1);
+  if (rel === "") {
+    const idx = path.join(assembledDir, "index.html");
+    return (await isFile(idx)) ? { file: idx } : { notFound: true };
+  }
+
+  const cleanRel = rel.replace(/\/+$/, "");
+  const candidate = path.resolve(assembledDir, cleanRel);
+  if (candidate !== assembledDir && !candidate.startsWith(`${assembledDir}${path.sep}`)) {
+    return { notFound: true };
+  }
+
+  if (!pathname.endsWith("/")) {
+    if (await isFile(candidate)) return { file: candidate };
+    const withHtml = `${candidate}.html`;
+    if (await isFile(withHtml)) return { file: withHtml };
+    if ((await isDir(candidate)) && (await isFile(path.join(candidate, "index.html")))) {
+      return { redirect: `${pathname}/` };
+    }
+    return { notFound: true };
+  }
+
+  if (await isDir(candidate)) {
+    const idx = path.join(candidate, "index.html");
+    return (await isFile(idx)) ? { file: idx } : { notFound: true };
+  }
+
+  return { notFound: true };
+}
+
+before(async () => {
+  if (process.env.NIMBUS_ASSEMBLED_DIR) {
+    assembledDir = path.resolve(process.env.NIMBUS_ASSEMBLED_DIR);
+    assert.ok(await exists(path.join(assembledDir, "index.html")), `NIMBUS_ASSEMBLED_DIR missing index.html: ${assembledDir}`);
+    assert.ok(await exists(path.join(assembledDir, "docs", "index.html")), `NIMBUS_ASSEMBLED_DIR missing docs/index.html: ${assembledDir}`);
+  } else {
+    assert.ok(
+      await exists(path.join(docsBuildDir, "index.html")),
+      "website/build not found — run `npm run build` inside website/ before `npm run test:assembled`"
+    );
+    tempRoot = await mkdtemp(path.join(os.tmpdir(), "nimbus-assembled-site-"));
+    assembledDir = path.join(tempRoot, "_site");
+    await cp(siteSourceDir, assembledDir, { recursive: true });
+    await cp(docsBuildDir, path.join(assembledDir, "docs"), { recursive: true });
+  }
+
+  server = http.createServer(async (req, res) => {
+    const pathname = decodeURIComponent(new URL(req.url, "http://127.0.0.1").pathname);
+    const resolved = await resolveAssembledPath(pathname);
+    if (resolved.redirect) {
+      res.writeHead(301, { Location: resolved.redirect });
+      res.end();
+      return;
+    }
+    if (resolved.file) {
+      const body = await readFile(resolved.file);
+      res.writeHead(200, { "Content-Type": MIME_TYPES[path.extname(resolved.file).toLowerCase()] ?? "application/octet-stream" });
+      res.end(body);
+      return;
+    }
+    const notFound = path.join(assembledDir, "404.html");
+    const body = (await isFile(notFound)) ? await readFile(notFound) : "Not found";
+    res.writeHead(404, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(body);
+  });
+
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  origin = `http://127.0.0.1:${server.address().port}`;
+  browser = await chromium.launch();
+});
+
+after(async () => {
+  await browser?.close();
+  if (server) await new Promise(resolve => server.close(resolve));
+  if (tempRoot) await rm(tempRoot, { recursive: true, force: true });
+});
+
+async function openAssembled(t, urlPath, options = {}) {
+  const { allowNotFound = false, ...contextOptions } = options;
+  const page = await browser.newPage(contextOptions);
+  t.after(() => page.close());
+
+  const externalRequests = [];
+  const failedAssets = [];
+  await page.route("**/*", route => {
+    const reqUrl = new URL(route.request().url());
+    if (reqUrl.origin !== origin && reqUrl.protocol !== "data:") {
+      externalRequests.push(reqUrl.href);
+      return route.abort();
+    }
+    return route.continue();
+  });
+  page.on("response", response => {
+    const reqUrl = new URL(response.url());
+    if (response.status() >= 400 && !(allowNotFound && reqUrl.pathname === urlPath)) {
+      failedAssets.push(`${response.status()} ${reqUrl.pathname}`);
+    }
+  });
+
+  const response = await page.goto(`${origin}${urlPath}`, { waitUntil: "domcontentloaded" });
+  page.setDefaultTimeout(4000);
+  return { page, response, externalRequests, failedAssets };
+}
+
+test("assembled _site carries zero stage markers or staging files and serves every old address", async () => {
+  assert.equal(await exists(path.join(assembledDir, "site-next")), false, "_site/site-next must not exist");
+  assert.equal(await exists(path.join(assembledDir, "parts.html")), false, "_site/parts.html must not exist");
+
+  const htmlFiles = await listHtmlFiles(assembledDir);
+  assert.ok(htmlFiles.length >= 20, `expected landing + docs HTML files in _site, found ${htmlFiles.length}`);
+  for (const file of htmlFiles) {
+    const content = await readFile(file, "utf8");
+    assert.equal(content.includes("nimbus-stage"), false, `stage marker leaked into ${path.relative(assembledDir, file)}`);
+  }
+
+  for (const addr of OLD_ADDRESSES) {
+    const res = await fetch(`${origin}${addr}`);
+    assert.equal(res.status, 200, `${addr} must return HTTP 200, got ${res.status}`);
+  }
+});
+
+test("all local links and anchors across every assembled site page resolve to real pages and ids", async t => {
+  const checkedTargets = new Map();
+
+  async function getIdsOnTarget(pathname) {
+    if (checkedTargets.has(pathname)) return checkedTargets.get(pathname);
+    const res = await fetch(`${origin}${pathname}`);
+    assert.equal(res.status, 200, `target ${pathname} returned HTTP ${res.status}`);
+    const contentType = res.headers.get("content-type") ?? "";
+    let ids = new Set();
+    if (contentType.includes("text/html")) {
+      const html = await res.text();
+      ids = new Set([...html.matchAll(/\bid=["']([^"']+)["']/g)].map(m => m[1]));
+    }
+    checkedTargets.set(pathname, ids);
+    return ids;
+  }
+
+  for (const urlPath of SITE_PAGES) {
+    const { page, response, externalRequests, failedAssets } = await openAssembled(t, urlPath, {
+      allowNotFound: urlPath.endsWith("/404.html"),
+    });
+    assert.equal(response.status(), 200, `${urlPath} must load`);
+    assert.deepEqual(failedAssets, [], `${urlPath} had broken local assets`);
+    if (urlPath === `${BASE_PREFIX}/` || urlPath === `${BASE_PREFIX}/404.html`) {
+      assert.deepEqual(externalRequests, [], `${urlPath} must make zero external requests`);
+    }
+
+    const links = await page.evaluate(() =>
+      [...document.querySelectorAll("a[href]")].map(a => ({
+        raw: a.getAttribute("href") ?? "",
+        resolved: a.href,
+      }))
+    );
+    assert.ok(links.length > 0, `${urlPath} should have links`);
+
+    for (const { raw, resolved } of links) {
+      const parsed = new URL(resolved);
+      if (parsed.origin !== origin) continue;
+      assert.ok(parsed.pathname.startsWith(`${BASE_PREFIX}/`), `${urlPath}: local link escaped /NimBus/: ${raw}`);
+      const ids = await getIdsOnTarget(parsed.pathname);
+      if (parsed.hash) {
+        const frag = decodeURIComponent(parsed.hash.slice(1));
+        assert.ok(ids.has(frag), `${urlPath}: broken anchor '${raw}' -> ${parsed.pathname}#${frag}`);
+      }
+    }
+  }
+
+  // Front page must link to platform.html, features.html, getting-started.html, demo/, and docs/.
+  const { page: home } = await openAssembled(t, `${BASE_PREFIX}/`);
+  for (const href of ["platform.html", "features.html", "getting-started.html", "demo/", "docs/"]) {
+    assert.ok(await home.locator(`a[href="${href}"]`).count() > 0, `front page must link to ${href}`);
+  }
+});
+
+test("legacy front-page anchors land on the right section when followed from legacy pages", async t => {
+  // Check all 7 legacy anchors exist inside their expected section on /NimBus/.
+  const { page: home } = await openAssembled(t, `${BASE_PREFIX}/`, { viewport: { width: 1440, height: 900 } });
+  for (const [anchor, sectionId] of Object.entries(LEGACY_ANCHOR_SECTIONS)) {
+    const resolvedSection = await home.evaluate(id => {
+      const el = document.getElementById(id);
+      if (!el) return null;
+      return el.id === "main" || el.id === "recovery" ? el.id : el.closest("section")?.id ?? el.id;
+    }, anchor);
+    assert.equal(resolvedSection, sectionId, `#${anchor} should land on #${sectionId}, got ${resolvedSection}`);
+  }
+
+  // Click real legacy nav links (./#use-cases, ./#agents) from platform.html and demo/ and verify navigation.
+  for (const [startPath, linkText, expectedHash, expectedSection] of [
+    [`${BASE_PREFIX}/platform.html`, "Use cases", "#use-cases", "features"],
+    [`${BASE_PREFIX}/platform.html`, "Agents", "#agents", "agents"],
+    [`${BASE_PREFIX}/demo/`, "Use cases", "#use-cases", "features"],
+    [`${BASE_PREFIX}/demo/`, "Agents", "#agents", "agents"],
+  ]) {
+    const { page } = await openAssembled(t, startPath, { viewport: { width: 1440, height: 900 } });
+    await Promise.all([
+      page.waitForURL(url => url.pathname === `${BASE_PREFIX}/` && url.hash === expectedHash),
+      page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: linkText }).click(),
+    ]);
+    assert.ok(await page.locator(`#${expectedSection}`).isVisible(), `${startPath} -> ${expectedHash} must reveal #${expectedSection}`);
+  }
+});
+
+test("assembled 404 at depth, keyboard, no-JS, dark/light, and 320/390/900/1440px work under /NimBus/", async t => {
+  // 404 at depth with zero external requests and zero broken assets.
+  const { page: p404, response, externalRequests, failedAssets } = await openAssembled(
+    t,
+    `${BASE_PREFIX}/missing/deeply/nested/address`,
+    { allowNotFound: true, colorScheme: "dark", viewport: { width: 1440, height: 900 } }
+  );
+  assert.equal(response.status(), 404);
+  assert.deepEqual(externalRequests, []);
+  assert.deepEqual(failedAssets, []);
+  assert.match(await p404.locator("h1").innerText(), /This address does not exist\./);
+  for (const width of [320, 390, 900, 1440]) {
+    await p404.setViewportSize({ width, height: 900 });
+    assert.ok(await p404.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `404 overflow at ${width}px`);
+  }
+
+  // Dark and light system themes + keyboard toggle + keyboard flow + keyboard details.
+  for (const [colorScheme, expectedBg] of [
+    ["dark", "rgb(15, 14, 11)"],
+    ["light", "rgb(244, 242, 234)"],
+  ]) {
+    const { page, externalRequests: ext, failedAssets: bad } = await openAssembled(t, `${BASE_PREFIX}/`, {
+      colorScheme,
+      viewport: { width: 1440, height: 900 },
+    });
+    assert.deepEqual(ext, []);
+    assert.deepEqual(bad, []);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), expectedBg);
+  }
+
+  const { page: kb } = await openAssembled(t, `${BASE_PREFIX}/`, {
+    colorScheme: "dark",
+    reducedMotion: "reduce",
+    viewport: { width: 1440, height: 900 },
+  });
+  await kb.keyboard.press("Tab");
+  await kb.keyboard.press("Enter");
+  assert.equal(new URL(kb.url()).hash, "#main");
+  await kb.locator("#themeToggle").focus();
+  await kb.keyboard.press("Enter");
+  assert.equal(await kb.evaluate(() => document.documentElement.getAttribute("data-theme")), "light");
+  await kb.locator("#btnFail").focus();
+  await kb.keyboard.press("Enter");
+  assert.equal(await kb.locator("#lane-1042").getAttribute("data-state"), "failed");
+  await kb.locator("#btnResubmit").focus();
+  await kb.keyboard.press("Enter");
+  assert.equal(await kb.locator("#lane-1042").getAttribute("data-state"), "recovered");
+  const firstSummary = kb.locator("#features details summary").first();
+  await firstSummary.focus();
+  await kb.keyboard.press("Enter");
+  assert.equal(await kb.locator("#features details").first().evaluate(d => d.open), true);
+
+  // Viewports 320, 390, 900, 1440px with JS on and off.
+  for (const javaScriptEnabled of [true, false]) {
+    const { page, externalRequests: ext, failedAssets: bad } = await openAssembled(t, `${BASE_PREFIX}/`, {
+      javaScriptEnabled,
+      colorScheme: "light",
+      viewport: { width: 1440, height: 900 },
+    });
+    assert.deepEqual(ext, []);
+    assert.deepEqual(bad, []);
+    if (!javaScriptEnabled) {
+      assert.equal(await page.locator("#lane-1042").getAttribute("data-state"), "failed");
+      assert.equal(await page.locator("#btnFail").isVisible(), false);
+      assert.equal(await page.locator("#themeToggle").isVisible(), false);
+      assert.equal(await page.locator("#run-locally .copy-btn:visible").count(), 0);
+    }
+    for (const width of [320, 390, 900, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.ok(
+        await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        `assembled front page overflow at ${width}px (js=${javaScriptEnabled})`
+      );
+    }
+  }
+});

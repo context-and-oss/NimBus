@@ -1,4 +1,4 @@
-// Playwright & pure-Node tests for the end sections of site-next/index.html
+// Playwright & pure-Node tests for the end sections of site/index.html
 // (Everything it has, Run it, Agents in operation, Who stands behind it, Footer, Anchors).
 // From website/ after npm ci and npx playwright install chromium.
 import { after, before, test } from "node:test";
@@ -14,7 +14,7 @@ const require = createRequire(import.meta.url);
 const sidebars = require("../sidebars.js");
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
-const siteNextDir = path.join(repoRoot, "site-next");
+const siteDir = path.join(repoRoot, "site");
 const pagesWorkflowPath = path.join(repoRoot, ".github", "workflows", "pages.yml");
 const BASE_PREFIX = "/NimBus";
 const MIME_TYPES = {
@@ -57,6 +57,7 @@ const LEGACY_ANCHORS = [
 
 const EXPECTED_FOOTER_LINKS = [
   { label: "Documentation", href: "docs/" },
+  { label: "How it works", href: "platform.html" },
   { label: "Features", href: "features.html" },
   { label: "Try locally", href: "getting-started.html" },
   { label: "GitHub", href: "https://github.com/context-and-oss/NimBus" },
@@ -221,8 +222,8 @@ async function startServer() {
     const pathname = decodeURIComponent(new URL(req.url, "http://127.0.0.1").pathname);
     if (pathname.startsWith(`${BASE_PREFIX}/`)) {
       const rel = pathname.slice(BASE_PREFIX.length + 1) || "index.html";
-      const candidate = path.resolve(siteNextDir, rel);
-      if ((candidate === siteNextDir || candidate.startsWith(`${siteNextDir}${path.sep}`)) && (await exists(candidate))) {
+      const candidate = path.resolve(siteDir, rel);
+      if ((candidate === siteDir || candidate.startsWith(`${siteDir}${path.sep}`)) && (await exists(candidate))) {
         try {
           const body = await readFile(candidate);
           res.writeHead(200, { "Content-Type": MIME_TYPES[path.extname(candidate).toLowerCase()] ?? "application/octet-stream" });
@@ -303,10 +304,10 @@ async function openPage(t, options = {}) {
 const nextFrame = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
 
 test("end CSS/JS stay within size budgets, use cross-browser CSS, and pages.yml triggers PR checks on Run-it source files", async () => {
-  const cssPath = path.join(siteNextDir, "css", "end.css");
-  const jsPath = path.join(siteNextDir, "js", "end.js");
-  assert.ok(await exists(cssPath), "site-next/css/end.css must exist");
-  assert.ok(await exists(jsPath), "site-next/js/end.js must exist");
+  const cssPath = path.join(siteDir, "css", "end.css");
+  const jsPath = path.join(siteDir, "js", "end.js");
+  assert.ok(await exists(cssPath), "site/css/end.css must exist");
+  assert.ok(await exists(jsPath), "site/js/end.js must exist");
 
   const cssText = await readFile(cssPath, "utf8");
   const cssLines = cssText.trimEnd().split(/\r?\n/).length;
@@ -329,8 +330,8 @@ test("end CSS/JS stay within size budgets, use cross-browser CSS, and pages.yml 
 });
 
 test("end sections, eight areas with bespoke visuals and details, agents, support, footer, and legacy anchors match approved structure", async t => {
-  const indexHtml = await readFile(path.join(siteNextDir, "index.html"), "utf8");
-  const imagesJson = JSON.parse(await readFile(path.join(siteNextDir, "images", "webapp", "images.json"), "utf8"));
+  const indexHtml = await readFile(path.join(siteDir, "index.html"), "utf8");
+  const imagesJson = JSON.parse(await readFile(path.join(siteDir, "images", "webapp", "images.json"), "utf8"));
   const expectedVersion = imagesJson.tag.replace(/^v/, "");
 
   // Every NimBus version on the page must match images.json tag so no forgotten place can drift.
@@ -387,6 +388,7 @@ test("end sections, eight areas with bespoke visuals and details, agents, suppor
       .map(a => a.getAttribute("href") ?? "");
     const anchorsPresent = [...document.querySelectorAll("[id]")].map(el => el.id);
     const supportLink = document.querySelector('#behind a[href="https://contextand.com/about-us/get-in-touch"]');
+    const demoSimLink = document.querySelector('#run-locally .r-lnk a[href="demo/"]')?.textContent?.trim() ?? "";
     const versionEls = [...document.querySelectorAll("[data-nimbus-version]")].map(el => el.textContent.trim());
     const bodyText = document.body.textContent || "";
 
@@ -397,6 +399,7 @@ test("end sections, eight areas with bespoke visuals and details, agents, suppor
       allEndDocLinks,
       anchorsPresent,
       hasSupportLink: Boolean(supportLink),
+      demoSimLink,
       versionEls,
       bodyText,
     };
@@ -493,12 +496,13 @@ test("end sections, eight areas with bespoke visuals and details, agents, suppor
   assert.match(behindText, /Need help\?\s+Context& offers help with NimBus\./);
   assert.equal(data.hasSupportLink, true, "missing Context& get-in-touch link");
 
-  // Footer: all 8 links.
+  // Footer: all 9 links, and simulation link in Run-it row.
   assert.deepEqual(data.footerLinks, EXPECTED_FOOTER_LINKS);
+  assert.match(data.demoSimLink, /Watch the message flow simulation/);
 
   // Legacy anchors: every anchor from site/index.html has a target here.
   for (const id of LEGACY_ANCHORS) {
-    assert.ok(data.anchorsPresent.includes(id), `legacy anchor #${id} missing from site-next/index.html`);
+    assert.ok(data.anchorsPresent.includes(id), `legacy anchor #${id} missing from site/index.html`);
   }
 });
 
@@ -509,7 +513,7 @@ test("Run it commands match README/docs (with drift mutations rejected), copy wo
     readFile(path.join(repoRoot, "site", "getting-started.html"), "utf8"),
     readFile(path.join(repoRoot, "samples", "CrmErpDemo", "CrmErpDemo.AppHost", "CrmErpDemo.AppHost.csproj"), "utf8"),
     readFile(path.join(repoRoot, "global.json"), "utf8"),
-    readFile(path.join(siteNextDir, "images", "webapp", "images.json"), "utf8"),
+    readFile(path.join(siteDir, "images", "webapp", "images.json"), "utf8"),
   ]);
   const version = JSON.parse(imagesJsonRaw).tag.replace(/^v/, "");
 

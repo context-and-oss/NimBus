@@ -8,7 +8,8 @@
     "build": "docusaurus build",
     "serve": "docusaurus serve",
     "clear": "docusaurus clear",
-    "test": "node --test --test-concurrency=1 \"tests/*.test.mjs\""
+    "test": "node --test --test-concurrency=1 \"tests/*.test.mjs\"",
+    "test:assembled": "node --test --test-concurrency=1 \"tests/assembled/*.test.mjs\""
   },
   "dependencies": {
     "@docusaurus/core": "3.10.2",

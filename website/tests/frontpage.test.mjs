@@ -14,12 +14,13 @@ const require = createRequire(import.meta.url);
 const sidebars = require("../sidebars.js");
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
-const siteNextDir = path.join(repoRoot, "site-next");
 const siteDir = path.join(repoRoot, "site");
 const pagesWorkflowPath = path.join(repoRoot, ".github", "workflows", "pages.yml");
 
 const BASE_PREFIX = "/NimBus";
 const STAGE_MARKER = '<meta name="nimbus-stage" content="unpublished" />';
+const EXPECTED_OG_IMAGE_ALT =
+  "NimBus — One message fails. The rest can keep moving. Track messages and recover failed work in order from one web console.";
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -29,15 +30,6 @@ const MIME_TYPES = {
   ".webp": "image/webp",
   ".ico": "image/x-icon",
 };
-
-// Explicit list of existing site/ pages and assets retained at the switch.
-const RETAINED_FROM_SITE = new Set([
-  "platform.html",
-  "features.html",
-  "getting-started.html",
-  "demo/index.html",
-  "social-card.png",
-]);
 
 function collectSidebarDocIds(items, ids = new Set()) {
   for (const item of items) {
@@ -84,8 +76,8 @@ function findBash() {
 
 function extractVerifyScript(workflow) {
   const lines = workflow.replace(/\r\n/g, "\n").split("\n");
-  const stepIdx = lines.findIndex(l => l.trim() === "- name: Verify site-next is not in _site");
-  assert.ok(stepIdx !== -1, "Verify site-next is not in _site step not found in pages.yml");
+  const stepIdx = lines.findIndex(l => l.trim() === "- name: Verify _site has no unpublished stage content");
+  assert.ok(stepIdx !== -1, "Verify _site has no unpublished stage content step not found in pages.yml");
   const runIdx = lines.findIndex((l, i) => i > stepIdx && l.trim() === "run: |");
   assert.ok(runIdx !== -1, "Verify step must have a run: | block");
   const scriptLines = [];
@@ -97,7 +89,7 @@ function extractVerifyScript(workflow) {
   return { stepIdx, endIdx: runIdx + scriptLines.length, script: scriptLines.join("\n") };
 }
 
-// Serve site-next/ mounted under /NimBus/, returning site-next/404.html with HTTP 404
+// Serve site/ mounted under /NimBus/, returning site/404.html with HTTP 404
 // for unknown paths at any depth (matching GitHub Pages behaviour).
 async function startServer() {
   server = http.createServer(async (req, res) => {
@@ -109,8 +101,8 @@ async function startServer() {
     }
     if (pathname.startsWith(`${BASE_PREFIX}/`)) {
       const rel = pathname.slice(BASE_PREFIX.length + 1) || "index.html";
-      const candidate = path.resolve(siteNextDir, rel);
-      if ((candidate === siteNextDir || candidate.startsWith(`${siteNextDir}${path.sep}`)) && await exists(candidate)) {
+      const candidate = path.resolve(siteDir, rel);
+      if ((candidate === siteDir || candidate.startsWith(`${siteDir}${path.sep}`)) && await exists(candidate)) {
         try {
           const body = await readFile(candidate);
           res.writeHead(200, { "Content-Type": MIME_TYPES[path.extname(candidate).toLowerCase()] ?? "application/octet-stream" });
@@ -121,7 +113,7 @@ async function startServer() {
         }
       }
     }
-    const notFound = path.join(siteNextDir, "404.html");
+    const notFound = path.join(siteDir, "404.html");
     const body = (await exists(notFound)) ? await readFile(notFound) : "Not found";
     res.writeHead(404, { "Content-Type": "text/html; charset=utf-8" });
     res.end(body);
@@ -170,21 +162,32 @@ async function openPage(t, urlPath, options = {}) {
 
 const nextFrame = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
 
-test("every HTML page under site-next carries the unpublished stage marker and parts.html is unlinked", async () => {
-  const htmlFiles = await listFilesWithExt(siteNextDir, ".html");
-  assert.ok(htmlFiles.length >= 3, "expected index.html, parts.html, and 404.html under site-next/");
+test("no HTML page under site carries the unpublished stage marker and staging or retired files are gone", async () => {
+  const htmlFiles = await listFilesWithExt(siteDir, ".html");
+  assert.ok(htmlFiles.length >= 7, `expected published pages under site/, found ${htmlFiles.length}`);
   for (const file of htmlFiles) {
     const content = await readFile(file, "utf8");
-    assert.ok(content.includes(STAGE_MARKER), `${path.relative(repoRoot, file)} must include ${STAGE_MARKER}`);
+    assert.equal(content.includes("nimbus-stage"), false, `${path.relative(repoRoot, file)} must not carry nimbus-stage`);
     assert.equal(
       /href=["'][^"']*parts\.html/i.test(content),
       false,
       `${path.relative(repoRoot, file)} must not link to parts.html`
     );
   }
+  for (const retired of [
+    "site-next",
+    "site/parts.html",
+    "site/home.css",
+    "site/home.js",
+    "site/network.svg",
+    "site/screenshots/event details.png",
+  ]) {
+    assert.equal(await exists(path.join(repoRoot, retired)), false, `${retired} must be removed`);
+  }
+  assert.equal(await exists(path.join(siteDir, "overview.css")), true, "site/overview.css must stay for legacy pages");
 });
 
-test("pages.yml keeps site-next out of production and verifies _site before upload", async t => {
+test("pages.yml deploys site, tests assembled _site, and rejects unpublished stage content before upload", async t => {
   const workflow = await readFile(pagesWorkflowPath, "utf8");
   const lines = workflow.replace(/\r\n/g, "\n").split("\n");
 
@@ -197,13 +200,18 @@ test("pages.yml keeps site-next out of production and verifies _site before uplo
     "on.push.paths must match the exact allowed production paths"
   );
 
-  // Pull request paths include site-next/**.
+  // Pull request paths no longer include site-next/**.
   const prBlock = workflow.match(/  pull_request:\r?\n[\s\S]*?(?=\r?\n  workflow_dispatch:)/)?.[0] ?? "";
   const prPaths = [...prBlock.matchAll(/^      - ["']?([^"'\r\n]+)["']?\s*$/gm)].map(m => m[1]);
-  assert.ok(prPaths.includes("site-next/**"), "on.pull_request.paths must include site-next/**");
+  assert.equal(prPaths.includes("site-next/**"), false, "on.pull_request.paths must not include site-next/**");
+  assert.ok(prPaths.includes("site/**"), "on.pull_request.paths must include site/**");
 
-  // Locate the result check step and confirm it runs last before upload.
+  // Assemble -> Test assembled site -> Verify guard -> configure-pages -> upload-pages-artifact.
+  const assembleIdx = lines.findIndex(l => l.trim() === "- name: Assemble the site");
+  const assembledTestIdx = lines.findIndex(l => l.trim() === "- name: Test the assembled site");
   const { stepIdx, endIdx, script } = extractVerifyScript(workflow);
+  assert.ok(assembleIdx !== -1 && assembledTestIdx > assembleIdx && stepIdx > assembledTestIdx, "assembled site test must run after Assemble and before Verify");
+
   const uploadMatches = [...workflow.matchAll(/uses:\s*actions\/upload-pages-artifact@\S+/g)];
   assert.equal(uploadMatches.length, 1, "expected exactly one upload-pages-artifact step");
   const uploadIdx = lines.findIndex(l => l.includes("actions/upload-pages-artifact@"));
@@ -226,12 +234,10 @@ test("pages.yml keeps site-next out of production and verifies _site before uplo
   assert.equal(uploadPath, "_site", "upload-pages-artifact path must be _site");
   assert.match(workflow.slice(workflow.indexOf("\n  deploy:")), /if:\s*github\.event_name != 'pull_request'/);
 
-  // Outside comments, "site-next" may appear only in pull_request.paths and the Verify step.
-  const prStart = lines.findIndex(l => l === "  pull_request:");
-  const prEnd = lines.findIndex((l, i) => i > prStart && /^  \S/.test(l));
+  // Outside comments, "site-next" may appear only inside the Verify step guard.
   for (let i = 0; i < lines.length; i++) {
     if (/^\s*#/.test(lines[i]) || !lines[i].includes("site-next")) continue;
-    const allowed = (i > prStart && i < prEnd) || (i >= stepIdx && i <= endIdx);
+    const allowed = i >= stepIdx && i <= endIdx;
     assert.ok(allowed, `unexpected site-next reference at pages.yml:${i + 1}: ${lines[i].trim()}`);
   }
 
@@ -262,6 +268,13 @@ test("pages.yml keeps site-next out of production and verifies _site before uplo
   assert.match(folder.stdout + folder.stderr, /::error::/);
   await rm(path.join(tmp, "_site", "site-next"), { recursive: true, force: true });
 
+  // A _site/parts.html staging file must fail.
+  await writeFile(path.join(tmp, "_site", "parts.html"), "<!doctype html><title>Parts</title>");
+  const partsFile = runCheck();
+  assert.notEqual(partsFile.status, 0, "_site/parts.html must fail");
+  assert.match(partsFile.stdout + partsFile.stderr, /::error::/);
+  await rm(path.join(tmp, "_site", "parts.html"));
+
   // A symlink (or directory junction on Windows) inside _site pointing to a marked page must fail.
   const outside = path.join(tmp, "staged-outside");
   await mkdir(outside, { recursive: true });
@@ -273,18 +286,9 @@ test("pages.yml keeps site-next out of production and verifies _site before uplo
   assert.match(linked.stdout + linked.stderr, /::error::/);
 });
 
-test("site-next README is concise and documents local preview and removal at switch", async () => {
-  const readme = await readFile(path.join(siteNextDir, "README.md"), "utf8");
-  const lines = readme.trimEnd().split(/\r?\n/);
-  assert.ok(lines.length <= 14, `README should be ~10 lines, got ${lines.length}`);
-  assert.match(readme, /\/NimBus\//, "README should show local preview with the /NimBus/ prefix");
-  assert.match(readme, /switch/i, "README should explain that site-next disappears with the switch");
-});
-
 test("CSS has no unused tokens, scopes syntax selectors, uses system fonts, and keeps old-browser fallbacks", async t => {
   for (const [urlPath, allowNotFound] of [
     [`${BASE_PREFIX}/`, false],
-    [`${BASE_PREFIX}/parts.html`, false],
     [`${BASE_PREFIX}/missing/nested/page`, true],
   ]) {
     const { externalRequests, failedAssets } = await openPage(t, urlPath, { allowNotFound });
@@ -292,10 +296,10 @@ test("CSS has no unused tokens, scopes syntax selectors, uses system fonts, and 
     assert.deepEqual(failedAssets, [], `${urlPath} must not have broken local assets`);
   }
 
-  const cssFiles = await listFilesWithExt(path.join(siteNextDir, "css"), ".css");
+  const cssFiles = await listFilesWithExt(path.join(siteDir, "css"), ".css");
   const cssTexts = await Promise.all(cssFiles.map(f => readFile(f, "utf8")));
-  const tokensCss = await readFile(path.join(siteNextDir, "css", "tokens.css"), "utf8");
-  const baseCss = await readFile(path.join(siteNextDir, "css", "base.css"), "utf8");
+  const tokensCss = await readFile(path.join(siteDir, "css", "tokens.css"), "utf8");
+  const baseCss = await readFile(path.join(siteDir, "css", "base.css"), "utf8");
   for (const css of cssTexts) {
     assert.equal(/@font-face/i.test(css), false, "CSS must not load custom web fonts");
     assert.equal(/https?:\/\//i.test(css), false, "CSS must not reference external URLs");
@@ -316,7 +320,7 @@ test("CSS has no unused tokens, scopes syntax selectors, uses system fonts, and 
     assert.match(baseCss, new RegExp(`\\.code-panel\\s+\\.${cls}\\s*\\{`));
   }
 
-  const { page } = await openPage(t, `${BASE_PREFIX}/parts.html`);
+  const { page } = await openPage(t, `${BASE_PREFIX}/`);
   const codeCheck = await page.evaluate(() => {
     const inlineFont = getComputedStyle(document.querySelector(".inline-code")).fontFamily;
     const pre = document.querySelector(".code-panel pre");
@@ -336,8 +340,12 @@ test("CSS has no unused tokens, scopes syntax selectors, uses system fonts, and 
 });
 
 test("theme switch stays hidden when light-dark() is unsupported", async t => {
-  for (const urlPath of [`${BASE_PREFIX}/`, `${BASE_PREFIX}/parts.html`]) {
+  for (const [urlPath, allowNotFound] of [
+    [`${BASE_PREFIX}/`, false],
+    [`${BASE_PREFIX}/missing/nested/page`, true],
+  ]) {
     const { page } = await openPage(t, urlPath, {
+      allowNotFound,
       initScript: () => {
         const orig = CSS.supports.bind(CSS);
         CSS.supports = (prop, val) =>
@@ -352,7 +360,6 @@ for (const jsEnabled of [true, false]) {
   test(`no sideways scrolling or viewport overflow at 320, 390, 768 and 1440px (js=${jsEnabled})`, async t => {
     for (const [urlPath, allowNotFound] of [
       [`${BASE_PREFIX}/`, false],
-      [`${BASE_PREFIX}/parts.html`, false],
       [`${BASE_PREFIX}/missing/nested/page`, true],
     ]) {
       const { page, response } = await openPage(t, urlPath, {
@@ -522,19 +529,26 @@ async function checkContrast(page, label, focusSelectors = []) {
 for (const colorScheme of ["dark", "light"]) {
   test(`every text, state mark, and real focus outline passes computed WCAG AA in ${colorScheme} theme`, async t => {
     const { page } = await openPage(t, `${BASE_PREFIX}/`, { colorScheme, viewport: { width: 1440, height: 900 } });
+    for (const state of ["moving", "deferred", "failed", "completed"]) {
+      assert.ok(await page.locator(`.leg-mark[data-tone="${state}"]`).isVisible(), `legend state mark ${state}`);
+    }
     await checkContrast(page, `index running (${colorScheme})`, [".nav-links a", "#themeToggle", ".btn-primary", ".btn-secondary", "#btnFail", "#btnResubmit"]);
     await page.locator("#btnFail").click();
     await checkContrast(page, `index failed (${colorScheme})`);
     await page.locator(".skip-link").focus();
     await checkContrast(page, `index skip-link (${colorScheme})`);
 
-    const { page: parts } = await openPage(t, `${BASE_PREFIX}/parts.html`, { colorScheme, viewport: { width: 1280, height: 900 } });
-    for (const state of ["moving", "deferred", "failed", "completed"]) {
-      assert.ok(await parts.locator(`.state-mark[data-state="${state}"]`).isVisible(), `state mark ${state}`);
-    }
-    await checkContrast(parts, `parts (${colorScheme})`, [".nav-links a", "#themeToggle", ".btn-primary", ".btn-secondary", ".code-panel pre"]);
-    await parts.locator(".skip-link").focus();
-    await checkContrast(parts, `parts skip-link (${colorScheme})`);
+    // Focus the link directly before the first .code-panel pre and Tab into it so :focus-visible applies.
+    await page.locator("#code .code-panel-head a").first().focus();
+    await page.keyboard.press("Tab");
+    const preFocus = await page.evaluate(() => {
+      const el = document.activeElement;
+      if (!el?.matches(".code-panel pre")) return { matched: false };
+      const s = getComputedStyle(el);
+      return { matched: true, style: s.outlineStyle, width: parseFloat(s.outlineWidth), offset: parseFloat(s.outlineOffset) };
+    });
+    assert.equal(preFocus.matched, true, `index (${colorScheme}): Tab from code panel header link reaches .code-panel pre`);
+    assert.ok(preFocus.style !== "none" && preFocus.width >= 2 && preFocus.offset < 0, `index (${colorScheme}): .code-panel pre inset outline: ${JSON.stringify(preFocus)}`);
 
     const { page: page404 } = await openPage(t, `${BASE_PREFIX}/missing/nested/page`, {
       allowNotFound: true,
@@ -546,27 +560,33 @@ for (const colorScheme of ["dark", "light"]) {
 }
 
 test("theme follows system without JS, initializes before CSS, persists both overrides, and can return to system", async t => {
-  for (const urlPath of [`${BASE_PREFIX}/`, `${BASE_PREFIX}/parts.html`]) {
+  for (const [urlPath, allowNotFound] of [
+    [`${BASE_PREFIX}/`, false],
+    [`${BASE_PREFIX}/missing/nested/page`, true],
+  ]) {
     for (const [colorScheme, expectedBg] of [
       ["dark", "rgb(15, 14, 11)"],
       ["light", "rgb(244, 242, 234)"],
     ]) {
-      const { page } = await openPage(t, urlPath, { colorScheme, javaScriptEnabled: false });
+      const { page } = await openPage(t, urlPath, { allowNotFound, colorScheme, javaScriptEnabled: false });
       assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), expectedBg);
       assert.equal(await page.locator("#themeToggle").isVisible(), false);
       assert.ok(await page.locator("main h1").isVisible());
-      if (urlPath.endsWith("/parts.html")) {
-        assert.ok(await page.locator(".code-panel pre").isVisible());
+      if (!allowNotFound) {
+        assert.ok(await page.locator(".code-panel pre").first().isVisible());
       }
     }
   }
 
-  for (const urlPath of [`${BASE_PREFIX}/`, `${BASE_PREFIX}/parts.html`]) {
+  for (const [urlPath, allowNotFound] of [
+    [`${BASE_PREFIX}/`, false],
+    [`${BASE_PREFIX}/missing/nested/page`, true],
+  ]) {
     for (const s of [
       { sys: "dark", ov: "light", ovBg: "rgb(244, 242, 234)", initLbl: "Switch to light theme", ovLbl: "Switch to dark theme", nextSys: "light", nextBg: "rgb(244, 242, 234)" },
       { sys: "light", ov: "dark", ovBg: "rgb(15, 14, 11)", initLbl: "Switch to dark theme", ovLbl: "Switch to light theme", nextSys: "dark", nextBg: "rgb(15, 14, 11)" },
     ]) {
-      const { page } = await openPage(t, urlPath, { colorScheme: s.sys });
+      const { page } = await openPage(t, urlPath, { allowNotFound, colorScheme: s.sys });
       const toggle = page.locator("#themeToggle");
       assert.ok(await toggle.isVisible());
       assert.equal(await toggle.getAttribute("aria-label"), s.initLbl);
@@ -602,8 +622,11 @@ test("theme follows system without JS, initializes before CSS, persists both ove
 });
 
 test("keyboard navigation reaches skip link, enters main content, reaches nav links, operates theme switch, and closes mobile menu", async t => {
-  for (const urlPath of [`${BASE_PREFIX}/`, `${BASE_PREFIX}/parts.html`]) {
-    const { page } = await openPage(t, urlPath, { colorScheme: "dark" });
+  for (const [urlPath, allowNotFound] of [
+    [`${BASE_PREFIX}/`, false],
+    [`${BASE_PREFIX}/missing/nested/page`, true],
+  ]) {
+    const { page } = await openPage(t, urlPath, { allowNotFound, colorScheme: "dark" });
 
     await page.keyboard.press("Tab");
     const skip = page.locator(".skip-link");
@@ -639,10 +662,9 @@ test("keyboard navigation reaches skip link, enters main content, reaches nav li
     assert.equal(await page.locator("#themeToggle").getAttribute("aria-label"), "Switch to light theme");
   }
 
-  // Mobile menu closes on Escape (returning focus to summary), outside click, and focus leaving across all 3 pages.
+  // Mobile menu closes on Escape (returning focus to summary), outside click, and focus leaving on front page and 404.
   for (const [urlPath, allowNotFound] of [
     [`${BASE_PREFIX}/`, false],
-    [`${BASE_PREFIX}/parts.html`, false],
     [`${BASE_PREFIX}/missing/nested/page`, true],
   ]) {
     const { page } = await openPage(t, urlPath, { allowNotFound, viewport: { width: 390, height: 844 } });
@@ -667,8 +689,11 @@ test("keyboard navigation reaches skip link, enters main content, reaches nav li
 });
 
 test("reduced motion disables smooth scrolling and transitions and freezes real state without inventing counts", async t => {
-  for (const urlPath of [`${BASE_PREFIX}/`, `${BASE_PREFIX}/parts.html`]) {
-    const { page } = await openPage(t, urlPath, { reducedMotion: "reduce", viewport: { width: 1440, height: 900 } });
+  for (const [urlPath, allowNotFound] of [
+    [`${BASE_PREFIX}/`, false],
+    [`${BASE_PREFIX}/missing/nested/page`, true],
+  ]) {
+    const { page } = await openPage(t, urlPath, { allowNotFound, reducedMotion: "reduce", viewport: { width: 1440, height: 900 } });
     const m = await page.evaluate(() => ({
       scroll: getComputedStyle(document.documentElement).scrollBehavior,
       btn: parseFloat(getComputedStyle(document.querySelector(".btn")).transitionDuration),
@@ -1095,7 +1120,7 @@ test("404.html works two levels deep under /NimBus/ with absolute styles, script
   assert.ok(info.local.length >= 8 && info.local.every(h => h.startsWith(`${BASE_PREFIX}/`)));
 });
 
-test("header and footer match in links and computed style across index, parts, and 404", async t => {
+test("header and footer match in links and computed style across index and 404", async t => {
   async function snapshotChrome(urlPath, allowNotFound) {
     const { page } = await openPage(t, urlPath, { allowNotFound, colorScheme: "dark" });
     const links = await page.evaluate(() => ({
@@ -1122,11 +1147,10 @@ test("header and footer match in links and computed style across index, parts, a
     return { links, looks };
   }
   const indexChrome = await snapshotChrome(`${BASE_PREFIX}/`, false);
-  assert.deepEqual(await snapshotChrome(`${BASE_PREFIX}/parts.html`, false), indexChrome);
   assert.deepEqual(await snapshotChrome(`${BASE_PREFIX}/missing/nested/page`, true), indexChrome);
 });
 
-test("metadata, canonical, sharing tags, claims-aligned sample text, and every link target exist", async t => {
+test("metadata, canonical, sharing tags, social card dimensions, and every link target exist", async t => {
   const { page } = await openPage(t, `${BASE_PREFIX}/`);
   const meta = await page.evaluate(() => {
     const get = sel => document.querySelector(sel)?.getAttribute("content") ?? document.querySelector(sel)?.getAttribute("href");
@@ -1140,6 +1164,9 @@ test("metadata, canonical, sharing tags, claims-aligned sample text, and every l
       ogDescription: get('meta[property="og:description"]'),
       ogUrl: get('meta[property="og:url"]'),
       ogImage: get('meta[property="og:image"]'),
+      ogImageWidth: get('meta[property="og:image:width"]'),
+      ogImageHeight: get('meta[property="og:image:height"]'),
+      ogImageAlt: get('meta[property="og:image:alt"]'),
       twitterCard: get('meta[name="twitter:card"]'),
     };
   });
@@ -1151,22 +1178,18 @@ test("metadata, canonical, sharing tags, claims-aligned sample text, and every l
   assert.ok(meta.ogTitle && meta.ogDescription);
   assert.equal(meta.ogUrl, "https://context-and-oss.github.io/NimBus/");
   assert.equal(meta.ogImage, "https://context-and-oss.github.io/NimBus/social-card.png");
+  assert.equal(meta.ogImageWidth, "1200");
+  assert.equal(meta.ogImageHeight, "630");
+  assert.equal(meta.ogImageAlt, EXPECTED_OG_IMAGE_ALT);
   assert.equal(meta.twitterCard, "summary_large_image");
-  assert.ok(RETAINED_FROM_SITE.has("social-card.png") && await exists(path.join(siteDir, "social-card.png")));
 
-  const { page: parts } = await openPage(t, `${BASE_PREFIX}/parts.html`);
-  const partsText = await parts.evaluate(() => ({
-    mainText: document.querySelector("main").innerText,
-    codeText: document.querySelector(".code-panel pre").innerText,
-  }));
-  assert.match(partsText.mainText, /inspired by the WebApp/i);
-  assert.match(partsText.mainText, /waiting for earlier work in its session to finish or be skipped/i);
-  assert.match(partsText.codeText, /using NimBus\.SDK\.Extensions;/);
-  assert.match(partsText.codeText, /AddHandlersFromAssemblyContaining<AccountCreatedHandler>/);
+  const cardPng = await readFile(path.join(siteDir, "social-card.png"));
+  assert.deepEqual([...cardPng.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10], "site/social-card.png must be a valid PNG");
+  assert.equal(cardPng.readUInt32BE(16), 1200, "site/social-card.png width must be 1200");
+  assert.equal(cardPng.readUInt32BE(20), 630, "site/social-card.png height must be 630");
 
   for (const [urlPath, allowNotFound] of [
     [`${BASE_PREFIX}/`, false],
-    [`${BASE_PREFIX}/parts.html`, false],
     [`${BASE_PREFIX}/missing/nested/page`, true],
   ]) {
     const { page: p } = await openPage(t, urlPath, { allowNotFound });
@@ -1199,15 +1222,14 @@ test("metadata, canonical, sharing tags, claims-aligned sample text, and every l
       assert.ok(target.pathname.startsWith(`${BASE_PREFIX}/`), `${urlPath}: local link outside /NimBus/: ${raw}`);
       const rel = target.pathname.slice(BASE_PREFIX.length + 1);
       if (rel === "" || rel === "index.html") {
-        assert.ok(await exists(path.join(siteNextDir, "index.html")));
+        assert.ok(await exists(path.join(siteDir, "index.html")));
       } else if (rel === "docs/") {
         assert.ok(SIDEBAR_DOC_IDS.has("README"));
       } else if (rel.startsWith("docs/")) {
         assert.ok(SIDEBAR_DOC_IDS.has(rel.slice("docs/".length).replace(/\/$/, "")), `${urlPath}: doc id not in sidebars.js: ${raw}`);
       } else {
         const cleanRel = rel.endsWith("/") ? `${rel}index.html` : rel;
-        const ok = (await exists(path.join(siteNextDir, cleanRel))) || (RETAINED_FROM_SITE.has(cleanRel) && await exists(path.join(siteDir, cleanRel)));
-        assert.ok(ok, `${urlPath}: missing target in site-next/ or RETAINED_FROM_SITE: ${raw}`);
+        assert.ok(await exists(path.join(siteDir, cleanRel)), `${urlPath}: missing target in site/: ${raw}`);
       }
     }
   }
