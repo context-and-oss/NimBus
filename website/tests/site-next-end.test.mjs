@@ -157,9 +157,9 @@ function slugifyHeading(text) {
 }
 
 async function verifyDocLink(href, docsDir, cache) {
-  assert.ok(href.startsWith("docs/"), `feature link must point to docs/, got ${href}`);
+  assert.ok(href.startsWith("docs/"), `doc link must point to docs/, got ${href}`);
   const [rawPath, fragment] = href.slice("docs/".length).split("#");
-  const docId = rawPath.replace(/\/$/, "");
+  const docId = rawPath.replace(/\/$/, "") || "README";
   assert.ok(SIDEBAR_DOC_IDS.has(docId), `doc id '${docId}' missing from sidebars.js`);
   if (fragment) {
     let slugs = cache.get(docId);
@@ -196,21 +196,24 @@ function verifyRunCommandsAgainstDocs({ commands, version, prereqText, readme, s
   assert.match(sampleReadme, defaultAspireRx, "samples/CrmErpDemo/README.md must contain the default aspire run command on its own line");
   assert.ok(gettingStarted.includes(aspireRun), "site/getting-started.html must contain the aspire run command");
 
-  // 4. Every displayed prerequisite matches repo config and docs.
+  // 4. Every displayed prerequisite matches repo config and the ## Prerequisites block specifically.
+  const prereqBlock = sampleReadme.match(/^## Prerequisites\r?\n([\s\S]*?)(?=^## )/m)?.[1] ?? "";
+  assert.ok(prereqBlock.length > 0, "samples/CrmErpDemo/README.md must contain a ## Prerequisites section");
+
   const aspireVer = appHostCsproj.match(/Include="Aspire\.Hosting\.AppHost"\s+Version="([^"]+)"/)?.[1];
   assert.ok(aspireVer, "AppHost csproj must declare Aspire.Hosting.AppHost version");
-  assert.ok(prereqText.includes(`Aspire CLI ${aspireVer}`), `prerequisites must name Aspire CLI ${aspireVer}`);
+  assert.ok(prereqBlock.includes(aspireVer) && prereqText.includes(`Aspire CLI ${aspireVer}`), `prerequisites must name Aspire CLI ${aspireVer}`);
 
   const sdkVer = JSON.parse(globalJson)?.sdk?.version;
   assert.ok(sdkVer, "global.json must declare sdk.version");
   const sdkBand = sdkVer.replace(/\d{2}$/, "xx");
-  assert.ok(prereqText.includes(`.NET SDK ${sdkBand}`), `prerequisites must name .NET SDK ${sdkBand}`);
+  assert.ok(prereqBlock.includes(".NET 10 SDK") && prereqText.includes(`.NET SDK ${sdkBand}`), `prerequisites must name .NET SDK ${sdkBand}`);
   assert.ok(/\bGit\b/.test(prereqText), "prerequisites must include Git");
-  assert.ok(/\bDocker\b/.test(sampleReadme) && /\bDocker\b/.test(prereqText), "prerequisites must include Docker");
+  assert.ok(/\bDocker\b/.test(prereqBlock) && /\bDocker\b/.test(prereqText) && /\bPodman\b/.test(prereqText), "prerequisites must include Docker and Podman");
   const nodeMin = gettingStarted.match(/Node\.js\s+(22\.\d+)/)?.[1] ?? "22.19";
-  assert.ok(/Node\.js\s+22\+/.test(sampleReadme) && prereqText.includes(`Node.js ${nodeMin}`), `prerequisites must include Node.js ${nodeMin}`);
-  assert.ok(sampleReadme.includes("Azure Functions Core Tools v4") && prereqText.includes("Azure Functions Core Tools v4") && /\bfunc\b/.test(prereqText), "prerequisites must include Azure Functions Core Tools v4 (func)");
-  assert.ok(sampleReadme.includes("dotnet dev-certs https --trust") && prereqText.includes("dotnet dev-certs https --trust"), "prerequisites must include dotnet dev-certs https --trust");
+  assert.ok(/Node\.js\s+22\+/.test(prereqBlock) && prereqText.includes(`Node.js ${nodeMin}`) && /\bnpm\b/.test(prereqText), `prerequisites must include Node.js ${nodeMin} and npm`);
+  assert.ok(prereqBlock.includes("Azure Functions Core Tools v4") && prereqText.includes("Azure Functions Core Tools v4") && /\bfunc\b/.test(prereqText), "prerequisites must include Azure Functions Core Tools v4 (func)");
+  assert.ok(prereqBlock.includes("dotnet dev-certs https --trust") && prereqText.includes("dotnet dev-certs https --trust"), "prerequisites must include dotnet dev-certs https --trust");
 }
 
 async function startServer() {
@@ -256,6 +259,7 @@ async function openPage(t, options = {}) {
   const externalRequests = [];
   const failedAssets = [];
   let transferBytes = 0;
+  let transferCrlfBytes = 0;
 
   await page.route("**/*", route => {
     const reqUrl = new URL(route.request().url());
@@ -273,6 +277,12 @@ async function openPage(t, options = {}) {
       try {
         const buf = await response.body();
         transferBytes += buf.byteLength;
+        const ct = response.headers()["content-type"] ?? "";
+        if (/^text\/|javascript|svg/.test(ct)) {
+          transferCrlfBytes += Buffer.byteLength(buf.toString("utf8").replace(/\r?\n/g, "\r\n"));
+        } else {
+          transferCrlfBytes += buf.byteLength;
+        }
       } catch {
         // Ignore aborted or empty bodies.
       }
@@ -286,6 +296,7 @@ async function openPage(t, options = {}) {
     externalRequests,
     failedAssets,
     getTransferBytes: () => transferBytes,
+    getTransferCrlfBytes: () => transferCrlfBytes,
   };
 }
 
@@ -303,7 +314,7 @@ test("end CSS/JS stay within size budgets, use cross-browser CSS, and pages.yml 
   assert.equal(/object-view-box/i.test(cssText), false, "end.css must not use Chromium-only object-view-box");
   assert.equal(/https?:\/\//i.test(cssText), false, "end.css must not reference external URLs");
   assert.equal(/@font-face/i.test(cssText), false, "end.css must not load web fonts");
-  assert.match(cssText, /@supports not \(color:light-dark\(black,white\)\)/, "end.css must include plain light-theme fallback variables when light-dark() is unsupported");
+  assert.match(cssText, /@supports not \(color:light-dark\(black,white\)\)\{\.end-b\{/, "end.css must scope plain light-theme fallback variables to .end-b (not :root)");
 
   const jsStat = await stat(jsPath);
   assert.ok(jsStat.size <= 3072, `end.js must stay <= 3 KB, got ${jsStat.size} bytes`);
@@ -372,6 +383,8 @@ test("end sections, eight areas with bespoke visuals and details, agents, suppor
       href: a.getAttribute("href") ?? "",
     }));
 
+    const allEndDocLinks = [...document.querySelectorAll('#features a[href^="docs/"], #run-locally a[href^="docs/"], #agents a[href^="docs/"], #behind a[href^="docs/"], footer.site-footer a[href^="docs/"]')]
+      .map(a => a.getAttribute("href") ?? "");
     const anchorsPresent = [...document.querySelectorAll("[id]")].map(el => el.id);
     const supportLink = document.querySelector('#behind a[href="https://contextand.com/about-us/get-in-touch"]');
     const versionEls = [...document.querySelectorAll("[data-nimbus-version]")].map(el => el.textContent.trim());
@@ -381,6 +394,7 @@ test("end sections, eight areas with bespoke visuals and details, agents, suppor
       sections,
       areas,
       footerLinks,
+      allEndDocLinks,
       anchorsPresent,
       hasSupportLink: Boolean(supportLink),
       versionEls,
@@ -441,10 +455,14 @@ test("end sections, eight areas with bespoke visuals and details, agents, suppor
       assert.ok(words <= 22, `${area.title} feature too long (${words} words): ${descOnly}`);
     }
   }
+  for (const href of data.allEndDocLinks) {
+    await verifyDocLink(href, docsDir, headingCache);
+  }
   await assert.rejects(() => verifyDocLink("docs/routing-keys#typo", docsDir, headingCache), /fragment '#typo'/);
+  await assert.rejects(() => verifyDocLink("docs/mcp-server#typo", docsDir, headingCache), /fragment '#typo'/);
   assert.equal(totalFeatures, 64, `expected 64 mapped features across 8 areas, got ${totalFeatures}`);
   const recArea = data.areas.find(a => a.key === "recovery");
-  assert.match(recArea.svgText, /Retry succeeds.*or skip/, `Recovery step 2 should say 'Retry succeeds or skip', got: ${recArea.svgText}`);
+  assert.match(recArea.svgText, /Retry works.*or skip/, `Recovery step 2 should say 'Retry works or skip', got: ${recArea.svgText}`);
   assert.match(recArea.svgText, /02 → 03.*follow in order/, `Recovery step 3 should say '02 → 03 follow in order', got: ${recArea.svgText}`);
   assert.equal(/All done/i.test(recArea.svgText), false, "Recovery step 3 must not claim a skipped message is 'All done'");
   const visArea = data.areas.find(a => a.key === "visibility");
@@ -611,6 +629,49 @@ test("Run it commands match README/docs (with drift mutations rejected), copy wo
           }),
         /dev-certs/
       );
+      assert.throws(
+        () =>
+          verifyRunCommandsAgainstDocs({
+            commands: runInfo.commands,
+            version,
+            prereqText: runInfo.prereqText.replace("Podman", ""),
+            readme,
+            sampleReadme,
+            gettingStarted,
+            appHostCsproj,
+            globalJson,
+          }),
+        /Podman/
+      );
+      assert.throws(
+        () =>
+          verifyRunCommandsAgainstDocs({
+            commands: runInfo.commands,
+            version,
+            prereqText: runInfo.prereqText.replace("with npm", ""),
+            readme,
+            sampleReadme,
+            gettingStarted,
+            appHostCsproj,
+            globalJson,
+          }),
+        /npm/
+      );
+      // Removing Docker from ## Prerequisites specifically (while Docker stays mentioned later in README) must fail.
+      assert.throws(
+        () =>
+          verifyRunCommandsAgainstDocs({
+            commands: runInfo.commands,
+            version,
+            prereqText: runInfo.prereqText,
+            readme,
+            sampleReadme: sampleReadme.replace("- Docker (for the Aspire-managed SQL Server container and Azurite)", "- Container runtime"),
+            gettingStarted,
+            appHostCsproj,
+            globalJson,
+          }),
+        /Docker/
+      );
 
       // Copy button works via keyboard on wrapped commands and copies the exact unwrapped command text.
       assert.equal(runInfo.liveRole, "status");
@@ -703,7 +764,58 @@ test("opening details pushes nothing sideways, closed phone cards stay <= 260px,
       });
     }
 
-    // On desktop (>= 900px), the 8 area cards fill the full container width, placing drawing left (~410px),
+    // Check card containment at 900, 1024, 1100, and 1440 px, both closed and open:
+    // - 900 & 1024 px use stacked layout; 1100 & 1440 px use single-row full-width layout.
+    // - No card text ever overflows its own .area-card bounding box or crosses the open list divider.
+    for (const vw of [900, 1024, 1100, 1440]) {
+      await page.setViewportSize({ width: vw, height: 900 });
+      await nextFrame(page);
+      for (const open of [false, true]) {
+        await page.evaluate(isOpen => document.querySelectorAll("#features details").forEach(d => (d.open = isOpen)), open);
+        await nextFrame(page);
+        const containment = await page.evaluate(isOpen => {
+          const violations = [];
+          const layouts = [];
+          for (const card of document.querySelectorAll("#features .area-card")) {
+            const key = card.getAttribute("data-area");
+            const cr = card.getBoundingClientRect();
+            const vis = card.querySelector(".area-visual").getBoundingClientRect();
+            const h3 = card.querySelector("h3").getBoundingClientRect();
+            const desc = card.querySelector(".area-desc").getBoundingClientRect();
+            const sum = card.querySelector("summary").getBoundingClientRect();
+            layouts.push({
+              key,
+              stacked: h3.top >= vis.bottom - 1,
+              singleRow: h3.left >= vis.right - 1 && desc.right <= sum.left + 1 && sum.left >= vis.right - 1,
+            });
+            for (const el of card.querySelectorAll(isOpen ? "h3, .area-desc, summary, li" : "h3, .area-desc, summary")) {
+              const r = el.getBoundingClientRect();
+              if (r.width === 0 || r.height === 0) continue;
+              if (r.top < cr.top - 1 || r.bottom > cr.bottom + 1 || r.left < cr.left - 1 || r.right > cr.right + 1) {
+                violations.push({ key, tag: el.tagName.toLowerCase(), text: el.textContent.trim().slice(0, 24) });
+              }
+            }
+            if (isOpen) {
+              const ul = card.querySelector("ul").getBoundingClientRect();
+              if (ul.top < vis.bottom - 1 || ul.top < desc.bottom - 1) {
+                violations.push({ key, tag: "ul", reason: `ul.top=${Math.round(ul.top)} overlaps vis=${Math.round(vis.bottom)} or desc=${Math.round(desc.bottom)}` });
+              }
+            }
+          }
+          return { violations, layouts };
+        }, open);
+        assert.deepEqual(containment.violations, [], `${label} @${vw}px open=${open} card containment violations: ${JSON.stringify(containment.violations)}`);
+        for (const l of containment.layouts) {
+          if (vw < 1100) assert.equal(l.stacked, true, `${label} @${vw}px ${l.key} should use stacked layout below 1100px`);
+          else assert.equal(l.singleRow, true, `${label} @${vw}px ${l.key} should use single-row layout at >= 1100px`);
+        }
+      }
+      await page.evaluate(() => document.querySelectorAll("#features details").forEach(d => (d.open = false)));
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await nextFrame(page);
+
+    // On desktop (>= 1100px), the 8 area cards fill the full container width, placing drawing left (~410px),
     // heading + sentence in the middle, and summary on the right in one row with equal top/bottom padding.
     const beforeOpen = await page.evaluate(() => {
       const containerW = document.querySelector("#features .container").getBoundingClientRect().width;
@@ -762,13 +874,14 @@ test("opening details pushes nothing sideways, closed phone cards stay <= 260px,
     await page.keyboard.press("Enter"); // close again
 
     // Check rendered SVG text size via getScreenCTM():
-    // - Desktop (1440, 900): 13-15.5px in area cards, <= 17.5px in Agents.
+    // - Desktop (1440, 1100, 900): 13-15.5px in area cards, <= 17.5px in Agents.
     // - Narrow phones (360, 375, 390): >= 11px everywhere.
     // - Below 360px (320): drawings hidden by CSS while headings, sentences and lists stay visible.
     if (!wideFont) {
       for (const [w, minPx, areaMaxPx, agentMaxPx] of [
         [1440, 13, 16, 17.5],
-        [900, 12.8, 16, 17.5],
+        [1100, 13, 16, 17.5],
+        [900, 13, 16, 17.5],
         [390, 11, 16, 16],
         [375, 11, 16, 16],
         [360, 11, 16, 16],
@@ -980,7 +1093,7 @@ test("opening details pushes nothing sideways, closed phone cards stay <= 260px,
   };
 
   const checkPhoneClsAndBudget = async () => {
-    const { page, getTransferBytes } = await openPage(t, {
+    const { page, getTransferBytes, getTransferCrlfBytes } = await openPage(t, {
       viewport: { width: 390, height: 844 },
       colorScheme: "light",
       initScript: () => {
@@ -993,7 +1106,9 @@ test("opening details pushes nothing sideways, closed phone cards stay <= 260px,
       },
     });
     const firstViewBytes = getTransferBytes();
-    assert.ok(firstViewBytes < 500 * 1024, `phone first-view transfer must stay < 500 KB, got ${Math.round(firstViewBytes / 1024)} KB`);
+    const firstViewCrlfBytes = getTransferCrlfBytes();
+    assert.ok(firstViewBytes < 500 * 1024, `phone first-view transfer must stay < 500 KiB, got ${(firstViewBytes / 1024).toFixed(2)} KiB`);
+    assert.ok(firstViewCrlfBytes < 500 * 1024, `phone first-view transfer with CRLF must stay < 500 KiB, got ${(firstViewCrlfBytes / 1024).toFixed(2)} KiB`);
 
     for (const id of ["#features", "#run-locally", "#agents", "#behind"]) {
       await page.locator(id).scrollIntoViewIfNeeded();
