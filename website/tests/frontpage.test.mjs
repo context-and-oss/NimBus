@@ -391,6 +391,24 @@ for (const jsEnabled of [true, false]) {
         });
         assert.ok(check.scrollWidth <= check.innerWidth, `${urlPath} overflowed at ${width}px`);
         assert.deepEqual(check.outside, [], `${urlPath} extended past ${width}px viewport: ${JSON.stringify(check.outside)}`);
+        if (!jsEnabled && !allowNotFound) {
+          for (const href of ["demo/", "getting-started.html", "platform.html", "features.html", "docs/"]) {
+            assert.ok(await page.locator(`a[href="${href}"]:visible`).count(), `${width}px no-JS visible link ${href}`);
+          }
+          assert.ok(await page.locator("#demo-video").isVisible(), `${width}px no-JS #demo-video visible`);
+          assert.ok(await page.locator("#features").isVisible(), `${width}px no-JS #use-cases section visible`);
+          assert.ok(await page.locator("#use-cases").count() > 0, `${width}px no-JS #use-cases anchor exists`);
+          const docsBtn = page.locator('.hero-actions a[href="docs/"]');
+          assert.ok(
+            await docsBtn.evaluate(link => {
+              const s = getComputedStyle(link);
+              const contentH = link.getBoundingClientRect().height - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom) - parseFloat(s.borderTopWidth) - parseFloat(s.borderBottomWidth);
+              return contentH < 1.5 * parseFloat(s.lineHeight);
+            }),
+            `${width}px no-JS primary docs link stays on one line`
+          );
+          assert.equal(await page.locator("button:visible").count(), 0, `${width}px no-JS must show zero visible buttons`);
+        }
       }
     }
   });
@@ -538,17 +556,57 @@ for (const colorScheme of ["dark", "light"]) {
     await page.locator(".skip-link").focus();
     await checkContrast(page, `index skip-link (${colorScheme})`);
 
-    // Focus the link directly before the first .code-panel pre and Tab into it so :focus-visible applies.
+    // Focus the link directly before the first .code-panel pre and Tab into it so :focus-visible applies,
+    // verifying real outline style, width, opacity, inset offset, and WCAG contrast >= 3.0.
     await page.locator("#code .code-panel-head a").first().focus();
     await page.keyboard.press("Tab");
     const preFocus = await page.evaluate(() => {
       const el = document.activeElement;
       if (!el?.matches(".code-panel pre")) return { matched: false };
       const s = getComputedStyle(el);
-      return { matched: true, style: s.outlineStyle, width: parseFloat(s.outlineWidth), offset: parseFloat(s.outlineOffset) };
+      const parse = str => {
+        const m = str?.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+))?\s*\)/i);
+        return m ? { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] === undefined ? 1 : Number(m[4]) } : null;
+      };
+      const composite = (fg, bg) => {
+        const a = fg.a + bg.a * (1 - fg.a);
+        return a === 0 ? { r: 0, g: 0, b: 0, a: 0 } : {
+          r: (fg.r * fg.a + bg.r * bg.a * (1 - fg.a)) / a,
+          g: (fg.g * fg.a + bg.g * bg.a * (1 - fg.a)) / a,
+          b: (fg.b * fg.a + bg.b * bg.a * (1 - fg.a)) / a,
+          a,
+        };
+      };
+      const effBg = start => {
+        const chain = [];
+        for (let cur = start; cur; cur = cur.parentElement) {
+          const bg = parse(getComputedStyle(cur).backgroundColor);
+          if (bg && bg.a > 0) chain.push(bg);
+        }
+        return chain.reduceRight((acc, c) => composite(c, acc), { r: 255, g: 255, b: 255, a: 1 });
+      };
+      const lum = ({ r, g, b }) =>
+        [r, g, b].map(v => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+          .reduce((acc, v, idx) => acc + v * [0.2126, 0.7152, 0.0722][idx], 0);
+      const offset = parseFloat(s.outlineOffset);
+      const fgRaw = parse(s.outlineColor);
+      const bg = effBg(offset < 0 ? el : el.parentElement);
+      const fg = fgRaw && fgRaw.a > 0 ? (fgRaw.a < 1 ? composite(fgRaw, bg) : fgRaw) : null;
+      const cr = fg ? (Math.max(lum(fg), lum(bg)) + 0.05) / (Math.min(lum(fg), lum(bg)) + 0.05) : 0;
+      return {
+        matched: true,
+        style: s.outlineStyle,
+        width: parseFloat(s.outlineWidth),
+        offset,
+        alpha: fgRaw?.a ?? 0,
+        cr: Number(cr.toFixed(2)),
+      };
     });
     assert.equal(preFocus.matched, true, `index (${colorScheme}): Tab from code panel header link reaches .code-panel pre`);
-    assert.ok(preFocus.style !== "none" && preFocus.width >= 2 && preFocus.offset < 0, `index (${colorScheme}): .code-panel pre inset outline: ${JSON.stringify(preFocus)}`);
+    assert.ok(
+      preFocus.style !== "none" && preFocus.width >= 2 && preFocus.alpha > 0 && preFocus.cr >= 3.0 && preFocus.offset < 0,
+      `index (${colorScheme}): .code-panel pre inset outline failed contrast/opacity check: ${JSON.stringify(preFocus)}`
+    );
 
     const { page: page404 } = await openPage(t, `${BASE_PREFIX}/missing/nested/page`, {
       allowNotFound: true,

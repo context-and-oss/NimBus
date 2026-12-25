@@ -34,14 +34,17 @@ const EXPECTED_END_SECTIONS = [
   { id: "behind", h2: "Open source, MIT licensed." },
 ];
 
+// Target release version shown in the front page's local-run commands (separate from screenshot capture tag).
+const COMMAND_RELEASE_VERSION = "6.0.0";
+
 const EXPECTED_AREAS = [
   { key: "order", title: "Order", visual: "svg", count: 10 },
   { key: "recovery", title: "Recovery", visual: "svg", count: 9 },
   { key: "visibility", title: "Seeing what happens", visual: "svg", count: 13 },
   { key: "developer", title: "Developer tools", visual: "svg", count: 8 },
-  { key: "hosting", title: "Hosting and deployment", visual: "svg", count: 6 },
+  { key: "hosting", title: "Hosting and deployment", visual: "svg", count: 7 },
   { key: "security", title: "Security and roles", visual: "svg", count: 5 },
-  { key: "agents", title: "Agents (MCP)", visual: "svg", count: 6 },
+  { key: "agents", title: "Agents (MCP)", visual: "svg", count: 7 },
   { key: "extensions", title: "Extensions", visual: "svg", count: 7 },
 ];
 
@@ -49,6 +52,8 @@ const LEGACY_ANCHORS = [
   "main",
   "use-cases",
   "recovery",
+  "blocked-account",
+  "other-account",
   "operations",
   "agents",
   "demo-video",
@@ -72,6 +77,7 @@ const RUN_SOURCE_FILES = [
   "global.json",
   "samples/CrmErpDemo/README.md",
   "samples/CrmErpDemo/CrmErpDemo.AppHost/CrmErpDemo.AppHost.csproj",
+  "src/NimBus.WebApp/ClientApp/package-lock.json",
 ];
 
 const BANNED_END_WORDS = [
@@ -175,7 +181,7 @@ async function verifyDocLink(href, docsDir, cache) {
 }
 
 // Verify displayed local-run commands and prerequisites against repo docs & config so drift cannot go unnoticed.
-function verifyRunCommandsAgainstDocs({ commands, version, prereqText, readme, sampleReadme, gettingStarted, appHostCsproj, globalJson }) {
+function verifyRunCommandsAgainstDocs({ commands, version, prereqText, readme, sampleReadme, gettingStarted, appHostCsproj, globalJson, clientAppLockJson }) {
   assert.equal(commands.length, 3, `expected 3 run commands, got ${commands.length}`);
 
   // 1. Preflight command matches README doctor --local with pinned @<version>.
@@ -211,7 +217,9 @@ function verifyRunCommandsAgainstDocs({ commands, version, prereqText, readme, s
   assert.ok(prereqBlock.includes(".NET 10 SDK") && prereqText.includes(`.NET SDK ${sdkBand}`), `prerequisites must name .NET SDK ${sdkBand}`);
   assert.ok(/\bGit\b/.test(prereqText), "prerequisites must include Git");
   assert.ok(/\bDocker\b/.test(prereqBlock) && /\bDocker\b/.test(prereqText) && /\bPodman\b/.test(prereqText), "prerequisites must include Docker and Podman");
-  const nodeMin = gettingStarted.match(/Node\.js\s+(22\.\d+)/)?.[1] ?? "22.19";
+  const jsdomNodeEngine = JSON.parse(clientAppLockJson)?.packages?.["node_modules/jsdom"]?.engines?.node ?? "";
+  const nodeMin = jsdomNodeEngine.match(/\^(22\.\d+\.\d+)/)?.[1];
+  assert.ok(nodeMin, "ClientApp package-lock.json must declare jsdom Node 22.x floor");
   assert.ok(/Node\.js\s+22\+/.test(prereqBlock) && prereqText.includes(`Node.js ${nodeMin}`) && /\bnpm\b/.test(prereqText), `prerequisites must include Node.js ${nodeMin} and npm`);
   assert.ok(prereqBlock.includes("Azure Functions Core Tools v4") && prereqText.includes("Azure Functions Core Tools v4") && /\bfunc\b/.test(prereqText), "prerequisites must include Azure Functions Core Tools v4 (func)");
   assert.ok(prereqBlock.includes("dotnet dev-certs https --trust") && prereqText.includes("dotnet dev-certs https --trust"), "prerequisites must include dotnet dev-certs https --trust");
@@ -332,9 +340,11 @@ test("end CSS/JS stay within size budgets, use cross-browser CSS, and pages.yml 
 test("end sections, eight areas with bespoke visuals and details, agents, support, footer, and legacy anchors match approved structure", async t => {
   const indexHtml = await readFile(path.join(siteDir, "index.html"), "utf8");
   const imagesJson = JSON.parse(await readFile(path.join(siteDir, "images", "webapp", "images.json"), "utf8"));
-  const expectedVersion = imagesJson.tag.replace(/^v/, "");
+  const expectedVersion = COMMAND_RELEASE_VERSION;
+  // Screenshot capture provenance stays independent of the command release version.
+  assert.match(imagesJson.tag, /^v\d+\.\d+\.\d+$/, `images.json tag must record a release version, got ${imagesJson.tag}`);
 
-  // Every NimBus version on the page must match images.json tag so no forgotten place can drift.
+  // Every NimBus command version on the page must match COMMAND_RELEASE_VERSION so no place can drift.
   const taggedVersions = [...indexHtml.matchAll(/data-nimbus-version>([^<]+)</g)].map(m => m[1]);
   assert.ok(taggedVersions.length >= 2, `expected both command version references tagged, found ${taggedVersions.length}`);
   assert.ok(taggedVersions.every(v => v === expectedVersion), `all [data-nimbus-version] elements must equal ${expectedVersion}, got ${taggedVersions}`);
@@ -346,6 +356,7 @@ test("end sections, eight areas with bespoke visuals and details, agents, suppor
   const data = await page.evaluate(() => {
     const sections = [...document.querySelectorAll("main > section")].slice(5).map(s => ({
       id: s.id,
+      kicker: s.querySelector(".band-kicker")?.textContent?.replace(/\s+/g, " ").trim() ?? "",
       h2: s.querySelector("h2")?.textContent?.replace(/\s+/g, " ").trim() ?? "",
       lead: s.querySelector(".band-lead")?.textContent?.replace(/\s+/g, " ").trim() ?? "",
       text: s.textContent.replace(/\s+/g, " ").trim(),
@@ -407,8 +418,9 @@ test("end sections, eight areas with bespoke visuals and details, agents, suppor
 
   // Exact section order & H2s.
   assert.deepEqual(data.sections.map(s => ({ id: s.id, h2: s.h2 })), EXPECTED_END_SECTIONS);
-  assert.equal(data.sections[0].lead, "Open an area for its full list.");
-  assert.deepEqual(data.versionEls, [expectedVersion, expectedVersion], "expected both [data-nimbus-version] elements to match images.json tag");
+  assert.equal(data.sections[0].kicker, "Feature overview");
+  assert.equal(data.sections[0].lead, "Use NimBus for ordered system sync, safe recovery, and audited operations. Open an area to explore its features.");
+  assert.deepEqual(data.versionEls, [expectedVersion, expectedVersion], "expected both [data-nimbus-version] elements to match COMMAND_RELEASE_VERSION");
   const bareNimBusVersions = [
     ...[...data.bodyText.matchAll(/Akaule\.NimBus\.CommandLine@([0-9]+\.[0-9]+\.[0-9]+)/g)].map(m => m[1]),
     ...[...data.bodyText.matchAll(/--branch\s+v([0-9]+\.[0-9]+\.[0-9]+)/g)].map(m => m[1]),
@@ -463,7 +475,10 @@ test("end sections, eight areas with bespoke visuals and details, agents, suppor
   }
   await assert.rejects(() => verifyDocLink("docs/routing-keys#typo", docsDir, headingCache), /fragment '#typo'/);
   await assert.rejects(() => verifyDocLink("docs/mcp-server#typo", docsDir, headingCache), /fragment '#typo'/);
-  assert.equal(totalFeatures, 64, `expected 64 mapped features across 8 areas, got ${totalFeatures}`);
+  assert.equal(totalFeatures, 66, `expected 66 mapped features across 8 areas, got ${totalFeatures}`);
+  assert.equal(/beside or instead of Entra/i.test(data.sections[0].text), false, "page must not promise simultaneous Identity and Entra sign-in");
+  assert.match(data.sections[0].text, /payload or error-text search needs PII Reader/i, "Reader bullet must state PII Reader requirement for payload/error-text search");
+  assert.match(data.sections[0].text, /late-handoff failures cannot be repaired/i, "Reconcile bullet must state late-handoff limitation");
   const recArea = data.areas.find(a => a.key === "recovery");
   assert.match(recArea.svgText, /Retry works.*or skip/, `Recovery step 2 should say 'Retry works or skip', got: ${recArea.svgText}`);
   assert.match(recArea.svgText, /02 → 03.*follow in order/, `Recovery step 3 should say '02 → 03 follow in order', got: ${recArea.svgText}`);
@@ -475,6 +490,7 @@ test("end sections, eight areas with bespoke visuals and details, agents, suppor
   assert.equal(/\d/.test(visArea.svgText), false, `Seeing what happens SVG must not show times or numbers, got: ${visArea.svgText}`);
   const secArea = data.areas.find(a => a.key === "security");
   assert.equal(/\bOwner\b/i.test(secArea.svgTitle), false, `Security SVG title must not mention Owner when no Owner row exists: ${secArea.svgTitle}`);
+  assert.match(secArea.svgText, /Raw with Reader/, `Security SVG must clarify PII Reader requires a reading role: ${secArea.svgText}`);
   const extArea = data.areas.find(a => a.key === "extensions");
   assert.match(extArea.svgText, /Optional extensions/, `Extensions SVG should say 'Optional extensions', got: ${extArea.svgText}`);
   assert.equal(/AddNimBus\(\)/.test(extArea.svgText), false, "Extensions SVG must not label all extensions as AddNimBus()");
@@ -507,15 +523,15 @@ test("end sections, eight areas with bespoke visuals and details, agents, suppor
 });
 
 test("Run it commands match README/docs (with drift mutations rejected), copy works by keyboard + screen reader, works without JS, and endpoints picture follows theme", async t => {
-  const [readme, sampleReadme, gettingStarted, appHostCsproj, globalJson, imagesJsonRaw] = await Promise.all([
+  const [readme, sampleReadme, gettingStarted, appHostCsproj, globalJson, clientAppLockJson] = await Promise.all([
     readFile(path.join(repoRoot, "README.md"), "utf8"),
     readFile(path.join(repoRoot, "samples", "CrmErpDemo", "README.md"), "utf8"),
     readFile(path.join(repoRoot, "site", "getting-started.html"), "utf8"),
     readFile(path.join(repoRoot, "samples", "CrmErpDemo", "CrmErpDemo.AppHost", "CrmErpDemo.AppHost.csproj"), "utf8"),
     readFile(path.join(repoRoot, "global.json"), "utf8"),
-    readFile(path.join(siteDir, "images", "webapp", "images.json"), "utf8"),
+    readFile(path.join(repoRoot, "src", "NimBus.WebApp", "ClientApp", "package-lock.json"), "utf8"),
   ]);
-  const version = JSON.parse(imagesJsonRaw).tag.replace(/^v/, "");
+  const version = COMMAND_RELEASE_VERSION;
 
   await Promise.all([
     (async () => {
@@ -556,6 +572,7 @@ test("Run it commands match README/docs (with drift mutations rejected), copy wo
         gettingStarted,
         appHostCsproj,
         globalJson,
+        clientAppLockJson,
       });
 
       // Drift mutations must fail the verifier.
@@ -570,6 +587,7 @@ test("Run it commands match README/docs (with drift mutations rejected), copy wo
             gettingStarted,
             appHostCsproj,
             globalJson,
+            clientAppLockJson,
           }),
         /doctor --local/
       );
@@ -588,6 +606,7 @@ test("Run it commands match README/docs (with drift mutations rejected), copy wo
             gettingStarted,
             appHostCsproj,
             globalJson,
+            clientAppLockJson,
           }),
         /default aspire run/
       );
@@ -602,6 +621,7 @@ test("Run it commands match README/docs (with drift mutations rejected), copy wo
             gettingStarted,
             appHostCsproj: appHostCsproj.replace('Include="Aspire.Hosting.AppHost" Version="17.0.0"', 'Include="Aspire.Hosting.AppHost" Version="18.0.0"'),
             globalJson,
+            clientAppLockJson,
           }),
         /Aspire CLI/
       );
@@ -610,12 +630,13 @@ test("Run it commands match README/docs (with drift mutations rejected), copy wo
           verifyRunCommandsAgainstDocs({
             commands: runInfo.commands,
             version,
-            prereqText: runInfo.prereqText.replace("Node.js 22.19", "Node.js 16"),
+            prereqText: runInfo.prereqText.replace("Node.js 22.22.2", "Node.js 16"),
             readme,
             sampleReadme,
             gettingStarted,
             appHostCsproj,
             globalJson,
+            clientAppLockJson,
           }),
         /Node\.js/
       );
@@ -630,6 +651,7 @@ test("Run it commands match README/docs (with drift mutations rejected), copy wo
             gettingStarted,
             appHostCsproj,
             globalJson,
+            clientAppLockJson,
           }),
         /dev-certs/
       );
@@ -644,6 +666,7 @@ test("Run it commands match README/docs (with drift mutations rejected), copy wo
             gettingStarted,
             appHostCsproj,
             globalJson,
+            clientAppLockJson,
           }),
         /Podman/
       );
@@ -658,6 +681,7 @@ test("Run it commands match README/docs (with drift mutations rejected), copy wo
             gettingStarted,
             appHostCsproj,
             globalJson,
+            clientAppLockJson,
           }),
         /npm/
       );
@@ -673,6 +697,7 @@ test("Run it commands match README/docs (with drift mutations rejected), copy wo
             gettingStarted,
             appHostCsproj,
             globalJson,
+            clientAppLockJson,
           }),
         /Docker/
       );
@@ -747,6 +772,13 @@ test("Run it commands match README/docs (with drift mutations rejected), copy wo
       const firstDetails = page.locator("#features details").first();
       await firstDetails.locator("summary").click();
       assert.equal(await firstDetails.evaluate(el => el.open), true, "<details> must open without JavaScript");
+
+      // Without JavaScript at 320px: #agents stays readable with private Ops Agent notice and exact visible MCP link.
+      await page.setViewportSize({ width: 320, height: 900 });
+      const agentsSec = page.locator("#agents");
+      assert.match(await agentsSec.innerText(), /NimBus Ops Agent is private and is not included with NimBus\./);
+      assert.ok(await agentsSec.locator('a[href="docs/mcp-server#connect-a-client"]').isVisible(), "exact MCP connect link must be visible without JS at 320px");
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no-JS 320px must not overflow");
     })(),
   ]);
 });

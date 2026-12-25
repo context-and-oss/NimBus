@@ -30,6 +30,7 @@ on:
       - "global.json"
       - "samples/CrmErpDemo/README.md"
       - "samples/CrmErpDemo/CrmErpDemo.AppHost/CrmErpDemo.AppHost.csproj"
+      - "src/NimBus.WebApp/ClientApp/package-lock.json"
       - "!docs/plan/**"
       - "!docs/spec/**"
   workflow_dispatch:

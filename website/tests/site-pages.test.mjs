@@ -125,3 +125,8 @@ test("the Try locally preflight checks the sample's tools that nb doctor --local
     assert.ok(preflight.includes(command), `the preflight block should run ${command}`);
   }
 });
+
+test("the simulation page states that NimBus Ops Agent is private and not included", async t => {
+  const page = await open(t, "demo/index.html");
+  assert.match(await page.locator("main").innerText(), /NimBus Ops Agent is private and is not included with NimBus\./);
+});

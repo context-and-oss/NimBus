@@ -58,6 +58,8 @@ const OLD_ADDRESSES = [
 const LEGACY_ANCHOR_SECTIONS = {
   main: "main",
   recovery: "recovery",
+  "blocked-account": "recovery",
+  "other-account": "recovery",
   operations: "webapp",
   developers: "code",
   "use-cases": "features",
@@ -212,9 +214,21 @@ async function openAssembled(t, urlPath, options = {}) {
     }
   });
 
-  const response = await page.goto(`${origin}${urlPath}`, { waitUntil: "domcontentloaded" });
+  const response = await page.goto(`${origin}${urlPath}`, { waitUntil: "load" });
   page.setDefaultTimeout(4000);
   return { page, response, externalRequests, failedAssets };
+}
+
+async function scrollToEnd(page) {
+  await page.evaluate(async () => {
+    document.documentElement.style.scrollBehavior = "auto";
+    for (let y = 0; y <= document.documentElement.scrollHeight; y += 700) {
+      window.scrollTo(0, y);
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    }
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  });
 }
 
 test("assembled _site carries zero stage markers or staging files and serves every old address", async () => {
@@ -279,6 +293,41 @@ test("all local links and anchors across every assembled site page resolve to re
         assert.ok(ids.has(frag), `${urlPath}: broken anchor '${raw}' -> ${parsed.pathname}#${frag}`);
       }
     }
+
+    // Scroll to the end and resize so lazy assets load, then recheck external requests & broken assets.
+    await scrollToEnd(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(100);
+    assert.deepEqual(failedAssets, [], `${urlPath} had broken local assets after scroll/resize`);
+    if (urlPath === `${BASE_PREFIX}/` || urlPath === `${BASE_PREFIX}/404.html`) {
+      assert.deepEqual(externalRequests, [], `${urlPath} made external requests after scroll/resize`);
+    }
+  }
+
+  // Also crawl every generated Docusaurus docs HTML page under _site/docs/ for broken local links and fragments.
+  const docsHtmlFiles = await listHtmlFiles(path.join(assembledDir, "docs"));
+  assert.ok(docsHtmlFiles.length >= 20, `expected generated docs HTML files under _site/docs, found ${docsHtmlFiles.length}`);
+  for (const file of docsHtmlFiles) {
+    const rel = path.relative(assembledDir, file).split(path.sep).join("/");
+    const pageUrl = `${origin}${BASE_PREFIX}/${rel}`;
+    const html = await readFile(file, "utf8");
+    for (const match of html.matchAll(/<a\b[^>]*\bhref=["']([^"']+)["']/gi)) {
+      const raw = match[1];
+      if (!raw || raw.startsWith("mailto:") || raw.startsWith("javascript:") || raw.startsWith("tel:")) continue;
+      let parsed;
+      try {
+        parsed = new URL(raw, pageUrl);
+      } catch {
+        continue;
+      }
+      if (parsed.origin !== origin) continue;
+      assert.ok(parsed.pathname.startsWith(`${BASE_PREFIX}/`), `${rel}: local docs link escaped /NimBus/: ${raw}`);
+      const ids = await getIdsOnTarget(parsed.pathname);
+      if (parsed.hash) {
+        const frag = decodeURIComponent(parsed.hash.slice(1));
+        assert.ok(ids.has(frag), `${rel}: broken docs anchor '${raw}' -> ${parsed.pathname}#${frag}`);
+      }
+    }
   }
 
   // Front page must link to platform.html, features.html, getting-started.html, demo/, and docs/.
@@ -288,19 +337,27 @@ test("all local links and anchors across every assembled site page resolve to re
   }
 });
 
-test("legacy front-page anchors land on the right section when followed from legacy pages", async t => {
-  // Check all 7 legacy anchors exist inside their expected section on /NimBus/.
+test("legacy front-page anchors land on the right section in viewport when followed from legacy pages", async t => {
+  // Check all 9 legacy anchors exist inside their expected section on /NimBus/.
   const { page: home } = await openAssembled(t, `${BASE_PREFIX}/`, { viewport: { width: 1440, height: 900 } });
   for (const [anchor, sectionId] of Object.entries(LEGACY_ANCHOR_SECTIONS)) {
     const resolvedSection = await home.evaluate(id => {
       const el = document.getElementById(id);
       if (!el) return null;
-      return el.id === "main" || el.id === "recovery" ? el.id : el.closest("section")?.id ?? el.id;
+      if (el.id === "main" || el.id === "recovery") return el.id;
+      if (el.closest("#recovery")) return "recovery";
+      return el.closest("section")?.id ?? el.id;
     }, anchor);
     assert.equal(resolvedSection, sectionId, `#${anchor} should land on #${sectionId}, got ${resolvedSection}`);
   }
+  assert.equal(
+    await home.locator("#demo-video").getAttribute("href"),
+    "https://www.youtube.com/watch?v=jZ99gbYZLqU",
+    "#demo-video should target the walkthrough link directly"
+  );
 
-  // Click real legacy nav links (./#use-cases, ./#agents) from platform.html and demo/ and verify navigation.
+  // Click real legacy nav links (./#use-cases, ./#agents) from platform.html and demo/,
+  // and verify the target section is actually scrolled into the viewport.
   for (const [startPath, linkText, expectedHash, expectedSection] of [
     [`${BASE_PREFIX}/platform.html`, "Use cases", "#use-cases", "features"],
     [`${BASE_PREFIX}/platform.html`, "Agents", "#agents", "agents"],
@@ -312,8 +369,21 @@ test("legacy front-page anchors land on the right section when followed from leg
       page.waitForURL(url => url.pathname === `${BASE_PREFIX}/` && url.hash === expectedHash),
       page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: linkText }).click(),
     ]);
+    await page.waitForFunction(id => {
+      const el = document.getElementById(id);
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      return r.top >= -4 && r.top < window.innerHeight;
+    }, expectedHash.slice(1));
     assert.ok(await page.locator(`#${expectedSection}`).isVisible(), `${startPath} -> ${expectedHash} must reveal #${expectedSection}`);
   }
+
+  // Navigating directly to #demo-video scrolls the walkthrough link into the viewport.
+  const { page: videoPage } = await openAssembled(t, `${BASE_PREFIX}/#demo-video`, { viewport: { width: 1440, height: 900 } });
+  await videoPage.waitForFunction(() => {
+    const r = document.getElementById("demo-video")?.getBoundingClientRect();
+    return Boolean(r && r.top >= -4 && r.bottom <= window.innerHeight + 4);
+  });
 });
 
 test("assembled 404 at depth, keyboard, no-JS, dark/light, and 320/390/900/1440px work under /NimBus/", async t => {
@@ -390,5 +460,11 @@ test("assembled 404 at depth, keyboard, no-JS, dark/light, and 320/390/900/1440p
         `assembled front page overflow at ${width}px (js=${javaScriptEnabled})`
       );
     }
+    if (javaScriptEnabled) {
+      await scrollToEnd(page);
+      await page.waitForTimeout(100);
+    }
+    assert.deepEqual(ext, [], `assembled front page (js=${javaScriptEnabled}) made external requests after scroll/resize`);
+    assert.deepEqual(bad, [], `assembled front page (js=${javaScriptEnabled}) had broken assets after scroll/resize`);
   }
 });
