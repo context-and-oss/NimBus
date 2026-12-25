@@ -35,14 +35,14 @@ const EXPECTED_END_SECTIONS = [
 ];
 
 const EXPECTED_AREAS = [
-  { key: "order", title: "Order", visual: "svg" },
-  { key: "recovery", title: "Recovery", visual: "svg" },
-  { key: "visibility", title: "Seeing what happens", visual: "svg" },
-  { key: "developer", title: "Developer tools", visual: "svg" },
-  { key: "hosting", title: "Hosting and deployment", visual: "svg" },
-  { key: "security", title: "Security and roles", visual: "svg" },
-  { key: "agents", title: "Agents (MCP)", visual: "svg" },
-  { key: "extensions", title: "Extensions", visual: "svg" },
+  { key: "order", title: "Order", visual: "svg", count: 10 },
+  { key: "recovery", title: "Recovery", visual: "svg", count: 9 },
+  { key: "visibility", title: "Seeing what happens", visual: "svg", count: 13 },
+  { key: "developer", title: "Developer tools", visual: "svg", count: 8 },
+  { key: "hosting", title: "Hosting and deployment", visual: "svg", count: 6 },
+  { key: "security", title: "Security and roles", visual: "svg", count: 5 },
+  { key: "agents", title: "Agents (MCP)", visual: "svg", count: 6 },
+  { key: "extensions", title: "Extensions", visual: "svg", count: 7 },
 ];
 
 const LEGACY_ANCHORS = [
@@ -112,7 +112,68 @@ async function exists(filePath) {
   }
 }
 
-// Verify displayed local-run commands against repo docs & config so drift cannot go unnoticed.
+// Parse exact YAML list entries under on.<event>.paths so substring collisions cannot pass.
+function parseWorkflowPaths(workflow, eventName) {
+  const lines = workflow.split(/\r?\n/);
+  const out = [];
+  let inEvent = false;
+  let inPaths = false;
+  for (const line of lines) {
+    if (/^  \w+:/.test(line)) {
+      inEvent = line.trim() === `${eventName}:`;
+      inPaths = false;
+      continue;
+    }
+    if (!inEvent) continue;
+    if (/^    \w+:/.test(line)) {
+      inPaths = line.trim() === "paths:";
+      continue;
+    }
+    if (inPaths) {
+      const m = line.match(/^      -\s+(.+)$/);
+      if (m) out.push(m[1].trim().replace(/^["']|["']$/g, ""));
+    }
+  }
+  return out;
+}
+
+function verifyWorkflowTriggers(workflow) {
+  const pushPaths = parseWorkflowPaths(workflow, "push");
+  const prPaths = parseWorkflowPaths(workflow, "pull_request");
+  for (const src of RUN_SOURCE_FILES) {
+    assert.equal(pushPaths.includes(src), false, `pages.yml on.push.paths must NOT include ${src}`);
+    assert.equal(prPaths.includes(src), true, `pages.yml on.pull_request.paths must include ${src}`);
+  }
+}
+
+function slugifyHeading(text) {
+  return text
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, "")
+    .trim()
+    .replace(/\s+/g, "-");
+}
+
+async function verifyDocLink(href, docsDir, cache) {
+  assert.ok(href.startsWith("docs/"), `feature link must point to docs/, got ${href}`);
+  const [rawPath, fragment] = href.slice("docs/".length).split("#");
+  const docId = rawPath.replace(/\/$/, "");
+  assert.ok(SIDEBAR_DOC_IDS.has(docId), `doc id '${docId}' missing from sidebars.js`);
+  if (fragment) {
+    let slugs = cache.get(docId);
+    if (!slugs) {
+      const mdPath = path.join(docsDir, `${docId}.md`);
+      const md = await readFile(mdPath, "utf8");
+      slugs = new Set([...md.matchAll(/^#{1,6}\s+(.+)$/gm)].map(m => slugifyHeading(m[1])));
+      cache.set(docId, slugs);
+    }
+    assert.ok(slugs.has(fragment), `doc fragment '#${fragment}' missing from docs/${docId}.md`);
+  }
+}
+
+// Verify displayed local-run commands and prerequisites against repo docs & config so drift cannot go unnoticed.
 function verifyRunCommandsAgainstDocs({ commands, version, prereqText, readme, sampleReadme, gettingStarted, appHostCsproj, globalJson }) {
   assert.equal(commands.length, 3, `expected 3 run commands, got ${commands.length}`);
 
@@ -128,22 +189,28 @@ function verifyRunCommandsAgainstDocs({ commands, version, prereqText, readme, s
   assert.equal(commands[1].includes("&&"), false, "command 2 must not use && (breaks Windows PowerShell)");
   assert.ok(gettingStarted.includes("git clone --depth 1") && gettingStarted.includes("https://github.com/context-and-oss/NimBus.git"), "site/getting-started.html must contain the git clone command");
 
-  // 3. Aspire run matches samples/CrmErpDemo/README.md and site/getting-started.html.
+  // 3. Default Aspire run command sits alone on its own line in samples/CrmErpDemo/README.md (not just a flagged variant).
   const aspireRun = "aspire run --apphost samples/CrmErpDemo/CrmErpDemo.AppHost/CrmErpDemo.AppHost.csproj";
   assert.equal(commands[2], aspireRun, `command 3 mismatch: got '${commands[2]}'`);
-  assert.ok(sampleReadme.includes(aspireRun), "samples/CrmErpDemo/README.md must contain the aspire run command");
+  const defaultAspireRx = /^aspire run --apphost samples\/CrmErpDemo\/CrmErpDemo\.AppHost\/CrmErpDemo\.AppHost\.csproj$/m;
+  assert.match(sampleReadme, defaultAspireRx, "samples/CrmErpDemo/README.md must contain the default aspire run command on its own line");
   assert.ok(gettingStarted.includes(aspireRun), "site/getting-started.html must contain the aspire run command");
 
-  // 4. Aspire CLI version in prereqs matches CrmErpDemo.AppHost.csproj.
+  // 4. Every displayed prerequisite matches repo config and docs.
   const aspireVer = appHostCsproj.match(/Include="Aspire\.Hosting\.AppHost"\s+Version="([^"]+)"/)?.[1];
   assert.ok(aspireVer, "AppHost csproj must declare Aspire.Hosting.AppHost version");
-  assert.ok(prereqText.includes(aspireVer), `prerequisites must name Aspire CLI ${aspireVer}`);
+  assert.ok(prereqText.includes(`Aspire CLI ${aspireVer}`), `prerequisites must name Aspire CLI ${aspireVer}`);
 
-  // 5. .NET SDK band in prereqs matches global.json major.minor.4xx.
   const sdkVer = JSON.parse(globalJson)?.sdk?.version;
   assert.ok(sdkVer, "global.json must declare sdk.version");
   const sdkBand = sdkVer.replace(/\d{2}$/, "xx");
-  assert.ok(prereqText.includes(sdkBand), `prerequisites must name .NET SDK ${sdkBand}`);
+  assert.ok(prereqText.includes(`.NET SDK ${sdkBand}`), `prerequisites must name .NET SDK ${sdkBand}`);
+  assert.ok(/\bGit\b/.test(prereqText), "prerequisites must include Git");
+  assert.ok(/\bDocker\b/.test(sampleReadme) && /\bDocker\b/.test(prereqText), "prerequisites must include Docker");
+  const nodeMin = gettingStarted.match(/Node\.js\s+(22\.\d+)/)?.[1] ?? "22.19";
+  assert.ok(/Node\.js\s+22\+/.test(sampleReadme) && prereqText.includes(`Node.js ${nodeMin}`), `prerequisites must include Node.js ${nodeMin}`);
+  assert.ok(sampleReadme.includes("Azure Functions Core Tools v4") && prereqText.includes("Azure Functions Core Tools v4") && /\bfunc\b/.test(prereqText), "prerequisites must include Azure Functions Core Tools v4 (func)");
+  assert.ok(sampleReadme.includes("dotnet dev-certs https --trust") && prereqText.includes("dotnet dev-certs https --trust"), "prerequisites must include dotnet dev-certs https --trust");
 }
 
 async function startServer() {
@@ -236,17 +303,18 @@ test("end CSS/JS stay within size budgets, use cross-browser CSS, and pages.yml 
   assert.equal(/object-view-box/i.test(cssText), false, "end.css must not use Chromium-only object-view-box");
   assert.equal(/https?:\/\//i.test(cssText), false, "end.css must not reference external URLs");
   assert.equal(/@font-face/i.test(cssText), false, "end.css must not load web fonts");
+  assert.match(cssText, /@supports not \(color:light-dark\(black,white\)\)/, "end.css must include plain light-theme fallback variables when light-dark() is unsupported");
 
   const jsStat = await stat(jsPath);
   assert.ok(jsStat.size <= 3072, `end.js must stay <= 3 KB, got ${jsStat.size} bytes`);
 
   const workflow = await readFile(pagesWorkflowPath, "utf8");
-  const pushBlock = workflow.match(/  push:\r?\n[\s\S]*?(?=\r?\n  pull_request:)/)?.[0] ?? "";
-  const prBlock = workflow.match(/  pull_request:\r?\n[\s\S]*?(?=\r?\n  workflow_dispatch:)/)?.[0] ?? "";
-  for (const src of RUN_SOURCE_FILES) {
-    assert.equal(pushBlock.includes(src), false, `pages.yml on.push.paths must NOT include ${src}`);
-    assert.equal(prBlock.includes(src), true, `pages.yml on.pull_request.paths must include ${src}`);
-  }
+  verifyWorkflowTriggers(workflow);
+  // Removing root README.md must fail even though samples/CrmErpDemo/README.md shares the suffix.
+  assert.throws(
+    () => verifyWorkflowTriggers(workflow.replace(/      - "README\.md"\r?\n/, "")),
+    /README\.md/
+  );
 });
 
 test("end sections, eight areas with bespoke visuals and details, agents, support, footer, and legacy anchors match approved structure", async t => {
@@ -258,12 +326,6 @@ test("end sections, eight areas with bespoke visuals and details, agents, suppor
   const taggedVersions = [...indexHtml.matchAll(/data-nimbus-version>([^<]+)</g)].map(m => m[1]);
   assert.ok(taggedVersions.length >= 2, `expected both command version references tagged, found ${taggedVersions.length}`);
   assert.ok(taggedVersions.every(v => v === expectedVersion), `all [data-nimbus-version] elements must equal ${expectedVersion}, got ${taggedVersions}`);
-  const htmlNoTags = indexHtml.replace(/<[^>]+>/g, "");
-  const bareNimBusVersions = [
-    ...[...htmlNoTags.matchAll(/Akaule\.NimBus\.CommandLine@([0-9]+\.[0-9]+\.[0-9]+)/g)].map(m => m[1]),
-    ...[...htmlNoTags.matchAll(/--branch\s+v([0-9]+\.[0-9]+\.[0-9]+)/g)].map(m => m[1]),
-  ];
-  assert.ok(bareNimBusVersions.length >= 2 && bareNimBusVersions.every(v => v === expectedVersion), `all command versions must match ${expectedVersion}, got ${bareNimBusVersions}`);
 
   const { page, externalRequests, failedAssets } = await openPage(t, { viewport: { width: 1440, height: 900 }, colorScheme: "dark" });
   assert.deepEqual(externalRequests, []);
@@ -330,6 +392,11 @@ test("end sections, eight areas with bespoke visuals and details, agents, suppor
   assert.deepEqual(data.sections.map(s => ({ id: s.id, h2: s.h2 })), EXPECTED_END_SECTIONS);
   assert.equal(data.sections[0].lead, "Open an area for its full list.");
   assert.deepEqual(data.versionEls, [expectedVersion, expectedVersion], "expected both [data-nimbus-version] elements to match images.json tag");
+  const bareNimBusVersions = [
+    ...[...data.bodyText.matchAll(/Akaule\.NimBus\.CommandLine@([0-9]+\.[0-9]+\.[0-9]+)/g)].map(m => m[1]),
+    ...[...data.bodyText.matchAll(/--branch\s+v([0-9]+\.[0-9]+\.[0-9]+)/g)].map(m => m[1]),
+  ];
+  assert.ok(bareNimBusVersions.length >= 2 && bareNimBusVersions.every(v => v === expectedVersion), `all command versions must match ${expectedVersion}, got ${bareNimBusVersions}`);
   const visibleNimBusVersions = [...data.bodyText.matchAll(/\bv?(?:5\.\d+\.\d+|6\.\d+\.\d+)\b/g)].map(m => m[0].replace(/^v/, ""));
   assert.ok(
     visibleNimBusVersions.length >= 2 && visibleNimBusVersions.every(v => v === expectedVersion),
@@ -342,40 +409,42 @@ test("end sections, eight areas with bespoke visuals and details, agents, suppor
     assert.equal(rx.test(endText), false, `banned jargon matched ${rx} in end sections`);
   }
 
-  // Eight areas, visuals, closed by default, valid doc links, concise feature items.
+  // Eight areas, visuals, exact counts, matching summaries, valid doc links & fragments.
   assert.equal(data.areas.length, 8);
-  assert.deepEqual(data.areas.map(a => ({ key: a.key, title: a.title, visual: a.hasSvg ? "svg" : a.hasPicture ? "picture" : "none" })), EXPECTED_AREAS);
+  assert.deepEqual(
+    data.areas.map(a => ({ key: a.key, title: a.title, visual: a.hasSvg ? "svg" : a.hasPicture ? "picture" : "none", count: a.items.length })),
+    EXPECTED_AREAS
+  );
 
+  const docsDir = path.join(repoRoot, "docs");
+  const headingCache = new Map();
   let totalFeatures = 0;
-  for (const area of data.areas) {
+  for (let i = 0; i < data.areas.length; i++) {
+    const area = data.areas[i];
+    const expected = EXPECTED_AREAS[i];
     assert.ok(area.sentence.length >= 25 && area.sentence.endsWith("."), `${area.title}: expected one complete sentence`);
     assert.equal(area.hasDetails, true, `${area.title}: must use <details>`);
     assert.equal(area.detailsOpen, false, `${area.title}: <details> must start closed`);
-    assert.ok(area.summary.length > 0, `${area.title}: <summary> must have text`);
-    assert.ok(area.items.length >= 4, `${area.title}: expected >= 4 features, got ${area.items.length}`);
-    if (area.hasSvg) {
-      assert.ok(area.svgShapes >= 5, `${area.title}: SVG should be a real drawing (>= 5 shapes), got ${area.svgShapes}`);
-      assert.ok(area.svgTitle.length >= 6, `${area.title}: SVG must include accessible <title>`);
-    } else {
-      assert.equal(area.imgLoading, "lazy", `${area.title}: picture cut must be lazy-loaded`);
-      assert.match(area.imgSrc, /^images\/webapp\/.+\.webp$/);
-    }
+    assert.equal(area.summary, `Show ${expected.count} features`, `${area.title}: summary must match feature count`);
+    assert.equal(area.items.length, expected.count, `${area.title}: expected ${expected.count} features, got ${area.items.length}`);
+    assert.ok(area.svgShapes >= 5, `${area.title}: SVG should be a real drawing (>= 5 shapes), got ${area.svgShapes}`);
+    assert.ok(area.svgTitle.length >= 6, `${area.title}: SVG must include accessible <title>`);
     for (const item of area.items) {
       totalFeatures++;
       assert.ok(item.links.length >= 1, `${area.title}: feature must link to its doc: ${item.text}`);
       let descOnly = item.text;
       for (const l of item.links) {
         descOnly = descOnly.replace(l.text, "");
-        assert.ok(l.href.startsWith("docs/"), `${area.title}: feature link must point to docs/, got ${l.href}`);
-        const docId = l.href.slice("docs/".length).split("#")[0].replace(/\/$/, "");
-        assert.ok(SIDEBAR_DOC_IDS.has(docId), `${area.title}: doc id '${docId}' missing from sidebars.js`);
+        await verifyDocLink(l.href, docsDir, headingCache);
       }
       const words = descOnly.replace(/·/g, " ").trim().split(/\s+/).filter(Boolean).length;
       assert.ok(words <= 22, `${area.title} feature too long (${words} words): ${descOnly}`);
     }
   }
-  assert.ok(totalFeatures >= 60, `expected >= 60 mapped features across 8 areas, got ${totalFeatures}`);
+  await assert.rejects(() => verifyDocLink("docs/routing-keys#typo", docsDir, headingCache), /fragment '#typo'/);
+  assert.equal(totalFeatures, 64, `expected 64 mapped features across 8 areas, got ${totalFeatures}`);
   const recArea = data.areas.find(a => a.key === "recovery");
+  assert.match(recArea.svgText, /Retry succeeds.*or skip/, `Recovery step 2 should say 'Retry succeeds or skip', got: ${recArea.svgText}`);
   assert.match(recArea.svgText, /02 → 03.*follow in order/, `Recovery step 3 should say '02 → 03 follow in order', got: ${recArea.svgText}`);
   assert.equal(/All done/i.test(recArea.svgText), false, "Recovery step 3 must not claim a skipped message is 'All done'");
   const visArea = data.areas.find(a => a.key === "visibility");
@@ -383,6 +452,11 @@ test("end sections, eight areas with bespoke visuals and details, agents, suppor
     assert.ok(visArea.svgText.includes(state), `Seeing what happens SVG must include '${state}', got: ${visArea.svgText}`);
   }
   assert.equal(/\d/.test(visArea.svgText), false, `Seeing what happens SVG must not show times or numbers, got: ${visArea.svgText}`);
+  const secArea = data.areas.find(a => a.key === "security");
+  assert.equal(/\bOwner\b/i.test(secArea.svgTitle), false, `Security SVG title must not mention Owner when no Owner row exists: ${secArea.svgTitle}`);
+  const extArea = data.areas.find(a => a.key === "extensions");
+  assert.match(extArea.svgText, /Optional extensions/, `Extensions SVG should say 'Optional extensions', got: ${extArea.svgText}`);
+  assert.equal(/AddNimBus\(\)/.test(extArea.svgText), false, "Extensions SVG must not label all extensions as AddNimBus()");
   assert.match(data.sections[0].text, /preview/i, "private networking preview marker must remain");
   assert.match(data.sections[0].text, /unverified/i, "private networking unverified-live note must remain");
 
@@ -441,10 +515,15 @@ test("Run it commands match README/docs (with drift mutations rejected), copy wo
 
       const runInfo = await page.evaluate(() => ({
         commands: [...document.querySelectorAll("#run-locally .cmd-code code")].map(c => c.textContent.trim()),
-        prereqText: document.querySelector("#run-locally .prereq-list")?.innerText ?? "",
+        prereqText: document.querySelector('#run-locally ul[aria-label="Prerequisites"]')?.innerText ?? "",
+        copyLabels: [...document.querySelectorAll("#run-locally .copy-btn")].map(b => b.getAttribute("aria-label") ?? ""),
+        shotLabel: document.querySelector('#run-locally .shot-trigger')?.getAttribute("aria-label") ?? "",
         liveRole: document.querySelector("#copyStatus")?.getAttribute("role"),
         livePolite: document.querySelector("#copyStatus")?.getAttribute("aria-live"),
       }));
+
+      assert.equal(new Set(runInfo.copyLabels.filter(Boolean)).size, 3, `Copy buttons must have 3 distinct aria-labels, got ${JSON.stringify(runInfo.copyLabels)}`);
+      assert.equal(/dark desktop fallback without JavaScript/i.test(runInfo.shotLabel), false, "Endpoints screenshot label must not announce a permanent dark desktop fallback");
 
       verifyRunCommandsAgainstDocs({
         commands: runInfo.commands,
@@ -472,6 +551,7 @@ test("Run it commands match README/docs (with drift mutations rejected), copy wo
           }),
         /doctor --local/
       );
+      // Changing ONLY the default aspire run line (leaving --StorageProvider and NIMBUS_LOADTEST intact) must fail.
       assert.throws(
         () =>
           verifyRunCommandsAgainstDocs({
@@ -479,12 +559,15 @@ test("Run it commands match README/docs (with drift mutations rejected), copy wo
             version,
             prereqText: runInfo.prereqText,
             readme,
-            sampleReadme: sampleReadme.replaceAll("CrmErpDemo.AppHost.csproj", "Renamed.AppHost.csproj"),
+            sampleReadme: sampleReadme.replace(
+              /^aspire run --apphost samples\/CrmErpDemo\/CrmErpDemo\.AppHost\/CrmErpDemo\.AppHost\.csproj$/m,
+              "aspire run --apphost samples/CrmErpDemo/Changed.AppHost.csproj"
+            ),
             gettingStarted,
             appHostCsproj,
             globalJson,
           }),
-        /aspire run/
+        /default aspire run/
       );
       assert.throws(
         () =>
@@ -499,6 +582,34 @@ test("Run it commands match README/docs (with drift mutations rejected), copy wo
             globalJson,
           }),
         /Aspire CLI/
+      );
+      assert.throws(
+        () =>
+          verifyRunCommandsAgainstDocs({
+            commands: runInfo.commands,
+            version,
+            prereqText: runInfo.prereqText.replace("Node.js 22.19", "Node.js 16"),
+            readme,
+            sampleReadme,
+            gettingStarted,
+            appHostCsproj,
+            globalJson,
+          }),
+        /Node\.js/
+      );
+      assert.throws(
+        () =>
+          verifyRunCommandsAgainstDocs({
+            commands: runInfo.commands,
+            version,
+            prereqText: runInfo.prereqText.replace("dotnet dev-certs https --trust", ""),
+            readme,
+            sampleReadme,
+            gettingStarted,
+            appHostCsproj,
+            globalJson,
+          }),
+        /dev-certs/
       );
 
       // Copy button works via keyboard on wrapped commands and copies the exact unwrapped command text.
@@ -592,28 +703,35 @@ test("opening details pushes nothing sideways, closed phone cards stay <= 260px,
       });
     }
 
-    // On desktop (>= 900px), each card places the drawing on the left (~45%) and heading/desc/summary on the right;
-    // opening an area shows the 2-column list below over the full card width without pushing anything sideways.
-    const beforeOpen = await page.evaluate(() =>
-      [...document.querySelectorAll("#features .area-card")].map(c => {
+    // On desktop (>= 900px), the 8 area cards fill the full container width, placing drawing left (~410px),
+    // heading + sentence in the middle, and summary on the right in one row with equal top/bottom padding.
+    const beforeOpen = await page.evaluate(() => {
+      const containerW = document.querySelector("#features .container").getBoundingClientRect().width;
+      const gridW = document.querySelector("#features .area-grid").getBoundingClientRect().width;
+      const cards = [...document.querySelectorAll("#features .area-card")].map(c => {
         const r = c.getBoundingClientRect();
         const vis = c.querySelector(".area-visual").getBoundingClientRect();
         const h3 = c.querySelector("h3").getBoundingClientRect();
+        const desc = c.querySelector(".area-desc").getBoundingClientRect();
         const sum = c.querySelector("summary").getBoundingClientRect();
         return {
           key: c.getAttribute("data-area"),
           left: Math.round(r.left),
           width: Math.round(r.width),
-          visRatio: vis.width / r.width,
-          h3RightOfVis: h3.left >= vis.right - 1,
-          sumRightOfVis: sum.left >= vis.right - 1,
+          visW: Math.round(vis.width),
+          padDiff: Math.abs((r.bottom - vis.bottom) - (vis.top - r.top)),
+          h3Middle: h3.left >= vis.right - 1 && desc.right <= sum.left + 1,
+          sumRight: sum.left >= vis.right - 1 && Math.abs(r.right - sum.right) <= 24,
         };
-      })
-    );
-    for (const c of beforeOpen) {
-      assert.ok(c.visRatio >= 0.38 && c.visRatio <= 0.49, `${label}: ${c.key} drawing should be ~45% of card width, got ${(c.visRatio * 100).toFixed(1)}%`);
-      assert.equal(c.h3RightOfVis, true, `${label}: ${c.key} heading should sit right of drawing on desktop`);
-      assert.equal(c.sumRightOfVis, true, `${label}: ${c.key} summary should sit right of drawing on desktop`);
+      });
+      return { containerW: Math.round(containerW), gridW: Math.round(gridW), cards };
+    });
+    assert.ok(Math.abs(beforeOpen.gridW - beforeOpen.containerW) <= 2, `${label}: desktop area cards must span full container width (${beforeOpen.gridW} vs ${beforeOpen.containerW})`);
+    for (const c of beforeOpen.cards) {
+      assert.ok(c.visW >= 355 && c.visW <= 420, `${label}: ${c.key} drawing should be ~410px on desktop, got ${c.visW}px`);
+      assert.ok(c.padDiff <= 3, `${label}: ${c.key} closed card should have equal top/bottom padding (diff=${c.padDiff}px)`);
+      assert.equal(c.h3Middle, true, `${label}: ${c.key} heading/desc should sit in middle column on desktop`);
+      assert.equal(c.sumRight, true, `${label}: ${c.key} summary should sit in right column on desktop`);
     }
     await page.locator("#features .area-card details summary").first().focus();
     await page.keyboard.press("Enter");
@@ -622,48 +740,98 @@ test("opening details pushes nothing sideways, closed phone cards stay <= 260px,
       const cards = [...document.querySelectorAll("#features .area-card")];
       const card = cards[0];
       const vis = card.querySelector(".area-visual").getBoundingClientRect();
+      const desc = card.querySelector(".area-desc").getBoundingClientRect();
       const ul = card.querySelector("ul").getBoundingClientRect();
       const items = [...card.querySelectorAll("ul li")].map(li => Math.round(li.getBoundingClientRect().left));
       return {
         afterLefts: cards.map(c => Math.round(c.getBoundingClientRect().left)),
         afterWidths: cards.map(c => Math.round(c.getBoundingClientRect().width)),
-        ulBelowVis: ul.top >= vis.bottom - 1,
+        ulBelowVis: ul.top >= vis.bottom - 1 && ul.top >= desc.bottom - 1,
         ulSpansFull: ul.width >= card.getBoundingClientRect().width - 40,
         cols: new Set(items).size,
         scrollW: document.documentElement.scrollWidth,
         innerW: window.innerWidth,
       };
     });
-    assert.deepEqual(desktopOpen.afterLefts, beforeOpen.map(c => c.left), `${label}: opening area must not push any card sideways`);
-    assert.deepEqual(desktopOpen.afterWidths, beforeOpen.map(c => c.width), `${label}: opening area must keep card widths stable`);
-    assert.equal(desktopOpen.ulBelowVis, true, `${label}: open list must sit below drawing with zero overlap`);
+    assert.deepEqual(desktopOpen.afterLefts, beforeOpen.cards.map(c => c.left), `${label}: opening area must not push any card sideways`);
+    assert.deepEqual(desktopOpen.afterWidths, beforeOpen.cards.map(c => c.width), `${label}: opening area must keep card widths stable`);
+    assert.equal(desktopOpen.ulBelowVis, true, `${label}: open list must sit below drawing and description with zero overlap`);
     assert.equal(desktopOpen.ulSpansFull, true, `${label}: open list must span full card width`);
     assert.equal(desktopOpen.cols, 2, `${label}: open desktop area list should render in 2 columns`);
     assert.ok(desktopOpen.scrollW <= desktopOpen.innerW, `${label}: opening desktop area must not overflow`);
     await page.keyboard.press("Enter"); // close again
 
-    // Check rendered SVG text size: 13-15px in desktop area cards (<= 17px in Agents), >= 12px on 390px phone.
+    // Check rendered SVG text size via getScreenCTM():
+    // - Desktop (1440, 900): 13-15.5px in area cards, <= 17.5px in Agents.
+    // - Narrow phones (360, 375, 390): >= 11px everywhere.
+    // - Below 360px (320): drawings hidden by CSS while headings, sentences and lists stay visible.
     if (!wideFont) {
-      for (const [w, minPx, areaMaxPx, agentMaxPx] of [[1440, 13, 16, 17.5], [900, 12.8, 16, 17.5], [390, 12, 16, 16]]) {
+      for (const [w, minPx, areaMaxPx, agentMaxPx] of [
+        [1440, 13, 16, 17.5],
+        [900, 12.8, 16, 17.5],
+        [390, 11, 16, 16],
+        [375, 11, 16, 16],
+        [360, 11, 16, 16],
+      ]) {
         await page.setViewportSize({ width: w, height: 844 });
         await nextFrame(page);
         const badSvg = await page.evaluate(({ min, areaMax, agentMax }) => {
           const bad = [];
           for (const svg of document.querySelectorAll("#features svg, #agents svg")) {
-            const vb = svg.viewBox.baseVal;
-            const scale = svg.getBoundingClientRect().width / vb.width;
+            const r = svg.getBoundingClientRect();
+            if (r.width === 0 || r.height === 0) {
+              bad.push({ sec: svg.closest("section").id, reason: "hidden above 359px" });
+              continue;
+            }
             const max = svg.closest("#agents") ? agentMax : areaMax;
             for (const t of svg.querySelectorAll("text")) {
+              const ctm = t.getScreenCTM();
+              const scale = ctm ? Math.hypot(ctm.a, ctm.b) : 0;
               const px = parseFloat(getComputedStyle(t).fontSize) * scale;
-              if (px < min - 0.3 || px > max) {
-                bad.push({ sec: svg.closest("section").id, text: t.textContent.trim(), px: Number(px.toFixed(1)), range: `${min}-${max}` });
+              if (px < min || px > max) {
+                bad.push({ sec: svg.closest("section").id, text: t.textContent.trim(), px: Number(px.toFixed(2)), range: `${min}-${max}` });
               }
             }
           }
           return bad;
         }, { min: minPx, areaMax: areaMaxPx, agentMax: agentMaxPx });
-        assert.deepEqual(badSvg, [], `${label} @${w}px SVG text outside scale range: ${JSON.stringify(badSvg)}`);
+        assert.deepEqual(badSvg, [], `${label} @${w}px SVG text outside scale range (getScreenCTM): ${JSON.stringify(badSvg)}`);
       }
+      // Below 360px (320px): drawings are hidden, and all text/controls stay visible.
+      await page.setViewportSize({ width: 320, height: 844 });
+      await nextFrame(page);
+      const narrow = await page.evaluate(() => ({
+        drawingsVisible: [...document.querySelectorAll("#features .area-visual, #agents .agents-visual")].filter(el => getComputedStyle(el).display !== "none").length,
+        headingsVisible: [...document.querySelectorAll("#features .area-card h3, #features .area-desc, #features summary, #agents h2, #agents .ag-p")].every(el => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        }),
+      }));
+      assert.equal(narrow.drawingsVisible, 0, "drawings must be hidden below 360px");
+      assert.equal(narrow.headingsVisible, true, "headings, descriptions, and summaries must stay visible below 360px");
+
+      // Regression check: end.css must NOT alter middle section .band padding (48px) or .band-lead margin (24px) on phone.
+      await page.setViewportSize({ width: 390, height: 844 });
+      await nextFrame(page);
+      const middleSpacing = await page.evaluate(() =>
+        ["#webapp", "#service-bus", "#how-it-works", "#code"].map(sel => {
+          const s = document.querySelector(sel);
+          const cs = getComputedStyle(s);
+          const lead = s.querySelector(".band-lead");
+          return {
+            sel,
+            pt: Math.round(parseFloat(cs.paddingTop)),
+            pb: Math.round(parseFloat(cs.paddingBottom)),
+            leadMb: lead ? Math.round(parseFloat(getComputedStyle(lead).marginBottom)) : null,
+          };
+        })
+      );
+      for (const m of middleSpacing) {
+        assert.equal(m.pt, 48, `${m.sel} phone paddingTop must remain 48px, got ${m.pt}px`);
+        assert.equal(m.pb, 48, `${m.sel} phone paddingBottom must remain 48px, got ${m.pb}px`);
+        if (m.leadMb !== null) assert.equal(m.leadMb, 24, `${m.sel} .band-lead phone marginBottom must remain 24px, got ${m.leadMb}px`);
+      }
+
       // Check code tokens (--trust, nimbus-ops, provisioner) never break inside at 320px and 390px.
       for (const w of [320, 390]) {
         await page.setViewportSize({ width: w, height: 844 });

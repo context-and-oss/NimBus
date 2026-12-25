@@ -1178,9 +1178,14 @@ test("metadata, canonical, sharing tags, claims-aligned sample text, and every l
       }
       const target = new URL(resolved);
       if (target.origin !== origin) {
+        const APPROVED_EXTERNAL_URLS = new Set([
+          "https://www.nuget.org/packages?q=Akaule.NimBus",
+          "https://contextand.com/about-us/get-in-touch",
+          "https://www.youtube.com/watch?v=jZ99gbYZLqU",
+        ]);
         assert.ok(
-          ["github.com", "www.nuget.org", "contextand.com", "www.youtube.com"].includes(target.hostname),
-          `${urlPath}: unexpected host ${target.href}`
+          target.hostname === "github.com" || APPROVED_EXTERNAL_URLS.has(target.href),
+          `${urlPath}: unexpected external link ${target.href}`
         );
         continue;
       }

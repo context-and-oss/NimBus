@@ -1,7 +1,6 @@
-// Copy buttons for local-run commands (keyboard, screen reader, no-JS safe).
 (()=>{
 "use strict";
-const s=document.getElementById("copyStatus"),tm=new WeakMap();
-async function cp(t){if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(t);return true;}const a=Object.assign(document.createElement("textarea"),{value:t,readOnly:true});a.style.cssText="position:fixed;opacity:0";document.body.appendChild(a);a.select();let ok=false;try{ok=document.execCommand("copy");}catch{}a.remove();return ok;}
-for(const b of document.querySelectorAll("#run-locally .copy-btn")){b.hidden=false;b.addEventListener("click",async()=>{const t=b.closest(".cmd-row")?.querySelector(".cmd-code code")?.textContent?.trim()||"";if(!t)return;let ok=false;try{ok=await cp(t);}catch{}clearTimeout(tm.get(b));b.textContent=ok?"Copied":"Select to copy";if(s){s.textContent="";s.textContent=ok?`Copied: ${t}`:"Select the command text to copy.";}tm.set(b,setTimeout(()=>{b.textContent="Copy";},1600));});}
+const d=document,s=d.getElementById("copyStatus"),m=new WeakMap();
+const cp=async t=>{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(t);return 1;}const a=Object.assign(d.createElement("textarea"),{value:t,readOnly:1});a.style.cssText="position:fixed;opacity:0";d.body.append(a);a.select();let ok=0;try{ok=d.execCommand("copy");}catch{}a.remove();return ok;};
+for(const b of d.querySelectorAll("#run-locally .copy-btn")){b.hidden=false;b.onclick=async()=>{const t=b.closest(".cmd-row")?.querySelector("code")?.textContent?.trim();if(!t)return;let ok=0;try{ok=await cp(t);}catch{}clearTimeout(m.get(b));b.textContent=ok?"Copied":"Select";if(s){s.textContent="";s.textContent=ok?`Copied: ${t}`:"Select to copy.";}m.set(b,setTimeout(()=>b.textContent="Copy",1600));};}
 })();
