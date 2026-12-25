@@ -259,7 +259,7 @@ jobs:
           tests/NimBus.MessageStore.SqlServer.Tests/NimBus.MessageStore.SqlServer.Tests.csproj \
           "$SPLIT_CLASS" \
           TestResults \
-          --after-rest src/NimBus.sql-other.slnx
+          --before-rest src/NimBus.sql-other.slnx
     - name: Assigned test projects must have run
       run: .github/scripts/check-test-projects-ran.sh TestResults --group sql-tests
     - name: Split halves must execute and SQL Server suites must not skip
@@ -354,7 +354,7 @@ jobs:
           tests/NimBus.WebApp.Tests/NimBus.WebApp.Tests.csproj \
           "$SPLIT_CLASS" \
           TestResults \
-          --after-split src/NimBus.webapp-other.slnx
+          --before-split src/NimBus.webapp-other.slnx
     - name: Assigned test projects must have run
       run: .github/scripts/check-test-projects-ran.sh TestResults --group webapp-tests
     - name: Split halves must execute and WebApp/IntegrationIntelligence suites must not skip

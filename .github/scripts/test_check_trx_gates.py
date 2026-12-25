@@ -180,6 +180,76 @@ class CheckTrxGatesTests(unittest.TestCase):
             self.assertNotEqual(0, rc_renamed, out_renamed)
             self.assertTrue(any("executed 0 tests for E.Tests.RenamedTargetClass" in line for line in out_renamed), out_renamed)
 
+    def test_another_assembly_cannot_hide_missing_split_complement(self):
+        # Astra pass-2 case: MessageStore timeout in split, Outbox in rest, other three SQL
+        # projects in other, while MessageStore's complement is missing -> must fail red.
+        with tempfile.TemporaryDirectory() as d:
+            sdir, rdir, odir = [os.path.join(d, x) for x in ("split", "rest", "other")]
+            for p in (sdir, rdir, odir):
+                os.makedirs(p)
+            write_text(
+                os.path.join(sdir, "s.trx"),
+                make_trx(
+                    unit_def("u1", "MessageStore.Sql.Tests", "MessageStore.Sql.Tests.TimeoutTests", "T1"),
+                    '<UnitTestResult testId="u1" testName="T1" outcome="Passed" />',
+                ),
+            )
+            write_text(
+                os.path.join(rdir, "r.trx"),
+                make_trx(
+                    unit_def("u2", "Outbox.Sql.Tests", "Outbox.Sql.Tests.ClaimTests", "T2"),
+                    '<UnitTestResult testId="u2" testName="T2" outcome="Passed" />',
+                ),
+            )
+            write_text(
+                os.path.join(odir, "o.trx"),
+                make_trx(
+                    unit_def("u3", "Inbox.Sql.Tests", "Inbox.Sql.Tests.A", "T3")
+                    + unit_def("u4", "Identity.Tests", "Identity.Tests.B", "T4")
+                    + unit_def("u5", "AppHost.Tests", "AppHost.Tests.C", "T5"),
+                    '<UnitTestResult testId="u3" testName="T3" outcome="Passed" />'
+                    '<UnitTestResult testId="u4" testName="T4" outcome="Passed" />'
+                    '<UnitTestResult testId="u5" testName="T5" outcome="Passed" />',
+                ),
+            )
+            group = ["MessageStore.Sql.Tests", "Outbox.Sql.Tests", "Inbox.Sql.Tests", "Identity.Tests", "AppHost.Tests"]
+            rc, out = gates.check_results(
+                d,
+                group,
+                split_class="MessageStore.Sql.Tests.TimeoutTests",
+                split_dir=sdir,
+                rest_dir=rdir,
+                other_dir=odir,
+            )
+            self.assertNotEqual(0, rc, out)
+            self.assertTrue(any("exact same single assigned assembly" in line for line in out), out)
+            self.assertTrue(any("missing executed tests in" in line for line in out), out)
+
+    def test_empty_assemblies_empty_split_class_and_unresolved_parent_id_fail(self):
+        with tempfile.TemporaryDirectory() as d:
+            trx = make_trx(
+                unit_def("u1", "A.Tests", "A.Tests.SampleTests", "Works"),
+                '<UnitTestResult testId="u1" testName="Works" outcome="Passed" />',
+            )
+            write_text(os.path.join(d, "a.trx"), trx)
+            rc_empty, _ = gates.check_results(d, [])
+            self.assertNotEqual(0, rc_empty)
+            rc_blank_cls, _ = gates.check_results(d, ["A.Tests"], split_class="   ", split_dir=d, rest_dir=d)
+            self.assertNotEqual(0, rc_blank_cls)
+
+            bad_parent = make_trx(
+                unit_def("u1", "A.Tests", "A.Tests.DataTests", "RowTest"),
+                '<UnitTestResult testId="missing-parent" testName="RowTest" outcome="Passed">'
+                "<InnerResults>"
+                '<UnitTestResult testId="u1" testName="RowTest (1)" outcome="Passed" />'
+                "</InnerResults>"
+                "</UnitTestResult>",
+            )
+            write_text(os.path.join(d, "a.trx"), bad_parent)
+            rc_parent, out_parent = gates.check_results(d, ["A.Tests"])
+            self.assertNotEqual(0, rc_parent, out_parent)
+            self.assertTrue(any("Unresolved testId/assembly" in line for line in out_parent), out_parent)
+
 
 if __name__ == "__main__":
     unittest.main()

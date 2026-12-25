@@ -1,20 +1,16 @@
 #!/usr/bin/env bash
 # Runs one test project split in two parallel dotnet test processes (FullyQualifiedName~CLASS
 # and its strict boolean complement FullyQualifiedName!~CLASS) into separate result directories.
-# Optionally chains a remaining group target (.slnx or .csproj) onto either lane
-# (--after-split or --after-rest) so at most two dotnet test processes run concurrently on a
-# 4-vCPU runner while keeping both lanes balanced.
+# Optionally runs a remaining group target (.slnx or .csproj) ahead of either lane
+# (--before-split or --before-rest) so at most two dotnet test processes run concurrently on a
+# 4-vCPU runner and the two processes targeting the same project never initialize at the same
+# instant (when no other target is given, lane 2 pauses 5 s behind lane 1).
 #
-# Each invocation is bounded by timeout (default 10m, --kill-after=30s) so one hanging test
-# host cannot hide the other lane's diagnostics until the job timeout. Waits explicitly on
-# both lane PIDs, prints every available log in its own group even on timeout/termination,
-# and includes failed test names in the error line.
-#
-# Usage: run-split-test.sh <csproj> <split-class-fqn> <results-root> [--after-split <target> | --after-rest <target>]
+# Usage: run-split-test.sh <csproj> <split-class-fqn> <results-root> [--before-split <target> | --before-rest <target>]
 set -euo pipefail
 
 if [ "$#" -lt 3 ] || [ "$#" -gt 5 ]; then
-  echo "Usage: $0 <csproj> <split-class-fqn> <results-root> [--after-split <target> | --after-rest <target>]" >&2
+  echo "Usage: $0 <csproj> <split-class-fqn> <results-root> [--before-split <target> | --before-rest <target>]" >&2
   exit 2
 fi
 
@@ -26,14 +22,14 @@ other_target=${5:-}
 step_timeout="${NIMBUS_SPLIT_TEST_TIMEOUT:-10m}"
 
 if [ -n "$chain_mode" ]; then
-  if [ "$chain_mode" != "--after-split" ] && [ "$chain_mode" != "--after-rest" ] || [ -z "$other_target" ]; then
+  if [ "$chain_mode" != "--before-split" ] && [ "$chain_mode" != "--before-rest" ] || [ -z "$other_target" ]; then
     echo "::error::Invalid chaining arguments: $chain_mode $other_target" >&2
     exit 2
   fi
 fi
 
 log_dir="${RUNNER_TEMP:-/tmp}/nimbus-split-logs-$$"
-mkdir -p "$log_dir" "$results_root/split" "$results_root/rest"
+mkdir -p "$log_dir/tmp1" "$log_dir/tmp2" "$results_root/split" "$results_root/rest"
 if [ -n "$other_target" ]; then
   mkdir -p "$results_root/other"
 fi
@@ -66,40 +62,42 @@ cleanup() {
 trap cleanup EXIT
 
 run_test() {
-  local rc_file=$1 log_file=$2
-  shift 2
+  local rc_file=$1 log_file=$2 lane_tmp=$3
+  shift 3
   local rc=0
-  timeout --kill-after=30s "$step_timeout" "$@" >"$log_file" 2>&1 || rc=$?
+  TMPDIR="$lane_tmp" timeout --kill-after=30s "$step_timeout" "$@" >"$log_file" 2>&1 || rc=$?
   printf '%s\n' "$rc" >"$rc_file"
 }
 
 (
-  run_test "$log_dir/split.rc" "$log_dir/split.log" \
+  if [ "$chain_mode" = "--before-split" ]; then
+    run_test "$log_dir/other.rc" "$log_dir/other.log" "$log_dir/tmp1" \
+      dotnet test "$other_target" --no-build --configuration Release --verbosity normal -nr:false \
+      --logger trx --results-directory "$results_root/other" \
+      --collect "Code Coverage;Format=cobertura"
+  fi
+  run_test "$log_dir/split.rc" "$log_dir/split.log" "$log_dir/tmp1" \
     dotnet test "$project" --no-build --configuration Release --verbosity normal -nr:false \
     --filter "FullyQualifiedName~$split_class" \
     --logger trx --results-directory "$results_root/split" \
     --collect "Code Coverage;Format=cobertura"
-  if [ "$chain_mode" = "--after-split" ]; then
-    run_test "$log_dir/other.rc" "$log_dir/other.log" \
-      dotnet test "$other_target" --no-build --configuration Release --verbosity normal -nr:false \
-      --logger trx --results-directory "$results_root/other" \
-      --collect "Code Coverage;Format=cobertura"
-  fi
 ) &
 pid_lane1=$!
 
 (
-  run_test "$log_dir/rest.rc" "$log_dir/rest.log" \
+  if [ "$chain_mode" = "--before-rest" ]; then
+    run_test "$log_dir/other.rc" "$log_dir/other.log" "$log_dir/tmp2" \
+      dotnet test "$other_target" --no-build --configuration Release --verbosity normal -nr:false \
+      --logger trx --results-directory "$results_root/other" \
+      --collect "Code Coverage;Format=cobertura"
+  elif [ -z "$chain_mode" ]; then
+    sleep 5
+  fi
+  run_test "$log_dir/rest.rc" "$log_dir/rest.log" "$log_dir/tmp2" \
     dotnet test "$project" --no-build --configuration Release --verbosity normal -nr:false \
     --filter "FullyQualifiedName!~$split_class" \
     --logger trx --results-directory "$results_root/rest" \
     --collect "Code Coverage;Format=cobertura"
-  if [ "$chain_mode" = "--after-rest" ]; then
-    run_test "$log_dir/other.rc" "$log_dir/other.log" \
-      dotnet test "$other_target" --no-build --configuration Release --verbosity normal -nr:false \
-      --logger trx --results-directory "$results_root/other" \
-      --collect "Code Coverage;Format=cobertura"
-  fi
 ) &
 pid_lane2=$!
 
@@ -128,7 +126,7 @@ if [ "$wait_rc1" -ne 0 ] || [ "$wait_rc2" -ne 0 ] || [ "$rc_split" -ne 0 ] || [ 
     extra=" Failed tests: $failed_tests."
   fi
   if [ "$rc_split" -eq 124 ] || [ "$rc_rest" -eq 124 ] || [ "$rc_other" -eq 124 ] || [ "$rc_split" -eq 137 ] || [ "$rc_rest" -eq 137 ] || [ "$rc_other" -eq 137 ]; then
-    extra+=" Timed out after $step_timeout."
+    extra+=" Timed out or killed after $step_timeout."
   fi
   echo "::error::Parallel test execution failed (lane1=$wait_rc1, lane2=$wait_rc2, split=$rc_split, rest=$rc_rest, other=$rc_other).$extra"
   exit 1
