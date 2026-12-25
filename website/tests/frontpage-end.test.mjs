@@ -477,8 +477,11 @@ test("end sections, eight areas with bespoke visuals and details, agents, suppor
   await assert.rejects(() => verifyDocLink("docs/mcp-server#typo", docsDir, headingCache), /fragment '#typo'/);
   assert.equal(totalFeatures, 66, `expected 66 mapped features across 8 areas, got ${totalFeatures}`);
   assert.equal(/beside or instead of Entra/i.test(data.sections[0].text), false, "page must not promise simultaneous Identity and Entra sign-in");
+  assert.match(data.sections[0].text, /with TTL on: messages 90 days, resolved rows 30/i, "Storage bullet must note Cosmos DB expiry requires container TTL");
   assert.match(data.sections[0].text, /payload or error-text search needs PII Reader/i, "Reader bullet must state PII Reader requirement for payload/error-text search");
   assert.match(data.sections[0].text, /late-handoff failures cannot be repaired/i, "Reconcile bullet must state late-handoff limitation");
+  assert.match(data.sections[0].text, /--environment-setting prod.*endpoint purges to site Owners/i, "Hosting bullet must state --environment-setting prod effect");
+  assert.match(data.sections[0].text, /Readers' agents see endpoint configuration; signed-in Owners' agents read access lists and manage webhook alert rules\. Topology drift needs a site Owner\./, "Agents bullet must state exact MCP configuration/alert-rule/drift permissions");
   const recArea = data.areas.find(a => a.key === "recovery");
   assert.match(recArea.svgText, /Retry works.*or skip/, `Recovery step 2 should say 'Retry works or skip', got: ${recArea.svgText}`);
   assert.match(recArea.svgText, /02 → 03.*follow in order/, `Recovery step 3 should say '02 → 03 follow in order', got: ${recArea.svgText}`);

@@ -115,15 +115,16 @@ test("the Try locally page installs the Aspire CLI version the sample's AppHost 
     `site/getting-started.html should install Aspire.Cli --version ${version}, the version of the sample's AppHost`);
 });
 
-test("the Try locally preflight checks the sample's tools that nb doctor --local leaves out", async () => {
-  // nb doctor --local checks the .NET SDK, the container runtime, the Aspire CLI and the HTTPS
-  // certificate. The sample also needs Node.js (Vite frontends) and func (Functions-hosted apps).
+test("the Try locally page runs doctor --local for all six sample tools and states Node.js 22.22.2", async () => {
   const guide = await readFile(new URL("getting-started.html", site), "utf8");
-  const preflight = guide.match(/<pre><code>dnx Akaule\.NimBus\.CommandLine -- doctor --local[^<]*<\/code><\/pre>/)?.[0];
-  assert.ok(preflight, "site/getting-started.html has no doctor --local preflight block");
-  for (const command of ["node --version", "func --version"]) {
-    assert.ok(preflight.includes(command), `the preflight block should run ${command}`);
-  }
+  assert.match(guide, /<pre><code>dnx Akaule\.NimBus\.CommandLine -- doctor --local<\/code><\/pre>/, "site/getting-started.html has no doctor --local preflight block");
+  assert.equal(/doesn[’']t check Node\.js/i.test(guide), false, "getting-started.html must not claim doctor skips Node.js");
+  assert.ok(guide.includes("Node.js 22.22.2"), "getting-started.html must state Node.js 22.22.2");
+});
+
+test("the features page does not promise dual login with Entra ID", async () => {
+  const features = await readFile(new URL("features.html", site), "utf8");
+  assert.equal(/dual login/i.test(features), false, "features.html must not promise dual login with Entra ID");
 });
 
 test("the simulation page states that NimBus Ops Agent is private and not included", async t => {

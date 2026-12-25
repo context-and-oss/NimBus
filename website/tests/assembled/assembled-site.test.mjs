@@ -13,6 +13,7 @@ const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const siteSourceDir = path.join(repoRoot, "site");
 const docsBuildDir = path.join(repoRoot, "website", "build");
 const BASE_PREFIX = "/NimBus";
+const PUBLISHED_ORIGIN = "https://context-and-oss.github.io";
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -285,8 +286,11 @@ test("all local links and anchors across every assembled site page resolve to re
 
     for (const { raw, resolved } of links) {
       const parsed = new URL(resolved);
-      if (parsed.origin !== origin) continue;
-      assert.ok(parsed.pathname.startsWith(`${BASE_PREFIX}/`), `${urlPath}: local link escaped /NimBus/: ${raw}`);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") continue;
+      const isLocal = parsed.origin === origin;
+      const isPublishedSite = parsed.origin === PUBLISHED_ORIGIN && (parsed.pathname === BASE_PREFIX || parsed.pathname.startsWith(`${BASE_PREFIX}/`));
+      if (!isLocal && !isPublishedSite) continue;
+      assert.ok(parsed.pathname === BASE_PREFIX || parsed.pathname.startsWith(`${BASE_PREFIX}/`), `${urlPath}: local link escaped /NimBus/: ${raw}`);
       const ids = await getIdsOnTarget(parsed.pathname);
       if (parsed.hash) {
         const frag = decodeURIComponent(parsed.hash.slice(1));
@@ -304,9 +308,11 @@ test("all local links and anchors across every assembled site page resolve to re
     }
   }
 
-  // Also crawl every generated Docusaurus docs HTML page under _site/docs/ for broken local links and fragments.
+  // Also crawl every generated Docusaurus docs HTML page under _site/docs/ for broken local links
+  // and published-origin links (https://context-and-oss.github.io/NimBus/...) mapped to local _site.
   const docsHtmlFiles = await listHtmlFiles(path.join(assembledDir, "docs"));
   assert.ok(docsHtmlFiles.length >= 20, `expected generated docs HTML files under _site/docs, found ${docsHtmlFiles.length}`);
+  let mappedPublishedLinks = 0;
   for (const file of docsHtmlFiles) {
     const rel = path.relative(assembledDir, file).split(path.sep).join("/");
     const pageUrl = `${origin}${BASE_PREFIX}/${rel}`;
@@ -321,8 +327,11 @@ test("all local links and anchors across every assembled site page resolve to re
         continue;
       }
       if (parsed.protocol !== "http:" && parsed.protocol !== "https:") continue;
-      if (parsed.origin !== origin) continue;
-      assert.ok(parsed.pathname.startsWith(`${BASE_PREFIX}/`), `${rel}: local docs link escaped /NimBus/: ${raw}`);
+      const isLocal = parsed.origin === origin;
+      const isPublishedSite = parsed.origin === PUBLISHED_ORIGIN && (parsed.pathname === BASE_PREFIX || parsed.pathname.startsWith(`${BASE_PREFIX}/`));
+      if (!isLocal && !isPublishedSite) continue;
+      if (isPublishedSite) mappedPublishedLinks++;
+      assert.ok(parsed.pathname === BASE_PREFIX || parsed.pathname.startsWith(`${BASE_PREFIX}/`), `${rel}: local docs link escaped /NimBus/: ${raw}`);
       const ids = await getIdsOnTarget(parsed.pathname);
       if (parsed.hash) {
         const frag = decodeURIComponent(parsed.hash.slice(1));
@@ -330,6 +339,7 @@ test("all local links and anchors across every assembled site page resolve to re
       }
     }
   }
+  assert.ok(mappedPublishedLinks >= 50, `expected >= 50 published-origin links mapped locally, checked ${mappedPublishedLinks}`);
 
   // Front page must link to platform.html, features.html, getting-started.html, demo/, and docs/.
   const { page: home } = await openAssembled(t, `${BASE_PREFIX}/`);
@@ -379,12 +389,16 @@ test("legacy front-page anchors land on the right section in viewport when follo
     assert.ok(await page.locator(`#${expectedSection}`).isVisible(), `${startPath} -> ${expectedHash} must reveal #${expectedSection}`);
   }
 
-  // Navigating directly to #demo-video scrolls the walkthrough link into the viewport.
-  const { page: videoPage } = await openAssembled(t, `${BASE_PREFIX}/#demo-video`, { viewport: { width: 1440, height: 900 } });
-  await videoPage.waitForFunction(() => {
-    const r = document.getElementById("demo-video")?.getBoundingClientRect();
-    return Boolean(r && r.top >= -4 && r.bottom <= window.innerHeight + 4);
-  });
+  // Exercise all nine legacy front-page anchors directly and verify each lands inside the viewport.
+  for (const anchor of Object.keys(LEGACY_ANCHOR_SECTIONS)) {
+    const { page: anchorPage } = await openAssembled(t, `${BASE_PREFIX}/#${anchor}`, { viewport: { width: 1440, height: 900 } });
+    await anchorPage.waitForFunction(id => {
+      const el = document.getElementById(id);
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      return r.top >= -4 && r.top < window.innerHeight;
+    }, anchor);
+  }
 });
 
 test("assembled 404 at depth, keyboard, no-JS, dark/light, and 320/390/900/1440px work under /NimBus/", async t => {

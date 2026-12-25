@@ -78,20 +78,18 @@
               A trusted HTTPS development certificate:
               <code>dotnet dev-certs https --trust</code>.
             </li>
-            <li>Node.js 22+ for the CRM, ERP, and management frontends.</li>
+            <li>Node.js 22.22.2 or later (22.x), with npm, for the CRM, ERP, and management frontends.</li>
             <li>
               Azure Functions Core Tools v4 (<code>func</code>) for the
               Resolver and the adapters that run as Azure Functions.
             </li>
           </ul>
           <p>
-            The NimBus CLI checks the SDK, the container runtime, the Aspire CLI
-            and the certificate. It doesn’t check Node.js or the Functions Core
-            Tools, so ask those for their versions too:
+            The NimBus CLI checks all six tools (Node.js and
+            <code>func</code> warn instead of failing, since a starter solution
+            needs neither, while the CRM/ERP sample needs both):
           </p>
-          <pre><code>dnx Akaule.NimBus.CommandLine -- doctor --local
-node --version
-func --version</code></pre>
+          <pre><code>dnx Akaule.NimBus.CommandLine -- doctor --local</code></pre>
           <h2>2. Clone and run</h2>
           <p>
             From a terminal, clone the repository and start the sample’s Aspire

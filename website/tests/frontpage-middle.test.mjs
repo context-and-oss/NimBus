@@ -483,7 +483,7 @@ test("four middle sections have exact approved texts, fair table, accurate CRM A
   assert.match(info.tableRows[1].asb, /The Azure portal lets you inspect and resend dead letters/);
   assert.match(info.tableRows[3].nb, /creates them from that catalog/);
   assert.match(info.serviceBusText, /Production needs Azure Service Bus, Standard or Premium\./);
-  assert.match(info.serviceBusText, /Cosmos DB expires resolved history automatically; unresolved records and SQL Server history are kept indefinitely by default\./);
+  assert.match(info.serviceBusText, /Cosmos DB can expire resolved history \(container TTL\)\. Unresolved records and SQL Server history are kept until you set a limit\./);
   assert.deepEqual(info.subHeadings, ["What NimBus does not do", "When something simpler is enough"]);
   assert.match(info.retentionHref, /^docs\/storage-providers#retention/);
 
