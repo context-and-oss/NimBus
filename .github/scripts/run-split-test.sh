@@ -22,6 +22,12 @@ results_root=$3
 chain_mode=${4:-}
 other_target=${5:-}
 step_timeout="${NIMBUS_SPLIT_TEST_TIMEOUT:-10m}"
+coverage_settings=".github/coverage.runsettings"
+
+if [ ! -f "$coverage_settings" ]; then
+  echo "::error::Missing coverage runsettings file: $coverage_settings" >&2
+  exit 1
+fi
 
 if [ -n "$chain_mode" ]; then
   if [ "$chain_mode" != "--before-split" ] && [ "$chain_mode" != "--before-rest" ] || [ -z "$other_target" ]; then
@@ -102,6 +108,7 @@ run_test() {
     run_test "$log_dir/other.rc" "$log_dir/other.log" \
       dotnet test "$other_target" --no-build --configuration Release --verbosity normal -nr:false \
       --logger trx --results-directory "$results_root/other" \
+      --settings "$coverage_settings" \
       --collect "Code Coverage;Format=cobertura"
   fi
   run_test "$log_dir/split.rc" "$log_dir/split.log" \
@@ -109,6 +116,7 @@ run_test() {
     "-p:OutputPath=bin/Release/${tfm}-split/" -p:AppendTargetFrameworkToOutputPath=false \
     --filter "FullyQualifiedName~$split_class" \
     --logger trx --results-directory "$results_root/split" \
+    --settings "$coverage_settings" \
     --collect "Code Coverage;Format=cobertura"
 ) &
 pid_lane1=$!
@@ -118,6 +126,7 @@ pid_lane1=$!
     run_test "$log_dir/other.rc" "$log_dir/other.log" \
       dotnet test "$other_target" --no-build --configuration Release --verbosity normal -nr:false \
       --logger trx --results-directory "$results_root/other" \
+      --settings "$coverage_settings" \
       --collect "Code Coverage;Format=cobertura"
   fi
   run_test "$log_dir/rest.rc" "$log_dir/rest.log" \
@@ -125,6 +134,7 @@ pid_lane1=$!
     "-p:OutputPath=bin/Release/${tfm}-rest/" -p:AppendTargetFrameworkToOutputPath=false \
     --filter "FullyQualifiedName!~$split_class" \
     --logger trx --results-directory "$results_root/rest" \
+    --settings "$coverage_settings" \
     --collect "Code Coverage;Format=cobertura"
 ) &
 pid_lane2=$!

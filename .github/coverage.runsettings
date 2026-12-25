@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RunSettings>
+  <!--
+    Collect coverage only for assemblies built by this repository.
+    Directory.Build.props sets <Company>NimBus</Company> for every project under
+    src/, samples/, and tests/, so matching CompanyName ^NimBus$ covers all own
+    assemblies (including nb, samples, and future projects) while skipping
+    third-party NuGet assemblies that ship with PDBs (Anthropic, Aspire, Dapper,
+    DbUp, Spectre.Console, etc.).
+  -->
+  <DataCollectionRunSettings>
+    <DataCollectors>
+      <DataCollector friendlyName="Code Coverage">
+        <Configuration>
+          <Format>cobertura</Format>
+          <CodeCoverage>
+            <CompanyNames>
+              <Include>
+                <CompanyName>^NimBus$</CompanyName>
+              </Include>
+            </CompanyNames>
+          </CodeCoverage>
+        </Configuration>
+      </DataCollector>
+    </DataCollectors>
+  </DataCollectionRunSettings>
+</RunSettings>

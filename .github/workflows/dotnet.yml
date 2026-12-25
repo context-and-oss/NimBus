@@ -129,6 +129,7 @@ jobs:
         .github/scripts/test-groups.sh write-slnx solution-build src/NimBus.solution-build.slnx
         dotnet test src/NimBus.solution-build.slnx --no-build --configuration Release --verbosity normal \
           --logger trx --results-directory TestResults \
+          --settings .github/coverage.runsettings \
           --collect "Code Coverage;Format=cobertura"
     - name: Assigned test projects must have run
       run: .github/scripts/check-test-projects-ran.sh TestResults --group solution-build
@@ -430,6 +431,7 @@ jobs:
       run: |
         dotnet test src/NimBus.cosmos-tests.slnx --no-build --configuration Release --verbosity normal \
           --logger trx --results-directory TestResults \
+          --settings .github/coverage.runsettings \
           --collect "Code Coverage;Format=cobertura"
     - name: Assigned test projects must have run
       run: .github/scripts/check-test-projects-ran.sh TestResults --group cosmos-tests
@@ -477,6 +479,7 @@ jobs:
       run: |
         dotnet test src/NimBus.other-tests.slnx --no-build --configuration Release --verbosity normal \
           --logger trx --results-directory TestResults \
+          --settings .github/coverage.runsettings \
           --collect "Code Coverage;Format=cobertura"
     - name: Assigned test projects must have run
       run: .github/scripts/check-test-projects-ran.sh TestResults --group other-tests
