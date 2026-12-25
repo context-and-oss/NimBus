@@ -20,14 +20,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
 
-env:
-  # The one test project that solution-tests leaves out and emulator-tests runs. Both jobs read
-  # it from here, so what one leaves out is always what the other runs.
-  EMULATOR_TEST_PROJECT: tests/NimBus.ServiceBusEmulator.Tests/NimBus.ServiceBusEmulator.Tests.csproj
-
-# The jobs run in parallel. The last one, "ci", is the required check and fails unless every job
-# it needs succeeded: a new job that must block a merge has to be added to its "needs" and to
-# the list it checks.
+# The jobs run in parallel. Test projects are partitioned by .github/test-groups.conf (five
+# explicit groups plus the computed other-tests catch-all), validated on every run by
+# .github/scripts/test-groups.sh. The last job, "ci", is the required check and fails unless
+# every job it needs succeeded: a new job that must block a merge has to be added to its "needs"
+# and to the list it checks.
 jobs:
   # Compiles and lints the deployment templates (deploy/bicep) and the sample .bicepparam
   # files. bicepconfig.json sets the linter rules to error and the script fails on compiler
@@ -79,97 +76,19 @@ jobs:
         path: src/NimBus.WebApp/ClientApp/test-results.xml
         if-no-files-found: ignore
 
-  # The Service Bus emulator suite takes over five minutes, part of it waiting out the production
-  # retry backoff, and needs no service container.
-  emulator-tests:
-    name: emulator-tests
+  # Builds the whole solution in Release (samples, NSwag, Vite SPA, warnings as errors, CA1848,
+  # NuGet audit) with no containers competing for CPU, validates the test-group partition and
+  # committed generated API files, and runs NimBus.Core.Tests (whose SC009 guard inspects the
+  # built host assemblies under src/**/bin).
+  solution-build:
+    name: solution-build
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
-    - name: Setup .NET
-      uses: actions/setup-dotnet@v6
-      with:
-        global-json-file: global.json
-    - name: Restore dependencies
-      # In Release for the NuGet audit, as in solution-tests.
-      run: dotnet restore "$EMULATOR_TEST_PROJECT" -p:Configuration=Release
-    - name: Build
-      run: dotnet build "$EMULATOR_TEST_PROJECT" --no-restore --configuration Release
-    - name: Test
+    - name: Validate test-group partition and TRX gate parser
       run: |
-        dotnet test "$EMULATOR_TEST_PROJECT" --no-build --configuration Release --verbosity normal \
-          --logger trx --results-directory TestResults \
-          --collect "Code Coverage;Format=cobertura"
-    - name: The emulator tests must have run
-      run: .github/scripts/check-test-projects-ran.sh TestResults --only "$EMULATOR_TEST_PROJECT"
-    - name: Upload coverage data
-      if: ${{ !cancelled() }}
-      continue-on-error: true
-      uses: actions/upload-artifact@v7
-      with:
-        name: cobertura-emulator-tests
-        path: TestResults/**/*.cobertura.xml
-        if-no-files-found: ignore
-        retention-days: 1
-
-  # Builds the whole solution and runs every other test project, with the stores they need.
-  solution-tests:
-    name: solution-tests
-    runs-on: ubuntu-latest
-
-    services:
-      azurite:
-        image: mcr.microsoft.com/azure-storage/azurite:3.35.0
-        ports:
-          - 10002:10002
-
-      # SQL Server service container for the SQL Server message store and outbox suites.
-      # Tests skip themselves when NIMBUS_SQL_TEST_CONNECTION is unset, so this only
-      # adds runtime cost when the SQL provider needs real coverage in CI.
-      sqlserver:
-        image: mcr.microsoft.com/mssql/server:2022-latest
-        env:
-          ACCEPT_EULA: 'Y'
-          MSSQL_SA_PASSWORD: 'YourStrong@Passw0rd'
-        ports:
-          - 1433:1433
-        options: >-
-          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P YourStrong@Passw0rd -No -Q 'SELECT 1' || /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P YourStrong@Passw0rd -Q 'SELECT 1'"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 10
-          --health-start-period 30s
-
-      # Cosmos DB emulator (vNext) for the Cosmos message store conformance suite.
-      # Unlike SQL, this one is NOT optional: NIMBUS_COSMOS_TEST_REQUIRED below turns a
-      # missing/unreachable emulator into a failing run instead of a silently skipped
-      # suite, so a green build actually means the Cosmos provider conforms.
-      # Pinned by digest: the vnext-latest image published between 2026-11-19 and 2026-11-20
-      # (sha256:09dcd04e…) answers some requests with 500 PostgresError, failing Cosmos tests
-      # on stale-revision writes, fencing, concurrency and TTL on every branch. This digest is
-      # the last vnext-latest that passed. Move it forward deliberately, after the suite passes
-      # on the new image.
-      cosmos:
-        image: mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator@sha256:db53613dae19d0a3d5ad50688d14aa6e957af082dafea56b52e1bd3a6b3f1406
-        env:
-          PROTOCOL: https
-        ports:
-          - 8081:8081
-          - 8080:8080
-
-    env:
-      NIMBUS_TABLE_TEST_CONNECTION: "UseDevelopmentStorage=true"
-      NIMBUS_SQL_TEST_CONNECTION: "Server=localhost,1433;User ID=sa;Password=YourStrong@Passw0rd;TrustServerCertificate=True;Database=master"
-      # The emulator's well-known public key; DisableServerCertificateValidation replaces
-      # importing its self-signed certificate into the runner's trust store.
-      NIMBUS_COSMOS_TEST_CONNECTION: "AccountEndpoint=https://localhost:8081/;AccountKey=C2y6yDjf5/R+ob0N8A7Cgv30VRDJIWEHLM+4QDU5DE2nQ9nDuVTqobD4b8mGGyPMbIZnqyMsEcaGQy67XIw/Jw==;DisableServerCertificateValidation=True;"
-      # The emulator container exposes only the gateway; Direct mode would try to reach
-      # partition addresses that are not published.
-      NIMBUS_COSMOS_TEST_GATEWAY: "1"
-      NIMBUS_COSMOS_TEST_REQUIRED: "1"
-
-    steps:
-    - uses: actions/checkout@v7
+        .github/scripts/test-groups.sh validate
+        python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
     - name: Setup .NET
       uses: actions/setup-dotnet@v6
       with:
@@ -198,154 +117,395 @@ jobs:
       run: .github/scripts/setup-aspire.sh
     - name: Build
       run: dotnet build src/NimBus.slnx --no-restore --configuration Release
-    - name: Wait for Cosmos DB emulator
-      # The gateway on 8081 answers almost immediately, so it is not a readiness signal;
-      # the documented health probe on 8080 is. Probe both schemes so readiness does not
-      # itself become a bet on which one the probe endpoint serves.
+    - name: Generated API contract and client must match the committed files
+      # webapp-tests builds with SkipSpaBuild=true (skipping NSwag and Vite), so this full
+      # build proves the committed generated contract and client match api-spec.yaml.
       run: |
-        timeout 300 bash -c 'until curl -sf http://localhost:8080/ready >/dev/null \
-          || curl -sfk https://localhost:8080/ready >/dev/null; do sleep 5; done'
-    - name: Leave the emulator tests to their own job
-      # By project, on a copy of the solution, so every other project in it is tested here
-      # without a list to maintain. "dotnet sln remove" also succeeds when it finds nothing to
-      # remove, so compare what the two solutions list.
-      run: |
-        set -o pipefail
-        cp src/NimBus.slnx src/NimBus.ci-tests.slnx
-        dotnet sln src/NimBus.ci-tests.slnx remove "$EMULATOR_TEST_PROJECT"
-        projects() { dotnet sln "$1" list | tr '\\' '/' | sort; }
-        original=$(projects src/NimBus.slnx)
-        before=$(projects src/NimBus.ci-tests.slnx)
-        removed=$(comm -3 <(printf '%s\n' "$original") <(printf '%s\n' "$before"))
-        if [ "$removed" != "../$EMULATOR_TEST_PROJECT" ]; then
-          echo "::error::Expected to leave out only $EMULATOR_TEST_PROJECT, but left out: ${removed:-nothing}"
-          exit 1
-        fi
-        # Start the four longest suites first so SqlServer.Tests no longer runs alone at the tail
-        # of the 4-way Test run; rest sit in a folder so MSBuild visits them after. Per-assembly
-        # seconds can be read from the "Total time:" lines in the Test step log.
-        lines=$(grep '<Project ' src/NimBus.ci-tests.slnx)
-        names=(NimBus.WebApp NimBus.MessageStore.SqlServer CrmErpDemo.LoadTest NimBus.MessageStore.CosmosDb)
-        for name in "${names[@]}"; do
-          esc=${name//./\\.}
-          matched=$(grep -cE "[/\\\\]${esc}\\.Tests\\.csproj\"" <<<"$lines") || [ "$?" -eq 1 ]
-          if [ "$matched" -ne 1 ]; then
-            echo "::error::Expected 1 match for $name.Tests.csproj in src/NimBus.ci-tests.slnx, found $matched."
-            exit 1
-          fi
-        done
-        first="[/\\\\]($(IFS='|'; echo "${names[*]//./\\.}"))\.Tests\.csproj\""
-        { echo '<Solution>'; grep -E "$first" <<<"$lines"; echo '  <Folder Name="/Rest/">'; grep -vE "$first" <<<"$lines"; echo '  </Folder>'; echo '</Solution>'; } > src/NimBus.ci-tests.slnx.tmp
-        mv src/NimBus.ci-tests.slnx.tmp src/NimBus.ci-tests.slnx
-        after=$(projects src/NimBus.ci-tests.slnx)
-        if [ "$before" != "$after" ]; then
-          echo "::error::Reordering src/NimBus.ci-tests.slnx changed its project set."
-          diff -u <(printf '%s\n' "$before") <(printf '%s\n' "$after") || true
-          exit 1
-        fi
+        git diff --exit-code -- \
+          src/NimBus.WebApp/Controllers/ApiContract.g.cs \
+          src/NimBus.WebApp/ClientApp/src/api-client/index.ts
     - name: Test
       run: |
-        dotnet test src/NimBus.ci-tests.slnx --no-build --configuration Release --verbosity normal \
+        .github/scripts/test-groups.sh write-slnx solution-build src/NimBus.solution-build.slnx
+        dotnet test src/NimBus.solution-build.slnx --no-build --configuration Release --verbosity normal \
           --logger trx --results-directory TestResults \
           --collect "Code Coverage;Format=cobertura"
-    - name: Every other test project must have run
-      run: .github/scripts/check-test-projects-ran.sh TestResults --all-except "$EMULATOR_TEST_PROJECT"
+    - name: Assigned test projects must have run
+      run: .github/scripts/check-test-projects-ran.sh TestResults --group solution-build
+    - name: Core tests (including SC009) must execute with zero skips
+      if: always()
+      run: python3 .github/scripts/check-trx-gates.py TestResults --group solution-build
+    - name: Verify coverage output
+      if: ${{ !cancelled() }}
+      continue-on-error: true
+      run: |
+        if [ -z "$(find TestResults -name '*.cobertura.xml' -print -quit 2>/dev/null)" ]; then
+          echo "::warning::No Cobertura files produced by solution-build."
+        fi
     - name: Upload coverage data
       if: ${{ !cancelled() }}
       continue-on-error: true
       uses: actions/upload-artifact@v7
       with:
-        name: cobertura-solution-tests
+        name: cobertura-solution-build
         path: TestResults/**/*.cobertura.xml
         if-no-files-found: ignore
         retention-days: 1
-    - name: Cosmos DB conformance must not skip
-      # The evidence gate for the Cosmos provider: a suite that skips itself reports green
-      # without having conformed to anything. It reads the trx the run above already
-      # produced rather than re-running the suite — a second run against the same emulator
-      # sees the first run's rows and fails the count-based metrics conformance tests.
-      # A solution-wide skip count would not do, because other suites (Service Bus,
-      # Identity) legitimately skip; so pick out the Cosmos assembly's own trx.
-      if: always()
+
+  # The Service Bus emulator suite waits out the 151 s production retry backoff in
+  # TransientRetriesExhaustedTests. Running that class beside its boolean complement on the
+  # same 4-core runner overlaps the sleep with the remaining 154 tests; needs no containers.
+  emulator-tests:
+    name: emulator-tests
+    runs-on: ubuntu-latest
+    env:
+      SPLIT_CLASS: NimBus.ServiceBusEmulator.Tests.TransientRetriesExhaustedTests
+    steps:
+    - uses: actions/checkout@v7
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
+      with:
+        global-json-file: global.json
+    - name: Prepare group solution
+      run: .github/scripts/test-groups.sh write-slnx emulator-tests src/NimBus.emulator-tests.slnx
+    - name: Restore dependencies
+      # In Release for the NuGet audit, as in solution-build.
+      run: dotnet restore src/NimBus.emulator-tests.slnx -p:Configuration=Release
+    - name: Build
+      run: dotnet build src/NimBus.emulator-tests.slnx --no-restore --configuration Release
+    - name: Test (split TransientRetriesExhaustedTests beside the rest)
       run: |
-        trx=$(grep -ril --include='*.trx' 'nimbus.messagestore.cosmosdb.tests.dll' TestResults | head -1)
-        if [ -z "$trx" ]; then
-          echo "::error::No trx found for NimBus.MessageStore.CosmosDb.Tests; the suite did not run at all."
+        project=$(.github/scripts/test-groups.sh list emulator-tests)
+        if [ "$(printf '%s\n' "$project" | wc -l | tr -d ' ')" -ne 1 ]; then
+          echo "::error::emulator-tests expects exactly 1 project for its in-job class split."
           exit 1
         fi
-        skipped=$(grep -o 'outcome="\(NotExecuted\|Inconclusive\|Skipped\)"' "$trx" | wc -l)
-        echo "Cosmos results file: $trx"
-        echo "Cosmos tests not executed: $skipped"
-        if [ "$skipped" != "0" ]; then
-          echo "::error::$skipped Cosmos test(s) did not execute; the live conformance suite must run in CI."
-          exit 1
+        .github/scripts/run-split-test.sh "$project" "$SPLIT_CLASS" TestResults
+    - name: Both split halves must execute and emulator tests must not skip
+      if: always()
+      run: |
+        python3 .github/scripts/check-trx-gates.py TestResults --group emulator-tests \
+          --split-class "$SPLIT_CLASS" \
+          --split-dir TestResults/split \
+          --rest-dir TestResults/rest
+    - name: Assigned test projects must have run
+      run: .github/scripts/check-test-projects-ran.sh TestResults --group emulator-tests
+    - name: Verify coverage output
+      if: ${{ !cancelled() }}
+      continue-on-error: true
+      run: |
+        for dir in TestResults/split TestResults/rest; do
+          if [ -z "$(find "$dir" -name '*.cobertura.xml' -print -quit 2>/dev/null)" ]; then
+            echo "::warning::No Cobertura files produced in $dir."
+          fi
+        done
+    - name: Upload coverage data
+      if: ${{ !cancelled() }}
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        name: cobertura-emulator-tests
+        path: TestResults/**/*.cobertura.xml
+        if-no-files-found: ignore
+        retention-days: 1
+
+  # Runs all SQL Server-only suites with only the sqlserver service container.
+  # Splits SqlServerSchemaUpgradeTimeoutTests (two 35 s WAITFOR DELAY tests) beside the rest
+  # of NimBus.MessageStore.SqlServer.Tests and the other four SQL suites on the same runner.
+  sql-tests:
+    name: sql-tests
+    runs-on: ubuntu-latest
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: 'Y'
+          MSSQL_SA_PASSWORD: 'YourStrong@Passw0rd'
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P YourStrong@Passw0rd -No -Q 'SELECT 1' || /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P YourStrong@Passw0rd -Q 'SELECT 1'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+          --health-start-period 30s
+    env:
+      NIMBUS_SQL_TEST_CONNECTION: "Server=localhost,1433;User ID=sa;Password=YourStrong@Passw0rd;TrustServerCertificate=True;Database=master"
+      SPLIT_CLASS: NimBus.MessageStore.SqlServer.Tests.SqlServerSchemaUpgradeTimeoutTests
+    steps:
+    - uses: actions/checkout@v7
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
+      with:
+        global-json-file: global.json
+    - name: Prepare group solutions
+      run: |
+        .github/scripts/test-groups.sh write-slnx sql-tests src/NimBus.sql-tests.slnx \
+          tests/NimBus.MessageStore.SqlServer.Tests/NimBus.MessageStore.SqlServer.Tests.csproj
+        .github/scripts/test-groups.sh write-slnx sql-tests src/NimBus.sql-other.slnx \
+          --exclude tests/NimBus.MessageStore.SqlServer.Tests/NimBus.MessageStore.SqlServer.Tests.csproj
+    - name: Restore dependencies
+      run: dotnet restore src/NimBus.sql-tests.slnx -p:Configuration=Release
+    - name: Prepare the Aspire CLI bundle
+      # CrmErpDemo.AppHost.Tests builds CrmErpDemo.AppHost, which uses AspireUseCliBundle.
+      run: .github/scripts/setup-aspire.sh
+    - name: Build
+      run: dotnet build src/NimBus.sql-tests.slnx --no-restore --configuration Release
+    - name: Test (split SqlServerSchemaUpgradeTimeoutTests beside the rest)
+      run: |
+        .github/scripts/run-split-test.sh \
+          tests/NimBus.MessageStore.SqlServer.Tests/NimBus.MessageStore.SqlServer.Tests.csproj \
+          "$SPLIT_CLASS" \
+          TestResults \
+          --before-rest src/NimBus.sql-other.slnx
+    - name: Assigned test projects must have run
+      run: .github/scripts/check-test-projects-ran.sh TestResults --group sql-tests
+    - name: Split halves must execute and SQL Server suites must not skip
+      # Reads every matching trx as XML: stale-write guards, outbox fencing/chunking, inbox
+      # schema, Identity SQL integration and AppHost SQL regressions must all execute live.
+      if: always()
+      run: |
+        python3 .github/scripts/check-trx-gates.py TestResults --group sql-tests \
+          --split-class "$SPLIT_CLASS" \
+          --split-dir TestResults/split \
+          --rest-dir TestResults/rest \
+          --other-dir TestResults/other
+    - name: Verify coverage output
+      if: ${{ !cancelled() }}
+      continue-on-error: true
+      run: |
+        for dir in TestResults/split TestResults/rest TestResults/other; do
+          if [ -z "$(find "$dir" -name '*.cobertura.xml' -print -quit 2>/dev/null)" ]; then
+            echo "::warning::No Cobertura files produced in $dir."
+          fi
+        done
+    - name: Upload coverage data
+      if: ${{ !cancelled() }}
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        name: cobertura-sql-tests
+        path: TestResults/**/*.cobertura.xml
+        if-no-files-found: ignore
+        retention-days: 1
+
+  # Runs NimBus.WebApp.Tests (splitting SimulationEmulatorTests beside the rest) and
+  # NimBus.Extensions.IntegrationIntelligence.Tests with sqlserver and cosmos service containers.
+  # Builds with SkipSpaBuild=true; solution-build verifies NSwag/Vite and committed outputs.
+  webapp-tests:
+    name: webapp-tests
+    runs-on: ubuntu-latest
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: 'Y'
+          MSSQL_SA_PASSWORD: 'YourStrong@Passw0rd'
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P YourStrong@Passw0rd -No -Q 'SELECT 1' || /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P YourStrong@Passw0rd -Q 'SELECT 1'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+          --health-start-period 30s
+      # Pinned by digest: the vnext-latest image published between 2026-11-19 and 2026-11-20
+      # (sha256:09dcd04e…) answers some requests with 500 PostgresError, failing Cosmos tests
+      # on stale-revision writes, fencing, concurrency and TTL on every branch. Move it forward
+      # deliberately, after the suite passes on the new image.
+      cosmos:
+        image: mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator@sha256:db53613dae19d0a3d5ad50688d14aa6e957af082dafea56b52e1bd3a6b3f1406
+        env:
+          PROTOCOL: https
+        ports:
+          - 8081:8081
+          - 8080:8080
+    env:
+      NIMBUS_SQL_TEST_CONNECTION: "Server=localhost,1433;User ID=sa;Password=YourStrong@Passw0rd;TrustServerCertificate=True;Database=master"
+      NIMBUS_COSMOS_TEST_CONNECTION: "AccountEndpoint=https://localhost:8081/;AccountKey=C2y6yDjf5/R+ob0N8A7Cgv30VRDJIWEHLM+4QDU5DE2nQ9nDuVTqobD4b8mGGyPMbIZnqyMsEcaGQy67XIw/Jw==;DisableServerCertificateValidation=True;"
+      NIMBUS_COSMOS_TEST_GATEWAY: "1"
+      NIMBUS_COSMOS_TEST_REQUIRED: "1"
+      SPLIT_CLASS: NimBus.WebApp.Tests.Simulation.SimulationEmulatorTests
+    steps:
+    - uses: actions/checkout@v7
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
+      with:
+        global-json-file: global.json
+    - name: Prepare group solutions
+      run: |
+        .github/scripts/test-groups.sh write-slnx webapp-tests src/NimBus.webapp-tests.slnx \
+          tests/NimBus.WebApp.Tests/NimBus.WebApp.Tests.csproj
+        .github/scripts/test-groups.sh write-slnx webapp-tests src/NimBus.webapp-other.slnx \
+          --exclude tests/NimBus.WebApp.Tests/NimBus.WebApp.Tests.csproj
+    - name: Restore dependencies
+      run: dotnet restore src/NimBus.webapp-tests.slnx -p:Configuration=Release -p:SkipSpaBuild=true
+    - name: Build
+      run: dotnet build src/NimBus.webapp-tests.slnx --no-restore --configuration Release -p:SkipSpaBuild=true
+    - name: Wait for Cosmos DB emulator
+      run: |
+        timeout 300 bash -c 'until curl -sf http://localhost:8080/ready >/dev/null \
+          || curl -sfk https://localhost:8080/ready >/dev/null; do sleep 5; done'
+    - name: Test (split SimulationEmulatorTests beside the rest)
+      run: |
+        .github/scripts/run-split-test.sh \
+          tests/NimBus.WebApp.Tests/NimBus.WebApp.Tests.csproj \
+          "$SPLIT_CLASS" \
+          TestResults \
+          --before-split src/NimBus.webapp-other.slnx
+    - name: Assigned test projects must have run
+      run: .github/scripts/check-test-projects-ran.sh TestResults --group webapp-tests
+    - name: Split halves must execute and WebApp/IntegrationIntelligence suites must not skip
+      if: always()
+      run: |
+        python3 .github/scripts/check-trx-gates.py TestResults --group webapp-tests \
+          --split-class "$SPLIT_CLASS" \
+          --split-dir TestResults/split \
+          --rest-dir TestResults/rest \
+          --other-dir TestResults/other
+    - name: Verify coverage output
+      if: ${{ !cancelled() }}
+      continue-on-error: true
+      run: |
+        for dir in TestResults/split TestResults/rest TestResults/other; do
+          if [ -z "$(find "$dir" -name '*.cobertura.xml' -print -quit 2>/dev/null)" ]; then
+            echo "::warning::No Cobertura files produced in $dir."
+          fi
+        done
+    - name: Upload coverage data
+      if: ${{ !cancelled() }}
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        name: cobertura-webapp-tests
+        path: TestResults/**/*.cobertura.xml
+        if-no-files-found: ignore
+        retention-days: 1
+
+  # Runs Cosmos DB and Azure Tables conformance suites with only cosmos and azurite service
+  # containers.
+  cosmos-tests:
+    name: cosmos-tests
+    runs-on: ubuntu-latest
+    services:
+      azurite:
+        image: mcr.microsoft.com/azure-storage/azurite:3.35.0
+        ports:
+          - 10002:10002
+      # Pinned by digest: the vnext-latest image published between 2026-11-19 and 2026-11-20
+      # (sha256:09dcd04e…) answers some requests with 500 PostgresError, failing Cosmos tests
+      # on stale-revision writes, fencing, concurrency and TTL on every branch. Move it forward
+      # deliberately, after the suite passes on the new image.
+      cosmos:
+        image: mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator@sha256:db53613dae19d0a3d5ad50688d14aa6e957af082dafea56b52e1bd3a6b3f1406
+        env:
+          PROTOCOL: https
+        ports:
+          - 8081:8081
+          - 8080:8080
+    env:
+      NIMBUS_TABLE_TEST_CONNECTION: "UseDevelopmentStorage=true"
+      NIMBUS_COSMOS_TEST_CONNECTION: "AccountEndpoint=https://localhost:8081/;AccountKey=C2y6yDjf5/R+ob0N8A7Cgv30VRDJIWEHLM+4QDU5DE2nQ9nDuVTqobD4b8mGGyPMbIZnqyMsEcaGQy67XIw/Jw==;DisableServerCertificateValidation=True;"
+      NIMBUS_COSMOS_TEST_GATEWAY: "1"
+      NIMBUS_COSMOS_TEST_REQUIRED: "1"
+    steps:
+    - uses: actions/checkout@v7
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
+      with:
+        global-json-file: global.json
+    - name: Prepare group solution
+      run: |
+        .github/scripts/test-groups.sh write-slnx cosmos-tests src/NimBus.cosmos-tests.slnx \
+          tests/NimBus.MessageStore.CosmosDb.Tests/NimBus.MessageStore.CosmosDb.Tests.csproj
+    - name: Restore dependencies
+      run: dotnet restore src/NimBus.cosmos-tests.slnx -p:Configuration=Release
+    - name: Build
+      run: dotnet build src/NimBus.cosmos-tests.slnx --no-restore --configuration Release
+    - name: Wait for Cosmos DB emulator
+      run: |
+        timeout 300 bash -c 'until curl -sf http://localhost:8080/ready >/dev/null \
+          || curl -sfk https://localhost:8080/ready >/dev/null; do sleep 5; done'
+    - name: Test
+      run: |
+        dotnet test src/NimBus.cosmos-tests.slnx --no-build --configuration Release --verbosity normal \
+          --logger trx --results-directory TestResults \
+          --collect "Code Coverage;Format=cobertura"
+    - name: Assigned test projects must have run
+      run: .github/scripts/check-test-projects-ran.sh TestResults --group cosmos-tests
+    - name: Cosmos DB and Azure Tables suites must execute with zero skips
+      if: always()
+      run: python3 .github/scripts/check-trx-gates.py TestResults --group cosmos-tests
+    - name: Verify coverage output
+      if: ${{ !cancelled() }}
+      continue-on-error: true
+      run: |
+        if [ -z "$(find TestResults -name '*.cobertura.xml' -print -quit 2>/dev/null)" ]; then
+          echo "::warning::No Cobertura files produced by cosmos-tests."
         fi
-    - name: SQL Server conformance must not skip
-      # Same evidence gate for the SQL providers. The stale-write guard lives in the
-      # UnresolvedEvents MERGE predicate, and the outbox's claim fencing and 100-id checkpoint
-      # chunking live in its SQL, so a suite that skipped itself would let a wrong predicate
-      # pass CI by being inconclusive rather than by conforming. Both the message store and the
-      # outbox SQL Server suites are gated.
-      if: always()
+    - name: Upload coverage data
+      if: ${{ !cancelled() }}
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        name: cobertura-cosmos-tests
+        path: TestResults/**/*.cobertura.xml
+        if-no-files-found: ignore
+        retention-days: 1
+
+  # Computed catch-all job: builds and runs every remaining container-free test project
+  # (from those test projects and their dependencies only), starting LoadTest first. Any new
+  # test project added to src/NimBus.slnx automatically runs here without editing test-groups.conf.
+  other-tests:
+    name: other-tests
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
+      with:
+        global-json-file: global.json
+    - name: Prepare group solution
       run: |
-        failed=0
-        for assembly in NimBus.MessageStore.SqlServer.Tests NimBus.Outbox.SqlServer.Tests; do
-          dll=$(echo "$assembly.dll" | tr '[:upper:]' '[:lower:]')
-          trx=$(grep -ril --include='*.trx' "$dll" TestResults | head -1)
-          if [ -z "$trx" ]; then
-            echo "::error::No trx found for $assembly; the suite did not run at all."
-            failed=1
-            continue
-          fi
-          skipped=$(grep -o 'outcome="\(NotExecuted\|Inconclusive\|Skipped\)"' "$trx" | wc -l)
-          echo "$assembly results file: $trx"
-          echo "$assembly tests not executed: $skipped"
-          if [ "$skipped" != "0" ]; then
-            echo "::error::$skipped $assembly test(s) did not execute; the live conformance suite must run in CI."
-            failed=1
-          fi
-        done
-        exit $failed
-    - name: Live Inbox (SQL Server, Azure Tables) and IntegrationIntelligence suites must not skip
-      # The same evidence gate for the other live suites (the SQL Server outbox is gated in
-      # the step above). Each one skips itself with Assert.Inconclusive when its store is not
-      # configured: NIMBUS_SQL_TEST_CONNECTION for the SQL Server inbox and IntegrationIntelligence
-      # (NIMBUS_COSMOS_TEST_CONNECTION for its cosmos DataRow), and NIMBUS_TABLE_TEST_CONNECTION
-      # (the Azurite service) for the Azure Tables inbox. A skipped suite would report green
-      # without touching SQL Server, Cosmos or Table storage. The job supplies all three, so
-      # every test in these assemblies must execute; the gate is assembly-wide. Like the gates
-      # above it reads the trx files of the Test step and checks each assembly on its own,
-      # reporting every failing assembly before it fails the step.
-      if: always()
+        .github/scripts/test-groups.sh write-slnx other-tests src/NimBus.other-tests.slnx \
+          tests/CrmErpDemo.LoadTest.Tests/CrmErpDemo.LoadTest.Tests.csproj
+    - name: Restore dependencies
+      run: dotnet restore src/NimBus.other-tests.slnx -p:Configuration=Release
+    - name: Build
+      run: dotnet build src/NimBus.other-tests.slnx --no-restore --configuration Release
+    - name: Test
       run: |
-        failed=0
-        for suite in \
-          NimBus.Inbox.SqlServer.Tests \
-          NimBus.Inbox.AzureTables.Tests \
-          NimBus.Extensions.IntegrationIntelligence.Tests; do
-          dll=$(echo "$suite" | tr '[:upper:]' '[:lower:]').dll
-          trx=$(grep -ril --include='*.trx' "$dll" TestResults | head -1)
-          if [ -z "$trx" ]; then
-            echo "::error::No trx found for $suite; the suite did not run at all."
-            failed=1
-            continue
-          fi
-          skipped=$(grep -o 'outcome="\(NotExecuted\|Inconclusive\|Skipped\)"' "$trx" | wc -l)
-          echo "$suite results file: $trx"
-          echo "$suite tests not executed: $skipped"
-          if [ "$skipped" != "0" ]; then
-            echo "::error::$skipped $suite test(s) did not execute; the live suite must run in CI."
-            failed=1
-          fi
-        done
-        exit $failed
+        dotnet test src/NimBus.other-tests.slnx --no-build --configuration Release --verbosity normal \
+          --logger trx --results-directory TestResults \
+          --collect "Code Coverage;Format=cobertura"
+    - name: Assigned test projects must have run
+      run: .github/scripts/check-test-projects-ran.sh TestResults --group other-tests
+    - name: Every other-tests project must execute with no unexpected skips
+      if: always()
+      run: python3 .github/scripts/check-trx-gates.py TestResults --group other-tests --allow-known-skips
+    - name: Verify coverage output
+      if: ${{ !cancelled() }}
+      continue-on-error: true
+      run: |
+        if [ -z "$(find TestResults -name '*.cobertura.xml' -print -quit 2>/dev/null)" ]; then
+          echo "::warning::No Cobertura files produced by other-tests."
+        fi
+    - name: Upload coverage data
+      if: ${{ !cancelled() }}
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        name: cobertura-other-tests
+        path: TestResults/**/*.cobertura.xml
+        if-no-files-found: ignore
+        retention-days: 1
 
   # Informational, not a gate (issue #136), so "ci" does not need it: merges the Cobertura files
   # every test project wrote — Resolver and SDK code is exercised from several of them — and
   # publishes the Resolver/SDK summary to the run page plus the full report as an artifact.
   coverage:
     name: coverage
-    needs: [emulator-tests, solution-tests]
+    needs: [solution-build, emulator-tests, sql-tests, webapp-tests, cosmos-tests, other-tests]
     if: ${{ !cancelled() }}
     continue-on-error: true
     runs-on: ubuntu-latest
@@ -358,24 +518,48 @@ jobs:
         global-json-file: global.json
     # By name and into a folder each: a pattern that matches only one artifact unpacks it without
     # its folder, and the check below could not tell which one is missing.
+    - name: Download the coverage data of solution-build
+      continue-on-error: true
+      uses: actions/download-artifact@v8
+      with:
+        name: cobertura-solution-build
+        path: TestResults/solution-build
     - name: Download the coverage data of emulator-tests
       continue-on-error: true
       uses: actions/download-artifact@v8
       with:
         name: cobertura-emulator-tests
         path: TestResults/emulator-tests
-    - name: Download the coverage data of solution-tests
+    - name: Download the coverage data of sql-tests
       continue-on-error: true
       uses: actions/download-artifact@v8
       with:
-        name: cobertura-solution-tests
-        path: TestResults/solution-tests
+        name: cobertura-sql-tests
+        path: TestResults/sql-tests
+    - name: Download the coverage data of webapp-tests
+      continue-on-error: true
+      uses: actions/download-artifact@v8
+      with:
+        name: cobertura-webapp-tests
+        path: TestResults/webapp-tests
+    - name: Download the coverage data of cosmos-tests
+      continue-on-error: true
+      uses: actions/download-artifact@v8
+      with:
+        name: cobertura-cosmos-tests
+        path: TestResults/cosmos-tests
+    - name: Download the coverage data of other-tests
+      continue-on-error: true
+      uses: actions/download-artifact@v8
+      with:
+        name: cobertura-other-tests
+        path: TestResults/other-tests
     - name: Resolver and SDK coverage report
       continue-on-error: true
       # Data can be missing when a test job failed early or an upload did, or because it expired
       # before a rerun. The report is then too low, so it says so.
       run: |
-        for job in emulator-tests solution-tests; do
+        for job in solution-build emulator-tests sql-tests webapp-tests cosmos-tests other-tests; do
           if [ -z "$(find "TestResults/$job" -name '*.cobertura.xml' -print -quit 2>/dev/null)" ]; then
             echo "::warning::No coverage data from $job; the Resolver and SDK coverage report is incomplete."
             echo "> **Incomplete:** no coverage data from \`$job\`, so the numbers below are too low." >> "$GITHUB_STEP_SUMMARY"
@@ -403,7 +587,7 @@ jobs:
     # required check whose job was skipped as passed, and a job is skipped when one it needs
     # fails, so this one always runs and accepts nothing but success.
     name: ci
-    needs: [frontend-tests, emulator-tests, solution-tests]
+    needs: [frontend-tests, solution-build, emulator-tests, sql-tests, webapp-tests, cosmos-tests, other-tests]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -412,7 +596,7 @@ jobs:
         NEEDS: ${{ toJSON(needs) }}
       run: |
         jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
-        jq -e '(keys == ["emulator-tests", "frontend-tests", "solution-tests"])
+        jq -e '(keys == ["cosmos-tests", "emulator-tests", "frontend-tests", "other-tests", "solution-build", "sql-tests", "webapp-tests"])
           and all(.[]; .result == "success")' <<<"$NEEDS" >/dev/null || {
           echo "::error::A needed job is missing, failed, was cancelled or was skipped."
           exit 1
