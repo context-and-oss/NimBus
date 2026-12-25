@@ -10,13 +10,11 @@ on:
     branches: [ "master" ]
   pull_request:
     branches: [ "master" ]
-  # Needed while the master merge queue is still on, so queued PRs get the required "ci" check.
-  merge_group:
   workflow_dispatch:
 
 # A new push to a pull request cancels that pull request's older run. Every other run gets a group
 # of its own (its run id), so it never waits for another run or is cancelled by one: push,
-# merge_group, workflow_dispatch, and a rerun, which may be of an older commit than the one being tested.
+# workflow_dispatch, and a rerun, which may be of an older commit than the one being tested.
 # Groups are shared by all workflows in the repository, hence the workflow name.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
