@@ -4,20 +4,19 @@
 name: .NET
 
 on:
-  # No push trigger: master only advances through the merge queue, whose merge_group run
-  # already built and tested the exact tree that lands, so a post-merge run repeats it.
-  # Use workflow_dispatch to run CI on master by hand.
+  # Pull requests need not be up to date with master (strict status checks are off), so two
+  # pull requests that are green alone can break master together. The push run is what finds it.
+  push:
+    branches: [ "master" ]
   pull_request:
     branches: [ "master" ]
-  # The org ruleset requires PR branches to be up to date with master. The master merge
-  # queue meets that by testing each queued PR on top of master, so "ci" must also run
-  # for merge groups or queued PRs never get the check.
+  # Needed while the master merge queue is still on, so queued PRs get the required "ci" check.
   merge_group:
   workflow_dispatch:
 
 # A new push to a pull request cancels that pull request's older run. Every other run gets a group
-# of its own (its run id), so it never waits for another run or is cancelled by one: merge_group,
-# workflow_dispatch, and a rerun, which may be of an older commit than the one being tested.
+# of its own (its run id), so it never waits for another run or is cancelled by one: push,
+# merge_group, workflow_dispatch, and a rerun, which may be of an older commit than the one being tested.
 # Groups are shared by all workflows in the repository, hence the workflow name.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || github.run_id }}

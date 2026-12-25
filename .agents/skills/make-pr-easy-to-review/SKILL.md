@@ -13,9 +13,9 @@ Prepare a pull request so a reviewer can see quickly why it exists, what it chan
 These facts decide what is worth tidying:
 
 - PRs target `master` on the public repo `context-and-oss/NimBus`. The required check is `ci`.
-- The merge queue **squashes**, and the squash message is the PR title followed by **every commit message**. So the PR title must be a Conventional Commit (`feat(webapp): …`), and each commit message ends up in `master`'s history. A trail like `wip`, `fix test`, `address review` is worth cleaning up for that reason alone.
+- PRs are **squash-merged**, and the squash message is the PR title followed by **every commit message**. So the PR title must be a Conventional Commit (`feat(webapp): …`), and each commit message ends up in `master`'s history. A trail like `wip`, `fix test`, `address review` is worth cleaning up for that reason alone.
 - Pushing to the PR **dismisses existing approvals**. Rewriting history after someone approved costs them a re-review: say so before you push.
-- **No stacked PRs.** A squash queue breaks stacks. A multi-part change is one PR with a commit per part; a PR that is too big splits into independent PRs from `master`.
+- **No stacked PRs.** Squash merges break stacks. A multi-part change is one PR with a commit per part; a PR that is too big splits into independent PRs from `master`.
 - The repo is public. Screenshots use demo data, never real tenant, customer or endpoint names. Never mention an unpublished security advisory (a draft GHSA) or its details.
 
 ## Arguments
@@ -32,11 +32,7 @@ git log --oneline $MB..origin/<headRefName>
 git diff --stat $MB origin/<headRefName>
 ```
 
-Stop if the state is not `OPEN` or the PR is in the merge queue: rewriting it then does harm. `gh pr view` has no merge-queue field; ask GraphQL:
-
-```bash
-gh api graphql -f query='{repository(owner:"context-and-oss",name:"NimBus"){pullRequest(number:<PR>){isInMergeQueue}}}'
-``` Read the linked issue, and the spec (`docs/spec/NNN-*/spec.md`) or plan (`docs/plan/*.md`) the commits or body name. They are what the description should explain.
+Stop if the state is not `OPEN`: rewriting it then does harm. Read the linked issue, and the spec (`docs/spec/NNN-*/spec.md`) or plan (`docs/plan/*.md`) the commits or body name. They are what the description should explain.
 
 ## 2. Sort the changed files
 
@@ -173,9 +169,9 @@ Tell the user:
 - Never hide a behaviour change in a "cleanup", "style" or "refactor" commit.
 - If you find a bug while tidying, report it. Don't fix it as part of this skill.
 - Don't bypass hooks or signing (`--no-verify`, `--no-gpg-sign`) unless the user asks.
-- Don't rewrite a PR that is merged, closed or in the merge queue.
+- Don't rewrite a PR that is merged or closed.
 - Don't remove or reword someone else's review replies or commits without asking.
 
 ---
 
-Adapted from Lauren Tan's `make-pr-easy-to-review` skill (github.com/ericlitman/open-pstack, MIT). Changes: NimBus's squash merge queue, file buckets and review hazards; the repo's PR description shape; commit-by-path regrouping for agents without interactive rebase; a lease-guarded push.
+Adapted from Lauren Tan's `make-pr-easy-to-review` skill (github.com/ericlitman/open-pstack, MIT). Changes: NimBus's squash merge, file buckets and review hazards; the repo's PR description shape; commit-by-path regrouping for agents without interactive rebase; a lease-guarded push.
