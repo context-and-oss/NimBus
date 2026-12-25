@@ -52,19 +52,22 @@ flowchart TD
 
 ## Running Tests
 
-From the repository root:
-
-```powershell
-dotnet test .\src\NimBus.slnx
-```
-
-Fast focused runs:
+Locally, run the test projects for what you changed; CI runs the full test suite
+on every draft pull request, including the live SQL Server and Cosmos DB suites
+that skip locally when no connection is configured:
 
 ```powershell
 dotnet test .\tests\NimBus.Core.Tests\NimBus.Core.Tests.csproj
 dotnet test .\tests\NimBus.ServiceBus.Tests\NimBus.ServiceBus.Tests.csproj
 dotnet test .\tests\NimBus.OpenTelemetry.Tests\NimBus.OpenTelemetry.Tests.csproj
 dotnet test .\tests\NimBus.EndToEnd.Tests\NimBus.EndToEnd.Tests.csproj
+```
+
+To run the full solution locally (for example, from a fork while waiting for a
+maintainer to approve CI):
+
+```powershell
+dotnet test .\src\NimBus.slnx
 ```
 
 Live provider tests are environment-gated:
@@ -78,7 +81,7 @@ dotnet test .\tests\NimBus.MessageStore.CosmosDb.Tests\NimBus.MessageStore.Cosmo
 ```
 
 When the env vars are missing, the live provider tests call `Assert.Inconclusive`
-so local contributors can still run the rest of the suite.
+locally and run against service containers in CI.
 
 ## End-To-End Harness
 

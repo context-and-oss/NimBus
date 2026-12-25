@@ -27,9 +27,8 @@ full audit trail, a management WebApp (resubmit/skip), and declarative topology 
 
 ```bash
 dotnet build src/NimBus.slnx                    # .NET 10
-dotnet test src/NimBus.slnx
-dotnet build src/NimBus.slnx -c Release         # what CI runs — do this before pushing
-dotnet test src/NimBus.slnx -c Release --no-build
+dotnet build src/NimBus.slnx -c Release         # full Release build with analyzers — run once before pushing
+dotnet test tests/<Project>.Tests/<Project>.Tests.csproj -c Release --no-build   # run tests for what you changed; CI runs the full suite
 npm --prefix src/NimBus.WebApp/ClientApp install   # Node.js 22
 npm --prefix src/NimBus.WebApp/ClientApp run test:ci
 npm --prefix src/NimBus.WebApp/ClientApp run build
@@ -46,8 +45,10 @@ dotnet build tests/NimBus.WebApp.Tests/NimBus.WebApp.Tests.csproj -m:1 -p:RunAna
   same configuration recompiles upstream projects.
 - Omit `-p:SkipSpaBuild=true` when changing `api-spec.yaml`, `api-gen.nswag` or `ClientApp/`:
   it skips NSwag, npm install and the SPA build.
-- This is for iterating. Before pushing, run the Release build above without either flag;
-  the checklist in CONTRIBUTING.md still applies to every PR.
+- This is for iterating. Before pushing, run the full Release build above without either flag
+  and run the test projects for what you changed (`--no-build`). Open a draft PR so CI runs
+  the full test suite (including live SQL Server and Cosmos DB tests that skip locally). Mark
+  the PR ready only when `ci` is green. The checklist in CONTRIBUTING.md applies to every PR.
 - `global.json` pins the SDK to 10.0.4xx (latest patch). A newer SDK, such as a .NET 11 preview
   on a hosted runner, applies stricter code-style defaults and fails the build with IDE errors.
 - Release promotes **compiler (CS) warnings** to errors, plus **CA1848** (compiled logging via

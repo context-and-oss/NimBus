@@ -8,8 +8,8 @@ NimBus is MIT-licensed. By submitting a contribution you agree to license it und
 
 1. **Talk first for anything non-trivial.** Open a [backlog issue](.github/ISSUE_TEMPLATE/backlog-item.yml) (or comment on an existing one) before writing code. Anything touching core gets a design review — see [Design review & ADRs](#design-review--adrs).
 2. Fork, branch with a `feat/` · `fix/` · `chore/` · `docs/` prefix.
-3. Build and test in **Release** locally — compiler warnings become errors there.
-4. Open a PR to `master`, fill in the checklist, link the issue.
+3. Build the solution in **Release** locally (compiler warnings become errors there) and run the tests for the projects you changed.
+4. Open a **draft** PR to `master`, fill in the checklist, and link the issue. Mark it ready once `ci` is green.
 5. A maintainer reviews. Keep PRs focused and small where you can.
 
 ## Before you start
@@ -27,11 +27,11 @@ Requirements: **.NET 10 SDK**, **Node.js 22+** (for the WebApp client), a runnin
 # so parallel solution builds of both AppHosts do not race (ASPIRE009)
 dotnet dnx --yes aspire.cli@17.0.0 -- setup --install-path "$HOME/.aspire"
 
-# From the repository root: build the whole solution
-dotnet build src/NimBus.slnx
+# From the repository root: build the whole solution in Release (once before pushing)
+dotnet build src/NimBus.slnx --configuration Release
 
-# Run all tests
-dotnet test src/NimBus.slnx
+# Run the tests for the projects you changed (CI runs the full suite on the draft PR)
+dotnet test tests/NimBus.Core.Tests/NimBus.Core.Tests.csproj --configuration Release --no-build
 
 # WebApp client
 npm --prefix src/NimBus.WebApp/ClientApp install
@@ -43,11 +43,13 @@ aspire run
 dotnet run --project src/NimBus.AppHost
 ```
 
-CI (`.github/workflows/dotnet.yml`) runs `restore` → `build --configuration Release` → `test` on every PR to `master`, including the SQL Server and Cosmos DB message-store conformance suites in service containers. The ClientApp tests, the Service Bus emulator tests and all other .NET tests run in parallel jobs; the required check `ci` passes only when all of them succeed. Give each test project a folder of its own and add it to `src/NimBus.slnx`: CI tells by the folder whether a project's tests ran, and fails when they did not. **Reproduce failures locally by building Release**, since that's where compiler warnings become errors:
+CI (`.github/workflows/dotnet.yml`) runs `restore` → `build --configuration Release` → `test` on every PR to `master`, including draft PRs. It runs the full test suite in parallel jobs, including the ClientApp tests, the Service Bus emulator tests, and the live SQL Server and Cosmos DB conformance suites that skip locally when no connection is configured. The required check `ci` passes only when every job succeeds.
 
-```bash
-dotnet build src/NimBus.slnx --configuration Release
-```
+You do not need to run the full test suite locally before pushing. Build the solution in Release once locally (compiler warnings become errors there) and run the tests for the projects you changed. Open a **draft** PR so CI runs the full suite, and mark it ready only when `ci` is green. The same tests run before every merge.
+
+**Contributing from a fork:** CI on a fork PR may need a maintainer's approval before it starts. Open the draft PR as usual and wait for approval, or run `dotnet test src/NimBus.slnx` locally if you want a full check first (live SQL Server and Cosmos DB tests still skip without a connection and run in CI).
+
+Give each test project a folder of its own and add it to `src/NimBus.slnx`: CI tells by the folder whether a project's tests ran, and fails when they did not.
 
 The local AppHost uses SQL Server in a container and can use the NimBus Service Bus emulator. A running Docker-compatible container runtime is required. See [Getting Started](docs/getting-started.md) for Azure and Cosmos alternatives. The WebApp builds its frontend during the .NET build; NSwag runs from its NuGet package without a local tool manifest.
 
@@ -109,14 +111,16 @@ NimBus has a deliberately narrow focus. Contributions that fit the direction are
 
 ## Pull request checklist
 
-Before you open a PR, confirm:
+Before you open a draft PR, confirm:
 
 - [ ] There's a linked issue (for anything beyond a trivial fix), and the approach was agreed.
 - [ ] `dotnet build src/NimBus.slnx --configuration Release` is clean (no warnings).
-- [ ] `dotnet test src/NimBus.slnx` passes, and new/changed behavior has tests.
+- [ ] Tests for the projects you changed pass locally, and new/changed behavior has tests.
 - [ ] Public API changes have XML docs; removed API is bridged with `[Obsolete]`, not deleted.
 - [ ] Docs updated if behavior or configuration changed (and an ADR added if the change is architectural).
 - [ ] The PR is focused on one logical change with a Conventional-Commit title.
+
+CI runs the full test suite on the draft PR, including the live SQL Server and Cosmos DB tests that skip locally. Mark the PR ready for review only when `ci` is green. On a PR from a fork, CI may need a maintainer's approval to start.
 
 ## Review & merge
 
