@@ -76,10 +76,13 @@ jobs:
         path: src/NimBus.WebApp/ClientApp/test-results.xml
         if-no-files-found: ignore
 
-  # Builds the whole solution in Release (samples, NSwag, Vite SPA, warnings as errors, CA1848,
-  # NuGet audit) with no containers competing for CPU, validates the test-group partition and
-  # committed generated API files, and runs NimBus.Core.Tests (whose SC009 guard inspects the
-  # built host assemblies under src/**/bin).
+  # Builds the whole solution in Release (samples, NSwag, Vite SPA, Roslyn analyzers across all
+  # src/sample/test projects, compiler warnings as errors, CA1848, NuGet audit) with no
+  # containers competing for CPU, validates the test-group partition (which ensures every test
+  # project is in src/NimBus.slnx) and committed generated API files, and runs NimBus.Core.Tests
+  # (whose SC009 guard inspects the built host assemblies under src/**/bin). Because every
+  # project is analyzed here, the five parallel test jobs build with -p:RunAnalyzers=false while
+  # keeping compiler warnings as errors.
   solution-build:
     name: solution-build
     runs-on: ubuntu-latest
@@ -172,7 +175,10 @@ jobs:
       # In Release for the NuGet audit, as in solution-build.
       run: dotnet restore src/NimBus.emulator-tests.slnx -p:Configuration=Release
     - name: Build
-      run: dotnet build src/NimBus.emulator-tests.slnx --no-restore --configuration Release
+      # solution-build runs the Roslyn analyzers across the entire solution (all test projects
+      # included); skipping them here avoids repeating analyzer work while keeping Release
+      # compiler warnings as errors.
+      run: dotnet build src/NimBus.emulator-tests.slnx --no-restore --configuration Release -p:RunAnalyzers=false
     - name: Test (split TransientRetriesExhaustedTests beside the rest)
       run: |
         project=$(.github/scripts/test-groups.sh list emulator-tests)
@@ -250,7 +256,8 @@ jobs:
       # CrmErpDemo.AppHost.Tests builds CrmErpDemo.AppHost, which uses AspireUseCliBundle.
       run: .github/scripts/setup-aspire.sh
     - name: Build
-      run: dotnet build src/NimBus.sql-tests.slnx --no-restore --configuration Release
+      # Analyzers run once in solution-build; compiler warnings remain errors here.
+      run: dotnet build src/NimBus.sql-tests.slnx --no-restore --configuration Release -p:RunAnalyzers=false
     - name: Test (split SqlServerSchemaUpgradeTimeoutTests beside the rest)
       run: |
         .github/scripts/run-split-test.sh \
@@ -341,7 +348,8 @@ jobs:
     - name: Restore dependencies
       run: dotnet restore src/NimBus.webapp-tests.slnx -p:Configuration=Release -p:SkipSpaBuild=true
     - name: Build
-      run: dotnet build src/NimBus.webapp-tests.slnx --no-restore --configuration Release -p:SkipSpaBuild=true
+      # Analyzers run once in solution-build; compiler warnings remain errors here.
+      run: dotnet build src/NimBus.webapp-tests.slnx --no-restore --configuration Release -p:SkipSpaBuild=true -p:RunAnalyzers=false
     - name: Wait for Cosmos DB emulator
       run: |
         timeout 300 bash -c 'until curl -sf http://localhost:8080/ready >/dev/null \
@@ -421,7 +429,8 @@ jobs:
     - name: Restore dependencies
       run: dotnet restore src/NimBus.cosmos-tests.slnx -p:Configuration=Release
     - name: Build
-      run: dotnet build src/NimBus.cosmos-tests.slnx --no-restore --configuration Release
+      # Analyzers run once in solution-build; compiler warnings remain errors here.
+      run: dotnet build src/NimBus.cosmos-tests.slnx --no-restore --configuration Release -p:RunAnalyzers=false
     - name: Wait for Cosmos DB emulator
       run: |
         timeout 300 bash -c 'until curl -sf http://localhost:8080/ready >/dev/null \
@@ -472,7 +481,8 @@ jobs:
     - name: Restore dependencies
       run: dotnet restore src/NimBus.other-tests.slnx -p:Configuration=Release
     - name: Build
-      run: dotnet build src/NimBus.other-tests.slnx --no-restore --configuration Release
+      # Analyzers run once in solution-build; compiler warnings remain errors here.
+      run: dotnet build src/NimBus.other-tests.slnx --no-restore --configuration Release -p:RunAnalyzers=false
     - name: Test
       run: |
         dotnet test src/NimBus.other-tests.slnx --no-build --configuration Release --verbosity normal \
