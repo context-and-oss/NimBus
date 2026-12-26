@@ -1,4 +1,4 @@
-// Pure per-session flow state machine + DOM renderer for site-next/index.html.
+// Pure per-session flow state machine + DOM renderer for site/index.html.
 // Usable directly in Node (CommonJS) for browserless tests and deferred in the browser.
 (function () {
   "use strict";

@@ -1,4 +1,4 @@
-// Wires the theme switch and mobile navigation disclosure across all site-next pages.
+// Wires the theme switch and mobile navigation disclosure across all site pages.
 // Theme follows prefers-color-scheme by default; choosing the system's own theme clears
 // storage so the page returns to tracking the system automatically.
 (() => {
