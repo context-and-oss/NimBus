@@ -1190,6 +1190,11 @@ test("facts line spaces words normally on desktop, hides desktop extra on phone,
       const dbRect = rangeRect(lis[1].firstChild, 0, lis[1].firstChild.nodeValue.length);
       const li0Rect = lis[0].getBoundingClientRect();
       const li1Rect = lis[1].getBoundingClientRect();
+      const li2Rect = lis[2].getBoundingClientRect();
+      const afterStyles = lis.map(li => {
+        const s = getComputedStyle(li, "::after");
+        return { content: s.content, marginLeft: s.marginLeft };
+      });
 
       return {
         spaceWidth: locallyRect.left - runsRect.right,
@@ -1202,6 +1207,8 @@ test("facts line spaces words normally on desktop, hides desktop extra on phone,
         dotTail0: li0Rect.right - mitRect.right,
         dotTail1: li1Rect.right - dbRect.right,
         betweenFactsGap: li1Rect.left - li0Rect.right,
+        betweenFactsGap12: li2Rect.left - li1Rect.right,
+        afterStyles,
       };
     });
 
@@ -1222,6 +1229,19 @@ test("facts line spaces words normally on desktop, hides desktop extra on phone,
       Math.abs(desktop.betweenFactsGap - 10) <= 0.5 && desktop.dotTail0 > 10 && Math.abs(desktop.dotTail0 - desktop.dotTail1) <= 0.5,
       `${label}: dot separators keep 10px spacing on both sides (${JSON.stringify(desktop)})`
     );
+    assert.ok(
+      Math.abs(desktop.betweenFactsGap12 - 10) <= 0.5,
+      `${label}: gap between second and third facts keeps 10px spacing (${desktop.betweenFactsGap12})`
+    );
+    assert.deepEqual(
+      desktop.afterStyles,
+      [
+        { content: '"·"', marginLeft: "10px" },
+        { content: '"·"', marginLeft: "10px" },
+        { content: "none", marginLeft: "0px" },
+      ],
+      `${label}: desktop ::after dot content and 10px margin-left`
+    );
 
     await page.setViewportSize({ width: 390, height: 844 });
     await nextFrame(page);
@@ -1237,6 +1257,11 @@ test("facts line spaces words normally on desktop, hides desktop extra on phone,
       r1.setEnd(lis[1].firstChild, lis[1].firstChild.nodeValue.length);
       const li0Rect = lis[0].getBoundingClientRect();
       const li1Rect = lis[1].getBoundingClientRect();
+      const li2Rect = lis[2].getBoundingClientRect();
+      const afterStyles = lis.map(li => {
+        const s = getComputedStyle(li, "::after");
+        return { content: s.content, marginLeft: s.marginLeft };
+      });
       return {
         extraDisplay: getComputedStyle(extra).display,
         innerText: lastLi.innerText,
@@ -1244,6 +1269,8 @@ test("facts line spaces words normally on desktop, hides desktop extra on phone,
         dotTail0: li0Rect.right - r0.getBoundingClientRect().right,
         dotTail1: li1Rect.right - r1.getBoundingClientRect().right,
         betweenFactsGap: li1Rect.left - li0Rect.right,
+        betweenFactsGap12: li2Rect.left - li1Rect.right,
+        afterStyles,
       };
     });
     assert.equal(phone.extraDisplay, "none", `${label}: desktop extra is hidden at 390px`);
@@ -1252,6 +1279,19 @@ test("facts line spaces words normally on desktop, hides desktop extra on phone,
     assert.ok(
       Math.abs(phone.betweenFactsGap - 6) <= 0.5 && phone.dotTail0 > 6 && Math.abs(phone.dotTail0 - phone.dotTail1) <= 0.5,
       `${label}: phone facts keep 6px dot spacing on both sides (${JSON.stringify(phone)})`
+    );
+    assert.ok(
+      Math.abs(phone.betweenFactsGap12 - 6) <= 0.5,
+      `${label}: phone gap between second and third facts keeps 6px spacing (${phone.betweenFactsGap12})`
+    );
+    assert.deepEqual(
+      phone.afterStyles,
+      [
+        { content: '"·"', marginLeft: "6px" },
+        { content: '"·"', marginLeft: "6px" },
+        { content: "none", marginLeft: "0px" },
+      ],
+      `${label}: phone ::after dot content and 6px margin-left`
     );
   }
 });
